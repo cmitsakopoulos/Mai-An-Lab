@@ -9,6 +9,7 @@ import '../src/home.dart';
 import '../src/net.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
+import '../src/updates.dart' show guessEngineDir;
 
 const _usage = '''
 maian: Mai An Companion for the Mac
@@ -17,7 +18,8 @@ maian: Mai An Companion for the Mac
                            Opens the control page in your browser.
   maian send FILE...       Queue audio files for the phone (while serve runs).
   maian status             What serve is doing right now.
-  maian publish APP.apk    Offer this build of the phone app to the phone.
+  maian publish APP.apk    Offer this build of the phone app (or its Soulseek
+                           engine) to the phone.
   maian quit               Stop a running serve.
 
 serve options
@@ -32,6 +34,10 @@ serve options
   --udp-port N      Discovery port to listen on (default 54545)
   --watch-apk D     Offer each new D/app-release.apk to the phone
   --default-watch-apk D
+                    The same, unless a folder (or none) was chosen before
+  --watch-engine D  Offer each new Soulseek engine build found under D
+                    (com.maian.soulseek_engine-Signed.apk) with the app
+  --default-watch-engine D
                     The same, unless a folder (or none) was chosen before
   --flutter-project D
                     Build the phone app from D (the page's Build button)
@@ -157,6 +163,16 @@ Future<int> _serve(_Args a) async {
       when d.isNotEmpty && settings.get('apk_watch_dir') == null) {
     server.updates.setWatchDir(d);
   }
+  if (a.opts['watch-engine'] case final d? when d.isNotEmpty) {
+    server.updates.setEngineWatchDir(d);
+  } else if (settings.get('engine_watch_dir') == null) {
+    // The project may not exist yet: watching it costs nothing, and the
+    // first build is offered without a trip to the page.
+    final d =
+        a.opts['default-watch-engine'] ??
+        guessEngineDir(Directory.current.path);
+    if (d != null && d.isNotEmpty) server.updates.setEngineWatchDir(d);
+  }
   if (a.opts['flutter-project'] case final d? when d.isNotEmpty) {
     server.builder.setProject(d);
   } else if (settings.get('flutter_project') == null) {
@@ -196,6 +212,7 @@ Future<int> _serve(_Args a) async {
   Discovery       UDP ${server.beaconPort}
   Phone app from  ${server.builder.project ?? 'no Flutter project chosen'}
   App updates     ${server.updates.watchDir == null ? 'drop an APK on the control page' : 'watching ${server.updates.watchDir}'}
+  Soulseek engine ${server.updates.engineWatchDir == null ? 'drop its APK on the control page' : 'watching ${server.updates.engineWatchDir}'}
 ''');
   final wanted = a.intOpt('port') ?? defaultPort;
   if (wanted != 0 && port != wanted) {

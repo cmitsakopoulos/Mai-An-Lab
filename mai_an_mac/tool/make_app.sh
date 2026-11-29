@@ -21,6 +21,8 @@ APP="build/$NAME.app"
 VERSION=$(sed -n 's/^version: *//p' pubspec.yaml)
 PROJECT="$(cd .. && pwd)/mai_an_flutter"
 APK_DIR="$PROJECT/build/app/outputs/flutter-apk"
+# The Soulseek engine's project (its signed APK ships with each app update).
+ENGINE_DIR="$(cd .. && pwd)/soulseek_engine"
 HOME_DIR="${MAIAN_HOME:-$HOME/Library/Application Support/MaiAn}"
 
 dart pub get >/dev/null
@@ -111,11 +113,13 @@ if [[ -f "$LOG" && $(stat -f %z "$LOG") -gt 5000000 ]]; then
 fi
 nohup "$RES/maian" serve \
   --default-watch-apk "@APK_DIR@" \
+  --default-watch-engine "@ENGINE_DIR@" \
   --default-flutter-project "@PROJECT@" \
   "$@" >>"$LOG" 2>&1 </dev/null &
 disown
 LAUNCH
 sed -i '' -e "s#@VERSION@#${VERSION%%+*}#" -e "s#@APK_DIR@#$APK_DIR#" \
+  -e "s#@ENGINE_DIR@#$ENGINE_DIR#" \
   -e "s#@PROJECT@#$PROJECT#" "$APP/Contents/MacOS/launch"
 
 chmod +x "$APP/Contents/MacOS/launch" "$APP/Contents/Resources/maian"

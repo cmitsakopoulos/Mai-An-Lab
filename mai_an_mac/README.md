@@ -33,6 +33,29 @@ app runs in the background; its log is `~/Library/Logs/MaiAn/companion.log`.
    installer. Settings → Companion & Sync → App Updates shows it too.
 3. The control page follows it: Offered → Downloaded → Installing → Installed.
 
+### The Soulseek engine ships with it
+
+The Soulseek engine (`com.maian.soulseek_engine`, a separate APK) has its
+own slot next to the app's. Drop its APK on the page (with the app's, or on
+its own), `maian publish` it, or let the page watch the engine project:
+**Phone app updates → Engine build folder** finds the newest
+`com.maian.soulseek_engine-Signed.apk` up to four levels down (where
+`dotnet build -c Release` puts it). The bundled app watches
+`../soulseek_engine` by default.
+
+The phone sees it as the ping's `engine_update` and downloads it from
+`/api/v1/app/engine.apk`. When both are new, the app's dialog says "Also
+installs Soulseek engine …" and **Update now** installs the engine first,
+then the app. An engine on its own gets its own prompt. The engine can't
+update while Soulseek is online.
+
+Mai-An only trusts an engine signed with its own key, so the Mac reads each
+APK's v2/v3 signing certificate and refuses an engine signed with a
+different key than the app (the .NET SDK signs with its own debug keystore
+unless the `.csproj` sets `AndroidKeyStore=true` and `AndroidSigningKeyStore` to
+`~/.android/debug.keystore`, alias `androiddebugkey`, password `android`).
+The phone checks the same before it downloads anything.
+
 Android only installs a build signed with the same key as the installed app
 (here `~/.android/debug.keystore`), and only after the user confirms. A
 same-version rebuild is offered too (the phone compares hashes), so bumping

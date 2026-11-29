@@ -7,6 +7,7 @@ import 'multipart.dart';
 import 'server.dart';
 import 'shared.dart';
 import 'ui_page.dart';
+import 'updates.dart';
 
 const defaultUiPort = 8946;
 
@@ -232,7 +233,7 @@ class UiServer {
       // ── phone app updates ──
       case '/api/update/choose':
         final picked = await chooseFiles(
-          prompt: 'Choose the Mai An APK to offer to the phone',
+          prompt: 'Choose the Mai An (or Soulseek engine) APK to offer',
           extensions: const ['apk'],
           multiple: false,
         );
@@ -267,7 +268,8 @@ class UiServer {
         }
         return await _publish(req, path, source: 'maian publish');
       case '/api/update/withdraw':
-        server.updates.withdraw();
+        final b = await _body(req);
+        server.updates.withdraw(target: '${b['target'] ?? 'app'}');
         return _ok(req);
       case '/api/update/auto':
         final b = await _body(req);
@@ -283,6 +285,17 @@ class UiServer {
           prompt: 'Folder with app-release.apk (flutter build apk)',
         );
         if (d != null) server.updates.setWatchDir(d);
+        return _ok(req, {'path': d});
+      case '/api/update/engine-watch-dir':
+        final b = await _body(req);
+        if (b['clear'] == true) {
+          server.updates.setEngineWatchDir(null);
+          return _ok(req);
+        }
+        final d = await chooseFolder(
+          prompt: 'Soulseek engine project (its signed APK is found inside)',
+        );
+        if (d != null) server.updates.setEngineWatchDir(d);
         return _ok(req, {'path': d});
       // ── release notes ──
       case '/api/update/draft-notes':
@@ -392,8 +405,10 @@ class UiServer {
         server.note('Builds come from $d');
         return _ok(req, {'path': d});
       case '/api/update/reveal':
-        if (server.updates.current == null) return _ok(req);
-        await _open(['-R', server.updates.apk.path]);
+        final b = await _body(req);
+        final slot = server.updates.slot('${b['target'] ?? 'app'}');
+        if (slot.current == null) return _ok(req);
+        await _open(['-R', slot.apk.path]);
         return _ok(req);
       case '/api/send':
         final b = await _body(req);
@@ -452,16 +467,18 @@ class UiServer {
   }) async {
     try {
       final meta = await server.updates.publish(path, source: source);
-      if (name != null && name.isNotEmpty) {
-        server.updates.current?['file_name'] = _cleanName(name);
-      }
+      if (name != null && name.isNotEmpty) meta['file_name'] = _cleanName(name);
       return _ok(req, {'update': meta});
     } on FormatException catch (e) {
       return _send(
         req,
         400,
         'application/json',
-        jsonEncode({'error': 'Not an Android app: ${e.message}'}),
+        jsonEncode({
+          'error': e is EngineKeyError
+              ? e.message
+              : 'Not an Android app: ${e.message}',
+        }),
       );
     }
   }

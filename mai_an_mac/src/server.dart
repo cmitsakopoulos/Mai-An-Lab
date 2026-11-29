@@ -51,6 +51,10 @@ class ClientInfo {
   /// headers ("0.3.0+4"); empty for phones too old to send them.
   String appVersion = '';
   String appPackage = '';
+
+  /// The Soulseek engine on the phone (X-Engine-Version, "1.0.0+3"):
+  /// empty when it isn't installed or the app is too old to say.
+  String engineVersion = '';
 }
 
 /// What the current (or last) offload from a phone looks like from here.
@@ -415,7 +419,9 @@ class CompanionServer {
         case 'POST /api/v1/transfers/ack':
           return await _ack(req);
         case 'GET /api/v1/app/apk':
-          return await _appApk(req);
+          return await _appApk(req, updates.app);
+        case 'GET /api/v1/app/engine.apk':
+          return await _appApk(req, updates.engine);
         case 'POST /api/v1/app/status':
           return await _appStatus(req);
         case 'POST /api/v1/report':
@@ -512,6 +518,27 @@ class CompanionServer {
         _notify('Phone app updated', '$name now runs Mai An $v');
       }
     }
+    final ev = req?.headers.value('x-engine-version');
+    if (ev != null && ev != c.engineVersion) {
+      final was = c.engineVersion;
+      c.engineVersion = ev;
+      if (ev.isNotEmpty && was != ev) {
+        _note(
+          '$name has Soulseek engine $ev${was.isEmpty ? '' : ' (was $was)'}',
+        );
+      }
+      final offered = updates.engine.current;
+      final st = updates.engine.phoneStatus?['state'];
+      if (offered != null &&
+          ev == '${offered['version_name']}+${offered['version_code']}' &&
+          (st == 'installing' || st == 'downloading' || st == 'downloaded')) {
+        updates.setPhoneStatus({
+          'state': 'installed',
+          'device': name,
+        }, target: 'engine');
+        _notify('Soulseek engine updated', '$name now runs engine $ev');
+      }
+    }
     if (settings.lastClient != name) settings.set('last_client', name);
     _changed();
   }
@@ -524,6 +551,7 @@ class CompanionServer {
       _seen(_deviceOf(req), req.connectionInfo?.remoteAddress.address, req);
     }
     final offer = ok ? updates.offer : null;
+    final engineOffer = ok ? updates.engine.offer : null;
     await _json(req, {
       'status': 'ok',
       'name': deviceName,
@@ -537,6 +565,8 @@ class CompanionServer {
       'companion_version': appVersion,
       // The phone app build on offer (only to a paired phone).
       'app_update': ?offer,
+      // The Soulseek engine build that goes with it (a separate APK).
+      'engine_update': ?engineOffer,
     });
   }
 
@@ -880,24 +910,34 @@ class CompanionServer {
     } catch (_) {}
   }
 
-  /// The offered phone app build. Served from the copy in updates/, so a
-  /// rebuild mid-download can't change the bytes under the phone.
-  Future<void> _appApk(HttpRequest req) async {
+  /// The offered phone app (or engine) build. Served from the copy in
+  /// updates/, so a rebuild mid-download can't change the bytes under the
+  /// phone.
+  Future<void> _appApk(HttpRequest req, OfferSlot slot) async {
     if (!_authorized(req)) {
       return _json(req, {'error': 'Unauthorized'}, 401);
     }
-    final c = updates.current;
-    final f = updates.apk;
+    final c = slot.current;
+    final f = slot.apk;
+    final isEngine = slot == updates.engine;
     if (c == null || !f.existsSync()) {
-      return _json(req, {'error': 'No app update on offer'}, 404);
+      return _json(req, {
+        'error': isEngine
+            ? 'No engine update on offer'
+            : 'No app update on offer',
+      }, 404);
     }
     final who = _deviceOf(req);
     _seen(who, req.connectionInfo?.remoteAddress.address, req);
     _note(
-      '$who is downloading Mai An ${c['version_name']} (${c['version_code']})',
+      '$who is downloading ${isEngine ? 'the Soulseek engine' : 'Mai An'} '
+      '${c['version_name']} (${c['version_code']})',
     );
-    updates.downloads++;
-    updates.setPhoneStatus({'state': 'downloading', 'device': who});
+    slot.downloads++;
+    updates.setPhoneStatus({
+      'state': 'downloading',
+      'device': who,
+    }, target: isEngine ? 'engine' : 'app');
     final r = req.response
       ..statusCode = 200
       ..headers.contentType = ContentType(
@@ -927,26 +967,34 @@ class CompanionServer {
     if (!states.contains(state)) {
       return _json(req, {'error': 'Unknown state'}, 400);
     }
+    final target = body['target'] == 'engine' ? 'engine' : 'app';
+    final slot = updates.slot(target);
+    final what = target == 'engine' ? 'Soulseek engine' : 'App';
     final who = _deviceOf(req);
     _seen(who, req.connectionInfo?.remoteAddress.address, req);
-    final before = updates.phoneStatus?['state'];
+    final before = slot.phoneStatus?['state'];
     updates.setPhoneStatus({
       'state': state,
       'device': who,
       if (body['error'] != null) 'error': '${body['error']}',
-    });
+    }, target: target);
     if (state == 'failed') {
-      _note('App update on $who failed: ${body['error'] ?? 'unknown error'}');
+      _note('$what update on $who failed: ${body['error'] ?? 'unknown error'}');
     } else if (state == 'installing') {
-      _note('$who is installing the update');
+      _note(
+        '$who is installing the ${target == 'engine' ? 'engine ' : ''}update',
+      );
     } else if (state == 'installed' && before != 'installed') {
-      final c = updates.current;
-      _note('$who runs the offered build');
+      final c = slot.current;
+      final name = target == 'engine' ? 'Soulseek engine' : 'Mai An';
+      _note(
+        '$who runs the offered ${target == 'engine' ? 'engine ' : ''}build',
+      );
       _notify(
-        'Phone app updated',
+        target == 'engine' ? 'Soulseek engine updated' : 'Phone app updated',
         c == null
             ? who
-            : '$who now runs Mai An ${c['version_name']} (${c['version_code']})',
+            : '$who now runs $name ${c['version_name']} (${c['version_code']})',
       );
     }
     await _json(req, {'status': 'ok'});
@@ -1198,6 +1246,7 @@ class CompanionServer {
             'ago': now.difference(c.lastSeen).inSeconds,
             'app_version': c.appVersion,
             'app_package': c.appPackage,
+            'engine_version': c.engineVersion,
           },
       ],
       'update': {
@@ -1208,6 +1257,12 @@ class CompanionServer {
         'watch_error': updates.watchError,
         'auto': updates.auto,
         'draft_notes': updates.draftNotes,
+      },
+      'engine_update': {
+        ...updates.engine.toJson(),
+        'watch_dir': updates.engineWatchDir,
+        'watch_error': updates.engineWatchError,
+        'app_signer': updates.appSigner,
       },
       'notify': settings.notify,
       'services': {

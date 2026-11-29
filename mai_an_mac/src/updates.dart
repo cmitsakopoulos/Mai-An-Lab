@@ -7,31 +7,36 @@ import 'package:crypto/crypto.dart';
 import 'apk.dart';
 import 'home.dart';
 
-/// The phone app's build the Mac is offering, and the watcher that picks up
-/// new builds on its own.
-///
-/// One APK at a time lives in `updates/current.apk`, a copy: rebuilding the
-/// Flutter app mid-download must not change the bytes under the phone. The
-/// phone sees the offer in every ping (version, size, SHA-256), downloads
-/// `/api/v1/app/apk`, checks the hash, and hands it to Android's installer,
-/// which also refuses anything not signed with the installed app's key.
-class AppUpdates {
-  AppUpdates(this.home, this.settings, {this.log, this.onChange}) {
-    dir.createSync(recursive: true);
+/// The Soulseek engine's package (SoulseekBridge.ENGINE_PACKAGE on the
+/// phone). An APK with this package goes in the engine slot, not the app's.
+const soulseekEnginePackage = 'com.maian.soulseek_engine';
+
+/// An engine APK the phone would refuse (unsigned, or not Mai-An's key).
+class EngineKeyError extends FormatException {
+  const EngineKeyError(super.message);
+}
+
+/// One APK on offer: the phone app, or the Soulseek engine that ships next
+/// to it. A copy in `updates/`, so a rebuild mid-download can't change the
+/// bytes under the phone.
+class OfferSlot {
+  OfferSlot(this.dir, this.name, this.path) {
     try {
-      final v = jsonDecode(_meta.readAsStringSync());
+      final v = jsonDecode(meta.readAsStringSync());
       if (v is Map<String, Object?> && apk.existsSync()) current = v;
     } catch (_) {}
   }
 
-  final MaiAnHome home;
-  final Settings settings;
-  final void Function(String)? log;
-  final void Function()? onChange;
+  final Directory dir;
 
-  Directory get dir => Directory('${home.root.path}/updates');
-  File get apk => File('${dir.path}/current.apk');
-  File get _meta => File('${dir.path}/current.json');
+  /// `current` (the app, the name older versions used) or `engine`.
+  final String name;
+
+  /// Where the phone downloads it.
+  final String path;
+
+  File get apk => File('${dir.path}/$name.apk');
+  File get meta => File('${dir.path}/$name.json');
 
   /// The offered build's metadata, or null.
   Map<String, Object?>? current;
@@ -40,22 +45,6 @@ class AppUpdates {
   /// (`downloading`, `installing`, `installed`, `failed`) and when.
   Map<String, Object?>? phoneStatus;
   int downloads = 0;
-
-  /// Where the watcher looks for `app-release.apk`; null = not watching.
-  String? get watchDir {
-    final d = settings.get('apk_watch_dir');
-    return d is String && d.isNotEmpty ? d : null;
-  }
-
-  bool get auto => settings.get('apk_auto') != false;
-
-  Timer? _timer;
-  String? _lastKey;
-
-  /// A build on this Mac is writing the APK and will offer it itself.
-  bool hold = false;
-  bool _busy = false;
-  String? watchError;
 
   /// The payload the phone sees in `/ping`.
   Map<String, Object?>? get offer {
@@ -68,49 +57,177 @@ class AppUpdates {
       'sha256': c['sha256'],
       'size': c['size'],
       'debuggable': c['debuggable'],
+      'signer': ?c['signer'],
       'published_at': c['published_at'],
       'notes': c['notes'] ?? '',
-      'path': '/api/v1/app/apk',
+      'path': path,
     };
   }
 
-  /// Offer [path] to the phone. Throws [FormatException] if it isn't an APK.
+  void _clear() {
+    for (final f in [apk, meta]) {
+      try {
+        f.deleteSync();
+      } catch (_) {}
+    }
+    current = null;
+    phoneStatus = null;
+  }
+
+  Map<String, Object?> toJson() => {
+    'current': current,
+    'phone': phoneStatus,
+    'downloads': downloads,
+  };
+
+  // The watcher's memory of what it saw last.
+  String? _lastKey, _pendingKey;
+}
+
+/// The phone app's build the Mac is offering, the Soulseek engine build that
+/// goes with it, and the watcher that picks up new builds of both on its own.
+///
+/// The phone sees each offer in every ping (version, size, SHA-256, signing
+/// key), downloads it, checks the hash, and hands it to Android's installer,
+/// which also refuses anything not signed with the installed app's key.
+class AppUpdates {
+  AppUpdates(this.home, this.settings, {this.log, this.onChange}) {
+    dir.createSync(recursive: true);
+    app = OfferSlot(dir, 'current', '/api/v1/app/apk');
+    engine = OfferSlot(dir, 'engine', '/api/v1/app/engine.apk');
+  }
+
+  final MaiAnHome home;
+  final Settings settings;
+  final void Function(String)? log;
+  final void Function()? onChange;
+
+  Directory get dir => Directory('${home.root.path}/updates');
+
+  late final OfferSlot app;
+
+  /// The Soulseek engine (a separate APK, see SOULSEEK_INVESTIGATION.md).
+  late final OfferSlot engine;
+
+  OfferSlot slot(String? target) => target == 'engine' ? engine : app;
+
+  // The app slot under the names the rest of the Mac has always used.
+  File get apk => app.apk;
+  Map<String, Object?>? get current => app.current;
+  Map<String, Object?>? get phoneStatus => app.phoneStatus;
+  int get downloads => app.downloads;
+  set downloads(int n) => app.downloads = n;
+  Map<String, Object?>? get offer => app.offer;
+
+  /// Where the watcher looks for `app-release.apk`; null = not watching.
+  String? get watchDir {
+    final d = settings.get('apk_watch_dir');
+    return d is String && d.isNotEmpty ? d : null;
+  }
+
+  /// Where the watcher looks for the engine's signed APK (searched a few
+  /// levels down: `dotnet publish` nests it under bin/Release/<tfm>/).
+  String? get engineWatchDir {
+    final d = settings.get('engine_watch_dir');
+    return d is String && d.isNotEmpty ? d : null;
+  }
+
+  bool get auto => settings.get('apk_auto') != false;
+
+  /// The key Mai-An's builds are signed with (remembered from the last one
+  /// offered), so an engine offered on its own is still checked against it.
+  String? get appSigner {
+    final s = app.current?['signer'] ?? settings.get('app_signer');
+    return s is String && s.isNotEmpty ? s : null;
+  }
+
+  Timer? _timer;
+
+  /// A build on this Mac is writing the APK and will offer it itself.
+  bool hold = false;
+  bool _busy = false;
+  String? watchError;
+  String? engineWatchError;
+
+  /// Offer [path] to the phone: in the engine slot if it's the Soulseek
+  /// engine, else as the app. Throws [FormatException] if it isn't an APK,
+  /// or is an engine the phone would refuse.
   Future<Map<String, Object?>> publish(
     String path, {
     String source = 'manual',
     String? notes,
   }) async {
     final info = ApkInfo.read(path);
-    // The notes written for "the next build" go with this one.
-    notes ??= draftNotes;
+    final isEngine = info.package == soulseekEnginePackage;
+    if (isEngine) _checkEngineKey(info);
+    final s = isEngine ? engine : app;
+    // The notes written for "the next build" go with the app's build.
+    notes ??= isEngine ? '' : draftNotes;
     final tmp = File('${dir.path}/incoming.apk.tmp');
     await File(path).copy(tmp.path);
     final digest = await sha256.bind(tmp.openRead()).first;
-    tmp.renameSync(apk.path);
+    tmp.renameSync(s.apk.path);
     final meta = <String, Object?>{
       'package': info.package,
       'version_code': info.versionCode,
       'version_name': info.versionName,
       'debuggable': info.debuggable,
       'min_sdk': info.minSdk,
+      'signer': info.signer,
       'sha256': '$digest',
-      'size': apk.lengthSync(),
+      'size': s.apk.lengthSync(),
       'source': source,
       'file_name': path.split('/').last,
       'published_at': DateTime.now().millisecondsSinceEpoch,
       'notes': notes.trim(),
+      'target': isEngine ? 'engine' : 'app',
     };
-    atomicWrite(_meta, jsonEncode(meta));
-    settings.set('update_notes_draft', '');
-    current = meta;
-    phoneStatus = null;
-    downloads = 0;
-    log?.call(
-      'Offering app ${info.label}${info.debuggable ? ' (debug build)' : ''} '
-      'to the phone',
-    );
+    atomicWrite(s.meta, jsonEncode(meta));
+    s
+      ..current = meta
+      ..phoneStatus = null
+      ..downloads = 0;
+    if (isEngine) {
+      log?.call('Offering Soulseek engine ${info.label} to the phone');
+    } else {
+      settings.set('update_notes_draft', '');
+      if (info.signer != null) settings.set('app_signer', info.signer);
+      log?.call(
+        'Offering app ${info.label}${info.debuggable ? ' (debug build)' : ''} '
+        'to the phone',
+      );
+      final e = engine.current?['signer'];
+      if (info.signer != null && e is String && e != info.signer) {
+        log?.call(
+          'The offered Soulseek engine is signed with a different key than '
+          'this build: the phone won\'t trust it. Rebuild the engine.',
+        );
+      }
+    }
     onChange?.call();
     return meta;
+  }
+
+  /// The phone only binds to an engine signed with Mai-An's key, so an
+  /// engine signed with any other key (the .NET SDK's own debug keystore,
+  /// say) would install and then be refused. Stop it here instead.
+  void _checkEngineKey(ApkInfo info) {
+    final mine = info.signer;
+    if (mine == null) {
+      throw const EngineKeyError(
+        'The Soulseek engine APK has no v2/v3 signature. Use the signed '
+        'output (…-Signed.apk), signed with ~/.android/debug.keystore.',
+      );
+    }
+    final want = appSigner;
+    if (want != null && want != mine) {
+      throw EngineKeyError(
+        'The Soulseek engine is signed with a different key than Mai An '
+        '(${mine.substring(0, 12)}… vs ${want.substring(0, 12)}…), so the '
+        'phone would refuse it. Sign it with ~/.android/debug.keystore '
+        '(AndroidSigningKeyStore in the .csproj).',
+      );
+    }
   }
 
   /// "What's new" for the next build offered (written on the page before
@@ -124,47 +241,56 @@ class AppUpdates {
 
   /// Change the offered build's notes; the phone sees them in its next ping.
   void setNotes(String text) {
-    final c = current;
+    final c = app.current;
     if (c == null) throw const FormatException('No app update on offer');
     c['notes'] = _clip(text).trim();
-    atomicWrite(_meta, jsonEncode(c));
+    atomicWrite(app.meta, jsonEncode(c));
     onChange?.call();
   }
 
   static String _clip(String s) => s.length > 4000 ? s.substring(0, 4000) : s;
 
-  void withdraw() {
-    for (final f in [apk, _meta]) {
-      try {
-        f.deleteSync();
-      } catch (_) {}
-    }
-    current = null;
-    phoneStatus = null;
-    log?.call('App update withdrawn');
+  void withdraw({String? target}) {
+    final s = slot(target);
+    s._clear();
+    log?.call(
+      s == engine ? 'Soulseek engine update withdrawn' : 'App update withdrawn',
+    );
     onChange?.call();
   }
 
-  void setPhoneStatus(Map<String, Object?> s) {
-    phoneStatus = {...s, 'at': DateTime.now().millisecondsSinceEpoch};
+  void setPhoneStatus(Map<String, Object?> st, {String? target}) {
+    slot(target).phoneStatus = {
+      ...st,
+      'at': DateTime.now().millisecondsSinceEpoch,
+    };
     onChange?.call();
   }
 
-  // ── watching a build folder ───────────────────────────────────────────────
+  // ── watching the build folders ────────────────────────────────────────────
 
   void setWatchDir(String? d) {
     // '' rather than removed: "never watch" must survive the launcher's
     // default on the next start.
     settings.set('apk_watch_dir', d ?? '');
-    _lastKey = null;
+    app._lastKey = null;
     watchError = null;
+    onChange?.call();
+    unawaited(poll());
+  }
+
+  void setEngineWatchDir(String? d) {
+    settings.set('engine_watch_dir', d ?? '');
+    engine._lastKey = null;
+    engineWatchError = null;
     onChange?.call();
     unawaited(poll());
   }
 
   void setAuto(bool v) {
     settings.set('apk_auto', v);
-    _lastKey = null;
+    app._lastKey = null;
+    engine._lastKey = null;
     onChange?.call();
     unawaited(poll());
   }
@@ -179,27 +305,48 @@ class AppUpdates {
     _timer = null;
   }
 
-  /// The newest build in the watched folder, if auto-publish is on and it
-  /// differs from what is offered. A file still being written (its size or
-  /// time changed since the last poll) waits for the next one.
+  /// The newest builds in the watched folders, if auto-publish is on and
+  /// they differ from what is offered. A file still being written (its size
+  /// or time changed since the last poll) waits for the next one.
   Future<void> poll() async {
-    final d = watchDir;
-    if (_busy || hold || d == null || !auto) return;
-    final f = File('$d/app-release.apk');
-    if (!f.existsSync()) return;
+    if (_busy || !auto) return;
     _busy = true;
     try {
+      final d = watchDir;
+      if (d != null && !hold) {
+        final f = File('$d/app-release.apk');
+        if (f.existsSync()) {
+          final r = await _pollSlot(app, f, 'build folder');
+          if (r != null) watchError = r.isEmpty ? null : r;
+        }
+      }
+      final e = engineWatchDir;
+      if (e != null) {
+        final f = newestEngineApk(e);
+        if (f != null) {
+          final r = await _pollSlot(engine, f, 'engine build folder');
+          if (r != null) engineWatchError = r.isEmpty ? null : r;
+        }
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// Null when nothing went wrong ('' clears an earlier error).
+  Future<String?> _pollSlot(OfferSlot s, File f, String source) async {
+    try {
       final st = f.statSync();
-      final key = '${st.modified.millisecondsSinceEpoch}:${st.size}';
-      if (key == _lastKey) return;
-      final settled = _pendingKey == key;
-      _pendingKey = key;
-      if (!settled) return;
-      _lastKey = key;
+      final key = '${f.path}:${st.modified.millisecondsSinceEpoch}:${st.size}';
+      if (key == s._lastKey) return null;
+      final settled = s._pendingKey == key;
+      s._pendingKey = key;
+      if (!settled) return null;
+      s._lastKey = key;
       final digest = '${await sha256.bind(f.openRead()).first}';
-      if (digest == current?['sha256']) return;
+      if (digest == s.current?['sha256']) return null;
       final info = ApkInfo.read(f.path);
-      final cur = current;
+      final cur = s.current;
       if (cur != null &&
           cur['package'] == info.package &&
           (cur['version_code'] as int? ?? 0) > info.versionCode) {
@@ -207,20 +354,65 @@ class AppUpdates {
           'New build ${info.label} is older than the offered '
           '${cur['version_name']} (${cur['version_code']}): not offered',
         );
-        return;
+        return null;
       }
-      await publish(f.path, source: 'build folder');
-      watchError = null;
+      await publish(f.path, source: source);
+      return '';
     } catch (e) {
-      watchError = '$e';
       log?.call('Could not read the new build: $e');
       onChange?.call();
-    } finally {
-      _busy = false;
+      return e is FormatException ? e.message : '$e';
+    }
+  }
+}
+
+/// The engine's signed APK under [dir] (a few levels down), newest first:
+/// `<package>-Signed.apk`, as `dotnet build`/`publish` names it, or
+/// `engine-release.apk`.
+File? newestEngineApk(String dir) {
+  File? best;
+  DateTime? when;
+  void walk(Directory d, int depth) {
+    final List<FileSystemEntity> list;
+    try {
+      list = d.listSync(followLinks: false);
+    } catch (_) {
+      return;
+    }
+    for (final e in list) {
+      final name = e.path.split('/').last;
+      if (e is Directory && depth < 4 && name != 'obj' && name[0] != '.') {
+        walk(e, depth + 1);
+      } else if (e is File &&
+          (name == '$soulseekEnginePackage-Signed.apk' ||
+              name == 'engine-release.apk')) {
+        final m = e.statSync().modified;
+        if (when == null || m.isAfter(when!)) {
+          best = e;
+          when = m;
+        }
+      }
     }
   }
 
-  String? _pendingKey;
+  walk(Directory(dir), 0);
+  return best;
+}
+
+/// The engine project next to this checkout, if there is one:
+/// `../soulseek_engine`.
+String? guessEngineDir(String fromDir) {
+  var d = Directory(fromDir).absolute;
+  for (var i = 0; i < 6; i++) {
+    if (Directory('${d.path}/mai_an_flutter').existsSync()) {
+      final cand = Directory('${d.path}/soulseek_engine');
+      return cand.existsSync() ? cand.path : null;
+    }
+    final up = d.parent;
+    if (up.path == d.path) break;
+    d = up;
+  }
+  return null;
 }
 
 /// The Flutter app's release output next to this checkout, if there is one:

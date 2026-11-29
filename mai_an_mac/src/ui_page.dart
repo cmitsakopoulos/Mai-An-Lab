@@ -309,6 +309,17 @@ li.open{display:block}
           <div class="btns"><button class="ghost" id="watchPick">Folder…</button>
             <label class="switch"><input type="checkbox" id="auto"><span></span></label></div>
         </div>
+        <div style="margin-top:4px;padding-top:12px;border-top:1px solid var(--line)">
+          <div class="row"><div><div class="small strong">Soulseek engine</div>
+            <div class="tiny mute">Ships with the app: the phone installs it in the same update.</div></div>
+            <div class="btns" id="engRight"></div></div>
+          <div id="engBody"></div>
+          <div class="opt" style="margin-top:8px">
+            <div style="min-width:0"><div class="small strong">Engine build folder</div>
+              <div class="tiny mute" id="engWatchText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div></div>
+            <div class="btns"><button class="ghost" id="engWatchPick">Folder…</button></div>
+          </div>
+        </div>
       </section>
     <section class="card wide">
       <div class="head"><div class="ico" style="background:color-mix(in srgb,var(--bad) 13%,transparent);color:var(--bad)">
@@ -406,6 +417,7 @@ function render(s) {
 
   renderPhone(s, live);
   renderUpdate(s, live);
+  renderEngine(s, live);
   renderBuild(s);
   renderServices(s);
   renderOffload(s);
@@ -526,6 +538,7 @@ function renderPhone(s, live) {
         el('div', {class: 'small mute'}, via + ' · seen ' + ago(live.ago)))));
     p.append(el('dl', {class: 'kv'},
       el('dt', {}, 'Mai An'), el('dd', {}, live.app_version ? live.app_version.replace('+', ' (') + ')' : 'version unknown (older app)'),
+      live.engine_version ? el('dt', {}, 'Soulseek engine') : null, live.engine_version ? el('dd', {}, live.engine_version.replace('+', ' (') + ')') : null,
       el('dt', {}, 'Mac address'), el('dd', {class: 'mono'}, addr)));
     r.append(el('button', {class: 'ghost danger', onclick: () => confirm('Unpair every phone? They will need a new PIN to reconnect.') && post('/api/unpair')}, 'Unpair'));
   } else {
@@ -587,6 +600,42 @@ function renderUpdate(s, live) {
   r.append(el('button', {class: 'ghost', onclick: () => post('/api/update/reveal')}, 'Show'),
     el('button', {class: 'ghost', onclick: chooseApk}, 'Replace…'),
     el('button', {class: 'ghost danger', onclick: () => post('/api/update/withdraw')}, 'Withdraw'));
+}
+
+function renderEngine(s, live) {
+  const e = s.engine_update, b = $('engBody'), r = $('engRight');
+  b.replaceChildren(); r.replaceChildren();
+  $('engWatchText').textContent = e.watch_error ? 'Could not offer the last engine build: ' + e.watch_error
+    : e.watch_dir ? (s.update.auto ? 'Watching ' : 'Paused · ') + e.watch_dir + ' for com.maian.soulseek_engine-Signed.apk'
+    : 'Choose the engine project: its signed APK is offered after each build';
+  const c = e.current;
+  const onPhone = live && live.engine_version;
+  if (!c) {
+    b.append(el('div', {class: 'tiny mute', style: 'padding:6px 0 0'}, 'No engine build on offer.' + (onPhone ? ' The phone runs ' + live.engine_version.replace('+', ' (') + ').' : '') + ' Drop its APK on this page or watch its folder.'));
+    return;
+  }
+  const st = (e.phone && e.phone.state) || '';
+  const offered = c.version_name + '+' + c.version_code;
+  const installed = st === 'installed' || (onPhone && live.engine_version === offered);
+  let note = 'Offered with the app: the phone installs it in the same update.';
+  if (installed) note = (e.phone && e.phone.device || 'The phone') + ' runs this engine.';
+  else if (st === 'failed') note = 'Install failed: ' + (e.phone.error || 'unknown error');
+  else if (st === 'declined') note = 'Declined on the phone.';
+  else if (st === 'installing') note = 'Waiting for the install to be confirmed on the phone.';
+  else if (st === 'downloading' || st === 'downloaded') note = 'The phone is downloading it.';
+  const keyOk = !e.app_signer || !c.signer || e.app_signer === c.signer;
+  if (!keyOk) note = 'Signed with a different key than the app: the phone will refuse it. Rebuild the engine with ~/.android/debug.keystore.';
+  b.append(el('div', {class: 'row', style: 'margin-top:8px;justify-content:flex-start;gap:8px'},
+    el('span', {class: 'strong'}, c.version_name), el('span', {class: 'mute small'}, 'build ' + c.version_code),
+    installed ? el('span', {class: 'badge ok'}, 'Installed') : el('span', {class: 'badge warn'}, 'Offered'),
+    el('span', {class: 'badge'}, size(c.size))));
+  b.append(el('div', {class: 'small ' + (st === 'failed' || !keyOk ? 'warnline' : 'mute'), style: 'margin-top:4px'}, note));
+  b.append(el('dl', {class: 'kv'},
+    el('dt', {}, 'From'), el('dd', {}, (c.file_name || 'APK') + ' · ' + c.source + ' · ' + ago(sinceMs(c.published_at))),
+    onPhone ? el('dt', {}, 'On the phone') : null, onPhone ? el('dd', {}, live.engine_version.replace('+', ' (') + ')') : null,
+    el('dt', {}, 'Signing key'), el('dd', {class: 'mono', title: c.signer || ''}, c.signer ? c.signer.slice(0, 16) + '…' : 'unsigned')));
+  r.append(el('button', {class: 'ghost', onclick: () => post('/api/update/reveal', {target: 'engine'})}, 'Show'),
+    el('button', {class: 'ghost danger', onclick: () => post('/api/update/withdraw', {target: 'engine'})}, 'Withdraw'));
 }
 
 const clock = ms => { const t = Math.max(0, Math.round(ms / 1000)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
@@ -772,6 +821,7 @@ $('notify').addEventListener('change', e => post('/api/notify', {on: e.target.ch
 $('login').addEventListener('change', e => post('/api/login-item', {on: e.target.checked}));
 $('auto').addEventListener('change', e => post('/api/update/auto', {on: e.target.checked}));
 $('watchPick').addEventListener('click', () => post('/api/update/watch-dir'));
+$('engWatchPick').addEventListener('click', () => post('/api/update/engine-watch-dir'));
 $('buildPick').addEventListener('click', () => post('/api/build/project'));
 $('optArm').addEventListener('change', e => post('/api/build/option', {name: 'arm64', on: e.target.checked}));
 $('optBump').addEventListener('change', e => post('/api/build/option', {name: 'bump', on: e.target.checked}));
@@ -783,20 +833,22 @@ $('quit').addEventListener('click', async () => {
 });
 async function chooseApk() {
   const r = await post('/api/update/choose');
-  if (r.update) toast('Offering ' + r.update.version_name + ' (' + r.update.version_code + ') to the phone');
+  if (r.update) toast(offeredText(r.update));
 }
+const offeredText = u => 'Offering ' + (u.target === 'engine' ? 'Soulseek engine ' : '') + u.version_name + ' (' + u.version_code + ') to the phone';
 
 const AUDIO = /\.(flac|mp3|m4a|aac|alac|wav|aiff?|ogg|opus|wv|ape)$/i;
 async function handleFiles(files) {
   files = [...files].filter(f => f.size > 0);
   const apks = files.filter(f => /\.apk$/i.test(f.name));
   const audio = files.filter(f => AUDIO.test(f.name));
-  if (apks.length) {
-    showTab('app');
-    toast('Reading ' + apks[0].name + '…');
-    const r = await fetch('/api/update/upload?name=' + encodeURIComponent(apks[0].name), {method: 'POST', headers: H, body: apks[0]});
+  if (apks.length) showTab('app');
+  // The app and its engine can be dropped together.
+  for (const apk of apks.slice(0, 2)) {
+    toast('Reading ' + apk.name + '…');
+    const r = await fetch('/api/update/upload?name=' + encodeURIComponent(apk.name), {method: 'POST', headers: H, body: apk});
     const j = await r.json().catch(() => ({}));
-    toast(j.update ? 'Offering ' + j.update.version_name + ' (' + j.update.version_code + ') to the phone' : (j.error || 'Could not read the APK'));
+    toast(j.update ? offeredText(j.update) : (j.error || 'Could not read the APK'));
   }
   if (!audio.length) { if (!apks.length && files.length) toast('Not audio or an APK'); return; }
   showTab('music');

@@ -124,8 +124,41 @@ Uint8List axml({
       .toBytes();
 }
 
+/// An APK Signing Block whose v2 entry names [cert] as the signer.
+Uint8List sigBlock(List<int> cert) {
+  Uint8List lp(List<int> b) {
+    final h = ByteData(4)..setUint32(0, b.length, Endian.little);
+    return (BytesBuilder()
+          ..add(h.buffer.asUint8List())
+          ..add(b))
+        .toBytes();
+  }
+
+  final signed = BytesBuilder()
+    ..add(lp(const []))
+    ..add(lp(lp(cert)));
+  final value = lp(lp(lp(signed.toBytes())));
+  final pair = ByteData(12)
+    ..setUint64(0, 4 + value.length, Endian.little)
+    ..setUint32(8, 0x7109871a, Endian.little);
+  final pairs =
+      (BytesBuilder()
+            ..add(pair.buffer.asUint8List())
+            ..add(value))
+          .toBytes();
+  final size = pairs.length + 24;
+  final head = ByteData(8)..setUint64(0, size, Endian.little);
+  final tail = ByteData(8)..setUint64(0, size, Endian.little);
+  return (BytesBuilder()
+        ..add(head.buffer.asUint8List())
+        ..add(pairs)
+        ..add(tail.buffer.asUint8List())
+        ..add(ascii.encode('APK Sig Block 42')))
+      .toBytes();
+}
+
 /// A zip of [files], the manifest deflated as in a real APK.
-Uint8List zip(Map<String, List<int>> files) {
+Uint8List zip(Map<String, List<int>> files, {List<int>? signedBy}) {
   final out = BytesBuilder();
   final central = BytesBuilder();
   for (final MapEntry(key: name, value: raw) in files.entries) {
@@ -153,6 +186,7 @@ Uint8List zip(Map<String, List<int>> files) {
       ..add(ch.buffer.asUint8List())
       ..add(n);
   }
+  if (signedBy != null) out.add(sigBlock(signedBy));
   final cdOff = out.length;
   final cd = central.toBytes();
   out.add(cd);
@@ -173,6 +207,7 @@ File writeApk(
   String name = '0.4.0',
   bool debug = false,
   String filler = 'classes',
+  String? signedBy,
 }) => File(path)
   ..parent.createSync(recursive: true)
   ..writeAsBytesSync(
@@ -184,8 +219,11 @@ File writeApk(
         debuggable: debug,
       ),
       'classes.dex': utf8.encode(filler * 500),
-    }),
+    }, signedBy: signedBy == null ? null : utf8.encode(signedBy)),
   );
+
+const enginePkg = 'com.maian.soulseek_engine';
+String keyOf(String cert) => '${sha256.convert(utf8.encode(cert))}';
 
 // ── harness ─────────────────────────────────────────────────────────────────
 
@@ -508,6 +546,147 @@ void main() {
         (s['log'] as List).map((l) => (l as Map)['text']),
         contains(contains('Offering app')),
       );
+    });
+  });
+
+  group('Soulseek engine', () {
+    test('the signing key is read from the v2 block', () {
+      final f = writeApk('${tmp.path}/s.apk', signedBy: 'mai-an key');
+      expect(ApkInfo.read(f.path).signer, keyOf('mai-an key'));
+      expect(ApkInfo.read(writeApk('${tmp.path}/u.apk').path).signer, isNull);
+    });
+
+    test('offered next to the app, downloaded and reported apart', () async {
+      await srv.updates.publish(
+        writeApk('${tmp.path}/app.apk', code: 10, signedBy: 'k').path,
+      );
+      final e = writeApk(
+        '${tmp.path}/engine.apk',
+        package: enginePkg,
+        code: 3,
+        name: '1.0.0',
+        signedBy: 'k',
+      );
+      final meta = await srv.updates.publish(e.path);
+      expect(meta['target'], 'engine');
+      // The app's offer is untouched.
+      expect(srv.updates.offer?['version_code'], 10);
+
+      final token = await pair();
+      var r = await call('GET', '$base/api/v1/ping', token: token);
+      final offer = j(r.bytes)['engine_update']! as Map<String, Object?>;
+      expect(offer['package'], enginePkg);
+      expect(offer['signer'], keyOf('k'));
+      expect(offer['path'], '/api/v1/app/engine.apk');
+      expect((j(r.bytes)['app_update'] as Map)['version_code'], 10);
+
+      r = await call('GET', '$base${offer['path']}', token: token);
+      expect('${sha256.convert(r.bytes)}', offer['sha256']);
+      expect(srv.updates.engine.phoneStatus?['state'], 'downloading');
+      expect(srv.updates.phoneStatus, isNull);
+
+      notes.clear();
+      await call(
+        'POST',
+        '$base/api/v1/app/status',
+        token: token,
+        json: {'state': 'installed', 'target': 'engine'},
+      );
+      expect(srv.updates.engine.phoneStatus?['state'], 'installed');
+      expect(srv.updates.phoneStatus, isNull);
+      expect(notes.single, contains('Soulseek engine'));
+
+      final s = await srv.snapshot();
+      expect((s['engine_update'] as Map)['current'], isNotNull);
+
+      srv.updates.withdraw(target: 'engine');
+      r = await call('GET', '$base/api/v1/ping', token: token);
+      expect(j(r.bytes).containsKey('engine_update'), isFalse);
+      expect(j(r.bytes).containsKey('app_update'), isTrue);
+    });
+
+    test('an engine not signed with the app\'s key is refused', () async {
+      await srv.updates.publish(
+        writeApk('${tmp.path}/app.apk', signedBy: 'mai-an').path,
+      );
+      final other = writeApk(
+        '${tmp.path}/e1.apk',
+        package: enginePkg,
+        signedBy: 'dotnet default',
+      );
+      expect(
+        () => srv.updates.publish(other.path),
+        throwsA(isA<FormatException>()),
+      );
+      final unsigned = writeApk('${tmp.path}/e2.apk', package: enginePkg);
+      expect(
+        () => srv.updates.publish(unsigned.path),
+        throwsA(isA<FormatException>()),
+      );
+      expect(srv.updates.engine.current, isNull);
+      // The app's key is remembered once the app's offer is gone.
+      srv.updates.withdraw();
+      expect(
+        () => srv.updates.publish(other.path),
+        throwsA(isA<FormatException>()),
+      );
+      // The page says why, not "not an Android app".
+      final r = await call(
+        'POST',
+        '$uiBase/api/update/upload?name=engine.apk',
+        headers: const {'x-maian': '1'},
+        body: other.readAsBytesSync(),
+      );
+      expect(r.status, 400);
+      expect(j(r.bytes)['error'], startsWith('The Soulseek engine'));
+    });
+
+    test(
+      'the phone reporting the offered engine counts as installed',
+      () async {
+        await srv.updates.publish(
+          writeApk(
+            '${tmp.path}/e.apk',
+            package: enginePkg,
+            code: 4,
+            name: '1.1.0',
+            signedBy: 'k',
+          ).path,
+        );
+        final token = await pair();
+        srv.updates.setPhoneStatus({'state': 'installing'}, target: 'engine');
+        await call(
+          'GET',
+          '$base/api/v1/ping',
+          token: token,
+          headers: {'x-device-name': 'Pixel 8', 'x-engine-version': '1.1.0+4'},
+        );
+        expect(srv.updates.engine.phoneStatus?['state'], 'installed');
+        final c = ((await srv.snapshot())['clients'] as List).first as Map;
+        expect(c['engine_version'], '1.1.0+4');
+      },
+    );
+
+    test('the watcher finds the signed engine APK under its project', () async {
+      final dir = '${tmp.path}/soulseek_engine';
+      srv.updates.stop();
+      srv.updates.setEngineWatchDir(dir);
+      writeApk(
+        '$dir/bin/Release/net9.0-android/$enginePkg.apk',
+        package: enginePkg,
+        code: 1,
+      );
+      writeApk(
+        '$dir/bin/Release/net9.0-android/$enginePkg-Signed.apk',
+        package: enginePkg,
+        code: 2,
+        signedBy: 'k',
+      );
+      await srv.updates.poll();
+      expect(srv.updates.engine.current, isNull);
+      await srv.updates.poll();
+      expect(srv.updates.engine.offer?['version_code'], 2);
+      expect(srv.updates.current, isNull);
     });
   });
 
