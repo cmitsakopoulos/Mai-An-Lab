@@ -1,0 +1,98 @@
+# Soulseek engine contract (API version 1)
+
+What the engine APK (`com.maian.soulseek_engine`) must provide so Mai-An can drive it. Mai-An's side is built: `SoulseekEngineLink.kt` (binder client), `lib/soulseek/soulseek_native_engine.dart` (Dart engine), and the AIDL files below. The plan and the reasons are in `SOULSEEK_INVESTIGATION.md` §6.
+
+## 1. Files to share
+
+Compile these two files into the engine unchanged:
+
+- `packages/maian_native/android/src/main/aidl/com/maian/soulseek_engine/api/ISoulseekEngine.aidl`
+- `packages/maian_native/android/src/main/aidl/com/maian/soulseek_engine/api/ISoulseekEngineCallback.aidl`
+
+.NET for Android builds them with the `AndroidInterfaceDescription` build action. Any change to them needs a new API version on both sides (`SoulseekEngineLink.API_VERSION`, `NativeSoulseekEngine.apiVersion`, and the engine's `apiVersion()`).
+
+## 2. Manifest
+
+```xml
+<permission
+    android:name="com.maian.soulseek_engine.permission.BIND_ENGINE"
+    android:protectionLevel="signature" />
+
+<application>
+  <service
+      android:name=".EngineService"
+      android:exported="true"
+      android:permission="com.maian.soulseek_engine.permission.BIND_ENGINE"
+      android:foregroundServiceType="dataSync">
+    <intent-filter>
+      <action android:name="com.maian.soulseek_engine.BIND_ENGINE" />
+    </intent-filter>
+  </service>
+</application>
+```
+
+Mai-An declares the same permission and uses it, so the install order doesn't matter. An APK signed with another key can't declare it: Android refuses that install.
+
+Sign the engine with Mai-An's key (`~/.android/debug.keystore` during development). Otherwise:
+- Android refuses the install, because both apps declare the same permission.
+- Mai-An's `engineIdentity` check fails.
+- The Mac companion won't offer the build (see `mai_an_mac/README.md`).
+
+## 3. Mai-An's checks before it calls anything
+
+In order:
+1. The engine package is installed and signed with Mai-An's key.
+2. Mai-An binds by explicit package, and checks the signature again once connected.
+3. `apiVersion()` must equal 1. Otherwise Mai-An unbinds and asks the user to update both apps from the Mac.
+4. `attach(callback)`.
+
+Only after Mai-An's own gates have passed (VPN, notifications, account, port) does it call `connect`.
+
+## 4. What each call must do
+
+| Call | Engine behaviour |
+|---|---|
+| `apiVersion()` | Return `1`. |
+| `attach(cb)` | Keep `cb`, replacing any earlier one. `cb.asBinder().linkToDeath(...)`: when Mai-An dies, **disconnect at once** (no draining). Also check `Binder.getCallingUid()` is signed with the same key (`checkSignatures`). |
+| `connect(user, pass, port, networkId)` | Blocks until logged in. Find the `Network` whose `getNetworkHandle()` string is `networkId`. Refuse unless **the engine's own** default network is that VPN. `bindProcessToNetwork` it, listen on `port`, log in. Return `null`/`""` on success, else a short reason Mai-An shows the user. A `disconnect()` that arrives during the login must abort it. |
+| `disconnect()` | Log out, close every peer connection, end every search (`onSearchDone`) and download (`onTransfer` with `cancelled`). Safe to call twice. Don't call `onEnded`. |
+| `setDraining(on)` | While on: once no transfer is moving bytes, disconnect and call `onEnded("drained", null)`. |
+| `search(id, q)` | `onSearchResponse(id, json)` per peer, then `onSearchDone(id, null)` when the search window closes, or `onSearchDone(id, reason)` on failure. |
+| `cancelSearch(id)` | Stop it. No further callbacks for `id`. |
+| `download(id, user, filename, size)` | `onTransfer(id, json)` on each state change, and for byte progress (Mai-An redraws at most 4×/s), until a final state. Write only under the engine's download folder, using the `SoulseekFile.safeRelativePath` rules. |
+| `cancelDownload(id)` | Stop it. A final `cancelled` update is optional. |
+
+The engine must also hold the line by itself (see `soulseek_engine.dart`). It watches its own default network and, the moment it stops being the bound VPN, disconnects and calls `onEnded("network", why)`. If the server drops or kicks it, it calls `onEnded("kicked", why)`. It never reconnects on its own.
+
+## 5. JSON
+
+Search response (`onSearchResponse`):
+
+```json
+{"username": "peer", "hasFreeUploadSlot": true, "uploadSpeed": 2048, "queueLength": 0,
+ "files": [{"filename": "@@music\\Artist\\Album\\01 - Title.flac", "size": 31457280,
+            "bitRate": null, "bitDepth": 16, "sampleRate": 44100, "length": 215, "isVbr": false}]}
+```
+
+`filename` is the peer's virtual path exactly as received (backslashes). `uploadSpeed` is in bytes/s. Keep one callback under ~500 KB: a binder transaction is capped at 1 MB. Split a huge share into several responses with the same `username`.
+
+Transfer update (`onTransfer`):
+
+```json
+{"state": "transferring", "bytes": 1048576, "queuePosition": null, "message": null, "localPath": null}
+```
+
+`state` is one of `requested`, `queuedRemotely`, `transferring`, `completed`, `failed`, `cancelled`. Set `localPath` on `completed`, and `message` on `failed`.
+
+`onEnded` reasons: `network`, `kicked`, `drained`. Mai-An adds `died` itself when the binder dies.
+
+## 6. Mai-An's side, for reference
+
+- `SoulseekEngineLink.kt`:
+  - binds with a 10 s timeout, by explicit package;
+  - runs calls off the main thread, and the login on its own thread;
+  - accepts callbacks only from the engine's UID;
+  - on any break (`onServiceDisconnected`, `onBindingDied`, binder death) tells Dart `ended/died` and unbinds, with no automatic rebind;
+  - when Mai-An's Dart detaches, tells the engine to disconnect and unbinds.
+- `NativeSoulseekEngine`: one instance per session. It binds in `connect` and unbinds in `disconnect` or on `ended`, so the engine process doesn't outlive the session.
+- Tests: `test/soulseek_native_engine_test.dart`, which runs the session end to end over a scripted wire.

@@ -23,10 +23,10 @@ Color searchRowAccent(
 };
 
 IconData searchTypeIcon(String mediaType) => switch (mediaType) {
-  'artist' => Icons.person_rounded,
-  'album' => Icons.album_rounded,
-  'track' => Icons.music_note_rounded,
-  _ => Icons.music_note_rounded,
+  'artist' => CategoryIcons.artist,
+  'album' => CategoryIcons.album,
+  'track' => CategoryIcons.track,
+  _ => CategoryIcons.track,
 };
 
 /// `search.py` `ConnectionSignal`: 4 bars with heights 4, 7, 10, 13.
@@ -63,22 +63,27 @@ class ConnectionSignal extends StatelessWidget {
   }
 }
 
-/// Compact Qobuz / Deezer segmented source selector (`_source_bar`).
+/// Compact segmented source selector (`_source_bar`): Qobuz / Deezer, plus
+/// Soulseek once it is turned on.
 class SourceSegmentedBar extends StatelessWidget {
   const SourceSegmentedBar({
     super.key,
     required this.selected,
     required this.onChanged,
+    this.sources = const ['qobuz', 'deezer'],
   });
 
   final String selected;
   final ValueChanged<String> onChanged;
+  final List<String> sources;
 
   @override
   Widget build(BuildContext context) {
-    const items = [('qobuz', 'Qobuz'), ('deezer', 'Deezer')];
-    return Container(
-      width: 184,
+    final items = [for (final s in sources) (s, sourceDisplayName(s))];
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOut,
+      width: 92.0 * items.length,
       height: 36,
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
@@ -973,7 +978,7 @@ class _UnifiedAlbumShelfState extends State<UnifiedAlbumShelf> {
         SearchSectionHeader(
           title: 'Albums & EPs',
           count: widget.totalCount,
-          icon: Icons.album_rounded,
+          icon: CategoryIcons.album,
           onSeeAll: widget.onSeeAll,
           onScrollLeft: shown.length > 3 ? () => _nudge(-260) : null,
           onScrollRight: shown.length > 3 ? () => _nudge(260) : null,
@@ -1157,7 +1162,7 @@ class _UnifiedArtistShelfState extends State<UnifiedArtistShelf> {
         SearchSectionHeader(
           title: 'Artists',
           count: widget.totalCount,
-          icon: Icons.person_rounded,
+          icon: CategoryIcons.artist,
           onSeeAll: widget.onSeeAll,
           onScrollLeft: shown.length > 3 ? () => _nudge(-260) : null,
           onScrollRight: shown.length > 3 ? () => _nudge(260) : null,
@@ -1456,7 +1461,7 @@ class SearchResultRow extends StatelessWidget {
                 ),
               ),
               if (!selectionMode) ...[
-                if (mType == 'track')
+                if (mType == 'track' && item['previewable'] != false)
                   IconButton(
                     icon: previewState == 'loading'
                         ? SizedBox(

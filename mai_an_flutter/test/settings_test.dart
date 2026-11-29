@@ -461,7 +461,9 @@ void main() {
     testWidgets(
       'Authentication saves Qobuz and Deezer credentials independently',
       (tester) async {
-        await pumpSettings(tester, initial: SettingsPage.account, height: 1400);
+        // Tall enough that the Qobuz rows stay built while the test
+        // scrolls to Deezer (Soulseek sits below it).
+        await pumpSettings(tester, initial: SettingsPage.account, height: 2400);
         expect(find.text('QOBUZ ACCOUNT'), findsOneWidget);
         SettingsTile row(String t) =>
             tester.widget<SettingsTile>(find.widgetWithText(SettingsTile, t));

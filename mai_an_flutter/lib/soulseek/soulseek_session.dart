@@ -1,0 +1,829 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../sources/source_config.dart';
+import 'soulseek_engine.dart';
+import 'soulseek_models.dart';
+import 'soulseek_platform.dart';
+
+/// docs/SOULSEEK_INVESTIGATION.md §3: Offline → Connecting → Online →
+/// Draining → Offline.
+enum SoulseekPhase { offline, connecting, online, draining }
+
+/// Why going online was refused.
+enum SoulseekBlock {
+  disabled,
+  engineMissing,
+  engineUntrusted,
+  credentials,
+  port,
+  notifications,
+  noVpn,
+  cooldown,
+  loginFailed,
+  vpnChangedWhileConnecting,
+}
+
+/// Why a session ended.
+enum OfflineReason {
+  user,
+  vpnLost,
+  vpnChanged,
+  appClosed,
+  drained,
+  notifications,
+  engine,
+  error,
+}
+
+class SoulseekBlockedException implements Exception {
+  SoulseekBlockedException(this.block, this.message);
+  final SoulseekBlock block;
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// The policy half of the Soulseek feature. The engine only moves bytes;
+/// this decides when it may, and keeps the user told:
+///
+/// - D3 fail-closed VPN: online only while this app's default network is a
+///   VPN, and only that exact VPN network. A drop, or the VPN coming back
+///   as a new network, ends the session; nothing reconnects by itself.
+/// - D4 visibility: no session unless notifications can be seen; an
+///   ongoing card the whole time, an alert on every state change.
+/// - D5 no linger: leaving the app ends the session at once, or as soon as
+///   the downloads that are actually moving finish. Waiting downloads are
+///   paused and asked for again next session.
+/// - D8 consent: only [goOnline] (a Soulseek search, a download, the Go
+///   online button) starts a session. No timers start one.
+class SoulseekSession extends ChangeNotifier {
+  SoulseekSession({
+    required this.platform,
+    required this.config,
+    required this.engineFor,
+    DateTime Function()? now,
+    this.reconnectFloor = const Duration(seconds: 30),
+    this.stayOnlineMax = const Duration(hours: 2),
+    this.stayOnlineReminder = const Duration(minutes: 15),
+  }) : _now = now ?? DateTime.now {
+    _actionsSub = platform.actions.listen(_onAction);
+    // A card left behind by a previous process is stale.
+    unawaited(platform.clearStatus());
+  }
+
+  final SoulseekPlatform platform;
+  final SoulseekConfig Function() config;
+
+  /// The engine for these settings: the engine APK's bridge, or null when
+  /// there is none.
+  final SoulseekEngine? Function(SoulseekConfig) engineFor;
+  final DateTime Function() _now;
+
+  /// Soulseek bans clients that reconnect rapidly (anti-DDoS).
+  final Duration reconnectFloor;
+  final Duration stayOnlineMax;
+  final Duration stayOnlineReminder;
+
+  SoulseekPhase _phase = SoulseekPhase.offline;
+  SoulseekPhase get phase => _phase;
+
+  /// Connected (online or draining). The banner shows for any phase but
+  /// offline.
+  bool get isConnected =>
+      _phase == SoulseekPhase.online || _phase == SoulseekPhase.draining;
+
+  SoulseekEngine? _engine;
+
+  String _boundNetworkId = '';
+  NetworkStatus _lastNetwork = NetworkStatus.unknown;
+  NetworkStatus get lastNetwork => _lastNetwork;
+
+  DateTime? _onlineSince;
+  DateTime? get onlineSince => _onlineSince;
+  DateTime? _lastDisconnect;
+
+  /// Why the last session ended or the last attempt was refused; shown on
+  /// the Soulseek sheet until the next session starts.
+  String? _note;
+  String? get note => _note;
+
+  /// A session ended and the user hasn't looked yet: the dock keeps a pill
+  /// up saying why until they tap it.
+  bool _endedUnseen = false;
+  bool get endedUnseen => _endedUnseen && _phase == SoulseekPhase.offline;
+  void acknowledgeEnded() {
+    if (!_endedUnseen) return;
+    _endedUnseen = false;
+    notifyListeners();
+  }
+
+  bool _appVisible = true;
+  bool get appVisible => _appVisible;
+
+  DateTime? _stayOnlineUntil;
+  DateTime? get stayOnlineUntil => _stayOnlineUntil;
+  bool get stayOnline => _stayOnlineUntil != null;
+  Timer? _stayTimer;
+  Timer? _stayReminder;
+
+  Completer<bool>? _connecting;
+  SoulseekBlockedException? _lastFailure;
+  StreamSubscription<NetworkStatus>? _netSub;
+  StreamSubscription<EngineEnd>? _engineSub;
+  Timer? _progressTimer;
+  StreamSubscription<String>? _actionsSub;
+  final _searchSubs = <StreamSubscription<Object?>>{};
+  final _searchOuts = <StreamController<SoulseekResponse>>{};
+
+  final _transfers = <String, SoulseekTransfer>{};
+  final _transferSubs = <String, StreamSubscription<TransferUpdate>>{};
+
+  /// Newest first.
+  List<SoulseekTransfer> get transfers =>
+      _transfers.values.toList().reversed.toList();
+  int get activeCount =>
+      _transfers.values.where((t) => t.state.isActive).length;
+  int get waitingCount =>
+      _transfers.values.where((t) => t.state.isWaiting).length;
+  int get pausedCount =>
+      _transfers.values.where((t) => t.state == TransferState.paused).length;
+
+  /// A finished download (the host files it into the library).
+  void Function(SoulseekTransfer)? onCompleted;
+
+  bool _disposed = false;
+
+  // ── Going online ─────────────────────────────────────────────────────
+
+  /// Every gate, in order; then log in. Throws [SoulseekBlockedException]
+  /// with a message for the user when a gate is shut.
+  Future<void> goOnline() async {
+    if (_phase == SoulseekPhase.online) return;
+    if (_phase == SoulseekPhase.draining) {
+      // Still connected; the user is back, so stop winding down.
+      _setPhase(SoulseekPhase.online);
+      _resumePaused();
+      _refreshStatusCard();
+      return;
+    }
+    // One attempt at a time, claimed before the first await: a search and
+    // a download tapped together must not both log in and leave a second
+    // engine connected that nothing watches or disconnects.
+    if (_connecting case final c?) {
+      if (await c.future) return;
+      throw _lastFailure ??
+          SoulseekBlockedException(
+            SoulseekBlock.loginFailed,
+            _note ?? 'Could not connect.',
+          );
+    }
+    final done = _connecting = Completer<bool>();
+    try {
+      await _connect();
+      _lastFailure = null;
+      done.complete(true);
+    } on SoulseekBlockedException catch (e) {
+      _lastFailure = e;
+      done.complete(false);
+      rethrow;
+    } catch (e) {
+      final failure = SoulseekBlockedException(
+        SoulseekBlock.loginFailed,
+        'Could not connect: $e',
+      );
+      _lastFailure = failure;
+      done.complete(false);
+      if (_phase != SoulseekPhase.offline) await _teardown();
+      throw failure;
+    } finally {
+      if (identical(_connecting, done)) _connecting = null;
+    }
+  }
+
+  Future<void> _connect() async {
+    final cfg = config();
+    _block(
+      cfg.enabled,
+      SoulseekBlock.disabled,
+      'Soulseek is off. Turn it on in Settings → Account.',
+    );
+    // The wrong client: any app can take the engine's package name. Only
+    // one signed with Mai-An's key gets the password or the session.
+    final id = await platform.engineIdentity();
+    _block(
+      id.installed,
+      SoulseekBlock.engineMissing,
+      "The Soulseek engine isn't installed. Install it from your Mac: "
+      'Settings → Companion & Sync → App Updates.',
+    );
+    _block(
+      id.trusted,
+      SoulseekBlock.engineUntrusted,
+      "The app installed as the Soulseek engine isn't signed with "
+      "Mai-An's key, so Mai-An won't give it your password or connect "
+      'through it. Uninstall it and install the engine built with Mai-An.',
+    );
+    final found = engineFor(cfg);
+    _block(
+      found != null,
+      SoulseekBlock.engineMissing,
+      'Soulseek runs only on Android.',
+    );
+    final engine = found!;
+    _block(
+      cfg.hasCredentials,
+      SoulseekBlock.credentials,
+      'Add your Soulseek username and password in Settings → Account.',
+    );
+    _block(
+      cfg.hasValidPort,
+      SoulseekBlock.port,
+      'Set the port your VPN forwards to this phone (1024–65535) in '
+      'Settings → Account.',
+    );
+    final health = await platform.notificationHealth();
+    _block(
+      health.ok,
+      SoulseekBlock.notifications,
+      "Turn on Mai-An's notifications, including “Soulseek connection” "
+      'and “Soulseek alerts”. Mai-An only connects while it can show you '
+      "that it's connected.",
+    );
+    final net = await platform.networkStatus();
+    _lastNetwork = net;
+    _block(
+      net.isVpnUp,
+      SoulseekBlock.noVpn,
+      'No VPN. Mai-An only connects to Soulseek through a VPN. Turn yours '
+      'on and try again.',
+    );
+    if (_lastDisconnect case final last?) {
+      final wait = reconnectFloor - _now().difference(last);
+      _block(
+        wait <= Duration.zero,
+        SoulseekBlock.cooldown,
+        'Reconnecting quickly can get you banned. Try again in '
+        '${wait.inSeconds + 1} s.',
+      );
+    }
+
+    _engine = engine;
+    _boundNetworkId = net.networkId;
+    _note = null;
+    _endedUnseen = false;
+    _setPhase(SoulseekPhase.connecting);
+    // Listen, then register the callback, then look again: a VPN that
+    // dropped between the check above and the callback going live is
+    // caught here, before a single byte goes to Soulseek.
+    _netSub ??= platform.networkChanges.listen(_onNetwork);
+    await platform.watchNetwork(true);
+    _engineSub = engine.ended.listen(_onEngineEnded);
+    unawaited(
+      platform.showStatus(
+        title: 'Connecting to Soulseek',
+        content: 'Through your VPN. Tap Go offline to stop.',
+      ),
+    );
+    await _checkStillBound(engine);
+
+    try {
+      await engine.connect(
+        username: cfg.username.trim(),
+        password: cfg.password,
+        listenPort: cfg.listenPort,
+        networkId: _boundNetworkId,
+      );
+    } catch (e) {
+      if (_phase == SoulseekPhase.connecting) {
+        await _teardown();
+        _note = 'Could not log in: $e';
+        notifyListeners();
+      } else {
+        // Torn down while logging in; make sure the late login is undone.
+        await _quietDisconnect(engine);
+      }
+      throw SoulseekBlockedException(
+        SoulseekBlock.loginFailed,
+        _note ?? 'Could not log in: $e',
+      );
+    }
+
+    // The VPN may have dropped or changed while we logged in: _onNetwork
+    // has already gone offline then. Check the live answer too.
+    await _checkStillBound(engine);
+
+    _onlineSince = _now();
+    _setPhase(SoulseekPhase.online);
+    _refreshStatusCard();
+    unawaited(
+      platform.alert(
+        title: 'Soulseek is online',
+        content:
+            'Connected through your VPN. You stay online only while '
+            'Mai-An is open or a download is moving.',
+      ),
+    );
+    _resumePaused();
+    // The app may have been hidden while we logged in.
+    if (!_appVisible) _windDown();
+  }
+
+  /// Still connecting, still on the VPN network the gate passed? If not,
+  /// end it (the engine too, even if teardown already ran) and refuse.
+  Future<void> _checkStillBound(SoulseekEngine engine) async {
+    final now = await platform.networkStatus();
+    if (_phase == SoulseekPhase.connecting &&
+        now.isVpnUp &&
+        now.networkId == _boundNetworkId) {
+      return;
+    }
+    if (_phase != SoulseekPhase.offline) {
+      await goOffline(
+        now.isVpnUp ? OfflineReason.vpnChanged : OfflineReason.vpnLost,
+      );
+    } else {
+      await _quietDisconnect(engine);
+    }
+    throw SoulseekBlockedException(
+      SoulseekBlock.vpnChangedWhileConnecting,
+      _note ?? 'The VPN changed while connecting. Try again.',
+    );
+  }
+
+  Future<void> _quietDisconnect(SoulseekEngine engine) async {
+    try {
+      await engine.disconnect();
+    } catch (e) {
+      debugPrint('Soulseek disconnect: $e');
+    }
+  }
+
+  void _block(bool ok, SoulseekBlock block, String message) {
+    if (ok) return;
+    _note = message;
+    notifyListeners();
+    throw SoulseekBlockedException(block, message);
+  }
+
+  // ── Going offline ────────────────────────────────────────────────────
+
+  Future<void> goOffline(OfflineReason reason, {String? detail}) async {
+    if (_phase == SoulseekPhase.offline) return;
+    final wasConnected = isConnected;
+    final paused = await _teardown();
+    _note = _offlineText(reason, paused, detail);
+    // The user's own Go offline needs no reminder.
+    _endedUnseen = wasConnected && reason != OfflineReason.user;
+    notifyListeners();
+    if (wasConnected || reason == OfflineReason.vpnLost) {
+      unawaited(
+        platform.alert(
+          title: switch (reason) {
+            OfflineReason.vpnLost => 'VPN lost: Soulseek is offline',
+            OfflineReason.engine => 'Soulseek engine stopped',
+            OfflineReason.vpnChanged => 'VPN changed: Soulseek is offline',
+            _ => 'Soulseek is offline',
+          },
+          content: _note!,
+        ),
+      );
+    }
+  }
+
+  /// Offline now, whatever the phase. Returns how many downloads were
+  /// paused.
+  Future<int> _teardown() async {
+    // State first, so anything that fires during the awaits below sees
+    // offline and does nothing.
+    _setPhase(SoulseekPhase.offline);
+    _onlineSince = null;
+    _clearStayOnline();
+    _progressTimer?.cancel();
+    _progressTimer = null;
+    // Before disconnecting: the engine's own "ended" for this disconnect is
+    // not news.
+    await _engineSub?.cancel();
+    _engineSub = null;
+    for (final s in [..._searchSubs]) {
+      await s.cancel();
+    }
+    _searchSubs.clear();
+    // End the searches the UI is waiting on, saying why.
+    for (final out in [..._searchOuts]) {
+      if (!out.isClosed) {
+        out.addError(
+          SoulseekBlockedException(
+            SoulseekBlock.loginFailed,
+            'Soulseek went offline during the search.',
+          ),
+        );
+        unawaited(out.close());
+      }
+    }
+    _searchOuts.clear();
+    var paused = 0;
+    for (final t in _transfers.values) {
+      if (!t.state.isFinished) {
+        t.state = TransferState.paused;
+        t.queuePosition = null;
+        paused++;
+      }
+    }
+    for (final s in [..._transferSubs.values]) {
+      await s.cancel();
+    }
+    _transferSubs.clear();
+    final engine = _engine;
+    _engine = null;
+    _lastDisconnect = _now();
+    await platform.clearStatus();
+    await _netSub?.cancel();
+    _netSub = null;
+    await platform.watchNetwork(false);
+    if (engine != null) await _quietDisconnect(engine);
+    return paused;
+  }
+
+  String _offlineText(OfflineReason reason, int paused, [String? detail]) {
+    final lead = switch (reason) {
+      OfflineReason.user => 'You went offline.',
+      OfflineReason.vpnLost =>
+        'Your VPN dropped, so Mai-An disconnected straight away.',
+      OfflineReason.vpnChanged =>
+        'Your VPN reconnected or changed server. Mai-An does not reconnect '
+            'by itself: go online again when you are ready.',
+      OfflineReason.appClosed => 'You left Mai-An, so it disconnected.',
+      OfflineReason.drained =>
+        'Your downloads finished after you left, so Mai-An disconnected.',
+      OfflineReason.notifications =>
+        "Mai-An's notifications were turned off, so it disconnected.",
+      OfflineReason.engine =>
+        'The Soulseek engine stopped${detail == null ? '' : ' ($detail)'}, '
+            'so Mai-An is offline.',
+      OfflineReason.error => 'The connection ended.',
+    };
+    if (paused == 0) return lead;
+    return '$lead $paused download${paused == 1 ? ' is' : 's are'} paused '
+        'and will be asked for again next time you go online.';
+  }
+
+  // ── Watching the VPN ─────────────────────────────────────────────────
+
+  void _onNetwork(NetworkStatus status) {
+    final changed = !status.sameAs(_lastNetwork);
+    _lastNetwork = status;
+    if (_phase == SoulseekPhase.offline) return;
+    if (!status.isVpnUp) {
+      unawaited(goOffline(OfflineReason.vpnLost));
+    } else if (status.networkId != _boundNetworkId) {
+      unawaited(goOffline(OfflineReason.vpnChanged));
+    } else if (changed) {
+      notifyListeners();
+    }
+  }
+
+  /// The engine ended the session from its side: its process died, it saw
+  /// the VPN go, the server dropped it, or it drained.
+  void _onEngineEnded(EngineEnd end) {
+    if (_phase == SoulseekPhase.offline) return;
+    unawaited(
+      goOffline(switch (end.reason) {
+        EngineEndReason.network => OfflineReason.vpnLost,
+        EngineEndReason.drained => OfflineReason.drained,
+        EngineEndReason.died || EngineEndReason.kicked => OfflineReason.engine,
+      }, detail: end.message),
+    );
+  }
+
+  void _onAction(String action) {
+    if (action == 'offline') unawaited(goOffline(OfflineReason.user));
+  }
+
+  // ── App visibility (D5) ──────────────────────────────────────────────
+
+  void appHidden() {
+    _appVisible = false;
+    if (_phase == SoulseekPhase.offline) return;
+    if (stayOnline) return;
+    _windDown();
+  }
+
+  Future<void> appShown() async {
+    _appVisible = true;
+    if (_phase == SoulseekPhase.offline) return;
+    // Notifications may have been turned off while we were away.
+    final health = await platform.notificationHealth();
+    if (!health.ok) {
+      await goOffline(OfflineReason.notifications);
+      return;
+    }
+    // Android may have frozen Mai-An while it was hidden, holding back the
+    // network callbacks: ask for the live answer as well.
+    final net = await platform.networkStatus();
+    if (_phase == SoulseekPhase.offline) return;
+    if (!net.isVpnUp) {
+      await goOffline(OfflineReason.vpnLost);
+      return;
+    }
+    if (net.networkId != _boundNetworkId) {
+      await goOffline(OfflineReason.vpnChanged);
+      return;
+    }
+    if (_phase == SoulseekPhase.draining) {
+      _setPhase(SoulseekPhase.online);
+      _resumePaused();
+      _refreshStatusCard();
+    }
+  }
+
+  void _windDown() {
+    if (_phase == SoulseekPhase.connecting) {
+      unawaited(goOffline(OfflineReason.appClosed));
+      return;
+    }
+    if (!isConnected) return;
+    // Waiting downloads would never let the session end: pause them now.
+    for (final t in _transfers.values) {
+      if (t.state.isWaiting) _pause(t);
+    }
+    if (activeCount == 0) {
+      unawaited(goOffline(OfflineReason.appClosed));
+      return;
+    }
+    _setPhase(SoulseekPhase.draining);
+    _refreshStatusCard();
+  }
+
+  // ── Stay online (opt-in, loud, capped) ───────────────────────────────
+
+  void setStayOnline(bool on) {
+    if (on == stayOnline) return;
+    if (!on) {
+      _clearStayOnline();
+      notifyListeners();
+      if (!_appVisible) _windDown();
+      _refreshStatusCard();
+      return;
+    }
+    if (!isConnected) return;
+    _stayOnlineUntil = _now().add(stayOnlineMax);
+    _stayTimer = Timer(stayOnlineMax, () {
+      unawaited(
+        platform.alert(
+          title: 'Stay online ended',
+          content: 'Soulseek goes back to disconnecting when you leave Mai-An.',
+        ),
+      );
+      setStayOnline(false);
+    });
+    _stayReminder = Timer.periodic(stayOnlineReminder, (_) {
+      final left = _stayOnlineUntil?.difference(_now());
+      unawaited(
+        platform.alert(
+          title: 'Soulseek is still online',
+          content:
+              'Stay online is on${left == null ? '' : ' for another '
+                        '${left.inMinutes} min'}. Tap Go offline to stop now.',
+        ),
+      );
+    });
+    if (_phase == SoulseekPhase.draining) {
+      _setPhase(SoulseekPhase.online);
+      _resumePaused();
+    }
+    _refreshStatusCard();
+    notifyListeners();
+  }
+
+  void _clearStayOnline() {
+    _stayTimer?.cancel();
+    _stayReminder?.cancel();
+    _stayTimer = _stayReminder = null;
+    _stayOnlineUntil = null;
+  }
+
+  // ── Search ───────────────────────────────────────────────────────────
+
+  /// Goes online if needed (a Soulseek search is consent), then streams
+  /// peer responses until the search window closes.
+  Future<Stream<SoulseekResponse>> search(String query) async {
+    await goOnline();
+    final engine = _engine;
+    if (engine == null || !isConnected) {
+      throw SoulseekBlockedException(
+        SoulseekBlock.loginFailed,
+        _note ?? 'Soulseek went offline.',
+      );
+    }
+    final out = StreamController<SoulseekResponse>();
+    _searchOuts.add(out);
+    late final StreamSubscription<SoulseekResponse> sub;
+    sub = engine
+        .search(query)
+        .listen(
+          out.add,
+          onError: (Object e) {
+            if (!out.isClosed) out.addError(e);
+          },
+          onDone: () {
+            _searchSubs.remove(sub);
+            _searchOuts.remove(out);
+            out.close();
+          },
+        );
+    _searchSubs.add(sub);
+    out.onCancel = () {
+      _searchSubs.remove(sub);
+      _searchOuts.remove(out);
+      return sub.cancel();
+    };
+    return out.stream;
+  }
+
+  // ── Downloads ────────────────────────────────────────────────────────
+
+  /// Queue [file] from [username]. Goes online if needed (a download tap is
+  /// consent). Returns false when it was already queued.
+  Future<bool> download(String username, SoulseekFile file) async {
+    final id = '$username|${file.filename}';
+    final existing = _transfers[id];
+    if (existing != null &&
+        existing.state != TransferState.failed &&
+        existing.state != TransferState.cancelled &&
+        existing.state != TransferState.paused) {
+      return false;
+    }
+    await goOnline();
+    final t = existing ?? SoulseekTransfer(username: username, file: file);
+    _transfers.remove(id);
+    _transfers[id] = t;
+    _start(t);
+    return true;
+  }
+
+  void cancel(SoulseekTransfer t) {
+    _transferSubs.remove(t.id)?.cancel();
+    if (!t.state.isFinished) t.state = TransferState.cancelled;
+    _afterTransferChange();
+  }
+
+  void clearFinished() {
+    _transfers.removeWhere((_, t) => t.state.isFinished);
+    notifyListeners();
+  }
+
+  void _start(SoulseekTransfer t) {
+    final engine = _engine;
+    if (engine == null || !isConnected) return;
+    t
+      ..state = TransferState.requested
+      ..message = null
+      ..queuePosition = null;
+    _transferSubs[t.id]?.cancel();
+    _transferSubs[t.id] = engine
+        .download(t.username, t.file)
+        .listen(
+          (u) {
+            if (_phase == SoulseekPhase.offline) return;
+            final news =
+                u.state != t.state ||
+                u.queuePosition != t.queuePosition ||
+                u.message != t.message;
+            t
+              ..state = u.state
+              ..bytes = u.bytes
+              ..queuePosition = u.queuePosition
+              ..message = u.message
+              ..localPath = u.localPath ?? t.localPath;
+            if (u.state == TransferState.completed) onCompleted?.call(t);
+            if (news) {
+              _afterTransferChange();
+            } else {
+              _progressSoon();
+            }
+          },
+          onError: (Object e) {
+            _transferSubs.remove(t.id);
+            if (_phase == SoulseekPhase.offline) return; // paused by teardown
+            t
+              ..state = TransferState.failed
+              ..message = '$e';
+            _afterTransferChange();
+          },
+          onDone: () {
+            _transferSubs.remove(t.id);
+            _afterTransferChange();
+          },
+        );
+    _afterTransferChange();
+  }
+
+  void _pause(SoulseekTransfer t) {
+    _transferSubs.remove(t.id)?.cancel();
+    t
+      ..state = TransferState.paused
+      ..queuePosition = null;
+  }
+
+  void _resumePaused() {
+    for (final t in [..._transfers.values]) {
+      if (t.state == TransferState.paused) _start(t);
+    }
+  }
+
+  /// Engines report bytes per buffer read (Soulseek.NET: many times a
+  /// second per transfer). Bytes alone redraw at most four times a second.
+  void _progressSoon() {
+    _progressTimer ??= Timer(const Duration(milliseconds: 250), () {
+      _progressTimer = null;
+      notifyListeners();
+    });
+  }
+
+  int _lastCardActive = -1;
+  int _lastCardWaiting = -1;
+
+  void _afterTransferChange() {
+    if (_phase == SoulseekPhase.draining && activeCount == 0) {
+      unawaited(goOffline(OfflineReason.drained));
+      return;
+    }
+    if (activeCount != _lastCardActive || waitingCount != _lastCardWaiting) {
+      _refreshStatusCard();
+    }
+    notifyListeners();
+  }
+
+  // ── What the user sees ───────────────────────────────────────────────
+
+  /// One line for the in-app banner and the ongoing card.
+  String get statusLine {
+    final parts = <String>[];
+    if (activeCount > 0) parts.add('$activeCount downloading');
+    if (waitingCount > 0) parts.add('$waitingCount waiting');
+    final counts = parts.isEmpty ? '' : ' · ${parts.join(' · ')}';
+    return switch (_phase) {
+      SoulseekPhase.offline => 'Offline',
+      SoulseekPhase.connecting => 'Connecting through VPN…',
+      SoulseekPhase.online =>
+        stayOnline
+            ? 'Online · stays online when you leave$counts'
+            : 'Online through VPN$counts',
+      SoulseekPhase.draining =>
+        'Finishing $activeCount download${activeCount == 1 ? '' : 's'}, '
+            'then going offline',
+    };
+  }
+
+  void _refreshStatusCard() {
+    _lastCardActive = activeCount;
+    _lastCardWaiting = waitingCount;
+    if (_phase == SoulseekPhase.offline) return;
+    unawaited(
+      platform.showStatus(
+        title: switch (_phase) {
+          SoulseekPhase.draining => 'Soulseek is finishing downloads',
+          SoulseekPhase.connecting => 'Connecting to Soulseek',
+          _ => 'Soulseek is online',
+        },
+        content: _phase == SoulseekPhase.draining
+            ? '$statusLine. Tap Go offline to stop now.'
+            : '$statusLine. Tap Go offline to stop.',
+      ),
+    );
+  }
+
+  void _setPhase(SoulseekPhase p) {
+    if (_phase == p) return;
+    final was = _phase;
+    _phase = p;
+    // Tell the engine to stop by itself once nothing moves: Android may
+    // freeze Mai-An in the background and it can't say so then.
+    final engine = _engine;
+    if (engine != null &&
+        p != SoulseekPhase.offline &&
+        (was == SoulseekPhase.draining || p == SoulseekPhase.draining)) {
+      unawaited(
+        engine
+            .setDraining(p == SoulseekPhase.draining)
+            .catchError((Object e) => debugPrint('Soulseek drain: $e')),
+      );
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    unawaited(_actionsSub?.cancel());
+    unawaited(_teardown());
+    super.dispose();
+  }
+}

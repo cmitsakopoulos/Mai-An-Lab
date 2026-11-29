@@ -30,6 +30,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 Log.i(TAG, "User clicked Cancel on notification for job: $job")
                 FletAudioServicePlugin.handleNotificationAction(job, "cancel")
             }
+            SoulseekBridge.ACTION_OFFLINE -> SoulseekBridge.onGoOffline()
+            SoulseekBridge.ACTION_DISMISSED -> SoulseekBridge.onDismissed()
             ACTION_NOTIFICATION_DISMISSED -> {
                 Log.i(TAG, "User swiped away notification for job: $job")
                 FletAudioServicePlugin.handleNotificationDismissed(job)

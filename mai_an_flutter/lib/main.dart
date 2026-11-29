@@ -35,6 +35,9 @@ import 'player/autoplay.dart';
 import 'player/player_controller.dart';
 import 'player/queue_store.dart';
 import 'scan/library_folder.dart';
+import 'soulseek/soulseek_native_engine.dart';
+import 'soulseek/soulseek_platform.dart';
+import 'soulseek/soulseek_session.dart';
 import 'search/landing_controller.dart';
 import 'search/new_releases.dart';
 import 'search/search_controller.dart';
@@ -197,7 +200,22 @@ Future<void> main() async {
               buildSourceClient('qobuz', settings.config.sources),
         )
       : null;
+  // Soulseek (docs/SOULSEEK_INVESTIGATION.md): offline until the user
+  // searches it or taps Go online. The engine is the separate engine APK,
+  // reached over its binder service (SoulseekEngineLink.kt).
+  final soulseek = SoulseekSession(
+    platform: NativeSoulseekPlatform(),
+    config: () => settings.config.sources.soulseek,
+    engineFor: (_) => Platform.isAndroid ? NativeSoulseekEngine() : null,
+  );
+  settings.addListener(() {
+    // Turned off: end the session.
+    if (!settings.config.sources.soulseek.enabled) {
+      unawaited(soulseek.goOffline(OfflineReason.user));
+    }
+  });
   final searchController = SearchTabController(
+    soulseek: soulseek,
     repository: () => library.repository,
     searcher: searcher,
     config: settings,
@@ -251,6 +269,24 @@ Future<void> main() async {
   if (updater.enabled) {
     sync.updater = updater;
     updater.onAvailable = syncHost.showAppUpdatePrompt;
+    // The Soulseek engine ships with the app: "Update now" installs both.
+    final engine = AppUpdater.engine(
+      pref: syncHost.pref,
+      savePref: syncHost.savePref,
+      installBlocked: () => soulseek.phase == SoulseekPhase.offline
+          ? null
+          : 'Soulseek is online. Go offline first: updating the engine '
+                'ends its connection.',
+    );
+    await engine.init();
+    updater.engine = engine;
+    // Its own prompt only when the app has nothing new (else the app's
+    // prompt covers both).
+    engine.onAvailable = (e) {
+      if (updater.state != AppUpdateState.available) {
+        syncHost.showAppUpdatePrompt(e);
+      }
+    };
   }
   downloadHost.sync = sync;
   final bundles = writable
@@ -467,6 +503,8 @@ class _MaiAnAppState extends State<MaiAnApp> {
     ProgressNotifier.appInForeground = true;
     _lifecycle = AppLifecycleListener(
       onHide: () {
+        // D5: no linger. Disconnects now, or once moving files finish.
+        widget.searchController?.soulseek?.appHidden();
         ProgressNotifier.appInForeground = false;
         widget.player.value?.setForeground(false);
         widget.assistant?.handleAppBackground();
@@ -476,6 +514,7 @@ class _MaiAnAppState extends State<MaiAnApp> {
         }
       },
       onShow: () {
+        unawaited(widget.searchController?.soulseek?.appShown());
         ProgressNotifier.appInForeground = true;
         widget.player.value?.setForeground(true);
         widget.assistant?.handleAppResume();

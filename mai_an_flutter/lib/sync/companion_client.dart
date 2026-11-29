@@ -130,8 +130,8 @@ class CompanionClient {
   String get baseUrl => 'http://$host:$port';
 
   /// This app's own build, sent with every request so the Mac shows which
-  /// version the phone runs ("0.3.0+4", the package name). Set once at
-  /// startup by the app updater.
+  /// version the phone runs ("0.3.0+4", the package name, and the Soulseek
+  /// engine's version). Set by the app and engine updaters.
   static Map<String, String> appHeaders = const {};
 
   Map<String, String> headers() => {
@@ -441,14 +441,23 @@ class CompanionClient {
   }
 
   /// Tell the Mac how the offered build is doing on this phone
-  /// (downloading, installing, installed, failed, declined). Best effort.
-  Future<void> postAppStatus(String state, {String? error}) async {
+  /// (downloading, installing, installed, failed, declined). [target] is
+  /// `app` or `engine` (the Soulseek engine). Best effort.
+  Future<void> postAppStatus(
+    String state, {
+    String? error,
+    String target = 'app',
+  }) async {
     try {
       await _request(
         'POST',
         '/api/v1/app/status',
         total: const Duration(seconds: 4),
-        json: {'state': state, 'error': ?error},
+        json: {
+          'state': state,
+          'error': ?error,
+          if (target != 'app') 'target': target,
+        },
       );
     } catch (e) {
       debugPrint('app status report failed: $e');

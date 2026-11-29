@@ -13,6 +13,9 @@ import '../settings/config_controller.dart';
 import '../sources/source_config.dart';
 import '../sources/streamrip_api.dart';
 import '../sources/streamrip_search.dart';
+import '../soulseek/soulseek_models.dart';
+import '../soulseek/soulseek_results.dart';
+import '../soulseek/soulseek_session.dart';
 import 'local_search.dart';
 import 'search_history.dart';
 
@@ -30,6 +33,20 @@ const kSearchItemsPerPage = 35;
 const kMissingCredsHint = <String, String>{
   'qobuz': 'Qobuz credentials not set. Add your User ID and token in Settings.',
   'deezer': 'Deezer ARL cookie not set. Add it in Settings.',
+  'soulseek': 'Soulseek is off. Turn it on in Settings → Account.',
+};
+
+/// Every source the switch can show, in pill order.
+const kSearchSources = ['qobuz', 'deezer', 'soulseek'];
+
+String sourceDisplayName(String source) => switch (source) {
+  'qobuz' => 'Qobuz',
+  'deezer' => 'Deezer',
+  'soulseek' => 'Soulseek',
+  _ =>
+    source.isEmpty
+        ? 'Source'
+        : '${source[0].toUpperCase()}${source.substring(1)}',
 };
 
 /// `search.py` `_configured_sources`: sources with usable credentials, in pill
@@ -188,9 +205,10 @@ class SearchTabController extends ChangeNotifier {
     this.onSnack,
     this.previewDownloader,
     this.previewStreamTimeout = const Duration(seconds: 6),
+    this.soulseek,
   }) {
     final saved = prefs?['search_source'];
-    if (saved is String && (saved == 'qobuz' || saved == 'deezer')) {
+    if (saved is String && kSearchSources.contains(saved)) {
       _selectedSource = saved;
     }
     _syncSourceToConfig();
@@ -211,6 +229,9 @@ class SearchTabController extends ChangeNotifier {
   final PreviewDownloader? previewDownloader;
   final Duration previewStreamTimeout;
 
+  /// The Soulseek session; null leaves Soulseek out of the switch.
+  final SoulseekSession? soulseek;
+
   PlayerController? _boundPlayer;
   bool _disposed = false;
 
@@ -218,13 +239,29 @@ class SearchTabController extends ChangeNotifier {
 
   String _selectedSource = 'qobuz';
   String get selectedSource => _selectedSource;
-  String get sourceLabel =>
-      '${_selectedSource[0].toUpperCase()}${_selectedSource.substring(1)}';
+  String get sourceLabel => sourceDisplayName(_selectedSource);
 
   SourceConfig get sourceConfig =>
       config?.config.sources ?? const SourceConfig();
 
-  List<String> get configuredSources => configuredSourcesFor(sourceConfig);
+  List<String> get configuredSources => [
+    ...configuredSourcesFor(sourceConfig),
+    if (soulseekAvailable) 'soulseek',
+  ];
+
+  /// Soulseek is turned on in Settings and the app has a session for it.
+  bool get soulseekAvailable =>
+      soulseek != null && sourceConfig.soulseek.usable;
+
+  /// The pills the switch shows: Qobuz and Deezer always (as before),
+  /// Soulseek only once it is turned on.
+  List<String> get switchSources => [
+    'qobuz',
+    'deezer',
+    if (soulseekAvailable) 'soulseek',
+  ];
+
+  bool get isSoulseek => _selectedSource == 'soulseek';
 
   /// True when remote search is wired AND at least one source has credentials.
   bool get hasAnyCredentials => configuredSources.isNotEmpty;
@@ -489,6 +526,12 @@ class SearchTabController extends ChangeNotifier {
     if (configured.isNotEmpty && !configured.contains(_selectedSource)) {
       _selectedSource = configured.first;
       unawaited(prefs?.set('search_source', _selectedSource));
+    } else if (!switchSources.contains(_selectedSource)) {
+      // Soulseek was turned off and nothing else is set up: back to the
+      // default pill rather than a source that is no longer shown.
+      _cancelSoulseekSearch();
+      _selectedSource = 'qobuz';
+      unawaited(prefs?.set('search_source', _selectedSource));
     }
   }
 
@@ -534,8 +577,9 @@ class SearchTabController extends ChangeNotifier {
   /// caches so switching back to the same query is instant.
   Future<void> setSource(String source) async {
     final src = source.toLowerCase();
-    if (src != 'qobuz' && src != 'deezer') return;
+    if (!switchSources.contains(src)) return;
     if (src == _selectedSource) return;
+    _cancelSoulseekSearch();
     _selectedSource = src;
     unawaited(prefs?.set('search_source', src));
 
@@ -570,6 +614,8 @@ class SearchTabController extends ChangeNotifier {
 
   void clearSearch() {
     _searchId++;
+    _cancelSoulseekSearch();
+    _soulseekResults = null;
     exitSelection();
     _activeQuery = '';
     _localMatches = LocalMatches.empty;
@@ -612,6 +658,29 @@ class SearchTabController extends ChangeNotifier {
 
     unawaited(searchHistory?.add(query));
     _cleanPreviewDir();
+    _cancelSoulseekSearch();
+
+    if (isSoulseek && soulseek != null) {
+      _remotePending = true;
+      _remoteError = null;
+      _searchProgressVisible = true;
+      _searchProgressStatus = 'Connecting to Soulseek\u2026';
+      _searchProgressDetail = 'Checking your VPN';
+      _signal = const SignalState(visible: true, level: 1);
+      _localExpanded = false;
+      _notify();
+      final localFuture = _runLocalSearch(query, id);
+      await _runSoulseekSearch(query, id);
+      await localFuture;
+      if (!_disposed &&
+          _searchId == id &&
+          _localMatches.isNotEmpty &&
+          !hasRemoteResults) {
+        _localExpanded = true;
+        _notify();
+      }
+      return;
+    }
 
     final remote = searcher;
     String? missingHint;
@@ -796,6 +865,12 @@ class SearchTabController extends ChangeNotifier {
       _notify();
       return;
     }
+    if (item['source'] == 'soulseek') {
+      // A peer folder's files came with the search: nothing to fetch.
+      _nodeCache[nid] = _soulseekResults?.filesOf(item) ?? const [];
+      _notify();
+      return;
+    }
     final remote = searcher;
     if (remote == null) {
       _notify();
@@ -870,6 +945,10 @@ class SearchTabController extends ChangeNotifier {
   // ── Stream preview playback ──────────────────────────────────────────────
 
   Future<void> togglePreview(int index, Map<String, Object?> item) async {
+    if (item['source'] == 'soulseek') {
+      onSnack?.call("Soulseek has no previews. Download the file to play it.");
+      return;
+    }
     final key = resultKey(item);
     final pl = player?.value;
     if (pl == null) {
@@ -1106,6 +1185,146 @@ class SearchTabController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  // ── Soulseek ─────────────────────────────────────────────────────────────
+
+  SoulseekResultSet? _soulseekResults;
+  StreamSubscription<SoulseekResponse>? _soulseekSub;
+  Timer? _soulseekPublish;
+  Completer<void>? _soulseekDone;
+
+  void _cancelSoulseekSearch() {
+    _soulseekPublish?.cancel();
+    _soulseekPublish = null;
+    final sub = _soulseekSub;
+    _soulseekSub = null;
+    if (sub != null) unawaited(sub.cancel());
+    final done = _soulseekDone;
+    _soulseekDone = null;
+    if (done != null && !done.isCompleted) done.complete();
+  }
+
+  /// Peer responses stream in for the search window; the page redraws at
+  /// most a few times a second while they do, and the progress card counts
+  /// them. Every gate (VPN, notifications, cool-down) is the session's.
+  Future<void> _runSoulseekSearch(String query, int id) async {
+    final session = soulseek!;
+    final Stream<SoulseekResponse> stream;
+    try {
+      stream = await session.search(query);
+    } catch (e) {
+      if (_disposed || _searchId != id) return;
+      _remotePending = false;
+      _searchProgressVisible = false;
+      _signal = const SignalState();
+      _remoteError = e is SoulseekBlockedException ? e.message : 'Soulseek: $e';
+      _sourceCache['soulseek'] = {'track': [], 'album': [], 'artist': []};
+      _notify();
+      return;
+    }
+    if (_disposed || _searchId != id) {
+      unawaited(stream.listen(null).cancel());
+      return;
+    }
+
+    final results = _soulseekResults = SoulseekResultSet();
+    _sourceCache['soulseek'] = {'track': [], 'album': [], 'artist': []};
+    _cacheQuery.remove('soulseek');
+    _searchProgressStatus = 'Searching Soulseek\u2026';
+    _searchProgressDetail = 'Waiting for peers to answer';
+    _signal = const SignalState(visible: true, level: 3);
+    _notify();
+
+    void publish() {
+      _soulseekPublish = null;
+      if (_disposed || _searchId != id) return;
+      _sourceCache['soulseek'] = {
+        'track': results.tracks,
+        'album': results.albums,
+        'artist': [],
+      };
+      if (results.fileCount > 0) _remotePending = false;
+      _searchProgressDetail =
+          '${results.fileCount} files from ${results.responseCount} '
+          'peer${results.responseCount == 1 ? '' : 's'}';
+      _notify();
+    }
+
+    final done = _soulseekDone = Completer<void>();
+    _soulseekSub = stream.listen(
+      (r) {
+        if (_disposed || _searchId != id) return;
+        results.add(r);
+        _soulseekPublish ??= Timer(const Duration(milliseconds: 350), publish);
+        if (results.full) {
+          unawaited(_soulseekSub?.cancel());
+          if (!done.isCompleted) done.complete();
+        }
+      },
+      onError: (Object e) {
+        if (!_disposed && _searchId == id) {
+          _remoteError = e is SoulseekBlockedException
+              ? e.message
+              : 'Soulseek search ended: $e';
+          _notify();
+        }
+      },
+      onDone: () {
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    await done.future;
+    if (_disposed || _searchId != id) return;
+    _soulseekSub = null;
+    _soulseekPublish?.cancel();
+    publish();
+    _remotePending = false;
+    _searchProgressVisible = false;
+    _signal = results.fileCount > 0
+        ? const SignalState(visible: true, level: 4, connected: true)
+        : const SignalState();
+    _cacheQuery['soulseek'] = query;
+    _notify();
+  }
+
+  /// Download Soulseek tracks, or every file of peer folders.
+  Future<void> downloadSoulseek(List<Map<String, Object?>> records) async {
+    final session = soulseek;
+    if (session == null || records.isEmpty) return;
+    var queued = 0;
+    final peers = <String>{};
+    try {
+      for (final record in records) {
+        final files = record['media_type'] == 'album'
+            ? (_soulseekResults?.filesOf(record) ?? const [])
+            : [record];
+        for (final f in files) {
+          final file = f['slsk_file'];
+          if (file is! SoulseekFile) continue;
+          if (await session.download('${f['username']}', file)) {
+            queued++;
+            peers.add('${f['username']}');
+          }
+        }
+      }
+    } on SoulseekBlockedException catch (e) {
+      onSnack?.call(e.message);
+      return;
+    }
+    final from = peers.length == 1 ? peers.first : '${peers.length} peers';
+    onSnack?.call(
+      queued == 0
+          ? 'Already in your Soulseek downloads.'
+          : 'Queued $queued file${queued == 1 ? '' : 's'} from $from.',
+    );
+  }
+
+  /// Batch download of the current selection (Soulseek source).
+  Future<void> downloadSoulseekSelection() async {
+    final records = selectedRecords;
+    exitSelection();
+    await downloadSoulseek(records);
+  }
+
   void _notify() {
     if (!_disposed) notifyListeners();
   }
@@ -1114,6 +1333,7 @@ class SearchTabController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _previewCancelled = true;
+    _cancelSoulseekSearch();
     config?.removeListener(_onConfigChanged);
     player?.removeListener(_bindPlayer);
     _boundPlayer?.removeListener(_onPlayerChanged);

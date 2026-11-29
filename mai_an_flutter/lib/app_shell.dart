@@ -24,6 +24,7 @@ import 'search/search_controller.dart';
 import 'search/search_history.dart';
 import 'search/search_screen.dart';
 import 'settings/settings_page.dart';
+import 'soulseek/soulseek_ui.dart';
 import 'ui/activity_pill.dart';
 import 'ui/frost.dart';
 import 'ui/keyboard_guard.dart';
@@ -158,6 +159,14 @@ class AppShellState extends State<AppShell> {
     if (widget.settings != null) {
       widget.router?.register('audio', _openAudioRoute);
     }
+    if (widget.searchController?.soulseek case final s?) {
+      // The Soulseek cards open Search with the Soulseek sheet up.
+      widget.router?.register('soulseek', (_) {
+        switchTab(AppTab.search);
+        s.acknowledgeEnded();
+        if (mounted) unawaited(showSoulseekSheet(context, s));
+      });
+    }
     if (widget.onboarding case final flow?) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _onboard(flow));
     }
@@ -252,6 +261,7 @@ class AppShellState extends State<AppShell> {
   void dispose() {
     _dockHeight.dispose();
     widget.router?.unregister('library');
+    widget.router?.unregister('soulseek');
     if (widget.downloads != null) widget.router?.unregister('downloads');
     if (widget.settings?.sync != null) widget.router?.unregister('sync');
     if (widget.settings?.workbench != null) {
@@ -470,6 +480,8 @@ class AppShellState extends State<AppShell> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (widget.searchController?.soulseek case final s?)
+                        SoulseekDockPill(session: s),
                       ActivityPill(
                         analysis: widget.library.analysis,
                         downloads: widget.downloads,

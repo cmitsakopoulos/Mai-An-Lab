@@ -8,6 +8,11 @@ import 'app_update.dart';
 /// What the update looks like right now: the line under the title, and
 /// whether the progress bar shows.
 String appUpdateStatusText(AppUpdater u) {
+  if (u.isEngine) return _engineStatusText(u);
+  final e = u.engine;
+  if (u.chaining && e != null) {
+    return 'Soulseek engine first: ${_engineStatusText(e)}';
+  }
   final b = u.build;
   final mine = b == null ? '' : 'This phone runs ${b.label}.';
   return switch (u.state) {
@@ -33,6 +38,49 @@ String appUpdateStatusText(AppUpdater u) {
   };
 }
 
+String _engineStatusText(AppUpdater u) {
+  final b = u.build;
+  final mine = b == null
+      ? 'It isn\'t installed yet.'
+      : 'This phone has ${b.label}.';
+  return switch (u.state) {
+    AppUpdateState.none =>
+      b == null
+          ? 'No Soulseek engine from the Mac.'
+          : 'Soulseek engine ${b.label}. No update from the Mac.',
+    AppUpdateState.upToDate => 'Soulseek engine ${b?.label ?? ''}: up to date.',
+    AppUpdateState.available =>
+      'Soulseek engine ${u.offerLabel} (${formatBytes(u.offerSize)}) is ready '
+          'on your Mac. $mine',
+    AppUpdateState.downloading =>
+      u.progress == null
+          ? 'Downloading the engine…'
+          : 'Downloading the engine… ${(u.progress! * 100).round()}%',
+    AppUpdateState.verifying => 'Checking the engine download…',
+    AppUpdateState.needsPermission =>
+      'Android needs your OK to let Mai An install the engine: turn on '
+          '"Allow from this source", then come back.',
+    AppUpdateState.installing =>
+      'Installing the engine. Confirm on the Android screen.',
+    AppUpdateState.failed =>
+      u.error.isEmpty ? 'The engine update failed.' : u.error,
+  };
+}
+
+/// The line under the app's update that says the engine comes along.
+String? engineAlongText(AppUpdater u) {
+  final e = u.engine;
+  if (u.isEngine || e == null || u.state != AppUpdateState.available) {
+    return null;
+  }
+  if (e.state != AppUpdateState.available && e.state != AppUpdateState.failed) {
+    return null;
+  }
+  if (e.keyMismatch) return null;
+  return 'Also installs Soulseek engine ${e.offerLabel} '
+      '(${formatBytes(e.offerSize)}) first.';
+}
+
 /// The progress bar, the status line, and the buttons that fit the state.
 class AppUpdatePanel extends StatelessWidget {
   const AppUpdatePanel({
@@ -48,12 +96,15 @@ class AppUpdatePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: updater,
+      listenable: Listenable.merge([updater, ?updater.engine]),
       builder: (context, _) {
         final u = updater;
+        // While the engine goes first, its progress is this update's.
+        final shown = u.chaining && u.engine != null ? u.engine! : u;
         final busy =
-            u.state == AppUpdateState.downloading ||
-            u.state == AppUpdateState.verifying;
+            shown.state == AppUpdateState.downloading ||
+            shown.state == AppUpdateState.verifying;
+        final along = engineAlongText(u);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -67,6 +118,13 @@ class AppUpdatePanel extends StatelessWidget {
                 fontSize: 13,
               ),
             ),
+            if (along != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                along,
+                style: const TextStyle(color: Tokens.dim, fontSize: 12.5),
+              ),
+            ],
             if (u.notes.isNotEmpty && _showsNotes(u.state)) ...[
               const SizedBox(height: 10),
               AppUpdateNotes(notes: u.notes, compact: compact),
@@ -76,7 +134,7 @@ class AppUpdatePanel extends StatelessWidget {
               ClipRRect(
                 borderRadius: BorderRadius.circular(2),
                 child: LinearProgressIndicator(
-                  value: u.progress,
+                  value: shown.progress,
                   minHeight: 4,
                   color: Tokens.accent,
                   backgroundColor: Tokens.surface2,
@@ -160,29 +218,37 @@ class AppUpdateActions extends StatelessWidget {
       foregroundColor: Tokens.bg,
     );
     final buttons = <Widget>[
-      switch (u.state) {
-        AppUpdateState.available || AppUpdateState.failed => FilledButton.icon(
-          key: const ValueKey('app-update-go'),
-          style: pill,
-          icon: const Icon(Icons.system_update_rounded, size: 18),
-          label: Text(
-            u.state == AppUpdateState.failed ? 'Try again' : 'Update now',
-          ),
-          onPressed: u.offer == null ? null : u.update,
-        ),
-        AppUpdateState.needsPermission => FilledButton.icon(
-          style: pill,
-          icon: const Icon(Icons.admin_panel_settings_rounded, size: 18),
-          label: const Text('Allow installs'),
-          onPressed: u.allowInstalls,
-        ),
-        AppUpdateState.downloading => TextButton.icon(
+      if (u.chaining)
+        TextButton.icon(
           icon: const Icon(Icons.cancel_rounded, size: 18),
           label: const Text('Cancel'),
           onPressed: u.cancel,
-        ),
-        _ => const SizedBox.shrink(),
-      },
+        )
+      else
+        switch (u.state) {
+          AppUpdateState.available ||
+          AppUpdateState.failed => FilledButton.icon(
+            key: const ValueKey('app-update-go'),
+            style: pill,
+            icon: const Icon(Icons.system_update_rounded, size: 18),
+            label: Text(
+              u.state == AppUpdateState.failed ? 'Try again' : 'Update now',
+            ),
+            onPressed: u.offer == null || u.keyMismatch ? null : u.update,
+          ),
+          AppUpdateState.needsPermission => FilledButton.icon(
+            style: pill,
+            icon: const Icon(Icons.admin_panel_settings_rounded, size: 18),
+            label: const Text('Allow installs'),
+            onPressed: u.allowInstalls,
+          ),
+          AppUpdateState.downloading => TextButton.icon(
+            icon: const Icon(Icons.cancel_rounded, size: 18),
+            label: const Text('Cancel'),
+            onPressed: u.cancel,
+          ),
+          _ => const SizedBox.shrink(),
+        },
       if (onDone != null && u.state == AppUpdateState.available)
         TextButton(
           onPressed: () {
@@ -208,16 +274,25 @@ class AppUpdateDialog extends StatelessWidget {
       math.max(280.0, MediaQuery.sizeOf(context).width - 48),
     );
     return ListenableBuilder(
-      listenable: updater,
+      listenable: Listenable.merge([updater, ?updater.engine]),
       builder: (context, _) => AlertDialog(
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.system_update_rounded, color: Tokens.accent, size: 24),
-            SizedBox(width: 8),
+            const Icon(
+              Icons.system_update_rounded,
+              color: Tokens.accent,
+              size: 24,
+            ),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'App update from your Mac',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                updater.isEngine
+                    ? 'Soulseek engine from your Mac'
+                    : 'App update from your Mac',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
               ),
             ),
           ],

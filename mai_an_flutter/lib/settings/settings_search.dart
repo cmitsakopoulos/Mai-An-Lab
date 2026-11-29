@@ -408,6 +408,13 @@ const kSettingRows = [
     'cookie',
     'login',
   ]),
+  SettingRow(SettingsPage.account, 'account.soulseek', 'Soulseek', [
+    'soulseek',
+    'slsk',
+    'p2p',
+    'vpn',
+    'port',
+  ]),
   SettingRow(
     SettingsPage.assistant,
     'assistant.enable',

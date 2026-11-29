@@ -178,6 +178,10 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   void _downloadOne(Map<String, Object?> record) {
+    if (record['source'] == 'soulseek') {
+      unawaited(_ctrl.downloadSoulseek([record]));
+      return;
+    }
     final queue = widget.downloads;
     if (queue == null) {
       _snack('Downloads are unavailable right now.');
@@ -198,6 +202,10 @@ class _SearchScreenState extends State<SearchScreen> {
     final queue = widget.downloads;
     final records = _ctrl.selectedRecords;
     if (records.isEmpty) return;
+    if (_ctrl.isSoulseek) {
+      unawaited(_ctrl.downloadSoulseekSelection());
+      return;
+    }
     if (queue == null) {
       _snack('Downloads are unavailable right now.');
       return;
@@ -257,6 +265,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       child: Row(
                         children: [
                           SourceSegmentedBar(
+                            sources: ctrl.switchSources,
                             selected: ctrl.selectedSource,
                             onChanged: (s) => unawaited(ctrl.setSource(s)),
                           ),
@@ -424,7 +433,8 @@ class _SearchScreenState extends State<SearchScreen> {
     }
 
     final children = <Widget>[];
-    if (ctrl.previewCardVisible) {
+    if (ctrl.previewCardVisible || ctrl.searchProgressVisible) {
+      // Soulseek results stream in under its progress card.
       children.add(const SizedBox(height: 68));
     }
 
@@ -551,7 +561,7 @@ class _SearchScreenState extends State<SearchScreen> {
         SearchSectionHeader(
           title: 'Top Songs',
           count: ctrl.tracks.length,
-          icon: Icons.music_note_rounded,
+          icon: CategoryIcons.track,
           onSeeAll: () => ctrl.setViewMode(SearchViewMode.tracks),
         ),
       );
@@ -698,10 +708,10 @@ class _SearchScreenState extends State<SearchScreen> {
       if (landing.topArtists.isNotEmpty)
         LandingCard(
           title: 'Most Listened Artists',
-          icon: Icons.person_rounded,
+          icon: CategoryIcons.artist,
           child: _topList(
             landing.topArtists,
-            Icons.person_outline_rounded,
+            CategoryIcons.artist,
             LibraryView.artists,
             (r) => '${r.plays} plays • ${r.secondary} tracks',
           ),
@@ -709,10 +719,10 @@ class _SearchScreenState extends State<SearchScreen> {
       if (landing.topGenres.isNotEmpty)
         LandingCard(
           title: 'Most Listened Genres',
-          icon: Icons.category_rounded,
+          icon: CategoryIcons.genre,
           child: _topList(
             landing.topGenres,
-            Icons.label_outline_rounded,
+            CategoryIcons.genre,
             LibraryView.genres,
             (r) => '${r.plays} plays • ${r.secondary} albums',
           ),
@@ -854,7 +864,7 @@ class _SearchScreenState extends State<SearchScreen> {
               'Tracks',
               c.tracks,
               'Audio tracks in library',
-              Icons.music_note_rounded,
+              CategoryIcons.track,
               palette.track,
               LibraryView.tracks,
             ),
@@ -863,7 +873,7 @@ class _SearchScreenState extends State<SearchScreen> {
               'Albums',
               c.albums,
               'Full-length releases',
-              Icons.album_rounded,
+              CategoryIcons.album,
               palette.album,
               LibraryView.albums,
             ),
@@ -876,7 +886,7 @@ class _SearchScreenState extends State<SearchScreen> {
               'Artists',
               c.artists,
               'Catalogued creators',
-              Icons.person_rounded,
+              CategoryIcons.artist,
               palette.artist,
               LibraryView.artists,
             ),
@@ -885,7 +895,7 @@ class _SearchScreenState extends State<SearchScreen> {
               'Playlists',
               c.playlists,
               'Curated mixes & sets',
-              Icons.queue_music_rounded,
+              CategoryIcons.playlist,
               palette.playlist,
               LibraryView.playlists,
             ),

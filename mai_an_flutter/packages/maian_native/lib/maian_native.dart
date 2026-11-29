@@ -26,21 +26,117 @@ abstract final class MaianNative {
   /// Notification taps and buttons. Subscribing installs the channel handler;
   /// call [takePendingNavigate] once afterwards for a cold-start tap.
   static Stream<NotificationAction> get notificationActions {
-    if (!_listening && _android) {
-      _listening = true;
-      _channel.setMethodCallHandler((call) async {
-        if (call.method == 'notificationAction') {
-          final a = (call.arguments as Map?) ?? const {};
+    _listen();
+    return _actions.stream;
+  }
+
+  static final _network = StreamController<Map<String, Object?>>.broadcast();
+
+  /// The app's default network as Android sees it, pushed on every change
+  /// once [soulseekWatchNetwork] is on (see [soulseekNetworkStatus]).
+  static Stream<Map<String, Object?>> get soulseekNetworkChanges {
+    _listen();
+    return _network.stream;
+  }
+
+  static final _engineEvents =
+      StreamController<Map<String, Object?>>.broadcast();
+
+  /// Events from the Soulseek engine over the binder link
+  /// (SoulseekEngineLink.kt): `kind` is searchResponse, searchDone,
+  /// transfer or ended.
+  static Stream<Map<String, Object?>> get soulseekEngineEvents {
+    _listen();
+    return _engineEvents.stream;
+  }
+
+  static void _listen() {
+    if (_listening || !_android) return;
+    _listening = true;
+    _channel.setMethodCallHandler((call) async {
+      final a = (call.arguments as Map?) ?? const {};
+      switch (call.method) {
+        case 'notificationAction':
           _actions.add((
             job: a['job']?.toString() ?? '',
             action: a['action']?.toString() ?? '',
           ));
-        }
-        return null;
-      });
-    }
-    return _actions.stream;
+        case 'soulseekNetwork':
+          _network.add(a.cast<String, Object?>());
+        case 'soulseekEngineEvent':
+          _engineEvents.add(a.cast<String, Object?>());
+      }
+      return null;
+    });
   }
+
+  // ── Soulseek gate (SoulseekBridge.kt) ────────────────────────────────────
+
+  /// `{known, vpn, internet, validated, networkId}` for the network this
+  /// app's sockets use right now. Null off Android.
+  static Future<Map<String, Object?>?> soulseekNetworkStatus() async {
+    final r = await _invoke<Map<Object?, Object?>>('soulseekNetworkStatus');
+    return r?.cast<String, Object?>();
+  }
+
+  /// Start/stop pushing [soulseekNetworkChanges].
+  static Future<void> soulseekWatchNetwork(bool on) =>
+      _invoke<Object?>('soulseekWatchNetwork', {'on': on});
+
+  /// `{enabled, statusChannelOk, alertsChannelOk}`. Null off Android.
+  static Future<Map<String, Object?>?> soulseekNotificationHealth() async {
+    final r = await _invoke<Map<Object?, Object?>>(
+      'soulseekNotificationHealth',
+    );
+    return r?.cast<String, Object?>();
+  }
+
+  /// The ongoing "Soulseek is online" card, with a Go offline button. The
+  /// Kotlin puts it straight back if it is swiped away (Android 14+ lets
+  /// users dismiss ongoing cards).
+  static Future<void> soulseekShowStatus({
+    required String title,
+    required String content,
+  }) => _invoke<Object?>('soulseekShowStatus', {
+    'title': title,
+    'content': content,
+  });
+
+  static Future<void> soulseekClearStatus() =>
+      _invoke<Object?>('soulseekClearStatus');
+
+  /// `{installed, trusted, package, versionCode}` for the Soulseek engine
+  /// APK. `trusted` only when it is signed with this app's key (or a
+  /// pinned engine key). Null off Android.
+  static Future<Map<String, Object?>?> soulseekEngineIdentity() async {
+    final r = await _invoke<Map<Object?, Object?>>('soulseekEngineIdentity');
+    return r?.cast<String, Object?>();
+  }
+
+  /// A call over the binder link to the Soulseek engine
+  /// (`soulseekEngineBind`, `…Connect`, `…Search`, …). Unlike the other
+  /// calls it throws: a [PlatformException] carries the engine's reason.
+  /// Off Android it throws [UnsupportedError].
+  static Future<Object?> soulseekEngine(
+    String method, [
+    Map<String, Object?>? args,
+  ]) {
+    if (!_android) {
+      throw UnsupportedError('The Soulseek engine needs Android');
+    }
+    _listen();
+    return _channel.invokeMethod<Object?>(method, args);
+  }
+
+  /// A heads-up card for a state change (online, offline, VPN lost).
+  static Future<void> soulseekAlert({
+    required String title,
+    required String content,
+  }) => _invoke<Object?>('soulseekAlert', {'title': title, 'content': content});
+
+  /// The system settings page for this app's notifications.
+  static Future<void> openNotificationSettings() =>
+      _invoke<Object?>('openNotificationSettings');
 
   /// A notification tap that launched the app before Dart was listening.
   static Future<String?> takePendingNavigate() =>

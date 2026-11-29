@@ -367,6 +367,10 @@ class CompanionSyncManager extends ChangeNotifier {
   /// most tests). Hears every ping's offer.
   AppUpdater? updater;
 
+  /// The Soulseek engine's updates (the ping's `engine_update`), which
+  /// [updater] installs together with the app's.
+  AppUpdater? get engineUpdater => updater?.engine;
+
   /// Problem reports waiting for the Mac; sent on the next ping.
   ProblemReporter? reporter;
 
@@ -374,12 +378,18 @@ class CompanionSyncManager extends ChangeNotifier {
     if (reporter case final r? when r.hasPending) unawaited(r.flush(c));
     final o = info['app_update'];
     appUpdateOffer = o is Map ? Map<String, Object?>.from(o) : null;
+    final eo = info['engine_update'];
+    final engineOffer = eo is Map ? Map<String, Object?>.from(eo) : null;
     if (updater case final u?) {
-      unawaited(
-        u.handleOffer(c, appUpdateOffer).catchError((Object e) {
+      // The app first: when both are new, its prompt carries the engine.
+      unawaited(() async {
+        try {
+          await u.handleOffer(c, appUpdateOffer);
+          await u.engine?.handleOffer(c, engineOffer);
+        } catch (e) {
           debugPrint('app update offer: $e');
-        }),
-      );
+        }
+      }());
     }
   }
 

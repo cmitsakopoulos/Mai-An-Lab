@@ -16,6 +16,7 @@ Color sourceColor(String source) => switch (source.toLowerCase()) {
   'tidal' => const Color(0xFF0A84FF),
   'soundcloud' => const Color(0xFFFF5500),
   'companion' => const Color(0xFF30D158),
+  'soulseek' => const Color(0xFFFFD60A),
   _ => Tokens.text,
 };
 

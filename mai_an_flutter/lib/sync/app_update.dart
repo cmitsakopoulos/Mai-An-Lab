@@ -16,6 +16,14 @@ import 'companion_client.dart';
 /// APK we run from), becomes [AppUpdateState.available]; [update] downloads
 /// it, checks the hash and hands it to Android's PackageInstaller, which
 /// asks the user and refuses anything not signed with our own key.
+///
+/// The Soulseek engine (a separate APK) ships the same way, in the ping's
+/// `engine_update`: a second [AppUpdater] with [AppUpdater.package] set.
+/// The app's "Update now" installs it first, so one tap brings both to the
+/// Mac's builds.
+
+/// The Soulseek engine's package (SoulseekBridge.ENGINE_PACKAGE).
+const soulseekEnginePackage = 'com.maian.soulseek_engine';
 
 /// This install, as Android reports it.
 class AppBuild {
@@ -25,6 +33,7 @@ class AppBuild {
     required this.versionName,
     required this.apkPath,
     this.lastUpdateTime = 0,
+    this.signers = const [],
   });
   final String package;
   final int versionCode;
@@ -32,22 +41,43 @@ class AppBuild {
   final String apkPath;
   final int lastUpdateTime;
 
+  /// SHA-256 (lowercase hex) of each signing certificate; empty if unknown.
+  final List<String> signers;
+
   String get label => '$versionName ($versionCode)';
+
+  static AppBuild? fromMap(Map<String, Object?>? m) => m == null
+      ? null
+      : AppBuild(
+          package: '${m['package']}',
+          versionCode: (m['versionCode'] as num).toInt(),
+          versionName: '${m['versionName']}',
+          apkPath: '${m['apkPath']}',
+          lastUpdateTime: (m['lastUpdateTime'] as num?)?.toInt() ?? 0,
+          signers: [for (final s in (m['signers'] as List? ?? const [])) '$s'],
+        );
 }
+
+/// An install outcome: confirm, installed, declined, failed; [package] is
+/// the app it was for (null from an older native side: this app).
+typedef InstallResult = (String status, String? message, String? package);
 
 /// The Android side, behind an interface for tests.
 abstract class AppUpdatePlatform {
   /// Null where updates can't happen (desktop, tests without a platform).
   Future<AppBuild?> info();
+
+  /// Another installed app (the Soulseek engine), or null if it isn't.
+  Future<AppBuild?> packageInfo(String package);
   Future<String> sha256Of(String path);
   Future<bool> canInstall();
   Future<void> openInstallSettings();
 
-  /// Start the install; the outcome arrives on [results].
-  Future<void> install(String path);
+  /// Start the install of [path] as [package] (null: this app); the
+  /// outcome arrives on [results].
+  Future<void> install(String path, {String? package});
 
-  /// (status, message): confirm, installed, declined, failed.
-  Stream<(String, String?)> get results;
+  Stream<InstallResult> get results;
   Future<Directory> downloadDir();
 }
 
@@ -56,33 +86,44 @@ class AndroidAppUpdatePlatform implements AppUpdatePlatform {
     _ch.setMethodCallHandler((call) async {
       if (call.method == 'appUpdateStatus') {
         final a = Map<String, Object?>.from(call.arguments as Map);
-        _results.add(('${a['status']}', a['message'] as String?));
+        _results.add((
+          '${a['status']}',
+          a['message'] as String?,
+          a['package'] as String?,
+        ));
       }
       return null;
     });
   }
 
   static const _ch = MethodChannel('mai_an/app');
-  final _results = StreamController<(String, String?)>.broadcast();
+  final _results = StreamController<InstallResult>.broadcast();
 
   @override
-  Stream<(String, String?)> get results => _results.stream;
+  Stream<InstallResult> get results => _results.stream;
 
   @override
   Future<AppBuild?> info() async {
     if (!Platform.isAndroid) return null;
     try {
-      final m = await _ch.invokeMapMethod<String, Object?>('appInfo');
-      if (m == null) return null;
-      return AppBuild(
-        package: '${m['package']}',
-        versionCode: (m['versionCode'] as num).toInt(),
-        versionName: '${m['versionName']}',
-        apkPath: '${m['apkPath']}',
-        lastUpdateTime: (m['lastUpdateTime'] as num?)?.toInt() ?? 0,
+      return AppBuild.fromMap(
+        await _ch.invokeMapMethod<String, Object?>('appInfo'),
       );
     } catch (e) {
       debugPrint('appInfo unavailable: $e');
+      return null;
+    }
+  }
+
+  @override
+  Future<AppBuild?> packageInfo(String package) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return AppBuild.fromMap(
+        await _ch.invokeMapMethod<String, Object?>('packageInfo', package),
+      );
+    } catch (e) {
+      debugPrint('packageInfo($package) unavailable: $e');
       return null;
     }
   }
@@ -100,7 +141,10 @@ class AndroidAppUpdatePlatform implements AppUpdatePlatform {
   Future<void> openInstallSettings() => _ch.invokeMethod('openInstallSettings');
 
   @override
-  Future<void> install(String path) => _ch.invokeMethod('installApk', path);
+  Future<void> install(String path, {String? package}) => _ch.invokeMethod(
+    'installApk',
+    package == null ? path : {'path': path, 'package': package},
+  );
 
   @override
   Future<Directory> downloadDir() async {
@@ -131,11 +175,47 @@ class AppUpdater extends ChangeNotifier {
     required this.pref,
     required this.savePref,
     AppUpdatePlatform? platform,
+    this.package,
+    this.installBlocked,
   }) : platform = platform ?? AndroidAppUpdatePlatform();
+
+  /// The Soulseek engine's updater (the ping's `engine_update`).
+  factory AppUpdater.engine({
+    required Object? Function(String key) pref,
+    required Future<void> Function(String key, Object? value) savePref,
+    AppUpdatePlatform? platform,
+    String? Function()? installBlocked,
+  }) => AppUpdater(
+    pref: pref,
+    savePref: savePref,
+    platform: platform,
+    package: soulseekEnginePackage,
+    installBlocked: installBlocked,
+  );
 
   final AppUpdatePlatform platform;
   final Object? Function(String key) pref;
   final Future<void> Function(String key, Object? value) savePref;
+
+  /// The app this updater installs: null for this app, else another
+  /// package (the Soulseek engine), which may not be installed yet.
+  final String? package;
+  bool get isEngine => package != null;
+
+  /// Why an install can't start right now (the engine is in use), or null.
+  final String? Function()? installBlocked;
+
+  /// The engine's updater, installed first by this app's [update], so one
+  /// tap brings both to the Mac's builds.
+  AppUpdater? engine;
+
+  /// Signing keys of this app: an offer signed by any other key is refused
+  /// before it is downloaded (Android would refuse it, and Mai-An won't
+  /// trust an engine that isn't signed with them).
+  List<String> trustedSigners = const [];
+
+  /// The ping key this updater listens to.
+  String get offerKey => isEngine ? 'engine_update' : 'app_update';
 
   /// A new build turned up (once per build): the app shows its dialog.
   void Function(AppUpdater updater)? onAvailable;
@@ -150,13 +230,29 @@ class AppUpdater extends ChangeNotifier {
   bool _cancel = false;
   String? _ownSha;
   int _ownShaKey = -1;
-  StreamSubscription<(String, String?)>? _sub;
+  StreamSubscription<InstallResult>? _sub;
 
-  static const _reportedPref = 'app_update_reported_sha';
-  static const _declinedPref = 'app_update_declined_sha';
+  String get _reportedPref =>
+      isEngine ? 'engine_update_reported_sha' : 'app_update_reported_sha';
+  String get _declinedPref =>
+      isEngine ? 'engine_update_declined_sha' : 'app_update_declined_sha';
 
-  bool get enabled => build != null;
+  bool _enabled = false;
+
+  /// On Android. For the engine, [build] stays null until it's installed.
+  bool get enabled => _enabled;
+
+  /// The offer is signed with a key this phone won't accept.
+  bool get keyMismatch {
+    final s = offer?['signer'];
+    return s is String &&
+        s.isNotEmpty &&
+        trustedSigners.isNotEmpty &&
+        !trustedSigners.contains(s);
+  }
+
   bool get busy =>
+      _chaining ||
       state == AppUpdateState.downloading ||
       state == AppUpdateState.verifying ||
       state == AppUpdateState.installing;
@@ -178,16 +274,37 @@ class AppUpdater extends ChangeNotifier {
 
   /// Read this install's version and tell [CompanionClient] to send it.
   Future<void> init() async {
-    build = await platform.info();
-    final b = build;
-    if (b == null) return;
-    CompanionClient.appHeaders = {
-      'X-App-Version': '${b.versionName}+${b.versionCode}',
-      'X-App-Package': b.package,
-    };
+    final own = await platform.info();
+    if (own == null) return;
+    _enabled = true;
+    trustedSigners = own.signers;
+    if (isEngine) {
+      await _refreshEngine();
+    } else {
+      build = own;
+      CompanionClient.appHeaders = {
+        ...CompanionClient.appHeaders,
+        'X-App-Version': '${own.versionName}+${own.versionCode}',
+        'X-App-Package': own.package,
+      };
+    }
     _sub = platform.results.listen(_onResult);
     // A previous run's download is useless once we've moved on.
-    unawaited(_cleanup());
+    if (!isEngine) unawaited(_cleanup());
+  }
+
+  /// The engine as installed now (the user may remove or replace it at any
+  /// time); true when it changed. The Mac sees its version in every request.
+  Future<bool> _refreshEngine() async {
+    final was = build;
+    build = await platform.packageInfo(package!);
+    final b = build;
+    CompanionClient.appHeaders = {
+      ...CompanionClient.appHeaders,
+      'X-Engine-Version': b == null ? '' : '${b.versionName}+${b.versionCode}',
+    };
+    return was?.versionCode != b?.versionCode ||
+        was?.lastUpdateTime != b?.lastUpdateTime;
   }
 
   Future<void> _cleanup() async {
@@ -224,9 +341,12 @@ class AppUpdater extends ChangeNotifier {
     Map<String, Object?>? o,
   ) async {
     _client = client;
+    if (!_enabled || _evaluating) return;
+    var changed = false;
+    if (isEngine && !busy) changed = await _refreshEngine();
     final b = build;
-    if (b == null || _evaluating) return;
-    final sameOffer = o?['sha256'] == offer?['sha256'];
+    if (b == null && !isEngine) return;
+    final sameOffer = !changed && o?['sha256'] == offer?['sha256'];
     // Notes can be edited on the Mac after the build is offered.
     if (sameOffer &&
         o != null &&
@@ -245,11 +365,14 @@ class AppUpdater extends ChangeNotifier {
     _evaluating = true;
     try {
       offer = o;
-      final next = await _judge(b, o);
+      var next = await _judge(b, o);
       if (next == AppUpdateState.upToDate) await _reportInstalled(client);
+      if (next == AppUpdateState.available && keyMismatch) {
+        next = AppUpdateState.failed;
+      }
       if (!busy) {
         state = next;
-        error = '';
+        error = next == AppUpdateState.failed ? _keyMessage : '';
       }
       notifyListeners();
       final sha = o?['sha256'];
@@ -264,8 +387,20 @@ class AppUpdater extends ChangeNotifier {
     }
   }
 
-  Future<AppUpdateState> _judge(AppBuild b, Map<String, Object?>? o) async {
-    if (o == null || o['package'] != b.package) return AppUpdateState.none;
+  String get _keyMessage => isEngine
+      ? "The Mac's Soulseek engine isn't signed with Mai An's key, so Mai An "
+            "wouldn't trust it. Rebuild it with Mai An's signing key."
+      : "The Mac's build is signed with a different key than this app, so "
+            "Android won't install it over this one.";
+
+  Future<AppUpdateState> _judge(AppBuild? b, Map<String, Object?>? o) async {
+    if (o == null) return AppUpdateState.none;
+    if (isEngine) {
+      if (o['package'] != package) return AppUpdateState.none;
+      // Not installed yet: the Mac's build is the first one.
+      if (b == null) return AppUpdateState.available;
+    }
+    if (b == null || o['package'] != b.package) return AppUpdateState.none;
     final code = (o['version_code'] as num?)?.toInt() ?? 0;
     if (code < b.versionCode) return AppUpdateState.none;
     if (code > b.versionCode) return AppUpdateState.available;
@@ -282,24 +417,81 @@ class AppUpdater extends ChangeNotifier {
     final sha = offer?['sha256'];
     if (sha == null || pref(_reportedPref) == sha) return;
     await savePref(_reportedPref, sha);
-    await c.postAppStatus('installed');
+    await c.postAppStatus('installed', target: _target);
   }
 
-  /// "Not now": don't pop the dialog again for this build.
+  String get _target => isEngine ? 'engine' : 'app';
+
+  void _report(String state, {String? error}) =>
+      unawaited(_client?.postAppStatus(state, error: error, target: _target));
+
+  /// "Not now": don't pop the dialog again for this build (nor for the
+  /// engine that came with it).
   Future<void> decline() async {
     final sha = offer?['sha256'];
     if (sha != null) await savePref(_declinedPref, sha);
-    unawaited(_client?.postAppStatus('declined'));
+    _report('declined');
+    final e = engine;
+    if (e != null && e.state == AppUpdateState.available) await e.decline();
   }
 
-  void cancel() => _cancel = true;
+  /// The engine goes first and is worth waiting for: Android closes this
+  /// app as soon as its own install starts.
+  bool get engineFirst {
+    final e = engine;
+    return e != null &&
+        !e.busy &&
+        !e.keyMismatch &&
+        (e.state == AppUpdateState.available ||
+            e.state == AppUpdateState.failed);
+  }
 
-  /// Download, verify, install.
+  Completer<void>? _installDone;
+
+  /// [update], then wait until Android is done with it (installed, declined
+  /// or failed). True when it was installed.
+  Future<bool> updateAndWait({
+    Duration timeout = const Duration(minutes: 10),
+  }) async {
+    await update();
+    final done = _installDone;
+    if (state == AppUpdateState.installing && done != null) {
+      try {
+        await done.future.timeout(timeout);
+      } on TimeoutException {
+        return false;
+      }
+    }
+    return state == AppUpdateState.upToDate;
+  }
+
+  void cancel() {
+    _cancel = true;
+    if (_chaining) engine?.cancel();
+  }
+
+  /// Download, verify, install (the engine first, if it has an update).
   Future<void> update() async {
     final c = _client, o = offer;
     if (c == null || o == null || busy) return;
+    if (keyMismatch) return _fail(_keyMessage, report: false);
+    if (installBlocked?.call() case final why?) {
+      return _fail(why, report: false);
+    }
     _cancel = false;
     error = '';
+    if (engineFirst) {
+      // A failed engine install doesn't hold the app back: the engine's
+      // own card says why and offers it again.
+      _chaining = true;
+      notifyListeners();
+      try {
+        await engine!.updateAndWait();
+      } finally {
+        _chaining = false;
+      }
+      if (_cancel) return notifyListeners();
+    }
     try {
       var f = _downloaded;
       if (f == null || !f.existsSync() || f.lengthSync() != offerSize) {
@@ -307,7 +499,10 @@ class AppUpdater extends ChangeNotifier {
         progress = 0;
         notifyListeners();
         final dir = await platform.downloadDir();
-        f = File('${dir.path}/mai_an_${o['version_code']}.apk');
+        f = File(
+          '${dir.path}/${isEngine ? 'soulseek_engine' : 'mai_an'}_'
+          '${o['version_code']}.apk',
+        );
         await c.downloadAppUpdate(
           '${o['path'] ?? '/api/v1/app/apk'}',
           f,
@@ -331,7 +526,7 @@ class AppUpdater extends ChangeNotifier {
           );
         }
         _downloaded = f;
-        unawaited(c.postAppStatus('downloaded'));
+        _report('downloaded');
       }
       if (!await platform.canInstall()) {
         state = AppUpdateState.needsPermission;
@@ -351,10 +546,16 @@ class AppUpdater extends ChangeNotifier {
 
   Future<void> _install(CompanionClient c, File f) async {
     state = AppUpdateState.installing;
+    _installDone = Completer<void>();
     notifyListeners();
-    unawaited(c.postAppStatus('installing'));
-    await platform.install(f.path);
+    _report('installing');
+    await platform.install(f.path, package: package);
   }
+
+  bool _chaining = false;
+
+  /// The engine's update is running as the first half of this one.
+  bool get chaining => _chaining;
 
   /// Settings → Install unknown apps; [resumed] continues on the way back.
   Future<void> allowInstalls() => platform.openInstallSettings();
@@ -374,21 +575,44 @@ class AppUpdater extends ChangeNotifier {
     }
   }
 
-  void _onResult((String, String?) r) {
-    final (status, message) = r;
+  void _onResult(InstallResult r) {
+    final (status, message, pkg) = r;
+    // Each updater hears only its own installs (null: an older native
+    // side, so this app's).
+    final mine = isEngine
+        ? pkg == package
+        : (pkg == null || pkg == build?.package);
+    if (!mine) return;
     switch (status) {
       case 'confirm':
         break; // Android's dialog is up
       case 'installed':
         state = AppUpdateState.upToDate;
         notifyListeners();
+        _settle();
+        if (isEngine) {
+          unawaited(
+            _refreshEngine().then((_) async {
+              final c = _client;
+              if (c != null) await _reportInstalled(c);
+              notifyListeners();
+            }),
+          );
+        }
       case 'declined':
         state = AppUpdateState.available;
         notifyListeners();
-        unawaited(_client?.postAppStatus('declined'));
+        _settle();
+        _report('declined');
       default:
         _fail(message ?? 'The install failed');
     }
+  }
+
+  void _settle() {
+    final d = _installDone;
+    _installDone = null;
+    if (d != null && !d.isCompleted) d.complete();
   }
 
   void _fail(String why, {bool report = true}) {
@@ -396,9 +620,8 @@ class AppUpdater extends ChangeNotifier {
     error = why;
     progress = null;
     notifyListeners();
-    if (report && why.isNotEmpty) {
-      unawaited(_client?.postAppStatus('failed', error: why));
-    }
+    _settle();
+    if (report && why.isNotEmpty) _report('failed', error: why);
   }
 
   String _describe(Object e) {

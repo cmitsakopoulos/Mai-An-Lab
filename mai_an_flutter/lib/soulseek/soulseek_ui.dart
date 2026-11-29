@@ -1,0 +1,422 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../ui/frost.dart';
+import '../ui/tokens.dart';
+import 'soulseek_models.dart';
+import 'soulseek_results.dart';
+import 'soulseek_session.dart';
+
+/// Soulseek's colour everywhere (source pill, dock pill, cards).
+const kSoulseekColor = Color(0xFFFFD60A);
+
+/// D4's in-app half: a pill in the dock, above every tab, for as long as a
+/// session is up (and once after it ends, saying why, until tapped). No
+/// animation: a looping one would redraw the screen the whole session.
+class SoulseekDockPill extends StatelessWidget {
+  const SoulseekDockPill({
+    super.key,
+    required this.session,
+    this.grouped = true,
+  });
+
+  final SoulseekSession session;
+  final bool grouped;
+
+  static bool isVisible(SoulseekSession? s) =>
+      s != null && (s.phase != SoulseekPhase.offline || s.endedUnseen);
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: session,
+      builder: (context, _) {
+        if (!isVisible(session)) return const SizedBox.shrink();
+        final s = session;
+        final ended = s.phase == SoulseekPhase.offline;
+        final color = ended ? Tokens.dim : kSoulseekColor;
+        final hPad = Tokens.dockPad(context);
+        return GlassSurface(
+          radius: 16,
+          grouped: grouped,
+          borderColor: color.withValues(alpha: 0.55),
+          margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: () {
+                s.acknowledgeEnded();
+                unawaited(showSoulseekSheet(context, s));
+              },
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: color,
+                        shape: BoxShape.circle,
+                        boxShadow: ended
+                            ? null
+                            : [
+                                BoxShadow(
+                                  color: color.withValues(alpha: 0.6),
+                                  blurRadius: 8,
+                                ),
+                              ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            ended ? 'Soulseek went offline' : 'Soulseek',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: ended ? Tokens.text : color,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            ended ? (s.note ?? '') : s.statusLine,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Tokens.dim,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (!ended)
+                      TextButton(
+                        onPressed: () =>
+                            unawaited(s.goOffline(OfflineReason.user)),
+                        style: TextButton.styleFrom(
+                          foregroundColor: color,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: const Text(
+                          'Go offline',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      )
+                    else
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        color: Tokens.dim,
+                        tooltip: 'Dismiss',
+                        onPressed: s.acknowledgeEnded,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The Soulseek sheet: the session's state, its VPN, Stay online, and the
+/// downloads.
+Future<void> showSoulseekSheet(BuildContext context, SoulseekSession session) =>
+    showFrostedSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => _SoulseekSheet(session: session),
+    );
+
+class _SoulseekSheet extends StatelessWidget {
+  const _SoulseekSheet({required this.session});
+
+  final SoulseekSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: session,
+      builder: (context, _) {
+        final s = session;
+        final connected = s.isConnected;
+        final transfers = s.transfers;
+        final maxH = MediaQuery.sizeOf(context).height * 0.8;
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxH),
+          child: ListView(
+            shrinkWrap: true,
+            padding: EdgeInsets.fromLTRB(
+              20,
+              8,
+              20,
+              20 + MediaQuery.paddingOf(context).bottom,
+            ),
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    connected
+                        ? Icons.cloud_done_rounded
+                        : Icons.cloud_off_rounded,
+                    color: connected ? kSoulseekColor : Tokens.dim,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Soulseek',
+                      style: const TextStyle(
+                        color: Tokens.text,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                s.statusLine,
+                style: TextStyle(
+                  color: connected ? kSoulseekColor : Tokens.dim,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (s.note case final note? when !connected) ...[
+                const SizedBox(height: 8),
+                Text(
+                  note,
+                  style: const TextStyle(color: Tokens.text, fontSize: 13),
+                ),
+              ],
+              const SizedBox(height: 14),
+              _VpnLine(session: s),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: connected || s.phase == SoulseekPhase.connecting
+                    ? OutlinedButton.icon(
+                        icon: const Icon(Icons.power_settings_new_rounded),
+                        label: const Text('Go offline'),
+                        onPressed: () =>
+                            unawaited(s.goOffline(OfflineReason.user)),
+                      )
+                    : FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: kSoulseekColor,
+                          foregroundColor: Colors.black,
+                        ),
+                        icon: const Icon(Icons.vpn_lock_rounded),
+                        label: Text(
+                          s.pausedCount > 0
+                              ? 'Go online and resume ${s.pausedCount}'
+                              : 'Go online',
+                        ),
+                        onPressed: () => _goOnline(context, s),
+                      ),
+              ),
+              if (connected) ...[
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: s.stayOnline,
+                  onChanged: s.setStayOnline,
+                  activeThumbColor: kSoulseekColor,
+                  title: const Text(
+                    'Stay online when I leave',
+                    style: TextStyle(color: Tokens.text, fontSize: 14),
+                  ),
+                  subtitle: Text(
+                    s.stayOnline
+                        ? 'On until ${_clock(s.stayOnlineUntil!)}. '
+                              'You get a reminder every 15 minutes.'
+                        : 'Off: leaving Mai-An disconnects as soon as the '
+                              'files that are moving finish.',
+                    style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Text(
+                    'Downloads (${transfers.length})',
+                    style: const TextStyle(
+                      color: Tokens.text,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (transfers.any((t) => t.state.isFinished))
+                    TextButton(
+                      onPressed: s.clearFinished,
+                      child: const Text('Clear finished'),
+                    ),
+                ],
+              ),
+              if (transfers.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    'Nothing yet. Pick Soulseek in Search and tap download '
+                    'on a file or folder.',
+                    style: TextStyle(color: Tokens.dim, fontSize: 12),
+                  ),
+                ),
+              for (final t in transfers)
+                _TransferRow(transfer: t, onCancel: () => s.cancel(t)),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _goOnline(BuildContext context, SoulseekSession s) async {
+    try {
+      await s.goOnline();
+    } on SoulseekBlockedException catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          action: e.block == SoulseekBlock.notifications
+              ? SnackBarAction(
+                  label: 'Settings',
+                  onPressed: () =>
+                      unawaited(s.platform.openNotificationSettings()),
+                )
+              : null,
+        ),
+      );
+    }
+  }
+
+  static String _clock(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:'
+      '${t.minute.toString().padLeft(2, '0')}';
+}
+
+class _VpnLine extends StatelessWidget {
+  const _VpnLine({required this.session});
+
+  final SoulseekSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    final net = session.lastNetwork;
+    final ok = net.isVpnUp;
+    final text = !net.known
+        ? 'VPN: checked when you go online'
+        : ok
+        ? 'VPN: on${net.validated ? '' : ' (not validated yet)'}'
+        : 'VPN: off. Soulseek will not connect without it.';
+    return Row(
+      children: [
+        Icon(
+          ok
+              ? Icons.vpn_lock_rounded
+              : Icons.no_encryption_gmailerrorred_rounded,
+          size: 18,
+          color: ok ? const Color(0xFF30D158) : Tokens.dim,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            style: const TextStyle(color: Tokens.text, fontSize: 13),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TransferRow extends StatelessWidget {
+  const _TransferRow({required this.transfer, required this.onCancel});
+
+  final SoulseekTransfer transfer;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = transfer;
+    final state = switch (t.state) {
+      TransferState.requested => 'Asking ${t.username}…',
+      TransferState.queuedRemotely =>
+        'In ${t.username}’s queue${t.queuePosition == null ? '' : ' (#${t.queuePosition})'}',
+      TransferState.transferring =>
+        '${(t.progress * 100).toStringAsFixed(0)}% of '
+            '${SoulseekResultSet.formatSize(t.file.size)}',
+      TransferState.completed => 'Done',
+      TransferState.failed => 'Failed: ${t.message ?? 'unknown'}',
+      TransferState.cancelled => 'Cancelled',
+      TransferState.paused => 'Paused: asked for again next session',
+    };
+    final color = switch (t.state) {
+      TransferState.transferring => kSoulseekColor,
+      TransferState.completed => const Color(0xFF30D158),
+      TransferState.failed => const Color(0xFFFF453A),
+      _ => Tokens.dim,
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  SoulseekResultSet.titleFromFilename(t.file.basename),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Tokens.text,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  state,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: color, fontSize: 11),
+                ),
+                if (t.state == TransferState.transferring) ...[
+                  const SizedBox(height: 4),
+                  LinearProgressIndicator(
+                    value: t.progress,
+                    minHeight: 3,
+                    color: kSoulseekColor,
+                    backgroundColor: kSoulseekColor.withValues(alpha: 0.15),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (!t.state.isFinished && t.state != TransferState.paused)
+            IconButton(
+              icon: const Icon(Icons.close_rounded, size: 18),
+              color: Tokens.dim,
+              tooltip: 'Cancel',
+              onPressed: onCancel,
+            ),
+        ],
+      ),
+    );
+  }
+}

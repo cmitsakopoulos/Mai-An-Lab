@@ -27,10 +27,10 @@ class MainActivity : AudioServiceActivity() {
         super.configureFlutterEngine(flutterEngine)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mai_an/app")
         // Install results arrive on a receiver; Dart hears them here.
-        AppUpdates.listener = { status, message ->
+        AppUpdates.listener = { status, message, pkg ->
             runOnUiThread {
                 channel.invokeMethod("appUpdateStatus",
-                    mapOf("status" to status, "message" to message))
+                    mapOf("status" to status, "message" to message, "package" to pkg))
             }
         }
         channel.setMethodCallHandler { call, result ->
@@ -61,6 +61,12 @@ class MainActivity : AudioServiceActivity() {
                 }
                 // Phone app updates from the Mac Companion.
                 "appInfo" -> result.success(AppUpdates.info(applicationContext))
+                // The Soulseek engine, which ships with app updates.
+                "packageInfo" -> {
+                    val pkg = call.arguments as? String
+                    if (pkg == null) result.error("args", "no package", null)
+                    else result.success(AppUpdates.info(applicationContext, pkg))
+                }
                 "canInstallPackages" ->
                     result.success(AppUpdates.canInstall(applicationContext))
                 "openInstallSettings" -> {
@@ -68,13 +74,17 @@ class MainActivity : AudioServiceActivity() {
                     result.success(null)
                 }
                 "installApk" -> {
-                    val path = call.arguments as? String
+                    // A path (this app), or {path, package} (the engine).
+                    val args = call.arguments
+                    val path = (args as? String) ?: ((args as? Map<*, *>)?.get("path") as? String)
+                    val pkg = ((args as? Map<*, *>)?.get("package") as? String)
+                        ?: applicationContext.packageName
                     if (path == null) {
                         result.error("args", "no path", null)
                     } else {
                         Thread {
                             try {
-                                AppUpdates.install(applicationContext, path)
+                                AppUpdates.install(applicationContext, path, pkg)
                                 runOnUiThread { result.success(null) }
                             } catch (e: Exception) {
                                 runOnUiThread { result.error("install", e.message, null) }

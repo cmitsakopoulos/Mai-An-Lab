@@ -14,6 +14,7 @@ import android.os.Build
 import android.provider.Settings
 import java.io.File
 import java.io.FileInputStream
+import java.security.MessageDigest
 
 /**
  * Installing a build of this app that the Mac Companion offered.
@@ -23,27 +24,58 @@ import java.io.FileInputStream
  * own confirmation (STATUS_PENDING_USER_ACTION) because the app was not
  * installed by us, and refuses an APK signed with a different key, so the
  * phone never installs anything the Mac's signing key didn't produce.
+ *
+ * The Soulseek engine (a separate APK) installs the same way: [install]
+ * takes its package, and each result names the package it was for.
  */
 object AppUpdates {
-    /** Set by MainActivity while its engine is attached: (status, message). */
-    @Volatile var listener: ((String, String?) -> Unit)? = null
+    /**
+     * Set by MainActivity while its engine is attached:
+     * (status, message, package the install was for).
+     */
+    @Volatile var listener: ((String, String?, String?) -> Unit)? = null
 
-    fun info(context: Context): Map<String, Any?> {
+    const val EXTRA_TARGET = "lab.maian.INSTALL_TARGET"
+
+    fun info(context: Context): Map<String, Any?> =
+        info(context, context.packageName)!!
+
+    /** [pkg] as installed, or null if it isn't (or isn't visible: `<queries>`). */
+    fun info(context: Context, pkg: String): Map<String, Any?>? {
         val pm = context.packageManager
-        val pi = if (Build.VERSION.SDK_INT >= 33) {
-            pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
-        } else {
-            @Suppress("DEPRECATION") pm.getPackageInfo(context.packageName, 0)
+        @Suppress("DEPRECATION")
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
+            else PackageManager.GET_SIGNATURES
+        val pi = try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION") pm.getPackageInfo(pkg, flags)
+            }
+        } catch (_: PackageManager.NameNotFoundException) {
+            return null
         }
         val code = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode
             else @Suppress("DEPRECATION") pi.versionCode.toLong()
+        @Suppress("DEPRECATION")
+        val sigs = if (Build.VERSION.SDK_INT >= 28) {
+            pi.signingInfo?.let {
+                if (it.hasMultipleSigners()) it.apkContentsSigners
+                else it.signingCertificateHistory
+            }
+        } else pi.signatures
+        val sha = MessageDigest.getInstance("SHA-256")
+        val signers = sigs.orEmpty().map { s ->
+            sha.digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+        }
         return mapOf(
-            "package" to context.packageName,
+            "package" to pkg,
             "versionCode" to code,
             "versionName" to (pi.versionName ?: ""),
-            "apkPath" to context.applicationInfo.sourceDir,
+            "apkPath" to pi.applicationInfo?.sourceDir,
             "lastUpdateTime" to pi.lastUpdateTime,
             "sdk" to Build.VERSION.SDK_INT,
+            "signers" to signers,
         )
     }
 
@@ -61,13 +93,16 @@ object AppUpdates {
         context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /** Stream [path] into an install session and commit it. Blocking: call off the main thread. */
-    fun install(context: Context, path: String) {
+    /**
+     * Stream [path] into an install session for [pkg] (this app by default)
+     * and commit it. Blocking: call off the main thread.
+     */
+    fun install(context: Context, path: String, pkg: String = context.packageName) {
         val file = File(path)
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(
             PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(context.packageName)
+            setAppPackageName(pkg)
             setSize(file.length())
             if (Build.VERSION.SDK_INT >= 31) {
                 // Silent when Android allows it (we installed the current
@@ -85,6 +120,7 @@ object AppUpdates {
             }
             val intent = Intent(context, InstallResultReceiver::class.java)
                 .setAction("lab.maian.INSTALL_RESULT")
+                .putExtra(EXTRA_TARGET, pkg)
             var flags = PendingIntent.FLAG_UPDATE_CURRENT
             // The installer fills in the result extras: it must be mutable
             // (and explicit, which it is).
@@ -100,6 +136,7 @@ class InstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999)
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+        val pkg = intent.getStringExtra(AppUpdates.EXTRA_TARGET)
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirm: Intent? = if (Build.VERSION.SDK_INT >= 33) {
@@ -110,12 +147,12 @@ class InstallResultReceiver : BroadcastReceiver() {
                 if (confirm != null) {
                     context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
-                AppUpdates.listener?.invoke("confirm", null)
+                AppUpdates.listener?.invoke("confirm", null, pkg)
             }
-            PackageInstaller.STATUS_SUCCESS -> AppUpdates.listener?.invoke("installed", null)
+            PackageInstaller.STATUS_SUCCESS -> AppUpdates.listener?.invoke("installed", null, pkg)
             PackageInstaller.STATUS_FAILURE_ABORTED ->
-                AppUpdates.listener?.invoke("declined", message)
-            else -> AppUpdates.listener?.invoke("failed", describe(status, message))
+                AppUpdates.listener?.invoke("declined", message, pkg)
+            else -> AppUpdates.listener?.invoke("failed", describe(status, message), pkg)
         }
     }
 

@@ -677,12 +677,20 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     final appUpdate = updater == null
         ? null
         : ListenableBuilder(
-            listenable: updater,
+            listenable: Listenable.merge([updater, ?updater.engine]),
             builder: (context, _) {
               final u = updater;
               final hot =
                   u.state != AppUpdateState.none &&
                   u.state != AppUpdateState.upToDate;
+              // The engine on its own card when the app's doesn't carry it.
+              final e = u.engine;
+              final engineHot =
+                  e != null &&
+                  !u.chaining &&
+                  engineAlongText(u) == null &&
+                  e.state != AppUpdateState.none &&
+                  e.state != AppUpdateState.upToDate;
               return SettingsAnchor(
                 id: 'companion.updates',
                 child: SettingsSection(
@@ -724,6 +732,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                       )
                     else
                       SettingsCustomTile(child: AppUpdatePanel(updater: u)),
+                    if (engineHot)
+                      SettingsCustomTile(child: AppUpdatePanel(updater: e)),
                   ],
                 ),
               );

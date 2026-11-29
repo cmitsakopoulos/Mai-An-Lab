@@ -164,9 +164,11 @@ class _Platform implements AppUpdatePlatform {
   final AppBuild mine;
   final installs = <String>[];
   @override
-  Stream<(String, String?)> get results => const Stream.empty();
+  Stream<InstallResult> get results => const Stream.empty();
   @override
   Future<AppBuild?> info() async => mine;
+  @override
+  Future<AppBuild?> packageInfo(String package) async => null;
   @override
   Future<String> sha256Of(String path) async =>
       '${await sha256.bind(File(path).openRead()).first}';
@@ -175,7 +177,8 @@ class _Platform implements AppUpdatePlatform {
   @override
   Future<void> openInstallSettings() async {}
   @override
-  Future<void> install(String path) async => installs.add(path);
+  Future<void> install(String path, {String? package}) async =>
+      installs.add(path);
   @override
   Future<Directory> downloadDir() async =>
       Directory('${dir.path}/apk_dl')..createSync(recursive: true);

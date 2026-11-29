@@ -1,0 +1,803 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/core/config_file.dart';
+import 'package:mai_an_lab/search/search_controller.dart';
+import 'package:mai_an_lab/settings/config_controller.dart';
+import 'package:mai_an_lab/soulseek/soulseek_engine.dart';
+import 'package:mai_an_lab/soulseek/soulseek_models.dart';
+import 'package:mai_an_lab/soulseek/soulseek_platform.dart';
+import 'package:mai_an_lab/soulseek/soulseek_results.dart';
+import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+import 'package:mai_an_lab/soulseek/soulseek_ui.dart';
+import 'package:mai_an_lab/sources/source_config.dart';
+
+import 'support/fake_soulseek_platform.dart';
+import 'support/simulated_soulseek_engine.dart';
+
+/// An engine whose downloads the test drives by hand.
+class ManualEngine implements SoulseekEngine {
+  bool connected = false;
+  int connects = 0;
+  String? boundTo;
+  String? passwordSeen;
+  final drainCalls = <bool>[];
+  final endedCtl = StreamController<EngineEnd>.broadcast();
+  final downloads = <String, StreamController<TransferUpdate>>{};
+
+  /// Holds connect() open until completed, when set.
+  Completer<void>? hold;
+
+  @override
+  Future<void> connect({
+    required String username,
+    required String password,
+    required int listenPort,
+    required String networkId,
+  }) async {
+    connects++;
+    boundTo = networkId;
+    passwordSeen = password;
+    await hold?.future;
+    connected = true;
+  }
+
+  @override
+  Future<void> disconnect() async => connected = false;
+
+  @override
+  Stream<EngineEnd> get ended => endedCtl.stream;
+
+  @override
+  Future<void> setDraining(bool on) async => drainCalls.add(on);
+
+  @override
+  Stream<SoulseekResponse> search(String query) => Stream.fromIterable([
+    SoulseekResponse(
+      username: 'peer',
+      files: [file('01 - One.flac')],
+      hasFreeUploadSlot: true,
+      uploadSpeed: 1,
+      queueLength: 0,
+    ),
+  ]);
+
+  @override
+  Stream<TransferUpdate> download(String username, SoulseekFile file) {
+    final c = StreamController<TransferUpdate>();
+    downloads[file.filename] = c;
+    return c.stream;
+  }
+}
+
+SoulseekFile file(String name, {int size = 1000}) =>
+    SoulseekFile(filename: '@@m\\Artist\\Album (2001)\\$name', size: size);
+
+const _on = SoulseekConfig(
+  enabled: true,
+  username: 'me',
+  password: 'secret',
+  listenPort: 50300,
+);
+
+Future<void> pump() => Future<void>.delayed(Duration.zero);
+
+void main() {
+  late FakePlatform platform;
+  late ManualEngine engine;
+  late SoulseekConfig cfg;
+  late DateTime now;
+  late SoulseekSession session;
+
+  setUp(() {
+    platform = FakePlatform();
+    engine = ManualEngine();
+    cfg = _on;
+    now = DateTime(2026, 11, 28, 12);
+    session = SoulseekSession(
+      platform: platform,
+      config: () => cfg,
+      engineFor: (_) => engine,
+      now: () => now,
+    );
+  });
+
+  tearDown(() => session.dispose());
+
+  Future<SoulseekBlock?> tryOnline() async {
+    try {
+      await session.goOnline();
+      return null;
+    } on SoulseekBlockedException catch (e) {
+      return e.block;
+    }
+  }
+
+  group('gates (fail closed)', () {
+    test('no VPN: refused, nothing connects', () async {
+      platform.net = const NetworkStatus(
+        known: true,
+        vpn: false,
+        internet: true,
+        networkId: '7',
+      );
+      expect(await tryOnline(), SoulseekBlock.noVpn);
+      expect(engine.connects, 0);
+      expect(session.phase, SoulseekPhase.offline);
+      expect(platform.status, isNull);
+    });
+
+    test('unknown network (off Android) counts as no VPN', () async {
+      platform.net = NetworkStatus.unknown;
+      expect(await tryOnline(), SoulseekBlock.noVpn);
+      expect(engine.connects, 0);
+    });
+
+    test('notifications hidden: refused', () async {
+      platform.health = const NotificationHealth(
+        enabled: true,
+        statusChannelOk: false,
+        alertsChannelOk: true,
+      );
+      expect(await tryOnline(), SoulseekBlock.notifications);
+      expect(engine.connects, 0);
+    });
+
+    test('turned off, or no engine: refused', () async {
+      cfg = const SoulseekConfig(enabled: false);
+      expect(await tryOnline(), SoulseekBlock.disabled);
+      final none = SoulseekSession(
+        platform: platform,
+        config: () => _on,
+        engineFor: (_) => null,
+      );
+      await expectLater(
+        none.goOnline(),
+        throwsA(
+          isA<SoulseekBlockedException>().having(
+            (e) => e.block,
+            'block',
+            SoulseekBlock.engineMissing,
+          ),
+        ),
+      );
+      none.dispose();
+      expect(engine.connects, 0);
+    });
+
+    test('a real engine needs credentials and a forwarded port', () async {
+      final real = SoulseekSession(
+        platform: platform,
+        config: () => const SoulseekConfig(enabled: true),
+        engineFor: (_) => ManualEngine(),
+      );
+      await expectLater(
+        real.goOnline(),
+        throwsA(
+          isA<SoulseekBlockedException>().having(
+            (e) => e.block,
+            'block',
+            SoulseekBlock.credentials,
+          ),
+        ),
+      );
+      real.dispose();
+    });
+  });
+
+  group('online', () {
+    test('goes online through the VPN, card up and alert sent', () async {
+      expect(await tryOnline(), isNull);
+      expect(session.phase, SoulseekPhase.online);
+      expect(platform.status, contains('Soulseek is online'));
+      expect(platform.alerts.last, contains('online'));
+      expect(platform.watching, isTrue);
+    });
+
+    test('VPN drops: offline at once, downloads paused, user told', () async {
+      await session.goOnline();
+      await session.download('peer', file('01 - One.flac'));
+      engine.downloads.values.first.add(
+        const TransferUpdate(TransferState.transferring, bytes: 10),
+      );
+      await pump();
+      platform.changeNetwork(
+        const NetworkStatus(known: true, vpn: false, internet: true),
+      );
+      await pump();
+      await pump();
+      expect(session.phase, SoulseekPhase.offline);
+      expect(engine.connected, isFalse);
+      expect(session.transfers.single.state, TransferState.paused);
+      expect(platform.status, isNull);
+      expect(platform.alerts.last, contains('VPN lost'));
+      expect(session.endedUnseen, isTrue);
+    });
+
+    test('VPN comes back as a new network: offline, no reconnect', () async {
+      await session.goOnline();
+      platform.changeNetwork(
+        const NetworkStatus(
+          known: true,
+          vpn: true,
+          internet: true,
+          networkId: '101',
+        ),
+      );
+      await pump();
+      await pump();
+      expect(session.phase, SoulseekPhase.offline);
+      expect(engine.connects, 1);
+      expect(platform.alerts.last, contains('VPN changed'));
+    });
+
+    test('Go offline button on the card ends the session', () async {
+      await session.goOnline();
+      platform.actionsCtl.add('offline');
+      await pump();
+      await pump();
+      expect(session.phase, SoulseekPhase.offline);
+      expect(session.endedUnseen, isFalse);
+    });
+
+    test('reconnecting inside 30 s is refused (anti-ban)', () async {
+      await session.goOnline();
+      await session.goOffline(OfflineReason.user);
+      now = now.add(const Duration(seconds: 10));
+      expect(await tryOnline(), SoulseekBlock.cooldown);
+      now = now.add(const Duration(seconds: 21));
+      expect(await tryOnline(), isNull);
+    });
+  });
+
+  group('no linger', () {
+    test('leaving with nothing moving: offline immediately', () async {
+      await session.goOnline();
+      session.appHidden();
+      await pump();
+      await pump();
+      expect(session.phase, SoulseekPhase.offline);
+      expect(engine.connected, isFalse);
+    });
+
+    test('leaving mid-download: drains, then offline; queued paused', () async {
+      await session.goOnline();
+      await session.download('peer', file('01 - One.flac'));
+      await session.download('slow', file('02 - Two.flac'));
+      final moving =
+          engine.downloads['@@m\\Artist\\Album (2001)\\01 - One.flac']!;
+      final queued =
+          engine.downloads['@@m\\Artist\\Album (2001)\\02 - Two.flac']!;
+      moving.add(const TransferUpdate(TransferState.transferring, bytes: 1));
+      queued.add(
+        const TransferUpdate(TransferState.queuedRemotely, queuePosition: 9),
+      );
+      await pump();
+
+      session.appHidden();
+      await pump();
+      expect(session.phase, SoulseekPhase.draining);
+      final byName = {for (final t in session.transfers) t.file.basename: t};
+      expect(byName['02 - Two.flac']!.state, TransferState.paused);
+      expect(platform.status, contains('finishing'));
+
+      moving.add(const TransferUpdate(TransferState.completed, bytes: 1000));
+      await pump();
+      await pump();
+      expect(session.phase, SoulseekPhase.offline);
+      expect(byName['01 - One.flac']!.state, TransferState.completed);
+      expect(platform.alerts.last, 'Soulseek is offline');
+    });
+
+    test('coming back while draining stays online', () async {
+      await session.goOnline();
+      await session.download('peer', file('01 - One.flac'));
+      engine.downloads.values.first.add(
+        const TransferUpdate(TransferState.transferring, bytes: 1),
+      );
+      await pump();
+      session.appHidden();
+      await session.appShown();
+      expect(session.phase, SoulseekPhase.online);
+    });
+
+    test('notifications turned off while away: offline on return', () async {
+      await session.goOnline();
+      await session.download('peer', file('01 - One.flac'));
+      engine.downloads.values.first.add(
+        const TransferUpdate(TransferState.transferring, bytes: 1),
+      );
+      await pump();
+      session.appHidden();
+      platform.health = NotificationHealth.blocked;
+      await session.appShown();
+      expect(session.phase, SoulseekPhase.offline);
+    });
+
+    test('stay online keeps the session when leaving, off by default', () {
+      return () async {
+        await session.goOnline();
+        expect(session.stayOnline, isFalse);
+        session.setStayOnline(true);
+        session.appHidden();
+        await pump();
+        expect(session.phase, SoulseekPhase.online);
+        session.setStayOnline(false);
+        await pump();
+        await pump();
+        expect(session.phase, SoulseekPhase.offline);
+      }();
+    });
+  });
+
+  group('results', () {
+    test('titles lose track numbers and extensions', () {
+      expect(SoulseekResultSet.titleFromFilename('03 - Song.flac'), 'Song');
+      expect(SoulseekResultSet.titleFromFilename('03. Song.mp3'), 'Song');
+      expect(SoulseekResultSet.titleFromFilename('A1 Song.flac'), 'Song');
+      expect(SoulseekResultSet.titleFromFilename('Song.flac'), 'Song');
+      expect(SoulseekResultSet.titleFromFilename('1979.flac'), '1979');
+    });
+
+    test('files become tracks, folders become albums, free slots first', () {
+      final set = SoulseekResultSet()
+        ..add(
+          SoulseekResponse(
+            username: 'busy',
+            files: [file('01 - A.flac'), file('cover.jpg')],
+            hasFreeUploadSlot: false,
+            uploadSpeed: 9,
+            queueLength: 40,
+          ),
+        )
+        ..add(
+          SoulseekResponse(
+            username: 'free',
+            files: [file('01 - A.mp3'), file('02 - B.mp3')],
+            hasFreeUploadSlot: true,
+            uploadSpeed: 1,
+            queueLength: 0,
+          ),
+        );
+      expect(set.fileCount, 3); // the jpg is dropped
+      expect(set.albums.length, 2);
+      expect(set.albums.first['username'], 'free');
+      expect(set.tracks.first['username'], 'free');
+      final folder = set.albums.first;
+      expect(folder['ui_title'], 'Album (2001)');
+      expect(folder['ui_subtitle'], 'Artist');
+      expect(set.filesOf(folder).map((t) => t['ui_title']), ['A', 'B']);
+      expect(set.tracks.every((t) => t['previewable'] == false), isTrue);
+    });
+  });
+
+  testWidgets('dock pill and sheet: online, Go offline, then why', (
+    tester,
+  ) async {
+    await tester.runAsync(session.goOnline);
+    await tester.runAsync(
+      () => session.download('peer', file('01 - One.flac', size: 4000)),
+    );
+    engine.downloads.values.first.add(
+      const TransferUpdate(TransferState.transferring, bytes: 1000),
+    );
+    await tester.runAsync(pump);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Column(
+              children: [
+                SoulseekDockPill(session: session),
+                TextButton(
+                  onPressed: () => showSoulseekSheet(context, session),
+                  child: const Text('open'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Soulseek'), findsOneWidget);
+    expect(find.textContaining('1 downloading'), findsOneWidget);
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stay online when I leave'), findsOneWidget);
+    expect(find.text('25% of 4 KB'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Go offline'));
+    await tester.runAsync(pump);
+    await tester.pumpAndSettle();
+    expect(session.phase, SoulseekPhase.offline);
+    expect(find.textContaining('Paused'), findsOneWidget);
+    expect(find.textContaining('Go online and resume 1'), findsOneWidget);
+  });
+
+  test('simulated engine: streams responses then closes', () async {
+    final sim = SimulatedSoulseekEngine(speed: 0.001);
+    await sim.connect(
+      username: 'x',
+      password: 'y',
+      listenPort: 0,
+      networkId: '1',
+    );
+    final responses = await sim.search('test query').toList();
+    expect(responses, isNotEmpty);
+    expect(responses.every((r) => r.username.startsWith('sim_')), isTrue);
+    final updates = await sim
+        .download('sim_peer_01', responses.first.files.first)
+        .toList();
+    expect(updates.last.state, TransferState.completed);
+    await sim.disconnect();
+  });
+  group('search switch', () {
+    late Directory dir;
+    late ConfigController config;
+    late SearchTabController ctrl;
+    final snacks = <String>[];
+
+    setUp(() async {
+      dir = await Directory.systemTemp.createTemp('slsk');
+      config = await ConfigController.load(
+        ConfigStore(dir.path, template: () async => ''),
+      );
+      ctrl = SearchTabController(
+        repository: () => null,
+        config: config,
+        soulseek: session,
+        onSnack: snacks.add,
+      );
+    });
+
+    tearDown(() async {
+      ctrl.dispose();
+      await dir.delete(recursive: true);
+    });
+
+    test('Soulseek joins the switch only once turned on', () async {
+      expect(ctrl.switchSources, ['qobuz', 'deezer']);
+      await config.update({
+        'soulseek': {'enabled': true},
+      });
+      expect(ctrl.switchSources, ['qobuz', 'deezer', 'soulseek']);
+      await ctrl.setSource('soulseek');
+      expect(ctrl.isSoulseek, isTrue);
+      expect(ctrl.sourceLabel, 'Soulseek');
+      await config.update({
+        'soulseek': {'enabled': false},
+      });
+      expect(ctrl.isSoulseek, isFalse);
+    });
+
+    test('no account yet: Soulseek stays in the switch and says why', () async {
+      await config.update({
+        'soulseek': {'enabled': true},
+      });
+      expect(ctrl.switchSources, contains('soulseek'));
+      await ctrl.setSource('soulseek');
+      expect(ctrl.isSoulseek, isTrue);
+    });
+
+    test(
+      'a Soulseek search goes online, then fills the existing views',
+      () async {
+        await config.update({
+          'soulseek': {'enabled': true},
+        });
+        await ctrl.setSource('soulseek');
+        await ctrl.search('album');
+        expect(session.phase, SoulseekPhase.online);
+        expect(ctrl.remoteError, isNull);
+        expect(ctrl.tracks.single['ui_title'], 'One');
+        expect(ctrl.albums.single['ui_title'], 'Album (2001)');
+        expect(ctrl.heroResult, isNotNull);
+
+        // Folders expand locally, without another request.
+        await ctrl.toggleNode(ctrl.albums.single);
+        expect(ctrl.isNodeExpanded(ctrl.albums.single), isTrue);
+
+        await ctrl.downloadSoulseek([ctrl.albums.single]);
+        expect(session.transfers, hasLength(1));
+        expect(snacks.last, contains('Queued 1 file from peer'));
+      },
+    );
+
+    test('VPN drops mid-search: the search ends and says why', () async {
+      final slow = _SlowSearchEngine();
+      final s2 = SoulseekSession(
+        platform: platform,
+        config: () => cfg,
+        engineFor: (_) => slow,
+      );
+      final c2 = SearchTabController(
+        repository: () => null,
+        config: config,
+        soulseek: s2,
+      );
+      await config.update({
+        'soulseek': {'enabled': true},
+      });
+      await c2.setSource('soulseek');
+      final running = c2.search('album');
+      await pump();
+      await pump();
+      expect(s2.phase, SoulseekPhase.online);
+      platform.changeNetwork(const NetworkStatus(known: true, vpn: false));
+      await running.timeout(const Duration(seconds: 2));
+      expect(s2.phase, SoulseekPhase.offline);
+      expect(c2.remotePending, isFalse);
+      expect(c2.searchProgressVisible, isFalse);
+      expect(c2.remoteError, contains('offline'));
+      c2.dispose();
+      s2.dispose();
+    });
+
+    test('no VPN: the search shows why and nothing connects', () async {
+      platform.net = const NetworkStatus(known: true, vpn: false);
+      await config.update({
+        'soulseek': {'enabled': true},
+      });
+      await ctrl.setSource('soulseek');
+      await ctrl.search('album');
+      expect(engine.connects, 0);
+      expect(ctrl.remoteError, contains('VPN'));
+      expect(ctrl.remotePending, isFalse);
+      expect(ctrl.hasRemoteResults, isFalse);
+    });
+  });
+  group('hardening', () {
+    test('two taps at once log in once, and both go online', () async {
+      engine.hold = Completer<void>();
+      final a = session.goOnline();
+      final b = session.goOnline();
+      await pump();
+      engine.hold!.complete();
+      await Future.wait([a, b]);
+      expect(engine.connects, 1);
+      expect(session.phase, SoulseekPhase.online);
+    });
+
+    test(
+      'a refused attempt refuses its waiters with the same reason',
+      () async {
+        platform.net = const NetworkStatus(known: true, vpn: false);
+        final a = tryOnline();
+        final b = tryOnline();
+        expect(await a, SoulseekBlock.noVpn);
+        expect(await b, SoulseekBlock.noVpn);
+        expect(engine.connects, 0);
+      },
+    );
+
+    test('VPN gone between the check and the watch: no login at all', () async {
+      platform.scripted.addAll([
+        platform.net, // the gate
+        const NetworkStatus(known: true, vpn: false, internet: true),
+      ]);
+      expect(await tryOnline(), SoulseekBlock.vpnChangedWhileConnecting);
+      expect(engine.connects, 0);
+      expect(session.phase, SoulseekPhase.offline);
+      expect(platform.watching, isFalse);
+    });
+
+    test('VPN changes during login: the late login is undone', () async {
+      platform.scripted.addAll([
+        platform.net,
+        platform.net,
+        const NetworkStatus(
+          known: true,
+          vpn: true,
+          internet: true,
+          networkId: '200',
+        ),
+      ]);
+      expect(await tryOnline(), SoulseekBlock.vpnChangedWhileConnecting);
+      expect(engine.connects, 1);
+      expect(engine.connected, isFalse);
+      expect(session.phase, SoulseekPhase.offline);
+    });
+
+    test('the engine is told which VPN network to bind to', () async {
+      await session.goOnline();
+      expect(engine.boundTo, '100');
+    });
+
+    test('engine process dies: offline, user told', () async {
+      await session.goOnline();
+      engine.endedCtl.add(
+        const EngineEnd(EngineEndReason.died, 'engine process died'),
+      );
+      await pump();
+      await pump();
+      expect(session.phase, SoulseekPhase.offline);
+      expect(session.endedUnseen, isTrue);
+      expect(session.note, contains('engine stopped'));
+      expect(platform.alerts.last, 'Soulseek engine stopped');
+    });
+
+    test('engine saw the VPN go: offline as VPN lost', () async {
+      await session.goOnline();
+      engine.endedCtl.add(const EngineEnd(EngineEndReason.network));
+      await pump();
+      await pump();
+      expect(session.phase, SoulseekPhase.offline);
+      expect(platform.alerts.last, contains('VPN lost'));
+    });
+
+    test('an engine not signed with our key never gets the password', () async {
+      platform.identity = const EngineIdentity(installed: true, trusted: false);
+      final impostor = ManualEngine();
+      final real = SoulseekSession(
+        platform: platform,
+        config: () => const SoulseekConfig(
+          enabled: true,
+          username: 'me',
+          password: 'secret',
+          listenPort: 50300,
+        ),
+        engineFor: (_) => impostor,
+      );
+      await expectLater(
+        real.goOnline(),
+        throwsA(
+          isA<SoulseekBlockedException>().having(
+            (e) => e.block,
+            'block',
+            SoulseekBlock.engineUntrusted,
+          ),
+        ),
+      );
+      expect(impostor.connects, 0);
+      expect(impostor.passwordSeen, isNull);
+      real.dispose();
+    });
+
+    test('draining is handed to the engine, and taken back', () async {
+      await session.goOnline();
+      await session.download('peer', file('01 - One.flac'));
+      engine.downloads.values.first.add(
+        const TransferUpdate(TransferState.transferring, bytes: 1),
+      );
+      await pump();
+      session.appHidden();
+      await pump();
+      expect(engine.drainCalls, [true]);
+      await session.appShown();
+      expect(engine.drainCalls, [true, false]);
+    });
+
+    test('VPN changed while Mai-An was frozen: offline on return', () async {
+      await session.goOnline();
+      await session.download('peer', file('01 - One.flac'));
+      engine.downloads.values.first.add(
+        const TransferUpdate(TransferState.transferring, bytes: 1),
+      );
+      await pump();
+      session.appHidden();
+      // No callback arrived (frozen); the live answer has moved on.
+      platform.net = const NetworkStatus(
+        known: true,
+        vpn: true,
+        internet: true,
+        networkId: '300',
+      );
+      await session.appShown();
+      expect(session.phase, SoulseekPhase.offline);
+      expect(platform.alerts.last, contains('VPN changed'));
+    });
+
+    test('byte-only progress redraws at most a few times a second', () async {
+      await session.goOnline();
+      await session.download('peer', file('01 - One.flac', size: 1 << 20));
+      final c = engine.downloads.values.first;
+      c.add(const TransferUpdate(TransferState.transferring, bytes: 1));
+      await pump();
+      var redraws = 0;
+      session.addListener(() => redraws++);
+      for (var i = 2; i < 200; i++) {
+        c.add(TransferUpdate(TransferState.transferring, bytes: i));
+      }
+      await pump();
+      expect(redraws, 0);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(redraws, 1);
+      expect(session.transfers.single.bytes, 199);
+    });
+
+    test('same network news twice is not a redraw', () async {
+      await session.goOnline();
+      var redraws = 0;
+      session.addListener(() => redraws++);
+      platform.changeNetwork(platform.net);
+      platform.changeNetwork(platform.net);
+      await pump();
+      expect(redraws, 0);
+      expect(session.phase, SoulseekPhase.online);
+    });
+
+    test('peer filenames cannot climb out of the download folder', () {
+      SoulseekFile f(String name) => SoulseekFile(filename: name, size: 1);
+      expect(f(r'..\..\..\data\app\evil.so').safeRelativePath, 'app/evil.so');
+      expect(f(r'@@m\Album\..').safeRelativePath, isNull);
+      expect(f(r'@@m\..\..').safeRelativePath, isNull);
+      expect(
+        f('@@m\\A:b\\c<d>e|f?g*h"\x01.flac').safeRelativePath,
+        'A_b/c_d_e_f_g_h__.flac',
+      );
+      expect(
+        f(r'@@m\Album\.hidden.flac').safeRelativePath,
+        'Album/hidden.flac',
+      );
+      final long = f('@@m\\Album\\${'x' * 400}.flac').safeRelativePath!;
+      expect(long.split('/').last.length, 120);
+      expect(long, endsWith('.flac'));
+    });
+
+    test('hostile responses are dropped from results', () {
+      final set = SoulseekResultSet()
+        ..add(
+          SoulseekResponse(
+            username: 'u' * 100,
+            files: [file('01 - One.flac')],
+            hasFreeUploadSlot: true,
+            uploadSpeed: 1,
+            queueLength: 0,
+          ),
+        )
+        ..add(
+          SoulseekResponse(
+            username: 'peer',
+            files: [file('${'y' * 2000}.flac'), file('02 - Two.flac')],
+            hasFreeUploadSlot: true,
+            uploadSpeed: 1,
+            queueLength: 0,
+          ),
+        );
+      expect(set.fileCount, 1);
+      expect(set.tracks.single['ui_title'], 'Two');
+    });
+
+    test('simulated engine refuses to connect without a network', () async {
+      final sim = SimulatedSoulseekEngine(speed: 0.001);
+      await expectLater(
+        sim.connect(username: 'x', password: 'y', listenPort: 0, networkId: ''),
+        throwsA(isA<SoulseekEngineException>()),
+      );
+    });
+
+    test('simulated engine stops itself once drained', () async {
+      final sim = SimulatedSoulseekEngine(speed: 0.001);
+      await sim.connect(
+        username: 'x',
+        password: 'y',
+        listenPort: 0,
+        networkId: '1',
+      );
+      final ends = <EngineEnd>[];
+      sim.ended.listen(ends.add);
+      final updates = sim.download(
+        'sim_peer_01',
+        file('01 - One.flac', size: 1 << 24),
+      );
+      final done = updates.toList();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await sim.setDraining(true);
+      await done;
+      await pump();
+      await pump();
+      expect(ends.single.reason, EngineEndReason.drained);
+    });
+  });
+}
+
+/// A search that never ends by itself.
+class _SlowSearchEngine extends ManualEngine {
+  @override
+  Stream<SoulseekResponse> search(String query) =>
+      StreamController<SoulseekResponse>().stream;
+}

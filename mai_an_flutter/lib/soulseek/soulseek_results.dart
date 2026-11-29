@@ -1,0 +1,190 @@
+import 'soulseek_models.dart';
+
+/// Turns peer responses into the result maps the Search screen already
+/// draws (`ui_title`, `ui_subtitle`, `ui_detail`, `media_type`), so Soulseek
+/// reuses the hero card, Top Songs, album shelf and typed pages:
+///
+/// - each file is a `track`;
+/// - each peer folder is an `album` whose children are its files (expanded
+///   locally, no extra request);
+/// - Soulseek has no artist objects, so the artist bucket stays empty.
+///
+/// Ranked the way people pick on Soulseek: free slot first, then lossless,
+/// then short queue and fast upload.
+class SoulseekResultSet {
+  final _tracks = <String, Map<String, Object?>>{};
+  final _folders = <String, Map<String, Object?>>{};
+  final _folderFiles = <String, List<Map<String, Object?>>>{};
+  int _responses = 0;
+
+  int get responseCount => _responses;
+  int get fileCount => _tracks.length;
+
+  /// Peer responses are capped (Soulseek.NET defaults: 250 responses,
+  /// 25,000 files) so a broad query can't swamp the phone.
+  static const maxResponses = 250;
+  static const maxFiles = 25000;
+  static const maxFilenameLength = 1024;
+
+  bool get full => _responses >= maxResponses || _tracks.length >= maxFiles;
+
+  void add(SoulseekResponse r) {
+    if (full || r.username.isEmpty || r.username.length > 64) return;
+    _responses++;
+    for (final f in r.files) {
+      if (_tracks.length >= maxFiles) break;
+      // Peers choose these strings: skip names no real library has, so a
+      // hostile response can't stretch the layout or the sort.
+      if (!_isAudio(f) || f.filename.length > maxFilenameLength) continue;
+      final track = _track(r, f);
+      _tracks['${track['id']}'] = track;
+      final key = '${r.username}|${f.folder}';
+      final folder = _folders.putIfAbsent(key, () => _folder(r, f, key));
+      final files = _folderFiles.putIfAbsent(key, () => []);
+      files.add(track);
+      folder['num_tracks'] = files.length;
+      folder['size'] = ((folder['size'] as int?) ?? 0) + f.size;
+      folder['ui_detail'] = _folderDetail(folder, files);
+    }
+  }
+
+  List<Map<String, Object?>> get tracks =>
+      _tracks.values.toList()..sort(_byPreference);
+
+  List<Map<String, Object?>> get albums =>
+      _folders.values.toList()..sort(_byPreference);
+
+  /// A folder's files in track order (its expanded children).
+  List<Map<String, Object?>> filesOf(Map<String, Object?> folder) {
+    final files = [...?_folderFiles['${folder['id']}']];
+    files.sort((a, b) => '${a['filename']}'.compareTo('${b['filename']}'));
+    return files;
+  }
+
+  // ── Mapping ──────────────────────────────────────────────────────────
+
+  static const _audio = {
+    'flac', 'mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'aiff', 'aif', //
+    'alac', 'ape', 'wv',
+  };
+
+  static bool _isAudio(SoulseekFile f) => _audio.contains(f.extension);
+
+  static Map<String, Object?> _track(SoulseekResponse r, SoulseekFile f) {
+    final segs = f.segments;
+    final album = segs.length >= 2 ? segs[segs.length - 2] : '';
+    final artist = segs.length >= 3 ? segs[segs.length - 3] : '';
+    return {
+      'source': 'soulseek',
+      'media_type': 'track',
+      'id': '${r.username}|${f.filename}',
+      'ui_title': titleFromFilename(f.basename),
+      'ui_subtitle': [artist, album].where((s) => s.isNotEmpty).join(' — '),
+      'ui_detail':
+          '${qualityLabel(f)} · ${formatSize(f.size)} · '
+          '${peerLabel(r)}',
+      // Ownership matching (search_controller `_annotateOne`) reads these.
+      'artist': artist,
+      'name': titleFromFilename(f.basename),
+      'previewable': false,
+      'username': r.username,
+      'filename': f.filename,
+      'size': f.size,
+      'lossless': f.isLossless,
+      'free_slot': r.hasFreeUploadSlot,
+      'queue_length': r.queueLength,
+      'upload_speed': r.uploadSpeed,
+      'slsk_file': f,
+    };
+  }
+
+  static Map<String, Object?> _folder(
+    SoulseekResponse r,
+    SoulseekFile f,
+    String key,
+  ) {
+    final segs = f.segments;
+    final album = segs.length >= 2 ? segs[segs.length - 2] : f.folder;
+    final artist = segs.length >= 3 ? segs[segs.length - 3] : '';
+    return {
+      'source': 'soulseek',
+      'media_type': 'album',
+      'id': key,
+      'ui_title': album,
+      'ui_subtitle': artist,
+      'name': album,
+      'artist': artist,
+      'username': r.username,
+      'folder': f.folder,
+      'lossless': f.isLossless,
+      'free_slot': r.hasFreeUploadSlot,
+      'queue_length': r.queueLength,
+      'upload_speed': r.uploadSpeed,
+      'peer_label': peerLabel(r),
+      'num_tracks': 0,
+      'size': 0,
+    };
+  }
+
+  static String _folderDetail(
+    Map<String, Object?> folder,
+    List<Map<String, Object?>> files,
+  ) {
+    final n = files.length;
+    return '$n file${n == 1 ? '' : 's'} · '
+        '${formatSize((folder['size'] as int?) ?? 0)} · '
+        '${folder['peer_label']}';
+  }
+
+  static int _byPreference(Map<String, Object?> a, Map<String, Object?> b) {
+    int rank(Map<String, Object?> m) =>
+        (m['free_slot'] == true ? 0 : 2) + (m['lossless'] == true ? 0 : 1);
+    final r = rank(a).compareTo(rank(b));
+    if (r != 0) return r;
+    final q = ((a['queue_length'] as int?) ?? 0).compareTo(
+      (b['queue_length'] as int?) ?? 0,
+    );
+    if (q != 0) return q;
+    return ((b['upload_speed'] as int?) ?? 0).compareTo(
+      (a['upload_speed'] as int?) ?? 0,
+    );
+  }
+
+  // ── Formatting ───────────────────────────────────────────────────────
+
+  /// `03 - Title.flac`, `03. Title.flac`, `A1 Title.mp3` → `Title`.
+  static String titleFromFilename(String basename) {
+    var s = basename;
+    final dot = s.lastIndexOf('.');
+    if (dot > 0) s = s.substring(0, dot);
+    s = s.replaceFirst(RegExp(r'^\s*(?:[A-Da-d]?\d{1,3})\s*[-._)]?\s+'), '');
+    s = s.replaceFirst(RegExp(r'^\s*-\s*'), '');
+    return s.trim().isEmpty ? basename : s.trim();
+  }
+
+  static String qualityLabel(SoulseekFile f) {
+    final ext = f.extension.toUpperCase();
+    if (f.isLossless) {
+      if (f.bitDepth != null && f.sampleRate != null) {
+        final khz = f.sampleRate! / 1000;
+        final k = khz == khz.roundToDouble()
+            ? khz.toStringAsFixed(0)
+            : khz.toStringAsFixed(1);
+        return '$ext ${f.bitDepth}/$k';
+      }
+      return ext;
+    }
+    if (f.bitRate != null) return '$ext ${f.bitRate}${f.isVbr ? ' VBR' : ''}';
+    return ext;
+  }
+
+  static String formatSize(int bytes) {
+    if (bytes >= 1 << 30) return '${(bytes / (1 << 30)).toStringAsFixed(1)} GB';
+    if (bytes >= 1 << 20) return '${(bytes / (1 << 20)).toStringAsFixed(1)} MB';
+    return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  }
+
+  static String peerLabel(SoulseekResponse r) => r.hasFreeUploadSlot
+      ? '${r.username} · free slot'
+      : '${r.username} · queue ${r.queueLength}';
+}

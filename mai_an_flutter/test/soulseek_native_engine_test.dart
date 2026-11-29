@@ -1,0 +1,259 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/soulseek/soulseek_engine.dart';
+import 'package:mai_an_lab/soulseek/soulseek_models.dart';
+import 'package:mai_an_lab/soulseek/soulseek_native_engine.dart';
+import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+import 'package:mai_an_lab/sources/source_config.dart';
+
+import 'support/fake_soulseek_platform.dart';
+
+/// Mai-An's half of the binder link: what NativeSoulseekEngine asks
+/// SoulseekEngineLink.kt for, and how the engine's events become streams.
+
+/// SoulseekEngineLink.kt, scripted: records calls, answers like the engine.
+class FakeWire implements EngineWire {
+  final calls = <String>[];
+  final args = <String, Map<String, Object?>?>{};
+  final eventsCtl = StreamController<Map<String, Object?>>.broadcast();
+  int version = NativeSoulseekEngine.apiVersion;
+  String? loginError;
+  String? bindError;
+
+  void emit(Map<String, Object?> e) => eventsCtl.add(e);
+
+  @override
+  Stream<Map<String, Object?>> get events => eventsCtl.stream;
+
+  @override
+  Future<Object?> call(String method, [Map<String, Object?>? a]) async {
+    calls.add(method);
+    args[method] = a;
+    switch (method) {
+      case 'soulseekEngineBind':
+        if (bindError != null) throw SoulseekEngineException(bindError!);
+        return {'apiVersion': version};
+      case 'soulseekEngineConnect':
+        return loginError;
+    }
+    return null;
+  }
+
+  int idOf(String method) => (args[method]!['id']! as num).toInt();
+}
+
+String response(String user, List<String> names) => jsonEncode({
+  'username': user,
+  'hasFreeUploadSlot': true,
+  'uploadSpeed': 2048,
+  'queueLength': 0,
+  'files': [
+    for (final n in names)
+      {'filename': '@@m\\Artist\\Album\\$n', 'size': 1000, 'bitDepth': 16},
+  ],
+});
+
+Future<void> pump() => Future<void>.delayed(Duration.zero);
+
+void main() {
+  late FakeWire wire;
+  late NativeSoulseekEngine engine;
+
+  setUp(() {
+    wire = FakeWire();
+    engine = NativeSoulseekEngine(wire: wire);
+  });
+
+  Future<void> connect() => engine.connect(
+    username: 'me',
+    password: 'secret',
+    listenPort: 50300,
+    networkId: '100',
+  );
+
+  test('connect binds, then logs in on the checked VPN network', () async {
+    await connect();
+    expect(wire.calls, ['soulseekEngineBind', 'soulseekEngineConnect']);
+    expect(wire.args['soulseekEngineConnect'], {
+      'username': 'me',
+      'password': 'secret',
+      'listenPort': 50300,
+      'networkId': '100',
+    });
+  });
+
+  test('another contract version: refused before the password', () async {
+    wire.version = 2;
+    await expectLater(connect(), throwsA(isA<SoulseekEngineException>()));
+    expect(wire.calls, ['soulseekEngineBind', 'soulseekEngineUnbind']);
+  });
+
+  test('a bind or login failure carries the reason and unbinds', () async {
+    wire.bindError = "The Soulseek engine didn't answer.";
+    await expectLater(
+      connect(),
+      throwsA(
+        isA<SoulseekEngineException>().having(
+          (e) => e.message,
+          'message',
+          contains("didn't answer"),
+        ),
+      ),
+    );
+    wire
+      ..bindError = null
+      ..loginError = 'Login rejected';
+    await expectLater(connect(), throwsA(isA<SoulseekEngineException>()));
+    expect(wire.calls.last, 'soulseekEngineUnbind');
+  });
+
+  test(
+    'search: responses stream in, done closes, cancel reaches the engine',
+    () async {
+      await connect();
+      final got = <SoulseekResponse>[];
+      final done = Completer<void>();
+      engine.search('artist album').listen(got.add, onDone: done.complete);
+      await pump();
+      final id = wire.idOf('soulseekEngineSearch');
+      expect(wire.args['soulseekEngineSearch']!['query'], 'artist album');
+      wire
+        ..emit({
+          'kind': 'searchResponse',
+          'id': id,
+          'json': response('a', ['1.flac']),
+        })
+        ..emit({'kind': 'searchResponse', 'id': id, 'json': 'not json'})
+        ..emit({
+          'kind': 'searchResponse',
+          'id': id + 999,
+          'json': response('x', ['y']),
+        })
+        ..emit({'kind': 'searchDone', 'id': id});
+      await done.future;
+      expect(got.single.username, 'a');
+      expect(got.single.files.single.basename, '1.flac');
+      expect(got.single.files.single.bitDepth, 16);
+      expect(wire.calls, isNot(contains('soulseekEngineCancelSearch')));
+
+      final sub = engine.search('other').listen((_) {});
+      await pump();
+      await sub.cancel();
+      expect(wire.calls.last, 'soulseekEngineCancelSearch');
+    },
+  );
+
+  test('download: updates until a final state', () async {
+    await connect();
+    const file = SoulseekFile(filename: '@@m\\A\\B\\01.flac', size: 4000);
+    final got = <TransferUpdate>[];
+    final done = Completer<void>();
+    engine.download('peer', file).listen(got.add, onDone: done.complete);
+    await pump();
+    final a = wire.args['soulseekEngineDownload']!;
+    expect(
+      [a['username'], a['filename'], a['size']],
+      ['peer', file.filename, 4000],
+    );
+    final id = wire.idOf('soulseekEngineDownload');
+    for (final u in [
+      {'state': 'queuedRemotely', 'queuePosition': 3},
+      {'state': 'transferring', 'bytes': 2000},
+      {'state': 'paused'}, // not the engine's to say: dropped
+      {'state': 'completed', 'bytes': 4000, 'localPath': '/x/B/01.flac'},
+    ]) {
+      wire.emit({'kind': 'transfer', 'id': id, 'json': jsonEncode(u)});
+    }
+    await done.future;
+    expect(got.map((u) => u.state), [
+      TransferState.queuedRemotely,
+      TransferState.transferring,
+      TransferState.completed,
+    ]);
+    expect(got.first.queuePosition, 3);
+    expect(got.last.localPath, '/x/B/01.flac');
+  });
+
+  test(
+    'the engine ending the session: once, streams closed, unbound',
+    () async {
+      await connect();
+      final ends = <EngineEnd>[];
+      engine.ended.listen(ends.add);
+      final searchDone = Completer<void>();
+      engine.search('q').listen((_) {}, onDone: searchDone.complete);
+      await pump();
+      wire
+        ..emit({
+          'kind': 'ended',
+          'reason': 'died',
+          'message': 'The engine process stopped',
+        })
+        ..emit({'kind': 'ended', 'reason': 'network'});
+      await searchDone.future;
+      await pump();
+      expect(ends.single.reason, EngineEndReason.died);
+      expect(ends.single.message, contains('stopped'));
+      expect(wire.calls.last, 'soulseekEngineUnbind');
+    },
+  );
+
+  test('disconnect logs out, then unbinds; nothing ends twice', () async {
+    await connect();
+    final ends = <EngineEnd>[];
+    engine.ended.listen(ends.add);
+    await engine.disconnect();
+    expect(wire.calls.sublist(wire.calls.length - 2), [
+      'soulseekEngineDisconnect',
+      'soulseekEngineUnbind',
+    ]);
+    wire.emit({'kind': 'ended', 'reason': 'kicked'});
+    await pump();
+    expect(ends, isEmpty);
+  });
+
+  test(
+    'connected end to end: the session drives the engine over the wire',
+    () async {
+      final platform = FakePlatform();
+      final session = SoulseekSession(
+        platform: platform,
+        config: () => const SoulseekConfig(
+          enabled: true,
+          username: 'me',
+          password: 'secret',
+          listenPort: 50300,
+        ),
+        engineFor: (_) => engine,
+      );
+      addTearDown(session.dispose);
+
+      final results = await session.search('artist');
+      expect(session.phase, SoulseekPhase.online);
+      expect(wire.args['soulseekEngineConnect']!['networkId'], '100');
+      final got = <SoulseekResponse>[];
+      final done = Completer<void>();
+      results.listen(got.add, onDone: done.complete);
+      await pump();
+      final id = wire.idOf('soulseekEngineSearch');
+      wire
+        ..emit({
+          'kind': 'searchResponse',
+          'id': id,
+          'json': response('peer', ['01.flac']),
+        })
+        ..emit({'kind': 'searchDone', 'id': id});
+      await done.future;
+      expect(got.single.username, 'peer');
+
+      // The engine's process dies: Mai-An goes offline and says why.
+      wire.emit({'kind': 'ended', 'reason': 'died', 'message': 'gone'});
+      await pump();
+      await pump();
+      expect(session.phase, SoulseekPhase.offline);
+      expect(wire.calls.last, 'soulseekEngineUnbind');
+    },
+  );
+}

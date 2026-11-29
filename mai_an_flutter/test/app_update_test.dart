@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/sync/app_update.dart';
+import 'package:mai_an_lab/sync/app_update_view.dart' show engineAlongText;
 import 'package:mai_an_lab/sync/companion_client.dart';
 
 /// The phone's half of app updates: judging the Mac's offer, the download
@@ -14,16 +15,22 @@ class FakePlatform implements AppUpdatePlatform {
   FakePlatform(this.dir, this.mine);
   final Directory dir;
   AppBuild mine;
+  AppBuild? engine;
   bool allowed = true;
   final installs = <String>[];
-  final _results = StreamController<(String, String?)>.broadcast();
+  final installedAs = <String?>[];
+  final _results = StreamController<InstallResult>.broadcast();
 
-  void emit(String status, [String? msg]) => _results.add((status, msg));
+  void emit(String status, [String? msg, String? package]) =>
+      _results.add((status, msg, package));
 
   @override
-  Stream<(String, String?)> get results => _results.stream;
+  Stream<InstallResult> get results => _results.stream;
   @override
   Future<AppBuild?> info() async => mine;
+  @override
+  Future<AppBuild?> packageInfo(String package) async =>
+      package == engine?.package ? engine : null;
   @override
   Future<String> sha256Of(String path) async =>
       '${sha256.convert(File(path).readAsBytesSync())}';
@@ -32,7 +39,11 @@ class FakePlatform implements AppUpdatePlatform {
   @override
   Future<void> openInstallSettings() async {}
   @override
-  Future<void> install(String path) async => installs.add(path);
+  Future<void> install(String path, {String? package}) async {
+    installs.add(path);
+    installedAs.add(package);
+  }
+
   @override
   Future<Directory> downloadDir() async =>
       Directory('${dir.path}/dl')..createSync(recursive: true);
@@ -41,6 +52,7 @@ class FakePlatform implements AppUpdatePlatform {
 late Directory tmp;
 late HttpServer mac;
 late List<int> served;
+List<int> engineServed = utf8.encode('engine apk bytes' * 500);
 final statuses = <String>[];
 final seenHeaders = <String, String>{};
 
@@ -88,14 +100,25 @@ void main() {
     mac = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     mac.listen((req) async {
       seenHeaders['x-app-version'] = req.headers.value('x-app-version') ?? '';
+      seenHeaders['x-engine-version'] =
+          req.headers.value('x-engine-version') ?? '-';
       if (req.uri.path == '/api/v1/app/apk') {
         req.response
           ..statusCode = 200
           ..contentLength = served.length
           ..add(served);
+      } else if (req.uri.path == '/api/v1/app/engine.apk') {
+        req.response
+          ..statusCode = 200
+          ..contentLength = engineServed.length
+          ..add(engineServed);
       } else if (req.uri.path == '/api/v1/app/status') {
         final b = jsonDecode(await utf8.decodeStream(req)) as Map;
-        statuses.add('${b['state']}');
+        statuses.add(
+          b['target'] == null
+              ? '${b['state']}'
+              : '${b['target']}:${b['state']}',
+        );
         req.response.write('{"status":"ok"}');
       } else {
         req.response.statusCode = 404;
@@ -209,6 +232,136 @@ void main() {
     served = utf8.encode('newer still' * 1000);
     await u.handleOffer(client, offerFor(served, code: 6));
     expect(prompts, 2);
+  });
+
+  group('Soulseek engine', () {
+    late AppUpdater e;
+    var enginePrompts = 0;
+    Map<String, Object?> engineOffer({int code = 3, String? signer}) => {
+      ...offerFor(engineServed, code: code, name: '1.0.0'),
+      'package': soulseekEnginePackage,
+      'path': '/api/v1/app/engine.apk',
+      'signer': ?signer,
+    };
+
+    setUp(() async {
+      enginePrompts = 0;
+      platform.mine = AppBuild(
+        package: platform.mine.package,
+        versionCode: 4,
+        versionName: '0.3.0',
+        apkPath: platform.mine.apkPath,
+        signers: const ['mai-an-key'],
+      );
+      e = AppUpdater.engine(
+        pref: (k) => prefs[k],
+        savePref: (k, v) async => prefs[k] = v,
+        platform: platform,
+      )..onAvailable = (_) => enginePrompts++;
+      await e.init();
+      u.engine = e;
+      u.trustedSigners = const ['mai-an-key'];
+    });
+
+    test(
+      'not installed: the Mac\'s engine is offered as a first install',
+      () async {
+        expect(e.enabled, isTrue);
+        expect(e.build, isNull);
+        await e.handleOffer(client, engineOffer());
+        expect(e.state, AppUpdateState.available);
+        expect(enginePrompts, 1);
+        // The app's own offer is not the engine's.
+        await e.handleOffer(client, offerFor(served));
+        expect(e.state, AppUpdateState.none);
+      },
+    );
+
+    test('"Update now" installs the engine first, then the app', () async {
+      await u.handleOffer(client, offerFor(served));
+      await e.handleOffer(client, engineOffer());
+      expect(engineAlongText(u), contains('Soulseek engine 1.0.0 (3)'));
+
+      final run = u.update();
+      await pumpEventQueue();
+      expect(u.chaining, isTrue);
+      expect(platform.installedAs, [soulseekEnginePackage]);
+      expect(File(platform.installs.single).readAsBytesSync(), engineServed);
+      // Android reports the engine installed; the app goes next.
+      platform.engine = AppBuild(
+        package: soulseekEnginePackage,
+        versionCode: 3,
+        versionName: '1.0.0',
+        apkPath: '${tmp.path}/engine_base.apk',
+        lastUpdateTime: 1,
+      );
+      platform.emit('installed', null, soulseekEnginePackage);
+      await run;
+      expect(e.state, AppUpdateState.upToDate);
+      expect(u.state, AppUpdateState.installing);
+      expect(platform.installedAs, [soulseekEnginePackage, null]);
+      await pumpEventQueue();
+      expect(
+        statuses,
+        containsAllInOrder([
+          'engine:downloaded',
+          'engine:installing',
+          'engine:installed',
+          'downloaded',
+          'installing',
+        ]),
+      );
+      // The Mac learns the engine's version from every request.
+      expect(seenHeaders['x-engine-version'], '1.0.0+3');
+    });
+
+    test('a failed engine install doesn\'t hold the app back', () async {
+      await u.handleOffer(client, offerFor(served));
+      await e.handleOffer(client, engineOffer());
+      final run = u.update();
+      await pumpEventQueue();
+      platform.emit('failed', 'no space', soulseekEnginePackage);
+      await run;
+      expect(e.state, AppUpdateState.failed);
+      expect(u.state, AppUpdateState.installing);
+    });
+
+    test('an engine signed with another key is refused unseen', () async {
+      e.trustedSigners = const ['mai-an-key'];
+      await e.handleOffer(client, engineOffer(signer: 'dotnet-key'));
+      expect(e.state, AppUpdateState.failed);
+      expect(e.error, contains("Mai An's key"));
+      expect(enginePrompts, 0);
+      await e.update();
+      expect(platform.installs, isEmpty);
+    });
+
+    test('blocked while Soulseek is online', () async {
+      final blocked = AppUpdater.engine(
+        pref: (k) => prefs[k],
+        savePref: (k, v) async => prefs[k] = v,
+        platform: platform,
+        installBlocked: () => 'Go offline first',
+      );
+      await blocked.init();
+      await blocked.handleOffer(client, engineOffer());
+      await blocked.update();
+      expect(blocked.state, AppUpdateState.failed);
+      expect(blocked.error, 'Go offline first');
+      expect(platform.installs, isEmpty);
+    });
+
+    test('install results reach only their own updater', () async {
+      await u.handleOffer(client, offerFor(served));
+      await e.handleOffer(client, engineOffer());
+      u.engine = null;
+      await u.update();
+      expect(u.state, AppUpdateState.installing);
+      platform.emit('failed', 'engine trouble', soulseekEnginePackage);
+      await pumpEventQueue();
+      expect(u.state, AppUpdateState.installing);
+      expect(e.state, AppUpdateState.failed);
+    });
   });
 
   test('an install failure is shown and reported', () async {

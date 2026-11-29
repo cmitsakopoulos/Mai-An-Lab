@@ -114,6 +114,54 @@ class DeezerConfig {
   int get hashCode => Object.hash(arl, quality, lowerQualityIfNotAvailable);
 }
 
+/// `[soulseek]` section: the on-phone Soulseek engine
+/// (docs/SOULSEEK_INVESTIGATION.md). Off until the user turns it on.
+class SoulseekConfig {
+  const SoulseekConfig({
+    this.enabled = false,
+    this.username = '',
+    this.password = '',
+    this.listenPort = 0,
+  });
+
+  final bool enabled;
+  final String username;
+  final String password;
+
+  /// The port the user's VPN forwards to this phone (D7); 0 = not set.
+  final int listenPort;
+
+  bool get hasCredentials => username.trim().isNotEmpty && password.isNotEmpty;
+
+  bool get hasValidPort => listenPort >= 1024 && listenPort <= 65535;
+
+  /// Shown in the source switch whenever it's turned on. What's missing
+  /// (the engine, an account, the port) is said when it's used, instead of
+  /// the pill vanishing without a word.
+  bool get usable => enabled;
+
+  static SoulseekConfig fromToml(Object? section) {
+    final m = section is Map ? section : const <Object?, Object?>{};
+    return SoulseekConfig(
+      enabled: _asBool(m['enabled'], false),
+      username: _asStr(m['username'], ''),
+      password: _asStr(m['password'], ''),
+      listenPort: _asInt(m['listen_port'], 0),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is SoulseekConfig &&
+      other.enabled == enabled &&
+      other.username == username &&
+      other.password == password &&
+      other.listenPort == listenPort;
+
+  @override
+  int get hashCode => Object.hash(enabled, username, password, listenPort);
+}
+
 /// `[downloads]` client settings (`utils/config.py` `DownloadsConfig`).
 class DownloadsClientConfig {
   const DownloadsClientConfig({
@@ -159,10 +207,12 @@ class SourceConfig {
     this.deezer = const DeezerConfig(),
     this.downloads = const DownloadsClientConfig(),
     this.defaultQuality = '',
+    this.soulseek = const SoulseekConfig(),
   });
 
   final QobuzConfig qobuz;
   final DeezerConfig deezer;
+  final SoulseekConfig soulseek;
   final DownloadsClientConfig downloads;
 
   /// `general.default_quality`: `""` (ask), `"mp3"`, `"cd"`, or `"hires"`.
@@ -176,6 +226,7 @@ class SourceConfig {
       deezer: DeezerConfig.fromToml(doc['deezer']),
       downloads: DownloadsClientConfig.fromToml(doc['downloads']),
       defaultQuality: dq.toLowerCase(),
+      soulseek: SoulseekConfig.fromToml(doc['soulseek']),
     );
   }
 
@@ -185,10 +236,12 @@ class SourceConfig {
       other.qobuz == qobuz &&
       other.deezer == deezer &&
       other.downloads == downloads &&
-      other.defaultQuality == defaultQuality;
+      other.defaultQuality == defaultQuality &&
+      other.soulseek == soulseek;
 
   @override
-  int get hashCode => Object.hash(qobuz, deezer, downloads, defaultQuality);
+  int get hashCode =>
+      Object.hash(qobuz, deezer, downloads, defaultQuality, soulseek);
 }
 
 String _asStr(Object? v, String fallback) => switch (v) {

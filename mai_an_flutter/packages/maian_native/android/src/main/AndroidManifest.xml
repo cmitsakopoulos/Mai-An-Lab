@@ -2,11 +2,28 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <!-- SoulseekBridge: is this app's default network a VPN? -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <!-- LibraryTaskService: keeps downloads / metadata sync / analysis alive
          with the screen off. Required for the dataSync type on Android 14+. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+
+    <!-- SoulseekBridge.engineIdentity: Android 11+ hides other apps'
+         packages unless named here. -->
+    <queries>
+        <package android:name="com.maian.soulseek_engine" />
+    </queries>
+
+    <!-- Binding to the Soulseek engine's service. Signature-level and
+         declared by both apps, so whichever is installed first defines it,
+         Mai-An always holds it, and an app signed with another key can
+         neither define it nor bind (docs/SOULSEEK_ENGINE_CONTRACT.md). -->
+    <permission
+        android:name="com.maian.soulseek_engine.permission.BIND_ENGINE"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.maian.soulseek_engine.permission.BIND_ENGINE" />
 
     <application>
         <service
@@ -20,6 +37,8 @@
             <intent-filter>
                 <action android:name="com.flet.flet_audio_service.ACTION_CANCEL_TASK" />
                 <action android:name="com.flet.flet_audio_service.ACTION_NOTIFICATION_DISMISSED" />
+                <action android:name="com.flet.flet_audio_service.ACTION_SOULSEEK_OFFLINE" />
+                <action android:name="com.flet.flet_audio_service.ACTION_SOULSEEK_DISMISSED" />
             </intent-filter>
         </receiver>
 

@@ -99,10 +99,14 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         appContext = binding.applicationContext
         channel = MethodChannel(binding.binaryMessenger, CHANNEL)
         channel?.setMethodCallHandler(this)
+        SoulseekBridge.attach(binding.applicationContext, this) { method, args ->
+            mainHandler.post { channel?.invokeMethod(method, args) }
+        }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         if (pluginInstance === this) pluginInstance = null
+        SoulseekBridge.detach(this)
         channel?.setMethodCallHandler(null)
         channel = null
         appContext = null
@@ -213,6 +217,42 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 nm.cancel(alertIdFor(call.argument<String>("key") ?: "alert"))
             }
             result.success(null)
+        } else if (call.method.startsWith("soulseekEngine") &&
+            call.method != "soulseekEngineIdentity") {
+            // The binder link to the engine APK.
+            SoulseekEngineLink.handle(call, result)
+        } else if (call.method.startsWith("soulseek") ||
+            call.method == "openNotificationSettings") {
+            when (call.method) {
+                "soulseekNetworkStatus" -> result.success(SoulseekBridge.networkStatus())
+                "soulseekWatchNetwork" -> {
+                    SoulseekBridge.watch(call.argument<Boolean>("on") ?: false)
+                    result.success(null)
+                }
+                "soulseekNotificationHealth" -> result.success(SoulseekBridge.notificationHealth())
+                "soulseekShowStatus" -> {
+                    SoulseekBridge.showStatus(
+                        call.argument<String>("title") ?: "",
+                        call.argument<String>("content") ?: "")
+                    result.success(null)
+                }
+                "soulseekEngineIdentity" -> result.success(SoulseekBridge.engineIdentity())
+                "soulseekClearStatus" -> {
+                    SoulseekBridge.clearStatus()
+                    result.success(null)
+                }
+                "soulseekAlert" -> {
+                    SoulseekBridge.alert(
+                        call.argument<String>("title") ?: "",
+                        call.argument<String>("content") ?: "")
+                    result.success(null)
+                }
+                "openNotificationSettings" -> {
+                    SoulseekBridge.openNotificationSettings()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
         } else if (call.method == "releasePlaybackService") {
             result.success(releasePlaybackService())
         } else if (call.method == "resolveArtwork") {
