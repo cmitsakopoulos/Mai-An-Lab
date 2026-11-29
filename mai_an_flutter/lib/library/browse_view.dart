@@ -108,7 +108,7 @@ class BrowseList extends StatelessWidget {
                 buildDefaultDragHandles: false,
                 header: noPlaylists
                     ? _EmptyBrowse(
-                        icon: Icons.queue_music_rounded,
+                        icon: CategoryIcons.playlist,
                         accent: palette.playlist,
                         title: 'No playlists yet.',
                         body: 'Create your first playlist below.',
@@ -118,7 +118,7 @@ class BrowseList extends StatelessWidget {
                       )
                     : noGenres
                     ? _EmptyBrowse(
-                        icon: Icons.style_rounded,
+                        icon: CategoryIcons.genre,
                         accent: palette.genre,
                         title: 'No genres found.',
                         body:
@@ -314,7 +314,16 @@ class _Tile extends StatelessWidget {
   Widget build(BuildContext context) => ListTile(
     contentPadding: EdgeInsets.only(left: 16 + indent, right: 12),
     tileColor: expanded ? accent.withValues(alpha: tint) : null,
-    leading: Icon(icon, color: accent),
+    // Neutral at rest, the category colour once open: a long list stays
+    // calm and the open branch stands out.
+    leading: AnimatedSwitcher(
+      duration: Tokens.motionFast,
+      child: Icon(
+        icon,
+        key: ValueKey(expanded),
+        color: expanded ? accent : Tokens.dim,
+      ),
+    ),
     title: Text(
       title,
       maxLines: titleLines,
@@ -363,9 +372,12 @@ class _GenreTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CategoryPalette.of(context);
-    final accent = palette.unified ? palette.genre : genreColor(genre.name);
+    // Per-genre hues only in Multi-Color; otherwise the category colour.
+    final accent = palette.style == CategoryStyle.multi
+        ? genreColor(genre.name)
+        : palette.genre;
     return _Tile(
-      icon: Icons.style_rounded,
+      icon: CategoryIcons.genre,
       accent: accent,
       indent: 0,
       title: genre.name,
@@ -415,7 +427,7 @@ class _ArtistTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CategoryPalette.of(context);
     return _Tile(
-      icon: Icons.person_rounded,
+      icon: CategoryIcons.artist,
       accent: palette.atDepth(palette.artist, depth),
       indent: depth * 16.0,
       title: artist.displayName,
@@ -458,7 +470,7 @@ class _AlbumTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CategoryPalette.of(context);
     return _Tile(
-      icon: Icons.album_rounded,
+      icon: CategoryIcons.album,
       accent: palette.atDepth(palette.album, depth),
       indent: depth * 20.0,
       title: album.displayTitle,
@@ -501,7 +513,7 @@ class _PlaylistTile extends StatelessWidget {
     final palette = CategoryPalette.of(context);
     final accent = playlistColor(playlist.color) ?? palette.playlist;
     return _Tile(
-      icon: Icons.queue_music_rounded,
+      icon: CategoryIcons.playlist,
       accent: accent,
       indent: 0,
       title: playlist.displayName,
@@ -659,25 +671,26 @@ class ViewBar extends StatelessWidget {
   final bool grouped;
 
   static IconData icon(LibraryView v) => switch (v) {
-    LibraryView.playlists => Icons.queue_music_rounded,
-    LibraryView.genres => Icons.style_rounded,
-    LibraryView.artists => Icons.person_rounded,
-    LibraryView.albums => Icons.album_rounded,
-    LibraryView.tracks => Icons.music_note_rounded,
+    LibraryView.playlists => CategoryIcons.playlist,
+    LibraryView.genres => CategoryIcons.genre,
+    LibraryView.artists => CategoryIcons.artist,
+    LibraryView.albums => CategoryIcons.album,
+    LibraryView.tracks => CategoryIcons.track,
   };
 
-  static Color? color(LibraryView v) => switch (v) {
-    LibraryView.playlists => Tokens.libPlaylist,
-    LibraryView.genres => Tokens.libGenre,
-    LibraryView.artists => Tokens.libArtist,
-    LibraryView.albums => Tokens.libAlbum,
-    LibraryView.tracks => Tokens.libTrack,
+  static Color color(CategoryPalette p, LibraryView v) => switch (v) {
+    LibraryView.playlists => p.playlist,
+    LibraryView.genres => p.genre,
+    LibraryView.artists => p.artist,
+    LibraryView.albums => p.album,
+    LibraryView.tracks => p.track,
   };
 
   @override
   Widget build(BuildContext context) {
     final cyan = Theme.of(context).colorScheme.primary;
-    final isUnified = unified || CategoryPalette.of(context).unified;
+    final palette = CategoryPalette.of(context);
+    final isUnified = unified || palette.unified;
     return SlidingSegmented<LibraryView>(
       segments: [
         for (final v in views)
@@ -685,7 +698,7 @@ class ViewBar extends StatelessWidget {
             value: v,
             label: v.label,
             icon: icon(v),
-            color: isUnified ? cyan : color(v),
+            color: isUnified ? cyan : color(palette, v),
           ),
       ],
       selected: selected,

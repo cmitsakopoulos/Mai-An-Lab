@@ -437,7 +437,7 @@ class LocalLibrarySection extends StatelessWidget {
       if (t.album.isNotEmpty) t.album,
     ].join(' · ');
     return _rowShell(
-      icon: Icons.music_note_rounded,
+      icon: CategoryIcons.track,
       iconColor: palette.track,
       title: t.title.isEmpty ? 'Unknown' : t.title,
       subtitle: sub,
@@ -464,7 +464,7 @@ class LocalLibrarySection extends StatelessWidget {
       if (n > 0) '$n track${n != 1 ? 's' : ''}',
     ].join(' · ');
     return _rowShell(
-      icon: Icons.album_rounded,
+      icon: CategoryIcons.album,
       iconColor: CategoryPalette.of(context).album,
       title: title,
       subtitle: sub,
@@ -480,7 +480,7 @@ class LocalLibrarySection extends StatelessWidget {
         '$albums album${albums != 1 ? 's' : ''} · '
         '$tracks track${tracks != 1 ? 's' : ''}';
     return _rowShell(
-      icon: Icons.person_rounded,
+      icon: CategoryIcons.artist,
       iconColor: CategoryPalette.of(context).artist,
       title: name,
       subtitle: sub,

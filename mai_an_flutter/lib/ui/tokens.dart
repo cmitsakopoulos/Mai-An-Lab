@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:material_color_utilities/material_color_utilities.dart';
 
 /// Port of StreamripApp/ui/tokens.py (Apple HIG dark palette).
 abstract final class Tokens {
@@ -75,21 +76,40 @@ abstract final class Tokens {
   static const s16 = 16.0;
   static const s24 = 24.0;
 
-  /// [accentColor]: config `appearance.accent_color` (AppConfig). Widgets
-  /// read it as `Theme.of(context).colorScheme.primary`.
-  /// [unifiedCategories]: config `appearance.pill_style == 'unified'`. When
-  /// true, [CategoryPalette] maps Artists, Albums, Tracks, Playlists, and
-  /// Genres to [accentColor] instead of per-category colours.
+  /// The darkest HCT tone an accent may take: tone 42 keeps at least 3:1
+  /// against the black background (WCAG non-text contrast).
+  static const minAccentTone = 42.0;
+
+  /// [c] with its tone raised to [minAccentTone] when it would sink into
+  /// the black background. Hue and chroma are kept.
+  static Color legibleAccent(Color c) {
+    final hct = Hct.fromInt(c.toARGB32());
+    if (hct.tone >= minAccentTone) return c;
+    return Color(Hct.from(hct.hue, hct.chroma, minAccentTone).toInt());
+  }
+
+  /// Black or white, whichever reads better on [c] (labels and checkmarks
+  /// drawn on the accent).
+  static Color onAccent(Color c) {
+    final l = c.computeLuminance();
+    return (l + 0.05) / 0.05 >= 1.05 / (l + 0.05) ? bg : text;
+  }
+
+  /// [accentColor]: config `appearance.accent_color` (AppConfig), raised to
+  /// a legible tone. Widgets read it as `Theme.of(context).colorScheme.primary`.
+  /// [categoryStyle]: config `appearance.pill_style`; see [CategoryStyle].
   static ThemeData theme({
     Color accentColor = accent,
-    bool unifiedCategories = false,
+    CategoryStyle categoryStyle = CategoryStyle.harmonised,
   }) {
+    accentColor = legibleAccent(accentColor);
     final scheme =
         ColorScheme.fromSeed(
           seedColor: accentColor,
           brightness: Brightness.dark,
         ).copyWith(
           primary: accentColor,
+          onPrimary: onAccent(accentColor),
           surface: surface,
           onSurface: text,
           outline: border,
@@ -97,10 +117,7 @@ abstract final class Tokens {
     return ThemeData(
       colorScheme: scheme,
       extensions: [
-        CategoryPalette.resolve(
-          accent: accentColor,
-          unified: unifiedCategories,
-        ),
+        CategoryPalette.resolve(accent: accentColor, style: categoryStyle),
       ],
       scaffoldBackgroundColor: bg,
       appBarTheme: const AppBarTheme(
@@ -177,17 +194,46 @@ abstract final class Tokens {
   }
 }
 
+/// How the library categories (Artists, Albums, Tracks, Playlists, Genres)
+/// are coloured: config `appearance.pill_style`.
+enum CategoryStyle {
+  /// `"category"`: five fixed system colours ([Tokens.libArtist], ...).
+  multi('category'),
+
+  /// `"harmonised"`: analogous variants of the accent, so screens stay
+  /// colourful without the hues fighting it. The default.
+  harmonised('harmonised'),
+
+  /// `"unified"`: every category in the accent.
+  unified('unified');
+
+  const CategoryStyle(this.config);
+
+  /// The `pill_style` value.
+  final String config;
+
+  /// Unknown and missing values fall back to [harmonised].
+  static CategoryStyle fromConfig(Object? raw) {
+    final v = '${raw ?? ''}'.trim().toLowerCase();
+    return switch (v) {
+      'category' || 'multi' || 'multicolor' => multi,
+      'unified' => unified,
+      _ => harmonised,
+    };
+  }
+}
+
 /// Theme-aware category accents for Library, Search, and dialogs.
 ///
-/// In Multi-Color mode ([unified] == false), each entity type keeps its own
-/// distinct accent ([Tokens.libArtist], [Tokens.libAlbum], etc.). In Unified
-/// Accent mode ([unified] == true), every category resolves to the central
-/// theme accent, with [atDepth] providing subtle opacity stepping for nested
+/// [CategoryStyle.multi]: each entity type keeps its own fixed colour.
+/// [CategoryStyle.harmonised]: each type takes a hue a step around the
+/// accent's. [CategoryStyle.unified]: every category resolves to the
+/// accent, with [atDepth] providing subtle opacity stepping for nested
 /// browse rows so hierarchy stays readable.
 @immutable
 class CategoryPalette extends ThemeExtension<CategoryPalette> {
   const CategoryPalette({
-    required this.unified,
+    required this.style,
     required this.artist,
     required this.album,
     required this.track,
@@ -197,38 +243,77 @@ class CategoryPalette extends ThemeExtension<CategoryPalette> {
 
   factory CategoryPalette.resolve({
     required Color accent,
-    required bool unified,
-  }) => unified
-      ? CategoryPalette(
-          unified: true,
-          artist: accent,
-          album: accent,
-          track: accent,
-          playlist: accent,
-          genre: accent,
-        )
-      : const CategoryPalette(
-          unified: false,
-          artist: Tokens.libArtist,
-          album: Tokens.libAlbum,
-          track: Tokens.libTrack,
-          playlist: Tokens.libPlaylist,
-          genre: Tokens.libGenre,
-        );
+    required CategoryStyle style,
+  }) => switch (style) {
+    CategoryStyle.unified => CategoryPalette(
+      style: style,
+      artist: accent,
+      album: accent,
+      track: accent,
+      playlist: accent,
+      genre: accent,
+    ),
+    CategoryStyle.multi => const CategoryPalette(
+      style: CategoryStyle.multi,
+      artist: Tokens.libArtist,
+      album: Tokens.libAlbum,
+      track: Tokens.libTrack,
+      playlist: Tokens.libPlaylist,
+      genre: Tokens.libGenre,
+    ),
+    CategoryStyle.harmonised => _harmonised(accent),
+  };
 
-  final bool unified;
+  /// Hue steps (HCT degrees) from the accent, in view-bar order: playlists,
+  /// genres, artists, albums, tracks. Artists sit on the accent itself.
+  static const harmonySteps = (-44.0, -22.0, 0.0, 22.0, 44.0);
+
+  static CategoryPalette _harmonised(Color accent) {
+    final a = Hct.fromInt(accent.toARGB32());
+    final tone = a.tone.clamp(64.0, 82.0);
+    Color at(double hue, double chroma) =>
+        Color(Hct.from(hue % 360, chroma, tone).toInt());
+    // A near-neutral accent (silver, sand) has no hue to step around: the
+    // fixed category hues, muted, keep the types apart instead.
+    if (a.chroma < 12) {
+      Color muted(Color c) => at(Hct.fromInt(c.toARGB32()).hue, 30);
+      return CategoryPalette(
+        style: CategoryStyle.harmonised,
+        artist: muted(Tokens.libArtist),
+        album: muted(Tokens.libAlbum),
+        track: muted(Tokens.libTrack),
+        playlist: muted(Tokens.libPlaylist),
+        genre: muted(Tokens.libGenre),
+      );
+    }
+    final chroma = a.chroma.clamp(28.0, 72.0);
+    final (p, g, ar, al, t) = harmonySteps;
+    return CategoryPalette(
+      style: CategoryStyle.harmonised,
+      playlist: at(a.hue + p, chroma),
+      genre: at(a.hue + g, chroma),
+      artist: at(a.hue + ar, chroma),
+      album: at(a.hue + al, chroma),
+      track: at(a.hue + t, chroma),
+    );
+  }
+
+  final CategoryStyle style;
   final Color artist;
   final Color album;
   final Color track;
   final Color playlist;
   final Color genre;
 
+  /// Every category is the accent.
+  bool get unified => style == CategoryStyle.unified;
+
   static CategoryPalette of(BuildContext context) {
     final theme = Theme.of(context);
     return theme.extension<CategoryPalette>() ??
         CategoryPalette.resolve(
           accent: theme.colorScheme.primary,
-          unified: false,
+          style: CategoryStyle.harmonised,
         );
   }
 
@@ -242,14 +327,14 @@ class CategoryPalette extends ThemeExtension<CategoryPalette> {
 
   @override
   CategoryPalette copyWith({
-    bool? unified,
+    CategoryStyle? style,
     Color? artist,
     Color? album,
     Color? track,
     Color? playlist,
     Color? genre,
   }) => CategoryPalette(
-    unified: unified ?? this.unified,
+    style: style ?? this.style,
     artist: artist ?? this.artist,
     album: album ?? this.album,
     track: track ?? this.track,
@@ -261,7 +346,7 @@ class CategoryPalette extends ThemeExtension<CategoryPalette> {
   CategoryPalette lerp(CategoryPalette? other, double t) {
     if (other is! CategoryPalette) return this;
     return CategoryPalette(
-      unified: t < 0.5 ? unified : other.unified,
+      style: t < 0.5 ? style : other.style,
       artist: Color.lerp(artist, other.artist, t) ?? artist,
       album: Color.lerp(album, other.album, t) ?? album,
       track: Color.lerp(track, other.track, t) ?? track,
@@ -269,6 +354,16 @@ class CategoryPalette extends ThemeExtension<CategoryPalette> {
       genre: Color.lerp(genre, other.genre, t) ?? genre,
     );
   }
+}
+
+/// The library categories' glyphs: light outline shapes, so a list of them
+/// reads calm. One place, so the view bar, rows and cards agree.
+abstract final class CategoryIcons {
+  static const playlist = Icons.playlist_play_rounded;
+  static const genre = Icons.sell_outlined;
+  static const artist = Icons.mic_none_rounded;
+  static const album = Icons.album_outlined;
+  static const track = Icons.music_note_outlined;
 }
 
 /// ui/widgets.py fmt_time: m:ss, minutes unbounded.

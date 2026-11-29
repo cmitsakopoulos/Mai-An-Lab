@@ -518,7 +518,7 @@ class _MaiAnAppState extends State<MaiAnApp> {
         navigatorObservers: [_keyboardGuard],
         theme: Tokens.theme(
           accentColor: widget.config.config.accent ?? Tokens.accent,
-          unifiedCategories: widget.config.config.libraryTabs.unified,
+          categoryStyle: widget.config.config.libraryTabs.categoryStyle,
         ),
         builder: (context, child) => GlassScope(
           opacity: widget.config.config.glassOpacity,

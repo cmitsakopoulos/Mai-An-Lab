@@ -3,6 +3,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/core/app_config.dart';
+import 'package:mai_an_lab/settings/groups.dart' show kAccentChoices;
+import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:mai_an_lab/player/ui/art_tint.dart';
 import 'package:mai_an_lab/ui/frost.dart';
 import 'package:mai_an_lab/ui/sliding_segmented.dart';
@@ -182,7 +185,10 @@ void main() {
 
       await t.pumpWidget(
         MaterialApp(
-          theme: Tokens.theme(accentColor: accent, unifiedCategories: false),
+          theme: Tokens.theme(
+            accentColor: accent,
+            categoryStyle: CategoryStyle.multi,
+          ),
           home: Builder(
             builder: (c) {
               multi = CategoryPalette.of(c);
@@ -201,7 +207,10 @@ void main() {
 
       await t.pumpWidget(
         MaterialApp(
-          theme: Tokens.theme(accentColor: accent, unifiedCategories: true),
+          theme: Tokens.theme(
+            accentColor: accent,
+            categoryStyle: CategoryStyle.unified,
+          ),
           home: Builder(
             builder: (c) {
               unified = CategoryPalette.of(c);
@@ -222,4 +231,69 @@ void main() {
       expect(unified!.atDepth(unified!.album, 2).a, closeTo(0.60, 0.01));
     },
   );
+
+  group('accent and category colours', () {
+    double hueGap(double a, double b) {
+      final d = (a - b).abs() % 360;
+      return d > 180 ? 360 - d : d;
+    }
+
+    test('pill_style parses, missing or unknown means harmonised', () {
+      expect(CategoryStyle.fromConfig(null), CategoryStyle.harmonised);
+      expect(CategoryStyle.fromConfig('bogus'), CategoryStyle.harmonised);
+      expect(CategoryStyle.fromConfig('Category'), CategoryStyle.multi);
+      expect(CategoryStyle.fromConfig(' unified '), CategoryStyle.unified);
+      for (final s in CategoryStyle.values) {
+        expect(CategoryStyle.fromConfig(s.config), s);
+      }
+      expect(
+        LibraryTabs.fromToml(null).categoryStyle,
+        CategoryStyle.harmonised,
+      );
+      expect(LibraryTabs.fromToml(null).unified, isFalse);
+    });
+
+    test('harmonised: five distinct hues stepped around the accent', () {
+      for (final (_, hex) in kAccentChoices) {
+        final accent = AppConfig.parseAccent(hex)!;
+        final p = CategoryPalette.resolve(
+          accent: accent,
+          style: CategoryStyle.harmonised,
+        );
+        final cs = [p.playlist, p.genre, p.artist, p.album, p.track];
+        expect(cs.toSet(), hasLength(5), reason: hex);
+        for (final c in cs) {
+          // Every category stays readable on black.
+          expect(
+            Hct.fromInt(c.toARGB32()).tone,
+            greaterThanOrEqualTo(63),
+            reason: hex,
+          );
+        }
+        final a = Hct.fromInt(accent.toARGB32());
+        if (a.chroma >= 12) {
+          expect(
+            hueGap(Hct.fromInt(p.artist.toARGB32()).hue, a.hue),
+            lessThan(6),
+            reason: hex,
+          );
+        }
+      }
+    });
+
+    test('dark accents are lifted; presets are left alone', () {
+      const navy = Color(0xFF101830);
+      final lifted = Tokens.legibleAccent(navy);
+      expect(
+        Hct.fromInt(lifted.toARGB32()).tone,
+        closeTo(Tokens.minAccentTone, 1),
+      );
+      for (final (name, hex) in kAccentChoices) {
+        final c = AppConfig.parseAccent(hex)!;
+        expect(Tokens.legibleAccent(c), c, reason: name);
+      }
+      expect(Tokens.onAccent(const Color(0xFFFFD60A)), Tokens.bg);
+      expect(Tokens.onAccent(const Color(0xFF5E5CE6)), Tokens.text);
+    });
+  });
 }

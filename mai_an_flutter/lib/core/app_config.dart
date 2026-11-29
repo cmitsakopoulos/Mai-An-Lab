@@ -233,16 +233,19 @@ class LibraryTabs {
     this.visible = const [
       'playlists', 'genres', 'artists', 'tracks', //
     ],
-    this.unified = false,
+    this.categoryStyle = CategoryStyle.harmonised,
   });
 
   /// Shown views, in bar order (playlists, genres, artists, albums,
   /// tracks); never empty.
   final List<String> visible;
 
+  /// `pill_style`: how the category pills and rows are coloured.
+  final CategoryStyle categoryStyle;
+
   /// `pill_style = "unified"`: every pill in the accent colour instead of its
   /// category colour.
-  final bool unified;
+  bool get unified => categoryStyle == CategoryStyle.unified;
 
   static const order = [
     'playlists', 'genres', 'artists', 'albums', 'tracks', //
@@ -265,7 +268,7 @@ class LibraryTabs {
     ];
     return LibraryTabs(
       visible: visible.isEmpty ? const ['tracks'] : visible,
-      unified: '${a['pill_style'] ?? 'category'}'.toLowerCase() == 'unified',
+      categoryStyle: CategoryStyle.fromConfig(a['pill_style']),
     );
   }
 

@@ -20,6 +20,7 @@ import '../data/state_export.dart' show defaultBundleDir;
 import '../sync/state_bundles.dart' show kSnapshotName;
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
+import 'accent_picker.dart';
 import 'folder_browser.dart';
 import 'settings_kit.dart';
 import 'settings_page.dart';
@@ -226,20 +227,30 @@ class _StorageGroupState extends State<StorageGroup> {
 // ---------------------------------------------------------------------------
 // Appearance
 
-/// settings.py `_build_color_selector`'s twelve accents.
+/// The accent presets, around the colour wheel, neutrals last. The twelve
+/// of settings.py `_build_color_selector` are all here, so stored values
+/// still match a swatch; anything else shows on the Custom swatch.
 const kAccentChoices = [
+  ('Red', '#FF453A'),
+  ('Coral', '#FF7A59'),
+  ('Orange', '#FF9F0A'),
+  ('Yellow', '#FFD60A'),
+  ('Lime', '#B4E33D'),
+  ('Green', '#30D158'),
+  ('Emerald', '#25E89B'),
+  ('Teal', '#2EC4B6'),
+  ('Mint', '#63E6E2'),
   ('Cyan', '#64D2FF'),
   ('Blue', '#0A84FF'),
+  ('Periwinkle', '#8E9BFF'),
   ('Indigo', '#5E5CE6'),
   ('Purple', '#BF5AF2'),
   ('Lavender', '#D0BCFF'),
+  ('Orchid', '#E07BE0'),
   ('Pink', '#FF375F'),
-  ('Red', '#FF453A'),
-  ('Orange', '#FF9F0A'),
-  ('Yellow', '#FFD60A'),
-  ('Green', '#30D158'),
-  ('Emerald', '#25E89B'),
-  ('Mint', '#63E6E2'),
+  ('Rose', '#FF8FB1'),
+  ('Sand', '#E3CBA5'),
+  ('Silver', '#C7C7CC'),
 ];
 
 /// settings.py `_build_appearance_group` and `_save_appearance_settings`.
@@ -273,7 +284,9 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
     return {
       'startup_page': c.string('general', 'startup_page', 'Library'),
       'default_sort': c.string('general', 'library_sort', 'date'),
-      'pill_style': c.string('appearance', 'pill_style', 'category'),
+      'pill_style': CategoryStyle.fromConfig(
+        c.value('appearance', 'pill_style'),
+      ).config,
       'glass_opacity': AppConfig.parseGlassOpacity(
         c.value('appearance', 'glass_opacity'),
       ),
@@ -327,7 +340,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
       (_) => d.config.update({
         'appearance': {
           'accent_color': s['accent_color'],
-          'pill_style': s['pill_style'] ?? 'category',
+          'pill_style': s['pill_style'] ?? CategoryStyle.harmonised.config,
           'glass_opacity': roundedOpacity,
           'show_jarvis': s['jarvis'],
           'show_playlists': s['playlists'],
@@ -360,7 +373,14 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
     final opacity =
         (_state['glass_opacity'] as double?) ?? Tokens.defaultGlassOpacity;
     final pct = (opacity * 100).round();
-    final unified = _state['pill_style'] == 'unified';
+    final style = CategoryStyle.fromConfig(_state['pill_style']);
+    // What the theme will make of these settings, ahead of the config write.
+    final palette = CategoryPalette.resolve(
+      accent: Tokens.legibleAccent(accent),
+      style: style,
+    );
+    final current = '${_state['accent_color']}'.toLowerCase();
+    final isPreset = kAccentChoices.any((c) => c.$2.toLowerCase() == current);
 
     SettingsTile toggle(String key, String title, {Widget? leading}) =>
         SettingsTile.toggle(
@@ -377,7 +397,11 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
           header: 'Glass & Color',
           children: [
             SettingsCustomTile(
-              child: _GlassPreview(opacity: opacity, accent: accent),
+              child: _GlassPreview(
+                opacity: opacity,
+                accent: accent,
+                palette: palette,
+              ),
             ),
             SettingsAnchor(
               id: 'appearance.opacity',
@@ -401,36 +425,49 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
               child: SettingsCustomTile(
                 title: 'Accent Color',
                 child: Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
+                  spacing: 10,
+                  runSpacing: 10,
                   children: [
                     for (final (name, hex) in kAccentChoices)
                       _AccentDot(
                         name: name,
-                        hex: hex,
-                        selected:
-                            hex.toLowerCase() ==
-                            '${_state['accent_color']}'.toLowerCase(),
+                        color: AppConfig.parseAccent(hex)!,
+                        selected: hex.toLowerCase() == current,
                         onTap: () => _set('accent_color', hex),
                       ),
+                    _CustomAccentDot(
+                      color: isPreset ? null : accent,
+                      onTap: () async {
+                        final c = await showAccentPicker(context, accent);
+                        if (c != null && mounted) {
+                          _set('accent_color', accentHex(c));
+                        }
+                      },
+                    ),
                   ],
                 ),
               ),
             ),
             SettingsAnchor(
               id: 'appearance.category_colors',
-              child: SettingsSegmentedTile<String>(
+              child: SettingsSegmentedTile<CategoryStyle>(
                 title: 'Category Colors',
-                subtitle: unified
-                    ? 'Artists, albums, tracks and more all use the accent.'
-                    : 'Each library category keeps its own colour.',
+                subtitle: switch (style) {
+                  CategoryStyle.harmonised =>
+                    'Each category takes a shade near your accent.',
+                  CategoryStyle.multi =>
+                    'Each category keeps its own fixed colour.',
+                  CategoryStyle.unified =>
+                    'Artists, albums, tracks and more all use the accent.',
+                },
                 inline: false,
-                value: unified ? 'unified' : 'category',
+                value: style,
                 options: const [
-                  SettingsOption('category', 'Multi-Color'),
-                  SettingsOption('unified', 'Unified Accent'),
+                  SettingsOption(CategoryStyle.harmonised, 'Harmonised'),
+                  SettingsOption(CategoryStyle.multi, 'Multi-Color'),
+                  SettingsOption(CategoryStyle.unified, 'Unified'),
                 ],
-                onChanged: (v) => _set('pill_style', v),
+                onChanged: (v) => _set('pill_style', v.config),
               ),
             ),
           ],
@@ -482,7 +519,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
                   label,
                   leading: SettingsIcon(
                     ViewBar.icon(view),
-                    color: unified ? accent : (ViewBar.color(view) ?? accent),
+                    color: ViewBar.color(palette, view),
                   ),
                 ),
             ],
@@ -515,10 +552,15 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
 }
 
 class _GlassPreview extends StatelessWidget {
-  const _GlassPreview({required this.opacity, required this.accent});
+  const _GlassPreview({
+    required this.opacity,
+    required this.accent,
+    required this.palette,
+  });
 
   final double opacity;
   final Color accent;
+  final CategoryPalette palette;
 
   @override
   Widget build(BuildContext context) {
@@ -537,8 +579,8 @@ class _GlassPreview extends StatelessWidget {
                   end: Alignment.bottomRight,
                   colors: [
                     accent.withValues(alpha: 0.45),
-                    Tokens.libArtist.withValues(alpha: 0.45),
-                    Tokens.libAlbum.withValues(alpha: 0.45),
+                    palette.artist.withValues(alpha: 0.45),
+                    palette.album.withValues(alpha: 0.45),
                   ],
                 ),
               ),
@@ -550,7 +592,7 @@ class _GlassPreview extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    for (final c in [Tokens.libTrack, Tokens.libPlaylist])
+                    for (final c in [palette.track, palette.playlist])
                       Row(
                         children: [
                           Container(
@@ -662,34 +704,93 @@ class _GlassPreview extends StatelessWidget {
 class _AccentDot extends StatelessWidget {
   const _AccentDot({
     required this.name,
-    required this.hex,
+    required this.color,
     required this.selected,
     required this.onTap,
   });
 
-  final String name, hex;
+  final String name;
+  final Color color;
   final bool selected;
   final VoidCallback onTap;
+
+  static const size = 32.0;
 
   @override
   Widget build(BuildContext context) => Tooltip(
     message: name,
-    child: GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: Tokens.motionFast,
-        width: 34,
-        height: 34,
-        decoration: BoxDecoration(
-          color: AppConfig.parseAccent(hex),
-          shape: BoxShape.circle,
-          border: selected
-              ? Border.all(color: Tokens.text, width: 2.5)
-              : Border.all(color: const Color(0x26FFFFFF)),
+    child: Semantics(
+      button: true,
+      selected: selected,
+      label: '$name accent',
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: Tokens.motionFast,
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            border: selected
+                ? Border.all(color: Tokens.text, width: 2.5)
+                : Border.all(color: const Color(0x26FFFFFF)),
+          ),
+          child: selected
+              ? Icon(
+                  Icons.check_rounded,
+                  size: 17,
+                  color: Tokens.onAccent(color),
+                )
+              : null,
         ),
-        child: selected
-            ? const Icon(Icons.check_rounded, size: 18, color: Tokens.bg)
-            : null,
+      ),
+    ),
+  );
+}
+
+/// The last swatch: a colour wheel that opens the custom picker. Once a
+/// custom accent is chosen ([color] non-null) it shows that colour, ticked,
+/// ringed by the wheel.
+class _CustomAccentDot extends StatelessWidget {
+  const _CustomAccentDot({required this.color, required this.onTap});
+
+  final Color? color;
+  final VoidCallback onTap;
+
+  static final _wheel = SweepGradient(
+    colors: [
+      for (var h = 0; h <= 360; h += 30)
+        HSVColor.fromAHSV(1, h % 360 * 1.0, 0.65, 1).toColor(),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: 'Custom',
+    child: Semantics(
+      button: true,
+      selected: color != null,
+      label: 'Custom accent',
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: _AccentDot.size,
+          height: _AccentDot.size,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(shape: BoxShape.circle, gradient: _wheel),
+          child: Container(
+            decoration: BoxDecoration(
+              color: color ?? Tokens.surface,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              color == null ? Icons.add_rounded : Icons.check_rounded,
+              size: 16,
+              color: color == null ? Tokens.text : Tokens.onAccent(color!),
+            ),
+          ),
+        ),
       ),
     ),
   );
