@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
+import 'soulseek_chat_ui.dart';
 import 'soulseek_models.dart';
 import 'soulseek_results.dart';
 import 'soulseek_session.dart';
@@ -30,7 +31,7 @@ class SoulseekDockPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: session,
+      listenable: Listenable.merge([session, session.chat]),
       builder: (context, _) {
         if (!isVisible(session)) return const SizedBox.shrink();
         final s = session;
@@ -76,7 +77,11 @@ class SoulseekDockPill extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            ended ? 'Soulseek went offline' : 'Soulseek',
+                            ended
+                                ? 'Soulseek went offline'
+                                : s.chat.badgeCount > 0
+                                ? 'Soulseek · ${s.chat.badgeCount} new'
+                                : 'Soulseek',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -305,6 +310,7 @@ class _SoulseekSheet extends StatelessWidget {
                     onCancel: () => unawaited(s.cancelUpload(u)),
                   ),
               ],
+              SoulseekChatSection(session: s),
             ],
           ),
         );

@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../sources/source_config.dart';
+import 'soulseek_chat.dart';
 import 'soulseek_engine.dart';
 import 'soulseek_models.dart';
 import 'soulseek_platform.dart';
+import 'soulseek_store.dart';
 
 /// docs/SOULSEEK_INVESTIGATION.md §3: Offline → Connecting → Online →
 /// Draining → Offline.
@@ -64,11 +66,18 @@ class SoulseekSession extends ChangeNotifier {
     required this.config,
     required this.engineFor,
     this.setup,
+    SoulseekStore? store,
     DateTime Function()? now,
     this.reconnectFloor = const Duration(seconds: 30),
     this.stayOnlineMax = const Duration(hours: 2),
     this.stayOnlineReminder = const Duration(minutes: 15),
   }) : _now = now ?? DateTime.now {
+    chat = SoulseekChat(
+      store: store ?? SoulseekStore(null),
+      engine: () => isConnected ? _engine : null,
+      online: () => isConnected,
+      now: _now,
+    );
     _actionsSub = platform.actions.listen(_onAction);
     // A card left behind by a previous process is stale.
     unawaited(platform.clearStatus());
@@ -76,6 +85,9 @@ class SoulseekSession extends ChangeNotifier {
 
   final SoulseekPlatform platform;
   final SoulseekConfig Function() config;
+
+  /// M4: messages, the room, the wishlist, privileges, browsing.
+  late final SoulseekChat chat;
 
   /// The engine for these settings: the engine APK's bridge, or null when
   /// there is none.
@@ -319,6 +331,15 @@ class SoulseekSession extends ChangeNotifier {
       await _checkStillBound(engine);
     }
 
+    // The wishlist is Mai-An's (the store), whatever builds the rest.
+    await chat.store.load();
+    setupNow = EngineSetup(
+      shareParts: setupNow.shareParts,
+      uploadSlotsWifi: setupNow.uploadSlotsWifi,
+      uploadSlotsCellular: setupNow.uploadSlotsCellular,
+      wishlist: chat.store.wishlist,
+    );
+
     try {
       await engine.connect(
         username: cfg.username.trim(),
@@ -348,6 +369,7 @@ class SoulseekSession extends ChangeNotifier {
 
     _onlineSince = _now();
     _setPhase(SoulseekPhase.online);
+    chat.sessionOnline();
     _refreshStatusCard();
     unawaited(
       platform.alert(
@@ -441,6 +463,7 @@ class SoulseekSession extends ChangeNotifier {
     await _eventSub?.cancel();
     _eventSub = null;
     _uploads.clear();
+    chat.sessionEnded();
     for (final s in [..._searchSubs]) {
       await s.cancel();
     }
@@ -797,7 +820,14 @@ class SoulseekSession extends ChangeNotifier {
   // ── Uploads (M3) ─────────────────────────────────────────────────────
 
   void _onEngineEvent(EngineEvent e) {
-    if (e.type != 'upload' || !isConnected) return;
+    // Messages the server replays at login may come before Mai-An sees
+    // the login finish: stored now, acknowledged once online.
+    if (e.type == 'message') {
+      chat.onEvent(e);
+      return;
+    }
+    if (!isConnected || chat.onEvent(e)) return;
+    if (e.type != 'upload') return;
     final u = SoulseekUpload.fromEvent(e.data);
     if (u == null) return;
     final known = _uploads[u.id];
@@ -894,7 +924,7 @@ class SoulseekSession extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     unawaited(_actionsSub?.cancel());
-    unawaited(_teardown());
+    unawaited(_teardown().whenComplete(chat.dispose));
     super.dispose();
   }
 }

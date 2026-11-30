@@ -138,6 +138,7 @@ sealed partial class Session
         lock (_lock) shares = _shares;
         ReportSharedCounts(client, shares);
         ApplySlotLimit();
+        StartChat(client);
     }
 
     static void ReportSharedCounts(SoulseekClient client, ShareIndex shares) =>
@@ -272,7 +273,8 @@ sealed partial class Session
                 var options = new TransferOptions(
                     stateChanged: e => OnUploadState(u, e.Transfer),
                     progressUpdated: e => OnUploadProgress(u, e.Transfer),
-                    slotAwaiter: (_, ct) => slots.Wait(username, filename, _privileged.Contains(username), ct),
+                    slotAwaiter: async (_, ct) =>
+                        await slots.Wait(username, filename, await IsPrivileged(client, username, ct), ct),
                     slotReleased: _ => slots.Release(),
                     disposeInputStreamOnCompletion: true);
                 var t = await client.UploadAsync(

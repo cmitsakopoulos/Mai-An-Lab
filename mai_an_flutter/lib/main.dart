@@ -40,6 +40,7 @@ import 'soulseek/soulseek_platform.dart';
 import 'soulseek/soulseek_engine.dart';
 import 'soulseek/soulseek_session.dart';
 import 'soulseek/soulseek_shares.dart';
+import 'soulseek/soulseek_store.dart';
 import 'search/landing_controller.dart';
 import 'search/new_releases.dart';
 import 'search/search_controller.dart';
@@ -213,6 +214,8 @@ Future<void> main() async {
     platform: NativeSoulseekPlatform(),
     config: () => settings.config.sources.soulseek,
     engineFor: (_) => Platform.isAndroid ? NativeSoulseekEngine() : null,
+    // M4's messages and wishlist: on the phone only, not in state exports.
+    store: SoulseekStore('$dataDir${Platform.pathSeparator}soulseek_chat.json'),
     setup: (cfg) async {
       final root = soulseekShareFolder(cfg);
       return EngineSetup(

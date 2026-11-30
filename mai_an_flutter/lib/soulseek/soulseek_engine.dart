@@ -74,7 +74,7 @@ abstract class SoulseekEngine {
   Stream<EngineEvent> get events;
 }
 
-/// What the engine gets before each login (M3). The share list is in
+/// What the engine gets before each login (M3, M4). The share list is in
 /// `setShares` parts (soulseek_shares.dart `shareParts`); an empty list
 /// shares nothing.
 class EngineSetup {
@@ -82,6 +82,7 @@ class EngineSetup {
     this.shareParts = const [],
     this.uploadSlotsWifi = 3,
     this.uploadSlotsCellular = 1,
+    this.wishlist = const [],
   });
 
   final List<Map<String, Object?>> shareParts;
@@ -89,6 +90,10 @@ class EngineSetup {
   /// Uploads at once (Q2): no speed cap, so few slots at full speed.
   final int uploadSlotsWifi;
   final int uploadSlotsCellular;
+
+  /// M4: the saved searches the engine runs while online, one per server
+  /// interval.
+  final List<String> wishlist;
 }
 
 /// One API version 2 event: its type (`upload`, `message`, …) and its JSON

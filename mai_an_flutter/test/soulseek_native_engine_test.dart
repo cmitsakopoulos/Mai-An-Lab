@@ -83,6 +83,7 @@ void main() {
     expect(wire.calls, [
       'soulseekEngineBind',
       'soulseekEngineCall', // setUploadLimits
+      'soulseekEngineCall', // setWishlist
       'soulseekEngineConnect',
     ]);
     expect(wire.args['soulseekEngineConnect'], {
@@ -282,9 +283,22 @@ void main() {
       'soulseekEngineBind',
       'soulseekEngineCall', // setShares
       'soulseekEngineCall', // setUploadLimits
+      'soulseekEngineCall', // setWishlist
       'soulseekEngineCall', // storageAccess
       'soulseekEngineConnect',
     ]);
+  });
+
+  test('setup: an engine without the wishlist still logs in', () async {
+    wire.callReplies['setWishlist'] = '{"error":"Unknown call: setWishlist."}';
+    await engine.connect(
+      username: 'me',
+      password: 'secret',
+      listenPort: 50300,
+      networkId: '100',
+      setup: const EngineSetup(wishlist: ['plaid']),
+    );
+    expect(wire.calls.last, 'soulseekEngineConnect');
   });
 
   test('setup: no read access yet: Android asks, nothing logs in', () async {

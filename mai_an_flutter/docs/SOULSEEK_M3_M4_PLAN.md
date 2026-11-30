@@ -1,6 +1,6 @@
 # Soulseek M3 and M4: the minimal full client
 
-Status: 2026-11-30. Step 0 passed on the phone, step 2 done, M3 built but not yet run on the phone. Start with **Handoff** below. Extends `SOULSEEK_INVESTIGATION.md` §9. Evidence IDs (R…, P…, C…, E…) refer to that document's evidence log.
+Status: 2026-11-30 (late). Step 0 passed on the phone, step 2 done, M3 and M4 (steps 6–7) built and tested on the Mac, neither yet run on the phone. Start with **Handoff** below. Extends `SOULSEEK_INVESTIGATION.md` §9. Evidence IDs (R…, P…, C…, E…) refer to that document's evidence log.
 
 **Goal:** the smallest client that meets the network's rules, so the engine may log in to the official server. The rules require the "full range of features": chat, search, wishlist, download, upload and privileges (R1, R2). Search and download exist. M3 adds upload. M4 adds chat, wishlist and privileges, and switches the server.
 
@@ -136,6 +136,13 @@ Each method and event gets a row in `SOULSEEK_ENGINE_CONTRACT.md`, with its JSON
 - **M3 built, not yet run on the phone:** Mai-An lists the share folder (`lib/soulseek/soulseek_shares.dart`), sends it with the upload limits before each login, asks Android for the engine's read access when needed, and shows uploads in the Soulseek sheet (only when there are any); Settings → Account → Soulseek sharing has the folder, Rescan and the slots. The engine answers searches and browses from the list (`ShareIndex.cs`), queues uploads (`UploadSlots.cs`, privileged first) and serves only exact names, re-checked at open with links resolved (`SessionShares.cs`). Mac tests: `tools/ShareIndexTest`, `tools/UploadSlotsTest`, `tools/CallsTest`; Flutter: `test/soulseek_shares_test.dart` and the session tests. Next on the phone: TestPeer searches, browses and downloads our share (Done when, above).
 - **Step 0 on the phone (Pixel 8, Android 17), 2026-11-30:** through Tailscale with the Mac as exit node, the engine logged in to Soulfind in ~1 s, searched (3 files from the test peer) and downloaded a FLAC byte-identical to the source (MD5 match) into `Music/Soulseek/`, published in MediaStore. Mai-An's gates behaved: no linger (offline the moment the app left the screen), the 30 s reconnect floor, and "engine stopped" when the engine was replaced. Android's per-app accounting shows the engine's Wi-Fi bytes match its VPN bytes (the tunnel's own traffic attributed back), so nothing left outside the VPN. Three bugs only the phone could show, fixed: (1) inbound peer sockets were refused because a connected socket can't be bound (now checked by local address = the VPN's, with Android's `tcp_fwmark_accept=1` keeping replies on the VPN); (2) trimming removed `TaskCompletionSource<T>` members Soulseek.NET reaches through `dynamic`, failing every download (`Trimming.xml`); (3) MediaStore's stream has no position, which Soulseek.NET reads when a download ends (`CountingStream`). Still to check: S3 (the notification can't be hidden) by hand.
 
+- **M4 built (steps 6–7), not yet run on the phone, 2026-11-30 (late):**
+  - Engine: `src/SessionChat.cs` (messages, one room, wishlist loop, privileges, user info, browse; ack only on Mai-An's word), pure parts in `src/Chat.cs` (tested by `tools/ChatTest`). Privileged users not on the login list are now asked once per session (`GetUserPrivilegedAsync`), closing that M3 gap.
+  - Mai-An: `lib/soulseek/soulseek_store.dart` (messages and wishlist in `<data>/soulseek_chat.json`, written before the ack, never in state exports), `soulseek_chat.dart` (events and calls), `soulseek_chat_ui.dart` (Community section in the Soulseek sheet: Messages, thread, Rooms, room, Wishlist, files view, user sheet). The dock pill says "Soulseek · N new" while online; nothing else interrupts (Q3). Search gained a "Save to Soulseek wishlist" header action and a person button on Soulseek folder results (the user sheet: info, Message, Browse files). Tests: `test/soulseek_chat_test.dart`.
+  - Checked against Soulfind with two TestPeers (`chat` mode): messages both ways, offline messages replayed at login, room join/echo/list, privileges, user info.
+  - **Found on Soulfind:** (1) its message ids are random 32-bit, so about half arrive negative and Soulseek.NET refuses to acknowledge them; the engine skips those acks and Mai-An's store keeps such a message once by id (it is replayed every login on Soulfind; the official server's ids may never reach 2^31). (2) Servers drop chat messages with a line break, silently; the engine refuses them and Mai-An sends line breaks as spaces. (3) TestPeer hooked messages after logging in and missed replays; fixed (the engine hooks before login).
+  - Not built: the About screen with licences (moved to step 8 with the client version).
+
 ## Handoff (end of 2026-11-30)
 
 For the next session. Read this, then `SOULSEEK_ENGINE_CONTRACT.md` §6.
@@ -144,7 +151,7 @@ For the next session. Read this, then `SOULSEEK_ENGINE_CONTRACT.md` §6.
 
 - **Branch `flutter-port`, not pushed.** Commits: `66f3ee7` (phone fixes), `a2c3a0a` (API v2, share index, this plan), `73d0bb6` (M3), `67b992d` (TestPeer browse/probe). Working tree clean.
 - **Done:** step 0 on the phone (login, search, byte-identical download), step 2 (API v2), M3 code on both sides with tests.
-- **Not done:** M3 on the phone (next), M4 (steps 6–8), the S3 check (swipe away the "Soulseek is online" notification while online; it must come back).
+- **Not done:** M3 and M4 on the phone (next), step 8 (client version, licences, official server), the S3 check (swipe away the "Soulseek is online" notification while online; it must come back).
 
 ### The test rig
 
@@ -166,9 +173,17 @@ For the next session. Read this, then `SOULSEEK_ENGINE_CONTRACT.md` §6.
    - `probe --target oogabooga420 --known '<an exact @@maian\… name>'`: exit 0 means every hostile name was refused. (Against the Mac's TestPeer it reports one case-changed name served: that's TestPeer's case-insensitive lookup, not the engine.)
 5. Check what only the phone shows: the engine's log (`adb logcat SoulseekEngine:V '*:S'`), whether TestPeer's request reaches the phone's listener (inbound sockets must pass `VpnGate.BindSocket`'s local-address check), and that going offline cuts an upload in progress.
 
+### Next after M3: M4 on the phone
+
+With both new APKs installed and online:
+1. From the Mac: `dotnet tools/TestPeer/bin/Release/net10.0/TestPeer.dll chat --server 100.122.228.64:2242 --user probe --pass test --listen 50002 --target oogabooga420 --room maian-test`. The phone gets a message (Soulseek sheet → Community → Messages shows 1 unread, the pill says "1 new"); reply from the phone and TestPeer prints `PM … echo` lines back.
+2. Rooms → `maian-test` → say something: TestPeer prints it. Leave, rejoin, go offline: the room is gone.
+3. Wishlist: save a word from a test tone's name (Search on Soulseek → bookmark icon). With TestPeer `share` running as `peer1`, a hit arrives after one server interval: 12 minutes on Soulfind (`wish_interval` in `src/defines.d`), so stay online and in the app that long.
+4. Search on Soulseek → a folder's person button → Browse files: peer1's tones; download one.
+5. Message the phone while it's offline, then go online: it arrives once (whatever its id's sign).
+
 ### Known gaps in M3 (small, decide whether to fix)
 
-- Privileged users come only from the server's list at login (`PrivilegedUserListReceived`); the plan also named `PrivilegeNotificationReceived` and `GetUserPrivilegedAsync` for unknown users.
 - The slot limit follows Wi-Fi or mobile data when each upload is queued and at login, not on a network-change event.
 - The status notification is refreshed on download changes only, so its "N uploading" count can lag.
 - The battery-exemption fallback the plan pinned on the same trampoline activity isn't there; `PermissionActivity` asks only for music access.
@@ -196,6 +211,7 @@ For the next session. Read this, then `SOULSEEK_ENGINE_CONTRACT.md` §6.
 | 3 | M3 engine: storage permission, index, resolvers, upload queue, distributed network | 2 |
 | 4 | M3 Mai-An: share settings, index builder, Uploads list | 2 |
 | 5 | TestPeer: search, browse and download from the phone; hostile filenames | 3 |
-| 6 | M4 engine: messages, rooms, wishlist, privileges, user info | 3 |
-| 7 | M4 Mai-An: Messages, Rooms, Wishlist, user info sheet, About | 6 |
-| 8 | Identity and licence; official server switch; supervised first login | 7 |
+| 6 | M4 engine: messages, rooms, wishlist, privileges, user info (built) | 3 |
+| 7 | M4 Mai-An: Messages, Rooms, Wishlist, user info sheet (built; About moves to 8) | 6 |
+| 8 | Identity and licence (with the About screen); official server switch; supervised first login | 7 |
+| 9 | Redesign the whole Search interface: controls and look (the user's request, 2026-11-30) | 8 |

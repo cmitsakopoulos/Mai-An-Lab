@@ -104,6 +104,13 @@ class NativeSoulseekEngine implements SoulseekEngine {
         'wifi': setup.uploadSlotsWifi,
         'cellular': setup.uploadSlotsCellular,
       });
+      // Always sent, so an emptied wishlist clears the engine's too. A
+      // wishlist is no reason to stay offline.
+      try {
+        await call('setWishlist', {'terms': setup.wishlist});
+      } on SoulseekEngineException catch (e) {
+        debugPrint('Soulseek setWishlist: $e');
+      }
       // The engine is its own app: it needs its own permission to read
       // the shared files. Android asks once, on the engine's behalf.
       if (setup.shareParts.any(

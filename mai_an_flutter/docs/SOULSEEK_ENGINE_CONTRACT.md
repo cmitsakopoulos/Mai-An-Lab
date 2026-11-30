@@ -120,12 +120,32 @@ void onEvent(String type, String json);         // ISoulseekEngineCallback (onew
 | `setUploadLimits` | `{"wifi": 1–10, "cellular": 1–10}` | `{}`. Uploads at once; the engine picks by what carries the VPN. No speed cap. |
 | `storageAccess` | none | `{"granted": bool}`: may the engine read the shared files? When not, Mai-An opens the engine's `PermissionActivity` (Android's prompt) and doesn't log in. |
 | `cancelUpload` | `{"id"}` | `{}`. Stops sending that file. |
+| `setWishlist` | `{"terms": [text, …]}` | `{"terms": n}`. Sent before every `connect` (an empty list clears it) and again when the user changes it while online. At most 50 terms of 100 characters; blanks skipped, repeats kept once. In memory only. While online the engine runs one term per server `WishlistInterval` (never under 60 s; the first after a full interval), taking turns. |
+| `sendMessage` | `{"username", "message"}` | `{}` once the server took it. |
+| `ackMessage` | `{"id"}` | `{}`. Mai-An calls it after storing a `message` event. An id past 2^31 arrives negative and Soulseek.NET can't acknowledge it: `{}`, and the server sends the message again next login (Mai-An stores by id, so it shows once). |
+| `roomList` | `{"refresh"?: bool}` | `{"rooms": [{"name", "users"}]}`: public rooms, biggest first, at most 300. The server's list from login unless `refresh`. |
+| `joinRoom` | `{"room"}` | `{"room", "userCount", "users": [names, at most 500]}`. One room at a time: joining leaves the last. The room is left when the session ends. |
+| `leaveRoom` | `{"room"}` | `{}`. |
+| `sayInRoom` | `{"room", "message"}` | `{}`. Only the joined room. The server echoes it to everyone in the room, so it comes back as a `roomMessage`. |
+| `privileges` | none | `{"days": n}`. Also sent as an event after login. |
+| `userInfo` | `{"username"}` | `{"username", "presence": "online"/"away"/"offline", "privileged", "description"?, "uploadSlots"?, "queueLength"?, "hasFreeUploadSlot"?, "infoError"?}`. The info fields only when the user answered (`infoError` says why not). Description cut to 1,000 characters; no picture. |
+| `browse` | `{"id", "username"}` | `{}` at once; the files arrive as `browse` events, then one `browseDone`. A new `browse` with the same id replaces the old. |
+| `cancelBrowse` | `{"id"}` | `{}`. No `browseDone` follows. |
+
+Messages (private and room) are one line of at most 2,048 UTF-8 bytes: servers drop one with a line break without a word (Soulfind does), so the engine refuses it with a reason, and Mai-An turns line breaks into spaces before sending. Every name argument is 1–64 characters with no control characters. A call that waits on the server gives up after 15 s.
 
 **What the engine does with the share list.** It answers other users' searches (every word must match, `-word` excludes, at most 100 files) and browses from it, leaving out every file with a phrase the server excludes. A peer gets a file only when the name it asks for is exactly one on the list; the path read always comes from the list, and at the moment the upload starts the file must still be the listed size and, with links resolved, inside `root`. It joins the distributed network only with something to share, and never accepts children. With files listed but no read access, `connect` refuses.
 
 | Event | JSON |
 |---|---|
 | `upload` | `{"id", "username", "filename", "size", "bytes", "state", "message"}`. `state` is `queued`, `transferring`, `completed`, `failed` or `cancelled`; byte progress at most 4×/s. Uploads end with the session, with no final events: Mai-An drops its list when it goes offline. They never keep a session alive (drain counts downloads only). |
+| `message` | `{"id", "username", "message", "timestamp" (ms, UTC), "replayed"}`. A private message, not yet acknowledged. Sent from the moment the client exists, so messages the server replays at login may arrive before `connect` returns. |
+| `roomMessage` | `{"room", "username", "message", "timestamp"}`. Only for the joined room. |
+| `roomUser` | `{"room", "username", "joined": bool}`. Someone joined or left the joined room (our own join may show too). |
+| `privileges` | `{"days"}`. After login. |
+| `wishlistResult` | A search response (`username`, `hasFreeUploadSlot`, `uploadSpeed`, `queueLength`, `files`, as `onSearchResponse`) with `"term"` first. Audio files only, as searches. Split like search responses. |
+| `browse` | A search response with `"id"` first: part of a user's share, each file named `folder\file`. Audio only, at most 25,000 files in all. |
+| `browseDone` | `{"id", "error"}`; `error` is null on success, else why, for the user. |
 
 ## 7. Mai-An's side, for reference
 

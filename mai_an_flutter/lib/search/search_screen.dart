@@ -20,6 +20,8 @@ import 'new_releases.dart';
 import 'search_cards.dart';
 import 'search_controller.dart';
 import 'search_history.dart';
+import '../soulseek/soulseek_chat_ui.dart';
+import '../soulseek/soulseek_session.dart';
 
 /// ui/views/search.py: Qobuz / Deezer source switch, connection signal, search
 /// bar with local-library hits & ownership badges, unified All view (hero,
@@ -198,6 +200,13 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
+  /// The Soulseek search, saved: the engine runs it while online (M4).
+  Future<void> _saveWish(SearchTabController ctrl) async {
+    final term = ctrl.activeQuery;
+    final why = await ctrl.soulseek!.chat.addWishlist(term);
+    _snack(why ?? 'Saved "$term" to your Soulseek wishlist.');
+  }
+
   void _downloadSelection() {
     final queue = widget.downloads;
     final records = _ctrl.selectedRecords;
@@ -245,6 +254,14 @@ class _SearchScreenState extends State<SearchScreen> {
               child: PageHeader(
                 title: 'Search',
                 actions: [
+                  if (ctrl.isSoulseek &&
+                      ctrl.hasActiveQuery &&
+                      ctrl.soulseek != null)
+                    HeaderAction(
+                      icon: Icons.bookmark_add_outlined,
+                      tooltip: 'Save to Soulseek wishlist',
+                      onPressed: () => unawaited(_saveWish(ctrl)),
+                    ),
                   if (hasHistory)
                     HeaderAction(
                       icon: Icons.history_rounded,
@@ -663,6 +680,12 @@ class _SearchScreenState extends State<SearchScreen> {
       },
       onLongPress: () => ctrl.enterSelection(item),
       onDownload: () => _downloadOne(item),
+      onUser: switch ((ctrl.soulseek, item['source'], item['username'])) {
+        (final SoulseekSession s, 'soulseek', final String user)
+            when mType == 'album' =>
+          () => unawaited(showSoulseekUserSheet(context, s, user)),
+        _ => null,
+      },
       onPreview: () => unawaited(ctrl.togglePreview(index, item)),
       onLoadMore: () => unawaited(ctrl.loadMoreArtistAlbums(item)),
     );

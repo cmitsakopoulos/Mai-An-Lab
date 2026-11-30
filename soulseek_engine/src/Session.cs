@@ -221,6 +221,7 @@ sealed partial class Session
         client.KickedFromServer += OnKicked;
         client.DiagnosticGenerated += OnDiagnostic;
         HookShareEvents(client);
+        HookChatEvents(client);
 
         var login = new CancellationTokenSource();
         bool cancelled;
@@ -281,6 +282,7 @@ sealed partial class Session
             client.Disconnected -= OnClientDisconnected;
             client.KickedFromServer -= OnKicked;
             UnhookShareEvents(client);
+            UnhookChatEvents(client);
             try { client.Disconnect("Logged out"); client.Dispose(); } catch (Exception) { }
             Teardown(sendFinals: false);
             return late;
@@ -373,12 +375,14 @@ sealed partial class Session
         }
         // Uploads end with the session (Q4); Mai-An drops its list itself.
         DropUploads();
+        StopChat();
         if (client != null)
         {
             client.Disconnected -= OnClientDisconnected;
             client.KickedFromServer -= OnKicked;
             client.DiagnosticGenerated -= OnDiagnostic;
             UnhookShareEvents(client);
+            UnhookChatEvents(client);
             try
             {
                 client.Disconnect("Logged out");

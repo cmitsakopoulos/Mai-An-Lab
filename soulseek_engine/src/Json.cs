@@ -27,9 +27,19 @@ static class Json
     /// One response as one or more JSON objects, each under
     /// <see cref="MaxBytes"/>. A huge share is split, keeping the username.
     /// </summary>
-    public static IEnumerable<string> Responses(SearchResponse r)
+    public static IEnumerable<string> Responses(SearchResponse r) =>
+        Responses(r.Username, r.HasFreeUploadSlot, r.UploadSpeed, r.QueueLength,
+            r.Files.Take(MaxFilesPerResponse).ToList(), extra: null);
+
+    /// <summary>
+    /// A response's files as JSON objects under <see cref="MaxBytes"/>,
+    /// each with the peer's fields and <paramref name="extra"/>'s (an id
+    /// or a wishlist term) written first.
+    /// </summary>
+    public static IEnumerable<string> Responses(
+        string username, bool hasFreeUploadSlot, int uploadSpeed, long queueLength,
+        IReadOnlyList<Soulseek.File> files, Action<Utf8JsonWriter>? extra)
     {
-        var files = r.Files.Take(MaxFilesPerResponse).ToList();
         var start = 0;
         do
         {
@@ -38,15 +48,17 @@ static class Json
             using (var w = new Utf8JsonWriter(ms))
             {
                 w.WriteStartObject();
-                w.WriteString("username", r.Username);
-                w.WriteBoolean("hasFreeUploadSlot", r.HasFreeUploadSlot);
-                w.WriteNumber("uploadSpeed", r.UploadSpeed);
-                w.WriteNumber("queueLength", r.QueueLength);
+                extra?.Invoke(w);
+                w.WriteString("username", username);
+                w.WriteBoolean("hasFreeUploadSlot", hasFreeUploadSlot);
+                w.WriteNumber("uploadSpeed", uploadSpeed);
+                w.WriteNumber("queueLength", queueLength);
                 w.WriteStartArray("files");
                 while (end < files.Count)
                 {
                     w.Flush();
-                    if (end > start && ms.Length > MaxBytes) break;
+                    // Room for one more file of up to 1024 escaped characters.
+                    if (end > start && ms.Length > MaxBytes - 8 * 1024) break;
                     WriteFile(w, files[end]);
                     end++;
                 }

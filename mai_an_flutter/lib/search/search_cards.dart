@@ -1254,6 +1254,7 @@ class SearchResultRow extends StatelessWidget {
     required this.onTap,
     required this.onLongPress,
     required this.onDownload,
+    this.onUser,
     required this.onPreview,
     required this.onLoadMore,
   });
@@ -1270,6 +1271,10 @@ class SearchResultRow extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onLongPress;
   final VoidCallback onDownload;
+
+  /// The Soulseek user who shares this folder (their info, message,
+  /// browse). Null for other sources.
+  final VoidCallback? onUser;
   final VoidCallback onPreview;
   final VoidCallback onLoadMore;
 
@@ -1488,6 +1493,18 @@ class SearchResultRow extends StatelessWidget {
                     ),
                     padding: EdgeInsets.zero,
                     onPressed: onPreview,
+                  ),
+                if (onUser case final user?)
+                  IconButton(
+                    icon: const Icon(Icons.person_outline_rounded, size: 20),
+                    color: Tokens.dim,
+                    tooltip: 'About ${item['username'] ?? 'this user'}',
+                    constraints: const BoxConstraints(
+                      minWidth: 36,
+                      minHeight: 36,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onPressed: user,
                   ),
                 if (mType == 'track' || mType == 'album')
                   IconButton(

@@ -12,21 +12,29 @@ sealed partial class Session
 {
     IReadOnlyDictionary<string, Calls.Handler>? _callTable;
 
-    IReadOnlyDictionary<string, Calls.Handler> CallTable => _callTable ??= new Dictionary<string, Calls.Handler>
+    IReadOnlyDictionary<string, Calls.Handler> CallTable => _callTable ??= BuildCallTable();
+
+    Dictionary<string, Calls.Handler> BuildCallTable()
     {
-        // What this engine answers, so Mai-An can tell a feature apart from a mismatch.
-        ["methods"] = _ => Calls.Write(w =>
+        var table = new Dictionary<string, Calls.Handler>
         {
-            w.WriteStartArray("methods");
-            foreach (var m in CallTable.Keys.Order(StringComparer.Ordinal)) w.WriteStringValue(m);
-            w.WriteEndArray();
-        }),
-        // M3: sharing and uploads.
-        ["setShares"] = SetShares,
-        ["setUploadLimits"] = SetUploadLimits,
-        ["cancelUpload"] = CancelUpload,
-        ["storageAccess"] = StorageAccess,
-    };
+            // What this engine answers, so Mai-An can tell a feature apart from a mismatch.
+            ["methods"] = _ => Calls.Write(w =>
+            {
+                w.WriteStartArray("methods");
+                foreach (var m in CallTable.Keys.Order(StringComparer.Ordinal)) w.WriteStringValue(m);
+                w.WriteEndArray();
+            }),
+            // M3: sharing and uploads.
+            ["setShares"] = SetShares,
+            ["setUploadLimits"] = SetUploadLimits,
+            ["cancelUpload"] = CancelUpload,
+            ["storageAccess"] = StorageAccess,
+        };
+        // M4: chat, rooms, wishlist, privileges, user info, browse.
+        foreach (var (name, handler) in ChatCalls) table.Add(name, handler);
+        return table;
+    }
 
     /// <summary>One <c>call</c> from Mai-An. Never throws.</summary>
     public string Call(string method, string argsJson) =>

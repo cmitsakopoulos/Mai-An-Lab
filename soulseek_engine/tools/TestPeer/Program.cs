@@ -18,6 +18,12 @@
 //     … probe --user probe --pass test --listen 50002 --target oogabooga420 \
 //         [--known "@@maian\Artist\Album\01 - One.flac"]
 //
+//   chat:   log in, message another user (the phone, for M4), join a room
+//           and say something there; print every message and room line
+//           until Ctrl+C. Replies to each private message with "echo: …".
+//     … chat --user probe --pass test --listen 50002 --target oogabooga420 \
+//         [--room maian-test] [--say "hello from the Mac"]
+//
 // Never point it at the official network: it refuses slsknet.org, as the
 // engine does (src/ServerConfig.cs).
 
@@ -33,9 +39,9 @@ string? Arg(string name)
     return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
 }
 
-if (mode is not ("share" or "search" or "browse" or "probe") || Arg("--server") is not string server)
+if (mode is not ("share" or "search" or "browse" or "probe" or "chat") || Arg("--server") is not string server)
 {
-    Console.Error.WriteLine("usage: TestPeer share|search|browse|probe --server host:port --user U --pass P --listen PORT [--dir D] [--query Q] [--download D] [--target U] [--known NAME]");
+    Console.Error.WriteLine("usage: TestPeer share|search|browse|probe|chat --server host:port --user U --pass P --listen PORT [--dir D] [--query Q] [--download D] [--target U] [--known NAME]");
     return 2;
 }
 var colon = server.LastIndexOf(':');
@@ -114,12 +120,61 @@ var options = new SoulseekClientOptions(
 client = new SoulseekClient(7602, options);
 client.Disconnected += (_, e) => Console.WriteLine($"disconnected: {e.Message}");
 
+if (mode == "chat")
+{
+    // Before the login: the server replays unacknowledged messages at once.
+    client.PrivateMessageReceived += async (_, e) =>
+    {
+        Console.WriteLine($"PM {e.Id} from {e.Username}{(e.Replayed ? " (replayed)" : "")}: {e.Message}");
+        try
+        {
+            await client.AcknowledgePrivateMessageAsync(e.Id);
+            Console.WriteLine($"  acknowledged {e.Id}");
+            if (!e.Message.StartsWith("echo: ")) await client.SendPrivateMessageAsync(e.Username, $"echo: {e.Message}");
+        }
+        catch (Exception x) { Console.WriteLine($"  reply failed: {x.Message}"); }
+    };
+    client.RoomMessageReceived += (_, e) => Console.WriteLine($"[{e.RoomName}] {e.Username}: {e.Message}");
+    client.RoomJoined += (_, e) => Console.WriteLine($"[{e.RoomName}] {e.Username} joined");
+    client.RoomLeft += (_, e) => Console.WriteLine($"[{e.RoomName}] {e.Username} left");
+}
+
 await client.ConnectAsync(host, port, user, pass);
 Console.WriteLine($"logged in to {host}:{port} as {user}, listening on {listen}");
 
 if (mode == "share")
 {
     Console.WriteLine("serving; Ctrl+C to stop");
+    await Task.Delay(Timeout.Infinite);
+    return 0;
+}
+
+if (mode == "chat")
+{
+    var target = Arg("--target") ?? throw new ArgumentException("--target");
+    var room = Arg("--room") ?? "maian-test";
+    var say = Arg("--say") ?? "hello from the Mac";
+
+    var status = await client.GetUserStatusAsync(target);
+    Console.WriteLine($"{target} is {status.Presence}, privileged {status.IsPrivileged}");
+    await client.SendPrivateMessageAsync(target, say);
+    Console.WriteLine($"sent PM to {target}: {say}");
+    var joined = await client.JoinRoomAsync(room);
+    Console.WriteLine($"joined {room}: {joined.UserCount} users ({string.Join(", ", joined.Users.Select(u => u.Username))})");
+    await client.SendRoomMessageAsync(room, say);
+    var rooms = await client.GetRoomListAsync();
+    Console.WriteLine($"rooms: {string.Join(", ", rooms.Public.Select(r => $"{r.Name}:{r.UserCount}"))}");
+    Console.WriteLine($"privileges: {await client.GetPrivilegesAsync()} days");
+    if (status.Presence != UserPresence.Offline)
+    {
+        try
+        {
+            var info = await client.GetUserInfoAsync(target);
+            Console.WriteLine($"{target}'s info: \"{info.Description}\", {info.UploadSlots} slots");
+        }
+        catch (Exception x) { Console.WriteLine($"user info failed: {x.Message}"); }
+    }
+    Console.WriteLine("listening; Ctrl+C to stop");
     await Task.Delay(Timeout.Infinite);
     return 0;
 }
