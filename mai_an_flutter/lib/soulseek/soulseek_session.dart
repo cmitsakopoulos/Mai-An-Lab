@@ -63,6 +63,7 @@ class SoulseekSession extends ChangeNotifier {
     required this.platform,
     required this.config,
     required this.engineFor,
+    this.setup,
     DateTime Function()? now,
     this.reconnectFloor = const Duration(seconds: 30),
     this.stayOnlineMax = const Duration(hours: 2),
@@ -79,6 +80,10 @@ class SoulseekSession extends ChangeNotifier {
   /// The engine for these settings: the engine APK's bridge, or null when
   /// there is none.
   final SoulseekEngine? Function(SoulseekConfig) engineFor;
+
+  /// What the engine gets before each login: the share list (read from the
+  /// share folder) and the upload limits. Null shares nothing.
+  final Future<EngineSetup> Function(SoulseekConfig)? setup;
   final DateTime Function() _now;
 
   /// Soulseek bans clients that reconnect rapidly (anti-DDoS).
@@ -139,6 +144,17 @@ class SoulseekSession extends ChangeNotifier {
 
   final _transfers = <String, SoulseekTransfer>{};
   final _transferSubs = <String, StreamSubscription<TransferUpdate>>{};
+
+  /// Other users' downloads from us, this session only (they ask again
+  /// next session, as with stock clients). By engine id.
+  final _uploads = <int, SoulseekUpload>{};
+  StreamSubscription<EngineEvent>? _eventSub;
+
+  /// Newest first.
+  List<SoulseekUpload> get uploads =>
+      _uploads.values.toList().reversed.toList();
+  int get uploadingCount =>
+      _uploads.values.where((u) => u.state == UploadState.transferring).length;
 
   /// Newest first.
   List<SoulseekTransfer> get transfers =>
@@ -280,6 +296,7 @@ class SoulseekSession extends ChangeNotifier {
     _netSub ??= platform.networkChanges.listen(_onNetwork);
     await platform.watchNetwork(true);
     _engineSub = engine.ended.listen(_onEngineEnded);
+    _eventSub = engine.events.listen(_onEngineEvent);
     unawaited(
       platform.showStatus(
         title: 'Connecting to Soulseek',
@@ -288,12 +305,27 @@ class SoulseekSession extends ChangeNotifier {
     );
     await _checkStillBound(engine);
 
+    var setupNow = const EngineSetup();
+    if (setup case final build?) {
+      try {
+        setupNow = await build(cfg);
+      } catch (e) {
+        // Nothing shared this time; the engine refuses the official
+        // server with an empty share, so this can't go unnoticed there.
+        debugPrint('Soulseek setup: $e');
+      }
+      // Reading the share folder takes a moment: the user may have gone
+      // offline, or the VPN changed, in the meantime.
+      await _checkStillBound(engine);
+    }
+
     try {
       await engine.connect(
         username: cfg.username.trim(),
         password: cfg.password,
         listenPort: cfg.listenPort,
         networkId: _boundNetworkId,
+        setup: setupNow,
       );
     } catch (e) {
       if (_phase == SoulseekPhase.connecting) {
@@ -406,6 +438,9 @@ class SoulseekSession extends ChangeNotifier {
     // not news.
     await _engineSub?.cancel();
     _engineSub = null;
+    await _eventSub?.cancel();
+    _eventSub = null;
+    _uploads.clear();
     for (final s in [..._searchSubs]) {
       await s.cancel();
     }
@@ -759,10 +794,46 @@ class SoulseekSession extends ChangeNotifier {
   // ── What the user sees ───────────────────────────────────────────────
 
   /// One line for the in-app banner and the ongoing card.
+  // ── Uploads (M3) ─────────────────────────────────────────────────────
+
+  void _onEngineEvent(EngineEvent e) {
+    if (e.type != 'upload' || !isConnected) return;
+    final u = SoulseekUpload.fromEvent(e.data);
+    if (u == null) return;
+    final known = _uploads[u.id];
+    if (known == null) {
+      _uploads[u.id] = u;
+    } else {
+      known
+        ..state = u.state
+        ..bytes = u.bytes
+        ..message = u.message;
+    }
+    notifyListeners();
+  }
+
+  /// Stops sending a file to another user.
+  Future<void> cancelUpload(SoulseekUpload u) async {
+    final engine = _engine;
+    if (engine == null || u.state.isFinished) return;
+    try {
+      await engine.call('cancelUpload', {'id': u.id});
+    } on SoulseekEngineException catch (e) {
+      debugPrint('Soulseek cancelUpload: $e');
+    }
+  }
+
+  /// Finished uploads off the list.
+  void clearFinishedUploads() {
+    _uploads.removeWhere((_, u) => u.state.isFinished);
+    notifyListeners();
+  }
+
   String get statusLine {
     final parts = <String>[];
     if (activeCount > 0) parts.add('$activeCount downloading');
     if (waitingCount > 0) parts.add('$waitingCount waiting');
+    if (uploadingCount > 0) parts.add('$uploadingCount uploading');
     final counts = parts.isEmpty ? '' : ' · ${parts.join(' · ')}';
     return switch (_phase) {
       SoulseekPhase.offline => 'Offline',

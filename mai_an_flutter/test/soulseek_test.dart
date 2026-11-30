@@ -23,6 +23,7 @@ class ManualEngine implements SoulseekEngine {
   int connects = 0;
   String? boundTo;
   String? passwordSeen;
+  EngineSetup? lastSetup;
   final drainCalls = <bool>[];
   final endedCtl = StreamController<EngineEnd>.broadcast();
   final downloads = <String, StreamController<TransferUpdate>>{};
@@ -36,8 +37,10 @@ class ManualEngine implements SoulseekEngine {
     required String password,
     required int listenPort,
     required String networkId,
+    EngineSetup setup = const EngineSetup(),
   }) async {
     connects++;
+    lastSetup = setup;
     boundTo = networkId;
     passwordSeen = password;
     await hold?.future;
@@ -71,14 +74,20 @@ class ManualEngine implements SoulseekEngine {
     return c.stream;
   }
 
+  final engineCalls = <(String, Map<String, Object?>)>[];
+  final eventsCtl = StreamController<EngineEvent>.broadcast();
+
   @override
   Future<Map<String, Object?>> call(
     String method, [
     Map<String, Object?> args = const {},
-  ]) async => throw SoulseekEngineException('Not in this test: $method');
+  ]) async {
+    engineCalls.add((method, args));
+    return const {};
+  }
 
   @override
-  Stream<EngineEvent> get events => const Stream.empty();
+  Stream<EngineEvent> get events => eventsCtl.stream;
 }
 
 SoulseekFile file(String name, {int size = 1000}) =>
@@ -751,10 +760,9 @@ void main() {
         'Album/evilcalf.mp3',
       );
       // The cap never leaves half a character behind.
-      final emoji = f('@@m\\A\\${'x' * 114}\u{1F3B5}\u{1F3B5}.flac')
-          .safeRelativePath!
-          .split('/')
-          .last;
+      final emoji = f(
+        '@@m\\A\\${'x' * 114}\u{1F3B5}\u{1F3B5}.flac',
+      ).safeRelativePath!.split('/').last;
       expect(emoji, '${'x' * 114}.flac');
     });
 
@@ -830,6 +838,104 @@ void main() {
       await pump();
       await pump();
       expect(ends.single.reason, EngineEndReason.drained);
+    });
+  });
+
+  group('sharing (M3)', () {
+    test('the setup is built per login and handed to connect', () async {
+      final seen = <SoulseekConfig>[];
+      session.dispose();
+      session = SoulseekSession(
+        platform: platform,
+        config: () => cfg,
+        engineFor: (_) => engine,
+        now: () => now,
+        setup: (c) async {
+          seen.add(c);
+          return const EngineSetup(
+            shareParts: [
+              {'part': 0, 'parts': 1, 'root': '/s', 'files': <Object>[]},
+            ],
+            uploadSlotsWifi: 5,
+          );
+        },
+      );
+      await session.goOnline();
+      expect(seen.single, cfg);
+      expect(engine.lastSetup!.uploadSlotsWifi, 5);
+      expect(engine.lastSetup!.shareParts.single['root'], '/s');
+    });
+
+    test('a failing share scan still goes online, sharing nothing', () async {
+      session.dispose();
+      session = SoulseekSession(
+        platform: platform,
+        config: () => cfg,
+        engineFor: (_) => engine,
+        now: () => now,
+        setup: (_) async => throw const FileSystemException('gone'),
+      );
+      await session.goOnline();
+      expect(session.phase, SoulseekPhase.online);
+      expect(engine.lastSetup!.shareParts, isEmpty);
+    });
+
+    test('going offline while the share is read: no login', () async {
+      final gate = Completer<EngineSetup>();
+      session.dispose();
+      session = SoulseekSession(
+        platform: platform,
+        config: () => cfg,
+        engineFor: (_) => engine,
+        now: () => now,
+        setup: (_) => gate.future,
+      );
+      final online = tryOnline();
+      await pump();
+      await session.goOffline(OfflineReason.user);
+      gate.complete(const EngineSetup());
+      expect(await online, isNotNull);
+      expect(engine.connects, 0);
+    });
+
+    test('uploads: tracked from events, cancel reaches the engine, '
+        'dropped with the session', () async {
+      await session.goOnline();
+      void up(Map<String, Object?> m) =>
+          engine.eventsCtl.add(EngineEvent('upload', m));
+      up({
+        'id': 1,
+        'username': 'peer',
+        'filename': r'@@maian\A\B\01 - One.flac',
+        'size': 1000,
+        'state': 'queued',
+      });
+      up({
+        'id': 1,
+        'username': 'peer',
+        'filename': r'@@maian\A\B\01 - One.flac',
+        'size': 1000,
+        'bytes': 500,
+        'state': 'transferring',
+      });
+      up({'id': 2, 'state': 'transferring'}); // not an upload: dropped
+      engine.eventsCtl.add(const EngineEvent('message', {'id': 3}));
+      await pump();
+      final u = session.uploads.single;
+      expect(u.basename, '01 - One.flac');
+      expect(u.progress, 0.5);
+      expect(session.uploadingCount, 1);
+      expect(session.statusLine, contains('1 uploading'));
+
+      await session.cancelUpload(u);
+      expect(engine.engineCalls.last.$1, 'cancelUpload');
+      expect(engine.engineCalls.last.$2, {'id': 1});
+
+      // Uploads don't keep the session (Q4): leaving ends it.
+      session.appHidden();
+      await pump();
+      expect(session.phase, SoulseekPhase.offline);
+      expect(session.uploads, isEmpty);
     });
   });
 }

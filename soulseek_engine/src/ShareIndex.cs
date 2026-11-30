@@ -33,15 +33,19 @@ sealed class ShareIndex
     readonly Entry[] _entries;
     readonly string[] _lowerPaths;
 
-    ShareIndex(List<Entry> entries)
+    /// <summary>The share folder, as Mai-An named it ("" when empty).</summary>
+    public string Root { get; }
+
+    ShareIndex(string root, List<Entry> entries)
     {
+        Root = root;
         _entries = entries.ToArray();
         _byPath = new Dictionary<string, Entry>(StringComparer.Ordinal);
         foreach (var e in _entries) _byPath[e.VirtualPath] = e;
         _lowerPaths = _entries.Select(e => e.VirtualPath.ToLowerInvariant()).ToArray();
     }
 
-    public static readonly ShareIndex Empty = new(new List<Entry>());
+    public static readonly ShareIndex Empty = new("", new List<Entry>());
 
     public int FileCount => _entries.Length;
     public int FolderCount => _entries.Select(e => e.Folder).Distinct(StringComparer.Ordinal).Count();
@@ -146,8 +150,9 @@ sealed class ShareIndex
             }
             _next++;
             if (_next < _parts) return null;
+            var root = _root;
             _root = null;
-            return new ShareIndex(new List<Entry>(_entries));
+            return new ShareIndex(root, new List<Entry>(_entries));
         }
 
         static string RootOf(string root)

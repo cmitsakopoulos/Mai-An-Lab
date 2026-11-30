@@ -154,6 +154,21 @@ sealed class VpnGate : ConnectivityManager.NetworkCallback
         }
     }
 
+    /// <summary>Does the VPN run over this kind of network (Wi-Fi, mobile data)?</summary>
+    public bool CarriedBy(TransportType transport)
+    {
+        var vpn = _vpn;
+        if (vpn == null) return false;
+        try
+        {
+            return _cm.GetNetworkCapabilities(vpn)?.HasTransport(transport) == true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     bool IsOurs(Network network) => _vpn != null && network.NetworkHandle == _vpnHandle;
 
     public override void OnAvailable(Network network)

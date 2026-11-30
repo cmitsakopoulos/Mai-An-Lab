@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Mai-An's Soulseek engine. No launcher icon and no screens: Mai-An binds to
-  EngineService (declared on the class, src/EngineService.cs) and shows
-  everything itself. Contract: mai_an_flutter/docs/SOULSEEK_ENGINE_CONTRACT.md.
+  Mai-An's Soulseek engine. No launcher icon and no screens of its own:
+  Mai-An binds to EngineService (declared on the class, src/EngineService.cs)
+  and shows everything itself. PermissionActivity only shows Android's
+  permission prompt. Contract: mai_an_flutter/docs/SOULSEEK_ENGINE_CONTRACT.md.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <!--
@@ -20,6 +21,15 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+  <!--
+    M3: reading the files the user shares, nothing else. Asked once, through
+    PermissionActivity, when Mai-An first shares something.
+  -->
+  <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+  <uses-permission
+      android:name="android.permission.READ_EXTERNAL_STORAGE"
+      android:maxSdkVersion="32" />
 
   <!-- Mai-An (the Flet build and the Flutter port), for the caller check. -->
   <queries>

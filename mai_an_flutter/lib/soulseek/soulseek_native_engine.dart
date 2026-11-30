@@ -81,6 +81,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
     required String password,
     required int listenPort,
     required String networkId,
+    EngineSetup setup = const EngineSetup(),
   }) async {
     _sub ??= wire.events.listen(_onEvent);
     _inSession = true;
@@ -92,6 +93,36 @@ class NativeSoulseekEngine implements SoulseekEngine {
         'The Soulseek engine speaks version $v; this Mai-An needs '
         '$apiVersion. Update both from your Mac.',
       );
+    }
+    try {
+      // Shares first, then limits: the engine answers peers from the
+      // moment it logs in.
+      for (final part in setup.shareParts) {
+        await call('setShares', part);
+      }
+      await call('setUploadLimits', {
+        'wifi': setup.uploadSlotsWifi,
+        'cellular': setup.uploadSlotsCellular,
+      });
+      // The engine is its own app: it needs its own permission to read
+      // the shared files. Android asks once, on the engine's behalf.
+      if (setup.shareParts.any(
+        (p) => (p['files'] as List?)?.isNotEmpty ?? false,
+      )) {
+        final access = await call('storageAccess');
+        if (access['granted'] != true) {
+          await wire.call('soulseekEngineGrantStorage');
+          throw SoulseekEngineException(
+            'Allow the Soulseek engine to read your music (Android is '
+            'asking now), then go online again. It reads only your shared '
+            'folder.',
+          );
+        }
+      }
+    } catch (_) {
+      _inSession = false;
+      await _unbind();
+      rethrow;
     }
     final error = await wire.call('soulseekEngineConnect', {
       'username': username,

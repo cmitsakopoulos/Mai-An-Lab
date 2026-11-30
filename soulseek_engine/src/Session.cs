@@ -138,6 +138,7 @@ sealed partial class Session
         int epoch;
         lock (_lock) epoch = _epoch;
 
+        if (ShareProblem() is string shareWhy) return shareWhy;
         if (_enterForeground() is string fgWhy) return fgWhy;
 
         var isName = !IPAddress.TryParse(host, out var serverIp);
@@ -180,6 +181,8 @@ sealed partial class Session
             return "The Soulseek server must have an IPv4 address.";
         }
 
+        bool sharing;
+        lock (_lock) sharing = _shares.FileCount > 0;
         var outgoing = new ConnectionOptions(
             connectTimeout: 10_000,
             configureSocket: s => gate.BindSocket(s, strict: true));
@@ -189,12 +192,14 @@ sealed partial class Session
             enableListener: true,
             listenIPAddress: gate.ListenAddress,
             listenPort: listenPort,
-            // The distributed network carries other users' searches to
-            // answer. Nothing is shared until M3, so joining it would only
-            // cost battery and data and let more peers connect in.
-            enableDistributedNetwork: false,
+            // The distributed network carries other users' searches to us.
+            // Joined only with something to share, and never as a parent:
+            // the phone relays no one else's searches (E3, E4).
+            enableDistributedNetwork: sharing,
             acceptDistributedChildren: false,
             distributedChildLimit: 0,
+            // The queue (UploadSlots) sets the real limit; this is a ceiling.
+            maximumConcurrentUploads: 10,
             autoAcknowledgePrivateMessages: false,
             acceptPrivateRoomInvitations: false,
             minimumDiagnosticLevel: DiagnosticLevel.Warning,
@@ -203,14 +208,19 @@ sealed partial class Session
             transferConnectionOptions: outgoing,
             incomingConnectionOptions: incoming,
             distributedConnectionOptions: outgoing,
-            // Shares and uploads come in M3; until then, nothing is shared.
-            enqueueDownload: (_, _, _) =>
-                Task.FromException(new DownloadEnqueueException("File not shared.")));
+            // M3: answered from the share list (SessionShares.cs).
+            searchResponseResolver: ResolveSearch,
+            browseResponseResolver: ResolveBrowse,
+            directoryContentsResolver: ResolveFolder,
+            userInfoResolver: ResolveUserInfo,
+            enqueueDownload: EnqueueUpload,
+            placeInQueueResolver: ResolvePlaceInQueue);
 
         var client = new SoulseekClient(ClientMinorVersion, options);
         client.Disconnected += OnClientDisconnected;
         client.KickedFromServer += OnKicked;
         client.DiagnosticGenerated += OnDiagnostic;
+        HookShareEvents(client);
 
         var login = new CancellationTokenSource();
         bool cancelled;
@@ -270,10 +280,12 @@ sealed partial class Session
             // Make sure this client is logged out, whoever got here first.
             client.Disconnected -= OnClientDisconnected;
             client.KickedFromServer -= OnKicked;
+            UnhookShareEvents(client);
             try { client.Disconnect("Logged out"); client.Dispose(); } catch (Exception) { }
             Teardown(sendFinals: false);
             return late;
         }
+        AfterLogin(client);
         Log.Info("online");
         return null;
     }
@@ -359,11 +371,14 @@ sealed partial class Session
             d.Cts.Cancel(); // its task discards the partial file
             if (sendFinals) cb?.OnTransfer(d.Id, Json.Transfer("cancelled", d.Bytes));
         }
+        // Uploads end with the session (Q4); Mai-An drops its list itself.
+        DropUploads();
         if (client != null)
         {
             client.Disconnected -= OnClientDisconnected;
             client.KickedFromServer -= OnKicked;
             client.DiagnosticGenerated -= OnDiagnostic;
+            UnhookShareEvents(client);
             try
             {
                 client.Disconnect("Logged out");

@@ -174,3 +174,63 @@ class SoulseekTransfer {
   double get progress =>
       file.size <= 0 ? 0 : (bytes / file.size).clamp(0.0, 1.0);
 }
+
+enum UploadState {
+  queued,
+  transferring,
+  completed,
+  failed,
+  cancelled;
+
+  bool get isFinished =>
+      this == completed || this == failed || this == cancelled;
+}
+
+/// Another user downloading one of our shared files (the engine's `upload`
+/// event, contract §6).
+class SoulseekUpload {
+  SoulseekUpload({
+    required this.id,
+    required this.username,
+    required this.filename,
+    required this.size,
+    required this.state,
+    this.bytes = 0,
+    this.message,
+  });
+
+  final int id;
+  final String username;
+
+  /// The shared name the peer asked for (`@@maian\…`).
+  final String filename;
+  final int size;
+  UploadState state;
+  int bytes;
+  String? message;
+
+  /// The last part of [filename].
+  String get basename => filename.substring(filename.lastIndexOf('\\') + 1);
+
+  double get progress => size <= 0 ? 0 : (bytes / size).clamp(0.0, 1.0);
+
+  static SoulseekUpload? fromEvent(Map<String, Object?> m) {
+    final id = m['id'];
+    final user = m['username'];
+    final file = m['filename'];
+    final state = UploadState.values.asNameMap()[m['state']];
+    if (id is! num || user is! String || file is! String || state == null) {
+      return null;
+    }
+    if (user.isEmpty || user.length > 64 || file.length > 1024) return null;
+    return SoulseekUpload(
+      id: id.toInt(),
+      username: user,
+      filename: file,
+      size: (m['size'] as num?)?.toInt() ?? 0,
+      bytes: (m['bytes'] as num?)?.toInt() ?? 0,
+      state: state,
+      message: m['message'] as String?,
+    );
+  }
+}

@@ -416,6 +416,12 @@ const kSettingRows = [
     'port',
   ]),
   SettingRow(
+    SettingsPage.account,
+    'account.soulseek_sharing',
+    'Soulseek sharing',
+    ['share', 'shared folder', 'upload', 'slots', 'soulseek'],
+  ),
+  SettingRow(
     SettingsPage.assistant,
     'assistant.enable',
     'Enable LLM Agent Intelligence',

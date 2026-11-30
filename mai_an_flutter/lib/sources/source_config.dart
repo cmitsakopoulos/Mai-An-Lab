@@ -122,6 +122,9 @@ class SoulseekConfig {
     this.username = '',
     this.password = '',
     this.listenPort = 0,
+    this.shareFolder = '',
+    this.uploadSlotsWifi = 3,
+    this.uploadSlotsCellular = 1,
   });
 
   final bool enabled;
@@ -130,6 +133,13 @@ class SoulseekConfig {
 
   /// The port the user's VPN forwards to this phone (D7); 0 = not set.
   final int listenPort;
+
+  /// The folder shared with other users (Q1); '' = `Music/Soulseek Share`.
+  final String shareFolder;
+
+  /// Uploads at once (Q2), 1 to 10.
+  final int uploadSlotsWifi;
+  final int uploadSlotsCellular;
 
   bool get hasCredentials => username.trim().isNotEmpty && password.isNotEmpty;
 
@@ -147,6 +157,9 @@ class SoulseekConfig {
       username: _asStr(m['username'], ''),
       password: _asStr(m['password'], ''),
       listenPort: _asInt(m['listen_port'], 0),
+      shareFolder: _asStr(m['share_folder'], ''),
+      uploadSlotsWifi: _asInt(m['upload_slots_wifi'], 3).clamp(1, 10),
+      uploadSlotsCellular: _asInt(m['upload_slots_cellular'], 1).clamp(1, 10),
     );
   }
 
@@ -156,10 +169,21 @@ class SoulseekConfig {
       other.enabled == enabled &&
       other.username == username &&
       other.password == password &&
-      other.listenPort == listenPort;
+      other.listenPort == listenPort &&
+      other.shareFolder == shareFolder &&
+      other.uploadSlotsWifi == uploadSlotsWifi &&
+      other.uploadSlotsCellular == uploadSlotsCellular;
 
   @override
-  int get hashCode => Object.hash(enabled, username, password, listenPort);
+  int get hashCode => Object.hash(
+    enabled,
+    username,
+    password,
+    listenPort,
+    shareFolder,
+    uploadSlotsWifi,
+    uploadSlotsCellular,
+  );
 }
 
 /// `[downloads]` client settings (`utils/config.py` `DownloadsConfig`).

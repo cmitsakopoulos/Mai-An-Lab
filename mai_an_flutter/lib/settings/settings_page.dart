@@ -20,6 +20,7 @@ import 'sync_hub.dart';
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
 import '../ui/toast.dart';
+import '../soulseek/soulseek_shares.dart';
 
 export 'settings_search.dart' show SettingsPage;
 
@@ -34,6 +35,7 @@ class SettingsDeps {
     this.sync,
     this.bundles,
     this.workbench,
+    this.soulseekShares,
   });
 
   final String dataDir;
@@ -52,6 +54,9 @@ class SettingsDeps {
   /// The metadata workbench; null leaves Settings → Metadata out (a
   /// read-only library, tests).
   final WorkbenchController? workbench;
+
+  /// What Soulseek shares; null leaves the share settings out (tests).
+  final ShareLibrary? soulseekShares;
 }
 
 /// main.py's Settings tab as a pushed page (it sits outside the tab bar in

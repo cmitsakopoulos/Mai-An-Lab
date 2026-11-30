@@ -277,6 +277,34 @@ class _SoulseekSheet extends StatelessWidget {
                 ),
               for (final t in transfers)
                 _TransferRow(transfer: t, onCancel: () => s.cancel(t)),
+              // Only when someone is downloading from us: no empty
+              // section for a feature most sessions never see.
+              if (s.uploads case final uploads when uploads.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Text(
+                      'Uploads (${uploads.length})',
+                      style: const TextStyle(
+                        color: Tokens.text,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (uploads.any((u) => u.state.isFinished))
+                      TextButton(
+                        onPressed: s.clearFinishedUploads,
+                        child: const Text('Clear finished'),
+                      ),
+                  ],
+                ),
+                for (final u in uploads)
+                  _UploadRow(
+                    upload: u,
+                    onCancel: () => unawaited(s.cancelUpload(u)),
+                  ),
+              ],
             ],
           ),
         );
@@ -413,6 +441,80 @@ class _TransferRow extends StatelessWidget {
               icon: const Icon(Icons.close_rounded, size: 18),
               color: Tokens.dim,
               tooltip: 'Cancel',
+              onPressed: onCancel,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UploadRow extends StatelessWidget {
+  const _UploadRow({required this.upload, required this.onCancel});
+
+  final SoulseekUpload upload;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final u = upload;
+    final state = switch (u.state) {
+      UploadState.queued => 'Waiting for a free slot',
+      UploadState.transferring =>
+        '${(u.progress * 100).toStringAsFixed(0)}% of '
+            '${SoulseekResultSet.formatSize(u.size)}',
+      UploadState.completed => 'Sent',
+      UploadState.failed => 'Failed: ${u.message ?? 'unknown'}',
+      UploadState.cancelled => 'Cancelled',
+    };
+    final color = switch (u.state) {
+      UploadState.transferring => kSoulseekColor,
+      UploadState.completed => const Color(0xFF30D158),
+      UploadState.failed => const Color(0xFFFF453A),
+      _ => Tokens.dim,
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  SoulseekResultSet.titleFromFilename(u.basename),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Tokens.text,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'To ${u.username} · $state',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: color, fontSize: 11),
+                ),
+                if (u.state == UploadState.transferring) ...[
+                  const SizedBox(height: 4),
+                  LinearProgressIndicator(
+                    value: u.progress,
+                    minHeight: 3,
+                    color: kSoulseekColor,
+                    backgroundColor: kSoulseekColor.withValues(alpha: 0.15),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (!u.state.isFinished)
+            IconButton(
+              icon: const Icon(Icons.close_rounded, size: 18),
+              color: Tokens.dim,
+              tooltip: 'Stop sending',
               onPressed: onCancel,
             ),
         ],

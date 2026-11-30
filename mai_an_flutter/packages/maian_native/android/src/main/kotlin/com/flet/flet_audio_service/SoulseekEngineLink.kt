@@ -138,6 +138,7 @@ object SoulseekEngineLink {
                 val id = call.argument<Int>("id") ?: 0
                 run(result) { it.cancelDownload(id) }
             }
+            "soulseekEngineGrantStorage" -> grantStorage(result)
             "soulseekEngineCall" -> {
                 val e = engine ?: return notBound(result)
                 val method = call.argument<String>("method") ?: ""
@@ -145,6 +146,29 @@ object SoulseekEngineLink {
                 generalCalls.execute { reply(result) { e.call(method, args) } }
             }
             else -> result.notImplemented()
+        }
+    }
+
+    /**
+     * Opens the engine's PermissionActivity: Android's prompt to let the
+     * engine read the music the user shares. Only an engine signed with
+     * Mai-An's key, by explicit component.
+     */
+    private fun grantStorage(result: MethodChannel.Result) {
+        val ctx = SoulseekBridge.context
+            ?: return result.error("unavailable", "Mai-An isn't ready yet.", null)
+        if (SoulseekBridge.engineIdentity()["trusted"] != true) {
+            return result.error("untrusted",
+                "The app installed as the Soulseek engine isn't signed with Mai-An's key.", null)
+        }
+        val intent = Intent()
+            .setClassName(SoulseekBridge.ENGINE_PACKAGE, "${SoulseekBridge.ENGINE_PACKAGE}.PermissionActivity")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            ctx.startActivity(intent)
+            result.success(null)
+        } catch (e: Exception) {
+            result.error("grant", "Couldn't open the engine's permission prompt: ${e.message}", null)
         }
     }
 

@@ -37,6 +37,7 @@ class SimulatedSoulseekEngine implements SoulseekEngine {
     required String password,
     required int listenPort,
     required String networkId,
+    EngineSetup setup = const EngineSetup(),
   }) async {
     if (networkId.isEmpty) {
       throw SoulseekEngineException('No VPN network to bind to.');

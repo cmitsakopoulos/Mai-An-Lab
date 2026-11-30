@@ -41,7 +41,7 @@ class FakeWire implements EngineWire {
       case 'soulseekEngineConnect':
         return loginError;
       case 'soulseekEngineCall':
-        return callReplies[a!['method']];
+        return callReplies[a!['method']] ?? '{}';
     }
     return null;
   }
@@ -80,7 +80,11 @@ void main() {
 
   test('connect binds, then logs in on the checked VPN network', () async {
     await connect();
-    expect(wire.calls, ['soulseekEngineBind', 'soulseekEngineConnect']);
+    expect(wire.calls, [
+      'soulseekEngineBind',
+      'soulseekEngineCall', // setUploadLimits
+      'soulseekEngineConnect',
+    ]);
     expect(wire.args['soulseekEngineConnect'], {
       'username': 'me',
       'password': 'secret',
@@ -219,35 +223,113 @@ void main() {
     expect(ends, isEmpty);
   });
 
-  test('call: JSON both ways, the engine\'s error becomes the reason', () async {
-    await connect();
-    wire.callReplies['methods'] = '{"methods":["methods"]}';
-    expect(await engine.call('methods'), {
-      'methods': ['methods'],
-    });
-    expect(wire.args['soulseekEngineCall'], {
-      'method': 'methods',
-      'args': '{}',
-    });
+  test(
+    'call: JSON both ways, the engine\'s error becomes the reason',
+    () async {
+      await connect();
+      wire.callReplies['methods'] = '{"methods":["methods"]}';
+      expect(await engine.call('methods'), {
+        'methods': ['methods'],
+      });
+      expect(wire.args['soulseekEngineCall'], {
+        'method': 'methods',
+        'args': '{}',
+      });
 
-    wire.callReplies['joinRoom'] = '{"error":"No such room."}';
-    await expectLater(
-      engine.call('joinRoom', {'room': 'x'}),
-      throwsA(
-        isA<SoulseekEngineException>().having(
-          (e) => e.message,
-          'message',
-          'No such room.',
+      wire.callReplies['joinRoom'] = '{"error":"No such room."}';
+      await expectLater(
+        engine.call('joinRoom', {'room': 'x'}),
+        throwsA(
+          isA<SoulseekEngineException>().having(
+            (e) => e.message,
+            'message',
+            'No such room.',
+          ),
         ),
-      ),
-    );
-    expect(wire.args['soulseekEngineCall']!['args'], '{"room":"x"}');
+      );
+      expect(wire.args['soulseekEngineCall']!['args'], '{"room":"x"}');
 
-    wire.callReplies['broken'] = 'not json';
+      wire.callReplies['broken'] = 'not json';
+      await expectLater(
+        engine.call('broken'),
+        throwsA(isA<SoulseekEngineException>()),
+      );
+    },
+  );
+
+  test('setup: shares, then limits, then the login', () async {
+    final part = {
+      'part': 0,
+      'parts': 1,
+      'root': '/s',
+      'files': [
+        {
+          'virtualPath': r'@@maian\A\B\x.flac',
+          'path': '/s/A/B/x.flac',
+          'size': 1,
+        },
+      ],
+    };
+    wire.callReplies['storageAccess'] = '{"granted":true}';
+    await engine.connect(
+      username: 'me',
+      password: 'secret',
+      listenPort: 50300,
+      networkId: '100',
+      setup: EngineSetup(shareParts: [part], uploadSlotsWifi: 4),
+    );
+    expect(wire.calls, [
+      'soulseekEngineBind',
+      'soulseekEngineCall', // setShares
+      'soulseekEngineCall', // setUploadLimits
+      'soulseekEngineCall', // storageAccess
+      'soulseekEngineConnect',
+    ]);
+  });
+
+  test('setup: no read access yet: Android asks, nothing logs in', () async {
+    final part = {
+      'part': 0,
+      'parts': 1,
+      'root': '/s',
+      'files': [
+        {
+          'virtualPath': r'@@maian\A\B\x.flac',
+          'path': '/s/A/B/x.flac',
+          'size': 1,
+        },
+      ],
+    };
+    wire.callReplies['storageAccess'] = '{"granted":false}';
     await expectLater(
-      engine.call('broken'),
+      engine.connect(
+        username: 'me',
+        password: 'secret',
+        listenPort: 50300,
+        networkId: '100',
+        setup: EngineSetup(shareParts: [part]),
+      ),
       throwsA(isA<SoulseekEngineException>()),
     );
+    expect(wire.calls, contains('soulseekEngineGrantStorage'));
+    expect(wire.calls, isNot(contains('soulseekEngineConnect')));
+    expect(wire.calls.last, 'soulseekEngineUnbind');
+  });
+
+  test('setup: an empty share needs no read access', () async {
+    await engine.connect(
+      username: 'me',
+      password: 'secret',
+      listenPort: 50300,
+      networkId: '100',
+      setup: const EngineSetup(
+        shareParts: [
+          {'part': 0, 'parts': 1, 'root': '/s', 'files': <Object>[]},
+        ],
+      ),
+    );
+    expect(wire.calls, isNot(contains('soulseekEngineGrantStorage')));
+    expect(wire.calls.last, 'soulseekEngineConnect');
   });
 
   test('call: too much at once is refused before the wire', () async {

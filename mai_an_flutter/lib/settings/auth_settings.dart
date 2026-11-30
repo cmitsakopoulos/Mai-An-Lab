@@ -1,7 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import '../scan/library_folder.dart' show storagePathsFor;
+import '../soulseek/soulseek_shares.dart';
 import '../sources/source_config.dart';
 import '../ui/tokens.dart';
+import 'folder_browser.dart';
 import 'settings_kit.dart';
 import 'settings_page.dart';
 
@@ -140,6 +145,115 @@ class _AuthGroupState extends State<AuthGroup> {
   }
 
   void _changed() => setState(() {});
+
+  // ── Soulseek sharing (M3) ───────────────────────────────────────────
+
+  SoulseekConfig get _sk => d.config.config.sources.soulseek;
+
+  Future<void> _pickShareFolder() async {
+    final sp = await storagePathsFor(d.dataDir);
+    if (!mounted) return;
+    final path = await showFolderBrowser(
+      context,
+      label: 'Shared Folder',
+      isPrivate: sp.isAppPrivate,
+    );
+    if (path == null || !mounted) return;
+    final ok = await d.config.update({
+      'soulseek': {'share_folder': path},
+    });
+    if (!mounted) return;
+    if (!ok) {
+      showSettingsSnack(context, 'Soulseek save failed');
+      return;
+    }
+    setState(() {});
+    await _rescanShares();
+  }
+
+  Future<void> _rescanShares() async {
+    final shares = d.soulseekShares;
+    if (shares == null) return;
+    final root = soulseekShareFolder(_sk);
+    // The suggested folder is made for the user, ready to fill.
+    if (_sk.shareFolder.isEmpty) {
+      try {
+        await Directory(root).create(recursive: true);
+      } on FileSystemException catch (e) {
+        debugPrint('Soulseek share folder: $e');
+      }
+    }
+    final list = await shares.rescan();
+    if (!mounted) return;
+    showSettingsSnack(
+      context,
+      list.isEmpty
+          ? 'Nothing to share yet: add music to ${_lastPart(root)}.'
+          : 'Sharing ${list.length} file${list.length == 1 ? '' : 's'}.',
+    );
+  }
+
+  Future<void> _setSlots(String key, int n) async {
+    await d.config.update({
+      'soulseek': {key: n},
+    });
+    if (mounted) setState(() {});
+  }
+
+  static String _lastPart(String path) =>
+      path.substring(path.lastIndexOf('/') + 1);
+
+  Widget _sharingSection() {
+    final shares = d.soulseekShares!;
+    final sk = _sk;
+    final root = soulseekShareFolder(sk);
+    const slots = [1, 2, 3, 4, 5, 6, 8, 10];
+    return SettingsAnchor(
+      id: 'account.soulseek_sharing',
+      child: SettingsSection(
+        header: 'Soulseek sharing',
+        footer:
+            'Soulseek asks everyone to share. While you are online, other '
+            'users can search and download the music in this folder, and '
+            'only this folder. Put in it only music you are allowed to '
+            'share. Uploads stop when you go offline.',
+        children: [
+          SettingsTile.nav(
+            leading: const SettingsIcon(
+              Icons.folder_shared_rounded,
+              color: Color(0xFFFFD60A),
+            ),
+            title: 'Shared folder',
+            subtitle: root,
+            onTap: Platform.isAndroid ? _pickShareFolder : null,
+          ),
+          ListenableBuilder(
+            listenable: shares,
+            builder: (context, _) => SettingsTile.action(
+              title: shares.scanning ? 'Reading the folder…' : 'Rescan',
+              subtitle: shares.entries == null
+                  ? 'Read when you next go online.'
+                  : '${shares.fileCount} file${shares.fileCount == 1 ? '' : 's'} shared',
+              onTap: shares.scanning ? null : _rescanShares,
+            ),
+          ),
+          SettingsPickerTile<int>(
+            title: 'Uploads at once on Wi-Fi',
+            value: sk.uploadSlotsWifi,
+            options: [for (final n in slots) SettingsOption(n, '$n')],
+            onChanged: (n) => _setSlots('upload_slots_wifi', n),
+          ),
+          SettingsPickerTile<int>(
+            title: 'Uploads at once on mobile data',
+            subtitle: 'No speed limit: fewer at once each finish sooner.',
+            value: sk.uploadSlotsCellular,
+            options: [for (final n in slots) SettingsOption(n, '$n')],
+            onChanged: (n) => _setSlots('upload_slots_cellular', n),
+          ),
+        ],
+      ),
+    );
+  }
 
   bool get _qobuzDirty =>
       _uid.text != _baseUid ||
@@ -400,6 +514,7 @@ class _AuthGroupState extends State<AuthGroup> {
             ],
           ),
         ),
+        if (_slskEnabled && d.soulseekShares != null) _sharingSection(),
       ],
     );
   }

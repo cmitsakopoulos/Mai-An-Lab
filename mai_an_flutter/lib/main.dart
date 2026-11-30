@@ -37,7 +37,9 @@ import 'player/queue_store.dart';
 import 'scan/library_folder.dart';
 import 'soulseek/soulseek_native_engine.dart';
 import 'soulseek/soulseek_platform.dart';
+import 'soulseek/soulseek_engine.dart';
 import 'soulseek/soulseek_session.dart';
+import 'soulseek/soulseek_shares.dart';
 import 'search/landing_controller.dart';
 import 'search/new_releases.dart';
 import 'search/search_controller.dart';
@@ -203,10 +205,22 @@ Future<void> main() async {
   // Soulseek (docs/SOULSEEK_INVESTIGATION.md): offline until the user
   // searches it or taps Go online. The engine is the separate engine APK,
   // reached over its binder service (SoulseekEngineLink.kt).
+  // What Soulseek shares (M3): the share folder, read before each login.
+  final soulseekShares = ShareLibrary(
+    folder: () => soulseekShareFolder(settings.config.sources.soulseek),
+  );
   final soulseek = SoulseekSession(
     platform: NativeSoulseekPlatform(),
     config: () => settings.config.sources.soulseek,
     engineFor: (_) => Platform.isAndroid ? NativeSoulseekEngine() : null,
+    setup: (cfg) async {
+      final root = soulseekShareFolder(cfg);
+      return EngineSetup(
+        shareParts: shareParts(root, await soulseekShares.current()),
+        uploadSlotsWifi: cfg.uploadSlotsWifi,
+        uploadSlotsCellular: cfg.uploadSlotsCellular,
+      );
+    },
   );
   // The engine saves finished downloads to Music/Soulseek (inside the
   // default library folder); one quiet scan picks up a burst of them.
@@ -355,6 +369,7 @@ Future<void> main() async {
         sync: sync,
         bundles: bundles,
         workbench: workbench,
+        soulseekShares: soulseekShares,
       ),
     ),
   );

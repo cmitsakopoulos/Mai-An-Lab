@@ -32,11 +32,15 @@ abstract class SoulseekEngine {
   /// Log in through the VPN network [networkId] and nothing else. Throws
   /// [SoulseekEngineException] on failure, including when the engine's own
   /// default network is not that VPN.
+  ///
+  /// [setup] is sent before the login (API version 2): what this session
+  /// shares and its upload limits.
   Future<void> connect({
     required String username,
     required String password,
     required int listenPort,
     required String networkId,
+    EngineSetup setup = const EngineSetup(),
   });
 
   /// Log out and drop every peer connection. Must be safe to call twice and
@@ -68,6 +72,23 @@ abstract class SoulseekEngine {
 
   /// API version 2: the engine's events by type, during a session only.
   Stream<EngineEvent> get events;
+}
+
+/// What the engine gets before each login (M3). The share list is in
+/// `setShares` parts (soulseek_shares.dart `shareParts`); an empty list
+/// shares nothing.
+class EngineSetup {
+  const EngineSetup({
+    this.shareParts = const [],
+    this.uploadSlotsWifi = 3,
+    this.uploadSlotsCellular = 1,
+  });
+
+  final List<Map<String, Object?>> shareParts;
+
+  /// Uploads at once (Q2): no speed cap, so few slots at full speed.
+  final int uploadSlotsWifi;
+  final int uploadSlotsCellular;
 }
 
 /// One API version 2 event: its type (`upload`, `message`, …) and its JSON

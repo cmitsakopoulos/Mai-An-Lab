@@ -116,8 +116,16 @@ void onEvent(String type, String json);         // ISoulseekEngineCallback (onew
 | Method | Arguments | Result |
 |---|---|---|
 | `methods` | none | `{"methods": [...]}`: every method this engine answers, so Mai-An can tell a missing feature from a broken one. |
+| `setShares` | `{"part", "parts", "root", "files": [{"virtualPath", "path", "size", "length"?, "bitRate"?, "sampleRate"?, "bitDepth"?}]}` | `{}` for each part but the last; `{"files": n}` when the last commits the list. Sent before `connect`, part 0 first (with the share folder as `root`). One bad entry or a part out of order fails the whole list, so a half-listed share never goes live. Every `virtualPath` is `@@maian\…` with at least one folder; every `path` must be inside `root`. At most 100,000 files. Kept in memory only. |
+| `setUploadLimits` | `{"wifi": 1–10, "cellular": 1–10}` | `{}`. Uploads at once; the engine picks by what carries the VPN. No speed cap. |
+| `storageAccess` | none | `{"granted": bool}`: may the engine read the shared files? When not, Mai-An opens the engine's `PermissionActivity` (Android's prompt) and doesn't log in. |
+| `cancelUpload` | `{"id"}` | `{}`. Stops sending that file. |
 
-M3 and M4 add their methods and events here, one row each, with their JSON.
+**What the engine does with the share list.** It answers other users' searches (every word must match, `-word` excludes, at most 100 files) and browses from it, leaving out every file with a phrase the server excludes. A peer gets a file only when the name it asks for is exactly one on the list; the path read always comes from the list, and at the moment the upload starts the file must still be the listed size and, with links resolved, inside `root`. It joins the distributed network only with something to share, and never accepts children. With files listed but no read access, `connect` refuses.
+
+| Event | JSON |
+|---|---|
+| `upload` | `{"id", "username", "filename", "size", "bytes", "state", "message"}`. `state` is `queued`, `transferring`, `completed`, `failed` or `cancelled`; byte progress at most 4×/s. Uploads end with the session, with no final events: Mai-An drops its list when it goes offline. They never keep a session alive (drain counts downloads only). |
 
 ## 7. Mai-An's side, for reference
 

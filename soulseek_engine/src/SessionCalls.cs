@@ -21,6 +21,11 @@ sealed partial class Session
             foreach (var m in CallTable.Keys.Order(StringComparer.Ordinal)) w.WriteStringValue(m);
             w.WriteEndArray();
         }),
+        // M3: sharing and uploads.
+        ["setShares"] = SetShares,
+        ["setUploadLimits"] = SetUploadLimits,
+        ["cancelUpload"] = CancelUpload,
+        ["storageAccess"] = StorageAccess,
     };
 
     /// <summary>One <c>call</c> from Mai-An. Never throws.</summary>
