@@ -17,6 +17,14 @@ Code the port copies, translates, or depends on, for attribution in Settings →
 | CPython `re` semantics (`\s`, `\w`, `\b`, `IGNORECASE`, `.`, `$`, `MULTILINE`) & `json.dumps` defaults (behaviour-only, no code copied) | `lib/core/py_re.dart`, `lib/core/py_re_tables.dart`, `lib/core/py_json.dart` | CPython `re` / `json` | PSF License v2; no code copied |
 | numpy float32 reduction order (`mean`/`std`) and `np.corrcoef` arithmetic (behaviour-only, bit-checked, no code copied) | `lib/stations/acoustic_geometry.dart` | https://github.com/numpy/numpy (2.4) | BSD-3-Clause; no numpy code copied |
 
+## The Soulseek engine (separate APK, `soulseek_engine/`)
+
+| What | Where | Source | License |
+|---|---|---|---|
+| Soulseek.NET 10.0.2 (NuGet `Soulseek`): the whole Soulseek protocol, used as a library | `soulseek_engine/` (engine APK and `tools/TestPeer`) | https://github.com/jpdillingham/Soulseek.NET | GPL-3.0-only with §7 additional terms: a unique client minor version at login, legal notices kept intact. Recheck the §7 text before M4 |
+| .NET for Android runtime and base libraries, shipped inside the engine APK | `soulseek_engine/` | https://github.com/dotnet/android, https://github.com/dotnet/runtime | MIT |
+| Soulfind (development only, never shipped): the local test server | `~/Developer/soulfind`, see `soulseek_engine/README.md` | https://github.com/soulfind-dev/soulfind | GPL-3.0-or-later |
+
 ## Templates, algorithms & guidance adopted
 
 | What | Where | Source | License |

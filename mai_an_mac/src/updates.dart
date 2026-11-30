@@ -366,11 +366,14 @@ class AppUpdates {
   }
 }
 
-/// The engine's signed APK under [dir] (a few levels down), newest first:
-/// `<package>-Signed.apk`, as `dotnet build`/`publish` names it, or
-/// `engine-release.apk`.
+/// The engine's signed APK under [dir] (a few levels down) with the highest
+/// version code, the newest file among equals: `<package>-Signed.apk`, as
+/// `dotnet build`/`publish` names it, or `engine-release.apk`. Not by date
+/// alone: Debug and Release builds sit side by side, and .NET's packager
+/// stamps some APKs with a 1981 date.
 File? newestEngineApk(String dir) {
   File? best;
+  var bestCode = -2;
   DateTime? when;
   void walk(Directory d, int depth) {
     final List<FileSystemEntity> list;
@@ -387,8 +390,15 @@ File? newestEngineApk(String dir) {
           (name == '$soulseekEnginePackage-Signed.apk' ||
               name == 'engine-release.apk')) {
         final m = e.statSync().modified;
-        if (when == null || m.isAfter(when!)) {
+        int code;
+        try {
+          code = ApkInfo.read(e.path).versionCode;
+        } catch (_) {
+          code = -1; // unreadable: only if nothing better turns up
+        }
+        if (code > bestCode || (code == bestCode && m.isAfter(when!))) {
           best = e;
+          bestCode = code;
           when = m;
         }
       }

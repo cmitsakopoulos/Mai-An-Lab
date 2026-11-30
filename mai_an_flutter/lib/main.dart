@@ -208,6 +208,16 @@ Future<void> main() async {
     config: () => settings.config.sources.soulseek,
     engineFor: (_) => Platform.isAndroid ? NativeSoulseekEngine() : null,
   );
+  // The engine saves finished downloads to Music/Soulseek (inside the
+  // default library folder); one quiet scan picks up a burst of them.
+  Timer? soulseekScan;
+  soulseek.onCompleted = (_) {
+    soulseekScan?.cancel();
+    soulseekScan = Timer(
+      const Duration(seconds: 3),
+      () => unawaited(library.scan(quiet: true)),
+    );
+  };
   settings.addListener(() {
     // Turned off: end the session.
     if (!settings.config.sources.soulseek.enabled) {

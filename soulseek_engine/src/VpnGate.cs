@@ -1,0 +1,170 @@
+using System.Net;
+using System.Net.Sockets;
+using Android.Content;
+using Android.Net;
+using Network = Android.Net.Network;
+
+namespace MaiAn.SoulseekEngine;
+
+/// <summary>
+/// The engine's own VPN lock (SOULSEEK_INVESTIGATION.md §1). Mai-An checks
+/// the VPN too, but the engine is a different app (its own UID, which a
+/// VPN's split tunnelling can treat differently) and Mai-An can be frozen,
+/// so the engine holds the line itself:
+/// <list type="number">
+/// <item>Its own default network must be a VPN with internet, with the exact
+/// handle Mai-An checked.</item>
+/// <item>The process is bound to that Network, and so is every socket, so a
+/// dropped VPN fails the sockets instead of falling back to Wi-Fi or mobile
+/// data.</item>
+/// <item>It watches the default network and calls its <c>lost</c> action the
+/// moment it stops being that VPN. A new VPN Network (a reconnect or server
+/// switch) counts as lost: nothing re-binds by itself.</item>
+/// </list>
+/// There is no code path that connects without a bound VPN.
+/// </summary>
+sealed class VpnGate : ConnectivityManager.NetworkCallback
+{
+    readonly ConnectivityManager _cm;
+    readonly Action<string> _lost;
+    Network? _vpn;
+    bool _registered;
+    int _fired;
+    volatile string? _lostWhy;
+
+    VpnGate(ConnectivityManager cm, Action<string> lost)
+    {
+        _cm = cm;
+        _lost = lost;
+    }
+
+    /// <summary>The VPN Network everything is bound to.</summary>
+    public Network Vpn => _vpn!;
+
+    /// <summary>Why the VPN was lost, once it has been (even before anyone listened).</summary>
+    public string? LostWhy => _lostWhy;
+
+    /// <summary>The VPN interface's IPv4 address: the only one the engine listens on.</summary>
+    public IPAddress? ListenAddress { get; private set; }
+
+    /// <summary>
+    /// Checks the default network is the VPN <paramref name="networkId"/>,
+    /// starts watching it, then binds the process to it. Null and a reason
+    /// when it can't; nothing stays bound or registered then.
+    /// <paramref name="lost"/> runs at most once, on a binder or network
+    /// thread.
+    /// </summary>
+    public static VpnGate? Open(Context ctx, string networkId, Action<string> lost, out string? why)
+    {
+        why = null;
+        var cm = (ConnectivityManager)ctx.GetSystemService(Context.ConnectivityService)!;
+        var gate = new VpnGate(cm, lost);
+        // Watch first, then look: a change between the two would otherwise go unseen.
+        cm.RegisterDefaultNetworkCallback(gate);
+        gate._registered = true;
+        why = gate.Check(networkId);
+        if (why != null)
+        {
+            gate.Close();
+            return null;
+        }
+        return gate;
+    }
+
+    string? Check(string networkId)
+    {
+        var net = _cm.ActiveNetwork;
+        var caps = net == null ? null : _cm.GetNetworkCapabilities(net);
+        if (net == null || caps == null || !caps.HasTransport(TransportType.Vpn))
+            return "The Soulseek engine isn't on a VPN. If your VPN app excludes some apps, " +
+                   "include Mai-An's Soulseek engine.";
+        if (!caps.HasCapability(NetCapability.Internet))
+            return "The VPN has no internet connection.";
+        if (net.NetworkHandle.ToString() != networkId)
+            return "The VPN changed while connecting. Try again.";
+
+        var props = _cm.GetLinkProperties(net);
+        var v4 = props?.LinkAddresses
+            .Select(a => a.Address)
+            .OfType<Java.Net.Inet4Address>()
+            .FirstOrDefault();
+        if (v4?.HostAddress is not string host || !IPAddress.TryParse(host, out var ip))
+            return "The VPN has no IPv4 address, which Soulseek needs.";
+
+        if (!_cm.BindProcessToNetwork(net))
+            return "Android wouldn't tie the Soulseek engine to the VPN.";
+        _vpn = net;
+        ListenAddress = ip;
+        return null;
+    }
+
+    /// <summary>
+    /// For Soulseek.NET's <c>configureSocket</c>: ties one socket to the VPN
+    /// as well as the process. Outgoing sockets that can't be bound are
+    /// refused (the throw aborts that connection).
+    /// </summary>
+    public void BindSocket(Socket socket, bool strict)
+    {
+        try
+        {
+            var vpn = _vpn ?? throw new InvalidOperationException("no VPN");
+            var fd = (int)socket.SafeHandle.DangerousGetHandle();
+            // A dup of the same socket: the binding is on the socket, not the fd.
+            using var pfd = Android.OS.ParcelFileDescriptor.FromFd(fd)!;
+            vpn.BindSocket(pfd.FileDescriptor!);
+        }
+        catch (Exception e)
+        {
+            if (strict)
+            {
+                Log.Warn($"socket not bound to the VPN, refusing it: {e.Message}");
+                throw new SocketException((int)SocketError.NetworkUnreachable);
+            }
+        }
+    }
+
+    public override void OnAvailable(Network network)
+    {
+        if (_vpn != null && network.NetworkHandle != _vpn.NetworkHandle)
+            Fire("Your phone's connection stopped going through the VPN.");
+    }
+
+    public override void OnLost(Network network)
+    {
+        if (_vpn != null && network.NetworkHandle == _vpn.NetworkHandle)
+            Fire("The VPN dropped.");
+    }
+
+    public override void OnCapabilitiesChanged(Network network, NetworkCapabilities caps)
+    {
+        if (_vpn != null && network.NetworkHandle == _vpn.NetworkHandle &&
+            !caps.HasTransport(TransportType.Vpn))
+            Fire("The connection is no longer a VPN.");
+    }
+
+    public override void OnBlockedStatusChanged(Network network, bool blocked)
+    {
+        if (blocked && _vpn != null && network.NetworkHandle == _vpn.NetworkHandle)
+            Fire("Android blocked the VPN for the Soulseek engine.");
+    }
+
+    void Fire(string why)
+    {
+        if (Interlocked.Exchange(ref _fired, 1) != 0) return;
+        _lostWhy = why;
+        _lost(why);
+    }
+
+    /// <summary>
+    /// Stops watching. The process stays bound to the (now unused) VPN
+    /// Network, so if anything did try to connect it would fail, not leak.
+    /// </summary>
+    public void Close()
+    {
+        Interlocked.Exchange(ref _fired, 1);
+        if (!_registered) return;
+        _registered = false;
+        try { _cm.UnregisterNetworkCallback(this); }
+        catch (Exception e) { Log.Warn($"unregister network callback: {e.Message}"); }
+    }
+}

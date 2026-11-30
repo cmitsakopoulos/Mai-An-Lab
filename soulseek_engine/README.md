@@ -1,0 +1,65 @@
+# Mai-An Soulseek Engine
+
+A UI-less Android app (`com.maian.soulseek_engine`) that runs Soulseek for Mai-An. Mai-An binds to its service over AIDL and shows every screen itself. The engine stays offline until Mai-An asks, connects only through a VPN, and goes offline when Mai-An does.
+
+- Contract with Mai-An: [`mai_an_flutter/docs/SOULSEEK_ENGINE_CONTRACT.md`](../mai_an_flutter/docs/SOULSEEK_ENGINE_CONTRACT.md)
+- Plan and reasons: [`mai_an_flutter/docs/SOULSEEK_INVESTIGATION.md`](../mai_an_flutter/docs/SOULSEEK_INVESTIGATION.md)
+
+Built on [Soulseek.NET](https://github.com/jpdillingham/Soulseek.NET) (GPL-3.0), so the engine is GPL-3.0 as well.
+
+## What's where
+
+| File | What it does |
+|---|---|
+| `src/EngineService.cs` | The bound service and the AIDL stub. It checks every caller's signature, and runs in the foreground only while a session is up. |
+| `src/Session.cs` | One session: login, search, downloads, draining. Ends on disconnect, VPN change, server kick, finished drain, or Mai-An dying. |
+| `src/VpnGate.cs` | The VPN lock. The default network must be the VPN Mai-An checked. The process and every socket are bound to it, and the session ends the moment it changes. |
+| `src/MusicSink.cs` | Saves downloads to `Music/Soulseek/<folder>/<file>` through MediaStore. |
+| `src/CallbackProxy.cs` | One-way callbacks to Mai-An. .NET's generated proxy ignores `oneway`. |
+| `src/ServerConfig.cs` | The server, fixed at build time. The official network is refused. |
+| `src/SafePath.cs`, `src/Json.cs` | The peer filename rules and the contract's JSON. |
+| `tools/TestPeer/` | A Mac-side test peer: it shares a folder, or searches and downloads. |
+
+## Build
+
+You need the .NET 10 SDK with the Android workload (`~/.dotnet`), the Android SDK at `$ANDROID_HOME`, and JDK 17.
+
+```sh
+./build.sh              # test server = this Mac's Wi-Fi address, port 2242
+./build.sh host:port    # another test server
+```
+
+The APK lands in `bin/Release/net10.0-android/android-arm64/com.maian.soulseek_engine-Signed.apk`.
+- It's signed with `~/.android/debug.keystore`, the same key as Mai-An, so Android lets it declare the shared permission and Mai-An trusts it.
+- Its version code is the number of minutes since 2026-01-01, so each build is newer than the last.
+- The Mac companion finds it and offers it to the phone alongside the app update (`mai_an_mac/README.md`).
+
+It's built for arm64 only, without AOT: the AOT pack isn't published for Apple-silicon hosts, and the engine runs only during a session.
+
+## Test against Soulfind (never the real network)
+
+Until Mai-An is a full client (milestone M4), the engine only talks to [Soulfind](https://github.com/soulfind-dev/soulfind), a server meant for local testing.
+
+1. **Server** (on the Mac, built in `~/Developer/soulfind`; new accounts register on first login):
+   ```sh
+   cd ~/Developer/soulfind-data && ~/Developer/soulfind/bin/soulfind -d soulfind.db -p 2242
+   ```
+   Upstream's current code fails at startup with macOS's own SQLite (`SQLite error 7` in `Database.config`). The local copy skips that optional setting.
+2. **A peer that shares something**: three short test tones are in `~/Developer/soulseek_test_share`.
+   ```sh
+   dotnet run --project tools/TestPeer -c Release -- share --server 127.0.0.1:2242 \
+       --user peer1 --pass test --listen 50001 --dir ~/Developer/soulseek_test_share
+   ```
+3. **Check from the Mac** (optional):
+   ```sh
+   dotnet run --project tools/TestPeer -c Release -- search --server 127.0.0.1:2242 \
+       --user probe --pass test --listen 50002 --query "sine tone" --download /tmp/slsk
+   ```
+4. **On the phone**:
+   - Install this engine and Mai-An through the companion.
+   - In Settings → Account → Soulseek, set any username and password, plus a listen port.
+   - Turn on the VPN, then search "sine tone" with the Soulseek pill.
+
+   The phone must reach the Mac's address *through the VPN*. With ProtonVPN, allow LAN connections. Alternatively, use Tailscale on both and build with the Mac's Tailscale address.
+
+Logs: `adb logcat -s SoulseekEngine`.

@@ -1,0 +1,86 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Mai-An's Soulseek engine: a UI-less service Mai-An binds to over AIDL.
+    The contract is mai_an_flutter/docs/SOULSEEK_ENGINE_CONTRACT.md.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <!-- Android 10: MediaStore RELATIVE_PATH for saving into Music/. -->
+    <SupportedOSPlatformVersion>29</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>MaiAn.SoulseekEngine</RootNamespace>
+    <ApplicationId>com.maian.soulseek_engine</ApplicationId>
+    <ApplicationTitle>Mai-An Soulseek Engine</ApplicationTitle>
+    <!--
+      Minutes since 2026-01-01 UTC: every build is newer than the last, so
+      the Mac companion offers it and Android installs it over the old one.
+      Override with -p:ApplicationVersion=N.
+    -->
+    <ApplicationVersion Condition="'$(ApplicationVersion)' == ''">$([System.Math]::Floor($([MSBuild]::Divide($([MSBuild]::Subtract($([System.DateTime]::UtcNow.Ticks), 639028224000000000)), 600000000))))</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+    <!-- Your phone is arm64. Other ABIs only cost space here. -->
+    <RuntimeIdentifier>android-arm64</RuntimeIdentifier>
+    <TrimMode>partial</TrimMode>
+    <!--
+      The APK is installed by the Mac companion, not by `dotnet build -t:Install`,
+      so it must carry its assemblies even in Debug (no fast deployment).
+    -->
+    <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+    <!--
+      No AOT: it needs a Mono cross-compiler pack that isn't published for
+      Apple-silicon hosts, and the engine runs only per session, so JIT
+      start-up is fine (S5 in SOULSEEK_INVESTIGATION.md).
+    -->
+    <RunAOTCompilation>false</RunAOTCompilation>
+    <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
+    <!--
+      Sign with Mai-An's key, or Android refuses the install (both apps
+      declare BIND_ENGINE), Mai-An refuses to bind, and the Mac companion
+      refuses to offer the build.
+    -->
+    <AndroidKeyStore>true</AndroidKeyStore>
+    <AndroidSigningKeyStore>$(HOME)/.android/debug.keystore</AndroidSigningKeyStore>
+    <AndroidSigningKeyAlias>androiddebugkey</AndroidSigningKeyAlias>
+    <AndroidSigningStorePass>android</AndroidSigningStorePass>
+    <AndroidSigningKeyPass>android</AndroidSigningKeyPass>
+    <JavaSdkDirectory Condition="'$(JavaSdkDirectory)' == '' and Exists('/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home')">/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home</JavaSdkDirectory>
+    <!--
+      The Soulseek server, host:port. Empty means the engine refuses to
+      connect. Official servers are refused in code (src/ServerConfig.cs).
+    -->
+    <SoulseekServer Condition="'$(SoulseekServer)' == ''"></SoulseekServer>
+    <AndroidSdkDirectory Condition="'$(AndroidSdkDirectory)' == '' and '$(ANDROID_HOME)' != ''">$(ANDROID_HOME)</AndroidSdkDirectory>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- tools/ holds Mac-side dev tools with their own projects. -->
+    <Compile Remove="tools/**" />
+    <None Remove="tools/**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- GPL-3.0 (with section 7 terms): the engine is GPL-3.0 too. -->
+    <PackageReference Include="Soulseek" Version="10.0.2" />
+  </ItemGroup>
+
+  <!-- $(SoulseekServer) as a compiled constant, which trimming can't remove. -->
+  <Target Name="WriteServerConstant" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <_ServerFile>$(IntermediateOutputPath)ServerBuild.g.cs</_ServerFile>
+      <_ServerValue>$(SoulseekServer.Replace('\', '').Replace('"', ''))</_ServerValue>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_ServerFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+        Lines="namespace MaiAn.SoulseekEngine%3B static class ServerBuild { public const string Value = &quot;$(_ServerValue)&quot;%3B }" />
+    <ItemGroup>
+      <Compile Include="$(_ServerFile)" />
+      <FileWrites Include="$(_ServerFile)" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <!-- The contract, compiled from Mai-An's copy so the two can't drift. -->
+    <AndroidInterfaceDescription Include="../mai_an_flutter/packages/maian_native/android/src/main/aidl/com/maian/soulseek_engine/api/*.aidl" />
+  </ItemGroup>
+</Project>

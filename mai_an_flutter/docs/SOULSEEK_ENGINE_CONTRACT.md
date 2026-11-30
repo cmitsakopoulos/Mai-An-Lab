@@ -1,6 +1,10 @@
 # Soulseek engine contract (API version 1)
 
-What the engine APK (`com.maian.soulseek_engine`) must provide so Mai-An can drive it. Mai-An's side is built: `SoulseekEngineLink.kt` (binder client), `lib/soulseek/soulseek_native_engine.dart` (Dart engine), and the AIDL files below. The plan and the reasons are in `SOULSEEK_INVESTIGATION.md` §6.
+What the engine APK (`com.maian.soulseek_engine`) must provide so Mai-An can drive it. Both sides are built:
+- Mai-An: `SoulseekEngineLink.kt` (binder client), `lib/soulseek/soulseek_native_engine.dart` (Dart engine), and the AIDL files below.
+- The engine: `soulseek_engine/` at the repo root (.NET 10 for Android on Soulseek.NET). See its README.
+
+The plan and the reasons are in `SOULSEEK_INVESTIGATION.md` §6.
 
 ## 1. Files to share
 
@@ -9,7 +13,9 @@ Compile these two files into the engine unchanged:
 - `packages/maian_native/android/src/main/aidl/com/maian/soulseek_engine/api/ISoulseekEngine.aidl`
 - `packages/maian_native/android/src/main/aidl/com/maian/soulseek_engine/api/ISoulseekEngineCallback.aidl`
 
-.NET for Android builds them with the `AndroidInterfaceDescription` build action. Any change to them needs a new API version on both sides (`SoulseekEngineLink.API_VERSION`, `NativeSoulseekEngine.apiVersion`, and the engine's `apiVersion()`).
+.NET for Android builds them with the `AndroidInterfaceDescription` build action. The engine's project points at Mai-An's copies, so the two can't drift.
+
+**.NET's AIDL generator ignores `oneway`.** Its callback proxy makes every call synchronous, so the engine would wait on Mai-An for each event, and a call into a frozen Mai-An would fail. The engine sends callbacks through its own proxy (`soulseek_engine/src/CallbackProxy.cs`) with `FLAG_ONEWAY`, using the same parcel layout and transaction codes. Any change to them needs a new API version on both sides (`SoulseekEngineLink.API_VERSION`, `NativeSoulseekEngine.apiVersion`, and the engine's `apiVersion()`).
 
 ## 2. Manifest
 
@@ -33,6 +39,8 @@ Compile these two files into the engine unchanged:
 
 Mai-An declares the same permission and uses it, so the install order doesn't matter. An APK signed with another key can't declare it: Android refuses that install.
 
+The engine needs Android 10 (API 29) or later, for MediaStore's `RELATIVE_PATH`.
+
 Sign the engine with Mai-An's key (`~/.android/debug.keystore` during development). Otherwise:
 - Android refuses the install, because both apps declare the same permission.
 - Mai-An's `engineIdentity` check fails.
@@ -55,14 +63,18 @@ Only after Mai-An's own gates have passed (VPN, notifications, account, port) do
 | `apiVersion()` | Return `1`. |
 | `attach(cb)` | Keep `cb`, replacing any earlier one. `cb.asBinder().linkToDeath(...)`: when Mai-An dies, **disconnect at once** (no draining). Also check `Binder.getCallingUid()` is signed with the same key (`checkSignatures`). |
 | `connect(user, pass, port, networkId)` | Blocks until logged in. Find the `Network` whose `getNetworkHandle()` string is `networkId`. Refuse unless **the engine's own** default network is that VPN. `bindProcessToNetwork` it, listen on `port`, log in. Return `null`/`""` on success, else a short reason Mai-An shows the user. A `disconnect()` that arrives during the login must abort it. |
-| `disconnect()` | Log out, close every peer connection, end every search (`onSearchDone`) and download (`onTransfer` with `cancelled`). Safe to call twice. Don't call `onEnded`. |
+| `disconnect()` | Log out, close every peer connection, end every search (`onSearchDone`) and download (`onTransfer` with `cancelled`). Safe to call twice. Don't call `onEnded`. (Mai-An goes offline before it calls this, so these final updates are harmless.) |
 | `setDraining(on)` | While on: once no transfer is moving bytes, disconnect and call `onEnded("drained", null)`. |
 | `search(id, q)` | `onSearchResponse(id, json)` per peer, then `onSearchDone(id, null)` when the search window closes, or `onSearchDone(id, reason)` on failure. |
 | `cancelSearch(id)` | Stop it. No further callbacks for `id`. |
-| `download(id, user, filename, size)` | `onTransfer(id, json)` on each state change, and for byte progress (Mai-An redraws at most 4×/s), until a final state. Write only under the engine's download folder, using the `SoulseekFile.safeRelativePath` rules. |
+| `download(id, user, filename, size)` | `onTransfer(id, json)` on each state change, and for byte progress at most 4×/s, until a final state. Write to `Music/Soulseek/<folder>/<file>` through MediaStore, with the folder and file names from the `SoulseekFile.safeRelativePath` rules. The entry stays pending (hidden) until it completes, and an unfinished one is deleted. Only audio files are accepted. `localPath` on `completed` is the absolute path, for example `/storage/emulated/0/Music/Soulseek/Album/01 - Track.flac`. Mai-An then rescans its library, whose default folder is Music. |
 | `cancelDownload(id)` | Stop it. A final `cancelled` update is optional. |
 
 The engine must also hold the line by itself (see `soulseek_engine.dart`). It watches its own default network and, the moment it stops being the bound VPN, disconnects and calls `onEnded("network", why)`. If the server drops or kicks it, it calls `onEnded("kicked", why)`. It never reconnects on its own.
+
+**When the engine ends a session itself** (`network`, `kicked`, `drained`), it sends only `onEnded`, with no per-search or per-download finals. Mai-An pauses unfinished downloads on `onEnded`, but a `cancelled` update arriving first would read as the user cancelling them.
+
+**Which server.** The server is fixed at build time (`-p:SoulseekServer=host:port`, which `soulseek_engine/build.sh` fills in with this Mac's address). An engine built without one refuses `connect`. The official servers are refused in code until Mai-An is a full client (M4).
 
 ## 5. JSON
 
