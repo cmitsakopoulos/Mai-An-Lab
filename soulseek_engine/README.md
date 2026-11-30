@@ -13,7 +13,7 @@ Built on [Soulseek.NET](https://github.com/jpdillingham/Soulseek.NET) (GPL-3.0),
 |---|---|
 | `src/EngineService.cs` | The bound service and the AIDL stub. It checks every caller's signature, and runs in the foreground only while a session is up. |
 | `src/Session.cs` | One session: login, search, downloads, draining. Ends on disconnect, VPN change, server kick, finished drain, or Mai-An dying. |
-| `src/VpnGate.cs` | The VPN lock. The default network must be the VPN Mai-An checked. The process and every socket are bound to it, and the session ends the moment it changes. |
+| `src/VpnGate.cs` | The VPN lock. The default network must be the VPN Mai-An checked, and it must route all public IPv4 (`src/VpnRoutes.cs`). The process and every socket are bound to it, and the session ends the moment it changes, routes included. |
 | `src/MusicSink.cs` | Saves downloads to `Music/Soulseek/<folder>/<file>` through MediaStore. |
 | `src/CallbackProxy.cs` | One-way callbacks to Mai-An. .NET's generated proxy ignores `oneway`. |
 | `src/ServerConfig.cs` | The server, fixed at build time. The official network is refused. |
@@ -46,8 +46,9 @@ Until Mai-An is a full client (milestone M4), the engine only talks to [Soulfind
    ```
    Upstream's current code fails at startup with macOS's own SQLite (`SQLite error 7` in `Database.config`). The local copy skips that optional setting.
 2. **A peer that shares something**: three short test tones are in `~/Developer/soulseek_test_share`.
+   Log it in with the Mac's Wi-Fi address, not 127.0.0.1: Soulfind hands peers the address it saw, and the phone can't reach the Mac's 127.0.0.1.
    ```sh
-   dotnet run --project tools/TestPeer -c Release -- share --server 127.0.0.1:2242 \
+   dotnet run --project tools/TestPeer -c Release -- share --server "$(ipconfig getifaddr en0):2242" \
        --user peer1 --pass test --listen 50001 --dir ~/Developer/soulseek_test_share
    ```
 3. **Check from the Mac** (optional):
@@ -60,6 +61,8 @@ Until Mai-An is a full client (milestone M4), the engine only talks to [Soulfind
    - In Settings → Account → Soulseek, set any username and password, plus a listen port.
    - Turn on the VPN, then search "sine tone" with the Soulseek pill.
 
-   The phone must reach the Mac's address *through the VPN*. With ProtonVPN, allow LAN connections. Alternatively, use Tailscale on both and build with the Mac's Tailscale address.
+   The phone must reach the Mac while the VPN carries everything else. With ProtonVPN, allow LAN connections: LAN addresses then go straight to the Mac, and they never reach the internet. The engine refuses split-route VPNs, because a socket bound to a VPN still leaves through Wi-Fi for any address the VPN doesn't route (`src/VpnRoutes.cs`). That includes Tailscale without an exit node. To use Tailscale, pick an exit node and build with the Mac's Tailscale address.
+
+   Check the route rules on the Mac with `dotnet run --project tools/RouteCoverageTest`.
 
 Logs: `adb logcat -s SoulseekEngine`.

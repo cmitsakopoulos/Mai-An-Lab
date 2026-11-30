@@ -10,8 +10,18 @@ namespace MaiAn.SoulseekEngine;
 /// </summary>
 static class Json
 {
-    /// <summary>A binder transaction is capped at 1 MB; stay well under it.</summary>
-    public const int MaxBytes = 400 * 1024;
+    /// <summary>
+    /// The size of one callback. A process's binder buffer is 1 MB, and
+    /// one-way calls in flight share half of it: chunks of 400 KB would
+    /// fill it with two, and later callbacks would fail (results lost).
+    /// </summary>
+    public const int MaxBytes = 64 * 1024;
+
+    /// <summary>
+    /// Files sent from one peer's answer. Mai-An keeps 25,000 in all; one
+    /// peer listing more than this is flooding, not sharing.
+    /// </summary>
+    public const int MaxFilesPerResponse = 5000;
 
     /// <summary>
     /// One response as one or more JSON objects, each under
@@ -19,7 +29,7 @@ static class Json
     /// </summary>
     public static IEnumerable<string> Responses(SearchResponse r)
     {
-        var files = r.Files.ToList();
+        var files = r.Files.Take(MaxFilesPerResponse).ToList();
         var start = 0;
         do
         {

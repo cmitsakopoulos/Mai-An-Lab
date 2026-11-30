@@ -67,7 +67,7 @@ Only after Mai-An's own gates have passed (VPN, notifications, account, port) do
 | `setDraining(on)` | While on: once no transfer is moving bytes, disconnect and call `onEnded("drained", null)`. |
 | `search(id, q)` | `onSearchResponse(id, json)` per peer, then `onSearchDone(id, null)` when the search window closes, or `onSearchDone(id, reason)` on failure. |
 | `cancelSearch(id)` | Stop it. No further callbacks for `id`. |
-| `download(id, user, filename, size)` | `onTransfer(id, json)` on each state change, and for byte progress at most 4×/s, until a final state. Write to `Music/Soulseek/<folder>/<file>` through MediaStore, with the folder and file names from the `SoulseekFile.safeRelativePath` rules. The entry stays pending (hidden) until it completes, and an unfinished one is deleted. Only audio files are accepted. `localPath` on `completed` is the absolute path, for example `/storage/emulated/0/Music/Soulseek/Album/01 - Track.flac`. Mai-An then rescans its library, whose default folder is Music. |
+| `download(id, user, filename, size)` | `onTransfer(id, json)` on each state change, and for byte progress at most 4×/s, until a final state. Write to `Music/Soulseek/<folder>/<file>` through MediaStore, with the folder and file names from the `SoulseekFile.safeRelativePath` rules. The entry stays pending (hidden) until it completes, and an unfinished one is deleted. Only audio files are accepted, and only with a known size up to 4 GB that fits in free storage (the size is the peer's claim). The entry is created when bytes start, so a download the peer queues leaves nothing behind. `localPath` on `completed` is the absolute path, for example `/storage/emulated/0/Music/Soulseek/Album/01 - Track.flac`. Mai-An then rescans its library, whose default folder is Music. |
 | `cancelDownload(id)` | Stop it. A final `cancelled` update is optional. |
 
 The engine must also hold the line by itself (see `soulseek_engine.dart`). It watches its own default network and, the moment it stops being the bound VPN, disconnects and calls `onEnded("network", why)`. If the server drops or kicks it, it calls `onEnded("kicked", why)`. It never reconnects on its own.
@@ -86,7 +86,7 @@ Search response (`onSearchResponse`):
             "bitRate": null, "bitDepth": 16, "sampleRate": 44100, "length": 215, "isVbr": false}]}
 ```
 
-`filename` is the peer's virtual path exactly as received (backslashes). `uploadSpeed` is in bytes/s. Keep one callback under ~500 KB: a binder transaction is capped at 1 MB. Split a huge share into several responses with the same `username`.
+`filename` is the peer's virtual path exactly as received (backslashes). `uploadSpeed` is in bytes/s. Keep one callback under ~64 KB: one-way calls in flight share half of the 1 MB binder buffer, so bigger ones fail when a few queue up. Split a huge share into several responses with the same `username`. Send only files Mai-An can use (audio, `filename` ≤ 1024 characters, `username` ≤ 64), at most 5,000 per peer.
 
 Transfer update (`onTransfer`):
 

@@ -17,6 +17,12 @@ class SoulseekResultSet {
   final _folderFiles = <String, List<Map<String, Object?>>>{};
   int _responses = 0;
 
+  // The sorted lists, until the next [add]. The page asks for them a few
+  // times a second while answers stream in, and each sort of up to 25,000
+  // maps ran on the UI thread.
+  List<Map<String, Object?>>? _sortedTracks;
+  List<Map<String, Object?>>? _sortedAlbums;
+
   int get responseCount => _responses;
   int get fileCount => _tracks.length;
 
@@ -31,13 +37,20 @@ class SoulseekResultSet {
   void add(SoulseekResponse r) {
     if (full || r.username.isEmpty || r.username.length > 64) return;
     _responses++;
+    _sortedTracks = null;
+    _sortedAlbums = null;
     for (final f in r.files) {
       if (_tracks.length >= maxFiles) break;
       // Peers choose these strings: skip names no real library has, so a
       // hostile response can't stretch the layout or the sort.
       if (!_isAudio(f) || f.filename.length > maxFilenameLength) continue;
+      // A file seen already (a repeat inside one answer, or the same peer
+      // answering twice) would be counted, listed and downloaded twice, and
+      // repeats never reach maxFiles, so they could grow a folder forever.
+      final id = '${r.username}|${f.filename}';
+      if (_tracks.containsKey(id)) continue;
       final track = _track(r, f);
-      _tracks['${track['id']}'] = track;
+      _tracks[id] = track;
       final key = '${r.username}|${f.folder}';
       final folder = _folders.putIfAbsent(key, () => _folder(r, f, key));
       final files = _folderFiles.putIfAbsent(key, () => []);
@@ -48,11 +61,12 @@ class SoulseekResultSet {
     }
   }
 
+  /// A fresh list each time (callers may change it); the sort is cached.
   List<Map<String, Object?>> get tracks =>
-      _tracks.values.toList()..sort(_byPreference);
+      List.of(_sortedTracks ??= _sorted(_tracks.values));
 
   List<Map<String, Object?>> get albums =>
-      _folders.values.toList()..sort(_byPreference);
+      List.of(_sortedAlbums ??= _sorted(_folders.values));
 
   /// A folder's files in track order (its expanded children).
   List<Map<String, Object?>> filesOf(Map<String, Object?> folder) {
@@ -136,18 +150,30 @@ class SoulseekResultSet {
         '${folder['peer_label']}';
   }
 
-  static int _byPreference(Map<String, Object?> a, Map<String, Object?> b) {
-    int rank(Map<String, Object?> m) =>
-        (m['free_slot'] == true ? 0 : 2) + (m['lossless'] == true ? 0 : 1);
-    final r = rank(a).compareTo(rank(b));
-    if (r != 0) return r;
-    final q = ((a['queue_length'] as int?) ?? 0).compareTo(
-      (b['queue_length'] as int?) ?? 0,
-    );
-    if (q != 0) return q;
-    return ((b['upload_speed'] as int?) ?? 0).compareTo(
-      (a['upload_speed'] as int?) ?? 0,
-    );
+  /// Best first: free slot, then lossless, then short queue, then fast
+  /// upload. The keys are read once per item, not once per comparison.
+  static List<Map<String, Object?>> _sorted(
+    Iterable<Map<String, Object?>> items,
+  ) {
+    final keyed = [
+      for (final m in items)
+        (
+          m: m,
+          rank:
+              (m['free_slot'] == true ? 0 : 2) +
+              (m['lossless'] == true ? 0 : 1),
+          queue: (m['queue_length'] as int?) ?? 0,
+          speed: (m['upload_speed'] as int?) ?? 0,
+        ),
+    ];
+    keyed.sort((a, b) {
+      final r = a.rank.compareTo(b.rank);
+      if (r != 0) return r;
+      final q = a.queue.compareTo(b.queue);
+      if (q != 0) return q;
+      return b.speed.compareTo(a.speed);
+    });
+    return [for (final k in keyed) k.m];
   }
 
   // ── Formatting ───────────────────────────────────────────────────────

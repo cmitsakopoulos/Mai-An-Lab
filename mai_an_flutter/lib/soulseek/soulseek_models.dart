@@ -59,7 +59,9 @@ class SoulseekFile {
   /// `Album folder/Track.flac`, built only from the last two path segments.
   /// The peer chooses [filename], so it is treated as hostile: `..`,
   /// separators, drive letters, control and reserved characters are
-  /// removed, and each segment is length-capped, so a name like
+  /// removed, so are invisible format characters (a right-to-left override
+  /// disguises a name), and each segment is length-capped without
+  /// splitting a character, so a name like
   /// `..\..\..\data\app\x.so` cannot climb out of the folder. Null when
   /// nothing usable is left.
   String? get safeRelativePath {
@@ -74,13 +76,17 @@ class SoulseekFile {
   static String? _safeSegment(String s) {
     var out = s
         .replaceAll(RegExp(r'[\x00-\x1F\x7F<>:"/\\|?*]'), '_')
+        .replaceAll(RegExp(r'\p{Cf}', unicode: true), '')
         .trim()
         .replaceAll(RegExp(r'^\.+'), '')
         .replaceAll(RegExp(r'[. ]+$'), '');
     if (out.length > 120) {
       final dot = out.lastIndexOf('.');
       final ext = dot > 0 && out.length - dot <= 8 ? out.substring(dot) : '';
-      out = out.substring(0, 120 - ext.length) + ext;
+      var keep = 120 - ext.length;
+      final unit = out.codeUnitAt(keep - 1);
+      if (unit >= 0xD800 && unit <= 0xDBFF) keep--; // not half a character
+      out = out.substring(0, keep) + ext;
     }
     return out.isEmpty ? null : out;
   }

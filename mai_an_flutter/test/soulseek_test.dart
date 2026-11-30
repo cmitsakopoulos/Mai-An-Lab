@@ -736,6 +736,17 @@ void main() {
       final long = f('@@m\\Album\\${'x' * 400}.flac').safeRelativePath!;
       expect(long.split('/').last.length, 120);
       expect(long, endsWith('.flac'));
+      // A right-to-left override can't disguise the name.
+      expect(
+        f('@@m\\Album\\evil\u202Ecalf.mp3').safeRelativePath,
+        'Album/evilcalf.mp3',
+      );
+      // The cap never leaves half a character behind.
+      final emoji = f('@@m\\A\\${'x' * 114}\u{1F3B5}\u{1F3B5}.flac')
+          .safeRelativePath!
+          .split('/')
+          .last;
+      expect(emoji, '${'x' * 114}.flac');
     });
 
     test('hostile responses are dropped from results', () {
@@ -760,6 +771,25 @@ void main() {
         );
       expect(set.fileCount, 1);
       expect(set.tracks.single['ui_title'], 'Two');
+    });
+
+    test('a file repeated by a peer is listed once', () {
+      final r = SoulseekResponse(
+        username: 'peer',
+        files: [for (var i = 0; i < 1000; i++) file('01 - One.flac')],
+        hasFreeUploadSlot: true,
+        uploadSpeed: 1,
+        queueLength: 0,
+      );
+      final set = SoulseekResultSet()
+        ..add(r)
+        ..add(r);
+      expect(set.fileCount, 1);
+      expect(set.albums.single['num_tracks'], 1);
+      expect(set.filesOf(set.albums.single), hasLength(1));
+      // Each read is the caller's own list.
+      set.tracks.clear();
+      expect(set.tracks, hasLength(1));
     });
 
     test('simulated engine refuses to connect without a network', () async {

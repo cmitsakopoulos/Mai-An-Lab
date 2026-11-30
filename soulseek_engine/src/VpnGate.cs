@@ -13,13 +13,16 @@ namespace MaiAn.SoulseekEngine;
 /// so the engine holds the line itself:
 /// <list type="number">
 /// <item>Its own default network must be a VPN with internet, with the exact
-/// handle Mai-An checked.</item>
+/// handle Mai-An checked, whose routes carry all public IPv4 traffic
+/// (<see cref="VpnRoutes"/>: a bound socket still falls through to Wi-Fi
+/// for addresses a split-route VPN doesn't cover).</item>
 /// <item>The process is bound to that Network, and so is every socket, so a
 /// dropped VPN fails the sockets instead of falling back to Wi-Fi or mobile
 /// data.</item>
 /// <item>It watches the default network and calls its <c>lost</c> action the
-/// moment it stops being that VPN. A new VPN Network (a reconnect or server
-/// switch) counts as lost: nothing re-binds by itself.</item>
+/// moment it stops being that VPN, or its routes stop covering everything.
+/// A new VPN Network (a reconnect or server switch) counts as lost: nothing
+/// re-binds by itself.</item>
 /// </list>
 /// There is no code path that connects without a bound VPN.
 /// </summary>
@@ -27,7 +30,10 @@ sealed class VpnGate : ConnectivityManager.NetworkCallback
 {
     readonly ConnectivityManager _cm;
     readonly Action<string> _lost;
-    Network? _vpn;
+    // Written on a binder thread, read on ConnectivityThread.
+    volatile Network? _vpn;
+    long _vpnHandle;
+    bool _needDns;
     bool _registered;
     int _fired;
     volatile string? _lostWhy;
@@ -52,13 +58,14 @@ sealed class VpnGate : ConnectivityManager.NetworkCallback
     /// starts watching it, then binds the process to it. Null and a reason
     /// when it can't; nothing stays bound or registered then.
     /// <paramref name="lost"/> runs at most once, on a binder or network
-    /// thread.
+    /// thread. <paramref name="needDns"/>: the server is a name, so the
+    /// VPN's DNS servers must be inside it too.
     /// </summary>
-    public static VpnGate? Open(Context ctx, string networkId, Action<string> lost, out string? why)
+    public static VpnGate? Open(Context ctx, string networkId, bool needDns, Action<string> lost, out string? why)
     {
         why = null;
         var cm = (ConnectivityManager)ctx.GetSystemService(Context.ConnectivityService)!;
-        var gate = new VpnGate(cm, lost);
+        var gate = new VpnGate(cm, lost) { _needDns = needDns };
         // Watch first, then look: a change between the two would otherwise go unseen.
         cm.RegisterDefaultNetworkCallback(gate);
         gate._registered = true;
@@ -83,7 +90,12 @@ sealed class VpnGate : ConnectivityManager.NetworkCallback
         if (net.NetworkHandle.ToString() != networkId)
             return "The VPN changed while connecting. Try again.";
 
+        // Watched from here on: a loss after this line fires, even mid-check.
+        _vpnHandle = net.NetworkHandle;
+        _vpn = net;
+
         var props = _cm.GetLinkProperties(net);
+        if (VpnRoutes.Leak(props, _needDns) is string leak) return leak;
         var v4 = props?.LinkAddresses
             .Select(a => a.Address)
             .OfType<Java.Net.Inet4Address>()
@@ -93,8 +105,10 @@ sealed class VpnGate : ConnectivityManager.NetworkCallback
 
         if (!_cm.BindProcessToNetwork(net))
             return "Android wouldn't tie the Soulseek engine to the VPN.";
-        _vpn = net;
         ListenAddress = ip;
+        // Closes the gap between reading the default network and binding.
+        if (_cm.ActiveNetwork?.NetworkHandle != _vpnHandle || _lostWhy != null)
+            return "The VPN changed while connecting. Try again.";
         return null;
     }
 
@@ -123,28 +137,36 @@ sealed class VpnGate : ConnectivityManager.NetworkCallback
         }
     }
 
+    bool IsOurs(Network network) => _vpn != null && network.NetworkHandle == _vpnHandle;
+
     public override void OnAvailable(Network network)
     {
-        if (_vpn != null && network.NetworkHandle != _vpn.NetworkHandle)
+        if (_vpn != null && !IsOurs(network))
             Fire("Your phone's connection stopped going through the VPN.");
     }
 
     public override void OnLost(Network network)
     {
-        if (_vpn != null && network.NetworkHandle == _vpn.NetworkHandle)
-            Fire("The VPN dropped.");
+        if (IsOurs(network)) Fire("The VPN dropped.");
     }
 
     public override void OnCapabilitiesChanged(Network network, NetworkCapabilities caps)
     {
-        if (_vpn != null && network.NetworkHandle == _vpn.NetworkHandle &&
-            !caps.HasTransport(TransportType.Vpn))
-            Fire("The connection is no longer a VPN.");
+        if (IsOurs(network) && (!caps.HasTransport(TransportType.Vpn) ||
+                                !caps.HasCapability(NetCapability.Internet)))
+            Fire("The connection is no longer a VPN with internet.");
+    }
+
+    public override void OnLinkPropertiesChanged(Network network, LinkProperties props)
+    {
+        // A VPN can change its routes without a new Network (split tunnelling
+        // switched on, an exit node dropped).
+        if (IsOurs(network) && VpnRoutes.Leak(props, _needDns) is string leak) Fire(leak);
     }
 
     public override void OnBlockedStatusChanged(Network network, bool blocked)
     {
-        if (blocked && _vpn != null && network.NetworkHandle == _vpn.NetworkHandle)
+        if (blocked && IsOurs(network))
             Fire("Android blocked the VPN for the Soulseek engine.");
     }
 

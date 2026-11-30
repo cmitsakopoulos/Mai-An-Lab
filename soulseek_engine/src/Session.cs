@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using Android.Content;
 using Android.OS;
 using OperationCanceledException = System.OperationCanceledException;
@@ -29,10 +31,34 @@ sealed class Session
     /// <summary>Byte progress goes to Mai-An at most this often per download.</summary>
     static readonly TimeSpan ProgressEvery = TimeSpan.FromMilliseconds(250);
 
+    /// <summary>
+    /// The largest file the engine downloads. The size comes from the
+    /// peer's search answer, so it is the peer's claim: without a cap a
+    /// hostile peer could fill the phone's storage.
+    /// </summary>
+    const long MaxDownloadBytes = 4L << 30;
+
+    /// <summary>Storage left free after a download, whatever it claims.</summary>
+    const long KeepFreeBytes = 256L << 20;
+
+    /// <summary>Peer strings Mai-An would drop anyway (SoulseekResultSet) aren't sent.</summary>
+    const int MaxUsernameLength = 64;
+    const int MaxFilenameLength = 1024;
+
     readonly Context _ctx;
     readonly Func<string?> _enterForeground;
     readonly Action _leaveForeground;
     readonly object _lock = new();
+
+    /// <summary>One <see cref="Connect"/> at a time: a second one waits.</summary>
+    readonly SemaphoreSlim _connecting = new(1, 1);
+
+    /// <summary>
+    /// Bumped by every <see cref="Disconnect"/>. A login that started
+    /// before it must not go online, even if the disconnect arrived before
+    /// the login had a client to tear down.
+    /// </summary>
+    int _epoch;
 
     CallbackProxy? _cb;
     DeathWatch? _cbDeath;
@@ -78,6 +104,7 @@ sealed class Session
         // No Mai-An, nothing can show the session or stop it: fail closed,
         // no draining.
         Log.Info("Mai-An died: disconnecting");
+        lock (_lock) _epoch++;
         Teardown(sendFinals: false);
     }
 
@@ -90,16 +117,67 @@ sealed class Session
         if (listenPort is < 1024 or > 65535) return "The listen port must be between 1024 and 65535.";
         if (ServerConfig.Resolve(out var why) is not var (host, port)) return why;
 
+        // Overlapping connects would tear down each other's clients.
+        if (!_connecting.Wait(TimeSpan.FromSeconds(30))) return "The engine is busy logging in. Try again.";
+        try
+        {
+            return ConnectSerialized(username, password, listenPort, networkId, host, port);
+        }
+        finally
+        {
+            _connecting.Release();
+        }
+    }
+
+    string? ConnectSerialized(string username, string password, int listenPort, string networkId,
+        string host, int port)
+    {
+        string? why;
         // A connect while a session is up starts over, quietly.
         Teardown(sendFinals: false);
+        int epoch;
+        lock (_lock) epoch = _epoch;
 
         if (_enterForeground() is string fgWhy) return fgWhy;
 
-        var gate = VpnGate.Open(_ctx, networkId, w => EndFromEngine("network", w), out why);
+        var isName = !IPAddress.TryParse(host, out var serverIp);
+        var gate = VpnGate.Open(_ctx, networkId, isName, w => EndFromEngine("network", w), out why);
         if (gate == null)
         {
             _leaveForeground();
             return why;
+        }
+
+        // Soulseek.NET takes a name's first address, which may be IPv6, and
+        // the VPN gate only vouches for IPv4. Resolve here (the process is
+        // bound to the VPN, so the lookup goes through it) and hand over the
+        // IPv4 address. A private server address (a test server on the LAN)
+        // never reaches the internet.
+        if (isName)
+        {
+            try
+            {
+                serverIp = Dns.GetHostAddresses(host)
+                    .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork);
+            }
+            catch (Exception e)
+            {
+                Log.Warn($"resolve {host}: {e.Message}");
+                serverIp = null;
+            }
+            if (serverIp == null)
+            {
+                // Not in the fields yet, so Teardown wouldn't see it.
+                gate.Close();
+                _leaveForeground();
+                return $"Couldn't find the Soulseek server {host} over the VPN.";
+            }
+        }
+        if (serverIp!.AddressFamily != AddressFamily.InterNetwork)
+        {
+            gate.Close();
+            _leaveForeground();
+            return "The Soulseek server must have an IPv4 address.";
         }
 
         var outgoing = new ConnectionOptions(
@@ -111,7 +189,10 @@ sealed class Session
             enableListener: true,
             listenIPAddress: gate.ListenAddress,
             listenPort: listenPort,
-            enableDistributedNetwork: true,
+            // The distributed network carries other users' searches to
+            // answer. Nothing is shared until M3, so joining it would only
+            // cost battery and data and let more peers connect in.
+            enableDistributedNetwork: false,
             acceptDistributedChildren: false,
             distributedChildLimit: 0,
             autoAcknowledgePrivateMessages: false,
@@ -132,12 +213,21 @@ sealed class Session
         client.DiagnosticGenerated += OnDiagnostic;
 
         var login = new CancellationTokenSource();
+        bool cancelled;
         lock (_lock)
         {
+            cancelled = _epoch != epoch;
             _client = client;
             _gate = gate;
             _login = login;
             _loginEndedBy = null;
+        }
+
+        // Mai-An disconnected while the gate opened: don't log in.
+        if (cancelled)
+        {
+            Teardown(sendFinals: false);
+            return "Disconnected while logging in.";
         }
 
         // The VPN may have gone between opening the gate and now.
@@ -149,8 +239,8 @@ sealed class Session
 
         try
         {
-            Log.Info($"logging in to {host}:{port}, listening on {gate.ListenAddress}:{listenPort}");
-            client.ConnectAsync(host, port, username, password, login.Token).GetAwaiter().GetResult();
+            Log.Info($"logging in to {host} ({serverIp}):{port}, listening on {gate.ListenAddress}:{listenPort}");
+            client.ConnectAsync(serverIp.ToString(), port, username, password, login.Token).GetAwaiter().GetResult();
         }
         catch (Exception e)
         {
@@ -164,7 +254,7 @@ sealed class Session
         string? late = null;
         lock (_lock)
         {
-            if (_client != client || login.IsCancellationRequested || gate.LostWhy != null)
+            if (_client != client || _epoch != epoch || login.IsCancellationRequested || gate.LostWhy != null)
             {
                 // Disconnected (or the VPN went) as the login finished.
                 late = _loginEndedBy ?? gate.LostWhy ?? "Disconnected while logging in.";
@@ -197,7 +287,11 @@ sealed class Session
     };
 
     /// <summary>The user's or Mai-An's disconnect. Ends everything; no onEnded.</summary>
-    public void Disconnect() => Teardown(sendFinals: true);
+    public void Disconnect()
+    {
+        lock (_lock) _epoch++;
+        Teardown(sendFinals: true);
+    }
 
     /// <summary>The engine ends the session itself, then tells Mai-An why.</summary>
     void EndFromEngine(string reason, string? message)
@@ -337,17 +431,29 @@ sealed class Session
         SoulseekClient? client;
         CallbackProxy? cb;
         var cts = new CancellationTokenSource();
+        CancellationTokenSource? replaced = null;
         lock (_lock)
         {
             client = _online ? _client : null;
             cb = _cb;
-            if (client != null) _searches[id] = cts;
+            if (client != null)
+            {
+                _searches.Remove(id, out replaced);
+                _searches[id] = cts;
+            }
         }
+        // The same id again: the old search must not run on unseen.
+        replaced?.Cancel();
         if (client == null)
         {
             cb?.OnSearchDone(id, "Not connected to Soulseek.");
             return;
         }
+        // Only files Mai-An can show and save, so the response and file
+        // limits count those, and the rest never crosses the binder.
+        var options = new SearchOptions(
+            responseFilter: r => r.Username.Length is > 0 and <= MaxUsernameLength,
+            fileFilter: f => f.Filename.Length <= MaxFilenameLength && MusicSink.IsAudioName(f.Filename));
         _ = Task.Run(async () =>
         {
             string? error = null;
@@ -358,9 +464,18 @@ sealed class Session
                     r =>
                     {
                         if (!IsLive(id, cts)) return;
-                        foreach (var json in Json.Responses(r)) cb?.OnSearchResponse(id, json);
+                        try
+                        {
+                            foreach (var json in Json.Responses(r)) cb?.OnSearchResponse(id, json);
+                        }
+                        catch (Exception e)
+                        {
+                            // One malformed answer mustn't end the search.
+                            Log.Warn($"search response from a peer dropped: {e.Message}");
+                        }
                     },
                     SearchScope.Network,
+                    options: options,
                     cancellationToken: cts.Token);
             }
             catch (OperationCanceledException) { }
@@ -416,6 +531,11 @@ sealed class Session
             cb?.OnTransfer(id, Json.Transfer("failed", 0, message: "Not connected to Soulseek."));
             return;
         }
+        if (SizeProblem(size) is string tooBig)
+        {
+            cb?.OnTransfer(id, Json.Transfer("failed", 0, message: tooBig));
+            return;
+        }
         var sink = MusicSink.Create(_ctx, filename, out var why);
         if (sink == null)
         {
@@ -423,7 +543,20 @@ sealed class Session
             return;
         }
         var d = new Download { Id = id, Cts = new CancellationTokenSource() };
-        lock (_lock) _downloads[id] = d;
+        string? refused = null;
+        lock (_lock)
+        {
+            // Torn down (or reconnected) since the check above, or the same
+            // id twice: the old one would run on, untracked by drain.
+            if (_client != client || !_online) refused = "Not connected to Soulseek.";
+            else if (_downloads.ContainsKey(id)) refused = "That download is already running.";
+            else _downloads[id] = d;
+        }
+        if (refused != null)
+        {
+            cb?.OnTransfer(id, Json.Transfer("failed", 0, message: refused));
+            return;
+        }
         Emit(d, force: true);
 
         _ = Task.Run(async () =>
@@ -436,7 +569,8 @@ sealed class Session
                     disposeOutputStreamOnCompletion: true);
                 var t = await client.DownloadAsync(
                     username, filename, sink.Open,
-                    size: size > 0 ? size : null,
+                    // The peer must send exactly this many bytes, or it fails.
+                    size: size,
                     options: options,
                     cancellationToken: d.Cts.Token);
                 var path = sink.Complete();
@@ -454,6 +588,26 @@ sealed class Session
                 Finish(d, "failed", d.Bytes, message: DownloadFailure(e));
             }
         });
+    }
+
+    /// <summary>Why a download of <paramref name="size"/> bytes can't start, or null.</summary>
+    static string? SizeProblem(long size)
+    {
+        if (size <= 0) return "The peer didn't say how big the file is.";
+        if (size > MaxDownloadBytes) return "The file is bigger than Mai-An downloads (4 GB).";
+        try
+        {
+#pragma warning disable CA1422 // Deprecated, but still the volume MediaStore writes Music/ to.
+            var root = Android.OS.Environment.ExternalStorageDirectory?.AbsolutePath;
+#pragma warning restore CA1422
+            if (root != null && new StatFs(root).AvailableBytes - KeepFreeBytes < size)
+                return "Not enough free storage on the phone for this file.";
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"free space: {e.Message}");
+        }
+        return null;
     }
 
     static string DownloadFailure(Exception e) => e switch

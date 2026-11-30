@@ -371,6 +371,9 @@ class AppUpdates {
 /// `dotnet build`/`publish` names it, or `engine-release.apk`. Not by date
 /// alone: Debug and Release builds sit side by side, and .NET's packager
 /// stamps some APKs with a 1981 date.
+///
+/// This runs on every poll (every few seconds), so each APK's version code
+/// is read once per file version (path, size, time), not on every walk.
 File? newestEngineApk(String dir) {
   File? best;
   var bestCode = -2;
@@ -389,13 +392,16 @@ File? newestEngineApk(String dir) {
       } else if (e is File &&
           (name == '$soulseekEnginePackage-Signed.apk' ||
               name == 'engine-release.apk')) {
-        final m = e.statSync().modified;
-        int code;
-        try {
-          code = ApkInfo.read(e.path).versionCode;
-        } catch (_) {
-          code = -1; // unreadable: only if nothing better turns up
-        }
+        final st = e.statSync();
+        final m = st.modified;
+        final key = '${e.path}:${m.microsecondsSinceEpoch}:${st.size}';
+        final code = _engineCodes[key] ??= () {
+          try {
+            return ApkInfo.read(e.path).versionCode;
+          } catch (_) {
+            return -1; // unreadable: only if nothing better turns up
+          }
+        }();
         if (code > bestCode || (code == bestCode && m.isAfter(when!))) {
           best = e;
           bestCode = code;
@@ -405,9 +411,14 @@ File? newestEngineApk(String dir) {
     }
   }
 
+  // Old file versions are dropped now and then, so the memo stays small.
+  if (_engineCodes.length > 64) _engineCodes.clear();
   walk(Directory(dir), 0);
   return best;
 }
+
+/// [newestEngineApk]'s version codes, by `path:modified:size`.
+final _engineCodes = <String, int>{};
 
 /// The engine project next to this checkout, if there is one:
 /// `../soulseek_engine`.

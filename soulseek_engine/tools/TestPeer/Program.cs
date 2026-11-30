@@ -128,7 +128,11 @@ Console.WriteLine($"search done: {responses.Count} responses");
 if (Arg("--download") is string outDir && responses.FirstOrDefault()?.Files.FirstOrDefault() is SFile first)
 {
     Directory.CreateDirectory(outDir);
-    var to = Path.Combine(outDir, first.Filename.Split('\\').Last());
+    // The peer chooses the name: keep only its last segment, so "..\..\x"
+    // or "../../x" can't write outside outDir.
+    var leaf = Path.GetFileName(first.Filename.Replace('\\', '/'));
+    if (leaf is "" or "." or "..") leaf = "download";
+    var to = Path.Combine(outDir, leaf);
     var t = await client.DownloadAsync(responses[0].Username, first.Filename, to, first.Size);
     Console.WriteLine($"downloaded {t.BytesTransferred} bytes to {to}: {t.State}");
 }

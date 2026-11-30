@@ -71,18 +71,32 @@ public sealed class EngineService : Service
     {
         if (intent?.Action == ActionForeground)
         {
+            // Android insists on startForeground after startForegroundService,
+            // even when the session that asked has since given up waiting.
+            var started = false;
             try
             {
                 StartForeground(NotificationId, BuildNotification(), ForegroundService.TypeDataSync);
-                lock (_fgLock) _foreground = true;
+                started = true;
             }
             catch (Exception e)
             {
                 Log.Warn($"startForeground: {e.Message}");
             }
-            finally
+            bool wanted;
+            lock (_fgLock)
             {
+                wanted = _fgStarted != null;
+                if (started && wanted) _foreground = true;
                 _fgStarted?.Set();
+                _fgStarted = null;
+            }
+            if (started && !wanted)
+            {
+                // Too late: nobody is waiting, so no session. Don't leave an
+                // "online" card and a foreground service behind.
+                StopForeground(StopForegroundFlags.Remove);
+                StopSelf();
             }
         }
         // Never restarted by Android after a kill: a new session is the user's call.
@@ -109,15 +123,17 @@ public sealed class EngineService : Service
         catch (Exception e)
         {
             Log.Warn($"startForegroundService: {e.Message}");
+            lock (_fgLock) if (_fgStarted == started) _fgStarted = null;
             return "Android wouldn't let the Soulseek engine run. Open Mai-An and try again.";
         }
         started.Wait(TimeSpan.FromSeconds(5));
         lock (_fgLock)
         {
-            return _foreground
-                ? null
-                : "Android wouldn't let the Soulseek engine run in the foreground. " +
-                  "Open Mai-An and try again.";
+            if (_foreground) return null;
+            // Given up: a late start must leave the foreground at once.
+            if (_fgStarted == started) _fgStarted = null;
+            return "Android wouldn't let the Soulseek engine run in the foreground. " +
+                   "Open Mai-An and try again.";
         }
     }
 
