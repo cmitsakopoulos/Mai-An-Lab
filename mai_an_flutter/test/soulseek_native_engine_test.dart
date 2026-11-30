@@ -22,6 +22,9 @@ class FakeWire implements EngineWire {
   String? loginError;
   String? bindError;
 
+  /// `soulseekEngineCall` replies by method, as the engine's JSON string.
+  final callReplies = <String, Object?>{};
+
   void emit(Map<String, Object?> e) => eventsCtl.add(e);
 
   @override
@@ -37,6 +40,8 @@ class FakeWire implements EngineWire {
         return {'apiVersion': version};
       case 'soulseekEngineConnect':
         return loginError;
+      case 'soulseekEngineCall':
+        return callReplies[a!['method']];
     }
     return null;
   }
@@ -85,7 +90,7 @@ void main() {
   });
 
   test('another contract version: refused before the password', () async {
-    wire.version = 2;
+    wire.version = 1; // an engine from before API version 2
     await expectLater(connect(), throwsA(isA<SoulseekEngineException>()));
     expect(wire.calls, ['soulseekEngineBind', 'soulseekEngineUnbind']);
   });
@@ -212,6 +217,66 @@ void main() {
     wire.emit({'kind': 'ended', 'reason': 'kicked'});
     await pump();
     expect(ends, isEmpty);
+  });
+
+  test('call: JSON both ways, the engine\'s error becomes the reason', () async {
+    await connect();
+    wire.callReplies['methods'] = '{"methods":["methods"]}';
+    expect(await engine.call('methods'), {
+      'methods': ['methods'],
+    });
+    expect(wire.args['soulseekEngineCall'], {
+      'method': 'methods',
+      'args': '{}',
+    });
+
+    wire.callReplies['joinRoom'] = '{"error":"No such room."}';
+    await expectLater(
+      engine.call('joinRoom', {'room': 'x'}),
+      throwsA(
+        isA<SoulseekEngineException>().having(
+          (e) => e.message,
+          'message',
+          'No such room.',
+        ),
+      ),
+    );
+    expect(wire.args['soulseekEngineCall']!['args'], '{"room":"x"}');
+
+    wire.callReplies['broken'] = 'not json';
+    await expectLater(
+      engine.call('broken'),
+      throwsA(isA<SoulseekEngineException>()),
+    );
+  });
+
+  test('call: too much at once is refused before the wire', () async {
+    await connect();
+    wire.calls.clear();
+    final big = 'a' * NativeSoulseekEngine.maxCallArgsBytes;
+    await expectLater(
+      engine.call('setShares', {'chunk': big}),
+      throwsA(isA<SoulseekEngineException>()),
+    );
+    expect(wire.calls, isEmpty);
+  });
+
+  test('events: typed, only during the session, bad JSON dropped', () async {
+    final got = <EngineEvent>[];
+    engine.events.listen(got.add);
+    await connect();
+    wire
+      ..emit({'kind': 'event', 'type': 'message', 'json': '{"id":7}'})
+      ..emit({'kind': 'event', 'type': 'message', 'json': 'nope'})
+      ..emit({'kind': 'event', 'json': '{"id":8}'});
+    await pump();
+    expect(got.single.type, 'message');
+    expect(got.single.data, {'id': 7});
+
+    await engine.disconnect();
+    wire.emit({'kind': 'event', 'type': 'message', 'json': '{"id":9}'});
+    await pump();
+    expect(got, hasLength(1));
   });
 
   test(

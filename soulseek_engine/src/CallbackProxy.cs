@@ -18,6 +18,7 @@ sealed class CallbackProxy
     const int OnSearchDoneCode = First + 1;
     const int OnTransferCode = First + 2;
     const int OnEndedCode = First + 3;
+    const int OnEventCode = First + 4; // API version 2
 
     public CallbackProxy(IBinder binder) => Binder = binder;
 
@@ -34,6 +35,9 @@ sealed class CallbackProxy
 
     public void OnEnded(string reason, string? message) =>
         Send(OnEndedCode, p => { p.WriteString(reason); p.WriteString(message); });
+
+    public void OnEvent(string type, string json) =>
+        Send(OnEventCode, p => { p.WriteString(type); p.WriteString(json); });
 
     void Send(int code, Action<Parcel> write)
     {

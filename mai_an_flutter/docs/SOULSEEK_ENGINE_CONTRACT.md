@@ -1,4 +1,4 @@
-# Soulseek engine contract (API version 1)
+# Soulseek engine contract (API version 2)
 
 What the engine APK (`com.maian.soulseek_engine`) must provide so Mai-An can drive it. Both sides are built:
 - Mai-An: `SoulseekEngineLink.kt` (binder client), `lib/soulseek/soulseek_native_engine.dart` (Dart engine), and the AIDL files below.
@@ -15,7 +15,7 @@ Compile these two files into the engine unchanged:
 
 .NET for Android builds them with the `AndroidInterfaceDescription` build action. The engine's project points at Mai-An's copies, so the two can't drift.
 
-**.NET's AIDL generator ignores `oneway`.** Its callback proxy makes every call synchronous, so the engine would wait on Mai-An for each event, and a call into a frozen Mai-An would fail. The engine sends callbacks through its own proxy (`soulseek_engine/src/CallbackProxy.cs`) with `FLAG_ONEWAY`, using the same parcel layout and transaction codes. Any change to them needs a new API version on both sides (`SoulseekEngineLink.API_VERSION`, `NativeSoulseekEngine.apiVersion`, and the engine's `apiVersion()`).
+**.NET's AIDL generator ignores `oneway`.** Its callback proxy makes every call synchronous, so the engine would wait on Mai-An for each event, and a call into a frozen Mai-An would fail. The engine sends callbacks through its own proxy (`soulseek_engine/src/CallbackProxy.cs`) with `FLAG_ONEWAY`, using the same parcel layout and transaction codes (`onEvent` is `FIRST_CALL_TRANSACTION + 4`). Any change to them needs a new API version on both sides (`SoulseekEngineLink.API_VERSION`, `NativeSoulseekEngine.apiVersion`, and the engine's `apiVersion()`).
 
 ## 2. Manifest
 
@@ -51,7 +51,7 @@ Sign the engine with Mai-An's key (`~/.android/debug.keystore` during developmen
 In order:
 1. The engine package is installed and signed with Mai-An's key.
 2. Mai-An binds by explicit package, and checks the signature again once connected.
-3. `apiVersion()` must equal 1. Otherwise Mai-An unbinds and asks the user to update both apps from the Mac.
+3. `apiVersion()` must equal 2. Otherwise Mai-An unbinds and asks the user to update both apps from the Mac.
 4. `attach(callback)`.
 
 Only after Mai-An's own gates have passed (VPN, notifications, account, port) does it call `connect`.
@@ -60,7 +60,7 @@ Only after Mai-An's own gates have passed (VPN, notifications, account, port) do
 
 | Call | Engine behaviour |
 |---|---|
-| `apiVersion()` | Return `1`. |
+| `apiVersion()` | Return `2`. |
 | `attach(cb)` | Keep `cb`, replacing any earlier one. `cb.asBinder().linkToDeath(...)`: when Mai-An dies, **disconnect at once** (no draining). Also check `Binder.getCallingUid()` is signed with the same key (`checkSignatures`). |
 | `connect(user, pass, port, networkId)` | Blocks until logged in. Find the `Network` whose `getNetworkHandle()` string is `networkId`. Refuse unless **the engine's own** default network is that VPN. `bindProcessToNetwork` it, listen on `port`, log in. Return `null`/`""` on success, else a short reason Mai-An shows the user. A `disconnect()` that arrives during the login must abort it. |
 | `disconnect()` | Log out, close every peer connection, end every search (`onSearchDone`) and download (`onTransfer` with `cancelled`). Safe to call twice. Don't call `onEnded`. (Mai-An goes offline before it calls this, so these final updates are harmless.) |
@@ -69,6 +69,7 @@ Only after Mai-An's own gates have passed (VPN, notifications, account, port) do
 | `cancelSearch(id)` | Stop it. No further callbacks for `id`. |
 | `download(id, user, filename, size)` | `onTransfer(id, json)` on each state change, and for byte progress at most 4×/s, until a final state. Write to `Music/Soulseek/<folder>/<file>` through MediaStore, with the folder and file names from the `SoulseekFile.safeRelativePath` rules. The entry stays pending (hidden) until it completes, and an unfinished one is deleted. Only audio files are accepted, and only with a known size up to 4 GB that fits in free storage (the size is the peer's claim). The entry is created when bytes start, so a download the peer queues leaves nothing behind. `localPath` on `completed` is the absolute path, for example `/storage/emulated/0/Music/Soulseek/Album/01 - Track.flac`. Mai-An then rescans its library, whose default folder is Music. |
 | `cancelDownload(id)` | Stop it. A final `cancelled` update is optional. |
+| `call(method, argsJson)` | API version 2's general call (§6). |
 
 The engine must also hold the line by itself (see `soulseek_engine.dart`). It watches its own default network and, the moment it stops being the bound VPN, disconnects and calls `onEnded("network", why)`. If the server drops or kicks it, it calls `onEnded("kicked", why)`. It never reconnects on its own.
 
@@ -98,7 +99,27 @@ Transfer update (`onTransfer`):
 
 `onEnded` reasons: `network`, `kicked`, `drained`. Mai-An adds `died` itself when the binder dies.
 
-## 6. Mai-An's side, for reference
+## 6. API version 2: general calls and events
+
+Every feature after search and download (M3 and M4, see `SOULSEEK_M3_M4_PLAN.md`) goes through one call and one callback, so neither the AIDL nor the hand-written `CallbackProxy` changes per feature:
+
+```
+String call(String method, String argsJson);   // ISoulseekEngine
+void onEvent(String type, String json);         // ISoulseekEngineCallback (oneway)
+```
+
+- **Arguments:** a JSON object of at most 64 KB in UTF-8 (`Calls.MaxArgsBytes`; Mai-An refuses bigger before sending). Empty means `{}`.
+- **Result:** a JSON object. `{"error": "why"}` is a failure, and `why` is shown to the user, so it is written for them. `{}` is success with nothing to return. An unknown method, arguments that aren't a JSON object, or a missing or wrong-typed argument are errors, never exceptions. A crash inside a method answers a generic error and is logged in the engine; its message never crosses the binder.
+- **Threads:** Mai-An runs `call`s on their own pool of 4 threads, apart from the queue that carries `disconnect`, `search` and `download`, so a slow call never delays going offline. A method that waits on the network has its own timeout in the engine.
+- **Events:** each `json` is an object under ~64 KB, like the other callbacks; a bigger one is split by its sender. Mai-An passes on only events that arrive during a session, and drops ones whose JSON it can't read.
+
+| Method | Arguments | Result |
+|---|---|---|
+| `methods` | none | `{"methods": [...]}`: every method this engine answers, so Mai-An can tell a missing feature from a broken one. |
+
+M3 and M4 add their methods and events here, one row each, with their JSON.
+
+## 7. Mai-An's side, for reference
 
 - `SoulseekEngineLink.kt`:
   - binds with a 10 s timeout, by explicit package;
@@ -106,5 +127,5 @@ Transfer update (`onTransfer`):
   - accepts callbacks only from the engine's UID;
   - on any break (`onServiceDisconnected`, `onBindingDied`, binder death) tells Dart `ended/died` and unbinds, with no automatic rebind;
   - when Mai-An's Dart detaches, tells the engine to disconnect and unbinds.
-- `NativeSoulseekEngine`: one instance per session. It binds in `connect` and unbinds in `disconnect` or on `ended`, so the engine process doesn't outlive the session.
-- Tests: `test/soulseek_native_engine_test.dart`, which runs the session end to end over a scripted wire.
+- `NativeSoulseekEngine`: one instance per session. `call(method, args)` and `events` are API version 2. It binds in `connect` and unbinds in `disconnect` or on `ended`, so the engine process doesn't outlive the session.
+- Tests: `test/soulseek_native_engine_test.dart`, which runs the session end to end over a scripted wire. The engine's call dispatch is tested on the Mac by `soulseek_engine/tools/CallsTest`.

@@ -36,4 +36,14 @@ interface ISoulseekEngine {
     /** Start download [id]: onTransfer until a final state (completed, failed, cancelled). */
     void download(int id, String username, String filename, long size);
     void cancelDownload(int id);
+
+    // ── API version 2 ──
+
+    /**
+     * Every newer feature, by name (the contract's §6). [argsJson] is a
+     * JSON object of at most 64 KB. Returns a JSON object: the result, or
+     * {"error": "why"}. Returns within seconds; network-bound methods
+     * time out on the engine's side.
+     */
+    String call(String method, String argsJson);
 }

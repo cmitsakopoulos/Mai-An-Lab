@@ -24,7 +24,7 @@ public sealed class EngineService : Service
     public const string BindPermission = "com.maian.soulseek_engine.permission.BIND_ENGINE";
 
     /// <summary>The contract version (ISoulseekEngine.aidl, Mai-An's SoulseekEngineLink.API_VERSION).</summary>
-    public const int ApiVersion = 1;
+    public const int ApiVersion = 2;
 
     const string Channel = "soulseek_engine_status";
     const int NotificationId = 1;
@@ -224,4 +224,8 @@ sealed class EngineBinder : ISoulseekEngineStub
         Guarded("download", () => _session.StartDownload(id, username ?? "", filename ?? "", size));
 
     public override void CancelDownload(int id) => Guarded("cancelDownload", () => _session.CancelDownload(id));
+
+    public override string Call(string? method, string? argsJson) =>
+        Guarded("call", Calls.Error("The Soulseek engine refused the call."), () =>
+            _session.Call(method ?? "", argsJson ?? ""));
 }

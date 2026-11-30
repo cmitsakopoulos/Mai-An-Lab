@@ -64,5 +64,6 @@ Until Mai-An is a full client (milestone M4), the engine only talks to [Soulfind
    The phone must reach the Mac while the VPN carries everything else. With ProtonVPN, allow LAN connections: LAN addresses then go straight to the Mac, and they never reach the internet. The engine refuses split-route VPNs, because a socket bound to a VPN still leaves through Wi-Fi for any address the VPN doesn't route (`src/VpnRoutes.cs`). That includes Tailscale without an exit node. To use Tailscale, pick an exit node and build with the Mac's Tailscale address.
 
    Check the route rules on the Mac with `dotnet run --project tools/RouteCoverageTest`.
+   Check the call dispatch (API version 2) with `dotnet run --project tools/CallsTest`, and the share index with `dotnet run --project tools/ShareIndexTest`.
 
 Logs: `adb logcat -s SoulseekEngine`.

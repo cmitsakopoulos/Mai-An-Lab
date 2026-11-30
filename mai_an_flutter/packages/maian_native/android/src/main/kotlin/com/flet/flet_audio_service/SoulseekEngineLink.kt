@@ -30,11 +30,14 @@ import java.util.concurrent.Executors
  *
  * Every engine call runs off the main thread (they are IPC). The login
  * blocks for seconds, so it gets its own thread: a disconnect during a
- * login must reach the engine at once, not queue behind it.
+ * login must reach the engine at once, not queue behind it. API version
+ * 2's general `call`s can wait on the network too (a browse, a user's
+ * info), so they get their own small pool, never the queue that carries
+ * disconnect, search and download.
  */
 object SoulseekEngineLink {
     /** Keep in step with ISoulseekEngine.aidl and the engine. */
-    const val API_VERSION = 1
+    const val API_VERSION = 2
     const val ACTION_BIND = "com.maian.soulseek_engine.BIND_ENGINE"
     private const val BIND_TIMEOUT_MS = 10_000L
     private const val EVENT = "soulseekEngineEvent"
@@ -42,6 +45,9 @@ object SoulseekEngineLink {
     private val main = Handler(Looper.getMainLooper())
     private val calls = Executors.newSingleThreadExecutor { r ->
         Thread(r, "soulseek-engine").apply { isDaemon = true }
+    }
+    private val generalCalls = Executors.newFixedThreadPool(4) { r ->
+        Thread(r, "soulseek-engine-call").apply { isDaemon = true }
     }
 
     // Main-thread state.
@@ -73,6 +79,10 @@ object SoulseekEngineLink {
             if (fromEngine()) {
                 emit(mapOf("kind" to "ended", "reason" to (reason ?: "kicked"), "message" to message))
             }
+        }
+
+        override fun onEvent(type: String?, json: String?) {
+            if (fromEngine() && type != null) emit(mapOf("kind" to "event", "type" to type, "json" to json))
         }
     }
 
@@ -127,6 +137,12 @@ object SoulseekEngineLink {
             "soulseekEngineCancelDownload" -> {
                 val id = call.argument<Int>("id") ?: 0
                 run(result) { it.cancelDownload(id) }
+            }
+            "soulseekEngineCall" -> {
+                val e = engine ?: return notBound(result)
+                val method = call.argument<String>("method") ?: ""
+                val args = call.argument<String>("args") ?: "{}"
+                generalCalls.execute { reply(result) { e.call(method, args) } }
             }
             else -> result.notImplemented()
         }

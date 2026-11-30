@@ -19,7 +19,7 @@ namespace MaiAn.SoulseekEngine;
 /// Binder calls arrive on binder threads, Soulseek.NET events on its own;
 /// state is guarded by <c>_lock</c>, and nothing slow runs under it.
 /// </summary>
-sealed class Session
+sealed partial class Session
 {
     /// <summary>
     /// The minor version Soulseek.NET reports at login. The network asks

@@ -129,6 +129,16 @@ class SimulatedSoulseekEngine implements SoulseekEngine {
     return out.stream;
   }
 
+  /// API version 2's features aren't simulated (yet).
+  @override
+  Future<Map<String, Object?>> call(
+    String method, [
+    Map<String, Object?> args = const {},
+  ]) async => throw SoulseekEngineException('Not simulated: $method');
+
+  @override
+  Stream<EngineEvent> get events => const Stream.empty();
+
   @override
   Stream<TransferUpdate> download(String username, SoulseekFile file) {
     final out = StreamController<TransferUpdate>();

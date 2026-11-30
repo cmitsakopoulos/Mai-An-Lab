@@ -14,4 +14,9 @@ oneway interface ISoulseekEngineCallback {
 
     /** The session ended from the engine's side: network, kicked or drained. */
     void onEnded(String reason, String message);
+
+    // ── API version 2 ──
+
+    /** Every newer event, by type (the contract's §6). [json] is an object under ~64 KB. */
+    void onEvent(String type, String json);
 }

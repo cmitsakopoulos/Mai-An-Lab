@@ -132,6 +132,8 @@ Why a separate APK and not code inside Mai-An: there's no Dart client (C6), and 
 
 ## 9. Milestones
 
+The minimal M3 and M4 are planned in detail in `SOULSEEK_M3_M4_PLAN.md`.
+
 | M | Scope | Network |
 |---|---|---|
 | M0 | Spikes S1–S5 (throwaway code). | Soulfind (local) |

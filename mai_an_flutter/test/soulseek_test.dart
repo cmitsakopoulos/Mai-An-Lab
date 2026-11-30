@@ -70,6 +70,15 @@ class ManualEngine implements SoulseekEngine {
     downloads[file.filename] = c;
     return c.stream;
   }
+
+  @override
+  Future<Map<String, Object?>> call(
+    String method, [
+    Map<String, Object?> args = const {},
+  ]) async => throw SoulseekEngineException('Not in this test: $method');
+
+  @override
+  Stream<EngineEvent> get events => const Stream.empty();
 }
 
 SoulseekFile file(String name, {int size = 1000}) =>

@@ -57,6 +57,27 @@ abstract class SoulseekEngine {
 
   /// One download. Cancel the subscription to cancel it.
   Stream<TransferUpdate> download(String username, SoulseekFile file);
+
+  /// API version 2: one feature by name, with a JSON object of arguments
+  /// (docs/SOULSEEK_ENGINE_CONTRACT.md §6). Returns the engine's result
+  /// object. Throws [SoulseekEngineException] with the engine's reason.
+  Future<Map<String, Object?>> call(
+    String method, [
+    Map<String, Object?> args = const {},
+  ]);
+
+  /// API version 2: the engine's events by type, during a session only.
+  Stream<EngineEvent> get events;
+}
+
+/// One API version 2 event: its type (`upload`, `message`, …) and its JSON
+/// object.
+class EngineEvent {
+  const EngineEvent(this.type, this.data);
+  final String type;
+  final Map<String, Object?> data;
+  @override
+  String toString() => '$type $data';
 }
 
 enum EngineEndReason {

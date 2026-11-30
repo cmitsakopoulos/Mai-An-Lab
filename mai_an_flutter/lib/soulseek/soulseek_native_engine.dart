@@ -15,7 +15,7 @@ abstract class EngineWire {
   /// [SoulseekEngineException] with the engine's or Android's reason.
   Future<Object?> call(String method, [Map<String, Object?>? args]);
 
-  /// `{kind: searchResponse|searchDone|transfer|ended, …}`.
+  /// `{kind: searchResponse|searchDone|transfer|ended|event, …}`.
   Stream<Map<String, Object?>> get events;
 }
 
@@ -47,7 +47,11 @@ class NativeSoulseekEngine implements SoulseekEngine {
     : wire = wire ?? const NativeEngineWire();
 
   /// ISoulseekEngine.aidl's version; SoulseekEngineLink.API_VERSION.
-  static const apiVersion = 1;
+  static const apiVersion = 2;
+
+  /// The largest `call` argument object, in UTF-8 bytes (the engine's
+  /// `Calls.MaxArgsBytes`).
+  static const maxCallArgsBytes = 64 * 1024;
 
   final EngineWire wire;
 
@@ -57,6 +61,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
 
   StreamSubscription<Map<String, Object?>>? _sub;
   final _ended = StreamController<EngineEnd>.broadcast();
+  final _events = StreamController<EngineEvent>.broadcast();
   final _searches = <int, StreamController<SoulseekResponse>>{};
   final _downloads = <int, StreamController<TransferUpdate>>{};
   final _files = <int, SoulseekFile>{};
@@ -66,6 +71,9 @@ class NativeSoulseekEngine implements SoulseekEngine {
 
   @override
   Stream<EngineEnd> get ended => _ended.stream;
+
+  @override
+  Stream<EngineEvent> get events => _events.stream;
 
   @override
   Future<void> connect({
@@ -161,6 +169,34 @@ class NativeSoulseekEngine implements SoulseekEngine {
     return c.stream;
   }
 
+  @override
+  Future<Map<String, Object?>> call(
+    String method, [
+    Map<String, Object?> args = const {},
+  ]) async {
+    final json = jsonEncode(args);
+    if (utf8.encode(json).length > maxCallArgsBytes) {
+      throw SoulseekEngineException(
+        'Too much to send to the Soulseek engine at once.',
+      );
+    }
+    final reply = await wire.call('soulseekEngineCall', {
+      'method': method,
+      'args': json,
+    });
+    final m = _object(reply);
+    if (m == null) {
+      throw SoulseekEngineException(
+        "The Soulseek engine answered $method with something Mai-An can't read.",
+      );
+    }
+    final error = m['error'];
+    if (error is String && error.isNotEmpty) {
+      throw SoulseekEngineException(error);
+    }
+    return m;
+  }
+
   // ── events ──────────────────────────────────────────────────────────────
 
   void _onEvent(Map<String, Object?> e) {
@@ -196,6 +232,12 @@ class NativeSoulseekEngine implements SoulseekEngine {
           }, e['message'] as String?),
         );
         unawaited(_unbind());
+      case 'event':
+        // Only the session's own: nothing late from an ended one.
+        final type = e['type'];
+        final data = _object(e['json']);
+        if (!_inSession || type is! String || data == null) return;
+        _events.add(EngineEvent(type, data));
     }
   }
 
