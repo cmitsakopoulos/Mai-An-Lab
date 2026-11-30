@@ -1,6 +1,6 @@
 # Soulseek M3 and M4: the minimal full client
 
-Status: plan, 2026-11-30; decisions Q1–Q4 made. Extends `SOULSEEK_INVESTIGATION.md` §9. Evidence IDs (R…, P…, C…, E…) refer to that document's evidence log.
+Status: 2026-11-30. Step 0 passed on the phone, step 2 done, M3 built but not yet run on the phone. Start with **Handoff** below. Extends `SOULSEEK_INVESTIGATION.md` §9. Evidence IDs (R…, P…, C…, E…) refer to that document's evidence log.
 
 **Goal:** the smallest client that meets the network's rules, so the engine may log in to the official server. The rules require the "full range of features": chat, search, wishlist, download, upload and privileges (R1, R2). Search and download exist. M3 adds upload. M4 adds chat, wishlist and privileges, and switches the server.
 
@@ -135,6 +135,57 @@ Each method and event gets a row in `SOULSEEK_ENGINE_CONTRACT.md`, with its JSON
 - **Step 2 (API version 2) done, 2026-11-30:** `call` / `onEvent` on both sides; the engine's dispatch in `soulseek_engine/src/Calls.cs` (tested by `tools/CallsTest`); Mai-An's `NativeSoulseekEngine.call` and `events` (tested in `test/soulseek_native_engine_test.dart`). Contract §6.
 - **M3 built, not yet run on the phone:** Mai-An lists the share folder (`lib/soulseek/soulseek_shares.dart`), sends it with the upload limits before each login, asks Android for the engine's read access when needed, and shows uploads in the Soulseek sheet (only when there are any); Settings → Account → Soulseek sharing has the folder, Rescan and the slots. The engine answers searches and browses from the list (`ShareIndex.cs`), queues uploads (`UploadSlots.cs`, privileged first) and serves only exact names, re-checked at open with links resolved (`SessionShares.cs`). Mac tests: `tools/ShareIndexTest`, `tools/UploadSlotsTest`, `tools/CallsTest`; Flutter: `test/soulseek_shares_test.dart` and the session tests. Next on the phone: TestPeer searches, browses and downloads our share (Done when, above).
 - **Step 0 on the phone (Pixel 8, Android 17), 2026-11-30:** through Tailscale with the Mac as exit node, the engine logged in to Soulfind in ~1 s, searched (3 files from the test peer) and downloaded a FLAC byte-identical to the source (MD5 match) into `Music/Soulseek/`, published in MediaStore. Mai-An's gates behaved: no linger (offline the moment the app left the screen), the 30 s reconnect floor, and "engine stopped" when the engine was replaced. Android's per-app accounting shows the engine's Wi-Fi bytes match its VPN bytes (the tunnel's own traffic attributed back), so nothing left outside the VPN. Three bugs only the phone could show, fixed: (1) inbound peer sockets were refused because a connected socket can't be bound (now checked by local address = the VPN's, with Android's `tcp_fwmark_accept=1` keeping replies on the VPN); (2) trimming removed `TaskCompletionSource<T>` members Soulseek.NET reaches through `dynamic`, failing every download (`Trimming.xml`); (3) MediaStore's stream has no position, which Soulseek.NET reads when a download ends (`CountingStream`). Still to check: S3 (the notification can't be hidden) by hand.
+
+## Handoff (end of 2026-11-30)
+
+For the next session. Read this, then `SOULSEEK_ENGINE_CONTRACT.md` §6.
+
+### Where things stand
+
+- **Branch `flutter-port`, not pushed.** Commits: `66f3ee7` (phone fixes), `a2c3a0a` (API v2, share index, this plan), `73d0bb6` (M3), `67b992d` (TestPeer browse/probe). Working tree clean.
+- **Done:** step 0 on the phone (login, search, byte-identical download), step 2 (API v2), M3 code on both sides with tests.
+- **Not done:** M3 on the phone (next), M4 (steps 6–8), the S3 check (swipe away the "Soulseek is online" notification while online; it must come back).
+
+### The test rig
+
+- **Soulfind** on the Mac: `~/Developer/soulfind/bin/soulfind -d soulfind.db -p 2242`, run from `~/Developer/soulfind-data` (local patch: skips `sqlite3_config` SINGLETHREAD, which fails on macOS). The previous session ran it with a fresh database each time (`rm -f soulfind.db` first); accounts are created on first login.
+- **Tailscale:** the Mac is `100.122.228.64` and advertises an exit node (`/Applications/Tailscale.app/Contents/MacOS/Tailscale set --advertise-exit-node`); the phone (`pixel-8`, `100.91.59.77`) uses it. The engine's VPN check passes because the exit node gives a full tunnel. On the user's public Wi-Fi, devices can't reach each other directly, so this is the only path.
+- **Engine build:** `soulseek_engine/build.sh 100.122.228.64:2242`. **TestPeer** must log in to the Mac's Tailscale address too (not `127.0.0.1`), or the phone can't reach it: `dotnet tools/TestPeer/bin/Release/net10.0/TestPeer.dll share --server 100.122.228.64:2242 --user peer1 --pass test --listen 50001 --dir ~/Developer/soulseek_test_share` (three FLAC sine tones). The background processes from the last session may be gone; check with `pgrep -fl soulfind` and `pgrep -fl TestPeer`.
+- **Phone:** Pixel 8, Android 17, over USB with `adb`. Mai-An's package is `com.mitsakopoulos.maianlab.mai_an_lab.port`; build with `flutter build apk --release` and `adb install -r`. Both apps are signed with `~/.android/debug.keystore`. Mai-An's Soulseek account is `oogabooga420`, which Soulfind registers on first login.
+- **Mac-side tests:** `dotnet run --project tools/<CallsTest|ShareIndexTest|UploadSlotsTest|RouteCoverageTest>` in `soulseek_engine/` (exit code = failures); Flutter: `test/soulseek_test.dart`, `test/soulseek_native_engine_test.dart`, `test/soulseek_shares_test.dart`.
+
+### Next: M3 on the phone
+
+1. Start Soulfind and TestPeer (above), build and install both APKs, keep the phone on Tailscale with the Mac as exit node.
+2. Put two or three tracks in `/storage/emulated/0/Music/Soulseek Share` (e.g. `adb push` the test tones into an `Artist/Album` folder). Settings → Account → Soulseek sharing → Rescan shows the count.
+3. Go online in Mai-An. The first time, Android asks for the engine's music access (its `PermissionActivity`); after Allow, go online again.
+4. From the Mac, as another user (`--user probe --pass test --listen 50002`):
+   - `search --query <word in a shared name>`: the phone answers.
+   - `browse --target oogabooga420`: folders, files, and user info ("Mai-An for Android", slots).
+   - `search … --download /tmp/out`: the file arrives intact (compare MD5); the Uploads list appears in Mai-An's Soulseek sheet.
+   - `probe --target oogabooga420 --known '<an exact @@maian\… name>'`: exit 0 means every hostile name was refused. (Against the Mac's TestPeer it reports one case-changed name served: that's TestPeer's case-insensitive lookup, not the engine.)
+5. Check what only the phone shows: the engine's log (`adb logcat SoulseekEngine:V '*:S'`), whether TestPeer's request reaches the phone's listener (inbound sockets must pass `VpnGate.BindSocket`'s local-address check), and that going offline cuts an upload in progress.
+
+### Known gaps in M3 (small, decide whether to fix)
+
+- Privileged users come only from the server's list at login (`PrivilegedUserListReceived`); the plan also named `PrivilegeNotificationReceived` and `GetUserPrivilegedAsync` for unknown users.
+- The slot limit follows Wi-Fi or mobile data when each upload is queued and at login, not on a network-change event.
+- The status notification is refreshed on download changes only, so its "N uploading" count can lag.
+- The battery-exemption fallback the plan pinned on the same trampoline activity isn't there; `PermissionActivity` asks only for music access.
+- `SendUploadSpeedAsync` reports each finished upload's average speed; there's no smoothing.
+
+### Lessons from the phone (keep in mind for M4)
+
+- Test on the phone early: the three bugs it found (connected inbound sockets, trimming removing members Soulseek.NET reaches through `dynamic`, MediaStore's position-less stream) were invisible on the Mac. Any new Soulseek.NET feature used through `dynamic` or reflection may need `Trimming.xml`.
+- Soulseek.NET's error messages arrive as resource keys in the trimmed build (`Arg_NotSupportedException`); the engine's own messages are what users should see.
+- Mai-An going offline when the app leaves the screen is correct (no linger); a swipe to the home screen during a test ends the session.
+
+### Working with the user
+
+- The USB cable has been flaky; check `adb devices` before each step. The user doesn't want wireless debugging on public networks: don't suggest it.
+- The phone locks; `adb shell svc power stayon usb` keeps it awake during a test, and `svc power stayon false` restores it afterwards (the previous session did both).
+- Don't screenshot the notification shade (it shows personal messages); prefer `uiautomator dump` for reading the screen.
+- The user prefers that work continues while they're away from the phone (Mac-testable work, UI), and that phone steps wait for them.
 
 ## Order of work
 
