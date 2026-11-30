@@ -61,6 +61,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- What trimming must keep (Soulseek.NET's dynamic binding): see the file. -->
+    <TrimmerRootDescriptor Include="Trimming.xml" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- GPL-3.0 (with section 7 terms): the engine is GPL-3.0 too. -->
     <PackageReference Include="Soulseek" Version="10.0.2" />
   </ItemGroup>

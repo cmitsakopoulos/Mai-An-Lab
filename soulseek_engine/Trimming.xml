@@ -1,0 +1,16 @@
+<!--
+  Kept whole by the trimmer. Soulseek.NET's Waiter completes its waits
+  through `dynamic` (Microsoft.CSharp's runtime binder), which finds
+  TaskCompletionSource<T>'s methods by name at run time. The trimmer can't
+  see that, removed them, and every download failed on the phone with
+  "Failed to bind Wait Types … NoSuchMember". The Mac tools don't trim, so
+  only an on-device test shows it.
+-->
+<linker>
+  <assembly fullname="Soulseek" preserve="all" />
+  <assembly fullname="Microsoft.CSharp" preserve="all" />
+  <assembly fullname="System.Private.CoreLib">
+    <type fullname="System.Threading.Tasks.TaskCompletionSource`1" preserve="all" />
+    <type fullname="System.Threading.Tasks.Task`1" preserve="all" />
+  </assembly>
+</linker>

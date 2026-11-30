@@ -84,8 +84,9 @@ sealed class MusicSink
                 _uri = _resolver.Insert(collection, _values)
                     ?? throw new IOException("Couldn't create the file in Music/Soulseek.");
             }
-            return Task.FromResult(_resolver.OpenOutputStream(_uri, "wt")
-                ?? throw new IOException("Couldn't open the file for writing."));
+            var output = _resolver.OpenOutputStream(_uri, "wt")
+                ?? throw new IOException("Couldn't open the file for writing.");
+            return Task.FromResult<Stream>(new CountingStream(output));
         }
     }
 
@@ -128,5 +129,70 @@ sealed class MusicSink
 #pragma warning restore CA1422
         using var c = _resolver.Query(uri, cols, null, null, null);
         return c != null && c.MoveToFirst() ? c.GetString(0) : null;
+    }
+}
+
+/// <summary>
+/// MediaStore's output stream can't tell its position, and Soulseek.NET
+/// reads it when a download ends to check every byte arrived (without it,
+/// every download failed on the phone with NotSupportedException). This
+/// counts the bytes written and reports them as the position and length.
+/// Write-only and forward-only, like the stream it wraps.
+/// </summary>
+sealed class CountingStream(Stream inner) : Stream
+{
+    long _written;
+
+    public override bool CanRead => false;
+    public override bool CanSeek => false;
+    public override bool CanWrite => true;
+    public override long Length => Interlocked.Read(ref _written);
+
+    public override long Position
+    {
+        get => Interlocked.Read(ref _written);
+        set => throw new NotSupportedException();
+    }
+
+    public override void Write(byte[] buffer, int offset, int count)
+    {
+        inner.Write(buffer, offset, count);
+        Interlocked.Add(ref _written, count);
+    }
+
+    public override void Write(ReadOnlySpan<byte> buffer)
+    {
+        inner.Write(buffer);
+        Interlocked.Add(ref _written, buffer.Length);
+    }
+
+    public override async Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken ct)
+    {
+        await inner.WriteAsync(buffer.AsMemory(offset, count), ct).ConfigureAwait(false);
+        Interlocked.Add(ref _written, count);
+    }
+
+    public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default)
+    {
+        await inner.WriteAsync(buffer, ct).ConfigureAwait(false);
+        Interlocked.Add(ref _written, buffer.Length);
+    }
+
+    public override void Flush() => inner.Flush();
+    public override Task FlushAsync(CancellationToken ct) => inner.FlushAsync(ct);
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) inner.Dispose();
+        base.Dispose(disposing);
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        await inner.DisposeAsync().ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
     }
 }

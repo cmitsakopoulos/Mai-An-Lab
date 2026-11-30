@@ -119,6 +119,23 @@ sealed class VpnGate : ConnectivityManager.NetworkCallback
     /// </summary>
     public void BindSocket(Socket socket, bool strict)
     {
+        if (socket.Connected)
+        {
+            // Accepted by our listener: Soulseek.NET hands inbound sockets
+            // to the peer and transfer options too. A connected socket
+            // can't be bound any more (EISCONN), and doesn't need to be:
+            // it arrived at the VPN's own address, and Android routes an
+            // accepted socket's replies back through the network the
+            // connection came in on. Anything else is refused.
+            var local = (socket.LocalEndPoint as IPEndPoint)?.Address;
+            if (local is { IsIPv4MappedToIPv6: true }) local = local.MapToIPv4();
+            if (local == null || ListenAddress == null || !local.Equals(ListenAddress))
+            {
+                Log.Warn($"connected socket not on the VPN's address ({local}), refusing it");
+                throw new SocketException((int)SocketError.NetworkUnreachable);
+            }
+            return;
+        }
         try
         {
             var vpn = _vpn ?? throw new InvalidOperationException("no VPN");
