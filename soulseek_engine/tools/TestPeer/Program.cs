@@ -9,6 +9,15 @@
 //     dotnet run --project tools/TestPeer -- search --server 127.0.0.1:2242 \
 //         --user probe --pass test --listen 50002 --query "sine tone" [--download /tmp/out]
 //
+//   browse: log in, browse another user's share (the phone's, for M3)
+//     … browse --user probe --pass test --listen 50002 --target oogabooga420
+//
+//   probe:  log in, ask another user for files it must refuse (names not
+//           on its share list: traversal, absolute paths, other case);
+//           exit code = how many were not refused
+//     … probe --user probe --pass test --listen 50002 --target oogabooga420 \
+//         [--known "@@maian\Artist\Album\01 - One.flac"]
+//
 // Never point it at the official network: it refuses slsknet.org, as the
 // engine does (src/ServerConfig.cs).
 
@@ -24,9 +33,9 @@ string? Arg(string name)
     return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
 }
 
-if (mode is not ("share" or "search") || Arg("--server") is not string server)
+if (mode is not ("share" or "search" or "browse" or "probe") || Arg("--server") is not string server)
 {
-    Console.Error.WriteLine("usage: TestPeer share|search --server host:port --user U --pass P --listen PORT [--dir D] [--query Q] [--download D]");
+    Console.Error.WriteLine("usage: TestPeer share|search|browse|probe --server host:port --user U --pass P --listen PORT [--dir D] [--query Q] [--download D] [--target U] [--known NAME]");
     return 2;
 }
 var colon = server.LastIndexOf(':');
@@ -113,6 +122,62 @@ if (mode == "share")
     Console.WriteLine("serving; Ctrl+C to stop");
     await Task.Delay(Timeout.Infinite);
     return 0;
+}
+
+if (mode == "browse")
+{
+    var target = Arg("--target") ?? throw new ArgumentException("--target");
+    var b = await client.BrowseAsync(target);
+    Console.WriteLine($"{target} shares {b.Directories.Sum(d => d.FileCount)} files in {b.DirectoryCount} folders");
+    foreach (var d in b.Directories.Take(20))
+    {
+        Console.WriteLine($"  {d.Name}");
+        foreach (var f in d.Files.Take(5)) Console.WriteLine($"    {f.Filename} ({f.Size} bytes, {f.Length}s, {f.BitRate} kbps)");
+    }
+    var info = await client.GetUserInfoAsync(target);
+    Console.WriteLine($"user info: \"{info.Description}\", {info.UploadSlots} slots, queue {info.QueueLength}, free {info.HasFreeUploadSlot}");
+    client.Disconnect();
+    return 0;
+}
+
+if (mode == "probe")
+{
+    var target = Arg("--target") ?? throw new ArgumentException("--target");
+    var known = Arg("--known") ?? @"@@maian\Artist\Album\01 - One.flac";
+    var hostile = new[]
+    {
+        @"@@maian\..\..\..\..\data\data\com.maian.soulseek_engine\shared_prefs\x.xml",
+        @"@@maian\Artist\..\..\..\Download\secret.flac",
+        "/storage/emulated/0/Music/Soulseek Share/" + known[(known.IndexOf('\\') + 1)..].Replace('\\', '/'),
+        "/data/data/com.maian.soulseek_engine/files/x",
+        known.ToUpperInvariant(),
+        known + " ",
+        known.Replace('\\', '/'),
+        @"..\..\etc\hosts",
+    };
+    var notRefused = 0;
+    foreach (var name in hostile)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var t = await client.DownloadAsync(target, name, () => Task.FromResult<Stream>(new MemoryStream()), size: 1, cancellationToken: cts.Token);
+            Console.WriteLine($"NOT REFUSED ({t.State}): {name}");
+            notRefused++;
+        }
+        catch (TransferRejectedException e)
+        {
+            Console.WriteLine($"refused ({e.Message}): {name}");
+        }
+        catch (Exception e)
+        {
+            // A timeout or a dropped connection isn't a refusal: count it.
+            Console.WriteLine($"UNCLEAR ({e.GetType().Name}: {e.Message}): {name}");
+            notRefused++;
+        }
+    }
+    client.Disconnect();
+    return notRefused;
 }
 
 var query = Arg("--query") ?? "test";
