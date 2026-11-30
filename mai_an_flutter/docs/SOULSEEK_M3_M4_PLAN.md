@@ -11,7 +11,7 @@ Status: 2026-11-30. M3 (sharing, uploads) and M4 (messages, rooms, wishlist, pri
 - **Where the code is:**
   - Engine (`soulseek_engine/src/`): `SessionShares.cs` + `ShareIndex.cs` + `UploadSlots.cs` (M3), `SessionChat.cs` + `Chat.cs` (M4), dispatch in `Calls.cs` / `SessionCalls.cs`.
   - Mai-An (`lib/soulseek/`): `soulseek_shares.dart` (M3), `soulseek_store.dart` + `soulseek_chat.dart` + `soulseek_chat_ui.dart` (M4); messages and wishlist live in `<data>/soulseek_chat.json`, never in state exports.
-- **Both APKs are built** for `100.122.228.64:2242` but not installed.
+- **Both APKs are built** for `100.122.228.64:2242` but not installed. The Search redesign (§5) is committed after `d633ff8`; its phone check is §5a.
 
 ## 1. M3 on the phone (next)
 
@@ -55,7 +55,51 @@ While online, swipe away the "Soulseek is online" notification: it must come bac
 
 ## 5. Step 9: redesign the Search interface
 
-The user's request: once Soulseek is done, improve the controls and look of the whole Search screen (`lib/search/`). Not started. M4 added only two minimal Search pieces, to be folded into the redesign: a "Save to Soulseek wishlist" header action, and a person button on Soulseek folder results (not yet on single-track results).
+The user's request: once Soulseek is done, improve the controls and look of the whole Search screen (`lib/search/`).
+
+**First pass done (2026-11-30, committed, not yet seen on the phone; see 5a):**
+- Source switch: the three pills are now one chip (`SourcePickerChip` in `lib/search/search_toolbar.dart`) that opens an animated anchored menu with each source's status (Ready / Not set up / Soulseek Online, Offline…).
+- Sort and filter (`lib/search/search_refine.dart`, `SearchRefine`): sort chip + filter button with a badge in the same row, a "Sort & filter" sheet. Qobuz/Deezer: best match, title, artist, newest, oldest; hide what I already have. Soulseek: best, quality, size, speed, queue, title, artist, user; lossless only, free slot only, formats, lowest bitrate. All: filter within results. The sort and standing filters persist per source (`search_refine_<source>` in prefs); the text filter resets with each search. File filters also thin a folder's files when it's opened or downloaded.
+- Smaller fixes: a Stop button on the Soulseek progress card (keeps what arrived), no Artists tab on Soulseek and "Folders" instead of Albums, the person button on Soulseek track rows too, a shown/total count, "filters hide everything" state with Clear, source-aware search hint, section headers no longer overflow on narrow phones.
+- Tests: `test/search_refine_test.dart`, plus Soulseek sort/filter, stop, and a 340 px screen test in `test/soulseek_test.dart`.
+
+Still open for the redesign: results reshuffle while Soulseek answers stream in; no ownership badges on Soulseek results (so no "hide what I have" there); the wishlist action is still a header icon.
+
+### 5a. Handoff: check the first pass on the phone
+
+Committed in the commit after `d633ff8`. Unit and widget tests pass (Flutter Search + Soulseek: 110), but nobody has seen it on a device. Your job: run the checks below on the Pixel 8, record what you find here (✅ / ❌ + one line each), fix small problems with a test that covers them, and leave anything larger listed under "Still open". Commit only when the user asks.
+
+**Setup**
+1. `adb devices` (flaky cable). `adb shell svc power stayon usb`.
+2. The APK at `build/app/outputs/flutter-apk/app-release.apk` was built from this commit. If anything in `lib/` is newer, rebuild with `flutter build apk --release`. Then `adb install -r` it.
+3. Soulseek needs the test rig (see Test rig): Soulfind and TestPeer `share` as `peer1`, phone on Tailscale with the Mac as exit node. Check with `pgrep -fl soulfind` / `pgrep -fl TestPeer`; start whichever is missing.
+4. The test share has only three FLAC tones, which is too little to exercise the filters. Before starting TestPeer, add a lossy file and a second folder, e.g. `ffmpeg -f lavfi -i sine=f=440:d=20 -b:a 192k "~/Developer/soulseek_test_share/Other Artist - Mixed/01 - Sine Tone 4.mp3"` plus a 320k MP3 and an `.m4a` in the same folder. Then restart TestPeer so it rescans.
+5. Watch `adb logcat flutter:V '*:S'` for exceptions. Release builds don't draw overflow stripes, so look for clipped text on screen too. Screenshots: `adb exec-out screencap -p > shot.png` (app only; never the notification shade), or `uiautomator dump` for text.
+
+**Checks**
+
+| # | Where | Do | Expect |
+|---|---|---|---|
+| 1 | Search tab, top | Look | One chip "● Qobuz ⌄" (or the current source), no row of three pills |
+| 2 | Source chip | Tap | Menu grows out of the chip, rows slide in one after another, chevron turns; each row has a status (Ready / Not set up; Soulseek: Online / Connecting… / Offline · connects when you search); current source marked |
+| 3 | Menu | Pick another source | Chip updates, menu closes, that source's cached results come back |
+| 4 | Menu | Tap outside; and Android back | Closes, source unchanged |
+| 5 | Qobuz or Deezer (if credentials set) | Search a common artist | Row shows the count, a sort icon and a filter button |
+| 6 | Sort | Pick Title, then Newest, Oldest | Chip shows the label; list reorders; unknown years last both ways |
+| 7 | Filter sheet | Type in "Within these results" | Count reads "N of M", badge shows 1, bottom button "Show N results" |
+| 8 | Filter sheet | Search something you own, turn on "Hide what I already have" | Owned rows gone |
+| 9 | Filter sheet | Narrow to nothing | Empty state "filters hide everything" with Clear filters, which works |
+| 10 | Persistence | Set a sort + Hide owned, kill the app, reopen, search | Sort and Hide owned kept; text filter empty. A new search also clears the text filter |
+| 11 | Soulseek | Search "sine" | Hint reads "Search Soulseek: artist, album, file…"; tabs have no Artists, "Folders" instead of Albums |
+| 12 | Soulseek progress card | Tap **Stop** while answers arrive | Results stay, card goes away, no more arrive |
+| 13 | Soulseek sorts | Quality, Size, Speed, Queue, User | Each reorders sensibly (FLAC above 320k above 192k for Quality) |
+| 14 | Soulseek filters | Lossless only; then Formats MP3; then Lowest bitrate 256; then Free slot only | Lossless: only FLAC; MP3: only MP3s; 256: the 192k MP3 is gone and FLAC stays; the badge counts the groups |
+| 15 | Folder with "Lossless only" on | Open the mixed folder; download it | Only lossless files are listed and downloaded |
+| 16 | Soulseek track row | Person button | User sheet opens (info / message / browse) |
+| 17 | Narrow screen | `adb shell wm density 560`, repeat 1, 5, 7, 11; then `adb shell wm density reset` | Nothing clipped or overlapping; chip name ellipsizes; count shrinks |
+| 18 | Feel | Open and close menu and sheet a few times | Smooth, no jank, matches the app's frosted style; also check light theme if the app has one |
+
+**Done when:** every row is ✅ or has a fix or a note under "Still open". Afterwards, tell the user the results, `adb shell svc power stayon false`, and remove the extra test files from the share if you added them.
 
 ## Known gaps (small, decide whether to fix)
 

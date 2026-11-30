@@ -4,7 +4,14 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/config_file.dart';
+import 'package:mai_an_lab/library/library_controller.dart';
+import 'package:mai_an_lab/search/landing_controller.dart';
+import 'package:mai_an_lab/search/local_search.dart';
+import 'package:mai_an_lab/search/search_screen.dart';
+import 'package:mai_an_lab/sources/streamrip_search.dart';
+import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:mai_an_lab/search/search_controller.dart';
+import 'package:mai_an_lab/search/search_refine.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/soulseek/soulseek_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
@@ -56,16 +63,22 @@ class ManualEngine implements SoulseekEngine {
   @override
   Future<void> setDraining(bool on) async => drainCalls.add(on);
 
+  /// What a search answers (null: one peer with `01 - One.flac`).
+  List<SoulseekResponse>? responses;
+
   @override
-  Stream<SoulseekResponse> search(String query) => Stream.fromIterable([
-    SoulseekResponse(
-      username: 'peer',
-      files: [file('01 - One.flac')],
-      hasFreeUploadSlot: true,
-      uploadSpeed: 1,
-      queueLength: 0,
-    ),
-  ]);
+  Stream<SoulseekResponse> search(String query) => Stream.fromIterable(
+    responses ??
+        [
+          SoulseekResponse(
+            username: 'peer',
+            files: [file('01 - One.flac')],
+            hasFreeUploadSlot: true,
+            uploadSpeed: 1,
+            queueLength: 0,
+          ),
+        ],
+  );
 
   @override
   Stream<TransferUpdate> download(String username, SoulseekFile file) {
@@ -525,6 +538,122 @@ void main() {
       },
     );
 
+    test('sort and filters narrow Soulseek results and folders', () async {
+      engine.responses = [
+        SoulseekResponse(
+          username: 'slow',
+          files: [
+            const SoulseekFile(
+              filename: '@@a\\Art\\Lossy\\01 - Low.mp3',
+              size: 3000,
+              bitRate: 128,
+            ),
+            const SoulseekFile(
+              filename: '@@a\\Art\\Lossy\\02 - High.mp3',
+              size: 5000,
+              bitRate: 320,
+            ),
+          ],
+          hasFreeUploadSlot: false,
+          uploadSpeed: 10,
+          queueLength: 4,
+        ),
+        SoulseekResponse(
+          username: 'fast',
+          files: [
+            const SoulseekFile(
+              filename: '@@b\\Art\\Mixed\\01 - Song.flac',
+              size: 9000,
+              bitDepth: 24,
+              sampleRate: 96000,
+            ),
+            const SoulseekFile(
+              filename: '@@b\\Art\\Mixed\\02 - Extra.mp3',
+              size: 1000,
+              bitRate: 320,
+            ),
+          ],
+          hasFreeUploadSlot: true,
+          uploadSpeed: 900,
+          queueLength: 0,
+        ),
+      ];
+      await config.update({
+        'soulseek': {'enabled': true},
+      });
+      await ctrl.setSource('soulseek');
+      expect(ctrl.viewModes, isNot(contains(SearchViewMode.artists)));
+      expect(ctrl.viewModeLabel(SearchViewMode.albums), 'Folders');
+      await ctrl.search('art');
+      expect(ctrl.tracks, hasLength(4));
+      expect(ctrl.albums, hasLength(2));
+
+      ctrl.setSort(SearchSort.size);
+      expect(ctrl.tracks.first['ui_title'], 'Song');
+      ctrl.setSort(SearchSort.quality);
+      expect(ctrl.albums.first['username'], 'fast');
+
+      ctrl.setRefine(ctrl.refine.copyWith(minBitrate: 256));
+      expect(ctrl.tracks.map((t) => t['ui_title']), isNot(contains('Low')));
+      expect(ctrl.resultCounts, (shown: 3 + 2, total: 4 + 2));
+
+      ctrl.setRefine(ctrl.refine.copyWith(losslessOnly: true));
+      expect(ctrl.tracks.single['ui_title'], 'Song');
+      expect(ctrl.albums.single['username'], 'fast');
+      // Opening or downloading the folder gives only what passes.
+      await ctrl.toggleNode(ctrl.albums.single);
+      expect(ctrl.soulseekFolderFiles(ctrl.albums.single), hasLength(1));
+      await ctrl.downloadSoulseek([ctrl.albums.single]);
+      expect(session.transfers.single.file.extension, 'flac');
+
+      ctrl.setRefine(
+        ctrl.refine.copyWith(losslessOnly: false, minBitrate: 0, text: 'slow'),
+      );
+      expect(ctrl.tracks.every((t) => t['username'] == 'slow'), isTrue);
+      ctrl.setRefine(ctrl.refine.copyWith(text: 'nothing like it'));
+      expect(ctrl.filteredToNothing, isTrue);
+      ctrl.clearFilters();
+      expect(ctrl.tracks, hasLength(4));
+      expect(ctrl.refine.sort, SearchSort.quality, reason: 'sort is kept');
+
+      // A new search drops the text filter, not the standing ones.
+      ctrl.setRefine(ctrl.refine.copyWith(text: 'x', freeSlotOnly: true));
+      await ctrl.search('art');
+      expect(ctrl.refine.text, isEmpty);
+      expect(ctrl.refine.freeSlotOnly, isTrue);
+      expect(ctrl.tracks.every((t) => t['username'] == 'fast'), isTrue);
+    });
+
+    test('a Soulseek search can be stopped with what has arrived', () async {
+      final slow = _SlowSearchEngine();
+      final s2 = SoulseekSession(
+        platform: platform,
+        config: () => cfg,
+        engineFor: (_) => slow,
+      );
+      final c2 = SearchTabController(
+        repository: () => null,
+        config: config,
+        soulseek: s2,
+      );
+      await config.update({
+        'soulseek': {'enabled': true},
+      });
+      await c2.setSource('soulseek');
+      final running = c2.search('album');
+      for (var i = 0; i < 5 && !c2.soulseekSearching; i++) {
+        await pump();
+      }
+      expect(c2.soulseekSearching, isTrue);
+      c2.stopSoulseekSearch();
+      await running.timeout(const Duration(seconds: 2));
+      expect(c2.soulseekSearching, isFalse);
+      expect(c2.remotePending, isFalse);
+      expect(c2.searchProgressVisible, isFalse);
+      c2.dispose();
+      s2.dispose();
+    });
+
     test('VPN drops mid-search: the search ends and says why', () async {
       final slow = _SlowSearchEngine();
       final s2 = SoulseekSession(
@@ -568,6 +697,92 @@ void main() {
       expect(ctrl.hasRemoteResults, isFalse);
     });
   });
+  testWidgets('Search on a narrow phone: toolbar, sort menu, filter sheet', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(340 * 3, 760 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    engine.responses = [
+      for (final (i, name) in ['a.flac', 'b.mp3', 'c.mp3'].indexed)
+        SoulseekResponse(
+          username: 'someone_with_a_long_name_$i',
+          files: [
+            SoulseekFile(
+              filename: '@@x\\Artist\\Album $i\\$name',
+              size: 1000 * (i + 1),
+              bitRate: name.endsWith('mp3') ? 320 : null,
+            ),
+          ],
+          hasFreeUploadSlot: i == 0,
+          uploadSpeed: 10,
+          queueLength: i,
+        ),
+    ];
+    final dir = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('slsk_ui'),
+    ))!;
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final config = (await tester.runAsync(
+      () => ConfigController.load(
+        ConfigStore(dir.path, template: () async => ''),
+      ),
+    ))!;
+    final ctrl = SearchTabController(
+      repository: () => null,
+      config: config,
+      soulseek: session,
+      searcher: StreamripSearcher(
+        readConfig: () async => const SourceConfig(),
+        clientFactory: (_, _) => throw UnimplementedError(),
+      ),
+    );
+    addTearDown(ctrl.dispose);
+    final lib = LibraryController(() async => throw UnimplementedError());
+    await tester.runAsync(() async {
+      await config.update({
+        'soulseek': {'enabled': true},
+      });
+      await ctrl.setSource('soulseek');
+      await ctrl.search('album');
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: Scaffold(
+          body: SearchScreen(
+            landing: LandingController(lib),
+            controller: ctrl,
+            onPlayTrack: (_) {},
+            onOpenInLibrary: (_, _) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Folders'), findsWidgets);
+    expect(find.text('Artists'), findsNothing);
+
+    await tester.tap(find.byTooltip('Sort'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Size'));
+    await tester.pumpAndSettle();
+    expect(ctrl.refine.sort, SearchSort.size);
+    expect(ctrl.tracks.first['size'], 3000);
+
+    await tester.tap(find.byTooltip('Filter results'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lossless only'));
+    await tester.pumpAndSettle();
+    expect(ctrl.tracks.single['filename'], contains('a.flac'));
+    expect(find.text('Show 2 results'), findsOneWidget); // 1 file + 1 folder
+    await tester.tap(find.text('Show 2 results'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 of 6'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   group('hardening', () {
     test('two taps at once log in once, and both go online', () async {
       engine.hold = Completer<void>();

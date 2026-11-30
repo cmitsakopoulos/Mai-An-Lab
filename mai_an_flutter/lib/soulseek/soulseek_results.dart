@@ -1,3 +1,4 @@
+import '../search/search_refine.dart';
 import 'soulseek_models.dart';
 
 /// Turns peer responses into the result maps the Search screen already
@@ -57,6 +58,13 @@ class SoulseekResultSet {
       files.add(track);
       folder['num_tracks'] = files.length;
       folder['size'] = ((folder['size'] as int?) ?? 0) + f.size;
+      // The folder's best file, for the Quality sort.
+      final q = SearchRefine.qualityKey(f);
+      final best = folder['best_quality'];
+      if (best is! List<Object> || _lexLess(q, best)) {
+        folder['best_quality'] = q;
+      }
+      if (f.isLossless) folder['lossless'] = true;
       folder['ui_detail'] = _folderDetail(folder, files);
     }
   }
@@ -67,6 +75,11 @@ class SoulseekResultSet {
 
   List<Map<String, Object?>> get albums =>
       List.of(_sortedAlbums ??= _sorted(_folders.values));
+
+  /// A folder's files as they arrived (no copy, no sort: the filters ask
+  /// for every folder on each redraw).
+  List<Map<String, Object?>> filesIn(Map<String, Object?> folder) =>
+      _folderFiles['${folder['id']}'] ?? const [];
 
   /// A folder's files in track order (its expanded children).
   List<Map<String, Object?>> filesOf(Map<String, Object?> folder) {
@@ -174,6 +187,14 @@ class SoulseekResultSet {
       return b.speed.compareTo(a.speed);
     });
     return [for (final k in keyed) k.m];
+  }
+
+  static bool _lexLess(List<Object> a, List<Object> b) {
+    for (var i = 0; i < a.length && i < b.length; i++) {
+      final c = (a[i] as num).compareTo(b[i] as num);
+      if (c != 0) return c < 0;
+    }
+    return false;
   }
 
   // ── Formatting ───────────────────────────────────────────────────────

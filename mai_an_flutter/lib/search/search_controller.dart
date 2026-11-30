@@ -18,6 +18,7 @@ import '../soulseek/soulseek_results.dart';
 import '../soulseek/soulseek_session.dart';
 import 'local_search.dart';
 import 'search_history.dart';
+import 'search_refine.dart';
 
 /// Port of `StreamripApp/ui/views/search.py` state & orchestration:
 /// Qobuz/Deezer source switching, per-source result caching, unified All view
@@ -211,6 +212,13 @@ class SearchTabController extends ChangeNotifier {
     if (saved is String && kSearchSources.contains(saved)) {
       _selectedSource = saved;
     }
+    for (final src in kSearchSources) {
+      final r = SearchRefine.fromJson(
+        prefs?['search_refine_$src'],
+        source: src,
+      );
+      if (!r.isDefault) _refine[src] = r;
+    }
     _syncSourceToConfig();
     config?.addListener(_onConfigChanged);
     player?.addListener(_bindPlayer);
@@ -263,6 +271,26 @@ class SearchTabController extends ChangeNotifier {
 
   bool get isSoulseek => _selectedSource == 'soulseek';
 
+  /// One line on whether [source] can search right now (the source menu).
+  ({String text, bool ready}) sourceStatus(String source) {
+    if (source == 'soulseek') {
+      final s = soulseek;
+      if (s == null) return (text: 'Unavailable', ready: false);
+      return switch (s.phase) {
+        SoulseekPhase.online => (text: 'Online', ready: true),
+        SoulseekPhase.connecting => (text: 'Connecting…', ready: true),
+        SoulseekPhase.draining => (text: 'Finishing downloads', ready: true),
+        SoulseekPhase.offline => (
+          text: 'Offline · connects when you search',
+          ready: true,
+        ),
+      };
+    }
+    return configuredSourcesFor(sourceConfig).contains(source)
+        ? (text: 'Ready', ready: true)
+        : (text: 'Not set up · add your account in Settings', ready: false);
+  }
+
   /// True when remote search is wired AND at least one source has credentials.
   bool get hasAnyCredentials => configuredSources.isNotEmpty;
 
@@ -287,12 +315,115 @@ class SearchTabController extends ChangeNotifier {
         () => {'track': [], 'album': [], 'artist': []},
       );
 
-  List<Map<String, Object?>> get tracks => cachedResults['track']!;
-  List<Map<String, Object?>> get albums => cachedResults['album']!;
-  List<Map<String, Object?>> get artists => cachedResults['artist']!;
+  /// The results the page shows: the source's results after the sort and
+  /// filters ([refine]).
+  List<Map<String, Object?>> get tracks => _refined('track');
+  List<Map<String, Object?>> get albums => _refined('album');
+  List<Map<String, Object?>> get artists => _refined('artist');
 
-  bool get hasRemoteResults =>
-      tracks.isNotEmpty || albums.isNotEmpty || artists.isNotEmpty;
+  /// Before the filters: whether the source answered at all.
+  bool get hasRemoteResults => cachedResults.values.any((l) => l.isNotEmpty);
+
+  /// Results exist but the filters hide every one.
+  bool get filteredToNothing =>
+      hasRemoteResults && tracks.isEmpty && albums.isEmpty && artists.isEmpty;
+
+  // ── Sort & filters ───────────────────────────────────────────────────────
+
+  final Map<String, SearchRefine> _refine = {};
+  final Map<
+    String,
+    (
+      List<Map<String, Object?>>,
+      SearchRefine,
+      Object?,
+      List<Map<String, Object?>>,
+    )
+  >
+  _refinedMemo = {};
+
+  /// The sort and filters on the current source's results.
+  SearchRefine get refine => _refine[_selectedSource] ?? SearchRefine.none;
+
+  List<SearchSort> get sortOptions => SearchSort.forSource(_selectedSource);
+
+  void setRefine(SearchRefine next) {
+    final prev = refine;
+    if (identical(prev, next)) return;
+    _refine[_selectedSource] = next;
+    _currentPage = 0;
+    _expandedNodes.clear();
+    // Folder children were thinned by the old file filters.
+    if (isSoulseek) _nodeCache.clear();
+    final keep = next.toJson();
+    if (keep.toString() != prev.toJson().toString()) {
+      unawaited(prefs?.set('search_refine_$_selectedSource', keep));
+    }
+    _notify();
+  }
+
+  void setSort(SearchSort sort) => setRefine(refine.copyWith(sort: sort));
+
+  void clearFilters() => setRefine(refine.cleared());
+
+  /// Shown / found for the current view, e.g. "120 of 3,400".
+  ({int shown, int total}) get resultCounts {
+    int raw(String t) => cachedResults[t]!.length;
+    return switch (_viewMode) {
+      SearchViewMode.tracks => (shown: tracks.length, total: raw('track')),
+      SearchViewMode.albums => (shown: albums.length, total: raw('album')),
+      SearchViewMode.artists => (shown: artists.length, total: raw('artist')),
+      SearchViewMode.all => (
+        shown: tracks.length + albums.length + artists.length,
+        total: raw('track') + raw('album') + raw('artist'),
+      ),
+    };
+  }
+
+  List<Map<String, Object?>> _refined(String type) {
+    final raw = cachedResults[type]!;
+    final r = refine;
+    if (r.isDefault || raw.isEmpty) return raw;
+    // A Soulseek folder's files change as answers arrive: the result set is
+    // part of the key, and each publish makes new lists anyway.
+    final memo = _refinedMemo[type];
+    if (memo != null &&
+        identical(memo.$1, raw) &&
+        identical(memo.$2, r) &&
+        identical(memo.$3, _soulseekResults)) {
+      return memo.$4;
+    }
+    final results = _soulseekResults;
+    final out = r.apply(raw, folderFiles: results?.filesIn);
+    _refinedMemo[type] = (raw, r, results, out);
+    return out;
+  }
+
+  /// A Soulseek folder's files that pass the file filters (what opening or
+  /// downloading the folder gives).
+  List<Map<String, Object?>> soulseekFolderFiles(Map<String, Object?> folder) {
+    final files = _soulseekResults?.filesOf(folder) ?? const [];
+    final r = _refine['soulseek'] ?? SearchRefine.none;
+    if (!r.hasFileFilters) return files;
+    return [
+      for (final f in files)
+        if (r.fileMatches(f)) f,
+    ];
+  }
+
+  /// Soulseek has no artist objects, so its switch has no Artists tab.
+  List<SearchViewMode> get viewModes => isSoulseek
+      ? const [SearchViewMode.all, SearchViewMode.albums, SearchViewMode.tracks]
+      : const [
+          SearchViewMode.all,
+          SearchViewMode.artists,
+          SearchViewMode.albums,
+          SearchViewMode.tracks,
+        ];
+
+  /// What a tab is called on this source (a Soulseek "album" is a folder).
+  String viewModeLabel(SearchViewMode mode) =>
+      isSoulseek && mode == SearchViewMode.albums ? 'Folders' : mode.label;
 
   bool _cacheIsFresh(String source, String query) {
     if (_cacheQuery[source] != query) return false;
@@ -582,6 +713,7 @@ class SearchTabController extends ChangeNotifier {
     _cancelSoulseekSearch();
     _selectedSource = src;
     unawaited(prefs?.set('search_source', src));
+    if (!viewModes.contains(_viewMode)) _viewMode = SearchViewMode.all;
 
     exitSelection();
     _searchId++;
@@ -645,6 +777,11 @@ class SearchTabController extends ChangeNotifier {
     exitSelection();
     _activeQuery = query;
     if (mode != null) _viewMode = mode;
+    if (!viewModes.contains(_viewMode)) _viewMode = SearchViewMode.all;
+    // The text filter belongs to the last search's results.
+    for (final e in _refine.entries.toList()) {
+      if (e.value.text.isNotEmpty) _refine[e.key] = e.value.copyWith(text: '');
+    }
     _localMatches = LocalMatches.empty;
     _localExpanded = searcher == null; // collapsed by default when remote runs
     _searchingLocal = true;
@@ -867,7 +1004,7 @@ class SearchTabController extends ChangeNotifier {
     }
     if (item['source'] == 'soulseek') {
       // A peer folder's files came with the search: nothing to fetch.
-      _nodeCache[nid] = _soulseekResults?.filesOf(item) ?? const [];
+      _nodeCache[nid] = soulseekFolderFiles(item);
       _notify();
       return;
     }
@@ -1203,6 +1340,17 @@ class SearchTabController extends ChangeNotifier {
     if (done != null && !done.isCompleted) done.complete();
   }
 
+  /// True while Soulseek answers are still arriving.
+  bool get soulseekSearching => _soulseekDone != null;
+
+  /// Keep what has arrived and stop listening for more answers.
+  void stopSoulseekSearch() {
+    final done = _soulseekDone;
+    if (done == null) return;
+    unawaited(_soulseekSub?.cancel());
+    if (!done.isCompleted) done.complete();
+  }
+
   /// Peer responses stream in for the search window; the page redraws at
   /// most a few times a second while they do, and the progress card counts
   /// them. Every gate (VPN, notifications, cool-down) is the session's.
@@ -1275,6 +1423,7 @@ class SearchTabController extends ChangeNotifier {
     await done.future;
     if (_disposed || _searchId != id) return;
     _soulseekSub = null;
+    _soulseekDone = null;
     _soulseekPublish?.cancel();
     publish();
     _remotePending = false;
@@ -1295,7 +1444,7 @@ class SearchTabController extends ChangeNotifier {
     try {
       for (final record in records) {
         final files = record['media_type'] == 'album'
-            ? (_soulseekResults?.filesOf(record) ?? const [])
+            ? soulseekFolderFiles(record)
             : [record];
         for (final f in files) {
           final file = f['slsk_file'];

@@ -20,6 +20,7 @@ import 'new_releases.dart';
 import 'search_cards.dart';
 import 'search_controller.dart';
 import 'search_history.dart';
+import 'search_toolbar.dart';
 import '../soulseek/soulseek_chat_ui.dart';
 import '../soulseek/soulseek_session.dart';
 
@@ -279,21 +280,15 @@ class _SearchScreenState extends State<SearchScreen> {
                   if (ctrl.remoteEnabled)
                     Padding(
                       padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
-                      child: Row(
-                        children: [
-                          SourceSegmentedBar(
-                            sources: ctrl.switchSources,
-                            selected: ctrl.selectedSource,
-                            onChanged: (s) => unawaited(ctrl.setSource(s)),
-                          ),
-                          const SizedBox(width: 8),
-                          ConnectionSignal(state: ctrl.signal),
-                        ],
-                      ),
+                      child: SearchToolbar(ctrl: ctrl),
                     ),
                   GlassSearchBar(
                     controller: _queryController,
-                    hintText: 'Artist, album or track…',
+                    hintText: !ctrl.remoteEnabled
+                        ? 'Search your library…'
+                        : ctrl.isSoulseek
+                        ? 'Search Soulseek: artist, album, file…'
+                        : 'Artist, album or track…',
                     loading: ctrl.remotePending,
                     textInputAction: TextInputAction.search,
                     grouped: true,
@@ -315,7 +310,11 @@ class _SearchScreenState extends State<SearchScreen> {
                                 onDownload: _downloadSelection,
                               )
                             : _SearchModeBar(
-                                key: const ValueKey('mode_bar'),
+                                key: ValueKey(
+                                  'mode_bar_${ctrl.viewModes.length}',
+                                ),
+                                modes: ctrl.viewModes,
+                                labelFor: ctrl.viewModeLabel,
                                 selected: ctrl.viewMode,
                                 unifiedPills: widget.unifiedPills,
                                 onSelect: ctrl.setViewMode,
@@ -362,6 +361,12 @@ class _SearchScreenState extends State<SearchScreen> {
                                   SearchOverlayCard(
                                     status: ctrl.searchProgressStatus,
                                     detail: ctrl.searchProgressDetail,
+                                    // Soulseek answers trickle in for a
+                                    // while: keep what came and stop.
+                                    onCancel: ctrl.soulseekSearching
+                                        ? ctrl.stopSoulseekSearch
+                                        : null,
+                                    cancelLabel: 'Stop',
                                   ),
                                 if (ctrl.previewCardVisible)
                                   SearchOverlayCard(
@@ -557,6 +562,16 @@ class _SearchScreenState extends State<SearchScreen> {
       return;
     }
 
+    if (ctrl.filteredToNothing) {
+      out.add(
+        FilteredEmptyState(
+          total: ctrl.resultCounts.total,
+          onClear: ctrl.clearFilters,
+        ),
+      );
+      return;
+    }
+
     final hero = ctrl.heroResult;
     if (hero != null) {
       final mType = '${hero['media_type'] ?? 'track'}';
@@ -590,6 +605,7 @@ class _SearchScreenState extends State<SearchScreen> {
     if (ctrl.albums.isNotEmpty) {
       out.add(
         UnifiedAlbumShelf(
+          title: ctrl.isSoulseek ? 'Folders' : 'Albums & EPs',
           albums: ctrl.albums,
           totalCount: ctrl.albums.length,
           onSeeAll: () => ctrl.setViewMode(SearchViewMode.albums),
@@ -622,6 +638,15 @@ class _SearchScreenState extends State<SearchScreen> {
     required bool hasLocal,
   }) {
     final rows = ctrl.currentPageRows();
+    if (rows.isEmpty && ctrl.resultCounts.total > 0) {
+      out.add(
+        FilteredEmptyState(
+          total: ctrl.resultCounts.total,
+          onClear: ctrl.clearFilters,
+        ),
+      );
+      return;
+    }
     if (rows.isEmpty) {
       if (ctrl.remoteError == null && !ctrl.searchingLocal) {
         out.add(
@@ -681,8 +706,7 @@ class _SearchScreenState extends State<SearchScreen> {
       onLongPress: () => ctrl.enterSelection(item),
       onDownload: () => _downloadOne(item),
       onUser: switch ((ctrl.soulseek, item['source'], item['username'])) {
-        (final SoulseekSession s, 'soulseek', final String user)
-            when mType == 'album' =>
+        (final SoulseekSession s, 'soulseek', final String user) =>
           () => unawaited(showSoulseekUserSheet(context, s, user)),
         _ => null,
       },
@@ -997,11 +1021,15 @@ Future<String?> showRecentSearchesSheet(
 class _SearchModeBar extends StatelessWidget {
   const _SearchModeBar({
     super.key,
+    required this.modes,
+    required this.labelFor,
     required this.selected,
     required this.unifiedPills,
     required this.onSelect,
   });
 
+  final List<SearchViewMode> modes;
+  final String Function(SearchViewMode) labelFor;
   final SearchViewMode selected;
   final bool unifiedPills;
   final ValueChanged<SearchViewMode> onSelect;
@@ -1028,15 +1056,10 @@ class _SearchModeBar extends StatelessWidget {
     final palette = CategoryPalette.of(context);
     return SlidingSegmented<SearchViewMode>(
       segments: [
-        for (final mode in const [
-          SearchViewMode.all,
-          SearchViewMode.artists,
-          SearchViewMode.albums,
-          SearchViewMode.tracks,
-        ])
+        for (final mode in modes)
           Segment(
             value: mode,
-            label: mode.label,
+            label: labelFor(mode),
             color: _accentFor(mode, primary, palette),
           ),
       ],

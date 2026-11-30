@@ -7,7 +7,8 @@ import 'local_search.dart';
 import 'search_controller.dart';
 
 /// UI building blocks for `SearchScreen` (`StreamripApp/ui/views/search.py`):
-/// source segmented pill, 4-bar connection signal, floating search/preview
+/// 4-bar connection signal (the source picker, sort and filters are in
+/// search_toolbar.dart), floating search/preview
 /// status cards, skeleton rows, unified hero/album/artist cards, expandable
 /// result rows, selection bar, pagination bar, and credentials/error banners.
 
@@ -63,72 +64,6 @@ class ConnectionSignal extends StatelessWidget {
   }
 }
 
-/// Compact segmented source selector (`_source_bar`): Qobuz / Deezer, plus
-/// Soulseek once it is turned on.
-class SourceSegmentedBar extends StatelessWidget {
-  const SourceSegmentedBar({
-    super.key,
-    required this.selected,
-    required this.onChanged,
-    this.sources = const ['qobuz', 'deezer'],
-  });
-
-  final String selected;
-  final ValueChanged<String> onChanged;
-  final List<String> sources;
-
-  @override
-  Widget build(BuildContext context) {
-    final items = [for (final s in sources) (s, sourceDisplayName(s))];
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 160),
-      curve: Curves.easeOut,
-      width: 92.0 * items.length,
-      height: 36,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: Tokens.surface2,
-        borderRadius: BorderRadius.circular(Tokens.radiusPill),
-        border: Border.all(color: Tokens.borderSubtle),
-      ),
-      child: Row(
-        children: [
-          for (final (key, label) in items)
-            Expanded(
-              child: GestureDetector(
-                onTap: () => onChanged(key),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  curve: Curves.easeOut,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: selected == key
-                        ? sourceColor(key).withValues(alpha: 0.2)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(Tokens.radiusPill),
-                    border: selected == key
-                        ? Border.all(
-                            color: sourceColor(key).withValues(alpha: 0.5),
-                          )
-                        : null,
-                  ),
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      color: selected == key ? sourceColor(key) : Tokens.dim,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 /// Floating progress card overlaid at the top of the results area (used for
 /// both search progress and stream preview progress).
 class SearchOverlayCard extends StatelessWidget {
@@ -137,11 +72,15 @@ class SearchOverlayCard extends StatelessWidget {
     required this.status,
     required this.detail,
     this.onCancel,
+    this.cancelLabel,
   });
 
   final String status;
   final String detail;
   final VoidCallback? onCancel;
+
+  /// A text button ("Stop") instead of the close icon.
+  final String? cancelLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -192,7 +131,20 @@ class SearchOverlayCard extends StatelessWidget {
               ],
             ),
           ),
-          if (onCancel != null)
+          if (onCancel != null && cancelLabel != null)
+            TextButton(
+              onPressed: onCancel,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 32),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Text(
+                cancelLabel!,
+                style: TextStyle(color: accent, fontWeight: FontWeight.w700),
+              ),
+            )
+          else if (onCancel != null)
             IconButton(
               icon: const Icon(Icons.close_rounded, size: 16),
               color: Tokens.dim,
@@ -856,12 +808,16 @@ class SearchSectionHeader extends StatelessWidget {
         children: [
           Icon(icon, color: accent, size: 16),
           const SizedBox(width: 6),
-          Text(
-            title,
-            style: const TextStyle(
-              color: Tokens.text,
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
+          Flexible(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Tokens.text,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
           const SizedBox(width: 6),
@@ -908,7 +864,7 @@ class SearchSectionHeader extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'See all ($count)',
+                    'See all',
                     style: TextStyle(
                       color: accent,
                       fontSize: 11,
@@ -934,8 +890,10 @@ class UnifiedAlbumShelf extends StatefulWidget {
     required this.totalCount,
     required this.onSeeAll,
     required this.onDownload,
+    this.title = 'Albums & EPs',
   });
 
+  final String title;
   final List<Map<String, Object?>> albums;
   final int totalCount;
   final VoidCallback onSeeAll;
@@ -976,7 +934,7 @@ class _UnifiedAlbumShelfState extends State<UnifiedAlbumShelf> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SearchSectionHeader(
-          title: 'Albums & EPs',
+          title: widget.title,
           count: widget.totalCount,
           icon: CategoryIcons.album,
           onSeeAll: widget.onSeeAll,
