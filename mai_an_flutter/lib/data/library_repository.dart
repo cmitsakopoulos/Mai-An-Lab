@@ -11,6 +11,7 @@ import '../player/dsp.dart';
 import '../stations/station.dart';
 import 'assistant_queries.dart';
 import 'browse_queries.dart';
+import 'companion_log.dart';
 import '../sync/companion_client.dart' show FeatureRow;
 import 'feature_store.dart';
 import 'graph_build.dart';
@@ -109,10 +110,15 @@ class LibraryRepository {
     String path, {
     bool writable = false,
   }) async {
-    final db = await DbWorker.open(path, readOnly: !writable);
+    final db = await DbWorker.open(
+      path,
+      readOnly: !writable,
+      watch: writable ? 'companion_' : null,
+    );
     if (writable) {
       try {
         await db.run(migrateLibrary);
+        await db.run(installCompanionLog);
       } catch (_) {
         await db.close();
         rethrow;
@@ -166,6 +172,22 @@ class LibraryRepository {
       for (final r in db.select(sql, args)) [...r.values],
     ],
   );
+
+  /// The Mac companion's change log grew (companion_log.dart): something
+  /// it copies changed. Once per write.
+  Stream<void> get companionChanges => _db.changed;
+
+  /// `{epoch, seq}` of the change log.
+  Future<Map<String, Object?>> companionLogState() =>
+      _db.run(companionLogStateJob);
+
+  /// The rows after [from] (see [companionDeltaJob]).
+  Future<Map<String, Object?>> companionDelta(String epoch, int from) =>
+      _db.run(companionDeltaJob(epoch, from));
+
+  /// The Mac holds [epoch] up to [seq]: prune.
+  Future<void> companionAck(String epoch, int seq) =>
+      _write(companionAckJob(epoch, seq));
 
   Future<void> _write(void Function(Database) job) {
     if (!writable) throw StateError('library opened read-only');

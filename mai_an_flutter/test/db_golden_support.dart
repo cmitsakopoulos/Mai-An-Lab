@@ -38,34 +38,47 @@ List<List<Object?>> dbRows(ResultSet rs) => [
 
 String _collapse(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
 
-/// The export's `dump`.
+/// The Mac companion's change log (lib/data/companion_log.dart): the
+/// port's own tables, triggers and index, outside the schema Python makes.
+bool _companionLog(String name) =>
+    name.startsWith('companion_') ||
+    name.startsWith('trg_cc_') ||
+    name.startsWith('idx_cc_');
+
+/// The export's `dump`, without [_companionLog]'s objects.
 Map<String, Object?> dumpDb(Database db) {
   final master = [
     for (final r in db.select(
       'SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name',
     ))
-      [
-        r['type'],
-        r['name'],
-        r['tbl_name'],
-        r['sql'] == null ? null : _collapse(r['sql'] as String),
-      ],
+      if (!_companionLog(r['name'] as String) &&
+          !_companionLog(r['tbl_name'] as String))
+        [
+          r['type'],
+          r['name'],
+          r['tbl_name'],
+          r['sql'] == null ? null : _collapse(r['sql'] as String),
+        ],
   ];
   final tables = <String, Object?>{};
   for (final t in db.select(
     "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
   )) {
     final name = t['name'] as String;
-    if (name.startsWith('fts_search_')) continue;
+    if (name.startsWith('fts_search_') || _companionLog(name)) continue;
     final cols = [
       for (final c in db.select('PRAGMA table_info("$name")')) c['name'],
     ];
     final fts = name == 'fts_search';
+    // sqlite_sequence numbered without the log's row, which may come
+    // before the tracks' one.
+    final sql = name == 'sqlite_sequence'
+        ? 'SELECT ROW_NUMBER() OVER (ORDER BY rowid), * FROM sqlite_sequence '
+              "WHERE name NOT LIKE 'companion\\_%' ESCAPE '\\' ORDER BY 1"
+        : 'SELECT ${fts ? '' : 'rowid, '}* FROM "$name" ORDER BY 1';
     tables[name] = {
       'columns': ['rowid', ...cols],
-      'rows': dbRows(
-        db.select('SELECT ${fts ? '' : 'rowid, '}* FROM "$name" ORDER BY 1'),
-      ),
+      'rows': dbRows(db.select(sql)),
     };
   }
   return {

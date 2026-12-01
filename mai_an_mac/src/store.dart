@@ -226,7 +226,7 @@ class Store {
 
 /// Each entry takes the schema from version i to i + 1. Never edit one that
 /// has shipped: add another.
-final List<void Function(Database)> _migrations = [_v1];
+final List<void Function(Database)> _migrations = [_v1, _v2];
 
 void _v1(Database db) {
   db.execute('''
@@ -301,5 +301,22 @@ void _v1(Database db) {
       path TEXT NOT NULL,
       PRIMARY KEY (playlist, pos)
     ) WITHOUT ROWID;
+  ''');
+}
+
+/// Step 6c: the phone's play history, copied row by row. `id` is the
+/// phone's `playback_history` rowid; the natural key keeps a row that
+/// comes back under another id (after a resync) from counting twice.
+void _v2(Database db) {
+  db.execute('''
+    CREATE TABLE plays (
+      id INTEGER PRIMARY KEY,
+      path TEXT NOT NULL,
+      at REAL NOT NULL,
+      event TEXT NOT NULL,
+      seconds REAL,
+      UNIQUE (path, at, event)
+    );
+    CREATE INDEX plays_at ON plays (at);
   ''');
 }

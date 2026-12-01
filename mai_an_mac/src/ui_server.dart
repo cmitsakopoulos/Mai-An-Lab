@@ -595,16 +595,24 @@ class UiServer {
     var closed = false;
     unawaited(r.done.then((_) => closed = true, onError: (_) => closed = true));
     Timer? debounce;
-    Future<void> push() async {
-      if (closed) return;
-      try {
-        r.write('data: ${jsonEncode(await server.snapshot())}\n\n');
-        await r.flush();
-      } catch (e) {
-        log?.call('Event stream ended: $e');
-        closed = true;
-      }
-    }
+    // One write at a time: a write while a flush is pending throws ("StreamSink
+    // is bound to a stream") and ended the stream.
+    var chain = Future<void>.value();
+    Future<void> send(Future<String> Function() text) =>
+        chain = chain.then((_) async {
+          if (closed) return;
+          try {
+            final t = await text();
+            if (closed) return;
+            r.write(t);
+            await r.flush();
+          } catch (e) {
+            log?.call('Event stream ended: $e');
+            closed = true;
+          }
+        });
+    Future<void> push() =>
+        send(() async => 'data: ${jsonEncode(await server.snapshot())}\n\n');
 
     final sub = server.changes.stream.listen((_) {
       // Coalesce bursts (an offload fires several changes a second).
@@ -613,14 +621,10 @@ class UiServer {
         push();
       });
     });
-    final keepAlive = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (closed) return;
-      try {
-        r.write(': ping\n\n');
-      } catch (_) {
-        closed = true;
-      }
-    });
+    final keepAlive = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => send(() async => ': ping\n\n'),
+    );
     await push();
     while (!closed) {
       await Future<void>.delayed(const Duration(milliseconds: 500));

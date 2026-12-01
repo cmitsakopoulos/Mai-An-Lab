@@ -1,5 +1,7 @@
 import 'package:sqlite3/sqlite3.dart';
 
+import 'companion_log.dart';
+
 /// Settings → Database Management's three buttons, as main.py runs them:
 /// foreign keys off, the deletes in one transaction, keys back on, then
 /// VACUUM (whose failure is ignored). Tables Python guards with a bare
@@ -87,4 +89,7 @@ void _maintain(
   } on SqliteException {
     // Python ignores it too.
   }
+  // VACUUM renumbers playback_history's rowids, the play keys of the Mac
+  // companion's log: it resyncs in full.
+  renewCompanionEpoch(db);
 }

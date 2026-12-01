@@ -7,15 +7,22 @@ Status (2026-12-01):
 - **Done:** 6a (the Mac store), committed. 96 Mac tests pass. It is
   installed, and the real Mac's files are migrated: 1,226 tracks, with the
   pairing token kept. The JSON files are now `*.imported`.
+- **Done, not committed:** 6b (the phone change log) and 6c (deltas on
+  the wire). 97 Mac tests pass; the phone's targeted tests pass, including
+  a run against the real Mac program (an artist rename reaches it in under
+  1 s; a Mac that was down catches up; a wipe resyncs).
 - **Next:**
-  1. Confirm the Pixel connects to the migrated Companion without
-     re-pairing (it hadn't checked in at handoff).
-  2. Then 6b with 6c.
+  1. Check 6b/6c on the real Pixel: install the new Companion and phone
+     build, rename an artist on the phone, watch the Mac.
+  2. Confirm the Pixel reconnects to the migrated Companion without
+     re-pairing. On 2026-12-01 at 16:15 the phone wasn't on Wi-Fi or adb.
+     The log shows the background-reconnect build was installed at 14:34.
+  3. Then play history on the Mac, and listening stats.
 - **Open:**
-  - The phone build with the background-reconnect fix is offered by the
-    Companion but not yet installed. Don't `adb install` while the user is
-    listening, because it stops playback.
   - Which phone settings the Mac gets first (6e). Ask the user.
+  - The full phone suite also fails `settings_search_test`,
+    `download_dock_test` (UI text lookups) and `scan_real_test` (the real
+    music folder now holds 456 files, the golden 454). None touch sync.
 
 This is the handoff to a fresh agent. Read it, then `COMPANION_V2_PLAN.md`:
 6c extends v2's snapshot and ops protocol.
@@ -293,6 +300,35 @@ Decided with the user (2026-12-01):
 - **Check first:** how `library_schema.dart` recreates triggers on
   migration, and whether any table is rebuilt with `INSERT … SELECT`.
 
+**As built (6b):**
+- `lib/data/companion_log.dart`. `installCompanionLog` runs in
+  `LibraryRepository.open` (writable) after `migrateLibrary`, not inside
+  it, so the Python-parity goldens stay as they are
+  (`test/db_golden_support.dart` leaves the log's objects out of the dump).
+- Tables `companion_changes (seq AUTOINCREMENT, kind, key, UNIQUE(kind,
+  key))` and `companion_meta` (`epoch`, `pruned`). Index
+  `idx_cc_pt_path` on `playlist_tracks(track_path)`.
+- Kinds are only `track` (path), `playlist` (id) and `play`
+  (`playback_history` rowid). An album or artist edit logs every track it
+  touches, because the Mac's rows carry the names. A track coming or going
+  also logs the playlists that hold it.
+- Triggers (`trg_cc_*`) are dropped and recreated on every open. They log
+  with DELETE then INSERT, never INSERT OR REPLACE: inside a trigger the
+  outer statement's conflict clause wins, and the scanner's
+  `INSERT OR IGNORE` would leave a re-edited key at an old, acked seq.
+  Update triggers have `WHEN OLD.x IS NOT NEW.x`, and analysis columns
+  (bpm, energy, …) aren't watched.
+- New epoch: a fresh file, `importState` (a restore), `_maintain` (clear
+  or wipe, whose VACUUM renumbers history rowids), or more than 50k rows.
+  Pruning records `pruned`; a Mac behind it resyncs (no epoch change, so a
+  second Mac doesn't disturb the first).
+- No table is rebuilt with `INSERT … SELECT` in a way that matters:
+  `_migratePartitions` rebuilds `track_partitions` only, and
+  `_migratePca` only nulls `pca_coords`.
+- `DbWorker.open(watch: 'companion_')` reports writes to those tables
+  (SQLite's update hook) as `changed` once per job;
+  `LibraryRepository.companionChanges` exposes it.
+
 ### 6c. Deltas on the wire
 
 - The Mac's ping reply adds `library: {epoch, seq, delta: 1}`. Old Macs lack
@@ -306,6 +342,28 @@ Decided with the user (2026-12-01):
   `ack {seq}`. A gap (`from` past the Mac's `seq`) or another epoch gets a
   `resync`, and the phone sends a full snapshot, written as rows.
 - The snapshot endpoints stay for old phones.
+
+**As built (6c):**
+- Deltas go over REST only (`POST /api/v1/library/delta`, gzip), not the
+  live link. The reply is the ack, and on the LAN it is as fast. The phone
+  sends one 300 ms after the last local change (`_libraryChanged` →
+  `_poke('library')`) whenever it is connected to a Mac that takes them,
+  and on each heartbeat.
+- The Mac's ping: `library: {rev, ops, delta: 1, epoch, seq}`.
+- The phone (`_sendChanges` in `sync_manager.dart`): a Mac at another epoch
+  gets `snapshot(withLog: true)` (the usual snapshot plus `epoch`, `seq` and
+  every play), then deltas of 500 keys, each acked and pruned before the
+  next. A delta holds each key's current state:
+  `upserts: {tracks, playlists, plays}` and `deletes: {tracks, playlists}`.
+- The Mac (`LibraryLink.applyDelta`): another epoch, or `from` past its
+  `seq`, answers `{resync: true}`. Otherwise it applies the delta in one
+  transaction and answers `{seq}`. A page sent twice is harmless.
+- The Mac store's `_v2` adds `plays` (id = the phone's rowid, unique on
+  path, at and event). The page state's `library` now has `delta`, `seq`
+  and `plays`. Playlists are listed by name (deltas carry no order).
+- Tests: `test/companion_log_test.dart` (11), the `deltas (6c)` group in
+  the Mac's `connected_test.dart`, and the `6c:` test in
+  `companion_v3_live_test.dart` (the real Mac program).
 - **Done when:**
   - a rename on the phone shows up on the Mac in under 1 s, including an
     artist rename, which today's fingerprint misses;
@@ -408,11 +466,11 @@ Decided with the user (2026-12-01):
 - **Mac app:** `mai_an_mac/tool/make_app.sh --install` rebuilds and restarts
   the installed Companion. Pairing survives.
 - **Checks:**
-  - Mac: `dart analyze && dart test` in `mai_an_mac` (96 tests after 6a).
+  - Mac: `dart analyze && dart test` in `mai_an_mac` (97 tests after 6c).
   - Phone: `flutter analyze` and the targeted tests (`companion_v2`,
     `mac_companion_interop`, `sync_manager`, `browse_controller`, `playlists`,
     `library_controller`, `companion_v3_live`, `now_share`, `queue_share`,
-    `dsp_offload`).
+    `dsp_offload`, `companion_log`, `db_schema`, `scan`, `state_export`).
 - **Formatting:** don't let `dart format` touch files you didn't change. It
   reformatted `test/updates_test.dart` once, and that was reverted.
 

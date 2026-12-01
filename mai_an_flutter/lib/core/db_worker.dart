@@ -34,15 +34,24 @@ class DbWorker {
   final ReceivePort _responses;
   final Map<int, Completer<Object?>> _pending = {};
   final Completer<void> _exited = Completer();
+  final _changed = StreamController<void>.broadcast(sync: false);
+
+  /// A job wrote to a table whose name starts with [open]'s `watch` (once
+  /// per job).
+  Stream<void> get changed => _changed.stream;
   int _nextId = 0;
   bool _closed = false;
 
-  static Future<DbWorker> open(String path, {bool readOnly = true}) async {
+  static Future<DbWorker> open(
+    String path, {
+    bool readOnly = true,
+    String? watch,
+  }) async {
     final init = ReceivePort();
     final responses = ReceivePort();
     final isolate = await Isolate.spawn(
       _workerMain,
-      (init.sendPort, responses.sendPort, path, readOnly),
+      (init.sendPort, responses.sendPort, path, readOnly, watch),
       debugName: 'db-worker',
       // A null on `responses` means the isolate died; pending jobs fail.
       onExit: responses.sendPort,
@@ -81,6 +90,11 @@ class DbWorker {
       _failAll('worker isolate exited');
       _responses.close();
       if (!_exited.isCompleted) _exited.complete();
+      unawaited(_changed.close());
+      return;
+    }
+    if (message == _changedMessage) {
+      _changed.add(null);
       return;
     }
     final (id, ok, payload) = message as (int, bool, Object?);
@@ -96,8 +110,10 @@ class DbWorker {
     _pending.clear();
   }
 
-  static void _workerMain((SendPort, SendPort, String, bool) args) {
-    final (init, out, path, readOnly) = args;
+  static const _changedMessage = 'changed';
+
+  static void _workerMain((SendPort, SendPort, String, bool, String?) args) {
+    final (init, out, path, readOnly, watch) = args;
     final Database db;
     try {
       db = sqlite3.open(
@@ -109,6 +125,12 @@ class DbWorker {
       return;
     }
     final commands = ReceivePort();
+    var dirty = false;
+    if (watch != null) {
+      db.updatesSync.listen((u) {
+        if (u.tableName.startsWith(watch)) dirty = true;
+      });
+    }
     init.send(commands.sendPort);
     commands.listen((message) {
       if (message == null) {
@@ -125,6 +147,10 @@ class DbWorker {
         // str() of Python's sqlite3 errors gives it: the screens show it.
         final text = e is SqliteException ? e.message : '$e';
         out.send((id, false, (text, '$st')));
+      }
+      if (dirty) {
+        dirty = false;
+        out.send(_changedMessage);
       }
     });
   }

@@ -353,8 +353,9 @@ void main() {
       final again = LibraryLink(MaiAnHome('${tmp.path}/h'));
       expect(again.rev, 'r2');
       expect(again.catalogue['/m/a.flac']?['a'], 'Anastasia');
-      expect(again.playlists.map((p) => p['name']), ['Road trip', 'Calm']);
-      expect(again.playlists.first['paths'], [
+      // By name, as the phone lists them (deltas don't carry an order).
+      expect(again.playlists.map((p) => p['name']), ['Calm', 'Road trip']);
+      expect(again.playlists.last['paths'], [
         '/m/b.flac',
         '/m/a.flac',
         '/m/a.flac',

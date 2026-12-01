@@ -223,7 +223,15 @@ void main() {
         );
         await c.pair('4821');
         var ping = await c.ping();
-        expect(ping['library'], {'rev': '', 'ops': 0});
+        // The v2 path (an old phone: snapshots by revision); the delta
+        // keys are for phones with a change log.
+        expect(ping['library'], {
+          'rev': '',
+          'ops': 0,
+          'delta': 1,
+          'epoch': '',
+          'seq': 0,
+        });
         expect(ping['health_every'], 300);
 
         await c.postHealth(await lib.health());
@@ -264,7 +272,13 @@ void main() {
         expect(evening['count'], 1);
         expect(evening['waiting'], 0);
         ping = await c.ping();
-        expect(ping['library'], {'rev': await lib.rev(), 'ops': 0});
+        expect(ping['library'], {
+          'rev': await lib.rev(),
+          'ops': 0,
+          'delta': 1,
+          'epoch': '',
+          'seq': 0,
+        });
       },
       skip: canRun ? false : 'needs ../mai_an_mac',
       timeout: const Timeout(Duration(minutes: 2)),

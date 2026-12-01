@@ -643,6 +643,8 @@ class CompanionServer {
           return await _health(req);
         case 'POST /api/v1/library/snapshot':
           return await _librarySnapshot(req);
+        case 'POST /api/v1/library/delta':
+          return await _libraryDelta(req);
         case 'GET /api/v1/library/ops':
           return await _libraryOps(req);
         case 'POST /api/v1/library/ops/ack':
@@ -792,7 +794,16 @@ class CompanionServer {
       // Companion v2: what the Mac knows of the phone's playlists (the
       // phone sends a snapshot when its own revision differs) and how many
       // edits made here wait for it; how often to report its health.
-      if (ok) 'library': {'rev': library.rev, 'ops': library.pending.length},
+      // Step 6c: `delta` says the phone may send its change log's rows
+      // instead of snapshots, from `seq` of `epoch`.
+      if (ok)
+        'library': {
+          'rev': library.rev,
+          'ops': library.pending.length,
+          'delta': 1,
+          'epoch': library.epoch,
+          'seq': library.seq,
+        },
       if (ok) 'health_every': 300,
       // Companion v3: the phone may open the live link (GET /api/v1/live).
       if (ok) 'live': LiveLink.version,
@@ -1483,6 +1494,25 @@ class CompanionServer {
     }
     _changed();
     await _json(req, {'status': 'ok', 'rev': library.rev});
+  }
+
+  /// Step 6c: rows from the phone's change log. Answers `{seq}`, or
+  /// `{resync: true}` when only a full snapshot will do.
+  Future<void> _libraryDelta(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final who = _deviceOf(req);
+    final remote = req.connectionInfo?.remoteAddress.address;
+    final body = await _readBigJson(req);
+    if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
+    final Map<String, Object?> r;
+    try {
+      r = library.applyDelta(body, device: who);
+    } on FormatException catch (e) {
+      return _json(req, {'error': e.message}, 400);
+    }
+    _seen(who, remote, req);
+    if (r['resync'] != true) _changed();
+    await _json(req, {'status': 'ok', ...r});
   }
 
   Future<void> _libraryOps(HttpRequest req) async {

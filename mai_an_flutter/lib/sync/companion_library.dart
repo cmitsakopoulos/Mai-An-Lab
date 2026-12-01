@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:maian_native/maian_native.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import '../data/companion_log.dart';
 import '../data/library_repository.dart';
 import 'companion_client.dart';
 
@@ -21,8 +23,22 @@ abstract class CompanionLibrary {
   Future<String> rev();
 
   /// `{rev, playlists: [{id, name, color, created, paths}], tracks: [{p, t,
-  /// a, al, d, f}]}`.
-  Future<Map<String, Object?>> snapshot();
+  /// a, al, d, f}]}`. With [withLog], also where the change log stands
+  /// (`epoch`, `seq`) and every play (`plays`), read together, for a Mac
+  /// that takes deltas.
+  Future<Map<String, Object?>> snapshot({bool withLog = false});
+
+  /// The change log's `{epoch, seq}` (step 6b); empty without one.
+  Future<Map<String, Object?>> logState();
+
+  /// The log's rows after [from] (`companionDeltaJob`).
+  Future<Map<String, Object?>> delta(String epoch, int from);
+
+  /// The Mac holds [epoch] up to [seq]: the log can drop those rows.
+  Future<void> acked(String epoch, int seq);
+
+  /// Something the Mac copies changed here.
+  Stream<void> get changes;
 
   /// Apply the Mac's edits in order; one result per edit: `{id, ok,
   /// error?}`.
@@ -85,10 +101,53 @@ class RepoCompanionLibrary implements CompanionLibrary {
   }
 
   @override
-  Future<Map<String, Object?>> snapshot() async {
-    final repo = repository();
+  Future<Map<String, Object?>> snapshot({bool withLog = false}) async {
+    final repo = _follow();
     if (repo == null) throw StateError('The library is not open');
-    return repo.read(librarySnapshotJob);
+    return repo.read(withLog ? librarySnapshotWithLogJob : librarySnapshotJob);
+  }
+
+  @override
+  Future<Map<String, Object?>> logState() async {
+    final repo = _follow();
+    if (repo == null || !repo.writable) return const {};
+    return repo.companionLogState();
+  }
+
+  @override
+  Future<Map<String, Object?>> delta(String epoch, int from) async {
+    final repo = _follow();
+    if (repo == null) throw StateError('The library is not open');
+    return repo.companionDelta(epoch, from);
+  }
+
+  @override
+  Future<void> acked(String epoch, int seq) async {
+    final repo = _follow();
+    if (repo == null || !repo.writable) return;
+    await repo.companionAck(epoch, seq);
+  }
+
+  final _changes = StreamController<void>.broadcast();
+  LibraryRepository? _followed;
+  StreamSubscription<void>? _sub;
+
+  @override
+  Stream<void> get changes {
+    _follow();
+    return _changes.stream;
+  }
+
+  /// The library reopens (a restore swaps the file): listen to the one
+  /// open now.
+  LibraryRepository? _follow() {
+    final repo = repository();
+    if (!identical(repo, _followed)) {
+      _followed = repo;
+      unawaited(_sub?.cancel());
+      _sub = repo?.companionChanges.listen((_) => _changes.add(null));
+    }
+    return repo;
   }
 
   @override
@@ -299,24 +358,22 @@ Map<String, Object?> librarySnapshotJob(Database db) {
     ],
     'tracks': [
       for (final r in db.select(
-        'SELECT t.path AS p, t.title AS t, ar.name AS a, al.title AS al, '
-        't.duration AS d, t.format AS f FROM tracks t '
-        'JOIN albums al ON al.id = t.album_id '
-        'JOIN artists ar ON ar.id = al.artist_id '
+        '$companionTrackSelect '
         'ORDER BY ar.name COLLATE NOCASE, al.title COLLATE NOCASE, '
         't.track_num, t.title',
       ))
-        {
-          'p': r['p'],
-          't': r['t'] ?? '',
-          'a': r['a'] ?? '',
-          'al': r['al'] ?? '',
-          'd': ((r['d'] as num?) ?? 0).round(),
-          'f': r['f'] ?? '',
-        },
+        companionTrackRow(r),
     ],
   };
 }
+
+/// [librarySnapshotJob] plus the change log's `epoch` and `seq` and every
+/// play, in one read so they agree.
+Map<String, Object?> librarySnapshotWithLogJob(Database db) => {
+  ...librarySnapshotJob(db),
+  ...companionLogStateJob(db),
+  'plays': companionAllPlays(db),
+};
 
 /// Which of [paths] are tracks in the library.
 Set<String> Function(Database) existingPathsJob(List<String> paths) => (db) {

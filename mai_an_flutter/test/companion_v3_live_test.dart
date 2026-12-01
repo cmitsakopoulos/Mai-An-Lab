@@ -469,7 +469,150 @@ void main() {
       skip: canRun ? false : 'needs ../mai_an_mac',
       timeout: const Timeout(Duration(minutes: 2)),
     );
+
+    test(
+      '6c: an artist rename on the phone reaches the Mac in under a second; '
+      'a Mac that was down catches up; a wipe resyncs',
+      () async {
+        final token = await CompanionClient(
+          '127.0.0.1',
+          port: port,
+          deviceName: 'Pixel 8',
+        ).pair('4821');
+        final host = _Host()
+          ..prefs['companion_sync_enabled'] = true
+          ..prefs['companion_paired_token'] = token;
+        final m = host.manager = CompanionSyncManager(
+          host,
+          listenerFactory: (f) => FakeListener(f, []),
+          deviceName: () async => 'Pixel 8',
+          usbPort: port,
+          liveBackoff: _fast,
+        );
+        m.companionLibrary = RepoCompanionLibrary(
+          repository: () => repo,
+          onPlaylistsChanged: () {},
+          device: () async => {'model': 'Pixel 8'},
+        );
+        await m.start();
+        Future<Map<String, Object?>> lib() async =>
+            (await _state(uiPort))['library'] as Map<String, Object?>;
+        Future<void> untilLib(
+          bool Function(Map<String, Object?>) ok, {
+          Duration within = const Duration(seconds: 5),
+        }) async {
+          final sw = Stopwatch()..start();
+          while (sw.elapsed < within) {
+            if (ok(await lib())) return;
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+          fail('the Mac never got there: ${await lib()}\n$out');
+        }
+
+        // The first share is a snapshot with the change log's position.
+        await untilLib((l) => l['delta'] == true && l['tracks'] == 1);
+
+        // Same length as before, so the old fingerprint missed it.
+        final sw = Stopwatch()..start();
+        await repo.debugExecute([
+          ("UPDATE artists SET name = 'Anx' WHERE id = 1", const []),
+        ]);
+        while (sw.elapsed < const Duration(seconds: 3)) {
+          final r = await _get(uiPort, '/api/library/search?q=anx');
+          if ((r['tracks'] as List).isNotEmpty) break;
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(sw.elapsedMilliseconds, lessThan(1000));
+        final row =
+            ((await _get(uiPort, '/api/library/search?q=anx'))['tracks']
+                        as List)
+                    .single
+                as Map;
+        expect(row['a'], 'Anx');
+
+        // A play is copied too.
+        await repo.debugExecute([
+          (
+            'INSERT INTO playback_history (track_path, played_at, event) '
+                "VALUES ('/m/a.flac', 1000, 'completed')",
+            const [],
+          ),
+        ]);
+        await untilLib((l) => l['plays'] == 1);
+
+        // The Mac goes away; edits pile up here; it comes back on the same
+        // port and home, and the heartbeat brings it up to date.
+        proc!.kill(ProcessSignal.sigkill);
+        await proc!.exitCode;
+        await _until(() => !m.isConnected, within: const Duration(seconds: 30));
+        final pid = await repo.createPlaylist('Later');
+        await repo.addTracksToPlaylist(pid, ['/m/a.flac']);
+        await repo.debugExecute([
+          ("UPDATE tracks SET title = 'Alpha 2' WHERE id = 1", const []),
+        ]);
+        out.clear();
+        proc = await Process.start('dart', [
+          'run',
+          'cli/maian.dart',
+          'serve',
+          '--no-open',
+          '--no-notify',
+          '--no-announce',
+          '--no-trust-loopback',
+          '--port',
+          '$port',
+          '--ui-port',
+          '0',
+          '--udp-port',
+          '0',
+          '--pin',
+          '4821',
+          '--home',
+          '${dir.path}/mac',
+          '--receive-dir',
+          '${dir.path}/recv',
+        ], workingDirectory: '../mai_an_mac');
+        proc!.stdout.transform(utf8.decoder).listen(out.write);
+        proc!.stderr.transform(utf8.decoder).listen(out.write);
+        await _until(
+          () => out.toString().contains('Waiting for the phone'),
+          within: const Duration(seconds: 60),
+          reason: 'maian did not restart:\n$out',
+        );
+        uiPort = int.parse(File('${dir.path}/mac/ui.port').readAsStringSync());
+        await m.stop();
+        await m.start();
+        await untilLib(
+          (l) => (l['playlists'] as List).any((p) => p['name'] == 'Later'),
+          within: const Duration(seconds: 20),
+        );
+        final later = await _get(uiPort, '/api/library/search?q=alpha');
+        expect((later['tracks'] as List).single['t'], 'Alpha 2');
+        expect((await lib())['plays'], 1);
+
+        // A wipe starts a new epoch: the Mac's copy is rebuilt from a
+        // snapshot (empty now, its plays gone with it).
+        await repo.wipeDatabase();
+        await untilLib((l) => l['tracks'] == 0 && l['plays'] == 0);
+
+        await m.stop();
+        m.dispose();
+      },
+      skip: canRun ? false : 'needs ../mai_an_mac',
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
   });
+}
+
+Future<Map<String, Object?>> _get(int uiPort, String path) async {
+  final http = HttpClient();
+  try {
+    final req = await http.getUrl(Uri.parse('http://127.0.0.1:$uiPort$path'));
+    return jsonDecode(await utf8.decodeStream(await req.close()))
+        as Map<String, Object?>;
+  } finally {
+    http.close();
+  }
 }
 
 Future<Map<String, Object?>> _state(int uiPort) async {

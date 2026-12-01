@@ -489,14 +489,26 @@ class CompanionClient {
   }
 
   /// The playlists and a slim track catalogue, gzip (about 2 MB of JSON for
-  /// 10k tracks), so the Mac can show and edit the playlists.
+  /// 10k tracks), so the Mac can show and edit the playlists. With the
+  /// change log (step 6c) it also carries `epoch`, `seq` and `plays`.
   Future<void> postLibrarySnapshot(Map<String, Object?> snapshot) async {
-    final body = gzip.encode(utf8.encode(jsonEncode(snapshot)));
+    await _postGzip('/api/v1/library/snapshot', snapshot, 'Library snapshot');
+  }
+
+  /// Step 6c: one page of the change log. The Mac answers `{seq}` (it holds
+  /// everything up to there) or `{resync: true}`.
+  Future<Map<String, Object?>> postLibraryDelta(Map<String, Object?> delta) =>
+      _postGzip('/api/v1/library/delta', delta, 'Library changes');
+
+  Future<Map<String, Object?>> _postGzip(
+    String path,
+    Map<String, Object?> json,
+    String what,
+  ) async {
+    final body = gzip.encode(utf8.encode(jsonEncode(json)));
     final http = HttpClient()..connectionTimeout = _transferConnect;
     try {
-      final req = await http.postUrl(
-        Uri.parse('$baseUrl/api/v1/library/snapshot'),
-      );
+      final req = await http.postUrl(Uri.parse('$baseUrl$path'));
       headers().forEach(req.headers.set);
       req.headers.contentType = ContentType.json;
       req.headers.set(HttpHeaders.contentEncodingHeader, 'gzip');
@@ -506,7 +518,8 @@ class CompanionClient {
         await req.close().timeout(_transferRead),
         _transferRead,
       );
-      _check(r, 'Library snapshot');
+      _check(r, what);
+      return r.json();
     } finally {
       http.close(force: true);
     }

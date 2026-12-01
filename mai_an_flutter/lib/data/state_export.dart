@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/zip_archive.dart';
+import 'companion_log.dart';
 
 /// utils/state_export.py: the state bundle, a ZIP of library.db (an online
 /// backup, consistent while the app writes), config.toml and
@@ -289,6 +290,16 @@ ImportResult importState({
         } on FileSystemException catch (e) {
           stderr.writeln('Failed to delete stale SQLite journal $stale: $e');
         }
+      }
+    }
+    // The restored file carries the change log of when it was saved: a new
+    // epoch makes the Mac companion resync instead of trusting it.
+    if (replaced.containsKey('library.db')) {
+      final db = sqlite3.open(dbPath);
+      try {
+        renewCompanionEpoch(db);
+      } finally {
+        db.close();
       }
     }
     replace('config.toml', configPath);

@@ -12,9 +12,14 @@ import 'store.dart';
 /// pulls [pending] (`GET /api/v1/library/ops`), applies each edit through
 /// its own playlist code, acks the results and sends a fresh snapshot.
 ///
+/// A phone that keeps a change log (step 6c) sends deltas instead
+/// (`POST /api/v1/library/delta`, see [applyDelta]): the rows changed since
+/// the [seq] of its [epoch] that the Mac holds. A snapshot from such a
+/// phone carries its epoch, seq and play history.
+///
 /// Kept in `companion.db`: `tracks` (searched through `tracks_fts`),
-/// `playlists` and `playlist_tracks`, `library_ops` (the edits waiting), and
-/// `meta.library` (rev, when, which phone).
+/// `playlists` and `playlist_tracks`, `plays`, `library_ops` (the edits
+/// waiting), and `meta.library` (rev, epoch, seq, when, which phone).
 class LibraryLink {
   LibraryLink(MaiAnHome home, {DateTime Function()? now})
     : _home = home,
@@ -34,7 +39,16 @@ class LibraryLink {
   /// The phone's revision of what [playlists] and [catalogue] hold.
   String rev = '';
 
-  /// When the snapshot arrived (ms), and from which phone.
+  /// Where the copy stands in the phone's change log: its epoch (empty
+  /// for a phone without one) and the last seq applied.
+  String epoch = '';
+  int seq = 0;
+
+  /// How many plays the copy holds.
+  int plays = 0;
+
+  /// When the snapshot (or the last delta) arrived (ms), and from which
+  /// phone.
   int at = 0;
   String device = '';
 
@@ -84,6 +98,8 @@ class LibraryLink {
     final m = _store.value('meta', 'library');
     if (m is Map) {
       rev = _str(m['rev']);
+      epoch = _str(m['epoch']);
+      seq = (m['seq'] as num?)?.toInt() ?? 0;
       at = (m['at'] as num?)?.toInt() ?? 0;
       device = _str(m['device']);
     }
@@ -104,7 +120,8 @@ class LibraryLink {
     }
     final byId = <int, Map<String, Object?>>{};
     for (final r in db.select(
-      'SELECT id, name, color, created FROM playlists ORDER BY pos',
+      'SELECT id, name, color, created FROM playlists '
+      'ORDER BY name COLLATE NOCASE, id',
     )) {
       final p = <String, Object?>{
         'id': r['id'],
@@ -123,6 +140,7 @@ class LibraryLink {
         r['path'] as String,
       );
     }
+    plays = db.select('SELECT COUNT(*) AS n FROM plays').first['n'] as int;
     pending.addAll(_store.list('library_ops'));
     _seq =
         (_store.value('meta', 'library_op_seq') as num?)?.toInt() ??
@@ -147,44 +165,194 @@ class LibraryLink {
   void _take(Map<String, Object?> body, {bool wipe = false}) {
     final cat = <String, Map<String, Object?>>{};
     for (final t in (body['tracks'] as List? ?? const []).take(maxTracks)) {
-      if (t is! Map) continue;
-      final p = t['p'];
-      if (p is! String || p.isEmpty) continue;
-      cat[p] = {
-        'p': p,
-        't': _str(t['t']),
-        'a': _str(t['a']),
-        'al': _str(t['al']),
-        'd': (t['d'] as num?)?.round() ?? 0,
-        'f': _str(t['f']),
-      };
+      if (_track(t) case final row?) cat[row['p'] as String] = row;
     }
     final pls = <Map<String, Object?>>[];
     for (final p in (body['playlists'] as List? ?? const []).take(
       maxPlaylists,
     )) {
-      if (p is! Map || p['id'] is! num) continue;
-      pls.add({
-        'id': (p['id'] as num).toInt(),
-        'name': _str(p['name']),
-        'color': _color(p['color']),
-        'created': (p['created'] as num?)?.toInt(),
-        'paths': [
-          for (final x in (p['paths'] as List? ?? const []))
-            if (x is String) x,
-        ],
-      });
+      if (_playlist(p) case final row?) pls.add(row);
     }
     _writeTracks(cat, wipe ? const {} : catalogue, wipe: wipe);
     _writePlaylists(pls);
     catalogue = cat;
     playlists = pls;
     rev = _str(body['rev']);
-    _store.setValue('meta', 'library', {
-      'rev': rev,
-      'at': at,
-      'device': device,
+    // A phone with a change log: where this snapshot stands in it, and its
+    // whole play history.
+    epoch = _str(body['epoch']);
+    seq = (body['seq'] as num?)?.toInt() ?? 0;
+    if (body['plays'] is List) {
+      _store.db.execute('DELETE FROM plays');
+      _writePlays(body['plays'] as List);
+    }
+    _saveMeta();
+  }
+
+  void _saveMeta() => _store.setValue('meta', 'library', {
+    'rev': rev,
+    'epoch': epoch,
+    'seq': seq,
+    'at': at,
+    'device': device,
+  });
+
+  /// Apply a delta from the phone's change log, in one transaction:
+  /// `{epoch, from, to, upserts: {tracks, playlists, plays}, deletes:
+  /// {tracks, playlists}}`. Returns `{seq}` (the phone may prune up to it),
+  /// or `{resync: true}` when the delta doesn't follow from what is here
+  /// (another epoch, or rows missing before `from`): the phone then sends
+  /// a full snapshot. Throws [FormatException] if it isn't a delta.
+  Map<String, Object?> applyDelta(
+    Map<String, Object?> body, {
+    required String device,
+  }) {
+    final e = body['epoch'], from = body['from'], to = body['to'];
+    if (e is! String || from is! num || to is! num || to < from) {
+      throw const FormatException('Not a library delta');
+    }
+    if (e.isEmpty || e != epoch || from > seq) {
+      return {'resync': true, 'epoch': epoch, 'seq': seq};
+    }
+    Map up = body['upserts'] is Map ? body['upserts'] as Map : const {};
+    Map del = body['deletes'] is Map ? body['deletes'] as Map : const {};
+    List list(Map m, String k) => m[k] is List ? m[k] as List : const [];
+
+    final cat = <String, Map<String, Object?>>{};
+    for (final t in list(up, 'tracks')) {
+      if (_track(t) case final row?) cat[row['p'] as String] = row;
+    }
+    final gone = {
+      for (final p in list(del, 'tracks'))
+        if (p is String) p,
+    }..removeAll(cat.keys);
+    final pls = {
+      for (final p in list(up, 'playlists'))
+        if (_playlist(p) case final row?) row['id'] as int: row,
+    };
+    final dropped = {
+      for (final id in list(del, 'playlists'))
+        if (id is num) id.toInt(),
+    }..removeAll(pls.keys);
+    if (catalogue.length + cat.length > maxTracks ||
+        playlists.length + pls.length > maxPlaylists) {
+      throw const FormatException('The library is too big');
+    }
+
+    _store.tx(() {
+      _writeTracks(cat, catalogue, wipe: false, only: true);
+      final del = _store.db.prepare('DELETE FROM tracks WHERE path = ?');
+      try {
+        for (final p in gone) {
+          del.execute([p]);
+        }
+      } finally {
+        del.close();
+      }
+      _upsertPlaylists(pls.values, dropped);
+      _writePlays(list(up, 'plays'));
+      seq = to.toInt() > seq ? to.toInt() : seq;
+      at = _now().millisecondsSinceEpoch;
+      this.device = device;
+      _saveMeta();
     });
+    catalogue.addAll(cat);
+    gone.forEach(catalogue.remove);
+    playlists
+      ..removeWhere(
+        (p) => pls.containsKey(p['id']) || dropped.contains(p['id']),
+      )
+      ..addAll(pls.values)
+      ..sort((a, b) {
+        final c = '${a['name']}'.toLowerCase().compareTo(
+          '${b['name']}'.toLowerCase(),
+        );
+        return c != 0 ? c : (a['id'] as int).compareTo(b['id'] as int);
+      });
+    return {'seq': seq};
+  }
+
+  /// A wire track, cleaned; null if it has no path.
+  static Map<String, Object?>? _track(Object? t) {
+    if (t is! Map) return null;
+    final p = t['p'];
+    if (p is! String || p.isEmpty) return null;
+    return {
+      'p': p,
+      't': _str(t['t']),
+      'a': _str(t['a']),
+      'al': _str(t['al']),
+      'd': (t['d'] as num?)?.round() ?? 0,
+      'f': _str(t['f']),
+    };
+  }
+
+  /// A wire playlist, cleaned; null without an id.
+  static Map<String, Object?>? _playlist(Object? p) {
+    if (p is! Map || p['id'] is! num) return null;
+    return {
+      'id': (p['id'] as num).toInt(),
+      'name': _str(p['name']),
+      'color': _color(p['color']),
+      'created': (p['created'] as num?)?.toInt(),
+      'paths': [
+        for (final x in (p['paths'] as List? ?? const []))
+          if (x is String) x,
+      ],
+    };
+  }
+
+  /// Rewrite the playlists in [now] and delete those in [dropped].
+  void _upsertPlaylists(
+    Iterable<Map<String, Object?>> now,
+    Iterable<int> dropped,
+  ) {
+    final db = _store.db;
+    final del = db.prepare('DELETE FROM playlists WHERE id = ?');
+    final pl = db.prepare(
+      'INSERT INTO playlists (id, pos, name, color, created) '
+      'VALUES (?, 0, ?, ?, ?)',
+    );
+    final row = db.prepare(
+      'INSERT INTO playlist_tracks (playlist, pos, path) VALUES (?, ?, ?)',
+    );
+    try {
+      for (final id in dropped) {
+        del.execute([id]);
+      }
+      for (final p in now) {
+        del.execute([p['id']]);
+        pl.execute([p['id'], p['name'], p['color'], p['created']]);
+        var j = 0;
+        for (final x in p['paths'] as List<String>) {
+          row.execute([p['id'], j++, x]);
+        }
+      }
+    } finally {
+      del.close();
+      pl.close();
+      row.close();
+    }
+  }
+
+  /// `{id, p, at, e, s?}` rows from the phone's play history.
+  void _writePlays(List rows) {
+    final st = _store.db.prepare(
+      'INSERT OR REPLACE INTO plays (id, path, at, event, seconds) '
+      'VALUES (?, ?, ?, ?, ?)',
+    );
+    try {
+      for (final r in rows) {
+        if (r is! Map) continue;
+        final id = r['id'], p = r['p'], t = r['at'], e = r['e'];
+        if (id is! num || p is! String || t is! num || e is! String) continue;
+        st.execute([id.toInt(), p, t.toDouble(), _str(e), r['s'] as num?]);
+      }
+    } finally {
+      st.close();
+    }
+    plays =
+        _store.db.select('SELECT COUNT(*) AS n FROM plays').first['n'] as int;
   }
 
   static const _trackFields = ['p', 't', 'a', 'al', 'd', 'f'];
@@ -193,6 +361,7 @@ class LibraryLink {
     Map<String, Map<String, Object?>> now,
     Map<String, Map<String, Object?>> was, {
     required bool wipe,
+    bool only = false,
   }) {
     final db = _store.db;
     if (wipe) db.execute('DELETE FROM tracks');
@@ -212,8 +381,11 @@ class LibraryLink {
         }
         up.execute([for (final k in _trackFields) t[k]]);
       }
-      for (final p in was.keys) {
-        if (!now.containsKey(p)) del.execute([p]);
+      // [only]: [now] is just the changed rows, not the whole catalogue.
+      if (!only) {
+        for (final p in was.keys) {
+          if (!now.containsKey(p)) del.execute([p]);
+        }
       }
     } finally {
       up.close();
@@ -509,6 +681,9 @@ class LibraryLink {
     'at': at,
     'device': device,
     'rev': rev,
+    'delta': epoch.isNotEmpty,
+    'seq': seq,
+    'plays': plays,
     'tracks': catalogue.length,
     'pending': pending.length,
     'failures': failures,

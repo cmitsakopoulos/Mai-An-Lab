@@ -228,7 +228,13 @@ void main() {
           token: token,
           headers: phone,
         );
-        expect(ping['library'], {'rev': '', 'ops': 0});
+        expect(ping['library'], {
+          'rev': '',
+          'ops': 0,
+          'delta': 1,
+          'epoch': '',
+          'seq': 0,
+        });
         final (s, err) = await call(
           'POST',
           '$base/api/v1/library/snapshot',
@@ -243,7 +249,13 @@ void main() {
           token: token,
           headers: phone,
         );
-        expect(ping['library'], {'rev': 'r1', 'ops': 0});
+        expect(ping['library'], {
+          'rev': 'r1',
+          'ops': 0,
+          'delta': 1,
+          'epoch': '',
+          'seq': 0,
+        });
         final lib = (await srv.snapshot())['library'] as Map;
         expect(lib['tracks'], 3);
         final pls = lib['playlists'] as List;
@@ -418,6 +430,141 @@ void main() {
       expect(again.pending.single['color'], '#123456');
       expect(again.cancel(again.pending.single['id'] as String), isTrue);
       expect(LibraryLink(home).pending, isEmpty);
+    });
+  });
+
+  group('deltas (6c)', () {
+    Map<String, Object?> delta(
+      int from,
+      int to, {
+      String epoch = 'e1',
+      List tracks = const [],
+      List playlists = const [],
+      List plays = const [],
+      List goneTracks = const [],
+      List gonePlaylists = const [],
+    }) => {
+      'epoch': epoch,
+      'from': from,
+      'to': to,
+      'upserts': {'tracks': tracks, 'playlists': playlists, 'plays': plays},
+      'deletes': {'tracks': goneTracks, 'playlists': gonePlaylists},
+    };
+
+    Future<Map<String, Object?>> post(String token, Map body) async {
+      final (s, j) = await call(
+        'POST',
+        '$base/api/v1/library/delta',
+        token: token,
+        headers: {...phone, 'content-encoding': 'gzip'},
+        body: gzip.encode(utf8.encode(jsonEncode(body))),
+      );
+      return {'status': s, ...j};
+    }
+
+    test('a snapshot sets the epoch; deltas follow from its seq', () async {
+      final token = await pair();
+      // No epoch yet: the phone must send a snapshot first.
+      expect((await post(token, delta(0, 1)))['resync'], true);
+      await call(
+        'POST',
+        '$base/api/v1/library/snapshot',
+        token: token,
+        headers: phone,
+        json: {
+          ...snapshotBody(),
+          'epoch': 'e1',
+          'seq': 10,
+          'plays': [
+            {'id': 1, 'p': '/m/a.flac', 'at': 5.5, 'e': 'completed', 's': 190},
+          ],
+        },
+      );
+      expect(srv.library.epoch, 'e1');
+      expect(srv.library.seq, 10);
+      expect(srv.library.plays, 1);
+
+      // An artist rename: only the changed rows travel.
+      var r = await post(
+        token,
+        delta(
+          10,
+          12,
+          tracks: [
+            {
+              'p': '/m/a.flac',
+              't': 'Alpha',
+              'a': 'Anna',
+              'al': 'One',
+              'd': 200,
+              'f': 'flac',
+            },
+          ],
+          playlists: [
+            {
+              'id': 3,
+              'name': 'Bright',
+              'paths': ['/m/a.flac'],
+            },
+          ],
+          plays: [
+            {'id': 2, 'p': '/m/a.flac', 'at': 9.0, 'e': 'skipped_early'},
+          ],
+          goneTracks: ['/m/b.flac'],
+          gonePlaylists: [2],
+        ),
+      );
+      expect(r, {'status': 'ok', 'seq': 12});
+      final lib = srv.library;
+      expect(lib.catalogue['/m/a.flac']!['a'], 'Anna');
+      expect(lib.catalogue.containsKey('/m/b.flac'), isFalse);
+      expect(
+        [for (final p in lib.playlists) p['name']],
+        ['Bright', 'Road trip'],
+      );
+      expect(lib.plays, 2);
+      expect([for (final t in lib.search('anna')) t['p']], ['/m/a.flac']);
+
+      // The same page again (a lost reply) changes nothing.
+      expect((await post(token, delta(10, 12)))['seq'], 12);
+      // A gap, or another epoch: resync.
+      expect((await post(token, delta(13, 14)))['resync'], true);
+      expect((await post(token, delta(12, 14, epoch: 'e2')))['resync'], true);
+      // Garbage is refused.
+      expect((await post(token, {'epoch': 'e1'}))['status'], 400);
+
+      // It all survives a restart.
+      final again = LibraryLink(srv.home);
+      expect(again.epoch, 'e1');
+      expect(again.seq, 12);
+      expect(again.plays, 2);
+      expect(again.catalogue['/m/a.flac']!['a'], 'Anna');
+      expect(
+        [for (final p in again.playlists) p['name']],
+        ['Bright', 'Road trip'],
+      );
+      expect(again.playlists.first['paths'], ['/m/a.flac']);
+
+      var (_, ping) = await call(
+        'GET',
+        '$base/api/v1/ping',
+        token: token,
+        headers: phone,
+      );
+      expect((ping['library'] as Map)['seq'], 12);
+
+      // A resync snapshot replaces the play history.
+      await call(
+        'POST',
+        '$base/api/v1/library/snapshot',
+        token: token,
+        headers: phone,
+        json: {...snapshotBody(), 'epoch': 'e2', 'seq': 3, 'plays': []},
+      );
+      expect(srv.library.plays, 0);
+      expect(srv.library.seq, 3);
+      r = await post(token, delta(3, 4, epoch: 'e2'));
+      expect(r['seq'], 4);
     });
   });
 
