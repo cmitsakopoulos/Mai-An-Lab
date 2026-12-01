@@ -363,7 +363,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
             id: 'assistant.api_key',
             child: SettingsSection(
               header: 'Gemini Connection',
-              footer:
+              info:
                   'Free-tier API keys can be generated at aistudio.google.com '
                   'with no credit card.',
               children: [
@@ -451,7 +451,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
           id: 'assistant.directive',
           child: SettingsSection(
             header: 'Personality & Directive',
-            footer:
+            info:
                 'Customize how Jarvis addresses you, speaks, or behaves. '
                 'Standard tool-calling directives remain active.',
             children: [

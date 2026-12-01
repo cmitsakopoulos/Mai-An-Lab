@@ -230,7 +230,8 @@ class _AuthGroupState extends State<AuthGroup> {
       id: 'account.soulseek_sharing',
       child: SettingsSection(
         header: 'Soulseek sharing',
-        footer:
+        footer: 'Everything in this folder is shared while you are online.',
+        info:
             'Soulseek asks everyone to share. While you are online, other '
             'users can search and download the music in this folder, and '
             'only this folder. Put in it only music you are allowed to '
@@ -263,7 +264,7 @@ class _AuthGroupState extends State<AuthGroup> {
           ),
           SettingsPickerTile<int>(
             title: 'Uploads at once on mobile data',
-            subtitle: 'No speed limit: fewer at once each finish sooner.',
+            info: 'No speed limit: fewer at once each finish sooner.',
             value: sk.uploadSlotsCellular,
             options: [for (final n in slots) SettingsOption(n, '$n')],
             onChanged: (n) => _setSlots('upload_slots_cellular', n),
@@ -352,7 +353,7 @@ class _AuthGroupState extends State<AuthGroup> {
           id: 'account.qobuz',
           child: SettingsSection(
             header: 'Qobuz Account',
-            footer:
+            info:
                 'Authentication details used to generate valid Qobuz user '
                 'sessions.',
             children: [
@@ -365,7 +366,7 @@ class _AuthGroupState extends State<AuthGroup> {
                       label: 'Qobuz User ID',
                       controller: _uid,
                       hint: 'e.g. 1234567',
-                      help:
+                      info:
                           'Your registered Qobuz email address or numeric '
                           'User ID.',
                     ),
@@ -375,7 +376,7 @@ class _AuthGroupState extends State<AuthGroup> {
                       label: 'Auth Token / Password Hash',
                       controller: _token,
                       hint: 'Enter token or MD5 of password',
-                      help: 'Pre-hashed MD5 password string or session token.',
+                      info: 'Pre-hashed MD5 password string or session token.',
                       obscureToggle: true,
                     ),
                   ],
@@ -385,7 +386,7 @@ class _AuthGroupState extends State<AuthGroup> {
                 id: 'account.token',
                 child: SettingsTile.toggle(
                   title: 'Use Session Token Authentication',
-                  subtitle:
+                  info:
                       'Bypasses password authentication when a valid token is '
                       'present.',
                   value: _useToken,
@@ -407,9 +408,10 @@ class _AuthGroupState extends State<AuthGroup> {
           id: 'account.qobuz_keys',
           child: SettingsSection(
             header: 'Qobuz Developer API Keys',
-            footer:
+            footer: 'Saved with Save Qobuz.',
+            info:
                 'Qobuz Application ID and Secret required to negotiate API '
-                'sessions. Saved with Save Qobuz.',
+                'sessions.',
             children: [
               SettingsCustomTile(
                 child: Column(
@@ -420,7 +422,7 @@ class _AuthGroupState extends State<AuthGroup> {
                       label: 'Qobuz App ID',
                       controller: _appId,
                       hint: 'Default: $kQobuzDefaultAppId',
-                      help:
+                      info:
                           'Application Identifier registered with the Qobuz '
                           'developer portal.',
                     ),
@@ -430,7 +432,7 @@ class _AuthGroupState extends State<AuthGroup> {
                       label: 'Qobuz App Secret',
                       controller: _appSecret,
                       hint: 'Default: $kQobuzDefaultSecret',
-                      help: 'Application Secret key paired with your App ID.',
+                      info: 'Application Secret key paired with your App ID.',
                     ),
                   ],
                 ),
@@ -442,7 +444,7 @@ class _AuthGroupState extends State<AuthGroup> {
           id: 'account.deezer',
           child: SettingsSection(
             header: 'Deezer Account',
-            footer:
+            info:
                 "FLAC needs a Deezer plan with lossless and 320 kbps MP3 a "
                 "paid plan. If your plan can't serve the quality you pick, "
                 'downloads drop to the best it can.',
@@ -453,7 +455,7 @@ class _AuthGroupState extends State<AuthGroup> {
                   label: 'Deezer ARL Cookie',
                   controller: _arl,
                   hint: 'Long alphanumeric string from your browser cookies',
-                  help:
+                  info:
                       'Browser → DevTools → Application → '
                       'Cookies → deezer.com → copy the \'arl\' value.',
                   obscureToggle: true,
@@ -475,11 +477,15 @@ class _AuthGroupState extends State<AuthGroup> {
           child: SettingsSection(
             header: 'Soulseek',
             footer:
+                'Soulseek sends your password unencrypted: use one you use '
+                'nowhere else.',
+            info:
                 'Mai-An only connects to Soulseek through a VPN, and only '
                 'while it can show you that it is connected. If the VPN '
                 'drops, it disconnects at once. Leaving Mai-An disconnects '
-                'as soon as the files that are moving finish. Soulseek sends '
-                'your password unencrypted, so use one you use nowhere else.',
+                'as soon as the files that are moving finish.\n\n'
+                'Soulseek sends your password unencrypted, so use one you use '
+                'nowhere else.',
             children: [
               SettingsTile.toggle(
                 title: 'Soulseek in Search',
@@ -496,7 +502,7 @@ class _AuthGroupState extends State<AuthGroup> {
                       label: 'Soulseek username',
                       controller: _slskUser,
                       hint: 'Your own account name',
-                      help:
+                      info:
                           'Use the account you already have. Soulseek bans '
                           'made-up or random names.',
                     ),
@@ -514,7 +520,7 @@ class _AuthGroupState extends State<AuthGroup> {
                       label: 'Forwarded port',
                       controller: _slskPort,
                       hint: 'e.g. 51234',
-                      help:
+                      info:
                           'The port your VPN forwards to this phone. Other '
                           'users connect to you on it.',
                     ),
@@ -524,7 +530,7 @@ class _AuthGroupState extends State<AuthGroup> {
                       label: 'Client version',
                       controller: _slskVersion,
                       hint: '$kSoulseekDefaultClientVersion',
-                      help:
+                      info:
                           'The number Mai-An identifies itself with on '
                           'Soulseek. It must not be another client\'s; '
                           'change it only if someone reports a clash. '
