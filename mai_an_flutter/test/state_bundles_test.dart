@@ -16,6 +16,7 @@ import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/settings/folder_browser.dart';
+import 'package:mai_an_lab/settings/settings_kit.dart';
 import 'package:mai_an_lab/settings/settings_page.dart';
 import 'package:mai_an_lab/sync/state_bundles.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
@@ -298,7 +299,17 @@ void main() {
     ) async {
       await pump(tester);
       expect(find.text('BACKUP & MIGRATION'), findsOneWidget);
+      // The snapshot note lives behind the section's ⓘ.
+      expect(find.textContaining(kSnapshotName), findsNothing);
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) => w is SettingsInfoButton && w.title == 'Backup & Migration',
+        ),
+      );
+      await tester.pumpAndSettle();
       expect(find.textContaining(kSnapshotName), findsOneWidget);
+      Navigator.of(tester.element(find.textContaining(kSnapshotName))).pop();
+      await tester.pumpAndSettle();
 
       await tester.tap(find.text('Export State'));
       await tester.pumpAndSettle();

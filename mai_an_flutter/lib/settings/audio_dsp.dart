@@ -402,9 +402,9 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
                 id: 'audio.dynamism',
                 child: SettingsTile.toggle(
                   title: 'Enable Dynamism Enhancement',
-                  subtitle:
-                      'Automatically boost output gain from track energy & '
-                      'beat strength',
+                  info:
+                      'Automatically boosts output gain from track energy and '
+                      'beat strength.',
                   value: _dynamism,
                   onChanged: _dynamismAvailable ? _onDynamism : null,
                 ),
@@ -450,8 +450,8 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
               id: 'audio.eq',
               child: SettingsTile.toggle(
                 title: 'Enable 5-Band Equalizer',
-                subtitle:
-                    'Shape frequency bands to match your headphones or genre',
+                info:
+                    'Shape frequency bands to match your headphones or genre.',
                 value: _eq,
                 onChanged: _onEqualizer,
               ),
@@ -508,7 +508,6 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
         if (custom && customNames.isNotEmpty)
           SettingsSection(
             header: 'Saved Custom Presets',
-            footer: 'Tap a preset to apply it.',
             children: [
               for (final name in customNames)
                 SettingsTile(
@@ -652,7 +651,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
             ),
           ),
         ),
-        footer:
+        info:
             'Powers Auto-Play similarity walks, Dynamic Punchiness, and '
             'Acoustic Network.',
         children: [
@@ -734,8 +733,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
             id: 'audio.auto_analyse',
             child: SettingsTile.toggle(
               title: 'Auto-analyse new tracks',
-              subtitle:
-                  'Automatically compute DSP features after scans & downloads',
+              info: 'Computes DSP features after scans and downloads.',
               value: _autoAnalyse,
               onChanged: _onAutoAnalyse,
             ),

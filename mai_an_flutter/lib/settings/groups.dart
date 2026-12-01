@@ -1260,7 +1260,7 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
       children: [
         SettingsSection(
           header: 'Database Maintenance',
-          footer:
+          info:
               'Wipe or reset specific tables and indexes in the local '
               'application database. Your actual music files will NOT be '
               'touched.',
@@ -1349,7 +1349,7 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
           id: 'database.compute',
           child: SettingsSection(
             header: 'Compute Pipeline',
-            footer:
+            info:
                 'Run the DSP / graph / PCA pipeline manually instead of going '
                 'through Jarvis.',
             children: [
@@ -1575,7 +1575,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
         if (d.bundles != null)
           SettingsSection(
             header: 'Backup & Migration',
-            footer:
+            info:
                 'On every startup the app writes a snapshot ($kSnapshotName) '
                 'to your library folder, so the Mac companion picks up your '
                 'state on its own. Export or import here for a point-in-time '
@@ -1627,7 +1627,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
           id: 'advanced.toml',
           child: SettingsSection(
             header: 'Raw Configuration',
-            footer: 'Edits config.toml directly; saved exactly as typed.',
+            info: 'Edits config.toml directly; saved exactly as typed.',
             children: [
               SettingsCustomTile(
                 child: TextField(
