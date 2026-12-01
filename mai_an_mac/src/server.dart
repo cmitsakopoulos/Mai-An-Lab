@@ -113,8 +113,8 @@ class CompanionServer {
   }) : deviceName = deviceName ?? Platform.localHostname,
        pin = pin ?? _newPin(),
        token = settings.token ?? _newToken(),
-       cache = FeatureCache(home.featuresFile),
-       queue = TransferQueue(home.transfersFile) {
+       cache = FeatureCache(home),
+       queue = TransferQueue(home) {
     if (settings.token == null) settings.set('token', token);
     pool = Pool(_workers);
     updates = AppUpdates(
@@ -1219,7 +1219,7 @@ class CompanionServer {
           'size': size,
         });
         if (received.length > 200) received.removeRange(200, received.length);
-        atomicWrite(home.receivedFile, jsonEncode(received));
+        home.store.saveList('received', received);
       }
       final remaining = int.tryParse('${meta['remaining'] ?? 0}') ?? 0;
       _note(
@@ -1268,35 +1268,29 @@ class CompanionServer {
       });
     }
     if (sent.length > 200) sent.removeRange(200, sent.length);
-    try {
-      atomicWrite(home.sentFile, jsonEncode(sent));
-    } catch (_) {}
+    home.store.saveList('sent', sent);
   }
 
   void _loadSent() {
-    try {
-      final v = jsonDecode(home.sentFile.readAsStringSync());
-      if (v is List)
-        sent = [
-          for (final r in v)
-            if (r is Map<String, Object?>) r,
-        ];
-    } catch (_) {}
+    _importList(home.sentFile, 'sent');
+    sent = home.store.list('sent');
   }
 
   void _loadReceived() {
-    try {
-      final v = jsonDecode(home.receivedFile.readAsStringSync());
-      if (v is List) {
-        received = [
-          for (final r in v)
-            if (r is Map<String, Object?> &&
-                File((r['path'] as String?) ?? '').existsSync())
-              r,
-        ];
-      }
-    } catch (_) {}
+    _importList(home.receivedFile, 'received');
+    received = [
+      for (final r in home.store.list('received'))
+        if (File((r['path'] as String?) ?? '').existsSync()) r,
+    ];
   }
+
+  void _importList(File legacy, String table) => home.store.importLegacy(
+    legacy,
+    (text) => home.store.saveList(table, [
+      for (final r in jsonDecode(text) as List)
+        if (r is Map<String, Object?>) r,
+    ]),
+  );
 
   /// The offered phone app (or engine) build. Served from the copy in
   /// updates/, so a rebuild mid-download can't change the bytes under the

@@ -9,6 +9,14 @@ environment:
 dependencies:
   crypto: ^3.0.6
   mime: ^2.0.0
+  sqlite3: ^3.5.2
+
+# companion.db uses macOS's own SQLite (/usr/lib/libsqlite3.dylib, with
+# FTS5): nothing is downloaded or bundled.
+hooks:
+  user_defines:
+    sqlite3:
+      source: system
 
 dev_dependencies:
   test: ^1.25.0

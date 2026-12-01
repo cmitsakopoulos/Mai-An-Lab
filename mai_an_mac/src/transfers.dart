@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import 'home.dart';
+import 'store.dart';
 
 /// `_transfer_id`: stable across runs, so re-sending a track replaces its
 /// pending entry instead of duplicating it.
@@ -19,26 +20,27 @@ String pathDigest(String path) =>
 /// Tracks queued for the phone to pick up. Persisted, so quitting the Mac
 /// program doesn't drop what the phone hasn't fetched yet.
 class TransferQueue {
-  TransferQueue(this.file);
-  final File file;
+  TransferQueue(MaiAnHome home) : _home = home;
+  final MaiAnHome _home;
+  Store get _store => _home.store;
   List<Map<String, Object?>> items = [];
 
   void load() {
-    try {
-      final v = jsonDecode(file.readAsStringSync());
-      if (v is List) {
-        // Files moved or deleted since are dropped, not offered and 404'd.
-        items = [
-          for (final t in v)
-            if (t is Map<String, Object?> &&
-                File((t['path'] as String?) ?? '').existsSync())
-              t,
-        ];
-      }
-    } catch (_) {}
+    _store.importLegacy(
+      _home.transfersFile,
+      (text) => _store.saveList('transfers', [
+        for (final t in jsonDecode(text) as List)
+          if (t is Map<String, Object?>) t,
+      ]),
+    );
+    // Files moved or deleted since are dropped, not offered and 404'd.
+    items = [
+      for (final t in _store.list('transfers'))
+        if (File((t['path'] as String?) ?? '').existsSync()) t,
+    ];
   }
 
-  void save() => atomicWrite(file, jsonEncode(items));
+  void save() => _store.saveList('transfers', items);
 
   bool hasPath(String path) => items.any((t) => t['path'] == path);
 

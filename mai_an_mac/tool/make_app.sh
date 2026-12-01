@@ -27,7 +27,11 @@ HOME_DIR="${MAIAN_HOME:-$HOME/Library/Application Support/MaiAn}"
 
 dart pub get >/dev/null
 mkdir -p build
-dart compile exe cli/maian.dart -o build/maian
+# `dart build cli`, not `dart compile exe`: package:sqlite3 has a build hook,
+# which `compile exe` refuses. The hook links macOS's own libsqlite3
+# (pubspec.yaml), so the bundle is the one binary.
+dart build cli -t bin/maian.dart -o build/cli >/dev/null
+cp build/cli/bundle/bin/maian build/maian
 
 # The icon: drawn by tool/make_icon.dart, packed by macOS's own tools.
 ICONSET=build/AppIcon.iconset

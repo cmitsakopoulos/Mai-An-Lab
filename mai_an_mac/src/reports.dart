@@ -32,19 +32,34 @@ class ProblemReports {
   }
 
   void _load() {
-    final files = dir
-        .listSync()
-        .whereType<File>()
-        .where((f) => f.path.endsWith('.json'))
-        .toList();
-    for (final f in files) {
+    final store = home.store;
+    // Index the reports kept before companion.db (once).
+    if (store.value('meta', 'reports_indexed') == null) {
+      store.tx(() {
+        for (final f in dir.listSync().whereType<File>()) {
+          if (!f.path.endsWith('.json')) continue;
+          try {
+            final v = jsonDecode(f.readAsStringSync());
+            if (v is Map<String, Object?>) _index(_summary(v));
+          } catch (_) {}
+        }
+        store.setValue('meta', 'reports_indexed', true);
+      });
+    }
+    for (final r in store.db.select(
+      'SELECT summary FROM reports ORDER BY at DESC',
+    )) {
       try {
-        final v = jsonDecode(f.readAsStringSync());
-        if (v is Map<String, Object?>) items.add(_summary(v));
+        final v = jsonDecode(r['summary'] as String);
+        if (v is Map<String, Object?>) items.add(v);
       } catch (_) {}
     }
-    items.sort((a, b) => (b['at'] as int).compareTo(a['at'] as int));
   }
+
+  void _index(Map<String, Object?> summary) => home.store.db.execute(
+    'INSERT OR REPLACE INTO reports (id, at, summary) VALUES (?, ?, ?)',
+    [summary['id'], summary['at'], jsonEncode(summary)],
+  );
 
   /// Store what the phone sent; returns its summary. Throws
   /// [FormatException] for a body that isn't a report.
@@ -84,6 +99,7 @@ class ProblemReports {
     atomicWrite(File('${dir.path}/$id.json'), jsonEncode(r));
     atomicWrite(File('${dir.path}/$id.txt'), describe(r));
     items.insert(0, _summary(r));
+    _index(items.first);
     while (items.length > keep) {
       delete(items.last['id'] as String);
     }
@@ -119,6 +135,7 @@ class ProblemReports {
       } catch (_) {}
     }
     items.removeWhere((r) => r['id'] == id);
+    home.store.db.execute('DELETE FROM reports WHERE id = ?', [id]);
   }
 
   void clear() {

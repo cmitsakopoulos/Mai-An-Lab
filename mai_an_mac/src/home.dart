@@ -1,15 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'store.dart';
+
 /// Where the Mac side keeps its files: one folder, nothing else on disk.
 ///
-///   state.json        pairing token, receive folder, last phone
-///   features.jsonl    DSP features already computed (the "Mac cache")
-///   transfers.json    tracks queued for the phone
-///   received.json     tracks the phone sent us (the UI's list)
-///   sent.json         tracks the phone confirmed it got from us
-///   health.jsonl, health_latest.json, sessions.json   phone health (v2)
-///   library.json, library_ops.json   the phone's playlists, edits for it
+///   companion.db      settings (the pairing token), the phone's library,
+///                     health, transfer and update history, the reports
+///                     index, the DSP feature cache ([Store])
+///   db_snapshots/     copies of companion.db taken before a migration
+///   reports/          problem reports from the phone (attachments)
 ///   state_backups/    state bundles the phone uploaded
 ///   outbox/           files dropped into the web UI, waiting to go out
 ///   updates/          the phone app build on offer (current.apk + .json)
@@ -37,16 +37,22 @@ class MaiAnHome {
 
   final Directory root;
 
+  /// `companion.db`, opened (and migrated) on first use.
+  late final Store store = Store.open(
+    '${root.path}/companion.db',
+    snapshots: Directory('${root.path}/db_snapshots'),
+  );
+
   Directory get backups => Directory('${root.path}/state_backups');
   Directory get outbox => Directory('${root.path}/outbox');
   Directory get cache => Directory('${root.path}/cache');
   Directory get tmp => Directory('${root.path}/cache/tmp');
+
+  // The JSON files before companion.db; each is imported once by its owner.
   File get stateFile => File('${root.path}/state.json');
   File get featuresFile => File('${root.path}/features.jsonl');
   File get transfersFile => File('${root.path}/transfers.json');
   File get receivedFile => File('${root.path}/received.json');
-
-  /// Tracks the phone confirmed it got from us (the page's history).
   File get sentFile => File('${root.path}/sent.json');
 
   /// The control page's port while `maian serve` runs, so `maian send` and
@@ -65,18 +71,21 @@ class MaiAnHome {
 /// token minted per launch would unpair every phone each time the Mac
 /// program restarts (the phone would look connected and then 401).
 class Settings {
-  Settings._(this._file, this._data);
+  Settings._(this._store, this._data);
 
-  final File _file;
+  final Store _store;
   final Map<String, Object?> _data;
 
   static Settings load(MaiAnHome home) {
-    Map<String, Object?> data = {};
-    try {
-      final v = jsonDecode(home.stateFile.readAsStringSync());
-      if (v is Map<String, Object?>) data = v;
-    } catch (_) {}
-    return Settings._(home.stateFile, data);
+    final store = home.store;
+    store.importLegacy(home.stateFile, (text) {
+      final v = jsonDecode(text) as Map<String, Object?>;
+      store.db.execute('DELETE FROM settings');
+      for (final e in v.entries) {
+        store.setValue('settings', e.key, e.value);
+      }
+    });
+    return Settings._(store, store.values('settings'));
   }
 
   String? get token => _data['token'] as String?;
@@ -93,7 +102,7 @@ class Settings {
     } else {
       _data[key] = value;
     }
-    atomicWrite(_file, jsonEncode(_data));
+    _store.setValue('settings', key, value);
   }
 }
 

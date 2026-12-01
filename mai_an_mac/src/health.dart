@@ -2,19 +2,18 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'home.dart';
+import 'store.dart';
 
 /// The phone's health and condition, as it reports it
 /// (`POST /api/v1/phone/health`): the latest snapshot, a history for the
-/// charts, and the connection sessions seen from here.
-///
-///   health.jsonl    one sample per line, at most one per [sampleEvery]
-///   sessions.json   when each phone was connected
+/// charts, and the connection sessions seen from here. Kept in
+/// `companion.db`: `health_samples` (at most one per [sampleEvery]),
+/// `sessions`, and `meta.health_latest`.
 class PhoneHealth {
   PhoneHealth(MaiAnHome home, {DateTime Function()? now})
-    : _historyFile = File('${home.root.path}/health.jsonl'),
-      _sessionsFile = File('${home.root.path}/sessions.json'),
-      _latestFile = File('${home.root.path}/health_latest.json'),
+    : _home = home,
       _now = now ?? DateTime.now {
+    _import();
     _load();
   }
 
@@ -25,8 +24,19 @@ class PhoneHealth {
   /// A phone not heard from for this long has left: its session ends.
   static const sessionGap = Duration(seconds: 75);
 
-  final File _historyFile, _sessionsFile, _latestFile;
+  final MaiAnHome _home;
   final DateTime Function() _now;
+  Store get _store => _home.store;
+
+  static const _columns = [
+    'battery',
+    'free',
+    'total',
+    'tracks',
+    'bytes',
+    'analysed',
+    'seconds',
+  ];
 
   /// The last full report, with `at` and `device` added.
   Map<String, Object?>? latest;
@@ -38,36 +48,60 @@ class PhoneHealth {
   /// until the phone stops answering.
   final sessions = <Map<String, Object?>>[];
 
-  void _load() {
-    try {
-      final v = jsonDecode(_latestFile.readAsStringSync());
-      if (v is Map<String, Object?>) latest = v;
-    } catch (_) {}
-    try {
-      for (final line in _historyFile.readAsLinesSync()) {
+  /// The files from before companion.db (once).
+  void _import() {
+    final root = _home.root.path;
+    _store.importLegacy(File('$root/health_latest.json'), (text) {
+      final v = jsonDecode(text);
+      if (v is Map<String, Object?>)
+        _store.setValue('meta', 'health_latest', v);
+    });
+    _store.importLegacy(File('$root/health.jsonl'), (text) {
+      _store.db.execute('DELETE FROM health_samples');
+      for (final line in const LineSplitter().convert(text)) {
         if (line.trim().isEmpty) continue;
         try {
           final v = jsonDecode(line);
-          if (v is Map<String, Object?>) history.add(v);
+          if (v is Map<String, Object?> && v['t'] is int) _insert(v);
         } catch (_) {}
       }
-      if (history.length > maxSamples) {
-        history.removeRange(0, history.length - maxSamples);
-      }
-    } catch (_) {}
-    try {
-      final v = jsonDecode(_sessionsFile.readAsStringSync());
-      if (v is List) {
-        for (final s in v) {
-          if (s is Map<String, Object?>) sessions.add(s);
-        }
-      }
-    } catch (_) {}
+    });
+    _store.importLegacy(
+      File('$root/sessions.json'),
+      (text) => _store.saveList('sessions', [
+        for (final s in jsonDecode(text) as List)
+          if (s is Map<String, Object?>) s,
+      ]),
+    );
+  }
+
+  void _load() {
+    final v = _store.value('meta', 'health_latest');
+    if (v is Map<String, Object?>) latest = v;
+    final rows = _store.db.select(
+      'SELECT * FROM (SELECT * FROM health_samples ORDER BY t DESC LIMIT ?) '
+      'ORDER BY t',
+      [maxSamples],
+    );
+    for (final r in rows) {
+      history.add({
+        't': r['t'],
+        for (final c in _columns)
+          if (r[c] != null) c: r[c],
+      });
+    }
+    sessions.addAll(_store.list('sessions'));
     // A session left open by a Mac that quit ends at its last sighting.
     for (final s in sessions) {
       if (s['end'] == null) s['end'] = s['last'] ?? s['start'];
     }
   }
+
+  void _insert(Map<String, Object?> sample) => _store.db.execute(
+    'INSERT OR REPLACE INTO health_samples (t, ${_columns.join(', ')}) '
+    'VALUES (?${', ?' * _columns.length})',
+    [sample['t'], for (final c in _columns) sample[c]],
+  );
 
   /// Store a report from [device]. Returns the stored snapshot.
   Map<String, Object?> record(Map<String, Object?> body, String device) {
@@ -86,25 +120,22 @@ class PhoneHealth {
       'name': device,
     };
     latest = snap;
-    try {
-      atomicWrite(_latestFile, jsonEncode(snap));
-    } catch (_) {}
     final last = history.isEmpty ? null : history.last['t'] as int?;
-    if (last == null || at - last >= sampleEvery.inMilliseconds) {
-      final sample = _sample(snap, at);
+    final sample = last == null || at - last >= sampleEvery.inMilliseconds
+        ? _sample(snap, at)
+        : null;
+    _store.tx(() {
+      _store.setValue('meta', 'health_latest', snap);
+      if (sample == null) return;
+      _insert(sample);
       history.add(sample);
       if (history.length > maxSamples) {
         history.removeRange(0, history.length - maxSamples);
-        _rewriteHistory();
-      } else {
-        try {
-          _historyFile.writeAsStringSync(
-            '${jsonEncode(sample)}\n',
-            mode: FileMode.append,
-          );
-        } catch (_) {}
+        _store.db.execute('DELETE FROM health_samples WHERE t < ?', [
+          history.first['t'],
+        ]);
       }
-    }
+    });
     return snap;
   }
 
@@ -138,15 +169,6 @@ class PhoneHealth {
       'analysed': ?pick('library', 'analysed'),
       'seconds': ?pick('library', 'seconds'),
     };
-  }
-
-  void _rewriteHistory() {
-    try {
-      atomicWrite(
-        _historyFile,
-        history.map((h) => '${jsonEncode(h)}\n').join(),
-      );
-    } catch (_) {}
   }
 
   /// [device] was heard from now: extend its session or start one.
@@ -185,11 +207,7 @@ class PhoneHealth {
     return any;
   }
 
-  void _saveSessions() {
-    try {
-      atomicWrite(_sessionsFile, jsonEncode(sessions));
-    } catch (_) {}
-  }
+  void _saveSessions() => _store.saveList('sessions', sessions);
 
   /// For the page's event stream: small (the history is fetched apart).
   Map<String, Object?> toJson() {

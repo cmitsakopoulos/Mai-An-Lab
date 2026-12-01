@@ -5,7 +5,9 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'ffmpeg.dart';
+import 'home.dart';
 import 'shared.dart';
+import 'store.dart';
 
 /// `FEATURES_VERSION`: a cached row of any other version is stale.
 const featuresVersion = kDspFeaturesVersion;
@@ -50,48 +52,60 @@ int _seq = 0;
 
 /// The Mac's feature cache (Flet: tools/offload_cache/feature_cache.db): a
 /// phone asking about a track the Mac already analysed gets the answer
-/// without uploading the audio again. One JSON line per track, last line
-/// wins; the whole file is read once at start.
+/// without uploading the audio again. Rows live in `companion.db`.
 class FeatureCache {
-  FeatureCache(this.file);
-  final File file;
-  final _rows = <String, Map<String, Object?>>{};
-  IOSink? _sink;
+  FeatureCache(this._home);
+  final MaiAnHome _home;
+  Store get _store => _home.store;
 
-  int get length => _rows.length;
+  int get length =>
+      _store.db.select('SELECT count(*) AS n FROM features').first['n'] as int;
 
+  /// Import `features.jsonl` from before companion.db (once).
   void load() {
-    if (!file.existsSync()) return;
-    for (final line in file.readAsLinesSync()) {
-      if (line.isEmpty) continue;
-      try {
-        final m = jsonDecode(line) as Map<String, Object?>;
-        _rows[m['path']! as String] = m;
-      } catch (_) {
-        // A torn last line from a crash: skip it.
+    _store.importLegacy(_home.featuresFile, (text) {
+      _store.db.execute('DELETE FROM features');
+      for (final line in const LineSplitter().convert(text)) {
+        if (line.isEmpty) continue;
+        try {
+          final m = jsonDecode(line) as Map<String, Object?>;
+          _write(m['path']! as String, m);
+        } catch (_) {
+          // A torn last line from a crash: skip it.
+        }
       }
-    }
+    });
   }
 
   /// The cached wire row for [path], only if it is the current version.
   Map<String, Object?>? get(String path) {
-    final r = _rows[path];
-    if (r == null || r['features_version'] != featuresVersion) return null;
-    return {...r}..remove('path');
+    final r = _store.db.select(
+      'SELECT body FROM features WHERE path = ? AND version = ?',
+      [path, featuresVersion],
+    );
+    if (r.isEmpty) return null;
+    try {
+      return (jsonDecode(r.first['body'] as String) as Map<String, Object?>)
+        ..remove('path');
+    } catch (_) {
+      return null;
+    }
   }
 
-  void put(String path, Map<String, Object?> wire) {
-    final row = {...wire, 'path': path};
-    _rows[path] = row;
-    _sink ??= file.openWrite(mode: FileMode.append);
-    _sink!.writeln(jsonEncode(row));
+  void put(String path, Map<String, Object?> wire) => _write(path, wire);
+
+  void _write(String path, Map<String, Object?> wire) {
+    final row = {...wire}..remove('path');
+    _store.db.execute(
+      'INSERT INTO features (path, version, body) VALUES (?, ?, ?) '
+      'ON CONFLICT (path) DO UPDATE SET version = excluded.version, '
+      'body = excluded.body',
+      [path, row['features_version'], jsonEncode(row)],
+    );
   }
 
-  Future<void> close() async {
-    await _sink?.flush();
-    await _sink?.close();
-    _sink = null;
-  }
+  /// Nothing to flush: each row is written as it comes.
+  Future<void> close() async {}
 }
 
 /// At most [size] jobs at once.

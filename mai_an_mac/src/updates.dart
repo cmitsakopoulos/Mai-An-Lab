@@ -107,17 +107,16 @@ class AppUpdates {
     dir.createSync(recursive: true);
     app = OfferSlot(dir, 'current', '/api/v1/app/apk');
     engine = OfferSlot(dir, 'engine', '/api/v1/app/engine.apk');
-    try {
-      final v = jsonDecode(_historyFile.readAsStringSync());
-      if (v is List) {
-        for (final h in v) {
-          if (h is Map<String, Object?>) history.add(h);
-        }
-      }
-    } catch (_) {}
+    final store = home.store;
+    store.importLegacy(
+      File('${dir.path}/history.json'),
+      (text) => store.saveList('update_history', [
+        for (final h in jsonDecode(text) as List)
+          if (h is Map<String, Object?>) h,
+      ]),
+    );
+    history.addAll(store.list('update_history'));
   }
-
-  File get _historyFile => File('${dir.path}/history.json');
 
   /// Every build offered (oldest first, at most 40): `{target, version_name,
   /// version_code, size, source, notes, at, outcome?, outcome_at?,
@@ -126,9 +125,7 @@ class AppUpdates {
 
   void _saveHistory() {
     if (history.length > 40) history.removeRange(0, history.length - 40);
-    try {
-      atomicWrite(_historyFile, jsonEncode(history));
-    } catch (_) {}
+    home.store.saveList('update_history', history);
   }
 
   /// The history entry of what [s] offers now.

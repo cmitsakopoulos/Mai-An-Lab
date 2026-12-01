@@ -351,7 +351,6 @@ void main() {
           contentType: mp.type,
         );
         await srv.cache.close();
-        final c2 = srv.cache.file;
         final reloaded = CompanionServer(
           home: MaiAnHome('${tmp.path}/home'),
           settings: Settings.load(MaiAnHome('${tmp.path}/home')),
@@ -360,7 +359,6 @@ void main() {
         );
         reloaded.cache.load();
         expect(reloaded.cache.get('/p/a.wav'), isNotNull);
-        expect(c2.existsSync(), true);
       },
     );
 

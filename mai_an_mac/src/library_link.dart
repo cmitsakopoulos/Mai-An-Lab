@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'home.dart';
+import 'store.dart';
 
 /// The phone's playlists as the Mac last saw them, and the edits made here
 /// that the phone hasn't applied yet.
@@ -11,13 +12,14 @@ import 'home.dart';
 /// pulls [pending] (`GET /api/v1/library/ops`), applies each edit through
 /// its own playlist code, acks the results and sends a fresh snapshot.
 ///
-///   library.json      the last snapshot (playlists + track catalogue)
-///   library_ops.json  edits waiting for the phone
+/// Kept in `companion.db`: `tracks` (searched through `tracks_fts`),
+/// `playlists` and `playlist_tracks`, `library_ops` (the edits waiting), and
+/// `meta.library` (rev, when, which phone).
 class LibraryLink {
   LibraryLink(MaiAnHome home, {DateTime Function()? now})
-    : _file = File('${home.root.path}/library.json'),
-      _opsFile = File('${home.root.path}/library_ops.json'),
+    : _home = home,
       _now = now ?? DateTime.now {
+    _import();
     _load();
   }
 
@@ -25,8 +27,9 @@ class LibraryLink {
   static const maxPlaylists = 5000;
   static const maxPathsPerOp = 5000;
 
-  final File _file, _opsFile;
+  final MaiAnHome _home;
   final DateTime Function() _now;
+  Store get _store => _home.store;
 
   /// The phone's revision of what [playlists] and [catalogue] hold.
   String rev = '';
@@ -53,24 +56,77 @@ class LibraryLink {
 
   int _seq = 0;
 
+  /// `library.json` and `library_ops.json` from before companion.db (once).
+  void _import() {
+    final root = _home.root.path;
+    _store.importLegacy(File('$root/library.json'), (text) {
+      final v = jsonDecode(text) as Map<String, Object?>;
+      at = (v['at'] as num?)?.toInt() ?? 0;
+      device = '${v['device'] ?? ''}';
+      _take(v, wipe: true);
+    });
+    _store.importLegacy(File('$root/library_ops.json'), (text) {
+      final v = jsonDecode(text) as Map<String, Object?>;
+      _store.saveList('library_ops', [
+        for (final o in (v['pending'] as List? ?? const []))
+          if (o is Map<String, Object?>) o,
+      ]);
+      _store.setValue('meta', 'library_op_seq', (v['seq'] as num?)?.toInt());
+    });
+    // _load reads it all back from the store.
+    catalogue = {};
+    playlists = [];
+    at = 0;
+    device = '';
+  }
+
   void _load() {
-    try {
-      final v = jsonDecode(_file.readAsStringSync());
-      if (v is Map<String, Object?>) {
-        _take(v, save: false);
-        at = (v['at'] as num?)?.toInt() ?? 0;
-        device = '${v['device'] ?? ''}';
-      }
-    } catch (_) {}
-    try {
-      final v = jsonDecode(_opsFile.readAsStringSync());
-      if (v is Map<String, Object?>) {
-        for (final o in (v['pending'] as List? ?? const [])) {
-          if (o is Map<String, Object?>) pending.add(o);
-        }
-        _seq = (v['seq'] as num?)?.toInt() ?? pending.length;
-      }
-    } catch (_) {}
+    final m = _store.value('meta', 'library');
+    if (m is Map) {
+      rev = _str(m['rev']);
+      at = (m['at'] as num?)?.toInt() ?? 0;
+      device = _str(m['device']);
+    }
+    final db = _store.db;
+    for (final r in db.select(
+      'SELECT path, title, artist, album, seconds, format FROM tracks '
+      'ORDER BY rowid',
+    )) {
+      final p = r['path'] as String;
+      catalogue[p] = {
+        'p': p,
+        't': r['title'],
+        'a': r['artist'],
+        'al': r['album'],
+        'd': r['seconds'],
+        'f': r['format'],
+      };
+    }
+    final byId = <int, Map<String, Object?>>{};
+    for (final r in db.select(
+      'SELECT id, name, color, created FROM playlists ORDER BY pos',
+    )) {
+      final p = <String, Object?>{
+        'id': r['id'],
+        'name': r['name'],
+        'color': r['color'],
+        'created': r['created'],
+        'paths': <String>[],
+      };
+      byId[r['id'] as int] = p;
+      playlists.add(p);
+    }
+    for (final r in db.select(
+      'SELECT playlist, path FROM playlist_tracks ORDER BY playlist, pos',
+    )) {
+      (byId[r['playlist']]?['paths'] as List<String>?)?.add(
+        r['path'] as String,
+      );
+    }
+    pending.addAll(_store.list('library_ops'));
+    _seq =
+        (_store.value('meta', 'library_op_seq') as num?)?.toInt() ??
+        pending.length;
   }
 
   bool get known => at > 0;
@@ -83,10 +139,12 @@ class LibraryLink {
     }
     at = _now().millisecondsSinceEpoch;
     this.device = device;
-    _take(body, save: true);
+    _store.tx(() => _take(body));
   }
 
-  void _take(Map<String, Object?> body, {required bool save}) {
+  /// Make [body] the copy, in memory and in the store. [wipe] rewrites
+  /// every row; otherwise only the tracks that changed are written.
+  void _take(Map<String, Object?> body, {bool wipe = false}) {
     final cat = <String, Map<String, Object?>>{};
     for (final t in (body['tracks'] as List? ?? const []).take(maxTracks)) {
       if (t is! Map) continue;
@@ -117,22 +175,77 @@ class LibraryLink {
         ],
       });
     }
+    _writeTracks(cat, wipe ? const {} : catalogue, wipe: wipe);
+    _writePlaylists(pls);
     catalogue = cat;
     playlists = pls;
     rev = _str(body['rev']);
-    if (save) {
-      try {
-        atomicWrite(
-          _file,
-          jsonEncode({
-            'rev': rev,
-            'at': at,
-            'device': device,
-            'playlists': playlists,
-            'tracks': catalogue.values.toList(),
-          }),
-        );
-      } catch (_) {}
+    _store.setValue('meta', 'library', {
+      'rev': rev,
+      'at': at,
+      'device': device,
+    });
+  }
+
+  static const _trackFields = ['p', 't', 'a', 'al', 'd', 'f'];
+
+  void _writeTracks(
+    Map<String, Map<String, Object?>> now,
+    Map<String, Map<String, Object?>> was, {
+    required bool wipe,
+  }) {
+    final db = _store.db;
+    if (wipe) db.execute('DELETE FROM tracks');
+    final up = db.prepare(
+      'INSERT INTO tracks (path, title, artist, album, seconds, format) '
+      'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET '
+      'title = excluded.title, artist = excluded.artist, '
+      'album = excluded.album, seconds = excluded.seconds, '
+      'format = excluded.format',
+    );
+    final del = db.prepare('DELETE FROM tracks WHERE path = ?');
+    try {
+      for (final t in now.values) {
+        final old = was[t['p']];
+        if (old != null && _trackFields.every((k) => old[k] == t[k])) {
+          continue;
+        }
+        up.execute([for (final k in _trackFields) t[k]]);
+      }
+      for (final p in was.keys) {
+        if (!now.containsKey(p)) del.execute([p]);
+      }
+    } finally {
+      up.close();
+      del.close();
+    }
+  }
+
+  void _writePlaylists(List<Map<String, Object?>> pls) {
+    final db = _store.db;
+    db.execute('DELETE FROM playlists'); // and their rows (ON DELETE CASCADE)
+    final pl = db.prepare(
+      'INSERT INTO playlists (id, pos, name, color, created) '
+      'VALUES (?, ?, ?, ?, ?)',
+    );
+    final row = db.prepare(
+      'INSERT INTO playlist_tracks (playlist, pos, path) VALUES (?, ?, ?)',
+    );
+    try {
+      final seen = <int>{};
+      var i = 0;
+      for (final p in pls) {
+        final id = p['id'] as int;
+        if (!seen.add(id)) continue; // a duplicate id: the first one wins
+        pl.execute([id, i++, p['name'], p['color'], p['created']]);
+        var j = 0;
+        for (final x in p['paths'] as List<String>) {
+          row.execute([id, j++, x]);
+        }
+      }
+    } finally {
+      pl.close();
+      row.close();
     }
   }
 
@@ -290,11 +403,10 @@ class LibraryLink {
 
   void dismissFailures() => failures.clear();
 
-  void _saveOps() {
-    try {
-      atomicWrite(_opsFile, jsonEncode({'seq': _seq, 'pending': pending}));
-    } catch (_) {}
-  }
+  void _saveOps() => _store.tx(() {
+    _store.saveList('library_ops', pending);
+    _store.setValue('meta', 'library_op_seq', _seq);
+  });
 
   // ── what the page sees ──────────────────────────────────────────────────
 
@@ -453,8 +565,25 @@ class LibraryLink {
         .where((w) => w.isNotEmpty)
         .toList();
     if (words.isEmpty) return const [];
+    // FTS5 trigrams narrow it down (words of three letters or more); the
+    // exact check below keeps the old rule: every word is a substring.
+    final long = [
+      for (final w in words)
+        if (w.length >= 3) '"${w.replaceAll('"', '""')}"',
+    ];
+    final Iterable<Map<String, Object?>> candidates = long.isEmpty
+        ? catalogue.values
+        : [
+            for (final r in _store.db.select(
+              'SELECT t.path FROM tracks_fts JOIN tracks t '
+              'ON t.rowid = tracks_fts.rowid WHERE tracks_fts MATCH ? '
+              'ORDER BY t.rowid',
+              [long.join(' AND ')],
+            ))
+              ?catalogue[r['path']],
+          ];
     final out = <Map<String, Object?>>[];
-    for (final t in catalogue.values) {
+    for (final t in candidates) {
       final hay = '${t['t']} ${t['a']} ${t['al']} ${t['p']}'.toLowerCase();
       if (words.every(hay.contains)) {
         out.add(t);

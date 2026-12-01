@@ -1,456 +1,394 @@
-# Mai An Companion v3: live link, now playing, queue control
+# Mai An Companion: the Mac as an extension of the phone
 
-Status: steps 1 to 5 are built and tested. Steps 1 to 4 were checked on
-the real phone (Pixel 8, 2026-12-01). Step 5 (UI cleanup) was checked in the
-demo and on the installed Companion. Committed 2026-12-01 ("Mac Companion v2 + v3", with
-v2; the search UI separately). Step 6 only if needed.
-Open: the phone build with the background-reconnect fix (below) is offered
-by the Companion but not yet installed on the phone.
+Status (2026-12-01):
+- **Done:** steps 1 to 5 (live link, auto analysis offload, now playing,
+  queue, UI cleanup), built and checked on the Pixel 8, and committed on
+  `flutter-port`.
+- **Done:** 6a (the Mac store), committed. 96 Mac tests pass. It is
+  installed, and the real Mac's files are migrated: 1,226 tracks, with the
+  pairing token kept. The JSON files are now `*.imported`.
+- **Next:**
+  1. Confirm the Pixel connects to the migrated Companion without
+     re-pairing (it hadn't checked in at handoff).
+  2. Then 6b with 6c.
+- **Open:**
+  - The phone build with the background-reconnect fix is offered by the
+    Companion but not yet installed. Don't `adb install` while the user is
+    listening, because it stops playback.
+  - Which phone settings the Mac gets first (6e). Ask the user.
 
-Real-phone results (2026-12-01, Mai An in the foreground, over Wi-Fi):
-- Playlist create, rename and delete from the Mac: applied in 0.3 s.
-- Play, pause and seek from the mini-player: acked in under 0.02 s, the
-  phone's frame back in 0.3–0.5 s. Now playing arrives with its cover.
-- The link drops when the app is backgrounded while paused, stays up in the
-  background while playing, and comes back 0.2 s after reopening the app.
-- Queue: the 1,226-track queue arrives (201 rows sent). Play next, move and
-  remove each acked in under 0.05 s, the drawer redrawn in 0.23–0.34 s. A
-  stale edit is refused (409).
-- Not tried on the device: a track dropped on the Mac (it would add a file
-  to the phone). The real-Mac test covers it (< 1.5 s), and it uses the same
-  poke path as the playlist edits. The automatic analysis had nothing to do:
-  the phone's 1,226 tracks are all analysed.
+This is the handoff to a fresh agent. Read it, then `COMPANION_V2_PLAN.md`:
+6c extends v2's snapshot and ops protocol.
 
-Written 2026-12-01 as a handoff to a fresh agent. Read this, then
-`COMPANION_V2_PLAN.md`. Together they are the design record for the Mac side.
+## Working in this repo
 
-## Where things stand (read first)
-
-- **Committed on `flutter-port`** (2026-12-01): "Search: Library-style result rows…" is the search UI,
-  "Mac Companion v2 + v3…" is Companion v2 and v3. Nothing pushed.
-- **Commit only when the user asks.** Another Claude session edits this repo
-  too, so stage only files you know are ours (`git add <paths>`, never `-A`).
-  End commit messages with
+- **Commit only when the user asks.** Another Claude session edits this
+  repo too, so stage only files you know are ours (`git add <paths>`,
+  never `-A`). Nothing is pushed.
+- End commit messages with
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
-- **Confirmed on the real phone (Pixel 8, Android 17):**
-  - The Mac offered the new APK on its own.
-  - Health reports arrive: `~/Library/Application Support/MaiAn*/health_latest.json`.
-  - The memory tile was fixed to "in use of".
-  - Not yet tried on the device: playlist edits from the Mac. The phone has no
-    playlists yet.
-- **The user's decision:** the user gave Claude executive control of the Mac
-  UI. The aim is easy, modern, website-like, and clean, with secondary actions
-  tucked into menus. The user asked for a critical evaluation, and the outcome
-  is this plan.
+- **UI direction:** Claude has executive control of the Mac UI. The aim is
+  easy, modern, website-like and clean:
+  - primary actions stay visible;
+  - occasional ones go into a ⋯ menu.
 
 ## Rules that don't change
 
-- **The phone is the source of truth.** The Mac never opens a connection to the
-  phone. Every link starts from the phone.
-- **The Mac sends intents; the phone validates and applies them.** This is the
-  model playlist ops already use. Remote control and queue edits follow it too.
-- **Every phone→Mac endpoint needs the pairing token** (`authorization` header;
-  see `_authorized` in `src/server.dart`).
-- **The control page stays loopback-only** (`UiServer`): a localhost Host header
-  is required, and POSTs must carry `x-maian: 1` and a same-origin check. It
-  loads no network assets. Phone data goes into the page with `textContent`
-  only.
-- **The Mac program stays pure Dart** (dependencies: only `crypto` and `mime`).
-- **Older phones and older Macs must keep working.** Gate every new feature on a
-  capability flag in the ping reply (v2 used `library`). Fall back to the
-  heartbeat.
-
-## Why: latency
-
-- The phone pings every 15 s in the foreground (`_heartbeatInterval`) and every
-  60 s in the background (`_bgTransferPoll`).
-- So a transfer or playlist edit queued on the Mac waits up to a minute.
-- Remote control is impossible at that rate.
+- **The phone is the source of truth.** The Mac never opens a connection to
+  the phone. Every link starts from the phone.
+- **The Mac sends intents; the phone validates and applies them,** through
+  the same code its own screens use. It acks each one. The Mac never writes
+  phone state directly.
+- **Parity:** the person at the Mac is the person who owns the phone.
+  Anything the phone's screens can do, the Mac can do, destructive actions
+  included, behind the same "Are you sure?" the phone shows. The only
+  limits are:
+  - Android dialogs that must be tapped on the phone;
+  - rules the phone itself enforces (the Soulseek VPN gate);
+  - secrets on an unencrypted link (fixed by 6f, not by forbidding).
+- **Every phone→Mac endpoint needs the pairing token** (`authorization`
+  header; see `_authorized` in `src/server.dart`).
+- **The control page stays loopback-only** (`UiServer`):
+  - a localhost Host header is required;
+  - POSTs must carry `x-maian: 1` and pass a same-origin check;
+  - it loads no network assets;
+  - phone data goes into the page with `textContent` only.
+- **Dependencies:** the Mac program is pure Dart, with `crypto`, `mime` and
+  `sqlite3` (FFI to macOS's system libsqlite3, through
+  `hooks: user_defines`). Add nothing else without asking.
+- **Older phones and older Macs must keep working.** Gate every new feature
+  on a capability flag in the ping reply (`library`, `live`, then `delta`).
+  Fall back to the heartbeat.
 
 ## Decisions taken (and why)
 
-- **Do not sync the SQLite file between devices.** It was considered and
+- **Copy rows, never the database file.** Syncing the SQLite file was
   rejected:
-  - copying a live database with WAL risks corruption;
-  - the schema would be locked across app versions;
+  - copying a live WAL database risks corruption;
+  - it would lock the schema across app versions;
   - the rows hold phone paths;
   - last-writer-wins drops edits.
 
-  The v2 snapshot plus validated op queue is the right model. It only lacked
-  speed.
-- **A SQLite mirror on the Mac is deferred** (step 6). It would replace
-  `library.json` only when the catalogue gets large. At 1,226 tracks JSON is
-  fine. If it is done, use `package:sqlite3`, which loads macOS's system
-  libsqlite3 over FFI, and keep it optional.
-- **The live link is one WebSocket that the phone opens to the Mac.** Long-poll
-  was considered. A WebSocket is chosen because now-playing needs to push
-  phone→Mac and commands need to push Mac→phone. Both sides have it in
-  `dart:io` (`WebSocketTransformer.upgrade` on the server, `WebSocket.connect`
-  on the phone). No packages are needed.
-- **Remote control is limited to when the link is up.** Android kills
-  background sockets. The link lives while Mai An is in the foreground or
-  playing (the audio service is a foreground service, so the process stays).
-  Otherwise the 60 s poll remains. Controls on the Mac are hidden or disabled
-  when there is no live link. They never queue up silently.
+  Instead the phone keeps a change log and sends only the changed rows, and
+  the Mac keeps them in its own `companion.db` (step 6). The v2 snapshot
+  stays as the fallback for full resyncs and for old peers.
+- **The Mac is an extension of the phone, not a second copy.** Playlists,
+  queue, metadata and phone settings all follow one pattern:
+  - the phone publishes a read model;
+  - the Mac shows it and sends intents;
+  - the phone validates and acks each one;
+  - the change log brings the result back.
 
-## Step 1: the live link (foundation)
+  An edit is saved on the phone the moment it is acked.
+- **The live link is one WebSocket that the phone opens to the Mac**
+  (`dart:io` on both sides, no packages). It carries pushes both ways.
+- **Remote control only while the link is up.**
+  - The link lives while Mai An is in the foreground or playing. Otherwise
+    the 60 s background poll remains.
+  - Controls on the Mac are disabled when the link is down. They never
+    queue up silently.
 
-### Mac (`src/server.dart`, plus a new `src/live_link.dart` if it grows)
+## What exists (steps 1 to 5)
 
-- **Endpoint:** `GET /api/v1/live` upgrades to a WebSocket. Authorize **before**
-  the upgrade: return 401 on a bad token. Allow one socket per paired device;
-  a new one replaces the old.
-- **Ping reply:** add `live: 1` so the phone knows the Mac speaks it.
-- **Frame format:** JSON text frames, `{"t": <type>, ...}`.
-  - **Mac → phone:**
-    - `hello {v:1}`
-    - `poke {what: "transfers"|"library"|"update"}`: "something is waiting;
-      fetch it over the existing REST endpoints". This keeps all transfer and op
-      logic on the paths that are already tested. The socket only removes the
-      wait.
-    - `cmd {id, op, ...}`: the remote control frames of steps 3 and 4.
-  - **Phone → Mac:**
-    - `hello {v:1, device}`
-    - `now {...}`: step 3.
-    - `queue {...}`: step 4.
-    - `ack {id, ok, error?}`: the reply to a `cmd`.
-    - `ping`, answered with `pong`.
-- **Liveness:** send WebSocket pings every 20 s (`socket.pingInterval`). A
-  socket that is up counts as `_seen` for the device, which keeps the
-  sessions/health "connected" state right.
-- **When to send a poke:**
-  - `queueTracks`: transfers.
-  - `library.enqueue`: library.
-  - `AppUpdates.publish`: update.
+**Live link**
+- Mac: `src/live_link.dart` (`LiveLink`), `GET /api/v1/live` (401 before the
+  upgrade on a bad token; a new socket replaces the old), `live: 1` in the
+  ping, and `live: {up, since, devices}` in the page state.
+- Frames are JSON `{"t": ...}`:
+  - Mac → phone: `hello`, `poke {what: transfers|library|update}` and
+    `cmd {id, op, ...}`;
+  - phone → Mac: `hello`, `now`, `queue`, `ack {id, ok, error?}` and
+    `ping`/`pong`.
+- A poke means "fetch over the existing REST endpoints". It is sent by
+  `queueTracks`, `LibraryLink.onQueued` and `AppUpdates.onPublish`.
+- Phone: `lib/sync/live_link.dart` (backoff of 1, 2, 5 and 15 s), wired in
+  `sync_manager.dart` (`_syncLive`, `_poke`, `_runPokes`; pokes are batched
+  for 150 ms). A reconnect catches up on transfers and the library.
+  - There is no idle sleep while playing, and `cmd`/`poke` count as use.
+  - While playing in the background, the 15 s heartbeat and the Mac probe
+    keep running.
+- Measured on the phone: the link drops when the app is backgrounded while
+  paused, stays up while playing, and is back 0.2 s after reopening.
 
-  When the socket is down, nothing changes: the heartbeat picks it up.
-- **Page state:** expose `live: {up, since}` in the UI state (SSE) so the page
-  can show "Live" and enable controls.
+**Analysis offload:** `lib/sync/dsp_offload.dart` (`DspOffload`, owned by the
+manager as `sync.offload`), with the setting `companion_auto_offload` (off by
+default). It runs automatically only while charging and with the link up.
 
-### Phone (`lib/sync/sync_manager.dart`, plus a new `lib/sync/live_link.dart`)
+**Now playing:**
+- Phone: `lib/sync/now_share.dart` (`NowShare`).
+  - `now` frames are sent on change (250 ms debounce) and every 5 s while
+    playing.
+  - The cover goes up once per key to `POST /api/v1/now/art`.
+- Mac: `nowPlaying` in `server.dart` and `LiveLink.command`, which waits for
+  an ack or 3 s and never queues.
+- Page: `GET /api/now/art`, `POST /api/now/cmd`, and a sticky mini-player
+  (Space plays and pauses, with an optimistic toggle).
 
-- **Connect** after `_setConnected` when the ping shows `live`. Pass the token
-  header (`WebSocket.connect(url, headers: {...})`).
-- **Reconnect** with backoff (1, 2, 5, 15 s, then capped). Stop on
-  `_setDisconnected`, unpair, or sleep (`isAsleep`).
-- **On `poke`:**
-  - `transfers`: `checkPendingTransfers(promptUser: !host.inBackground)`.
-    Reuse the existing paths. Do not duplicate the transfer logic.
-  - `library`: `_shareWithMac(c, info)`, with a fresh ping to get the current
-    `library` info.
-  - `update`: the existing `_offer` path.
-- **Background:** keep the socket while playing or in the foreground. Close it
-  when the app is backgrounded and not playing. The 60 s poll stays as is.
-  Check how `host.inBackground` and the audio service state are exposed. Do not
-  add a new Android service.
-- **Lower the heartbeat while the socket is up?** Keep it at 15 s for liveness.
-  It is cheap. Decide only after measuring.
+**Queue:**
+- Phone: `lib/sync/queue_share.dart` (`QueueShare`) sends
+  `queue {rev, current, shuffle, total, rows}` in play order: the playing
+  row plus the next 200.
+- The ops are `queue_next`, `queue_last`, `move`, `remove`, `play_at` and
+  `clear_upcoming`.
+- Edits carry `rev` and the row's `path`. A stale `rev` passes if the row
+  still matches. `move` is refused under shuffle.
+- Mac: `nowQueue` and `nowCommand` validate the ops. The page gets the rows
+  from `GET /api/now/queue`, and the "Up next" drawer offers drag, ⋯ menus
+  and Clear.
 
-### Tests
+**Page (6 pages):**
+- A reusable ⋯ menu: `openMenu`/`more()` in `ui_script.dart`, `.menu-pop`
+  in `ui_style.dart`.
+- Reports are a card on Overview (`#reports` is an alias).
+- Updates keep the build tools under "Advanced".
+- Settings are grouped as General, Phone connection, Background services and
+  Danger zone.
+- `tool/demo.dart` fakes a live phone, a 27-row queue and problem reports.
 
-- **Mac** (`test/`):
-  - Upgrade with and without a token.
-  - A poke goes out on `queueTracks` and on `enqueue`.
-  - A replaced socket.
-  - `live.up` in the state.
-- **Phone:**
-  - Extend `test/companion_v2_test.dart`. It already runs the real Mac program
-    with `dart run cli/maian.dart serve`.
-  - Queue a track on the Mac and assert the phone starts fetching within
-    about 1 s, not 15 s.
-  - Kill the Mac and assert it reconnects with backoff, falls back to the
-    heartbeat, and keeps no zombie timers.
+**Tests:**
+- Mac: `dart test`, 84 tests before 6a, with `live_test.dart` at 14.
+- Phone: `companion_v3_live_test.dart` (runs against the real Mac program),
+  `now_share_test`, `queue_share_test`, `dsp_offload_test` and
+  `sync_manager_test`.
 
-### As built (2026-12-01)
-
-- Mac: `src/live_link.dart` (`LiveLink`), `GET /api/v1/live` in
-  `server.dart`, `live: 1` in the ping, `live: {up, since, devices}` in the
-  state. Pokes: `queueTracks`, `LibraryLink.onQueued`, `AppUpdates.onPublish`.
-  The 5 s tick marks a phone with an open socket as seen. A pairing reset or
-  turning the phone connection off closes every socket. The sidebar's phone
-  card says "Live ·" while the link is up.
-- Phone: `lib/sync/live_link.dart` (`LiveLink`, backoff 1/2/5/15 s), wired
-  into `sync_manager.dart` (`_syncLive`, `_poke`, `_runPokes`). Pokes in a
-  burst run once after 150 ms. A reconnect catches up on transfers and
-  library. `main.dart` sets `sync.isPlaying` and calls `playbackChanged`
-  when playback starts or stops. A `cmd` is acked "Not supported" until
-  step 3. The heartbeat is unchanged at 15 s.
-- Tests: `mai_an_mac/test/live_test.dart` (7) and
-  `mai_an_flutter/test/companion_v3_live_test.dart` (5, one against the real
-  Mac program: track and rename each arrive in well under 1.5 s).
-
-### Done when
-
-On the real phone, with Mai An open, a track dropped on the Mac starts
-downloading within about 1 s, and a playlist edit on the Mac appears on the
-phone within about 1 s.
-
-## Step 2: instant transfers and analysis polish
-
-### As built (2026-12-01)
-
-- `lib/sync/dsp_offload.dart` (`DspOffload`): the offload moved out of the
-  settings card. The card drives it and keeps its texts and snackbars. The
-  manager owns it (`sync.offload`, set in `main.dart`).
-- Setting "Analyse on the Mac automatically" (pref `companion_auto_offload`,
-  off by default) in the offload card. `maybeAuto` runs when the live link
-  comes up and on heartbeats (also in the background while playing). It
-  needs charging (native `deviceHealth`) and a live link. It checks at most
-  every 2 min. Tracks the Mac failed are not retried automatically. "Analysis
-  off" on the Mac, or an error, waits an hour. A dropped link resumes on the
-  next one: the Mac's cache answers for what it already did.
-- Tests: `test/dsp_offload_test.dart` (8). `sync_hub_test` is unchanged and
-  passes.
-- The Mac side needed nothing: `renderOffload` already shows progress.
-
-- **Transfers:** step 1 covers them. Check that the page's "Right now" and the
-  queue show "Downloading" immediately.
-- **Analysis offload** (phone → Mac DSP; `OffloadStats`, `svc_offload`): today
-  it is started by hand on the phone. Add a phone setting "Analyse on the Mac
-  automatically when charging". When it is on and the link is up, the phone
-  starts the offload for unanalysed tracks. Show progress on the Mac
-  (`renderOffload` already exists).
-  - Make sure it resumes after a drop. Check what the phone's offload does
-    today before changing it.
-
-## Step 3: now playing on the Mac
-
-### As built (2026-12-01)
-
-- Phone: `lib/sync/now_share.dart` (`NowShare`, `RemotePlayer`,
-  `PlayerRemote`). `PlayerController.livePosition` is new (the real
-  position, also in the background). `CompanionClient.postNowArt`. The
-  manager attaches the share while the link is up and answers `cmd` with
-  its acks. The cover is uploaded once per key (`sha1` of the cover path).
-- Mac: `nowPlaying` in `server.dart` (from `now` frames, cleared when the
-  link drops), `POST /api/v1/now/art` (JPEG/PNG, shrunk with `sips -Z 320`,
-  200 kept), `LiveLink.command` (ack or a 3 s timeout, never queued), page
-  `GET /api/now/art` and `POST /api/now/cmd`. The mini-player is a sticky
-  bar at the bottom of the main column: cover, title, scrubber, previous,
-  play/pause and next, plus Space to play or pause. Its play/pause flips at
-  once and waits up to 2.5 s for the phone's frame.
-- `tool/demo.dart` fakes a live phone that answers the mini-player.
-- Tests: Mac `live_test.dart` (now 11). Phone `now_share_test.dart` (8),
-  plus the real-Mac test in `companion_v3_live_test.dart`.
-- Note: `backdrop-filter` renders wrong in the WKWebView screenshots, so the
-  bar is opaque.
-
-### Phone
-
-- Listen to `PlayerController` (a `ChangeNotifier`;
-  `lib/player/player_controller.dart`): `nowPlaying` (a `QueueEntry`),
-  `playing`, `position` (a `ValueNotifier`), and `repeat`/`shuffle`.
-- **When to send `now`:**
-  - on track, play/pause or seek changes, debounced at 250 ms;
-  - plus a position tick every 5 s while playing. The Mac interpolates the
-    position between ticks.
-- **Payload:** `{path, title, artist, album, dur, pos, playing, shuffle,
-  repeat, at}`.
-- **Artwork:**
-  - Send a small JPEG (≤ 300 px), once per track, as a separate `art` frame
-    (base64), or better as a REST `POST /api/v1/now/art`.
-  - The Mac caches it by path hash.
-  - The controller holds the resolved cover file next to `position`; look for
-    "Resolved cover" in `player_controller.dart`.
-
-### Commands from the Mac
-
-- **Frames:** `cmd {op: play|pause|toggle|next|previous|seek {ms}}`.
-- **The phone applies them** through `PlayerController`: `play()`, `pause()`,
-  `toggle()`, `next()`, `previous()`, `seek()`.
-- **The phone acks** every command.
-
-### Mac page
-
-- **Mini-player bar:** a slim bar fixed to the bottom of the main area. It shows
-  only while the link is up and something is loaded:
-  - cover, title and artist;
-  - a scrubber with the interpolated position;
-  - previous, play/pause and next.
-- **No new sidebar page.**
-- **Page API:** `POST /api/now/cmd`, with the same `x-maian` and origin checks.
-- **Optimistic toggle:** flip the play/pause state immediately, then let the
-  next `now` frame correct it.
-
-## Step 4: queue control
-
-### Phone
-
-- **Frame:** `queue {rev, current, rows: [{path, title, artist, dur}]}`. Send it
-  when `PlayQueue` changes; `_apply` in `player_controller.dart` is the single
-  choke point.
-  - Cap it at the next 200 rows, plus the current one, with a total count.
-- **Commands from the Mac**, each carrying the `rev` it saw:
-  - `queue_next {paths}`
-  - `queue_last {paths}`
-  - `move {from, to}`
-  - `remove {index}`
-  - `play_at {index}`
-  - `clear_upcoming`
-- **Stale edits:** reject a `move`/`remove` whose `rev` is stale, with an error.
-  The Mac redraws from the next `queue` frame. Paths must exist in the library
-  (`existingPathsJob` in `companion_library.dart`).
-- **Track lookup:** use `QueueEntry.fromTrack`; resolve paths to `Track` through
-  the library repository. Check how `queueNext(Track)` builds rows.
-- **Shuffle:** while shuffle is on, the play order is not the row order (look at
-  `upcoming(shuffleOrder)` in `play_queue.dart`). Show `upcoming` order and
-  only allow `move` when shuffle is off. Explain that in the UI.
-
-### Mac page
-
-- **Queue drawer:** a drawer from the mini-player that slides over the right
-  side and lists the upcoming rows. It supports drag to reorder, a ⋯ menu per
-  row (Play now, Remove), and "Clear upcoming".
-- **Add from the Mac:** "Play next" and "Add to queue" go in the ⋯ menus of
-  Playlists' track rows and of the library search results (the add-box in
-  Playlists).
-
-### As built (2026-12-01)
-
-- Phone: `lib/sync/queue_share.dart` (`QueueShare`, `RemoteQueue`,
-  `PlayerQueue`), wired like `NowShare` (`sync.queueShare`, set in
-  `main.dart` with `library.tracksBrief` for the path lookup). The frame is
-  `queue {rev, current, shuffle, total, rows: [{i, path, title, artist, dur,
-  q?, ap?}]}` in play order: the playing row plus the next 200, debounced
-  150 ms. `rev` moves whenever the rows (by identity), the playing row, or
-  the shuffle order change. `cmd` frames whose `op` is a queue op go to
-  `QueueShare.handle` (async); the rest still go to `NowShare`.
-- Stale edits: `move`, `remove` and `play_at` carry `rev` and the row's
-  `path`. A stale `rev` is still accepted if the row at that index is the
-  track named, so quick edits in a row work. Otherwise it is refused and the
-  Mac redraws. `move` is refused under shuffle and above the playing row.
-  `remove` is refused for the playing row.
-- Mac: `nowQueue` in `server.dart`, cleared when the link drops. The state
-  carries only a summary (`queue: {device, rev, current, shuffle, total,
-  count}`); the page fetches the rows from `GET /api/now/queue` when `rev`
-  moves and the drawer is open. `nowCommand` validates the queue ops
-  (indices, `rev`, at most 500 paths, paths in the shared catalogue).
-- Page: a queue button in the mini-player opens the "Up next" drawer:
-  - sections "Now playing", "Queued by you", "Next" and "Auto-play";
-  - drag to reorder (off under shuffle, with a notice);
-  - a ⋯ menu per row (Play now, Remove); double-click plays;
-  - "Clear", which asks first above 10 tracks;
-  - optimistic edits.
-
-  Playlists: each track row's ⋯ has Play next, Add to queue and Remove.
-  The playlist header's ⋯ has Play next, Add to queue (the whole playlist)
-  and Delete. The add-box results have a ⋯ with Play next and Add to queue.
-  When the queue can't be used, the items are disabled with the reason.
-- Step 5's menu component is built: `openMenu`/`more()` in `ui_script.dart`,
-  `.menu-pop` in `ui_style.dart`. It handles arrow keys, Home/End, Esc and
-  Tab, closes on an outside click, scroll or resize, and flips above the
-  anchor when there is no room below.
-- `tool/demo.dart` fakes a 27-row queue and applies the queue commands.
-- Tests: phone `test/queue_share_test.dart` (11), plus a queue round trip
-  in the real-Mac test in `companion_v3_live_test.dart`. Mac
-  `live_test.dart` (now 14). Mac total: 84.
-- Screenshot note: the offscreen WKWebView in `tool/shot.js` runs no CSS
-  transitions or animations. To capture the drawer or a menu, inject
-  `*{animation:none!important;transition:none!important}` before clicking.
-
-## Step 5: UI cleanup (do it alongside steps 3 and 4)
-
-The principle: primary actions stay visible (send, play/pause, add); occasional
-ones go into a ⋯ menu.
-
-- **Menu component:** build one reusable dropdown/⋯ menu in `ui_script.dart`
-  and `ui_style.dart`. It must support keyboard and Esc, close on outside
-  click, and be positioned so it never clips. Use it on:
-  - playlist rows (Rename, Colour, Delete);
-  - track rows (Play next, Add to queue, Remove);
-  - transfer history rows;
-  - update history.
-- **Updates:** fold the build tools (the build card and the APK drop) under an
-  "Advanced" disclosure.
-- **Reports:** merge the Reports page into Overview → "Worth a look", so the
-  sidebar goes from 7 pages to 6.
-  - Keep the `#reports` hash as an alias that scrolls there. The router already
-    has aliases.
-  - Update the number keys.
-- **Settings:** group into General, Phone connection, Background services, and
-  Danger zone (unpair, reset).
-- **Header:** a "Live" dot in the sidebar's phone card when the socket is up.
-
-### As built (2026-12-01)
-
-- The sidebar has 6 pages. Reports moved to an Overview card, "Problem
-  reports", shown only when there are some:
-  - the Overview badge counts the unread ones;
-  - they are marked seen once the card has been on screen
-    (IntersectionObserver);
-  - `#reports` and "Read" in "Worth a look" scroll to the card;
-  - the number keys are 1 to 6.
-- Updates: the History card is full width. The build card, the build
-  folders, "Offer builds automatically" and the APK drop are under an
-  "Advanced" disclosure:
-  - its open state is remembered;
-  - it opens on its own while a build runs or after one fails.
-
-  The offer cards' Show, Replace and Withdraw buttons are in a ⋯ menu.
-- Settings: General and Phone connection (PIN, address, phone, New PIN, a
-  Live/Connected badge) side by side. Then Background services, then a
-  Danger zone with "Unpair every phone".
-- ⋯ menus on:
-  - waiting transfers (Don't send);
-  - received and backup history (Show in Finder, Copy path);
-  - update history (Copy what's new, Copy SHA-256, and Withdraw on the
-    build on offer);
-  - each open problem report (Show in Finder, Delete).
-- `tool/demo.dart` adds two problem reports.
-
-### Found on the real phone: sync slept while the Mac was the remote
-
-- The phone's Companion Sync went to sleep after 15 min with no phone-side
-  activity (`idleTimeout`). Commands from the Mac didn't count, so with
-  music playing and the Mac as the remote, the link dropped. While asleep,
-  or while in the background, the phone never looked for the Mac again
-  until the app was opened.
-- Fixed in `sync_manager.dart`:
-  - no idle sleep while playing;
-  - `cmd` and `poke` frames count as use;
-  - playback starting wakes a sleeping sync;
-  - while playing in the background, the 15 s heartbeat runs (transfers
-    via the background check, no prompts) and the probe loop looks for the
-    Mac. Not playing, the background stays as quiet as before (UDP
-    discovery stays off with the screen off).
-- Tests: two new ones in `sync_manager_test.dart`.
-
-### Not solved: a Companion hang at launch
+## Not solved: a Companion hang at launch
 
 - Twice after `make_app.sh --install` (and on relaunching that copy), the
   installed app bound the phone port and UDP 54545 but never opened the
-  control page. No `ui.port`, no banner. The isolate was idle.
-- Started from a shell (even with launchd's bare environment), it always
-  started. A fresh copy of the same build into ~/Applications also
-  started.
-- Cause unknown. Suspects: something macOS does to a freshly re-signed
-  ad-hoc app the first time it is launched. If it happens again: check
-  `ui.port`, `lsof -p <pid>`, and add timestamps to `stderr` around each
-  await in `_serve` (cli/maian.dart).
+  control page. There was no `ui.port` and no banner, and the isolate was
+  idle.
+- Started from a shell, even with launchd's bare environment, it always
+  started. A fresh copy of the same build in ~/Applications also started.
+- The cause is unknown. Suspect something macOS does to a freshly re-signed
+  ad-hoc app on its first launch.
+- If it happens again: check `ui.port` and `lsof -p <pid>`, and add
+  timestamps to `stderr` around each await in `_serve` (`cli/maian.dart`).
 
-### Visual check
+## Visual check
 
 Screenshot both themes:
-- `dart run tool/demo.dart 8960` (fake data; extend it to fake a `now` and a
-  `queue`).
-- `osascript -l JavaScript tool/shot.js http://127.0.0.1:8960/#home out.png 1400 1000 dark`
-  (a WKWebView via JXA). Write the PNG to the scratchpad. swiftc is broken here
-  by a Command Line Tools modulemap bug, so don't try a Swift tool.
+- Run `dart run tool/demo.dart 8960` (fake data).
+- Then run
+  `osascript -l JavaScript tool/shot.js http://127.0.0.1:8960/#home out.png 1400 1000 dark`
+  (a WKWebView via JXA). Write the PNG to the scratchpad.
+- swiftc is broken here by a Command Line Tools modulemap bug, so don't try
+  a Swift tool.
+- The offscreen WKWebView runs no transitions. To capture a drawer or a
+  menu, inject `*{animation:none!important;transition:none!important}`
+  before clicking.
+- `backdrop-filter` renders wrong in the screenshots, so bars are opaque.
 - Look at every page at 1400 and at 900 px wide.
 
-## Step 6 (only if needed): SQLite mirror on the Mac
+## Step 6: row sync over SQLite, and the Mac as the big screen
 
-Do this only if the catalogue makes `library.json` slow (more than about 20k
-tracks, or search slower than about 50 ms). Move `LibraryLink`'s catalogue and
-playlists into SQLite via `package:sqlite3`. Keep the wire protocol unchanged.
+Decided with the user (2026-12-01):
+- `package:sqlite3` on the Mac is fine.
+- Copy the library, playlists and play history. Nothing more for now.
+- The Mac becomes the large-screen editor for the phone, covering metadata
+  and phone settings, with every edit saved on the phone.
+
+### What is wrong today
+
+- `libraryRevJob` (`companion_library.dart`) fingerprints counts and sums.
+  Renaming an artist or album doesn't change it, and nor does a title edit
+  of the same length. The Mac's catalogue goes stale without anyone
+  noticing.
+- Any change resends every playlist and the whole catalogue: 193 KB at
+  1,226 tracks, about 2 MB at 10k.
+- Edits made on the phone reach the Mac only on the heartbeat.
+- The Mac keeps about 12 JSON files, each with its own load and
+  atomic-write code, and none can be queried.
+
+### 6a. The Mac store (`companion.db`)
+
+- `src/store.dart`: one database in `~/Library/Application Support/MaiAn/`,
+  WAL mode, with `PRAGMA user_version` migrations.
+- It holds:
+  - the copied catalogue (tracks, albums, artists, flattened into the shape
+    the wire format uses);
+  - playlists and their rows;
+  - play history;
+  - the op outbox (today's `library_ops.json`);
+  - sessions and the health history;
+  - transfer history (`transfers`, `received`, `sent`);
+  - update history;
+  - the reports index;
+  - Mac settings (today's `state.json`, including the pairing token).
+- These stay files: APKs, cover art, the report attachments, `outbox/`
+  and `cache/`.
+- First launch imports every JSON file in one transaction, then renames
+  each to `*.imported`. Keep `state_backups/` working by snapshotting the
+  database with `VACUUM INTO`.
+- The schema is the Mac's own and never mirrors the phone's. The wire
+  format (JSON rows) is the contract.
+- Search moves to FTS5 over the catalogue.
+- **Done when:** every existing Mac test passes on the store, and the
+  importer is tested against copies of the real files.
+
+**As built (6a):**
+- `src/store.dart` (`Store`), opened lazily as `home.store`. The schema is
+  in `_v1`; add `_v2` and so on, and never edit one that has shipped.
+- The tables:
+  - `settings` and `meta` hold key → JSON;
+  - `transfers`, `received`, `sent`, `sessions`, `update_history` and
+    `library_ops` are short lists of JSON rows, rewritten on save;
+  - `health_samples` has one column per chart value;
+  - `features` and `reports` (the index only);
+  - `tracks` plus `tracks_fts` (FTS5 with trigrams; triggers keep it in
+    step), `playlists` and `playlist_tracks`.
+- **Import:** each owner imports its own file through `Store.importLegacy`
+  the first time it loads (`Settings.load`, `LibraryLink`, `PhoneHealth`,
+  and so on). The import runs in one transaction that replaces what it
+  writes, then renames the file to `*.imported`. A crash before the rename
+  only repeats the same import. A corrupt file imports as nothing, as the
+  old loaders treated it.
+  - The plan said one transaction for every file. Per file is just as
+    safe, and keeps each format's parser with its owner.
+  - Report files stay. The `reports` table is the index, built once from
+    them (`meta.reports_indexed`).
+  - `updates/current.json` and `engine.json` stay next to their APKs.
+- **Snapshots:** before a migration, an existing database is copied with
+  `VACUUM INTO` to `db_snapshots/` (the newest 5 are kept). They don't go
+  in `state_backups/`, because the page lists that folder as the phone's
+  backups.
+- `LibraryLink.ingest` writes only the tracks that changed (an upsert
+  keeps the rowid) and deletes the ones that are gone. 6c's deltas will
+  use the same path. Playlists are rewritten whole.
+- **Search:** FTS5 narrows it down (words of 3+ letters), then the old
+  rule is checked exactly (every word is a substring of title, artist,
+  album or path). Words shorter than 3 letters fall back to a scan.
+- **Build:** `package:sqlite3` 3.x has a build hook, which
+  `dart compile exe` refuses. `make_app.sh` now runs
+  `dart build cli -t bin/maian.dart` (`bin/maian.dart` re-exports
+  `cli/maian.dart`'s `main`). With `source: system` in pubspec.yaml, the
+  binary links `/usr/lib/libsqlite3.dylib` (3.43.2, with FTS5) and bundles
+  nothing.
+- **No downgrades** (the user, 2026-12-01): the newest version is the
+  ground truth. Older Companions aren't supported against a migrated home,
+  so don't spend effort on backward compatibility for the Mac's own
+  storage. Compatibility with older phones (the ping flags) still holds.
+- Tests: `test/store_test.dart` (12).
+
+### 6b. The phone change log
+
+- New table `companion_changes(seq INTEGER PRIMARY KEY, kind, key)`, with
+  one row per changed key. A re-edit deletes the old row, so the log stays
+  compact.
+  - `kind` is `track` (path), `album`, `artist`, `playlist` (id; the whole
+    playlist is resent with its order), or `play` (the
+    `playback_history` id, append-only).
+- Triggers write the rows, so no code path can forget to.
+  - They fire on insert, delete and the shared columns of `tracks`,
+    `albums`, `artists`, `playlists`, `playlist_tracks` and
+    `playback_history`.
+  - A big scan runs in one transaction, so the triggers cost little.
+- Keep an `epoch` (a random id in a meta table). A new epoch forces one
+  full resync. It is renewed by:
+  - a fresh database;
+  - a restore;
+  - a geometry migration, which rebuilds tables, so the log never floods;
+  - pruning past what the Mac has.
+- Prune the rows the Mac has acked. Keep at most about 50k rows; past that,
+  start a new epoch.
+- **Check first:** how `library_schema.dart` recreates triggers on
+  migration, and whether any table is rebuilt with `INSERT … SELECT`.
+
+### 6c. Deltas on the wire
+
+- The Mac's ping reply adds `library: {epoch, seq, delta: 1}`. Old Macs lack
+  `delta`, so the phone sends today's snapshot.
+- The phone sends `delta {epoch, from, to, upserts: {...}, deletes: {...}}`:
+  - over the live link, debounced 300 ms after a commit, when it is up;
+  - otherwise as `POST /api/v1/library/delta` on the heartbeat.
+
+  Cap a frame at about 500 rows and page the rest.
+- The Mac applies a delta in one transaction and then answers
+  `ack {seq}`. A gap (`from` past the Mac's `seq`) or another epoch gets a
+  `resync`, and the phone sends a full snapshot, written as rows.
+- The snapshot endpoints stay for old phones.
+- **Done when:**
+  - a rename on the phone shows up on the Mac in under 1 s, including an
+    artist rename, which today's fingerprint misses;
+  - killing either side halfway through loses nothing;
+  - a reinstalled phone resyncs on its own.
+
+### 6d. Metadata from the Mac
+
+- Copy the fields the editor needs: track number, year, genre, album
+  artist and the artist tag, plus whatever the workbench
+  (`lib/metadata/workbench_controller.dart`) edits.
+- Intents: `edit_tracks {paths, fields, base: {path: seq}}` and
+  `rename_artist` / `rename_album {id, name, base}`.
+  - The phone refuses an edit when the row changed after `base`.
+  - It applies edits through the workbench's own path, so tags, FTS and
+    the alias rules stay in step.
+- Mac page: a "Library" editor with a sortable table, multi-select, an
+  inline edit pane, and the phone's metadata audit list as a "Needs
+  fixing" filter.
+- **Check first:** whether the workbench writes tags into the files or only
+  into the database. That decides whether edits must also travel back to
+  the Mac's copies of the files.
+
+### 6e. Phone settings from the Mac
+
+- Phone settings live in `flet_prefs.json` (`Prefs` in
+  `lib/player/queue_store.dart`), not in SQLite. Leave them there.
+  `Prefs.set` is the one choke point.
+- The phone publishes a **settings manifest**: an allow-list of
+  `{key, type, label, section, choices|min|max, value}`. The Mac renders it
+  as a form, so the Mac needs no knowledge of each setting.
+  - New settings appear on the Mac when the phone adds them to the
+    manifest.
+- Intent: `set_pref {key, value}`. The phone checks it against the
+  manifest and applies it through the same setter its settings screen
+  uses, so side effects run (services start and stop, the player reacts).
+  A `prefs` frame brings back the new values.
+- **Parity, not an allow-list of "safe" things** (the user, 2026-12-01):
+  the person at the Mac is the person who owns the phone. Anything the
+  phone's own screens can do, the Mac can do, with the same confirmations:
+  - When the phone asks "Are you sure?", the Mac asks it too, with the
+    same text. The manifest carries it (`confirm: "..."`).
+  - Destructive actions (unpair, clear history, delete) are allowed and
+    use the phone's confirmation.
+  - Rules the phone itself won't let you break don't open up on the Mac
+    either. The Soulseek VPN gate isn't a setting on the phone, so it
+    isn't one on the Mac. Going online from the Mac is allowed, and the
+    phone shows its usual loud notification.
+- **Limits that come from Android:** permission dialogs, VPN consent and
+  APK installs must be tapped on the phone. The Mac starts them and shows
+  "Approve on your phone", then picks up the result.
+- **Secrets are write-only:** the Mac can set a password, but the phone
+  never sends it back, and `companion.db` never stores it.
+  - The link is plain `http`/`ws` on all of the Mac's network interfaces.
+    On a home network that's fine. On shared Wi-Fi (a hotel or café)
+    anyone on the same network could read the traffic.
+  - So before credentials travel, encrypt the link (6f). Until then,
+    secret fields show "Set this on the phone".
+- **Open with the user:** which sections go on the first manifest.
+
+### 6f. Encrypt the link
+
+- At pairing, the Mac makes a self-signed certificate. The phone pins its
+  fingerprint, which travels with the PIN exchange.
+- REST and the live link move to `https`/`wss`. Old phones keep `http`,
+  gated on a ping flag.
+- This protects everything on the link, not just secrets: playlists,
+  play history and metadata.
+
+### Order inside step 6
+
+1. 6a, then 6b with 6c. Check them on the real phone.
+2. Play history, then listening stats on the Mac.
+3. 6d.
+4. 6e, with 6f before any secret field.
 
 ## Out of scope
 
 - Streaming phone audio to the Mac.
 - The Mac acting as a player.
 - Two-way sync with Music.app.
-- Listening stats and M3U import/export. These were proposed earlier and are
-  still good. Do them after this plan.
+- M3U import/export. Proposed earlier, still good. Do it after this plan.
+  (Listening stats moved into step 6.)
 
 ## Working on the phone (user's standing rules)
 
@@ -470,7 +408,7 @@ playlists into SQLite via `package:sqlite3`. Keep the wire protocol unchanged.
 - **Mac app:** `mai_an_mac/tool/make_app.sh --install` rebuilds and restarts
   the installed Companion. Pairing survives.
 - **Checks:**
-  - Mac: `dart analyze && dart test` in `mai_an_mac` (84 tests after step 4).
+  - Mac: `dart analyze && dart test` in `mai_an_mac` (96 tests after 6a).
   - Phone: `flutter analyze` and the targeted tests (`companion_v2`,
     `mac_companion_interop`, `sync_manager`, `browse_controller`, `playlists`,
     `library_controller`, `companion_v3_live`, `now_share`, `queue_share`,
@@ -478,14 +416,5 @@ playlists into SQLite via `package:sqlite3`. Keep the wire protocol unchanged.
 - **Formatting:** don't let `dart format` touch files you didn't change. It
   reformatted `test/updates_test.dart` once, and that was reverted.
 
-## Order
-
-1. Live link.
-2. Instant transfers and the auto analysis offload.
-3. Now playing.
-4. Queue.
-5. UI cleanup, during 3 and 4.
-6. SQLite mirror, only if needed.
-
-Check each step on the real phone before starting the next. Update the status
-line at the top of this file as you go.
+Check each step on the real phone before starting the next. Update the
+status line at the top of this file as you go.
