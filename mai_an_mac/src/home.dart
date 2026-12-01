@@ -7,6 +7,9 @@ import 'dart:io';
 ///   features.jsonl    DSP features already computed (the "Mac cache")
 ///   transfers.json    tracks queued for the phone
 ///   received.json     tracks the phone sent us (the UI's list)
+///   sent.json         tracks the phone confirmed it got from us
+///   health.jsonl, health_latest.json, sessions.json   phone health (v2)
+///   library.json, library_ops.json   the phone's playlists, edits for it
 ///   state_backups/    state bundles the phone uploaded
 ///   outbox/           files dropped into the web UI, waiting to go out
 ///   updates/          the phone app build on offer (current.apk + .json)
@@ -42,6 +45,9 @@ class MaiAnHome {
   File get featuresFile => File('${root.path}/features.jsonl');
   File get transfersFile => File('${root.path}/transfers.json');
   File get receivedFile => File('${root.path}/received.json');
+
+  /// Tracks the phone confirmed it got from us (the page's history).
+  File get sentFile => File('${root.path}/sent.json');
 
   /// The control page's port while `maian serve` runs, so `maian send` and
   /// `maian status` find it.

@@ -5,12 +5,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../core/progress_notify.dart';
-import '../core/py_num.dart';
 import '../data/library_repository.dart' show kFeaturesVersion;
 import '../sync/app_update.dart';
 import '../sync/app_update_view.dart';
-import '../sync/companion_client.dart'
-    show CompanionAuthError, defaultCompanionPort, isNetworkError;
+import '../sync/companion_client.dart' show defaultCompanionPort;
+import '../sync/dsp_offload.dart';
 import '../sync/offload_library.dart';
 import '../sync/problem_reports.dart';
 import '../sync/state_bundles.dart';
@@ -62,10 +61,18 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   // The offload card.
   String _dspText = 'Checking library acoustic features...';
   int? _missing;
-  bool _offloading = false;
-  bool _cancelOffload = false;
-  double _offloadProgress = 0;
-  String _offloadDetail = '';
+  StreamSubscription<OffloadOutcome>? _offloadEnds;
+  bool _wasOffloading = false;
+
+  /// The offload runner: the app's (it also starts on its own), else one
+  /// made for this card's library.
+  DspOffload? get _offload {
+    final lib = widget.library;
+    if (lib == null) return null;
+    return m.offload ??= DspOffload(manager: m, library: lib);
+  }
+
+  bool get _offloading => _offload?.running ?? false;
 
   /// Live at the last manager change: the feature count is a library
   /// query, re-run only when the link comes up (as Flet's
@@ -76,6 +83,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   void initState() {
     super.initState();
     m.addListener(_changed);
+    final o = _offload;
+    o?.addListener(_offloadChanged);
+    _offloadEnds = o?.finished.listen(_offloadEnded);
     if (_live) unawaited(refreshPending());
     _wasLive = _live;
     if (_live) unawaited(refreshDspStats());
@@ -84,6 +94,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   @override
   void dispose() {
     m.removeListener(_changed);
+    m.offload?.removeListener(_offloadChanged);
+    unawaited(_offloadEnds?.cancel());
     _ip.dispose();
     super.dispose();
   }
@@ -179,18 +191,13 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     });
   }
 
-  /// `_do_start_offload`: the tracks without current features sent to the
-  /// Mac (its cache answers for those it has seen), their features stored
-  /// as they come, then the similarity graph rebuilt. The `sync`
-  /// notification carries the progress and its Cancel; the link is held
-  /// awake throughout.
+  /// `_do_start_offload`, now [DspOffload.run]: the tracks without
+  /// current features sent to the Mac, their features stored as they
+  /// come, then the similarity graph rebuilt.
   Future<void> startOffload() async {
     final messenger = ScaffoldMessenger.of(context);
-    final danger = context.danger;
-    final accent = Theme.of(context).colorScheme.primary;
-    final client = m.client;
-    final library = widget.library;
-    if (client == null || !m.isConnected) {
+    final o = _offload;
+    if (m.client == null || !m.isConnected) {
       showSnackOn(
         messenger,
         'Connect and pair with your Mac first',
@@ -198,116 +205,50 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       );
       return;
     }
-    if (library == null || _offloading) return;
-    _offloading = true;
-    final List<String> missing;
-    try {
-      missing = await library.tracksMissingFeatures() ?? const [];
-    } catch (e) {
-      _offloading = false;
-      rethrow;
+    if (o == null || o.running) return;
+    final r = await o.run();
+    if (r.end == OffloadEnd.nothing) {
+      showSnackOn(messenger, r.summary, icon: Icons.check_circle);
     }
-    if (missing.isEmpty) {
-      _offloading = false;
-      showSnackOn(
-        messenger,
-        'All tracks already analysed!',
-        icon: Icons.check_circle,
-      );
-      return;
-    }
-    if (mounted) {
-      setState(() {
-        _cancelOffload = false;
-        _offloadProgress = 0;
-        _offloadDetail = 'Initiating offload...';
-      });
-    }
-    final notifier = ProgressNotifier(
-      'sync',
-      'DSP Offload to Mac',
-      onCancel: () {
-        _cancelOffload = true;
-        debugPrint('DSP offload cancelled via system notification');
-      },
-    );
-    var summary = '';
+    await refreshDspStats();
+  }
 
-    void progress(int done, int total, String current, double rate) {
-      final r = pyRound1(rate).toStringAsFixed(1);
-      notifier.update(done, total, '$done/$total tracks ($r t/s) · $current');
-      // The notification carries progress while hidden.
-      if (m.host.inBackground || !mounted) return;
-      setState(() {
-        _offloadProgress = done / math.max(1, total);
-        _offloadDetail = 'Processed $done/$total ($r tracks/s) • $current';
-      });
-    }
+  void _offloadChanged() {
+    if (!mounted) return;
+    final now = _offloading;
+    // An automatic run ended: the count changed.
+    if (_wasOffloading && !now) unawaited(refreshDspStats());
+    _wasOffloading = now;
+    setState(() {});
+  }
 
-    try {
-      await m.activity(() async {
-        try {
-          notifier.stage('Sending ${missing.length} tracks to Mac…');
-          final res = await client.offloadDsp(
-            missing,
-            persist: library.storeFeatureRows,
-            progress: progress,
-            cancelled: () => _cancelOffload,
-            featuresVersion: kFeaturesVersion,
-          );
-          if (_cancelOffload) {
-            summary =
-                'DSP offload cancelled (${res.analysed} of '
-                '${missing.length} done).';
-          } else if (res.failed > 0) {
-            summary =
-                'Offload finished: ${res.analysed} analysed, '
-                '${res.failed} failed.';
-          } else {
-            summary = 'Offload complete: ${res.analysed} tracks analysed.';
-          }
-          showSnackOn(
-            messenger,
-            summary,
-            icon: Icons.check_circle,
-            color: accent,
-          );
-          if (res.analysed > 0) {
-            notifier.stage('Rebuilding similarity graph…');
-            await library.rebuildSimilarityGraph();
-          }
-        } on CompanionAuthError {
-          summary =
-              'DSP offload stopped: the Mac no longer accepts this phone. '
-              'Pair again.';
-          showSnackOn(messenger, summary, color: danger);
-          await m.unpair();
-        } catch (e) {
-          if (isNetworkError(e)) {
-            summary =
-                'DSP offload stopped: lost connection to the Mac. Progress '
-                'so far was saved.';
-            showSnackOn(messenger, summary, color: danger);
-          } else {
-            debugPrint('DSP offload failed: $e');
-            summary = 'DSP offload failed: $e';
-            showSnackOn(messenger, 'Offload error: $e', color: danger);
-          }
-        } finally {
-          // Always finish: an unfinished notifier keeps the native task
-          // service (and its wakelock) alive.
-          notifier.finish(summary);
-        }
-      });
-    } finally {
-      _offloading = false;
-      if (mounted) setState(() {});
-      await refreshDspStats();
+  /// How a run ended (the card's or an automatic one), said once.
+  void _offloadEnded(OffloadOutcome r) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    switch (r.end) {
+      case OffloadEnd.done || OffloadEnd.cancelled:
+        showSnackOn(
+          messenger,
+          r.summary,
+          icon: Icons.check_circle,
+          color: Theme.of(context).colorScheme.primary,
+        );
+      case OffloadEnd.error:
+        showSnackOn(
+          messenger,
+          r.summary.replaceFirst('DSP offload failed: ', 'Offload error: '),
+          color: context.danger,
+        );
+      case OffloadEnd.authLost || OffloadEnd.netLost || OffloadEnd.macOff:
+        showSnackOn(messenger, r.summary, color: context.danger);
+      case OffloadEnd.notConnected || OffloadEnd.busy || OffloadEnd.nothing:
+        break;
     }
   }
 
   void _cancelOffloadTap() {
-    _cancelOffload = true;
+    _offload?.cancel();
     showSnackOn(
       ScaffoldMessenger.of(context),
       'Cancelling offload...',
@@ -622,6 +563,19 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                 ? startOffload
                 : null,
           ),
+          if (_offload case final o?)
+            SettingsAnchor(
+              id: 'companion.auto_offload',
+              child: SettingsTile.toggle(
+                switchKey: const ValueKey('auto-offload-switch'),
+                title: 'Analyse on the Mac automatically',
+                subtitle:
+                    'While charging, with Mai An open or playing and the Mac '
+                    'connected',
+                value: o.autoEnabled,
+                onChanged: (v) => unawaited(o.setAuto(v)),
+              ),
+            ),
           if (_offloading) ...[
             SettingsCustomTile(
               child: Column(
@@ -630,14 +584,17 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                   ClipRRect(
                     borderRadius: BorderRadius.circular(2),
                     child: LinearProgressIndicator(
-                      value: _offloadProgress,
+                      value: _offload?.progress ?? 0,
                       minHeight: 4,
                       color: accent,
                       backgroundColor: Tokens.surface2,
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Text(_offloadDetail, style: SettingsStyle.subtitle),
+                  Text(
+                    _offload?.detail ?? '',
+                    style: SettingsStyle.subtitle,
+                  ),
                 ],
               ),
             ),

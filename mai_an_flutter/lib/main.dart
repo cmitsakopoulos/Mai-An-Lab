@@ -54,6 +54,10 @@ import 'sync/app_sync_host.dart';
 import 'sync/app_update.dart';
 import 'sync/problem_reports.dart';
 import 'sync/state_bundles.dart';
+import 'sync/companion_library.dart';
+import 'sync/dsp_offload.dart';
+import 'sync/now_share.dart';
+import 'sync/queue_share.dart';
 import 'sync/sync_manager.dart';
 import 'ui/frost.dart';
 import 'ui/keyboard_guard.dart';
@@ -291,7 +295,19 @@ Future<void> main() async {
   );
   final sync = syncHost.manager = CompanionSyncManager(syncHost);
   sync.reporter = reporter;
+  sync.companionLibrary = RepoCompanionLibrary(
+    repository: () => library.repository,
+    onPlaylistsChanged: library.playlistsChangedElsewhere,
+  );
   reporter.connected = () => sync.isConnected ? sync.client : null;
+  // Analysis on the Mac: by hand from Settings, or on its own while
+  // charging with the live link up.
+  sync.offload = DspOffload(
+    manager: sync,
+    library: library,
+    charging: () async =>
+        (await MaianNative.deviceHealth())?['charging'] == true,
+  );
   // Builds of this app the Mac offers (Android only; a no-op elsewhere).
   final updater = AppUpdater(pref: syncHost.pref, savePref: syncHost.savePref);
   await updater.init();
@@ -382,7 +398,19 @@ Future<void> main() async {
   if (sync.enabled) {
     unawaited(WidgetsBinding.instance.endOfFrame.then((_) => sync.start()));
   }
-  player.value = await _startPlayer(dataDir, library, ledger);
+  final p = player.value = await _startPlayer(dataDir, library, ledger);
+  // The Mac's live link stays up in the background only while playing.
+  sync.isPlaying = () => p.playing;
+  // Now playing on the Mac, and its remote control.
+  sync.nowShare = NowShare(PlayerRemote(p));
+  // The play queue on the Mac, edited from there too.
+  sync.queueShare = QueueShare(PlayerQueue(p, library.tracksBrief));
+  var wasPlaying = p.playing;
+  p.addListener(() {
+    if (p.playing == wasPlaying) return;
+    wasPlaying = p.playing;
+    sync.playbackChanged();
+  });
   // on_native_ready: listens logged while the app was closed.
   await loaded;
   ledger?.schedule(Duration.zero);

@@ -236,6 +236,60 @@ void main() {
       });
     });
 
+    test('playing never goes idle; the Mac as remote control', () {
+      fakeAsync((async) {
+        pair();
+        var playing = true;
+        final m = make(async)..isPlaying = () => playing;
+        m.start();
+        async.flushMicrotasks();
+        host.background = true;
+        async.elapse(const Duration(minutes: 40));
+        expect(m.isAsleep, isFalse);
+        expect(m.isConnected, isTrue);
+        // Stopped: idle again from the last use.
+        playing = false;
+        m.playbackChanged();
+        async.elapse(const Duration(minutes: 16));
+        expect(m.isAsleep, isTrue);
+        // Playback starts again: awake and connected.
+        playing = true;
+        m.playbackChanged();
+        async.flushMicrotasks();
+        expect(m.isAsleep, isFalse);
+        expect(m.isConnected, isTrue);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('playing in the background: a Mac that restarts is found again', () {
+      fakeAsync((async) {
+        pair();
+        var playing = true;
+        final m = make(async)..isPlaying = () => playing;
+        m.start();
+        async.flushMicrotasks();
+        host.background = true;
+        mac.up = false;
+        async.elapse(const Duration(minutes: 1));
+        expect(m.isConnected, isFalse, reason: 'missed heartbeats drop it');
+        mac.up = true;
+        async.elapse(const Duration(seconds: 10));
+        expect(m.isConnected, isTrue);
+        // Not playing: the background stays quiet, as before.
+        playing = false;
+        mac.up = false;
+        async.elapse(const Duration(minutes: 3));
+        mac.up = true;
+        final pings = mac.pings;
+        async.elapse(const Duration(seconds: 30));
+        expect(mac.pings, pings);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
     test('unpair forgets the Mac and snoozes it', () {
       fakeAsync((async) {
         pair();

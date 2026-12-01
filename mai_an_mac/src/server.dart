@@ -2,11 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'beacon.dart';
 import 'features.dart';
 import 'ffmpeg.dart';
+import 'health.dart';
 import 'home.dart';
+import 'library_link.dart';
+import 'live_link.dart';
 import 'mac.dart';
 import 'multipart.dart';
 import 'net.dart';
@@ -113,10 +117,206 @@ class CompanionServer {
        queue = TransferQueue(home.transfersFile) {
     if (settings.token == null) settings.set('token', token);
     pool = Pool(_workers);
-    updates = AppUpdates(home, settings, log: _note, onChange: _changed);
+    updates = AppUpdates(
+      home,
+      settings,
+      log: _note,
+      onChange: _changed,
+      onPublish: () => live.poke('update'),
+    );
     builder = AppBuilder(settings, updates, log: _note, onChange: _changed);
     reports = ProblemReports(home, settings);
+    health = PhoneHealth(home);
+    library = LibraryLink(home)..onQueued = () => live.poke('library');
+    live = LiveLink(onChange: _changed, log: _note, onFrame: _liveFrame)
+      ..onDown = (p) {
+        if (nowPlaying?['device'] == p.device) nowPlaying = null;
+        if (nowQueue?['device'] == p.device) nowQueue = null;
+      };
   }
+
+  /// What the phone is playing (v3), from its last `now` frame: null when
+  /// nothing is loaded or the link is down.
+  Map<String, Object?>? nowPlaying;
+  DateTime _nowAt = DateTime.now();
+
+  void _liveFrame(LivePeer peer, Map<String, Object?> f) {
+    switch (f['t']) {
+      case 'now':
+        final path = f['path'];
+        if (path is! String || path.isEmpty) {
+          nowPlaying = null;
+        } else {
+          String str(Object? v) {
+            final t = v is String ? v : '';
+            return t.length > 300 ? t.substring(0, 300) : t;
+          }
+
+          int ms(Object? v) => v is num && v >= 0 ? v.toInt() : 0;
+          final art = f['art'];
+          nowPlaying = {
+            'device': peer.device,
+            'path': str(path),
+            'title': str(f['title']),
+            'artist': str(f['artist']),
+            'album': str(f['album']),
+            'dur': ms(f['dur']),
+            'pos': ms(f['pos']),
+            'playing': f['playing'] == true,
+            'shuffle': f['shuffle'] == true,
+            'repeat': const {'one', 'all'}.contains(f['repeat'])
+                ? f['repeat']
+                : 'none',
+            'art': art is String && _artKey.hasMatch(art) ? art : null,
+          };
+        }
+        _nowAt = DateTime.now();
+        _changed();
+      case 'queue':
+        final rev = f['rev'];
+        if (rev is! num) return;
+        String str(Object? v) {
+          final t = v is String ? v : '';
+          return t.length > 300 ? t.substring(0, 300) : t;
+        }
+
+        int count(Object? v) => v is num && v >= 0 ? v.toInt() : 0;
+        final rows = [
+          for (final r
+              in (f['rows'] is List ? f['rows'] as List : const []).take(
+                maxQueueRows,
+              ))
+            if (r is Map && r['i'] is num && r['path'] is String)
+              {
+                'i': count(r['i']),
+                'path': str(r['path']),
+                'title': str(r['title']),
+                'artist': str(r['artist']),
+                'dur': count(r['dur']),
+                'q': r['q'] == true,
+                'ap': r['ap'] == true,
+              },
+        ];
+        final cur = f['current'];
+        nowQueue = {
+          'device': peer.device,
+          'rev': rev.toInt(),
+          'current': cur is num ? cur.toInt() : null,
+          'shuffle': f['shuffle'] == true,
+          'total': count(f['total']),
+          'rows': rows,
+        };
+        _changed();
+    }
+  }
+
+  /// The phone's play queue (v3 step 4), from its last `queue` frame: the
+  /// playing row and what comes next, in play order. Null when the link is
+  /// down or the phone doesn't share it.
+  Map<String, Object?>? nowQueue;
+
+  /// Rows kept from one `queue` frame (the phone sends at most 201).
+  static const maxQueueRows = 400;
+
+  static final _artKey = RegExp(r'^[0-9a-f]{8,40}$');
+  Directory get _artDir => Directory('${home.cache.path}/art');
+
+  /// A cover the phone sent, by key; null if we don't have it.
+  File? nowArt(String key) {
+    if (!_artKey.hasMatch(key)) return null;
+    final f = File('${_artDir.path}/$key.jpg');
+    return f.existsSync() ? f : null;
+  }
+
+  static const nowOps = {
+    'play',
+    'pause',
+    'toggle',
+    'next',
+    'previous',
+    'seek',
+    // Step 4: the queue.
+    'queue_next',
+    'queue_last',
+    'move',
+    'remove',
+    'play_at',
+    'clear_upcoming',
+  };
+
+  /// Remote control from the page: sent to the phone that is playing,
+  /// answered with its ack. Throws [FormatException] for a bad command.
+  Future<Map<String, Object?>> nowCommand(Map<String, Object?> body) async {
+    final op = '${body['op'] ?? ''}';
+    if (!nowOps.contains(op)) throw FormatException('Unknown command $op');
+    final cmd = <String, Object?>{'op': op};
+    if (op == 'seek') {
+      final ms = body['ms'];
+      if (ms is! num || ms < 0) throw const FormatException('Where to?');
+      cmd['ms'] = ms.toInt();
+    }
+    int index(String key) {
+      final v = body[key];
+      if (v is! num || v < 0) throw const FormatException('Which row?');
+      return v.toInt();
+    }
+
+    switch (op) {
+      case 'queue_next' || 'queue_last':
+        final want = body['paths'];
+        final paths = [
+          for (final p in (want is List ? want : const []))
+            if (p is String && p.isNotEmpty) p,
+        ];
+        if (paths.isEmpty) throw const FormatException('Which tracks?');
+        if (paths.length > 500) {
+          throw const FormatException('Too many tracks at once');
+        }
+        // What the phone shared, when it did: the phone checks again.
+        final cat = library.catalogue;
+        if (cat.isNotEmpty && !paths.any(cat.containsKey)) {
+          throw const FormatException('Those tracks are not on the phone');
+        }
+        cmd['paths'] = paths;
+      case 'move':
+        cmd['from'] = index('from');
+        cmd['to'] = index('to');
+      case 'remove' || 'play_at':
+        cmd['index'] = index('index');
+    }
+    if (const {'move', 'remove', 'play_at'}.contains(op)) {
+      final rev = body['rev'];
+      if (rev is! num) throw const FormatException('Which queue?');
+      cmd['rev'] = rev.toInt();
+      final path = body['path'];
+      if (path is String && path.isNotEmpty) cmd['path'] = path;
+    }
+    final device =
+        nowQueue?['device'] as String? ??
+        nowPlaying?['device'] as String? ??
+        (live.peers.isEmpty ? null : live.peers.first.device);
+    if (device == null) return {'ok': false, 'error': 'The phone is not live'};
+    return live.command(device, cmd);
+  }
+
+  /// The phone's live link (v3): pokes it the moment something is waiting.
+  late final LiveLink live;
+
+  /// The phone's health reports, their history and the connection sessions.
+  late final PhoneHealth health;
+
+  /// The phone's playlists and the edits made here for it to apply.
+  late final LibraryLink library;
+
+  /// Tracks the phone is downloading from us right now, by transfer id:
+  /// `{sent, total, at}`; `done` once the whole file went out.
+  final streaming = <String, Map<String, Object?>>{};
+
+  /// Tracks the phone confirmed it has (newest first), for the page.
+  List<Map<String, Object?>> sent = [];
+
+  /// A track the phone is sending us right now: `{name, from, bytes, at}`.
+  Map<String, Object?>? incoming;
 
   /// Problem reports the phone sent (a described bug, or a caught error).
   late final ProblemReports reports;
@@ -207,12 +407,18 @@ class CompanionServer {
     cache.load();
     queue.load();
     _loadReceived();
+    _loadSent();
     if (phoneOn) await _listen();
     updates.start();
     // Keeps the UI's "seen 12 s ago" honest and ends a finished offload;
     // only while a control page is open.
     _tick = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (changes.hasListener) _changed();
+      // An open socket is a phone that is here, heartbeat or not.
+      for (final p in live.peers) {
+        _seen(p.device, p.ip);
+      }
+      final ended = health.tick();
+      if (ended || changes.hasListener) _changed();
     });
     return port;
   }
@@ -238,6 +444,7 @@ class CompanionServer {
   }
 
   Future<void> _unlisten() async {
+    await live.closeAll('Phone connection off');
     _beacon?.stop();
     _beacon = null;
     await _http?.close(force: true);
@@ -361,6 +568,8 @@ class CompanionServer {
     settings.set('token', token);
     settings.set('last_client', null);
     clients.clear();
+    // The sockets were opened with the old token.
+    unawaited(live.closeAll('Pairing reset'));
     rotatePin();
   }
 
@@ -400,6 +609,10 @@ class CompanionServer {
       switch (key) {
         case 'GET /api/v1/ping':
           return await _ping(req);
+        case 'GET /api/v1/live':
+          return await _live(req);
+        case 'POST /api/v1/now/art':
+          return await _nowArtUpload(req);
         case 'POST /api/v1/pair':
           return await _pair(req);
         case 'POST /api/v1/dsp/match':
@@ -426,6 +639,14 @@ class CompanionServer {
           return await _appStatus(req);
         case 'POST /api/v1/report':
           return await _report(req);
+        case 'POST /api/v1/phone/health':
+          return await _health(req);
+        case 'POST /api/v1/library/snapshot':
+          return await _librarySnapshot(req);
+        case 'GET /api/v1/library/ops':
+          return await _libraryOps(req);
+        case 'POST /api/v1/library/ops/ack':
+          return await _libraryAck(req);
       }
       await _json(req, {'error': 'Not found'}, 404);
     } on FormatException catch (e) {
@@ -540,6 +761,7 @@ class CompanionServer {
       }
     }
     if (settings.lastClient != name) settings.set('last_client', name);
+    health.seen(name);
     _changed();
   }
 
@@ -567,7 +789,87 @@ class CompanionServer {
       'app_update': ?offer,
       // The Soulseek engine build that goes with it (a separate APK).
       'engine_update': ?engineOffer,
+      // Companion v2: what the Mac knows of the phone's playlists (the
+      // phone sends a snapshot when its own revision differs) and how many
+      // edits made here wait for it; how often to report its health.
+      if (ok) 'library': {'rev': library.rev, 'ops': library.pending.length},
+      if (ok) 'health_every': 300,
+      // Companion v3: the phone may open the live link (GET /api/v1/live).
+      if (ok) 'live': LiveLink.version,
     });
+  }
+
+  /// The playing track's cover (v3): stored by key, shrunk for the page.
+  Future<void> _nowArtUpload(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final key = req.uri.queryParameters['key'] ?? '';
+    if (!_artKey.hasMatch(key)) {
+      await req.drain<void>().catchError((_) {});
+      return _json(req, {'error': 'Bad key'}, 400);
+    }
+    final bytes = BytesBuilder(copy: false);
+    await for (final c in req) {
+      bytes.add(c);
+      if (bytes.length > 4 << 20) {
+        await req.drain<void>().catchError((_) {});
+        return _json(req, {'error': 'Too large'}, 413);
+      }
+    }
+    final data = bytes.takeBytes();
+    // JPEG or PNG only: this is shown in the page.
+    final jpeg = data.length > 3 && data[0] == 0xFF && data[1] == 0xD8;
+    final png = data.length > 8 && data[0] == 0x89 && data[1] == 0x50;
+    if (!jpeg && !png) return _json(req, {'error': 'Not an image'}, 415);
+    _artDir.createSync(recursive: true);
+    final out = File('${_artDir.path}/$key.jpg');
+    final tmp = File('${out.path}.${_seq++}.tmp')..writeAsBytesSync(data);
+    if (Platform.isMacOS) {
+      try {
+        // 320 px is plenty for a 48 px tile on a retina screen and the
+        // large view; PNGs become JPEGs here.
+        final r = await Process.run('/usr/bin/sips', [
+          '-Z',
+          '320',
+          '-s',
+          'format',
+          'jpeg',
+          tmp.path,
+          '--out',
+          tmp.path,
+        ]);
+        if (r.exitCode != 0 && png) {
+          tmp.deleteSync();
+          return _json(req, {'error': 'Unreadable image'}, 415);
+        }
+      } catch (_) {}
+    }
+    tmp.renameSync(out.path);
+    _pruneArt();
+    _changed();
+    await _json(req, {'status': 'ok'});
+  }
+
+  void _pruneArt() {
+    try {
+      final all = _artDir.listSync().whereType<File>().toList();
+      if (all.length <= 200) return;
+      all.sort((a, b) => a.lastModifiedSync().compareTo(b.lastModifiedSync()));
+      for (final f in all.take(all.length - 200)) {
+        f.deleteSync();
+      }
+    } catch (_) {}
+  }
+
+  /// The live link: authorized before the upgrade, so a bad token never
+  /// gets a socket.
+  Future<void> _live(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    if (!WebSocketTransformer.isUpgradeRequest(req)) {
+      return _json(req, {'error': 'Expected a WebSocket upgrade'}, 400);
+    }
+    final who = _deviceOf(req);
+    _seen(who, req.connectionInfo?.remoteAddress.address, req);
+    await live.accept(req, who);
   }
 
   Future<void> _pair(HttpRequest req) async {
@@ -740,6 +1042,14 @@ class CompanionServer {
       }
     }
     final f = File(send);
+    final total = f.lengthSync();
+    final id = transferId(path, req.uri.queryParameters['quality'] ?? '');
+    final prog = streaming[id] = {
+      'sent': 0,
+      'total': total,
+      'at': DateTime.now().millisecondsSinceEpoch,
+    };
+    final remote = req.connectionInfo?.remoteAddress.address;
     final r = req.response
       ..statusCode = 200
       ..headers.contentType = _audioType(send)
@@ -747,12 +1057,32 @@ class CompanionServer {
         'content-disposition',
         "attachment; filename*=UTF-8''${_rfc5987(_baseName(send))}",
       )
-      ..contentLength = f.lengthSync();
-    await r.addStream(f.openRead());
-    await r.close();
-    _note(
-      'Sent ${_baseName(path)} to ${req.connectionInfo?.remoteAddress.address}',
-    );
+      ..contentLength = total;
+    var sentBytes = 0;
+    var lastPush = 0;
+    try {
+      await r.addStream(
+        f.openRead().map((c) {
+          sentBytes += c.length;
+          prog['sent'] = sentBytes;
+          if (sentBytes >= total) prog['done'] = true;
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (now - lastPush > 300) {
+            lastPush = now;
+            _changed();
+          }
+          return c;
+        }),
+      );
+      await r.close();
+      prog['done'] = true;
+    } catch (e) {
+      streaming.remove(id);
+      _changed();
+      rethrow;
+    }
+    _changed();
+    _note('Sent ${_baseName(path)} to $remote');
   }
 
   Future<String> _transcode(String path, Quality q) =>
@@ -828,7 +1158,26 @@ class CompanionServer {
             continue;
           }
           part = File('$dir/.maian_${pid}_${_seq++}.part');
-          size = await saveStream(p.body, part);
+          final live = incoming = {
+            'name': name,
+            'from': _deviceOf(req),
+            'bytes': 0,
+            'total': int.tryParse('${meta['size'] ?? ''}'),
+            'at': DateTime.now().millisecondsSinceEpoch,
+          };
+          var lastPush = 0;
+          size = await saveStream(
+            p.body,
+            part,
+            onBytes: (n) {
+              live['bytes'] = n;
+              final now = DateTime.now().millisecondsSinceEpoch;
+              if (now - lastPush > 300) {
+                lastPush = now;
+                _changed();
+              }
+            },
+          );
         } else {
           await p.body.drain<void>();
         }
@@ -890,10 +1239,49 @@ class CompanionServer {
       _changed();
       await _json(req, {'status': 'ok', 'path': dest, 'duplicate': duplicate});
     } finally {
+      if (incoming != null) {
+        incoming = null;
+        _changed();
+      }
       try {
         part?.deleteSync();
       } catch (_) {}
     }
+  }
+
+  /// The phone confirmed [ids]: into the sent history.
+  void _delivered(List<String> ids, String device) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final t in queue.items) {
+      final id = '${t['id']}';
+      if (!ids.contains(id)) continue;
+      final p = streaming.remove(id);
+      sent.insert(0, {
+        'id': id,
+        'title': t['title'],
+        'artist': t['artist'],
+        'album': t['album'],
+        'quality': t['quality'],
+        'size': (p?['total'] as int?) ?? _fileSize('${t['path']}'),
+        'to': device,
+        'at': now,
+      });
+    }
+    if (sent.length > 200) sent.removeRange(200, sent.length);
+    try {
+      atomicWrite(home.sentFile, jsonEncode(sent));
+    } catch (_) {}
+  }
+
+  void _loadSent() {
+    try {
+      final v = jsonDecode(home.sentFile.readAsStringSync());
+      if (v is List)
+        sent = [
+          for (final r in v)
+            if (r is Map<String, Object?>) r,
+        ];
+    } catch (_) {}
   }
 
   void _loadReceived() {
@@ -947,8 +1335,35 @@ class CompanionServer {
       ..headers.set('etag', '"${c['sha256']}"')
       ..headers.set('x-sha256', '${c['sha256']}')
       ..contentLength = f.lengthSync();
-    await r.addStream(f.openRead());
-    await r.close();
+    final total = f.lengthSync();
+    slot.served = {
+      'sent': 0,
+      'total': total,
+      'at': DateTime.now().millisecondsSinceEpoch,
+      'device': who,
+    };
+    var n = 0, lastPush = 0;
+    try {
+      await r.addStream(
+        f.openRead().map((c) {
+          n += c.length;
+          slot.served?['sent'] = n;
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (now - lastPush > 300) {
+            lastPush = now;
+            _changed();
+          }
+          return c;
+        }),
+      );
+      await r.close();
+      slot.served?['done'] = DateTime.now().millisecondsSinceEpoch;
+    } catch (e) {
+      slot.served?['error'] = 'The download stopped at ${_size(n)}';
+      _changed();
+      rethrow;
+    }
+    _changed();
   }
 
   /// The phone's progress with the offered build, for the control page.
@@ -1020,6 +1435,94 @@ class CompanionServer {
     await _json(req, {'status': 'ok', 'id': r['id']});
   }
 
+  // ── companion v2: health and playlists ───────────────────────────────────
+
+  /// A JSON body up to [max] bytes, gzip if the phone says so.
+  Future<Map<String, Object?>?> _readBigJson(
+    HttpRequest req, {
+    int max = 64 << 20,
+  }) async {
+    Stream<List<int>> body = req.cast<List<int>>();
+    if ((req.headers.value('content-encoding') ?? '').contains('gzip')) {
+      body = gzip.decoder.bind(body);
+    }
+    final bytes = BytesBuilder(copy: false);
+    await for (final c in body) {
+      bytes.add(c);
+      if (bytes.length > max) {
+        throw const FormatException('Too large');
+      }
+    }
+    try {
+      final v = jsonDecode(utf8.decode(bytes.takeBytes()));
+      return v is Map<String, Object?> ? v : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _health(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final body = await _readJson(req);
+    if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
+    final who = _deviceOf(req);
+    _seen(who, req.connectionInfo?.remoteAddress.address, req);
+    health.record(body, who);
+    _changed();
+    await _json(req, {'status': 'ok'});
+  }
+
+  Future<void> _librarySnapshot(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final who = _deviceOf(req);
+    final remote = req.connectionInfo?.remoteAddress.address;
+    final body = await _readBigJson(req);
+    if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
+    final first = !library.known;
+    library.ingest(body, device: who);
+    _seen(who, remote, req);
+    if (first) {
+      _note(
+        '$who shared its library: ${library.catalogue.length} tracks, '
+        '${library.playlists.length} playlists',
+      );
+    }
+    _changed();
+    await _json(req, {'status': 'ok', 'rev': library.rev});
+  }
+
+  Future<void> _libraryOps(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    _seen(_deviceOf(req), req.connectionInfo?.remoteAddress.address, req);
+    await _json(req, {'status': 'ok', 'ops': library.wire});
+  }
+
+  Future<void> _libraryAck(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final body = await _readJson(req);
+    if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
+    final who = _deviceOf(req);
+    _seen(who, req.connectionInfo?.remoteAddress.address, req);
+    final results = body['results'] as List? ?? const [];
+    final failedBefore = library.failures.length;
+    library.ack(results);
+    final ok = results.whereType<Map>().where((r) => r['ok'] == true).length;
+    final failed = library.failures.length - failedBefore;
+    if (ok > 0) {
+      _note(
+        '$who applied $ok playlist edit${ok == 1 ? '' : 's'} from this Mac',
+      );
+    }
+    if (failed > 0) {
+      _note(
+        '$who refused $failed playlist edit${failed == 1 ? '' : 's'}: '
+        '${library.failures.last['error']}',
+      );
+    }
+    _changed();
+    await _json(req, {'status': 'ok'});
+  }
+
   Future<void> _pending(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
     await _json(req, {
@@ -1048,12 +1551,15 @@ class CompanionServer {
   Future<void> _ack(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
     final body = await _readJson(req) ?? {};
+    final who = _deviceOf(req);
+    final ids = body['clear_all'] == true
+        ? [for (final t in queue.items) '${t['id']}']
+        : [for (final i in (body['ids'] as List? ?? const [])) '$i'];
+    _delivered(ids, who);
     if (body['clear_all'] == true) {
       clearQueue();
     } else {
-      removeTransfers([
-        for (final i in (body['ids'] as List? ?? const [])) '$i',
-      ]);
+      removeTransfers(ids);
     }
     await _json(req, {'status': 'ok', 'remaining': queue.items.length});
   }
@@ -1143,6 +1649,7 @@ class CompanionServer {
           if (r != null) r,
       ];
       queue.addAll(queued);
+      if (queued.isNotEmpty) live.poke('transfers');
       _note(
         'Queued ${queued.length} track${queued.length == 1 ? '' : 's'} for the phone '
         '(${queue.items.length} waiting)',
@@ -1300,11 +1807,37 @@ class CompanionServer {
             'id': t['id'],
             'title': t['title'],
             'artist': t['artist'],
+            'album': t['album'],
             'quality': t['quality'],
             'size': _fileSize('${t['path']}'),
+            'at': t['timestamp'],
           },
       ],
       'received': received.take(30).toList(),
+      'incoming': incoming,
+      'streaming': streaming,
+      'sent': sent.take(30).toList(),
+      'sent_total': sent.length,
+      'health': health.toJson(),
+      'library': library.toJson(),
+      'live': live.toJson(),
+      'now': nowPlaying == null
+          ? null
+          : {
+              ...nowPlaying!,
+              // Milliseconds since the frame: the page interpolates.
+              'age': DateTime.now().difference(_nowAt).inMilliseconds,
+            },
+      // The rows themselves are fetched (GET /api/now/queue) when `rev`
+      // moves, not pushed with every state.
+      'queue': nowQueue == null
+          ? null
+          : {
+              for (final k in ['device', 'rev', 'current', 'shuffle', 'total'])
+                k: nowQueue![k],
+              'count': (nowQueue!['rows'] as List).length,
+            },
+      'update_history': updates.history.reversed.take(20).toList(),
       'backups': [
         for (final f in backups.take(8))
           {

@@ -1,0 +1,496 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import '../src/home.dart';
+import '../src/server.dart';
+import '../src/ui_server.dart';
+
+/// Companion v3: the live link. The phone opens one WebSocket; the Mac pokes
+/// it the moment a transfer, a playlist edit or an update is waiting.
+
+late Directory tmp;
+late CompanionServer srv;
+late String base;
+
+Future<String> pair() async {
+  final c = HttpClient();
+  try {
+    final r = await c.postUrl(Uri.parse('$base/api/v1/pair'));
+    r.headers.contentType = ContentType.json;
+    r.write(jsonEncode({'pin': srv.pin, 'device_name': 'Pixel 8'}));
+    final resp = await r.close();
+    final j = jsonDecode(await utf8.decodeStream(resp)) as Map;
+    return j['token']! as String;
+  } finally {
+    c.close(force: true);
+  }
+}
+
+/// A phone's socket, with its frames collected.
+class Phone {
+  Phone._(this.ws) {
+    ws.listen(
+      (d) => _frames.add(jsonDecode(d as String) as Map<String, Object?>),
+      onDone: () => closed.complete(ws.closeCode),
+    );
+  }
+  final WebSocket ws;
+  final _frames = StreamController<Map<String, Object?>>();
+  late final frames = StreamIterator(_frames.stream);
+  final closed = Completer<int?>();
+
+  static Future<Phone> connect(String token, {String name = 'Pixel%208'}) =>
+      WebSocket.connect(
+        '${base.replaceFirst('http', 'ws')}/api/v1/live',
+        headers: {'authorization': 'Bearer $token', 'x-device-name': name},
+      ).then(Phone._);
+
+  Future<Map<String, Object?>> next() async {
+    final ok = await frames.moveNext().timeout(const Duration(seconds: 2));
+    expect(ok, isTrue);
+    return frames.current;
+  }
+
+  void send(Map<String, Object?> f) => ws.add(jsonEncode(f));
+}
+
+Future<void> until(bool Function() cond) async {
+  for (var i = 0; i < 100 && !cond(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+  expect(cond(), isTrue);
+}
+
+void main() {
+  setUp(() async {
+    tmp = Directory.systemTemp.createTempSync('maian_live_');
+    final home = MaiAnHome('${tmp.path}/home');
+    final settings = Settings.load(home)
+      ..set('receive_dir', '${tmp.path}/recv');
+    srv = CompanionServer(
+      home: home,
+      settings: settings,
+      port: 0,
+      pin: '4821',
+      deviceName: 'Mac',
+      trustLoopback: false,
+      beaconUdpPort: 0,
+      beaconTargets: const [],
+    );
+    srv.notifier = (_, _) {};
+    await srv.start();
+    base = 'http://127.0.0.1:${srv.port}';
+  });
+
+  tearDown(() async {
+    await srv.stop();
+    tmp.deleteSync(recursive: true);
+  });
+
+  test('ping offers the link only to a paired phone', () async {
+    final token = await pair();
+    Future<Map> ping([String? t]) async {
+      final c = HttpClient();
+      try {
+        final r = await c.getUrl(Uri.parse('$base/api/v1/ping'));
+        if (t != null) r.headers.set('authorization', 'Bearer $t');
+        return jsonDecode(await utf8.decodeStream(await r.close())) as Map;
+      } finally {
+        c.close(force: true);
+      }
+    }
+
+    expect((await ping(token))['live'], 1);
+    expect((await ping()).containsKey('live'), isFalse);
+  });
+
+  test('no token, no socket; a plain GET is refused', () async {
+    await expectLater(
+      WebSocket.connect('${base.replaceFirst('http', 'ws')}/api/v1/live'),
+      throwsA(isA<WebSocketException>()),
+    );
+    await expectLater(
+      WebSocket.connect(
+        '${base.replaceFirst('http', 'ws')}/api/v1/live',
+        headers: {'authorization': 'Bearer nope'},
+      ),
+      throwsA(isA<WebSocketException>()),
+    );
+    final token = await pair();
+    final c = HttpClient();
+    try {
+      final r = await c.getUrl(Uri.parse('$base/api/v1/live'));
+      r.headers.set('authorization', 'Bearer $token');
+      final resp = await r.close();
+      await resp.drain<void>();
+      expect(resp.statusCode, 400);
+    } finally {
+      c.close(force: true);
+    }
+    expect(srv.live.up, isFalse);
+  });
+
+  test('hello, then the page sees the link up', () async {
+    final token = await pair();
+    final p = await Phone.connect(token);
+    expect(await p.next(), {'t': 'hello', 'v': 1});
+    final live = (await srv.snapshot())['live'] as Map;
+    expect(live['up'], isTrue);
+    expect(live['devices'], ['Pixel 8']);
+    expect(live['since'], isA<int>());
+    p.send({'t': 'ping'});
+    expect(await p.next(), {'t': 'pong'});
+    await p.ws.close();
+    await until(() => !srv.live.up);
+    expect(((await srv.snapshot())['live'] as Map)['up'], isFalse);
+  });
+
+  test('queued tracks and playlist edits poke the phone', () async {
+    final token = await pair();
+    final p = await Phone.connect(token);
+    await p.next(); // hello
+    final f = File('${tmp.path}/song.flac')..writeAsBytesSync([1, 2, 3]);
+    final sw = Stopwatch()..start();
+    await srv.queueTracks(
+      [
+        {'path': f.path, 'title': 'Song'},
+      ],
+      quality: 'original',
+      precomputeDsp: false,
+    );
+    expect(await p.next(), {'t': 'poke', 'what': 'transfers'});
+    expect(sw.elapsedMilliseconds, lessThan(1000));
+
+    srv.library.ingest({
+      'rev': 'r1',
+      'playlists': [
+        {'id': 1, 'name': 'Road trip', 'paths': <String>[]},
+      ],
+      'tracks': [
+        {'p': '/m/a.flac', 't': 'Alpha'},
+      ],
+    }, device: 'Pixel 8');
+    srv.library.enqueue({
+      'op': 'add',
+      'playlist': 1,
+      'paths': ['/m/a.flac'],
+    });
+    expect(await p.next(), {'t': 'poke', 'what': 'library'});
+    await p.ws.close();
+  });
+
+  test('a second socket from the same phone replaces the first', () async {
+    final token = await pair();
+    final a = await Phone.connect(token);
+    await a.next();
+    final b = await Phone.connect(token);
+    await b.next();
+    expect(await a.closed.future.timeout(const Duration(seconds: 2)), 4000);
+    expect(srv.live.peers.length, 1);
+    // The replaced socket closing doesn't take the new one down.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(srv.live.up, isTrue);
+    srv.live.poke('library');
+    expect(await b.next(), {'t': 'poke', 'what': 'library'});
+    await b.ws.close();
+  });
+
+  test('a pairing reset drops the socket', () async {
+    final token = await pair();
+    final p = await Phone.connect(token);
+    await p.next();
+    srv.resetPairing();
+    await p.closed.future.timeout(const Duration(seconds: 2));
+    expect(srv.live.up, isFalse);
+  });
+
+  test('an open socket keeps the phone connected', () async {
+    final token = await pair();
+    final p = await Phone.connect(token);
+    await p.next();
+    final c = srv.clients.values.single;
+    c.lastSeen = DateTime.now().subtract(const Duration(minutes: 5));
+    // The 5 s tick refreshes it while the socket is open.
+    await Future<void>.delayed(const Duration(milliseconds: 5200));
+    expect(DateTime.now().difference(c.lastSeen).inSeconds, lessThan(6));
+    await p.ws.close();
+  });
+
+  group('now playing', () {
+    late UiServer ui;
+    late String ubase;
+    setUp(() async {
+      ui = UiServer(srv, port: 0);
+      await ui.start();
+      ubase = 'http://127.0.0.1:${ui.port}';
+    });
+    tearDown(() => ui.stop());
+
+    Future<(int, Map)> page(String path, Map body) async {
+      final c = HttpClient();
+      try {
+        final r = await c.postUrl(Uri.parse('$ubase$path'));
+        r.headers.set('x-maian', '1');
+        r.headers.contentType = ContentType.json;
+        r.write(jsonEncode(body));
+        final resp = await r.close();
+        final t = await utf8.decodeStream(resp);
+        return (resp.statusCode, t.startsWith('{') ? jsonDecode(t) as Map : {});
+      } finally {
+        c.close(force: true);
+      }
+    }
+
+    Map<String, Object?> frame({bool playing = true, String? art}) => {
+      't': 'now',
+      'path': '/m/a.flac',
+      'title': 'Teardrop',
+      'artist': 'Massive Attack',
+      'album': 'Mezzanine',
+      'dur': 330000,
+      'pos': 84000,
+      'playing': playing,
+      'shuffle': false,
+      'repeat': 'all',
+      'art': art,
+      'at': 0,
+    };
+
+    test('the frame shows on the page; gone with the link', () async {
+      final token = await pair();
+      final p = await Phone.connect(token);
+      await p.next();
+      p.send(frame());
+      await until(() => srv.nowPlaying != null);
+      final now = (await srv.snapshot())['now'] as Map;
+      expect(now['title'], 'Teardrop');
+      expect(now['device'], 'Pixel 8');
+      expect(now['repeat'], 'all');
+      expect(now['playing'], isTrue);
+      expect(now['age'], isA<int>());
+      // Nothing loaded: no bar.
+      p.send({'t': 'now', 'path': null});
+      await until(() => srv.nowPlaying == null);
+      p.send(frame());
+      await until(() => srv.nowPlaying != null);
+      await p.ws.close();
+      await until(() => srv.nowPlaying == null);
+    });
+
+    test('a command from the page reaches the phone and is acked', () async {
+      final token = await pair();
+      final p = await Phone.connect(token);
+      await p.next();
+      p.send(frame());
+      await until(() => srv.nowPlaying != null);
+      final reply = page('/api/now/cmd', {'op': 'seek', 'ms': 12000});
+      final cmd = await p.next();
+      expect(cmd['t'], 'cmd');
+      expect(cmd['op'], 'seek');
+      expect(cmd['ms'], 12000);
+      p.send({'t': 'ack', 'id': cmd['id'], 'ok': true});
+      expect((await reply).$1, 200);
+
+      final refused = page('/api/now/cmd', {'op': 'next'});
+      final c2 = await p.next();
+      p.send({'t': 'ack', 'id': c2['id'], 'ok': false, 'error': 'Nope'});
+      final (s2, j2) = await refused;
+      expect(s2, 409);
+      expect(j2['error'], 'Nope');
+
+      final (s3, _) = await page('/api/now/cmd', {'op': 'format_disk'});
+      expect(s3, 400);
+      await p.ws.close();
+    });
+
+    test('no answer, or no phone: an error, never queued', () async {
+      var (s, j) = await page('/api/now/cmd', {'op': 'toggle'});
+      expect(s, 409);
+      expect(j['error'], 'The phone is not live');
+      final token = await pair();
+      final p = await Phone.connect(token);
+      await p.next();
+      final r = await srv.live.command('Pixel 8', {
+        'op': 'toggle',
+      }, timeout: const Duration(milliseconds: 200));
+      expect(r, {'ok': false, 'error': 'The phone did not answer'});
+      await p.ws.close();
+    });
+
+    test('the cover: token needed, an image only, served by key', () async {
+      final token = await pair();
+      Future<int> upload(
+        List<int> bytes, {
+        String key = 'abcdef0123',
+        String? t,
+      }) async {
+        final c = HttpClient();
+        try {
+          final r = await c.postUrl(Uri.parse('$base/api/v1/now/art?key=$key'));
+          if (t != null) r.headers.set('authorization', 'Bearer $t');
+          r.add(bytes);
+          final resp = await r.close();
+          await resp.drain<void>();
+          return resp.statusCode;
+        } finally {
+          c.close(force: true);
+        }
+      }
+
+      // A 1x1 JPEG.
+      final jpeg = base64.decode(
+        '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP////////////////////////////////'
+        '//////////////////////////////////////////////////////wgALCAABAAEB'
+        'AREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
+      );
+      expect(await upload(jpeg), 401);
+      expect(await upload(utf8.encode('<svg/>'), t: token), 415);
+      expect(await upload(jpeg, key: '../etc', t: token), 400);
+      expect(await upload(jpeg, t: token), 200);
+      final c = HttpClient();
+      try {
+        final r = await c.getUrl(
+          Uri.parse('$ubase/api/now/art?key=abcdef0123'),
+        );
+        final resp = await r.close();
+        await resp.drain<void>();
+        expect(resp.statusCode, 200);
+        expect(resp.headers.contentType?.mimeType, 'image/jpeg');
+        final r2 = await c.getUrl(Uri.parse('$ubase/api/now/art?key=../x'));
+        final resp2 = await r2.close();
+        await resp2.drain<void>();
+        expect(resp2.statusCode, 404);
+      } finally {
+        c.close(force: true);
+      }
+      // A frame naming a bad key carries none.
+      final p = await Phone.connect(token);
+      await p.next();
+      p.send(frame(art: '../../x'));
+      await until(() => srv.nowPlaying != null);
+      expect(srv.nowPlaying!['art'], isNull);
+      await p.ws.close();
+    });
+
+    Future<Map> pageGet(String path) async {
+      final c = HttpClient();
+      try {
+        final r = await c.getUrl(Uri.parse('$ubase$path'));
+        final resp = await r.close();
+        return jsonDecode(await utf8.decodeStream(resp)) as Map;
+      } finally {
+        c.close(force: true);
+      }
+    }
+
+    Map<String, Object?> queue({int rev = 7}) => {
+      't': 'queue',
+      'rev': rev,
+      'current': 3,
+      'shuffle': false,
+      'total': 3,
+      'rows': [
+        {'i': 3, 'path': '/m/a.flac', 'title': 'Teardrop', 'dur': 330000},
+        {'i': 4, 'path': '/m/b.flac', 'title': 'Angel', 'q': true},
+        {'i': 5, 'path': '/m/c.flac', 'title': 'x' * 900, 'ap': true},
+        {'path': 'no index'},
+      ],
+    };
+
+    test('the queue: a summary in the state, rows on request', () async {
+      final token = await pair();
+      final p = await Phone.connect(token);
+      await p.next();
+      p.send(queue());
+      await until(() => srv.nowQueue != null);
+      final s = await srv.snapshot();
+      expect(s['queue'], {
+        'device': 'Pixel 8',
+        'rev': 7,
+        'current': 3,
+        'shuffle': false,
+        'total': 3,
+        'count': 3,
+      });
+      final q = await pageGet('/api/now/queue');
+      final rows = (q['rows'] as List).cast<Map>();
+      expect(rows.map((r) => r['i']), [3, 4, 5]);
+      expect(rows[1]['q'], true);
+      expect(rows[2]['ap'], true);
+      expect((rows[2]['title'] as String).length, 300);
+      expect(rows[1]['dur'], 0);
+      await p.ws.close();
+      await until(() => srv.nowQueue == null);
+      expect((await pageGet('/api/now/queue'))['rows'], isEmpty);
+    });
+
+    test('queue commands carry what the phone needs, checked here', () async {
+      final token = await pair();
+      final p = await Phone.connect(token);
+      await p.next();
+      p.send(queue());
+      await until(() => srv.nowQueue != null);
+      Future<Map<String, Object?>> relay(Map body) async {
+        final reply = page('/api/now/cmd', body);
+        final cmd = await p.next();
+        p.send({'t': 'ack', 'id': cmd['id'], 'ok': true});
+        expect((await reply).$1, 200);
+        return cmd..remove('id');
+      }
+
+      expect(await relay({'op': 'move', 'from': 5, 'to': 4, 'rev': 7}), {
+        'op': 'move',
+        'from': 5,
+        'to': 4,
+        'rev': 7,
+        't': 'cmd',
+      });
+      expect(await relay({'op': 'play_at', 'index': 4, 'rev': 7}), {
+        'op': 'play_at',
+        'index': 4,
+        'rev': 7,
+        't': 'cmd',
+      });
+      expect(
+        (await relay({
+          'op': 'queue_next',
+          'paths': ['/m/a.flac', 3, ''],
+        }))['paths'],
+        ['/m/a.flac'],
+      );
+      expect(await relay({'op': 'clear_upcoming'}), {
+        'op': 'clear_upcoming',
+        't': 'cmd',
+      });
+      for (final bad in [
+        {'op': 'move', 'from': 5, 'to': 4},
+        {'op': 'remove', 'rev': 7},
+        {'op': 'remove', 'index': -1, 'rev': 7},
+        {'op': 'queue_last', 'paths': <String>[]},
+        {'op': 'queue_last', 'paths': List.filled(501, '/m/a.flac')},
+      ]) {
+        expect((await page('/api/now/cmd', bad)).$1, 400, reason: '$bad');
+      }
+      await p.ws.close();
+    });
+
+    test('Play next: only tracks the phone shared', () async {
+      final token = await pair();
+      srv.library.catalogue = {
+        '/m/a.flac': {'p': '/m/a.flac'},
+      };
+      final p = await Phone.connect(token);
+      await p.next();
+      final (s, j) = await page('/api/now/cmd', {
+        'op': 'queue_last',
+        'paths': ['/m/zz.flac'],
+      });
+      expect(s, 400);
+      expect(j['error'], 'Those tracks are not on the phone');
+      await p.ws.close();
+    });
+  });
+}

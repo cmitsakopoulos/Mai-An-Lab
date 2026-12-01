@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../core/db_worker.dart';
@@ -295,8 +297,18 @@ class BrowseController extends ChangeNotifier {
       _children.clear();
       changed = true;
     }
-    if (changed) _reset();
+    if (changed) {
+      _playlistGeneration = library.playlistGeneration;
+      _reset();
+    } else if (library.playlistGeneration != _playlistGeneration) {
+      // Edited on the Mac: reload the listing, keeping what is open.
+      _playlistGeneration = library.playlistGeneration;
+      unawaited(_playlistsChanged());
+      notifyListeners();
+    }
   }
+
+  int _playlistGeneration = 0;
 
   void _reset() {
     _generation++;

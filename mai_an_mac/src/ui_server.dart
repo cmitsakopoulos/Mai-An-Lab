@@ -66,6 +66,36 @@ class UiServer {
         switch (path) {
           case '/':
             return _send(req, 200, 'text/html; charset=utf-8', uiHtml);
+          case '/app.css':
+            return _send(req, 200, 'text/css; charset=utf-8', uiCss);
+          case '/app.js':
+            return _send(req, 200, 'text/javascript; charset=utf-8', uiJs);
+          case '/api/health/history':
+            final days =
+                int.tryParse(req.uri.queryParameters['days'] ?? '') ?? 30;
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode({
+                'samples': server.health.historyFor(days: days.clamp(1, 365)),
+              }),
+            );
+          case '/api/library/playlist':
+            final p = server.library.playlist(req.uri.queryParameters['id']);
+            if (p == null) return _bad(req, 'No such playlist', 404);
+            return _send(req, 200, 'application/json', jsonEncode(p));
+          case '/api/library/search':
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode({
+                'tracks': server.library.search(
+                  req.uri.queryParameters['q'] ?? '',
+                ),
+              }),
+            );
           case '/api/state':
             return _send(
               req,
@@ -75,6 +105,25 @@ class UiServer {
             );
           case '/api/events':
             return await _events(req);
+          case '/api/now/queue':
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(server.nowQueue ?? {'rows': const []}),
+            );
+          case '/api/now/art':
+            final f = server.nowArt(req.uri.queryParameters['key'] ?? '');
+            if (f == null) return _send(req, 404, 'text/plain', 'Not found');
+            final bytes = f.readAsBytesSync();
+            final r = req.response
+              ..statusCode = 200
+              ..headers.set('content-type', 'image/jpeg')
+              // Keyed by content: the page may keep it.
+              ..headers.set('cache-control', 'private, max-age=86400')
+              ..contentLength = bytes.length;
+            r.add(bytes);
+            return r.close();
         }
         return _send(req, 404, 'text/plain', 'Not found');
       }
@@ -179,6 +228,36 @@ class UiServer {
         return _ok(req);
       case '/api/upload':
         return await _upload(req);
+      // ── the phone's playlists ──
+      case '/api/library/op':
+        final b = await _body(req);
+        try {
+          final op = server.library.enqueue(b);
+          server.changed();
+          return _ok(req, {'op': op});
+        } on FormatException catch (e) {
+          return _bad(req, e.message);
+        }
+      // ── now playing (v3): remote control of the phone ──
+      case '/api/now/cmd':
+        final b = await _body(req);
+        try {
+          final r = await server.nowCommand(b);
+          return r['ok'] == true
+              ? _ok(req)
+              : _bad(req, '${r['error'] ?? 'The phone refused'}', 409);
+        } on FormatException catch (e) {
+          return _bad(req, e.message);
+        }
+      case '/api/library/cancel':
+        final b = await _body(req);
+        server.library.cancel('${b['id']}');
+        server.changed();
+        return _ok(req);
+      case '/api/library/dismiss':
+        server.library.dismissFailures();
+        server.changed();
+        return _ok(req);
       case '/api/quit':
         await _ok(req);
         onQuit?.call();

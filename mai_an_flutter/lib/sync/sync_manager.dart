@@ -6,8 +6,13 @@ import 'package:flutter/foundation.dart';
 import '../core/progress_notify.dart';
 import 'app_update.dart';
 import 'companion_client.dart';
+import 'companion_library.dart';
 import 'problem_reports.dart';
 import 'discovery.dart';
+import 'dsp_offload.dart';
+import 'now_share.dart';
+import 'queue_share.dart';
+import 'live_link.dart';
 
 /// utils/sync/manager.py: the phone's Companion & Sync coordinator.
 /// Discovery (beacons, the USB tunnel and the saved address), PIN pairing,
@@ -295,7 +300,9 @@ class CompanionSyncManager extends ChangeNotifier {
     Future<String> Function()? deviceName,
     Stopwatch? clock,
     this.usbPort = defaultCompanionPort,
-  }) : _newClient =
+    List<Duration>? liveBackoff,
+  }) : _liveBackoff = liveBackoff,
+       _newClient =
            clientFactory ??
            ((h, p, t, n) =>
                CompanionClient(h, port: p, authToken: t, deviceName: n)),
@@ -321,6 +328,55 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// Where `adb reverse` puts the Mac (tests move it off the real port).
   final int usbPort;
+
+  /// Companion v3's live link: a WebSocket to a Mac whose ping says `live`,
+  /// held while the app is in the foreground or playing. The Mac pokes it
+  /// when something waits, so nothing sits until the next heartbeat.
+  LiveLink? _live;
+  String? _liveKey;
+  bool _macLive = false;
+  final List<Duration>? _liveBackoff;
+  final _pokes = <String>{};
+  Timer? _pokeTimer;
+  bool _shareAgain = false;
+
+  /// Whether music is playing (the app sets it once the player exists):
+  /// the link stays up in the background only then.
+  bool Function()? isPlaying;
+
+  /// The live link to the Mac is up.
+  bool get isLive => _live?.up ?? false;
+
+  /// The DSP offload; it may start on its own while the link is live.
+  DspOffload? offload;
+
+  /// Now playing, shared with the Mac (and its remote control) while the
+  /// live link is up. Set by the app once the player exists.
+  NowShare? get nowShare => _nowShare;
+  NowShare? _nowShare;
+  set nowShare(NowShare? s) {
+    _nowShare?.detach();
+    _nowShare = s
+      ?..uploadArt = (key, bytes) async {
+        final c = client;
+        if (c != null && isConnected) await c.postNowArt(key, bytes);
+      };
+    if (isLive) s?.attach((f) => _live?.send(f));
+  }
+
+  /// The play queue, shared with the Mac (and edited from it) while the
+  /// live link is up. Set by the app once the player exists.
+  QueueShare? get queueShare => _queueShare;
+  QueueShare? _queueShare;
+  set queueShare(QueueShare? s) {
+    _queueShare?.detach();
+    _queueShare = s;
+    if (isLive) s?.attach((f) => _live?.send(f));
+  }
+
+  /// The live link while it exists (tests).
+  @visibleForTesting
+  LiveLink? get liveLink => _live;
 
   bool _enabled = false;
   CompanionClient? client;
@@ -373,6 +429,12 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// Problem reports waiting for the Mac; sent on the next ping.
   ProblemReporter? reporter;
+
+  /// What this phone shares with a v2 Mac (health, playlists) and the
+  /// playlist edits it applies from there. Null in tests that don't need it.
+  CompanionLibrary? companionLibrary;
+  Duration? _healthAt;
+  bool _sharing = false;
 
   void _offer(CompanionClient c, Map<String, Object?> info) {
     if (reporter case final r? when r.hasPending) unawaited(r.flush(c));
@@ -434,6 +496,8 @@ class CompanionSyncManager extends ChangeNotifier {
 
   bool _idleExpired() {
     if (!_enabled || isAsleep || _busy > 0) return false;
+    // Music playing is use: the Mac may be the remote control.
+    if (_playing) return false;
     final idle = _clock.elapsed - _lastActivity;
     if (_inFlightIds.isNotEmpty && idle < _inFlightGrace) return false;
     return idle >= idleTimeout;
@@ -449,6 +513,7 @@ class CompanionSyncManager extends ChangeNotifier {
   void _sleep() {
     isAsleep = true;
     _stopListener();
+    _stopLive();
     _gen++;
     isConnected = false;
     isSearching = false;
@@ -483,6 +548,7 @@ class CompanionSyncManager extends ChangeNotifier {
     isSearching = false;
     isConnected = false;
     _stopListener();
+    _stopLive();
     _gen++;
     if (_pinPrompt case final p?) host.dismissPinPrompt(p);
     if (_transferPrompt case final t?) host.dismissTransferPrompt(t);
@@ -492,7 +558,26 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// The UDP query broadcasts every 2 s: never with the screen off. The
   /// loops idle themselves while in the background.
-  void handleAppBackground() => _stopListener();
+  void handleAppBackground() {
+    _stopListener();
+    _syncLive();
+  }
+
+  /// The player started or stopped: in the background that decides whether
+  /// the live link stays. Playback wakes a sync that went idle.
+  void playbackChanged() {
+    if (_enabled && isAsleep && _playing) {
+      unawaited(start());
+      return;
+    }
+    _syncLive();
+  }
+
+  bool get _playing => isPlaying?.call() ?? false;
+
+  /// In the foreground, or playing (the audio service keeps the process):
+  /// the Mac is looked for and kept, not just polled.
+  bool get _attending => !host.inBackground || _playing;
 
   void handleAppResume() {
     if (updater case final u?) unawaited(u.resumed());
@@ -502,6 +587,7 @@ class CompanionSyncManager extends ChangeNotifier {
       return;
     }
     if (isConnected) {
+      _syncLive();
       unawaited(_heartbeatOnce());
     } else {
       _startListener();
@@ -565,12 +651,17 @@ class CompanionSyncManager extends ChangeNotifier {
     _offer(c, info);
     notifyListeners();
     unawaited(checkPendingTransfers(promptUser: true));
+    _healthAt = null;
+    unawaited(_shareWithMac(c, info));
+    _macLive = (info['live'] as num? ?? 0) >= 1;
+    _syncLive();
   }
 
   void _setDisconnected([String reason = '']) {
     final was = isConnected;
     isConnected = false;
     client = null;
+    _stopLive();
     isSearching = _enabled && !isAsleep;
     lastError = reason;
     _misses = 0;
@@ -602,7 +693,7 @@ class CompanionSyncManager extends ChangeNotifier {
   }
 
   Future<void> probeOnce() async {
-    if (isConnected || pinPromptOpen || host.inBackground) return;
+    if (isConnected || pinPromptOpen || !_attending) return;
     for (final (h, p) in _candidates()) {
       await handleDiscoveredServer({'ip': h, 'port': p});
       if (isConnected || pinPromptOpen) return;
@@ -827,7 +918,7 @@ class CompanionSyncManager extends ChangeNotifier {
 
   // ── heartbeat and transfers ────────────────────────────────────────────────
 
-  Future<void> _heartbeatOnce() async {
+  Future<void> _heartbeatOnce({bool background = false}) async {
     final c = client;
     if (!isConnected || c == null) return;
     final Map<String, Object?> info;
@@ -848,8 +939,206 @@ class CompanionSyncManager extends ChangeNotifier {
       return;
     }
     _offer(c, info);
+    unawaited(_shareWithMac(c, info));
+    _macLive = (info['live'] as num? ?? 0) >= 1;
+    _syncLive();
+    unawaited(offload?.maybeAuto());
     await _flushAcks();
-    await checkPendingTransfers(promptUser: true);
+    if (background) {
+      await _backgroundTransferCheck();
+    } else {
+      await checkPendingTransfers(promptUser: true);
+    }
+  }
+
+  /// Companion v2, when the Mac speaks it (its ping carries `library`): the
+  /// health report every `health_every` seconds, the playlist edits made on
+  /// the Mac applied here, and a fresh snapshot of the playlists whenever
+  /// the Mac's copy is out of date.
+  Future<void> _shareWithMac(
+    CompanionClient c,
+    Map<String, Object?> info,
+  ) async {
+    final lib = companionLibrary;
+    final mac = info['library'];
+    if (lib == null || mac is! Map) return;
+    if (_sharing) {
+      // A poke landed mid-share: go again once this one is done.
+      _shareAgain = true;
+      return;
+    }
+    _sharing = true;
+    try {
+      final every = Duration(
+        seconds: (info['health_every'] as num?)?.toInt() ?? 300,
+      );
+      final now = _clock.elapsed;
+      if (_healthAt == null || now - _healthAt! >= every) {
+        _healthAt = now;
+        await c.postHealth(await lib.health());
+      }
+      var resend = false;
+      if (((mac['ops'] as num?) ?? 0) > 0) {
+        final ops = await c.libraryOps();
+        if (ops.isNotEmpty) {
+          final results = await lib.apply(ops);
+          await c.ackLibraryOps(results);
+          resend = true;
+          final ok = results.where((r) => r['ok'] == true).length;
+          if (ok > 0) {
+            host.snack(
+              ok == 1
+                  ? 'A playlist was edited on the Mac'
+                  : '$ok playlist edits from the Mac',
+              icon: SyncIcon.sync,
+            );
+          }
+        }
+      }
+      if (resend || await lib.rev() != mac['rev']) {
+        await c.postLibrarySnapshot(await lib.snapshot());
+      }
+    } catch (e) {
+      debugPrint('sharing with the Mac failed: $e');
+    } finally {
+      _sharing = false;
+      if (_shareAgain) {
+        _shareAgain = false;
+        _poke('library');
+      }
+    }
+  }
+
+  // ── the live link (Companion v3) ───────────────────────────────────────────
+
+  bool get _liveWanted =>
+      _enabled &&
+      !isAsleep &&
+      isConnected &&
+      client != null &&
+      _macLive &&
+      (!host.inBackground || (isPlaying?.call() ?? false));
+
+  /// Open or close the link to match [_liveWanted].
+  void _syncLive() {
+    final c = client;
+    if (!_liveWanted || c == null) {
+      _stopLive();
+      return;
+    }
+    final headers = c.headers();
+    final url = 'ws://${c.host}:${c.port}/api/v1/live';
+    final key = '$url ${headers['Authorization'] ?? ''}';
+    if (_live != null && _liveKey == key) return;
+    _stopLive();
+    _liveKey = key;
+    _live = LiveLink(
+      url: url,
+      headers: headers,
+      device: c.deviceName,
+      onFrame: _onLiveFrame,
+      onState: _onLiveState,
+      backoff: _liveBackoff ?? LiveLink.defaultBackoff,
+    )..start();
+  }
+
+  void _stopLive() {
+    final l = _live;
+    _live = null;
+    _liveKey = null;
+    _pokeTimer?.cancel();
+    _pokeTimer = null;
+    _pokes.clear();
+    _nowShare?.detach();
+    _queueShare?.detach();
+    if (l != null) unawaited(l.stop());
+  }
+
+  void _onLiveState(bool up, {required bool reconnected}) {
+    debugPrint('Companion live link ${up ? 'up' : 'down'}');
+    if (up) {
+      _nowShare?.attach((f) => _live?.send(f));
+      _queueShare?.attach((f) => _live?.send(f));
+    } else {
+      _nowShare?.detach();
+      _queueShare?.detach();
+    }
+    notifyListeners();
+    if (up) unawaited(offload?.maybeAuto(force: true));
+    // Pokes sent while the socket was down are lost: catch up.
+    if (up && reconnected) {
+      _poke('transfers');
+      _poke('library');
+    }
+  }
+
+  void _onLiveFrame(Map<String, Object?> f) {
+    switch (f['t']) {
+      case 'poke':
+        touch();
+        _poke('${f['what']}');
+      case 'cmd' when QueueShare.ops.contains(f['op']):
+        touch();
+        final q = _queueShare;
+        if (q == null) {
+          _live?.send({
+            't': 'ack',
+            'id': f['id'],
+            'ok': false,
+            'error': 'The player is not ready',
+          });
+        } else {
+          unawaited(q.handle(f).then((a) => _live?.send(a)));
+        }
+      case 'cmd':
+        touch();
+        final share = _nowShare;
+        _live?.send(
+          share != null
+              ? share.handle(f)
+              : {
+                  't': 'ack',
+                  'id': f['id'],
+                  'ok': false,
+                  'error': 'The player is not ready',
+                },
+        );
+    }
+  }
+
+  /// Pokes in a burst (several edits in a row) run once, together.
+  void _poke(String what) {
+    if (!const {'transfers', 'library', 'update'}.contains(what)) return;
+    _pokes.add(what);
+    _pokeTimer ??= Timer(const Duration(milliseconds: 150), () {
+      _pokeTimer = null;
+      unawaited(_runPokes());
+    });
+  }
+
+  /// What the Mac said is waiting, fetched over the usual REST endpoints.
+  Future<void> _runPokes() async {
+    final what = Set.of(_pokes);
+    _pokes.clear();
+    final c = client;
+    if (!isConnected || c == null || what.isEmpty) return;
+    try {
+      if (what.contains('transfers')) {
+        if (host.inBackground) {
+          await _backgroundTransferCheck();
+        } else {
+          await checkPendingTransfers(promptUser: true);
+        }
+      }
+      if (what.contains('library') || what.contains('update')) {
+        final info = await c.ping(timeout: const Duration(seconds: 3));
+        if (info['authorized'] != true || !identical(client, c)) return;
+        if (what.contains('update') && !host.inBackground) _offer(c, info);
+        if (what.contains('library')) await _shareWithMac(c, info);
+      }
+    } catch (e) {
+      debugPrint('live poke ($what) failed: $e');
+    }
   }
 
   /// Liveness and the transfer poll. Without it a Mac that quit or slept
@@ -861,6 +1150,16 @@ class CompanionSyncManager extends ChangeNotifier {
       if (gen != _gen || !_enabled || isAsleep) break;
       // Before the background skip, so a pocketed phone stops too.
       if (await _maybeSleep()) break;
+      if (host.inBackground && _playing) {
+        // Playing in the background: liveness as in the foreground, so a
+        // Mac that restarts is found again and the live link comes back.
+        try {
+          await _heartbeatOnce(background: true);
+        } catch (e) {
+          debugPrint('heartbeat failed: $e');
+        }
+        continue;
+      }
       if (host.inBackground) {
         final now = _clock.elapsed;
         final last = _bgPolledAt;
@@ -871,6 +1170,8 @@ class CompanionSyncManager extends ChangeNotifier {
           } catch (e) {
             debugPrint('background transfer check failed: $e');
           }
+          // Playing in the background with the link up: may analyse too.
+          unawaited(offload?.maybeAuto());
         }
         continue;
       }
@@ -1185,6 +1486,7 @@ class CompanionSyncManager extends ChangeNotifier {
   void dispose() {
     _gen++;
     _stopListener();
+    _stopLive();
     super.dispose();
   }
 }

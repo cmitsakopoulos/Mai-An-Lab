@@ -173,6 +173,35 @@ DbJob<void> updatePlaylistJob(int playlistId, {String? name, String? color}) =>
 DbJob<void> deletePlaylistJob(int playlistId) =>
     (db) => db.execute('DELETE FROM playlists WHERE id = ?', [playlistId]);
 
+/// The Mac companion's reorder: [paths] first (those still in the
+/// playlist), then the rest in their order; every row renumbered.
+DbJob<void> reorderPlaylistJob(int playlistId, List<String> paths) =>
+    (db) => _transaction(db, () {
+      final have = [
+        for (final r in db.select(
+          'SELECT track_path FROM playlist_tracks '
+          'WHERE playlist_id = ? ORDER BY order_index ASC',
+          [playlistId],
+        ))
+          r['track_path'] as String,
+      ];
+      final there = have.toSet();
+      final seen = <String>{};
+      final order = [
+        for (final p in paths)
+          if (there.contains(p) && seen.add(p)) p,
+        for (final p in have)
+          if (!seen.contains(p)) p,
+      ];
+      for (var i = 0; i < order.length; i++) {
+        db.execute(
+          'UPDATE playlist_tracks SET order_index = ? '
+          'WHERE playlist_id = ? AND track_path = ?',
+          [i, playlistId, order[i]],
+        );
+      }
+    });
+
 void _transaction(Database db, void Function() body) {
   db.execute('BEGIN');
   try {

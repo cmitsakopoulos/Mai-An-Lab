@@ -4,6 +4,12 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.app.ActivityManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
@@ -253,6 +259,8 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 }
                 else -> result.notImplemented()
             }
+        } else if (call.method == "deviceHealth") {
+            result.success(deviceHealth())
         } else if (call.method == "releasePlaybackService") {
             result.success(releasePlaybackService())
         } else if (call.method == "resolveArtwork") {
@@ -718,4 +726,70 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             Log.w(TAG, "notify denied for '$job': ${e.message}")
         }
     }
+
+    /// For the Mac companion's Health page: battery, storage, memory and
+    /// the device. Read on demand (no listeners, no permissions).
+    private fun deviceHealth(): Map<String, Any?> {
+        val ctx = appContext ?: return emptyMap()
+        val out = HashMap<String, Any?>()
+        try {
+            val bi = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            if (bi != null) {
+                val level = bi.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = bi.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                if (level >= 0 && scale > 0) out["battery_level"] = level * 100 / scale
+                val status = bi.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                out["charging"] = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
+                out["plugged"] = when (bi.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)) {
+                    BatteryManager.BATTERY_PLUGGED_AC -> "ac"
+                    BatteryManager.BATTERY_PLUGGED_USB -> "usb"
+                    BatteryManager.BATTERY_PLUGGED_WIRELESS -> "wireless"
+                    else -> null
+                }
+                val t = bi.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+                if (t != Int.MIN_VALUE) out["battery_temp"] = t / 10.0
+                out["battery_health"] = when (bi.getIntExtra(BatteryManager.EXTRA_HEALTH, -1)) {
+                    BatteryManager.BATTERY_HEALTH_GOOD -> "good"
+                    BatteryManager.BATTERY_HEALTH_OVERHEAT -> "overheat"
+                    BatteryManager.BATTERY_HEALTH_DEAD -> "dead"
+                    BatteryManager.BATTERY_HEALTH_COLD -> "cold"
+                    BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "over voltage"
+                    else -> null
+                }
+                if (Build.VERSION.SDK_INT >= 34) {
+                    val c = bi.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1)
+                    if (c >= 0) out["battery_cycles"] = c
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "battery read failed", t)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            val st = StatFs(Environment.getExternalStorageDirectory().path)
+            out["storage_free"] = st.availableBytes
+            out["storage_total"] = st.totalBytes
+        } catch (t: Throwable) {
+            Log.w(TAG, "storage read failed", t)
+        }
+        try {
+            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val mi = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            out["mem_total"] = mi.totalMem
+            out["mem_free"] = mi.availMem
+        } catch (_: Throwable) {}
+        try {
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+            out["power_save"] = pm.isPowerSaveMode
+            if (Build.VERSION.SDK_INT >= 29) out["thermal"] = pm.currentThermalStatus
+        } catch (_: Throwable) {}
+        out["model"] = Build.MODEL
+        out["manufacturer"] = Build.MANUFACTURER
+        out["android"] = Build.VERSION.RELEASE
+        out["sdk"] = Build.VERSION.SDK_INT
+        return out
+    }
+
 }

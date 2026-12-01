@@ -92,6 +92,14 @@ class LibraryController extends ChangeNotifier
   /// scan), so the other views drop what they cached.
   int dataGeneration = 0;
 
+  /// Bumped when playlists change outside the Library screen (edits made
+  /// on the Mac companion), so the Playlists tab reloads its listing.
+  int playlistGeneration = 0;
+  void playlistsChangedElsewhere() {
+    playlistGeneration++;
+    notifyListeners();
+  }
+
   /// One-off notices for the screen (scan results).
   Stream<String> get messages => _messages.stream;
   final _messages = StreamController<String>.broadcast();

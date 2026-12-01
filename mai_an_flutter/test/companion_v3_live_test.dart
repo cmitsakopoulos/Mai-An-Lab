@@ -1,0 +1,500 @@
+// Companion v3: the live link. The phone opens one WebSocket to the Mac and
+// the Mac pokes it when something waits, so a transfer or a playlist edit
+// made on the Mac reaches the phone in about a second, not at the next
+// heartbeat. The second group runs the real Mac program (../mai_an_mac).
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/core/progress_notify.dart';
+import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/sync/companion_client.dart';
+import 'package:mai_an_lab/sync/companion_library.dart';
+import 'package:flutter/foundation.dart';
+import 'package:mai_an_lab/player/playback_backend.dart' show Repeat;
+import 'package:mai_an_lab/player/queue_entry.dart';
+import 'package:mai_an_lab/sync/live_link.dart';
+import 'package:mai_an_lab/sync/now_share.dart';
+import 'package:mai_an_lab/sync/queue_share.dart';
+import 'package:mai_an_lab/player/play_queue.dart';
+import 'package:mai_an_lab/sync/sync_manager.dart';
+
+import 'sync_fakes.dart';
+
+class _Host implements SyncHost {
+  final prefs = <String, Object?>{};
+  final q = FakeTransferQueue();
+  late CompanionSyncManager manager;
+
+  @override
+  Object? pref(String key) => prefs[key];
+  @override
+  Future<void> savePref(String key, Object? value) async => prefs[key] = value;
+  @override
+  bool inBackground = false;
+  @override
+  void snack(String text, {SyncIcon? icon, bool red = false}) {}
+  @override
+  void showPinPrompt(PinPrompt prompt) {}
+  @override
+  void dismissPinPrompt(PinPrompt prompt) => manager.pinPromptClosed(prompt);
+  @override
+  void showTransferPrompt(TransferPrompt prompt) {}
+  @override
+  void dismissTransferPrompt(TransferPrompt prompt) =>
+      manager.transferPromptClosed(prompt);
+  @override
+  TransferQueue? get queue => q;
+  @override
+  Future<Map<String, Object?>?> storedFeatures(String path) async => null;
+}
+
+class _Player extends ChangeNotifier implements RemotePlayer {
+  @override
+  QueueEntry? nowPlaying = QueueEntry({
+    'path': '/m/a.flac',
+    'track_title': 'Alpha',
+    'artist_name': 'Ana',
+    'album_title': 'One',
+  });
+  @override
+  bool playing = true;
+  @override
+  bool get shuffle => false;
+  @override
+  Repeat get repeat => Repeat.none;
+  @override
+  Duration get position => const Duration(seconds: 30);
+  @override
+  Duration get duration => const Duration(seconds: 200);
+  @override
+  String? get art => null;
+  @override
+  final ValueNotifier<Duration> positionTicks = ValueNotifier(Duration.zero);
+  @override
+  void play() {}
+  @override
+  void pause() {}
+  @override
+  void toggle() {
+    playing = !playing;
+    notifyListeners();
+  }
+
+  @override
+  void next() {}
+  @override
+  void previous() {}
+  @override
+  void seek(Duration to) {}
+}
+
+/// A play queue for the Mac's queue drawer (only what the test uses).
+class _Queue extends ChangeNotifier implements RemoteQueue {
+  _Queue() {
+    q.set([
+      for (final t in ['Alpha', 'Beta', 'Gamma'])
+        QueueEntry({'path': '/m/$t.flac', 'track_title': t}),
+    ]);
+  }
+  final q = PlayQueue();
+  @override
+  List<QueueEntry> get rows => q.entries;
+  @override
+  int get current => q.currentIndex;
+  @override
+  bool get shuffle => false;
+  @override
+  int get orderHash => 0;
+  @override
+  List<(int, QueueEntry)> upcoming() => q.upcoming(const []);
+  @override
+  void removeAt(int index) {
+    q.removeAt(index);
+    notifyListeners();
+  }
+
+  @override
+  void playAt(int index) {}
+  @override
+  void move(int from, int to) {}
+  @override
+  void insertNext(List<QueueEntry> rows) {}
+  @override
+  void addLast(List<QueueEntry> rows) {}
+  @override
+  void removeIndices(List<int> indices) {}
+  @override
+  Future<Map<String, QueueEntry>> lookup(List<String> paths) async => {};
+}
+
+Future<void> _until(
+  bool Function() cond, {
+  Duration within = const Duration(seconds: 5),
+  String? reason,
+}) async {
+  final sw = Stopwatch()..start();
+  while (!cond()) {
+    if (sw.elapsed > within) fail(reason ?? 'timed out after $within');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+}
+
+const _fast = [Duration(milliseconds: 50), Duration(milliseconds: 100)];
+
+void main() {
+  setUp(() => NotificationBridge.instance = RecordingBridge());
+
+  group('LiveLink', () {
+    late HttpServer server;
+    late List<WebSocket> sockets;
+
+    Future<void> serve() async {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((req) async {
+        if (req.headers.value('authorization') != 'Bearer tok') {
+          req.response.statusCode = 401;
+          await req.response.close();
+          return;
+        }
+        final ws = await WebSocketTransformer.upgrade(req);
+        sockets.add(ws);
+        ws.add(jsonEncode({'t': 'hello', 'v': 1}));
+        ws.listen((_) {});
+      });
+    }
+
+    setUp(() async {
+      sockets = [];
+      await serve();
+    });
+    tearDown(() => server.close(force: true));
+
+    test('hello, a poke, a drop, a reconnect, then stop', () async {
+      final frames = <Map<String, Object?>>[];
+      final states = <String>[];
+      final l = LiveLink(
+        url: 'ws://127.0.0.1:${server.port}/api/v1/live',
+        headers: {'Authorization': 'Bearer tok'},
+        onFrame: frames.add,
+        onState: (up, {required reconnected}) =>
+            states.add('${up ? 'up' : 'down'}${reconnected ? '+' : ''}'),
+        backoff: _fast,
+      )..start();
+      await _until(() => states.isNotEmpty);
+      expect(states, ['up']);
+      expect(l.up, isTrue);
+      sockets.single.add(jsonEncode({'t': 'poke', 'what': 'library'}));
+      await _until(() => frames.isNotEmpty);
+      expect(frames.single, {'t': 'poke', 'what': 'library'});
+
+      // The Mac drops the socket: down, then back with "reconnected".
+      await sockets.single.close();
+      await _until(() => states.length == 3);
+      expect(states, ['up', 'down', 'up+']);
+
+      await l.stop();
+      expect(l.up, isFalse);
+      expect(l.retryPending, isFalse);
+      expect(states.last, 'down');
+    });
+
+    test('a Mac that is gone: backoff, and stop leaves no timer', () async {
+      final port = server.port;
+      await server.close(force: true);
+      var attempts = 0;
+      final l = LiveLink(
+        url: 'ws://127.0.0.1:$port/api/v1/live',
+        headers: const {},
+        onFrame: (_) {},
+        connect: (url, h) {
+          attempts++;
+          return WebSocket.connect(url, headers: h);
+        },
+        backoff: _fast,
+      )..start();
+      await _until(() => attempts >= 3);
+      expect(l.retryPending || attempts >= 3, isTrue);
+      await l.stop();
+      final n = attempts;
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(attempts, n, reason: 'no retry after stop');
+      expect(l.retryPending, isFalse);
+    });
+
+    test('a refused token keeps retrying quietly, never "up"', () async {
+      var states = 0;
+      final l = LiveLink(
+        url: 'ws://127.0.0.1:${server.port}/api/v1/live',
+        headers: {'Authorization': 'Bearer wrong'},
+        onFrame: (_) {},
+        onState: (_, {required reconnected}) => states++,
+        backoff: _fast,
+      )..start();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(states, 0);
+      expect(l.up, isFalse);
+      await l.stop();
+    });
+  });
+
+  group('the manager', () {
+    test('a Mac without `live` (older) gets no socket', () async {
+      final mac = FakeMac()..host = '127.0.0.1';
+      final host = _Host()
+        ..prefs['companion_sync_enabled'] = true
+        ..prefs['companion_paired_token'] = 'tok';
+      final m = host.manager = CompanionSyncManager(
+        host,
+        clientFactory: (h, p, t, n) => FakeCompanionClient(mac, h, p, t),
+        listenerFactory: (f) => FakeListener(f, []),
+        usbPort: mac.port,
+      );
+      await m.start();
+      await _until(() => m.isConnected);
+      expect(m.liveLink, isNull);
+      await m.stop();
+      m.dispose();
+    });
+  });
+
+  group('with the real Mac program', () {
+    final canRun = Directory('../mai_an_mac').existsSync();
+    late Directory dir;
+    late LibraryRepository repo;
+    Process? proc;
+    late int port, uiPort;
+    final out = StringBuffer();
+
+    setUp(() async {
+      if (!canRun) return;
+      dir = Directory.systemTemp.createTempSync('companion_v3');
+      repo = await LibraryRepository.open(
+        '${dir.path}/library.db',
+        writable: true,
+      );
+      await repo.debugExecute([
+        ("INSERT INTO artists (id, name) VALUES (1, 'Ana')", const []),
+        (
+          "INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'One')",
+          const [],
+        ),
+        (
+          'INSERT INTO tracks (id, album_id, title, track_num, path, '
+              "duration, format) VALUES (1, 1, 'Alpha', 1, '/m/a.flac', 200, "
+              "'flac')",
+          const [],
+        ),
+      ]);
+      await repo.createPlaylist('Calm');
+      out.clear();
+      proc = await Process.start('dart', [
+        'run',
+        'cli/maian.dart',
+        'serve',
+        '--no-open',
+        '--no-notify',
+        '--no-announce',
+        '--no-trust-loopback',
+        '--port',
+        '0',
+        '--ui-port',
+        '0',
+        '--udp-port',
+        '0',
+        '--pin',
+        '4821',
+        '--home',
+        '${dir.path}/mac',
+        '--receive-dir',
+        '${dir.path}/recv',
+      ], workingDirectory: '../mai_an_mac');
+      proc!.stdout.transform(utf8.decoder).listen(out.write);
+      proc!.stderr.transform(utf8.decoder).listen(out.write);
+      await _until(
+        () => out.toString().contains('Waiting for the phone'),
+        within: const Duration(seconds: 60),
+        reason: 'maian did not start:\n$out',
+      );
+      uiPort = int.parse(File('${dir.path}/mac/ui.port').readAsStringSync());
+      port = (await _state(uiPort))['port']! as int;
+    });
+
+    tearDown(() async {
+      if (!canRun) return;
+      proc?.kill(ProcessSignal.sigint);
+      await proc?.exitCode.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () {
+          proc?.kill(ProcessSignal.sigkill);
+          return -1;
+        },
+      );
+      await repo.close();
+      dir.deleteSync(recursive: true);
+    });
+
+    test(
+      'a track and a playlist edit from the Mac arrive within a second; '
+      'a Mac that quits leaves no zombie link',
+      () async {
+        final token = await CompanionClient(
+          '127.0.0.1',
+          port: port,
+          deviceName: 'Pixel 8',
+        ).pair('4821');
+        final host = _Host()
+          ..prefs['companion_sync_enabled'] = true
+          ..prefs['companion_paired_token'] = token;
+        final m = host.manager = CompanionSyncManager(
+          host,
+          listenerFactory: (f) => FakeListener(f, []),
+          deviceName: () async => 'Pixel 8',
+          usbPort: port,
+          liveBackoff: _fast,
+        );
+        m.companionLibrary = RepoCompanionLibrary(
+          repository: () => repo,
+          onPlaylistsChanged: () {},
+          device: () async => {'model': 'Pixel 8'},
+        );
+        final player = _Player();
+        m.nowShare = NowShare(player);
+        final queue = _Queue();
+        m.queueShare = QueueShare(queue);
+        await m.start();
+        await _until(() => m.isLive, reason: 'no live link:\n$out');
+        // The first share: the Mac learns the playlists.
+        for (var i = 0; i < 100; i++) {
+          final lib = (await _state(uiPort))['library'] as Map;
+          if (lib['tracks'] == 1) break;
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(((await _state(uiPort))['live'] as Map)['up'], isTrue);
+
+        // A track dropped on the Mac: the phone starts on it at once.
+        final f = File('${dir.path}/song.flac')..writeAsBytesSync([1, 2, 3]);
+        var sw = Stopwatch()..start();
+        await _post(uiPort, '/api/send', {
+          'paths': [f.path],
+          'quality': 'original',
+          'dsp': false,
+          'wait': true,
+        });
+        await _until(
+          () => host.q.items.isNotEmpty,
+          within: const Duration(seconds: 3),
+          reason: 'the transfer was not picked up',
+        );
+        expect(sw.elapsedMilliseconds, lessThan(1500));
+        expect(host.q.items.single['title'], 'song');
+
+        // A rename on the Mac's page: applied here at once.
+        final calm = (await repo.allPlaylists('name')).single;
+        sw = Stopwatch()..start();
+        await _post(uiPort, '/api/library/op', {
+          'op': 'rename',
+          'playlist': calm.id,
+          'name': 'Evening',
+        });
+        String? name;
+        while (sw.elapsed < const Duration(seconds: 3)) {
+          name = (await repo.allPlaylists('name')).single.name;
+          if (name == 'Evening') break;
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        }
+        expect(name, 'Evening');
+        expect(sw.elapsedMilliseconds, lessThan(1500));
+
+        // Now playing reaches the Mac; its pause button reaches the player.
+        Map<String, Object?>? now;
+        for (var i = 0; i < 100 && now == null; i++) {
+          now = (await _state(uiPort))['now'] as Map<String, Object?>?;
+          if (now == null) {
+            await Future<void>.delayed(const Duration(milliseconds: 30));
+          }
+        }
+        expect(now?['title'], 'Alpha');
+        expect(now?['playing'], isTrue);
+        await _post(uiPort, '/api/now/cmd', {'op': 'toggle'});
+        expect(player.playing, isFalse);
+        sw = Stopwatch()..start();
+        while (sw.elapsed < const Duration(seconds: 2)) {
+          now = (await _state(uiPort))['now'] as Map<String, Object?>?;
+          if (now?['playing'] == false) break;
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        }
+        expect(now?['playing'], isFalse);
+
+        // The queue reaches the Mac; a Remove in its drawer reaches it back.
+        Map<String, Object?>? qs;
+        for (var i = 0; i < 100 && qs == null; i++) {
+          qs = (await _state(uiPort))['queue'] as Map<String, Object?>?;
+          if (qs == null) {
+            await Future<void>.delayed(const Duration(milliseconds: 30));
+          }
+        }
+        expect(qs?['total'], 3);
+        await _post(uiPort, '/api/now/cmd', {
+          'op': 'remove',
+          'index': 2,
+          'path': '/m/Gamma.flac',
+          'rev': qs?['rev'],
+        });
+        expect([for (final r in queue.rows) r.title], ['Alpha', 'Beta']);
+        sw = Stopwatch()..start();
+        while (sw.elapsed < const Duration(seconds: 2)) {
+          qs = (await _state(uiPort))['queue'] as Map<String, Object?>?;
+          if (qs?['total'] == 2) break;
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        }
+        expect(qs?['total'], 2);
+
+        // The Mac quits: the link drops and retries with backoff, the
+        // heartbeat stays in charge of the connection, and stopping the
+        // manager leaves nothing running.
+        final link = m.liveLink!;
+        proc!.kill(ProcessSignal.sigkill);
+        await proc!.exitCode;
+        proc = null;
+        await _until(() => !m.isLive);
+        expect(link.running, isTrue);
+        expect(m.isConnected, isTrue, reason: 'only the heartbeat decides');
+        await m.stop();
+        expect(m.liveLink, isNull);
+        expect(link.running, isFalse);
+        expect(link.retryPending, isFalse);
+        m.dispose();
+      },
+      skip: canRun ? false : 'needs ../mai_an_mac',
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+  });
+}
+
+Future<Map<String, Object?>> _state(int uiPort) async {
+  final http = HttpClient();
+  try {
+    final req = await http.getUrl(
+      Uri.parse('http://127.0.0.1:$uiPort/api/state'),
+    );
+    return jsonDecode(await utf8.decodeStream(await req.close()))
+        as Map<String, Object?>;
+  } finally {
+    http.close();
+  }
+}
+
+Future<void> _post(int uiPort, String path, Map<String, Object?> body) async {
+  final http = HttpClient();
+  try {
+    final req = await http.postUrl(Uri.parse('http://127.0.0.1:$uiPort$path'));
+    req.headers.set('x-maian', '1');
+    req.headers.contentType = ContentType.json;
+    req.write(jsonEncode(body));
+    final r = await req.close();
+    expect(r.statusCode, 200, reason: await utf8.decodeStream(r));
+  } finally {
+    http.close();
+  }
+}

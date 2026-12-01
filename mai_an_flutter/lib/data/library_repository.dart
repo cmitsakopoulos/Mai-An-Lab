@@ -323,6 +323,11 @@ class LibraryRepository {
       _write(updatePlaylistJob(playlistId, name: name, color: color));
   Future<void> deletePlaylist(int playlistId) =>
       _write(deletePlaylistJob(playlistId));
+  Future<void> reorderPlaylist(int playlistId, List<String> paths) =>
+      _write(reorderPlaylistJob(playlistId, paths));
+
+  /// A read-only query of the Companion's own (companion_library.dart).
+  Future<T> read<T>(DbJob<T> job) => _db.run(job);
 
   // The Acoustic Network view (network_queries.dart).
   Future<bool> hasPcaCoords() => _db.run(hasPcaCoordsJob);

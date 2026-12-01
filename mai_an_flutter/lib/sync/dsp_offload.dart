@@ -1,0 +1,292 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+
+import '../core/progress_notify.dart';
+import '../core/py_num.dart';
+import '../data/library_repository.dart' show kFeaturesVersion;
+import 'companion_client.dart' show CompanionAuthError, CompanionHttpError,
+    isNetworkError;
+import 'offload_library.dart';
+import 'sync_manager.dart';
+
+/// How a run ended.
+enum OffloadEnd {
+  /// No Mac, or one already running: nothing was started.
+  notConnected,
+  busy,
+
+  /// Every track already has features.
+  nothing,
+  done,
+  cancelled,
+
+  /// The Mac no longer accepts this phone (it was unpaired).
+  authLost,
+
+  /// The link dropped mid-run; what was computed is stored.
+  netLost,
+
+  /// Analysis is turned off on the Mac.
+  macOff,
+  error,
+}
+
+typedef OffloadOutcome = ({
+  OffloadEnd end,
+  int analysed,
+  int failed,
+  int total,
+  String summary,
+});
+
+/// The DSP offload (sync_hub.py `_do_start_offload`), out of the settings
+/// card so it can also start on its own: with "Analyse on the Mac
+/// automatically" on, a live link to the Mac and the phone charging, the
+/// tracks without features go to the Mac. Progress is a ChangeNotifier the
+/// card shows, plus the `sync` notification with its Cancel.
+class DspOffload extends ChangeNotifier {
+  DspOffload({
+    required this.manager,
+    required this.library,
+    Future<bool> Function()? charging,
+    Duration Function()? clock,
+    bool Function()? linkUp,
+  }) : _charging = charging ?? _neverCharging,
+       _clock = clock ?? _wallClock,
+       _linkUp = linkUp;
+
+  static Future<bool> _neverCharging() async => false;
+  static final _wall = Stopwatch()..start();
+  static Duration _wallClock() => _wall.elapsed;
+
+  static const autoPref = 'companion_auto_offload';
+
+  /// How often the automatic check looks (it asks the library and the
+  /// battery), and how long it waits after a run that got nowhere.
+  static const autoEvery = Duration(minutes: 2);
+  static const autoBackoff = Duration(hours: 1);
+
+  final CompanionSyncManager manager;
+  final OffloadLibrary library;
+  final Future<bool> Function() _charging;
+  final Duration Function() _clock;
+
+  /// Whether the live link is up (tests stand in for the socket).
+  final bool Function()? _linkUp;
+  bool get _live => _linkUp?.call() ?? manager.isLive;
+
+  bool running = false;
+
+  /// The run in progress was started by [maybeAuto].
+  bool automatic = false;
+  double progress = 0;
+  String detail = '';
+  bool _cancel = false;
+
+  Duration? _checkedAt;
+  Duration? _quietUntil;
+
+  /// Tracks an automatic run could not analyse: not retried on their own
+  /// (an unreadable file would otherwise go to the Mac every two minutes).
+  final _autoFailed = <String>{};
+
+  bool get autoEnabled => manager.host.pref(autoPref) == true;
+
+  Future<void> setAuto(bool on) async {
+    await manager.host.savePref(autoPref, on);
+    _checkedAt = null;
+    _quietUntil = null;
+    notifyListeners();
+    if (on) unawaited(maybeAuto());
+  }
+
+  void cancel() => _cancel = true;
+  bool get cancelling => _cancel && running;
+
+  /// Start an automatic run when everything says yes. Cheap to call often
+  /// (the manager calls it when the live link comes up and on heartbeats):
+  /// it looks at most every [autoEvery] unless [force]d.
+  Future<bool> maybeAuto({bool force = false}) async {
+    if (!autoEnabled || running || !_live) return false;
+    final now = _clock();
+    if (_quietUntil case final q? when now < q) return false;
+    if (!force && _checkedAt != null && now - _checkedAt! < autoEvery) {
+      return false;
+    }
+    _checkedAt = now;
+    try {
+      if (!await _charging()) return false;
+      final missing = [
+        for (final p in await library.tracksMissingFeatures() ?? const <String>[])
+          if (!_autoFailed.contains(p)) p,
+      ];
+      if (missing.isEmpty || running || !_live) return false;
+      final r = await run(automatic: true, paths: missing);
+      if (r.end == OffloadEnd.done && r.analysed == 0 ||
+          r.end == OffloadEnd.macOff ||
+          r.end == OffloadEnd.error) {
+        _quietUntil = _clock() + autoBackoff;
+      }
+      // What a finished run left missing failed: not again on its own. A
+      // drop instead resumes on the next link, where the Mac's cache
+      // answers for what it already analysed.
+      if (r.end == OffloadEnd.done && r.failed > 0) {
+        final left = (await library.tracksMissingFeatures() ?? const <String>[])
+            .toSet();
+        _autoFailed.addAll(missing.where(left.contains));
+      }
+      return true;
+    } catch (e) {
+      debugPrint('automatic offload: $e');
+      return false;
+    }
+  }
+
+  /// Send the tracks without current features (or [paths]) to the Mac,
+  /// store what comes back, then rebuild the similarity graph.
+  Future<OffloadOutcome> run({
+    bool automatic = false,
+    List<String>? paths,
+  }) async {
+    OffloadOutcome out(OffloadEnd e, [String summary = '']) =>
+        (end: e, analysed: 0, failed: 0, total: 0, summary: summary);
+    final client = manager.client;
+    if (client == null || !manager.isConnected) {
+      return out(OffloadEnd.notConnected);
+    }
+    if (running) return out(OffloadEnd.busy);
+    running = true;
+    this.automatic = automatic;
+    final List<String> missing;
+    try {
+      missing = paths ?? await library.tracksMissingFeatures() ?? const [];
+    } catch (e) {
+      running = false;
+      rethrow;
+    }
+    if (missing.isEmpty) {
+      running = false;
+      return out(OffloadEnd.nothing, 'All tracks already analysed!');
+    }
+    _cancel = false;
+    progress = 0;
+    detail = 'Initiating offload...';
+    notifyListeners();
+    final notifier = ProgressNotifier(
+      'sync',
+      automatic ? 'Analysing on the Mac' : 'DSP Offload to Mac',
+      onCancel: () {
+        _cancel = true;
+        debugPrint('DSP offload cancelled via system notification');
+      },
+    );
+
+    void onProgress(int done, int total, String current, double rate) {
+      final r = pyRound1(rate).toStringAsFixed(1);
+      notifier.update(done, total, '$done/$total tracks ($r t/s) · $current');
+      progress = done / math.max(1, total);
+      detail = 'Processed $done/$total ($r tracks/s) • $current';
+      if (!manager.host.inBackground) notifyListeners();
+    }
+
+    var result = out(OffloadEnd.error);
+    try {
+      await manager.activity(() async {
+        var summary = '';
+        try {
+          notifier.stage('Sending ${missing.length} tracks to Mac…');
+          final res = await client.offloadDsp(
+            missing,
+            persist: library.storeFeatureRows,
+            progress: onProgress,
+            cancelled: () => _cancel,
+            featuresVersion: kFeaturesVersion,
+          );
+          final OffloadEnd end;
+          if (_cancel) {
+            end = OffloadEnd.cancelled;
+            summary =
+                'DSP offload cancelled (${res.analysed} of '
+                '${missing.length} done).';
+          } else if (res.failed > 0) {
+            end = OffloadEnd.done;
+            summary =
+                'Offload finished: ${res.analysed} analysed, '
+                '${res.failed} failed.';
+          } else {
+            end = OffloadEnd.done;
+            summary = 'Offload complete: ${res.analysed} tracks analysed.';
+          }
+          result = (
+            end: end,
+            analysed: res.analysed,
+            failed: res.failed,
+            total: missing.length,
+            summary: summary,
+          );
+          _finish(result);
+          if (res.analysed > 0) {
+            notifier.stage('Rebuilding similarity graph…');
+            await library.rebuildSimilarityGraph();
+          }
+        } on CompanionAuthError {
+          summary =
+              'DSP offload stopped: the Mac no longer accepts this phone. '
+              'Pair again.';
+          result = out(OffloadEnd.authLost, summary);
+          _finish(result);
+          await manager.unpair();
+        } catch (e) {
+          if (e is CompanionHttpError && e.status == 503) {
+            summary = 'Analysis is turned off in Mai An Companion on the Mac.';
+            result = out(OffloadEnd.macOff, summary);
+          } else if (isNetworkError(e)) {
+            summary =
+                'DSP offload stopped: lost connection to the Mac. Progress '
+                'so far was saved.';
+            result = out(OffloadEnd.netLost, summary);
+          } else {
+            debugPrint('DSP offload failed: $e');
+            summary = 'DSP offload failed: $e';
+            result = out(OffloadEnd.error, summary);
+          }
+          _finish(result);
+        } finally {
+          // Always finish: an unfinished notifier keeps the native task
+          // service (and its wakelock) alive.
+          notifier.finish(summary);
+        }
+      });
+    } finally {
+      running = false;
+      _cancel = false;
+      notifyListeners();
+    }
+    return result;
+  }
+
+  final _ends = StreamController<OffloadOutcome>.broadcast(sync: true);
+
+  /// How each run ended, before the graph rebuild (the card's snackbar).
+  Stream<OffloadOutcome> get finished => _ends.stream;
+
+  void _finish(OffloadOutcome r) {
+    if (_ends.hasListener) {
+      _ends.add(r);
+    } else if (automatic && !manager.host.inBackground) {
+      // No card open: a plain snackbar (the notification has it too).
+      manager.host.snack(
+        r.summary,
+        icon: r.end == OffloadEnd.done ? SyncIcon.check : SyncIcon.error,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_ends.close());
+    super.dispose();
+  }
+}

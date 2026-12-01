@@ -46,6 +46,10 @@ class OfferSlot {
   Map<String, Object?>? phoneStatus;
   int downloads = 0;
 
+  /// The phone's download of it, live: `{sent, total, at, device, done?,
+  /// error?}`.
+  Map<String, Object?>? served;
+
   /// The payload the phone sees in `/ping`.
   Map<String, Object?>? get offer {
     final c = current;
@@ -72,12 +76,14 @@ class OfferSlot {
     }
     current = null;
     phoneStatus = null;
+    served = null;
   }
 
   Map<String, Object?> toJson() => {
     'current': current,
     'phone': phoneStatus,
     'downloads': downloads,
+    'served': served,
   };
 
   // The watcher's memory of what it saw last.
@@ -91,16 +97,57 @@ class OfferSlot {
 /// key), downloads it, checks the hash, and hands it to Android's installer,
 /// which also refuses anything not signed with the installed app's key.
 class AppUpdates {
-  AppUpdates(this.home, this.settings, {this.log, this.onChange}) {
+  AppUpdates(
+    this.home,
+    this.settings, {
+    this.log,
+    this.onChange,
+    this.onPublish,
+  }) {
     dir.createSync(recursive: true);
     app = OfferSlot(dir, 'current', '/api/v1/app/apk');
     engine = OfferSlot(dir, 'engine', '/api/v1/app/engine.apk');
+    try {
+      final v = jsonDecode(_historyFile.readAsStringSync());
+      if (v is List) {
+        for (final h in v) {
+          if (h is Map<String, Object?>) history.add(h);
+        }
+      }
+    } catch (_) {}
+  }
+
+  File get _historyFile => File('${dir.path}/history.json');
+
+  /// Every build offered (oldest first, at most 40): `{target, version_name,
+  /// version_code, size, source, notes, at, outcome?, outcome_at?,
+  /// device?, error?}`.
+  final history = <Map<String, Object?>>[];
+
+  void _saveHistory() {
+    if (history.length > 40) history.removeRange(0, history.length - 40);
+    try {
+      atomicWrite(_historyFile, jsonEncode(history));
+    } catch (_) {}
+  }
+
+  /// The history entry of what [s] offers now.
+  Map<String, Object?>? _entryOf(OfferSlot s) {
+    final c = s.current;
+    if (c == null) return null;
+    for (final h in history.reversed) {
+      if (h['sha256'] == c['sha256'] && h['target'] == c['target']) return h;
+    }
+    return null;
   }
 
   final MaiAnHome home;
   final Settings settings;
   final void Function(String)? log;
   final void Function()? onChange;
+
+  /// A build was put on offer (the live link pokes the phone).
+  final void Function()? onPublish;
 
   Directory get dir => Directory('${home.root.path}/updates');
 
@@ -163,7 +210,11 @@ class AppUpdates {
     final s = isEngine ? engine : app;
     // The notes written for "the next build" go with the app's build.
     notes ??= isEngine ? '' : draftNotes;
-    final tmp = File('${dir.path}/incoming.apk.tmp');
+    // One temp file per publish: the watcher (app or engine) and a
+    // `maian publish` can run at once, and a shared one mixed their bytes.
+    final tmp = File(
+      '${dir.path}/incoming_${s.name}_${DateTime.now().microsecondsSinceEpoch}.apk.tmp',
+    );
     await File(path).copy(tmp.path);
     final digest = await sha256.bind(tmp.openRead()).first;
     tmp.renameSync(s.apk.path);
@@ -183,10 +234,29 @@ class AppUpdates {
       'target': isEngine ? 'engine' : 'app',
     };
     atomicWrite(s.meta, jsonEncode(meta));
+    // The build it replaces, if the phone never took it.
+    final was = _entryOf(s);
+    if (was != null && was['outcome'] == null) {
+      was['outcome'] = 'replaced';
+      was['outcome_at'] = meta['published_at'];
+    }
     s
       ..current = meta
       ..phoneStatus = null
+      ..served = null
       ..downloads = 0;
+    history.add({
+      'target': meta['target'],
+      'version_name': meta['version_name'],
+      'version_code': meta['version_code'],
+      'sha256': meta['sha256'],
+      'size': meta['size'],
+      'source': source,
+      'debuggable': meta['debuggable'],
+      'notes': meta['notes'],
+      'at': meta['published_at'],
+    });
+    _saveHistory();
     if (isEngine) {
       log?.call('Offering Soulseek engine ${info.label} to the phone');
     } else {
@@ -205,6 +275,7 @@ class AppUpdates {
       }
     }
     onChange?.call();
+    onPublish?.call();
     return meta;
   }
 
@@ -252,6 +323,12 @@ class AppUpdates {
 
   void withdraw({String? target}) {
     final s = slot(target);
+    final h = _entryOf(s);
+    if (h != null && h['outcome'] == null) {
+      h['outcome'] = 'withdrawn';
+      h['outcome_at'] = DateTime.now().millisecondsSinceEpoch;
+      _saveHistory();
+    }
     s._clear();
     log?.call(
       s == engine ? 'Soulseek engine update withdrawn' : 'App update withdrawn',
@@ -260,10 +337,20 @@ class AppUpdates {
   }
 
   void setPhoneStatus(Map<String, Object?> st, {String? target}) {
-    slot(target).phoneStatus = {
-      ...st,
-      'at': DateTime.now().millisecondsSinceEpoch,
-    };
+    final s = slot(target);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    s.phoneStatus = {...st, 'at': now};
+    final state = st['state'];
+    final h = _entryOf(s);
+    if (h != null &&
+        (state == 'installed' || state == 'failed' || state == 'declined') &&
+        h['outcome'] != 'installed') {
+      h['outcome'] = state;
+      h['outcome_at'] = now;
+      if (st['device'] != null) h['device'] = st['device'];
+      if (st['error'] != null) h['error'] = st['error'];
+      _saveHistory();
+    }
     onChange?.call();
   }
 

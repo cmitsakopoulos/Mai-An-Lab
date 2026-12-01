@@ -62,6 +62,39 @@ same-version rebuild is offered too (the phone compares hashes), so bumping
 `version:` is optional during development. The phone needs a build with this
 feature installed once over USB before it can update itself.
 
+## The page
+
+A sidebar app at `http://localhost:8946`: **Overview** (the phone, what's
+moving, what needs a look), **Phone health**, **Playlists**, **Transfers**,
+**Updates**, **Reports**, **Settings**. Keys 1–7 switch pages.
+`dart run tool/demo.dart` serves it with made-up data (no phone needed).
+The source is `src/ui_page.dart` (HTML), `src/ui_style.dart` and
+`src/ui_script.dart`.
+
+## Connected to the phone (companion v2)
+
+A phone running a Mai An that knows it (see `docs/COMPANION_V2_PLAN.md`)
+shares more during its heartbeat. The Mac never reaches into the phone: it
+only sees what the phone sends.
+
+- **Health**: battery, storage, memory, library numbers and formats, sent
+  on connect and every 5 minutes (`POST /api/v1/phone/health`). The Mac
+  keeps a sample per 10 minutes for the charts (`health.jsonl`) and the
+  connection sessions (`sessions.json`).
+- **Playlists**: the phone sends its playlists and a slim track catalogue
+  when they change (`POST /api/v1/library/snapshot`, gzip). Edits made on
+  the page (rename, colour, add, remove, reorder by drag, new, delete) queue
+  in `library_ops.json` and show at once, marked as waiting; the phone pulls
+  them (`GET /api/v1/library/ops`), applies them with its own playlist code,
+  acks each (`POST /api/v1/library/ops/ack`) and sends a fresh snapshot.
+  Edits made while the phone is away apply when it next connects.
+- **Progress**: tracks the phone downloads, tracks it sends and app updates
+  it fetches show live byte counts; tracks it confirmed go to `sent.json`,
+  and every build offered (and what became of it) to `updates/history.json`.
+
+Older phones simply don't send any of this; everything else works as
+before.
+
 ## Background services
 
 **Settings → Background** switches each one off and remembers it: the

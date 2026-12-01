@@ -78,6 +78,12 @@ class PlayerController extends ChangeNotifier {
   /// [notifyListeners] so the slider can rebuild alone.
   final ValueNotifier<Duration> position = ValueNotifier(Duration.zero);
 
+  /// Where playback really is: the player's own position when nothing is
+  /// pending ([position] isn't ticked in the background).
+  Duration get livePosition => (_pending > 0 || _needsPush || stopped)
+      ? position.value
+      : backend.position;
+
   /// Resolved cover for the playing row (a local file), if any.
   String? art;
 

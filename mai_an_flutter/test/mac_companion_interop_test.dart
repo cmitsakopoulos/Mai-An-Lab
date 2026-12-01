@@ -557,7 +557,7 @@ void main() {
       await u.handleOffer(c, offer);
       expect(u.state, AppUpdateState.available);
       await u.update();
-      expect(u.state, AppUpdateState.installing);
+      expect(u.state, AppUpdateState.installing, reason: u.error);
       expect(
         '${sha256.convert(File(platform.installs.single).readAsBytesSync())}',
         '${sha256.convert(apk.readAsBytesSync())}',

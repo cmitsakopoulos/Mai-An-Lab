@@ -1,0 +1,444 @@
+// The control page with made-up data, for working on the UI without a
+// phone: `dart run tool/demo.dart [ui-port]`, then open the printed URL.
+// Everything lives in a temp folder that is deleted on Ctrl-C.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import '../src/home.dart';
+import '../src/server.dart';
+import '../src/ui_server.dart';
+
+Future<void> main(List<String> args) async {
+  final tmp = Directory.systemTemp.createTempSync('maian_demo_');
+  final home = MaiAnHome('${tmp.path}/home');
+  final rnd = Random(7);
+  final now = DateTime.now().millisecondsSinceEpoch;
+
+  // A month of health samples, one every couple of hours.
+  final samples = StringBuffer();
+  var tracks = 4100, free = 61e9;
+  for (var t = now - 30 * 864e5.toInt(); t < now; t += 7200000) {
+    if (rnd.nextDouble() < .05) tracks += rnd.nextInt(40);
+    free -= rnd.nextDouble() * 3e7;
+    final h = DateTime.fromMillisecondsSinceEpoch(t).hour;
+    samples.writeln(
+      jsonEncode({
+        't': t,
+        'battery': (100 - (h * 3.4) + rnd.nextInt(8)).clamp(8, 100).round(),
+        'free': free.round(),
+        'total': 128e9.round(),
+        'tracks': tracks,
+        'analysed': tracks - 300,
+      }),
+    );
+  }
+  File('${home.root.path}/health.jsonl').writeAsStringSync('$samples');
+  File('${home.root.path}/sessions.json').writeAsStringSync(
+    jsonEncode([
+      for (var d = 6; d >= 1; d--)
+        {
+          'device': 'Pixel 8',
+          'start': now - d * 864e5.toInt(),
+          'last': now - d * 864e5.toInt() + 3600000 * (1 + d % 3),
+          'end': now - d * 864e5.toInt() + 3600000 * (1 + d % 3),
+        },
+    ]),
+  );
+  File('${home.root.path}/sent.json').writeAsStringSync(
+    jsonEncode([
+      for (var i = 0; i < 6; i++)
+        {
+          'id': 's$i',
+          'title': [
+            'Teardrop',
+            'Avril 14th',
+            'Roygbiv',
+            'Svefn-g-englar',
+            'Nude',
+            'Halcyon',
+          ][i],
+          'artist': [
+            'Massive Attack',
+            'Aphex Twin',
+            'Boards of Canada',
+            'Sigur Rós',
+            'Radiohead',
+            'Orbital',
+          ][i],
+          'quality': i.isEven ? 'aac_vbr_max' : 'original',
+          'size': 8e6.round() + i * 3e6.round(),
+          'to': 'Pixel 8',
+          'at': now - i * 9e6.round(),
+        },
+    ]),
+  );
+
+  final settings = Settings.load(home)..set('receive_dir', '${tmp.path}/recv');
+  final srv = CompanionServer(
+    home: home,
+    settings: settings,
+    port: 0,
+    pin: '4821',
+    deviceName: 'Studio Mac',
+    beaconUdpPort: 0,
+    beaconTargets: const [],
+  )..notifier = (_, _) {};
+  await srv.start();
+  final ui = UiServer(srv, port: args.isEmpty ? 8960 : int.parse(args.first));
+  await ui.start();
+  final base = 'http://127.0.0.1:${srv.port}';
+  Future<Map> call(String m, String p, [Object? body]) async {
+    final c = HttpClient();
+    final r = await c.openUrl(m, Uri.parse('$base$p'));
+    r.headers.set('x-device-name', 'Pixel%208');
+    r.headers.set('x-app-version', '0.4.0+12');
+    r.headers.set(
+      'x-app-package',
+      'com.mitsakopoulos.maianlab.mai_an_lab.port',
+    );
+    r.headers.set('x-engine-version', '1.0.0+4');
+    if (body != null) {
+      r.headers.contentType = ContentType.json;
+      r.write(jsonEncode(body));
+    }
+    final resp = await r.close();
+    final t = await utf8.decodeStream(resp);
+    c.close();
+    return t.startsWith('{') ? jsonDecode(t) as Map : {};
+  }
+
+  // Loopback is trusted, so the "phone" needs no token.
+  await call('GET', '/api/v1/ping');
+  await call('POST', '/api/v1/phone/health', {
+    'device': {
+      'model': 'Pixel 8',
+      'manufacturer': 'Google',
+      'android': '16',
+      'sdk': 36,
+      'mem_total': 8e9.round(),
+      'mem_free': 2.9e9.round(),
+      'power_save': false,
+      'thermal': 0,
+    },
+    'battery': {
+      'level': 72,
+      'charging': true,
+      'plugged': 'usb',
+      'temp': 31.4,
+      'health': 'good',
+      'cycles': 212,
+    },
+    'storage': {'free': free.round(), 'total': 128e9.round()},
+    'library': {
+      'tracks': tracks,
+      'albums': 388,
+      'artists': 214,
+      'playlists': 5,
+      'seconds': tracks * 251,
+      'formats': {'flac': 2911, 'mp3': 1032, 'm4a': 280, 'opus': 41},
+      'analysed': tracks - 300,
+      'plays_7d': 163,
+    },
+    'app': {'version': '0.4.0+12', 'engine': '1.0.0+4'},
+  });
+  final cat = [
+    for (var i = 0; i < 60; i++)
+      {
+        'p': '/storage/emulated/0/Music/a$i.flac',
+        't': 'Track ${String.fromCharCode(65 + i % 26)}${i ~/ 26 + 1}',
+        'a': [
+          'Massive Attack',
+          'Boards of Canada',
+          'Aphex Twin',
+          'Bonobo',
+        ][i % 4],
+        'al': ['Mezzanine', 'Geogaddi', 'Drukqs', 'Migration'][i % 4],
+        'd': 180 + i * 7,
+        'f': i % 5 == 0 ? 'mp3' : 'flac',
+      },
+  ];
+  await call('POST', '/api/v1/library/snapshot', {
+    'rev': 'demo',
+    'playlists': [
+      {
+        'id': 1,
+        'name': 'Late night',
+        'color': '#5E5CE6',
+        'created': now ~/ 1000 - 900000,
+        'paths': [for (var i = 0; i < 14; i++) cat[i * 3]['p']],
+      },
+      {
+        'id': 2,
+        'name': 'Running',
+        'color': '#30D158',
+        'paths': [for (var i = 0; i < 8; i++) cat[i * 2 + 1]['p']],
+      },
+      {
+        'id': 3,
+        'name': 'Sunday morning',
+        'color': '#FF9F0A',
+        'paths': [for (var i = 0; i < 5; i++) cat[i + 40]['p']],
+      },
+      {'id': 4, 'name': 'Focus', 'color': '#40C8E0', 'paths': <String>[]},
+    ],
+    'tracks': cat,
+  });
+  srv.library.enqueue({'op': 'rename', 'playlist': 2, 'name': 'Running 5k'});
+  final song = File('${tmp.path}/song.flac')
+    ..writeAsBytesSync(List.filled(4000000, 1));
+  await srv.queueTracks(
+    [
+      {
+        'path': song.path,
+        'title': 'Unfinished Sympathy',
+        'artist': 'Massive Attack',
+      },
+    ],
+    quality: 'original',
+    precomputeDsp: false,
+  );
+  // Two problem reports for the Overview's reports card.
+  srv.reports.add({
+    'kind': 'bug',
+    'text': 'The queue jumped back to the first track after a skip.',
+    'logs': ['12:01:02 player: skip → 4', '12:01:03 player: index 0'],
+  }, device: 'Pixel 8');
+  srv.reports.add({
+    'kind': 'error',
+    'error': 'StateError: Bad state: No element',
+    'logs': ['12:04:00 search: no results'],
+  }, device: 'Pixel 8');
+  // A live phone playing something, answering the mini-player.
+  await _livePhone(base, tmp, cat);
+
+  // Keep the phone "connected".
+  Timer.periodic(
+    const Duration(seconds: 15),
+    (_) => call('GET', '/api/v1/ping'),
+  );
+
+  print('Demo page: ${ui.url}');
+  ProcessSignal.sigint.watch().listen((_) async {
+    await ui.stop();
+    await srv.stop();
+    tmp.deleteSync(recursive: true);
+    exit(0);
+  });
+}
+
+/// The phone's live link, faked: a `now` frame with a cover, and the
+/// mini-player's commands applied to it.
+Future<void> _livePhone(
+  String base,
+  Directory tmp,
+  List<Map<String, Object>> cat,
+) async {
+  final ws = await WebSocket.connect(
+    '${base.replaceFirst('http', 'ws')}/api/v1/live',
+    headers: {'x-device-name': 'Pixel%208'},
+  );
+  Map<String, Object?> row(String t, String a, String al, int d, [String? p]) =>
+      {
+        'path': p ?? '/storage/emulated/0/Music/$t.flac',
+        'title': t,
+        'artist': a,
+        'album': al,
+        'dur': d,
+      };
+  final tracks = [
+    row('Teardrop', 'Massive Attack', 'Mezzanine', 330000),
+    row(
+      'Roygbiv',
+      'Boards of Canada',
+      'Music Has the Right to Children',
+      151000,
+    ),
+    {...row('Kiara', 'Bonobo', 'Black Sands', 220000), 'q': true},
+    for (final c in cat.take(24))
+      {
+        ...row(
+          '${c['t']}',
+          '${c['a']}',
+          '${c['al']}',
+          (c['d'] as int) * 1000,
+          '${c['p']}',
+        ),
+        if (cat.indexOf(c) >= 14) 'ap': true,
+      },
+  ];
+  var i = 0, playing = true, pos = 84000, rev = 1;
+  var at = DateTime.now();
+  int posNow() =>
+      pos + (playing ? DateTime.now().difference(at).inMilliseconds : 0);
+  void sendQueue() {
+    ws.add(
+      jsonEncode({
+        't': 'queue',
+        'rev': ++rev,
+        'current': i,
+        'shuffle': false,
+        'total': tracks.length - i,
+        'rows': [
+          for (var k = i; k < tracks.length; k++)
+            {
+              'i': k,
+              'path': tracks[k]['path'],
+              'title': tracks[k]['title'],
+              'artist': tracks[k]['artist'],
+              'dur': tracks[k]['dur'],
+              if (tracks[k]['q'] == true) 'q': true,
+              if (tracks[k]['ap'] == true) 'ap': true,
+            },
+        ],
+      }),
+    );
+  }
+
+  void send() {
+    final t = tracks[i];
+    final title = t['title'], artist = t['artist'], album = t['album'];
+    final dur = t['dur'] as int;
+    pos = posNow().clamp(0, dur);
+    at = DateTime.now();
+    ws.add(
+      jsonEncode({
+        't': 'now',
+        'path': t['path'],
+        'title': title,
+        'artist': artist,
+        'album': album,
+        'dur': dur,
+        'pos': pos,
+        'playing': playing,
+        'shuffle': false,
+        'repeat': 'none',
+        'art': i == 0 ? 'dec0de00c0fe' : null,
+        'at': at.millisecondsSinceEpoch,
+      }),
+    );
+  }
+
+  // A cover: a gradient BMP, made a JPEG by the upload's own sips.
+  const w = 96;
+  final px = BytesBuilder();
+  for (var y = w - 1; y >= 0; y--) {
+    for (var x = 0; x < w; x++) {
+      px.add([
+        (40 + x * 1.6).round(), // b
+        (20 + y * .8).round(), // g
+        (90 + (x + y) * .8).round(), // r
+      ]);
+    }
+  }
+  final data = px.takeBytes();
+  final bmp = BytesBuilder()
+    ..add([0x42, 0x4D])
+    ..add(_le32(54 + data.length))
+    ..add(_le32(0))
+    ..add(_le32(54))
+    ..add(_le32(40))
+    ..add(_le32(w))
+    ..add(_le32(w))
+    ..add([1, 0, 24, 0])
+    ..add(_le32(0))
+    ..add(_le32(data.length))
+    ..add(_le32(2835))
+    ..add(_le32(2835))
+    ..add(_le32(0))
+    ..add(_le32(0))
+    ..add(data);
+  final src = File('${tmp.path}/cover.bmp')..writeAsBytesSync(bmp.takeBytes());
+  final jpg = '${tmp.path}/cover.jpg';
+  await Process.run('/usr/bin/sips', [
+    '-s',
+    'format',
+    'jpeg',
+    src.path,
+    '--out',
+    jpg,
+  ]);
+  final c = HttpClient();
+  final r = await c.postUrl(Uri.parse('$base/api/v1/now/art?key=dec0de00c0fe'));
+  r.add(File(jpg).readAsBytesSync());
+  await (await r.close()).drain<void>();
+  c.close();
+
+  ws.listen((d) {
+    final f = jsonDecode(d as String) as Map;
+    if (f['t'] != 'cmd') return;
+    final before = i;
+    var queueChanged = false;
+    switch (f['op']) {
+      case 'queue_next' || 'queue_last':
+        final add = [
+          for (final p in f['paths'] as List)
+            for (final c in cat)
+              if (c['p'] == p)
+                {
+                  ...row(
+                    '${c['t']}',
+                    '${c['a']}',
+                    '${c['al']}',
+                    (c['d'] as int) * 1000,
+                    '${c['p']}',
+                  ),
+                  'q': true,
+                },
+        ];
+        var at = i + 1;
+        if (f['op'] == 'queue_last') {
+          while (at < tracks.length && tracks[at]['q'] == true) {
+            at++;
+          }
+        }
+        tracks.insertAll(at, add);
+        queueChanged = true;
+      case 'move':
+        tracks.insert(f['to'] as int, tracks.removeAt(f['from'] as int));
+        queueChanged = true;
+      case 'remove':
+        tracks.removeAt(f['index'] as int);
+        queueChanged = true;
+      case 'play_at':
+        i = f['index'] as int;
+        pos = 0;
+        at = DateTime.now();
+      case 'clear_upcoming':
+        tracks.removeRange(i + 1, tracks.length);
+        queueChanged = true;
+      case 'toggle':
+        pos = posNow();
+        at = DateTime.now();
+        playing = !playing;
+      case 'play':
+        playing = true;
+      case 'pause':
+        pos = posNow();
+        playing = false;
+      case 'next':
+        i = (i + 1) % tracks.length;
+        pos = 0;
+        at = DateTime.now();
+      case 'previous':
+        i = (i + tracks.length - 1) % tracks.length;
+        pos = 0;
+        at = DateTime.now();
+      case 'seek':
+        pos = (f['ms'] as num).toInt();
+        at = DateTime.now();
+    }
+    ws.add(jsonEncode({'t': 'ack', 'id': f['id'], 'ok': true}));
+    send();
+    if (queueChanged || i != before) sendQueue();
+  });
+  send();
+  sendQueue();
+  Timer.periodic(const Duration(seconds: 5), (_) {
+    if (playing) send();
+  });
+}
+
+List<int> _le32(int v) => [v & 255, v >> 8 & 255, v >> 16 & 255, v >> 24 & 255];

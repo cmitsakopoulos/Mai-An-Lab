@@ -1,0 +1,203 @@
+// Companion v3 step 3: now playing shared with the Mac over the live link,
+// and the Mac's remote control applied to the player.
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/player/playback_backend.dart' show Repeat;
+import 'package:mai_an_lab/player/queue_entry.dart';
+import 'package:mai_an_lab/sync/now_share.dart';
+
+class _Player extends ChangeNotifier implements RemotePlayer {
+  @override
+  QueueEntry? nowPlaying = QueueEntry({
+    'path': '/m/a.flac',
+    'track_title': 'Teardrop',
+    'artist_name': 'Massive Attack',
+    'album_title': 'Mezzanine',
+    'duration': 330,
+  });
+  @override
+  bool playing = true;
+  @override
+  bool shuffle = false;
+  @override
+  Repeat repeat = Repeat.none;
+  @override
+  Duration position = const Duration(seconds: 84);
+  @override
+  Duration duration = const Duration(seconds: 330);
+  @override
+  String? art;
+  @override
+  final ValueNotifier<Duration> positionTicks = ValueNotifier(Duration.zero);
+  final calls = <String>[];
+
+  @override
+  void play() => calls.add('play');
+  @override
+  void pause() => calls.add('pause');
+  @override
+  void toggle() => calls.add('toggle');
+  @override
+  void next() => calls.add('next');
+  @override
+  void previous() => calls.add('previous');
+  @override
+  void seek(Duration to) => calls.add('seek ${to.inMilliseconds}');
+
+  void changed() => notifyListeners();
+}
+
+void main() {
+  late _Player p;
+  late List<Map<String, Object?>> sent;
+  late NowShare share;
+  var clock = DateTime(2026, 12, 1, 12);
+
+  setUp(() {
+    p = _Player();
+    sent = [];
+    clock = DateTime(2026, 12, 1, 12);
+    share = NowShare(
+      p,
+      tick: const Duration(milliseconds: 200),
+      debounce: const Duration(milliseconds: 20),
+      now: () => clock,
+    );
+  });
+  tearDown(() => share.detach());
+
+  Future<void> settle([int ms = 60]) =>
+      Future<void>.delayed(Duration(milliseconds: ms));
+
+  test('a frame on attach with the track, position and state', () {
+    share.attach(sent.add);
+    expect(sent.single, {
+      't': 'now',
+      'path': '/m/a.flac',
+      'title': 'Teardrop',
+      'artist': 'Massive Attack',
+      'album': 'Mezzanine',
+      'dur': 330000,
+      'pos': 84000,
+      'playing': true,
+      'shuffle': false,
+      'repeat': 'none',
+      'art': null,
+      'at': clock.millisecondsSinceEpoch,
+    });
+  });
+
+  test('changes are debounced into one frame', () async {
+    share.attach(sent.add);
+    sent.clear();
+    p
+      ..playing = false
+      ..changed()
+      ..shuffle = true
+      ..changed()
+      ..repeat = Repeat.all
+      ..changed();
+    await settle();
+    expect(sent, hasLength(1));
+    expect(sent.single['playing'], isFalse);
+    expect(sent.single['shuffle'], isTrue);
+    expect(sent.single['repeat'], 'all');
+    // A notification that changed nothing sends nothing.
+    p.changed();
+    await settle();
+    expect(sent, hasLength(1));
+  });
+
+  test('a seek is noticed; normal playback is not', () async {
+    share.attach(sent.add);
+    sent.clear();
+    // One second of playback: where the last frame said it would be.
+    clock = clock.add(const Duration(seconds: 1));
+    p.position = const Duration(seconds: 85);
+    p.positionTicks.value = p.position;
+    await settle();
+    expect(sent, isEmpty);
+    // A jump.
+    p.position = const Duration(seconds: 200);
+    p.positionTicks.value = p.position;
+    await settle();
+    expect(sent.single['pos'], 200000);
+  });
+
+  test('a position tick while playing, none while paused', () async {
+    share.attach(sent.add);
+    sent.clear();
+    await settle(250);
+    expect(sent, hasLength(1));
+    p
+      ..playing = false
+      ..changed();
+    await settle(30);
+    sent.clear();
+    await settle(450);
+    expect(sent, isEmpty);
+  });
+
+  test('nothing loaded: a frame without a path', () async {
+    p.nowPlaying = null;
+    share.attach(sent.add);
+    expect(sent.single['path'], isNull);
+  });
+
+  test('detach stops everything', () async {
+    share.attach(sent.add);
+    share.detach();
+    sent.clear();
+    p
+      ..playing = false
+      ..changed();
+    await settle(300);
+    expect(sent, isEmpty);
+  });
+
+  test('the cover goes once, then the frame names it', () async {
+    final dir = Directory.systemTemp.createTempSync('now_share');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final f = File('${dir.path}/cover.jpg')..writeAsBytesSync([0xFF, 0xD8, 1]);
+    final uploads = <String>[];
+    share.uploadArt = (key, bytes) async => uploads.add(key);
+    p.art = f.path;
+    share.attach(sent.add);
+    expect(sent.first['art'], isNull);
+    await settle();
+    expect(uploads, hasLength(1));
+    expect(sent.last['art'], uploads.single);
+    // Same track again: not re-sent.
+    share.detach();
+    share.attach(sent.add);
+    await settle();
+    expect(uploads, hasLength(1));
+    expect(sent.last['art'], uploads.single);
+  });
+
+  test('commands are applied and acked', () async {
+    share.attach(sent.add);
+    Map<String, Object?> cmd(
+      String op, [
+      Map<String, Object?> extra = const {},
+    ]) => share.handle({'t': 'cmd', 'id': 'c1', 'op': op, ...extra});
+    for (final op in ['play', 'pause', 'toggle', 'next', 'previous']) {
+      expect(cmd(op), {'t': 'ack', 'id': 'c1', 'ok': true});
+    }
+    expect(cmd('seek', {'ms': 12000})['ok'], isTrue);
+    expect(p.calls, [
+      'play',
+      'pause',
+      'toggle',
+      'next',
+      'previous',
+      'seek 12000',
+    ]);
+    expect(cmd('seek', {'ms': -1})['ok'], isFalse);
+    expect(cmd('wipe')['error'], 'Unknown command wipe');
+    p.nowPlaying = null;
+    expect(cmd('play')['error'], 'Nothing is loaded');
+  });
+}

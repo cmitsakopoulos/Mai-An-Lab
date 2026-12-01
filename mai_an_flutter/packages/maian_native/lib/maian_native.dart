@@ -134,6 +134,16 @@ abstract final class MaianNative {
     required String content,
   }) => _invoke<Object?>('soulseekAlert', {'title': title, 'content': content});
 
+  /// Battery, storage, memory and the device, for the Mac companion's
+  /// Health page: `{battery_level, charging, plugged, battery_temp,
+  /// battery_health, battery_cycles?, storage_free, storage_total,
+  /// mem_total, mem_free, power_save, thermal?, model, manufacturer,
+  /// android, sdk}`. Null off Android.
+  static Future<Map<String, Object?>?> deviceHealth() async {
+    final r = await _invoke<Map<Object?, Object?>>('deviceHealth');
+    return r?.cast<String, Object?>();
+  }
+
   /// The system settings page for this app's notifications.
   static Future<void> openNotificationSettings() =>
       _invoke<Object?>('openNotificationSettings');

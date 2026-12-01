@@ -58,14 +58,20 @@ Stream<FormPart> multipartParts(HttpRequest req) {
   return (name: params['name'] ?? '', filename: filename);
 }
 
-/// Write [body] to [file]; returns the byte count.
-Future<int> saveStream(Stream<List<int>> body, File file) async {
+/// Write [body] to [file]; returns the byte count. [onBytes] hears the
+/// running total.
+Future<int> saveStream(
+  Stream<List<int>> body,
+  File file, {
+  void Function(int bytes)? onBytes,
+}) async {
   var n = 0;
   final sink = file.openWrite();
   try {
     await sink.addStream(
       body.map((c) {
         n += c.length;
+        onBytes?.call(n);
         return c;
       }),
     );

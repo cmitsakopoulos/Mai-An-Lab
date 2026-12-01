@@ -475,6 +475,93 @@ class CompanionClient {
     _check(r, 'Problem report');
   }
 
+  // ── companion v2: health and playlists ──────────────────────────────────
+
+  /// The phone's health report for the Mac's Health page.
+  Future<void> postHealth(Map<String, Object?> report) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/phone/health',
+      total: const Duration(seconds: 10),
+      json: report,
+    );
+    _check(r, 'Health report');
+  }
+
+  /// The playlists and a slim track catalogue, gzip (about 2 MB of JSON for
+  /// 10k tracks), so the Mac can show and edit the playlists.
+  Future<void> postLibrarySnapshot(Map<String, Object?> snapshot) async {
+    final body = gzip.encode(utf8.encode(jsonEncode(snapshot)));
+    final http = HttpClient()..connectionTimeout = _transferConnect;
+    try {
+      final req = await http.postUrl(
+        Uri.parse('$baseUrl/api/v1/library/snapshot'),
+      );
+      headers().forEach(req.headers.set);
+      req.headers.contentType = ContentType.json;
+      req.headers.set(HttpHeaders.contentEncodingHeader, 'gzip');
+      req.contentLength = body.length;
+      req.add(body);
+      final r = await _Reply.read(
+        await req.close().timeout(_transferRead),
+        _transferRead,
+      );
+      _check(r, 'Library snapshot');
+    } finally {
+      http.close(force: true);
+    }
+  }
+
+  /// Companion v3: the playing track's cover, once per [key], for the
+  /// Mac's mini-player. Small (the app's resolved cover is a downscaled
+  /// JPEG); the Mac shrinks it further.
+  Future<void> postNowArt(String key, List<int> bytes) async {
+    final http = HttpClient()..connectionTimeout = _transferConnect;
+    try {
+      final req = await http.postUrl(
+        Uri.parse(
+          '$baseUrl/api/v1/now/art?key=${Uri.encodeQueryComponent(key)}',
+        ),
+      );
+      headers().forEach(req.headers.set);
+      req.headers.contentType = ContentType('image', 'jpeg');
+      req.contentLength = bytes.length;
+      req.add(bytes);
+      final r = await _Reply.read(
+        await req.close().timeout(const Duration(seconds: 20)),
+        const Duration(seconds: 20),
+      );
+      _check(r, 'Cover art');
+    } finally {
+      http.close(force: true);
+    }
+  }
+
+  /// Playlist edits made on the Mac, waiting for this phone.
+  Future<List<Map<String, Object?>>> libraryOps() async {
+    final r = await _request(
+      'GET',
+      '/api/v1/library/ops',
+      total: const Duration(seconds: 10),
+    );
+    _check(r, 'Playlist edits');
+    return [
+      for (final o in (r.json()['ops'] as List? ?? const []))
+        if (o is Map) o.cast<String, Object?>(),
+    ];
+  }
+
+  /// What became of each edit: `{id, ok, error?}`.
+  Future<void> ackLibraryOps(List<Map<String, Object?>> results) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/library/ops/ack',
+      total: const Duration(seconds: 10),
+      json: {'results': results},
+    );
+    _check(r, 'Playlist edits');
+  }
+
   // ── transport ─────────────────────────────────────────────────────────────
 
   /// A JSON (or empty) request. [total] bounds the whole exchange, as an

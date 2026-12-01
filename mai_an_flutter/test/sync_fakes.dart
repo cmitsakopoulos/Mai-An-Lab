@@ -37,6 +37,9 @@ class FakeMac {
   Object? offloadError;
   int offloadErrorAt = 0;
 
+  /// Tracks the Mac can't analyse (counted as failed).
+  final offloadFails = <String>{};
+
   bool reachable(String h, int p) => up && h == host && p == port;
 }
 
@@ -114,7 +117,7 @@ class FakeCompanionClient extends CompanionClient {
     int featuresVersion = 5,
   }) async {
     _reach();
-    var analysed = 0;
+    var analysed = 0, failed = 0;
     final chunk = <FeatureRow>[];
     try {
       for (final (i, path) in missingPaths.indexed) {
@@ -123,6 +126,10 @@ class FakeCompanionClient extends CompanionClient {
           throw e;
         }
         await Future<void>.delayed(mac.offloadDelay);
+        if (mac.offloadFails.contains(path)) {
+          failed++;
+          continue;
+        }
         chunk.add(
           FeatureRow(
             path: path,
@@ -150,7 +157,7 @@ class FakeCompanionClient extends CompanionClient {
     } finally {
       if (chunk.isNotEmpty) await persist(List.of(chunk));
     }
-    return (analysed: analysed, failed: 0, total: missingPaths.length);
+    return (analysed: analysed, failed: failed, total: missingPaths.length);
   }
 
   @override
