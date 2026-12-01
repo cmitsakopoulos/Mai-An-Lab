@@ -1218,6 +1218,28 @@ class _UserSheet extends StatefulWidget {
   State<_UserSheet> createState() => _UserSheetState();
 }
 
+/// "1,234 files in 56 folders · 1.2 MB/s", or null when the server knows
+/// nothing about their share.
+String? _shareLine(SoulseekUserInfo i) {
+  final files = i.files, folders = i.folders, speed = i.averageSpeed;
+  final parts = <String>[
+    if (files != null && files > 0)
+      '${_grouped(files)} file${files == 1 ? '' : 's'}'
+          '${folders != null && folders > 0 ? ' in ${_grouped(folders)} folder${folders == 1 ? '' : 's'}' : ''}'
+    else if (files == 0)
+      'Shares nothing',
+    if (speed != null && speed > 0) _speed(speed),
+  ];
+  return parts.isEmpty ? null : parts.join(' · ');
+}
+
+String _grouped(int n) =>
+    n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+
+String _speed(int bytesPerSecond) => bytesPerSecond >= 1024 * 1024
+    ? '${(bytesPerSecond / (1024 * 1024)).toStringAsFixed(1)} MB/s'
+    : '${(bytesPerSecond / 1024).round()} KB/s';
+
 class _UserSheetState extends State<_UserSheet> {
   SoulseekUserInfo? _info;
   String? _error;
@@ -1299,6 +1321,11 @@ class _UserSheetState extends State<_UserSheet> {
                 fontWeight: FontWeight.w600,
               ),
             ),
+            if (_shareLine(i) case final line?)
+              Text(
+                line,
+                style: const TextStyle(color: Tokens.dim, fontSize: 12),
+              ),
             if (i.uploadSlots != null)
               Text(
                 '${i.uploadSlots} upload slot${i.uploadSlots == 1 ? '' : 's'} · '

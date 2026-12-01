@@ -1,6 +1,6 @@
 # Soulseek M3 and M4: what's left
 
-Status: 2026-11-30. M3 (sharing, uploads) and M4 (messages, rooms, wishlist, privileges, user info, browse) are built and tested on the Mac, **neither has run on the phone**. This file keeps only the remaining work. The full design, decisions and progress log are in git: `git show 6551b98:mai_an_flutter/docs/SOULSEEK_M3_M4_PLAN.md`. Background: `SOULSEEK_INVESTIGATION.md` §9 (evidence IDs R…, P…, C…, E…). Wire format: `SOULSEEK_ENGINE_CONTRACT.md` §6.
+Status: 2026-12-01. **The engine works on the real Soulseek network** (step 8.5 passed, see §4). M3 (sharing, uploads) and M4 (messages, rooms, wishlist, privileges, user info, browse) are built and tested on the Mac; their Soulfind phone checks (§1, §2) still haven't run. This file keeps only the remaining work. The full design, decisions and progress log are in git: `git show 6551b98:mai_an_flutter/docs/SOULSEEK_M3_M4_PLAN.md`. Background: `SOULSEEK_INVESTIGATION.md` §9 (evidence IDs R…, P…, C…, E…). Wire format: `SOULSEEK_ENGINE_CONTRACT.md` §6.
 
 **Goal:** the smallest client that meets the network's rules (chat, search, wishlist, download, upload, privileges; R1, R2), so the engine may log in to the official server. Fail-closed VPN, no linger, offline by default (D3–D5, D8) apply to everything. M4 stays discreet (Q3): inside the Soulseek sheet only, unread badges, no notifications.
 
@@ -55,6 +55,10 @@ While online, swipe away the "Soulseek is online" notification: it must come bac
 
 **Never touch the real network before this step, and only with the user present.**
 
+**8.5 passed 2026-12-01** (Pixel 8, ProtonVPN on mobile data, the user's own account, client version 20261201). Logged in to `server.slsknet.org` (208.76.170.59:2271), listener on `10.2.0.2:59032`; all 223 engine sockets had local address 10.2.0.2 (checked from `/proc/net/tcp*` by the engine's uid, instead of tcpdump); going offline ended the session at once. Found and fixed on the real network: `VpnGate.BindSocket` leaked the dup'd fd of every outgoing socket (`ParcelFileDescriptor` must be `Close()`d on the Java side; it caused ~21k CloseGuard warnings and constant GCs); `userInfo` timed out because the official server doesn't answer a plain status request for an unknown name (now uses the watch request, then unwatches; adds files/folders/speed); Soulseek.NET's `messageTimeout` raised from 5 s to 12 s. The fixed build hasn't been re-run on the phone yet. **The M3 hostile-name probe (§1 step 4) has still never run on the phone.**
+
+Builds are now for the real server; for Soulfind tests rebuild with `./build.sh 100.122.228.64:2242`.
+
 ## 5. Step 9: redesign the Search interface
 
 The user's request: once Soulseek is done, improve the controls and look of the whole Search screen (`lib/search/`).
@@ -102,6 +106,13 @@ Committed in the commit after `d633ff8`. Unit and widget tests pass (Flutter Sea
 | 18 | Feel | Open and close menu and sheet a few times | Smooth, no jank, matches the app's frosted style; also check light theme if the app has one |
 
 **Done when:** every row is ✅ or has a fix or a note under "Still open". Afterwards, tell the user the results, `adb shell svc power stayon false`, and remove the extra test files from the share if you added them.
+
+## 6. Step 10: Search results without the bloat (user's request 2026-12-01)
+
+After the real-network test the user wants bugs ironed out and the Search UI simplified:
+1. The Soulseek status pill (with go offline) sits over the results and gets in the way. Move it out of the results' way.
+2. No "hero" cards on the first results page: the Tracks / Folders switch is already at the top, so the overview page repeats it.
+3. Results are hard to read. Use the Library list view's row design for Search results so the app is consistent, and move extra detail (bitrate, size, user, slots, queue, user actions) into a Search-specific long press, like the Library's long press.
 
 ## Known gaps (small, decide whether to fix)
 

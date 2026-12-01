@@ -141,8 +141,19 @@ sealed class VpnGate : ConnectivityManager.NetworkCallback
             var vpn = _vpn ?? throw new InvalidOperationException("no VPN");
             var fd = (int)socket.SafeHandle.DangerousGetHandle();
             // A dup of the same socket: the binding is on the socket, not the fd.
-            using var pfd = Android.OS.ParcelFileDescriptor.FromFd(fd)!;
-            vpn.BindSocket(pfd.FileDescriptor!);
+            // The dup must be closed on the Java side: disposing the .NET
+            // wrapper only drops the reference and leaks one fd per socket.
+            var pfd = Android.OS.ParcelFileDescriptor.FromFd(fd)!;
+            try
+            {
+                using var jfd = pfd.FileDescriptor!;
+                vpn.BindSocket(jfd);
+            }
+            finally
+            {
+                pfd.Close();
+                pfd.Dispose();
+            }
         }
         catch (Exception e)
         {

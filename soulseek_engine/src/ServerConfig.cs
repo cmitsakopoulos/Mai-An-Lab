@@ -5,11 +5,11 @@ namespace MaiAn.SoulseekEngine;
 /// (<c>dotnet build -p:SoulseekServer=host:port</c>) and is empty by
 /// default, so an engine built without one cannot connect anywhere.
 ///
-/// The official servers are refused outright. The network's rules allow
-/// only full clients (chat, rooms, search, downloads, uploads, privileges),
-/// and until Mai-An ships all of them (milestone M4 in
-/// SOULSEEK_INVESTIGATION.md) development runs against Soulfind, the
-/// open-source test server.
+/// The network's rules allow only full clients (chat, rooms, search,
+/// downloads, uploads, privileges). Mai-An has all of them since M4, so
+/// the official servers are allowed (step 8.5), but only with a non-empty
+/// share (<see cref="ShareRequirement"/>). Development still runs against
+/// Soulfind, the open-source test server.
 /// </summary>
 static class ServerConfig
 {
@@ -19,8 +19,8 @@ static class ServerConfig
         "server.slsknet.org", "vps.slsknet.org", "slsknet.org", "slsk.org",
     };
 
-    /// <summary>Whether this build may log in to the official network. Not before M4.</summary>
-    public const bool OfficialAllowed = false;
+    /// <summary>Whether this build may log in to the official network (allowed since M4, step 8.5).</summary>
+    public const bool OfficialAllowed = true;
 
     static string Raw => ServerBuild.Value.Trim();
 

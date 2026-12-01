@@ -165,14 +165,31 @@ sealed partial class Session
         return Calls.Write(w => w.WriteNumber("days", days));
     }
 
-    /// <summary>The user's status, and their own info when they're online.</summary>
+    /// <summary>
+    /// The user's status and share size from the server, and their own info
+    /// from them when they're online.
+    /// </summary>
+    /// <remarks>
+    /// The official server doesn't answer a plain status request for a name
+    /// nobody has (the request just times out), so this asks with the watch
+    /// request, which says whether the user exists. The watch is dropped
+    /// again straight after.
+    /// </remarks>
     string UserInfoCall(JsonElement args)
     {
         var user = Chat.Name(args, "username");
-        var status = Await((c, ct) => c.GetUserStatusAsync(user, ct), $"Couldn't look up {user}.");
+        UserData data;
+        try
+        {
+            data = Await((c, ct) => c.WatchUserAsync(user, ct), $"Couldn't look up {user}.");
+        }
+        finally
+        {
+            Unwatch(user);
+        }
         UserInfo? info = null;
         string? why = null;
-        if (status.Presence != UserPresence.Offline)
+        if (data.Status != UserPresence.Offline)
         {
             try
             {
@@ -184,16 +201,28 @@ sealed partial class Session
                 why = e.Message;
             }
         }
+        bool privileged;
+        try
+        {
+            privileged = Await((c, ct) => c.GetUserStatusAsync(user, ct), "").IsPrivileged;
+        }
+        catch (CallException)
+        {
+            privileged = false;
+        }
         return Calls.Write(w =>
         {
             w.WriteString("username", user);
-            w.WriteString("presence", status.Presence switch
+            w.WriteString("presence", data.Status switch
             {
                 UserPresence.Online => "online",
                 UserPresence.Away => "away",
                 _ => "offline",
             });
-            w.WriteBoolean("privileged", status.IsPrivileged);
+            w.WriteBoolean("privileged", privileged);
+            w.WriteNumber("files", data.FileCount);
+            w.WriteNumber("folders", data.DirectoryCount);
+            w.WriteNumber("averageSpeed", data.AverageSpeed);
             if (info != null)
             {
                 var d = info.Description ?? "";
@@ -204,6 +233,14 @@ sealed partial class Session
             }
             if (why != null) w.WriteString("infoError", why);
         });
+    }
+
+    void Unwatch(string user)
+    {
+        SoulseekClient? client;
+        lock (_lock) client = _client;
+        if (client == null) return;
+        _ = client.UnwatchUserAsync(user).ContinueWith(_ => { }, TaskScheduler.Default);
     }
 
     /// <summary>
@@ -307,7 +344,12 @@ sealed partial class Session
         catch (Exception e)
         {
             Log.Warn($"call failed: {e.GetType().Name}: {e.Message}");
-            throw new CallException(e is UserOfflineException ? "That user is offline." : failed);
+            throw new CallException(e switch
+            {
+                UserNotFoundException => "There's no Soulseek user by that name.",
+                UserOfflineException => "That user is offline.",
+                _ => failed,
+            });
         }
     }
 

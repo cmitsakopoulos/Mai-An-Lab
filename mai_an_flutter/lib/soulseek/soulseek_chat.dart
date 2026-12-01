@@ -38,6 +38,9 @@ class SoulseekUserInfo {
     required this.username,
     required this.presence,
     required this.privileged,
+    this.files,
+    this.folders,
+    this.averageSpeed,
     this.description,
     this.uploadSlots,
     this.queueLength,
@@ -50,6 +53,13 @@ class SoulseekUserInfo {
   /// `online`, `away` or `offline`.
   final String presence;
   final bool privileged;
+
+  /// The share size and upload speed the server knows for them.
+  final int? files;
+  final int? folders;
+
+  /// Bytes per second.
+  final int? averageSpeed;
   final String? description;
   final int? uploadSlots;
   final int? queueLength;
@@ -67,6 +77,9 @@ class SoulseekUserInfo {
           _ => 'offline',
         },
         privileged: m['privileged'] == true,
+        files: (m['files'] as num?)?.toInt(),
+        folders: (m['folders'] as num?)?.toInt(),
+        averageSpeed: (m['averageSpeed'] as num?)?.toInt(),
         description: m['description'] as String?,
         uploadSlots: (m['uploadSlots'] as num?)?.toInt(),
         queueLength: (m['queueLength'] as num?)?.toInt(),

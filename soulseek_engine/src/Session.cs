@@ -203,6 +203,9 @@ sealed partial class Session
             autoAcknowledgePrivateMessages: false,
             acceptPrivateRoomInvitations: false,
             minimumDiagnosticLevel: DiagnosticLevel.Warning,
+            // The library's 5 s default is too short on the real network,
+            // where a peer often answers through the server (indirect).
+            messageTimeout: 12_000,
             serverConnectionOptions: outgoing,
             peerConnectionOptions: outgoing,
             transferConnectionOptions: outgoing,
