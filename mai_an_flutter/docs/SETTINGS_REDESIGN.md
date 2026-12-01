@@ -58,7 +58,7 @@ On top of that:
 | `SettingsCustomTile(title:, subtitle:, child:)` | Any panel, with the rows' padding. |
 | `SettingsOption<T>(value, label, subtitle:, icon:)` | One option for pickers and segmented controls. |
 | `SettingsStyle` | Type and spacing constants (title, subtitle, value, footer). |
-| `ModernTextField(label:, controller:, hint:, help:, obscureToggle:, fieldKey:)` | Typed values (credentials, prompts), inside a `SettingsCustomTile`. |
+| `ModernTextField(label:, controller:, hint:, info:, obscureToggle:, fieldKey:)` | Typed values (credentials, prompts), inside a `SettingsCustomTile`. |
 | `info:` (on `SettingsSection`, every tile, `SettingsCustomTile` with a title, `ModernTextField`) | Explanation behind an ⓘ (`SettingsInfoButton`) that opens `showSettingsInfo`, a frosted sheet; blank lines split paragraphs. A section's ⓘ needs a `header`. The ⓘ never taps the row. |
 | `SettingsAnchor(id:, child:)` | Makes a row or section findable by row-level search. The id must be in `kSettingRows` (`settings_search.dart`). |
 | `SettingsTarget(id:)` | Set by the screen; the matching anchor scrolls into view and pulses once. |
@@ -210,14 +210,17 @@ progress, counts, paths); short subtitles that change what a control means
 password, shares) with the full text behind ⓘ; the Soulseek licence
 disclaimer and About's intro.
 
-| # | Step | Status |
-|---|---|---|
-| 1 | Kit: `info:`, `SettingsInfoButton`, `showSettingsInfo`; `test/settings_info_test.dart` | done |
-| 2 | Storage, Appearance, Haptics, Permissions | done, awaiting phone check |
-| 3 | Database, Advanced, Audio & DSP (footers; Dynamism, EQ, auto-analyse subtitles; drop "Tap a preset") | |
-| 4 | Account (field help → `info:`, footers → ⓘ or one-liners; keep "Saved with Save Qobuz"), AI Assistant | |
-| 5 | Companion & Sync (4 footers, App Updates subtitle; Report dialog unchanged) | |
-| 6 | Cleanup: drop `ModernTextField.help` if unused | |
+| # | Step | Status | Commit |
+|---|---|---|---|
+| 1 | Kit: `info:`, `SettingsInfoButton`, `showSettingsInfo`; `test/settings_info_test.dart` | done | 5a04e36 |
+| 2 | Storage, Appearance, Haptics, Permissions | done | 5a04e36 |
+| 3 | Database, Advanced, Audio & DSP ("Tap a preset" dropped) | done | 201b3d9 |
+| 4 | Account (field help → `info:`; visible one-liners: shares, Soulseek password, "Saved with Save Qobuz"), AI Assistant | done | 87df0e0 |
+| 5 | Companion & Sync (App Updates text is now the section's ⓘ; Report dialog unchanged) | done | see log |
+| 6 | Cleanup: `ModernTextField.help` removed | done | see log |
+
+Footers still visible: Dynamism warning (status), Soulseek licence
+disclaimer, About's year, the Report dialog note, and the one-liners above.
 
 ## Shipping each step to the phone (maian)
 

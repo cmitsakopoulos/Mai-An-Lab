@@ -824,8 +824,8 @@ class SettingsCustomTile extends StatelessWidget {
   );
 }
 
-/// A text field with its label stacked above the box and optional help
-/// under it; for typed values (credentials, prompts), inside a
+/// A text field with its label stacked above the box and an optional ⓘ
+/// beside the label; for typed values (credentials, prompts), inside a
 /// [SettingsCustomTile]. [obscureToggle] hides the text behind an eye.
 class ModernTextField extends StatefulWidget {
   const ModernTextField({
@@ -837,7 +837,6 @@ class ModernTextField extends StatefulWidget {
     this.maxLines = 1,
     this.obscureToggle = false,
     this.fieldKey,
-    this.help,
     this.info,
   });
 
@@ -848,9 +847,6 @@ class ModernTextField extends StatefulWidget {
   final int maxLines;
   final bool obscureToggle;
   final Key? fieldKey;
-
-  /// A dim line under the box.
-  final String? help;
 
   /// An explanation behind an ⓘ beside the label (see [showSettingsInfo]).
   final String? info;
@@ -937,11 +933,6 @@ class _ModernTextFieldState extends State<ModernTextField> {
                 : null,
           ),
         ),
-        if (widget.help != null)
-          Padding(
-            padding: const EdgeInsets.only(left: 2, top: 6),
-            child: Text(widget.help!, style: SettingsStyle.subtitle),
-          ),
       ],
     );
   }

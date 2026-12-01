@@ -419,7 +419,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
 
     final connection = SettingsSection(
       header: 'Connection',
-      footer:
+      info:
           'Automatically discovers your Mac Companion over Wi-Fi, hotspot, '
           'or USB to sync tracks and offload acoustic analysis. Pauses after '
           '15 minutes without use to save battery.',
@@ -511,7 +511,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
 
     final transfers = SettingsSection(
       header: 'Transfers from Mac',
-      footer:
+      info:
           'To send the other way, long-press a track or album and choose '
           'Send to your Mac.',
       children: [
@@ -548,7 +548,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       id: 'companion.offload',
       child: SettingsSection(
         header: 'DSP Acoustic Offload',
-        footer:
+        info:
             'Offload acoustic feature extraction (BPM, timbre, key) to your '
             'Mac for high-speed batch processing.',
         children: [
@@ -609,7 +609,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       id: 'companion.backup',
       child: SettingsSection(
         header: 'Library State Backup',
-        footer:
+        info:
             'Back up your library database, playback history, and similarity '
             'graph to your Mac.',
         children: [
@@ -644,6 +644,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                 id: 'companion.updates',
                 child: SettingsSection(
                   header: 'App Updates',
+                  info:
+                      'Builds you make on your Mac (flutter build apk, or an '
+                      'APK dropped on the Companion page) install from here.',
                   headerTrailing: hot
                       ? Container(
                           padding: const EdgeInsets.symmetric(
@@ -674,10 +677,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                         title:
                             'This phone runs '
                             '${u.build?.label ?? 'an unknown build'}',
-                        subtitle:
-                            'Builds you make on your Mac (flutter build apk, or '
-                            'an APK dropped on the Companion page) install from '
-                            'here.',
                       )
                     else
                       SettingsCustomTile(child: AppUpdatePanel(updater: u)),
