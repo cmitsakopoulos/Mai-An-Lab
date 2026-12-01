@@ -12,6 +12,8 @@ import 'package:mai_an_lab/sources/streamrip_search.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:mai_an_lab/search/search_controller.dart';
 import 'package:mai_an_lab/search/search_refine.dart';
+import 'package:mai_an_lab/search/search_cards.dart';
+import 'package:mai_an_lab/search/search_result_menu.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/soulseek/soulseek_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
@@ -526,7 +528,8 @@ void main() {
         expect(ctrl.remoteError, isNull);
         expect(ctrl.tracks.single['ui_title'], 'One');
         expect(ctrl.albums.single['ui_title'], 'Album (2001)');
-        expect(ctrl.heroResult, isNotNull);
+        // No overview page: the tabs are Folders and Tracks.
+        expect(ctrl.viewModes, [SearchViewMode.albums, SearchViewMode.tracks]);
 
         // Folders expand locally, without another request.
         await ctrl.toggleNode(ctrl.albums.single);
@@ -595,7 +598,7 @@ void main() {
 
       ctrl.setRefine(ctrl.refine.copyWith(minBitrate: 256));
       expect(ctrl.tracks.map((t) => t['ui_title']), isNot(contains('Low')));
-      expect(ctrl.resultCounts, (shown: 3 + 2, total: 4 + 2));
+      expect(ctrl.resultCounts, (shown: 3, total: 4)); // the Tracks tab
 
       ctrl.setRefine(ctrl.refine.copyWith(losslessOnly: true));
       expect(ctrl.tracks.single['ui_title'], 'Song');
@@ -697,6 +700,42 @@ void main() {
       expect(ctrl.hasRemoteResults, isFalse);
     });
   });
+  test('a Soulseek row is Library-style; the long press has the details', () {
+    final set = SoulseekResultSet()
+      ..add(
+        const SoulseekResponse(
+          username: 'peer',
+          files: [
+            SoulseekFile(
+              filename: '@@x\\Artist\\Album\\01 - One.flac',
+              size: 3 << 20,
+              bitDepth: 24,
+              sampleRate: 96000,
+              lengthSeconds: 245,
+            ),
+          ],
+          hasFreeUploadSlot: false,
+          uploadSpeed: 2 << 20,
+          queueLength: 4,
+        ),
+      );
+    final track = set.tracks.single;
+    expect(resultFormat(track), 'FLAC');
+    expect(resultSeconds(track), 245);
+    expect(resultSubtitle(track), 'Artist  ·  Album');
+    expect(resultSubtitle(set.albums.single), 'Artist  ·  1 file');
+    final details = {
+      for (final (k, v) in SearchResultCard.details(track)) k: v,
+    };
+    expect(details['Quality'], 'FLAC · 24-bit · 96 kHz');
+    expect(details['Size'], '3.0 MB');
+    expect(details['Length'], '4:05');
+    expect(details['Shared by'], 'peer');
+    expect(details['Their queue'], '4 waiting');
+    expect(details['Speed'], '2.0 MB/s');
+    expect(details['Folder'], '@@x\\Artist\\Album');
+  });
+
   testWidgets('Search on a narrow phone: toolbar, sort menu, filter sheet', (
     tester,
   ) async {
@@ -776,10 +815,10 @@ void main() {
     await tester.tap(find.text('Lossless only'));
     await tester.pumpAndSettle();
     expect(ctrl.tracks.single['filename'], contains('a.flac'));
-    expect(find.text('Show 2 results'), findsOneWidget); // 1 file + 1 folder
-    await tester.tap(find.text('Show 2 results'));
+    expect(find.text('Show 1 result'), findsOneWidget); // the Tracks tab
+    await tester.tap(find.text('Show 1 result'));
     await tester.pumpAndSettle();
-    expect(find.text('2 of 6'), findsOneWidget);
+    expect(find.text('1 of 3'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -350,7 +350,6 @@ void main() {
         // Local matches card ("In your library") shown with results.
         expect(find.text('In your library'), findsOneWidget);
         expect(find.text('Archangel'), findsOneWidget);
-        expect(find.text('See all 5 in Library'), findsOneWidget);
 
         // Play button invokes callback.
         await tester.tap(find.byIcon(Icons.play_circle_outline_rounded).first);

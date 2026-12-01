@@ -114,6 +114,8 @@ After the real-network test the user wants bugs ironed out and the Search UI sim
 2. No "hero" cards on the first results page: the Tracks / Folders switch is already at the top, so the overview page repeats it.
 3. Results are hard to read. Use the Library list view's row design for Search results so the app is consistent, and move extra detail (bitrate, size, user, slots, queue, user actions) into a Search-specific long press, like the Library's long press.
 
+**First pass built 2026-12-01 (not committed, not yet seen on the phone):** `SoulseekDockPill` is a small centred capsule (dot, "Soulseek", short status, unread count; Go offline lives in the sheet it opens). `SearchViewMode.all`, the hero card, Top Songs and the album/artist shelves are gone: Soulseek opens on Folders | Tracks, the others on Tracks | Albums | Artists. `SearchResultRow` is drawn like `TrackRow` / the Library tiles (format badge or kind icon, title, "artist · album" or "artist · N files", length, one download button, chevron). Long press opens `showSearchResultMenu` (`lib/search/search_result_menu.dart`): a card with quality (bit depth, kHz, kbps), size, length, who shares it, their queue and speed, the folder; then Preview, Download, Select…, and the Soulseek user (info, browse, message). Tapping a Soulseek file (nothing to preview) opens the same sheet.
+
 ## Known gaps (small, decide whether to fix)
 
 - The upload slot limit follows Wi-Fi/mobile at login and when each upload is queued, not on a network-change event.

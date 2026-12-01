@@ -19,6 +19,7 @@ import 'local_search.dart';
 import 'new_releases.dart';
 import 'search_cards.dart';
 import 'search_controller.dart';
+import 'search_result_menu.dart';
 import 'search_history.dart';
 import 'search_toolbar.dart';
 import '../soulseek/soulseek_chat_ui.dart';
@@ -378,9 +379,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
               ),
             ),
-            if (ctrl.hasActiveQuery &&
-                ctrl.viewMode != SearchViewMode.all &&
-                ctrl.totalPages > 1)
+            if (ctrl.hasActiveQuery && ctrl.totalPages > 1)
               Padding(
                 padding: EdgeInsets.only(bottom: ShellInsets.bottomOf(context)),
                 child: SearchPaginationBar(
@@ -404,7 +403,6 @@ class _SearchScreenState extends State<SearchScreen> {
         ? null
         : () => widget.onOpenSettings!(SettingsPage.account);
     final hasLocalForMode = switch (ctrl.viewMode) {
-      SearchViewMode.all => ctrl.localMatches.isNotEmpty,
       SearchViewMode.tracks => ctrl.localMatches.tracks.isNotEmpty,
       SearchViewMode.albums => ctrl.localMatches.albums.isNotEmpty,
       SearchViewMode.artists => ctrl.localMatches.artists.isNotEmpty,
@@ -493,11 +491,7 @@ class _SearchScreenState extends State<SearchScreen> {
       );
     }
 
-    if (ctrl.viewMode == SearchViewMode.all) {
-      _appendUnifiedResults(context, ctrl, children, hasLocal: hasLocalForMode);
-    } else {
-      _appendTypedResults(context, ctrl, children, hasLocal: hasLocalForMode);
-    }
+    _appendTypedResults(context, ctrl, children, hasLocal: hasLocalForMode);
 
     return ListView(
       controller: _resultsScroll,
@@ -509,121 +503,6 @@ class _SearchScreenState extends State<SearchScreen> {
       ),
       children: children,
     );
-  }
-
-  void _appendUnifiedResults(
-    BuildContext context,
-    SearchTabController ctrl,
-    List<Widget> out, {
-    required bool hasLocal,
-  }) {
-    if (!ctrl.hasRemoteResults) {
-      if (ctrl.remoteError == null && !hasLocal && !ctrl.searchingLocal) {
-        out.add(
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
-            child: Column(
-              children: [
-                const Icon(
-                  Icons.search_off_rounded,
-                  color: Tokens.dim,
-                  size: 40,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  ctrl.remoteEnabled
-                      ? 'No results found for "${ctrl.activeQuery}"'
-                      : 'No matches in your library for "${ctrl.activeQuery}".',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Tokens.text,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                if (ctrl.remoteEnabled) ...[
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Try checking the spelling or searching for another artist, album, or track.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Tokens.dim, fontSize: 12),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        );
-      }
-      return;
-    }
-
-    if (ctrl.filteredToNothing) {
-      out.add(
-        FilteredEmptyState(
-          total: ctrl.resultCounts.total,
-          onClear: ctrl.clearFilters,
-        ),
-      );
-      return;
-    }
-
-    final hero = ctrl.heroResult;
-    if (hero != null) {
-      final mType = '${hero['media_type'] ?? 'track'}';
-      out.add(
-        HeroResultCard(
-          hero: hero,
-          onTapCard: () => ctrl.setViewMode(switch (mType) {
-            'artist' => SearchViewMode.artists,
-            'album' => SearchViewMode.albums,
-            _ => SearchViewMode.tracks,
-          }),
-          onDownload: () => _downloadOne(hero),
-        ),
-      );
-    }
-
-    if (ctrl.tracks.isNotEmpty) {
-      out.add(
-        SearchSectionHeader(
-          title: 'Top Songs',
-          count: ctrl.tracks.length,
-          icon: CategoryIcons.track,
-          onSeeAll: () => ctrl.setViewMode(SearchViewMode.tracks),
-        ),
-      );
-      for (final (i, trk) in ctrl.tracks.take(4).indexed) {
-        out.add(_buildResultRow(ctrl, i, trk, depth: 0));
-      }
-    }
-
-    if (ctrl.albums.isNotEmpty) {
-      out.add(
-        UnifiedAlbumShelf(
-          title: ctrl.isSoulseek ? 'Folders' : 'Albums & EPs',
-          albums: ctrl.albums,
-          totalCount: ctrl.albums.length,
-          onSeeAll: () => ctrl.setViewMode(SearchViewMode.albums),
-          onDownload: _downloadOne,
-        ),
-      );
-    }
-
-    final otherArtists = (hero != null && hero['media_type'] == 'artist')
-        ? [
-            for (final a in ctrl.artists)
-              if (!identical(a, hero)) a,
-          ]
-        : ctrl.artists;
-    if (otherArtists.isNotEmpty) {
-      out.add(
-        UnifiedArtistShelf(
-          artists: otherArtists,
-          totalCount: ctrl.artists.length,
-          onSeeAll: () => ctrl.setViewMode(SearchViewMode.artists),
-        ),
-      );
-    }
   }
 
   void _appendTypedResults(
@@ -677,6 +556,7 @@ class _SearchScreenState extends State<SearchScreen> {
     required int depth,
   }) {
     final mType = '${item['media_type'] ?? 'track'}';
+    final previewable = mType == 'track' && item['previewable'] != false;
     return SearchResultRow(
       item: item,
       depth: depth,
@@ -690,23 +570,49 @@ class _SearchScreenState extends State<SearchScreen> {
       onTap: () {
         if (ctrl.selectionMode) {
           ctrl.toggleSelection(item);
-          return;
-        }
-        if (mType == 'track') {
+        } else if (previewable) {
           unawaited(ctrl.togglePreview(index, item));
         } else if (mType == 'artist' || mType == 'album') {
           unawaited(ctrl.toggleNode(item));
+        } else {
+          // Nothing to play (a Soulseek file): show what it is.
+          _openResultMenu(ctrl, index, item);
         }
       },
-      onLongPress: () => ctrl.enterSelection(item),
+      onLongPress: () => ctrl.selectionMode
+          ? ctrl.toggleSelection(item)
+          : _openResultMenu(ctrl, index, item),
       onDownload: () => _downloadOne(item),
-      onUser: switch ((ctrl.soulseek, item['source'], item['username'])) {
-        (final SoulseekSession s, 'soulseek', final String user) =>
-          () => unawaited(showSoulseekUserSheet(context, s, user)),
-        _ => null,
-      },
-      onPreview: () => unawaited(ctrl.togglePreview(index, item)),
       onLoadMore: () => unawaited(ctrl.loadMoreArtistAlbums(item)),
+    );
+  }
+
+  /// The Search long press: details and actions for one result.
+  void _openResultMenu(
+    SearchTabController ctrl,
+    int index,
+    Map<String, Object?> item,
+  ) {
+    final mType = '${item['media_type'] ?? 'track'}';
+    final previewable = mType == 'track' && item['previewable'] != false;
+    final user = item['username'];
+    unawaited(
+      showSearchResultMenu(context, item, (
+        preview: previewable
+            ? () => unawaited(ctrl.togglePreview(index, item))
+            : null,
+        download: mType == 'track' || mType == 'album'
+            ? () => _downloadOne(item)
+            : null,
+        select: SearchTabController.isSelectable(item)
+            ? () => ctrl.enterSelection(item)
+            : null,
+        user: switch ((ctrl.soulseek, item['source'], user)) {
+          (final SoulseekSession s, 'soulseek', final String name) =>
+            () => unawaited(showSoulseekUserSheet(context, s, name)),
+          _ => null,
+        },
+      )),
     );
   }
 
@@ -1032,14 +938,10 @@ class _SearchModeBar extends StatelessWidget {
     Color primary,
     CategoryPalette palette,
   ) {
-    if (mode == SearchViewMode.all) {
-      return primary;
-    }
     return switch (mode) {
       SearchViewMode.artists => palette.artist,
       SearchViewMode.albums => palette.album,
       SearchViewMode.tracks => palette.track,
-      SearchViewMode.all => primary,
     };
   }
 

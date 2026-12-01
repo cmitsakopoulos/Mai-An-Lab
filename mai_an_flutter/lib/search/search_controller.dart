@@ -72,96 +72,6 @@ String? missingCredentialsFor(String source, SourceConfig cfg) {
       '${src.isEmpty ? 'Source' : '${src[0].toUpperCase()}${src.substring(1)}'} is not configured.';
 }
 
-/// `search.py` `_pick_hero_result`: scores exact, prefix, word-boundary, and
-/// substring matches across artists, tracks, and albums to pick the unified
-/// `"All"` view's top hero card.
-Map<String, Object?>? pickHeroResult(
-  String query, {
-  required List<Map<String, Object?>> tracks,
-  required List<Map<String, Object?>> albums,
-  required List<Map<String, Object?>> artists,
-}) {
-  final q = query.trim().toLowerCase();
-  if (q.isEmpty) return null;
-
-  String getName(Map<String, Object?> item) =>
-      '${item['ui_title'] ?? item['name'] ?? item['title'] ?? ''}'
-          .trim()
-          .toLowerCase();
-
-  final candidates = <(double, int, Map<String, Object?>)>[];
-  var seq = 0;
-
-  // 1. Exact matches
-  for (final art in artists) {
-    final name = '${art['name'] ?? ''}'.trim().toLowerCase();
-    if (name.isNotEmpty && name == q) {
-      candidates.add((100.5, seq++, art));
-    }
-  }
-  for (final trk in tracks) {
-    final name = getName(trk);
-    if (name.isNotEmpty && name == q) {
-      candidates.add((100.2, seq++, trk));
-    }
-  }
-  for (final alb in albums) {
-    final name = getName(alb);
-    if (name.isNotEmpty && name == q) {
-      candidates.add((100.1, seq++, alb));
-    }
-  }
-
-  // 2. Prefix & token matches
-  for (final trk in tracks) {
-    final name = getName(trk);
-    if (name.isEmpty || name == q) continue;
-    if (name.startsWith(q)) {
-      candidates.add((75.0 + 15.0 * (q.length / name.length), seq++, trk));
-    } else if (' $name '.contains(' $q ')) {
-      candidates.add((60.0, seq++, trk));
-    } else if (name.contains(q)) {
-      candidates.add((45.0, seq++, trk));
-    }
-  }
-  for (final alb in albums) {
-    final name = getName(alb);
-    if (name.isEmpty || name == q) continue;
-    if (name.startsWith(q)) {
-      candidates.add((74.0 + 15.0 * (q.length / name.length), seq++, alb));
-    } else if (' $name '.contains(' $q ')) {
-      candidates.add((59.0, seq++, alb));
-    } else if (name.contains(q)) {
-      candidates.add((44.0, seq++, alb));
-    }
-  }
-  for (final art in artists) {
-    final name = '${art['name'] ?? ''}'.trim().toLowerCase();
-    if (name.isEmpty || name == q) continue;
-    if (name.startsWith(q)) {
-      candidates.add((74.5 + 15.0 * (q.length / name.length), seq++, art));
-    } else if (' $name '.contains(' $q ')) {
-      candidates.add((58.0, seq++, art));
-    } else if (name.contains(q)) {
-      candidates.add((43.0, seq++, art));
-    }
-  }
-
-  if (candidates.isNotEmpty) {
-    // Python's sort(key=lambda c: c[0], reverse=True) is stable.
-    candidates.sort((a, b) {
-      final cmp = b.$1.compareTo(a.$1);
-      return cmp != 0 ? cmp : a.$2.compareTo(b.$2);
-    });
-    return candidates.first.$3;
-  }
-
-  if (tracks.isNotEmpty) return tracks.first;
-  if (albums.isNotEmpty) return albums.first;
-  if (artists.isNotEmpty) return artists.first;
-  return null;
-}
-
 /// Flattened visible tree row (used by typed Artists/Albums/Tracks pages).
 class SearchTreeRow {
   const SearchTreeRow({required this.item, required this.depth});
@@ -300,7 +210,7 @@ class SearchTabController extends ChangeNotifier {
   String get activeQuery => _activeQuery;
   bool get hasActiveQuery => _activeQuery.isNotEmpty;
 
-  SearchViewMode _viewMode = SearchViewMode.all;
+  SearchViewMode _viewMode = SearchViewMode.tracks;
   SearchViewMode get viewMode => _viewMode;
 
   /// Per-source result cache: `source -> {'track': [...], 'album': [...], 'artist': [...]}`.
@@ -371,10 +281,6 @@ class SearchTabController extends ChangeNotifier {
       SearchViewMode.tracks => (shown: tracks.length, total: raw('track')),
       SearchViewMode.albums => (shown: albums.length, total: raw('album')),
       SearchViewMode.artists => (shown: artists.length, total: raw('artist')),
-      SearchViewMode.all => (
-        shown: tracks.length + albums.length + artists.length,
-        total: raw('track') + raw('album') + raw('artist'),
-      ),
     };
   }
 
@@ -409,14 +315,16 @@ class SearchTabController extends ChangeNotifier {
     ];
   }
 
-  /// Soulseek has no artist objects, so its switch has no Artists tab.
+  /// The tabs over the results. There's no overview page: the tabs are
+  /// the way between kinds of results, and the first one opens. Soulseek
+  /// has no artist objects and is browsed by folder, so Folders comes
+  /// first there.
   List<SearchViewMode> get viewModes => isSoulseek
-      ? const [SearchViewMode.all, SearchViewMode.albums, SearchViewMode.tracks]
+      ? const [SearchViewMode.albums, SearchViewMode.tracks]
       : const [
-          SearchViewMode.all,
-          SearchViewMode.artists,
-          SearchViewMode.albums,
           SearchViewMode.tracks,
+          SearchViewMode.albums,
+          SearchViewMode.artists,
         ];
 
   /// What a tab is called on this source (a Soulseek "album" is a folder).
@@ -464,7 +372,6 @@ class SearchTabController extends ChangeNotifier {
   int get currentPage => _currentPage;
 
   int get totalPages {
-    if (_viewMode == SearchViewMode.all) return 1;
     final len = _activeTypeList().length;
     return len == 0
         ? 1
@@ -492,7 +399,6 @@ class SearchTabController extends ChangeNotifier {
     SearchViewMode.tracks => tracks,
     SearchViewMode.albums => albums,
     SearchViewMode.artists => artists,
-    SearchViewMode.all => const [],
   };
 
   /// Flattened page rows for typed modes (`artists`, `albums`, `tracks`),
@@ -523,14 +429,6 @@ class SearchTabController extends ChangeNotifier {
     }
     return out;
   }
-
-  /// Hero result for unified `"All"` mode.
-  Map<String, Object?>? get heroResult => pickHeroResult(
-    _activeQuery,
-    tracks: tracks,
-    albums: albums,
-    artists: artists,
-  );
 
   // ── Multi-select ─────────────────────────────────────────────────────────
 
@@ -593,12 +491,9 @@ class SearchTabController extends ChangeNotifier {
     }
   }
 
-  /// Select every selectable item on the current page (or visible Top Songs in
-  /// All mode).
+  /// Select every selectable item on the current page.
   void selectAllOnPage() {
-    final visibleItems = _viewMode == SearchViewMode.all
-        ? tracks.take(4).toList()
-        : [for (final row in currentPageRows()) row.item];
+    final visibleItems = [for (final row in currentPageRows()) row.item];
     var added = 0;
     for (final r in visibleItems) {
       if (!isSelectable(r)) continue;
@@ -711,7 +606,7 @@ class SearchTabController extends ChangeNotifier {
     _cancelSoulseekSearch();
     _selectedSource = src;
     unawaited(prefs?.set('search_source', src));
-    if (!viewModes.contains(_viewMode)) _viewMode = SearchViewMode.all;
+    if (!viewModes.contains(_viewMode)) _viewMode = viewModes.first;
 
     exitSelection();
     _searchId++;
@@ -775,7 +670,7 @@ class SearchTabController extends ChangeNotifier {
     exitSelection();
     _activeQuery = query;
     if (mode != null) _viewMode = mode;
-    if (!viewModes.contains(_viewMode)) _viewMode = SearchViewMode.all;
+    if (!viewModes.contains(_viewMode)) _viewMode = viewModes.first;
     // The text filter belongs to the last search's results.
     for (final e in _refine.entries.toList()) {
       if (e.value.text.isNotEmpty) _refine[e.key] = e.value.copyWith(text: '');

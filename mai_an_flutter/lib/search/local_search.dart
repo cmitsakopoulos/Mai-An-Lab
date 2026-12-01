@@ -20,7 +20,6 @@ String stripMarkup(String text) => text.replaceAll(_markupRe, '');
 
 /// The Search tab's media filter modes (`all`, `tracks`, `albums`, `artists`).
 enum SearchViewMode {
-  all('All'),
   tracks('Tracks'),
   albums('Albums'),
   artists('Artists');
@@ -245,38 +244,7 @@ class LocalLibrarySection extends StatelessWidget {
     final int matchCount;
     final LibraryView seeAllView;
 
-    if (mode == SearchViewMode.all) {
-      matchCount = matches.totalCount;
-      if (matchCount == 0) return const SizedBox.shrink();
-      seeAllView = LibraryView.tracks;
-
-      // One of each type first, then fill up to previewRows.
-      void addTrack(Track t) => rows.add(_trackRow(context, t));
-      void addAlbum(AlbumRow a) => rows.add(_albumRow(context, a));
-      void addArtist(ArtistRow a) => rows.add(_artistRow(context, a));
-
-      if (matches.tracks.isNotEmpty && rows.length < previewRows) {
-        addTrack(matches.tracks.first);
-      }
-      if (matches.albums.isNotEmpty && rows.length < previewRows) {
-        addAlbum(matches.albums.first);
-      }
-      if (matches.artists.isNotEmpty && rows.length < previewRows) {
-        addArtist(matches.artists.first);
-      }
-      for (final t in matches.tracks.skip(1)) {
-        if (rows.length >= previewRows) break;
-        addTrack(t);
-      }
-      for (final a in matches.albums.skip(1)) {
-        if (rows.length >= previewRows) break;
-        addAlbum(a);
-      }
-      for (final a in matches.artists.skip(1)) {
-        if (rows.length >= previewRows) break;
-        addArtist(a);
-      }
-    } else if (mode == SearchViewMode.tracks) {
+    if (mode == SearchViewMode.tracks) {
       matchCount = matches.tracks.length;
       if (matchCount == 0) return const SizedBox.shrink();
       seeAllView = LibraryView.tracks;

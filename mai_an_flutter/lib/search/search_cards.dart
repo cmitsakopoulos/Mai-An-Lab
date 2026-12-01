@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../downloads/download_dock.dart' show sourceColor;
-import '../player/ui/artwork.dart';
+import '../soulseek/soulseek_models.dart';
+import '../ui/format_badge.dart';
 import '../ui/tokens.dart';
 import 'local_search.dart';
 import 'search_controller.dart';
@@ -9,8 +9,10 @@ import 'search_controller.dart';
 /// UI building blocks for `SearchScreen` (`StreamripApp/ui/views/search.py`):
 /// 4-bar connection signal (the source picker, sort and filters are in
 /// search_toolbar.dart), floating search/preview
-/// status cards, skeleton rows, unified hero/album/artist cards, expandable
-/// result rows, selection bar, pagination bar, and credentials/error banners.
+/// status cards, skeleton rows, expandable result rows (drawn like the
+/// Library's rows; details live in the long-press sheet,
+/// search_result_menu.dart), selection bar, pagination bar, and
+/// credentials/error banners.
 
 Color searchRowAccent(
   String mediaType,
@@ -537,666 +539,70 @@ OwnershipInfo ownershipFromResult(Map<String, Object?> r) => OwnershipInfo(
   numTracks: (r['num_tracks'] as num?)?.toInt() ?? 0,
 );
 
-/// `search.py` `_build_hero_result_card`: gradient top-result spotlight card.
-class HeroResultCard extends StatelessWidget {
-  const HeroResultCard({
-    super.key,
-    required this.hero,
-    required this.onTapCard,
-    required this.onDownload,
-  });
+/// A search result's file format for the row's badge (FLAC, MP3…), or null
+/// when the source doesn't say (Qobuz and Deezer pick the quality at
+/// download).
+String? resultFormat(Map<String, Object?> item) {
+  if (item['source'] != 'soulseek') return null;
+  final name = '${item['filename'] ?? ''}';
+  final dot = name.lastIndexOf('.');
+  if (dot < 0 || dot == name.length - 1) return null;
+  final ext = name.substring(dot + 1).toUpperCase();
+  return ext.length > 5 ? null : ext;
+}
 
-  final Map<String, Object?> hero;
-  final VoidCallback onTapCard;
-  final VoidCallback onDownload;
+/// A track result's length in seconds, when known.
+int? resultSeconds(Map<String, Object?> item) {
+  if (item['slsk_file'] case final SoulseekFile f) return f.lengthSeconds;
+  final d = item['duration'];
+  return d is num && d > 0 ? d.round() : null;
+}
 
-  @override
-  Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
-    final mType = '${hero['media_type'] ?? 'track'}';
-    final accent = searchRowAccent(
-      mType,
-      primary,
-      palette: CategoryPalette.of(context),
-    );
-    final title = stripMarkup(
-      '${hero['ui_title'] ?? hero['name'] ?? hero['title'] ?? 'Unknown'}',
-    );
-    final subtitle = stripMarkup(
-      '${hero['ui_subtitle'] ?? hero['artist'] ?? ''}',
-    );
-    final detail = stripMarkup('${hero['ui_detail'] ?? ''}');
-    final cover = '${hero['cover'] ?? hero['image'] ?? ''}';
-    final ownership = ownershipFromResult(hero);
-    final isInLibrary = ownership.isInLibrary;
-    final subText =
-        subtitle.isNotEmpty &&
-            subtitle.trim().toLowerCase() != title.trim().toLowerCase()
-        ? subtitle
-        : '';
+String _clock(int seconds) {
+  final m = seconds ~/ 60, s = seconds % 60;
+  return '$m:${s.toString().padLeft(2, '0')}';
+}
 
-    final double radius = mType == 'artist' ? 44 : 12;
-    final artwork = Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(
-          color: accent.withValues(alpha: mType == 'artist' ? 0.35 : 0.2),
-          width: mType == 'artist' ? 2 : 1,
-        ),
-      ),
-      child: Artwork(
-        path: cover.isEmpty ? null : cover,
-        size: 88,
-        radius: radius,
-        placeholder: searchTypeIcon(mType),
-        placeholderSize: 40,
-        cacheWidth: 176,
-      ),
-    );
-
-    final Widget action;
-    if (mType == 'artist') {
-      action = InkWell(
-        borderRadius: BorderRadius.circular(Tokens.radiusPill),
-        onTap: onTapCard,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            color: primary.withValues(alpha: 0.12),
-            border: Border.all(color: primary.withValues(alpha: 0.3)),
-            borderRadius: BorderRadius.circular(Tokens.radiusPill),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'All artists',
-                style: TextStyle(
-                  color: primary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(width: 4),
-              Icon(Icons.arrow_forward_rounded, size: 15, color: primary),
-            ],
-          ),
-        ),
-      );
-    } else if (mType == 'album') {
-      final col = isInLibrary ? primary : Tokens.text;
-      action = InkWell(
-        borderRadius: BorderRadius.circular(Tokens.radiusPill),
-        onTap: onDownload,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            color: col.withValues(alpha: 0.15),
-            border: Border.all(color: col.withValues(alpha: 0.35)),
-            borderRadius: BorderRadius.circular(Tokens.radiusPill),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                isInLibrary
-                    ? Icons.check_circle_rounded
-                    : Icons.arrow_circle_down_rounded,
-                size: 16,
-                color: col,
-              ),
-              const SizedBox(width: 5),
-              Text(
-                isInLibrary ? 'In Library' : 'Download',
-                style: TextStyle(
-                  color: col,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    } else {
-      action = IconButton(
-        icon: Icon(
-          isInLibrary
-              ? Icons.check_circle_rounded
-              : Icons.arrow_circle_down_rounded,
-          size: 24,
-        ),
-        color: isInLibrary ? primary : Tokens.text,
-        tooltip: isInLibrary ? 'Redownload' : 'Download',
-        onPressed: onDownload,
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(Tokens.radiusCard + 4),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTapCard,
-          child: Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [accent.withValues(alpha: 0.18), Tokens.surface],
-              ),
-              border: Border.all(color: accent.withValues(alpha: 0.28)),
-              borderRadius: BorderRadius.circular(Tokens.radiusCard + 4),
-            ),
-            child: Row(
-              children: [
-                artwork,
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: accent.withValues(alpha: 0.16),
-                              border: Border.all(
-                                color: accent.withValues(alpha: 0.3),
-                              ),
-                              borderRadius: BorderRadius.circular(
-                                Tokens.radiusPill,
-                              ),
-                            ),
-                            child: Text(
-                              'TOP RESULT · ${mType.toUpperCase()}',
-                              style: TextStyle(
-                                color: accent,
-                                fontSize: 9,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          OwnershipBadge(ownership: ownership),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Tokens.text,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      if (subText.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          subText,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Tokens.dim,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                      if (detail.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          detail,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Tokens.textTertiary,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                action,
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+/// The row's second line, Library style: "artist · album" for a track,
+/// "artist · 12 tracks" for an album or folder.
+String resultSubtitle(Map<String, Object?> item) {
+  final mType = '${item['media_type'] ?? 'track'}';
+  final title = stripMarkup('${item['ui_title'] ?? item['name'] ?? ''}');
+  bool keep(String v) =>
+      v.trim().isNotEmpty &&
+      v != 'Unknown' &&
+      v.trim().toLowerCase() != title.trim().toLowerCase();
+  final soulseek = item['source'] == 'soulseek';
+  switch (mType) {
+    case 'track':
+      if (soulseek) {
+        // "Artist — Album" from the shared path.
+        return stripMarkup(
+          '${item['ui_subtitle'] ?? ''}',
+        ).split(' — ').where(keep).join('  ·  ');
+      }
+      return [
+        stripMarkup('${item['artist'] ?? item['ui_subtitle'] ?? ''}'),
+        stripMarkup('${item['album'] ?? ''}'),
+      ].where(keep).join('  ·  ');
+    case 'album':
+      final n = (item['num_tracks'] as num?)?.toInt() ?? 0;
+      final year = '${item['year'] ?? ''}';
+      return [
+        stripMarkup('${item['artist'] ?? item['ui_subtitle'] ?? ''}'),
+        if (!soulseek && year.isNotEmpty && year != 'N/A') year,
+        if (n > 0) '$n ${soulseek ? 'file' : 'track'}${n == 1 ? '' : 's'}',
+      ].where(keep).join('  ·  ');
+    default:
+      return stripMarkup('${item['ui_subtitle'] ?? ''}');
   }
 }
 
-/// Section header for Unified `"All"` view (`Top Songs`, `Albums & EPs`,
-/// `Artists`), with optional horizontal shelf navigation chevrons.
-class SearchSectionHeader extends StatelessWidget {
-  const SearchSectionHeader({
-    super.key,
-    required this.title,
-    required this.count,
-    required this.icon,
-    required this.onSeeAll,
-    this.onScrollLeft,
-    this.onScrollRight,
-  });
-
-  final String title;
-  final int count;
-  final IconData icon;
-  final VoidCallback onSeeAll;
-  final VoidCallback? onScrollLeft;
-  final VoidCallback? onScrollRight;
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 14, 2, 6),
-      child: Row(
-        children: [
-          Icon(icon, color: accent, size: 16),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Tokens.text,
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: Tokens.surface2,
-              borderRadius: BorderRadius.circular(Tokens.radiusPill),
-            ),
-            child: Text(
-              '$count',
-              style: const TextStyle(
-                color: Tokens.dim,
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          const Spacer(),
-          if (onScrollLeft != null && onScrollRight != null) ...[
-            IconButton(
-              icon: const Icon(Icons.chevron_left_rounded, size: 18),
-              color: Tokens.dim,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-              tooltip: 'Scroll left',
-              onPressed: onScrollLeft,
-            ),
-            IconButton(
-              icon: const Icon(Icons.chevron_right_rounded, size: 18),
-              color: Tokens.dim,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-              tooltip: 'Scroll right',
-              onPressed: onScrollRight,
-            ),
-          ],
-          InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: onSeeAll,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'See all',
-                    style: TextStyle(
-                      color: accent,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Icon(Icons.chevron_right_rounded, size: 15, color: accent),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Horizontal album cards shelf for Unified `"All"` mode.
-class UnifiedAlbumShelf extends StatefulWidget {
-  const UnifiedAlbumShelf({
-    super.key,
-    required this.albums,
-    required this.totalCount,
-    required this.onSeeAll,
-    required this.onDownload,
-    this.title = 'Albums & EPs',
-  });
-
-  final String title;
-  final List<Map<String, Object?>> albums;
-  final int totalCount;
-  final VoidCallback onSeeAll;
-  final ValueChanged<Map<String, Object?>> onDownload;
-
-  @override
-  State<UnifiedAlbumShelf> createState() => _UnifiedAlbumShelfState();
-}
-
-class _UnifiedAlbumShelfState extends State<UnifiedAlbumShelf> {
-  final _scroll = ScrollController();
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  void _nudge(double delta) {
-    if (!_scroll.hasClients) return;
-    final pos = _scroll.position;
-    final target = (pos.pixels + delta).clamp(
-      pos.minScrollExtent,
-      pos.maxScrollExtent,
-    );
-    _scroll.animateTo(
-      target,
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOut,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    final shown = widget.albums.take(12).toList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SearchSectionHeader(
-          title: widget.title,
-          count: widget.totalCount,
-          icon: CategoryIcons.album,
-          onSeeAll: widget.onSeeAll,
-          onScrollLeft: shown.length > 3 ? () => _nudge(-260) : null,
-          onScrollRight: shown.length > 3 ? () => _nudge(260) : null,
-        ),
-        SizedBox(
-          height: 235,
-          child: ListView.separated(
-            controller: _scroll,
-            scrollDirection: Axis.horizontal,
-            itemCount: shown.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 12),
-            itemBuilder: (_, i) {
-              final alb = shown[i];
-              final title = stripMarkup(
-                '${alb['ui_title'] ?? alb['title'] ?? alb['name'] ?? 'Unknown'}',
-              );
-              final artist = stripMarkup(
-                '${alb['ui_subtitle'] ?? alb['artist'] ?? ''}',
-              );
-              final detail = stripMarkup('${alb['ui_detail'] ?? ''}');
-              final cover = '${alb['cover'] ?? alb['image'] ?? ''}';
-              final owned = alb['is_in_library'] == true;
-              return InkWell(
-                borderRadius: BorderRadius.circular(Tokens.radiusCard),
-                onTap: widget.onSeeAll,
-                child: Container(
-                  width: 146,
-                  padding: const EdgeInsets.all(7),
-                  decoration: BoxDecoration(
-                    color: Tokens.surface,
-                    border: Border.all(color: Tokens.borderSubtle),
-                    borderRadius: BorderRadius.circular(Tokens.radiusCard),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Stack(
-                        children: [
-                          Artwork(
-                            path: cover.isEmpty ? null : cover,
-                            size: 130,
-                            radius: 10,
-                            placeholder: Icons.album_rounded,
-                            placeholderSize: 38,
-                            cacheWidth: 260,
-                          ),
-                          if (owned)
-                            Positioned(
-                              top: 6,
-                              right: 6,
-                              child: Container(
-                                padding: const EdgeInsets.all(3),
-                                decoration: BoxDecoration(
-                                  color: Tokens.surface.withValues(alpha: 0.85),
-                                  borderRadius: BorderRadius.circular(
-                                    Tokens.radiusPill,
-                                  ),
-                                ),
-                                child: Icon(
-                                  Icons.check_circle_rounded,
-                                  color: accent,
-                                  size: 16,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Tokens.text,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Text(
-                        artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Tokens.dim, fontSize: 11),
-                      ),
-                      const Spacer(),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              detail,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Tokens.textTertiary,
-                                fontSize: 10,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            icon: Icon(
-                              owned
-                                  ? Icons.check_circle_rounded
-                                  : Icons.arrow_circle_down_rounded,
-                              size: 18,
-                            ),
-                            color: owned ? accent : Tokens.dim,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                              minWidth: 24,
-                              minHeight: 24,
-                            ),
-                            style: IconButton.styleFrom(
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            tooltip: owned
-                                ? 'In library — download again'
-                                : 'Download album',
-                            onPressed: () => widget.onDownload(alb),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Horizontal circular artist cards shelf for Unified `"All"` mode.
-class UnifiedArtistShelf extends StatefulWidget {
-  const UnifiedArtistShelf({
-    super.key,
-    required this.artists,
-    required this.totalCount,
-    required this.onSeeAll,
-  });
-
-  final List<Map<String, Object?>> artists;
-  final int totalCount;
-  final VoidCallback onSeeAll;
-
-  @override
-  State<UnifiedArtistShelf> createState() => _UnifiedArtistShelfState();
-}
-
-class _UnifiedArtistShelfState extends State<UnifiedArtistShelf> {
-  final _scroll = ScrollController();
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  void _nudge(double delta) {
-    if (!_scroll.hasClients) return;
-    final pos = _scroll.position;
-    final target = (pos.pixels + delta).clamp(
-      pos.minScrollExtent,
-      pos.maxScrollExtent,
-    );
-    _scroll.animateTo(
-      target,
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOut,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    final shown = widget.artists.take(8).toList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SearchSectionHeader(
-          title: 'Artists',
-          count: widget.totalCount,
-          icon: CategoryIcons.artist,
-          onSeeAll: widget.onSeeAll,
-          onScrollLeft: shown.length > 3 ? () => _nudge(-260) : null,
-          onScrollRight: shown.length > 3 ? () => _nudge(260) : null,
-        ),
-        SizedBox(
-          height: 136,
-          child: ListView.separated(
-            controller: _scroll,
-            scrollDirection: Axis.horizontal,
-            itemCount: shown.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 14),
-            itemBuilder: (_, i) {
-              final art = shown[i];
-              final name = stripMarkup(
-                '${art['ui_title'] ?? art['name'] ?? 'Unknown'}',
-              );
-              final sub = stripMarkup('${art['ui_subtitle'] ?? 'Artist'}');
-              final cover = '${art['cover'] ?? art['image'] ?? ''}';
-              return InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: widget.onSeeAll,
-                child: SizedBox(
-                  width: 96,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: accent.withValues(alpha: 0.25),
-                            width: 2,
-                          ),
-                        ),
-                        child: Artwork(
-                          path: cover.isEmpty ? null : cover,
-                          size: 74,
-                          radius: 37,
-                          placeholder: Icons.person_rounded,
-                          placeholderSize: 32,
-                          cacheWidth: 148,
-                        ),
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: Tokens.text,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Text(
-                        sub,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Tokens.dim, fontSize: 10),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Single remote search result row (track, album, artist, load_more_artist,
-/// or search_exhausted).
+/// One search result, drawn like the Library's rows (track_row.dart,
+/// browse_view.dart): a track is a format badge, title, "artist · album"
+/// and its length; an album, folder or artist is an icon, title, a short
+/// line and a chevron. Everything else (quality, size, who shares it, their
+/// queue, preview, select, the user) is in the long-press sheet.
 class SearchResultRow extends StatelessWidget {
   const SearchResultRow({
     super.key,
@@ -1212,8 +618,6 @@ class SearchResultRow extends StatelessWidget {
     required this.onTap,
     required this.onLongPress,
     required this.onDownload,
-    this.onUser,
-    required this.onPreview,
     required this.onLoadMore,
   });
 
@@ -1229,11 +633,6 @@ class SearchResultRow extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onLongPress;
   final VoidCallback onDownload;
-
-  /// The Soulseek user who shares this folder (their info, message,
-  /// browse). Null for other sources.
-  final VoidCallback? onUser;
-  final VoidCallback onPreview;
   final VoidCallback onLoadMore;
 
   @override
@@ -1243,244 +642,179 @@ class SearchResultRow extends StatelessWidget {
 
     if (mType == 'load_more_artist') {
       return Padding(
-        padding: EdgeInsets.fromLTRB(depth * 20.0 + 16, 6, 16, 6),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: loadingMore ? null : onLoadMore,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            decoration: BoxDecoration(
-              color: primary.withValues(alpha: 0.1),
-              border: Border.all(color: primary.withValues(alpha: 0.3)),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (loadingMore)
-                  SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: primary,
-                    ),
-                  )
-                else
-                  Icon(Icons.add_circle_outline, color: primary, size: 20),
-                const SizedBox(width: 10),
-                Text(
-                  loadingMore ? 'Loading...' : 'Load More Albums',
-                  style: TextStyle(
+        padding: EdgeInsets.fromLTRB(depth * 16.0 + 16, 6, 16, 6),
+        child: TextButton.icon(
+          onPressed: loadingMore ? null : onLoadMore,
+          icon: loadingMore
+              ? SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
                     color: primary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
                   ),
-                ),
-              ],
-            ),
-          ),
+                )
+              : const Icon(Icons.add_rounded, size: 18),
+          label: Text(loadingMore ? 'Loading…' : 'More albums'),
         ),
       );
     }
 
     if (mType == 'search_exhausted') {
       return Padding(
-        padding: EdgeInsets.only(left: depth * 20.0, top: 14, bottom: 14),
+        padding: EdgeInsets.only(left: depth * 16.0, top: 12, bottom: 12),
         child: const Center(
           child: Text(
-            '; End of Discography ;',
-            style: TextStyle(
-              color: Tokens.dim,
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-            ),
+            'End of discography',
+            style: TextStyle(color: Tokens.dim, fontSize: 11),
           ),
         ),
       );
     }
 
-    final accent = searchRowAccent(
-      mType,
-      primary,
-      palette: CategoryPalette.of(context),
-    );
+    final palette = CategoryPalette.of(context);
+    final accent = searchRowAccent(mType, primary, palette: palette);
     final selectable = SearchTabController.isSelectable(item);
-    final highlighted = playing || previewState != 'idle' || expanded;
-    final bg = selected
-        ? primary.withValues(alpha: 0.20)
-        : highlighted
-        ? accent.withValues(alpha: 0.12)
-        : Colors.transparent;
-
+    final previewing = playing || previewState != 'idle';
     final title = stripMarkup(
       '${item['ui_title'] ?? item['name'] ?? 'Unknown'}',
     );
-    final subtitle = stripMarkup(
-      '${item['ui_subtitle'] ?? item['artist'] ?? ''}',
-    );
-    final detail = stripMarkup('${item['ui_detail'] ?? ''}');
-    final showArtist =
-        subtitle.isNotEmpty &&
-        subtitle.trim().toLowerCase() != title.trim().toLowerCase();
-    final subLine = [
-      if (showArtist) subtitle,
-      if (detail.isNotEmpty) detail,
-    ].join('  ·  ');
+    final subtitle = resultSubtitle(item);
+    final owned = ownershipFromResult(item).isInLibrary;
+    final isTrack = mType == 'track';
+    final downloadable = isTrack || mType == 'album';
+    final format = isTrack ? resultFormat(item) : null;
 
-    final source = '${item['source'] ?? 'qobuz'}'.toLowerCase();
-    final srcTint = context.decor(sourceColor(source));
-    final ownership = ownershipFromResult(item);
-    final isInLibrary = ownership.isInLibrary;
-
-    final Widget leadingIcon;
-    if (!selectionMode) {
-      leadingIcon = Icon(searchTypeIcon(mType), color: accent, size: 18);
-    } else if (!selectable) {
-      leadingIcon = Icon(
-        searchTypeIcon(mType),
-        color: accent.withValues(alpha: 0.3),
-        size: 18,
+    // Leading: a checkbox while selecting, else the format badge (tracks)
+    // or the kind's icon, neutral at rest and coloured when open, like the
+    // Library.
+    final Widget leading;
+    if (selectionMode && selectable) {
+      leading = SizedBox(
+        width: 42,
+        child: Checkbox(value: selected, onChanged: (_) => onTap()),
       );
+    } else if (isTrack && previewState == 'loading') {
+      leading = SizedBox(
+        width: 42,
+        child: Center(
+          child: SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(strokeWidth: 2, color: primary),
+          ),
+        ),
+      );
+    } else if (isTrack && previewing) {
+      leading = SizedBox(
+        width: 42,
+        child: Icon(Icons.graphic_eq_rounded, color: primary, size: 20),
+      );
+    } else if (format != null) {
+      leading = FormatBadge(label: format);
     } else {
-      leadingIcon = Icon(
-        selected
-            ? Icons.check_circle_rounded
-            : Icons.radio_button_unchecked_rounded,
-        color: selected ? primary : Tokens.dim,
-        size: 20,
+      leading = SizedBox(
+        width: 42,
+        child: Icon(
+          searchTypeIcon(mType),
+          size: 20,
+          color: expanded
+              ? accent
+              : selectionMode
+              ? Tokens.dim.withValues(alpha: 0.4)
+              : Tokens.dim,
+        ),
       );
     }
 
+    final seconds = isTrack ? resultSeconds(item) : null;
+    final titleColor = previewing ? primary : Tokens.text;
+    final bg = selected
+        ? primary.withValues(alpha: 0.16)
+        : previewing
+        ? primary.withValues(alpha: 0.1)
+        : expanded
+        ? accent.withValues(alpha: 0.06)
+        : Colors.transparent;
+
     return Material(
       color: bg,
-      borderRadius: BorderRadius.circular(10),
       child: InkWell(
-        borderRadius: BorderRadius.circular(10),
         onTap: onTap,
         onLongPress: onLongPress,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(10 + depth * 16.0, 8, 6, 8),
-          child: Row(
-            children: [
-              leadingIcon,
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Tokens.text,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Row(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 60),
+          child: Padding(
+            padding: EdgeInsets.only(left: 16.0 + depth * 16, right: 6),
+            child: Row(
+              children: [
+                leading,
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 9),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: srcTint.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(3),
-                          ),
-                          child: Text(
-                            source.toUpperCase(),
-                            style: TextStyle(
-                              color: srcTint,
-                              fontSize: 8,
-                              fontWeight: FontWeight.w700,
-                            ),
+                        Text(
+                          title,
+                          maxLines: isTrack ? 1 : 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: titleColor,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                        if (ownership.badgeLabel != null) ...[
-                          const SizedBox(width: 6),
-                          OwnershipBadge(ownership: ownership),
-                        ],
-                        if (subLine.isNotEmpty) ...[
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              subLine,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Tokens.dim,
-                                fontSize: 12,
-                              ),
+                        if (subtitle.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: previewing ? primary : Tokens.dim,
+                              fontSize: 12,
                             ),
                           ),
                         ],
                       ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
-              if (!selectionMode) ...[
-                if (mType == 'track' && item['previewable'] != false)
-                  IconButton(
-                    icon: previewState == 'loading'
-                        ? SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: primary,
-                            ),
-                          )
-                        : Icon(
-                            previewState == 'playing'
-                                ? Icons.pause_circle_filled_rounded
-                                : Icons.play_circle_filled_rounded,
-                            size: 22,
-                            color: previewState != 'idle'
-                                ? primary
-                                : Tokens.dim,
-                          ),
-                    tooltip: 'Preview',
-                    constraints: const BoxConstraints(
-                      minWidth: 36,
-                      minHeight: 36,
+                if (seconds != null && seconds > 0) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    _clock(seconds),
+                    style: TextStyle(
+                      color: previewing ? primary : Tokens.textTertiary,
+                      fontSize: 12,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
-                    padding: EdgeInsets.zero,
-                    onPressed: onPreview,
                   ),
-                if (onUser case final user?)
-                  IconButton(
-                    icon: const Icon(Icons.person_outline_rounded, size: 20),
-                    color: Tokens.dim,
-                    tooltip: 'About ${item['username'] ?? 'this user'}',
-                    constraints: const BoxConstraints(
-                      minWidth: 36,
-                      minHeight: 36,
-                    ),
-                    padding: EdgeInsets.zero,
-                    onPressed: user,
-                  ),
-                if (mType == 'track' || mType == 'album')
+                ],
+                if (!selectionMode && downloadable)
                   IconButton(
                     icon: Icon(
-                      isInLibrary
+                      owned
                           ? Icons.check_circle_rounded
                           : Icons.arrow_circle_down_rounded,
                       size: 20,
                     ),
-                    color: isInLibrary ? primary : Tokens.dim,
-                    tooltip: isInLibrary ? 'Redownload' : 'Download',
+                    color: owned ? primary : Tokens.dim,
+                    tooltip: owned
+                        ? 'In your library · Redownload'
+                        : 'Download',
                     constraints: const BoxConstraints(
-                      minWidth: 36,
-                      minHeight: 36,
+                      minWidth: 40,
+                      minHeight: 40,
                     ),
                     padding: EdgeInsets.zero,
                     onPressed: onDownload,
-                  ),
+                  )
+                else if (!isTrack)
+                  const SizedBox(width: 10),
                 if (mType == 'artist' || mType == 'album')
                   SizedBox(
                     width: 24,
@@ -1488,24 +822,28 @@ class SearchResultRow extends StatelessWidget {
                     child: Center(
                       child: loadingChildren
                           ? SizedBox(
-                              width: 15,
-                              height: 15,
+                              width: 14,
+                              height: 14,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
                                 color: accent,
                               ),
                             )
-                          : Icon(
-                              expanded
-                                  ? Icons.keyboard_arrow_down_rounded
-                                  : Icons.chevron_right_rounded,
-                              color: expanded ? accent : Tokens.dim,
-                              size: 18,
+                          : AnimatedRotation(
+                              turns: expanded ? 0.25 : 0,
+                              duration: Tokens.motionFast,
+                              child: Icon(
+                                Icons.chevron_right_rounded,
+                                color: expanded ? accent : Tokens.dim,
+                                size: 20,
+                              ),
                             ),
                     ),
-                  ),
+                  )
+                else if (selectionMode || !downloadable)
+                  const SizedBox(width: 10),
               ],
-            ],
+            ),
           ),
         ),
       ),

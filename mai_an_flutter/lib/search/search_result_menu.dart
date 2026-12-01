@@ -1,0 +1,287 @@
+import 'package:flutter/material.dart';
+
+import '../soulseek/soulseek_models.dart';
+import '../soulseek/soulseek_results.dart';
+import '../ui/format_badge.dart';
+import '../ui/frost.dart';
+import '../ui/tokens.dart';
+import 'local_search.dart';
+import 'search_cards.dart';
+
+/// What the long-press sheet can do; a null action isn't shown.
+typedef SearchResultActions = ({
+  VoidCallback? preview,
+  VoidCallback? download,
+  VoidCallback? select,
+  VoidCallback? user,
+});
+
+/// The Search long press, built like the Library's (track_menu.dart): a
+/// card with everything the row leaves out (quality, size, length, who
+/// shares it, their queue and speed, the path), then the actions. Each
+/// action runs after the sheet has closed.
+Future<void> showSearchResultMenu(
+  BuildContext context,
+  Map<String, Object?> item,
+  SearchResultActions a,
+) async {
+  final accent = Theme.of(context).colorScheme.primary;
+  final owned = ownershipFromResult(item).isInLibrary;
+  final mType = '${item['media_type'] ?? 'track'}';
+  final user = '${item['username'] ?? ''}';
+  final picked = await showFrostedSheet<VoidCallback>(
+    context: context,
+    backgroundColor: Tokens.surface,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheet) {
+      Widget action(
+        IconData icon,
+        String title,
+        VoidCallback? run, {
+        String? subtitle,
+        Color? iconColor,
+      }) => ListTile(
+        leading: Icon(icon, color: iconColor ?? accent),
+        title: Text(title),
+        subtitle: subtitle == null
+            ? null
+            : Text(
+                subtitle,
+                style: const TextStyle(color: Tokens.dim, fontSize: 12),
+              ),
+        onTap: run == null ? null : () => Navigator.pop(sheet, run),
+      );
+      return SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SearchResultCard(item: item),
+              const SizedBox(height: 6),
+              if (a.preview case final run?)
+                action(Icons.play_circle_outline_rounded, 'Preview', run),
+              if (a.download case final run?)
+                action(
+                  owned ? Icons.download_done_rounded : Icons.download_rounded,
+                  owned
+                      ? 'Download again'
+                      : mType == 'album' && item['source'] == 'soulseek'
+                      ? 'Download folder'
+                      : 'Download',
+                  run,
+                  subtitle: owned ? 'Already in your library' : null,
+                ),
+              if (a.select case final run?)
+                action(
+                  Icons.checklist_rounded,
+                  'Select…',
+                  run,
+                  subtitle: 'Download several at once',
+                ),
+              if (a.user case final run?)
+                action(
+                  Icons.person_outline_rounded,
+                  user,
+                  run,
+                  subtitle: 'Their info, their shared files, a message',
+                  iconColor: Tokens.dim,
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+  picked?.call();
+}
+
+/// The sheet's card: the row's badge or icon, title and subtitle, then the
+/// details as label · value lines.
+class SearchResultCard extends StatelessWidget {
+  const SearchResultCard({super.key, required this.item});
+  final Map<String, Object?> item;
+
+  /// The detail lines for [item], in reading order.
+  static List<(String, String)> details(Map<String, Object?> item) {
+    final mType = '${item['media_type'] ?? 'track'}';
+    final out = <(String, String)>[];
+    if (item['source'] == 'soulseek') {
+      if (item['slsk_file'] case final SoulseekFile f) {
+        out.add(('Quality', _quality(f)));
+      }
+      if (mType == 'album') {
+        final n = (item['num_tracks'] as num?)?.toInt() ?? 0;
+        out.add(('Files', '$n'));
+      }
+      if ((item['size'] as num?)?.toInt() case final size? when size > 0) {
+        out.add(('Size', SoulseekResultSet.formatSize(size)));
+      }
+      if (resultSeconds(item) case final s? when s > 0) {
+        out.add((
+          'Length',
+          '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}',
+        ));
+      }
+      out.add(('Shared by', '${item['username'] ?? ''}'));
+      out.add((
+        'Their queue',
+        item['free_slot'] == true
+            ? 'A slot is free now'
+            : '${item['queue_length'] ?? 0} waiting',
+      ));
+      if ((item['upload_speed'] as num?)?.toInt() case final b? when b > 0) {
+        out.add(('Speed', _speed(b)));
+      }
+      final path =
+          '${item['folder'] ?? _folderOf('${item['filename'] ?? ''}')}';
+      if (path.isNotEmpty) out.add(('Folder', path));
+    } else {
+      final album = stripMarkup('${item['album'] ?? ''}');
+      if (mType == 'track' && album.isNotEmpty) out.add(('Album', album));
+      final year = '${item['year'] ?? ''}';
+      if (year.isNotEmpty && year != 'N/A') out.add(('Released', year));
+      final n = (item['num_tracks'] as num?)?.toInt() ?? 0;
+      if (mType == 'album' && n > 0) out.add(('Tracks', '$n'));
+      final src = '${item['source'] ?? ''}';
+      if (src.isNotEmpty) {
+        out.add(('From', '${src[0].toUpperCase()}${src.substring(1)}'));
+      }
+    }
+    final own = ownershipFromResult(item);
+    if (own.badgeLabel case final label?) out.add(('Library', label));
+    return out;
+  }
+
+  static String _quality(SoulseekFile f) {
+    final ext = f.extension.toUpperCase();
+    final parts = <String>[ext];
+    if (f.bitDepth != null) parts.add('${f.bitDepth}-bit');
+    if (f.sampleRate != null) {
+      final khz = f.sampleRate! / 1000;
+      parts.add(
+        '${khz == khz.roundToDouble() ? khz.toStringAsFixed(0) : khz.toStringAsFixed(1)} kHz',
+      );
+    }
+    if (f.bitRate != null) {
+      parts.add('${f.bitRate} kbps${f.isVbr ? ' VBR' : ''}');
+    }
+    return parts.join(' · ');
+  }
+
+  static String _speed(int bytesPerSecond) => bytesPerSecond >= 1 << 20
+      ? '${(bytesPerSecond / (1 << 20)).toStringAsFixed(1)} MB/s'
+      : '${(bytesPerSecond / 1024).round()} KB/s';
+
+  static String _folderOf(String filename) {
+    final i = filename.lastIndexOf(RegExp(r'[\\/]'));
+    return i <= 0 ? '' : filename.substring(0, i);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mType = '${item['media_type'] ?? 'track'}';
+    final title = stripMarkup(
+      '${item['ui_title'] ?? item['name'] ?? 'Unknown'}',
+    );
+    final sub = resultSubtitle(item);
+    final format = mType == 'track' ? resultFormat(item) : null;
+    final lines = details(item);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      // Translucent so the sheet's glass shows through, like the rows.
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.06),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+        borderRadius: BorderRadius.circular(Tokens.radiusCard),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: format != null
+                    ? FormatBadge(label: format)
+                    : SizedBox(
+                        width: 42,
+                        child: Icon(
+                          searchTypeIcon(mType),
+                          color: searchRowAccent(
+                            mType,
+                            Theme.of(context).colorScheme.primary,
+                            palette: CategoryPalette.of(context),
+                          ),
+                        ),
+                      ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Tokens.text,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
+                    ),
+                    if (sub.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        sub,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (lines.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            for (final (label, value) in lines)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 84,
+                      child: Text(
+                        label,
+                        style: const TextStyle(
+                          color: Tokens.textTertiary,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: SelectableText(
+                        value,
+                        maxLines: label == 'Folder' ? 3 : 1,
+                        style: const TextStyle(
+                          color: Tokens.text,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}

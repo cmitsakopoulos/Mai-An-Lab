@@ -12,8 +12,10 @@ import 'soulseek_session.dart';
 /// Soulseek's colour everywhere (source pill, dock pill, cards).
 const kSoulseekColor = Color(0xFFFFD60A);
 
-/// D4's in-app half: a pill in the dock, above every tab, for as long as a
-/// session is up (and once after it ends, saying why, until tapped). No
+/// D4's in-app half: a small capsule in the dock, above every tab, for as
+/// long as a session is up (and once after it ends, saying why, until
+/// tapped). Compact on purpose so it doesn't sit over results: the controls
+/// (Go offline, Stay online, transfers) live in the sheet it opens. No
 /// animation: a looping one would redraw the screen the whole session.
 class SoulseekDockPill extends StatelessWidget {
   const SoulseekDockPill({
@@ -28,6 +30,20 @@ class SoulseekDockPill extends StatelessWidget {
   static bool isVisible(SoulseekSession? s) =>
       s != null && (s.phase != SoulseekPhase.offline || s.endedUnseen);
 
+  /// One or two words: what the session is doing right now.
+  static String shortStatus(SoulseekSession s) {
+    final parts = <String>[
+      if (s.activeCount > 0) '${s.activeCount} downloading',
+      if (s.uploadingCount > 0) '${s.uploadingCount} uploading',
+    ];
+    return switch (s.phase) {
+      SoulseekPhase.offline => 'Went offline',
+      SoulseekPhase.connecting => 'Connecting…',
+      SoulseekPhase.draining => 'Finishing ${s.activeCount}',
+      SoulseekPhase.online => parts.isEmpty ? 'Online' : parts.join(' · '),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -37,92 +53,105 @@ class SoulseekDockPill extends StatelessWidget {
         final s = session;
         final ended = s.phase == SoulseekPhase.offline;
         final color = ended ? Tokens.dim : context.decor(kSoulseekColor);
-        final hPad = Tokens.dockPad(context);
-        return GlassSurface(
-          radius: 16,
-          grouped: grouped,
-          borderColor: color.withValues(alpha: 0.55),
-          margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              onTap: () {
-                s.acknowledgeEnded();
-                unawaited(showSoulseekSheet(context, s));
-              },
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 10,
-                      height: 10,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
-                        boxShadow: ended
-                            ? null
-                            : [
-                                BoxShadow(
-                                  color: color.withValues(alpha: 0.6),
-                                  blurRadius: 8,
-                                ),
-                              ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
+        final unread = s.chat.badgeCount;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Center(
+            child: Tooltip(
+              message: ended
+                  ? (s.note ?? 'Soulseek went offline')
+                  : 'Soulseek: ${s.statusLine}',
+              child: GlassSurface(
+                radius: 999,
+                grouped: grouped,
+                borderColor: color.withValues(alpha: 0.45),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    customBorder: const StadiumBorder(),
+                    onTap: () {
+                      s.acknowledgeEnded();
+                      unawaited(showSoulseekSheet(context, s));
+                    },
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(10, 5, ended ? 4 : 12, 5),
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: color,
+                              shape: BoxShape.circle,
+                              boxShadow: ended
+                                  ? null
+                                  : [
+                                      BoxShadow(
+                                        color: color.withValues(alpha: 0.6),
+                                        blurRadius: 6,
+                                      ),
+                                    ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
                           Text(
-                            ended
-                                ? 'Soulseek went offline'
-                                : s.chat.badgeCount > 0
-                                ? 'Soulseek · ${s.chat.badgeCount} new'
-                                : 'Soulseek',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            'Soulseek',
                             style: TextStyle(
                               color: ended ? Tokens.text : color,
-                              fontSize: 13,
+                              fontSize: 12,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
-                          Text(
-                            ended ? (s.note ?? '') : s.statusLine,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Tokens.dim,
-                              fontSize: 11,
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              shortStatus(s),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Tokens.dim,
+                                fontSize: 12,
+                              ),
                             ),
                           ),
+                          if (!ended && unread > 0) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: color.withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '$unread new',
+                                style: TextStyle(
+                                  color: color,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                          if (ended)
+                            SizedBox(
+                              width: 28,
+                              height: 24,
+                              child: IconButton(
+                                icon: const Icon(Icons.close_rounded, size: 16),
+                                color: Tokens.dim,
+                                tooltip: 'Dismiss',
+                                padding: EdgeInsets.zero,
+                                onPressed: s.acknowledgeEnded,
+                              ),
+                            ),
                         ],
                       ),
                     ),
-                    if (!ended)
-                      TextButton(
-                        onPressed: () =>
-                            unawaited(s.goOffline(OfflineReason.user)),
-                        style: TextButton.styleFrom(
-                          foregroundColor: color,
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        child: const Text(
-                          'Go offline',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      )
-                    else
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded, size: 18),
-                        color: Tokens.dim,
-                        tooltip: 'Dismiss',
-                        onPressed: s.acknowledgeEnded,
-                      ),
-                  ],
+                  ),
                 ),
               ),
             ),

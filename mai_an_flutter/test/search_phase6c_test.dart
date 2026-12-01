@@ -392,28 +392,6 @@ void main() {
         expect(hiresSubtitle(records), c['expected'], reason: '${c['name']}');
       }
     });
-
-    test('pickHeroResult matches Python search.py', () {
-      for (final raw in golden['hero_result'] as List<dynamic>) {
-        final c = raw as Map<String, dynamic>;
-        final picked = pickHeroResult(
-          '${c['query']}',
-          tracks: [
-            for (final r in c['tracks'] as List<dynamic>)
-              Map<String, Object?>.from(r as Map),
-          ],
-          albums: [
-            for (final r in c['albums'] as List<dynamic>)
-              Map<String, Object?>.from(r as Map),
-          ],
-          artists: [
-            for (final r in c['artists'] as List<dynamic>)
-              Map<String, Object?>.from(r as Map),
-          ],
-        );
-        expect(picked?['id'], c['expected_id'], reason: '${c['name']}');
-      }
-    });
   });
 
   group('DownloadHistoryStore', () {
@@ -819,16 +797,16 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Streaming Setup'), findsNothing);
 
-        // 3. Submit query -> Unified All view renders Hero + Top Songs + Albums + Artists + ownership badges.
+        // 3. Submit query -> opens on the Tracks tab (no overview page), owned rows ticked.
         await tester.enterText(find.byType(TextField), 'Burial');
         await tester.runAsync(() => searchCtrl.search('Burial'));
         await tester.pumpAndSettle();
 
         expect(searchCtrl.remoteError, isNull);
-        expect(find.text('TOP RESULT · ARTIST'), findsOneWidget);
-        expect(find.text('Top Songs'), findsOneWidget);
-        expect(find.text('Albums & EPs'), findsOneWidget);
-        expect(find.text('IN LIBRARY'), findsWidgets);
+        expect(find.text('TOP RESULT · ARTIST'), findsNothing);
+        expect(searchCtrl.viewMode, SearchViewMode.tracks);
+        expect(find.text('Page 1 of 2'), findsOneWidget);
+        expect(find.byTooltip('In your library · Redownload'), findsWidgets);
 
         // 4. Switch to Deezer and back to Qobuz (Qobuz served from cache!).
         final qCallsBefore = qobuzClient.searchCalls;
@@ -839,7 +817,7 @@ void main() {
         await tester.runAsync(() => searchCtrl.setSource('qobuz'));
         await tester.pumpAndSettle();
         expect(qobuzClient.searchCalls, qCallsBefore); // cached!
-        expect(find.text('TOP RESULT · ARTIST'), findsOneWidget);
+        expect(find.text('Page 1 of 2'), findsOneWidget);
 
         // 5. Switch to Tracks mode -> 2-page pagination bar appears.
         await tester.tap(find.text('Tracks'));
@@ -850,8 +828,11 @@ void main() {
         expect(find.text('Page 2 of 2'), findsOneWidget);
         expect(find.text('Track 36'), findsOneWidget);
 
-        // 6. Multi-select via long-press -> Select all -> Download batch -> Quality sheet.
+        // 6. Long press -> details sheet -> Select… -> Select all -> Download batch -> Quality sheet.
         await tester.longPress(find.text('Track 36'));
+        await tester.pumpAndSettle();
+        expect(find.text('Released'), findsOneWidget);
+        await tester.tap(find.text('Select…'));
         await tester.pumpAndSettle();
         expect(find.text('1 selected'), findsOneWidget);
         await tester.tap(find.text('Select all'));
@@ -872,10 +853,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(playerCtrl.nowPlaying?.title, '(Preview) Track 36');
-        expect(find.byIcon(Icons.pause_circle_filled_rounded), findsOneWidget);
+        expect(find.byIcon(Icons.graphic_eq_rounded), findsOneWidget);
         searchCtrl.cancelPreview();
         await tester.pumpAndSettle();
-        expect(find.byIcon(Icons.pause_circle_filled_rounded), findsNothing);
+        expect(find.byIcon(Icons.graphic_eq_rounded), findsNothing);
 
         // 8. Artists tab: expand artist -> Kindred EP + Load More Albums -> expand album -> Loner.
         await tester.tap(find.text('Artists'));
@@ -885,7 +866,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Kindred EP'), findsOneWidget);
-        expect(find.text('Load More Albums'), findsOneWidget);
+        expect(find.text('More albums'), findsOneWidget);
         final kindred = searchCtrl.currentPageRows().firstWhere(
           (r) => r.item['ui_title'] == 'Kindred EP',
         );
