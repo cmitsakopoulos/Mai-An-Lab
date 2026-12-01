@@ -465,8 +465,8 @@ class _QueueRoadmapState extends State<QueueRoadmap>
                     margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
                     decoration: BoxDecoration(
                       color: Tokens.bg,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: accent.withValues(alpha: 0.16)),
+                      borderRadius: BorderRadius.circular(Tokens.radiusCard),
+                      border: Border.all(color: Tokens.edge),
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: Stack(
@@ -579,9 +579,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
                                     alpha: 0.88,
                                   ),
                                   borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: Tokens.borderSubtle,
-                                  ),
+                                  border: Border.all(color: Tokens.edge),
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
@@ -623,7 +621,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
                                       decoration: BoxDecoration(
                                         borderRadius: BorderRadius.circular(10),
                                         border: Border.all(
-                                          color: accent.withValues(alpha: 0.25),
+                                          color: Tokens.tintEdge(accent),
                                         ),
                                       ),
                                       child: Icon(
@@ -804,7 +802,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
           decoration: BoxDecoration(
             color: Tokens.surface2,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Tokens.borderSubtle),
+            border: Border.all(color: Tokens.edge),
           ),
           child: Row(
             children: [
@@ -1466,8 +1464,8 @@ class _ReadoutFrame extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
       decoration: BoxDecoration(
         color: Tokens.surface2,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: accent.withValues(alpha: 0.35)),
+        borderRadius: BorderRadius.circular(Tokens.radiusCard),
+        border: Border.all(color: Tokens.tintEdge(accent)),
       ),
       child: Row(
         children: [
@@ -1524,17 +1522,15 @@ class _ActionPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
     color: filled ? color : color.withValues(alpha: 0.14),
-    borderRadius: BorderRadius.circular(9),
+    borderRadius: BorderRadius.circular(Tokens.radiusChip),
     child: InkWell(
-      borderRadius: BorderRadius.circular(9),
+      borderRadius: BorderRadius.circular(Tokens.radiusChip),
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(9),
-          border: filled
-              ? null
-              : Border.all(color: color.withValues(alpha: 0.35)),
+          borderRadius: BorderRadius.circular(Tokens.radiusChip),
+          border: filled ? null : Border.all(color: Tokens.tintEdge(color)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,

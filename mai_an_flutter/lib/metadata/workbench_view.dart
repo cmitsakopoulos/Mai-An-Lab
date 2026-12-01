@@ -291,7 +291,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       decoration: BoxDecoration(
         color: Tokens.surface,
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
-        border: Border.all(color: Tokens.borderSubtle),
+        border: Border.all(color: Tokens.edge),
       ),
       child: body,
     );
@@ -541,13 +541,13 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           decoration: BoxDecoration(
             color: Tokens.surface,
             border: Border(
-              left: const BorderSide(color: Tokens.borderSubtle),
-              right: const BorderSide(color: Tokens.borderSubtle),
+              left: const BorderSide(color: Tokens.edge),
+              right: const BorderSide(color: Tokens.edge),
               top: first
-                  ? const BorderSide(color: Tokens.borderSubtle)
+                  ? const BorderSide(color: Tokens.edge)
                   : BorderSide.none,
               bottom: last
-                  ? const BorderSide(color: Tokens.borderSubtle)
+                  ? const BorderSide(color: Tokens.edge)
                   : BorderSide.none,
             ),
             borderRadius: BorderRadius.vertical(
@@ -1097,7 +1097,7 @@ class WbChip extends StatelessWidget {
     color: on ? color : Colors.transparent,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(Tokens.radiusPill),
-      side: BorderSide(color: on ? color : color.withValues(alpha: 0.4)),
+      side: BorderSide(color: on ? color : Tokens.tintEdge(color)),
     ),
     child: InkWell(
       borderRadius: BorderRadius.circular(Tokens.radiusPill),
@@ -1166,7 +1166,7 @@ Widget _link(
   IconData icon = Icons.open_in_new_rounded,
 }) => Builder(
   builder: (context) => InkWell(
-    borderRadius: BorderRadius.circular(6),
+    borderRadius: BorderRadius.circular(Tokens.radiusChip),
     onTap: () => _open(url),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
@@ -1201,7 +1201,9 @@ Future<void> showGenrePicker(
     useSafeArea: true,
     backgroundColor: Tokens.surface,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(Tokens.radiusSheet),
+      ),
     ),
     builder: (_) => _GenrePicker(c: c, names: names),
   );
@@ -1599,7 +1601,9 @@ Future<void> showArtistEditor(
     useSafeArea: true,
     backgroundColor: Tokens.surface,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(Tokens.radiusSheet),
+      ),
     ),
     builder: (_) => _ArtistEditor(c: c, item: item),
   );
@@ -2474,7 +2478,7 @@ class _MbPickerState extends State<_MbPicker> {
       decoration: BoxDecoration(
         color: Tokens.surface2,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Tokens.borderSubtle),
+        border: Border.all(color: Tokens.edge),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2502,7 +2506,7 @@ class _MbPickerState extends State<_MbPicker> {
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                 decoration: BoxDecoration(
                   color: sc.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(Tokens.radiusChip),
                 ),
                 child: Text(
                   '$score%',

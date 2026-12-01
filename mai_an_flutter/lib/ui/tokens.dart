@@ -15,17 +15,39 @@ abstract final class Tokens {
   static const textTertiary = Color(0xFF636366);
   static const border = Color(0xFF38383A);
 
-  /// BORDER_SUBTLE: translucent 10% white card edge.
+  /// BORDER_SUBTLE: translucent 10% white, for dividers and hairlines
+  /// inside a surface. Not for outer edges: see [edge].
   static const borderSubtle = Color(0x1AFFFFFF);
+
+  /// The outer edge of a card or panel in a scrolling list: opaque, so it
+  /// reads as a clean line and never picks up colour from what is behind.
+  static const edge = Color(0xFF3A3A3C);
+
+  /// The outer edge of floating glass chrome ([GlassSurface]): opaque and a
+  /// step brighter than [edge], so a pill stays outlined over blurred
+  /// artwork without a translucent halo.
+  static const glassEdge = Color(0xFF48484A);
+
+  /// Edge stroke width, shared by cards and glass.
+  static const edgeWidth = 1.0;
+
+  /// [c] made opaque by laying it over [surface]: a translucent tint
+  /// (`accent.withValues(alpha: 0.4)`) becomes the solid colour it would
+  /// show on a card, so an edge in that tint stays crisp over anything.
+  static Color solidEdge(Color c) =>
+      c.a >= 1 ? c : Color.alphaBlend(c, surface);
+
+  /// The one coloured edge: [c] (accent, category or status colour) at
+  /// [tintEdgeAlpha] over [surface], opaque. For an active, selected or
+  /// status-coloured container; a quiet container takes [edge] instead.
+  static Color tintEdge(Color c) =>
+      Color.alphaBlend(c.withValues(alpha: tintEdgeAlpha), surface);
+  static const tintEdgeAlpha = 0.4;
 
   /// Apple-style dark glass chrome tokens (used with BackdropFilter).
   static const defaultGlassOpacity = 0.46;
   static const minGlassOpacity = 0.0;
   static const maxGlassOpacity = 1.0;
-  static const glassFill = Color(0x751C1C1E);
-  static const glassFillDeep = Color(0x9E161618);
-  static const glassBorder = Color(0x28FFFFFF);
-  static const glassHighlight = Color(0x16FFFFFF);
 
   /// The one scrim behind every floating top header ([PageHeader]): solid
   /// under the status bar and title, fading out below the last header row.
@@ -58,9 +80,29 @@ abstract final class Tokens {
   static const qobuz = Color(0xFFFF9F0A);
   static const deezer = Color(0xFFBF5AF2);
 
+  // Corner scale. Anything nested keeps concentric corners: inner radius =
+  // outer radius - inset.
+  /// Cards, panels, banners in a list.
   static const radiusCard = 14.0;
+
+  /// Non-stadium pills: chip rows, filter pills, banners in a pill shape.
   static const radiusPill = 20.0;
+
+  /// Artwork thumbnails.
   static const radiusThumb = 8.0;
+
+  /// Small badges, tags and compact action chips.
+  static const radiusChip = 8.0;
+
+  /// Buttons, text fields and selectable rows.
+  static const radiusControl = 10.0;
+
+  /// Top corners of a bottom sheet; dialogs and hero artwork.
+  static const radiusSheet = 22.0;
+
+  /// A square icon tile of [size]: the same rounded-square shape at every
+  /// size (40 → 10, 32 → 8, 28 → 7).
+  static double tileRadius(double size) => size / 4;
 
   // Motion: one vocabulary so timings feel consistent across screens.
   static const motionFast = Duration(milliseconds: 160);
@@ -144,7 +186,9 @@ abstract final class Tokens {
         surfaceTintColor: Colors.transparent,
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(radiusSheet),
+          ),
         ),
       ),
       dialogTheme: DialogThemeData(

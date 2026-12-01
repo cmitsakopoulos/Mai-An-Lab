@@ -84,14 +84,6 @@ class SoulseekDockPill extends StatelessWidget {
                             decoration: BoxDecoration(
                               color: color,
                               shape: BoxShape.circle,
-                              boxShadow: ended
-                                  ? null
-                                  : [
-                                      BoxShadow(
-                                        color: color.withValues(alpha: 0.6),
-                                        blurRadius: 6,
-                                      ),
-                                    ],
                             ),
                           ),
                           const SizedBox(width: 8),

@@ -108,11 +108,11 @@ class _NameDialogState extends State<_NameDialog> {
           errorText: _error,
           errorMaxLines: 3,
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(Tokens.radiusControl),
             borderSide: const BorderSide(color: Tokens.border),
           ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(Tokens.radiusControl),
             borderSide: BorderSide(color: CategoryPalette.of(context).playlist),
           ),
         ),
@@ -186,11 +186,11 @@ class _EditorDialogState extends State<_EditorDialog> {
               labelText: 'Playlist Name',
               fillColor: Tokens.surface,
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(Tokens.radiusControl),
                 borderSide: const BorderSide(color: Tokens.border),
               ),
               focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(Tokens.radiusControl),
                 borderSide: BorderSide(color: playlistAccent),
               ),
             ),

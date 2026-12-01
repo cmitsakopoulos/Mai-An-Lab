@@ -92,11 +92,8 @@ class SearchOverlayCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: Tokens.surface,
-        border: Border.all(color: accent.withValues(alpha: 0.35)),
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: const [
-          BoxShadow(blurRadius: 16, spreadRadius: -4, color: Color(0x66000000)),
-        ],
+        border: Border.all(color: Tokens.tintEdge(accent)),
+        borderRadius: BorderRadius.circular(Tokens.radiusCard),
       ),
       child: Row(
         children: [
@@ -174,7 +171,7 @@ class SearchSkeletonRow extends StatelessWidget {
       decoration: BoxDecoration(
         color: Tokens.surface.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
-        border: Border.all(color: Tokens.borderSubtle),
+        border: Border.all(color: Tokens.edge),
       ),
       child: Row(
         children: [
@@ -183,7 +180,7 @@ class SearchSkeletonRow extends StatelessWidget {
             height: 24,
             decoration: BoxDecoration(
               color: Tokens.surface2,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(Tokens.tileRadius(24)),
             ),
           ),
           const SizedBox(width: 12),
@@ -233,7 +230,7 @@ class MissingCredentialsBanner extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Tokens.surface,
-        border: Border.all(color: accent.withValues(alpha: 0.3)),
+        border: Border.all(color: Tokens.tintEdge(accent)),
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
       ),
       child: Row(
@@ -243,7 +240,7 @@ class MissingCredentialsBanner extends StatelessWidget {
             height: 40,
             decoration: BoxDecoration(
               color: accent.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(Tokens.tileRadius(40)),
             ),
             child: Icon(Icons.lock_person_rounded, color: accent, size: 20),
           ),
@@ -314,7 +311,7 @@ class SearchErrorBanner extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
       decoration: BoxDecoration(
         color: errColor.withValues(alpha: 0.08),
-        border: Border.all(color: errColor.withValues(alpha: 0.3)),
+        border: Border.all(color: Tokens.tintEdge(errColor)),
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
       ),
       child: Row(
@@ -448,7 +445,7 @@ class SearchSelectionBar extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(4, 2, 6, 2),
       decoration: BoxDecoration(
         color: Tokens.surface,
-        border: Border.all(color: accent.withValues(alpha: 0.35)),
+        border: Border.all(color: Tokens.tintEdge(accent)),
         borderRadius: BorderRadius.circular(Tokens.radiusPill),
       ),
       child: Row(
@@ -881,8 +878,8 @@ class SearchPaginationBar extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 16),
         decoration: BoxDecoration(
           color: Tokens.surface.withValues(alpha: 0.7),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: accent.withValues(alpha: 0.15)),
+          borderRadius: BorderRadius.circular(Tokens.radiusCard),
+          border: Border.all(color: Tokens.edge),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,

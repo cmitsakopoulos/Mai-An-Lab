@@ -227,13 +227,7 @@ class _SourceDot extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     width: size,
     height: size,
-    decoration: BoxDecoration(
-      color: color,
-      shape: BoxShape.circle,
-      boxShadow: [
-        BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: size),
-      ],
-    ),
+    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
   );
 }
 
@@ -385,9 +379,7 @@ class _ToolbarPill extends StatelessWidget {
                   : Tokens.surface2.withValues(alpha: 0.8),
               borderRadius: BorderRadius.circular(Tokens.radiusPill),
               border: Border.all(
-                color: active
-                    ? accent.withValues(alpha: 0.45)
-                    : Tokens.borderSubtle,
+                color: active ? Tokens.tintEdge(accent) : Tokens.edge,
               ),
             ),
             child: Center(child: child),
@@ -656,9 +648,7 @@ class _Choice extends StatelessWidget {
                 : Tokens.surface2.withValues(alpha: 0.7),
             borderRadius: BorderRadius.circular(Tokens.radiusPill),
             border: Border.all(
-              color: selected
-                  ? accent.withValues(alpha: 0.5)
-                  : Tokens.borderSubtle,
+              color: selected ? Tokens.tintEdge(accent) : Tokens.edge,
             ),
           ),
           child: Text(
@@ -943,13 +933,13 @@ class _MenuRow<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => InkWell(
-    borderRadius: BorderRadius.circular(11),
+    borderRadius: BorderRadius.circular(Tokens.radiusControl),
     onTap: onTap,
     child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       decoration: BoxDecoration(
         color: selected ? accent.withValues(alpha: 0.12) : null,
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(Tokens.radiusControl),
       ),
       child: Row(
         children: [

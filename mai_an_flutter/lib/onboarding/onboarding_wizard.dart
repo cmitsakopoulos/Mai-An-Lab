@@ -110,15 +110,8 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
         padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
         decoration: BoxDecoration(
           color: Tokens.surface,
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: Tokens.text.withValues(alpha: 0.18)),
-          boxShadow: [
-            BoxShadow(
-              blurRadius: 28,
-              color: accent.withValues(alpha: 0.18),
-              offset: const Offset(0, 8),
-            ),
-          ],
+          borderRadius: BorderRadius.circular(Tokens.radiusSheet),
+          border: Border.all(color: Tokens.glassEdge),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -170,7 +163,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
               height: 40,
               decoration: BoxDecoration(
                 color: color.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(Tokens.tileRadius(40)),
               ),
               child: Icon(icon, color: color, size: 22),
             ),
@@ -199,7 +192,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
               padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 8),
               decoration: BoxDecoration(
                 color: accent.withValues(alpha: 0.12),
-                border: Border.all(color: accent.withValues(alpha: 0.24)),
+                border: Border.all(color: Tokens.tintEdge(accent)),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
@@ -225,7 +218,9 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
       style: FilledButton.styleFrom(
         backgroundColor: accent,
         foregroundColor: Tokens.bg,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Tokens.radiusControl),
+        ),
         padding: const EdgeInsets.symmetric(horizontal: 12),
       ),
       child: Row(
@@ -253,9 +248,9 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
           onPressed: onTap,
           style: OutlinedButton.styleFrom(
             foregroundColor: color ?? Tokens.text,
-            side: BorderSide(color: Tokens.text.withValues(alpha: 0.2)),
+            side: const BorderSide(color: Tokens.edge),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(Tokens.radiusControl),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 12),
           ),
@@ -273,7 +268,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
     hintStyle: const TextStyle(color: Tokens.textTertiary, fontSize: 12),
     enabledBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(8),
-      borderSide: BorderSide(color: Tokens.text.withValues(alpha: 0.15)),
+      borderSide: const BorderSide(color: Tokens.edge),
     ),
     focusedBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(8),
@@ -286,7 +281,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
     decoration: BoxDecoration(
       color: Tokens.surface2,
       borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: Tokens.text.withValues(alpha: 0.1)),
+      border: Border.all(color: Tokens.edge),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -387,7 +382,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
                 height: 32,
                 decoration: BoxDecoration(
                   color: context.decor(raw).withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(9),
+                  borderRadius: BorderRadius.circular(Tokens.tileRadius(32)),
                 ),
                 child: Icon(icon, color: context.decor(raw), size: 16),
               ),
@@ -432,9 +427,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
         decoration: BoxDecoration(
           color: on ? accent : Tokens.text.withValues(alpha: 0.06),
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: on ? accent : Tokens.text.withValues(alpha: 0.12),
-          ),
+          border: Border.all(color: on ? accent : Tokens.edge),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -644,9 +637,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
                     shape: BoxShape.circle,
                     border: Border.all(
                       width: hex == accentHex ? 3 : 1,
-                      color: hex == accentHex
-                          ? Colors.white
-                          : Tokens.text.withValues(alpha: 0.2),
+                      color: hex == accentHex ? Colors.white : Tokens.edge,
                     ),
                   ),
                 ),
@@ -683,9 +674,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
                       : Tokens.text.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: key == startup
-                        ? accent
-                        : Tokens.text.withValues(alpha: 0.12),
+                    color: key == startup ? accent : Tokens.edge,
                   ),
                 ),
                 child: Row(
@@ -717,7 +706,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
         decoration: BoxDecoration(
           color: Tokens.surface2,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: Tokens.text.withValues(alpha: 0.08)),
+          border: Border.all(color: Tokens.edge),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,

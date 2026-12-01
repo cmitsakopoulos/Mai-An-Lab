@@ -77,8 +77,8 @@ class SlidingSegmented<T> extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: c!.withValues(alpha: 0.22),
                       border: Border.all(
-                        color: c.withValues(alpha: 0.36),
-                        width: 0.75,
+                        color: Tokens.tintEdge(c),
+                        width: Tokens.edgeWidth,
                       ),
                       borderRadius: BorderRadius.circular(
                         Tokens.radiusPill - 3,

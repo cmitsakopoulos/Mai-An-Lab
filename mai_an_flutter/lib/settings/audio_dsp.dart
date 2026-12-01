@@ -494,9 +494,9 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
                       horizontal: 14,
                       vertical: 11,
                     ),
-                    enabledBorder: _border(Tokens.borderSubtle),
+                    enabledBorder: _border(Tokens.edge),
                     focusedBorder: _border(accent, 1.3),
-                    border: _border(Tokens.borderSubtle),
+                    border: _border(Tokens.edge),
                   ),
                   onSubmitted: (_) => _savePreset(),
                 ),
@@ -542,7 +542,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
 
   static OutlineInputBorder _border(Color c, [double width = 1.0]) =>
       OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(Tokens.radiusControl),
         borderSide: BorderSide(color: c, width: width),
       );
 
@@ -830,11 +830,11 @@ class _GainFieldState extends State<_GainField> {
         contentPadding: const EdgeInsets.symmetric(vertical: 7, horizontal: 8),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: Tokens.borderSubtle),
+          borderSide: const BorderSide(color: Tokens.edge),
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: Tokens.borderSubtle),
+          borderSide: const BorderSide(color: Tokens.edge),
         ),
       ),
       onSubmitted: widget.onSubmit,
@@ -917,7 +917,7 @@ class _EqCurveState extends State<EqCurve> {
           colors: [Color(0xFF141416), Color(0xFF0A0A0C)],
         ),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Tokens.borderSubtle),
+        border: Border.all(color: Tokens.edge),
       ),
       child: LayoutBuilder(
         builder: (context, box) {

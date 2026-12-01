@@ -158,6 +158,48 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
   });
 
+  testWidgets('glass and cards: flat fill, opaque edges, no gradient', (
+    t,
+  ) async {
+    await t.pumpWidget(
+      _app(
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const GlassSurface(child: Text('glass')),
+            GlassSurface(
+              borderColor: Colors.amber.withValues(alpha: 0.4),
+              child: const Text('tinted'),
+            ),
+            const GlassCard(child: Text('card')),
+          ],
+        ),
+      ),
+    );
+    final decos = t
+        .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+        .map((d) => d.decoration)
+        .whereType<BoxDecoration>()
+        .where((d) => d.border != null)
+        .toList();
+    expect(decos, hasLength(3));
+    for (final d in decos) {
+      expect(d.gradient, isNull);
+      final side = (d.border! as Border).top;
+      expect(side.color.a, 1.0);
+      expect(side.width, Tokens.edgeWidth);
+    }
+    final card = t.widget<Container>(
+      find.ancestor(of: find.text('card'), matching: find.byType(Container)),
+    );
+    final cardSide =
+        ((card.decoration! as BoxDecoration).border! as Border).top;
+    expect(cardSide.color, Tokens.edge);
+    expect(Tokens.solidEdge(Colors.amber.withValues(alpha: 0.4)).a, 1.0);
+    expect(Tokens.tintEdge(Colors.amber).a, 1.0);
+    expect(Tokens.tileRadius(40), 10);
+  });
+
   testWidgets('ShellInsets propagates bottom clearance', (t) async {
     double? seen;
     await t.pumpWidget(

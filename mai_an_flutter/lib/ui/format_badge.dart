@@ -63,8 +63,10 @@ class FormatBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: color.withValues(alpha: highlighted ? 0.32 : 0.20),
         border: Border.all(
-          color: color.withValues(alpha: highlighted ? 0.85 : 0.45),
-          width: highlighted ? 1.0 : 0.8,
+          color: highlighted
+              ? Tokens.solidEdge(color.withValues(alpha: 0.85))
+              : Tokens.tintEdge(color),
+          width: Tokens.edgeWidth,
         ),
         borderRadius: BorderRadius.circular(compact ? 4 : 5),
       ),

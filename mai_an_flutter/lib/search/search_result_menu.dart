@@ -194,7 +194,7 @@ class SearchResultCard extends StatelessWidget {
       // Translucent so the sheet's glass shows through, like the rows.
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.06),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+        border: Border.all(color: Tokens.edge),
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
       ),
       child: Column(

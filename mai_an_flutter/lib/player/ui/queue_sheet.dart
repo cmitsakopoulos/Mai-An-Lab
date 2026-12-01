@@ -28,7 +28,9 @@ class QueueSheet extends StatefulWidget {
         useSafeArea: true,
         backgroundColor: Tokens.surface,
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(Tokens.radiusSheet),
+          ),
         ),
         builder: (_) => QueueSheet(player: player),
       );
@@ -180,7 +182,7 @@ class _QueueSheetState extends State<QueueSheet> {
                     ),
                     decoration: BoxDecoration(
                       color: accent.withValues(alpha: 0.1),
-                      border: Border.all(color: accent.withValues(alpha: 0.2)),
+                      border: Border.all(color: Tokens.tintEdge(accent)),
                       borderRadius: BorderRadius.circular(Tokens.radiusCard),
                     ),
                     child: Row(
@@ -349,9 +351,7 @@ class _QueueRow extends StatelessWidget {
                 ? sameArtistAccent.withValues(alpha: 0.06)
                 : Tokens.surface2,
             border: Border.all(
-              color: active
-                  ? accent.withValues(alpha: 0.35)
-                  : Tokens.borderSubtle,
+              color: active ? Tokens.tintEdge(accent) : Tokens.edge,
             ),
             borderRadius: BorderRadius.circular(Tokens.radiusCard),
           ),

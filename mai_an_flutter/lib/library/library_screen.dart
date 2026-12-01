@@ -777,8 +777,8 @@ class _ScanBanner extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: accent.withValues(alpha: 0.3)),
+        borderRadius: BorderRadius.circular(Tokens.radiusCard),
+        border: Border.all(color: Tokens.tintEdge(accent)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

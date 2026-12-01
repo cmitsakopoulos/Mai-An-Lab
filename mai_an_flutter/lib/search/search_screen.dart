@@ -1279,7 +1279,7 @@ class _IconBadge extends StatelessWidget {
     alignment: Alignment.center,
     decoration: BoxDecoration(
       color: color.withValues(alpha: alpha),
-      borderRadius: BorderRadius.circular(7),
+      borderRadius: BorderRadius.circular(Tokens.tileRadius(28)),
     ),
     child: Icon(icon, color: color, size: 15),
   );
@@ -1335,7 +1335,7 @@ class _RankedRow extends StatelessWidget {
                     color: rank <= 3
                         ? rankColor.withValues(alpha: 0.12)
                         : Colors.transparent,
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(Tokens.tileRadius(22)),
                   ),
                   child: Text(
                     '$rank',

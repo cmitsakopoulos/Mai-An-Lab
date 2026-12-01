@@ -469,9 +469,7 @@ class _QueuePill extends StatelessWidget {
       message: 'Playback Queue',
       child: Material(
         color: accent.withValues(alpha: 0.14),
-        shape: StadiumBorder(
-          side: BorderSide(color: accent.withValues(alpha: 0.35)),
-        ),
+        shape: StadiumBorder(side: BorderSide(color: Tokens.tintEdge(accent))),
         child: InkWell(
           customBorder: const StadiumBorder(),
           onTap: onTap,
@@ -510,7 +508,7 @@ class _DynamismBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
         color: context.warning.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(Tokens.radiusPill),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -740,7 +738,7 @@ void _showAutoPlaySheet(
                       style: OutlinedButton.styleFrom(
                         foregroundColor: context.danger,
                         side: BorderSide(
-                          color: context.danger.withValues(alpha: 0.45),
+                          color: Tokens.tintEdge(context.danger),
                         ),
                       ),
                       onPressed: analysis.cancel,

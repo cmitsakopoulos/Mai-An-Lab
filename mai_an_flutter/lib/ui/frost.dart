@@ -101,41 +101,17 @@ class GlassSurface extends StatelessWidget {
     );
     final isSolid = op >= 0.99;
 
-    // Blend a subtle specular sheen directly into the fill stops because
-    // Flutter's BoxDecoration ignores `color` whenever `gradient` is set.
-    // Keep sheen delicate at very low opacity so 0% feels truly crystal clear.
-    final baseFill = tintColor.withValues(alpha: op);
-    final sheenScale = op < 0.10 ? (0.4 + op * 6.0) : 1.0;
-    final topSheen = Colors.white.withValues(
-      alpha: (1 - op) * 0.10 * sheenScale,
-    );
-    final bottomSheen = Colors.white.withValues(
-      alpha: (1 - op) * 0.035 * sheenScale,
-    );
-
-    final resolvedBorder =
-        borderColor ??
-        (isSolid
-            ? Tokens.border
-            : Colors.white.withValues(alpha: 0.12 + (1 - op) * 0.14));
-
+    // Flat tint plus an opaque edge. A translucent white rim or a sheen
+    // gradient picks up the colour of whatever is blurred behind and reads
+    // as a glow; an opaque edge stays one clean line at every opacity.
     final inner = DecoratedBox(
       decoration: BoxDecoration(
-        color: isSolid ? tintColor : null,
+        color: isSolid ? tintColor : tintColor.withValues(alpha: op),
         borderRadius: r,
-        gradient: isSolid
-            ? null
-            : LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: const [0, 0.38, 1],
-                colors: [
-                  Color.alphaBlend(topSheen, baseFill),
-                  baseFill,
-                  Color.alphaBlend(bottomSheen, baseFill),
-                ],
-              ),
-        border: Border.all(color: resolvedBorder, width: 0.75),
+        border: Border.all(
+          color: Tokens.solidEdge(borderColor ?? Tokens.glassEdge),
+          width: Tokens.edgeWidth,
+        ),
       ),
       child: padding != null ? Padding(padding: padding!, child: child) : child,
     );
@@ -156,20 +132,7 @@ class GlassSurface extends StatelessWidget {
 
     final surface = RepaintBoundary(
       child: elevated
-          ? DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: r,
-                boxShadow: const [
-                  BoxShadow(
-                    blurRadius: 24,
-                    spreadRadius: -4,
-                    offset: Offset(0, 8),
-                    color: Color(0x66000000),
-                  ),
-                ],
-              ),
-              child: body,
-            )
+          ? CustomPaint(painter: _OuterShadow(r), child: body)
           : body,
     );
 
@@ -177,16 +140,56 @@ class GlassSurface extends StatelessWidget {
   }
 }
 
+/// The floating chrome's drop shadow, painted only outside the shape. A
+/// plain BoxShadow also paints under the box, and a translucent pill then
+/// blurs that dark patch into its own fill: a murky lower half and a dark
+/// halo along the edge.
+class _OuterShadow extends CustomPainter {
+  const _OuterShadow(this.radius);
+
+  final BorderRadius radius;
+
+  static const _shadow = BoxShadow(
+    blurRadius: 18,
+    spreadRadius: -4,
+    offset: Offset(0, 6),
+    color: Color(0x59000000),
+  );
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final shape = radius.toRRect(Offset.zero & size);
+    final reach = _shadow.blurRadius * 2 + _shadow.offset.distance;
+    canvas
+      ..save()
+      ..clipPath(
+        Path.combine(
+          PathOperation.difference,
+          Path()..addRect((Offset.zero & size).inflate(reach)),
+          Path()..addRRect(shape),
+        ),
+      )
+      ..drawRRect(
+        shape.shift(_shadow.offset).inflate(_shadow.spreadRadius),
+        _shadow.toPaint(),
+      )
+      ..restore();
+  }
+
+  @override
+  bool shouldRepaint(_OuterShadow old) => old.radius != radius;
+}
+
 /// Clean elevated card decoration for surfaces inside scrolling lists
 /// (no backdrop blur, zero extra GPU pass).
 BoxDecoration cardDecoration({
   double radius = Tokens.radiusCard,
   Color color = Tokens.surface,
-  Color border = Tokens.borderSubtle,
+  Color border = Tokens.edge,
 }) => BoxDecoration(
   color: color,
   borderRadius: BorderRadius.circular(radius),
-  border: Border.all(color: border, width: 0.75),
+  border: Border.all(color: Tokens.solidEdge(border), width: Tokens.edgeWidth),
 );
 
 /// An elevated card for scrollable content (Settings, Search, etc.);
@@ -199,7 +202,7 @@ class GlassCard extends StatelessWidget {
     this.margin,
     this.radius = Tokens.radiusCard,
     this.flat = Tokens.surface,
-    this.flatBorder = Tokens.borderSubtle,
+    this.flatBorder = Tokens.edge,
     this.onTap,
   });
 
@@ -235,7 +238,7 @@ class GlassCard extends StatelessWidget {
 }
 
 /// A modal bottom sheet in the same frosted glass as the floating chrome
-/// ([GlassSurface]: fill, sheen, hairline and blur), so it follows the
+/// ([GlassSurface]: tint, solid edge and blur), so it follows the
 /// Appearance glass opacity slider, solid at 100%.
 Future<T?> showFrostedSheet<T>({
   required BuildContext context,
@@ -248,7 +251,7 @@ Future<T?> showFrostedSheet<T>({
 }) {
   final radius = switch (shape) {
     RoundedRectangleBorder(borderRadius: final BorderRadius b) => b,
-    _ => const BorderRadius.vertical(top: Radius.circular(22)),
+    _ => const BorderRadius.vertical(top: Radius.circular(Tokens.radiusSheet)),
   };
   return showModalBottomSheet<T>(
     context: context,

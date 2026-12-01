@@ -598,7 +598,9 @@ class _GlassPreview extends StatelessWidget {
                             height: 28,
                             decoration: BoxDecoration(
                               color: c,
-                              borderRadius: BorderRadius.circular(6),
+                              borderRadius: BorderRadius.circular(
+                                Tokens.tileRadius(28),
+                              ),
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -649,7 +651,9 @@ class _GlassPreview extends StatelessWidget {
                       height: 28,
                       decoration: BoxDecoration(
                         color: accent.withValues(alpha: 0.25),
-                        borderRadius: BorderRadius.circular(7),
+                        borderRadius: BorderRadius.circular(
+                          Tokens.tileRadius(28),
+                        ),
                       ),
                       child: Icon(
                         Icons.music_note_rounded,
@@ -732,7 +736,7 @@ class _AccentDot extends StatelessWidget {
             shape: BoxShape.circle,
             border: selected
                 ? Border.all(color: Tokens.text, width: 2.5)
-                : Border.all(color: const Color(0x26FFFFFF)),
+                : Border.all(color: Tokens.edge),
           ),
           child: selected
               ? Icon(

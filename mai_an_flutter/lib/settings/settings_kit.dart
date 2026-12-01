@@ -523,7 +523,7 @@ class SettingsSegmented<T> extends StatelessWidget {
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: Tokens.surface2,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(Tokens.radiusControl),
       ),
       child: Stack(
         children: [
@@ -538,7 +538,9 @@ class SettingsSegmented<T> extends StatelessWidget {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: Tokens.surfaceElevated,
-                    borderRadius: BorderRadius.circular(7),
+                    borderRadius: BorderRadius.circular(
+                      Tokens.radiusControl - 2,
+                    ),
                     boxShadow: const [
                       BoxShadow(
                         color: Color(0x40000000),
@@ -795,7 +797,7 @@ class _ModernTextFieldState extends State<ModernTextField> {
     final accent = Theme.of(context).colorScheme.primary;
     OutlineInputBorder border(Color c, [double width = 1.0]) =>
         OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(Tokens.radiusControl),
           borderSide: BorderSide(color: c, width: width),
         );
     return Column(
@@ -836,9 +838,9 @@ class _ModernTextFieldState extends State<ModernTextField> {
               horizontal: 14,
               vertical: 12,
             ),
-            enabledBorder: border(Tokens.borderSubtle),
+            enabledBorder: border(Tokens.edge),
             focusedBorder: border(accent, 1.3),
-            border: border(Tokens.borderSubtle),
+            border: border(Tokens.edge),
             suffixIcon: widget.obscureToggle
                 ? IconButton(
                     icon: Icon(

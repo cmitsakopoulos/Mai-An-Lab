@@ -304,7 +304,7 @@ class LocalLibrarySection extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
         color: Tokens.surface,
-        border: Border.all(color: Tokens.borderSubtle),
+        border: Border.all(color: Tokens.edge),
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
       ),
       child: Column(

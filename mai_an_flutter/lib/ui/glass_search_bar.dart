@@ -111,12 +111,8 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
-    final op = GlassScope.opacityOf(context);
-    final isSolid = op >= 0.99;
 
-    final focusedBorder = isSolid
-        ? Colors.white.withValues(alpha: 0.24)
-        : Colors.white.withValues(alpha: 0.32);
+    const focusedBorder = Tokens.textTertiary;
 
     return GlassSurface(
       radius: 999,

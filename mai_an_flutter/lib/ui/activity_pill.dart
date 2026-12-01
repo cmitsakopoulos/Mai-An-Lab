@@ -496,7 +496,7 @@ class _IconBadge extends StatelessWidget {
     height: 32,
     decoration: BoxDecoration(
       color: color.withValues(alpha: 0.16),
-      borderRadius: BorderRadius.circular(9),
+      borderRadius: BorderRadius.circular(Tokens.tileRadius(32)),
     ),
     child: Center(child: child),
   );
@@ -522,8 +522,8 @@ class _ExtraBadge extends StatelessWidget {
             color: accent.withValues(alpha: 0.18),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: accent.withValues(alpha: 0.35),
-              width: 0.7,
+              color: Tokens.tintEdge(accent),
+              width: Tokens.edgeWidth,
             ),
           ),
           child: Text(

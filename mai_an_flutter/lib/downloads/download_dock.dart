@@ -170,7 +170,9 @@ Future<void> showDownloadSheet(
   useSafeArea: true,
   backgroundColor: Tokens.surface,
   shape: const RoundedRectangleBorder(
-    borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    borderRadius: BorderRadius.vertical(
+      top: Radius.circular(Tokens.radiusSheet),
+    ),
   ),
   builder: (_) => DownloadSheet(queue: queue, onSnack: onSnack),
 );
@@ -300,7 +302,7 @@ class _JobRow extends StatelessWidget {
       decoration: BoxDecoration(
         color: Tokens.surface2,
         borderRadius: BorderRadius.circular(Tokens.radiusThumb),
-        border: Border.all(color: Tokens.borderSubtle),
+        border: Border.all(color: Tokens.edge),
       ),
       clipBehavior: Clip.antiAlias,
       // Mac transfers carry no artwork URL; remote art comes with the
@@ -337,9 +339,7 @@ class _JobRow extends StatelessWidget {
         color: downloading ? tint.withValues(alpha: 0.10) : Tokens.surface2,
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
         border: Border.all(
-          color: downloading
-              ? tint.withValues(alpha: 0.3)
-              : Tokens.borderSubtle,
+          color: downloading ? Tokens.tintEdge(tint) : Tokens.edge,
         ),
       ),
       child: Column(

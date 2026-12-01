@@ -396,15 +396,11 @@ class _GlassComposerState extends State<_GlassComposer> {
     final onAccent = accent.computeLuminance() > 0.45
         ? Tokens.bg
         : Colors.white;
-    final op = GlassScope.opacityOf(context);
-    final isSolid = op >= 0.99;
 
     final borderColor = widget.micListening
-        ? context.danger.withValues(alpha: 0.65)
+        ? Tokens.tintEdge(context.danger)
         : _focused
-        ? (isSolid
-              ? Colors.white.withValues(alpha: 0.24)
-              : Colors.white.withValues(alpha: 0.32))
+        ? Tokens.textTertiary
         : null;
 
     return GlassSurface(
@@ -436,7 +432,7 @@ class _GlassComposerState extends State<_GlassComposer> {
                         : Colors.transparent,
                     border: widget.micListening
                         ? Border.all(
-                            color: context.danger.withValues(alpha: 0.65),
+                            color: Tokens.tintEdge(context.danger),
                             width: 1.5,
                           )
                         : null,
@@ -551,16 +547,10 @@ class _EmptyState extends StatelessWidget {
               height: 68,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    accent.withValues(alpha: 0.28),
-                    accent.withValues(alpha: 0.06),
-                    Colors.transparent,
-                  ],
-                ),
+                color: accent.withValues(alpha: 0.14),
                 border: Border.all(
-                  color: accent.withValues(alpha: 0.35),
-                  width: 1,
+                  color: Tokens.tintEdge(accent),
+                  width: Tokens.edgeWidth,
                 ),
               ),
               child: Icon(Icons.auto_awesome_rounded, color: accent, size: 32),
@@ -607,7 +597,9 @@ class _EmptyState extends StatelessWidget {
                                 height: 30,
                                 decoration: BoxDecoration(
                                   color: accent.withValues(alpha: 0.14),
-                                  borderRadius: BorderRadius.circular(9),
+                                  borderRadius: BorderRadius.circular(
+                                    Tokens.tileRadius(30),
+                                  ),
                                 ),
                                 child: Icon(icon, color: accent, size: 17),
                               ),
@@ -864,8 +856,8 @@ class _BubbleRow extends StatelessWidget {
         codeblockPadding: const EdgeInsets.all(12),
         codeblockDecoration: BoxDecoration(
           color: Tokens.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Tokens.borderSubtle),
+          borderRadius: BorderRadius.circular(Tokens.radiusCard),
+          border: Border.all(color: Tokens.edge),
         ),
         listBullet: const TextStyle(color: Tokens.dim, fontSize: 14.5),
       ),
@@ -882,8 +874,8 @@ class _BubbleRow extends StatelessWidget {
             color: accent.withValues(alpha: 0.14),
             shape: BoxShape.circle,
             border: Border.all(
-              color: accent.withValues(alpha: 0.28),
-              width: 0.75,
+              color: Tokens.tintEdge(accent),
+              width: Tokens.edgeWidth,
             ),
           ),
           child: Icon(Icons.auto_awesome_rounded, color: accent, size: 14),
@@ -977,8 +969,10 @@ class _OptionButton extends StatelessWidget {
       style: OutlinedButton.styleFrom(
         backgroundColor: Tokens.surface,
         foregroundColor: Tokens.text,
-        side: const BorderSide(color: Tokens.borderSubtle),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        side: const BorderSide(color: Tokens.edge),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Tokens.radiusControl),
+        ),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         alignment: Alignment.centerLeft,
       ),
@@ -990,7 +984,7 @@ class _OptionButton extends StatelessWidget {
             height: 22,
             decoration: BoxDecoration(
               color: accent.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(7),
+              borderRadius: BorderRadius.circular(Tokens.tileRadius(22)),
             ),
             alignment: Alignment.center,
             child: Text(
