@@ -6,8 +6,8 @@ import 'package:flutter/foundation.dart';
 import '../core/progress_notify.dart';
 import '../core/py_num.dart';
 import '../data/library_repository.dart' show kFeaturesVersion;
-import 'companion_client.dart' show CompanionAuthError, CompanionHttpError,
-    isNetworkError;
+import 'companion_client.dart'
+    show CompanionAuthError, CompanionHttpError, isNetworkError;
 import 'offload_library.dart';
 import 'sync_manager.dart';
 
@@ -119,7 +119,8 @@ class DspOffload extends ChangeNotifier {
     try {
       if (!await _charging()) return false;
       final missing = [
-        for (final p in await library.tracksMissingFeatures() ?? const <String>[])
+        for (final p
+            in await library.tracksMissingFeatures() ?? const <String>[])
           if (!_autoFailed.contains(p)) p,
       ];
       if (missing.isEmpty || running || !_live) return false;

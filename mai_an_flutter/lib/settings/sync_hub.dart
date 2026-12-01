@@ -591,10 +591,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    _offload?.detail ?? '',
-                    style: SettingsStyle.subtitle,
-                  ),
+                  Text(_offload?.detail ?? '', style: SettingsStyle.subtitle),
                 ],
               ),
             ),

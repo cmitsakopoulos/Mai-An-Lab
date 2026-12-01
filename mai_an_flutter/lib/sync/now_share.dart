@@ -158,8 +158,7 @@ class NowShare {
   /// A position that isn't where the last frame said it would be: a seek.
   void _ticked() {
     final expected =
-        _sentPos +
-        (_sentPlaying ? _now().difference(_sentAt) : Duration.zero);
+        _sentPos + (_sentPlaying ? _now().difference(_sentAt) : Duration.zero);
     final off = (player.position - expected).abs();
     if (off > const Duration(milliseconds: 1500)) _soon();
   }
