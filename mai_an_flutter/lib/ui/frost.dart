@@ -234,8 +234,9 @@ class GlassCard extends StatelessWidget {
   }
 }
 
-/// A modal bottom sheet backed by frosted glass (or solid when glass opacity
-/// is at 100%).
+/// A modal bottom sheet in the same frosted glass as the floating chrome
+/// ([GlassSurface]: fill, sheen, hairline and blur), so it follows the
+/// Appearance glass opacity slider, solid at 100%.
 Future<T?> showFrostedSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -249,49 +250,45 @@ Future<T?> showFrostedSheet<T>({
     RoundedRectangleBorder(borderRadius: final BorderRadius b) => b,
     _ => const BorderRadius.vertical(top: Radius.circular(22)),
   };
-  final op = GlassScope.opacityOf(
-    context,
-  ).clamp(Tokens.minGlassOpacity, Tokens.maxGlassOpacity);
-  final isSolid = op >= 0.99;
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: isScrollControlled,
     useSafeArea: useSafeArea,
     backgroundColor: Colors.transparent,
+    // Lighter than the default black54 so the glass reads as glass, not as
+    // a grey panel over a blacked-out page.
+    barrierColor: const Color(0x52000000),
     elevation: 0,
-    builder: (ctx) => _BlurSheet(
+    builder: (ctx) => _GlassSheet(
       radius: radius,
-      tint: isSolid
-          ? backgroundColor
-          : backgroundColor.withValues(alpha: (op + 0.12).clamp(0.12, 0.94)),
-      sigma: isSolid ? 0 : GlassSurface._effectiveSigma(op) + 4,
-      solid: isSolid,
+      tint: backgroundColor,
       dragHandle: showDragHandle,
       child: builder(ctx),
     ),
   );
 }
 
-class _BlurSheet extends StatelessWidget {
-  const _BlurSheet({
+class _GlassSheet extends StatelessWidget {
+  const _GlassSheet({
     required this.radius,
     required this.tint,
-    required this.sigma,
-    required this.solid,
     required this.dragHandle,
     required this.child,
   });
 
+  /// A sheet is mostly text, so it never goes fully clear: below this the
+  /// rows sit on barely-blurred artwork and stop being readable.
+  static const _minSheetOpacity = 0.22;
+
   final BorderRadius radius;
   final Color tint;
-  final double sigma;
-  final bool solid;
   final bool dragHandle;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final innerBody = SafeArea(
+    final op = GlassScope.opacityOf(context);
+    final body = SafeArea(
       top: false,
       child: dragHandle
           ? Column(
@@ -311,24 +308,12 @@ class _BlurSheet extends StatelessWidget {
             )
           : child,
     );
-    final content = DecoratedBox(
-      decoration: BoxDecoration(
-        color: tint,
-        borderRadius: radius,
-        border: const Border(top: BorderSide(color: Color(0x33FFFFFF))),
-      ),
-      child: innerBody,
-    );
-    return RepaintBoundary(
-      child: ClipRRect(
-        borderRadius: radius,
-        child: solid
-            ? content
-            : BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                child: content,
-              ),
-      ),
+    return GlassSurface(
+      borderRadius: radius,
+      tintColor: tint,
+      opacity: op < _minSheetOpacity ? _minSheetOpacity : op,
+      elevated: false,
+      child: body,
     );
   }
 }

@@ -21,7 +21,7 @@ Code the port copies, translates, or depends on, for attribution in Settings →
 
 | What | Where | Source | License |
 |---|---|---|---|
-| Soulseek.NET 10.0.2 (NuGet `Soulseek`): the whole Soulseek protocol, used as a library | `soulseek_engine/` (engine APK and `tools/TestPeer`) | https://github.com/jpdillingham/Soulseek.NET | GPL-3.0-only with §7 additional terms: a unique client minor version at login, legal notices kept intact. Recheck the §7 text before M4 |
+| Soulseek.NET 10.0.2 (NuGet `Soulseek`): the whole Soulseek protocol, used as a library | `soulseek_engine/` (engine APK and `tools/TestPeer`) | https://github.com/jpdillingham/Soulseek.NET | GPL-3.0-only with §7 Additional Terms (read in full 2026-12-01, from the NuGet package's `LICENSE`). Used unmodified, so the Modified-Version and rebranding terms (3, 4) don't apply. What applies and where it's met: notices visible in the interface (2a: Settings → About → Soulseek engine, and the Licenses page); the full licence with every copy (2d: `soulseek_engine/LICENSE`, `assets/LICENSE` in the engine APK, `mai_an_flutter/assets/licenses/soulseek_net_LICENSE.txt`); a client version unique to us (5: `20261201`, `ServerConfig.DefaultClientVersion`, changeable in Settings → Account → Soulseek); no claim of endorsement (4e) |
 | .NET for Android runtime and base libraries, shipped inside the engine APK | `soulseek_engine/` | https://github.com/dotnet/android, https://github.com/dotnet/runtime | MIT |
 | Soulfind (development only, never shipped): the local test server | `~/Developer/soulfind`, see `soulseek_engine/README.md` | https://github.com/soulfind-dev/soulfind | GPL-3.0-or-later |
 

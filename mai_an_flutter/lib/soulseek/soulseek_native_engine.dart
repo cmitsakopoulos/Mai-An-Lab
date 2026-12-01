@@ -100,6 +100,9 @@ class NativeSoulseekEngine implements SoulseekEngine {
       for (final part in setup.shareParts) {
         await call('setShares', part);
       }
+      // The identity the network sees; required, so an older engine that
+      // can't take it fails here instead of logging in as something else.
+      await call('setClientVersion', {'version': setup.clientVersion});
       await call('setUploadLimits', {
         'wifi': setup.uploadSlotsWifi,
         'cellular': setup.uploadSlotsCellular,

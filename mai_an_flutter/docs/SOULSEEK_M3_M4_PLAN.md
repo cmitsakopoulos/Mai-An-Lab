@@ -45,6 +45,8 @@ While online, swipe away the "Soulseek is online" notification: it must come bac
 
 ## 4. Step 8: identity, licence, official server
 
+**Progress 2026-12-01:** 2, 3 and 4 done (not yet committed). 4: `ServerConfig.ShareRequirement` refuses the official server with nothing shared, and a session there ends (reason `shares`) if the share is emptied; Mac test `tools/ServerConfigTest`. 2: Settings → About → Soulseek engine (notice, disclaimer, full licence sheet), the licence in the Licenses page, `soulseek_engine/LICENSE` and `assets/LICENSE` in the engine APK, `THIRD_PARTY.md` row. 3: the Additional Terms are read in full (from the NuGet package); we use the library unmodified, so what applies is notices in the UI (2a), the licence with every copy (2d), a unique client version (5), no endorsement claim (4e). **1 done:** the client version is `20261201` (above slskd's literal range 760–7699999; `52031` was first proposed but is inside it), a setting in Settings → Account → Soulseek ("Client version"), sent with `setClientVersion` before each login; both sides refuse 100, 760–7699999, 9999. The user chose not to register it for now: the licence asks for a good-faith uniqueness check (done) and a change if a clash is reported, not registration. Register it if Mai-An is ever given to others.
+
 1. Choose an unused client minor version, tell the protocol doc's maintainers so it's listed (P9), and replace the placeholder `7601` in `soulseek_engine/src/Session.cs`.
 2. About screen in Mai-An: the engine's licence and Soulseek.NET's legal notices; a `THIRD_PARTY.md` row.
 3. Read the full §7 of Soulseek.NET's LICENSE (open since the investigation).
@@ -81,7 +83,7 @@ Committed in the commit after `d633ff8`. Unit and widget tests pass (Flutter Sea
 | # | Where | Do | Expect |
 |---|---|---|---|
 | 1 | Search tab, top | Look | One chip "● Qobuz ⌄" (or the current source), no row of three pills |
-| 2 | Source chip | Tap | Menu grows out of the chip, rows slide in one after another, chevron turns; each row has a status (Ready / Not set up; Soulseek: Online / Connecting… / Offline · connects when you search); current source marked |
+| 2 | Source chip | Tap | Menu grows out of the chip, rows slide in one after another, chevron turns; each row has a status (Ready / Not set up; Soulseek: Ready when offline, Online / Connecting… while connected); current source marked |
 | 3 | Menu | Pick another source | Chip updates, menu closes, that source's cached results come back |
 | 4 | Menu | Tap outside; and Android back | Closes, source unchanged |
 | 5 | Qobuz or Deezer (if credentials set) | Search a common artist | Row shows the count, a sort icon and a filter button |

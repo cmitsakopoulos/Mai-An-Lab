@@ -272,7 +272,7 @@ Future<bool> confirmDelete(
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: _danger,
+              backgroundColor: context.status(_danger),
               foregroundColor: Tokens.text,
             ),
             onPressed: () => Navigator.pop(dialog, true),

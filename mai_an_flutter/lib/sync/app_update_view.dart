@@ -113,7 +113,7 @@ class AppUpdatePanel extends StatelessWidget {
               appUpdateStatusText(u),
               style: TextStyle(
                 color: u.state == AppUpdateState.failed
-                    ? Tokens.accentRed
+                    ? context.danger
                     : Tokens.dim,
                 fontSize: 13,
               ),
@@ -136,7 +136,7 @@ class AppUpdatePanel extends StatelessWidget {
                 child: LinearProgressIndicator(
                   value: shown.progress,
                   minHeight: 4,
-                  color: Tokens.accent,
+                  color: Theme.of(context).colorScheme.primary,
                   backgroundColor: Tokens.surface2,
                 ),
               ),
@@ -214,7 +214,7 @@ class AppUpdateActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final u = updater;
     final pill = FilledButton.styleFrom(
-      backgroundColor: Tokens.accent,
+      backgroundColor: Theme.of(context).colorScheme.primary,
       foregroundColor: Tokens.bg,
     );
     final buttons = <Widget>[
@@ -278,9 +278,9 @@ class AppUpdateDialog extends StatelessWidget {
       builder: (context, _) => AlertDialog(
         title: Row(
           children: [
-            const Icon(
+            Icon(
               Icons.system_update_rounded,
-              color: Tokens.accent,
+              color: Theme.of(context).colorScheme.primary,
               size: 24,
             ),
             const SizedBox(width: 8),

@@ -1,0 +1,44 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// Legal notices for the Soulseek engine (a separate APK built on
+/// Soulseek.NET, GPL-3.0 with section 7 Additional Terms).
+///
+/// The Additional Terms ask that the licence notices stay intact and
+/// prominently visible in the interface (2a) and that the full licence,
+/// Additional Terms included, goes with every copy (2d). Mai-An is the
+/// engine's only interface, so the notices live here: in Settings → About
+/// and in the Licenses page.
+abstract final class SoulseekLegal {
+  static const engineName = 'Mai-An Soulseek Engine';
+  static const libraryUrl = 'https://github.com/jpdillingham/Soulseek.NET';
+  static const licenseAsset = 'assets/licenses/soulseek_net_LICENSE.txt';
+
+  /// Shown in About. Purely descriptive: the engine uses the library
+  /// unmodified and doesn't use its name as branding (Additional Terms 4d).
+  static const notice =
+      'Soulseek in Mai-An runs in a separate app, the $engineName, which is '
+      'based on Soulseek.NET by JP Dillingham. Soulseek.NET is licensed under '
+      'the GNU General Public License v3.0 with Additional Terms under its '
+      'Section 7; the engine is licensed under the same terms. Mai-An and the '
+      'engine are not maintained by, endorsed by, or affiliated with the '
+      'Soulseek.NET project, its author, or Soulseek.';
+
+  /// Additional Terms 1: the library's authors disclaim endorsement.
+  static const disclaimer =
+      "Soulseek.NET's authors do not condone, endorse, or support the "
+      'unauthorized sharing of copyrighted works. You are responsible for '
+      'what you share and download, and for following the law and the '
+      "network's rules.";
+
+  /// Adds the full licence to Flutter's Licenses page.
+  static void register() {
+    LicenseRegistry.addLicense(() async* {
+      final text = await rootBundle.loadString(licenseAsset);
+      yield LicenseEntryWithLineBreaks(const [
+        'Soulseek.NET',
+        engineName,
+      ], text);
+    });
+  }
+}

@@ -35,7 +35,6 @@ class LibraryScreen extends StatefulWidget {
     required this.browse,
     required this.player,
     required this.haptics,
-    this.unifiedPills = false,
     this.selection,
     this.onOpenSettings,
     this.sync,
@@ -49,9 +48,6 @@ class LibraryScreen extends StatefulWidget {
   /// The Genres, Artists and Albums views, and which view is open.
   final BrowseController browse;
   final Haptics haptics;
-
-  /// `appearance.pill_style = "unified"`.
-  final bool unifiedPills;
 
   /// Null until the player has started (after the permission prompts).
   final ValueListenable<PlayerController?> player;
@@ -228,7 +224,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   child: ViewBar(
                     views: browse.views,
                     selected: browse.view,
-                    unified: widget.unifiedPills,
                     onSelect: browse.setView,
                     grouped: true,
                   ),
@@ -497,7 +492,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
             if (target != null)
               ListTile(
-                leading: Icon(target.icon, color: Tokens.accentGreen),
+                leading: Icon(target.icon, color: context.success),
                 title: Text('Send Album to ${target.name}'),
                 onTap: () async {
                   Navigator.pop(sheet);
@@ -738,7 +733,7 @@ class _SelectionBar extends StatelessWidget {
           if (sendTarget case final target?)
             IconButton(
               icon: Icon(target.icon),
-              color: Tokens.accentGreen,
+              color: context.success,
               tooltip: target.label,
               onPressed: some ? onSend : null,
             ),

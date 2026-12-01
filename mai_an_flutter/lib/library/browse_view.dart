@@ -132,7 +132,7 @@ class BrowseList extends StatelessWidget {
                     : null,
                 itemCount: rows.length,
                 onReorder: (from, to) => _reorder(rows, from, to),
-                itemBuilder: (context, i) => _row(rows[i], i, playing),
+                itemBuilder: (context, i) => _row(context, rows[i], i, playing),
               );
             },
           ),
@@ -165,7 +165,7 @@ class BrowseList extends StatelessWidget {
     controller.movePlaylistTrack(id!, from - first, target - first);
   }
 
-  Widget _track(TrackNode n, int index, String? playing) {
+  Widget _track(BuildContext context, TrackNode n, int index, String? playing) {
     final t = n.track;
     final picking = selection.active;
     return SizedBox(
@@ -199,7 +199,7 @@ class BrowseList extends StatelessWidget {
                   ),
                   IconButton(
                     icon: const Icon(Icons.remove_circle_outline, size: 18),
-                    color: const Color(0xFFFF4444),
+                    color: context.status(const Color(0xFFFF4444)),
                     tooltip: 'Remove from Playlist',
                     onPressed: () => onRemoveFromPlaylist(n.playlistId!, t),
                   ),
@@ -209,51 +209,54 @@ class BrowseList extends StatelessWidget {
     );
   }
 
-  Widget _row(BrowseNode n, int index, String? playing) => switch (n) {
-    GenreNode(:final genre) => _GenreTile(
-      key: ValueKey(n.key),
-      genre: genre,
-      expanded: controller.isExpanded(n),
-      onTap: () => controller.toggle(n),
-      onPlay: () => onPlayGenre(genre),
-      onCurate: onCurateGenre == null ? null : () => onCurateGenre!(genre.name),
-    ),
-    ArtistNode(:final artist) => _ArtistTile(
-      key: ValueKey(n.key),
-      artist: artist,
-      depth: n.depth,
-      expanded: controller.isExpanded(n),
-      onTap: () => controller.toggle(n),
-      onEdit: onEditArtist == null || artist.name == null
-          ? null
-          : () => onEditArtist!(artist.name!),
-    ),
-    AlbumNode(:final album) => _AlbumTile(
-      key: ValueKey(n.key),
-      album: album,
-      depth: n.depth,
-      expanded: controller.isExpanded(n),
-      onTap: () => controller.toggle(n),
-      onLongPress: () => onAlbumMenu(album),
-    ),
-    TrackNode() => _track(n, index, playing),
-    PlaylistNode(:final playlist) => _PlaylistTile(
-      key: ValueKey(n.key),
-      playlist: playlist,
-      expanded: controller.isExpanded(n),
-      onTap: () => controller.toggle(n),
-      onEdit: () => onEditPlaylist(playlist),
-      onDelete: () => onDeletePlaylist(playlist),
-    ),
-    EmptyPlaylistNode() => _EmptyPlaylistRow(
-      key: ValueKey(n.key),
-      depth: n.depth,
-    ),
-    NewPlaylistNode() => _NewPlaylistRow(
-      key: ValueKey(n.key),
-      onTap: onCreatePlaylist,
-    ),
-  };
+  Widget _row(BuildContext context, BrowseNode n, int index, String? playing) =>
+      switch (n) {
+        GenreNode(:final genre) => _GenreTile(
+          key: ValueKey(n.key),
+          genre: genre,
+          expanded: controller.isExpanded(n),
+          onTap: () => controller.toggle(n),
+          onPlay: () => onPlayGenre(genre),
+          onCurate: onCurateGenre == null
+              ? null
+              : () => onCurateGenre!(genre.name),
+        ),
+        ArtistNode(:final artist) => _ArtistTile(
+          key: ValueKey(n.key),
+          artist: artist,
+          depth: n.depth,
+          expanded: controller.isExpanded(n),
+          onTap: () => controller.toggle(n),
+          onEdit: onEditArtist == null || artist.name == null
+              ? null
+              : () => onEditArtist!(artist.name!),
+        ),
+        AlbumNode(:final album) => _AlbumTile(
+          key: ValueKey(n.key),
+          album: album,
+          depth: n.depth,
+          expanded: controller.isExpanded(n),
+          onTap: () => controller.toggle(n),
+          onLongPress: () => onAlbumMenu(album),
+        ),
+        TrackNode() => _track(context, n, index, playing),
+        PlaylistNode(:final playlist) => _PlaylistTile(
+          key: ValueKey(n.key),
+          playlist: playlist,
+          expanded: controller.isExpanded(n),
+          onTap: () => controller.toggle(n),
+          onEdit: () => onEditPlaylist(playlist),
+          onDelete: () => onDeletePlaylist(playlist),
+        ),
+        EmptyPlaylistNode() => _EmptyPlaylistRow(
+          key: ValueKey(n.key),
+          depth: n.depth,
+        ),
+        NewPlaylistNode() => _NewPlaylistRow(
+          key: ValueKey(n.key),
+          onTap: onCreatePlaylist,
+        ),
+      };
 }
 
 /// The chevron that turns a quarter when its row opens (Flet: 200 ms,
@@ -428,7 +431,7 @@ class _ArtistTile extends StatelessWidget {
     final palette = CategoryPalette.of(context);
     return _Tile(
       icon: CategoryIcons.artist,
-      accent: palette.atDepth(palette.artist, depth),
+      accent: palette.artist,
       indent: depth * 16.0,
       title: artist.displayName,
       titleLines: 3,
@@ -471,7 +474,7 @@ class _AlbumTile extends StatelessWidget {
     final palette = CategoryPalette.of(context);
     return _Tile(
       icon: CategoryIcons.album,
-      accent: palette.atDepth(palette.album, depth),
+      accent: palette.album,
       indent: depth * 20.0,
       title: album.displayTitle,
       titleLines: 3,
@@ -532,7 +535,7 @@ class _PlaylistTile extends StatelessWidget {
       afterChevron: [
         IconButton(
           icon: const Icon(Icons.delete_outline, size: 16),
-          color: const Color(0xFFFF5555).withValues(alpha: 0.5),
+          color: context.status(const Color(0xFFFF5555)).withValues(alpha: 0.5),
           tooltip: 'Delete playlist',
           onPressed: onDelete,
         ),
@@ -652,21 +655,18 @@ class _EmptyBrowse extends StatelessWidget {
 }
 
 /// library.py `CupertinoSegmentedBar` for the view tabs: one capsule, the
-/// active segment tinted in its category colour (or the accent with
-/// `pill_style = "unified"`).
+/// active segment tinted in its category colour.
 class ViewBar extends StatelessWidget {
   const ViewBar({
     super.key,
     required this.views,
     required this.selected,
-    required this.unified,
     required this.onSelect,
     this.grouped = false,
   });
 
   final List<LibraryView> views;
   final LibraryView selected;
-  final bool unified;
   final ValueChanged<LibraryView> onSelect;
   final bool grouped;
 
@@ -690,7 +690,6 @@ class ViewBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final cyan = Theme.of(context).colorScheme.primary;
     final palette = CategoryPalette.of(context);
-    final isUnified = unified || palette.unified;
     return SlidingSegmented<LibraryView>(
       segments: [
         for (final v in views)
@@ -698,7 +697,7 @@ class ViewBar extends StatelessWidget {
             value: v,
             label: v.label,
             icon: icon(v),
-            color: isUnified ? cyan : color(palette, v),
+            color: color(palette, v),
           ),
       ],
       selected: selected,

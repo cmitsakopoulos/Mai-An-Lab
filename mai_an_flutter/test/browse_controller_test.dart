@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/browse_controller.dart';
@@ -73,7 +74,8 @@ void main() {
       'pill_style': 'Unified',
     });
     expect(all.visible, ['playlists', 'genres', 'artists', 'albums']);
-    expect(all.unified, isTrue);
+    // The retired Unified style falls back to Harmonised.
+    expect(all.categoryStyle, CategoryStyle.harmonised);
     final views = LibraryView.fromConfig(all.visible);
     expect(views, [
       LibraryView.playlists,

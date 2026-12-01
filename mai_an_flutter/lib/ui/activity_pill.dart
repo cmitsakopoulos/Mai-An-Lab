@@ -267,7 +267,7 @@ class _ActivityPillState extends State<ActivityPill> {
     VoidCallback? onAction,
     VoidCallback? onTap,
   }) {
-    final color = isError ? Tokens.amber : Tokens.accentGreen;
+    final color = isError ? context.warning : context.success;
     return Dismissible(
       key: key,
       direction: DismissDirection.horizontal,

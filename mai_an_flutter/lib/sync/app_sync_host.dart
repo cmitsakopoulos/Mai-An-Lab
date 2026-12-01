@@ -67,7 +67,7 @@ class AppSyncHost implements SyncHost {
   void snack(String text, {SyncIcon? icon, bool red = false}) => onSnack(
     text,
     icon: _icons[icon] ?? Icons.notifications_rounded,
-    color: red ? Tokens.accentRed : null,
+    color: red ? (navigator.currentContext?.danger ?? Tokens.accentRed) : null,
   );
 
   void _show(Object prompt, Widget dialog, VoidCallback closed) {

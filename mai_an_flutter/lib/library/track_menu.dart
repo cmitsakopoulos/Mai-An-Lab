@@ -102,14 +102,14 @@ Future<void> showTrackMenu(
                   Icons.laptop_mac_rounded,
                   sendLabel ?? 'Send to Mac',
                   send,
-                  iconColor: Tokens.accentGreen,
+                  iconColor: context.success,
                 ),
               item(
                 Icons.delete_outline_rounded,
                 'Delete Track',
                 a.delete,
-                iconColor: const Color(0xFFFF4444),
-                titleColor: const Color(0xFFFF4444),
+                iconColor: context.status(const Color(0xFFFF4444)),
+                titleColor: context.status(const Color(0xFFFF4444)),
               ),
             ],
           ),
@@ -133,9 +133,10 @@ class TrackMenuCard extends StatelessWidget {
     final bitrate = t.bitrate;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      // Translucent so the sheet's glass shows through, like the rows.
       decoration: BoxDecoration(
-        color: Tokens.surface2,
-        border: Border.all(color: Tokens.borderSubtle),
+        color: Colors.white.withValues(alpha: 0.06),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
       ),
       child: Row(

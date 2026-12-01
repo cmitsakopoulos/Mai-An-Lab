@@ -508,6 +508,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
                                         selectedClusterKey:
                                             _selectedCluster?.key,
                                         accent: accent,
+                                        palette: context.palette,
                                         transform: _transform,
                                       ),
                                     ),
@@ -588,8 +589,8 @@ class _QueueRoadmapState extends State<QueueRoadmap>
                                     Container(
                                       width: 7,
                                       height: 7,
-                                      decoration: const BoxDecoration(
-                                        color: kNetWalkColor,
+                                      decoration: BoxDecoration(
+                                        color: context.decor(kNetWalkColor),
                                         shape: BoxShape.circle,
                                       ),
                                     ),
@@ -670,12 +671,12 @@ class _QueueRoadmapState extends State<QueueRoadmap>
           ? rep.artist!
           : 'Unknown Artist';
       return _ReadoutFrame(
-        accent: cluster.color,
+        accent: context.decor(cluster.color),
         leading: Container(
           width: 12,
           height: 12,
           decoration: BoxDecoration(
-            color: cluster.color,
+            color: context.decor(cluster.color),
             shape: BoxShape.circle,
           ),
         ),
@@ -692,7 +693,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
           _ActionPill(
             icon: Icons.alt_route_rounded,
             label: 'Reseed',
-            color: kNetWalkColor,
+            color: context.decor(kNetWalkColor),
             filled: true,
             onTap: () => _reseedHere(rep),
           ),
@@ -716,13 +717,13 @@ class _QueueRoadmapState extends State<QueueRoadmap>
           accent: node.isCurrent
               ? accent
               : node.queueStep > 0
-              ? kNetWalkColor
-              : node.color,
+              ? context.decor(kNetWalkColor)
+              : context.decor(node.color),
           leading: Container(
             width: 10,
             height: 10,
             decoration: BoxDecoration(
-              color: node.color,
+              color: context.decor(node.color),
               shape: BoxShape.circle,
             ),
           ),
@@ -743,7 +744,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
               _ActionPill(
                 icon: Icons.close_rounded,
                 label: 'Remove',
-                color: Tokens.accentRed,
+                color: context.danger,
                 onTap: () => _removeQueued(queueMatch.$2),
               ),
             ] else ...[
@@ -757,7 +758,7 @@ class _QueueRoadmapState extends State<QueueRoadmap>
               _ActionPill(
                 icon: Icons.alt_route_rounded,
                 label: 'Reseed',
-                color: kNetWalkColor,
+                color: context.decor(kNetWalkColor),
                 filled: true,
                 onTap: () => _reseedHere(row),
               ),
@@ -1143,6 +1144,7 @@ class _RoadmapPainter extends CustomPainter {
     required this.selectedPath,
     required this.selectedClusterKey,
     required this.accent,
+    required this.palette,
     required this.transform,
   }) : super(repaint: transform);
 
@@ -1150,6 +1152,9 @@ class _RoadmapPainter extends CustomPainter {
   final String? selectedPath;
   final String? selectedClusterKey;
   final Color accent;
+
+  /// Genre, cluster and walk colours go through [CategoryPalette.decor].
+  final CategoryPalette palette;
   final TransformationController transform;
 
   @override
@@ -1169,7 +1174,7 @@ class _RoadmapPainter extends CustomPainter {
           cp,
           Offset(c.px, c.py),
           Paint()
-            ..color = (isSel ? accent : c.color).withValues(
+            ..color = (isSel ? accent : palette.decor(c.color)).withValues(
               alpha: isSel ? 0.45 : 0.16,
             )
             ..strokeWidth = (isSel ? 1.5 : 1.0) * k
@@ -1230,7 +1235,7 @@ class _RoadmapPainter extends CustomPainter {
       if (a == null || b == null) continue;
       final fade = math.max(0.42, 1.0 - i / nSeg * 0.55);
       final paint = Paint()
-        ..color = kNetWalkColor.withValues(alpha: fade)
+        ..color = palette.decor(kNetWalkColor).withValues(alpha: fade)
         ..strokeWidth = 2.4 * k
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke;
@@ -1270,18 +1275,27 @@ class _RoadmapPainter extends CustomPainter {
         ..drawCircle(
           p,
           r + 5 * k,
-          Paint()..color = c.color.withValues(alpha: isSel ? 0.28 : 0.14),
+          Paint()
+            ..color = palette
+                .decor(c.color)
+                .withValues(alpha: isSel ? 0.28 : 0.14),
         )
-        ..drawCircle(p, r, Paint()..color = c.color.withValues(alpha: 0.28))
+        ..drawCircle(
+          p,
+          r,
+          Paint()..color = palette.decor(c.color).withValues(alpha: 0.28),
+        )
         ..drawCircle(
           p,
           r,
           Paint()
-            ..color = isSel ? accent : c.color.withValues(alpha: 0.85)
+            ..color = isSel
+                ? accent
+                : palette.decor(c.color).withValues(alpha: 0.85)
             ..strokeWidth = (isSel ? 2.2 : 1.4) * k
             ..style = PaintingStyle.stroke,
         )
-        ..drawCircle(p, 4.0 * k, Paint()..color = c.color);
+        ..drawCircle(p, 4.0 * k, Paint()..color = palette.decor(c.color));
 
       // Compact cluster pill label underneath
       final shortLabel = c.label.length > 12
@@ -1325,7 +1339,7 @@ class _RoadmapPainter extends CustomPainter {
           ..drawCircle(
             p,
             r + 8 * k,
-            Paint()..color = n.color.withValues(alpha: 0.22),
+            Paint()..color = palette.decor(n.color).withValues(alpha: 0.22),
           )
           ..drawCircle(
             p,
@@ -1341,7 +1355,7 @@ class _RoadmapPainter extends CustomPainter {
           p,
           r + 2.5 * k,
           Paint()
-            ..color = kNetWalkColor.withValues(alpha: 0.9)
+            ..color = palette.decor(kNetWalkColor).withValues(alpha: 0.9)
             ..strokeWidth = 1.8 * k
             ..style = PaintingStyle.stroke,
         );
@@ -1362,7 +1376,7 @@ class _RoadmapPainter extends CustomPainter {
               ..style = PaintingStyle.stroke,
           );
       }
-      canvas.drawCircle(p, r, Paint()..color = n.color);
+      canvas.drawCircle(p, r, Paint()..color = palette.decor(n.color));
 
       if (n.queueStep > 0) {
         final label = '${n.queueStep}';
@@ -1375,7 +1389,7 @@ class _RoadmapPainter extends CustomPainter {
         );
         canvas.drawRRect(
           RRect.fromRectAndRadius(rect, Radius.circular(6 * k)),
-          Paint()..color = kNetWalkColor.withValues(alpha: 0.92),
+          Paint()..color = palette.decor(kNetWalkColor).withValues(alpha: 0.92),
         );
         final tp = TextPainter(
           text: TextSpan(
@@ -1426,7 +1440,8 @@ class _RoadmapPainter extends CustomPainter {
       !identical(old.layout, layout) ||
       old.selectedPath != selectedPath ||
       old.selectedClusterKey != selectedClusterKey ||
-      old.accent != accent;
+      old.accent != accent ||
+      !identical(old.palette, palette);
 }
 
 class _ReadoutFrame extends StatelessWidget {

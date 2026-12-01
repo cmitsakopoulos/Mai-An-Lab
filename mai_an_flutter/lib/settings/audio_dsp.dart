@@ -411,16 +411,16 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
               ),
               if (boost > 0)
                 SettingsTile(
-                  leading: const SettingsIcon(
+                  leading: SettingsIcon(
                     Icons.flash_on_rounded,
-                    color: Tokens.amber,
+                    color: context.warning,
                   ),
                   title: 'Active Track Boost',
                   subtitle: 'Acoustic energy enhancement active',
                   trailing: Text(
                     '+${boost.toStringAsFixed(1)} dB',
-                    style: const TextStyle(
-                      color: Tokens.amber,
+                    style: TextStyle(
+                      color: context.warning,
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
                       fontFeatures: [FontFeature.tabularFigures()],
@@ -527,7 +527,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
                           Icons.delete_outline_rounded,
                           size: 20,
                         ),
-                        color: Tokens.accentRed,
+                        color: context.danger,
                         tooltip: 'Delete Preset',
                         onPressed: () => _deletePreset(name),
                       ),
@@ -630,8 +630,8 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
     final badgeColor = analysis.running
         ? accent
         : allReady
-        ? Tokens.accentGreen
-        : Tokens.amber;
+        ? context.success
+        : context.warning;
 
     return SettingsAnchor(
       id: 'audio.acoustic_index',

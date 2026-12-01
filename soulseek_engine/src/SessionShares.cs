@@ -64,6 +64,14 @@ sealed partial class Session
             client = _online ? _client : null;
         }
         Log.Info($"sharing {done.FileCount} files in {done.FolderCount} folders");
+        // Emptied while on a network that requires sharing: end the session
+        // rather than stay on it sharing nothing.
+        if (client != null && ServerConfig.Resolve(out _) is var (host, _)
+            && ServerConfig.ShareRequirement(host, done.FileCount) is string why)
+        {
+            _ = Task.Run(() => EndFromEngine("shares", why));
+            return Calls.Write(w => w.WriteNumber("files", done.FileCount));
+        }
         if (client != null) ReportSharedCounts(client, done);
         return Calls.Write(w => w.WriteNumber("files", done.FileCount));
     }
@@ -105,10 +113,11 @@ sealed partial class Session
     // ── At login ─────────────────────────────────────────────────────────
 
     /// <summary>Why this session can't share what Mai-An listed, or null.</summary>
-    string? ShareProblem()
+    string? ShareProblem(string host)
     {
         ShareIndex shares;
         lock (_lock) shares = _shares;
+        if (ServerConfig.ShareRequirement(host, shares.FileCount) is string why) return why;
         if (shares.FileCount > 0 && !CanReadShares())
             return "The Soulseek engine isn't allowed to read your shared music yet.";
         return null;

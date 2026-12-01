@@ -136,8 +136,13 @@ void main() {
     host = AppSyncHost(
       prefs: Prefs(dir.path),
       navigator: nav,
-      onSnack: (text, {icon, color}) =>
-          snacks.add(color == Tokens.accentRed ? 'RED $text' : text),
+      // Red is the theme's danger colour (harmonised with the accent).
+      onSnack: (text, {icon, color}) => snacks.add(
+        color != null &&
+                color == (nav.currentContext?.danger ?? Tokens.accentRed)
+            ? 'RED $text'
+            : text,
+      ),
       library: LibraryController(() => throw UnimplementedError()),
       queue: queue,
     );

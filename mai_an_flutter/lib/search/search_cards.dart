@@ -40,7 +40,7 @@ class ConnectionSignal extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!state.visible) return const SizedBox.shrink();
     final activeColor = state.connected
-        ? const Color(0xFF00E676)
+        ? context.decor(const Color(0xFF00E676))
         : Theme.of(context).colorScheme.primary;
     final inactiveColor = activeColor.withValues(alpha: 0.2);
     const heights = [4.0, 7.0, 10.0, 13.0];
@@ -306,7 +306,7 @@ class SearchErrorBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const errColor = Color(0xFFFF6B6B);
+    final errColor = context.status(const Color(0xFFFF6B6B));
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
@@ -317,7 +317,7 @@ class SearchErrorBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Icon(Icons.cloud_off_rounded, color: errColor, size: 20),
+          Icon(Icons.cloud_off_rounded, color: errColor, size: 20),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -372,9 +372,9 @@ class SearchErrorState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(
+            Icon(
               Icons.cloud_off_rounded,
-              color: Color(0xFFFF6B6B),
+              color: context.status(const Color(0xFFFF6B6B)),
               size: 48,
             ),
             const SizedBox(height: 8),
@@ -1329,7 +1329,7 @@ class SearchResultRow extends StatelessWidget {
     ].join('  ·  ');
 
     final source = '${item['source'] ?? 'qobuz'}'.toLowerCase();
-    final srcTint = sourceColor(source);
+    final srcTint = context.decor(sourceColor(source));
     final ownership = ownershipFromResult(item);
     final isInLibrary = ownership.isInLibrary;
 

@@ -115,10 +115,7 @@ class _PinDialogState extends State<PinDialog> {
             ),
             if (_error case final e?) ...[
               const SizedBox(height: 12),
-              Text(
-                e,
-                style: const TextStyle(color: Tokens.accentRed, fontSize: 12),
-              ),
+              Text(e, style: TextStyle(color: context.danger, fontSize: 12)),
             ],
           ],
         ),
@@ -156,7 +153,7 @@ class TransferDialog extends StatelessWidget {
     return AlertDialog(
       title: _title(
         Icons.phonelink_ring_rounded,
-        Tokens.accentGreen,
+        context.success,
         'Transfers from ${p.macName}',
       ),
       content: SizedBox(
@@ -213,7 +210,7 @@ class TransferDialog extends StatelessWidget {
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: Tokens.accentGreen,
+            backgroundColor: context.success,
             foregroundColor: Tokens.bg,
           ),
           onPressed: p.download,

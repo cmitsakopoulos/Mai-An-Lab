@@ -52,7 +52,7 @@ class FormatBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = formatBadgeColor(label);
+    final color = context.decor(formatBadgeColor(label));
     return Container(
       width: compact ? null : 42,
       height: compact ? null : 21,

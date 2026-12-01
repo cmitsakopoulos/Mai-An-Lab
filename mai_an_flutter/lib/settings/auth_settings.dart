@@ -31,11 +31,13 @@ class _AuthGroupState extends State<AuthGroup> {
   final _slskUser = TextEditingController();
   final _slskPass = TextEditingController();
   final _slskPort = TextEditingController();
+  final _slskVersion = TextEditingController();
   bool _useToken = true;
   bool _slskEnabled = false;
   String _baseSlskUser = '';
   String _baseSlskPass = '';
   String _baseSlskPort = '';
+  String _baseSlskVersion = '';
 
   String _baseUid = '';
   String _baseToken = '';
@@ -71,6 +73,7 @@ class _AuthGroupState extends State<AuthGroup> {
     _slskUser,
     _slskPass,
     _slskPort,
+    _slskVersion,
   ];
 
   void _loadFromConfig() {
@@ -97,12 +100,14 @@ class _AuthGroupState extends State<AuthGroup> {
     _slskPort.text = _baseSlskPort = sk.listenPort > 0
         ? '${sk.listenPort}'
         : '';
+    _slskVersion.text = _baseSlskVersion = '${sk.clientVersion}';
   }
 
   bool get _soulseekDirty =>
       _slskUser.text != _baseSlskUser ||
       _slskPass.text != _baseSlskPass ||
-      _slskPort.text != _baseSlskPort;
+      _slskPort.text != _baseSlskPort ||
+      _slskVersion.text != _baseSlskVersion;
 
   Future<void> _setSoulseek(String key, bool v) async {
     setState(() {
@@ -124,11 +129,23 @@ class _AuthGroupState extends State<AuthGroup> {
       );
       return;
     }
+    final versionText = _slskVersion.text.trim();
+    final version = versionText.isEmpty
+        ? kSoulseekDefaultClientVersion
+        : int.tryParse(versionText);
+    final versionWhy = version == null
+        ? 'The client version must be a number'
+        : soulseekClientVersionProblem(version);
+    if (versionWhy != null) {
+      showSettingsSnack(context, versionWhy);
+      return;
+    }
     final ok = await d.config.update({
       'soulseek': {
         'username': user,
         'password': _slskPass.text,
         'listen_port': port,
+        'client_version': version,
       },
     });
     if (!mounted) return;
@@ -140,6 +157,7 @@ class _AuthGroupState extends State<AuthGroup> {
       _baseSlskUser = _slskUser.text;
       _baseSlskPass = _slskPass.text;
       _baseSlskPort = _slskPort.text;
+      _slskVersion.text = _baseSlskVersion = '$version';
     });
     showSettingsSnack(context, 'Soulseek details updated.');
   }
@@ -219,9 +237,9 @@ class _AuthGroupState extends State<AuthGroup> {
             'share. Uploads stop when you go offline.',
         children: [
           SettingsTile.nav(
-            leading: const SettingsIcon(
+            leading: SettingsIcon(
               Icons.folder_shared_rounded,
-              color: Color(0xFFFFD60A),
+              color: context.decor(const Color(0xFFFFD60A)),
             ),
             title: 'Shared folder',
             subtitle: root,
@@ -375,9 +393,9 @@ class _AuthGroupState extends State<AuthGroup> {
                 ),
               ),
               SettingsTile.action(
-                leading: const SettingsIcon(
+                leading: SettingsIcon(
                   Icons.key_rounded,
-                  color: Tokens.qobuz,
+                  color: context.decor(Tokens.qobuz),
                 ),
                 title: 'Save Qobuz',
                 onTap: _qobuzDirty ? _saveQobuz : null,
@@ -442,9 +460,9 @@ class _AuthGroupState extends State<AuthGroup> {
                 ),
               ),
               SettingsTile.action(
-                leading: const SettingsIcon(
+                leading: SettingsIcon(
                   Icons.key_rounded,
-                  color: Tokens.deezer,
+                  color: context.decor(Tokens.deezer),
                 ),
                 title: 'Save Deezer',
                 onTap: _deezerDirty ? _saveDeezer : null,
@@ -500,13 +518,25 @@ class _AuthGroupState extends State<AuthGroup> {
                           'The port your VPN forwards to this phone. Other '
                           'users connect to you on it.',
                     ),
+                    const SizedBox(height: 14),
+                    ModernTextField(
+                      fieldKey: const ValueKey('soulseek_client_version'),
+                      label: 'Client version',
+                      controller: _slskVersion,
+                      hint: '$kSoulseekDefaultClientVersion',
+                      help:
+                          'The number Mai-An identifies itself with on '
+                          'Soulseek. It must not be another client\'s; '
+                          'change it only if someone reports a clash. '
+                          'Leave empty for the default.',
+                    ),
                   ],
                 ),
               ),
               SettingsTile.action(
-                leading: const SettingsIcon(
+                leading: SettingsIcon(
                   Icons.key_rounded,
-                  color: Color(0xFFFFD60A),
+                  color: context.decor(const Color(0xFFFFD60A)),
                 ),
                 title: 'Save Soulseek',
                 onTap: _soulseekDirty ? _saveSoulseek : null,

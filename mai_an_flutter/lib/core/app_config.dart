@@ -243,10 +243,6 @@ class LibraryTabs {
   /// `pill_style`: how the category pills and rows are coloured.
   final CategoryStyle categoryStyle;
 
-  /// `pill_style = "unified"`: every pill in the accent colour instead of its
-  /// category colour.
-  bool get unified => categoryStyle == CategoryStyle.unified;
-
   static const order = [
     'playlists', 'genres', 'artists', 'albums', 'tracks', //
   ];

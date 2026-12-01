@@ -372,20 +372,23 @@ class _Hub extends StatelessWidget {
   static SettingEntry _entry(SettingsPage p) =>
       kSettingEntries.firstWhere((e) => e.page == p);
 
-  static Color _badgeColor(SettingsPage p, Color accent) => switch (p) {
-    SettingsPage.appearance => Tokens.libArtist,
-    SettingsPage.audio => Tokens.libAlbum,
-    SettingsPage.haptics => Tokens.libGenre,
-    SettingsPage.storage => Tokens.libPlaylist,
-    SettingsPage.metadata => Tokens.libTrack,
-    SettingsPage.companion => const Color(0xFF64D2FF),
-    SettingsPage.account => Tokens.amber,
-    SettingsPage.assistant => accent,
-    SettingsPage.permissions => const Color(0xFF30D158),
-    SettingsPage.database => const Color(0xFFFF453A),
-    SettingsPage.advanced => const Color(0xFF8E8E93),
-    SettingsPage.about => const Color(0xFF636366),
-  };
+  static Color _badgeColor(BuildContext context, SettingsPage p) {
+    final palette = context.palette;
+    return switch (p) {
+      SettingsPage.appearance => palette.artist,
+      SettingsPage.audio => palette.album,
+      SettingsPage.haptics => palette.genre,
+      SettingsPage.storage => palette.playlist,
+      SettingsPage.metadata => palette.track,
+      SettingsPage.companion => palette.decor(const Color(0xFF64D2FF)),
+      SettingsPage.account => palette.warning,
+      SettingsPage.assistant => Theme.of(context).colorScheme.primary,
+      SettingsPage.permissions => palette.success,
+      SettingsPage.database => palette.danger,
+      SettingsPage.advanced => const Color(0xFF8E8E93),
+      SettingsPage.about => const Color(0xFF636366),
+    };
+  }
 
   bool _has(SettingsPage p) =>
       (hasSync || p != SettingsPage.companion) &&
@@ -397,7 +400,6 @@ class _Hub extends StatelessWidget {
     List<SettingEntry> entries, {
     bool searching = false,
   }) {
-    final accent = Theme.of(context).colorScheme.primary;
     return SettingsSection(
       header: label,
       children: [
@@ -405,7 +407,10 @@ class _Hub extends StatelessWidget {
           SettingsAnchor(
             id: searching ? 'search:${e.page.name}' : _anchorOf(e.page),
             child: SettingsTile.nav(
-              leading: SettingsIcon(e.icon, color: _badgeColor(e.page, accent)),
+              leading: SettingsIcon(
+                e.icon,
+                color: _badgeColor(context, e.page),
+              ),
               title: e.title,
               subtitle: searching
                   ? '[${e.category}] ${e.subtitle}'
@@ -424,7 +429,6 @@ class _Hub extends StatelessWidget {
   );
 
   Widget _build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
     final query = search.text.trim().toLowerCase();
     final hPad = Tokens.pagePad(context);
     final children = <Widget>[];
@@ -479,7 +483,7 @@ class _Hub extends StatelessWidget {
                 SettingsTile.nav(
                   leading: SettingsIcon(
                     _entry(r.page).icon,
-                    color: _badgeColor(r.page, accent),
+                    color: _badgeColor(context, r.page),
                   ),
                   title: r.title,
                   subtitle: r.page.title,

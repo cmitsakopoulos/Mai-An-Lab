@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../sources/source_config.dart' show kSoulseekDefaultClientVersion;
 import 'soulseek_models.dart';
 
 /// What Mai-An needs from a Soulseek engine. The real one is the separate
@@ -83,6 +84,7 @@ class EngineSetup {
     this.uploadSlotsWifi = 3,
     this.uploadSlotsCellular = 1,
     this.wishlist = const [],
+    this.clientVersion = kSoulseekDefaultClientVersion,
   });
 
   final List<Map<String, Object?>> shareParts;
@@ -94,6 +96,9 @@ class EngineSetup {
   /// M4: the saved searches the engine runs while online, one per server
   /// interval.
   final List<String> wishlist;
+
+  /// Step 8: the client minor version sent at login.
+  final int clientVersion;
 }
 
 /// One API version 2 event: its type (`upload`, `message`, …) and its JSON

@@ -377,7 +377,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
       1,
     ),
     [
-      for (final (icon, color, title, desc) in _features)
+      for (final (icon, raw, title, desc) in _features)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 5),
           child: Row(
@@ -386,10 +386,10 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
                 width: 32,
                 height: 32,
                 decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
+                  color: context.decor(raw).withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(9),
                 ),
-                child: Icon(icon, color: color, size: 16),
+                child: Icon(icon, color: context.decor(raw), size: 16),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -461,7 +461,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
     return _slide(
       _header(
         Icons.folder_special_rounded,
-        Tokens.accentGreen,
+        context.success,
         'Music Sources',
         'Choose where to index and save music',
         2,
@@ -508,9 +508,9 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
         ]),
         const SizedBox(height: 10),
         _card([
-          const Row(
+          Row(
             children: [
-              Icon(Icons.stream_rounded, color: Tokens.amber, size: 16),
+              Icon(Icons.stream_rounded, color: context.warning, size: 16),
               SizedBox(width: 6),
               Expanded(
                 child: Text(

@@ -186,6 +186,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   /// awake throughout.
   Future<void> startOffload() async {
     final messenger = ScaffoldMessenger.of(context);
+    final danger = context.danger;
     final accent = Theme.of(context).colorScheme.primary;
     final client = m.client;
     final library = widget.library;
@@ -193,7 +194,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       showSnackOn(
         messenger,
         'Connect and pair with your Mac first',
-        color: Tokens.amber,
+        color: context.warning,
       );
       return;
     }
@@ -279,22 +280,18 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           summary =
               'DSP offload stopped: the Mac no longer accepts this phone. '
               'Pair again.';
-          showSnackOn(messenger, summary, color: Tokens.accentRed);
+          showSnackOn(messenger, summary, color: danger);
           await m.unpair();
         } catch (e) {
           if (isNetworkError(e)) {
             summary =
                 'DSP offload stopped: lost connection to the Mac. Progress '
                 'so far was saved.';
-            showSnackOn(messenger, summary, color: Tokens.accentRed);
+            showSnackOn(messenger, summary, color: danger);
           } else {
             debugPrint('DSP offload failed: $e');
             summary = 'DSP offload failed: $e';
-            showSnackOn(
-              messenger,
-              'Offload error: $e',
-              color: Tokens.accentRed,
-            );
+            showSnackOn(messenger, 'Offload error: $e', color: danger);
           }
         } finally {
           // Always finish: an unfinished notifier keeps the native task
@@ -327,9 +324,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     final bundles = widget.bundles;
     final client = m.client;
     final messenger = ScaffoldMessenger.of(context);
+    final danger = context.danger;
     if (bundles == null || _uploading) return;
     if (client == null || !m.isConnected) {
-      showSnackOn(messenger, 'Connect to Mac first', color: Tokens.amber);
+      showSnackOn(messenger, 'Connect to Mac first', color: context.warning);
       return;
     }
     _uploading = true;
@@ -362,7 +360,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           }
         } catch (e) {
           summary = 'Backup upload failed: $e';
-          showSnackOn(messenger, 'Backup failed: $e', color: Tokens.accentRed);
+          showSnackOn(messenger, 'Backup failed: $e', color: danger);
         } finally {
           notifier.finish(summary);
         }
@@ -449,7 +447,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       // Offline · Inactive
     } else if (connected) {
       linked = true;
-      dot = Tokens.accentGreen;
+      dot = context.success;
       final s = m.discoveredServer;
       final name = '${s?['name'] ?? 'Mac Companion'}';
       final ip = '${s?['ip'] ?? ''}';
@@ -462,7 +460,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             'v$kFeaturesVersion: update both';
       }
     } else if (m.isSearching) {
-      dot = Tokens.amber;
+      dot = context.warning;
       final err = m.lastError;
       status = err.isNotEmpty
           ? '$err · searching…'
@@ -517,9 +515,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         ),
         if (linked)
           SettingsTile.action(
-            leading: const SettingsIcon(
+            leading: SettingsIcon(
               Icons.link_off_rounded,
-              color: Tokens.accentRed,
+              color: context.danger,
             ),
             title: 'Unpair Device',
             destructive: true,
@@ -563,7 +561,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             child: SelectableText(
               _diag,
               style: SettingsStyle.subtitle.copyWith(
-                color: _diagOk ? Tokens.accentGreen : Tokens.dim,
+                color: _diagOk ? context.success : Tokens.dim,
               ),
             ),
           ),
@@ -577,9 +575,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           'Send to your Mac.',
       children: [
         SettingsTile.action(
-          leading: const SettingsIcon(
+          leading: SettingsIcon(
             Icons.download_for_offline_rounded,
-            color: Tokens.accentGreen,
+            color: context.success,
           ),
           title: _pending > 0
               ? 'Download ($_pending) from Mac'
@@ -615,10 +613,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         children: [
           SettingsTile.action(
             key: const ValueKey('offload'),
-            leading: const SettingsIcon(
-              Icons.bolt_rounded,
-              color: Tokens.amber,
-            ),
+            leading: SettingsIcon(Icons.bolt_rounded, color: context.warning),
             title: 'Offload to Mac',
             subtitle: _dspText,
             // Never while one runs (a second would race it), nor once the
@@ -702,7 +697,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                             vertical: 2,
                           ),
                           decoration: BoxDecoration(
-                            color: Tokens.accent,
+                            color: Theme.of(context).colorScheme.primary,
                             borderRadius: BorderRadius.circular(99),
                           ),
                           child: Text(
@@ -843,7 +838,7 @@ class _ReportDialogState extends State<_ReportDialog> {
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: Tokens.accent,
+            backgroundColor: Theme.of(context).colorScheme.primary,
             foregroundColor: Tokens.bg,
           ),
           onPressed: _text.text.trim().isEmpty

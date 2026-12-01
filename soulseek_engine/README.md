@@ -5,7 +5,7 @@ A UI-less Android app (`com.maian.soulseek_engine`) that runs Soulseek for Mai-A
 - Contract with Mai-An: [`mai_an_flutter/docs/SOULSEEK_ENGINE_CONTRACT.md`](../mai_an_flutter/docs/SOULSEEK_ENGINE_CONTRACT.md)
 - Plan and reasons: [`mai_an_flutter/docs/SOULSEEK_INVESTIGATION.md`](../mai_an_flutter/docs/SOULSEEK_INVESTIGATION.md)
 
-Built on [Soulseek.NET](https://github.com/jpdillingham/Soulseek.NET) (GPL-3.0), so the engine is GPL-3.0 as well.
+Built on [Soulseek.NET](https://github.com/jpdillingham/Soulseek.NET), used unmodified. Soulseek.NET is GPL-3.0 with Additional Terms under its Section 7, so the engine is under the same licence: the full text, Additional Terms included, is in [`LICENSE`](LICENSE) and ships inside the APK as `assets/LICENSE`. This engine is not maintained by, endorsed by, or affiliated with the Soulseek.NET project or its author(s).
 
 ## What's where
 

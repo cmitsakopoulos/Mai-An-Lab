@@ -97,7 +97,7 @@ Transfer update (`onTransfer`):
 
 `state` is one of `requested`, `queuedRemotely`, `transferring`, `completed`, `failed`, `cancelled`. Set `localPath` on `completed`, and `message` on `failed`.
 
-`onEnded` reasons: `network`, `kicked`, `drained`. Mai-An adds `died` itself when the binder dies.
+`onEnded` reasons: `network`, `kicked`, `drained`, `shares` (the share was emptied while on the official network, which requires sharing). Mai-An adds `died` itself when the binder dies; it shows an unknown reason's message as an engine stop.
 
 ## 6. API version 2: general calls and events
 
@@ -117,6 +117,7 @@ void onEvent(String type, String json);         // ISoulseekEngineCallback (onew
 |---|---|---|
 | `methods` | none | `{"methods": [...]}`: every method this engine answers, so Mai-An can tell a missing feature from a broken one. |
 | `setShares` | `{"part", "parts", "root", "files": [{"virtualPath", "path", "size", "length"?, "bitRate"?, "sampleRate"?, "bitDepth"?}]}` | `{}` for each part but the last; `{"files": n}` when the last commits the list. Sent before `connect`, part 0 first (with the share folder as `root`). One bad entry or a part out of order fails the whole list, so a half-listed share never goes live. Every `virtualPath` is `@@maian\…` with at least one folder; every `path` must be inside `root`. At most 100,000 files. Kept in memory only. |
+| `setClientVersion` | `{"version": n}` | `{}`, or an error when `n` is taken by another client (100, 760–7699999, 9999) or outside 1–2147483647. The client minor version sent at the next login (Soulseek.NET licence, Additional Terms 5). Default 20261201. Mai-An sends it before every login and stops if it's refused. |
 | `setUploadLimits` | `{"wifi": 1–10, "cellular": 1–10}` | `{}`. Uploads at once; the engine picks by what carries the VPN. No speed cap. |
 | `storageAccess` | none | `{"granted": bool}`: may the engine read the shared files? When not, Mai-An opens the engine's `PermissionActivity` (Android's prompt) and doesn't log in. |
 | `cancelUpload` | `{"id"}` | `{}`. Stops sending that file. |

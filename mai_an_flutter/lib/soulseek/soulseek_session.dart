@@ -338,6 +338,7 @@ class SoulseekSession extends ChangeNotifier {
       uploadSlotsWifi: setupNow.uploadSlotsWifi,
       uploadSlotsCellular: setupNow.uploadSlotsCellular,
       wishlist: chat.store.wishlist,
+      clientVersion: cfg.clientVersion,
     );
 
     try {

@@ -22,11 +22,11 @@ namespace MaiAn.SoulseekEngine;
 sealed partial class Session
 {
     /// <summary>
-    /// The minor version Soulseek.NET reports at login. The network asks
-    /// every client for its own; register one before M4 (the official
-    /// server is refused until then, see <see cref="ServerConfig"/>).
+    /// The minor version Soulseek.NET reports at login. Unique to Mai-An
+    /// (Soulseek.NET's Additional Terms 5); Mai-An may change it with
+    /// <c>setClientVersion</c>, so a clash can be fixed without a new engine.
     /// </summary>
-    const int ClientMinorVersion = 7601;
+    int _clientVersion = ServerConfig.DefaultClientVersion;
 
     /// <summary>Byte progress goes to Mai-An at most this often per download.</summary>
     static readonly TimeSpan ProgressEvery = TimeSpan.FromMilliseconds(250);
@@ -138,7 +138,7 @@ sealed partial class Session
         int epoch;
         lock (_lock) epoch = _epoch;
 
-        if (ShareProblem() is string shareWhy) return shareWhy;
+        if (ShareProblem(host) is string shareWhy) return shareWhy;
         if (_enterForeground() is string fgWhy) return fgWhy;
 
         var isName = !IPAddress.TryParse(host, out var serverIp);
@@ -216,7 +216,9 @@ sealed partial class Session
             enqueueDownload: EnqueueUpload,
             placeInQueueResolver: ResolvePlaceInQueue);
 
-        var client = new SoulseekClient(ClientMinorVersion, options);
+        int clientVersion;
+        lock (_lock) clientVersion = _clientVersion;
+        var client = new SoulseekClient(clientVersion, options);
         client.Disconnected += OnClientDisconnected;
         client.KickedFromServer += OnKicked;
         client.DiagnosticGenerated += OnDiagnostic;

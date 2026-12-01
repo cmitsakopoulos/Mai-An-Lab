@@ -121,7 +121,10 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
             label: sourceDisplayName(src),
             subtitle: ctrl.sourceStatus(src).text,
             dimmed: !ctrl.sourceStatus(src).ready,
-            leading: _SourceDot(color: sourceColor(src), size: 10),
+            leading: _SourceDot(
+              color: context.decor(sourceColor(src)),
+              size: 10,
+            ),
           ),
       ],
     );
@@ -133,7 +136,7 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
   @override
   Widget build(BuildContext context) {
     final src = widget.ctrl.selectedSource;
-    final color = sourceColor(src);
+    final color = context.decor(sourceColor(src));
     return Semantics(
       button: true,
       label: 'Search source: ${sourceDisplayName(src)}',
@@ -141,60 +144,70 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
         message: 'Change source',
         child: GestureDetector(
           onTap: _pick,
+          // The same frosted glass as the search bar, tinted with the
+          // source's colour; it grows and shrinks to fit the name.
           child: TweenAnimationBuilder<Color?>(
             tween: ColorTween(end: color),
             duration: Tokens.motionBase,
-            builder: (context, c, child) => AnimatedContainer(
-              duration: Tokens.motionFast,
-              height: 34,
-              padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
-              decoration: BoxDecoration(
-                color: c!.withValues(alpha: _open ? 0.24 : 0.14),
-                borderRadius: BorderRadius.circular(Tokens.radiusPill),
-                border: Border.all(color: c.withValues(alpha: 0.45)),
+            builder: (context, c, child) => GlassSurface(
+              key: const ValueKey('source-chip-glass'),
+              radius: 999,
+              elevated: false,
+              tintColor: Color.alphaBlend(
+                c!.withValues(alpha: _open ? 0.26 : 0.16),
+                Tokens.surface,
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _SourceDot(color: c, size: 8),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: AnimatedSwitcher(
+              borderColor: c.withValues(alpha: _open ? 0.65 : 0.4),
+              padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
+              child: SizedBox(
+                height: 36,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    _SourceDot(color: c, size: 8),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: AnimatedSize(
+                        duration: Tokens.motionBase,
+                        curve: Tokens.curveIn,
+                        alignment: Alignment.centerLeft,
+                        child: AnimatedSwitcher(
+                          duration: Tokens.motionBase,
+                          layoutBuilder: (current, previous) => Stack(
+                            alignment: Alignment.centerLeft,
+                            children: [...previous, ?current],
+                          ),
+                          child: Text(
+                            sourceDisplayName(src),
+                            key: ValueKey(src),
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: c,
+                              fontSize: 14,
+                              height: 1.0,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    AnimatedRotation(
+                      turns: _open ? 0.5 : 0,
                       duration: Tokens.motionBase,
-                      transitionBuilder: (child, a) => FadeTransition(
-                        opacity: a,
-                        child: SizeTransition(
-                          sizeFactor: a,
-                          axis: Axis.horizontal,
-                          axisAlignment: -1,
-                          child: child,
-                        ),
-                      ),
-                      child: Text(
-                        sourceDisplayName(src),
-                        key: ValueKey(src),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: c,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      curve: Tokens.curveIn,
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: c,
+                        size: 18,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 2),
-                  AnimatedRotation(
-                    turns: _open ? 0.5 : 0,
-                    duration: Tokens.motionBase,
-                    curve: Tokens.curveIn,
-                    child: Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      color: c,
-                      size: 18,
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -854,41 +867,37 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
               scale: Tween(begin: 0.85, end: 1.0).animate(curved),
               child: Material(
                 color: Colors.transparent,
-                child: Container(
+                // Frosted like the app's other floating chrome.
+                child: GlassSurface(
+                  key: const ValueKey('anchored-menu-glass'),
+                  radius: 18,
                   padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: Tokens.surface2,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Tokens.glassBorder),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x88000000),
-                        blurRadius: 24,
-                        offset: Offset(0, 10),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (final (i, item) in items.indexed)
-                        _StaggeredItem(
-                          animation: CurvedAnimation(
-                            parent: animation,
-                            curve: Interval(
-                              0.1 + 0.4 * i / math.max(1, n),
-                              math.min(1, 0.6 + 0.4 * i / math.max(1, n)),
-                              curve: Tokens.curveIn,
+                  // Ink from the rows has to paint above the glass fill.
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final (i, item) in items.indexed)
+                          _StaggeredItem(
+                            animation: CurvedAnimation(
+                              parent: animation,
+                              curve: Interval(
+                                0.1 + 0.4 * i / math.max(1, n),
+                                math.min(1, 0.6 + 0.4 * i / math.max(1, n)),
+                                curve: Tokens.curveIn,
+                              ),
+                            ),
+                            child: _MenuRow(
+                              item: item,
+                              selected: item.value == selected,
+                              accent: accent,
+                              onTap: () =>
+                                  Navigator.of(context).pop(item.value),
                             ),
                           ),
-                          child: _MenuRow(
-                            item: item,
-                            selected: item.value == selected,
-                            accent: accent,
-                            onTap: () => Navigator.of(context).pop(item.value),
-                          ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

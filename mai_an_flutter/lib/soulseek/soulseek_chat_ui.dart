@@ -141,7 +141,7 @@ class _Badge extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
     decoration: BoxDecoration(
-      color: _yellow,
+      color: context.decor(_yellow),
       borderRadius: BorderRadius.circular(10),
     ),
     child: Text(
@@ -338,7 +338,7 @@ class _ComposerState extends State<_Composer> {
             ),
             IconButton(
               icon: const Icon(Icons.send_rounded),
-              color: _yellow,
+              color: context.decor(_yellow),
               tooltip: 'Send',
               onPressed: widget.enabled && !_sending
                   ? () => unawaited(_send())
@@ -582,7 +582,9 @@ class _Bubble extends StatelessWidget {
           margin: const EdgeInsets.symmetric(vertical: 3),
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
           decoration: BoxDecoration(
-            color: mine ? _yellow.withValues(alpha: 0.18) : Tokens.surface2,
+            color: mine
+                ? context.decor(_yellow).withValues(alpha: 0.18)
+                : Tokens.surface2,
             borderRadius: BorderRadius.circular(14),
           ),
           child: Column(
@@ -701,14 +703,14 @@ class _RoomsPageState extends State<SoulseekRoomsPage> {
                     if (joined != null)
                       ListTile(
                         contentPadding: EdgeInsets.zero,
-                        leading: const Icon(
+                        leading: Icon(
                           Icons.forum_rounded,
-                          color: _yellow,
+                          color: context.decor(_yellow),
                         ),
                         title: Text(
                           joined,
-                          style: const TextStyle(
-                            color: _yellow,
+                          style: TextStyle(
+                            color: context.decor(_yellow),
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -734,7 +736,7 @@ class _RoomsPageState extends State<SoulseekRoomsPage> {
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         child: Text(
                           why,
-                          style: const TextStyle(color: Tokens.accentRed),
+                          style: TextStyle(color: context.danger),
                         ),
                       ),
                     for (final r in rooms)
@@ -854,8 +856,8 @@ class _RoomPageState extends State<SoulseekRoomPage> {
                             ),
                             TextSpan(
                               text: '${l.username}  ',
-                              style: const TextStyle(
-                                color: _yellow,
+                              style: TextStyle(
+                                color: context.decor(_yellow),
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -949,7 +951,7 @@ class _WishlistPageState extends State<SoulseekWishlistPage> {
                   IconButton(
                     icon: const Icon(Icons.add_rounded),
                     tooltip: 'Add to wishlist',
-                    color: _yellow,
+                    color: context.decor(_yellow),
                     onPressed: () => unawaited(_add()),
                   ),
                 ],
@@ -1105,11 +1107,11 @@ class _FilesPageState extends State<SoulseekFilesPage> {
       child: ListView(
         padding: _listPad(context),
         children: [
-          if (_loading) const LinearProgressIndicator(color: _yellow),
+          if (_loading) LinearProgressIndicator(color: context.decor(_yellow)),
           if (_error case final why?)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(why, style: const TextStyle(color: Tokens.accentRed)),
+              child: Text(why, style: TextStyle(color: context.danger)),
             ),
           if (!_loading && _error == null && keys.isEmpty)
             Text(
@@ -1149,7 +1151,7 @@ class _FilesPageState extends State<SoulseekFilesPage> {
         ),
         trailing: IconButton(
           icon: const Icon(Icons.download_rounded),
-          color: _yellow,
+          color: context.decor(_yellow),
           tooltip: 'Download folder',
           onPressed: () => unawaited(_download(user, files)),
         ),
@@ -1258,7 +1260,7 @@ class _UserSheetState extends State<_UserSheet> {
         children: [
           Row(
             children: [
-              const Icon(Icons.person_rounded, color: _yellow),
+              Icon(Icons.person_rounded, color: context.decor(_yellow)),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
@@ -1271,15 +1273,18 @@ class _UserSheetState extends State<_UserSheet> {
                 ),
               ),
               if (i?.privileged ?? false)
-                const Tooltip(
+                Tooltip(
                   message: 'Privileged',
-                  child: Icon(Icons.workspace_premium_rounded, color: _yellow),
+                  child: Icon(
+                    Icons.workspace_premium_rounded,
+                    color: context.decor(_yellow),
+                  ),
                 ),
             ],
           ),
           const SizedBox(height: 8),
           if (i == null && _error == null)
-            const LinearProgressIndicator(color: _yellow),
+            LinearProgressIndicator(color: context.decor(_yellow)),
           if (_error case final why?)
             Text(why, style: const TextStyle(color: Tokens.dim, fontSize: 13)),
           if (i != null) ...[
@@ -1290,7 +1295,7 @@ class _UserSheetState extends State<_UserSheet> {
                 _ => 'Offline',
               },
               style: TextStyle(
-                color: i.presence == 'online' ? Tokens.accentGreen : Tokens.dim,
+                color: i.presence == 'online' ? context.success : Tokens.dim,
                 fontWeight: FontWeight.w600,
               ),
             ),

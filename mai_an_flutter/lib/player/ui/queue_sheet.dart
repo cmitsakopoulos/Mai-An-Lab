@@ -419,7 +419,7 @@ class _QueueRow extends StatelessWidget {
                 ),
               IconButton(
                 icon: const Icon(Icons.remove_circle_outline_rounded),
-                color: Tokens.accentRed,
+                color: context.danger,
                 iconSize: 16,
                 onPressed: () => player.removeRow(row),
               ),

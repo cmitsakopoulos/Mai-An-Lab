@@ -280,10 +280,8 @@ class SearchTabController extends ChangeNotifier {
         SoulseekPhase.online => (text: 'Online', ready: true),
         SoulseekPhase.connecting => (text: 'Connecting…', ready: true),
         SoulseekPhase.draining => (text: 'Finishing downloads', ready: true),
-        SoulseekPhase.offline => (
-          text: 'Offline · connects when you search',
-          ready: true,
-        ),
+        // Offline is the normal resting state; say it like the others.
+        SoulseekPhase.offline => (text: 'Ready', ready: true),
       };
     }
     return configuredSourcesFor(sourceConfig).contains(source)

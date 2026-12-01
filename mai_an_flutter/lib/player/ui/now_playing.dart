@@ -509,18 +509,18 @@ class _DynamismBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
-        color: Tokens.amber.withValues(alpha: 0.08),
+        color: context.warning.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.flash_on_rounded, color: Tokens.amber, size: 14),
+          Icon(Icons.flash_on_rounded, color: context.warning, size: 14),
           const SizedBox(width: 6),
-          const Text(
+          Text(
             'DYNAMISM ACTIVE',
             style: TextStyle(
-              color: Tokens.amber,
+              color: context.warning,
               fontSize: 10,
               fontWeight: FontWeight.w700,
             ),
@@ -529,7 +529,7 @@ class _DynamismBadge extends StatelessWidget {
           Text(
             '|',
             style: TextStyle(
-              color: Tokens.amber.withValues(alpha: 0.2),
+              color: context.warning.withValues(alpha: 0.2),
               fontSize: 10,
             ),
           ),
@@ -619,8 +619,8 @@ class _AutoPlayButton extends StatelessWidget {
                     child: Container(
                       width: 7,
                       height: 7,
-                      decoration: const BoxDecoration(
-                        color: Tokens.amber,
+                      decoration: BoxDecoration(
+                        color: context.warning,
                         shape: BoxShape.circle,
                       ),
                     ),
@@ -702,8 +702,8 @@ void _showAutoPlaySheet(
                           : '$missing missing',
                       style: TextStyle(
                         color: missing == 0 && total > 0
-                            ? Tokens.accentGreen
-                            : Tokens.amber,
+                            ? context.success
+                            : context.warning,
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                       ),
@@ -716,9 +716,7 @@ void _showAutoPlaySheet(
                   child: LinearProgressIndicator(
                     value: analysis.running ? analysis.progress : ratio,
                     minHeight: 5,
-                    color: missing == 0 && total > 0
-                        ? Tokens.accentGreen
-                        : accent,
+                    color: missing == 0 && total > 0 ? context.success : accent,
                     backgroundColor: Tokens.surface2,
                   ),
                 ),
@@ -740,9 +738,9 @@ void _showAutoPlaySheet(
                       icon: const Icon(Icons.close_rounded, size: 17),
                       label: const Text('Cancel Analysis'),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: Tokens.accentRed,
+                        foregroundColor: context.danger,
                         side: BorderSide(
-                          color: Tokens.accentRed.withValues(alpha: 0.45),
+                          color: context.danger.withValues(alpha: 0.45),
                         ),
                       ),
                       onPressed: analysis.cancel,

@@ -42,8 +42,8 @@ static class ServerConfig
             why = $"This Soulseek engine's server setting \"{raw}\" isn't host:port.";
             return null;
         }
-        var host = raw[..colon].Trim().TrimEnd('.').ToLowerInvariant();
-        if (!OfficialAllowed && Official.Any(o => host == o || host.EndsWith("." + o)))
+        var host = Normalize(raw[..colon]);
+        if (!OfficialAllowed && IsOfficial(host))
         {
             why = "This Soulseek engine isn't allowed on the official network yet. " +
                   "It only talks to a test server until Mai-An is a full client.";
@@ -51,4 +51,47 @@ static class ServerConfig
         }
         return (host, port);
     }
+
+    /// <summary>
+    /// The client minor version sent at login when Mai-An doesn't set one.
+    /// Soulseek.NET's licence (Additional Terms 5) requires a number no
+    /// other client uses; this one was checked on 2026-12-01 against the
+    /// protocol doc and Soulseek.NET's reserved ranges.
+    /// </summary>
+    public const int DefaultClientVersion = 20_261_201;
+
+    /// <summary>
+    /// Why <paramref name="version"/> can't be our client version (taken
+    /// by another client, or not a valid number), or null.
+    /// </summary>
+    public static string? ClientVersionProblem(long version)
+    {
+        if (version is < 1 or > int.MaxValue)
+            return $"The client version must be a whole number from 1 to {int.MaxValue}.";
+        // Soulseek.NET (major 170) minors in use: legacy clients, slskd's
+        // reserved range, and the experimental number.
+        if (version == 100 || version is >= 760 and <= 7_699_999 || version == 9999)
+            return $"Client version {version} belongs to another Soulseek client. Choose another.";
+        return null;
+    }
+
+    static string Normalize(string host) => host.Trim().TrimEnd('.').ToLowerInvariant();
+
+    /// <summary>Is <paramref name="host"/> one of the official servers?</summary>
+    public static bool IsOfficial(string host)
+    {
+        var h = Normalize(host);
+        return Official.Any(o => h == o || h.EndsWith("." + o));
+    }
+
+    /// <summary>
+    /// The official network requires every client to share (decision Q1),
+    /// so the engine refuses it with nothing shared. Null when allowed,
+    /// else the reason Mai-An shows. Test servers don't require it.
+    /// </summary>
+    public static string? ShareRequirement(string host, int sharedFiles) =>
+        IsOfficial(host) && sharedFiles <= 0
+            ? "The Soulseek network requires you to share music. Put some tracks in " +
+              "Music/Soulseek Share, then Rescan in Settings → Account → Soulseek sharing."
+            : null;
 }

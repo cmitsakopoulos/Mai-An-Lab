@@ -16,6 +16,9 @@ import 'support/fake_soulseek_platform.dart';
 /// SoulseekEngineLink.kt, scripted: records calls, answers like the engine.
 class FakeWire implements EngineWire {
   final calls = <String>[];
+
+  /// The `soulseekEngineCall` methods, in order, with their JSON args.
+  final engineCalls = <(String, String?)>[];
   final args = <String, Map<String, Object?>?>{};
   final eventsCtl = StreamController<Map<String, Object?>>.broadcast();
   int version = NativeSoulseekEngine.apiVersion;
@@ -41,7 +44,8 @@ class FakeWire implements EngineWire {
       case 'soulseekEngineConnect':
         return loginError;
       case 'soulseekEngineCall':
-        return callReplies[a!['method']] ?? '{}';
+        engineCalls.add((a!['method']! as String, a['args'] as String?));
+        return callReplies[a['method']] ?? '{}';
     }
     return null;
   }
@@ -82,10 +86,16 @@ void main() {
     await connect();
     expect(wire.calls, [
       'soulseekEngineBind',
+      'soulseekEngineCall', // setClientVersion
       'soulseekEngineCall', // setUploadLimits
       'soulseekEngineCall', // setWishlist
       'soulseekEngineConnect',
     ]);
+    // The default identity, unique to Mai-An (licence term 5).
+    expect(wire.engineCalls.first, (
+      'setClientVersion',
+      '{"version":$kSoulseekDefaultClientVersion}',
+    ));
     expect(wire.args['soulseekEngineConnect'], {
       'username': 'me',
       'password': 'secret',
@@ -258,6 +268,23 @@ void main() {
     },
   );
 
+  test('setup: a refused client version stops the login', () async {
+    wire.callReplies['setClientVersion'] =
+        '{"error":"Client version 760 belongs to another Soulseek client."}';
+    await expectLater(
+      engine.connect(
+        username: 'me',
+        password: 'secret',
+        listenPort: 50300,
+        networkId: '100',
+        setup: const EngineSetup(clientVersion: 760),
+      ),
+      throwsA(isA<SoulseekEngineException>()),
+    );
+    expect(wire.engineCalls.single.$2, '{"version":760}');
+    expect(wire.calls, isNot(contains('soulseekEngineConnect')));
+  });
+
   test('setup: shares, then limits, then the login', () async {
     final part = {
       'part': 0,
@@ -282,6 +309,7 @@ void main() {
     expect(wire.calls, [
       'soulseekEngineBind',
       'soulseekEngineCall', // setShares
+      'soulseekEngineCall', // setClientVersion
       'soulseekEngineCall', // setUploadLimits
       'soulseekEngineCall', // setWishlist
       'soulseekEngineCall', // storageAccess
@@ -417,4 +445,36 @@ void main() {
       expect(wire.calls.last, 'soulseekEngineUnbind');
     },
   );
+
+  group('client version (step 8)', () {
+    test('taken or invalid numbers are refused; the default is free', () {
+      expect(
+        soulseekClientVersionProblem(kSoulseekDefaultClientVersion),
+        isNull,
+      );
+      for (final v in [0, -1, 100, 760, 7601, 52031, 7699999, 9999]) {
+        expect(soulseekClientVersionProblem(v), isNotNull, reason: '$v');
+      }
+      for (final v in [1, 759, 7700000]) {
+        expect(soulseekClientVersionProblem(v), isNull, reason: '$v');
+      }
+    });
+
+    test('config: missing or taken falls back to the default', () {
+      expect(
+        SoulseekConfig.fromToml(const {}).clientVersion,
+        kSoulseekDefaultClientVersion,
+      );
+      expect(
+        SoulseekConfig.fromToml(const {'client_version': 760}).clientVersion,
+        kSoulseekDefaultClientVersion,
+      );
+      expect(
+        SoulseekConfig.fromToml(const {
+          'client_version': 7700001,
+        }).clientVersion,
+        7700001,
+      );
+    });
+  });
 }

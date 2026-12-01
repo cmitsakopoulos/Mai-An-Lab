@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text;
 
 namespace MaiAn.SoulseekEngine;
@@ -30,10 +31,20 @@ sealed partial class Session
             ["setUploadLimits"] = SetUploadLimits,
             ["cancelUpload"] = CancelUpload,
             ["storageAccess"] = StorageAccess,
+            // Step 8: the client version sent at the next login.
+            ["setClientVersion"] = SetClientVersion,
         };
         // M4: chat, rooms, wishlist, privileges, user info, browse.
         foreach (var (name, handler) in ChatCalls) table.Add(name, handler);
         return table;
+    }
+
+    string SetClientVersion(JsonElement args)
+    {
+        var v = Calls.Num(args, "version", long.MinValue, long.MaxValue);
+        if (ServerConfig.ClientVersionProblem(v) is string why) throw new CallException(why);
+        lock (_lock) _clientVersion = (int)v;
+        return Calls.Ok;
     }
 
     /// <summary>One <c>call</c> from Mai-An. Never throws.</summary>

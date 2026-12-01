@@ -61,6 +61,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Soulseek.NET's Additional Terms 2(d): the full licence goes with
+         every copy of the engine (assets/LICENSE in the APK). -->
+    <AndroidAsset Include="LICENSE" Link="LICENSE" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- What trimming must keep (Soulseek.NET's dynamic binding): see the file. -->
     <TrimmerRootDescriptor Include="Trimming.xml" />
   </ItemGroup>

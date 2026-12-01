@@ -165,6 +165,7 @@ class SettingsTile extends StatelessWidget {
     this.onTap,
     this.enabled = true,
     this.titleColor,
+    this.destructive = false,
   });
 
   /// A switch; the whole row toggles it. [switchKey] keys the switch
@@ -221,7 +222,7 @@ class SettingsTile extends StatelessWidget {
     leading: leading,
     onTap: onTap,
     enabled: onTap != null,
-    titleColor: destructive ? Tokens.accentRed : null,
+    destructive: destructive,
   );
 
   final String title;
@@ -234,12 +235,16 @@ class SettingsTile extends StatelessWidget {
   /// Null: the text colour; [SettingsTile.action] uses the accent.
   final Color? titleColor;
 
+  /// Title in the theme's danger red (wins over [titleColor]).
+  final bool destructive;
+
   @override
   Widget build(BuildContext context) {
     final isAction = trailing == null && onTap != null;
-    final color =
-        titleColor ??
-        (isAction ? Theme.of(context).colorScheme.primary : Tokens.text);
+    final color = destructive
+        ? context.danger
+        : titleColor ??
+              (isAction ? Theme.of(context).colorScheme.primary : Tokens.text);
     final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: SettingsStyle.minRowHeight),
       child: Padding(

@@ -144,10 +144,10 @@ class _FolderBrowserState extends State<_FolderBrowser> {
       );
       if (_denied) {
         rows.add(
-          const Text(
+          Text(
             'Permission denied',
             style: TextStyle(
-              color: Color(0xFFFF5555),
+              color: context.status(const Color(0xFFFF5555)),
               fontSize: 12,
               fontStyle: FontStyle.italic,
             ),
@@ -393,10 +393,10 @@ class _BundleBrowserState extends State<_BundleBrowser> {
       }
       if (_denied) {
         rows.add(
-          const Text(
+          Text(
             'Permission denied',
             style: TextStyle(
-              color: Color(0xFFFF5555),
+              color: context.status(const Color(0xFFFF5555)),
               fontSize: 12,
               fontStyle: FontStyle.italic,
             ),

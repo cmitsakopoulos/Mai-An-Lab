@@ -21,13 +21,14 @@ Color sourceColor(String source) => switch (source.toLowerCase()) {
 };
 
 /// `STATE_VISUALS`: one row per state.
-(IconData, Color) _stateVisual(JobState s, Color cyan) => switch (s) {
-  JobState.queued => (Icons.schedule_rounded, Tokens.dim),
-  JobState.downloading => (Icons.arrow_circle_down_rounded, cyan),
-  JobState.done => (Icons.check_circle_rounded, Tokens.accentGreen),
-  JobState.failed => (Icons.error_rounded, Tokens.accentRed),
-  JobState.cancelled => (Icons.remove_circle_rounded, Tokens.dim),
-};
+(IconData, Color) _stateVisual(BuildContext context, JobState s, Color cyan) =>
+    switch (s) {
+      JobState.queued => (Icons.schedule_rounded, Tokens.dim),
+      JobState.downloading => (Icons.arrow_circle_down_rounded, cyan),
+      JobState.done => (Icons.check_circle_rounded, context.success),
+      JobState.failed => (Icons.error_rounded, context.danger),
+      JobState.cancelled => (Icons.remove_circle_rounded, Tokens.dim),
+    };
 
 double? _fraction(double pct) => pct >= 0 ? pct / 100 : null;
 
@@ -290,9 +291,9 @@ class _JobRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final cyan = Theme.of(context).colorScheme.primary;
     final state = job.state;
-    final (icon, tint) = _stateVisual(state, cyan);
+    final (icon, tint) = _stateVisual(context, state, cyan);
     final downloading = state == JobState.downloading;
-    final accent = sourceColor(job.source);
+    final accent = context.decor(sourceColor(job.source));
     final thumb = Container(
       width: 44,
       height: 44,

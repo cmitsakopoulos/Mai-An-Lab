@@ -240,8 +240,11 @@ const kSettingRows = [
   SettingRow(
     SettingsPage.appearance,
     'appearance.category_colors',
-    'Category Colors',
-    ['category', 'colour', 'color', 'artist', 'album', 'genre'],
+    'Color Style',
+    [
+      'category', 'colour', 'color', 'artist', 'album', 'genre', //
+      'harmonised', 'harmonized', 'multi', 'palette',
+    ],
   ),
   SettingRow(SettingsPage.appearance, 'appearance.startup', 'Startup Page', [
     'startup',

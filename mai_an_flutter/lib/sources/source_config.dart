@@ -114,6 +114,24 @@ class DeezerConfig {
   int get hashCode => Object.hash(arl, quality, lowerQualityIfNotAvailable);
 }
 
+/// The Soulseek client minor version Mai-An logs in with. Soulseek.NET's
+/// licence (Additional Terms 5) requires a number no other client uses;
+/// this one was checked on 2026-12-01. Changeable in Settings in case a
+/// clash is reported.
+const kSoulseekDefaultClientVersion = 20261201;
+
+/// Why [v] can't be Mai-An's Soulseek client version, or null. Mirrors the
+/// engine's `ServerConfig.ClientVersionProblem`.
+String? soulseekClientVersionProblem(int v) {
+  if (v < 1 || v > 2147483647) {
+    return 'The client version must be a number from 1 to 2147483647';
+  }
+  if (v == 100 || (v >= 760 && v <= 7699999) || v == 9999) {
+    return 'Client version $v belongs to another Soulseek client';
+  }
+  return null;
+}
+
 /// `[soulseek]` section: the on-phone Soulseek engine
 /// (docs/SOULSEEK_INVESTIGATION.md). Off until the user turns it on.
 class SoulseekConfig {
@@ -125,6 +143,7 @@ class SoulseekConfig {
     this.shareFolder = '',
     this.uploadSlotsWifi = 3,
     this.uploadSlotsCellular = 1,
+    this.clientVersion = kSoulseekDefaultClientVersion,
   });
 
   final bool enabled;
@@ -140,6 +159,10 @@ class SoulseekConfig {
   /// Uploads at once (Q2), 1 to 10.
   final int uploadSlotsWifi;
   final int uploadSlotsCellular;
+
+  /// The client minor version sent at login (see
+  /// [kSoulseekDefaultClientVersion]).
+  final int clientVersion;
 
   bool get hasCredentials => username.trim().isNotEmpty && password.isNotEmpty;
 
@@ -160,7 +183,15 @@ class SoulseekConfig {
       shareFolder: _asStr(m['share_folder'], ''),
       uploadSlotsWifi: _asInt(m['upload_slots_wifi'], 3).clamp(1, 10),
       uploadSlotsCellular: _asInt(m['upload_slots_cellular'], 1).clamp(1, 10),
+      clientVersion: _clientVersion(m['client_version']),
     );
+  }
+
+  static int _clientVersion(Object? raw) {
+    final v = _asInt(raw, kSoulseekDefaultClientVersion);
+    return soulseekClientVersionProblem(v) == null
+        ? v
+        : kSoulseekDefaultClientVersion;
   }
 
   @override
@@ -172,7 +203,8 @@ class SoulseekConfig {
       other.listenPort == listenPort &&
       other.shareFolder == shareFolder &&
       other.uploadSlotsWifi == uploadSlotsWifi &&
-      other.uploadSlotsCellular == uploadSlotsCellular;
+      other.uploadSlotsCellular == uploadSlotsCellular &&
+      other.clientVersion == clientVersion;
 
   @override
   int get hashCode => Object.hash(
@@ -183,6 +215,7 @@ class SoulseekConfig {
     shareFolder,
     uploadSlotsWifi,
     uploadSlotsCellular,
+    clientVersion,
   );
 }
 

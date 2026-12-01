@@ -400,7 +400,7 @@ class _GlassComposerState extends State<_GlassComposer> {
     final isSolid = op >= 0.99;
 
     final borderColor = widget.micListening
-        ? Tokens.accentRed.withValues(alpha: 0.65)
+        ? context.danger.withValues(alpha: 0.65)
         : _focused
         ? (isSolid
               ? Colors.white.withValues(alpha: 0.24)
@@ -432,11 +432,11 @@ class _GlassComposerState extends State<_GlassComposer> {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: widget.micListening
-                        ? Tokens.accentRed.withValues(alpha: 0.22)
+                        ? context.danger.withValues(alpha: 0.22)
                         : Colors.transparent,
                     border: widget.micListening
                         ? Border.all(
-                            color: Tokens.accentRed.withValues(alpha: 0.65),
+                            color: context.danger.withValues(alpha: 0.65),
                             width: 1.5,
                           )
                         : null,
@@ -444,7 +444,7 @@ class _GlassComposerState extends State<_GlassComposer> {
                   child: Icon(
                     Icons.mic_rounded,
                     size: 20,
-                    color: widget.micListening ? Tokens.accentRed : Tokens.dim,
+                    color: widget.micListening ? context.danger : Tokens.dim,
                   ),
                 ),
               ),
@@ -651,7 +651,7 @@ class _StatusBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = listening ? Tokens.accentRed : accent;
+    final color = listening ? context.danger : accent;
     return Row(
       mainAxisAlignment: MainAxisAlignment.start,
       children: [
@@ -1149,10 +1149,10 @@ class _ToolRow extends StatelessWidget {
         size: 15,
         color: accent.withValues(alpha: 0.85),
       ),
-      ToolStepState.failed => const Icon(
+      ToolStepState.failed => Icon(
         Icons.error_outline_rounded,
         size: 15,
-        color: Tokens.accentRed,
+        color: context.danger,
       ),
     };
     final running = state == ToolStepState.running;
@@ -1179,7 +1179,7 @@ class _ToolRow extends StatelessWidget {
                       text: '  ·  $summary',
                       style: TextStyle(
                         color: state == ToolStepState.failed
-                            ? Tokens.accentRed
+                            ? context.danger
                             : Tokens.textTertiary,
                         fontSize: dense ? 11 : 12,
                       ),

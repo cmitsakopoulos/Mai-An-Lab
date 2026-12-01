@@ -16,6 +16,7 @@ import '../library/library_dialogs.dart';
 import '../library/track_query.dart';
 import '../player/queue_store.dart';
 import '../scan/library_folder.dart';
+import '../soulseek/soulseek_legal.dart';
 import '../data/state_export.dart' show defaultBundleDir;
 import '../sync/state_bundles.dart' show kSnapshotName;
 import '../ui/frost.dart';
@@ -451,21 +452,18 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
             SettingsAnchor(
               id: 'appearance.category_colors',
               child: SettingsSegmentedTile<CategoryStyle>(
-                title: 'Category Colors',
+                title: 'Color Style',
                 subtitle: switch (style) {
                   CategoryStyle.harmonised =>
-                    'Each category takes a shade near your accent.',
+                    'Every colour in the app takes a shade near your accent.',
                   CategoryStyle.multi =>
-                    'Each category keeps its own fixed colour.',
-                  CategoryStyle.unified =>
-                    'Artists, albums, tracks and more all use the accent.',
+                    'Every colour keeps its own fixed value.',
                 },
                 inline: false,
                 value: style,
                 options: const [
                   SettingsOption(CategoryStyle.harmonised, 'Harmonised'),
                   SettingsOption(CategoryStyle.multi, 'Multi-Color'),
-                  SettingsOption(CategoryStyle.unified, 'Unified'),
                 ],
                 onChanged: (v) => _set('pill_style', v.config),
               ),
@@ -886,9 +884,9 @@ class _HapticsGroupState extends State<HapticsGroup> {
               id: 'haptics.enable',
               child: SettingsTile.toggle(
                 title: 'Enable Haptic Feedback',
-                leading: const SettingsIcon(
+                leading: SettingsIcon(
                   Icons.vibration_rounded,
-                  color: Tokens.libGenre,
+                  color: context.palette.genre,
                 ),
                 value: _enabled,
                 onChanged: _toggle,
@@ -1042,9 +1040,9 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
           children: [
             SettingsTile.action(
               title: 'Open System Settings',
-              leading: const SettingsIcon(
+              leading: SettingsIcon(
                 Icons.open_in_new_rounded,
-                color: Tokens.accentGreen,
+                color: context.success,
               ),
               onTap: openAppSettings,
             ),
@@ -1070,8 +1068,8 @@ class _StatusPill extends StatelessWidget {
     final c = pending
         ? Tokens.dim
         : ok
-        ? Tokens.accentGreen
-        : Tokens.amber;
+        ? context.success
+        : context.warning;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
@@ -1174,6 +1172,7 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
   Future<void> _recomputePca() async {
     final messenger = ScaffoldMessenger.of(context);
     final accent = Theme.of(context).colorScheme.primary;
+    final red = context.status(const Color(0xFFFF4444));
     showSnackOn(
       messenger,
       'Recomputing PCA space…',
@@ -1189,11 +1188,7 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
         color: accent,
       );
     } catch (e) {
-      showSnackOn(
-        messenger,
-        'PCA recompute failed: $e',
-        color: const Color(0xFFFF4444),
-      );
+      showSnackOn(messenger, 'PCA recompute failed: $e', color: red);
     } finally {
       if (mounted) setState(() => _pcaBusy = false);
     }
@@ -1239,7 +1234,7 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
             DspNoticeKind.error => showSnackOn(
               messenger,
               n.text,
-              color: const Color(0xFFFF4444),
+              color: context.status(const Color(0xFFFF4444)),
             ),
           },
         )
@@ -1320,9 +1315,9 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
             SettingsAnchor(
               id: 'database.wipe',
               child: SettingsTile.action(
-                leading: const SettingsIcon(
+                leading: SettingsIcon(
                   Icons.delete_forever_rounded,
-                  color: Tokens.accentRed,
+                  color: context.danger,
                 ),
                 title: 'Wipe DB',
                 subtitle: 'Clear the search index and all metadata',
@@ -1492,7 +1487,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
       showSnackOn(
         ScaffoldMessenger.of(context),
         'Desktop import: drop a bundle into ~/Downloads and use Android.',
-        color: _red,
+        color: context.status(_red),
       );
       return;
     }
@@ -1512,6 +1507,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
     if (bundles == null) return;
     final m = ScaffoldMessenger.of(context);
     final accent = Theme.of(context).colorScheme.primary;
+    final red = context.status(_red);
     showSnackOn(m, 'Exporting state...', icon: Icons.ios_share_rounded);
     try {
       final out = await bundles.export(outDir: outDir);
@@ -1523,7 +1519,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
       );
     } catch (e) {
       debugPrint('state export failed: $e');
-      showSnackOn(m, 'Export failed: $e', color: _red);
+      showSnackOn(m, 'Export failed: $e', color: red);
     }
   }
 
@@ -1534,6 +1530,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
     if (bundles == null) return;
     final m = ScaffoldMessenger.of(context);
     final accent = Theme.of(context).colorScheme.primary;
+    final red = context.status(_red);
     showSnackOn(m, 'Importing state...', icon: Icons.file_download_rounded);
     try {
       final result = await bundles.import(zipPath);
@@ -1549,7 +1546,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
       if (mounted) _editor.text = text;
     } catch (e) {
       debugPrint('state import failed: $e');
-      showSnackOn(m, 'Import failed: $e', color: _red);
+      showSnackOn(m, 'Import failed: $e', color: red);
     }
   }
 
@@ -1607,17 +1604,17 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
             children: [
               SettingsTile.action(
                 title: 'Clear Album Artwork Cache',
-                leading: const SettingsIcon(
+                leading: SettingsIcon(
                   Icons.image_rounded,
-                  color: Tokens.libAlbum,
+                  color: context.palette.album,
                 ),
                 onTap: () => _snackOf(_clearAlbumCache),
               ),
               SettingsTile.action(
                 title: 'Clear Preview Cache',
-                leading: const SettingsIcon(
+                leading: SettingsIcon(
                   Icons.music_note_rounded,
-                  color: Tokens.libTrack,
+                  color: context.palette.track,
                 ),
                 onTap: () => _snackOf(_clearPreviewCache),
               ),
@@ -1770,9 +1767,9 @@ class AboutGroup extends StatelessWidget {
             SettingsTile.nav(
               title: 'Project GitHub',
               value: 'Copy link',
-              leading: const SettingsIcon(
+              leading: SettingsIcon(
                 Icons.code_rounded,
-                color: Tokens.libArtist,
+                color: context.palette.artist,
               ),
               onTap: () async {
                 await Clipboard.setData(const ClipboardData(text: github));
@@ -1799,14 +1796,55 @@ class AboutGroup extends StatelessWidget {
             SettingsTile.nav(
               title: 'Developer',
               value: 'Christophoros Mitsakopoulos',
-              leading: const SettingsIcon(
+              leading: SettingsIcon(
                 Icons.person_rounded,
-                color: Tokens.libAlbum,
+                color: context.palette.album,
               ),
               onTap: () => showSettingsSnack(
                 context,
                 'Contact: mitsacopoulos@gmail.com',
               ),
+            ),
+          ],
+        ),
+        SettingsSection(
+          header: 'Soulseek engine',
+          footer: SoulseekLegal.disclaimer,
+          children: [
+            const SettingsTile(
+              title: SoulseekLegal.engineName,
+              subtitle: SoulseekLegal.notice,
+            ),
+            SettingsAnchor(
+              id: 'about.soulseek_license',
+              child: SettingsTile.nav(
+                title: 'Soulseek.NET licence',
+                value: 'GPL-3.0 + terms',
+                leading: const SettingsIcon(
+                  Icons.gavel_rounded,
+                  color: Tokens.dim,
+                ),
+                onTap: () => _showSoulseekLicense(context),
+              ),
+            ),
+            SettingsTile.nav(
+              title: 'Soulseek.NET source',
+              value: 'Copy link',
+              leading: const SettingsIcon(
+                Icons.code_rounded,
+                color: Tokens.dim,
+              ),
+              onTap: () async {
+                await Clipboard.setData(
+                  const ClipboardData(text: SoulseekLegal.libraryUrl),
+                );
+                if (context.mounted) {
+                  showSettingsSnack(
+                    context,
+                    'Link copied: ${SoulseekLegal.libraryUrl}',
+                  );
+                }
+              },
             ),
           ],
         ),
@@ -1824,4 +1862,34 @@ class AboutGroup extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The full Soulseek.NET licence, Additional Terms included, unmodified.
+void _showSoulseekLicense(BuildContext context) {
+  showFrostedSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (ctx) => SizedBox(
+      height: MediaQuery.sizeOf(ctx).height * 0.85,
+      child: FutureBuilder<String>(
+        future: rootBundle.loadString(SoulseekLegal.licenseAsset),
+        builder: (context, snap) => snap.hasData
+            ? SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                child: SelectableText(
+                  snap.data!,
+                  style: const TextStyle(
+                    color: Tokens.text,
+                    fontSize: 11,
+                    height: 1.35,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+              )
+            : const Center(child: CircularProgressIndicator()),
+      ),
+    ),
+  );
 }

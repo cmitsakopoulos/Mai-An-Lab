@@ -101,9 +101,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     final (text, tone) = s;
     final color = switch (tone) {
       WbTone.success => _accent(context),
-      WbTone.warn => Tokens.amber,
-      WbTone.error => Tokens.accentRed,
-      WbTone.ai => kAiColor,
+      WbTone.warn => context.warning,
+      WbTone.error => context.danger,
+      WbTone.ai => context.decor(kAiColor),
       WbTone.info => _accent(context),
     };
     showAppToast(
@@ -157,9 +157,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         value: c.sTotal > 0 ? c.sCur / c.sTotal : null,
         color: _accent(context),
         counters: [
-          ('matched', c.sOk, Tokens.accentGreen),
+          ('matched', c.sOk, context.success),
           ('no tags found', c.sBlank, Tokens.dim),
-          ('failed', c.sErr, Tokens.accentRed),
+          ('failed', c.sErr, context.danger),
         ],
       );
     } else if (c.researching) {
@@ -171,9 +171,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           64,
         ),
         value: c.rTotal > 0 ? c.rCur / c.rTotal : null,
-        color: kAiColor,
+        color: context.decor(kAiColor),
         counters: [
-          ('suggested', c.rFound, kAiColor),
+          ('suggested', c.rFound, context.decor(kAiColor)),
           ('not found', c.rUnknown, Tokens.dim),
         ],
       );
@@ -193,13 +193,13 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       } else if (blocking == 0) {
         headline = 'Every artist is placeable.';
         sub = 'All ${_thousands(artists)} have a genre or a country.';
-        tone = Tokens.accentGreen;
+        tone = context.success;
       } else {
         headline =
             '${_thousands(placeable)} of ${_thousands(artists)} artists '
             'placeable';
         sub = '$blocking still need a genre or a country.';
-        tone = Tokens.amber;
+        tone = context.warning;
       }
       if (nSugg > 0) {
         sub += ' $nSugg suggestion${nSugg != 1 ? 's' : ''} ready to review.';
@@ -215,7 +215,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           WbFilledButton(
             'Research ${targets.length}',
             icon: Icons.auto_awesome_rounded,
-            color: kAiColor,
+            color: context.decor(kAiColor),
             onTap: () => c.startResearch(targets).ignore(),
           ),
         );
@@ -360,7 +360,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                 ],
               ),
             ),
-            WbGhostButton('Stop', color: Tokens.accentRed, onTap: c.cancel),
+            WbGhostButton('Stop', color: context.danger, onTap: c.cancel),
           ],
         ),
       ],
@@ -372,7 +372,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     final accent = _accent(context);
     final providers = {
       'musicbrainz': ('MusicBrainz', Icons.public_rounded, accent),
-      'qobuz': ('Qobuz', Icons.storefront_rounded, Tokens.qobuz),
+      'qobuz': ('Qobuz', Icons.storefront_rounded, context.decor(Tokens.qobuz)),
     };
     final (label, icon, color) = providers[c.syncProvider]!;
     return Opacity(
@@ -617,7 +617,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         if (pyTruthy(ai['country'])) '${ai['country']}',
       ];
       gtext = bits.isEmpty ? '—' : bits.join(', ');
-      gcolor = kAiColor;
+      gcolor = context.decor(kAiColor);
       srcKey = 'ai';
     } else if (genres.isNotEmpty) {
       gtext = genres.take(3).join(', ');
@@ -625,22 +625,22 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       srcKey = prov['genres'] as String?;
     } else if (files.isNotEmpty) {
       gtext = '${files.first}';
-      gcolor = Tokens.accentGreen;
+      gcolor = context.success;
       srcKey = 'files';
     } else {
       gtext = '—';
       gcolor = Tokens.textTertiary;
     }
     var (badge, badgeColor) = _sourceStyle[srcKey ?? ''] ?? ('', Tokens.dim);
-    badgeColor ??= accent;
+    badgeColor = badgeColor == null ? accent : context.decor(badgeColor);
     if (ai is Map && pyTruthy(ai['confidence'])) {
       badge = 'AI · ${'${ai['confidence']}'.toUpperCase()}';
     }
     final reasons = c.reviewByName[name] ?? const [];
     var edge = sev == 0
-        ? Tokens.accentRed
-        : (sev == 1 ? Tokens.accentGreen : Colors.transparent);
-    if (reasons.isNotEmpty) edge = Tokens.amber;
+        ? context.danger
+        : (sev == 1 ? context.success : Colors.transparent);
+    if (reasons.isNotEmpty) edge = context.warning;
 
     Widget nameCell = Row(
       children: [
@@ -673,7 +673,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             '${reasons.first['text']}${more > 0 ? '  +$more' : ''}',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Tokens.amber, fontSize: 10.5),
+            style: TextStyle(color: context.warning, fontSize: 10.5),
           ),
         ],
       );
@@ -778,7 +778,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               icon,
               size: 38,
               color: icon == Icons.check_circle_rounded
-                  ? Tokens.accentGreen
+                  ? context.success
                   : Tokens.dim,
             ),
             const SizedBox(height: 8),
@@ -860,7 +860,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                       color: Tokens.dim,
                     ),
                     onSelected: (_) => c.researchSelected(),
-                    itemBuilder: (_) => const [
+                    itemBuilder: (_) => [
                       PopupMenuItem(
                         value: 0,
                         child: Row(
@@ -868,7 +868,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                             Icon(
                               Icons.auto_awesome_rounded,
                               size: 15,
-                              color: kAiColor,
+                              color: context.decor(kAiColor),
                             ),
                             SizedBox(width: 8),
                             Text(
@@ -895,15 +895,15 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                     'Accept suggestion · ${acceptable.length}',
                     icon: Icons.done_all_rounded,
                     color: acceptable.any(c.aiPending.containsKey)
-                        ? kAiColor
-                        : Tokens.accentGreen,
+                        ? context.decor(kAiColor)
+                        : context.success,
                     onTap: () => c.accept(acceptable).ignore(),
                   ),
                 if (fixable.isNotEmpty)
                   WbGhostButton(
                     'Apply fix · ${fixable.length}',
                     icon: Icons.auto_fix_high_rounded,
-                    color: Tokens.amber,
+                    color: context.warning,
                     onTap: () => c.applyFixes(fixable).ignore(),
                   ),
                 if (flagged.isNotEmpty)
@@ -956,13 +956,13 @@ class _CountryTag extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
     decoration: BoxDecoration(
-      color: kCountryColor.withValues(alpha: 0.14),
+      color: context.decor(kCountryColor).withValues(alpha: 0.14),
       borderRadius: BorderRadius.circular(4),
     ),
     child: Text(
       code,
-      style: const TextStyle(
-        color: kCountryColor,
+      style: TextStyle(
+        color: context.decor(kCountryColor),
         fontSize: 9.5,
         fontWeight: FontWeight.w700,
       ),
@@ -1164,21 +1164,23 @@ Widget _link(
   String label,
   String url, {
   IconData icon = Icons.open_in_new_rounded,
-}) => InkWell(
-  borderRadius: BorderRadius.circular(6),
-  onTap: () => _open(url),
-  child: Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 11, color: kAiColor),
-        const SizedBox(width: 3),
-        Text(
-          _clip(label, 40),
-          style: const TextStyle(color: kAiColor, fontSize: 11),
-        ),
-      ],
+}) => Builder(
+  builder: (context) => InkWell(
+    borderRadius: BorderRadius.circular(6),
+    onTap: () => _open(url),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11, color: context.decor(kAiColor)),
+          const SizedBox(width: 3),
+          Text(
+            _clip(label, 40),
+            style: TextStyle(color: context.decor(kAiColor), fontSize: 11),
+          ),
+        ],
+      ),
     ),
   ),
 );
@@ -1330,7 +1332,7 @@ class _GenrePickerState extends State<_GenrePicker> {
                   : Icons.circle_outlined,
               size: 18,
               color: create
-                  ? Tokens.accentGreen
+                  ? context.success
                   : on
                   ? accent
                   : Tokens.dim,
@@ -1340,7 +1342,7 @@ class _GenrePickerState extends State<_GenrePicker> {
               child: Text(
                 create ? 'Create “$t”' : t,
                 style: TextStyle(
-                  color: create ? Tokens.accentGreen : Tokens.text,
+                  color: create ? context.success : Tokens.text,
                   fontSize: 13.5,
                   fontWeight: on ? FontWeight.w600 : FontWeight.w400,
                 ),
@@ -1505,7 +1507,7 @@ class _GenrePickerState extends State<_GenrePicker> {
                     const SizedBox(height: 8),
                     Text(
                       hint,
-                      style: const TextStyle(color: Tokens.amber, fontSize: 11),
+                      style: TextStyle(color: context.warning, fontSize: 11),
                     ),
                   ],
                 ],
@@ -1540,7 +1542,7 @@ class _GenrePickerState extends State<_GenrePicker> {
                         WbChip(
                           '${cc['code']}',
                           on: country == cc['code'],
-                          color: kCountryColor,
+                          color: context.decor(kCountryColor),
                           onTap: () => setState(
                             () => country = country == cc['code']
                                 ? ''
@@ -1816,7 +1818,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
                     t,
                     on: false,
                     prefix: '+ ',
-                    color: Tokens.accentGreen,
+                    color: context.success,
                     onTap: () => setState(() => genres.add(pyLower(t))),
                   ),
               for (final v in pool)
@@ -1834,10 +1836,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
           ),
           if (hint.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text(
-              hint,
-              style: const TextStyle(color: Tokens.amber, fontSize: 11),
-            ),
+            Text(hint, style: TextStyle(color: context.warning, fontSize: 11)),
           ],
           const SizedBox(height: 8),
           Align(
@@ -1866,7 +1865,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
     return _section(
       'COUNTRY',
       Icons.public_rounded,
-      kCountryColor,
+      context.decor(kCountryColor),
       Wrap(
         spacing: 6,
         runSpacing: 6,
@@ -1875,7 +1874,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
             WbChip(
               code,
               on: country == code,
-              color: kCountryColor,
+              color: context.decor(kCountryColor),
               onTap: () =>
                   setState(() => country = country == code ? '' : code),
             ),
@@ -1890,12 +1889,15 @@ class _ArtistEditorState extends State<_ArtistEditor> {
     var title = 'AI RESEARCH';
     if (aiBusy) {
       ctrls.add(
-        const Row(
+        Row(
           children: [
             SizedBox(
               width: 15,
               height: 15,
-              child: CircularProgressIndicator(strokeWidth: 2, color: kAiColor),
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: context.decor(kAiColor),
+              ),
             ),
             SizedBox(width: 8),
             Text(
@@ -1940,7 +1942,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
                 '$g${fresh.contains(g) ? '  (new)' : ''}',
                 on: genres.contains(g),
                 prefix: genres.contains(g) ? '' : '+ ',
-                color: kAiColor,
+                color: context.decor(kAiColor),
                 onTap: () => _use([g], '', true),
               ),
             if (cc.isNotEmpty)
@@ -1948,7 +1950,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
                 '$cc · ${countryLabel(cc)}',
                 on: country == cc,
                 prefix: country == cc ? '' : '+ ',
-                color: kCountryColor,
+                color: context.decor(kCountryColor),
                 onTap: () => _use(const [], cc, true),
               ),
           ],
@@ -1988,7 +1990,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
         ctrls.add(
           Text(
             withheld,
-            style: const TextStyle(color: Tokens.amber, fontSize: 10.5),
+            style: TextStyle(color: context.warning, fontSize: 10.5),
           ),
         );
       }
@@ -2049,7 +2051,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
             WbGhostButton(
               'Use all',
               icon: Icons.done_all_rounded,
-              color: kAiColor,
+              color: context.decor(kAiColor),
               onTap: () => _use(gs, cc),
             ),
             WbGhostButton(
@@ -2082,7 +2084,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
           child: WbGhostButton(
             'Search again',
             icon: Icons.refresh_rounded,
-            color: kAiColor,
+            color: context.decor(kAiColor),
             onTap: () => _research(true),
           ),
         ),
@@ -2101,7 +2103,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
           child: WbFilledButton(
             'Research on the web',
             icon: Icons.auto_awesome_rounded,
-            color: kAiColor,
+            color: context.decor(kAiColor),
             onTap: () => _research(false),
           ),
         ),
@@ -2110,7 +2112,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
     return _section(
       title,
       Icons.auto_awesome_rounded,
-      kAiColor,
+      context.decor(kAiColor),
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2155,7 +2157,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
                 WbGhostButton(
                   'Reject this match',
                   icon: Icons.close_rounded,
-                  color: Tokens.accentRed,
+                  color: context.danger,
                   onTap: () => _closeThen(() => c.rejectMatch(name)),
                 ),
                 WbGhostButton("It's right", onTap: () => _answer(r)),
@@ -2177,7 +2179,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
                       ? 'Use $cc + ${sg.take(2).join(', ')}'
                       : 'Use $cc, clear its genres',
                   icon: Icons.public_rounded,
-                  color: kCountryColor,
+                  color: context.decor(kCountryColor),
                   onTap: () => setState(() {
                     genres
                       ..clear()
@@ -2200,7 +2202,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
                   WbGhostButton(
                     'Use $cc',
                     icon: Icons.public_rounded,
-                    color: kCountryColor,
+                    color: context.decor(kCountryColor),
                     onTap: () => _use(const [], cc),
                   ),
                 WbGhostButton('Country is right', onTap: () => _answer(r)),
@@ -2254,7 +2256,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
     return _section(
       'REVIEW',
       Icons.flag_rounded,
-      Tokens.amber,
+      context.warning,
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2339,7 +2341,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
           WbGhostButton(
             'Fetch from Qobuz',
             icon: Icons.cloud_download_rounded,
-            color: Tokens.qobuz,
+            color: context.decor(Tokens.qobuz),
             onTap: _fetchQobuz,
           ),
         ],
@@ -2463,10 +2465,10 @@ class _MbPickerState extends State<_MbPicker> {
     final gstr = genreNames(cand['genres']).join(', ');
     final score = (cand['score'] as num?)?.toInt() ?? 0;
     final sc = score >= 80
-        ? Tokens.accentGreen
+        ? context.success
         : score >= 50
-        ? Tokens.amber
-        : Tokens.accentRed;
+        ? context.warning
+        : context.danger;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -2528,7 +2530,7 @@ class _MbPickerState extends State<_MbPicker> {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: gstr.isEmpty ? Tokens.amber : Tokens.dim,
+              color: gstr.isEmpty ? context.warning : Tokens.dim,
               fontSize: 10.5,
             ),
           ),
@@ -2607,7 +2609,7 @@ class _MbPickerState extends State<_MbPicker> {
                   : error != null
                   ? Text(
                       error!,
-                      style: const TextStyle(color: Tokens.amber, fontSize: 12),
+                      style: TextStyle(color: context.warning, fontSize: 12),
                     )
                   : cands.isEmpty
                   ? const Text(

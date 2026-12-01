@@ -64,7 +64,6 @@ class AppShell extends StatefulWidget {
     required this.haptics,
     this.assistant,
     this.showJarvis = false,
-    this.unifiedPills = false,
     this.startTab = AppTab.library,
     this.settings,
     this.router,
@@ -81,7 +80,6 @@ class AppShell extends StatefulWidget {
   final Haptics haptics;
   final AssistantController? assistant;
   final bool showJarvis;
-  final bool unifiedPills;
   final AppTab startTab;
 
   /// What the Settings page acts on; null leaves its buttons out (tests).
@@ -438,7 +436,6 @@ class AppShellState extends State<AppShell> {
                   landing: widget.landing,
                   controller: widget.searchController,
                   downloads: widget.downloads,
-                  unifiedPills: widget.unifiedPills,
                   onPlayTrack: _playPath,
                   onOpenInLibrary: openInLibrary,
                   searchHistory: widget.searchHistory,
@@ -452,7 +449,6 @@ class AppShellState extends State<AppShell> {
                 child: LibraryScreen(
                   controller: widget.library,
                   browse: widget.browse,
-                  unifiedPills: widget.unifiedPills,
                   player: widget.player,
                   haptics: widget.haptics,
                   selection: selection,

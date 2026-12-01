@@ -79,6 +79,8 @@ flutter:
     # utils/config.toml: ensure_config_exists writes it when config.toml is
     # missing (streamrip's template plus the app's sections; §12).
     - assets/config_template.toml
+    # Soulseek.NET's licence with its section 7 Additional Terms (the engine).
+    - assets/licenses/soulseek_net_LICENSE.txt
 
   # To add assets to your application, add an assets section, like this:
   # assets:

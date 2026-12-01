@@ -176,61 +176,40 @@ void main() {
     expect(seen, 132);
   });
 
-  testWidgets(
-    'CategoryPalette resolves multi-color vs unified accent and depth stepping',
-    (t) async {
-      const accent = Color(0xFF00E5FF);
-      CategoryPalette? multi;
-      CategoryPalette? unified;
+  testWidgets('CategoryPalette: Multi-Color keeps every colour fixed', (
+    t,
+  ) async {
+    const accent = Color(0xFF00E5FF);
+    CategoryPalette? multi;
+    ThemeData? theme;
 
-      await t.pumpWidget(
-        MaterialApp(
-          theme: Tokens.theme(
-            accentColor: accent,
-            categoryStyle: CategoryStyle.multi,
-          ),
-          home: Builder(
-            builder: (c) {
-              multi = CategoryPalette.of(c);
-              return const SizedBox.shrink();
-            },
-          ),
+    await t.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(
+          accentColor: accent,
+          categoryStyle: CategoryStyle.multi,
         ),
-      );
-      expect(multi!.unified, isFalse);
-      expect(multi!.artist, Tokens.libArtist);
-      expect(multi!.album, Tokens.libAlbum);
-      expect(multi!.track, Tokens.libTrack);
-      expect(multi!.playlist, Tokens.libPlaylist);
-      expect(multi!.genre, Tokens.libGenre);
-      expect(multi!.atDepth(multi!.artist, 1), Tokens.libArtist);
-
-      await t.pumpWidget(
-        MaterialApp(
-          theme: Tokens.theme(
-            accentColor: accent,
-            categoryStyle: CategoryStyle.unified,
-          ),
-          home: Builder(
-            builder: (c) {
-              unified = CategoryPalette.of(c);
-              return const SizedBox.shrink();
-            },
-          ),
+        home: Builder(
+          builder: (c) {
+            multi = CategoryPalette.of(c);
+            theme = Theme.of(c);
+            return const SizedBox.shrink();
+          },
         ),
-      );
-      await t.pumpAndSettle();
-      expect(unified!.unified, isTrue);
-      expect(unified!.artist, accent);
-      expect(unified!.album, accent);
-      expect(unified!.track, accent);
-      expect(unified!.playlist, accent);
-      expect(unified!.genre, accent);
-      expect(unified!.atDepth(unified!.artist, 0), accent);
-      expect(unified!.atDepth(unified!.artist, 1).a, closeTo(0.78, 0.01));
-      expect(unified!.atDepth(unified!.album, 2).a, closeTo(0.60, 0.01));
-    },
-  );
+      ),
+    );
+    expect(multi!.harmonised, isFalse);
+    expect(multi!.artist, Tokens.libArtist);
+    expect(multi!.album, Tokens.libAlbum);
+    expect(multi!.track, Tokens.libTrack);
+    expect(multi!.playlist, Tokens.libPlaylist);
+    expect(multi!.genre, Tokens.libGenre);
+    expect(multi!.danger, Tokens.accentRed);
+    expect(multi!.success, Tokens.accentGreen);
+    expect(multi!.warning, Tokens.amber);
+    expect(multi!.decor(const Color(0xFF32D2F2)), const Color(0xFF32D2F2));
+    expect(theme!.colorScheme.error, Tokens.accentRed);
+  });
 
   group('accent and category colours', () {
     double hueGap(double a, double b) {
@@ -242,7 +221,8 @@ void main() {
       expect(CategoryStyle.fromConfig(null), CategoryStyle.harmonised);
       expect(CategoryStyle.fromConfig('bogus'), CategoryStyle.harmonised);
       expect(CategoryStyle.fromConfig('Category'), CategoryStyle.multi);
-      expect(CategoryStyle.fromConfig(' unified '), CategoryStyle.unified);
+      // The retired Unified style falls back to Harmonised.
+      expect(CategoryStyle.fromConfig(' unified '), CategoryStyle.harmonised);
       for (final s in CategoryStyle.values) {
         expect(CategoryStyle.fromConfig(s.config), s);
       }
@@ -250,7 +230,6 @@ void main() {
         LibraryTabs.fromToml(null).categoryStyle,
         CategoryStyle.harmonised,
       );
-      expect(LibraryTabs.fromToml(null).unified, isFalse);
     });
 
     test('harmonised: five distinct hues stepped around the accent', () {
@@ -279,6 +258,54 @@ void main() {
           );
         }
       }
+    });
+
+    test('harmonised: decorative colours move into the accent family', () {
+      // Format badge, source and genre colours from around the wheel.
+      const fixed = [
+        Color(0xFF32D2F2), Color(0xFF5E5CE6), Color(0xFFFF5500), //
+        Color(0xFF00E676), Color(0xFFE040FB), Color(0xFF26C6DA),
+      ];
+      for (final (_, hex) in kAccentChoices) {
+        final accent = AppConfig.parseAccent(hex)!;
+        final a = Hct.fromInt(accent.toARGB32());
+        final p = CategoryPalette.resolve(
+          accent: accent,
+          style: CategoryStyle.harmonised,
+        );
+        final out = [for (final c in fixed) p.decor(c)];
+        // Distinct in, distinct out.
+        expect(out.toSet(), hasLength(fixed.length), reason: hex);
+        for (final c in out) {
+          final h = Hct.fromInt(c.toARGB32());
+          expect(h.tone, greaterThanOrEqualTo(51), reason: hex);
+          if (a.chroma >= 12) {
+            expect(
+              hueGap(h.hue, a.hue),
+              lessThanOrEqualTo(CategoryPalette.decorSpread + 1),
+              reason: hex,
+            );
+          }
+        }
+        // The category colours become their harmonised roles.
+        expect(p.decor(Tokens.libAlbum), p.album, reason: hex);
+        // Alpha survives; greys are left alone.
+        expect(p.decor(const Color(0x8032D2F2)).a, closeTo(0.5, 0.01));
+        expect(p.decor(Tokens.dim), Tokens.dim);
+      }
+    });
+
+    test('harmonised: status colours lean toward the accent, keep meaning', () {
+      final p = CategoryPalette.resolve(
+        accent: const Color(0xFF0A84FF), // blue
+        style: CategoryStyle.harmonised,
+      );
+      final red = Hct.fromInt(Tokens.accentRed.toARGB32()).hue;
+      final moved = Hct.fromInt(p.danger.toARGB32()).hue;
+      expect(p.danger, isNot(Tokens.accentRed));
+      // Material's harmonisation turns at most 15 degrees.
+      expect(hueGap(moved, red), lessThanOrEqualTo(15.5));
+      expect(p.status(p.danger.withValues(alpha: 0.4)).a, closeTo(0.4, 0.01));
     });
 
     test('dark accents are lifted; presets are left alone', () {

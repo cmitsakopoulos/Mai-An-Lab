@@ -35,6 +35,7 @@ import 'player/autoplay.dart';
 import 'player/player_controller.dart';
 import 'player/queue_store.dart';
 import 'scan/library_folder.dart';
+import 'soulseek/soulseek_legal.dart';
 import 'soulseek/soulseek_native_engine.dart';
 import 'soulseek/soulseek_platform.dart';
 import 'soulseek/soulseek_engine.dart';
@@ -104,6 +105,7 @@ void _snack(String text, {IconData? icon, Color? color}) {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SoulseekLegal.register();
   final dataDir = await resolveDataDir();
   // The app's log and caught errors, for "Report a problem" (to the Mac).
   final reporter = ProblemReporter(
@@ -597,7 +599,6 @@ class _MaiAnAppState extends State<MaiAnApp> {
           landing: widget.landing,
           assistant: widget.assistant,
           showJarvis: widget.config.config.showJarvis,
-          unifiedPills: widget.config.config.libraryTabs.unified,
           player: widget.player,
           haptics: widget.haptics,
           startTab: widget.startTab,

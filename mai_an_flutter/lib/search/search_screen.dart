@@ -39,7 +39,6 @@ class SearchScreen extends StatefulWidget {
     this.downloads,
     this.searchHistory,
     this.onOpenSettings,
-    this.unifiedPills = false,
     this.onSnack,
   });
 
@@ -64,9 +63,6 @@ class SearchScreen extends StatefulWidget {
 
   /// The header's settings shortcut (search.py: `_switch_tab(3)`).
   final void Function([SettingsPage?])? onOpenSettings;
-
-  /// `appearance.pill_style = "unified"`.
-  final bool unifiedPills;
 
   /// Optional app-level snackbar helper.
   final void Function(String text, {IconData? icon})? onSnack;
@@ -316,7 +312,6 @@ class _SearchScreenState extends State<SearchScreen> {
                                 modes: ctrl.viewModes,
                                 labelFor: ctrl.viewModeLabel,
                                 selected: ctrl.viewMode,
-                                unifiedPills: widget.unifiedPills,
                                 onSelect: ctrl.setViewMode,
                               ),
                       ),
@@ -1024,14 +1019,12 @@ class _SearchModeBar extends StatelessWidget {
     required this.modes,
     required this.labelFor,
     required this.selected,
-    required this.unifiedPills,
     required this.onSelect,
   });
 
   final List<SearchViewMode> modes;
   final String Function(SearchViewMode) labelFor;
   final SearchViewMode selected;
-  final bool unifiedPills;
   final ValueChanged<SearchViewMode> onSelect;
 
   Color _accentFor(
@@ -1039,7 +1032,7 @@ class _SearchModeBar extends StatelessWidget {
     Color primary,
     CategoryPalette palette,
   ) {
-    if (unifiedPills || palette.unified || mode == SearchViewMode.all) {
+    if (mode == SearchViewMode.all) {
       return primary;
     }
     return switch (mode) {
@@ -1420,7 +1413,7 @@ class _RankedRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rankColor = _rankColors[rank] ?? Tokens.dim;
+    final rankColor = context.status(_rankColors[rank] ?? Tokens.dim);
     return Padding(
       padding: const EdgeInsets.only(bottom: 3),
       child: Tooltip(
