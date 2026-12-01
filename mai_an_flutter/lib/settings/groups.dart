@@ -177,7 +177,7 @@ class _StorageGroupState extends State<StorageGroup> {
       children: [
         SettingsSection(
           header: 'Folders',
-          footer:
+          info:
               'Downloads land in the download folder. The library folder is '
               'scanned to index your local audio files, tags and artwork.',
           children: [
@@ -203,7 +203,7 @@ class _StorageGroupState extends State<StorageGroup> {
         ),
         SettingsSection(
           header: 'Downloads',
-          footer:
+          info:
               'Pick a tier to skip the quality sheet on every download. '
               '"Ask every time" restores the prompt.',
           children: [
@@ -453,12 +453,10 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
               id: 'appearance.category_colors',
               child: SettingsSegmentedTile<CategoryStyle>(
                 title: 'Color Style',
-                subtitle: switch (style) {
-                  CategoryStyle.harmonised =>
-                    'Every colour in the app takes a shade near your accent.',
-                  CategoryStyle.multi =>
-                    'Every colour keeps its own fixed value.',
-                },
+                info:
+                    'Harmonised: every colour in the app takes a shade near '
+                    'your accent.\n\n'
+                    'Multi-Color: every colour keeps its own fixed value.',
                 inline: false,
                 value: style,
                 options: const [
@@ -503,7 +501,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
           id: 'appearance.library_views',
           child: SettingsSection(
             header: 'Library Views',
-            footer: 'Hidden views leave the Library view bar.',
+            info: 'Hidden views leave the Library view bar.',
             children: [
               for (final (key, view, label) in const [
                 ('tracks', LibraryView.tracks, 'Tracks'),
@@ -527,7 +525,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
           id: 'appearance.search_landing',
           child: SettingsSection(
             header: 'Search Landing',
-            footer: 'What the Search tab shows before you type.',
+            info: 'What the Search tab shows before you type.',
             children: [
               toggle('new_releases', 'New From Your Artists'),
               toggle('most_listened', 'Most Listened Tracks'),
@@ -882,12 +880,12 @@ class _HapticsGroupState extends State<HapticsGroup> {
       spacing: 26,
       children: [
         SettingsSection(
-          footer: 'Vibration for gestures and actions. Android only.',
           children: [
             SettingsAnchor(
               id: 'haptics.enable',
               child: SettingsTile.toggle(
                 title: 'Enable Haptic Feedback',
+                info: 'Vibration for gestures and actions. Android only.',
                 leading: SettingsIcon(
                   Icons.vibration_rounded,
                   color: context.palette.genre,
@@ -902,7 +900,7 @@ class _HapticsGroupState extends State<HapticsGroup> {
           id: 'haptics.intensity',
           child: SettingsSection(
             header: 'Intensity',
-            footer: 'Each choice plays a sample. None turns that one off.',
+            info: 'Each choice plays a sample. None turns that one off.',
             children: [
               for (final (k, label, options, _) in HapticsGroup.rows)
                 SettingsPickerTile<String>(
@@ -1019,7 +1017,7 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
           id: 'permissions.access',
           child: SettingsSection(
             header: 'Access',
-            footer:
+            info:
                 'Tap a permission to open Android’s App Info, then '
                 'Permissions, and set it to Allow.',
             children: [

@@ -59,6 +59,7 @@ On top of that:
 | `SettingsOption<T>(value, label, subtitle:, icon:)` | One option for pickers and segmented controls. |
 | `SettingsStyle` | Type and spacing constants (title, subtitle, value, footer). |
 | `ModernTextField(label:, controller:, hint:, help:, obscureToggle:, fieldKey:)` | Typed values (credentials, prompts), inside a `SettingsCustomTile`. |
+| `info:` (on `SettingsSection`, every tile, `SettingsCustomTile` with a title, `ModernTextField`) | Explanation behind an ⓘ (`SettingsInfoButton`) that opens `showSettingsInfo`, a frosted sheet; blank lines split paragraphs. A section's ⓘ needs a `header`. The ⓘ never taps the row. |
 | `SettingsAnchor(id:, child:)` | Makes a row or section findable by row-level search. The id must be in `kSettingRows` (`settings_search.dart`). |
 | `SettingsTarget(id:)` | Set by the screen; the matching anchor scrolls into view and pulses once. |
 
@@ -197,6 +198,26 @@ section under the page results; tapping one opens the page with
 `SettingsTarget(id)`. `test/settings_rows_test.dart` checks each id has
 exactly one anchor. To make a new row findable: wrap it in
 `SettingsAnchor(id: 'page.thing', …)` and add a `SettingRow`.
+
+## Info buttons (started 2026-12-01)
+
+Explanatory text moves out from under the cards into ⓘ sheets.
+
+What moves: explanations, tips, how-tos (section footers, long
+subtitles, field `help:`). What stays visible: live status (warnings,
+progress, counts, paths); short subtitles that change what a control means
+("Off: …", the wipe rows); a one-line version of safety text (Soulseek
+password, shares) with the full text behind ⓘ; the Soulseek licence
+disclaimer and About's intro.
+
+| # | Step | Status |
+|---|---|---|
+| 1 | Kit: `info:`, `SettingsInfoButton`, `showSettingsInfo`; `test/settings_info_test.dart` | done |
+| 2 | Storage, Appearance, Haptics, Permissions | done, awaiting phone check |
+| 3 | Database, Advanced, Audio & DSP (footers; Dynamism, EQ, auto-analyse subtitles; drop "Tap a preset") | |
+| 4 | Account (field help → `info:`, footers → ⓘ or one-liners; keep "Saved with Save Qobuz"), AI Assistant | |
+| 5 | Companion & Sync (4 footers, App Updates subtitle; Report dialog unchanged) | |
+| 6 | Cleanup: drop `ModernTextField.help` if unused | |
 
 ## Shipping each step to the phone (maian)
 

@@ -51,12 +51,17 @@ class SettingsSection extends StatelessWidget {
     this.header,
     this.headerTrailing,
     this.footer,
+    this.info,
     required this.children,
   });
 
   final String? header;
   final Widget? headerTrailing;
   final String? footer;
+
+  /// What the section is for, behind an ⓘ beside the header (see
+  /// [showSettingsInfo]). Paragraphs split on blank lines.
+  final String? info;
   final List<Widget> children;
 
   static double _indentOf(Widget w) => switch (w) {
@@ -77,19 +82,29 @@ class SettingsSection extends StatelessWidget {
       children: [
         if (header != null || headerTrailing != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            // The ⓘ is taller than the header text; it takes the gap
+            // under the text so the card stays where it was.
+            padding: EdgeInsets.fromLTRB(4, 0, 4, info == null ? 8 : 1),
             child: Row(
               children: [
                 if (header != null)
                   Expanded(
-                    child: Text(
-                      header!.toUpperCase(),
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.primary,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.6,
-                      ),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            header!.toUpperCase(),
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.primary,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.6,
+                            ),
+                          ),
+                        ),
+                        if (info != null)
+                          SettingsInfoButton(title: header!, info: info!),
+                      ],
                     ),
                   )
                 else
@@ -166,6 +181,7 @@ class SettingsTile extends StatelessWidget {
     this.enabled = true,
     this.titleColor,
     this.destructive = false,
+    this.info,
   });
 
   /// A switch; the whole row toggles it. [switchKey] keys the switch
@@ -178,11 +194,13 @@ class SettingsTile extends StatelessWidget {
     required bool value,
     required ValueChanged<bool>? onChanged,
     Key? switchKey,
+    String? info,
   }) => SettingsTile(
     key: key,
     title: title,
     subtitle: subtitle,
     leading: leading,
+    info: info,
     enabled: onChanged != null,
     onTap: onChanged == null ? null : () => onChanged(!value),
     trailing: AppSwitch(key: switchKey, value: value, onChanged: onChanged),
@@ -197,11 +215,13 @@ class SettingsTile extends StatelessWidget {
     Widget? leading,
     String? value,
     required VoidCallback? onTap,
+    String? info,
   }) => SettingsTile(
     key: key,
     title: title,
     subtitle: subtitle,
     leading: leading,
+    info: info,
     onTap: onTap,
     enabled: onTap != null,
     trailing: _NavTrailing(value: value),
@@ -215,11 +235,13 @@ class SettingsTile extends StatelessWidget {
     Widget? leading,
     bool destructive = false,
     required VoidCallback? onTap,
+    String? info,
   }) => SettingsTile(
     key: key,
     title: title,
     subtitle: subtitle,
     leading: leading,
+    info: info,
     onTap: onTap,
     enabled: onTap != null,
     destructive: destructive,
@@ -237,6 +259,10 @@ class SettingsTile extends StatelessWidget {
 
   /// Title in the theme's danger red (wins over [titleColor]).
   final bool destructive;
+
+  /// An explanation behind an ⓘ before the trailing control; tapping it
+  /// opens [showSettingsInfo] and does not tap the row.
+  final String? info;
 
   @override
   Widget build(BuildContext context) {
@@ -274,7 +300,14 @@ class SettingsTile extends StatelessWidget {
                 ],
               ),
             ),
-            if (trailing != null) ...[const SizedBox(width: 12), trailing!],
+            if (info != null) ...[
+              const SizedBox(width: 4),
+              SettingsInfoButton(title: title, info: info!),
+            ],
+            if (trailing != null) ...[
+              SizedBox(width: info == null ? 12 : 4),
+              trailing!,
+            ],
           ],
         ),
       ),
@@ -338,6 +371,7 @@ class SettingsPickerTile<T> extends StatelessWidget {
     this.subtitle,
     this.leading,
     this.sheetTitle,
+    this.info,
   });
 
   final String title;
@@ -350,6 +384,9 @@ class SettingsPickerTile<T> extends StatelessWidget {
   /// Null: [title].
   final String? sheetTitle;
 
+  /// See [SettingsTile.info].
+  final String? info;
+
   @override
   Widget build(BuildContext context) {
     final current = options.where((o) => o.value == value).firstOrNull;
@@ -357,6 +394,7 @@ class SettingsPickerTile<T> extends StatelessWidget {
       title: title,
       subtitle: subtitle,
       leading: leading,
+      info: info,
       value: current?.label ?? '',
       onTap: onChanged == null
           ? null
@@ -467,6 +505,7 @@ class SettingsSegmentedTile<T> extends StatelessWidget {
     this.subtitle,
     this.leading,
     this.inline = true,
+    this.info,
   });
 
   final String title;
@@ -476,6 +515,9 @@ class SettingsSegmentedTile<T> extends StatelessWidget {
   final List<SettingsOption<T>> options;
   final ValueChanged<T> onChanged;
   final bool inline;
+
+  /// See [SettingsTile.info].
+  final String? info;
 
   @override
   Widget build(BuildContext context) {
@@ -489,13 +531,19 @@ class SettingsSegmentedTile<T> extends StatelessWidget {
         title: title,
         subtitle: subtitle,
         leading: leading,
+        info: info,
         trailing: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: 84.0 * options.length),
           child: control,
         ),
       );
     }
-    return SettingsCustomTile(title: title, subtitle: subtitle, child: control);
+    return SettingsCustomTile(
+      title: title,
+      subtitle: subtitle,
+      info: info,
+      child: control,
+    );
   }
 }
 
@@ -627,6 +675,7 @@ class SettingsSliderTile extends StatelessWidget {
     this.divisions,
     this.subtitle,
     this.marks = const [],
+    this.info,
   });
 
   final String title;
@@ -639,6 +688,9 @@ class SettingsSliderTile extends StatelessWidget {
 
   /// Labels spread evenly under the track ("Clear", "Solid").
   final List<String> marks;
+
+  /// See [SettingsTile.info].
+  final String? info;
 
   @override
   Widget build(BuildContext context) {
@@ -656,6 +708,10 @@ class SettingsSliderTile extends StatelessWidget {
           Row(
             children: [
               Expanded(child: Text(title, style: SettingsStyle.title)),
+              if (info != null) ...[
+                SettingsInfoButton(title: title, info: info!),
+                const SizedBox(width: 4),
+              ],
               Text(
                 valueLabel,
                 style: TextStyle(
@@ -729,6 +785,7 @@ class SettingsCustomTile extends StatelessWidget {
     required this.child,
     this.title,
     this.subtitle,
+    this.info,
     this.padding = const EdgeInsets.symmetric(
       horizontal: SettingsStyle.hPad,
       vertical: SettingsStyle.vPad + 2,
@@ -740,13 +797,22 @@ class SettingsCustomTile extends StatelessWidget {
   final String? subtitle;
   final EdgeInsetsGeometry padding;
 
+  /// Beside [title]; see [SettingsTile.info]. Needs a [title].
+  final String? info;
+
   @override
   Widget build(BuildContext context) => Padding(
     padding: padding,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (title != null) Text(title!, style: SettingsStyle.title),
+        if (title != null)
+          Row(
+            children: [
+              Expanded(child: Text(title!, style: SettingsStyle.title)),
+              if (info != null) SettingsInfoButton(title: title!, info: info!),
+            ],
+          ),
         if (subtitle != null) ...[
           const SizedBox(height: 2),
           Text(subtitle!, style: SettingsStyle.subtitle),
@@ -772,6 +838,7 @@ class ModernTextField extends StatefulWidget {
     this.obscureToggle = false,
     this.fieldKey,
     this.help,
+    this.info,
   });
 
   final String label;
@@ -784,6 +851,9 @@ class ModernTextField extends StatefulWidget {
 
   /// A dim line under the box.
   final String? help;
+
+  /// An explanation behind an ⓘ beside the label (see [showSettingsInfo]).
+  final String? info;
 
   @override
   State<ModernTextField> createState() => _ModernTextFieldState();
@@ -805,14 +875,25 @@ class _ModernTextFieldState extends State<ModernTextField> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
-          padding: const EdgeInsets.only(left: 2, bottom: 6),
-          child: Text(
-            widget.label,
-            style: const TextStyle(
-              color: Tokens.dim,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
+          padding: EdgeInsets.only(
+            left: 2,
+            bottom: widget.info == null ? 6 : 0,
+          ),
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  widget.label,
+                  style: const TextStyle(
+                    color: Tokens.dim,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (widget.info != null)
+                SettingsInfoButton(title: widget.label, info: widget.info!),
+            ],
           ),
         ),
         TextField(
@@ -865,6 +946,86 @@ class _ModernTextFieldState extends State<ModernTextField> {
     );
   }
 }
+
+/// The ⓘ that opens [showSettingsInfo]. 36×28 to tap, so a row or
+/// header it sits in keeps its height; it wins the tap over the row's own.
+class SettingsInfoButton extends StatelessWidget {
+  const SettingsInfoButton({
+    super.key,
+    required this.title,
+    required this.info,
+  });
+
+  /// The sheet's title (the row or section it explains).
+  final String title;
+  final String info;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    button: true,
+    label: 'About $title',
+    excludeSemantics: true,
+    child: InkResponse(
+      radius: 18,
+      onTap: () =>
+          unawaited(showSettingsInfo(context, title: title, info: info)),
+      child: const SizedBox(
+        width: 36,
+        height: 28,
+        child: Icon(Icons.info_outline_rounded, size: 17, color: Tokens.dim),
+      ),
+    ),
+  );
+}
+
+/// A frosted sheet explaining a setting: [title] over [info], whose
+/// paragraphs are split on blank lines.
+Future<void> showSettingsInfo(
+  BuildContext context, {
+  required String title,
+  required String info,
+}) => showFrostedSheet<void>(
+  context: context,
+  showDragHandle: true,
+  isScrollControlled: true,
+  builder: (ctx) => SafeArea(
+    child: ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(ctx).height * 0.75,
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: const TextStyle(
+                color: Tokens.text,
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 12),
+            for (final (i, p) in info.split(RegExp(r'\n\s*\n')).indexed) ...[
+              if (i > 0) const SizedBox(height: 10),
+              Text(
+                p.trim(),
+                style: TextStyle(
+                  color: Tokens.text.withValues(alpha: 0.82),
+                  fontSize: 14,
+                  height: 1.45,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ),
+  ),
+);
 
 /// The anchor a Settings page should bring into view and pulse: a search
 /// result (row-level search) or the hub's highlighted entry. Pages wrap
