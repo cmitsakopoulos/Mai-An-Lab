@@ -1,0 +1,174 @@
+//! maian_p2p: the phone ↔ Mac link over iroh, for Dart through `dart:ffi`.
+//!
+//! The C surface is five calls. Every string crosses as UTF-8 JSON; every
+//! string this library returns is freed with `maian_p2p_free`.
+//!
+//! ```c
+//! char* maian_p2p_keygen(void);                 // {"secret": hex, "id": str}
+//! char* maian_p2p_start(const char* config);    // {"handle": n, "id", "local"} | {"error"}
+//! char* maian_p2p_status(int64_t handle);       // see Tunnel::status | {"error"}
+//! int32_t maian_p2p_stop(int64_t handle);       // 0, or -1 for an unknown handle
+//! void  maian_p2p_free(char* s);
+//! ```
+//!
+//! `config` for the phone: `{"secret": hex, "dial": "<mac id>", "listen":
+//! "127.0.0.1:0"}`. For the Mac: `{"secret": hex, "serve": "127.0.0.1:<port>",
+//! "allow": ["<phone id>"]}`.
+
+pub mod tunnel;
+
+use std::{
+    collections::HashMap,
+    ffi::{CStr, CString, c_char},
+    net::SocketAddr,
+    str::FromStr,
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicI64, Ordering},
+    },
+};
+
+use iroh::{EndpointId, SecretKey};
+use serde_json::{Value, json};
+use tunnel::{Role, Tunnel};
+
+fn runtime() -> &'static tokio::runtime::Runtime {
+    static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("maian-p2p")
+            .enable_all()
+            .build()
+            .expect("tokio runtime")
+    })
+}
+
+fn tunnels() -> &'static Mutex<HashMap<i64, Tunnel>> {
+    static T: OnceLock<Mutex<HashMap<i64, Tunnel>>> = OnceLock::new();
+    T.get_or_init(Default::default)
+}
+
+static NEXT: AtomicI64 = AtomicI64::new(1);
+
+fn out(v: Value) -> *mut c_char {
+    CString::new(v.to_string()).unwrap_or_default().into_raw()
+}
+
+fn err(e: impl std::fmt::Display) -> *mut c_char {
+    out(json!({ "error": e.to_string() }))
+}
+
+pub fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+pub fn parse_secret(s: &str) -> Result<SecretKey, String> {
+    let s = s.trim();
+    if s.len() != 64 {
+        return Err("secret must be 64 hex characters".into());
+    }
+    let mut b = [0u8; 32];
+    for (i, chunk) in s.as_bytes().chunks(2).enumerate() {
+        let h = std::str::from_utf8(chunk).map_err(|_| "bad hex")?;
+        b[i] = u8::from_str_radix(h, 16).map_err(|_| "bad hex")?;
+    }
+    Ok(SecretKey::from_bytes(&b))
+}
+
+pub fn parse_id(s: &str) -> Result<EndpointId, String> {
+    EndpointId::from_str(s.trim()).map_err(|e| format!("bad endpoint id {s:?}: {e}"))
+}
+
+/// Parses a start config (see the crate docs) into a key and a role.
+pub fn parse_config(v: &Value) -> Result<(SecretKey, Role), String> {
+    let secret = parse_secret(v["secret"].as_str().ok_or("missing secret")?)?;
+    let addr = |k: &str, d: &str| -> Result<SocketAddr, String> {
+        let s = v[k].as_str().unwrap_or(d);
+        s.parse().map_err(|e| format!("bad {k} address {s:?}: {e}"))
+    };
+    let role = if let Some(peer) = v["dial"].as_str() {
+        Role::Dial { peer: parse_id(peer)?, listen: addr("listen", "127.0.0.1:0")? }
+    } else if v["serve"].is_string() {
+        let allow = v["allow"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str()).map(parse_id).collect())
+            .transpose()?
+            .unwrap_or_default();
+        Role::Serve { allow, target: addr("serve", "")? }
+    } else {
+        return Err("config needs \"dial\" or \"serve\"".into());
+    };
+    let (Role::Dial { listen: a, .. } | Role::Serve { target: a, .. }) = &role;
+    if !a.ip().is_loopback() {
+        return Err(format!("{a} is not a loopback address"));
+    }
+    Ok((secret, role))
+}
+
+unsafe fn arg<'a>(p: *const c_char) -> Result<&'a str, String> {
+    if p.is_null() {
+        return Err("null argument".into());
+    }
+    unsafe { CStr::from_ptr(p) }.to_str().map_err(|_| "argument is not UTF-8".into())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn maian_p2p_keygen() -> *mut c_char {
+    let k = SecretKey::generate();
+    out(json!({ "secret": hex(&k.to_bytes()), "id": k.public().to_string() }))
+}
+
+/// # Safety
+/// `config` is a NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn maian_p2p_start(config: *const c_char) -> *mut c_char {
+    let r = (|| {
+        let v: Value = serde_json::from_str(unsafe { arg(config) }?).map_err(|e| e.to_string())?;
+        let (secret, role) = parse_config(&v)?;
+        let t = runtime().block_on(Tunnel::start(secret, role))?;
+        let reply = json!({
+            "id": t.id().to_string(),
+            "local": t.local.map(|a| a.to_string()),
+        });
+        let h = NEXT.fetch_add(1, Ordering::Relaxed);
+        tunnels().lock().unwrap().insert(h, t);
+        let mut reply = reply;
+        reply["handle"] = json!(h);
+        Ok::<_, String>(reply)
+    })();
+    match r {
+        Ok(v) => out(v),
+        Err(e) => err(e),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn maian_p2p_status(handle: i64) -> *mut c_char {
+    let _rt = runtime().enter();
+    match tunnels().lock().unwrap().get(&handle) {
+        Some(t) => out(t.status()),
+        None => err("unknown handle"),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn maian_p2p_stop(handle: i64) -> i32 {
+    let t = tunnels().lock().unwrap().remove(&handle);
+    match t {
+        Some(t) => {
+            runtime().block_on(t.stop());
+            0
+        }
+        None => -1,
+    }
+}
+
+/// # Safety
+/// `s` came from this library and is freed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn maian_p2p_free(s: *mut c_char) {
+    if !s.is_null() {
+        drop(unsafe { CString::from_raw(s) });
+    }
+}
