@@ -93,7 +93,7 @@ export function renderPhone(s) {
 }
 
 function drawCharts() {
-  if (!histData || document.body.dataset.page !== 'phone') return;
+  if (!histData || document.body.dataset.page !== 'devices') return;
   const pts = k => histData.filter(x => x[k] != null).map(x => ({t: x.t, v: x[k]}));
   lineChart($('chTracks'), pts('tracks'), v => Math.round(v).toLocaleString() + ' tracks', {});
   lineChart($('chFree'), pts('free'), v => size(v) + ' free', {axis: v => v <= 0 ? '0' : size(v)});
@@ -205,7 +205,7 @@ async function loadCare() {
     careAt = Date.now();
   } finally {
     careLoading = false;
-    if (document.body.dataset.page === 'phone' && app.S) { drawCare(); renderOffload(app.S); }
+    if (document.body.dataset.page === 'devices' && app.S) { drawCare(); renderOffload(app.S); }
   }
 }
 
@@ -397,7 +397,7 @@ async function loadUpkeep(silent = false) {
   } catch (_) {
   } finally {
     upkeepLoading = false;
-    if (document.body.dataset.page === 'phone') drawUpkeep();
+    if (document.body.dataset.page === 'devices') drawUpkeep();
   }
 }
 
@@ -410,7 +410,7 @@ async function runUpkeepStream(kind, method, params, doneMsg) {
   if (app.events) {
     upkeepJobUnsub = app.events.onRpcEvent(id, data => {
       upkeepProgress = data;
-      if (document.body.dataset.page === 'phone') drawUpkeep();
+      if (document.body.dataset.page === 'devices') drawUpkeep();
     });
   }
   drawUpkeep();

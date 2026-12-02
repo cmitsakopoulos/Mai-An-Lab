@@ -137,6 +137,18 @@ export function meter(parts, cls) {
   return m;
 }
 export function badge(text, cls) { return el('span', {class: 'badge' + (cls ? ' ' + cls : '')}, text); }
+/// A section header (DESIGN.md): title, one-line description, right-side actions.
+export function secHead(title, desc, ...actions) {
+  return el('div', {class: 'sec-head'}, el('div', {}, el('h2', {}, title), desc ? el('p', {}, desc) : null),
+    actions.length ? el('div', {class: 'right'}, ...actions) : null);
+}
+/// The one empty / loading / offline / error state (DESIGN.md).
+/// kind: 'empty' | 'loading' | 'offline' | 'error'; action: a button or null.
+export function stateBox(kind, title, text, action) {
+  const ic = {loading: 'refresh', offline: 'phone', error: 'alert'}[kind] || 'search';
+  return el('div', {class: 'state ' + kind, role: kind === 'error' ? 'alert' : 'status'}, icon(ic), el('b', {}, title), text ? el('div', {}, text) : null,
+    action ? el('div', {class: 'btns'}, action) : null);
+}
 export function empty(ic, title, text) { return el('div', {class: 'empty'}, ic ? icon(ic) : null, el('b', {}, title), text); }
 export function notice(cls, ic, body, ...actions) { return el('div', {class: 'notice ' + cls}, icon(ic), el('div', {class: 'grow'}, body), actions.length ? el('div', {class: 'btns'}, ...actions) : null); }
 export function item(thumbCls, ic, title, sub, ...end) {

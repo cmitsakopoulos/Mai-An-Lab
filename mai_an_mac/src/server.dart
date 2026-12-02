@@ -588,6 +588,24 @@ class CompanionServer {
   }
 
   String get receiveDir => settings.receiveDir ?? home.defaultReceiveDir;
+
+  // This Mac's own card on the Devices page: free space where received
+  // tracks land, read at most once a minute.
+  ({int free, int total})? _disk;
+  DateTime _diskAt = DateTime(0);
+  Future<Map<String, Object?>> _macInfo() async {
+    final now = DateTime.now();
+    if (now.difference(_diskAt) > const Duration(minutes: 1)) {
+      _diskAt = now;
+      final dir = Directory(receiveDir);
+      _disk = await diskSpace(dir.existsSync() ? dir.path : home.root.path);
+    }
+    return {
+      'os': macOsVersion(),
+      'free': _disk?.free,
+      'total': _disk?.total,
+    };
+  }
   bool get running => _http != null;
 
   /// The UDP port the discovery beacon is bound to (tests).
@@ -2155,6 +2173,7 @@ class CompanionServer {
       'ffmpeg': ffmpeg?.path,
       'cached_tracks': cache.length,
       'receive_dir': receiveDir,
+      'mac': await _macInfo(),
       'quality': settings.quality,
       'last_client': settings.lastClient,
       'away': away.explain(),

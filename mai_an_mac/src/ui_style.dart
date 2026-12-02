@@ -698,4 +698,48 @@ button.pill .clr svg{width:12px;height:12px}
 .jarvis-composer textarea:focus{border-color:var(--accent)}
 .jarvis-comp-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 @keyframes fade{from{opacity:0}to{opacity:1}}
+
+/* ── page anatomy (3.3, see DESIGN.md) ── */
+/* A page: .page-head (title, purpose, primary action), an optional sticky
+   .toolbar, then .sec sections, each with a .sec-head. */
+.toolbar{position:sticky;top:0;z-index:6;margin:0 -34px 12px;padding:10px 34px;background:color-mix(in srgb,var(--bg) 88%,transparent);
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-bottom:1px solid transparent}
+.toolbar.stuck{border-bottom-color:var(--line)}
+@media (max-width:860px){.toolbar{margin:0 -16px 12px;padding:10px 16px;top:58px}}
+.sec{margin-top:32px;scroll-margin-top:16px;border-radius:var(--r)}
+.page-head+.sec,.page-head+.toolbar+.sec,.dev-cards+.sec{margin-top:24px}
+.sec-head{display:flex;align-items:flex-end;gap:12px;margin:0 2px 12px}
+.sec-head h2{font-size:17px;font-weight:650;letter-spacing:-.015em;margin:0;line-height:1.25}
+.sec-head p{margin:2px 0 0;font-size:12.5px;color:var(--mute)}
+.sec-head .right{margin-left:auto;display:flex;gap:6px;align-items:center}
+.sec-head .right:empty{display:none}
+.sec.flash>.sec-head h2{color:var(--accent);transition:color .3s}
+.sub-head{font-size:13px;font-weight:600;color:var(--mute);margin:22px 2px 10px}
+.sec-head+.sub-head{margin-top:4px}
+.state{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:28px 16px;color:var(--mute);font-size:13px}
+.state>svg{width:26px;height:26px;opacity:.7}
+.state b{color:var(--ink);font-size:14px;font-weight:600}
+.state .btns{margin-top:8px;justify-content:center}
+.state.loading>svg{animation:spin 1.1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+details.adv.flush{margin-top:0}
+nav.menu.pinned{margin-top:auto;flex:none;padding-top:8px;border-top:1px solid var(--line)}
+nav.menu.pinned+.foot{margin-top:0}
+@media (max-width:860px){nav.menu.pinned{margin-top:0;border-top:0;padding-top:0}}
+button.badge{cursor:pointer;font:inherit;font-size:11px;font-weight:650}
+
+/* Devices: one card per device */
+.dev{display:flex;flex-direction:column;gap:14px}
+.dev-head{display:flex;align-items:center;gap:12px}
+.dev-head h2{font-size:16px}
+.dev-ico{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;flex:none;background:var(--card2);color:var(--mute)}
+.dev-ico svg{width:21px;height:21px}
+.dev-ico.on{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
+.dev-ico.mac{background:color-mix(in srgb,var(--blue) 15%,transparent);color:var(--blue)}
+.dev-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.dev-stat{background:var(--card2);border-radius:12px;padding:10px 12px;min-width:0}
+.dev-stat .l{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--mute)}
+.dev-stat .l svg{width:13px;height:13px}
+.dev-stat .v{font-weight:600;font-size:14px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dev .btns{margin-top:auto}
 ''';

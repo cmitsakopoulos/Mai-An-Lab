@@ -1,5 +1,32 @@
 # Plan: the computer as your music home
 
+> **Standing instructions for the overnight build (from the user, 2026-12-03),
+> kept here so context compaction can't lose them:**
+>
+> "This is an overnight job … Start of course from the beginning, v3.3 …
+> Work in steps, schedule 1h timers and pause to resume once they're done.
+> When you finish something, commit, summarise in the plan to reduce context
+> wastage, then continue. Always check the plan to ensure all features have
+> been implemented correctly and nothing has been forgotten — if you believe
+> some feature is necessary for user experience and we have forgotten to plan
+> it, add it and remember to note why you did that. … always check the plan,
+> work sequentially and carefully to implement, test and critically evaluate
+> your design choices. We discuss and change things in the morning. Proceed
+> until before v5."
+>
+> How this is being done: an hourly resume timer; one branch per release
+> (`companion/3.3`, then `library/4.0` cut from it, then `tools/4.1`);
+> every step commits with tests and gets a line in **Progress** below.
+> Nothing is merged to `master` or pushed: that waits for the morning review
+> and the Pixel check. Additions to the plan are marked **[added overnight]**
+> with the reason.
+
+## Progress
+
+| Step | State | Commit | Notes |
+|---|---|---|---|
+| — | started 2026-12-03 00:47 on `companion/3.3` | — | — |
+
 Status: agreed direction, 2026-12-03, after 3.2.0. Nothing is built yet.
 The decisions are listed first; the work follows in four stages, each one a
 release that stands on its own: 3.3 redesign, 4.0 one library and play

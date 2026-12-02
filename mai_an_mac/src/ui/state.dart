@@ -7,6 +7,7 @@ export const app = {
   NP: null,
   qdOpen: false,
   repSig: '',
+  sub: '',
   events: null,
 
   // Late-bound cross-module actions registered at boot in /js/app.js.
