@@ -64,6 +64,7 @@ import 'sync/dsp_offload.dart';
 import 'sync/now_share.dart';
 import 'sync/queue_share.dart';
 import 'sync/reachability.dart';
+import 'sync/rpc.dart';
 import 'sync/sync_manager.dart';
 import 'sync/usb_cable.dart';
 import 'ui/frost.dart';
@@ -300,6 +301,7 @@ Future<void> main() async {
     syncHost,
     cablePort: UsbCableLink.instance.port,
   );
+  sync.auditLog = RemoteAuditLog(file: File('$dataDir/remote_audit.jsonl'));
   sync.reporter = reporter;
   // The Mac from anywhere, once enrolled at home (null library: off).
   sync.remote = RemoteLink(

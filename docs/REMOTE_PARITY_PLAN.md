@@ -475,6 +475,25 @@ conversational, and the phone's screen may stay the better place for it.
     switch immediately to the away card when the phone closes instead of
     showing a stale connected banner for 45 s. Verified on Pixel 8.
 
+## Progress (branch `parity/phase-b`)
+
+- **B1 done.** Link protocol 2 (`call`, `result`, `event`, `cancel`) over the
+  live WebSocket with backwards compatibility (`minPhoneLink` / `kMinMacLink`
+  remain 1):
+  - Phone (`mai_an_flutter/lib/sync/rpc.dart`): `RpcRegistry` with versioned
+    methods advertised in `hello.can` and dynamic `can` updates, streaming
+    `event {sub, data}` (call-scoped and long-lived subscriptions), `cancel`
+    and disconnect cleanup, and a bounded JSONL `RemoteAuditLog`
+    (`remote_audit.jsonl`, exposed via `audit.list`). Existing `NowShare` and
+    `QueueShare` commands migrated to `player.*` and `queue.*` RPC methods
+    while keeping legacy `cmd`/`ack` for 3.1.0 Macs.
+  - Mac (`mai_an_mac/src/rpc.dart`, `live_link.dart`, `server.dart`,
+    `ui_server.dart`): `LiveLink.call` / `cancel` / `events`, `RpcBlobStore`
+    on `/api/v1/rpc/blob` (phone-authenticated) and `/api/rpc/blob` (UI
+    loopback), `POST /api/rpc/call` and `POST /api/rpc/cancel`, SSE
+    forwarding of `event: rpc` on `/api/events`, and transparent RPC/legacy
+    dispatch in `nowCommand`.
+
 ## Decisions (2026-12-02)
 
 - **D1 Relays:** both are supported. The default is n0's public relays, and a

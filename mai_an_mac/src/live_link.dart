@@ -2,17 +2,21 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-/// Companion v3: the live link. One WebSocket per paired phone, opened by
-/// the phone (the Mac never connects to it). It only removes the wait: a
-/// `poke` tells the phone something is ready, and the phone fetches it over
-/// the REST endpoints it already uses.
+import 'rpc.dart';
+
+/// Companion v3+: the live link. One WebSocket per paired phone, opened by
+/// the phone (the Mac never connects to it). It carries pokes, now-playing
+/// and queue updates, and (link protocol 2) versioned RPC calls, streamed
+/// events and cancellations.
 ///
 /// Frames are JSON text, `{"t": <type>, ...}`.
 ///   Mac → phone: hello {v}, poke {what}, cmd {id, op, ...}, pong,
 ///                watch {on} (a Companion page is open, or none is),
-///                p2p {relay} (the remote link moves to this relay now)
-///   phone → Mac: hello {v, device}, now {...}, queue {...}, ack {id, ok},
-///                ping
+///                p2p {relay} (the remote link moves to this relay now),
+///                call {id, m, p}, cancel {id}
+///   phone → Mac: hello {v, device, can?}, can {methods}, now {...},
+///                queue {...}, ack {id, ok}, result {id, ok, data | err},
+///                event {sub, data}, ping
 /// A phone that lets go on purpose closes with 1000 and says why
 /// (`background`, `idle`, `sync-off`, `unpaired`, `reachable-off:<why>`):
 /// see phone_away.dart.
@@ -24,7 +28,7 @@ class LiveLink {
     this.pingInterval = const Duration(seconds: 20),
   });
 
-  static const version = 1;
+  static const version = 2;
 
   /// Something the page shows changed (a socket came or went).
   final void Function()? onChange;
@@ -97,19 +101,75 @@ class LiveLink {
     switch (f['t']) {
       case 'hello':
         peer.version = (f['v'] as num?)?.toInt() ?? 0;
+        final caps = _parseCan(f['can']);
+        if (caps != null) {
+          peer.can = caps;
+          onChange?.call();
+        }
+      case 'can':
+        final caps = _parseCan(f['methods']);
+        if (caps != null) {
+          peer.can = caps;
+          onChange?.call();
+        }
       case 'ping':
         peer.send({'t': 'pong'});
       case 'ack':
         final c = _acks.remove('${f['id']}');
-        c?.complete(f);
+        c?.completer.complete(f);
+      case 'result':
+        final id = '${f['id']}';
+        final pending = _calls.remove(id);
+        if (pending != null && !pending.completer.isCompleted) {
+          pending.completer.complete(_parseResult(f));
+        }
+      case 'event':
+        final sub = f['sub'];
+        if (sub is String && sub.isNotEmpty && !_events.isClosed) {
+          _events.add({
+            'device': peer.device,
+            'sub': sub,
+            'data': f['data'],
+          });
+        }
       default:
         onFrame?.call(peer, f);
     }
   }
 
+  static Map<String, int>? _parseCan(Object? raw) {
+    if (raw is! Map) return null;
+    final out = <String, int>{};
+    for (final e in raw.entries) {
+      final k = e.key;
+      final v = e.value;
+      if (k is String && k.isNotEmpty && v is num && v >= 1) {
+        out[k] = v.toInt();
+      }
+    }
+    return out;
+  }
+
+  static RpcResult _parseResult(Map<String, Object?> f) {
+    if (f['ok'] == true) return RpcResult.ok(f['data']);
+    final err = f['err'];
+    if (err is Map) {
+      return RpcResult.err(
+        err['code'] is String ? err['code'] as String : 'internal',
+        err['message'] is String ? err['message'] as String : 'RPC failed',
+        details: err['details'],
+      );
+    }
+    return RpcResult.err(
+      'internal',
+      f['error'] is String ? f['error'] as String : 'RPC failed',
+    );
+  }
+
   void _gone(LivePeer peer) {
     if (!identical(_peers[peer.device], peer)) return; // replaced
     _peers.remove(peer.device);
+    _failPendingFor(peer.device);
     final why = peer.closeCode == 1000 ? peer.closeReason ?? '' : 'lost';
     log?.call(
       'Live link down with ${peer.device}${why.isEmpty ? '' : ' ($why)'}',
@@ -118,15 +178,91 @@ class LiveLink {
     onChange?.call();
   }
 
+  void _failPendingFor(String device) {
+    final deadAcks = [
+      for (final e in _acks.entries)
+        if (e.value.device == device) e.key,
+    ];
+    for (final id in deadAcks) {
+      final p = _acks.remove(id);
+      if (p != null && !p.completer.isCompleted) {
+        p.completer.complete({'ok': false, 'error': 'The phone disconnected'});
+      }
+    }
+    final deadCalls = [
+      for (final e in _calls.entries)
+        if (e.value.device == device) e.key,
+    ];
+    for (final id in deadCalls) {
+      final p = _calls.remove(id);
+      if (p != null && !p.completer.isCompleted) {
+        p.completer.complete(
+          const RpcResult.err('offline', 'The phone disconnected'),
+        );
+      }
+    }
+  }
+
   /// A phone's socket closed (not replaced): what it shared is stale.
   /// [LivePeer.closeCode] and [LivePeer.closeReason] say why: the phone
   /// closes with 1000 and its reason (A7); no code means it was lost.
   void Function(LivePeer peer)? onDown;
 
-  final _acks = <String, Completer<Map<String, Object?>>>{};
+  final _acks = <String, _Pending<Map<String, Object?>>>{};
+  final _calls = <String, _Pending<RpcResult>>{};
+  final _events = StreamController<Map<String, Object?>>.broadcast();
   int _cmdSeq = 0;
+  int _rpcSeq = 0;
 
-  /// Send [device] a command (`{op, ...}`) and wait for its ack:
+  /// Streamed RPC `event {sub, data}` frames from connected phones.
+  Stream<Map<String, Object?>> get events => _events.stream;
+
+  /// Whether [device] is live and advertises RPC [method] (version >= 1).
+  bool supports(String device, String method) =>
+      (_peers[device]?.can[method] ?? 0) >= 1;
+
+  /// The advertised RPC methods for [device] (or empty if not live / v1).
+  Map<String, int> capabilitiesOf(String device) =>
+      Map.unmodifiable(_peers[device]?.can ?? const {});
+
+  /// Send [device] an RPC `call {id, m, p}` and await its `result`.
+  /// On timeout, sends `cancel {id}` so the phone stops work.
+  Future<RpcResult> call(
+    String device,
+    String method, [
+    Map<String, Object?> params = const {},
+    Duration timeout = const Duration(seconds: 15),
+    String? id,
+  ]) async {
+    final p = _peers[device];
+    if (p == null) {
+      return const RpcResult.err('offline', 'The phone is not live');
+    }
+    final callId = (id != null && id.isNotEmpty) ? id : 'r${++_rpcSeq}';
+    if (_calls.containsKey(callId)) {
+      return const RpcResult.err('bad_args', 'Duplicate call id');
+    }
+    final pending = _calls[callId] = _Pending<RpcResult>(device);
+    p.send({'t': 'call', 'id': callId, 'm': method, 'p': params});
+    try {
+      return await pending.completer.future.timeout(timeout);
+    } on TimeoutException {
+      p.send({'t': 'cancel', 'id': callId});
+      return const RpcResult.err('timeout', 'The phone did not answer');
+    } finally {
+      _calls.remove(callId);
+    }
+  }
+
+  /// Ask [device] to cancel an in-flight RPC call or subscription [id].
+  bool cancel(String device, String id) {
+    final p = _peers[device];
+    if (p == null || id.isEmpty) return false;
+    p.send({'t': 'cancel', 'id': id});
+    return true;
+  }
+
+  /// Send [device] a legacy command (`{op, ...}`) and wait for its ack:
   /// `{ok, error?}`. No socket, or no answer in [timeout], is an error,
   /// never a command queued for later.
   Future<Map<String, Object?>> command(
@@ -137,10 +273,10 @@ class LiveLink {
     final p = _peers[device];
     if (p == null) return {'ok': false, 'error': 'The phone is not live'};
     final id = 'c${++_cmdSeq}';
-    final c = _acks[id] = Completer<Map<String, Object?>>();
+    final pending = _acks[id] = _Pending<Map<String, Object?>>(device);
     p.send({...cmd, 't': 'cmd', 'id': id});
     try {
-      final a = await c.future.timeout(timeout);
+      final a = await pending.completer.future.timeout(timeout);
       return {'ok': a['ok'] == true, 'error': ?a['error']};
     } on TimeoutException {
       return {'ok': false, 'error': 'The phone did not answer'};
@@ -161,6 +297,9 @@ class LiveLink {
   Future<void> closeAll([String reason = 'Closed']) async {
     final all = _peers.values.toList();
     _peers.clear();
+    for (final p in all) {
+      _failPendingFor(p.device);
+    }
     await Future.wait([for (final p in all) p._ws.close(1000, reason)]);
     if (all.isNotEmpty) onChange?.call();
   }
@@ -170,12 +309,26 @@ class LiveLink {
       null,
       (a, p) => a == null || p.since.isBefore(a.since) ? p : a,
     );
+    final mergedCan = <String, int>{};
+    for (final p in _peers.values) {
+      for (final e in p.can.entries) {
+        final prev = mergedCan[e.key];
+        if (prev == null || e.value > prev) mergedCan[e.key] = e.value;
+      }
+    }
     return {
       'up': up,
       'since': first?.since.millisecondsSinceEpoch,
       'devices': [for (final p in _peers.values) p.device],
+      'can': mergedCan,
     };
   }
+}
+
+class _Pending<T> {
+  _Pending(this.device);
+  final String device;
+  final completer = Completer<T>();
 }
 
 class LivePeer {
@@ -185,6 +338,9 @@ class LivePeer {
   final DateTime since;
   DateTime? lastFrame;
   int version = 0;
+
+  /// Versioned RPC methods advertised by this phone (link protocol 2).
+  Map<String, int> can = const {};
 
   /// The close frame, once the socket has closed.
   int? get closeCode => _ws.closeCode;

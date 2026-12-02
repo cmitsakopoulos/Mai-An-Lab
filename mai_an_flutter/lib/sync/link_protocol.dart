@@ -14,8 +14,8 @@
 /// is updated. See docs/RELEASING.md.
 library;
 
-/// What this app speaks.
-const kLinkProtocol = 1;
+/// What this app speaks (2: RPC on the live link).
+const kLinkProtocol = 2;
 
 /// The oldest Mac Companion protocol this app still works with.
 const kMinMacLink = 1;

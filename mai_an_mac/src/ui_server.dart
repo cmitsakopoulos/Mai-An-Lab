@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'library_link.dart';
 import 'mac.dart';
@@ -178,6 +179,18 @@ class UiServer {
               ..contentLength = bytes.length;
             r.add(bytes);
             return r.close();
+          case '/api/rpc/blob':
+            final blob = server.blobs.get(
+              req.uri.queryParameters['handle'] ?? '',
+            );
+            if (blob == null) return _send(req, 404, 'text/plain', 'Not found');
+            final r = req.response
+              ..statusCode = 200
+              ..headers.set(HttpHeaders.contentTypeHeader, blob.contentType)
+              ..headers.set('cache-control', 'no-store')
+              ..contentLength = blob.bytes.length;
+            r.add(blob.bytes);
+            return r.close();
         }
         return _send(req, 404, 'text/plain', 'Not found');
       }
@@ -333,6 +346,80 @@ class UiServer {
           return r['ok'] == true
               ? _ok(req)
               : _bad(req, '${r['error'] ?? 'The phone refused'}', 409);
+        } on FormatException catch (e) {
+          return _bad(req, e.message);
+        }
+      // ── RPC over live link (link protocol 2) ──
+      case '/api/rpc/call':
+        final b = await _body(req);
+        final method = b['method'];
+        if (method is! String || method.isEmpty) {
+          return _bad(req, 'Missing method');
+        }
+        final rawParams = b['params'];
+        if (rawParams != null && rawParams is! Map) {
+          return _bad(req, 'params must be an object');
+        }
+        final params = rawParams == null
+            ? const <String, Object?>{}
+            : {
+                for (final e in (rawParams as Map).entries)
+                  '${e.key}': e.value,
+              };
+        final timeoutMs = b['timeout_ms'];
+        final timeout = Duration(
+          milliseconds: (timeoutMs is num ? timeoutMs.toInt() : 15000).clamp(
+            500,
+            120000,
+          ),
+        );
+        final id = b['id'] is String && (b['id'] as String).length <= 64
+            ? b['id'] as String
+            : null;
+        final device = b['device'] is String ? b['device'] as String : null;
+        final r = await server.rpcCall(
+          method,
+          params,
+          timeout,
+          device,
+          id,
+        );
+        return _send(
+          req,
+          r.httpStatus,
+          'application/json',
+          jsonEncode(r.toJson()),
+        );
+      case '/api/rpc/cancel':
+        final b = await _body(req);
+        final id = b['id'];
+        if (id is! String || id.isEmpty) return _bad(req, 'Missing id');
+        final device = b['device'] is String ? b['device'] as String : null;
+        final sent = server.rpcCancel(id, device: device);
+        return _ok(req, {'sent': sent});
+      case '/api/rpc/blob':
+        final buf = BytesBuilder(copy: false);
+        await for (final chunk in req) {
+          buf.add(chunk);
+          if (buf.length > server.blobs.maxBlobBytes) {
+            await req.drain<void>().catchError((_) {});
+            return _bad(req, 'Payload too large', 413);
+          }
+        }
+        final ct =
+            req.headers.value(HttpHeaders.contentTypeHeader) ??
+            'application/octet-stream';
+        try {
+          final blob = server.blobs.put(
+            buf.takeBytes(),
+            contentType: ct,
+            handle: req.uri.queryParameters['handle'],
+          );
+          return _ok(req, {
+            'handle': blob.handle,
+            'bytes': blob.bytes.length,
+            'content_type': blob.contentType,
+          });
         } on FormatException catch (e) {
           return _bad(req, e.message);
         }
@@ -747,6 +834,11 @@ class UiServer {
         push();
       });
     });
+    final rpcSub = server.rpcEvents.listen((ev) {
+      unawaited(
+        send(() async => 'event: rpc\ndata: ${jsonEncode(ev)}\n\n'),
+      );
+    });
     final keepAlive = Timer.periodic(
       eventPing,
       (_) => send(() async => ': ping\n\n'),
@@ -758,6 +850,7 @@ class UiServer {
     keepAlive.cancel();
     debounce?.cancel();
     await sub.cancel();
+    await rpcSub.cancel();
     _streams.remove(sock);
     sock.destroy();
   }

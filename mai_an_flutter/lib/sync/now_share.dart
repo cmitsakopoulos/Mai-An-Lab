@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../player/playback_backend.dart' show Repeat;
 import '../player/player_controller.dart';
 import '../player/queue_entry.dart';
+import 'rpc.dart';
 
 /// What the Mac may see of the player and do with it.
 abstract interface class RemotePlayer implements Listenable {
@@ -264,16 +265,53 @@ class NowShare {
     }
   }
 
-  /// A `cmd` frame from the Mac: applied, and the `ack` to send back.
-  Map<String, Object?> handle(Map<String, Object?> f) {
-    Map<String, Object?> ack(bool ok, [String? error]) => {
-      't': 'ack',
-      'id': f['id'],
-      'ok': ok,
-      'error': ?error,
-    };
-    if (player.nowPlaying == null) return ack(false, 'Nothing is loaded');
-    switch (f['op']) {
+  /// RPC method names owned by [NowShare] (link protocol 2).
+  static const rpcMethodNames = [
+    'player.play',
+    'player.pause',
+    'player.toggle',
+    'player.next',
+    'player.previous',
+    'player.seek',
+    'player.shuffle',
+    'player.repeat',
+  ];
+
+  /// Register playback RPC methods on [rpc].
+  void registerRpc(RpcRegistry rpc) {
+    RpcMethod m(
+      String name,
+      String op, {
+      String Function(Map<String, Object?> p)? summarize,
+    }) => RpcMethod(
+      name: name,
+      version: 1,
+      mutates: true,
+      summarize: summarize,
+      handler: (p, _) {
+        _apply(op, p);
+        return null;
+      },
+    );
+
+    rpc.registerAll([
+      m('player.play', 'play'),
+      m('player.pause', 'pause'),
+      m('player.toggle', 'toggle'),
+      m('player.next', 'next'),
+      m('player.previous', 'previous'),
+      m('player.seek', 'seek', summarize: (p) => 'ms=${p['ms']}'),
+      m('player.shuffle', 'shuffle', summarize: (p) => 'on=${p['on']}'),
+      m('player.repeat', 'repeat', summarize: (p) => 'mode=${p['mode']}'),
+    ]);
+  }
+
+  /// Apply a playback operation; throws [RpcException] on failure.
+  void _apply(String op, Map<String, Object?> f) {
+    if (player.nowPlaying == null) {
+      throw const RpcException(RpcException.unavailable, 'Nothing is loaded');
+    }
+    switch (op) {
       case 'play':
         player.play();
       case 'pause':
@@ -286,7 +324,9 @@ class NowShare {
         player.previous();
       case 'seek':
         final ms = f['ms'];
-        if (ms is! num || ms < 0) return ack(false, 'Where to?');
+        if (ms is! num || ms < 0) {
+          throw const RpcException(RpcException.badArgs, 'Where to?');
+        }
         player.seek(Duration(milliseconds: ms.toInt()));
       case 'shuffle':
         // `on` names the state wanted, so a repeat tap is harmless.
@@ -303,10 +343,26 @@ class NowShare {
           }
         }
       default:
-        return ack(false, 'Unknown command ${f['op']}');
+        throw RpcException(RpcException.notFound, 'Unknown command $op');
     }
     // The Mac hears the result at once, not after the debounce.
     _soon();
-    return ack(true);
+  }
+
+  /// A legacy `cmd` frame from a protocol 1 Mac: applied, and the `ack` to
+  /// send back.
+  Map<String, Object?> handle(Map<String, Object?> f) {
+    Map<String, Object?> ack(bool ok, [String? error]) => {
+      't': 'ack',
+      'id': f['id'],
+      'ok': ok,
+      'error': ?error,
+    };
+    try {
+      _apply('${f['op'] ?? ''}', f);
+      return ack(true);
+    } on RpcException catch (e) {
+      return ack(false, e.message);
+    }
   }
 }

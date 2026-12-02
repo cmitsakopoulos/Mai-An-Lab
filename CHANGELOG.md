@@ -8,6 +8,15 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Live-link RPC and remote audit log (link protocol 2).** The Mac Companion
+  and phone now speak versioned RPC calls (`call`/`result`/`event`/`cancel`)
+  over the live link, with a phone-side method registry advertised in `can`,
+  REST blob handles for large payloads, and an audit log on the phone of
+  mutating Mac actions. Playback and queue controls use RPC when both sides
+  support protocol 2 while staying compatible with 3.1.0 builds.
+
 ## [3.1.0] - 2026-12-02
 
 ### Added

@@ -17,6 +17,7 @@ import 'dsp_offload.dart';
 import 'now_share.dart';
 import 'queue_share.dart';
 import 'live_link.dart';
+import 'rpc.dart';
 
 /// utils/sync/manager.py: the phone's Companion & Sync coordinator.
 /// Discovery (beacons, the USB tunnel and the saved address), PIN pairing,
@@ -382,17 +383,30 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The DSP offload; it may start on its own while the link is live.
   DspOffload? offload;
 
+  /// Link protocol 2: phone-side RPC registry over the live link.
+  late final RpcRegistry rpc = RpcRegistry(
+    onMethodsChanged: (can) => _live?.sendCapabilities(can),
+  );
+
+  /// Audit log of mutating Mac RPC calls on this phone.
+  RemoteAuditLog get auditLog => rpc.audit;
+  set auditLog(RemoteAuditLog log) => rpc.audit = log;
+
   /// Now playing, shared with the Mac (and its remote control) while the
   /// live link is up. Set by the app once the player exists.
   NowShare? get nowShare => _nowShare;
   NowShare? _nowShare;
   set nowShare(NowShare? s) {
     _nowShare?.detach();
+    if (_nowShare != null && s == null) {
+      rpc.unregisterAll(NowShare.rpcMethodNames);
+    }
     _nowShare = s
       ?..uploadArt = (key, bytes) async {
         final c = client;
         if (c != null && isConnected) await c.postNowArt(key, bytes);
       };
+    s?.registerRpc(rpc);
     if (isLive) s?.attach((f) => _live?.send(f));
   }
 
@@ -402,7 +416,11 @@ class CompanionSyncManager extends ChangeNotifier {
   QueueShare? _queueShare;
   set queueShare(QueueShare? s) {
     _queueShare?.detach();
+    if (_queueShare != null && s == null) {
+      rpc.unregisterAll(QueueShare.rpcMethodNames);
+    }
     _queueShare = s;
+    s?.registerRpc(rpc);
     if (isLive) s?.attach((f) => _live?.send(f));
   }
 
@@ -1491,6 +1509,7 @@ class CompanionSyncManager extends ChangeNotifier {
       url: url,
       headers: headers,
       device: c.deviceName,
+      capabilities: () => rpc.can,
       onFrame: _onLiveFrame,
       onState: _onLiveState,
       backoff: _liveBackoff ?? LiveLink.defaultBackoff,
@@ -1507,6 +1526,7 @@ class CompanionSyncManager extends ChangeNotifier {
     _pokeTimer?.cancel();
     _pokeTimer = null;
     _pokes.clear();
+    rpc.cancelAll();
     _nowShare?.detach();
     _queueShare?.detach();
     if (l != null) _liveClosing = l.stop(why).catchError((_) {});
@@ -1518,6 +1538,7 @@ class CompanionSyncManager extends ChangeNotifier {
       _nowShare?.attach((f) => _live?.send(f));
       _queueShare?.attach((f) => _live?.send(f));
     } else {
+      rpc.cancelAll();
       _nowShare?.detach();
       _queueShare?.detach();
     }
@@ -1532,6 +1553,16 @@ class CompanionSyncManager extends ChangeNotifier {
 
   void _onLiveFrame(Map<String, Object?> f) {
     switch (f['t']) {
+      case 'call':
+        touch();
+        final mac = _macName('');
+        rpc.handleCall(
+          f,
+          (frame) => _live?.send(frame),
+          device: mac.isEmpty ? null : mac,
+        );
+      case 'cancel':
+        rpc.handleCancel(f, (frame) => _live?.send(frame));
       case 'poke':
         touch();
         _poke('${f['what']}');

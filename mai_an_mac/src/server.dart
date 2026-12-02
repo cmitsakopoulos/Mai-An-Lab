@@ -17,6 +17,7 @@ import 'phone_away.dart';
 import 'multipart.dart';
 import 'net.dart';
 import 'reports.dart';
+import 'rpc.dart';
 import 'shared.dart';
 import 'transfers.dart';
 import 'builder.dart';
@@ -30,7 +31,7 @@ const appVersion = '3.1.0';
 /// or the live link would confuse an older phone build; raise [minPhoneLink]
 /// when this Mac can no longer serve an older phone at all. Phones before
 /// the check (3.0.0) send no X-Link-Protocol and count as 1.
-const linkProtocol = 1;
+const linkProtocol = 2;
 const minPhoneLink = 1;
 
 /// What an outdated phone may still do: find and pair with this Mac, and
@@ -297,8 +298,65 @@ class CompanionServer {
     'play_paths',
   };
 
+  static const _opToRpc = {
+    'play': 'player.play',
+    'pause': 'player.pause',
+    'toggle': 'player.toggle',
+    'next': 'player.next',
+    'previous': 'player.previous',
+    'seek': 'player.seek',
+    'shuffle': 'player.shuffle',
+    'repeat': 'player.repeat',
+    'queue_next': 'queue.next',
+    'queue_last': 'queue.last',
+    'play_paths': 'queue.play_paths',
+    'play_at': 'queue.play_at',
+    'remove': 'queue.remove',
+    'move': 'queue.move',
+    'clear_upcoming': 'queue.clear_upcoming',
+  };
+
+  /// Large RPC payloads staged by handle for REST transfer (link protocol 2).
+  final blobs = RpcBlobStore();
+
+  /// Streamed RPC `event {sub, data}` frames from the live phone.
+  Stream<Map<String, Object?>> get rpcEvents => live.events;
+
+  String? _activeDevice([String? preferred]) {
+    if (preferred != null && preferred.isNotEmpty) return preferred;
+    return nowQueue?['device'] as String? ??
+        nowPlaying?['device'] as String? ??
+        (live.peers.isEmpty ? null : live.peers.first.device);
+  }
+
+  /// Invoke an RPC method on the live phone (link protocol 2).
+  Future<RpcResult> rpcCall(
+    String method, [
+    Map<String, Object?> params = const {},
+    Duration timeout = const Duration(seconds: 15),
+    String? device,
+    String? id,
+  ]) async {
+    if (method.isEmpty) {
+      return const RpcResult.err('bad_args', 'Missing method name');
+    }
+    final target = _activeDevice(device);
+    if (target == null) {
+      return const RpcResult.err('offline', 'The phone is not live');
+    }
+    return live.call(target, method, params, timeout, id);
+  }
+
+  /// Cancel an in-flight RPC call or subscription on the live phone.
+  bool rpcCancel(String id, {String? device}) {
+    final target = _activeDevice(device);
+    if (target == null) return false;
+    return live.cancel(target, id);
+  }
+
   /// Remote control from the page: sent to the phone that is playing,
-  /// answered with its ack. Throws [FormatException] for a bad command.
+  /// answered with its RPC result (protocol 2) or legacy ack (protocol 1).
+  /// Throws [FormatException] for a bad command.
   Future<Map<String, Object?>> nowCommand(Map<String, Object?> body) async {
     final op = '${body['op'] ?? ''}';
     if (!nowOps.contains(op)) throw FormatException('Unknown command $op');
@@ -357,11 +415,21 @@ class CompanionServer {
       final path = body['path'];
       if (path is String && path.isNotEmpty) cmd['path'] = path;
     }
-    final device =
-        nowQueue?['device'] as String? ??
-        nowPlaying?['device'] as String? ??
-        (live.peers.isEmpty ? null : live.peers.first.device);
+    final device = _activeDevice();
     if (device == null) return {'ok': false, 'error': 'The phone is not live'};
+    final rpcMethod = _opToRpc[op];
+    if (rpcMethod != null && live.supports(device, rpcMethod)) {
+      final params = Map<String, Object?>.of(cmd)..remove('op');
+      final r = await live.call(
+        device,
+        rpcMethod,
+        params,
+        const Duration(seconds: 5),
+      );
+      return r.ok
+          ? {'ok': true, if (r.data != null) 'data': r.data}
+          : {'ok': false, 'error': r.error, 'code': r.code};
+    }
     return live.command(device, cmd);
   }
 
@@ -784,6 +852,10 @@ class CompanionServer {
           return await _ping(req);
         case 'GET /api/v1/live':
           return await _live(req);
+        case 'POST /api/v1/rpc/blob':
+          return await _rpcBlobUpload(req);
+        case 'GET /api/v1/rpc/blob':
+          return await _rpcBlobDownload(req);
         case 'POST /api/v1/now/art':
           return await _nowArtUpload(req);
         case 'POST /api/v1/pair':
@@ -1095,6 +1167,49 @@ class CompanionServer {
     _seen(who, _from(req), req);
     away.back();
     await live.accept(req, who, via: _from(req));
+  }
+
+  /// Link protocol 2: phone uploads a large RPC payload over REST and gets a
+  /// handle back to return in its `result` frame.
+  Future<void> _rpcBlobUpload(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final handle = req.uri.queryParameters['handle'];
+    final buf = BytesBuilder(copy: false);
+    await for (final chunk in req) {
+      buf.add(chunk);
+      if (buf.length > blobs.maxBlobBytes) {
+        await req.drain<void>().catchError((_) {});
+        return _json(req, {'error': 'Payload too large'}, 413);
+      }
+    }
+    final ct =
+        req.headers.value(HttpHeaders.contentTypeHeader) ??
+        'application/octet-stream';
+    try {
+      final blob = blobs.put(buf.takeBytes(), contentType: ct, handle: handle);
+      return _json(req, {
+        'handle': blob.handle,
+        'bytes': blob.bytes.length,
+        'content_type': blob.contentType,
+      });
+    } on FormatException catch (e) {
+      return _json(req, {'error': e.message}, 400);
+    }
+  }
+
+  /// Link protocol 2: phone fetches a large RPC payload staged by the Mac.
+  Future<void> _rpcBlobDownload(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final handle = req.uri.queryParameters['handle'] ?? '';
+    final blob = blobs.get(handle);
+    if (blob == null) return _json(req, {'error': 'Blob not found'}, 404);
+    final r = req.response
+      ..statusCode = 200
+      ..headers.set(HttpHeaders.contentTypeHeader, blob.contentType)
+      ..headers.set('cache-control', 'no-store')
+      ..contentLength = blob.bytes.length;
+    r.add(blob.bytes);
+    await r.close();
   }
 
   Future<void> _pair(HttpRequest req) async {
