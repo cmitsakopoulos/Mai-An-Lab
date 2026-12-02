@@ -396,6 +396,71 @@ void main() {
       expect(l.search('alpha beta'), isEmpty);
       expect(l.search('   '), isEmpty);
     });
+
+    test('browsing: sorted, filtered, paged; groups; play history', () {
+      final l =
+          LibraryLink(
+            MaiAnHome('${tmp.path}/h'),
+            now: () => DateTime.fromMillisecondsSinceEpoch(1000000 * 1000),
+          )..ingest({
+            ...snap('r1'),
+            'plays': [
+              {'id': 1, 'p': '/m/a.flac', 'at': 999000, 'e': 'completed'},
+              {'id': 2, 'p': '/m/a.flac', 'at': 999500, 'e': 'completed'},
+              {'id': 3, 'p': '/m/b.flac', 'at': 999900, 'e': 'skipped', 's': 4},
+              {'id': 4, 'p': '/gone.flac', 'at': 1, 'e': 'completed'},
+            ],
+          }, device: 'P');
+      List<String?> titles(Map r) => [
+        for (final t in r['rows'] as List) t['t'],
+      ];
+      expect(titles(l.browse(sort: 'title')), ['Alpha', 'Beta', 'Γάμμα']);
+      expect(titles(l.browse(sort: 'time', desc: true)), [
+        'Alpha',
+        'Beta',
+        'Γάμμα',
+      ]);
+      expect(l.browse()['seconds'], 301);
+      expect(titles(l.browse(artist: 'Ben')), ['Beta']);
+      expect(titles(l.browse(query: 'one')), ['Alpha']);
+      final page = l.browse(sort: 'title', offset: 1, limit: 1);
+      expect(
+        [page['total'], titles(page)],
+        [
+          3,
+          ['Beta'],
+        ],
+      );
+      expect(
+        [
+          for (final g in l.groups('album'))
+            [g['name'], g['artist'], g['count']],
+        ],
+        [
+          ['One', 'Ana', 1],
+          ['Two', 'Ben', 1],
+          ['Ε', 'Ο Δρόμος', 1],
+        ],
+      );
+      final recent = l.history()['rows'] as List;
+      expect(
+        [for (final r in recent) r['p']],
+        ['/m/b.flac', '/m/a.flac', '/m/a.flac', '/gone.flac'],
+      );
+      expect(recent.first['t'], 'Beta');
+      expect(recent.first['at'], 999900000);
+      expect(recent.last['missing'], true);
+      // Skips don't count; plays older than the window neither.
+      final top = l.history(top: true, days: 1)['rows'] as List;
+      expect(
+        [
+          for (final r in top) [r['p'], r['n']],
+        ],
+        [
+          ['/m/a.flac', 2],
+        ],
+      );
+    });
   });
 
   test('transfers, health and reports keep their rows across launches', () {

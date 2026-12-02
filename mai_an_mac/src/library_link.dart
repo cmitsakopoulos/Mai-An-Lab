@@ -768,6 +768,134 @@ class LibraryLink {
     return out;
   }
 
+  // ── browsing (the Library page) ─────────────────────────────────────────
+
+  static const browseSorts = {'title', 'artist', 'album', 'time', 'format'};
+
+  /// A page of the catalogue for the Library table: tracks matching
+  /// [query] (as [search]), only [artist] / [album] when named, sorted by
+  /// [sort]. `{total, rows}`.
+  Map<String, Object?> browse({
+    String query = '',
+    String sort = 'artist',
+    bool desc = false,
+    String? artist,
+    String? album,
+    int offset = 0,
+    int limit = 200,
+  }) {
+    Iterable<Map<String, Object?>> rows = query.trim().isEmpty
+        ? catalogue.values
+        : search(query, limit: 1 << 30);
+    if (artist != null) rows = rows.where((t) => t['a'] == artist);
+    if (album != null) rows = rows.where((t) => t['al'] == album);
+    final list = rows.toList();
+    String low(Object? v) => '${v ?? ''}'.toLowerCase();
+    int byText(String k, Map a, Map b) {
+      // Untagged rows sink to the end either way.
+      final x = low(a[k]), y = low(b[k]);
+      if (x.isEmpty != y.isEmpty) return x.isEmpty ? 1 : -1;
+      return x.compareTo(y);
+    }
+
+    int cmp(Map<String, Object?> a, Map<String, Object?> b) {
+      final c = switch (sort) {
+        'title' => byText('t', a, b),
+        'album' => byText('al', a, b),
+        'time' => ((a['d'] as int?) ?? 0).compareTo((b['d'] as int?) ?? 0),
+        'format' => byText('f', a, b),
+        _ => byText('a', a, b),
+      };
+      if (c != 0) return desc ? -c : c;
+      // Then as an album plays: album, then the file (track numbers lead).
+      final al = byText('al', a, b);
+      if (al != 0) return al;
+      return low(a['p']).compareTo(low(b['p']));
+    }
+
+    list.sort(cmp);
+    final from = offset.clamp(0, list.length);
+    return {
+      'total': list.length,
+      'seconds': list.fold<int>(0, (s, t) => s + ((t['d'] as int?) ?? 0)),
+      'rows': list.sublist(from, (from + limit).clamp(from, list.length)),
+    };
+  }
+
+  /// Artists or albums (`by`) with their track counts, for the Library's
+  /// filter menus: `{name, count, artist?}`, by name.
+  List<Map<String, Object?>> groups(String by) {
+    final key = by == 'album' ? 'al' : 'a';
+    final out = <String, Map<String, Object?>>{};
+    for (final t in catalogue.values) {
+      final n = '${t[key] ?? ''}';
+      if (n.isEmpty) continue;
+      final g = out.putIfAbsent(n, () => {'name': n, 'count': 0});
+      g['count'] = (g['count'] as int) + 1;
+      if (key == 'al') {
+        final a = '${t['a'] ?? ''}';
+        // An album by several artists shows as such.
+        g['artist'] = g['artist'] == null || g['artist'] == a
+            ? a
+            : 'Various artists';
+      }
+    }
+    return out.values.toList()..sort(
+      (a, b) =>
+          '${a['name']}'.toLowerCase().compareTo('${b['name']}'.toLowerCase()),
+    );
+  }
+
+  /// The phone's play history, newest first, with each track's catalogue
+  /// row: `{p, t, a, al, d, f, at (ms), e, s?}`. [top] instead lists the
+  /// most played tracks of the last [days]: `{..., n, last}`.
+  Map<String, Object?> history({
+    bool top = false,
+    int days = 30,
+    int limit = 200,
+  }) {
+    final db = _store.db;
+    Map<String, Object?> row(String path) => {
+      ...?catalogue[path],
+      'p': path,
+      if (!catalogue.containsKey(path)) 'missing': true,
+    };
+    if (top) {
+      final since =
+          _now().subtract(Duration(days: days)).millisecondsSinceEpoch / 1000;
+      return {
+        'rows': [
+          for (final r in db.select(
+            "SELECT path, COUNT(*) AS n, MAX(at) AS last FROM plays "
+            "WHERE at >= ? AND event NOT LIKE '%skip%' "
+            'GROUP BY path ORDER BY n DESC, last DESC LIMIT ?',
+            [since, limit],
+          ))
+            {
+              ...row(r['path'] as String),
+              'n': r['n'],
+              'last': ((r['last'] as num) * 1000).round(),
+            },
+        ],
+      };
+    }
+    return {
+      'rows': [
+        for (final r in db.select(
+          'SELECT path, at, event, seconds FROM plays '
+          'ORDER BY at DESC, id DESC LIMIT ?',
+          [limit],
+        ))
+          {
+            ...row(r['path'] as String),
+            'at': ((r['at'] as num) * 1000).round(),
+            'e': r['event'],
+            if (r['seconds'] case final num s) 's': s.round(),
+          },
+      ],
+    };
+  }
+
   /// What the phone pulls.
   List<Map<String, Object?>> get wire => [
     for (final o in pending)

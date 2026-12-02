@@ -63,6 +63,11 @@ const ICON = {
   queue: 'M3 6h13|M3 12h13|M3 18h8|M18 15v6|M15 18h6',
   shuffle: 'M16 3h5v5|M4 20 21 3|M21 16v5h-5|M15 15l6 6|M4 4l5 5',
   play: 'M7 4.5v15l12.5-7.5z',
+  repeat: 'm17 2 4 4-4 4|M3 11v-1a4 4 0 0 1 4-4h14|m7 22-4-4 4-4|M21 13v1a4 4 0 0 1-4 4H3',
+  addpl: 'M3 6h12|M3 12h8|M3 18h8|M18 12v8|M14 16h8',
+  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z|m20 20-4-4',
+  user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z|M4 21a8 8 0 0 1 16 0',
+  disc: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
 };
 
 // ── formatting ──
@@ -120,10 +125,21 @@ function closeMenu(refocus) {
   menuOpen = null; m.pop.remove(); m.anchor.setAttribute('aria-expanded', 'false');
   if (refocus && m.anchor.isConnected) m.anchor.focus();
 }
+function showPop(pop, anchor, form) {
+  document.body.append(pop);
+  const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight, m = 8;
+  const left = Math.max(m, Math.min(r.right - w, innerWidth - w - m));
+  const below = r.bottom + 4 + h <= innerHeight - m;
+  const top = below ? r.bottom + 4 : Math.max(m, r.top - h - 4);
+  pop.style.left = left + 'px'; pop.style.top = top + 'px';
+  pop.style.transformOrigin = (below ? 'top ' : 'bottom ') + (left + w / 2 < r.left + r.width / 2 ? 'left' : 'right');
+  anchor.setAttribute('aria-expanded', 'true');
+  menuOpen = {pop, anchor, form: !!form};
+}
 function openMenu(anchor, items) {
   closeMenu();
   const pop = el('div', {class: 'menu-pop', role: 'menu'});
-  for (const it of (typeof items === 'function' ? items() : items)) {
+  for (const it of (typeof items === 'function' ? items(anchor) : items)) {
     if (!it) continue;
     if (it === '-') { if (pop.lastChild && !pop.lastChild.classList.contains('sep')) pop.append(el('div', {class: 'sep', role: 'separator'})); continue; }
     if (it.note) { pop.append(el('div', {class: 'note'}, it.note)); continue; }
@@ -131,25 +147,58 @@ function openMenu(anchor, items) {
       it.icon ? icon(it.icon) : el('i'), el('span', {}, it.label)));
   }
   if (pop.lastChild && pop.lastChild.classList.contains('sep')) pop.lastChild.remove();
-  document.body.append(pop);
-  const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight, m = 8;
-  const left = Math.max(m, Math.min(r.right - w, innerWidth - w - m));
-  const top = r.bottom + 4 + h <= innerHeight - m ? r.bottom + 4 : Math.max(m, r.top - h - 4);
-  pop.style.left = left + 'px'; pop.style.top = top + 'px';
-  anchor.setAttribute('aria-expanded', 'true');
-  menuOpen = {pop, anchor};
+  showPop(pop, anchor);
   const first = pop.querySelector('.mi:not(:disabled)'); if (first) first.focus();
+}
+// A searchable list in a popover: artists, albums, playlists. opts:
+// {placeholder, items: [{label, sub, swatch, icon, on, disabled, run}],
+// top: rows shown above the list until you type, foot: rows below it,
+// create(q): a row offered when nothing matches what was typed}.
+function openPicker(anchor, opts) {
+  closeMenu();
+  const pop = el('div', {class: 'menu-pop picker', role: 'listbox'});
+  const input = el('input', {type: 'search', placeholder: opts.placeholder || 'Filter', 'aria-label': opts.placeholder || 'Filter'});
+  const list = el('div', {class: 'scroll'});
+  const row = it => el('button', {class: 'mi' + (it.on ? ' on' : ''), role: 'option', disabled: !!it.disabled, title: it.title || null, onclick: () => { closeMenu(true); it.run(); }},
+    it.swatch ? swatch(it.swatch) : it.icon ? icon(it.icon) : el('i'), el('span', {class: 'grow ell'}, it.label), it.sub != null ? el('small', {}, String(it.sub)) : null);
+  const MAX = 250;
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    const hits = q ? opts.items.filter(it => (it.label + ' ' + (it.find || '')).toLowerCase().includes(q)) : opts.items;
+    const kids = [];
+    if (!q) for (const it of opts.top || []) kids.push(row(it));
+    if (!q && opts.top && opts.top.length && hits.length) kids.push(el('div', {class: 'sep'}));
+    for (const it of hits.slice(0, MAX)) kids.push(row(it));
+    if (hits.length > MAX) kids.push(el('div', {class: 'note'}, (hits.length - MAX).toLocaleString() + ' more: type to narrow it down'));
+    if (!hits.length) kids.push(q && opts.create ? row(opts.create(input.value.trim())) : el('div', {class: 'note'}, opts.empty || 'Nothing matches'));
+    list.replaceChildren(...kids);
+  };
+  input.addEventListener('input', draw);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const f = list.querySelector('.mi:not(:disabled)'); if (f) f.click(); } });
+  pop.append(input, list);
+  if (opts.foot && opts.foot.length) pop.append(el('div', {class: 'sep'}), ...opts.foot.map(row));
+  draw();
+  showPop(pop, anchor, true);
+  input.focus();
+  // Scroll the chosen one into view.
+  const on = list.querySelector('.mi.on'); if (on) on.scrollIntoView({block: 'nearest'});
 }
 function more(items, label) {
   const b = el('button', {class: 'ghost icon more', type: 'button', title: label || 'More', 'aria-label': label || 'More', 'aria-haspopup': 'menu', 'aria-expanded': 'false'}, icon('more'));
   b.addEventListener('click', e => { e.stopPropagation(); if (menuOpen && menuOpen.anchor === b) closeMenu(); else openMenu(b, items); });
   return b;
 }
+// A button that opens a popover and closes it again on a second click.
+function popper(b, open) {
+  b.addEventListener('click', e => { e.stopPropagation(); if (menuOpen && menuOpen.anchor === b) closeMenu(); else open(b); });
+  return b;
+}
 document.addEventListener('pointerdown', e => { if (menuOpen && !menuOpen.pop.contains(e.target) && !menuOpen.anchor.contains(e.target)) closeMenu(); }, true);
 document.addEventListener('keydown', e => {
   if (!menuOpen) return;
   if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeMenu(true); return; }
-  if (e.key === 'Tab') { closeMenu(); return; }
+  if (e.key === 'Tab') { if (!menuOpen.form) closeMenu(); return; }
+  if (e.target.tagName === 'INPUT' && (e.key === 'Home' || e.key === 'End')) return;
   const all = [...menuOpen.pop.querySelectorAll('.mi:not(:disabled)')]; if (!all.length) return;
   const i = all.indexOf(document.activeElement);
   const to = {ArrowDown: (i + 1) % all.length, ArrowUp: (i - 1 + all.length) % all.length, Home: 0, End: all.length - 1}[e.key];
@@ -172,6 +221,7 @@ function render(s) {
   renderSide(s);
   renderMini(s);
   renderQueue(s);
+  if (qdOpen) drawNP();
   const p = document.body.dataset.page;
   (PAGES[p] || renderHome)(s);
   if (p === 'home') renderReports(s);
@@ -223,7 +273,6 @@ function renderHome(s) {
     const chips = [];
     if (h && h.battery && h.battery.level != null) chips.push(el('span', {class: 'chip'}, icon(h.battery.charging ? 'bolt' : 'battery'), h.battery.level + '%' + (h.battery.charging ? ' · charging' : '')));
     if (h && h.storage && h.storage.free != null) chips.push(el('span', {class: 'chip'}, icon('disk'), size(h.storage.free) + ' free'));
-    if (h && h.library && h.library.tracks != null) chips.push(el('span', {class: 'chip'}, icon('note'), compact(h.library.tracks) + ' tracks'));
     if (live.app_version) chips.push(el('span', {class: 'chip'}, icon('phone'), 'Mai An ' + ver(live.app_version)));
     hero.replaceChildren(el('div', {class: 'row', style: 'gap:18px;align-items:flex-start'},
       el('div', {class: 'phone'}, icon('phone')),
@@ -231,7 +280,7 @@ function renderHome(s) {
         el('h2', {}, live.name + ' is connected'),
         el('div', {class: 'lede'}, viaOf(live) + ' · checked in ' + ago(live.ago)),
         el('div', {class: 'chips'}, chips)),
-      el('div', {class: 'btns'}, btn('Send music', () => go('transfers'), 'primary', 'send'), btn('Health', () => go('phone'), '', 'wave'))));
+      el('div', {class: 'btns'}, btn('Send music', () => go('transfers'), 'primary', 'send'), btn('Library', () => go('library'), '', 'search'))));
   } else {
     hero.replaceChildren(el('div', {class: 'row', style: 'gap:18px;align-items:flex-start;flex-wrap:wrap'},
       el('div', {class: 'phone off'}, icon('phone')),
@@ -283,8 +332,15 @@ function renderNow(s) {
   const items = movingItems(s);
   const waitingN = s.pending.filter(t => !s.streaming[t.id]).length;
   if (waitingN) items.push(item('out', 'clock', waitingN + ' track' + (waitingN === 1 ? '' : 's') + ' waiting for the phone', linked(s) ? 'On their way to the phone now' : live ? 'It picks them up on its next check' : 'Sent when the phone connects', btn('View', () => go('transfers'), 'ghost')));
-  if (s.library.pending) items.push(item('', 'list', s.library.pending + ' playlist edit' + (s.library.pending === 1 ? '' : 's') + ' waiting', linked(s) ? 'Reaching the phone now' : live ? 'Applied on the phone\'s next check' : 'Applied when the phone connects', btn('View', () => go('playlists'), 'ghost')));
-  fill('now', items.length ? el('div', {class: 'list'}, items) : empty('check', 'Nothing moving', 'Transfers, builds and analysis show here while they run.'));
+  if (s.library.pending && !linked(s)) items.push(item('', 'list', s.library.pending + ' playlist edit' + (s.library.pending === 1 ? '' : 's') + ' waiting', linked(s) ? 'Reaching the phone now' : live ? 'Applied on the phone\'s next check' : 'Applied when the phone connects', btn('View', () => go('playlists'), 'ghost')));
+  fill('now', el('div', {class: 'list'}, items));
+  $('nowCard').hidden = !items.length;
+  quiet();
+}
+// Both status cards empty: one quiet line instead of two empty cards.
+function quiet() {
+  const none = $('nowCard').hidden && $('attCard').hidden;
+  $('statusGrid').hidden = none; $('quiet').hidden = !none;
 }
 function renderAttention(s) {
   const out = [];
@@ -292,12 +348,13 @@ function renderAttention(s) {
   const u = s.update.current, st = (s.update.phone && s.update.phone.state) || '';
   if (st === 'failed') out.push(item('bad', 'alert', 'The app update failed on the phone', s.update.phone.error || '', btn('Updates', () => go('updates'), 'ghost')));
   else if (u && live && live.app_version && live.app_version !== u.version_name + '+' + u.version_code && st !== 'installed') out.push(item('warn', 'down', 'Mai An ' + u.version_name + ' (' + u.version_code + ') is waiting on the phone', 'The phone runs ' + ver(live.app_version) + '. It asks before installing.', btn('Updates', () => go('updates'), 'ghost')));
-  if (s.reports.unseen) out.push(item('bad', 'alert', s.reports.unseen + ' new problem report' + (s.reports.unseen === 1 ? '' : 's'), s.reports.items[0] ? s.reports.items[0].title : '', btn('Read', () => { location.hash = '#reports'; }, 'ghost')));
   if (s.library.failures.length) out.push(item('bad', 'list', 'The phone refused a playlist edit', s.library.failures[s.library.failures.length - 1].error, btn('Playlists', () => go('playlists'), 'ghost')));
   if (!s.ffmpeg) out.push(item('warn', 'wrench', 'ffmpeg is missing', 'Analysis and AAC conversion are off. Install it with: brew install ffmpeg'));
   if (!s.services.phone) out.push(item('warn', 'phone', 'The phone connection is off', 'The phone can\'t reach this Mac', btn('Settings', () => go('settings'), 'ghost')));
   if (s.build.phase === 'failed') out.push(item('bad', 'wrench', 'The last build failed', s.build.error || '', btn('Updates', () => go('updates'), 'ghost')));
-  fill('attention', out.length ? el('div', {class: 'list'}, out) : empty('check', 'All good', 'Updates, reports and phone warnings show here.'));
+  fill('attention', el('div', {class: 'list'}, out));
+  $('attCard').hidden = !out.length;
+  quiet();
 }
 let logCount = -1, logLast = 0, logSince = 0;
 function renderLog(s) {
@@ -309,6 +366,7 @@ function renderLog(s) {
   const stick = L.scrollTop + L.clientHeight >= L.scrollHeight - 8;
   const fmt = t => new Date(t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
   L.replaceChildren(...lines.map(l => el('div', {}, el('time', {}, fmt(l.at)), l.text)));
+  $('logSum').textContent = lines.length ? ' · ' + lines[lines.length - 1].text : ' · nothing yet';
   if (!lines.length) L.append(el('div', {class: 'faint'}, 'Nothing yet.'));
   if (stick) L.scrollTop = L.scrollHeight;
 }
@@ -461,8 +519,46 @@ function renderSessions(s) {
   })) : empty(null, 'No connections yet', 'Each time the phone connects it shows here.'));
 }
 
+// ── adding to playlists, from anywhere ──
+const nTracks = n => n.toLocaleString() + ' track' + (n === 1 ? '' : 's');
+function addToPlaylist(anchor, paths, what) {
+  const L = S && S.library;
+  paths = [...new Set(paths.filter(Boolean))];
+  if (!L || !L.known) { toast('The phone hasn\'t shared its playlists yet'); return; }
+  if (!paths.length) return;
+  const label = what || nTracks(paths.length);
+  openPicker(anchor, {
+    placeholder: paths.length === 1 ? 'Add to which playlist?' : 'Add ' + nTracks(paths.length) + ' to…',
+    items: L.playlists.filter(p => !p.deleting).map(p => ({label: p.name, sub: p.count, swatch: p.color || '#FF9F0A', disabled: p.new, title: p.new ? 'Waiting for the phone to create it' : null,
+      run: () => op({op: 'add', playlist: p.id, paths}, label + ' → ' + p.name)})),
+    empty: 'No playlists yet',
+    create: q => ({label: 'New playlist “' + q + '”', icon: 'plus', run: () => op({op: 'create', name: q, color: SWATCHES[0], paths}, 'Made “' + q + '” with ' + label)}),
+    foot: [{label: 'New playlist…', icon: 'plus', run: () => newPlaylistPop(anchor, paths)}],
+  });
+}
+function newPlaylistPop(anchor, paths, then) {
+  closeMenu();
+  paths = paths || [];
+  let color = SWATCHES[0];
+  const name = el('input', {type: 'text', placeholder: 'Playlist name', maxlength: '200', 'aria-label': 'Playlist name'});
+  const sws = el('div', {class: 'sws'}, SWATCHES.map(c => el('button', {type: 'button', class: c === color ? 'on' : '', title: c, 'aria-label': 'Colour ' + c, style: '--c:' + c, onclick: e => { color = c; for (const x of sws.children) x.classList.toggle('on', x === e.currentTarget); name.focus(); }})));
+  const create = async () => {
+    const n = name.value.trim(); if (!n) { name.focus(); return; }
+    const r = await op({op: 'create', name: n, color, paths}, paths.length ? 'Made “' + n + '” with ' + nTracks(paths.length) : 'Made “' + n + '”');
+    if (r._ok) { closeMenu(); if (then) then(r); }
+  };
+  name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); create(); } });
+  const pop = el('div', {class: 'menu-pop form', role: 'dialog', 'aria-label': 'New playlist'},
+    el('div', {class: 'small strong'}, paths.length ? 'New playlist with ' + nTracks(paths.length) : 'New playlist'),
+    name, sws,
+    el('div', {class: 'btns'}, btn('Create', create, 'primary'), btn('Cancel', () => closeMenu(true), 'ghost')),
+    el('div', {class: 'tiny mute'}, 'Made on the phone ' + (S && linked(S) ? 'right away.' : 'when it next checks in.')));
+  showPop(pop, anchor, true);
+  name.focus();
+}
+
 // ── Playlists ──
-let plSel = null, plData = null, plKey = '', plFilter = '', plMode = null, plSearch = '', plResults = [], plDrag = null;
+let plSel = null, plData = null, plKey = '', plFilter = '', plSearch = '', plResults = [], plDrag = null;
 const SWATCHES = ['#FF9F0A', '#FF453A', '#FF375F', '#BF5AF2', '#5E5CE6', '#0A84FF', '#40C8E0', '#30D158', '#FFD60A', '#AC8E68'];
 function renderPlaylists(s) {
   const L = s.library;
@@ -471,22 +567,23 @@ function renderPlaylists(s) {
     live ? live.name + ' runs a Mai An that doesn\'t share playlists. Update it from the Updates page.' : 'When the phone connects it shares its playlists, and you can edit them here.')));
   $('plSub').textContent = L.known ? L.playlists.length + ' playlists · ' + compact(L.tracks) + ' tracks on ' + (L.device || 'the phone') + ' · shared ' + agoMs(L.at) : 'The phone\'s playlists, edited from this Mac.';
   const banners = [];
-  if (L.pending) banners.push(notice('acc', 'clock', el('span', {}, el('b', {}, L.pending + ' edit' + (L.pending === 1 ? '' : 's') + ' waiting for the phone'), linked(s) ? live.name + ' is live: it applies them right away.' : live ? live.name + ' applies them on its next check, within seconds.' : 'They apply when the phone next connects. Nothing is lost if this Mac restarts.')));
+  // While the phone is live an edit lands in a moment: the row badges say
+  // enough. Otherwise say where the edits wait.
+  if (L.pending && !linked(s)) banners.push(notice('acc', 'clock', el('span', {}, el('b', {}, L.pending + ' edit' + (L.pending === 1 ? '' : 's') + ' waiting for the phone'), linked(s) ? live.name + ' is live: it applies them right away.' : live ? live.name + ' applies them on its next check, within seconds.' : 'They apply when the phone next connects. Nothing is lost if this Mac restarts.')));
   if (L.failures.length) banners.push(notice('bad', 'alert', el('span', {}, el('b', {}, 'The phone refused ' + (L.failures.length === 1 ? 'an edit' : L.failures.length + ' edits')), L.failures.map(f => f.error).join(' · ')), btn('Dismiss', () => post('/api/library/dismiss'), 'ghost')));
   fill('plBanners', banners);
   if (!L.known) return;
-  if (plSel == null && L.playlists.length && plMode !== 'new') plSel = L.playlists[0].id;
+  if (plSel == null && L.playlists.length) plSel = L.playlists[0].id;
   if (plSel != null && !L.playlists.some(p => String(p.id) === String(plSel))) {
     // A new playlist got its real id from the phone: follow it by name.
     const was = plData && L.playlists.find(p => p.name === plData.name);
     plSel = was ? was.id : (L.playlists[0] ? L.playlists[0].id : null);
   }
   const q = plFilter.toLowerCase();
-  fill('plRows', L.playlists.filter(p => !q || String(p.name).toLowerCase().includes(q)).map(p => el('div', {class: 'pl-row' + (String(p.id) === String(plSel) && plMode !== 'new' ? ' on' : '') + (p.deleting ? ' deleting' : ''), onclick: () => { plSel = p.id; plMode = null; plKey = ''; render(S); }},
+  fill('plRows', L.playlists.filter(p => !q || String(p.name).toLowerCase().includes(q)).map(p => el('div', {class: 'pl-row' + (String(p.id) === String(plSel) ? ' on' : '') + (p.deleting ? ' deleting' : ''), onclick: () => { plSel = p.id; plKey = ''; render(S); }},
     swatch(p.color), el('div', {class: 't'}, el('b', {}, p.name), el('small', {}, p.count + ' track' + (p.count === 1 ? '' : 's') + (p.seconds ? ' · ' + dur(p.seconds) : ''))),
     p.waiting ? badge(p.new ? 'New' : 'Edited', 'acc') : null)));
-  if (!L.playlists.length && plMode !== 'new') { fill('plDetail', empty('list', 'No playlists on the phone', 'Make one here and it appears on the phone.')); return; }
-  if (plMode === 'new') return renderNewPlaylist();
+  if (!L.playlists.length) { fill('plDetail', empty('list', 'No playlists on the phone', 'Make one here and it appears on the phone.')); return; }
   const key = plSel + '|' + L.rev + '|' + L.at + '|' + L.pending + '|' + L.playlists.length;
   if (key !== plKey && !plDrag) {
     plKey = key;
@@ -509,20 +606,25 @@ function drawPlaylist() {
     el('div', {class: 'small mute'}, tracks.length + ' track' + (tracks.length === 1 ? '' : 's') + (p.seconds ? ' · ' + dur(p.seconds) : '') + (p.created ? ' · made ' + day(p.created * 1000) : '')),
     el('div', {class: 'btns', style: 'margin-top:6px'}, p.new ? badge('Waiting for the phone to create it', 'acc') : null, p.deleting ? badge('Being deleted', 'bad') : null, p.waiting && p.waiting.length && !p.new && !p.deleting ? badge(p.waiting.length + ' edit' + (p.waiting.length === 1 ? '' : 's') + ' waiting', 'acc') : null)),
     el('div', {class: 'btns'}, p.waiting && p.waiting.length ? btn('Undo edits', () => undoEdits(p), 'ghost', 'undo') : null,
-      more(() => [...queueItems(tracks.filter(t => !t.missing).map(t => t.p), 'the playlist'), '-',
+      canDo('play_paths') && tracks.some(t => !t.missing) ? btn('Play', () => playPaths(tracks.filter(t => !t.missing).map(t => t.p), 0, '“' + p.name + '”'), 'primary', 'play') : null,
+      more(b => [...queueItems(tracks.filter(t => !t.missing).map(t => t.p), 'the playlist'),
+        {label: 'Copy into a new playlist…', icon: 'addpl', disabled: !tracks.length, run: () => newPlaylistPop(b, tracks.filter(t => !t.missing).map(t => t.p))}, '-',
         ro ? null : {label: 'Delete playlist…', icon: 'trash', danger: true, run: () => confirm('Delete "' + p.name + '" from the phone? The tracks stay in the library.') && op({op: 'delete', playlist: p.id})}], 'Playlist actions')));
   let body;
   if (!tracks.length) body = empty('note', 'This playlist is empty', ro ? '' : 'Find tracks below to add them.');
   else {
     const tb = el('tbody');
     tracks.forEach((t, i) => {
-      const tr = el('tr', {class: (t.waiting ? 'waiting ' : '') + (t.missing ? 'missing' : ''), draggable: ro ? null : 'true'},
+      const live = tracks.filter(x => !x.missing).map(x => x.p);
+      const tr = el('tr', {class: (t.waiting ? 'waiting ' : '') + (t.missing ? 'missing' : '') + (NP && NP.path === t.p ? ' playing' : ''), draggable: ro ? null : 'true',
+        ondblclick: t.missing ? null : () => playPaths(live, Math.max(0, live.indexOf(t.p)), '“' + p.name + '”')},
         el('td', {class: 'i'}, ro ? String(i + 1) : el('span', {class: 'handle', title: 'Drag to reorder'}, String(i + 1))),
         el('td', {}, el('b', {class: 'ell'}, t.t || (t.p || '').split('/').pop()), el('small', {class: 'ell'}, t.missing ? 'No longer in the library' : (t.a || 'Unknown artist'))),
         el('td', {class: 'mute ell'}, t.al || ''),
         el('td', {class: 'f'}, t.f ? el('span', {class: 'fmt'}, t.f) : null),
         el('td', {class: 'd'}, t.d ? mmss(t.d) : ''),
-        el('td', {class: 'x'}, more(() => [...(t.missing ? [] : queueItems([t.p])), '-',
+        el('td', {class: 'x'}, more(b => [t.missing ? null : playFromItem(live, live.indexOf(t.p), '“' + p.name + '”'), ...(t.missing ? [] : queueItems([t.p])),
+          t.missing ? null : {label: 'Add to another playlist…', icon: 'addpl', run: () => addToPlaylist(b, [t.p], '“' + (t.t || 'It') + '”')}, '-',
           ro ? null : {label: 'Remove from the playlist', icon: 'x', danger: true, run: () => op({op: 'remove', playlist: p.id, path: t.p})}], 'Actions for ' + (t.t || 'this track'))));
       if (!ro) {
         tr.addEventListener('dragstart', e => { plDrag = i; tr.classList.add('drag'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/x-maian-row', String(i)); });
@@ -562,24 +664,9 @@ function addBox(p) {
   setTimeout(() => { if (plSearch && document.activeElement === document.body) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); } }, 0);
   return el('div', {class: 'add'}, el('div', {class: 'small strong', style: 'margin-bottom:8px'}, 'Add tracks'), input, res);
 }
-function renderNewPlaylist() {
-  let color = SWATCHES[0];
-  const name = el('input', {type: 'text', placeholder: 'Playlist name', maxlength: '200'});
-  const sws = el('div', {class: 'btns', style: 'margin-top:12px'}, SWATCHES.map(c => { const b = el('button', {class: 'icon', title: c, style: 'width:28px;height:28px;border-radius:8px;padding:0;background:' + c + (c === color ? ';box-shadow:0 0 0 2px var(--card),0 0 0 4px ' + c : ''), onclick: () => { color = c; for (const x of sws.children) x.style.boxShadow = x.title === c ? '0 0 0 2px var(--card),0 0 0 4px ' + c : 'none'; }}); return b; }));
-  const create = async () => {
-    const n = name.value.trim(); if (!n) { name.focus(); return; }
-    const r = await op({op: 'create', name: n, color});
-    if (r._ok) { plMode = null; plSel = r.op.id; plKey = ''; render(S); }
-  };
-  name.addEventListener('keydown', e => { if (e.key === 'Enter') create(); if (e.key === 'Escape') { plMode = null; render(S); } });
-  fill('plDetail', el('div', {class: 'head'}, el('h2', {}, 'New playlist')), name, sws,
-    el('div', {class: 'small mute', style: 'margin-top:12px'}, 'It is made on the phone the next time it checks in. Add tracks once it shows up in the list.'),
-    el('div', {class: 'btns', style: 'margin-top:14px'}, btn('Create', create, 'primary'), btn('Cancel', () => { plMode = null; render(S); }, 'ghost')));
-  setTimeout(() => name.focus(), 0);
-}
-async function op(body) {
+async function op(body, done) {
   const r = await post('/api/library/op', body);
-  if (r._ok) toast(live ? 'Saved: the phone applies it in a moment' : 'Saved: the phone applies it when it connects');
+  if (r._ok) toast((done ? done + ' · ' : 'Saved: ') + (S && linked(S) ? 'on the phone in a moment' : live ? 'the phone applies it on its next check' : 'the phone applies it when it connects'));
   plKey = '';
   return r;
 }
@@ -588,7 +675,197 @@ async function undoEdits(p) {
   plKey = ''; toast('Edits taken back');
 }
 $('plFilter').addEventListener('input', e => { plFilter = e.target.value; if (S) renderPlaylists(S); });
-$('plNew').addEventListener('click', () => { plMode = 'new'; if (S) renderPlaylists(S); });
+popper($('plNew'), b => newPlaylistPop(b, [], r => { plSel = r.op.id; plKey = ''; render(S); }));
+
+// ── Library: the phone's catalogue on the big screen ──
+// Click selects (⌘ adds, ⇧ a range, ⌘A all), double-click plays from that
+// row; the bar at the bottom acts on the selection.
+const LB = {view: 'tracks', q: '', sort: 'artist', desc: false, artist: null, album: null, days: 30,
+  rows: [], total: 0, seconds: 0, key: '', sel: new Set(), anchor: null, groups: {}, groupsAt: 0};
+let libReq = 0;
+function renderLibrary(s) {
+  const L = s.library;
+  $('libMain').hidden = !L.known;
+  fill('libEmpty', L.known ? null : el('div', {class: 'card'}, empty('search', 'The phone hasn\'t shared its library yet',
+    live ? live.name + ' runs a Mai An that doesn\'t share its library. Update it from the Updates page.' : 'When the phone connects it shares its library, and you can browse and play it here.')));
+  $('libSub').textContent = L.known ? [compact(L.tracks) + ' tracks on ' + (L.device || 'the phone'), L.plays ? compact(L.plays) + ' plays' : null, 'updated ' + agoMs(L.at)].filter(Boolean).join(' · ') : 'The phone\'s tracks, copied to this Mac.';
+  for (const b of $('libTabs').children) b.classList.toggle('on', b.dataset.v === LB.view);
+  if (!L.known) return;
+  $('libArtist').hidden = $('libAlbum').hidden = LB.view !== 'tracks';
+  pill($('libArtist'), LB.artist, 'All artists');
+  pill($('libAlbum'), LB.album, 'All albums');
+  const key = [LB.view, LB.q, LB.sort, LB.desc, LB.artist, LB.album, LB.days, L.seq, L.rev, L.at, L.plays].join('|');
+  if (key !== LB.key) { LB.key = key; libLoad(false); }
+  else paintNowRow();
+  drawSelbar();
+}
+function pill(b, v, none) {
+  b.classList.toggle('on', !!v);
+  b.replaceChildren(el('span', {class: 'ell'}, v || none), v ? el('span', {class: 'clr', title: 'Show all', onclick: e => { e.stopPropagation(); clearFilter(b === $('libArtist') ? 'artist' : 'album'); }}, icon('x')) : el('span', {class: 'chev'}));
+}
+function clearFilter(k) { LB[k] = null; if (k === 'artist') LB.album = null; LB.sel.clear(); renderLibrary(S); }
+function setFilter(k, v) {
+  LB.view = 'tracks'; LB.q = ''; $('libQ').value = '';
+  LB[k] = v; if (k === 'artist') LB.album = null;
+  LB.sel.clear();
+  if (document.body.dataset.page !== 'library') go('library'); else renderLibrary(S);
+}
+async function libLoad(more) {
+  const n = ++libReq;
+  let d;
+  if (LB.view === 'tracks') {
+    const qs = new URLSearchParams({q: LB.q, sort: LB.sort, desc: LB.desc ? '1' : '0', artist: LB.artist || '', album: LB.album || '',
+      offset: more ? LB.rows.length : 0, limit: more ? 300 : Math.max(300, Math.min(LB.rows.length, 1000))});
+    d = await get('/api/library/tracks?' + qs).catch(() => null);
+  } else {
+    d = await get('/api/library/history?' + (LB.view === 'top' ? 'top=1&days=' + LB.days : '')).catch(() => null);
+    if (d) {
+      const words = LB.q.toLowerCase().split(/\s+/).filter(Boolean);
+      d.rows = d.rows.filter(t => { const h = [t.t, t.a, t.al, t.p].join(' ').toLowerCase(); return words.every(w => h.includes(w)); });
+      d.total = d.rows.length; d.seconds = null;
+    }
+  }
+  if (n !== libReq || !d) return;
+  LB.rows = more ? LB.rows.concat(d.rows) : d.rows;
+  LB.total = d.total; LB.seconds = d.seconds;
+  const have = new Set(LB.rows.map(r => r.p));
+  for (const p of [...LB.sel]) if (!have.has(p)) LB.sel.delete(p);
+  drawLib();
+}
+function drawLib() {
+  const v = LB.view, rows = LB.rows;
+  const th = (label, key, cls) => {
+    const sortable = v === 'tracks' && key;
+    const on = sortable && LB.sort === key;
+    return el('th', {class: (cls || '') + (sortable ? ' sort' : '') + (on ? ' on' + (LB.desc ? ' desc' : '') : ''), 'aria-sort': on ? (LB.desc ? 'descending' : 'ascending') : null,
+      onclick: sortable ? () => { if (LB.sort === key) LB.desc = !LB.desc; else { LB.sort = key; LB.desc = false; } renderLibrary(S); } : null}, label);
+  };
+  const third = {tracks: th('', 'format', 'f'), recent: th('Played', null, 'w'), top: th('Plays', null, 'n')}[v];
+  const head = el('thead', {}, el('tr', {}, th('#', null, 'i'), th('Title', 'title'), th('Artist', 'artist'), th('Album', 'album'), third, th('Time', 'time', 'd'), el('th', {class: 'x'})));
+  const tb = el('tbody');
+  rows.forEach((t, i) => {
+    const name = t.t || (t.p || '').split('/').pop();
+    let extra;
+    if (v === 'tracks') extra = el('td', {class: 'f'}, t.f ? el('span', {class: 'fmt'}, t.f) : null);
+    else if (v === 'recent') extra = el('td', {class: 'mute w'}, agoMs(t.at), /skip/.test(t.e || '') ? el('span', {class: 'fmt', style: 'margin-left:6px', title: 'Skipped'}, 'skip') : null);
+    else extra = el('td', {class: 'n num'}, String(t.n));
+    const lnk = (text, k) => text ? el('span', {class: 'lnk', title: 'Show all by ' + text, onclick: e => { e.stopPropagation(); setFilter(k, text); }}, text) : el('span', {class: 'faint'}, '—');
+    const tr = el('tr', {'data-i': i, class: (LB.sel.has(t.p) ? 'sel' : '') + (t.missing ? ' missing' : ''),
+      onclick: e => libClick(e, i), ondblclick: e => { e.preventDefault(); libPlayFrom(i); }},
+      el('td', {class: 'i'}, String(i + 1)),
+      el('td', {}, el('b', {class: 'ell'}, name)),
+      el('td', {class: 'ell'}, lnk(t.a, 'artist')),
+      el('td', {class: 'ell'}, lnk(t.al, 'album')),
+      extra,
+      el('td', {class: 'd'}, t.d ? mmss(t.d) : ''),
+      el('td', {class: 'x'}, more(b => rowMenu(b, i), 'Actions for ' + name)));
+    tb.append(tr);
+  });
+  fill('libTable', head, tb);
+  if (!rows.length) fill('libTable', el('tbody', {}, el('tr', {}, el('td', {colspan: 7}, empty(v === 'tracks' ? 'search' : 'clock',
+    v === 'tracks' ? 'No tracks match' : 'No plays yet', v === 'tracks' ? 'Try fewer words, or show all artists.' : 'What the phone plays shows here.')))));
+  const left = LB.total - rows.length;
+  fill('libMore', left > 0 ? el('div', {class: 'more-row'}, btn('Show ' + Math.min(300, left).toLocaleString() + ' more', () => libLoad(true), 'ghost'), el('span', {class: 'tiny mute'}, left.toLocaleString() + ' not shown')) : null);
+  libCount();
+  paintNowRow();
+}
+function libCount() {
+  const v = LB.view;
+  $('libCount').textContent = (v === 'tracks' ? nTracks(LB.total) + (LB.seconds ? ' · ' + dur(LB.seconds) : '') : v === 'recent' ? 'The last ' + nTracks(LB.total) + ' played' : nTracks(LB.total) + ' · last ' + LB.days + ' days')
+    + (LB.sel.size ? ' · ' + LB.sel.size.toLocaleString() + ' selected' : '');
+}
+// The playing track, marked wherever it is in the table.
+function paintNowRow() {
+  const p = NP && NP.path;
+  for (const tr of $('libTable').querySelectorAll('tbody tr[data-i]')) {
+    const t = LB.rows[+tr.dataset.i], on = !!p && t && t.p === p;
+    if (tr.classList.contains('playing') === on) continue;
+    tr.classList.toggle('playing', on);
+    const c = tr.firstChild; c.replaceChildren(on ? icon('wave') : String(+tr.dataset.i + 1));
+  }
+}
+function libClick(e, i) {
+  if (e.target.closest('button,.lnk')) return;
+  const p = LB.rows[i].p;
+  if (e.shiftKey && LB.anchor != null) {
+    if (!e.metaKey && !e.ctrlKey) LB.sel.clear();
+    const [a, b] = [Math.min(LB.anchor, i), Math.max(LB.anchor, i)];
+    for (let k = a; k <= b; k++) LB.sel.add(LB.rows[k].p);
+    getSelection().removeAllRanges();
+  } else if (e.metaKey || e.ctrlKey) { if (LB.sel.has(p)) LB.sel.delete(p); else LB.sel.add(p); LB.anchor = i; }
+  else { const only = LB.sel.size === 1 && LB.sel.has(p); LB.sel.clear(); if (!only) LB.sel.add(p); LB.anchor = i; }
+  paintSel();
+}
+function paintSel() {
+  for (const tr of $('libTable').querySelectorAll('tbody tr[data-i]')) { const t = LB.rows[+tr.dataset.i]; tr.classList.toggle('sel', !!t && LB.sel.has(t.p)); }
+  libCount(); drawSelbar();
+}
+const selPaths = () => { const seen = new Set(); return LB.rows.filter(r => LB.sel.has(r.p) && !r.missing && !seen.has(r.p) && seen.add(r.p)).map(r => r.p); };
+function drawSelbar() {
+  const n = LB.sel.size, show = n > 0 && document.body.dataset.page === 'library';
+  $('selbar').classList.toggle('show', show);
+  if (!show) return;
+  $('selN').textContent = n.toLocaleString() + ' selected';
+  const why = queueWhy();
+  $('selPlay').disabled = !canDo('play_paths'); $('selPlay').title = canDo('play_paths') ? 'Play the selection on the phone, in place of its queue' : (why || 'Update Mai An on the phone to play from here');
+  for (const id of ['selNext', 'selLast']) { $(id).disabled = !!why; $(id).title = why || ''; }
+}
+// Play the table from row i: the rows around it go to the phone (500 at most).
+function libPlayFrom(i) {
+  const rows = LB.rows.filter(r => !r.missing), paths = rows.map(r => r.p);
+  const at = rows.indexOf(LB.rows[i]);
+  if (at < 0) return;
+  playPaths(paths, at, LB.view === 'tracks' && (LB.album || LB.artist) ? '“' + (LB.album || LB.artist) + '”' : null);
+}
+function rowMenu(b, i) {
+  const t = LB.rows[i];
+  // ⋯ on a selected row acts on the whole selection.
+  const many = LB.sel.has(t.p) && LB.sel.size > 1;
+  const paths = many ? selPaths() : [t.p], what = many ? nTracks(paths.length) : '“' + (t.t || 'It') + '”';
+  return [
+    many ? {label: 'Play the selection', icon: 'play', disabled: !canDo('play_paths'), run: () => playPaths(paths, 0, what)} : playFromItem(null, i),
+    ...queueItems(paths, many ? null : null),
+    {label: 'Add to playlist…', icon: 'addpl', run: () => addToPlaylist(b, paths, what)},
+    {label: 'New playlist from ' + (many ? 'these' : 'this') + '…', icon: 'plus', run: () => newPlaylistPop(b, paths)},
+    '-',
+    !many && t.a ? {label: 'All by ' + t.a, icon: 'user', run: () => setFilter('artist', t.a)} : null,
+    !many && t.al ? {label: 'The album ' + t.al, icon: 'disc', run: () => setFilter('album', t.al)} : null,
+  ];
+}
+async function groups(by) {
+  const at = S ? S.library.at : 0;
+  if (LB.groupsAt !== at) { LB.groups = {}; LB.groupsAt = at; }
+  if (!LB.groups[by]) LB.groups[by] = (await get('/api/library/groups?by=' + by)).groups;
+  return LB.groups[by];
+}
+popper($('libArtist'), async b => {
+  const gs = await groups('artist');
+  openPicker(b, {placeholder: 'Find an artist', empty: 'No artist by that name',
+    top: [{label: 'All artists', icon: 'user', on: !LB.artist, run: () => clearFilter('artist')}],
+    items: gs.map(g => ({label: g.name, sub: g.count, on: g.name === LB.artist, run: () => setFilter('artist', g.name)}))});
+});
+popper($('libAlbum'), async b => {
+  let gs = await groups('album');
+  if (LB.artist) { const mine = gs.filter(g => g.artist === LB.artist); if (mine.length) gs = mine; }
+  openPicker(b, {placeholder: 'Find an album', empty: 'No album by that name',
+    top: [{label: LB.artist ? 'Every album by ' + LB.artist : 'All albums', icon: 'disc', on: !LB.album, run: () => clearFilter('album')}],
+    items: gs.map(g => ({label: g.name, find: g.artist, sub: LB.artist ? g.count : g.artist, on: g.name === LB.album, run: () => { const a = LB.artist; setFilter('album', g.name); LB.artist = a; renderLibrary(S); }}))});
+});
+let libT;
+$('libQ').addEventListener('input', e => { clearTimeout(libT); libT = setTimeout(() => { LB.q = e.target.value; LB.sel.clear(); if (S) renderLibrary(S); }, 180); });
+$('libTabs').addEventListener('click', e => { const v = e.target.dataset && e.target.dataset.v; if (!v || v === LB.view) return; LB.view = v; LB.rows = []; LB.sel.clear(); LB.anchor = null; if (S) renderLibrary(S); });
+$('selX').addEventListener('click', () => { LB.sel.clear(); paintSel(); });
+$('selPlay').addEventListener('click', () => { const p = selPaths(); playPaths(p, 0, nTracks(p.length)); });
+$('selNext').addEventListener('click', () => enqueue('queue_next', selPaths()));
+$('selLast').addEventListener('click', () => enqueue('queue_last', selPaths()));
+popper($('selPl'), b => addToPlaylist(b, selPaths()));
+document.addEventListener('keydown', e => {
+  if (document.body.dataset.page !== 'library' || menuOpen || qdOpen) return;
+  if (e.target.closest && e.target.closest('input,textarea,[contenteditable]')) return;
+  if ((e.metaKey || e.ctrlKey) && e.key === 'a') { e.preventDefault(); for (const r of LB.rows) LB.sel.add(r.p); paintSel(); }
+  else if (e.key === 'Escape' && LB.sel.size) { LB.sel.clear(); paintSel(); }
+  else if (e.key === 'Enter' && LB.sel.size) { const i = LB.rows.findIndex(r => LB.sel.has(r.p)); if (i >= 0) libPlayFrom(i); }
+});
 
 // ── Transfers ──
 let histTab = 'sent';
@@ -842,7 +1119,6 @@ function renderSettings(s) {
   });
   fill('svcRight', badge(on + ' of ' + SVCS.length + ' on'));
   sw('notify', s.notify); sw('login', s.login_item);
-  $('recvDir2').textContent = s.receive_dir;
   const addr = s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network';
   fill('pairRight', !s.services.phone ? badge('Off', 'warn') : linked(s) ? badge('Live', 'ok') : live ? badge('Connected', 'ok') : null);
   fill('pairCard', el('div', {class: 'small mute'}, 'A new phone pairs with this PIN (Settings → Companion & Sync → Find Mac):'),
@@ -860,7 +1136,7 @@ async function setService(id, input) {
 }
 
 // ── routing ──
-const PAGES = {home: renderHome, phone: renderPhone, playlists: renderPlaylists, transfers: renderTransfers, updates: renderUpdates, settings: renderSettings};
+const PAGES = {home: renderHome, library: renderLibrary, playlists: renderPlaylists, transfers: renderTransfers, phone: renderPhone, updates: renderUpdates, settings: renderSettings};
 function showPage(p) {
   if (!PAGES[p]) p = 'home';
   for (const sec of document.querySelectorAll('section.page')) sec.hidden = sec.dataset.page !== p;
@@ -881,7 +1157,7 @@ function route() {
 window.addEventListener('hashchange', route);
 window.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
-  const i = '123456'.indexOf(e.key); if (i >= 0) showPage(Object.keys(PAGES)[i]);
+  const i = '1234567'.indexOf(e.key); if (i >= 0) showPage(Object.keys(PAGES)[i]);
 });
 $('who').addEventListener('click', () => go('phone'));
 route();
@@ -890,8 +1166,9 @@ route();
 $('quality').addEventListener('click', e => { const q = e.target.dataset && e.target.dataset.q; if (q) { post('/api/quality', {quality: q}); for (const b of $('quality').children) b.classList.toggle('on', b === e.target); } });
 $('openFolder').addEventListener('click', () => post('/api/open-folder'));
 $('changeDir').addEventListener('click', () => post('/api/choose-receive-dir'));
-$('changeDir2').addEventListener('click', () => post('/api/choose-receive-dir'));
-$('logClear').addEventListener('click', () => { if (S && S.log.length) { logSince = S.log[S.log.length - 1].at; logCount = -1; renderLog(S); } });
+$('logBox').open = localStorage.getItem('maian.log') === '1';
+$('logBox').addEventListener('toggle', () => localStorage.setItem('maian.log', $('logBox').open ? '1' : '0'));
+$('logClear').addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); if (S && S.log.length) { logSince = S.log[S.log.length - 1].at; logCount = -1; renderLog(S); } });
 $('notify').addEventListener('change', e => post('/api/notify', {on: e.target.checked}));
 $('login').addEventListener('change', e => post('/api/login-item', {on: e.target.checked}));
 $('auto').addEventListener('change', e => post('/api/update/auto', {on: e.target.checked}));
@@ -958,6 +1235,11 @@ window.addEventListener('drop', e => { if (!fileDrag(e)) return; e.preventDefaul
 // The phone sends a frame on every change and a position every few
 // seconds; between them the position runs on here.
 let NP = null, npBase = 0, npAt = 0, npScrub = false, npWant = null, npArt;
+// Shuffle and repeat taps hold their new state until the phone agrees.
+const npHold = {};
+const canDo = op => !!(S && linked(S) && (S.can || []).includes(op));
+const REPEAT_NEXT = {none: 'one', one: 'all', all: 'none'};
+const REPEAT_SAYS = {none: 'Repeat is off', one: 'Repeating this track', all: 'Repeating the queue'};
 function renderMini(s) {
   const n = s.now, up = !!(n && s.live && s.live.up);
   $('mini').hidden = !up;
@@ -966,7 +1248,13 @@ function renderMini(s) {
   // A tap waits for the phone's answer without flickering back.
   if (npWant && performance.now() < npWant.until && n.playing !== npWant.playing) n.playing = npWant.playing;
   else npWant = null;
+  for (const k of ['shuffle', 'repeat']) {
+    const h = npHold[k];
+    if (h && performance.now() < h.until && n[k] !== h.v) n[k] = h.v; else delete npHold[k];
+  }
+  const was = NP && NP.path;
   NP = n;
+  if (was !== n.path && document.body.dataset.page === 'library') paintNowRow();
   npBase = n.pos + (n.playing ? n.age : 0);
   npAt = performance.now();
   $('miniTitle').textContent = n.title || 'Unknown';
@@ -977,6 +1265,7 @@ function renderMini(s) {
     fill('miniArt', n.art ? el('img', {src: '/api/now/art?key=' + encodeURIComponent(n.art), alt: ''}) : icon('note'));
   }
   miniPlaying(n.playing);
+  paintToggles(n);
   $('miniOn').replaceChildren(el('span', {class: 'dot on'}), 'On ' + n.device);
   $('miniDur').textContent = clock(n.dur);
   tickMini();
@@ -1015,6 +1304,29 @@ $('miniPlay').addEventListener('click', () => {
   nowCmd('toggle');
 });
 $('miniPrev').addEventListener('click', () => nowCmd('previous'));
+function paintToggles(n) {
+  $('miniShuf').hidden = !canDo('shuffle'); $('miniRep').hidden = !canDo('repeat');
+  $('miniShuf').setAttribute('aria-pressed', String(!!n.shuffle));
+  $('miniRep').setAttribute('aria-pressed', String(n.repeat !== 'none'));
+  $('miniRep').dataset.mode = n.repeat;
+  $('miniRep').title = REPEAT_SAYS[n.repeat] + ' · click: ' + REPEAT_SAYS[REPEAT_NEXT[n.repeat]].toLowerCase();
+}
+function setShuffle(on) {
+  if (!NP) return;
+  npHold.shuffle = {v: on, until: performance.now() + 3000};
+  NP.shuffle = on; paintToggles(NP); if (qdOpen) drawNP();
+  nowCmd('shuffle', {on});
+}
+function setRepeat(mode) {
+  if (!NP) return;
+  npHold.repeat = {v: mode, until: performance.now() + 3000};
+  NP.repeat = mode; paintToggles(NP); if (qdOpen) drawNP();
+  nowCmd('repeat', {mode});
+}
+$('miniShuf').addEventListener('click', () => NP && setShuffle(!NP.shuffle));
+$('miniRep').addEventListener('click', () => NP && setRepeat(REPEAT_NEXT[NP.repeat] || 'none'));
+popper($('miniAdd'), b => NP && addToPlaylist(b, [NP.path], '“' + (NP.title || 'It') + '”'));
+$('miniOpen').addEventListener('click', () => qdOpen ? closeQueue() : openQueue());
 $('miniNext').addEventListener('click', () => nowCmd('next'));
 $('miniBar').addEventListener('input', e => {
   if (!NP) return;
@@ -1031,11 +1343,21 @@ $('miniBar').addEventListener('change', e => {
   nowCmd('seek', {ms});
 });
 document.addEventListener('keydown', e => {
-  // Space plays and pauses, as in a player, unless typing.
-  if (e.code !== 'Space' || !NP || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.target.closest && e.target.closest('input,textarea,select,button,[contenteditable]')) return;
-  e.preventDefault();
-  $('miniPlay').click();
+  // As in a player, unless typing: Space plays and pauses, ← → seek 10 s,
+  // ⇧← ⇧→ skip.
+  if (!NP || e.metaKey || e.ctrlKey || e.altKey || menuOpen) return;
+  if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable]')) return;
+  if (e.code === 'Space') {
+    if (e.target.closest && e.target.closest('button')) return;
+    e.preventDefault(); $('miniPlay').click();
+  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    const fwd = e.key === 'ArrowRight';
+    if (e.shiftKey) { nowCmd(fwd ? 'next' : 'previous'); return; }
+    const ms = Math.max(0, Math.min(NP.dur || Infinity, npPos() + (fwd ? 10000 : -10000)));
+    npBase = ms; npAt = performance.now(); tickMini();
+    nowCmd('seek', {ms: Math.round(ms)});
+  }
 });
 
 // ── the phone's queue (v3 step 4) ──
@@ -1055,6 +1377,20 @@ function queueItems(paths, what) {
     {label: 'Add to queue', icon: 'queue', disabled: !!why || none, run: () => enqueue('queue_last', paths, what)},
     why ? {note: why} : null,
   ];
+}
+function playFromItem(paths, i, what) {
+  return {label: 'Play from here', icon: 'play', disabled: !canDo('play_paths'),
+    run: () => paths ? playPaths(paths, i, what) : libPlayFrom(i)};
+}
+// The phone's queue becomes these tracks, playing from [start]: 500 at
+// most, around it.
+async function playPaths(paths, start, what) {
+  if (!canDo('play_paths')) { toast(queueWhy() || 'Update Mai An on the phone to play from this Mac'); return; }
+  if (!paths.length) return;
+  const from = paths.length > 500 ? Math.max(0, Math.min(start - 100, paths.length - 500)) : 0;
+  const cut = paths.slice(from, from + 500);
+  const r = await post('/api/now/cmd', {op: 'play_paths', paths: cut, start: start - from});
+  if (r._ok) toast('Playing ' + (what || (cut.length === 1 ? 'it' : nTracks(cut.length))) + ' on ' + ((S.queue && S.queue.device) || (live && live.name) || 'the phone'));
 }
 async function enqueue(op, paths, what) {
   const cut = paths.slice(0, 500);
@@ -1080,13 +1416,15 @@ async function fetchQueue() {
 }
 function openQueue() {
   if (!S || !S.queue) return;
-  qdOpen = true; $('qd').classList.add('open'); $('miniQueue').setAttribute('aria-pressed', 'true');
+  qdOpen = true; $('qd').classList.add('open'); $('qdScrim').classList.add('open'); $('miniQueue').setAttribute('aria-pressed', 'true');
+  drawNP();
   if (!QD) fill('qdList', el('div', {class: 'empty'}, 'Loading the queue…'));
   fetchQueue();
   setTimeout(() => $('qdClose').focus(), 0);
 }
 function closeQueue() {
-  qdOpen = false; qdDrag = null; $('qd').classList.remove('open'); $('miniQueue').setAttribute('aria-pressed', 'false');
+  qdOpen = false; qdDrag = null; $('qd').classList.remove('open'); $('qdScrim').classList.remove('open'); $('miniQueue').setAttribute('aria-pressed', 'false');
+  $('qdFind').value = ''; fill('qdFound'); $('qdFound').classList.remove('show');
 }
 async function queueCmd(op, extra) {
   const r = await post('/api/now/cmd', {op, rev: QD ? QD.rev : null, ...(extra || {})});
@@ -1098,12 +1436,15 @@ function drawQueue() {
   const d = QD; if (!d) return;
   const rows = d.rows, cur = rows[0], rest = rows.slice(1);
   const after = Math.max(0, d.total - 1), canMove = !d.shuffle;
-  $('qdSub').textContent = (after ? after.toLocaleString() + ' track' + (after === 1 ? '' : 's') + ' after this' : 'Nothing after this') + ' · on ' + d.device;
-  $('qdClear').disabled = !rest.length;
+  $('qdSub').textContent = 'On ' + d.device + ' · ' + (after ? nTracks(after) + ' up next' : 'nothing after this');
+  fill('qdMore', more(b => [
+    {label: 'Save up next as a playlist…', icon: 'addpl', disabled: !rows.length, run: () => newPlaylistPop(b, rows.map(x => x.path))},
+    {label: 'Clear up next', icon: 'trash', danger: true, disabled: !rest.length, run: clearUpcoming},
+  ], 'Queue actions'));
   const kids = [];
   if (d.shuffle) kids.push(notice('acc', 'shuffle', el('span', {}, el('b', {}, 'Shuffle is on. '), 'This is the order they play in. Turn shuffle off on the phone to reorder.')));
-  if (cur) kids.push(el('div', {class: 'qd-label'}, 'Now playing'), qRow(cur, 0, false));
-  if (!rest.length) kids.push(empty('list', 'Nothing queued after this', 'Use Play next or Add to queue on a track in Playlists.'));
+  // The playing row is the panel's header now.
+  if (!rest.length) kids.push(empty('list', 'Nothing queued after this', 'Find a track above, or use Play next in the Library.'));
   else {
     const list = el('div', {class: 'qd-rows'});
     // As on the phone: what you queued, then the rest, then auto-play.
@@ -1126,6 +1467,7 @@ function qRow(r, pos, canMove, list) {
     el('span', {class: 'qd-dur'}, r.dur ? clock(r.dur) : ''),
     now ? el('span', {class: 'qd-gap'}) : more(() => [
       {label: 'Play now', icon: 'play', run: () => queueCmd('play_at', {index: r.i, path: r.path})},
+      {label: 'Add to playlist…', icon: 'addpl', run: () => addToPlaylist(row.querySelector('button.more'), [r.path], '“' + title + '”')},
       '-',
       {label: 'Remove from the queue', icon: 'x', danger: true, run: () => {
         // Gone at once; rows after it move up one, as on the phone.
@@ -1157,13 +1499,52 @@ function qRow(r, pos, canMove, list) {
 }
 $('miniQueue').addEventListener('click', () => qdOpen ? closeQueue() : openQueue());
 $('qdClose').addEventListener('click', closeQueue);
-$('qdClear').addEventListener('click', () => {
+function clearUpcoming() {
   if (!QD) return;
   const n = QD.total - 1;
   if (n > 10 && !confirm('Clear the ' + n.toLocaleString() + ' tracks after this one on ' + QD.device + '?')) return;
   QD.rows = QD.rows.slice(0, 1); QD.total = 1; drawQueue();
   queueCmd('clear_upcoming');
+}
+$('qdScrim').addEventListener('click', closeQueue);
+// The panel's header: the playing track, big, with what you do to it.
+let npSig = '';
+function drawNP() {
+  const n = NP;
+  if (!n) { npSig = ''; fill('np'); return; }
+  const sig = [n.path, n.art, n.shuffle, n.repeat, canDo('shuffle'), canDo('repeat'), S.library.known].join('|');
+  if (sig === npSig) return;
+  npSig = sig;
+  const tog = (on, ic, label, title, run, extra) => { const b = el('button', {class: 'ib tog', 'aria-pressed': String(!!on), title, 'aria-label': label, onclick: run}, icon(ic), extra || null); return b; };
+  const acts = [];
+  if (canDo('shuffle')) acts.push(tog(n.shuffle, 'shuffle', 'Shuffle', n.shuffle ? 'Shuffle is on: the whole library, shuffled' : 'Shuffle the whole library, as the phone\'s Shuffle does', () => setShuffle(!n.shuffle)));
+  if (canDo('repeat')) { const b = tog(n.repeat !== 'none', 'repeat', 'Repeat', REPEAT_SAYS[n.repeat], () => setRepeat(REPEAT_NEXT[n.repeat] || 'none'), el('i', {class: 'one'}, '1')); b.dataset.mode = n.repeat; acts.push(b); }
+  const add = popper(el('button', {class: 'ib', title: 'Add to a playlist', 'aria-label': 'Add to a playlist', 'aria-haspopup': 'listbox'}, icon('addpl')), b => addToPlaylist(b, [n.path], '“' + (n.title || 'It') + '”'));
+  acts.push(add);
+  const lnk = (text, k) => text ? el('span', {class: 'lnk', title: 'Show in the Library', onclick: () => { closeQueue(); setFilter(k, text); }}, text) : null;
+  fill('np', el('div', {class: 'np-art'}, n.art ? el('img', {src: '/api/now/art?key=' + encodeURIComponent(n.art), alt: ''}) : icon('note')),
+    el('div', {class: 'np-t'}, el('b', {}, n.title || 'Unknown'), el('div', {class: 'small mute'}, lnk(n.artist, 'artist'), n.artist && n.album ? ' · ' : null, lnk(n.album, 'album')),
+      el('div', {class: 'np-acts'}, acts)));
+}
+// Find a track and queue it, without leaving the panel.
+let qdFindT;
+$('qdFind').addEventListener('input', e => {
+  clearTimeout(qdFindT);
+  const q = e.target.value.trim();
+  if (!q) { fill('qdFound'); $('qdFound').classList.remove('show'); return; }
+  qdFindT = setTimeout(async () => {
+    const r = await get('/api/library/search?q=' + encodeURIComponent(q)).catch(() => null);
+    if (!r || $('qdFind').value.trim() !== q) return;
+    const why = queueWhy();
+    fill('qdFound', r.tracks.length ? r.tracks.slice(0, 30).map(t => el('div', {class: 'qf'},
+      el('div', {class: 't'}, el('b', {class: 'ell'}, t.t || t.p.split('/').pop()), el('small', {class: 'ell'}, [t.a, t.al].filter(Boolean).join(' · '))),
+      el('button', {class: 'ghost icon', title: 'Play next', 'aria-label': 'Play next', disabled: !!why, onclick: () => enqueue('queue_next', [t.p], '“' + (t.t || 'It') + '”')}, icon('playnext')),
+      el('button', {class: 'ghost icon', title: 'Add to queue', 'aria-label': 'Add to queue', disabled: !!why, onclick: () => enqueue('queue_last', [t.p], '“' + (t.t || 'It') + '”')}, icon('queue'))))
+      : [el('div', {class: 'small mute', style: 'padding:10px 12px'}, 'No tracks match.')]);
+    $('qdFound').classList.add('show');
+  }, 160);
 });
+$('qdFind').addEventListener('keydown', e => { if (e.key === 'Escape' && e.target.value) { e.preventDefault(); e.stopPropagation(); e.target.value = ''; fill('qdFound'); $('qdFound').classList.remove('show'); } });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && qdOpen && !menuOpen) { e.preventDefault(); closeQueue(); $('miniQueue').focus(); }
 });

@@ -45,6 +45,17 @@ class _Player extends ChangeNotifier implements RemotePlayer {
   void previous() => calls.add('previous');
   @override
   void seek(Duration to) => calls.add('seek ${to.inMilliseconds}');
+  @override
+  void toggleShuffle() {
+    calls.add('shuffle');
+    shuffle = !shuffle;
+  }
+
+  @override
+  void cycleRepeat() {
+    calls.add('repeat');
+    repeat = Repeat.values[(repeat.index + 1) % Repeat.values.length];
+  }
 
   void changed() => notifyListeners();
 }
@@ -85,6 +96,7 @@ void main() {
       'shuffle': false,
       'repeat': 'none',
       'art': null,
+      'can': NowShare.can,
       'at': clock.millisecondsSinceEpoch,
     });
   });
@@ -199,5 +211,27 @@ void main() {
     expect(cmd('wipe')['error'], 'Unknown command wipe');
     p.nowPlaying = null;
     expect(cmd('play')['error'], 'Nothing is loaded');
+  });
+
+  test('shuffle and repeat go to the state named; frames say so', () {
+    share.attach(sent.add);
+    expect(sent.last['can'], containsAll(['shuffle', 'repeat', 'play_paths']));
+    Map<String, Object?> cmd(String op, Map<String, Object?> extra) =>
+        share.handle({'t': 'cmd', 'id': 'c', 'op': op, ...extra});
+    expect(cmd('shuffle', {'on': true})['ok'], isTrue);
+    expect(p.shuffle, isTrue);
+    // Already on: a second tap from a stale page changes nothing.
+    cmd('shuffle', {'on': true});
+    expect(p.calls.where((c) => c == 'shuffle'), hasLength(1));
+    cmd('shuffle', {});
+    expect(p.shuffle, isFalse);
+    cmd('repeat', {'mode': 'all'});
+    expect(p.repeat, Repeat.all);
+    cmd('repeat', {'mode': 'all'});
+    expect(p.repeat, Repeat.all);
+    cmd('repeat', {'mode': 'none'});
+    expect(p.repeat, Repeat.none);
+    cmd('repeat', {});
+    expect(p.repeat, Repeat.one);
   });
 }

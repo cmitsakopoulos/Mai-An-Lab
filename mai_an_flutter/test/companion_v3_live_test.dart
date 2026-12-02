@@ -87,6 +87,10 @@ class _Player extends ChangeNotifier implements RemotePlayer {
   void previous() {}
   @override
   void seek(Duration to) {}
+  @override
+  void toggleShuffle() {}
+  @override
+  void cycleRepeat() {}
 }
 
 /// A play queue for the Mac's queue drawer (only what the test uses).
@@ -124,6 +128,8 @@ class _Queue extends ChangeNotifier implements RemoteQueue {
   void addLast(List<QueueEntry> rows) {}
   @override
   void removeIndices(List<int> indices) {}
+  @override
+  void replaceWith(List<QueueEntry> rows, int start) {}
   @override
   Future<Map<String, QueueEntry>> lookup(List<String> paths) async => {};
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'library_link.dart';
 import 'mac.dart';
 import 'multipart.dart';
 import 'server.dart';
@@ -95,6 +96,52 @@ class UiServer {
                   req.uri.queryParameters['q'] ?? '',
                 ),
               }),
+            );
+          case '/api/library/tracks':
+            final q = req.uri.queryParameters;
+            final sort = q['sort'] ?? 'artist';
+            String? named(String k) => (q[k] ?? '').isEmpty ? null : q[k];
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(
+                server.library.browse(
+                  query: q['q'] ?? '',
+                  sort: LibraryLink.browseSorts.contains(sort)
+                      ? sort
+                      : 'artist',
+                  desc: q['desc'] == '1',
+                  artist: named('artist'),
+                  album: named('album'),
+                  offset: int.tryParse(q['offset'] ?? '') ?? 0,
+                  limit: (int.tryParse(q['limit'] ?? '') ?? 200).clamp(1, 1000),
+                ),
+              ),
+            );
+          case '/api/library/groups':
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode({
+                'groups': server.library.groups(
+                  req.uri.queryParameters['by'] ?? 'artist',
+                ),
+              }),
+            );
+          case '/api/library/history':
+            final q = req.uri.queryParameters;
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(
+                server.library.history(
+                  top: q['top'] == '1',
+                  days: (int.tryParse(q['days'] ?? '') ?? 30).clamp(1, 3650),
+                ),
+              ),
             );
           case '/api/state':
             return _send(

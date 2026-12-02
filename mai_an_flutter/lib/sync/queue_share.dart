@@ -32,6 +32,10 @@ abstract interface class RemoteQueue implements Listenable {
   void addLast(List<QueueEntry> rows);
   void removeIndices(List<int> indices);
 
+  /// The queue becomes [rows], playing from [start] (a playlist played
+  /// from the Mac, as a tap in a list does on the phone).
+  void replaceWith(List<QueueEntry> rows, int start);
+
   /// Rows for the [paths] that are tracks in the library.
   Future<Map<String, QueueEntry>> lookup(List<String> paths);
 }
@@ -71,6 +75,9 @@ class PlayerQueue implements RemoteQueue {
   @override
   void removeIndices(List<int> indices) => p.removeIndices(indices);
   @override
+  void replaceWith(List<QueueEntry> rows, int start) =>
+      p.setQueueEntries(rows, startIndex: start);
+  @override
   Future<Map<String, QueueEntry>> lookup(List<String> paths) async => {
     for (final e in (await tracks(paths)).entries)
       e.key: QueueEntry.fromTrack(e.value),
@@ -107,6 +114,7 @@ class QueueShare {
     'remove',
     'play_at',
     'clear_upcoming',
+    'play_paths',
   };
 
   void Function(Map<String, Object?> frame)? _send;
@@ -231,7 +239,7 @@ class QueueShare {
       }
     }
     switch (op) {
-      case 'queue_next' || 'queue_last':
+      case 'queue_next' || 'queue_last' || 'play_paths':
         final paths = [
           for (final p in (f['paths'] is List ? f['paths'] as List : const []))
             if (p is String && p.isNotEmpty) p,
@@ -246,7 +254,18 @@ class QueueShare {
         }
         final add = [for (final p in paths) ?found[p]];
         if (add.isEmpty) return ack(false, 'Those tracks are not on the phone');
-        if (op == 'queue_next') {
+        if (op == 'play_paths') {
+          // `start` names a row of [paths]; tracks gone from the library
+          // drop out, so find where it landed.
+          final s = f['start'];
+          final want = s is num && s >= 0 && s < paths.length
+              ? paths[s.toInt()]
+              : null;
+          final at = want == null
+              ? 0
+              : add.indexWhere((r) => r.path == want).clamp(0, add.length - 1);
+          queue.replaceWith(add, at);
+        } else if (op == 'queue_next') {
           queue.insertNext(add);
         } else {
           queue.addLast(add);

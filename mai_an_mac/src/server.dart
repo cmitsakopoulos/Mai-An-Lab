@@ -132,17 +132,27 @@ class CompanionServer {
       ..onDown = (p) {
         if (nowPlaying?['device'] == p.device) nowPlaying = null;
         if (nowQueue?['device'] == p.device) nowQueue = null;
+        nowCan = const [];
       };
   }
 
   /// What the phone is playing (v3), from its last `now` frame: null when
   /// nothing is loaded or the link is down.
   Map<String, Object?>? nowPlaying;
+
+  /// The commands beyond the basic transport that the live phone takes
+  /// (`shuffle`, `repeat`, `play_paths`), from its `now` frames, even with
+  /// nothing loaded. Older phones send none.
+  List<String> nowCan = const [];
   DateTime _nowAt = DateTime.now();
 
   void _liveFrame(LivePeer peer, Map<String, Object?> f) {
     switch (f['t']) {
       case 'now':
+        nowCan = [
+          for (final c in (f['can'] is List ? f['can'] as List : const []))
+            if (c is String && nowOps.contains(c)) c,
+        ];
         final path = f['path'];
         if (path is! String || path.isEmpty) {
           nowPlaying = null;
@@ -242,6 +252,10 @@ class CompanionServer {
     'remove',
     'play_at',
     'clear_upcoming',
+    // Shuffle, repeat and playing a list (phones that say `can`).
+    'shuffle',
+    'repeat',
+    'play_paths',
   };
 
   /// Remote control from the page: sent to the phone that is playing,
@@ -262,7 +276,17 @@ class CompanionServer {
     }
 
     switch (op) {
-      case 'queue_next' || 'queue_last':
+      case 'shuffle':
+        if (body['on'] is bool) cmd['on'] = body['on'];
+      case 'repeat':
+        final m = body['mode'];
+        if (m != null) {
+          if (!const {'none', 'one', 'all'}.contains(m)) {
+            throw const FormatException('Repeat how?');
+          }
+          cmd['mode'] = m;
+        }
+      case 'queue_next' || 'queue_last' || 'play_paths':
         final want = body['paths'];
         final paths = [
           for (final p in (want is List ? want : const []))
@@ -278,6 +302,9 @@ class CompanionServer {
           throw const FormatException('Those tracks are not on the phone');
         }
         cmd['paths'] = paths;
+        if (op == 'play_paths' && body['start'] is num) {
+          cmd['start'] = (body['start'] as num).toInt();
+        }
       case 'move':
         cmd['from'] = index('from');
         cmd['to'] = index('to');
@@ -1852,6 +1879,7 @@ class CompanionServer {
               // Milliseconds since the frame: the page interpolates.
               'age': DateTime.now().difference(_nowAt).inMilliseconds,
             },
+      'can': nowCan,
       // The rows themselves are fetched (GET /api/now/queue) when `rev`
       // moves, not pushed with every state.
       'queue': nowQueue == null

@@ -477,6 +477,69 @@ void main() {
       await p.ws.close();
     });
 
+    test(
+      'shuffle, repeat and play_paths: offered by the phone, checked here',
+      () async {
+        final token = await pair();
+        final p = await Phone.connect(token);
+        await p.next();
+        p.send({
+          ...frame(),
+          'can': ['shuffle', 'repeat', 'play_paths', 'wipe'],
+        });
+        await until(() => srv.nowCan.isNotEmpty);
+        expect(srv.nowCan, ['shuffle', 'repeat', 'play_paths']);
+        expect((await srv.snapshot())['can'], srv.nowCan);
+        Future<Map<String, Object?>> relay(Map body) async {
+          final reply = page('/api/now/cmd', body);
+          final cmd = await p.next();
+          p.send({'t': 'ack', 'id': cmd['id'], 'ok': true});
+          expect((await reply).$1, 200);
+          return cmd..remove('id');
+        }
+
+        expect(await relay({'op': 'shuffle', 'on': true}), {
+          'op': 'shuffle',
+          'on': true,
+          't': 'cmd',
+        });
+        expect(await relay({'op': 'repeat', 'mode': 'one'}), {
+          'op': 'repeat',
+          'mode': 'one',
+          't': 'cmd',
+        });
+        expect(
+          await relay({
+            'op': 'play_paths',
+            'paths': ['/m/a.flac', '/m/b.flac'],
+            'start': 1,
+          }),
+          {
+            'op': 'play_paths',
+            'paths': ['/m/a.flac', '/m/b.flac'],
+            'start': 1,
+            't': 'cmd',
+          },
+        );
+        for (final bad in [
+          {'op': 'repeat', 'mode': 'twice'},
+          {'op': 'play_paths', 'paths': <String>[]},
+        ]) {
+          expect((await page('/api/now/cmd', bad)).$1, 400, reason: '$bad');
+        }
+        // Nothing loaded still says what the phone can do.
+        p.send({
+          't': 'now',
+          'path': null,
+          'can': ['play_paths'],
+        });
+        await until(() => srv.nowPlaying == null);
+        expect(srv.nowCan, ['play_paths']);
+        await p.ws.close();
+        await until(() => srv.nowCan.isEmpty);
+      },
+    );
+
     test('Play next: only tracks the phone shared', () async {
       final token = await pair();
       srv.library.catalogue = {

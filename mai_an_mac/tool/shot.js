@@ -14,6 +14,12 @@ function run(argv) {
   web.loadRequest($.NSURLRequest.requestWithURL($.NSURL.URLWithString(url)));
   const until = d => $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(d));
   until(4);
+  // Optional: a script to run first (open a drawer, select rows), with
+  // transitions off so the shot shows the end state.
+  if (argv[5]) {
+    web.evaluateJavaScriptCompletionHandler("(()=>{const st=document.createElement('style');st.textContent='*{animation:none!important;transition:none!important}';document.head.append(st);" + argv[5] + "})()", (r, e) => {});
+    until(2);
+  }
   let done = false;
   web.takeSnapshotWithConfigurationCompletionHandler($.WKSnapshotConfiguration.alloc.init, (img, err) => {
     const rep = $.NSBitmapImageRep.imageRepWithData(img.TIFFRepresentation);

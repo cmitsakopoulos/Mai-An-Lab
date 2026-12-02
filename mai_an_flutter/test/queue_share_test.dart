@@ -77,6 +77,13 @@ class _Queue extends ChangeNotifier implements RemoteQueue {
   }
 
   @override
+  void replaceWith(List<QueueEntry> rows, int start) {
+    calls.add('replace ${rows.length} at $start');
+    q.set(rows, start);
+    notifyListeners();
+  }
+
+  @override
   Future<Map<String, QueueEntry>> lookup(List<String> paths) async => {
     for (final p in paths)
       if (library.contains(p)) p: _row(p.split('/').last.split('.').first),
@@ -281,6 +288,25 @@ void main() {
     expect(a['error'], 'Those tracks are not on the phone');
     a = await cmd({'op': 'queue_next', 'paths': <String>[]});
     expect(a['ok'], false);
+  });
+
+  test('play_paths replaces the queue, from the row named', () async {
+    share.attach(sent.add);
+    var a = await cmd({
+      'op': 'play_paths',
+      'paths': ['/m/nope.flac', '/m/x.flac', '/m/y.flac'],
+      'start': 2,
+    });
+    expect(a['ok'], true);
+    // The missing track drops out; the start follows /m/y.flac.
+    expect(q.calls.last, 'replace 2 at 1');
+    expect([for (final r in q.rows) r.title], ['x', 'y']);
+    expect(q.current, 1);
+    a = await cmd({
+      'op': 'play_paths',
+      'paths': ['/m/nope.flac'],
+    });
+    expect(a['error'], 'Those tracks are not on the phone');
   });
 
   test('clear upcoming keeps the playing row and what came before', () async {

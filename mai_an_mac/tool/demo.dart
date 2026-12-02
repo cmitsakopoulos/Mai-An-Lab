@@ -185,6 +185,16 @@ Future<void> main(List<String> args) async {
       {'id': 4, 'name': 'Focus', 'color': '#40C8E0', 'paths': <String>[]},
     ],
     'tracks': cat,
+    'plays': [
+      for (var i = 0; i < 40; i++)
+        {
+          'id': i + 1,
+          'p': cat[(i * 7) % 23]['p'],
+          'at': now ~/ 1000 - i * 2700,
+          'e': i % 6 == 2 ? 'skipped' : 'completed',
+          's': 120,
+        },
+    ],
   });
   srv.library.enqueue({'op': 'rename', 'playlist': 2, 'name': 'Running 5k'});
   final song = File('${tmp.path}/song.flac')
@@ -270,6 +280,7 @@ Future<void> _livePhone(
       },
   ];
   var i = 0, playing = true, pos = 84000, rev = 1;
+  var shuffle = false, repeat = 'none';
   var at = DateTime.now();
   int posNow() =>
       pos + (playing ? DateTime.now().difference(at).inMilliseconds : 0);
@@ -313,9 +324,10 @@ Future<void> _livePhone(
         'dur': dur,
         'pos': pos,
         'playing': playing,
-        'shuffle': false,
-        'repeat': 'none',
+        'shuffle': shuffle,
+        'repeat': repeat,
         'art': i == 0 ? 'dec0de00c0fe' : null,
+        'can': ['shuffle', 'repeat', 'play_paths'],
         'at': at.millisecondsSinceEpoch,
       }),
     );
@@ -395,6 +407,29 @@ Future<void> _livePhone(
           }
         }
         tracks.insertAll(at, add);
+        queueChanged = true;
+      case 'shuffle':
+        shuffle = f['on'] as bool? ?? !shuffle;
+      case 'repeat':
+        repeat = f['mode'] as String? ?? 'none';
+      case 'play_paths':
+        tracks
+          ..clear()
+          ..addAll([
+            for (final p in f['paths'] as List)
+              for (final c in cat)
+                if (c['p'] == p)
+                  row(
+                    '${c['t']}',
+                    '${c['a']}',
+                    '${c['al']}',
+                    (c['d'] as int) * 1000,
+                    '${c['p']}',
+                  ),
+          ]);
+        i = (f['start'] as int? ?? 0).clamp(0, tracks.length - 1);
+        pos = 0;
+        at = DateTime.now();
         queueChanged = true;
       case 'move':
         tracks.insert(f['to'] as int, tracks.removeAt(f['from'] as int));

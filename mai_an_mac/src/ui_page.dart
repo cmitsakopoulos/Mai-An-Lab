@@ -25,9 +25,10 @@ const uiHtml = r'''<!doctype html>
     <div class="who" id="who" title="The phone"><span class="dot" id="whoDot"></span><div class="ell"><div class="t ell" id="whoName">Connecting…</div><div class="s ell" id="whoSub"></div></div></div>
     <nav class="menu" id="menu">
       <a href="#home" data-page="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span class="l">Overview</span><span class="count" id="cHome"></span></a>
-      <a href="#phone" data-page="phone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/></svg><span class="l">Phone health</span><span class="count" id="cPhone"></span></a>
+      <a href="#library" data-page="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M8.5 4v16"/><path d="m13 4.5 4.5 15.2M17 4l4.3 15.5"/></svg><span class="l">Library</span><span class="count" id="cLibrary"></span></a>
       <a href="#playlists" data-page="playlists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h12M3 18h8"/><path d="M19 15V6l3 1.5"/><circle cx="17" cy="17" r="2.5"/></svg><span class="l">Playlists</span><span class="count" id="cPlaylists"></span></a>
       <a href="#transfers" data-page="transfers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M3 8l4-4 4 4"/><path d="M17 20V4M13 16l4 4 4-4"/></svg><span class="l">Transfers</span><span class="count" id="cTransfers"></span></a>
+      <a href="#phone" data-page="phone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/></svg><span class="l">Phone health</span><span class="count" id="cPhone"></span></a>
       <a href="#updates" data-page="updates"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg><span class="l">Updates</span><span class="count" id="cUpdates"></span></a>
       <a href="#settings" data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Settings</span><span class="count" id="cSettings"></span></a>
     </nav>
@@ -41,12 +42,16 @@ const uiHtml = r'''<!doctype html>
     <div class="page-head"><div><h1 id="greet">Overview</h1><p id="homeSub">Your phone and this Mac, at a glance.</p></div></div>
     <div class="hero" id="hero"></div>
     <div class="grid g4" id="homeTiles" style="margin-top:16px"></div>
-    <div class="grid g2" style="margin-top:16px">
-      <div class="card"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Right now</h2></div><div id="now"></div></div>
-      <div class="card"><div class="head"><div class="ico warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg></div><h2>Worth a look</h2></div><div id="attention"></div></div>
+    <div class="notice" id="quiet" hidden style="margin-top:16px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><div class="grow">All quiet: nothing is moving and nothing needs a look.</div></div>
+    <div class="grid g2" id="statusGrid" style="margin-top:16px">
+      <div class="card" id="nowCard"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Right now</h2></div><div id="now"></div></div>
+      <div class="card" id="attCard"><div class="head"><div class="ico warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg></div><h2>Worth a look</h2></div><div id="attention"></div></div>
     </div>
     <div class="card" id="repCard" hidden style="margin-top:16px"><div class="head"><div class="ico bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></div><div><h2>Problem reports</h2><div class="sub">From the phone: Companion &amp; Sync → Report a problem, and errors the app catches.</div></div><div class="right" id="repRight"></div></div><div class="list" id="reports"></div></div>
-    <div class="card" style="margin-top:16px"><div class="head"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></div><h2>Activity</h2><div class="right"><button class="ghost" id="logClear">Clear</button></div></div><div class="log" id="log"></div></div>
+    <details class="adv fold" id="logBox">
+      <summary><span class="chev"></span><b>Activity</b><span class="mute" id="logSum"></span><span class="grow"></span><button class="ghost" id="logClear">Clear</button></summary>
+      <div class="fold-body"><div class="card"><div class="log" id="log"></div></div></div>
+    </details>
   </section>
 
   <!-- ── Phone health ── -->
@@ -70,6 +75,31 @@ const uiHtml = r'''<!doctype html>
     <div class="grid g2" style="margin-top:16px">
       <div class="card"><div class="head"><div class="ico warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Analysis on this Mac</h2><div class="right" id="offRight"></div></div><div id="offBody"></div></div>
       <div class="card"><div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div><h2>Connections</h2><div class="right"><span class="sub" id="connWeek"></span></div></div><div id="sessions"></div></div>
+    </div>
+  </section>
+
+  <!-- ── Library: the phone's catalogue, browsed and acted on ── -->
+  <section class="page" data-page="library" hidden>
+    <div class="page-head"><div><h1>Library</h1><p id="libSub">The phone's tracks, copied to this Mac.</p></div>
+      <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="recent">Recently played</button><button data-v="top">Most played</button></div></div></div>
+    <div id="libEmpty"></div>
+    <div id="libMain">
+      <div class="lib-bar">
+        <input type="search" id="libQ" placeholder="Search title, artist, album or file">
+        <button class="pill" id="libArtist" aria-haspopup="listbox"></button>
+        <button class="pill" id="libAlbum" aria-haspopup="listbox"></button>
+        <span class="grow"></span>
+        <span class="small mute num" id="libCount"></span>
+      </div>
+      <div class="card lib-card"><table class="tracks lib" id="libTable"></table><div id="libMore"></div></div>
+    </div>
+    <div class="selbar" id="selbar" aria-live="polite">
+      <b id="selN"></b>
+      <button class="primary" id="selPlay" title="Play the selection on the phone, replacing the queue"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12.5-7.5z"/></svg>Play</button>
+      <button id="selNext">Play next</button>
+      <button id="selLast">Add to queue</button>
+      <button id="selPl" aria-haspopup="listbox">Add to playlist…</button>
+      <button class="ghost icon" id="selX" title="Clear the selection (Esc)" aria-label="Clear the selection"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
   </section>
 
@@ -154,7 +184,6 @@ const uiHtml = r'''<!doctype html>
       <div class="card"><div class="head"><h2>General</h2></div>
         <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Notifications</div><div class="x">When tracks arrive, a build finishes or the phone installs an update.</div></div><span class="switch"><input type="checkbox" id="notify"><span></span></span></label>
         <label class="opt" style="cursor:pointer"><div><div class="t">Open at login</div><div class="x">Start in the background when you log in to this Mac.</div></div><span class="switch"><input type="checkbox" id="login"><span></span></span></label>
-        <div class="opt"><div class="grow"><div class="t">Tracks from the phone go to</div><div class="x mono ell" id="recvDir2"></div></div><button class="ghost" id="changeDir2">Change…</button></div>
       </div>
       <div class="card"><div class="head"><h2>Phone connection</h2><div class="right" id="pairRight"></div></div><div id="pairCard"></div></div>
     </div>
@@ -164,28 +193,34 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Now playing on the phone (v3): only while the link is live ── -->
   <div class="mini" id="mini" hidden aria-label="Playing on the phone">
-    <div class="art" id="miniArt"></div>
-    <div class="meta"><b class="ell" id="miniTitle"></b><small class="ell" id="miniSub"></small></div>
+    <button class="np-open" id="miniOpen" title="Now playing and up next" aria-controls="qd"><span class="art" id="miniArt"></span>
+    <span class="meta"><b class="ell" id="miniTitle"></b><small class="ell" id="miniSub"></small></span></button>
     <div class="ctl">
+      <button class="ib tog" id="miniShuf" hidden aria-pressed="false" title="Shuffle the whole library, as the phone's Shuffle does" aria-label="Shuffle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
       <button class="ib" id="miniPrev" title="Previous" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5.5v13L9.5 12z"/></svg></button>
       <button class="ib big" id="miniPlay" title="Play" aria-label="Play"><svg viewBox="0 0 24 24" id="miniPlayIco"><path d="M8 5.2v13.6L19 12z"/></svg><svg viewBox="0 0 24 24" id="miniPauseIco" hidden><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
       <button class="ib" id="miniNext" title="Next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5.5v13L14.5 12z"/></svg></button>
+      <button class="ib tog" id="miniRep" hidden aria-pressed="false" title="Repeat" aria-label="Repeat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg><i class="one">1</i></button>
     </div>
     <div class="scrub"><span class="num" id="miniPos">0:00</span><input type="range" id="miniBar" min="0" max="1000" value="0" aria-label="Position"><span class="num" id="miniDur">0:00</span></div>
     <div class="tail"><div class="on" id="miniOn"></div>
+      <button class="ib" id="miniAdd" title="Add this track to a playlist" aria-label="Add to a playlist" aria-haspopup="listbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
       <button class="ib" id="miniQueue" hidden aria-pressed="false" aria-controls="qd" aria-label="Up next"><svg viewBox="0 0 24 24"><path d="M3 5h13v2H3zM3 11h13v2H3zM3 17h8v2H3zM14 15.2v6.6l6-3.3z"/></svg></button>
     </div>
   </div>
 
   <!-- ── The phone's queue (v3 step 4): a drawer from the mini-player ── -->
-  <aside class="qd" id="qd" aria-label="Up next on the phone">
+  <aside class="qd" id="qd" aria-label="Now playing on the phone">
     <div class="qd-head">
-      <div class="grow"><h2>Up next</h2><div class="small mute" id="qdSub"></div></div>
-      <button class="ghost" id="qdClear" title="Remove everything after the playing track">Clear</button>
+      <div class="grow"><h2>Now playing</h2><div class="small mute" id="qdSub"></div></div>
+      <span id="qdMore"></span>
       <button class="ghost icon" id="qdClose" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
+    <div class="np" id="np"></div>
+    <div class="qd-find"><input type="search" id="qdFind" placeholder="Find a track to queue…" autocomplete="off"><div class="qd-found" id="qdFound"></div></div>
     <div class="qd-list" id="qdList"></div>
   </aside>
+  <div class="qd-scrim" id="qdScrim"></div>
 
   </main>
 </div>

@@ -33,6 +33,12 @@ abstract interface class RemotePlayer implements Listenable {
   void next();
   void previous();
   void seek(Duration to);
+
+  /// The phone's own Shuffle button (the whole library, shuffled).
+  void toggleShuffle();
+
+  /// The phone's own Repeat button: none → one → all.
+  void cycleRepeat();
 }
 
 /// [RemotePlayer] over the app's [PlayerController].
@@ -72,6 +78,10 @@ class PlayerRemote implements RemotePlayer {
   void previous() => p.previous();
   @override
   void seek(Duration to) => p.seek(to);
+  @override
+  void toggleShuffle() => unawaited(p.toggleShuffle());
+  @override
+  void cycleRepeat() => p.cycleRepeat();
 }
 
 /// Companion v3 step 3: now playing on the Mac. While the live link is up
@@ -95,6 +105,11 @@ class NowShare {
   Future<void> Function(String key, List<int> bytes)? uploadArt;
   final Duration tick, debounce;
   final DateTime Function() _now;
+
+  /// The commands beyond play, pause, toggle, next, previous and seek that
+  /// this build takes, sent in each `now` frame: the Mac shows a control
+  /// only when the phone has it. `play_paths` is [QueueShare]'s.
+  static const can = ['shuffle', 'repeat', 'play_paths'];
 
   /// Covers above this are not sent (the app's are a few dozen kB).
   static const maxArtBytes = 1 << 20;
@@ -181,7 +196,12 @@ class NowShare {
     _sentAt = _now();
     _sentPlaying = player.playing;
     if (e == null) {
-      send({'t': 'now', 'path': null, 'at': _sentAt.millisecondsSinceEpoch});
+      send({
+        't': 'now',
+        'path': null,
+        'can': can,
+        'at': _sentAt.millisecondsSinceEpoch,
+      });
       return;
     }
     final art = player.art;
@@ -202,6 +222,7 @@ class NowShare {
       'shuffle': player.shuffle,
       'repeat': player.repeat.name,
       'art': key != null && _artSent.contains(key) ? key : null,
+      'can': can,
       'at': _sentAt.millisecondsSinceEpoch,
     });
     if (art != null && key != null && !_artSent.contains(key)) {
@@ -254,6 +275,20 @@ class NowShare {
         final ms = f['ms'];
         if (ms is! num || ms < 0) return ack(false, 'Where to?');
         player.seek(Duration(milliseconds: ms.toInt()));
+      case 'shuffle':
+        // `on` names the state wanted, so a repeat tap is harmless.
+        final on = f['on'];
+        if (on is! bool || on != player.shuffle) player.toggleShuffle();
+      case 'repeat':
+        final want = Repeat.values.asNameMap()[f['mode']];
+        if (want == null) {
+          player.cycleRepeat();
+        } else {
+          for (var i = 0; i < Repeat.values.length; i++) {
+            if (player.repeat == want) break;
+            player.cycleRepeat();
+          }
+        }
       default:
         return ack(false, 'Unknown command ${f['op']}');
     }
