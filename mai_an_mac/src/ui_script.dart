@@ -227,7 +227,12 @@ window.addEventListener('scroll', e => { if (menuOpen && !menuOpen.pop.contains(
 
 // ── state ──
 let S = null, live = null;
-function liveClient(s) { return s.clients.find(c => c.ago < 45) || null; }
+function liveClient(s) {
+  const c = s.clients.find(c => c.ago < 45) || null;
+  // A7: once the live link is down, show the away reason right away instead
+  // of keeping a stale "checked in … ago" header for 45 s.
+  return !c || (s.away && c.link_ok !== false) ? null : c;
+}
 function viaOf(c) {
   if (c.ip === 'remote') { const r = S && S.remote; return 'Remote · ' + (r && r.path ? r.path : 'connecting'); }
   return (c.ip === '127.0.0.1' || c.ip === '::1') ? 'USB cable' : 'Wi-Fi · ' + c.ip;

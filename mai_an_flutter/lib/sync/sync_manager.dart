@@ -719,7 +719,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// that ran over it). Probing starts it again on return.
   void _syncRemote() {
     final r = remote;
-    if (r == null || _attending || r.port == null) return;
+    if (r == null || _attending || !r.active) return;
     if (viaRemote()) _setDisconnected('In the background');
     // After the live link's goodbye, which may run through the tunnel.
     _afterLive(() => !_attending, r.stop);
@@ -903,7 +903,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// phone doesn't keep an idle QUIC/relay connection up.
   void _dropUnusedRemote(CompanionClient c) {
     final r = remote;
-    if (r != null && !viaRemote(c) && r.port != null) {
+    if (r != null && !viaRemote(c) && r.active) {
       _afterLive(() => !viaRemote(), r.stop);
     }
   }
@@ -1020,14 +1020,18 @@ class CompanionSyncManager extends ChangeNotifier {
     if (isConnected || pinPromptOpen || !_attending) return;
     for (final (h, p) in _candidates()) {
       await handleDiscoveredServer({'ip': h, 'port': p});
-      if (isConnected || pinPromptOpen) return;
+      if (isConnected || pinPromptOpen || !_attending) return;
     }
     // Neither the cable nor the LAN: the remote link, if enrolled.
     final rp = await remote?.ensureRunning();
+    if (rp != null && !_attending) {
+      unawaited(remote?.stop());
+      return;
+    }
     if (rp != null && !isConnected && _attending) {
       await handleDiscoveredServer({'ip': '127.0.0.1', 'port': rp});
       // Still nothing: is it the relay? (A7, shown in Companion & Sync.)
-      if (!isConnected) unawaited(remote?.maybeCheckRelay());
+      if (!isConnected && _attending) unawaited(remote?.maybeCheckRelay());
     }
   }
 

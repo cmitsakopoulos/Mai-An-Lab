@@ -59,10 +59,12 @@ class _Clock extends Stopwatch {
 }
 
 class _FakeRemote extends RemoteLink {
-  _FakeRemote(this._port)
+  _FakeRemote(this._port, {this.startCompleter})
     : super(lib: null, pref: (_) => null, savePref: (_, _) async {});
   final int _port;
+  final Completer<void>? startCompleter;
   bool running = false;
+  bool starting = false;
   int stops = 0;
 
   @override
@@ -72,17 +74,22 @@ class _FakeRemote extends RemoteLink {
   @override
   int? get port => running ? _port : null;
   @override
+  bool get active => running || starting;
+  @override
   bool carries(String host, int port) =>
       running && host == '127.0.0.1' && port == _port;
   @override
   Future<int?> ensureRunning() async {
+    starting = true;
+    if (startCompleter != null) await startCompleter!.future;
+    starting = false;
     running = true;
     return _port;
   }
 
   @override
   Future<void> stop() async {
-    if (!running) return;
+    if (!running && !starting) return;
     running = false;
     stops++;
   }
@@ -300,6 +307,31 @@ void main() {
         expect(m.viaRemote(), isFalse);
         expect(remote.running, isFalse);
         expect(remote.stops, 1);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('backgrounding mid-probe stops the remote tunnel instead of leaking it',
+        () {
+      fakeAsync((async) {
+        final gate = Completer<void>();
+        final remote = _FakeRemote(45555, startCompleter: gate);
+        host.prefs['companion_paired_token'] = 'tok';
+        mac
+          ..host = '127.0.0.1'
+          ..port = 45555;
+        final m = make(async)..remote = remote;
+        m.start();
+        async.flushMicrotasks();
+        expect(remote.starting, isTrue);
+        // App goes to background before remote.ensureRunning finishes.
+        host.background = true;
+        m.handleAppBackground();
+        gate.complete();
+        async.flushMicrotasks();
+        expect(remote.running, isFalse);
+        expect(m.isConnected, isFalse);
         m.stop();
         async.flushTimers();
       });

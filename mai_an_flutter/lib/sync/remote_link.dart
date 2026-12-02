@@ -73,6 +73,7 @@ class RemoteLink extends ChangeNotifier {
 
   P2pTunnel? _tunnel;
   Future<P2pTunnel?>? _starting;
+  int _gen = 0;
   String? lastError;
 
   final Future<void> Function(String url) _relayProbe;
@@ -146,6 +147,9 @@ class RemoteLink extends ChangeNotifier {
 
   /// The tunnel's loopback port while it runs.
   int? get port => _tunnel?.localPort;
+
+  /// Whether the tunnel is running or starting.
+  bool get active => _tunnel != null || _starting != null;
 
   /// The tunnel's state (see maian_p2p `Tunnel::status`), or empty.
   Map<String, Object?> status() => _tunnel?.status() ?? const {};
@@ -264,9 +268,13 @@ class RemoteLink extends ChangeNotifier {
   Future<int?> ensureRunning() async {
     if (!enrolled) return null;
     if (_tunnel case final t?) return t.localPort;
-    final t = await (_starting ??= _start());
-    _starting = null;
-    return t?.localPort;
+    final f = _starting ??= _start();
+    try {
+      final t = await f;
+      return t?.localPort;
+    } finally {
+      if (identical(_starting, f)) _starting = null;
+    }
   }
 
   /// Once per Dart engine: tunnels a previous engine in this process left
@@ -275,18 +283,26 @@ class RemoteLink extends ChangeNotifier {
   static bool _swept = false;
 
   Future<P2pTunnel?> _start() async {
+    final gen = _gen;
     try {
       if (!_swept) {
         _swept = true;
         final n = await lib!.stopAll();
         if (n > 0) debugPrint('Remote link: stopped $n left-over tunnel(s)');
       }
+      final secret = await _secret();
+      if (gen != _gen) return null;
       final t = await lib!.start({
-        'secret': await _secret(),
+        'secret': secret,
         'dial': macId,
         'listen': '127.0.0.1:0',
         'relay': ?relay,
       });
+      if (gen != _gen) {
+        // stop() was called while starting: tear it down rather than leak it.
+        await t.stop();
+        return null;
+      }
       _tunnel = t;
       _since = _now();
       relayCheck = null;
@@ -389,6 +405,7 @@ class RemoteLink extends ChangeNotifier {
 
   /// Ends the tunnel: the phone stops being reachable from afar.
   Future<void> stop() async {
+    _gen++;
     final t = _tunnel;
     _tunnel = null;
     _since = null;
