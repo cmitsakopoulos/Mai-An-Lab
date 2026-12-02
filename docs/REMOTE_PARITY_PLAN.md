@@ -456,6 +456,16 @@ conversational, and the phone's screen may stay the better place for it.
   - Not done: the phone can't know what the Mac holds for it while
     apart (it learns at the next connection).
 
+- **Android crash and USB cable fixes (`6e69bc7`).**
+  - Fixed a ~2 s post-launch crash on Android: `maian_p2p` now builds
+    with `panic = "unwind"`, catches panics at every FFI boundary (logged
+    to `maian-p2p`), and hands the JVM and `Application` context to iroh
+    so it reads the phone's own DNS servers.
+  - USB cable: plugging in the cable now takes over an active Wi-Fi or
+    remote session; if the phone is locked when plugged in, the Mac
+    retries the accessory switch every 15 s and says to unlock the phone
+    (needs Pixel unlock confirmation).
+
 ## Decisions (2026-12-02)
 
 - **D1 Relays:** both are supported. The default is n0's public relays, and a

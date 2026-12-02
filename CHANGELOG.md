@@ -44,6 +44,15 @@ engine, which ship together under one version. The format follows
   the now-playing position every few seconds while no Companion page is
   open on the Mac, and sends it at once when one opens.
 
+- **Resumable transfers and data-cost notices away from home** (in
+  progress, on `remote/phase-a`). Tracks and app updates downloaded from
+  the Mac now resume where they left off if the connection drops, instead
+  of starting over. Away from home, over a relay or on mobile data, a new
+  setting under Companion & Sync → **Heavy jobs away from home** lets you
+  choose whether large transfers, updates and Mac analysis **Ask each
+  time** (default, showing the estimated size and connection type), run
+  **Always**, or wait **Only on home network or USB**.
+
 - **Your own relay** (in progress, on `remote/phase-a`). When the phone
   and the Mac can't reach each other directly, the link goes through a
   relay, which sees which two devices talk and when, but never what they
@@ -102,6 +111,14 @@ engine, which ship together under one version. The format follows
 - `make_app.sh --install` now waits for the old Companion to exit before
   starting the new one. It used to start too soon, find the phone's port
   still taken, and move the phone to 8946.
+- **Plugging in the USB cable now takes over from Wi-Fi or a remote
+  link.** Connecting the cable while already synced over Wi-Fi or remote
+  moves the session onto the cable instead of staying on the wireless
+  link.
+- **Plugging the phone in while locked now connects once unlocked.**
+  Android ignores the USB accessory switch while the phone is locked; the
+  Mac now retries every 15 seconds and says to unlock the phone, so you
+  no longer have to unplug and replug.
 
 ## [3.0.0] - 2026-12-02
 
