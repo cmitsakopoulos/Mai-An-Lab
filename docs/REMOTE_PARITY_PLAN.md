@@ -1,0 +1,381 @@
+# Plan: full control from the Mac, and a link that works anywhere
+
+Status: draft for review, 2026-12-02. Nothing is built yet. Remote comes
+first (phase A). The decisions are at the end.
+
+Two goals:
+
+1. **Parity.** From the Mac, the user can do anything the phone's own screens
+   can do: settings, playlists, stations and random walks, search (local,
+   online sources, Soulseek), metadata editing, EQ/Punch, library upkeep. The
+   Mac can also run heavy work for the phone. This follows the parity rule:
+   same powers and the same confirmations. The only limits are Android
+   consents that have to be tapped on the phone, and rules the phone enforces
+   itself, such as the Soulseek VPN gate.
+2. **Anywhere.** The phone and the Mac reach each other over the internet: on
+   public Wi-Fi that isolates clients, on cellular behind CGNAT, and with the
+   phone on ProtonVPN. There's no port forwarding and no account to sign up
+   for.
+
+## Where we start
+
+- The phone is the source of truth and always dials the Mac. The Mac never
+  connects to the phone. The Mac keeps a mirror (`companion.db`) that the
+  phone's change log feeds. Mac edits go back as intents, and are queued while
+  the phone is away.
+- Transport: plain HTTP on `0.0.0.0:8945` with a bearer token. Pairing uses a
+  4-digit PIN. Download URLs carry the token in the query string. Loopback is
+  trusted with no token: that path serves `adb reverse` and the AOA cable.
+- Live link: one WebSocket, opened by the phone. Its frames are mostly `poke`
+  (which means "go fetch over REST") plus `cmd` and `ack` for playback and
+  queue control.
+- The Mac can already do: library browse, playlists (every op), now playing,
+  queue, transfers, updates, health and DSP analysis.
+- The Mac can't yet do: settings, metadata, stations and walks, search,
+  downloads, Soulseek, EQ/Punch, scan and maintenance, the assistant.
+- The page is `ui_script.dart`: about 1.7k lines of JavaScript inside a Dart
+  string. It also keeps the page on localhost only, with Host and Origin
+  checks. Keep those.
+
+## Critical evaluation (read before the steps)
+
+**1. Parity should be one mechanism, not N ports of the phone UI.** (Agreed
+2026-12-02.)
+Hand-building each feature twice (Flutter on the phone, HTML/JS on the Mac)
+would mean 4–5 new hand-made pages, and the Mac page is already the weakest
+code in the repo. Do this instead:
+
+- A generic **RPC layer** on the live link: `call` / `result` / `event`. This
+  is the same shape as Soulseek engine API v2, so we've built it once already.
+- Phone-side handlers call the same controllers that the phone screens use.
+- **Manifest-driven** UI wherever it fits. Settings come from a schema the
+  phone publishes, and the Mac renders forms from it generically.
+
+Only things that are visual by nature get a hand-made Mac view: the walk
+graph, the metadata table and search results.
+
+**2. The internet changes the security model, so fix it first.**
+Today's link is acceptable on a home LAN and weak elsewhere:
+
+- The token travels in clear text, which matters on exactly the public Wi-Fi
+  the user is on.
+- A 4-digit PIN guards pairing.
+- Settings hold secrets: the Gemini key, source logins, the Soulseek account.
+
+Once the Mac can change settings, start Soulseek or delete playlists, that
+link has to be end-to-end encrypted and pinned to the paired device's key. The
+parity rule already says this: fix secrets on the wire by encrypting, not by
+forbidding.
+
+**3. Don't build two secure transports.**
+If we add TLS/Noise to the LAN link and later add a P2P library for the
+internet, we maintain two crypto paths. A mature P2P library already gives
+encrypted, key-authenticated connections, and it uses direct LAN paths when
+they exist. So the P2P spike comes **first**: its result decides how the LAN
+link gets encrypted.
+
+**4. Use a proven P2P stack, and don't write NAT traversal.**
+This is the same lesson as Soulseek, where we reused Soulseek.NET as a
+separate engine.
+
+| Option | Verdict |
+|---|---|
+| **iroh 1.0** (Rust, QUIC). You dial a public key, not an IP. It hole-punches and falls back to relays over HTTPS. n0 runs free public relays, and you can self-host `iroh-relay`. The wire is stable from 1.0. | **Recommended.** No account, no coordination server. Identity is just an Ed25519 key, which is exactly what pairing needs. A thin Rust cdylib reached over `dart:ffi` on both sides fits how libusb is already bundled. |
+| Userspace Tailscale (tsnet / libtailscale) | Workable: it runs without VpnService, so it coexists with ProtonVPN. But every user needs a tailnet account (or Headscale), a Go toolchain on both builds, and a bigger binary. That's a poor fit for an open-source app. |
+| Tailscale / WireGuard **apps** | Out for the product. Android allows **one VPN at a time**, and ProtonVPN is required for Soulseek. (Fine as a dev shortcut; see step 1.) |
+| WebRTC data channels | Needs our own signalling server, TURN for UDP-blocked networks, and a C++ library on a pure-Dart Mac. It's iroh's job, done by hand. |
+| libp2p | The Dart implementations are immature, and it still needs relays. |
+| **The Soulseek network** | **No.** It's a server-mediated file network with rules (R1), not a messaging layer. Tunnelling private traffic through it would break its rules and tie the companion to the account. Reuse the experience (separate engine, fail-closed, contract doc), not the protocol. |
+| Port-forward 8945 on the home router | No. It exposes the server to the internet and breaks on CGNAT. |
+
+**5. Reachability is the phone's choice, and that's a feature.**
+The phone dials out, so the Mac reaches it only when the phone allows it.
+That puts the owner in charge of when the phone can be controlled from
+afar, the same "offline by default, visible while online" stance the
+Soulseek engine takes. It needs no push service (no FCM, no Google
+dependency, no server). The phone is reachable:
+
+- while Mai An is open;
+- while it's playing (the playback service is already a foreground service);
+- while "Stay reachable" is on. A foreground notification shows it's on,
+  and one tap ends it.
+
+The rest of the time, edits made on the Mac queue and apply when the phone
+next connects, as playlists already do. The Mac page says plainly when the
+phone isn't reachable, and why.
+
+**6. The protocol is chatty for the internet.**
+"Poke, then fetch over REST" costs extra round trips. That's free on a LAN,
+but 100–300 ms per hop over a relay. Two fixes:
+
+- Reads come from the Mac's mirror. Most already do.
+- Live operations (search, walks) use RPC calls and streamed events, not
+  polling.
+
+Transfers have no `Range` resume today, so a 40 MB FLAC that drops on a train
+starts over. Add resume before relying on remote transfers.
+
+**7. Offload anywhere, and say what it costs.**
+Every job can run over any path. Some jobs move a lot of data:
+
+- Audio analysis and transcoding need the audio. Over a relay or cellular
+  they're slower and use mobile data.
+- Graph building, layout and batch metadata AI move little data.
+
+Nothing is forbidden. Heavy jobs on a metered or relayed path show a notice
+before they start, with the estimated data and the path. The user decides.
+A setting, "Heavy jobs away from home", picks between *Ask each time*
+(the default), *Always* and *Only on home network/USB*. Measure which phone
+jobs are actually slow before building offload for them.
+
+**8. Scope honesty.**
+This is the biggest piece of work since the port: several releases, not one
+branch. Under docs/RELEASING.md each phase ships on its own as a minor version
+with a link-protocol bump. The new things must stay optional: older phones
+and Macs keep working through the existing `can` capability list.
+
+## Steps
+
+Sizes: S = a session, M = a few sessions, L = a week or more of sessions.
+
+**Order (decided 2026-12-02): remote first.** Once the phone can reach the Mac
+from anywhere, every later step reaches the phone as an ordinary update
+offer, wherever the phone is.
+
+### Phase A: remote
+
+**A0 Dev shortcut, no code (S).** Use the existing Tailscale setup (the Mac
+is `100.122.228.64`), with ProtonVPN off, to try the current companion
+remotely. This needs a "manual Mac address" field on the phone; the field
+stays as an advanced option. It tells us early what feels slow or breaks over
+distance, before we build P2P.
+
+**A1 iroh spike (M).**
+- Build `maian_p2p`, a Rust cdylib with a C surface of about 6 calls: create
+  an endpoint from a secret key, report its node id, dial a node id, accept,
+  open a bidirectional stream, read/write/close.
+- Use it from `dart:ffi` on the Mac (bundled the way libusb is, by
+  make_app.sh) and on the phone (cross-built with the NDK). Evaluate the
+  third-party `iroh_quic` Dart package, but expect to own the thin binding.
+- Test matrix: home Wi-Fi ↔ isolating public Wi-Fi; cellular; phone on
+  ProtonVPN; a UDP-blocked network (must fall back to a relay on 443); LAN
+  with both devices on it (must go direct).
+- Record for each case: direct or relayed, RTT, throughput, idle battery per
+  hour, APK and app size added.
+- Also check Android's rules for the Stay reachable service:
+  - the foreground service type: `connectedDevice` or `specialUse`, not
+    `dataSync`, which Android 15 caps at 6 h a day;
+  - whether a Quick Settings tile tap may start it directly. If it may not,
+    the tile opens an invisible activity that starts it.
+- **Exit criteria:** it works in every case, and idle drain is acceptable.
+  Otherwise fall back to tsnet and re-plan.
+
+**A2 Device keys and pairing v2 (M).**
+- Each device gets an Ed25519 identity key, stored in Keystore on the phone
+  and in Keychain or `companion.db` on the Mac.
+- Pairing is by QR code (D4). The Mac page shows a QR code holding the Mac's
+  node id, a one-time secret (valid for 5 minutes, single use) and the relay
+  list.
+  - The phone scans it, dials the Mac over iroh, and proves it holds the
+    secret.
+  - Both sides then pin each other's key.
+  - iroh's QUIC/TLS does all the encryption; we write no crypto of our own.
+- Fallback when the camera can't be used: pair over the USB cable, whose
+  physical connection is the trust.
+- One phone ↔ one Mac (D5). Pairing a new Mac replaces the old pairing on
+  both sides.
+- Unpair revokes the key.
+- The scanner is a camera package that doesn't need Google Play services
+  (to choose in A2). Android asks for camera permission at scan time only.
+
+**A3 One tunnel, several carriers (M).** Generalise what the AOA mux already
+does. A carrier delivers the phone's TCP streams into the Mac's own server:
+
+| Carrier | What it is |
+|---|---|
+| USB (AOA) | Exists today. |
+| P2P (iroh) | Direct path on the LAN, hole-punched or relayed elsewhere. |
+| Plain LAN | Kept for one release as a fallback, then dropped. |
+
+So REST, WebSocket and transfers keep working unchanged over every carrier.
+**Invariant:** P2P streams land on a listener with `trustLoopback = false`,
+and they also carry the token. Being on loopback must never be the only proof
+of identity for anything that came over the internet. The Mac page shows the
+path: USB · LAN · direct · relayed.
+
+**A4 Reachability (M).** The phone decides when it can be reached. Three
+levels, each a deliberate choice:
+
+| Level | What runs | How quickly the Mac's changes arrive | Cost |
+|---|---|---|---|
+| **Off** (the default away from home) | Nothing. | At the next connection. Mac edits queue, as playlists do now. | None. |
+| **Live** (Stay reachable) | A foreground service holds one QUIC connection to the Mac. | At once. | Keepalives; A1 measures how much. |
+
+(Deferred, D2: a **Check-in** level, where WorkManager opens the link every
+15–60 min with no notification. Revisit after A8.)
+
+Mai An is Live anyway while it's open or playing, as it is today.
+
+The switch lives in the notification system, so turning it on or off never
+needs the app:
+
+- **A Quick Settings tile, "Mai An Remote".** Tap to toggle Live; long-press
+  for the Companion settings. When it's off, nothing shows and nothing runs.
+- **Actions on the Live notification:** *Turn off* and *+1 hour*, and a line
+  saying how long until it turns itself off.
+- **Auto-off,** whichever comes first:
+  - a timer (default 1 h; the setting includes *Never*);
+  - Battery Saver turning on;
+  - the battery falling below a threshold (default 15%).
+
+  When Live turns itself off, it drops to Off.
+- **Quiet while Live.** Changes are sent when they happen; nothing polls.
+  When no Mac page is open, the Mac tells the phone, and the phone stops
+  sending now-playing ticks until a page opens again.
+- An update offer that arrives while Live posts an "Update ready"
+  notification with an *Install* action.
+
+Later, optional: the Mac "rings the doorbell" through UnifiedPush (ntfy, no
+Google) to wake a phone that's Off. It's left out for now, because it adds a
+server and an app.
+
+**A5 Transfers and updates over the link (M).**
+- Transfers resume with `Range`. That includes APK downloads, which run 50 MB
+  or more.
+- Large transfers on a metered or relayed path follow the notice-and-setting
+  rule from point 7.
+- Art is sent downscaled.
+
+**A6 Relays (D1) (S).** n0's public relays are the default. An optional
+self-hosted `iroh-relay` URL is set on the Mac page and reaches the phone in
+the pairing QR code, or later over the link. The relay operator sees which
+node ids talk and when, but never the content.
+
+**A7 Failure UX (S).**
+- The Mac page says why it can't reach the phone: Remote is off on the
+  phone, the phone hasn't been seen since hh:mm, or the relay is down. It
+  also lists what's queued.
+- The phone shows the same status in Companion & Sync.
+
+**A8 Acceptance.**
+- Setup: the phone away from home, on isolating public Wi-Fi with ProtonVPN
+  on, and then on cellular.
+- In each setting: the phone installs a build offered on the Mac, a playlist
+  edit made on the Mac lands, and a track goes both ways.
+- Then a week of daily use before phase B starts.
+- After that, the plain LAN carrier and the PIN-only pairing are dropped (a
+  major version under the link rules).
+
+### Phase B: parity (sent to the phone over the remote link)
+
+**B1 RPC on the live link (M).** Link protocol 2:
+
+| Frame | Shape |
+|---|---|
+| `call` | `{id, m, p}` |
+| `result` | `{id, ok, data \| err}` |
+| `event` | `{sub, data}`, plus `cancel {id}` |
+
+The phone keeps a method registry, versioned per method and advertised in
+`can`. Large payloads stay on REST, fetched by handle. Existing `cmd`/`ack`
+frames become RPC methods.
+
+**B2 Page architecture (M).**
+- Split `ui_script.dart` into one module per page plus shared components:
+  table, sheet, form-from-manifest, confirm dialog, toast, event stream.
+- Confirmation texts come from the phone through RPC, so both sides say the
+  same thing.
+- Still no JS build toolchain.
+
+**B3 Settings (M).**
+- The phone publishes a manifest generated from the settings_kit sections.
+  Each entry has: key, type, label, help (the ⓘ text), constraints, confirm
+  text, and `phoneOnly` with a reason (Android permission, SAF folder picker,
+  VPN consent, notifications).
+- Writes are `settings.set {key, value, baseRev}`; a stale `baseRev` is
+  refused and the Mac refreshes.
+- Secrets are **write-only** from the Mac: it can set or clear them, and
+  never reads them back.
+
+**B4 EQ / Punch / DSP (S).** Live sliders, debounced, using the same
+validation as the phone.
+
+**B5 Metadata editing (L).**
+- The Mac reads from its mirror. `meta.apply {edits[], baseRev}` goes through
+  the phone's metadata_service, so the tag writer stays on the phone.
+- Conflicts are shown, not overwritten.
+- Batch edits, and the workbench audit list.
+- MusicBrainz, Qobuz and AI lookups run as RPC calls on the phone (or as Mac
+  jobs, in phase C).
+
+**B6 Search & downloads (M).**
+- Local search runs on the Mac's mirror, so it's instant.
+- Online sources and Soulseek run as RPC calls with streamed result events.
+- A download goes into the phone's queue and shows on Transfers.
+- Soulseek from the Mac follows the parity rule: going online is allowed, the
+  phone enforces the VPN gate, and the phone's loud notification still shows.
+  The Mac shows the same banner and every state change. Chat stays on the
+  phone in the first cut.
+
+**B7 Stations & random walks (M).**
+- The phone runs the walk and returns a trace: seed, each step, the
+  candidates and scores, and why each step was chosen. station.dart and
+  artist_graph.dart need an explain output for this.
+- The Mac draws the path over the artist/genre graph on a canvas. "Play
+  this walk" and "Save as playlist" reuse the existing ops.
+
+**B8 Library upkeep (S).** Rescan, remove missing, duplicates, analysis
+status. Most of this is RPC wrappers.
+
+**B9 Assistant (later, optional).** Decide after B3–B8. It's
+conversational, and the phone's screen may stay the better place for it.
+
+### Phase C: offload as jobs (M)
+
+- Measure first: list the phone jobs over ~10 s on the Pixel.
+- Job model: the phone defines a job and its inputs, the Mac runs it, and the
+  phone verifies and stores the result. The Mac runs the same Dart through
+  `shared.dart`, so results are identical.
+- Each job declares its weight: an estimate of the data it moves.
+  - Heavy: audio analysis, transcoding.
+  - Light: graph build, layout, batch metadata AI.
+- Light jobs always run. A heavy job on a metered or relayed path follows the
+  "Heavy jobs away from home" setting: *Ask each time* (the default; the
+  notice shows the data estimate and the path), *Always*, or *Only on home
+  network/USB*. A heavy job that's waiting says so on both sides, and runs
+  when the phone is home.
+
+## Not doing
+
+- A Flutter macOS rewrite of the Mac app (it would need Xcode, signing and a
+  big refactor to put a remote data layer under the phone widgets).
+- Syncing the SQLite file between the devices (already agreed against).
+- Home-grown NAT traversal, WebRTC, libp2p, or Soulseek as the transport.
+- The Mac dialing the phone. The phone stays the dialer, even though iroh
+  could dial either way: it keeps the battery under the phone's control.
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| Rust in both builds (toolchain, NDK cross-build, reproducible `--release`, licences: iroh is MIT/Apache) | The 0.2 spike measures it, with a pinned toolchain. |
+| The Dart binding is ours to maintain | Keep the C surface tiny (about 6 calls). |
+| The Mac looks broken when the phone simply isn't reachable | The Mac page names the reason (phone closed, not playing, Stay reachable off) and lists what's queued. |
+| Surprise mobile data use | The notice before heavy jobs and transfers, with an estimate and the path. |
+| Relay metadata (who talks to whom, when) is visible to the relay operator; content stays E2E | The self-host option (D1). |
+| Opening a remote-control surface | Pinned keys, no loopback trust for P2P, the Host/Origin checks on the page kept, and an audit log on the phone of what the Mac changed. |
+| Scope creep | Ship per step. Each one gets a CHANGELOG entry, tests, and a Pixel check. |
+
+## Decisions (2026-12-02)
+
+- **D1 Relays:** both are supported. The default is n0's public relays, and a
+  self-hosted `iroh-relay` is an optional setting.
+- **D2 Reachability:** the Quick Settings tile is the switch, with auto-off
+  defaults of 1 h and 15% battery, changeable in settings. Check-in mode is
+  deferred: not in phase A, to be revisited after A8.
+- **D3 Order:** remote first (phase A), then parity, then offload.
+- **D4 Pairing:** a QR code. iroh does the encryption; we write no crypto of
+  our own. If the camera can't be used, the USB cable pairs instead
+  (physical trust, as today).
+- **D5 Topology:** one phone ↔ one Mac. Pairing a new Mac replaces the old
+  one on both sides.
