@@ -9,6 +9,10 @@ import 'companion_client.dart';
 import 'companion_library.dart';
 import 'problem_reports.dart';
 import 'discovery.dart';
+import 'link_cost.dart';
+import 'p2p_link.dart' show P2pError, P2pPairCode, p2pRelayed;
+import 'reachability.dart';
+import 'remote_link.dart';
 import 'dsp_offload.dart';
 import 'now_share.dart';
 import 'queue_share.dart';
@@ -244,6 +248,17 @@ class TransferPrompt {
     return s;
   }
 
+  /// What downloading them costs on the path the phone is on now, or null
+  /// when it's free (USB, home network): "About 120 MB, through a relay."
+  String? get cost {
+    final c = _manager.linkCost;
+    return c == null || !c.costly ? null : c.notice(transfersSize(transfers));
+  }
+
+  /// The setting holds these until the phone is home; Download still
+  /// fetches them.
+  bool get heldForHome => _manager.heavyAway == HeavyAway.homeOnly;
+
   /// Download: hand them to the queue.
   void download() {
     _manager.host.dismissTransferPrompt(this);
@@ -316,6 +331,7 @@ class CompanionSyncManager extends ChangeNotifier {
        _clock = clock ?? (Stopwatch()..start()) {
     _enabled = host.pref('companion_sync_enabled') == true;
     _lastActivity = _clock.elapsed;
+    _cableWas = cablePort?.value;
     _cablePort?.addListener(_cableChanged);
   }
 
@@ -349,8 +365,16 @@ class CompanionSyncManager extends ChangeNotifier {
   bool _shareAgain = false;
 
   /// Whether music is playing (the app sets it once the player exists):
-  /// the link stays up in the background only then.
+  /// the link stays up in the background only then, or while [isReachable].
   bool Function()? isPlaying;
+
+  /// Whether the user chose Stay reachable (plan step A4: the Quick
+  /// Settings tile): the link stays up in the background, as when playing,
+  /// and never idles out.
+  bool Function()? isReachable;
+
+  /// Stay reachable's switch and settings (Android; null elsewhere).
+  Reachability? reachability;
 
   /// The live link to the Mac is up.
   bool get isLive => _live?.up ?? false;
@@ -438,6 +462,88 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Problem reports waiting for the Mac; sent on the next ping.
   ProblemReporter? reporter;
 
+  /// The Mac from anywhere (iroh); null where the library isn't packaged.
+  RemoteLink? remote;
+
+  /// Whether the phone's own network is metered (mobile data). Null: never.
+  Future<bool> Function()? meteredProbe;
+
+  LinkCost? _cost;
+
+  /// Stands in for the real path in tests.
+  @visibleForTesting
+  LinkCost? debugLinkCost;
+
+  /// What heavy transfers cost on the path in use (A5): null over USB or
+  /// the home network. Refreshed with every heartbeat.
+  LinkCost? get linkCost => debugLinkCost ?? (viaRemote() ? _cost : null);
+
+  /// Looks at the path again: the tunnel's (direct or relayed) and the
+  /// phone's network (metered or not).
+  Future<LinkCost?> refreshLinkCost() async {
+    LinkCost? now;
+    if (viaRemote()) {
+      var metered = false;
+      try {
+        metered = await meteredProbe?.call() ?? false;
+      } catch (_) {}
+      // A path not settled yet counts as relayed: iroh starts there.
+      final relayed = p2pRelayed(remote?.status() ?? const {}) ?? true;
+      now = LinkCost(relayed: relayed, metered: metered);
+    }
+    if (now != _cost) {
+      _cost = now;
+      notifyListeners();
+    }
+    return now;
+  }
+
+  /// The "Heavy jobs away from home" setting.
+  HeavyAway get heavyAway => HeavyAway.parse(_pref(HeavyAway.pref, 'ask'));
+
+  Future<void> setHeavyAway(HeavyAway h) async {
+    await _savePref(HeavyAway.pref, h.wire);
+    notifyListeners();
+  }
+
+  /// What a heavy job should do on the path in use now.
+  HeavyVerdict heavy({required bool automatic}) =>
+      heavyVerdict(linkCost, heavyAway, automatic: automatic);
+
+  /// Tracks the Mac has waiting that the setting holds until home.
+  int heldForHome = 0;
+
+  /// Asks the user about a heavy job on a costly path; null: go ahead.
+  Future<bool> Function({
+    required String title,
+    required String message,
+    required String go,
+  })?
+  confirmCost;
+
+  /// A heavy job the user just asked for ([title], e.g. "Send 12 tracks to
+  /// the Mac?"): true to go ahead. Over a relay or mobile data, and unless
+  /// the setting says always, it says what it moves and asks first.
+  /// [bytes] is only worked out when it asks.
+  Future<bool> okToMove(
+    String title,
+    int? Function() bytes, {
+    String go = 'Go',
+  }) async {
+    await refreshLinkCost();
+    final c = linkCost;
+    if (heavy(automatic: false) == HeavyVerdict.go || c == null) return true;
+    final ask = confirmCost;
+    if (ask == null) return true;
+    return ask(title: title, message: c.notice(bytes()), go: go);
+  }
+
+  /// Whether [c] runs over the remote link's tunnel.
+  bool viaRemote([CompanionClient? c]) {
+    final x = c ?? client;
+    return x != null && (remote?.carries(x.host, x.port) ?? false);
+  }
+
   /// What this phone shares with a v2 Mac (health, playlists) and the
   /// playlist edits it applies from there. Null in tests that don't need it.
   CompanionLibrary? get companionLibrary => _companionLibrary;
@@ -486,6 +592,17 @@ class CompanionSyncManager extends ChangeNotifier {
     }
   }
 
+  /// The "Update ready" notification was tapped: prompt for the build
+  /// (the app's, else the engine's) if it's still waiting.
+  void showUpdate() {
+    for (final u in [?updater, ?updater?.engine]) {
+      if (u.state == AppUpdateState.available) {
+        u.onAvailable?.call(u);
+        return;
+      }
+    }
+  }
+
   bool get enabled => _enabled;
   bool get pinPromptOpen => _pinPrompt != null;
   bool get transferPromptOpen => _transferPrompt != null;
@@ -527,8 +644,9 @@ class CompanionSyncManager extends ChangeNotifier {
 
   bool _idleExpired() {
     if (!_enabled || isAsleep || _busy > 0) return false;
-    // Music playing is use: the Mac may be the remote control.
-    if (_playing) return false;
+    // Music playing is use: the Mac may be the remote control. Stay
+    // reachable is the user asking for the link.
+    if (_keepUp) return false;
     final idle = _clock.elapsed - _lastActivity;
     if (_inFlightIds.isNotEmpty && idle < _inFlightGrace) return false;
     return idle >= idleTimeout;
@@ -544,7 +662,8 @@ class CompanionSyncManager extends ChangeNotifier {
   void _sleep() {
     isAsleep = true;
     _stopListener();
-    _stopLive();
+    _stopLive('idle');
+    _afterLive(() => isAsleep, () => remote?.stop());
     _gen++;
     isConnected = false;
     isSearching = false;
@@ -579,7 +698,8 @@ class CompanionSyncManager extends ChangeNotifier {
     isSearching = false;
     isConnected = false;
     _stopListener();
-    _stopLive();
+    _stopLive('sync-off');
+    _afterLive(() => !_enabled, () => remote?.stop());
     _gen++;
     if (_pinPrompt case final p?) host.dismissPinPrompt(p);
     if (_transferPrompt case final t?) host.dismissTransferPrompt(t);
@@ -591,7 +711,28 @@ class CompanionSyncManager extends ChangeNotifier {
   /// loops idle themselves while in the background.
   void handleAppBackground() {
     _stopListener();
-    _syncLive();
+    _syncLive(why: 'background');
+    _syncRemote();
+  }
+
+  /// Out of sight and silent: the remote tunnel goes (and with it a session
+  /// that ran over it). Probing starts it again on return.
+  void _syncRemote() {
+    final r = remote;
+    if (r == null || _attending || !r.active) return;
+    if (viaRemote()) _setDisconnected('In the background');
+    // After the live link's goodbye, which may run through the tunnel.
+    _afterLive(() => !_attending, r.stop);
+  }
+
+  /// Runs [then] once the live link's close has gone out (A7: it carries
+  /// the reason), if [still] holds by then.
+  void _afterLive(bool Function() still, Future<void>? Function() then) {
+    unawaited(
+      _liveClosing.then((_) async {
+        if (still()) await then();
+      }),
+    );
   }
 
   /// The player started or stopped: in the background that decides whether
@@ -601,14 +742,57 @@ class CompanionSyncManager extends ChangeNotifier {
       unawaited(start());
       return;
     }
-    _syncLive();
+    _syncLive(why: 'background');
+    _syncRemote();
   }
 
   bool get _playing => isPlaying?.call() ?? false;
 
-  /// In the foreground, or playing (the audio service keeps the process):
-  /// the Mac is looked for and kept, not just polled.
-  bool get _attending => !host.inBackground || _playing;
+  bool get _reachable => isReachable?.call() ?? false;
+
+  /// Playing or reachable: a foreground service keeps the process, and the
+  /// link is kept in the background.
+  bool get _keepUp => _playing || _reachable;
+
+  /// In the foreground, playing, or reachable: the Mac is looked for and
+  /// kept, not just polled.
+  bool get _attending => !host.inBackground || _keepUp;
+
+  /// A Mac is paired and reachable over the remote link, so Stay
+  /// reachable has someone to be reachable for.
+  bool get canStayReachable => isPaired && (remote?.enrolled ?? false);
+
+  /// One line on the link for the Stay reachable notification:
+  /// "Connected to Studio Mac · direct · 40 ms", "Looking for Studio Mac…".
+  String get reachableStatus {
+    final name = _firstNonEmpty([
+      discoveredServer?['name'],
+      _pref('companion_paired_name', ''),
+    ], 'your Mac');
+    final c = client;
+    if (!isConnected || c == null) return 'Looking for $name…';
+    final how = viaRemote(c)
+        ? (remote?.pathLabel ?? 'remote')
+        : _loopback.contains(c.host)
+        ? 'USB'
+        : 'Wi-Fi';
+    return 'Connected to $name · $how';
+  }
+
+  /// Stay reachable was turned on or off (the tile, its notification, or
+  /// auto-off). On wakes the link and looks for the Mac at once; off in
+  /// the background lets it go, unless music plays.
+  void reachableChanged() {
+    if (_reachable) {
+      if (!_enabled || isAsleep) {
+        unawaited(start());
+      } else if (!isConnected) {
+        unawaited(probeOnce());
+      }
+    }
+    _syncLive(why: 'reachable-off:${reachability?.offReason ?? ''}');
+    _syncRemote();
+  }
 
   void handleAppResume() {
     if (updater case final u?) unawaited(u.resumed());
@@ -618,6 +802,11 @@ class CompanionSyncManager extends ChangeNotifier {
       return;
     }
     if (isConnected) {
+      if (_cablePort?.value case final p? when !_onCable()) {
+        unawaited(
+          handleDiscoveredServer({'ip': '127.0.0.1', 'port': p}, wait: true),
+        );
+      }
       _syncLive();
       unawaited(_heartbeatOnce());
     } else {
@@ -646,7 +835,10 @@ class CompanionSyncManager extends ChangeNotifier {
     await _savePref('companion_paired_name', '');
     if (h.isNotEmpty) _pinSnoozedUntil[h] = _clock.elapsed + _pinSnooze;
     _promptedTransferIds.clear();
+    _stopLive('unpaired');
     _setDisconnected();
+    final r = remote;
+    if (r != null) _afterLive(() => true, r.forget);
     discoveredServer = null;
     notifyListeners();
     host.snack('Unpaired from Mac Companion.', icon: SyncIcon.linkOff);
@@ -677,6 +869,7 @@ class CompanionSyncManager extends ChangeNotifier {
       unawaited(_savePref('companion_paired_port', c.port));
     }
     unawaited(_savePref('companion_paired_name', name));
+    _markConnected();
     _stopListener();
     debugPrint('Connected to $name at ${c.host}:${c.port}');
     _offer(c, info);
@@ -687,16 +880,70 @@ class CompanionSyncManager extends ChangeNotifier {
     // exchange nothing else (the hub shows [linkProblem]).
     if (c.linkBlocked != null) {
       _syncLive();
+      _dropUnusedRemote(c);
       return;
     }
     unawaited(checkPendingTransfers(promptUser: true));
     unawaited(_shareWithMac(c, info));
+    if (remote case final r?) {
+      // Over the tunnel, a tunnel that works is kept; elsewhere it's
+      // restarted on the relay the Mac names.
+      final carried = viaRemote(c);
+      unawaited(
+        r
+            .relayFromPing(info, restart: !carried)
+            .then((_) => carried ? null : r.enrollIfNeeded(c, info)),
+      );
+    }
     _syncLive();
+    _dropUnusedRemote(c);
+  }
+
+  /// Once connected over USB or Wi-Fi, close an open remote tunnel so the
+  /// phone doesn't keep an idle QUIC/relay connection up.
+  void _dropUnusedRemote(CompanionClient c) {
+    final r = remote;
+    if (r != null && !viaRemote(c) && r.active) {
+      _afterLive(() => !viaRemote(), r.stop);
+    }
+  }
+
+  /// Whether [c] (default [client]) is already on the live USB cable.
+  bool _onCable([CompanionClient? c]) {
+    final p = _cablePort?.value;
+    final x = c ?? client;
+    return p != null && x != null && x.port == p && _loopback.contains(x.host);
   }
 
   /// Why this phone and the connected Mac can't exchange anything but
   /// updates (link_protocol.dart), or null.
   String? get linkProblem => client?.linkBlocked;
+
+  /// When this phone was last connected to the Mac (any carrier), or null.
+  DateTime? get lastConnectedAt {
+    final v = _pref('companion_last_connected', 0);
+    return v is int && v > 0 ? DateTime.fromMillisecondsSinceEpoch(v) : null;
+  }
+
+  void _markConnected() => unawaited(
+    _savePref(
+      'companion_last_connected',
+      DateTime.now().millisecondsSinceEpoch,
+    ),
+  );
+
+  /// Away from home (A7): why the remote link doesn't reach the Mac, for
+  /// Companion & Sync. Null while connected, or with nothing to say.
+  String? get remoteTrouble {
+    final r = remote;
+    if (isConnected || !_enabled || isAsleep || !isPaired) return null;
+    if (r == null || !r.available) return null;
+    if (!r.enrolled) {
+      return 'Away from home this phone reaches the Mac once it has '
+          'connected at home or over the cable, or scanned its QR code.';
+    }
+    return r.trouble;
+  }
 
   void _setDisconnected([String reason = '']) {
     final was = isConnected;
@@ -708,6 +955,7 @@ class CompanionSyncManager extends ChangeNotifier {
     _misses = 0;
     if (isSearching) _startListener();
     if (was) {
+      _markConnected();
       final why = reason.isEmpty ? 'disconnected' : reason;
       debugPrint('Companion link down: $why');
     }
@@ -738,8 +986,9 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// The cable was plugged in (the Mac answered over it) or pulled out.
   /// Plugging in is a user act: it wakes a sleeping sync and connects at
-  /// once. Pulling out drops a session that ran over it, and the probe
-  /// loop falls back to Wi-Fi.
+  /// once, moving a session that runs over Wi-Fi or the remote link onto
+  /// the cable (faster, and free). Pulling out drops a session that ran
+  /// over it, and the probe loop falls back to Wi-Fi.
   void _cableChanged() {
     final p = _cablePort?.value, was = _cableWas;
     _cableWas = p;
@@ -758,8 +1007,12 @@ class CompanionSyncManager extends ChangeNotifier {
     touch();
     if (isAsleep) {
       unawaited(start());
-    } else if (!isConnected) {
-      unawaited(probeOnce());
+    } else if (_attending) {
+      // Waits for a probe in flight rather than being dropped by it: that
+      // probe may be connecting over the relay right now.
+      unawaited(
+        handleDiscoveredServer({'ip': '127.0.0.1', 'port': p}, wait: true),
+      );
     }
   }
 
@@ -767,7 +1020,18 @@ class CompanionSyncManager extends ChangeNotifier {
     if (isConnected || pinPromptOpen || !_attending) return;
     for (final (h, p) in _candidates()) {
       await handleDiscoveredServer({'ip': h, 'port': p});
-      if (isConnected || pinPromptOpen) return;
+      if (isConnected || pinPromptOpen || !_attending) return;
+    }
+    // Neither the cable nor the LAN: the remote link, if enrolled.
+    final rp = await remote?.ensureRunning();
+    if (rp != null && !_attending) {
+      unawaited(remote?.stop());
+      return;
+    }
+    if (rp != null && !isConnected && _attending) {
+      await handleDiscoveredServer({'ip': '127.0.0.1', 'port': rp});
+      // Still nothing: is it the relay? (A7, shown in Companion & Sync.)
+      if (!isConnected && _attending) unawaited(remote?.maybeCheckRelay());
     }
   }
 
@@ -794,12 +1058,14 @@ class CompanionSyncManager extends ChangeNotifier {
   Future<void> handleDiscoveredServer(
     Map<String, Object?> server, {
     bool interactive = false,
+    bool wait = false,
   }) async {
     final h = server['ip'] as String?;
     final p = _toPort(server['port']);
     if (h == null || h.isEmpty) return;
-    // A beacon and a probe raced; one attempt is enough.
-    if (_connectLock.locked && !interactive) return;
+    // A beacon and a probe raced; one attempt is enough. [wait]: this one
+    // matters (the cable), so it queues behind the other.
+    if (_connectLock.locked && !interactive && !wait) return;
     final info = await _connectLock.run<Map<String, Object?>?>(() async {
       final c0 = client;
       if (isConnected && c0 != null && c0.host == h && c0.port == p) {
@@ -987,6 +1253,54 @@ class CompanionSyncManager extends ChangeNotifier {
     }
   }
 
+  // ── QR pairing (remote link) ───────────────────────────────────────────────
+
+  /// Pair with the Mac whose code was scanned, from anywhere, then connect
+  /// over the remote link. Null when paired, else why not.
+  Future<String?> pairByCode(P2pPairCode code) async {
+    final r = remote;
+    if (r == null || !r.available) {
+      return "This phone can't use the remote link.";
+    }
+    final sameMac = r.macId == code.id;
+    if (isConnected) _setDisconnected('Pairing by QR code');
+    final Map<String, Object?> res;
+    try {
+      res = await r.pair(code, deviceName: await _deviceNameOf());
+    } on P2pError catch (e) {
+      return e.message;
+    } catch (e) {
+      return 'Pairing failed: $e';
+    }
+    await _savePref('companion_paired_token', res['token']);
+    final name = '${res['server_name'] ?? code.name ?? 'Mac Companion'}';
+    await _savePref('companion_paired_name', name);
+    if (!sameMac) {
+      // Another Mac's address would answer "not authorized" and ask for
+      // its PIN. At home, the beacon finds this one's.
+      await _savePref('companion_paired_host', '');
+      await _savePref('companion_paired_port', defaultCompanionPort);
+    }
+    touch();
+    if (!_enabled || isAsleep) await start();
+    final port = r.port;
+    if (port != null && !isConnected) {
+      try {
+        await handleDiscoveredServer({
+          'ip': '127.0.0.1',
+          'port': port,
+        }, interactive: true);
+      } catch (e) {
+        debugPrint('QR pairing: first connect failed: $e');
+      }
+    }
+    host.snack(
+      isConnected ? 'Paired with $name' : 'Paired with $name; connecting…',
+      icon: SyncIcon.check,
+    );
+    return null;
+  }
+
   // ── heartbeat and transfers ────────────────────────────────────────────────
 
   Future<void> _heartbeatOnce({bool background = false}) async {
@@ -1022,12 +1336,19 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     unawaited(_shareWithMac(c, info));
     _syncLive();
+    await refreshLinkCost();
     unawaited(offload?.maybeAuto());
     await _flushAcks();
     if (background) {
       await _backgroundTransferCheck();
     } else {
       await checkPendingTransfers(promptUser: true);
+    }
+    // Prefer a live USB cable even if the initial plug-in probe missed.
+    if (_attending) {
+      if (_cablePort?.value case final p? when !_onCable()) {
+        unawaited(handleDiscoveredServer({'ip': '127.0.0.1', 'port': p}));
+      }
     }
   }
 
@@ -1147,16 +1468,17 @@ class CompanionSyncManager extends ChangeNotifier {
       isConnected &&
       client != null &&
       _macLive &&
-      (!host.inBackground || (isPlaying?.call() ?? false));
+      (!host.inBackground || _keepUp);
 
   /// The last heartbeat found the link protocols mismatched.
   bool _linkWasBlocked = false;
 
-  /// Open or close the link to match [_liveWanted].
-  void _syncLive() {
+  /// Open or close the link to match [_liveWanted]; [why] tells the Mac
+  /// why it closes (see [LiveLink.stop]).
+  void _syncLive({String why = 'Bye'}) {
     final c = client;
     if (!_liveWanted || c == null || c.linkBlocked != null) {
-      _stopLive();
+      _stopLive(why);
       return;
     }
     final headers = c.headers();
@@ -1175,7 +1497,10 @@ class CompanionSyncManager extends ChangeNotifier {
     )..start();
   }
 
-  void _stopLive() {
+  /// The last live link's close, until it has gone out.
+  Future<void> _liveClosing = Future.value();
+
+  void _stopLive([String why = 'Bye']) {
     final l = _live;
     _live = null;
     _liveKey = null;
@@ -1184,7 +1509,7 @@ class CompanionSyncManager extends ChangeNotifier {
     _pokes.clear();
     _nowShare?.detach();
     _queueShare?.detach();
-    if (l != null) unawaited(l.stop());
+    if (l != null) _liveClosing = l.stop(why).catchError((_) {});
   }
 
   void _onLiveState(bool up, {required bool reconnected}) {
@@ -1210,6 +1535,24 @@ class CompanionSyncManager extends ChangeNotifier {
       case 'poke':
         touch();
         _poke('${f['what']}');
+      // Whether a Companion page is open on the Mac: without one, the
+      // now-playing ticks rest (A4, quiet while reachable).
+      case 'watch':
+        _nowShare?.watched = f['on'] != false;
+      // The Mac moves the remote link to another relay (A6) in a moment:
+      // follow it. Over the tunnel, this connection ends with it.
+      case 'p2p':
+        final r = remote;
+        if (r != null) {
+          final carried = viaRemote();
+          unawaited(
+            r.useRelay(f['relay'], restart: true).then((_) {
+              if (carried && !viaRemote() && isConnected) {
+                _setDisconnected('The Mac changed its relay');
+              }
+            }),
+          );
+        }
       case 'cmd' when QueueShare.ops.contains(f['op']):
         touch();
         final q = _queueShare;
@@ -1266,7 +1609,11 @@ class CompanionSyncManager extends ChangeNotifier {
       if (what.contains('library') || what.contains('update')) {
         final info = await c.ping(timeout: const Duration(seconds: 3));
         if (info['authorized'] != true || !identical(client, c)) return;
-        if (what.contains('update') && !host.inBackground) _offer(c, info);
+        // In the background only while reachable: the offer then comes
+        // as a notification (AppSyncHost.showAppUpdatePrompt).
+        if (what.contains('update') && (!host.inBackground || _reachable)) {
+          _offer(c, info);
+        }
         if (what.contains('library') && c.linkBlocked == null) {
           await _shareWithMac(c, info);
         }
@@ -1285,9 +1632,10 @@ class CompanionSyncManager extends ChangeNotifier {
       if (gen != _gen || !_enabled || isAsleep) break;
       // Before the background skip, so a pocketed phone stops too.
       if (await _maybeSleep()) break;
-      if (host.inBackground && _playing) {
-        // Playing in the background: liveness as in the foreground, so a
-        // Mac that restarts is found again and the live link comes back.
+      if (host.inBackground && _keepUp) {
+        // Playing or reachable in the background: liveness as in the
+        // foreground, so a Mac that restarts is found again and the live
+        // link comes back.
         try {
           await _heartbeatOnce(background: true);
         } catch (e) {
@@ -1339,6 +1687,16 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     bool fresh(Map<String, Object?> t) => !_inFlightIds.contains('${t['id']}');
     transfers = transfers.where(fresh).toList();
+    // The path first: the check right after connecting comes before any
+    // heartbeat has looked.
+    if (transfers.isNotEmpty) await refreshLinkCost();
+    final held = heavy(automatic: true) == HeavyVerdict.wait;
+    if ((held ? transfers.length : 0) != heldForHome) {
+      heldForHome = held ? transfers.length : 0;
+      notifyListeners();
+    }
+    // Held for home: no download, no dialog; the Sync screen says so.
+    if (held) return transfers;
     bool canPrompt() => promptUser && !transferPromptOpen && !host.inBackground;
     if (transfers.isNotEmpty && canPrompt()) {
       final n = _autoAccept(transfers);
@@ -1369,6 +1727,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// failure nor use.
   Future<void> _backgroundTransferCheck() async {
     var transfers = await checkPendingTransfers();
+    if (heldForHome > 0) return;
     if (transfers.isNotEmpty && _autoAccept(transfers) > 0) {
       // The download queue's own notification takes it from here.
       transfers = [
@@ -1468,12 +1827,19 @@ class CompanionSyncManager extends ChangeNotifier {
   /// decision. A transfer that keeps failing drops back to the dialog.
   int _autoAccept(List<Map<String, Object?>> transfers) {
     if (askBeforeDownload) return 0;
+    // Over a relay or mobile data: offered with what it costs instead.
+    if (heavy(automatic: true) != HeavyVerdict.go) return 0;
     final auto = [
       for (final t in transfers)
         if ((_autoFailures['${t['id']}'] ?? 0) < _autoAcceptMaxFailures) t,
     ];
     return auto.isEmpty ? 0 : downloadTransfers(auto);
   }
+
+  /// Offer [transfers] in the dialog, with what they cost: the Sync
+  /// screen's Download on a costly path.
+  void promptTransfers(List<Map<String, Object?>> transfers) =>
+      _promptTransfers(transfers);
 
   void _promptTransfers(List<Map<String, Object?>> transfers) {
     if (transferPromptOpen) return;

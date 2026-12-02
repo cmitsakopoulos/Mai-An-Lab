@@ -8,7 +8,73 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-02
+
 ### Added
+
+- **The phone reaches the Mac from anywhere.** Once the phone has been
+  paired at home, it can sync with the Mac from another network, cellular
+  or public Wi-Fi, with no VPN and no router setup. The link is
+  end-to-end encrypted, goes straight between the two devices when the
+  networks allow, and through a relay when they don't. Companion & Sync
+  shows which: "remote, direct · 12 ms" or "remote, relayed · 80 ms". It
+  runs only while Mai An is open or playing. "Unpair every phone" on the
+  Mac revokes it.
+
+- **Pair by QR code, from anywhere.** On the Mac, **Pair with QR code**
+  shows a code that is good for one phone and for five minutes. On the
+  phone, Companion & Sync → **Scan QR code** pairs over the internet,
+  with no PIN and no shared Wi-Fi. A code is withdrawn after five wrong
+  tries. Until a phone has paired, it reaches only the pairing step on
+  the Mac, never the Companion itself. The scanner uses the camera
+  without Google Play services, and Android asks for camera access only
+  when you first scan. The phone's link key is now sealed by Android
+  Keystore, and a copy of the app's data on another device can't pose as
+  this phone.
+
+- **Stay reachable.** A new Quick Settings tile, **Mai An Remote**,
+  keeps the remote link up with Mai An closed, so the Mac's changes reach
+  the phone at once. Tap it to turn it on or off; long-press it for
+  Companion & Sync, which has the same switch. While it's on, a
+  notification says whether the Mac is connected and when it turns off,
+  with **Turn off** and **+1 hour**. It turns itself off after an hour
+  (or 30 min to 8 h, or never), when Battery Saver comes on, or when the
+  battery falls below 15% (or 10–30%, or never). Off is the default, and
+  nothing runs then. A build the Mac offers while it's on arrives as an
+  **Update ready** notification with **Install**. To save battery, the
+  phone stops sending the now-playing position every few seconds while no
+  Companion page is open on the Mac, and sends it at once when one opens.
+
+- **Resumable transfers and data-cost notices away from home.** Tracks
+  and app updates downloaded from the Mac now resume where they left off
+  if the connection drops, instead of starting over. Away from home, over
+  a relay or on mobile data, a new setting under Companion & Sync →
+  **Heavy jobs away from home** lets you choose whether large transfers,
+  updates and Mac analysis **Ask each time** (default, showing the
+  estimated size and connection type), run **Always**, or wait **Only on
+  home network or USB**.
+
+- **Your own relay.** When the phone and the Mac can't reach each other
+  directly, the link goes through a relay, which sees which two devices
+  talk and when, but never what they say. n0's public relays stay the
+  default. Settings → Remote access on the Mac now takes the address of
+  your own `iroh-relay` instead; the Mac checks that it answers before
+  switching. The phone learns it from the QR code, at every connection,
+  and just before the Mac moves, if it's connected then. With your own
+  relay set, neither side uses n0's services at all.
+
+- **Why the phone isn't connected.** When the phone lets go of the link,
+  it tells the Mac why: Mai An was closed, Stay reachable turned itself
+  off (timer, low battery, Battery Saver), Companion Sync went idle or
+  was turned off, or the phone unpaired. The Mac's Overview shows that
+  and since when; a phone that vanished without a word shows as lost.
+  While the phone is away, the Mac checks its relay once a minute and
+  says when it doesn't answer, and it lists what's waiting for the phone
+  (tracks with their size, playlist edits, an app update). In Companion &
+  Sync, the phone says why it can't reach the Mac (no answer, the relay
+  down, no longer paired), when it was last connected, and what waits to
+  be sent. A phone connected from away now shows as "Remote · direct ·
+  12 ms" on the Mac instead of a Wi-Fi address.
 
 - **Version check between the phone and the Mac.** Each side now tells the
   other which link protocol it speaks. If one is too old for the other,
@@ -20,6 +86,21 @@ engine, which ship together under one version. The format follows
 
 ### Fixed
 
+- **The Mac no longer keeps serving pages that were closed.** Each
+  closed or reloaded Companion page left its live-update stream running
+  on the Mac, which kept building updates for nobody until the Companion
+  restarted. Now a closed page is noticed at once.
+
+- **An update whose install was cut short can be installed again.** If
+  Android's install screen closed without an answer (for example, Play
+  Protect's "scan this app?" prompt was cancelled), the phone stayed on
+  "Installing" with no button, and the Mac had no way to offer the build
+  again. Now the phone gives up on a silent install a few seconds after
+  you return to the app and offers "Try again". Each new attempt also
+  clears out the half-finished one. The Mac's Updates page has
+  **Send again**, which offers the same build as if it were new: the
+  phone asks once more, even after "Not now". The offer only gains an
+  optional field, so the link protocol stays at 1.
 - Tests that failed for reasons other than the code: the downloads pill
   test tapped the pill before it had finished animating in; the settings
   search test still expected the group names the app had before the
@@ -29,6 +110,19 @@ engine, which ship together under one version. The format follows
 - `make_app.sh --install` now waits for the old Companion to exit before
   starting the new one. It used to start too soon, find the phone's port
   still taken, and move the phone to 8946.
+- **Plugging in the USB cable now takes over from Wi-Fi or a remote
+  link.** Fixed an Android loopback bug that caused the app to fail to
+  reach its own USB cable bridge and fall back to Wi-Fi or remote.
+  Connecting the cable while already synced over Wi-Fi or remote now
+  moves the session onto the cable and closes the unused remote tunnel.
+- **Plugging the phone in while locked now connects once unlocked.**
+  Android ignores the USB accessory switch while the phone is locked; the
+  Mac now retries every 15 seconds and says to unlock the phone, so you
+  no longer have to unplug and replug.
+- **No more false error reports when LAN broadcast is blocked.** On
+  cellular or behind a VPN where local-network broadcast isn't allowed,
+  the app no longer logs an unhandled socket error or sends a problem
+  report to the Mac.
 
 ## [3.0.0] - 2026-12-02
 
@@ -46,5 +140,6 @@ Python (Flet) app.
 - A 10-band equaliser, and Punch (experimental).
 - Smart playlists, seed walks, and M3U import and export.
 
-[Unreleased]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/releases/tag/v3.0.0

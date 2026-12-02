@@ -12,6 +12,8 @@ import 'home.dart';
 import 'library_link.dart';
 import 'live_link.dart';
 import 'mac.dart';
+import 'p2p_host.dart';
+import 'phone_away.dart';
 import 'multipart.dart';
 import 'net.dart';
 import 'reports.dart';
@@ -21,7 +23,7 @@ import 'builder.dart';
 import 'updates.dart';
 import 'usb_link.dart';
 
-const appVersion = '3.0.0';
+const appVersion = '3.1.0';
 
 /// The phone ↔ Mac link protocol (the phone's lib/sync/link_protocol.dart
 /// has the mirror pair). Bump [linkProtocol] when a change to the endpoints
@@ -137,6 +139,8 @@ class CompanionServer {
     this.beaconInterval = const Duration(seconds: 2),
     this.dspJobs,
     this.usb = false,
+    this.p2p = false,
+    this.p2pLibraries,
     this.log,
   }) : deviceName = deviceName ?? Platform.localHostname,
        pin = pin ?? _newPin(),
@@ -156,8 +160,15 @@ class CompanionServer {
     reports = ProblemReports(home, settings);
     health = PhoneHealth(home);
     library = LibraryLink(home)..onQueued = () => live.poke('library');
+    away = PhoneAway(settings);
     live = LiveLink(onChange: _changed, log: _note, onFrame: _liveFrame)
       ..onDown = (p) {
+        away.left(
+          p.device,
+          p.ip,
+          code: p.closeCode,
+          reason: p.closeReason,
+        );
         if (nowPlaying?['device'] == p.device) nowPlaying = null;
         if (nowQueue?['device'] == p.device) nowQueue = null;
         nowCan = const [];
@@ -357,6 +368,32 @@ class CompanionServer {
   /// The phone's live link (v3): pokes it the moment something is waiting.
   late final LiveLink live;
 
+  int _pages = 0;
+  Timer? _unwatch;
+
+  /// A Companion page opened its event stream ([pageClosed] when it ends).
+  /// The phone is told whether any page is open; closing waits a few
+  /// seconds, so a reload doesn't flap.
+  void pageOpened() {
+    _pages++;
+    _unwatch?.cancel();
+    _unwatch = null;
+    live.watched = true;
+  }
+
+  void pageClosed() {
+    if (_pages > 0) _pages--;
+    if (_pages > 0) return;
+    _unwatch?.cancel();
+    _unwatch = Timer(unwatchDelay, () {
+      _unwatch = null;
+      if (_pages == 0) live.watched = false;
+    });
+  }
+
+  /// How long after the last page closes the phone is told.
+  Duration unwatchDelay = const Duration(seconds: 10);
+
   /// The phone's health reports, their history and the connection sessions.
   late final PhoneHealth health;
 
@@ -386,6 +423,29 @@ class CompanionServer {
   /// tests never touch the Mac's USB bus).
   final bool usb;
   UsbLink? _usb;
+
+  /// Whether this server runs the remote link (the real `serve` does; tests
+  /// that don't exercise it stay off the network).
+  final bool p2p;
+
+  /// Where to find libmaian_p2p.dylib (tests); see [P2pHost].
+  final List<String>? p2pLibraries;
+  late final P2pHost remote = P2pHost(
+    settings: settings,
+    dispatch: _dispatch,
+    log: _note,
+    onChange: _changed,
+    onPaired: (name) {
+      _notify('Phone paired', '$name (by QR code)');
+      return {'token': token, 'server_name': deviceName};
+    },
+    onRelayChanging: (relay) {
+      for (final p in live.peers) {
+        p.send({'t': 'p2p', 'relay': relay});
+      }
+    },
+    libraryCandidates: p2pLibraries,
+  );
   final int beaconUdpPort;
   final int? beaconAnnouncePort;
   final List<String>? beaconTargets;
@@ -401,6 +461,9 @@ class CompanionServer {
   late final Pool pool;
   late final AppUpdates updates;
   late final AppBuilder builder;
+
+  /// Why the phone isn't here (A7): what it said when it let go.
+  late final PhoneAway away;
   final _prepPool = Pool(3);
 
   /// The last lines logged, for the control page's Activity list.
@@ -502,6 +565,7 @@ class CompanionServer {
     s.listen(_dispatch);
     if (beaconOn) await _startBeacon();
     if (usbOn) await _startUsb();
+    if (p2p) unawaited(remote.start());
   }
 
   Future<void> _startUsb() async {
@@ -524,6 +588,7 @@ class CompanionServer {
   Future<void> _unlisten() async {
     await live.closeAll('Phone connection off');
     await _stopUsb();
+    if (p2p) await remote.stop();
     _beacon?.stop();
     _beacon = null;
     await _http?.close(force: true);
@@ -548,6 +613,7 @@ class CompanionServer {
 
   Future<void> stop() async {
     _tick?.cancel();
+    _unwatch?.cancel();
     updates.stop();
     builder.dispose();
     await _unlisten();
@@ -660,7 +726,9 @@ class CompanionServer {
     token = _newToken();
     settings.set('token', token);
     settings.set('last_client', null);
+    away.back();
     clients.clear();
+    unawaited(remote.forget());
     // The sockets were opened with the old token.
     unawaited(live.closeAll('Pairing reset'));
     rotatePin();
@@ -720,6 +788,8 @@ class CompanionServer {
           return await _nowArtUpload(req);
         case 'POST /api/v1/pair':
           return await _pair(req);
+        case 'POST /api/v1/p2p/enroll':
+          return await _p2pEnroll(req);
         case 'POST /api/v1/dsp/match':
           return await _dspMatch(req);
         case 'POST /api/v1/dsp/extract':
@@ -800,8 +870,11 @@ class CompanionServer {
     if (presented.isEmpty) presented = req.uri.queryParameters['token'] ?? '';
     if (presented.isNotEmpty) return _constEq(presented, token);
     // USB: `adb reverse` lands phone traffic on loopback. Physical access to
-    // the cable is the trust anchor there, so no PIN is needed.
+    // the cable is the trust anchor there, so no PIN is needed. The remote
+    // link also lands on loopback, but on its own listener, and is never
+    // trusted for it: it comes from the internet.
     return trustLoopback &&
+        !remote.carried(req) &&
         (req.connectionInfo?.remoteAddress.isLoopback ?? false);
   }
 
@@ -816,6 +889,12 @@ class CompanionServer {
     await _json(req, {'error': 'Unauthorized'}, 401);
     return false;
   }
+
+  /// The phone's address as the page shows it; the tunnel's listener only
+  /// ever sees 127.0.0.1, so its requests say "remote".
+  String? _from(HttpRequest req) => remote.carried(req)
+      ? 'remote'
+      : req.connectionInfo?.remoteAddress.address;
 
   String _deviceOf(HttpRequest req) =>
       _unquote(req.headers.value('x-device-name') ?? 'Phone');
@@ -878,7 +957,7 @@ class CompanionServer {
   Future<void> _ping(HttpRequest req) async {
     final ok = _authorized(req);
     if (ok) {
-      _seen(_deviceOf(req), req.connectionInfo?.remoteAddress.address, req);
+      _seen(_deviceOf(req), _from(req), req);
     }
     final offer = ok ? updates.offer : null;
     final engineOffer = ok ? updates.engine.offer : null;
@@ -916,7 +995,32 @@ class CompanionServer {
       if (ok) 'health_every': 300,
       // Companion v3: the phone may open the live link (GET /api/v1/live).
       if (ok) 'live': LiveLink.version,
+      // Remote link: the phone may enroll its key (POST /api/v1/p2p/enroll)
+      // and then reach this Mac from anywhere. `id` lets an enrolled phone
+      // notice the Mac's key changed; `relay` is the Mac's self-hosted
+      // relay (A6), null for n0's.
+      if (ok && remote.available)
+        'p2p': {
+          'v': 1,
+          'id': remote.id,
+          'phone': remote.phone,
+          'relay': remote.relay,
+        },
     });
+  }
+
+  /// A paired phone hands over its iroh key and gets the Mac's: from then
+  /// on it can reach this Mac from anywhere (see [P2pHost]).
+  Future<void> _p2pEnroll(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final body = await _readJson(req);
+    if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
+    if (!remote.available) {
+      return _json(req, {'error': 'Remote access is not available'}, 503);
+    }
+    final r = await remote.enroll('${body['id'] ?? ''}'.trim().toLowerCase());
+    _note('Remote access enrolled for ${_deviceOf(req)}');
+    await _json(req, {'status': 'ok', ...r});
   }
 
   /// The playing track's cover (v3): stored by key, shrunk for the page.
@@ -988,8 +1092,9 @@ class CompanionServer {
       return _json(req, {'error': 'Expected a WebSocket upgrade'}, 400);
     }
     final who = _deviceOf(req);
-    _seen(who, req.connectionInfo?.remoteAddress.address, req);
-    await live.accept(req, who);
+    _seen(who, _from(req), req);
+    away.back();
+    await live.accept(req, who, via: _from(req));
   }
 
   Future<void> _pair(HttpRequest req) async {
@@ -1000,7 +1105,7 @@ class CompanionServer {
     if (_constEq(attempt, pin)) {
       _pinFailures = 0;
       _note('Paired with $name');
-      _seen(name, req.connectionInfo?.remoteAddress.address, req);
+      _seen(name, _from(req), req);
       _notify('Phone paired', name);
       return _json(req, {
         'status': 'paired',
@@ -1008,7 +1113,7 @@ class CompanionServer {
         'server_name': deviceName,
       });
     }
-    _note('Wrong PIN from ${req.connectionInfo?.remoteAddress.address}');
+    _note('Wrong PIN from ${_from(req)}');
     if (++_pinFailures >= _maxPinFailures) {
       _note('Too many wrong PINs: new PIN');
       rotatePin();
@@ -1169,32 +1274,29 @@ class CompanionServer {
       'total': total,
       'at': DateTime.now().millisecondsSinceEpoch,
     };
-    final remote = req.connectionInfo?.remoteAddress.address;
-    final r = req.response
-      ..statusCode = 200
-      ..headers.contentType = _audioType(send)
-      ..headers.set(
-        'content-disposition',
-        "attachment; filename*=UTF-8''${_rfc5987(_baseName(send))}",
-      )
-      ..contentLength = total;
-    var sentBytes = 0;
+    final remote = _from(req);
     var lastPush = 0;
+    final int from;
     try {
-      await r.addStream(
-        f.openRead().map((c) {
-          sentBytes += c.length;
-          prog['sent'] = sentBytes;
-          if (sentBytes >= total) prog['done'] = true;
+      from = await _sendFile(
+        req,
+        f,
+        type: _audioType(send),
+        etag: fileTag(f),
+        headers: {
+          'content-disposition':
+              "attachment; filename*=UTF-8''${_rfc5987(_baseName(send))}",
+        },
+        sent: (at) {
+          prog['sent'] = at;
+          if (at >= total) prog['done'] = true;
           final now = DateTime.now().millisecondsSinceEpoch;
           if (now - lastPush > 300) {
             lastPush = now;
             _changed();
           }
-          return c;
-        }),
+        },
       );
-      await r.close();
       prog['done'] = true;
     } catch (e) {
       streaming.remove(id);
@@ -1202,7 +1304,63 @@ class CompanionServer {
       rethrow;
     }
     _changed();
-    _note('Sent ${_baseName(path)} to $remote');
+    if (from < 0) return;
+    _note(
+      'Sent ${_baseName(path)} to $remote'
+      '${from > 0 ? ' (resumed at ${_size(from)})' : ''}',
+    );
+  }
+
+  /// Send [f] whole, or the piece a resuming phone asks for with `Range`
+  /// (A5: a 40 MB FLAC that drops on a train picks up where it stopped).
+  /// [sent] hears the absolute position after each chunk, so progress
+  /// counts what the phone already had. Returns where it started, or -1
+  /// when the range was past the end (416).
+  Future<int> _sendFile(
+    HttpRequest req,
+    File f, {
+    required ContentType type,
+    required String etag,
+    Map<String, String> headers = const {},
+    void Function(int at)? sent,
+  }) async {
+    final total = f.lengthSync();
+    final want = byteRange(
+      req.headers.value('range'),
+      req.headers.value('if-range'),
+      etag,
+      total,
+    );
+    final r = req.response
+      ..headers.set('accept-ranges', 'bytes')
+      ..headers.set('etag', etag);
+    headers.forEach(r.headers.set);
+    if (want != null && want.$2 < 0) {
+      r
+        ..statusCode = 416
+        ..headers.set('content-range', 'bytes */$total');
+      await r.close();
+      return -1;
+    }
+    final (first, last) = want ?? (0, total - 1);
+    r
+      ..statusCode = want == null ? 200 : 206
+      ..headers.contentType = type
+      ..contentLength = last - first + 1;
+    if (want != null) {
+      r.headers.set('content-range', 'bytes $first-$last/$total');
+    }
+    var at = first;
+    sent?.call(at);
+    await r.addStream(
+      f.openRead(first, last + 1).map((c) {
+        at += c.length;
+        sent?.call(at);
+        return c;
+      }),
+    );
+    await r.close();
+    return first;
   }
 
   Future<String> _transcode(String path, Quality q) =>
@@ -1234,7 +1392,7 @@ class CompanionServer {
   Future<void> _receive(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
     // Taken now: connectionInfo is gone once the request body is read.
-    final remote = req.connectionInfo?.remoteAddress.address;
+    final remote = _from(req);
     var meta = <String, Object?>{};
     var name = '';
     var size = 0;
@@ -1430,7 +1588,7 @@ class CompanionServer {
       }, 404);
     }
     final who = _deviceOf(req);
-    _seen(who, req.connectionInfo?.remoteAddress.address, req);
+    _seen(who, _from(req), req);
     _note(
       '$who is downloading ${isEngine ? 'the Soulseek engine' : 'Mai An'} '
       '${c['version_name']} (${c['version_code']})',
@@ -1440,15 +1598,6 @@ class CompanionServer {
       'state': 'downloading',
       'device': who,
     }, target: isEngine ? 'engine' : 'app');
-    final r = req.response
-      ..statusCode = 200
-      ..headers.contentType = ContentType(
-        'application',
-        'vnd.android.package-archive',
-      )
-      ..headers.set('etag', '"${c['sha256']}"')
-      ..headers.set('x-sha256', '${c['sha256']}')
-      ..contentLength = f.lengthSync();
     final total = f.lengthSync();
     slot.served = {
       'sent': 0,
@@ -1458,19 +1607,22 @@ class CompanionServer {
     };
     var n = 0, lastPush = 0;
     try {
-      await r.addStream(
-        f.openRead().map((c) {
-          n += c.length;
+      await _sendFile(
+        req,
+        f,
+        type: ContentType('application', 'vnd.android.package-archive'),
+        etag: '"${c['sha256']}"',
+        headers: {'x-sha256': '${c['sha256']}'},
+        sent: (at) {
+          n = at;
           slot.served?['sent'] = n;
           final now = DateTime.now().millisecondsSinceEpoch;
           if (now - lastPush > 300) {
             lastPush = now;
             _changed();
           }
-          return c;
-        }),
+        },
       );
-      await r.close();
       slot.served?['done'] = DateTime.now().millisecondsSinceEpoch;
     } catch (e) {
       slot.served?['error'] = 'The download stopped at ${_size(n)}';
@@ -1500,7 +1652,7 @@ class CompanionServer {
     final slot = updates.slot(target);
     final what = target == 'engine' ? 'Soulseek engine' : 'App';
     final who = _deviceOf(req);
-    _seen(who, req.connectionInfo?.remoteAddress.address, req);
+    _seen(who, _from(req), req);
     final before = slot.phoneStatus?['state'];
     updates.setPhoneStatus({
       'state': state,
@@ -1535,7 +1687,7 @@ class CompanionServer {
     final body = await _readJson(req);
     if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
     final who = _deviceOf(req);
-    _seen(who, req.connectionInfo?.remoteAddress.address, req);
+    _seen(who, _from(req), req);
     final r = reports.add(body, device: who);
     final bug = r['kind'] == 'bug';
     _note(
@@ -1580,7 +1732,7 @@ class CompanionServer {
     final body = await _readJson(req);
     if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
     final who = _deviceOf(req);
-    _seen(who, req.connectionInfo?.remoteAddress.address, req);
+    _seen(who, _from(req), req);
     health.record(body, who);
     _changed();
     await _json(req, {'status': 'ok'});
@@ -1589,7 +1741,7 @@ class CompanionServer {
   Future<void> _librarySnapshot(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
     final who = _deviceOf(req);
-    final remote = req.connectionInfo?.remoteAddress.address;
+    final remote = _from(req);
     final body = await _readBigJson(req);
     if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
     final first = !library.known;
@@ -1610,7 +1762,7 @@ class CompanionServer {
   Future<void> _libraryDelta(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
     final who = _deviceOf(req);
-    final remote = req.connectionInfo?.remoteAddress.address;
+    final remote = _from(req);
     final body = await _readBigJson(req);
     if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
     final Map<String, Object?> r;
@@ -1626,7 +1778,7 @@ class CompanionServer {
 
   Future<void> _libraryOps(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
-    _seen(_deviceOf(req), req.connectionInfo?.remoteAddress.address, req);
+    _seen(_deviceOf(req), _from(req), req);
     await _json(req, {'status': 'ok', 'ops': library.wire});
   }
 
@@ -1635,7 +1787,7 @@ class CompanionServer {
     final body = await _readJson(req);
     if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
     final who = _deviceOf(req);
-    _seen(who, req.connectionInfo?.remoteAddress.address, req);
+    _seen(who, _from(req), req);
     final results = body['results'] as List? ?? const [];
     final failedBefore = library.failures.length;
     library.ack(results);
@@ -1813,9 +1965,12 @@ class CompanionServer {
     _changed();
     Map<String, Object?>? dsp;
     if (precompute) dsp = await featuresFor(path);
+    // What the phone will fetch: the encode when there is one. Away from
+    // home it says how much that is before it downloads (A5).
+    var send = path;
     if (q != Quality.original && ffmpeg != null) {
       try {
-        await awake(() => _transcode(path, q));
+        send = await awake(() => _transcode(path, q));
       } catch (e) {
         // The stream handler retries (and falls back to the original).
         _note('Pre-encode failed for ${_baseName(path)}: $e');
@@ -1841,6 +1996,7 @@ class CompanionServer {
       'extension': ext,
       'stream_url': 'http://$ip:$port$streamPath',
       'stream_path': streamPath,
+      'size': _fileSize(send),
       'dsp_features': dsp,
       'timestamp': DateTime.now().millisecondsSinceEpoch / 1000,
     };
@@ -1873,11 +2029,13 @@ class CompanionServer {
       ],
       'port': port,
       'pin': pin,
+      'remote': remote.toJson(),
       'ffmpeg': ffmpeg?.path,
       'cached_tracks': cache.length,
       'receive_dir': receiveDir,
       'quality': settings.quality,
       'last_client': settings.lastClient,
+      'away': away.explain(),
       'clients': [
         for (final c in cl)
           {

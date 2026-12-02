@@ -121,6 +121,9 @@ class UsbLink {
         final code = m[1] as String, d = m[2] as String;
         if (code == 'switching') {
           _set('switching', '$d: switching to accessory mode');
+        } else if (code == 'locked') {
+          // Android ignores the switch while the phone is locked.
+          _set('switching', '$d: unlock the phone to connect over the cable');
         } else if (code == 'idle') {
           _set('idle');
         } else {

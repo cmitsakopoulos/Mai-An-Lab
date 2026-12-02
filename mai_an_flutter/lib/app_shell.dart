@@ -227,6 +227,7 @@ class AppShellState extends State<AppShell> {
         if (action == 'transfers') {
           deps.sync!.checkPendingTransfers(promptUser: true).ignore();
         }
+        if (action == 'update') deps.sync!.showUpdate();
       })
       ..ensureVisualUpdate();
   }

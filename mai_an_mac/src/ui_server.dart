@@ -52,7 +52,14 @@ class UiServer {
   Future<void> stop() async {
     await _http?.close(force: true);
     _http = null;
+    // Event streams own their sockets (see _events): close them too.
+    for (final s in List.of(_streams)) {
+      s.destroy();
+    }
+    _streams.clear();
   }
+
+  final _streams = <Socket>{};
 
   bool _hostOk(HttpRequest req) {
     final h = req.headers.value('host') ?? '';
@@ -238,6 +245,27 @@ class UiServer {
       case '/api/unpair':
         server.resetPairing();
         return _ok(req);
+      case '/api/remote/pair':
+        try {
+          return _ok(req, await server.remote.openPairing(server.deviceName));
+        } on StateError catch (e) {
+          return _bad(req, e.message, 503);
+        }
+      case '/api/remote/relay':
+        final b = await _body(req);
+        try {
+          await server.remote.setRelay(
+            b['url'] is String ? b['url']! as String : null,
+          );
+          return _ok(req);
+        } on FormatException catch (e) {
+          return _bad(req, e.message);
+        } on StateError catch (e) {
+          return _bad(req, e.message, 502);
+        }
+      case '/api/remote/pair/cancel':
+        await server.remote.closePairing();
+        return _ok(req);
       case '/api/cancel-send':
         server.cancelPreparing();
         return _ok(req);
@@ -405,6 +433,19 @@ class UiServer {
           );
         }
         return await _publish(req, path, source: 'maian publish');
+      case '/api/update/resend':
+        final b = await _body(req);
+        try {
+          server.updates.resend(target: '${b['target'] ?? 'app'}');
+        } on FormatException catch (e) {
+          return _send(
+            req,
+            400,
+            'application/json',
+            jsonEncode({'error': e.message}),
+          );
+        }
+        return _ok(req);
       case '/api/update/withdraw':
         final b = await _body(req);
         server.updates.withdraw(target: '${b['target'] ?? 'app'}');
@@ -645,17 +686,43 @@ class UiServer {
     return (c == '.' || c == '..') ? '' : c;
   }
 
+  /// The event stream's keep-alive (comments the page ignores).
+  Duration eventPing = const Duration(seconds: 15);
+
   Future<void> _events(HttpRequest req) async {
+    // The socket is taken over after the headers: a page that goes away is
+    // noticed at once by its socket closing. (Through HttpResponse a flush
+    // to a closed page never finished, so nothing noticed, and every closed
+    // page left a stream behind, building snapshots for no one.)
     final r = req.response
       ..statusCode = 200
       ..headers.set('content-type', 'text/event-stream; charset=utf-8')
       ..headers.set('cache-control', 'no-store')
-      ..bufferOutput = false;
+      ..headers.chunkedTransferEncoding = false
+      ..headers.persistentConnection = false;
+    final Socket sock;
+    try {
+      sock = await r.detachSocket(writeHeaders: true);
+    } catch (e) {
+      log?.call('Event stream failed: $e');
+      return;
+    }
+    _streams.add(sock);
     var closed = false;
-    unawaited(r.done.then((_) => closed = true, onError: (_) => closed = true));
+    final gone = Completer<void>();
+    void end() {
+      closed = true;
+      if (!gone.isCompleted) gone.complete();
+    }
+
+    sock.listen(
+      (_) {},
+      onDone: end,
+      onError: (_) => end(),
+      cancelOnError: true,
+    );
     Timer? debounce;
-    // One write at a time: a write while a flush is pending throws ("StreamSink
-    // is bound to a stream") and ended the stream.
+    // One write at a time.
     var chain = Future<void>.value();
     Future<void> send(Future<String> Function() text) =>
         chain = chain.then((_) async {
@@ -663,11 +730,11 @@ class UiServer {
           try {
             final t = await text();
             if (closed) return;
-            r.write(t);
-            await r.flush();
+            sock.add(utf8.encode(t));
+            await sock.flush();
           } catch (e) {
             log?.call('Event stream ended: $e');
-            closed = true;
+            end();
           }
         });
     Future<void> push() =>
@@ -681,19 +748,18 @@ class UiServer {
       });
     });
     final keepAlive = Timer.periodic(
-      const Duration(seconds: 15),
+      eventPing,
       (_) => send(() async => ': ping\n\n'),
     );
-    await push();
-    while (!closed) {
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-    }
+    server.pageOpened();
+    unawaited(push());
+    await gone.future;
+    server.pageClosed();
     keepAlive.cancel();
     debounce?.cancel();
     await sub.cancel();
-    try {
-      await r.close();
-    } catch (_) {}
+    _streams.remove(sock);
+    sock.destroy();
   }
 }
 

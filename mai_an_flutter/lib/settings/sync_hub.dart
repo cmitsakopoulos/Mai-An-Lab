@@ -10,8 +10,12 @@ import '../sync/app_update.dart';
 import '../sync/app_update_view.dart';
 import '../sync/companion_client.dart' show defaultCompanionPort;
 import '../sync/dsp_offload.dart';
+import '../sync/link_cost.dart';
 import '../sync/offload_library.dart';
+import '../sync/p2p_link.dart' show P2pLib;
 import '../sync/problem_reports.dart';
+import '../sync/qr_scan_page.dart';
+import '../sync/reachability.dart';
 import '../sync/state_bundles.dart';
 import '../sync/sync_manager.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
@@ -83,6 +87,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   void initState() {
     super.initState();
     m.addListener(_changed);
+    m.remote?.addListener(_changed);
     final o = _offload;
     o?.addListener(_offloadChanged);
     _offloadEnds = o?.finished.listen(_offloadEnded);
@@ -94,6 +99,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   @override
   void dispose() {
     m.removeListener(_changed);
+    m.remote?.removeListener(_changed);
     m.offload?.removeListener(_offloadChanged);
     unawaited(_offloadEnds?.cancel());
     _ip.dispose();
@@ -155,6 +161,12 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     if (!mounted) return;
     if (transfers.isEmpty) {
       _snack('No pending transfers found on Mac.');
+      return;
+    }
+    // Over a relay or mobile data: the dialog says what they'd move.
+    await m.refreshLinkCost();
+    if (m.heavy(automatic: false) != HeavyVerdict.go) {
+      m.promptTransfers(transfers);
       return;
     }
     final n = m.downloadTransfers(transfers);
@@ -242,7 +254,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         );
       case OffloadEnd.authLost || OffloadEnd.netLost || OffloadEnd.macOff:
         showSnackOn(messenger, r.summary, color: context.danger);
-      case OffloadEnd.notConnected || OffloadEnd.busy || OffloadEnd.nothing:
+      case OffloadEnd.notConnected ||
+          OffloadEnd.busy ||
+          OffloadEnd.declined ||
+          OffloadEnd.nothing:
         break;
     }
   }
@@ -339,6 +354,25 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     if (!_found && !_manual) setState(() => _manual = true);
   }
 
+  /// Pair by the Mac's QR code: from anywhere, over the remote link.
+  Future<void> _scanQr(P2pLib lib) async {
+    final code = await QrScanPage.open(context, lib);
+    if (code == null || !mounted) return;
+    final mac = code.name ?? 'your Mac';
+    setState(() => _finding = true);
+    _showDiagnosis('Pairing with $mac over the internet…');
+    final err = await m.pairByCode(code);
+    if (!mounted) return;
+    _finding = false;
+    _showDiagnosis(
+      err ??
+          (m.isConnected
+              ? 'Paired with $mac.'
+              : 'Paired with $mac. Connecting…'),
+      ok: err == null,
+    );
+  }
+
   Future<void> _toggle(bool on) async {
     if (on) {
       await m.start();
@@ -392,7 +426,11 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       final s = m.discoveredServer;
       final name = '${s?['name'] ?? 'Mac Companion'}';
       final ip = '${s?['ip'] ?? ''}';
-      final via = (ip == '127.0.0.1' || ip == '::1') ? 'USB' : ip;
+      final via = m.viaRemote()
+          ? 'remote, ${m.remote?.pathLabel ?? 'connecting'}'
+          : (ip == '127.0.0.1' || ip == '::1')
+          ? 'USB'
+          : ip;
       status = 'Connected · $name ($via)';
       if (m.linkProblem case final p?) {
         dot = context.warning;
@@ -451,6 +489,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             ],
           ),
         ),
+        ?_awayTile(),
         SettingsTile(
           leading: const SettingsIcon(Icons.radar_rounded),
           title: findLabel,
@@ -458,6 +497,14 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           trailing: _finding ? spinner : null,
           onTap: _finding ? null : _find,
         ),
+        if (m.remote?.lib case final lib?)
+          SettingsTile(
+            leading: const SettingsIcon(Icons.qr_code_scanner_rounded),
+            title: 'Scan QR code',
+            subtitle: "Pair with the code on your Mac's page, from anywhere",
+            titleColor: accent,
+            onTap: _finding ? null : () => _scanQr(lib),
+          ),
         if (linked)
           SettingsTile.action(
             leading: SettingsIcon(
@@ -527,8 +574,13 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           title: _pending > 0
               ? 'Download ($_pending) from Mac'
               : 'Download from Mac',
-          subtitle: _transfersText,
-          onTap: linked && _pending > 0 ? _downloadTransfers : null,
+          subtitle: m.heldForHome > 0
+              ? '${m.heldForHome} track${m.heldForHome != 1 ? 's' : ''} '
+                    'waiting for your home network or USB.'
+              : _transfersText,
+          onTap: linked && (_pending > 0 || m.heldForHome > 0)
+              ? _downloadTransfers
+              : null,
         ),
         SettingsTile.action(
           leading: const SettingsIcon(Icons.refresh_rounded),
@@ -543,6 +595,30 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             subtitle: 'Off: tracks sent from the Mac download on their own',
             value: m.askBeforeDownload,
             onChanged: (v) => unawaited(m.setAskBeforeDownload(v)),
+          ),
+        ),
+        SettingsAnchor(
+          id: 'companion.heavy',
+          child: SettingsPickerTile<HeavyAway>(
+            leading: const SettingsIcon(Icons.network_check_rounded),
+            title: 'Heavy jobs away from home',
+            info:
+                'Away from home the remote link may run through a relay '
+                '(slower) or over mobile data. Tracks, app updates, Send to '
+                'Mac and analysis on the Mac move a lot of data.\n\n'
+                'Ask each time: they say how much and wait for your OK. '
+                'Tracks the Mac sends are offered instead of downloaded.\n\n'
+                'Always: they go ahead.\n\n'
+                'Only on home network or USB: tracks the Mac sends and '
+                'automatic analysis wait until the phone is home. What you '
+                'start yourself still asks.\n\n'
+                'At home, over USB, or on a direct path over Wi-Fi, nothing '
+                'is asked.',
+            value: m.heavyAway,
+            options: [
+              for (final h in HeavyAway.values) SettingsOption(h, h.label),
+            ],
+            onChanged: (h) => unawaited(m.setHeavyAway(h)),
           ),
         ),
       ],
@@ -692,6 +768,14 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             },
           );
 
+    final reach = m.reachability;
+    final reachable = reach == null
+        ? null
+        : ListenableBuilder(
+            listenable: reach,
+            builder: (context, _) => _reachableSection(reach),
+          );
+
     final reporter = m.reporter;
     final problems = reporter == null
         ? null
@@ -727,6 +811,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       spacing: 26,
       children: [
         connection,
+        ?reachable,
         ?appUpdate,
         transfers,
         if (widget.library != null) offload,
@@ -734,6 +819,121 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         ?problems,
       ],
     );
+  }
+
+  /// While the Mac can't be reached (A7): why, when it last was, and what
+  /// waits for it.
+  Widget? _awayTile() {
+    if (m.isConnected || !m.enabled || m.isAsleep || !m.isPaired) return null;
+    final lines = <String>[
+      ?m.remoteTrouble,
+      if (m.lastConnectedAt case final t?) 'Last connected ${_when(t)}',
+      if (m.reporter?.pending.length case final n? when n > 0)
+        'Waiting for the Mac: $n problem ${n == 1 ? 'report' : 'reports'}',
+    ];
+    if (lines.isEmpty) return null;
+    return SettingsCustomTile(
+      key: const ValueKey('sync-away'),
+      child: Padding(
+        padding: const EdgeInsets.only(left: 20),
+        child: Text(lines.join('\n'), style: SettingsStyle.subtitle),
+      ),
+    );
+  }
+
+  String _when(DateTime t) {
+    final now = DateTime.now();
+    final time = TimeOfDay.fromDateTime(t).format(context);
+    if (t.year == now.year && t.month == now.month && t.day == now.day) {
+      return 'at $time';
+    }
+    final day = MaterialLocalizations.of(context).formatShortMonthDay(t);
+    return 'on $day, $time';
+  }
+
+  /// Stay reachable (A4): the same switch as the Quick Settings tile.
+  Widget _reachableSection(Reachability r) {
+    final can = m.canStayReachable;
+    final until = r.until;
+    final String sub;
+    if (!can) {
+      sub =
+          'Pair by QR code first: the Mac reaches this phone over the '
+          'remote link';
+    } else if (r.on) {
+      sub = until == null
+          ? 'On until you turn it off'
+          : 'On until ${TimeOfDay.fromDateTime(until).format(context)}';
+    } else {
+      sub =
+          r.offReasonText ??
+          'Your Mac reaches this phone only while Mai An is open or playing';
+    }
+    return SettingsAnchor(
+      id: 'companion.reachable',
+      child: SettingsSection(
+        header: 'Stay reachable',
+        info:
+            'While on, your Mac can reach this phone from anywhere with Mai An '
+            'closed: playlist edits, tracks and updates arrive at once. A '
+            'notification shows while it runs.\n\n'
+            'The quickest switch is the "Mai An Remote" tile in Quick '
+            'Settings: edit the tiles (the pencil) and drag it up. Long-press '
+            'the tile to come here.\n\n'
+            'It turns itself off after the timer, when Battery Saver comes '
+            'on, or when the battery runs low, whichever comes first.',
+        children: [
+          SettingsTile.toggle(
+            switchKey: const ValueKey('reachable-switch'),
+            leading: const SettingsIcon(Icons.wifi_tethering_rounded),
+            title: 'Stay reachable',
+            subtitle: sub,
+            value: r.on,
+            onChanged: can || r.on
+                ? (v) => unawaited(_setReachable(r, v))
+                : null,
+          ),
+          if (r.on && until != null)
+            SettingsTile.action(
+              leading: const SettingsIcon(Icons.more_time_rounded),
+              title: '+1 hour',
+              onTap: () => unawaited(r.extend()),
+            ),
+          SettingsPickerTile<int>(
+            leading: const SettingsIcon(Icons.timer_outlined),
+            title: 'Turn off after',
+            value: r.timerMinutes,
+            options: [
+              for (final t in Reachability.timerChoices)
+                SettingsOption(t, Reachability.timerLabel(t)),
+            ],
+            onChanged: (t) => unawaited(r.configure(timerMinutes: t)),
+          ),
+          SettingsPickerTile<int>(
+            leading: const SettingsIcon(Icons.battery_alert_rounded),
+            title: 'Turn off when the battery is',
+            sheetTitle: 'Turn off when the battery falls',
+            value: r.batteryFloor,
+            options: [
+              for (final f in Reachability.floorChoices)
+                SettingsOption(f, Reachability.floorLabel(f)),
+            ],
+            onChanged: (f) => unawaited(r.configure(batteryFloor: f)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _setReachable(Reachability r, bool on) async {
+    if (!on) return r.turnOff();
+    if (!await r.turnOn() && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Android didn't let Mai An stay reachable."),
+        ),
+      );
+    }
   }
 
   Future<void> _confirmUnpair() async {

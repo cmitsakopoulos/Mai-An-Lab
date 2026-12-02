@@ -535,6 +535,7 @@ void main() {
       expect(t['title'], 'Song');
       expect(t['artist'], 'A');
       expect(t['extension'], 'flac');
+      expect(t['size'], 3000);
       expect(t['stream_path'], startsWith('/api/v1/tracks/stream?path='));
 
       final d = await call('GET', '${t['stream_path']}&token=$token');
@@ -569,6 +570,44 @@ void main() {
         (await call('GET', '${t['stream_path']}&token=$token')).status,
         404,
       );
+    });
+
+    test('a dropped download resumes with Range (A5)', () async {
+      final token = await pair();
+      await srv.queueTracks(
+        [
+          {'path': track.path},
+        ],
+        quality: 'original',
+        precomputeDsp: false,
+      );
+      final sp = srv.queue.items.single['stream_path'];
+      final url = '$sp&token=$token';
+      final whole = await call('GET', url);
+      expect(whole.headers.value('accept-ranges'), 'bytes');
+      final tag = whole.headers.value('etag')!;
+
+      final rest = await call(
+        'GET',
+        url,
+        headers: {'range': 'bytes=1000-', 'if-range': tag},
+      );
+      expect(rest.status, 206);
+      expect(rest.headers.value('content-range'), 'bytes 1000-2999/3000');
+      expect(rest.bytes, track.readAsBytesSync().sublist(1000));
+
+      // The file changed since the first piece: start over, whole.
+      final stale = await call(
+        'GET',
+        url,
+        headers: {'range': 'bytes=1000-', 'if-range': '"1-2"'},
+      );
+      expect(stale.status, 200);
+      expect(stale.bytes, hasLength(3000));
+
+      final past = await call('GET', url, headers: {'range': 'bytes=3000-'});
+      expect(past.status, 416);
+      expect(past.headers.value('content-range'), 'bytes */3000');
     });
 
     test('re-queueing a track replaces its entry (stable id)', () async {

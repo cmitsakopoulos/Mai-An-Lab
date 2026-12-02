@@ -11,6 +11,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
+import 'package:mai_an_lab/sync/link_cost.dart';
+import 'package:mai_an_lab/sync/remote_link.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 
 import 'sync_fakes.dart';
@@ -56,6 +58,43 @@ class _Clock extends Stopwatch {
   Duration get elapsed => async.elapsed;
 }
 
+class _FakeRemote extends RemoteLink {
+  _FakeRemote(this._port, {this.startCompleter})
+    : super(lib: null, pref: (_) => null, savePref: (_, _) async {});
+  final int _port;
+  final Completer<void>? startCompleter;
+  bool running = false;
+  bool starting = false;
+  int stops = 0;
+
+  @override
+  bool get available => true;
+  @override
+  bool get enrolled => true;
+  @override
+  int? get port => running ? _port : null;
+  @override
+  bool get active => running || starting;
+  @override
+  bool carries(String host, int port) =>
+      running && host == '127.0.0.1' && port == _port;
+  @override
+  Future<int?> ensureRunning() async {
+    starting = true;
+    if (startCompleter != null) await startCompleter!.future;
+    starting = false;
+    running = true;
+    return _port;
+  }
+
+  @override
+  Future<void> stop() async {
+    if (!running && !starting) return;
+    running = false;
+    stops++;
+  }
+}
+
 Map<String, Object?> _t(
   String id, {
   String q = 'aac_vbr_max',
@@ -69,6 +108,7 @@ Map<String, Object?> _t(
   'extension': 'flac',
   'stream_path': '/api/v1/tracks/stream?path=%2F$id&quality=$q',
   'dsp_features': dsp ? {'bpm': 1} : null,
+  'size': 3 << 20,
 };
 
 void main() {
@@ -173,6 +213,125 @@ void main() {
         async.flushMicrotasks();
         expect(m.isConnected, isFalse);
         expect(m.lastError, 'USB cable unplugged');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('plugging the cable in moves a Wi-Fi (or remote) session onto it',
+        () {
+      fakeAsync((async) {
+        final cable = ValueNotifier<int?>(null);
+        pair();
+        mac.also.add(('127.0.0.1', 41234));
+        final m = make(async, cable: cable)..start();
+        async.flushMicrotasks();
+        expect((m.client!.host, m.client!.port), (mac.host, 8945));
+        cable.value = 41234;
+        async.flushMicrotasks();
+        expect(m.isConnected, isTrue);
+        expect((m.client!.host, m.client!.port), ('127.0.0.1', 41234));
+        // The Wi-Fi address stays saved for when the cable is pulled.
+        expect(host.prefs['companion_paired_host'], mac.host);
+        cable.value = null;
+        async.flushMicrotasks();
+        expect(m.lastError, 'USB cable unplugged');
+        async.elapse(const Duration(seconds: 6));
+        expect((m.client?.host, m.client?.port), (mac.host, 8945));
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('cable plugged in while in background takes over on resume', () {
+      fakeAsync((async) {
+        final cable = ValueNotifier<int?>(null);
+        pair();
+        mac.also.add(('127.0.0.1', 41234));
+        final m = make(async, cable: cable)..start();
+        async.flushMicrotasks();
+        expect((m.client!.host, m.client!.port), (mac.host, 8945));
+        host.background = true;
+        m.handleAppBackground();
+        cable.value = 41234;
+        async.flushMicrotasks();
+        // Ignored while out of sight.
+        expect((m.client!.host, m.client!.port), (mac.host, 8945));
+        host.background = false;
+        m.handleAppResume();
+        async.flushMicrotasks();
+        expect((m.client!.host, m.client!.port), ('127.0.0.1', 41234));
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('a live cable missed on plug-in is picked up on the next heartbeat',
+        () {
+      fakeAsync((async) {
+        final cable = ValueNotifier<int?>(null);
+        pair();
+        final m = make(async, cable: cable)..start();
+        async.flushMicrotasks();
+        expect((m.client!.host, m.client!.port), (mac.host, 8945));
+        // Plug in before the Mac answers over the cable: initial probe misses.
+        cable.value = 41234;
+        async.flushMicrotasks();
+        expect((m.client!.host, m.client!.port), (mac.host, 8945));
+        // Cable starts answering; the next heartbeat switches onto it.
+        mac.also.add(('127.0.0.1', 41234));
+        async.elapse(const Duration(seconds: 16));
+        expect((m.client!.host, m.client!.port), ('127.0.0.1', 41234));
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('moving from remote to the cable stops the remote tunnel', () {
+      fakeAsync((async) {
+        final cable = ValueNotifier<int?>(null);
+        final remote = _FakeRemote(45555);
+        host.prefs['companion_paired_token'] = 'tok';
+        mac
+          ..host = '127.0.0.1'
+          ..port = 45555;
+        mac.also.add(('127.0.0.1', 41234));
+        final m = make(async, cable: cable)..remote = remote;
+        m.start();
+        async.flushMicrotasks();
+        expect(m.viaRemote(), isTrue);
+        expect(remote.running, isTrue);
+        cable.value = 41234;
+        async.flushMicrotasks();
+        expect((m.client!.host, m.client!.port), ('127.0.0.1', 41234));
+        expect(m.viaRemote(), isFalse);
+        expect(remote.running, isFalse);
+        expect(remote.stops, 1);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('backgrounding mid-probe stops the remote tunnel instead of leaking it',
+        () {
+      fakeAsync((async) {
+        final gate = Completer<void>();
+        final remote = _FakeRemote(45555, startCompleter: gate);
+        host.prefs['companion_paired_token'] = 'tok';
+        mac
+          ..host = '127.0.0.1'
+          ..port = 45555;
+        final m = make(async)..remote = remote;
+        m.start();
+        async.flushMicrotasks();
+        expect(remote.starting, isTrue);
+        // App goes to background before remote.ensureRunning finishes.
+        host.background = true;
+        m.handleAppBackground();
+        gate.complete();
+        async.flushMicrotasks();
+        expect(remote.running, isFalse);
+        expect(m.isConnected, isFalse);
         m.stop();
         async.flushTimers();
       });
@@ -339,6 +498,43 @@ void main() {
         final pings = mac.pings;
         async.elapse(const Duration(seconds: 30));
         expect(mac.pings, pings);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('stay reachable: the background keeps the link, never idles', () {
+      fakeAsync((async) {
+        pair();
+        var reachable = true;
+        final m = make(async)..isReachable = () => reachable;
+        m.start();
+        async.flushMicrotasks();
+        host.background = true;
+        m.handleAppBackground();
+        async.elapse(const Duration(minutes: 40));
+        expect(m.isAsleep, isFalse);
+        expect(m.isConnected, isTrue);
+        // A Mac that restarts is found again, as when playing.
+        mac.up = false;
+        async.elapse(const Duration(minutes: 1));
+        expect(m.isConnected, isFalse);
+        mac.up = true;
+        async.elapse(const Duration(seconds: 10));
+        expect(m.isConnected, isTrue);
+        expect(m.reachableStatus, startsWith('Connected to '));
+        // Off (the tile, or auto-off): idle again, and asleep in time.
+        reachable = false;
+        m.reachableChanged();
+        async.elapse(const Duration(minutes: 16));
+        expect(m.isAsleep, isTrue);
+        // On again from the tile: awake and connected with no screen.
+        reachable = true;
+        m.reachableChanged();
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 4));
+        expect(m.isAsleep, isFalse);
+        expect(m.isConnected, isTrue);
         m.stop();
         async.flushTimers();
       });
@@ -513,6 +709,85 @@ void main() {
         expect(host.snacks.last, 'Queued 3 tracks in Download Dock');
         m.stop();
         async.flushTimers();
+      });
+    });
+
+    group('away from home (A5)', () {
+      const relayed = LinkCost(relayed: true, metered: true);
+      const home = LinkCost(relayed: false, metered: false);
+
+      test('ask (the default): offered with what they cost', () {
+        fakeAsync((async) {
+          pair();
+          mac.pending = [_t('a'), _t('b')];
+          final m = make(async)..debugLinkCost = relayed;
+          m.start();
+          async.flushMicrotasks();
+          expect(host.q!.items, isEmpty);
+          final p = host.transferPrompts.single;
+          expect(p.cost, 'About 6.0 MB, through a relay, on mobile data.');
+          expect(p.heldForHome, isFalse);
+          p.download();
+          expect(host.q!.items, hasLength(2));
+          m.stop();
+          async.flushTimers();
+        });
+      });
+
+      test('only at home: held, then fetched once home', () {
+        fakeAsync((async) {
+          pair();
+          host.prefs[HeavyAway.pref] = 'home';
+          mac.pending = [_t('a'), _t('b')];
+          final m = make(async)..debugLinkCost = relayed;
+          m.start();
+          async.flushMicrotasks();
+          expect(host.q!.items, isEmpty);
+          expect(host.transferPrompts, isEmpty);
+          expect(m.heldForHome, 2);
+          m.debugLinkCost = home;
+          async.elapse(const Duration(seconds: 15));
+          expect(host.q!.items.map((i) => i['id']), ['a', 'b']);
+          expect(m.heldForHome, 0);
+          m.stop();
+          async.flushTimers();
+        });
+      });
+
+      test('always: downloaded as at home', () {
+        fakeAsync((async) {
+          pair();
+          host.prefs[HeavyAway.pref] = 'always';
+          mac.pending = [_t('a')];
+          final m = make(async)..debugLinkCost = relayed;
+          m.start();
+          async.flushMicrotasks();
+          expect(host.q!.items, hasLength(1));
+          m.stop();
+          async.flushTimers();
+        });
+      });
+
+      test('what you start yourself asks, with the size', () {
+        fakeAsync((async) {
+          pair();
+          final m = make(async)..debugLinkCost = relayed;
+          final asked = <String>[];
+          m.confirmCost = ({required title, required message, required go}) {
+            asked.add('$title | $message | $go');
+            return Future.value(false);
+          };
+          bool? ok;
+          m.okToMove('Send 2 tracks?', () => 5 << 20).then((v) => ok = v);
+          async.flushMicrotasks();
+          expect(ok, isFalse);
+          expect(asked.single, startsWith('Send 2 tracks? | About 5.0 MB'));
+          m.debugLinkCost = home;
+          m.okToMove('Send 2 tracks?', () => 5 << 20).then((v) => ok = v);
+          async.flushMicrotasks();
+          expect(ok, isTrue);
+          expect(asked, hasLength(1));
+        });
       });
     });
 

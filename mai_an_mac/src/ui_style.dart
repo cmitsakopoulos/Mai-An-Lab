@@ -109,6 +109,9 @@ nav.menu a.on svg{color:var(--accent);opacity:1}
 .chip{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:999px;background:var(--card2);border:1px solid var(--line);font-size:12.5px;font-weight:550}
 .chip svg{width:14px;height:14px;color:var(--mute)}
 .pinbox{display:flex;gap:10px;margin:14px 0 4px}
+.qrpair{display:flex;gap:16px;align-items:flex-start;margin-top:14px;flex-wrap:wrap}
+.qrbox{width:200px;height:200px;flex:none;background:#fff;border-radius:12px;padding:8px;box-sizing:border-box}
+.qrbox svg{width:100%;height:100%;display:block}
 .pinbox span{width:58px;height:70px;border-radius:14px;background:var(--card2);border:1px solid var(--line2);
   display:grid;place-items:center;font:700 34px/1 ui-monospace,SFMono-Regular,Menlo,monospace}
 

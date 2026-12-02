@@ -487,6 +487,18 @@ const kSettingRows = [
   ),
   SettingRow(
     SettingsPage.companion,
+    'companion.heavy',
+    'Heavy jobs away from home',
+    ['mobile data', 'relay', 'metered', 'remote', 'away', 'cellular'],
+  ),
+  SettingRow(
+    SettingsPage.companion,
+    'companion.reachable',
+    'Stay reachable',
+    ['remote', 'reachable', 'tile', 'quick settings', 'away'],
+  ),
+  SettingRow(
+    SettingsPage.companion,
     'companion.offload',
     'DSP Acoustic Offload',
     ['offload', 'dsp', 'mac', 'analysis'],

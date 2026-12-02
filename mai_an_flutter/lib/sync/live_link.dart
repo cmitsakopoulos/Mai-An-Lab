@@ -20,6 +20,7 @@ class LiveLink {
     connect,
     this.backoff = defaultBackoff,
     this.pingInterval = const Duration(seconds: 20),
+    this.closeWait = const Duration(seconds: 1),
   }) : _connect = connect ?? _defaultConnect;
 
   static const version = 1;
@@ -46,6 +47,9 @@ class LiveLink {
   final Future<WebSocket> Function(String, Map<String, String>) _connect;
   final List<Duration> backoff;
   final Duration pingInterval;
+
+  /// How long [stop] waits for the close to reach the Mac.
+  final Duration closeWait;
 
   static Future<WebSocket> _defaultConnect(
     String url,
@@ -75,7 +79,11 @@ class LiveLink {
     unawaited(_open(_gen));
   }
 
-  Future<void> stop() async {
+  /// Ends the link. [why] goes to the Mac in the close frame, so its page
+  /// can say why the phone left (A7): `background`, `idle`, `sync-off`,
+  /// `unpaired`, `reachable-off:<why>`; `Bye` says nothing in particular.
+  /// Completes once the Mac has the close, or after [closeWait].
+  Future<void> stop([String why = 'Bye']) async {
     if (!_running) return;
     _running = false;
     _gen++;
@@ -86,7 +94,7 @@ class LiveLink {
     if (ws != null) {
       onState?.call(false, reconnected: false);
       try {
-        await ws.close(1000, 'Bye');
+        await ws.close(1000, why).timeout(closeWait);
       } catch (_) {}
     }
   }

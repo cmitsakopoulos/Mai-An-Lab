@@ -556,8 +556,23 @@ void main() {
       addTearDown(() => CompanionClient.appHeaders = const {});
       await u.handleOffer(c, offer);
       expect(u.state, AppUpdateState.available);
+      // A download that dropped at 1 MB last time: only the rest comes (A5).
+      final sha = '${offer['sha256']}';
+      final dl = await platform.downloadDir();
+      File(
+        '${dl.path}/mai_an_${code}_${sha.substring(0, 8)}.apk.part',
+      ).writeAsBytesSync(apk.readAsBytesSync().sublist(0, 1 << 20));
+      var first = -1;
+      u.addListener(() {
+        final p = u.progress;
+        if (first < 0 && p != null && p > 0) {
+          first = (p * apk.lengthSync()).round();
+        }
+      });
       await u.update();
       expect(u.state, AppUpdateState.installing, reason: u.error);
+      expect(first, 1 << 20, reason: 'resumed at 1 MB, not from zero');
+      expect(dl.listSync().where((f) => f.path.endsWith('.part')), isEmpty);
       expect(
         '${sha256.convert(File(platform.installs.single).readAsBytesSync())}',
         '${sha256.convert(apk.readAsBytesSync())}',

@@ -7,6 +7,8 @@ Thumbs.db
 .vscode/
 
 # Build output
+# maian_p2p/build.sh --android puts the remote-link library here.
+mai_an_flutter/android/app/src/main/jniLibs/arm64-v8a/libmaian_p2p.so
 soulseek_engine/**/bin/
 soulseek_engine/**/obj/
 **/build/

@@ -367,6 +367,63 @@ void main() {
     });
   });
 
+  test('an install Android never answers is given up on', () async {
+    // Play Protect's "scan this app?" cancelled: no result ever comes.
+    u.installGrace = const Duration(milliseconds: 10);
+    await u.handleOffer(client, offerFor(served));
+    await u.update();
+    expect(u.state, AppUpdateState.installing);
+    await u.resumed();
+    expect(u.state, AppUpdateState.failed);
+    expect(u.error, AppUpdater.interruptedMessage);
+    await pumpEventQueue();
+    expect(statuses.last, 'failed');
+    // Try again: the download is reused, the install starts afresh.
+    await u.update();
+    expect(u.state, AppUpdateState.installing);
+    expect(platform.installs, hasLength(2));
+    expect(platform.installs.toSet(), hasLength(1));
+  });
+
+  test('a result within the grace keeps the install', () async {
+    u.installGrace = const Duration(milliseconds: 200);
+    await u.handleOffer(client, offerFor(served));
+    await u.update();
+    final back = u.resumed();
+    platform.emit('declined');
+    await back;
+    expect(u.state, AppUpdateState.available);
+    expect(u.error, isEmpty);
+  });
+
+  test('"Send again" on the Mac asks once more, even after Not now', () async {
+    final offer = offerFor(served);
+    await u.handleOffer(client, offer);
+    expect(prompts, 1);
+    await u.decline();
+    await u.handleOffer(client, offer);
+    expect(prompts, 1);
+    await u.handleOffer(client, {...offer, 'resent_at': 1});
+    expect(prompts, 2);
+    expect(u.state, AppUpdateState.available);
+    await u.handleOffer(client, {...offer, 'resent_at': 1});
+    expect(prompts, 2);
+  });
+
+  test('"Send again" frees an install stuck without a result', () async {
+    final offer = offerFor(served);
+    await u.handleOffer(client, offer);
+    await u.update();
+    expect(u.state, AppUpdateState.installing);
+    await u.handleOffer(client, offer);
+    expect(u.state, AppUpdateState.installing);
+    await u.handleOffer(client, {...offer, 'resent_at': 2});
+    expect(u.state, AppUpdateState.available);
+    expect(prompts, 2);
+    await u.update();
+    expect(u.state, AppUpdateState.installing);
+  });
+
   test('an install failure is shown and reported', () async {
     await u.handleOffer(client, offerFor(served));
     await u.update();

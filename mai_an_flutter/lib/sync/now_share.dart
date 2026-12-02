@@ -127,14 +127,27 @@ class NowShare {
 
   bool get attached => _send != null;
 
+  /// Whether a Companion page is open on the Mac (its `watch` frame). With
+  /// none, the position ticks stop: changes (track, play/pause, a seek)
+  /// still go, so the Mac is right when a page opens, and opening one
+  /// sends the position at once. A Mac that never says counts as watching.
+  bool get watched => _watched;
+  bool _watched = true;
+  set watched(bool v) {
+    if (v == _watched) return;
+    _watched = v;
+    if (v) _sendNow();
+  }
+
   /// The live link is up: share through [send] until [detach].
   void attach(void Function(Map<String, Object?> frame) send) {
     detach();
     _send = send;
+    _watched = true;
     player.addListener(_changed);
     player.positionTicks.addListener(_ticked);
     _tick = Timer.periodic(tick, (_) {
-      if (player.playing) _sendNow();
+      if (player.playing && _watched) _sendNow();
     });
     _sendNow();
   }

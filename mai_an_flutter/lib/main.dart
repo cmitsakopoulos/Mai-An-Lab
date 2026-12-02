@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:maian_native/maian_native.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -37,6 +38,7 @@ import 'player/player_controller.dart';
 import 'player/queue_store.dart';
 import 'scan/library_folder.dart';
 import 'soulseek/soulseek_legal.dart';
+import 'sync/p2p_legal.dart';
 import 'soulseek/soulseek_native_engine.dart';
 import 'soulseek/soulseek_platform.dart';
 import 'soulseek/soulseek_engine.dart';
@@ -53,12 +55,15 @@ import 'sources/streamrip_api.dart' show buildSourceClient;
 import 'sources/streamrip_search.dart';
 import 'sync/app_sync_host.dart';
 import 'sync/app_update.dart';
+import 'sync/p2p_link.dart';
+import 'sync/remote_link.dart';
 import 'sync/problem_reports.dart';
 import 'sync/state_bundles.dart';
 import 'sync/companion_library.dart';
 import 'sync/dsp_offload.dart';
 import 'sync/now_share.dart';
 import 'sync/queue_share.dart';
+import 'sync/reachability.dart';
 import 'sync/sync_manager.dart';
 import 'sync/usb_cable.dart';
 import 'ui/frost.dart';
@@ -106,6 +111,7 @@ void _snack(String text, {IconData? icon, Color? color}) {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SoulseekLegal.register();
+  P2pLegal.register();
   final dataDir = await resolveDataDir();
   // The app's log and caught errors, for "Report a problem" (to the Mac).
   final reporter = ProblemReporter(
@@ -295,6 +301,43 @@ Future<void> main() async {
     cablePort: UsbCableLink.instance.port,
   );
   sync.reporter = reporter;
+  // The Mac from anywhere, once enrolled at home (null library: off).
+  sync.remote = RemoteLink(
+    lib: P2pLib.platform(),
+    pref: syncHost.pref,
+    savePref: syncHost.savePref,
+    vault: Platform.isAndroid ? AndroidSecretVault() : null,
+  );
+  // Heavy jobs away from home (A5): what a transfer costs, and asking.
+  if (Platform.isAndroid) {
+    const ch = MethodChannel('mai_an/app');
+    sync.meteredProbe = () async =>
+        await ch.invokeMethod<bool>('activeNetworkMetered') ?? false;
+  }
+  sync.confirmCost = syncHost.confirmCost;
+  // Stay reachable (A4): the Quick Settings tile keeps the link up with
+  // the app closed, and may have started this engine with no screen.
+  final reach = Platform.isAndroid ? Reachability(AndroidReachability()) : null;
+  if (reach != null) {
+    await reach.init();
+    if (!reach.startedWithScreen) syncHost.inBackground = true;
+    sync.isReachable = () => reach.on;
+    var wasOn = reach.on;
+    reach.addListener(() {
+      if (reach.on == wasOn) return;
+      wasOn = reach.on;
+      sync.reachableChanged();
+    });
+    void report() {
+      reach.setAvailable(sync.canStayReachable);
+      if (reach.on) reach.setStatus(sync.reachableStatus);
+    }
+
+    sync.addListener(report);
+    sync.remote?.addListener(report);
+    report();
+  }
+  sync.reachability = reach;
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,
     onPlaylistsChanged: library.playlistsChangedElsewhere,
@@ -326,6 +369,7 @@ Future<void> main() async {
     );
     await engine.init();
     updater.engine = engine;
+    updater.linkCost = engine.linkCost = () => sync.linkCost;
     // Its own prompt only when the app has nothing new (else the app's
     // prompt covers both).
     engine.onAvailable = (e) {
@@ -396,7 +440,10 @@ Future<void> main() async {
     ),
   );
   // After the first frame, so a PIN prompt has a navigator to open on.
-  if (sync.enabled) {
+  if (reach != null && reach.on && !reach.startedWithScreen) {
+    // Started by Stay reachable, with no screen: no frame will come.
+    unawaited(sync.start());
+  } else if (sync.enabled || (reach?.on ?? false)) {
     unawaited(WidgetsBinding.instance.endOfFrame.then((_) => sync.start()));
   }
   final p = player.value = await _startPlayer(dataDir, library, ledger);
@@ -562,7 +609,9 @@ class _MaiAnAppState extends State<MaiAnApp> {
     // Flet's _on_lifecycle: hide/pause = background, resume = foreground.
     // Flutter stops drawing by itself; the player stops its position ticker
     // and saves where it is.
-    ProgressNotifier.appInForeground = true;
+    // Not when Stay reachable started the app with no screen.
+    ProgressNotifier.appInForeground =
+        !(widget.syncHost?.inBackground ?? false);
     _lifecycle = AppLifecycleListener(
       onHide: () {
         // D5: no linger. Disconnects now, or once moving files finish.
@@ -573,6 +622,16 @@ class _MaiAnAppState extends State<MaiAnApp> {
         if (widget.syncHost case final h?) {
           h.inBackground = true;
           h.manager.handleAppBackground();
+        }
+      },
+      // Started with no screen (Stay reachable, from the tile), the first
+      // screen arrives as resumed alone, with no show before it.
+      onResume: () {
+        if (widget.syncHost case final h? when h.inBackground) {
+          ProgressNotifier.appInForeground = true;
+          widget.player.value?.setForeground(true);
+          h.inBackground = false;
+          h.manager.handleAppResume();
         }
       },
       onShow: () {

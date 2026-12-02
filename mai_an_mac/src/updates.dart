@@ -63,6 +63,8 @@ class OfferSlot {
       'debuggable': c['debuggable'],
       'signer': ?c['signer'],
       'published_at': c['published_at'],
+      // "Send again": the phone treats the same build as a new offer.
+      'resent_at': ?c['resent_at'],
       'notes': c['notes'] ?? '',
       'path': path,
     };
@@ -317,6 +319,37 @@ class AppUpdates {
   }
 
   static String _clip(String s) => s.length > 4000 ? s.substring(0, 4000) : s;
+
+  /// Offer the same build afresh: the phone asks again even if it was
+  /// declined, failed, or its install was cut short without a word (a
+  /// cancelled Play Protect scan). Throws [FormatException] when nothing is
+  /// on offer.
+  void resend({String? target}) {
+    final s = slot(target);
+    final c = s.current;
+    if (c == null) throw const FormatException('Nothing on offer');
+    c['resent_at'] = DateTime.now().millisecondsSinceEpoch;
+    atomicWrite(s.meta, jsonEncode(c));
+    final h = _entryOf(s);
+    if (h != null && h['outcome'] != 'installed') {
+      h
+        ..remove('outcome')
+        ..remove('outcome_at')
+        ..remove('error');
+      _saveHistory();
+    }
+    s
+      ..phoneStatus = null
+      ..served = null;
+    log?.call(
+      s == engine
+          ? 'Soulseek engine ${c['version_name']} sent to the phone again'
+          : 'App ${c['version_name']} (${c['version_code']}) sent to the '
+                'phone again',
+    );
+    onChange?.call();
+    onPublish?.call();
+  }
 
   void withdraw({String? target}) {
     final s = slot(target);

@@ -13,6 +13,12 @@ release is in [CHANGELOG.md](../CHANGELOG.md).
   for what it does: `mac/library-search`, `phone/queue-undo`,
   `fix/usb-reconnect`, `chore/…`, `docs/…`. Keep each branch to one piece
   of work.
+- **Features that only make sense together ship from one feature
+  branch,** such as `remote/phase-a` (see
+  [REMOTE_PARITY_PLAN.md](REMOTE_PARITY_PLAN.md)). Its steps are committed
+  there one by one, each with tests, and the branch merges once the whole
+  set has been checked. If it lives for weeks, merge `master` into it
+  rather than letting the two drift apart.
 - **A branch merges back when** the tests pass, it has been checked on the
   Pixel (and on the Mac, if it touches the Companion), and its changelog
   entry is written under `[Unreleased]`.

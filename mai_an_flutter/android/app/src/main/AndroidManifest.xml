@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- The playback and background-task service permissions (WAKE_LOCK,
          FOREGROUND_SERVICE_*) and the Soulseek engine's are merged in from
          packages/maian_native. -->
@@ -8,8 +9,9 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32"/>
+    <!-- The camera plugin (pairing QR scanner) asks for 28: ours wins. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="29"/>
+        android:maxSdkVersion="29" tools:replace="android:maxSdkVersion"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Phase 4 (Companion sync): HTTP to the Mac's CompanionServer, the
          active network's address for discovery, and the multicast lock that
@@ -27,6 +29,10 @@
          Android still asks the user, and only installs builds signed with
          this app's own key. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- Stay reachable (Reachable.kt): a foreground service holding the
+         remote link to the Mac while the user wants it. connectedDevice also
+         needs CHANGE_WIFI_MULTICAST_STATE, held above. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
     <!-- The USB cable link to the Mac Companion: Android Open Accessory, the
          protocol wired Android Auto uses, so no USB debugging is needed
          (UsbLink.kt). Optional: phones without it still install. -->
@@ -81,6 +87,47 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
             </intent-filter>
         </receiver>
+        <!-- Stay reachable: the service, its notification's buttons and
+             alarm, and the "Mai An Remote" Quick Settings tile. -->
+        <service
+            android:name=".ReachableService"
+            android:foregroundServiceType="connectedDevice"
+            android:exported="false"/>
+        <receiver
+            android:name=".ReachableReceiver"
+            android:exported="false"/>
+        <service
+            android:name=".ReachableTileService"
+            android:exported="true"
+            android:label="Mai An Remote"
+            android:icon="@drawable/ic_qs_remote"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true"/>
+        </service>
+        <!-- Long-press on the tile: opens Companion & Sync, nothing else. -->
+        <activity
+            android:name=".ReachableTileActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES"/>
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".ReachableStartActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

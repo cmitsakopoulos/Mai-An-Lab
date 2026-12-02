@@ -205,6 +205,21 @@ void main() {
       expect(states.last, 'down');
     });
 
+    test('stop tells the Mac why, in the close frame (A7)', () async {
+      final l = LiveLink(
+        url: 'ws://127.0.0.1:${server.port}/api/v1/live',
+        headers: {'Authorization': 'Bearer tok'},
+        onFrame: (_) {},
+        backoff: _fast,
+      )..start();
+      await _until(() => l.up);
+      await l.stop('reachable-off:timer');
+      final ws = sockets.single;
+      await ws.done.timeout(const Duration(seconds: 2));
+      expect(ws.closeCode, 1000);
+      expect(ws.closeReason, 'reachable-off:timer');
+    });
+
     test('a Mac that is gone: backoff, and stop leaves no timer', () async {
       final port = server.port;
       await server.close(force: true);

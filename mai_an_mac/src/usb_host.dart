@@ -14,7 +14,7 @@ import 'package:ffi/ffi.dart';
 /// it and then loops on bulk reads; the writer isolate it spawns does the
 /// bulk writes. Messages to the main isolate's port:
 ///
-///   ['status', code, detail]   idle | switching | noaoa | error
+///   ['status', code, detail]   idle | switching | locked | noaoa | error
 ///   ['up', writer SendPort, {phone, packet}]   the pipe is open
 ///   ['data', TransferableTypedData]   bytes the phone sent
 ///   ['wrote']   (from the writer) one batch fully sent
@@ -357,6 +357,14 @@ class _Device {
   /// didn't just switch is a stale session (this Mac restarted), which we
   /// renew by switching again.
   final _switched = <String, DateTime>{};
+
+  /// Locations asked to switch that haven't come back as an accessory yet,
+  /// and when they were asked. Android refuses while the phone is locked
+  /// and stays a plain phone: ask again every [retrySwitch] until it
+  /// switches (unlocked) or is unplugged. A phone that did switch once is
+  /// not asked again, so one the owner set to another USB mode stays so.
+  final _asked = <String, DateTime>{};
+  static const retrySwitch = Duration(seconds: 15);
   final _names = <String, String>{};
   String _lastStatus = '';
 
@@ -425,16 +433,23 @@ class _Device {
         final key = _key(d);
         present.add(key);
         if (vid == _googleVid && _accessoryPids.contains(pid)) {
+          _asked.remove(key);
           acc ??= _Found(lib.refDevice(d), key, vid, pid);
           continue;
         }
         if (!_androidVendors.contains(vid) && !_hasAdb(d)) continue;
         phoneSeen = key;
-        if (_tried.add(key)) _switch(d, key, desc.ref.iProduct);
+        if (_tried.add(key)) {
+          _switch(d, key, desc.ref.iProduct);
+        } else if (_asked[key] case final at?
+            when DateTime.now().difference(at) >= retrySwitch) {
+          _switch(d, key, desc.ref.iProduct, true);
+        }
       }
       lib.freeDeviceList(list.value, 1);
       _tried.retainWhere(present.contains);
       _switched.removeWhere((k, _) => !present.contains(k));
+      _asked.removeWhere((k, _) => !present.contains(k));
       if (acc == null && phoneSeen == null) status('idle');
       return acc;
     } finally {
@@ -481,7 +496,8 @@ class _Device {
 
   /// The AOA handshake: protocol version, our identity strings, start. The
   /// phone drops off the bus and comes back as an accessory (18d1:2d0x).
-  bool _switch(_Dev d, String key, [int iProduct = 0]) {
+  /// [again]: the phone ignored the last request (locked).
+  bool _switch(_Dev d, String key, [int iProduct = 0, bool again = false]) {
     final hp = calloc<_Handle>();
     try {
       final r = lib.open(d, hp);
@@ -525,8 +541,8 @@ class _Device {
           status('error', '$who refused accessory mode (${lib.err(s)})');
           return false;
         }
-        _switched[key] = DateTime.now();
-        status('switching', who);
+        _switched[key] = _asked[key] = DateTime.now();
+        status(again ? 'locked' : 'switching', who);
         return true;
       } finally {
         lib.close(h);
