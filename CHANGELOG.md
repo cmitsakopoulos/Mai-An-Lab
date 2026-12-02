@@ -8,6 +8,8 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-03
+
 ### Added
 
 - **Live-link RPC and remote audit log (link protocol 2).** The Mac Companion
@@ -58,6 +60,31 @@ engine, which ship together under one version. The format follows
   `assistant.set_tts`), streaming live tool-call checklists, token drafts,
   clickable option chips, and synced conversation history without exposing API
   keys.
+- **Auto-Play, Start Radio and the queue roadmap on the Mac.** The
+  mini-player gains ±10 s seek, the Dynamism badge, an Auto-Play switch and
+  **Start Radio** from any track. A **Queue Roadmap** shows where Auto-Play
+  is heading next, cluster by cluster, as the phone plans it.
+- **A richer Library on the Mac.** Genre, year, date added and bitrate
+  columns, filters and sorting; **Pull to Mac** copies chosen tracks from the
+  phone to this Mac; playlists support multi-select.
+- **Search that starts somewhere.** Before you type, Search shows recent
+  searches, new releases from your artists, your most played tracks, artists
+  and genres, and library counts. Results can be sorted, filtered, narrowed
+  to what you don't own yet and downloaded in batches. Online results play a
+  30-second preview on the Mac without touching the phone's queue.
+- **Soulseek power controls.** Stay online, the wishlist (with its hits),
+  share rescans, a files/folders view with format, bitrate, lossless and
+  free-slot filters, and cancelling or clearing uploads from Transfers.
+- **Phone upkeep from the Mac.** **Phone health** can back the phone up to
+  this Mac, start or cancel analysis on the Mac and switch automatic
+  analysis, clear the library index, the DSP features or the whole database,
+  and clear the artwork and preview caches. Every one asks the phone's own
+  confirmation. Away from home, the data-cost question for analysis is asked
+  on the Mac.
+- **Every phone setting, including config.toml.** Settings → Phone adds the
+  haptic intensity pickers, AI **Test connection** and **Load Gemini
+  models**, the Jarvis personality presets, and a raw `config.toml` editor
+  that warns before the phone would ignore an invalid file.
 
 ### Changed
 
@@ -67,6 +94,12 @@ engine, which ship together under one version. The format follows
   forms, and a multiplexed RPC/state event stream. Confirmation dialogs for
   phone actions now fetch their copy from the phone via `ui.confirms` RPC so
   both devices use identical wording.
+- **A tidier Companion.** The sidebar is grouped into Listen, Curate & Sound
+  and Device & Sync; the mini-player docks to the bottom of the window; form
+  controls are dark throughout; typing is no longer interrupted by live
+  updates on Audio & DSP and Metadata. Library can delete tracks and clear
+  filters, Metadata can separate aliases and dismiss AI reviews, and
+  Transfers can cancel the current download and lists Soulseek uploads.
 
 ## [3.1.0] - 2026-12-02
 

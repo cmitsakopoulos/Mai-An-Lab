@@ -9,5 +9,5 @@
 /// unreleased milestones.
 ///
 /// The build number is the Android versionCode: it only ever goes up.
-const String kAppVersion = '3.1.0';
-const int kAppBuildNumber = 6;
+const String kAppVersion = '3.2.0';
+const int kAppBuildNumber = 7;
