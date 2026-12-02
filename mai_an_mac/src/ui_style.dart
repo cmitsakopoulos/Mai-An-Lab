@@ -618,5 +618,39 @@ button.pill .clr svg{width:12px;height:12px}
 .ws-idx{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;flex:none;font-size:11px;font-weight:700;
   background:var(--card3);color:var(--ink)}
 .ws-idx.seed{background:var(--accent);color:var(--accent-ink)}
+
+/* Phase B9: Jarvis assistant chat */
+.jarvis-shell{display:flex;flex-direction:column;height:calc(100vh - 210px);min-height:420px;padding:0;overflow:hidden}
+.jarvis-thread{flex:1;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:12px}
+.jarvis-empty{margin:auto;text-align:center;max-width:460px;padding:20px 12px}
+.jarvis-orb{width:56px;height:56px;border-radius:50%;margin:0 auto 12px;display:grid;place-items:center;font-size:24px;
+  background:var(--accent-soft);color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 45%,transparent)}
+.jarvis-prompts{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:14px}
+.jarvis-row{display:flex}
+.jarvis-row.user{justify-content:flex-end}
+.jarvis-row.bot{justify-content:flex-start}
+.jarvis-bubble{max-width:min(78%,680px);padding:11px 14px;border-radius:14px;border:1px solid var(--line);background:var(--card2);font-size:13.5px;line-height:1.5}
+.jarvis-row.user .jarvis-bubble{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+.jarvis-bubble.live{border-style:dashed}
+.jarvis-text p{margin:0 0 6px}
+.jarvis-text p:last-child{margin-bottom:0}
+.jarvis-text code{background:var(--card3);padding:1px 5px;border-radius:5px;font-size:12px}
+.jarvis-text a{color:var(--accent);text-decoration:underline}
+.jarvis-md-list{margin:4px 0 6px 18px;padding:0}
+.jarvis-gap{height:6px}
+.jarvis-trail{margin-bottom:8px;font-size:12px;color:var(--mute)}
+.jarvis-trail summary{cursor:pointer;user-select:none}
+.jarvis-trail ul,.jarvis-live-steps{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:12px}
+.jarvis-trail li,.jarvis-live-steps li{display:flex;align-items:baseline;gap:6px}
+.jarvis-trail li.ok .t-mark,.jarvis-live-steps li.done .t-mark{color:var(--ok)}
+.jarvis-trail li.fail .t-mark,.jarvis-live-steps li.failed .t-mark{color:var(--bad)}
+.jarvis-live-steps li.running .t-mark{color:var(--accent)}
+.jarvis-opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.jarvis-acts{display:flex;justify-content:flex-end;margin-top:4px}
+.jarvis-composer{border-top:1px solid var(--line);padding:12px 14px;background:var(--card);display:flex;flex-direction:column;gap:8px}
+.jarvis-composer textarea{width:100%;resize:none;border:1px solid var(--line);background:var(--card2);color:var(--ink);
+  border-radius:10px;padding:10px 12px;font:inherit;font-size:13.5px;line-height:1.45;outline:none}
+.jarvis-composer textarea:focus{border-color:var(--accent)}
+.jarvis-comp-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 ''';

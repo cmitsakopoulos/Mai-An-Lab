@@ -30,6 +30,7 @@ const uiHtml = r'''<!doctype html>
       <a href="#metadata" data-page="metadata"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg><span class="l">Metadata</span><span class="count" id="cMetadata"></span></a>
       <a href="#playlists" data-page="playlists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h12M3 18h8"/><path d="M19 15V6l3 1.5"/><circle cx="17" cy="17" r="2.5"/></svg><span class="l">Playlists</span><span class="count" id="cPlaylists"></span></a>
       <a href="#stations" data-page="stations"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="17" cy="17" r="2"/><path d="M8.2 16.5 15.8 7.6M8.5 17.8l6.5-.5"/></svg><span class="l">Stations</span><span class="count" id="cStations"></span></a>
+      <a href="#jarvis" data-page="jarvis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M5 19h4M17 17l1 2.5L20.5 20.5 18 21.5 17 24"/></svg><span class="l">Jarvis</span><span class="count" id="cJarvis"></span></a>
       <a href="#audio" data-page="audio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Audio &amp; DSP</span><span class="count" id="cAudio"></span></a>
       <a href="#transfers" data-page="transfers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M3 8l4-4 4 4"/><path d="M17 20V4M13 16l4 4 4-4"/></svg><span class="l">Transfers</span><span class="count" id="cTransfers"></span></a>
       <a href="#phone" data-page="phone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/></svg><span class="l">Phone health</span><span class="count" id="cPhone"></span></a>
@@ -184,6 +185,32 @@ const uiHtml = r'''<!doctype html>
       <button class="primary" id="stRun">Walk</button>
     </div>
     <div id="stBody"></div>
+  </section>
+
+  <!-- ── Jarvis Assistant (Phase B9) ── -->
+  <section class="page" data-page="jarvis" hidden>
+    <div class="page-head">
+      <div><h1>Jarvis</h1><p>Your phone's music assistant — playback, library queries, research, and curation streamed live.</p></div>
+      <div class="right row" style="gap:8px;flex-wrap:wrap">
+        <span class="pill" id="jarvisBadge">Connecting…</span>
+        <button class="pill" id="jarvisTts" title="Toggle voice replies on the phone">Phone voice</button>
+        <button class="ghost" id="jarvisClear" title="Clear conversation history">Clear</button>
+        <button class="ghost" id="jarvisCfgBtn" title="Configure AI provider in Phone Settings">AI settings</button>
+      </div>
+    </div>
+    <div id="jarvisOffline" hidden></div>
+    <div id="jarvisMain" class="jarvis-shell card">
+      <div id="jarvisThread" class="jarvis-thread" aria-live="polite"></div>
+      <form id="jarvisForm" class="jarvis-composer">
+        <textarea id="jarvisInput" rows="1" placeholder="Ask Jarvis to play, queue, search, or inspect your library…"></textarea>
+        <div class="jarvis-comp-foot">
+          <label class="row small mute" style="gap:6px;cursor:pointer"><input type="checkbox" id="jarvisSpeakChk">Speak reply on phone</label>
+          <span class="grow"></span>
+          <span class="tiny mute">Enter to send · Shift+Enter for newline</span>
+          <button type="submit" class="primary" id="jarvisSend">Send</button>
+        </div>
+      </form>
+    </div>
   </section>
 
   <!-- ── Audio & DSP (Phase B4) ── -->

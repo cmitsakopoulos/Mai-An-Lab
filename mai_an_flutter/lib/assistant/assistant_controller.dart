@@ -236,8 +236,12 @@ class AssistantController extends ChangeNotifier {
   }
 
   /// `AssistantView._toggle_tts`.
-  void toggleTts() {
-    _ttsEnabled = !_ttsEnabled;
+  void toggleTts() => setTtsEnabled(!_ttsEnabled);
+
+  /// Sets whether Jarvis speaks replies aloud on the phone.
+  void setTtsEnabled(bool enabled) {
+    if (_ttsEnabled == enabled) return;
+    _ttsEnabled = enabled;
     if (!_ttsEnabled) _stopSpeak();
     _notify();
   }
@@ -341,7 +345,11 @@ class AssistantController extends ChangeNotifier {
   }
 
   /// `AssistantView._handle_user_text`.
-  Future<void> sendUserText(String rawText) async {
+  ///
+  /// Pass `speak: false` when triggered from a remote surface (e.g. the Mac
+  /// Companion) so text chats don't unexpectedly speak out of the phone
+  /// speaker unless requested.
+  Future<void> sendUserText(String rawText, {bool speak = true}) async {
     final text = pyStrip(rawText);
     if (text.isEmpty || _disposed) return;
 
@@ -433,7 +441,7 @@ class AssistantController extends ChangeNotifier {
     await _appendBubble(
       'assistant',
       response.displayed,
-      speak: response.success && response.spoken.isNotEmpty,
+      speak: speak && response.success && response.spoken.isNotEmpty,
       speakText: response.spoken,
       entities: hasEntities ? entities : null,
       intent: intent,

@@ -13,6 +13,7 @@ import {renderLibrary, setFilter, paintNowRow, libPlayFrom, initLibrary} from '/
 import {renderMetadata, openTrackTagEditor, initMetadata} from '/js/pages/metadata.js';
 import {renderPlaylists, addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
 import {renderStations, seedStation, initStations} from '/js/pages/stations.js';
+import {renderAssistant, leaveAssistant, initAssistant} from '/js/pages/assistant.js';
 import {renderSearch, leaveSearch, initSearch} from '/js/pages/search.js';
 import {renderAudio, leaveAudio, initAudio} from '/js/pages/audio.js';
 import {renderTransfers, leaveTransfers, handleFiles, initTransfers} from '/js/pages/transfers.js';
@@ -30,6 +31,7 @@ const PAGES = {
   metadata: renderMetadata,
   playlists: renderPlaylists,
   stations: renderStations,
+  jarvis: renderAssistant,
   audio: renderAudio,
   transfers: renderTransfers,
   phone: renderPhone,
@@ -37,7 +39,7 @@ const PAGES = {
   settings: renderSettings,
 };
 
-const ALIAS = {music: 'transfers', app: 'updates', reports: 'home', dsp: 'audio', eq: 'audio', tags: 'metadata', soulseek: 'search', walk: 'stations'};
+const ALIAS = {music: 'transfers', app: 'updates', reports: 'home', dsp: 'audio', eq: 'audio', tags: 'metadata', soulseek: 'search', walk: 'stations', assistant: 'jarvis', ai: 'jarvis'};
 
 let wasLiveUp = false;
 
@@ -90,6 +92,7 @@ function showPage(p) {
   const prev = document.body.dataset.page;
   if (prev === 'audio' && p !== 'audio') leaveAudio();
   if (prev === 'search' && p !== 'search') leaveSearch();
+  if (prev === 'jarvis' && p !== 'jarvis') leaveAssistant();
   if (prev === 'transfers' && p !== 'transfers') leaveTransfers();
   for (const sec of document.querySelectorAll('section.page')) sec.hidden = sec.dataset.page !== p;
   for (const a of $('menu').children) a.classList.toggle('on', a.dataset.page === p);
@@ -129,6 +132,7 @@ initSearch();
 initMetadata();
 initPlaylists();
 initStations();
+initAssistant();
 initAudio();
 initTransfers();
 initUpdates();

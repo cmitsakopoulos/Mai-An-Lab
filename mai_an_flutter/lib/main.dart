@@ -55,6 +55,7 @@ import 'sources/streamrip_api.dart' show buildSourceClient;
 import 'sources/streamrip_search.dart';
 import 'sync/app_sync_host.dart';
 import 'sync/app_update.dart';
+import 'sync/assistant_rpc.dart';
 import 'sync/p2p_link.dart';
 import 'sync/remote_link.dart';
 import 'sync/problem_reports.dart';
@@ -387,6 +388,10 @@ Future<void> main() async {
   ).registerRpc(sync.rpc);
   RemoteUpkeepService(
     library: library,
+  ).registerRpc(sync.rpc);
+  RemoteAssistantService(
+    assistant: assistant,
+    loadConfig: () => settings.config.assistant,
   ).registerRpc(sync.rpc);
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,

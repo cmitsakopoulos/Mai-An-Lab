@@ -52,6 +52,12 @@ engine, which ship together under one version. The format follows
   `library.missing` / `library.remove_missing`, `library.duplicates` /
   `library.delete_tracks`, streamed cancellable `library.analyse`, and
   `library.rebuild_graph`) behind the phone's confirmation copy.
+- **Jarvis assistant from the Mac.** A new **Jarvis** page connects to the
+  phone's `AssistantController` over RPC (`assistant.state`, streamed
+  `assistant.send`, live `assistant.subscribe`, `assistant.clear`, and
+  `assistant.set_tts`), streaming live tool-call checklists, token drafts,
+  clickable option chips, and synced conversation history without exposing API
+  keys.
 
 ### Changed
 

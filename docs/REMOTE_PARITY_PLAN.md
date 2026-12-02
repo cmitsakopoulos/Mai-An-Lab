@@ -590,6 +590,16 @@ conversational, and the phone's screen may stay the better place for it.
     rescan, missing-files review sheet, duplicates cleanup sheet, on-phone
     analysis / rebuild with cancel, and similarity graph rebuild, all using
     phone-sourced confirmation dialogs.
+- **B9 done.** Jarvis assistant over RPC:
+  - Phone (`mai_an_flutter/lib/sync/assistant_rpc.dart`, `assistant_controller.dart`,
+    wired in `main.dart`): `RemoteAssistantService` exposes `assistant.state`,
+    streamed `assistant.send` (live `LiveTurn` tool steps + token drafts, quiet
+    TTS by default unless `speak: true`), long-lived `assistant.subscribe`,
+    `assistant.clear`, and `assistant.set_tts` without exposing API keys.
+  - Mac (`mai_an_mac/src/ui/page_assistant.dart`, `ui_page.dart`, `ui/app.dart`):
+    new **Jarvis** page with live synced thread, streamed tool checklist &
+    drafts, safe DOM markdown formatting, quick prompt chips, clickable option
+    chips, clear history, and phone voice-reply toggle.
 
 ## Decisions (2026-12-02)
 
