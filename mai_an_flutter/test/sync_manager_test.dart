@@ -180,6 +180,31 @@ void main() {
       });
     });
 
+    test('plugging the cable in moves a Wi-Fi (or remote) session onto it',
+        () {
+      fakeAsync((async) {
+        final cable = ValueNotifier<int?>(null);
+        pair();
+        mac.also.add(('127.0.0.1', 41234));
+        final m = make(async, cable: cable)..start();
+        async.flushMicrotasks();
+        expect((m.client!.host, m.client!.port), (mac.host, 8945));
+        cable.value = 41234;
+        async.flushMicrotasks();
+        expect(m.isConnected, isTrue);
+        expect((m.client!.host, m.client!.port), ('127.0.0.1', 41234));
+        // The Wi-Fi address stays saved for when the cable is pulled.
+        expect(host.prefs['companion_paired_host'], mac.host);
+        cable.value = null;
+        async.flushMicrotasks();
+        expect(m.lastError, 'USB cable unplugged');
+        async.elapse(const Duration(seconds: 6));
+        expect((m.client?.host, m.client?.port), (mac.host, 8945));
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
     test('plugging the cable in wakes a sync gone idle', () {
       fakeAsync((async) {
         final cable = ValueNotifier<int?>(null);

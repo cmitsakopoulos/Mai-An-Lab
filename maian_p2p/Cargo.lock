@@ -1511,6 +1511,7 @@ name = "maian_p2p"
 version = "0.1.0"
 dependencies = [
  "iroh",
+ "jni 0.21.1",
  "qrcode",
  "rqrr",
  "serde_json",

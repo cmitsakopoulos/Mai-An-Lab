@@ -962,8 +962,9 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// The cable was plugged in (the Mac answered over it) or pulled out.
   /// Plugging in is a user act: it wakes a sleeping sync and connects at
-  /// once. Pulling out drops a session that ran over it, and the probe
-  /// loop falls back to Wi-Fi.
+  /// once, moving a session that runs over Wi-Fi or the remote link onto
+  /// the cable (faster, and free). Pulling out drops a session that ran
+  /// over it, and the probe loop falls back to Wi-Fi.
   void _cableChanged() {
     final p = _cablePort?.value, was = _cableWas;
     _cableWas = p;
@@ -982,8 +983,12 @@ class CompanionSyncManager extends ChangeNotifier {
     touch();
     if (isAsleep) {
       unawaited(start());
-    } else if (!isConnected) {
-      unawaited(probeOnce());
+    } else if (_attending) {
+      // Waits for a probe in flight rather than being dropped by it: that
+      // probe may be connecting over the relay right now.
+      unawaited(
+        handleDiscoveredServer({'ip': '127.0.0.1', 'port': p}, wait: true),
+      );
     }
   }
 
@@ -1025,12 +1030,14 @@ class CompanionSyncManager extends ChangeNotifier {
   Future<void> handleDiscoveredServer(
     Map<String, Object?> server, {
     bool interactive = false,
+    bool wait = false,
   }) async {
     final h = server['ip'] as String?;
     final p = _toPort(server['port']);
     if (h == null || h.isEmpty) return;
-    // A beacon and a probe raced; one attempt is enough.
-    if (_connectLock.locked && !interactive) return;
+    // A beacon and a probe raced; one attempt is enough. [wait]: this one
+    // matters (the cable), so it queues behind the other.
+    if (_connectLock.locked && !interactive && !wait) return;
     final info = await _connectLock.run<Map<String, Object?>?>(() async {
       final c0 = client;
       if (isConnected && c0 != null && c0.host == h && c0.port == p) {

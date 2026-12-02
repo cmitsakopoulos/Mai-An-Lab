@@ -40,7 +40,10 @@ class FakeMac {
   /// Tracks the Mac can't analyse (counted as failed).
   final offloadFails = <String>{};
 
-  bool reachable(String h, int p) => up && h == host && p == port;
+  /// Other addresses the same Mac answers on (the cable while on Wi-Fi).
+  final also = <(String, int)>{};
+  bool reachable(String h, int p) =>
+      up && ((h == host && p == port) || also.contains((h, p)));
 }
 
 class FakeCompanionClient extends CompanionClient {

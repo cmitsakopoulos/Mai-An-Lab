@@ -1,15 +1,17 @@
 //! maian_p2p: the phone ↔ Mac link over iroh, for Dart through `dart:ffi`.
 //!
 //! The C surface is nine calls. Every string crosses as UTF-8 JSON; every
-//! string this library returns is freed with `maian_p2p_free`.
+//! string this library returns is freed with `maian_p2p_free`. A panic
+//! inside a call comes back as `{"error"}` (or -2), never as a crash.
 //!
 //! ```c
 //! char* maian_p2p_keygen(void);                 // {"secret": hex, "id": str}
 //! char* maian_p2p_start(const char* config);    // {"handle": n, "id", "local"} | {"error"}
 //! char* maian_p2p_status(int64_t handle);       // see Tunnel::status | {"error"}
 //! char* maian_p2p_set(int64_t handle, const char* gate); // {"ok": true} | {"error"}
-//! int32_t maian_p2p_stop(int64_t handle);       // 0, or -1 for an unknown handle
+//! int32_t maian_p2p_stop(int64_t handle);       // 0, -1 for an unknown handle
 //! int32_t maian_p2p_stop_all(void);             // how many were running
+//!                                               // (both -2 if they failed)
 //! char* maian_p2p_qr_svg(const char* text);     // {"svg"} | {"error"}
 //! char* maian_p2p_qr_scan(const uint8_t* luma, int32_t w, int32_t h, int32_t stride);
 //!                                               // {"text"} | {}
@@ -23,6 +25,8 @@
 //! a gate alone. Either side may add `"relay": "https://…"`, a self-hosted
 //! iroh-relay used instead of n0's (both sides must name the same one).
 
+#[cfg(target_os = "android")]
+mod android;
 pub mod qr;
 pub mod tunnel;
 
@@ -30,9 +34,10 @@ use std::{
     collections::HashMap,
     ffi::{CStr, CString, c_char},
     net::SocketAddr,
+    panic::{AssertUnwindSafe, catch_unwind},
     str::FromStr,
     sync::{
-        Mutex, OnceLock,
+        Mutex, MutexGuard, OnceLock,
         atomic::{AtomicI64, Ordering},
     },
 };
@@ -41,9 +46,46 @@ use iroh::{EndpointId, RelayUrl, SecretKey};
 use serde_json::{Value, json};
 use tunnel::{Gate, Role, Tunnel};
 
+#[cfg(target_os = "android")]
+#[link(name = "log")]
+unsafe extern "C" {
+    fn __android_log_write(prio: i32, tag: *const c_char, text: *const c_char) -> i32;
+}
+
+/// Writes to logcat (tag `maian-p2p`) on Android; nothing elsewhere.
+#[allow(unused_variables)]
+fn log(prio: i32, text: &str) {
+    #[cfg(target_os = "android")]
+    {
+        let msg = CString::new(text.replace('\0', " ")).unwrap_or_default();
+        unsafe { __android_log_write(prio, c"maian-p2p".as_ptr(), msg.as_ptr()) };
+    }
+}
+
+/// On Android a panic's message goes to stderr, which nobody reads: send it
+/// to logcat (tag `maian-p2p`) before the process aborts.
+fn log_panics() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let t = std::thread::current();
+            // 6 = ANDROID_LOG_ERROR.
+            log(6, &format!("panic on {}: {info}", t.name().unwrap_or("?")));
+            prev(info);
+        }));
+    });
+}
+
 fn runtime() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    log_panics();
     RT.get_or_init(|| {
+        #[cfg(target_os = "android")]
+        if let Err(e) = android::install() {
+            // 5 = ANDROID_LOG_WARN.
+            log(5, &format!("no Android context, iroh uses public DNS: {e}"));
+        }
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("maian-p2p")
@@ -53,9 +95,32 @@ fn runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
-fn tunnels() -> &'static Mutex<HashMap<i64, Tunnel>> {
+/// The running tunnels. A panic while the lock was held doesn't poison it
+/// for good: the map itself is always consistent.
+fn tunnels() -> MutexGuard<'static, HashMap<i64, Tunnel>> {
     static T: OnceLock<Mutex<HashMap<i64, Tunnel>>> = OnceLock::new();
-    T.get_or_init(Default::default)
+    log_panics();
+    T.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown".into())
+}
+
+/// Runs an FFI call; a panic becomes `{"error"}` instead of unwinding into
+/// Dart (which would abort the app).
+fn guard(f: impl FnOnce() -> *mut c_char) -> *mut c_char {
+    log_panics();
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|p| err(format!("maian_p2p failed: {}", panic_text(&*p))))
+}
+
+/// [guard] for the calls that return a number: [failed] on a panic.
+fn guard_i32(failed: i32, f: impl FnOnce() -> i32) -> i32 {
+    log_panics();
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(failed)
 }
 
 static NEXT: AtomicI64 = AtomicI64::new(1);
@@ -155,111 +220,126 @@ unsafe fn arg<'a>(p: *const c_char) -> Result<&'a str, String> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn maian_p2p_keygen() -> *mut c_char {
-    let k = SecretKey::generate();
-    out(json!({ "secret": hex(&k.to_bytes()), "id": k.public().to_string() }))
+    guard(|| {
+        let k = SecretKey::generate();
+        out(json!({ "secret": hex(&k.to_bytes()), "id": k.public().to_string() }))
+    })
 }
 
 /// # Safety
 /// `config` is a NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn maian_p2p_start(config: *const c_char) -> *mut c_char {
-    let r = (|| {
-        let v: Value = serde_json::from_str(unsafe { arg(config) }?).map_err(|e| e.to_string())?;
-        let (secret, role, relay) = parse_config(&v)?;
-        let t = runtime().block_on(Tunnel::start(secret, role, relay))?;
-        let reply = json!({
-            "id": t.id().to_string(),
-            "local": t.local.map(|a| a.to_string()),
-        });
-        let h = NEXT.fetch_add(1, Ordering::Relaxed);
-        tunnels().lock().unwrap().insert(h, t);
-        let mut reply = reply;
-        reply["handle"] = json!(h);
-        Ok::<_, String>(reply)
-    })();
-    match r {
-        Ok(v) => out(v),
-        Err(e) => err(e),
-    }
+    guard(|| {
+        let r = (|| {
+            let v: Value = serde_json::from_str(unsafe { arg(config) }?).map_err(|e| e.to_string())?;
+            let (secret, role, relay) = parse_config(&v)?;
+            let t = runtime().block_on(Tunnel::start(secret, role, relay))?;
+            let mut reply = json!({
+                "id": t.id().to_string(),
+                "local": t.local.map(|a| a.to_string()),
+            });
+            let h = NEXT.fetch_add(1, Ordering::Relaxed);
+            tunnels().insert(h, t);
+            reply["handle"] = json!(h);
+            Ok::<_, String>(reply)
+        })();
+        match r {
+            Ok(v) => out(v),
+            Err(e) => err(e),
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn maian_p2p_status(handle: i64) -> *mut c_char {
-    let _rt = runtime().enter();
-    match tunnels().lock().unwrap().get(&handle) {
-        Some(t) => out(t.status()),
-        None => err("unknown handle"),
-    }
+    guard(|| {
+        let _rt = runtime().enter();
+        match tunnels().get(&handle) {
+            Some(t) => out(t.status()),
+            None => err("unknown handle"),
+        }
+    })
 }
 
 /// # Safety
 /// `gate` is a NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn maian_p2p_set(handle: i64, gate: *const c_char) -> *mut c_char {
-    let r = (|| {
-        let v: Value = serde_json::from_str(unsafe { arg(gate) }?).map_err(|e| e.to_string())?;
-        let g = parse_gate(&v)?;
-        let _rt = runtime().enter();
-        match tunnels().lock().unwrap().get(&handle) {
-            Some(t) => t.set(g),
-            None => Err("unknown handle".into()),
+    guard(|| {
+        let r = (|| {
+            let v: Value = serde_json::from_str(unsafe { arg(gate) }?).map_err(|e| e.to_string())?;
+            let g = parse_gate(&v)?;
+            let _rt = runtime().enter();
+            match tunnels().get(&handle) {
+                Some(t) => t.set(g),
+                None => Err("unknown handle".into()),
+            }
+        })();
+        match r {
+            Ok(()) => out(json!({ "ok": true })),
+            Err(e) => err(e),
         }
-    })();
-    match r {
-        Ok(()) => out(json!({ "ok": true })),
-        Err(e) => err(e),
-    }
+    })
 }
 
 /// # Safety
 /// `text` is a NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn maian_p2p_qr_svg(text: *const c_char) -> *mut c_char {
-    match unsafe { arg(text) }.and_then(qr::svg) {
+    guard(|| match unsafe { arg(text) }.and_then(qr::svg) {
         Ok(svg) => out(json!({ "svg": svg })),
         Err(e) => err(e),
-    }
+    })
 }
 
 /// # Safety
 /// `luma` points to at least `stride * (h - 1) + w` readable bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn maian_p2p_qr_scan(luma: *const u8, w: i32, h: i32, stride: i32) -> *mut c_char {
-    if luma.is_null() || w <= 0 || h <= 0 || stride < w {
-        return out(json!({}));
-    }
-    let (w, h, stride) = (w as usize, h as usize, stride as usize);
-    let data = unsafe { std::slice::from_raw_parts(luma, stride * (h - 1) + w) };
-    match qr::scan(data, w, h, stride) {
-        Some(t) => out(json!({ "text": t })),
-        None => out(json!({})),
-    }
+    guard(|| {
+        if luma.is_null() || w <= 0 || h <= 0 || stride < w {
+            return out(json!({}));
+        }
+        let (w, h, stride) = (w as usize, h as usize, stride as usize);
+        let data = unsafe { std::slice::from_raw_parts(luma, stride * (h - 1) + w) };
+        match qr::scan(data, w, h, stride) {
+            Some(t) => out(json!({ "text": t })),
+            None => out(json!({})),
+        }
+    })
 }
 
+/// 0, -1 for an unknown handle, -2 if stopping failed.
 #[unsafe(no_mangle)]
 pub extern "C" fn maian_p2p_stop(handle: i64) -> i32 {
-    let t = tunnels().lock().unwrap().remove(&handle);
-    match t {
-        Some(t) => {
-            runtime().block_on(t.stop());
-            0
+    guard_i32(-2, || {
+        let t = tunnels().remove(&handle);
+        match t {
+            Some(t) => {
+                runtime().block_on(t.stop());
+                0
+            }
+            None => -1,
         }
-        None => -1,
-    }
+    })
 }
 
 /// Stops every tunnel in this process. A new Dart engine calls it first: on
 /// Android the engine can be destroyed and started again while the process
 /// (and this library) lives on, and a tunnel left behind by the old one
-/// would hold the same key and fight the new one at the relay.
+/// would hold the same key and fight the new one at the relay. -2 if
+/// stopping failed.
 #[unsafe(no_mangle)]
 pub extern "C" fn maian_p2p_stop_all() -> i32 {
-    let all: Vec<Tunnel> = tunnels().lock().unwrap().drain().map(|(_, t)| t).collect();
-    let n = all.len() as i32;
-    for t in all {
-        runtime().block_on(t.stop());
-    }
-    n
+    guard_i32(-2, || {
+        let all: Vec<Tunnel> = tunnels().drain().map(|(_, t)| t).collect();
+        let n = all.len() as i32;
+        for t in all {
+            runtime().block_on(t.stop());
+        }
+        n
+    })
 }
 
 /// # Safety
