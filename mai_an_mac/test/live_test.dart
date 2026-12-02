@@ -29,15 +29,21 @@ Future<String> pair() async {
   }
 }
 
-/// A phone's socket, with its frames collected.
+/// A phone's socket, with its frames collected. `watch` frames (is a page
+/// open?) are kept apart, in [watches], so tests of the rest skip them.
 class Phone {
   Phone._(this.ws) {
-    ws.listen(
-      (d) => _frames.add(jsonDecode(d as String) as Map<String, Object?>),
-      onDone: () => closed.complete(ws.closeCode),
-    );
+    ws.listen((d) {
+      final f = jsonDecode(d as String) as Map<String, Object?>;
+      if (f['t'] == 'watch') {
+        watches.add(f['on'] == true);
+      } else {
+        _frames.add(f);
+      }
+    }, onDone: () => closed.complete(ws.closeCode));
   }
   final WebSocket ws;
+  final watches = <bool>[];
   final _frames = StreamController<Map<String, Object?>>();
   late final frames = StreamIterator(_frames.stream);
   final closed = Completer<int?>();
@@ -258,6 +264,28 @@ void main() {
       'art': art,
       'at': 0,
     };
+
+    test('the phone hears whether a page is open', () async {
+      srv.unwatchDelay = const Duration(milliseconds: 100);
+      final token = await pair();
+      final p = await Phone.connect(token);
+      await p.next(); // hello
+      await until(() => p.watches.isNotEmpty);
+      expect(p.watches, [false], reason: 'no page open yet');
+      final c = HttpClient();
+      final req = await c.getUrl(Uri.parse('$ubase/api/events'));
+      final resp = await req.close();
+      final sub = resp.listen((_) {});
+      await until(() => p.watches.length == 2);
+      expect(p.watches.last, isTrue);
+      expect(srv.live.watched, isTrue);
+      // The page goes: told after the delay, not at once.
+      await sub.cancel();
+      c.close(force: true);
+      await until(() => p.watches.length == 3);
+      expect(p.watches.last, isFalse);
+      await p.ws.close();
+    });
 
     test('the frame shows on the page; gone with the link', () async {
       final token = await pair();

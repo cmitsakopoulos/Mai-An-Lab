@@ -152,6 +152,28 @@ void main() {
     expect(sent, isEmpty);
   });
 
+  test('no page open on the Mac: no ticks; changes still go', () async {
+    share.attach(sent.add);
+    share.watched = false;
+    sent.clear();
+    await settle(450);
+    expect(sent, isEmpty, reason: 'nobody is looking at the position');
+    p
+      ..playing = false
+      ..changed();
+    await settle(60);
+    expect(sent.single['playing'], false);
+    sent.clear();
+    // A page opens: the position goes at once.
+    share.watched = true;
+    expect(sent.single['t'], 'now');
+    // A new link starts watched (an older Mac never says).
+    share
+      ..watched = false
+      ..attach(sent.add);
+    expect(share.watched, isTrue);
+  });
+
   test('nothing loaded: a frame without a path', () async {
     p.nowPlaying = null;
     share.attach(sent.add);

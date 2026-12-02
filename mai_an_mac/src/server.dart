@@ -360,6 +360,32 @@ class CompanionServer {
   /// The phone's live link (v3): pokes it the moment something is waiting.
   late final LiveLink live;
 
+  int _pages = 0;
+  Timer? _unwatch;
+
+  /// A Companion page opened its event stream ([pageClosed] when it ends).
+  /// The phone is told whether any page is open; closing waits a few
+  /// seconds, so a reload doesn't flap.
+  void pageOpened() {
+    _pages++;
+    _unwatch?.cancel();
+    _unwatch = null;
+    live.watched = true;
+  }
+
+  void pageClosed() {
+    if (_pages > 0) _pages--;
+    if (_pages > 0) return;
+    _unwatch?.cancel();
+    _unwatch = Timer(unwatchDelay, () {
+      _unwatch = null;
+      if (_pages == 0) live.watched = false;
+    });
+  }
+
+  /// How long after the last page closes the phone is told.
+  Duration unwatchDelay = const Duration(seconds: 10);
+
   /// The phone's health reports, their history and the connection sessions.
   late final PhoneHealth health;
 
@@ -571,6 +597,7 @@ class CompanionServer {
 
   Future<void> stop() async {
     _tick?.cancel();
+    _unwatch?.cancel();
     updates.stop();
     builder.dispose();
     await _unlisten();

@@ -8,7 +8,8 @@ import 'dart:io';
 /// the REST endpoints it already uses.
 ///
 /// Frames are JSON text, `{"t": <type>, ...}`.
-///   Mac → phone: hello {v}, poke {what}, cmd {id, op, ...}, pong
+///   Mac → phone: hello {v}, poke {what}, cmd {id, op, ...}, pong,
+///                watch {on} (a Companion page is open, or none is)
 ///   phone → Mac: hello {v, device}, now {...}, queue {...}, ack {id, ok},
 ///                ping
 class LiveLink {
@@ -34,6 +35,20 @@ class LiveLink {
 
   final _peers = <String, LivePeer>{};
 
+  /// Whether a Companion page is open. Without one the phone rests its
+  /// now-playing ticks (plan A4, quiet while reachable); it sends changes
+  /// still, and the position at once when a page opens. Older phones
+  /// ignore the frame.
+  bool get watched => _watched;
+  bool _watched = false;
+  set watched(bool v) {
+    if (v == _watched) return;
+    _watched = v;
+    for (final p in _peers.values) {
+      p.send({'t': 'watch', 'on': v});
+    }
+  }
+
   Iterable<LivePeer> get peers => _peers.values;
   bool get up => _peers.isNotEmpty;
 
@@ -52,6 +67,7 @@ class LiveLink {
       log?.call('Live link up with $device');
     }
     peer.send({'t': 'hello', 'v': version});
+    peer.send({'t': 'watch', 'on': _watched});
     onChange?.call();
     ws.listen(
       (data) => _frame(peer, data),

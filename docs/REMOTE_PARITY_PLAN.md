@@ -414,6 +414,33 @@ conversational, and the phone's screen may stay the better place for it.
     Keychain would add little for a key the companion must read
     unattended.
 
+- **A4 built, awaiting the Pixel check.**
+  - `ReachableService` (foreground, type connectedDevice, no wake lock)
+    keeps the app's Flutter engine alive, and starts it with no screen
+    when the "Mai An Remote" tile is tapped with the app closed (through
+    audio_service's cached engine; again if Android destroys it). The
+    app's method channels moved to `AppChannels.kt` so a screenless
+    engine can still unseal the key. A tile tap that Android won't let
+    start a foreground service falls back to an invisible activity.
+  - A restarted engine first calls `maian_p2p_stop_all`: a tunnel left
+    by the previous engine would hold the same key.
+  - Auto-off in Kotlin (`Reachable.kt`): timer (inexact alarm, so up to a
+    few minutes late in Doze), Battery Saver turning on, battery falling
+    under the floor. A Saver or low battery already present when turned
+    on doesn't count.
+  - Quiet while Live: the Mac sends `watch {on}` on the live link when the
+    first page opens and 10 s after the last one closes; the phone rests
+    its 5 s position ticks meanwhile. No protocol bump (old phones ignore
+    the frame, old Macs never send it).
+  - Update offers poked while Live go to an "Update ready" notification;
+    its tap opens the prompt.
+  - Found and fixed on the way: the Mac's page event stream never
+    noticed a closed page (a flush to it never completed), so each closed
+    page left a stream running. It now owns the socket and sees it close.
+  - To measure on the Pixel: whether the tile may start the service
+    directly (Android 14+), drain per hour while Live with the screen off,
+    and whether the link survives Doze without a wake lock.
+
 ## Decisions (2026-12-02)
 
 - **D1 Relays:** both are supported. The default is n0's public relays, and a

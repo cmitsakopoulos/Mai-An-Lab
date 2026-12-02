@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/progress_notify.dart';
 import '../library/library_controller.dart';
 import '../player/queue_store.dart' show Prefs;
 import '../ui/tokens.dart';
@@ -122,10 +123,24 @@ class AppSyncHost implements SyncHost {
   void dismissTransferPrompt(TransferPrompt prompt) =>
       _dismiss(prompt, () => manager.transferPromptClosed(prompt));
 
-  /// A new build of this app on the Mac: offer it, unless the app is in
-  /// the background (the Companion & Sync card still shows it).
+  /// A new build of this app on the Mac: offer it. In the background
+  /// (Stay reachable brought the offer) a notification asks instead, and
+  /// tapping it opens this prompt ([CompanionSyncManager.showUpdate]).
   void showAppUpdatePrompt(AppUpdater updater) {
-    if (inBackground || _routes.containsKey(updater)) return;
+    if (inBackground) {
+      final what = updater.isEngine ? 'The Soulseek engine' : 'Mai An';
+      postAlert(
+        'app_update',
+        '$what update ready',
+        'Your Mac has a new build. Tap to install it.',
+        navigateTo: 'sync:update',
+        action: ('Install', 'sync:update'),
+        icon: 'sync',
+      );
+      return;
+    }
+    if (_routes.containsKey(updater)) return;
+    cancelAlert('app_update');
     _show(updater, AppUpdateDialog(updater: updater), () {});
   }
 

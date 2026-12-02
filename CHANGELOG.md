@@ -39,6 +39,10 @@ engine, which ship together under one version. The format follows
   turns itself off after an hour (or 30 min to 8 h, or never), when
   Battery Saver comes on, or when the battery falls below 15% (or 10–30%,
   or never). Off is the default, and nothing runs then.
+  A build the Mac offers while it's on arrives as an **Update ready**
+  notification with **Install**. To save battery, the phone stops sending
+  the now-playing position every few seconds while no Companion page is
+  open on the Mac, and sends it at once when one opens.
 
 - **Version check between the phone and the Mac.** Each side now tells the
   other which link protocol it speaks. If one is too old for the other,
@@ -49,6 +53,11 @@ engine, which ship together under one version. The format follows
   so they keep working with this release.
 
 ### Fixed
+
+- **The Mac no longer keeps serving pages that were closed.** Each
+  closed or reloaded Companion page left its live-update stream running
+  on the Mac, which kept building updates for nobody until the Companion
+  restarted. Now a closed page is noticed at once.
 
 - **An update whose install was cut short can be installed again.** If
   Android's install screen closed without an answer (for example, Play

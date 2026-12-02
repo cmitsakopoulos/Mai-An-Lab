@@ -506,6 +506,17 @@ class CompanionSyncManager extends ChangeNotifier {
     }
   }
 
+  /// The "Update ready" notification was tapped: prompt for the build
+  /// (the app's, else the engine's) if it's still waiting.
+  void showUpdate() {
+    for (final u in [?updater, ?updater?.engine]) {
+      if (u.state == AppUpdateState.available) {
+        u.onAvailable?.call(u);
+        return;
+      }
+    }
+  }
+
   bool get enabled => _enabled;
   bool get pinPromptOpen => _pinPrompt != null;
   bool get transferPromptOpen => _transferPrompt != null;
@@ -1343,6 +1354,10 @@ class CompanionSyncManager extends ChangeNotifier {
       case 'poke':
         touch();
         _poke('${f['what']}');
+      // Whether a Companion page is open on the Mac: without one, the
+      // now-playing ticks rest (A4, quiet while reachable).
+      case 'watch':
+        _nowShare?.watched = f['on'] != false;
       case 'cmd' when QueueShare.ops.contains(f['op']):
         touch();
         final q = _queueShare;
@@ -1399,7 +1414,11 @@ class CompanionSyncManager extends ChangeNotifier {
       if (what.contains('library') || what.contains('update')) {
         final info = await c.ping(timeout: const Duration(seconds: 3));
         if (info['authorized'] != true || !identical(client, c)) return;
-        if (what.contains('update') && !host.inBackground) _offer(c, info);
+        // In the background only while reachable: the offer then comes
+        // as a notification (AppSyncHost.showAppUpdatePrompt).
+        if (what.contains('update') && (!host.inBackground || _reachable)) {
+          _offer(c, info);
+        }
         if (what.contains('library') && c.linkBlocked == null) {
           await _shareWithMac(c, info);
         }
