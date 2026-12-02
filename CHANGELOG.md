@@ -30,6 +30,16 @@ engine, which ship together under one version. The format follows
   The phone's link key is now sealed by Android Keystore, and a copy of
   the app's data on another device can't pose as this phone.
 
+- **Stay reachable** (in progress, on `remote/phase-a`). A new Quick
+  Settings tile, **Mai An Remote**, keeps the remote link up with Mai An
+  closed, so the Mac's changes reach the phone at once. Tap it to turn it
+  on or off; long-press it for Companion & Sync, which has the same
+  switch. While it's on, a notification says whether the Mac is
+  connected and when it turns off, with **Turn off** and **+1 hour**. It
+  turns itself off after an hour (or 30 min to 8 h, or never), when
+  Battery Saver comes on, or when the battery falls below 15% (or 10–30%,
+  or never). Off is the default, and nothing runs then.
+
 - **Version check between the phone and the Mac.** Each side now tells the
   other which link protocol it speaks. If one is too old for the other,
   they stay paired and the Mac can still send the phone its update, but

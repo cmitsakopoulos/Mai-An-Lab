@@ -61,6 +61,7 @@ import 'sync/companion_library.dart';
 import 'sync/dsp_offload.dart';
 import 'sync/now_share.dart';
 import 'sync/queue_share.dart';
+import 'sync/reachability.dart';
 import 'sync/sync_manager.dart';
 import 'sync/usb_cable.dart';
 import 'ui/frost.dart';
@@ -304,6 +305,29 @@ Future<void> main() async {
     savePref: syncHost.savePref,
     vault: Platform.isAndroid ? AndroidSecretVault() : null,
   );
+  // Stay reachable (A4): the Quick Settings tile keeps the link up with
+  // the app closed, and may have started this engine with no screen.
+  final reach = Platform.isAndroid ? Reachability(AndroidReachability()) : null;
+  if (reach != null) {
+    await reach.init();
+    if (!reach.startedWithScreen) syncHost.inBackground = true;
+    sync.isReachable = () => reach.on;
+    var wasOn = reach.on;
+    reach.addListener(() {
+      if (reach.on == wasOn) return;
+      wasOn = reach.on;
+      sync.reachableChanged();
+    });
+    void report() {
+      reach.setAvailable(sync.canStayReachable);
+      if (reach.on) reach.setStatus(sync.reachableStatus);
+    }
+
+    sync.addListener(report);
+    sync.remote?.addListener(report);
+    report();
+  }
+  sync.reachability = reach;
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,
     onPlaylistsChanged: library.playlistsChangedElsewhere,
@@ -405,7 +429,10 @@ Future<void> main() async {
     ),
   );
   // After the first frame, so a PIN prompt has a navigator to open on.
-  if (sync.enabled) {
+  if (reach != null && reach.on && !reach.startedWithScreen) {
+    // Started by Stay reachable, with no screen: no frame will come.
+    unawaited(sync.start());
+  } else if (sync.enabled || (reach?.on ?? false)) {
     unawaited(WidgetsBinding.instance.endOfFrame.then((_) => sync.start()));
   }
   final p = player.value = await _startPlayer(dataDir, library, ledger);
@@ -571,7 +598,9 @@ class _MaiAnAppState extends State<MaiAnApp> {
     // Flet's _on_lifecycle: hide/pause = background, resume = foreground.
     // Flutter stops drawing by itself; the player stops its position ticker
     // and saves where it is.
-    ProgressNotifier.appInForeground = true;
+    // Not when Stay reachable started the app with no screen.
+    ProgressNotifier.appInForeground =
+        !(widget.syncHost?.inBackground ?? false);
     _lifecycle = AppLifecycleListener(
       onHide: () {
         // D5: no linger. Disconnects now, or once moving files finish.
@@ -582,6 +611,16 @@ class _MaiAnAppState extends State<MaiAnApp> {
         if (widget.syncHost case final h?) {
           h.inBackground = true;
           h.manager.handleAppBackground();
+        }
+      },
+      // Started with no screen (Stay reachable, from the tile), the first
+      // screen arrives as resumed alone, with no show before it.
+      onResume: () {
+        if (widget.syncHost case final h? when h.inBackground) {
+          ProgressNotifier.appInForeground = true;
+          widget.player.value?.setForeground(true);
+          h.inBackground = false;
+          h.manager.handleAppResume();
         }
       },
       onShow: () {

@@ -10,6 +10,7 @@ import 'companion_library.dart';
 import 'problem_reports.dart';
 import 'discovery.dart';
 import 'p2p_link.dart' show P2pError, P2pPairCode;
+import 'reachability.dart';
 import 'remote_link.dart';
 import 'dsp_offload.dart';
 import 'now_share.dart';
@@ -351,8 +352,16 @@ class CompanionSyncManager extends ChangeNotifier {
   bool _shareAgain = false;
 
   /// Whether music is playing (the app sets it once the player exists):
-  /// the link stays up in the background only then.
+  /// the link stays up in the background only then, or while [isReachable].
   bool Function()? isPlaying;
+
+  /// Whether the user chose Stay reachable (plan step A4: the Quick
+  /// Settings tile): the link stays up in the background, as when playing,
+  /// and never idles out.
+  bool Function()? isReachable;
+
+  /// Stay reachable's switch and settings (Android; null elsewhere).
+  Reachability? reachability;
 
   /// The live link to the Mac is up.
   bool get isLive => _live?.up ?? false;
@@ -538,8 +547,9 @@ class CompanionSyncManager extends ChangeNotifier {
 
   bool _idleExpired() {
     if (!_enabled || isAsleep || _busy > 0) return false;
-    // Music playing is use: the Mac may be the remote control.
-    if (_playing) return false;
+    // Music playing is use: the Mac may be the remote control. Stay
+    // reachable is the user asking for the link.
+    if (_keepUp) return false;
     final idle = _clock.elapsed - _lastActivity;
     if (_inFlightIds.isNotEmpty && idle < _inFlightGrace) return false;
     return idle >= idleTimeout;
@@ -630,9 +640,51 @@ class CompanionSyncManager extends ChangeNotifier {
 
   bool get _playing => isPlaying?.call() ?? false;
 
-  /// In the foreground, or playing (the audio service keeps the process):
-  /// the Mac is looked for and kept, not just polled.
-  bool get _attending => !host.inBackground || _playing;
+  bool get _reachable => isReachable?.call() ?? false;
+
+  /// Playing or reachable: a foreground service keeps the process, and the
+  /// link is kept in the background.
+  bool get _keepUp => _playing || _reachable;
+
+  /// In the foreground, playing, or reachable: the Mac is looked for and
+  /// kept, not just polled.
+  bool get _attending => !host.inBackground || _keepUp;
+
+  /// A Mac is paired and reachable over the remote link, so Stay
+  /// reachable has someone to be reachable for.
+  bool get canStayReachable => isPaired && (remote?.enrolled ?? false);
+
+  /// One line on the link for the Stay reachable notification:
+  /// "Connected to Studio Mac · direct · 40 ms", "Looking for Studio Mac…".
+  String get reachableStatus {
+    final name = _firstNonEmpty([
+      discoveredServer?['name'],
+      _pref('companion_paired_name', ''),
+    ], 'your Mac');
+    final c = client;
+    if (!isConnected || c == null) return 'Looking for $name…';
+    final how = viaRemote(c)
+        ? (remote?.pathLabel ?? 'remote')
+        : _loopback.contains(c.host)
+        ? 'USB'
+        : 'Wi-Fi';
+    return 'Connected to $name · $how';
+  }
+
+  /// Stay reachable was turned on or off (the tile, its notification, or
+  /// auto-off). On wakes the link and looks for the Mac at once; off in
+  /// the background lets it go, unless music plays.
+  void reachableChanged() {
+    if (_reachable) {
+      if (!_enabled || isAsleep) {
+        unawaited(start());
+      } else if (!isConnected) {
+        unawaited(probeOnce());
+      }
+    }
+    _syncLive();
+    _syncRemote();
+  }
 
   void handleAppResume() {
     if (updater case final u?) unawaited(u.resumed());
@@ -1228,7 +1280,7 @@ class CompanionSyncManager extends ChangeNotifier {
       isConnected &&
       client != null &&
       _macLive &&
-      (!host.inBackground || (isPlaying?.call() ?? false));
+      (!host.inBackground || _keepUp);
 
   /// The last heartbeat found the link protocols mismatched.
   bool _linkWasBlocked = false;
@@ -1366,9 +1418,10 @@ class CompanionSyncManager extends ChangeNotifier {
       if (gen != _gen || !_enabled || isAsleep) break;
       // Before the background skip, so a pocketed phone stops too.
       if (await _maybeSleep()) break;
-      if (host.inBackground && _playing) {
-        // Playing in the background: liveness as in the foreground, so a
-        // Mac that restarts is found again and the live link comes back.
+      if (host.inBackground && _keepUp) {
+        // Playing or reachable in the background: liveness as in the
+        // foreground, so a Mac that restarts is found again and the live
+        // link comes back.
         try {
           await _heartbeatOnce(background: true);
         } catch (e) {

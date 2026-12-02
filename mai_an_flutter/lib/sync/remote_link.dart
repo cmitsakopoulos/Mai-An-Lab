@@ -204,8 +204,18 @@ class RemoteLink extends ChangeNotifier {
     return t?.localPort;
   }
 
+  /// Once per Dart engine: tunnels a previous engine in this process left
+  /// running (Android destroys and restarts engines, the process and the
+  /// library stay) hold this key, and would fight this one at the relay.
+  static bool _swept = false;
+
   Future<P2pTunnel?> _start() async {
     try {
+      if (!_swept) {
+        _swept = true;
+        final n = await lib!.stopAll();
+        if (n > 0) debugPrint('Remote link: stopped $n left-over tunnel(s)');
+      }
       final t = await lib!.start({
         'secret': await _secret(),
         'dial': macId,

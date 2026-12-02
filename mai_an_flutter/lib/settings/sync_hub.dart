@@ -14,6 +14,7 @@ import '../sync/offload_library.dart';
 import '../sync/p2p_link.dart' show P2pLib;
 import '../sync/problem_reports.dart';
 import '../sync/qr_scan_page.dart';
+import '../sync/reachability.dart';
 import '../sync/state_bundles.dart';
 import '../sync/sync_manager.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
@@ -725,6 +726,14 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             },
           );
 
+    final reach = m.reachability;
+    final reachable = reach == null
+        ? null
+        : ListenableBuilder(
+            listenable: reach,
+            builder: (context, _) => _reachableSection(reach),
+          );
+
     final reporter = m.reporter;
     final problems = reporter == null
         ? null
@@ -760,6 +769,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       spacing: 26,
       children: [
         connection,
+        ?reachable,
         ?appUpdate,
         transfers,
         if (widget.library != null) offload,
@@ -767,6 +777,91 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         ?problems,
       ],
     );
+  }
+
+  /// Stay reachable (A4): the same switch as the Quick Settings tile.
+  Widget _reachableSection(Reachability r) {
+    final can = m.canStayReachable;
+    final until = r.until;
+    final String sub;
+    if (!can) {
+      sub =
+          'Pair by QR code first: the Mac reaches this phone over the '
+          'remote link';
+    } else if (r.on) {
+      sub = until == null
+          ? 'On until you turn it off'
+          : 'On until ${TimeOfDay.fromDateTime(until).format(context)}';
+    } else {
+      sub =
+          r.offReasonText ??
+          'Your Mac reaches this phone only while Mai An is open or playing';
+    }
+    return SettingsAnchor(
+      id: 'companion.reachable',
+      child: SettingsSection(
+        header: 'Stay reachable',
+        info:
+            'While on, your Mac can reach this phone from anywhere with Mai An '
+            'closed: playlist edits, tracks and updates arrive at once. A '
+            'notification shows while it runs.\n\n'
+            'The quickest switch is the "Mai An Remote" tile in Quick '
+            'Settings: edit the tiles (the pencil) and drag it up. Long-press '
+            'the tile to come here.\n\n'
+            'It turns itself off after the timer, when Battery Saver comes '
+            'on, or when the battery runs low, whichever comes first.',
+        children: [
+          SettingsTile.toggle(
+            switchKey: const ValueKey('reachable-switch'),
+            leading: const SettingsIcon(Icons.wifi_tethering_rounded),
+            title: 'Stay reachable',
+            subtitle: sub,
+            value: r.on,
+            onChanged: can || r.on
+                ? (v) => unawaited(_setReachable(r, v))
+                : null,
+          ),
+          if (r.on && until != null)
+            SettingsTile.action(
+              leading: const SettingsIcon(Icons.more_time_rounded),
+              title: '+1 hour',
+              onTap: () => unawaited(r.extend()),
+            ),
+          SettingsPickerTile<int>(
+            leading: const SettingsIcon(Icons.timer_outlined),
+            title: 'Turn off after',
+            value: r.timerMinutes,
+            options: [
+              for (final t in Reachability.timerChoices)
+                SettingsOption(t, Reachability.timerLabel(t)),
+            ],
+            onChanged: (t) => unawaited(r.configure(timerMinutes: t)),
+          ),
+          SettingsPickerTile<int>(
+            leading: const SettingsIcon(Icons.battery_alert_rounded),
+            title: 'Turn off when the battery is',
+            sheetTitle: 'Turn off when the battery falls',
+            value: r.batteryFloor,
+            options: [
+              for (final f in Reachability.floorChoices)
+                SettingsOption(f, Reachability.floorLabel(f)),
+            ],
+            onChanged: (f) => unawaited(r.configure(batteryFloor: f)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _setReachable(Reachability r, bool on) async {
+    if (!on) return r.turnOff();
+    if (!await r.turnOn() && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Android didn't let Mai An stay reachable."),
+        ),
+      );
+    }
   }
 
   Future<void> _confirmUnpair() async {

@@ -39,6 +39,9 @@ class P2pLib {
       _stop = lib.lookupFunction<Int32 Function(Int64), int Function(int)>(
         'maian_p2p_stop',
       ),
+      _stopAll = lib.lookupFunction<Int32 Function(), int Function()>(
+        'maian_p2p_stop_all',
+      ),
       _set = lib
           .lookupFunction<
             Pointer<Utf8> Function(Int64, Pointer<Utf8>),
@@ -66,6 +69,7 @@ class P2pLib {
   final Pointer<Utf8> Function(Pointer<Utf8>) _start;
   final Pointer<Utf8> Function(int) _status;
   final int Function(int) _stop;
+  final int Function() _stopAll;
   final Pointer<Utf8> Function(int, Pointer<Utf8>) _set;
   final Pointer<Utf8> Function(Pointer<Utf8>) _qrSvg;
   final Pointer<Utf8> Function(Pointer<Uint8>, int, int, int) _qrScan;
@@ -118,6 +122,14 @@ class P2pLib {
       r['id'] as String,
       r['local'] as String?,
     );
+  }
+
+  /// Stops every tunnel in this process; how many were running. Called
+  /// once at startup: on Android a new Dart engine can start in a process
+  /// whose previous engine left a tunnel running with the same key.
+  Future<int> stopAll() {
+    final path = this.path;
+    return Isolate.run(() => P2pLib.open([path])!._stopAll());
   }
 
   /// [text] as an SVG QR code (the Mac's pairing code).

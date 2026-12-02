@@ -1,6 +1,6 @@
 //! maian_p2p: the phone ↔ Mac link over iroh, for Dart through `dart:ffi`.
 //!
-//! The C surface is eight calls. Every string crosses as UTF-8 JSON; every
+//! The C surface is nine calls. Every string crosses as UTF-8 JSON; every
 //! string this library returns is freed with `maian_p2p_free`.
 //!
 //! ```c
@@ -9,6 +9,7 @@
 //! char* maian_p2p_status(int64_t handle);       // see Tunnel::status | {"error"}
 //! char* maian_p2p_set(int64_t handle, const char* gate); // {"ok": true} | {"error"}
 //! int32_t maian_p2p_stop(int64_t handle);       // 0, or -1 for an unknown handle
+//! int32_t maian_p2p_stop_all(void);             // how many were running
 //! char* maian_p2p_qr_svg(const char* text);     // {"svg"} | {"error"}
 //! char* maian_p2p_qr_scan(const uint8_t* luma, int32_t w, int32_t h, int32_t stride);
 //!                                               // {"text"} | {}
@@ -231,6 +232,20 @@ pub extern "C" fn maian_p2p_stop(handle: i64) -> i32 {
         }
         None => -1,
     }
+}
+
+/// Stops every tunnel in this process. A new Dart engine calls it first: on
+/// Android the engine can be destroyed and started again while the process
+/// (and this library) lives on, and a tunnel left behind by the old one
+/// would hold the same key and fight the new one at the relay.
+#[unsafe(no_mangle)]
+pub extern "C" fn maian_p2p_stop_all() -> i32 {
+    let all: Vec<Tunnel> = tunnels().lock().unwrap().drain().map(|(_, t)| t).collect();
+    let n = all.len() as i32;
+    for t in all {
+        runtime().block_on(t.stop());
+    }
+    n
 }
 
 /// # Safety

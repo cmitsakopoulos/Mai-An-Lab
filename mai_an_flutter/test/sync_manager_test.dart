@@ -344,6 +344,43 @@ void main() {
       });
     });
 
+    test('stay reachable: the background keeps the link, never idles', () {
+      fakeAsync((async) {
+        pair();
+        var reachable = true;
+        final m = make(async)..isReachable = () => reachable;
+        m.start();
+        async.flushMicrotasks();
+        host.background = true;
+        m.handleAppBackground();
+        async.elapse(const Duration(minutes: 40));
+        expect(m.isAsleep, isFalse);
+        expect(m.isConnected, isTrue);
+        // A Mac that restarts is found again, as when playing.
+        mac.up = false;
+        async.elapse(const Duration(minutes: 1));
+        expect(m.isConnected, isFalse);
+        mac.up = true;
+        async.elapse(const Duration(seconds: 10));
+        expect(m.isConnected, isTrue);
+        expect(m.reachableStatus, startsWith('Connected to '));
+        // Off (the tile, or auto-off): idle again, and asleep in time.
+        reachable = false;
+        m.reachableChanged();
+        async.elapse(const Duration(minutes: 16));
+        expect(m.isAsleep, isTrue);
+        // On again from the tile: awake and connected with no screen.
+        reachable = true;
+        m.reachableChanged();
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 4));
+        expect(m.isAsleep, isFalse);
+        expect(m.isConnected, isTrue);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
     test('unpair forgets the Mac and snoozes it', () {
       fakeAsync((async) {
         pair();
