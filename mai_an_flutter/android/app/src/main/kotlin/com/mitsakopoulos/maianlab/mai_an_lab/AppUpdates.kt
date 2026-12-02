@@ -100,6 +100,17 @@ object AppUpdates {
     fun install(context: Context, path: String, pkg: String = context.packageName) {
         val file = File(path)
         val installer = context.packageManager.packageInstaller
+        // An earlier attempt Android never answered (its screen cancelled
+        // from Play Protect's scan prompt, or swiped away) leaves its session
+        // open, holding a copy of the APK: a retry starts clean.
+        for (s in installer.mySessions) {
+            if (s.appPackageName == pkg) {
+                try {
+                    installer.abandonSession(s.sessionId)
+                } catch (_: Exception) {
+                }
+            }
+        }
         val params = PackageInstaller.SessionParams(
             PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(pkg)

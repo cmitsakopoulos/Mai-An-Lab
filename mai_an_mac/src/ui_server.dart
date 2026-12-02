@@ -405,6 +405,19 @@ class UiServer {
           );
         }
         return await _publish(req, path, source: 'maian publish');
+      case '/api/update/resend':
+        final b = await _body(req);
+        try {
+          server.updates.resend(target: '${b['target'] ?? 'app'}');
+        } on FormatException catch (e) {
+          return _send(
+            req,
+            400,
+            'application/json',
+            jsonEncode({'error': e.message}),
+          );
+        }
+        return _ok(req);
       case '/api/update/withdraw':
         final b = await _body(req);
         server.updates.withdraw(target: '${b['target'] ?? 'app'}');

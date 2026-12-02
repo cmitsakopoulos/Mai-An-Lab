@@ -20,6 +20,16 @@ engine, which ship together under one version. The format follows
 
 ### Fixed
 
+- **An update whose install was cut short can be installed again.** If
+  Android's install screen closed without an answer (for example, Play
+  Protect's "scan this app?" prompt was cancelled), the phone stayed on
+  "Installing" with no button, and the Mac had no way to offer the build
+  again. Now the phone gives up on a silent install a few seconds after
+  you return to the app and offers "Try again". Each new attempt also
+  clears out the half-finished one. The Mac's Updates page has
+  **Send again**, which offers the same build as if it were new: the
+  phone asks once more, even after "Not now". The offer only gains an
+  optional field, so the link protocol stays at 1.
 - Tests that failed for reasons other than the code: the downloads pill
   test tapped the pill before it had finished animating in; the settings
   search test still expected the group names the app had before the
