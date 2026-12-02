@@ -291,7 +291,7 @@ void main() {
       tester,
     ) async {
       await pumpSettings(tester, initial: SettingsPage.audio, height: 2600);
-      await tester.tap(find.text('Enable 5-Band Equalizer'));
+      await tester.tap(find.text('Enable 10-Band Equalizer'));
       await settle(
         tester,
         () => (fileToml()['dsp']! as Map)['equalizer_enabled'] == true,
@@ -305,16 +305,14 @@ void main() {
       );
       expect((fileToml()['dsp']! as Map)['active_preset'], 'Custom');
 
-      // A gain typed into the 230 Hz field: one decimal, into Custom.
+      // A gain typed into the 62 Hz field: one decimal, into Custom.
       await tester.enterText(find.text('+0.0 dB').at(1), '2.26 dB');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await settle(tester, () => fileToml().toString().contains('2.3'));
       expect(((fileToml()['dsp']! as Map)['custom_presets'] as Map)['Custom'], [
         0.0,
         2.3,
-        0.0,
-        0.0,
-        0.0,
+        ...List.filled(8, 0.0),
       ]);
       await tester.enterText(
         find.widgetWithText(TextField, 'Save Custom Preset'),
@@ -342,15 +340,14 @@ void main() {
       expect((dsp['custom_presets'] as Map)['Night'], [
         0.0,
         2.3,
-        0.0,
-        0.0,
-        0.0,
+        ...List.filled(8, 0.0),
       ]);
       expect(
         File(config.store.path).readAsStringSync(),
         contains(
-          'custom_presets = {Custom = [0.0, 2.3, 0.0, 0.0, 0.0],'
-          'Night = [0.0, 2.3, 0.0, 0.0, 0.0]}',
+          'custom_presets = {Custom = [0.0, 2.3, 0.0, 0.0, 0.0, 0.0, 0.0, '
+          '0.0, 0.0, 0.0],Night = [0.0, 2.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, '
+          '0.0, 0.0]}',
         ),
       );
       await tester.tap(find.byTooltip('Delete Preset'));
@@ -365,6 +362,60 @@ void main() {
       expect(dsp['active_preset'], 'Flat');
       expect((dsp['custom_presets'] as Map).keys, ['Custom']);
     });
+
+    testWidgets('Audio & DSP: Punch writes its own [punch] table', (
+      tester,
+    ) async {
+      await pumpSettings(tester, initial: SettingsPage.audio, height: 4200);
+      await tester.tap(find.text('Enable Punch'));
+      await settle(
+        tester,
+        () => (fileToml()['punch'] as Map?)?['enabled'] == true,
+      );
+      var punch = fileToml()['punch']! as Map;
+      expect(punch['enabled'], true);
+      expect(punch['preset'], 'Punchy');
+      expect(punch['amounts'], [0.6, 0.3, 0.1, 0.0]);
+      // The tuning sections open with it.
+      expect(find.text('PUNCH · BAND AMOUNTS'), findsOneWidget);
+      expect(find.text('< 120 Hz'), findsWidgets);
+
+      await tester.tap(find.text('Reset to Punchy'));
+      await settle(tester);
+      punch = fileToml()['punch']! as Map;
+      expect(punch['memory_ms'], 400.0);
+      expect(fileToml()['dsp'], isNot(contains('punch')));
+    });
+
+    for (final (name, table) in [
+      ('crossovers too close', 'crossovers_hz = [500.0, 510.0, 520.0]'),
+      ('no crossovers', 'crossovers_hz = []\namounts = []'),
+      (
+        'non-finite and out of range',
+        'memory_ms = nan\nmax_boost_db = -5.0\nattack_ms = inf\n'
+            'amounts = [9.0, -9.0, nan, 0.0]\nfloor_db = 100.0',
+      ),
+      (
+        'wrong types',
+        'crossovers_hz = "x"\namounts = [true]\npreset = 3',
+      ),
+      (
+        'nine crossovers',
+        'crossovers_hz = [40, 80, 160, 320, 640, 1280, 2560, 5120, 10240]',
+      ),
+    ]) {
+      testWidgets('Audio & DSP: a hand-edited [punch] ($name) still opens', (
+        tester,
+      ) async {
+        File(ConfigStore(dir.path).path)
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('$template\n[punch]\nenabled = true\n$table\n');
+        await pumpSettings(tester, initial: SettingsPage.audio, height: 4200);
+        await settle(tester);
+        expect(tester.takeException(), isNull);
+        expect(find.text('PUNCH · BAND AMOUNTS'), findsOneWidget);
+      });
+    }
 
     testWidgets('Audio & DSP: Rebuild All asks before recomputing', (
       tester,

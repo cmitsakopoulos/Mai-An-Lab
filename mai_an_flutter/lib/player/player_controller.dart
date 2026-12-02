@@ -839,9 +839,7 @@ class PlayerController extends ChangeNotifier {
       loudnessBoost.value = out.boostDb;
       try {
         await backend.setLoudnessBoost(out.boostDb);
-        for (var i = 0; i < out.bands.length; i++) {
-          await backend.setEqBandGain(i, out.bands[i]);
-        }
+        await backend.setEqGains(out.bands);
       } catch (e) {
         debugPrint('PlayerController: applying DSP failed: $e');
       }

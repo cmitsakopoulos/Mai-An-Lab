@@ -272,11 +272,9 @@ class _FakePlaybackBackend implements PlaybackBackend {
   @override
   Future<void> move(int from, int to) async {}
   @override
-  Future<void> setEqBandGain(int index, double gainDb) async {}
+  Future<void> setEqGains(List<double> gains) async {}
   @override
   Future<void> setLoudnessBoost(double boostDb) async {}
-  @override
-  Future<EqualizerInfo?> equalizerInfo() async => null;
 }
 
 class _FakeDownloadHost implements DownloadHost {

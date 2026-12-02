@@ -15,6 +15,7 @@ android {
 
     defaultConfig {
         minSdk = 21
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     // ISoulseekEngine / ISoulseekEngineCallback (src/main/aidl).
@@ -36,4 +37,9 @@ kotlin {
 
 dependencies {
     implementation("androidx.core:core:1.13.1")
+    // PunchProcessor's AudioProcessor base; just_audio ships the runtime
+    // (keep the version equal to packages/just_audio's exoplayerVersion).
+    compileOnly("androidx.media3:media3-common:1.4.1")
+    testImplementation("androidx.media3:media3-common:1.4.1")
+    testImplementation("junit:junit:4.13.2")
 }

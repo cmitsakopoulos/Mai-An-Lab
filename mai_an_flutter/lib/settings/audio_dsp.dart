@@ -10,6 +10,7 @@ import '../library/library_dialogs.dart' show confirmDelete;
 import '../player/dsp.dart';
 import '../ui/tokens.dart';
 import 'settings_kit.dart';
+import 'punch_section.dart';
 import 'settings_page.dart';
 
 const kSystemPresets = [
@@ -57,10 +58,10 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
   /// The file's custom presets, in file order (`dsp.custom_presets`).
   late Map<String, List<double>> _custom;
 
-  /// `_eq_bands`: centre frequencies (Hz) and gains (dB).
-  List<double> _freqs = [60, 230, 910, 4000, 14000];
-  late List<double> _gains = List.filled(_freqs.length, 0.0);
-  double _minDb = -15, _maxDb = 15;
+  /// The bands' centre frequencies (Hz) and gains (dB).
+  final List<double> _freqs = kEqCentresHz;
+  final List<double> _gains = List.filled(kEqBands, 0.0);
+  final double _minDb = kEqMinDb, _maxDb = kEqMaxDb;
 
   /// `_check_dynamism_availability`.
   bool _dynamismAvailable = true;
@@ -78,7 +79,6 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
     _custom = Map.of(cfg.customPresets);
     _refreshPresets(cfg.activePreset);
     _loadGains();
-    _loadBands();
     _checkDynamism();
     unawaited(d.library.refreshDspCoverage());
   }
@@ -90,23 +90,6 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
   }
 
   // ── reads ────────────────────────────────────────────────────────────────
-
-  /// `_load_equalizer_bands`: the device's bands and range, when known.
-  Future<void> _loadBands() async {
-    final info = await d.player.value?.backend.equalizerInfo();
-    if (info == null || !mounted || info.centerHz.isEmpty) return;
-    setState(() {
-      _freqs = info.centerHz;
-      _minDb = info.minDb;
-      _maxDb = info.maxDb;
-      final g = List.filled(_freqs.length, 0.0);
-      for (var i = 0; i < g.length && i < _gains.length; i++) {
-        g[i] = _gains[i];
-      }
-      _gains = g;
-    });
-    _loadGains();
-  }
 
   Future<void> _checkDynamism() async {
     final repo = d.library.repository;
@@ -131,19 +114,11 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
     }
   }
 
-  /// `_update_eq_sliders_from_active_preset`: the active preset's gains, or
-  /// zeros; bands past the preset keep theirs.
+  /// `_update_eq_sliders_from_active_preset`: the active preset's gains
+  /// (five-band ones resampled), or zeros.
   void _loadGains() {
-    final gains = kEqPresets[_preset] ?? _custom[_preset];
-    setState(() {
-      for (var i = 0; i < _gains.length; i++) {
-        if (gains == null || gains.isEmpty) {
-          _gains[i] = 0;
-        } else if (i < gains.length) {
-          _gains[i] = gains[i];
-        }
-      }
-    });
+    final gains = eqPresetBands(_preset, _custom);
+    setState(() => _gains.setAll(0, gains));
   }
 
   /// `_refresh_eq_presets_dropdown(active_value, set_radio)`.
@@ -170,9 +145,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
   void _applyAll() {
     final backend = d.player.value?.backend;
     if (backend == null || !_eq) return;
-    for (var i = 0; i < _gains.length; i++) {
-      unawaited(backend.setEqBandGain(i, _gains[i]));
-    }
+    unawaited(backend.setEqGains(List.of(_gains)));
   }
 
   Future<void> _onDynamism(bool v) async {
@@ -219,9 +192,9 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
     await _write({'equalizer_enabled': v});
     final backend = d.player.value?.backend;
     if (backend == null) return;
-    for (var i = 0; i < (v ? _gains.length : 5); i++) {
-      unawaited(backend.setEqBandGain(i, v ? _gains[i] : 0.0));
-    }
+    unawaited(
+      backend.setEqGains(v ? List.of(_gains) : List.filled(kEqBands, 0.0)),
+    );
   }
 
   /// `_on_preset_type_change`.
@@ -257,7 +230,8 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
   void _bandMoved(int i, double stored, double applied) {
     setState(() => _gains[i] = stored);
     if (_eq) {
-      unawaited(d.player.value?.backend.setEqBandGain(i, applied));
+      final out = List.of(_gains)..[i] = applied;
+      unawaited(d.player.value?.backend.setEqGains(out));
     }
     if (_type != 'custom' || _preset != 'Custom') {
       setState(() => _refreshPresets('Custom'));
@@ -430,6 +404,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
             ],
           ),
         ),
+        PunchSection(deps: d),
         SettingsSection(
           header: 'Equalizer',
           headerTrailing: _eq && hasNonZero
@@ -449,7 +424,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
             SettingsAnchor(
               id: 'audio.eq',
               child: SettingsTile.toggle(
-                title: 'Enable 5-Band Equalizer',
+                title: 'Enable 10-Band Equalizer',
                 info:
                     'Shape frequency bands to match your headphones or genre.',
                 value: _eq,
@@ -1011,7 +986,13 @@ class _EqPainter extends CustomPainter {
         );
       }
     }
-    void label(String text, double x, double y, {double alpha = 0.4}) {
+    void label(
+      String text,
+      double x,
+      double y, {
+      double alpha = 0.4,
+      bool centred = false,
+    }) {
       final tp = TextPainter(
         text: TextSpan(
           text: text,
@@ -1022,7 +1003,7 @@ class _EqPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      tp.paint(canvas, Offset(x, y));
+      tp.paint(canvas, Offset(centred ? x - tp.width / 2 : x, y));
     }
 
     label('+10 dB', 5, geo.y(10) - 12);
@@ -1068,10 +1049,13 @@ class _EqPainter extends CustomPainter {
       canvas.drawCircle(pts[i], 1.5, Paint()..color = Colors.black);
       final f = i < freqs.length ? freqs[i] : 0.0;
       label(
-        f >= 1000 ? '${(f / 1000).toStringAsFixed(1)}k' : '${f.truncate()}',
-        pts[i].dx - 12,
+        f >= 1000
+            ? '${f % 1000 == 0 ? (f ~/ 1000) : (f / 1000).toStringAsFixed(1)}k'
+            : '${f.truncate()}',
+        pts[i].dx,
         size.height - 18,
         alpha: 0.5,
+        centred: true,
       );
     }
   }

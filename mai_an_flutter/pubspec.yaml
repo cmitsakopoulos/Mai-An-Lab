@@ -50,6 +50,12 @@ dependencies:
   speech_to_text: ^7.0.0
   crypto: ^3.0.6
 
+dependency_overrides:
+  # just_audio with one patch: the app's own audio processors (Punch) in
+  # the player's sink. See packages/just_audio/MAI_AN_PATCH.md.
+  just_audio:
+    path: packages/just_audio
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

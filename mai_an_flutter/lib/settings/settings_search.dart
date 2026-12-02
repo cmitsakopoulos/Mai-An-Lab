@@ -296,7 +296,14 @@ const kSettingRows = [
     'Enable Dynamism Enhancement',
     ['dynamism', 'punchiness', 'boost', 'loudness', 'energy'],
   ),
-  SettingRow(SettingsPage.audio, 'audio.eq', 'Enable 5-Band Equalizer', [
+  SettingRow(SettingsPage.audio, 'audio.punch', 'Enable Punch', [
+    'punch',
+    'transient',
+    'kick',
+    'compander',
+    'expander',
+  ]),
+  SettingRow(SettingsPage.audio, 'audio.eq', 'Enable 10-Band Equalizer', [
     'eq',
     'equalizer',
     'equaliser',

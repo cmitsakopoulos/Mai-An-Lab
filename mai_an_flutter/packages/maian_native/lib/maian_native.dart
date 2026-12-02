@@ -235,6 +235,42 @@ abstract final class MaianNative {
     return (path: out, sampleRate: sr);
   }
 
+  /// Puts the graphic EQ (DynamicsProcessing, EqEffect.kt) on the player's
+  /// audio [session], one band per cutoff (Hz, each band's upper edge).
+  /// False where the device can't (below Android 9) or off Android.
+  static Future<bool> eqAttach(int session, List<double> cutoffs) async =>
+      await _invoke<bool>('eqAttach', {
+        'session': session,
+        'cutoffs': cutoffs,
+      }) ??
+      false;
+
+  /// The attached EQ's band gains (dB), one per cutoff; all flat bypasses it.
+  static Future<void> eqSetGains(List<double> gains) =>
+      _invoke<Object?>('eqSetGains', {'gains': gains});
+
+  static Future<void> eqRelease() => _invoke<Object?>('eqRelease');
+
+  /// Punch's settings (PunchProcessor.kt), taken by the next audio buffer.
+  static Future<void> punchSet(Map<String, Object?> params) =>
+      _invoke<Object?>('punchSet', params);
+
+  /// Punch's live state: each band's gain (dB), the limiter's reduction
+  /// (dB, ≤ 0), and whether audio is going through it. Null off Android.
+  static Future<({List<double> bands, double limiterDb, bool active})?>
+  punchMeter() async {
+    final r = await _invoke<Map<Object?, Object?>>('punchMeter');
+    if (r == null) return null;
+    return (
+      bands: [
+        for (final v in (r['bands'] as List?) ?? const [])
+          (v as num).toDouble(),
+      ],
+      limiterDb: (r['limiter'] as num?)?.toDouble() ?? 0,
+      active: r['active'] == true,
+    );
+  }
+
   static Future<T?> _invoke<T>(String method, [Object? args]) async {
     if (!_android) return null;
     try {

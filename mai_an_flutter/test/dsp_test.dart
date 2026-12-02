@@ -63,6 +63,21 @@ const _pythonScores = [
   [0.78, 0.875, 0.389, 0.86],
 ];
 
+/// Dynamism's contour at scores 0.94 and 0.07.
+const _dyn094 = [2.82, 2.82, 1.974, 1.41, 0.564, 0.0, 0.564, 0.94, 1.786, 2.35];
+const _dyn007 = [
+  0.21,
+  0.21,
+  0.147,
+  0.105,
+  0.042,
+  0.0,
+  0.042,
+  0.07,
+  0.133,
+  0.175,
+];
+
 DspFeatures f(double? e, double? b, double? c) =>
     (energy: e, beatStrength: b, spectralContrast: c);
 
@@ -87,17 +102,17 @@ void main() {
     test('defaults: no boost, flat EQ', () {
       final out = computeDsp(const DspConfig(), f(0.3, null, null));
       expect(out.boostDb, 0.0);
-      expectBands(out.bands, [0, 0, 0, 0, 0]);
+      expectBands(out.bands, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     });
 
     test('dynamism alone shapes the EQ and boosts', () {
       const cfg = DspConfig(dynamismEnabled: true);
       var out = computeDsp(cfg, f(1.0, 1.0, 0.36));
       expect(out.boostDb, closeTo(3.82, 1e-9));
-      expectBands(out.bands, [2.82, 1.41, 0.0, 0.94, 2.35]);
+      expectBands(out.bands, _dyn094);
       out = computeDsp(cfg, f(0.0, 0.0, 0.25));
       expect(out.boostDb, closeTo(1.21, 1e-9));
-      expectBands(out.bands, [0.21, 0.105, 0.0, 0.07, 0.175]);
+      expectBands(out.bands, _dyn007);
     });
 
     test('with the EQ on, the preset owns the bands; the boost stays', () {
@@ -108,7 +123,7 @@ void main() {
       );
       final out = computeDsp(cfg, f(1.0, 1.0, 0.36));
       expect(out.boostDb, closeTo(3.82, 1e-9));
-      expectBands(out.bands, [4, 2, -2, 2, 4]);
+      expectBands(out.bands, kEqPresets['Rock']!);
     });
 
     test('presets: built-in, custom, unknown', () {
@@ -117,7 +132,7 @@ void main() {
           const DspConfig(equalizerEnabled: true, activePreset: 'Rock'),
           null,
         ).bands,
-        [4, 2, -2, 2, 4],
+        kEqPresets['Rock']!,
       );
       final custom = DspConfig.fromToml({
         'equalizer_enabled': true,
@@ -126,13 +141,25 @@ void main() {
           'My Custom Setup': [1, 2.0, 3, 4, 5],
         },
       });
-      expectBands(computeDsp(custom, null).bands, [1, 2, 3, 4, 5]);
+      // Five gains are Flet's bands, resampled onto the ten.
+      expectBands(computeDsp(custom, null).bands, [
+        1,
+        1.001757312899959,
+        1.5691263034669738,
+        2.0105805526735567,
+        2.596358196487275,
+        3.01346355556172,
+        3.608127046161019,
+        4.0171212595420025,
+        4.6305633008556555,
+        5,
+      ]);
       expectBands(
         computeDsp(
           const DspConfig(equalizerEnabled: true, activePreset: 'Custom'),
           null,
         ).bands,
-        [0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       );
     });
 
@@ -146,7 +173,7 @@ void main() {
         null,
       );
       expect(out.boostDb, 0.0);
-      expectBands(out.bands, [2, 3, 1, -1, 2]);
+      expectBands(out.bands, kEqPresets['Pop']!);
     });
 
     test('a row with NULL features scores with the defaults', () {
@@ -155,6 +182,74 @@ void main() {
         f(null, null, null),
       );
       expect(out.boostDb, closeTo(2.5, 1e-9));
+    });
+  });
+
+  group('10-band EQ', () {
+    test('Flet\'s five-band presets resample to the stored ten', () {
+      const legacy = {
+        'Rock': [4.0, 2.0, -2.0, 2.0, 4.0],
+        'Pop': [2.0, 3.0, 1.0, -1.0, 2.0],
+        'Jazz': [3.0, 2.0, 1.0, 2.0, 3.0],
+        'Classical': [3.0, 2.0, -1.0, 2.0, 3.0],
+        'Electronic': [4.0, 2.0, 0.0, 2.0, 3.0],
+        'Bass Booster': [5.0, 3.0, 0.0, 0.0, 0.0],
+        'Vocal Booster': [-2.0, -1.0, 3.0, 2.0, -1.0],
+      };
+      legacy.forEach((name, five) {
+        final ten = eqToBands(five);
+        for (var i = 0; i < kEqBands; i++) {
+          expect(ten[i], closeTo(kEqPresets[name]![i], 0.051), reason: name);
+        }
+      });
+    });
+
+    test('ten gains pass through; other lengths pad flat', () {
+      final ten = [for (var i = 0; i < 10; i++) i.toDouble()];
+      expect(eqToBands(ten), ten);
+      expect(eqToBands([1, 2]), [1, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
+    });
+
+    test('the curve meets each band and holds past the ends', () {
+      final g = kEqPresets['Rock']!;
+      for (var i = 0; i < kEqBands; i++) {
+        expect(
+          eqCurveAt(kEqCentresHz, g, kEqCentresHz[i]),
+          closeTo(g[i], 1e-9),
+        );
+      }
+      expect(eqCurveAt(kEqCentresHz, g, 10), g.first);
+      expect(eqCurveAt(kEqCentresHz, g, 20000), g.last);
+      // Halfway (log) between two bands: the midpoint gain.
+      expect(
+        eqCurveAt(kEqCentresHz, [
+          0,
+          0,
+          0,
+          0,
+          0,
+          6,
+          0,
+          0,
+          0,
+          0,
+        ], 1000 * 1.4142135623730951),
+        closeTo(3, 1e-9),
+      );
+    });
+
+    test('the filter: third-octave bands rising to past Nyquist', () {
+      expect(kEqFilterCutoffsHz.length, 31);
+      for (var i = 1; i < kEqFilterCutoffsHz.length; i++) {
+        expect(kEqFilterCutoffsHz[i], greaterThan(kEqFilterCutoffsHz[i - 1]));
+      }
+      expect(kEqFilterCutoffsHz.first, closeTo(22.1, 0.1));
+      expect(kEqFilterCutoffsHz.last, 24000);
+      final g = [for (var i = 0; i < 10; i++) i.toDouble()];
+      final filter = eqFilterGains(g);
+      expect(filter.length, kEqFilterCutoffsHz.length);
+      // 1 kHz is filter band 17 and EQ band 5.
+      expect(filter[17], closeTo(5, 1e-9));
     });
   });
 
@@ -243,7 +338,7 @@ swipe_queue_intensity = "none"
       await settle();
       expect(backend.boostDb, closeTo(3.82, 1e-9));
       expect(c.loudnessBoost.value, closeTo(3.82, 1e-9));
-      expectBands(backend.eq, [2.82, 1.41, 0.0, 0.94, 2.35]);
+      expectBands(backend.eq, _dyn094);
 
       await c.settled;
       c.next();
@@ -255,7 +350,7 @@ swipe_queue_intensity = "none"
       await settle();
       expect(backend.boostDb, 0.0);
       expect(c.loudnessBoost.value, 0.0);
-      expectBands(backend.eq, [0, 0, 0, 0, 0]);
+      expectBands(backend.eq, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     });
 
     test('the player moving on by itself re-applies it', () async {

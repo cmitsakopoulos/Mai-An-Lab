@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:maian_native/maian_native.dart';
 
+import 'dsp.dart';
 import 'play_queue.dart';
 import 'playback_backend.dart';
 import 'queue_entry.dart';
@@ -50,16 +51,17 @@ class AudioPlayerHandler extends BaseAudioHandler
       effects
         ..add(_equalizer)
         ..add(_loudnessEnhancer);
-      _equalizer.setEnabled(true);
+      // The stock Equalizer is only the fallback for devices without
+      // DynamicsProcessing (see _attachEq); it starts off so the two never
+      // stack.
+      _equalizer.setEnabled(false);
       _loudnessEnhancer.setEnabled(true);
       _equalizer.parameters
           .then((p) {
-            _equalizerBands = p.bands;
+            _equalizerParams = p;
             // Gains set before the bands were known (the first track's DSP
             // at startup) land now instead of being dropped.
-            for (var i = 0; i < _eqGains.length && i < p.bands.length; i++) {
-              p.bands[i].setGain(_eqGains[i]);
-            }
+            _applyStockEq();
             return p.bands;
           })
           .catchError((Object e) {
@@ -70,6 +72,12 @@ class AudioPlayerHandler extends BaseAudioHandler
     _player = AudioPlayer(
       audioPipeline: AudioPipeline(androidAudioEffects: effects),
     );
+    if (Platform.isAndroid) {
+      _player.androidAudioSessionIdStream
+          .where((id) => id != null && id != 0)
+          .distinct()
+          .listen((id) => unawaited(_attachEq(id!)));
+    }
 
     // NOT `.pipe(playbackState)`: that holds an addStream open on the subject
     // for the handler's whole life, and any other add() (ours, or
@@ -172,7 +180,7 @@ class AudioPlayerHandler extends BaseAudioHandler
   final _equalizer = AndroidEqualizer();
   final _loudnessEnhancer = AndroidLoudnessEnhancer();
   late final AudioPlayer _player;
-  List<AndroidEqualizerBand>? _equalizerBands;
+  AndroidEqualizerParameters? _equalizerParams;
 
   // ignore: deprecated_member_use
   ConcatenatingAudioSource _playlist = ConcatenatingAudioSource(
@@ -272,7 +280,12 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   // ── EQ and loudness (Flet: set_eq_band_gain, set_loudness_boost) ─────────
 
-  final _eqGains = List<double>.filled(5, 0);
+  /// The [kEqBands] gains last asked for, re-sent when the EQ (re)attaches.
+  List<double> _eqGains = List<double>.filled(kEqBands, 0);
+
+  /// True while DynamicsProcessing runs the EQ; false = the stock
+  /// Equalizer's device bands stand in (below Android 9).
+  bool _dpEq = false;
 
   @override
   Future<void> setLoudnessBoost(double gainDb) async {
@@ -283,26 +296,36 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   @override
-  Future<void> setEqBandGain(int index, double gainDb) async {
-    if (index >= 0 && index < _eqGains.length) _eqGains[index] = gainDb;
-    final bands = _equalizerBands;
-    if (bands == null || index < 0 || index >= bands.length) return;
-    await bands[index].setGain(gainDb);
+  Future<void> setEqGains(List<double> gains) async {
+    _eqGains = eqToBands(gains);
+    if (!Platform.isAndroid) return;
+    if (_dpEq) {
+      await MaianNative.eqSetGains(eqFilterGains(_eqGains));
+    } else {
+      await _applyStockEq();
+    }
   }
 
-  @override
-  Future<EqualizerInfo?> equalizerInfo() async {
-    if (!Platform.isAndroid) return null;
+  /// The EQ onto a new audio session (just_audio makes one per native
+  /// player): DynamicsProcessing when the device has it, else the stock
+  /// Equalizer, given the curve at its own band centres.
+  Future<void> _attachEq(int session) async {
+    final ok = await MaianNative.eqAttach(session, kEqFilterCutoffsHz);
+    _dpEq = ok;
     try {
-      final p = await _equalizer.parameters;
-      return (
-        centerHz: [for (final b in p.bands) b.centerFrequency],
-        minDb: p.minDecibels,
-        maxDb: p.maxDecibels,
-      );
+      await _equalizer.setEnabled(!ok);
     } catch (e) {
-      debugPrint('AudioPlayerHandler: equalizer parameters failed: $e');
-      return null;
+      debugPrint('AudioPlayerHandler: stock equalizer toggle failed: $e');
+    }
+    await setEqGains(_eqGains);
+  }
+
+  Future<void> _applyStockEq() async {
+    final p = _equalizerParams;
+    if (_dpEq || p == null) return;
+    for (final b in p.bands) {
+      final g = eqCurveAt(kEqCentresHz, _eqGains, b.centerFrequency);
+      await b.setGain(g.clamp(p.minDecibels, p.maxDecibels).toDouble());
     }
   }
 

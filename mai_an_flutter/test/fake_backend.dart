@@ -201,17 +201,13 @@ class FakeBackend implements PlaybackBackend {
   }
 
   double boostDb = 0;
-  final eq = List<double>.filled(5, 0);
+  var eq = List<double>.filled(10, 0);
 
   @override
   Future<void> setLoudnessBoost(double gainDb) async => boostDb = gainDb;
 
   @override
-  Future<void> setEqBandGain(int index, double gainDb) async =>
-      eq[index] = gainDb;
-
-  @override
-  Future<EqualizerInfo?> equalizerInfo() async => null;
+  Future<void> setEqGains(List<double> gains) async => eq = List.of(gains);
 
   /// Like the handler: the system's buttons go to the controller once it
   /// has registered, else move the player.

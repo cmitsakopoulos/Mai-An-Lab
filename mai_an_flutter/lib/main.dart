@@ -32,6 +32,7 @@ import 'onboarding/onboarding.dart';
 import 'onboarding/onboarding_wizard.dart';
 import 'player/audio_handler.dart';
 import 'player/autoplay.dart';
+import 'player/punch.dart';
 import 'player/player_controller.dart';
 import 'player/queue_store.dart';
 import 'scan/library_folder.dart';
@@ -466,6 +467,9 @@ Future<PlayerController> _startPlayer(
   // track's line has landed. A listen is exactly that line being written.
   if (ledger != null) backend.listens.listen((_) => ledger.schedule());
   await player.init();
+  // Punch (experimental) lives in the Kotlin process: its settings again
+  // on every start.
+  unawaited(loadPunch(dataDir).then(applyPunch));
   return player;
 }
 

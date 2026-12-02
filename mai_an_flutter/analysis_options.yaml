@@ -6,6 +6,9 @@
 include: package:flutter_lints/flutter.yaml
 
 analyzer:
+  # Vendored upstream code (see packages/just_audio/MAI_AN_PATCH.md).
+  exclude:
+    - packages/just_audio/**
   language:
     strict-casts: true
     strict-inference: true

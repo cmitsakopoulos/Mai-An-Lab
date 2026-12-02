@@ -223,6 +223,10 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 nm.cancel(alertIdFor(call.argument<String>("key") ?: "alert"))
             }
             result.success(null)
+        } else if (call.method.startsWith("eq")) {
+            EqEffect.handle(call, result)
+        } else if (call.method.startsWith("punch")) {
+            Punch.handle(call, result)
         } else if (call.method.startsWith("soulseekEngine") &&
             call.method != "soulseekEngineIdentity") {
             // The binder link to the engine APK.
