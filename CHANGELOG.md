@@ -112,9 +112,10 @@ engine, which ship together under one version. The format follows
   starting the new one. It used to start too soon, find the phone's port
   still taken, and move the phone to 8946.
 - **Plugging in the USB cable now takes over from Wi-Fi or a remote
-  link.** Connecting the cable while already synced over Wi-Fi or remote
-  moves the session onto the cable instead of staying on the wireless
-  link.
+  link.** Fixed an Android loopback bug that caused the app to fail to
+  reach its own USB cable bridge and fall back to Wi-Fi or remote.
+  Connecting the cable while already synced over Wi-Fi or remote now
+  moves the session onto the cable and closes the unused remote tunnel.
 - **Plugging the phone in while locked now connects once unlocked.**
   Android ignores the USB accessory switch while the phone is locked; the
   Mac now retries every 15 seconds and says to unlock the phone, so you

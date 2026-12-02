@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/link_cost.dart';
+import 'package:mai_an_lab/sync/remote_link.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 
 import 'sync_fakes.dart';
@@ -55,6 +56,36 @@ class _Clock extends Stopwatch {
   final FakeAsync async;
   @override
   Duration get elapsed => async.elapsed;
+}
+
+class _FakeRemote extends RemoteLink {
+  _FakeRemote(this._port)
+    : super(lib: null, pref: (_) => null, savePref: (_, _) async {});
+  final int _port;
+  bool running = false;
+  int stops = 0;
+
+  @override
+  bool get available => true;
+  @override
+  bool get enrolled => true;
+  @override
+  int? get port => running ? _port : null;
+  @override
+  bool carries(String host, int port) =>
+      running && host == '127.0.0.1' && port == _port;
+  @override
+  Future<int?> ensureRunning() async {
+    running = true;
+    return _port;
+  }
+
+  @override
+  Future<void> stop() async {
+    if (!running) return;
+    running = false;
+    stops++;
+  }
 }
 
 Map<String, Object?> _t(
@@ -200,6 +231,75 @@ void main() {
         expect(m.lastError, 'USB cable unplugged');
         async.elapse(const Duration(seconds: 6));
         expect((m.client?.host, m.client?.port), (mac.host, 8945));
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('cable plugged in while in background takes over on resume', () {
+      fakeAsync((async) {
+        final cable = ValueNotifier<int?>(null);
+        pair();
+        mac.also.add(('127.0.0.1', 41234));
+        final m = make(async, cable: cable)..start();
+        async.flushMicrotasks();
+        expect((m.client!.host, m.client!.port), (mac.host, 8945));
+        host.background = true;
+        m.handleAppBackground();
+        cable.value = 41234;
+        async.flushMicrotasks();
+        // Ignored while out of sight.
+        expect((m.client!.host, m.client!.port), (mac.host, 8945));
+        host.background = false;
+        m.handleAppResume();
+        async.flushMicrotasks();
+        expect((m.client!.host, m.client!.port), ('127.0.0.1', 41234));
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('a live cable missed on plug-in is picked up on the next heartbeat',
+        () {
+      fakeAsync((async) {
+        final cable = ValueNotifier<int?>(null);
+        pair();
+        final m = make(async, cable: cable)..start();
+        async.flushMicrotasks();
+        expect((m.client!.host, m.client!.port), (mac.host, 8945));
+        // Plug in before the Mac answers over the cable: initial probe misses.
+        cable.value = 41234;
+        async.flushMicrotasks();
+        expect((m.client!.host, m.client!.port), (mac.host, 8945));
+        // Cable starts answering; the next heartbeat switches onto it.
+        mac.also.add(('127.0.0.1', 41234));
+        async.elapse(const Duration(seconds: 16));
+        expect((m.client!.host, m.client!.port), ('127.0.0.1', 41234));
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('moving from remote to the cable stops the remote tunnel', () {
+      fakeAsync((async) {
+        final cable = ValueNotifier<int?>(null);
+        final remote = _FakeRemote(45555);
+        host.prefs['companion_paired_token'] = 'tok';
+        mac
+          ..host = '127.0.0.1'
+          ..port = 45555;
+        mac.also.add(('127.0.0.1', 41234));
+        final m = make(async, cable: cable)..remote = remote;
+        m.start();
+        async.flushMicrotasks();
+        expect(m.viaRemote(), isTrue);
+        expect(remote.running, isTrue);
+        cable.value = 41234;
+        async.flushMicrotasks();
+        expect((m.client!.host, m.client!.port), ('127.0.0.1', 41234));
+        expect(m.viaRemote(), isFalse);
+        expect(remote.running, isFalse);
+        expect(remote.stops, 1);
         m.stop();
         async.flushTimers();
       });

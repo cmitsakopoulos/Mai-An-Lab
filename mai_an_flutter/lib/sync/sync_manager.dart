@@ -331,6 +331,7 @@ class CompanionSyncManager extends ChangeNotifier {
        _clock = clock ?? (Stopwatch()..start()) {
     _enabled = host.pref('companion_sync_enabled') == true;
     _lastActivity = _clock.elapsed;
+    _cableWas = cablePort?.value;
     _cablePort?.addListener(_cableChanged);
   }
 
@@ -801,6 +802,11 @@ class CompanionSyncManager extends ChangeNotifier {
       return;
     }
     if (isConnected) {
+      if (_cablePort?.value case final p? when !_onCable()) {
+        unawaited(
+          handleDiscoveredServer({'ip': '127.0.0.1', 'port': p}, wait: true),
+        );
+      }
       _syncLive();
       unawaited(_heartbeatOnce());
     } else {
@@ -874,6 +880,7 @@ class CompanionSyncManager extends ChangeNotifier {
     // exchange nothing else (the hub shows [linkProblem]).
     if (c.linkBlocked != null) {
       _syncLive();
+      _dropUnusedRemote(c);
       return;
     }
     unawaited(checkPendingTransfers(promptUser: true));
@@ -889,6 +896,23 @@ class CompanionSyncManager extends ChangeNotifier {
       );
     }
     _syncLive();
+    _dropUnusedRemote(c);
+  }
+
+  /// Once connected over USB or Wi-Fi, close an open remote tunnel so the
+  /// phone doesn't keep an idle QUIC/relay connection up.
+  void _dropUnusedRemote(CompanionClient c) {
+    final r = remote;
+    if (r != null && !viaRemote(c) && r.port != null) {
+      _afterLive(() => !viaRemote(), r.stop);
+    }
+  }
+
+  /// Whether [c] (default [client]) is already on the live USB cable.
+  bool _onCable([CompanionClient? c]) {
+    final p = _cablePort?.value;
+    final x = c ?? client;
+    return p != null && x != null && x.port == p && _loopback.contains(x.host);
   }
 
   /// Why this phone and the connected Mac can't exchange anything but
@@ -1315,6 +1339,12 @@ class CompanionSyncManager extends ChangeNotifier {
       await _backgroundTransferCheck();
     } else {
       await checkPendingTransfers(promptUser: true);
+    }
+    // Prefer a live USB cable even if the initial plug-in probe missed.
+    if (_attending) {
+      if (_cablePort?.value case final p? when !_onCable()) {
+        unawaited(handleDiscoveredServer({'ip': '127.0.0.1', 'port': p}));
+      }
     }
   }
 

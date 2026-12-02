@@ -203,7 +203,9 @@ object UsbLink {
     /** The loopback port the app's connections to the Mac go to. */
     private fun ensureServer() {
         if (server != null) return
-        val srv = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+        // Explicit IPv4: InetAddress.getLoopbackAddress() returns ::1 on
+        // Android, which rejects Dart's 127.0.0.1 connections (ECONNREFUSED).
+        val srv = ServerSocket(0, 50, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
         server = srv
         io.execute {
             while (true) {
