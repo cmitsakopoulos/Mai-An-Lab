@@ -67,6 +67,7 @@ import 'sync/now_share.dart';
 import 'sync/queue_share.dart';
 import 'sync/reachability.dart';
 import 'sync/rpc.dart';
+import 'sync/search_rpc.dart';
 import 'sync/settings_rpc.dart';
 import 'sync/sync_manager.dart';
 import 'sync/usb_cable.dart';
@@ -372,6 +373,12 @@ Future<void> main() async {
       }
       return client.downloadRpcBlob(handle);
     },
+  ).registerRpc(sync.rpc);
+  RemoteSearchService(
+    searcher: searcher,
+    downloads: downloads,
+    config: settings,
+    soulseek: soulseek,
   ).registerRpc(sync.rpc);
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,

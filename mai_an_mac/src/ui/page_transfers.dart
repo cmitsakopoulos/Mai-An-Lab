@@ -3,14 +3,135 @@ const uiPageTransfersJs = r'''
 import {app} from '/js/state.js';
 import {
   $, H, post, el, size, agoMs, qLabel, fill, badge, empty, item, btn, more,
-  copyText, movingItems, toast,
+  copyText, movingItems, toast, progressItem, pctOf, notice,
 } from '/js/core.js';
+import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 
 let histTab = 'sent';
+let dlSubId = null;
+let dlSubUnsub = null;
+let phoneDownloads = null;
 const AUDIO = /\.(flac|mp3|m4a|aac|alac|wav|aiff?|ogg|opus|wv|ape)$/i;
 const offeredText = u => 'Offering ' + (u.target === 'engine' ? 'Soulseek engine ' : '') + u.version_name + ' (' + u.version_code + ') to the phone';
 
+async function startPhoneDownloadsSub() {
+  if (dlSubId || !app.events) return;
+  try {
+    const res = await rpcCall('downloads.subscribe', {}, {timeoutMs: 8000});
+    if (!res || !res.sub) return;
+    if (res.state) phoneDownloads = res.state;
+    if (document.body.dataset.page !== 'transfers') {
+      rpcCancel(res.sub).catch(() => {});
+      return;
+    }
+    dlSubId = res.sub;
+    dlSubUnsub = app.events.onRpcEvent(dlSubId, data => {
+      phoneDownloads = data;
+      if (document.body.dataset.page === 'transfers') drawPhoneDownloads();
+    });
+    drawPhoneDownloads();
+  } catch (_) {}
+}
+
+export function leaveTransfers() {
+  const id = dlSubId;
+  dlSubId = null;
+  if (dlSubUnsub) { dlSubUnsub(); dlSubUnsub = null; }
+  if (id) rpcCancel(id).catch(() => {});
+}
+
+async function dlAction(params) {
+  try {
+    const res = await rpcCall('downloads.action', params, {timeoutMs: 10000});
+    if (res && res.state) phoneDownloads = res.state;
+    drawPhoneDownloads();
+  } catch (e) {
+    toast(e.message || 'Download action failed', {tone: 'bad'});
+  }
+}
+
+async function slskTxAction(params) {
+  try {
+    const res = await rpcCall('soulseek.transfer_action', params, {timeoutMs: 10000});
+    if (res && res.soulseek && phoneDownloads) phoneDownloads.soulseek = res.soulseek;
+    drawPhoneDownloads();
+  } catch (e) {
+    toast(e.message || 'Soulseek action failed', {tone: 'bad'});
+  }
+}
+
+function drawPhoneDownloads() {
+  const card = $('phoneDownloadsCard');
+  if (!card) return;
+  const canDl = rpcCan(app.S, 'downloads.state');
+  card.hidden = !canDl;
+  if (!canDl) return;
+  const d = phoneDownloads;
+  if (!d) {
+    fill('phoneDownloadsRight');
+    fill('phoneDownloadsBody', empty('down', 'Loading phone downloads…', ''));
+    return;
+  }
+  const jobs = (d.jobs || []).filter(j => !j.isCompanionTransfer);
+  const slsk = d.soulseek || {};
+  const slskTxs = slsk.transfers || [];
+  const rows = [];
+
+  if (slsk.connected || slsk.note) {
+    rows.push(notice(slsk.connected ? 'acc' : 'warn', slsk.connected ? 'wave' : 'info',
+      el('div', {},
+        el('b', {}, slsk.connected ? 'Soulseek is ' + slsk.phase + ' through your phone VPN' : 'Soulseek'),
+        slsk.note ? el('div', {class: 'tiny mute'}, slsk.note) : null,
+      ),
+      slsk.connected ? btn('Go offline', async () => {
+        try {
+          const next = await rpcCall('soulseek.disconnect', {}, {timeoutMs: 12000});
+          phoneDownloads.soulseek = next;
+          drawPhoneDownloads();
+        } catch (e) { toast(e.message || 'Could not disconnect', {tone: 'bad'}); }
+      }, 'danger') : null,
+    ));
+  }
+
+  for (const j of jobs) {
+    const sub = [j.artist, j.source ? j.source.toUpperCase() : null, j.qualityLabel, j.status, j.detail].filter(Boolean).join(' · ');
+    if (j.state === 'downloading') {
+      rows.push(progressItem('out', 'down', j.title || 'Download', sub, Math.round(j.percent || 0), !j.percent));
+    } else {
+      const tone = j.state === 'done' ? 'ok' : j.state === 'failed' ? 'bad' : j.state === 'cancelled' ? 'warn' : '';
+      const acts = [];
+      if (j.state === 'failed' || j.state === 'cancelled') acts.push(btn('Retry', () => dlAction({action: 'retry', id: j.id}), 'ghost', 'refresh'));
+      if (j.state === 'queued') acts.push(btn('Remove', () => dlAction({action: 'remove', id: j.id}), 'ghost danger', 'x'));
+      rows.push(item(tone, j.state === 'done' ? 'check' : 'down', j.title || 'Download', sub, badge(j.state, tone), ...acts));
+    }
+  }
+
+  for (const t of slskTxs) {
+    const pct = t.size ? Math.round(pctOf(t.bytes || 0, t.size)) : 0;
+    const sub = ['Soulseek · ' + t.username, size(t.size), t.queuePosition != null ? 'queue #' + t.queuePosition : null, t.message].filter(Boolean).join(' · ');
+    if (t.state === 'transferring') {
+      rows.push(progressItem('in', 'down', t.basename || t.filename, sub, pct, !t.size));
+    } else {
+      const tone = t.state === 'completed' ? 'ok' : t.state === 'failed' ? 'bad' : t.state === 'paused' || t.state === 'cancelled' ? 'warn' : '';
+      const active = t.state === 'requested' || t.state === 'queuedRemotely' || t.state === 'paused';
+      rows.push(item(tone, t.state === 'completed' ? 'check' : 'down', t.basename || t.filename, sub,
+        badge(t.state, tone),
+        active ? btn('Cancel', () => slskTxAction({action: 'cancel', id: t.id}), 'ghost danger', 'x') : null));
+    }
+  }
+
+  const hasFinished = jobs.some(j => j.state === 'done' || j.state === 'failed' || j.state === 'cancelled') ||
+    slskTxs.some(t => t.state === 'completed' || t.state === 'failed' || t.state === 'cancelled');
+  fill('phoneDownloadsRight',
+    hasFinished ? btn('Clear finished', () => { dlAction({action: 'clear_finished'}); slskTxAction({action: 'clear_finished'}); }, 'ghost') : null,
+  );
+  fill('phoneDownloadsBody', rows.length ? el('div', {class: 'list'}, rows) : empty('down', 'No phone downloads', 'Downloads queued from Search (Qobuz, Deezer, Soulseek) appear here live.'));
+}
+
 export function renderTransfers(s) {
+  if (rpcCan(s, 'downloads.subscribe') && !dlSubId) startPhoneDownloadsSub();
+  else if (!rpcCan(s, 'downloads.subscribe') && dlSubId) leaveTransfers();
+  drawPhoneDownloads();
   const live = app.live;
   for (const b of $('quality').children) b.classList.toggle('on', b.dataset.q === s.quality);
   $('recvDir').textContent = s.receive_dir;

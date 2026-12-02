@@ -549,6 +549,23 @@ conversational, and the phone's screen may stay the better place for it.
     conflict display); new **Metadata** page exposes the full artist workbench,
     audit queue, batch genre/country sheet, online lookups, and streamed
     Sync/Research progress with cancel.
+- **B6 done.** Search, online downloads, and Soulseek parity over RPC:
+  - Phone (`mai_an_flutter/lib/sync/search_rpc.dart`, wired in `main.dart`):
+    `RemoteSearchService` exposes streamed, cancellable `search.online`
+    (Qobuz/Deezer), `search.album_tracks`, `search.artist_albums`,
+    `downloads.state` / `downloads.enqueue` / `downloads.action` /
+    `downloads.subscribe` (pushing live DownloadQueue + Soulseek updates), and
+    `soulseek.state` / `soulseek.connect` / `soulseek.disconnect` /
+    streamed cancellable `soulseek.search` / `soulseek.download` /
+    `soulseek.transfer_action`. All Soulseek sessions go through
+    `SoulseekSession.goOnline()` so the phone enforces the VPN gate and keeps
+    its foreground notification.
+  - Mac (`mai_an_mac/src/ui/page_search.dart`, `page_transfers.dart`,
+    `ui_page.dart`): New **Search** page with Local (instant mirror), Qobuz,
+    Deezer, and Soulseek tabs (with phone-sourced `soulseek.connect` confirm,
+    live VPN/status banner, lossless/free-slot filters, and folder/file
+    downloads); **Transfers** gains a live-subscribed **Phone downloads** card
+    for Qobuz, Deezer, and Soulseek transfers.
 
 ## Decisions (2026-12-02)
 

@@ -12,8 +12,9 @@ import {renderPhone, initPhone} from '/js/pages/phone.js';
 import {renderLibrary, setFilter, paintNowRow, libPlayFrom, initLibrary} from '/js/pages/library.js';
 import {renderMetadata, openTrackTagEditor, initMetadata} from '/js/pages/metadata.js';
 import {renderPlaylists, addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
+import {renderSearch, leaveSearch, initSearch} from '/js/pages/search.js';
 import {renderAudio, leaveAudio, initAudio} from '/js/pages/audio.js';
-import {renderTransfers, handleFiles, initTransfers} from '/js/pages/transfers.js';
+import {renderTransfers, leaveTransfers, handleFiles, initTransfers} from '/js/pages/transfers.js';
 import {renderUpdates, chooseApk, initUpdates} from '/js/pages/updates.js';
 import {renderSettings, initSettings} from '/js/pages/settings.js';
 import {
@@ -24,6 +25,7 @@ import {
 const PAGES = {
   home: renderHome,
   library: renderLibrary,
+  search: renderSearch,
   metadata: renderMetadata,
   playlists: renderPlaylists,
   audio: renderAudio,
@@ -33,7 +35,7 @@ const PAGES = {
   settings: renderSettings,
 };
 
-const ALIAS = {music: 'transfers', app: 'updates', reports: 'home', dsp: 'audio', eq: 'audio', tags: 'metadata'};
+const ALIAS = {music: 'transfers', app: 'updates', reports: 'home', dsp: 'audio', eq: 'audio', tags: 'metadata', soulseek: 'search'};
 
 let wasLiveUp = false;
 
@@ -85,6 +87,8 @@ function showPage(p) {
   if (!PAGES[p]) p = 'home';
   const prev = document.body.dataset.page;
   if (prev === 'audio' && p !== 'audio') leaveAudio();
+  if (prev === 'search' && p !== 'search') leaveSearch();
+  if (prev === 'transfers' && p !== 'transfers') leaveTransfers();
   for (const sec of document.querySelectorAll('section.page')) sec.hidden = sec.dataset.page !== p;
   for (const a of $('menu').children) a.classList.toggle('on', a.dataset.page === p);
   document.body.dataset.page = p;
@@ -119,6 +123,7 @@ Object.assign(app, {
 initHome();
 initPhone();
 initLibrary();
+initSearch();
 initMetadata();
 initPlaylists();
 initAudio();

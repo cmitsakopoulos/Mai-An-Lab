@@ -34,6 +34,13 @@ engine, which ship together under one version. The format follows
   metadata workbench, audit review queue, batch genre/country editing,
   MusicBrainz / Qobuz / AI lookups, and cancellable streamed Sync and AI
   research passes to the Mac.
+- **Search, online downloads, and Soulseek from the Mac.** A new **Search**
+  page searches the Mac's local library mirror instantaneously and runs
+  streamed, cancellable searches against Qobuz, Deezer, and Soulseek on the
+  phone. Downloads queue directly into the phone's download queue and appear
+  live on the **Transfers** page. Soulseek follows the parity rule: the phone
+  enforces its VPN gate and loud foreground notification while the Mac mirrors
+  the live connection banner and transfer state.
 
 ### Changed
 
