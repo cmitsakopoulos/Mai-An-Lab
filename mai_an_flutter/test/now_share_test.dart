@@ -1,5 +1,6 @@
 // Companion v3 step 3: now playing shared with the Mac over the live link,
 // and the Mac's remote control applied to the player.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/player/playback_backend.dart' show Repeat;
 import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/sync/now_share.dart';
+import 'package:mai_an_lab/sync/rpc.dart';
 
 class _Player extends ChangeNotifier implements RemotePlayer {
   @override
@@ -57,6 +59,28 @@ class _Player extends ChangeNotifier implements RemotePlayer {
     repeat = Repeat.values[(repeat.index + 1) % Repeat.values.length];
   }
 
+  @override
+  bool autoplay = false;
+  @override
+  String? autoplayGenre;
+  @override
+  double loudnessBoost = 0.0;
+
+  @override
+  void setAutoplay(bool on) {
+    calls.add('autoplay $on');
+    autoplay = on;
+    notifyListeners();
+  }
+
+  @override
+  Future<bool> startRadio(String path) async {
+    calls.add('radio $path');
+    autoplay = true;
+    notifyListeners();
+    return true;
+  }
+
   void changed() => notifyListeners();
 }
 
@@ -95,6 +119,8 @@ void main() {
       'playing': true,
       'shuffle': false,
       'repeat': 'none',
+      'autoplay': false,
+      'loudnessBoost': 0.0,
       'art': null,
       'can': NowShare.can,
       'at': clock.millisecondsSinceEpoch,
@@ -255,5 +281,35 @@ void main() {
     expect(p.repeat, Repeat.none);
     cmd('repeat', {});
     expect(p.repeat, Repeat.one);
+  });
+
+  test('now frame publishes autoplay and loudnessBoost; RPC toggles autoplay and starts radio', () async {
+    p.autoplay = true;
+    p.autoplayGenre = 'ambient';
+    p.loudnessBoost = 2.4;
+    share.attach(sent.add);
+    expect(sent.last['autoplay'], isTrue);
+    expect(sent.last['autoplayGenre'], 'ambient');
+    expect(sent.last['loudnessBoost'], 2.4);
+
+    final rpc = RpcRegistry();
+    share.registerRpc(rpc);
+    Future<Map<String, Object?>> call(String m, Map<String, Object?> params) {
+      final c = Completer<Map<String, Object?>>();
+      rpc.handleCall({'t': 'call', 'id': m, 'm': m, 'p': params}, (f) {
+        if (f['t'] == 'result' && !c.isCompleted) c.complete(f);
+      });
+      return c.future;
+    }
+
+    final r1 = await call('player.autoplay', {'on': false});
+    expect(r1['ok'], isTrue);
+    expect((r1['data']! as Map)['autoplay'], isFalse);
+    expect(p.autoplay, isFalse);
+
+    final r2 = await call('player.start_radio', {'path': '/m/a.flac'});
+    expect(r2['ok'], isTrue);
+    expect(p.autoplay, isTrue);
+    expect(p.calls, contains('radio /m/a.flac'));
   });
 }

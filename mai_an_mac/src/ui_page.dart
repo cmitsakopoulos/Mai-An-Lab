@@ -336,9 +336,11 @@ const uiHtml = r'''<!doctype html>
       <button class="ib big" id="miniPlay" title="Play" aria-label="Play"><svg viewBox="0 0 24 24" id="miniPlayIco"><path d="M8 5.2v13.6L19 12z"/></svg><svg viewBox="0 0 24 24" id="miniPauseIco" hidden><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
       <button class="ib" id="miniNext" title="Next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5.5v13L14.5 12z"/></svg></button>
       <button class="ib tog" id="miniRep" hidden aria-pressed="false" title="Repeat" aria-label="Repeat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg><i class="one">1</i></button>
+      <button class="ib tog" id="miniAutoplay" hidden aria-pressed="false" title="Auto-Play similar tracks" aria-label="Auto-Play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg></button>
     </div>
     <div class="scrub"><span class="num" id="miniPos">0:00</span><input type="range" id="miniBar" min="0" max="1000" value="0" aria-label="Position"><span class="num" id="miniDur">0:00</span></div>
     <div class="tail"><div class="on" id="miniOn"></div>
+      <button class="badge warn mini-boost" id="miniBoost" hidden title="Dynamism active boost — click for Audio &amp; DSP"></button>
       <button class="ib" id="miniAdd" title="Add this track to a playlist" aria-label="Add to a playlist" aria-haspopup="listbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
       <button class="ib" id="miniAudio" hidden title="Audio &amp; DSP (EQ / Punch)" aria-label="Audio &amp; DSP"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
       <button class="ib" id="miniQueue" hidden aria-pressed="false" aria-controls="qd" aria-label="Up next"><svg viewBox="0 0 24 24"><path d="M3 5h13v2H3zM3 11h13v2H3zM3 17h8v2H3zM14 15.2v6.6l6-3.3z"/></svg></button>
@@ -353,8 +355,12 @@ const uiHtml = r'''<!doctype html>
       <button class="ghost icon" id="qdClose" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="np" id="np"></div>
-    <div class="qd-find"><input type="search" id="qdFind" placeholder="Find a track to queue…" autocomplete="off"><div class="qd-found" id="qdFound"></div></div>
+    <div class="qd-tabs" id="qdModeWrap" hidden>
+      <div class="seg" id="qdMode"><button data-m="list" class="on">Queue</button><button data-m="roadmap">Roadmap</button></div>
+    </div>
+    <div class="qd-find" id="qdFindWrap"><input type="search" id="qdFind" placeholder="Find a track to queue…" autocomplete="off"><div class="qd-found" id="qdFound"></div></div>
     <div class="qd-list" id="qdList"></div>
+    <div class="qd-roadmap" id="qdRoadmap" hidden></div>
   </aside>
   <div class="qd-scrim" id="qdScrim"></div>
 

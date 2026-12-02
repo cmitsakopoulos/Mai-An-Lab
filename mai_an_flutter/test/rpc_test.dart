@@ -26,6 +26,31 @@ class _FakePlayer extends ChangeNotifier implements RemotePlayer {
   Duration _pos = Duration.zero;
   final ValueNotifier<Duration> _ticks = ValueNotifier(Duration.zero);
 
+  bool _autoplay = false;
+  String? _autoplayGenre;
+  final double _loudnessBoost = 0.0;
+  String? lastRadioPath;
+
+  @override
+  bool get autoplay => _autoplay;
+  @override
+  String? get autoplayGenre => _autoplayGenre;
+  @override
+  double get loudnessBoost => _loudnessBoost;
+  @override
+  void setAutoplay(bool on) {
+    _autoplay = on;
+    notifyListeners();
+  }
+
+  @override
+  Future<bool> startRadio(String path) async {
+    lastRadioPath = path;
+    _autoplay = true;
+    notifyListeners();
+    return path.isNotEmpty && !path.contains('missing');
+  }
+
   @override
   QueueEntry? get nowPlaying => track;
   @override

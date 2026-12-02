@@ -21,7 +21,7 @@ import {renderUpdates, chooseApk, initUpdates} from '/js/pages/updates.js';
 import {renderSettings, initSettings} from '/js/pages/settings.js';
 import {
   renderMini, renderQueue, drawNP, openQueue, closeQueue, queueWhy, queueItems,
-  playFromItem, playPaths, enqueue, canDo, initPlayer,
+  playFromItem, playPaths, enqueue, canDo, startRadio, initPlayer,
 } from '/js/player.js';
 
 const PAGES = {
@@ -126,7 +126,7 @@ Object.assign(app, {
   render, showPage, setFilter, paintNowRow, libPlayFrom,
   openTrackTagEditor, seedStation,
   addToPlaylist, newPlaylistPop, smartPop, op,
-  queueWhy, queueItems, playFromItem, playPaths, enqueue, canDo,
+  queueWhy, queueItems, playFromItem, playPaths, enqueue, canDo, startRadio,
   drawNP, openQueue, closeQueue, chooseApk, handleFiles,
 });
 

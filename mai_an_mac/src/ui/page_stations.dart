@@ -149,6 +149,9 @@ function drawStations() {
 
   const playBtn = btn('Play this walk', () => app.playPaths(paths, 0, 'Station: ' + tr.seed.title), 'primary', 'play');
   playBtn.disabled = !app.canDo('play_paths');
+  const radioBtn = rpcCan(app.S, 'player.start_radio')
+    ? btn('Start Radio', () => app.startRadio(tr.seed.path, tr.seed.title), '', 'spark')
+    : null;
 
   const saveBtn = btn('Save as playlist…', e => app.newPlaylistPop(e.currentTarget, paths), '', 'addpl');
 
@@ -170,7 +173,7 @@ function drawStations() {
         el('h2', {}, 'Walk from “' + tr.seed.title + '”'),
         el('div', {class: 'sub'}, [tr.seed.artist, tr.flavour ? 'Flavour: ' + tr.flavour : null, steps.length + ' steps'].filter(Boolean).join(' · ')),
       ),
-      el('div', {class: 'right'}, playBtn, saveBtn),
+      el('div', {class: 'right'}, playBtn, radioBtn, saveBtn),
     ),
     canvasWrap,
     el('div', {class: 'legend', style: 'margin-top:10px'},

@@ -525,9 +525,18 @@ button.pill .clr svg{width:12px;height:12px}
 .np-art svg{width:30px;height:30px}
 .np-t{min-width:0;flex:1}
 .np-t b{display:block;font-size:16px;letter-spacing:-.01em;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.np-acts{display:flex;gap:2px;margin:8px 0 0 -6px}
+.np-acts{display:flex;gap:2px;margin:8px 0 0 -6px;flex-wrap:wrap;align-items:center}
 .np-acts .ib svg{width:17px;height:17px}
 .np-acts .ib:not(.tog) svg{fill:none}
+.np-seek{font-size:11px;font-weight:700;padding:3px 7px;border-radius:7px;height:28px;color:var(--mute)}
+.mini-boost{cursor:pointer;padding:3px 8px;font-size:11px;border-radius:999px}
+.qd-tabs{padding:10px 16px 2px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.qd-roadmap{flex:1;display:flex;flex-direction:column;gap:10px;padding:10px 14px 16px;overflow:auto}
+.rm-wrap{position:relative;background:var(--card2);border:1px solid var(--line);border-radius:14px;overflow:hidden;flex:none}
+.rm-canvas{width:100%;height:300px;display:block;cursor:pointer}
+.rm-bar{display:flex;align-items:center;gap:10px;padding:4px 2px}
+.rm-bar input[type=range]{flex:1}
+.rm-info{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 .qd-find{position:relative;padding:10px 14px 4px}
 .qd-found{position:absolute;left:14px;right:14px;top:calc(100% + 2px);z-index:2;max-height:300px;overflow:auto;padding:4px;border-radius:12px;
   background:var(--card);border:1px solid var(--line2);box-shadow:0 16px 40px rgba(0,0,0,.35);

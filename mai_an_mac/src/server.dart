@@ -217,6 +217,13 @@ class CompanionServer {
             'repeat': const {'one', 'all'}.contains(f['repeat'])
                 ? f['repeat']
                 : 'none',
+            'autoplay': f['autoplay'] == true,
+            if (f['autoplayGenre'] is String &&
+                (f['autoplayGenre']! as String).isNotEmpty)
+              'autoplayGenre': str(f['autoplayGenre']),
+            'loudnessBoost': (f['loudnessBoost'] is num)
+                ? (f['loudnessBoost']! as num).toDouble()
+                : 0.0,
             'art': art is String && _artKey.hasMatch(art) ? art : null,
           };
         }

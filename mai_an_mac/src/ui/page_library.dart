@@ -228,6 +228,7 @@ function rowMenu(b, i) {
     {label: 'Add to playlist…', icon: 'addpl', run: () => app.addToPlaylist(b, paths, what)},
     {label: 'New playlist from ' + (many ? 'these' : 'this') + '…', icon: 'plus', run: () => app.newPlaylistPop(b, paths)},
     {label: many ? 'Edit tags for ' + nTracks(paths.length) + '…' : 'Edit tags…', icon: 'file', disabled: !rpcCan(app.S, 'meta.apply'), run: () => app.openTrackTagEditor(paths)},
+    many ? null : {label: 'Start Radio from this track', icon: 'spark', disabled: !rpcCan(app.S, 'player.start_radio'), run: () => app.startRadio(t.p, t.t || 'track')},
     many ? null : {label: 'Explore station walk…', icon: 'wave', disabled: !rpcCan(app.S, 'stations.walk'), run: () => app.seedStation(t)},
     many ? null : {label: 'Seed walk playlist from this…', icon: 'spark', run: () => app.smartPop(b, t)},
     '-',

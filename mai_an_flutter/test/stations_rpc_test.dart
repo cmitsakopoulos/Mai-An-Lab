@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/stations/station.dart';
 import 'package:mai_an_lab/sync/rpc.dart';
@@ -195,5 +197,40 @@ void main() {
       steps.any((s) => (s as Map)['path'] == '/music/aphex/xtal.flac'),
       isFalse,
     );
+  });
+
+  test('stations.roadmap delegates to roadmapLoader with clamped distance', () async {
+    double? seenDist;
+    final rpc2 = RpcRegistry();
+    RemoteStationsService(
+      stations: () async => source,
+      roadmapLoader: ({
+        required double distance,
+        required int maxNeighbors,
+        required int maxClusters,
+      }) async {
+        seenDist = distance;
+        return {
+          'hasPca': true,
+          'distance': distance,
+          'current': {'path': '/music/boc/roygbiv.flac', 'x': 0.0, 'y': 0.0},
+          'upcoming': const [],
+          'neighbors': const [],
+          'clusters': const [],
+        };
+      },
+    ).registerRpc(rpc2);
+
+    final c = Completer<Map<String, Object?>>();
+    rpc2.handleCall(
+      {'t': 'call', 'id': 'rm1', 'm': 'stations.roadmap', 'p': {'distance': 2.5}},
+      (f) {
+        if (f['t'] == 'result' && !c.isCompleted) c.complete(f);
+      },
+    );
+    final res = await c.future;
+    expect(res['ok'], isTrue);
+    expect(seenDist, 1.0);
+    expect((res['data']! as Map)['hasPca'], isTrue);
   });
 }

@@ -91,6 +91,16 @@ class _Player extends ChangeNotifier implements RemotePlayer {
   @override
   void toggleShuffle() {}
   @override
+  bool get autoplay => false;
+  @override
+  String? get autoplayGenre => null;
+  @override
+  double get loudnessBoost => 0.0;
+  @override
+  void setAutoplay(bool on) {}
+  @override
+  Future<bool> startRadio(String path) async => true;
+  @override
   void cycleRepeat() {}
 }
 

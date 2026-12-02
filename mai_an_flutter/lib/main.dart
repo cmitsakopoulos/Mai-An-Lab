@@ -385,6 +385,17 @@ Future<void> main() async {
   ).registerRpc(sync.rpc);
   RemoteStationsService(
     stations: library.stations,
+    roadmapLoader: ({
+      required double distance,
+      required int maxNeighbors,
+      required int maxClusters,
+    }) => RemoteStationsService.buildRoadmap(
+      repo: library.repository,
+      player: player.value,
+      distance: distance,
+      maxNeighbors: maxNeighbors,
+      maxClusters: maxClusters,
+    ),
   ).registerRpc(sync.rpc);
   RemoteUpkeepService(
     library: library,
@@ -505,7 +516,12 @@ Future<void> main() async {
   // The Mac's live link stays up in the background only while playing.
   sync.isPlaying = () => p.playing;
   // Now playing on the Mac, and its remote control.
-  sync.nowShare = NowShare(PlayerRemote(p));
+  sync.nowShare = NowShare(
+    PlayerRemote(
+      p,
+      lookupTrack: (path) async => (await library.tracksBrief([path]))[path],
+    ),
+  );
   // The play queue on the Mac, edited from there too.
   sync.queueShare = QueueShare(PlayerQueue(p, library.tracksBrief));
   var wasPlaying = p.playing;
