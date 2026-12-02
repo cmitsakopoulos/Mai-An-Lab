@@ -119,8 +119,8 @@ class LibraryLink {
     }
     final db = _store.db;
     for (final r in db.select(
-      'SELECT path, title, artist, album, seconds, format FROM tracks '
-      'ORDER BY rowid',
+      'SELECT path, title, artist, album, seconds, format, '
+      'genre, year, added_date, bitrate FROM tracks ORDER BY rowid',
     )) {
       final p = r['path'] as String;
       catalogue[p] = {
@@ -130,6 +130,10 @@ class LibraryLink {
         'al': r['album'],
         'd': r['seconds'],
         'f': r['format'],
+        'g': r['genre'] ?? '',
+        'y': r['year'] ?? '',
+        'ad': r['added_date'] ?? 0,
+        'br': r['bitrate'] ?? 0,
       };
     }
     final byId = <int, Map<String, Object?>>{};
@@ -300,6 +304,10 @@ class LibraryLink {
       'al': _str(t['al']),
       'd': (t['d'] as num?)?.round() ?? 0,
       'f': _str(t['f']),
+      'g': _str(t['g']),
+      'y': _str(t['y']),
+      'ad': (t['ad'] as num?)?.round() ?? 0,
+      'br': (t['br'] as num?)?.round() ?? 0,
     };
   }
 
@@ -379,7 +387,9 @@ class LibraryLink {
     plays = _listens(_store.db);
   }
 
-  static const _trackFields = ['p', 't', 'a', 'al', 'd', 'f'];
+  static const _trackFields = [
+    'p', 't', 'a', 'al', 'd', 'f', 'g', 'y', 'ad', 'br',
+  ];
 
   void _writeTracks(
     Map<String, Map<String, Object?>> now,
@@ -390,11 +400,14 @@ class LibraryLink {
     final db = _store.db;
     if (wipe) db.execute('DELETE FROM tracks');
     final up = db.prepare(
-      'INSERT INTO tracks (path, title, artist, album, seconds, format) '
-      'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET '
+      'INSERT INTO tracks '
+      '(path, title, artist, album, seconds, format, genre, year, added_date, bitrate) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET '
       'title = excluded.title, artist = excluded.artist, '
       'album = excluded.album, seconds = excluded.seconds, '
-      'format = excluded.format',
+      'format = excluded.format, genre = excluded.genre, '
+      'year = excluded.year, added_date = excluded.added_date, '
+      'bitrate = excluded.bitrate',
     );
     final del = db.prepare('DELETE FROM tracks WHERE path = ?');
     try {
@@ -1062,17 +1075,27 @@ class LibraryLink {
 
   // ── browsing (the Library page) ─────────────────────────────────────────
 
-  static const browseSorts = {'title', 'artist', 'album', 'time', 'format'};
+  static const browseSorts = {
+    'title',
+    'artist',
+    'album',
+    'genre',
+    'year',
+    'added',
+    'time',
+    'format',
+  };
 
   /// A page of the catalogue for the Library table: tracks matching
-  /// [query] (as [search]), only [artist] / [album] when named, sorted by
-  /// [sort]. `{total, rows}`.
+  /// [query] (as [search]), only [artist] / [album] / [genre] when named,
+  /// sorted by [sort]. `{total, rows}`.
   Map<String, Object?> browse({
     String query = '',
     String sort = 'artist',
     bool desc = false,
     String? artist,
     String? album,
+    String? genre,
     int offset = 0,
     int limit = 200,
   }) {
@@ -1081,6 +1104,14 @@ class LibraryLink {
         : search(query, limit: 1 << 30);
     if (artist != null) rows = rows.where((t) => t['a'] == artist);
     if (album != null) rows = rows.where((t) => t['al'] == album);
+    if (genre != null) {
+      final want = genre.toLowerCase();
+      rows = rows.where(
+        (t) => '${t['g'] ?? ''}'.toLowerCase().split(RegExp(r'[,;/]')).any(
+          (part) => part.trim() == want,
+        ),
+      );
+    }
     final list = rows.toList();
     String low(Object? v) => '${v ?? ''}'.toLowerCase();
     int byText(String k, Map a, Map b) {
@@ -1094,6 +1125,9 @@ class LibraryLink {
       final c = switch (sort) {
         'title' => byText('t', a, b),
         'album' => byText('al', a, b),
+        'genre' => byText('g', a, b),
+        'year' => byText('y', a, b),
+        'added' => ((a['ad'] as int?) ?? 0).compareTo((b['ad'] as int?) ?? 0),
         'time' => ((a['d'] as int?) ?? 0).compareTo((b['d'] as int?) ?? 0),
         'format' => byText('f', a, b),
         _ => byText('a', a, b),
@@ -1114,9 +1148,28 @@ class LibraryLink {
     };
   }
 
-  /// Artists or albums (`by`) with their track counts, for the Library's
-  /// filter menus: `{name, count, artist?}`, by name.
+  /// Artists, albums, or genres (`by`) with their track counts, for the
+  /// Library's filter menus: `{name, count, artist?}`, by name.
   List<Map<String, Object?>> groups(String by) {
+    if (by == 'genre') {
+      final out = <String, Map<String, Object?>>{};
+      for (final t in catalogue.values) {
+        final raw = '${t['g'] ?? ''}';
+        if (raw.isEmpty) continue;
+        final seen = <String>{};
+        for (final part in raw.split(RegExp(r'[,;/]'))) {
+          final n = part.trim();
+          if (n.isEmpty || !seen.add(n.toLowerCase())) continue;
+          final key = n.toLowerCase();
+          final g = out.putIfAbsent(key, () => {'name': n, 'count': 0});
+          g['count'] = (g['count'] as int) + 1;
+        }
+      }
+      return out.values.toList()..sort(
+        (a, b) =>
+            '${a['name']}'.toLowerCase().compareTo('${b['name']}'.toLowerCase()),
+      );
+    }
     final key = by == 'album' ? 'al' : 'a';
     final out = <String, Map<String, Object?>>{};
     for (final t in catalogue.values) {

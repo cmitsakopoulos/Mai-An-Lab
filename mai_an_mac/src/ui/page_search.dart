@@ -56,6 +56,18 @@ export function renderSearch(s) {
   drawSearch(s);
 }
 
+export function searchOnline(query, source = 'qobuz') {
+  SR.source = source;
+  SR.q = query || '';
+  SR.onlineError = null;
+  if ($('searchQ')) $('searchQ').value = SR.q;
+  if (document.body.dataset.page !== 'search') go('search');
+  else if (app.S) renderSearch(app.S);
+  if (SR.q.trim() && rpcCan(app.S, 'search.online')) {
+    runOnlineSearch();
+  }
+}
+
 export function leaveSearch() {
   stopActiveSearch();
   stopSoulseekSub();

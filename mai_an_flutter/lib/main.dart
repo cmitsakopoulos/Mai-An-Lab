@@ -399,6 +399,21 @@ Future<void> main() async {
   ).registerRpc(sync.rpc);
   RemoteUpkeepService(
     library: library,
+    sendToMac: (paths) async {
+      final found = await library.tracksBrief(paths);
+      final items = [
+        for (final p in paths)
+          if (found[p] case final t?)
+            <String, Object?>{
+              'path': t.path,
+              'title': t.title,
+              'artist': t.artist,
+              'album': t.album,
+            },
+      ];
+      if (items.isEmpty) return 0;
+      return sync.sendTracks(items);
+    },
   ).registerRpc(sync.rpc);
   RemoteAssistantService(
     assistant: assistant,

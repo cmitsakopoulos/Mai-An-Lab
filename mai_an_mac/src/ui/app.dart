@@ -14,7 +14,7 @@ import {renderMetadata, openTrackTagEditor, initMetadata} from '/js/pages/metada
 import {renderPlaylists, addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
 import {renderStations, seedStation, initStations} from '/js/pages/stations.js';
 import {renderAssistant, leaveAssistant, initAssistant} from '/js/pages/assistant.js';
-import {renderSearch, leaveSearch, initSearch} from '/js/pages/search.js';
+import {renderSearch, leaveSearch, searchOnline, initSearch} from '/js/pages/search.js';
 import {renderAudio, leaveAudio, initAudio} from '/js/pages/audio.js';
 import {renderTransfers, leaveTransfers, handleFiles, initTransfers} from '/js/pages/transfers.js';
 import {renderUpdates, chooseApk, initUpdates} from '/js/pages/updates.js';
@@ -124,7 +124,7 @@ function stopped() {
 // Register cross-module hooks.
 Object.assign(app, {
   render, showPage, setFilter, paintNowRow, libPlayFrom,
-  openTrackTagEditor, seedStation,
+  openTrackTagEditor, seedStation, searchOnline,
   addToPlaylist, newPlaylistPop, smartPop, op,
   queueWhy, queueItems, playFromItem, playPaths, enqueue, canDo, startRadio,
   drawNP, openQueue, closeQueue, chooseApk, handleFiles,

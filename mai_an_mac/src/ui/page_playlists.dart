@@ -9,6 +9,7 @@ import {
 import {confirmAction, openSheet} from '/js/components.js';
 
 let plSel = null, plData = null, plKey = '', plFilter = '', plSearch = '', plResults = [], plDrag = null;
+let plPicked = new Set(), plAnchor = null, plUndo = null;
 
 const SMART = {walk: 'Seed walk', mostPlayed: 'Most played', recentlyAdded: 'Recently added', recentlyPlayed: 'Recently played', neverPlayed: 'Never played', genre: 'Genre'};
 const SMART_BLURB = {walk: 'Songs that flow on from one song. Made once; edit it freely afterwards.', mostPlayed: 'Your most listened songs. Updates itself.', recentlyAdded: 'The newest songs in the library. Updates itself.', recentlyPlayed: 'What you listened to lately. Updates itself.', neverPlayed: 'Songs not listened to yet. Updates itself.', genre: 'The newest songs of one genre. Updates itself.'};
@@ -72,7 +73,7 @@ export function renderPlaylists(s) {
     plSel = was ? was.id : (L.playlists[0] ? L.playlists[0].id : null);
   }
   const q = plFilter.toLowerCase();
-  fill('plRows', L.playlists.filter(p => !q || String(p.name).toLowerCase().includes(q)).map(p => el('div', {class: 'pl-row' + (String(p.id) === String(plSel) ? ' on' : '') + (p.deleting ? ' deleting' : ''), onclick: () => { plSel = p.id; plKey = ''; app.render(app.S); }},
+  fill('plRows', L.playlists.filter(p => !q || String(p.name).toLowerCase().includes(q)).map(p => el('div', {class: 'pl-row' + (String(p.id) === String(plSel) ? ' on' : '') + (p.deleting ? ' deleting' : ''), onclick: () => { plSel = p.id; plKey = ''; plPicked.clear(); plAnchor = null; plUndo = null; app.render(app.S); }},
     swatch(p.color), el('div', {class: 't'}, el('b', {}, p.name), el('small', {}, (p.smart ? (SMART[p.smart.kind] || 'Smart') + ' · ' : '') + p.count + ' track' + (p.count === 1 ? '' : 's') + (p.seconds ? ' · ' + dur(p.seconds) : ''))),
     p.waiting ? badge(p.new ? 'New' : 'Edited', 'acc') : null)));
   if (!L.playlists.length) { fill('plDetail', empty('list', 'No playlists on the phone', 'Make one here and it appears on the phone.')); return; }
@@ -129,16 +130,94 @@ function drawPlaylist() {
           if (ok) op({op: 'delete', playlist: p.id});
         }}], 'Playlist actions')));
   let body;
+  const trackPaths = new Set(tracks.map(t => t.p));
+  for (const x of [...plPicked]) if (!trackPaths.has(x)) plPicked.delete(x);
+  if (fixed) plPicked.clear();
+
+  const undoBar = plUndo && String(plUndo.playlist) === String(p.id)
+    ? notice('acc', 'undo',
+      el('div', {}, el('b', {}, plUndo.label)),
+      btn('Undo', async () => {
+        const u = plUndo;
+        plUndo = null;
+        await op({op: 'add', playlist: u.playlist, paths: u.removed}, 'Restored ' + nTracks(u.removed.length));
+        if (u.prevOrder && u.prevOrder.length) {
+          await op({op: 'order', playlist: u.playlist, paths: u.prevOrder});
+        }
+        drawPlaylist();
+      }, 'primary', 'undo'),
+      btn('Dismiss', () => { plUndo = null; drawPlaylist(); }, 'ghost'))
+    : null;
+
+  let bulkBar = null;
+  if (!fixed && plPicked.size) {
+    const pickedList = tracks.filter(t => plPicked.has(t.p)).map(t => t.p);
+    const restList = tracks.filter(t => !plPicked.has(t.p)).map(t => t.p);
+    bulkBar = el('div', {class: 'notice acc', style: 'margin-bottom:10px;align-items:center'},
+      icon('check'),
+      el('div', {class: 'grow'}, el('b', {}, nTracks(pickedList.length) + ' selected')),
+      el('div', {class: 'btns'},
+        btn('Move to top', () => {
+          const next = [...pickedList, ...restList];
+          plPicked.clear();
+          op({op: 'order', playlist: p.id, paths: next}, 'Moved to top');
+        }, 'ghost', 'up'),
+        btn('Move to bottom', () => {
+          const next = [...restList, ...pickedList];
+          plPicked.clear();
+          op({op: 'order', playlist: p.id, paths: next}, 'Moved to bottom');
+        }, 'ghost', 'down'),
+        btn('Remove ' + pickedList.length, async () => {
+          const prevOrder = tracks.map(t => t.p);
+          plUndo = {playlist: p.id, removed: pickedList, prevOrder, label: 'Removed ' + nTracks(pickedList.length) + ' from “' + p.name + '”'};
+          plPicked.clear();
+          for (const rp of pickedList) {
+            await op({op: 'remove', playlist: p.id, path: rp});
+          }
+          toast('Removed ' + nTracks(pickedList.length));
+          drawPlaylist();
+        }, 'danger', 'trash'),
+        btn('Clear', () => { plPicked.clear(); drawPlaylist(); }, 'ghost'),
+      ),
+    );
+  }
+
   if (!tracks.length) body = empty(sm ? 'spark' : 'note', isLive(sm) ? 'Nothing matches this rule yet' : 'This playlist is empty', fixed ? '' : 'Find tracks below to add them.');
   else {
     const tb = el('tbody');
+    const allChecked = !fixed && tracks.length > 0 && tracks.every(t => plPicked.has(t.p));
     tracks.forEach((t, i) => {
       const livePaths = tracks.filter(x => !x.missing).map(x => x.p);
+      const isPicked = plPicked.has(t.p);
       const tr = el('tr', {
-        class: (t.waiting ? 'waiting ' : '') + (t.missing ? 'missing' : '') + (app.NP && app.NP.path === t.p ? ' playing' : ''),
+        class: (isPicked ? 'sel ' : '') + (t.waiting ? 'waiting ' : '') + (t.missing ? 'missing' : '') + (app.NP && app.NP.path === t.p ? ' playing' : ''),
         draggable: fixed ? null : 'true',
+        onclick: fixed ? null : e => {
+          if (e.target.closest('button,input')) return;
+          if (e.shiftKey && plAnchor != null) {
+            const [a, b] = [Math.min(plAnchor, i), Math.max(plAnchor, i)];
+            for (let k = a; k <= b; k++) plPicked.add(tracks[k].p);
+            getSelection().removeAllRanges();
+          } else if (e.metaKey || e.ctrlKey) {
+            if (plPicked.has(t.p)) plPicked.delete(t.p); else plPicked.add(t.p);
+            plAnchor = i;
+          } else {
+            return;
+          }
+          drawPlaylist();
+        },
         ondblclick: t.missing ? null : () => app.playPaths(livePaths, Math.max(0, livePaths.indexOf(t.p)), '“' + p.name + '”'),
       },
+        fixed ? null : el('td', {style: 'width:28px'}, el('input', {
+          type: 'checkbox',
+          checked: isPicked ? true : null,
+          'aria-label': 'Select ' + (t.t || 'track'),
+          onchange: e => {
+            if (e.target.checked) plPicked.add(t.p); else plPicked.delete(t.p);
+            plAnchor = i;
+            drawPlaylist();
+          },
+        })),
         el('td', {class: 'i'}, fixed ? String(i + 1) : el('span', {class: 'handle', title: 'Drag to reorder'}, String(i + 1))),
         el('td', {}, el('b', {class: 'ell'}, t.t || (t.p || '').split('/').pop()), el('small', {class: 'ell'}, t.missing ? 'No longer in the library' : (t.a || 'Unknown artist'))),
         el('td', {class: 'mute ell'}, t.al || ''),
@@ -147,7 +226,12 @@ function drawPlaylist() {
         el('td', {class: 'x'}, more(b => [t.missing ? null : app.playFromItem(livePaths, livePaths.indexOf(t.p), '“' + p.name + '”'), ...(t.missing ? [] : app.queueItems([t.p])),
           t.missing ? null : {label: 'Add to another playlist…', icon: 'addpl', run: () => addToPlaylist(b, [t.p], '“' + (t.t || 'It') + '”')},
           t.missing ? null : {label: 'Seed walk playlist from this…', icon: 'spark', run: () => smartPop(b, t)}, '-',
-          fixed ? null : {label: 'Remove from the playlist', icon: 'x', danger: true, run: () => op({op: 'remove', playlist: p.id, path: t.p})}], 'Actions for ' + (t.t || 'this track'))));
+          fixed ? null : {label: 'Remove from the playlist', icon: 'x', danger: true, run: async () => {
+            const prevOrder = tracks.map(x => x.p);
+            plUndo = {playlist: p.id, removed: [t.p], prevOrder, label: 'Removed “' + (t.t || 'track') + '”'};
+            await op({op: 'remove', playlist: p.id, path: t.p});
+            drawPlaylist();
+          }}], 'Actions for ' + (t.t || 'this track'))));
       if (!fixed) {
         tr.addEventListener('dragstart', e => { plDrag = i; tr.classList.add('drag'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/x-maian-row', String(i)); });
         tr.addEventListener('dragend', () => { plDrag = null; tr.classList.remove('drag'); for (const r of tb.children) r.classList.remove('over'); });
@@ -164,9 +248,16 @@ function drawPlaylist() {
       }
       tb.append(tr);
     });
-    body = el('table', {class: 'tracks'}, el('thead', {}, el('tr', {}, el('th', {}, '#'), el('th', {}, 'Title'), el('th', {}, 'Album'), el('th', {}, ''), el('th', {style: 'text-align:right'}, 'Time'), el('th', {}))), tb);
+    body = el('table', {class: 'tracks'}, el('thead', {}, el('tr', {},
+      fixed ? null : el('th', {style: 'width:28px'}, el('input', {
+        type: 'checkbox',
+        checked: allChecked ? true : null,
+        'aria-label': 'Select all tracks',
+        onchange: e => { if (e.target.checked) tracks.forEach(x => plPicked.add(x.p)); else plPicked.clear(); drawPlaylist(); },
+      })),
+      el('th', {}, '#'), el('th', {}, 'Title'), el('th', {}, 'Album'), el('th', {}, ''), el('th', {style: 'text-align:right'}, 'Time'), el('th', {}))), tb);
   }
-  fill('plDetail', head, body, fixed ? null : addBox(p));
+  fill('plDetail', head, undoBar, bulkBar, body, fixed ? null : addBox(p));
 }
 
 function addBox(p) {
@@ -219,8 +310,23 @@ export function smartPop(anchor, seed) {
   const seedRes = el('div', {class: 'results', style: 'max-height:200px;overflow:auto'});
   const focused = el('input', {type: 'checkbox'});
   const genreWrap = el('div', {class: 'tag-field'});
-  const genre = el('input', {type: 'text', placeholder: 'Genre (as the phone names it)', 'aria-label': 'Genre'});
-  genreWrap.append(el('label', {class: 'small strong'}, 'Genre'), genre);
+  const genre = el('input', {type: 'text', placeholder: 'Filter or type a genre…', 'aria-label': 'Genre'});
+  const genreChips = el('div', {class: 'chips', style: 'max-height:140px;overflow:auto;margin-top:6px'});
+  let allGenres = [];
+  const drawGenreChips = () => {
+    const q = genre.value.trim().toLowerCase();
+    const hits = allGenres.filter(g => !q || g.name.toLowerCase().includes(q)).slice(0, 30);
+    genreChips.replaceChildren(...hits.map(g => el('button', {
+      type: 'button',
+      class: 'pill' + (genre.value.trim().toLowerCase() === g.name.toLowerCase() ? ' on' : ''),
+      onclick: () => { genre.value = g.name; suggest(); drawGenreChips(); },
+    }, g.name + ' (' + g.count + ')')));
+  };
+  get('/api/library/groups?by=genre').then(r => {
+    allGenres = (r && r.groups) || [];
+    drawGenreChips();
+  }).catch(() => {});
+  genreWrap.append(el('label', {class: 'small strong'}, 'Genre'), genre, genreChips);
   const name = el('input', {type: 'text', placeholder: 'Playlist name', maxlength: '200', 'aria-label': 'Playlist name'});
   const sws = el('div', {class: 'sws'}, SWATCHES.map(c => el('button', {
     type: 'button',
@@ -250,7 +356,7 @@ export function smartPop(anchor, seed) {
   }, 180); });
   kindSel.addEventListener('change', () => { kind = kindSel.value; suggest(); draw(); });
   sizeSel.addEventListener('change', () => { size = +sizeSel.value; });
-  genre.addEventListener('input', suggest);
+  genre.addEventListener('input', () => { suggest(); drawGenreChips(); });
   name.addEventListener('input', () => { named = true; });
   seedBox.append(
     seedLabel,

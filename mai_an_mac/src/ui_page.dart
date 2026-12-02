@@ -100,6 +100,7 @@ const uiHtml = r'''<!doctype html>
         <input type="search" id="libQ" placeholder="Search title, artist, album or file">
         <button class="pill" id="libArtist" aria-haspopup="listbox"></button>
         <button class="pill" id="libAlbum" aria-haspopup="listbox"></button>
+        <button class="pill" id="libGenre" aria-haspopup="listbox"></button>
         <div class="seg" id="libRange" hidden aria-label="Most played range">
           <button data-d="7">7d</button>
           <button data-d="30" class="on">30d</button>
@@ -119,6 +120,7 @@ const uiHtml = r'''<!doctype html>
       <button id="selLast">Add to queue</button>
       <button id="selPl" aria-haspopup="listbox">Add to playlist…</button>
       <button id="selTags" title="Edit tags on the phone">Edit tags…</button>
+      <button id="selPull" title="Copy selected tracks from phone to this Mac">Pull to Mac</button>
       <button class="danger" id="selDel" title="Delete selected tracks from the phone">Delete…</button>
       <button class="ghost icon" id="selX" title="Clear the selection (Esc)" aria-label="Clear the selection"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>

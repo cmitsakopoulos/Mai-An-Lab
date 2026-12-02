@@ -129,6 +129,7 @@ class UiServer {
                   desc: q['desc'] == '1',
                   artist: named('artist'),
                   album: named('album'),
+                  genre: named('genre'),
                   offset: int.tryParse(q['offset'] ?? '') ?? 0,
                   limit: (int.tryParse(q['limit'] ?? '') ?? 200).clamp(1, 1000),
                 ),

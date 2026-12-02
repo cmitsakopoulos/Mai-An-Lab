@@ -226,7 +226,7 @@ class Store {
 
 /// Each entry takes the schema from version i to i + 1. Never edit one that
 /// has shipped: add another.
-final List<void Function(Database)> _migrations = [_v1, _v2, _v3];
+final List<void Function(Database)> _migrations = [_v1, _v2, _v3, _v4];
 
 void _v1(Database db) {
   db.execute('''
@@ -328,6 +328,18 @@ void _v3(Database db) {
   db.execute('''
     ALTER TABLE playlists ADD COLUMN smart TEXT;
     ALTER TABLE playlists ADD COLUMN missing INTEGER NOT NULL DEFAULT 0;
+    DELETE FROM meta WHERE key = 'library';
+  ''');
+}
+
+/// Pack 2: enrich the mirrored catalogue with genre, year, added_date, and
+/// bitrate. Drop the cached library rev so the phone resends enriched rows.
+void _v4(Database db) {
+  db.execute('''
+    ALTER TABLE tracks ADD COLUMN genre TEXT NOT NULL DEFAULT '';
+    ALTER TABLE tracks ADD COLUMN year TEXT NOT NULL DEFAULT '';
+    ALTER TABLE tracks ADD COLUMN added_date INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE tracks ADD COLUMN bitrate INTEGER NOT NULL DEFAULT 0;
     DELETE FROM meta WHERE key = 'library';
   ''');
 }

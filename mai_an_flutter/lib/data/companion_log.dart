@@ -218,7 +218,7 @@ List<Map<String, Object?>> companionAllPlays(Database db) => [
     _play(r),
 ];
 
-/// A track as the Mac's catalogue holds it: `{p, t, a, al, d, f}`.
+/// A track as the Mac's catalogue holds it: `{p, t, a, al, d, f, g?, y?, ad?, br?}`.
 Map<String, Object?> companionTrackRow(Row r) => {
   'p': r['p'],
   't': r['t'] ?? '',
@@ -226,11 +226,17 @@ Map<String, Object?> companionTrackRow(Row r) => {
   'al': r['al'] ?? '',
   'd': ((r['d'] as num?) ?? 0).round(),
   'f': r['f'] ?? '',
+  if ('${r['g'] ?? ''}'.isNotEmpty) 'g': '${r['g']}',
+  if ('${r['y'] ?? ''}'.isNotEmpty) 'y': '${r['y']}',
+  if (r['ad'] case final num ad when ad > 0) 'ad': ad.round(),
+  if (r['br'] case final num br when br > 0) 'br': br.round(),
 };
 
 const companionTrackSelect =
     'SELECT t.path AS p, t.title AS t, ar.name AS a, al.title AS al, '
-    't.duration AS d, t.format AS f FROM tracks t '
+    't.duration AS d, t.format AS f, '
+    'al.genre AS g, al.year AS y, t.added_date AS ad, t.bitrate AS br '
+    'FROM tracks t '
     'JOIN albums al ON al.id = t.album_id '
     'JOIN artists ar ON ar.id = al.artist_id';
 
@@ -343,6 +349,8 @@ const _trackCols = [
   'path',
   'format',
   'album_id',
+  'added_date',
+  'bitrate',
   'artist_tag',
 ];
 
