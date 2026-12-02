@@ -119,6 +119,7 @@ class LibraryRepository {
       try {
         await db.run(migrateLibrary);
         await db.run(recountPlays);
+        await db.run(installPlaylistRules);
         await db.run(installCompanionLog);
       } catch (_) {
         await db.close();
@@ -348,6 +349,32 @@ class LibraryRepository {
       _write(deletePlaylistJob(playlistId));
   Future<void> reorderPlaylist(int playlistId, List<String> paths) =>
       _write(reorderPlaylistJob(playlistId, paths));
+  Future<PlaylistRow?> playlist(int playlistId) =>
+      _db.run(playlistJob(playlistId));
+  Future<List<String>> missingPlaylistPaths(int playlistId) =>
+      _db.run(missingPlaylistPathsJob(playlistId));
+  Future<void> removeMissingFromPlaylist(int playlistId) =>
+      _write(removeMissingFromPlaylistJob(playlistId));
+  Future<void> removeTracksFromPlaylist(int playlistId, List<String> paths) =>
+      _write(removeTracksFromPlaylistJob(playlistId, paths));
+  Future<bool> replacePlaylistTracks(int playlistId, List<String> paths) =>
+      _writeR(replacePlaylistTracksJob(playlistId, paths));
+  Future<int> duplicatePlaylist(int playlistId, String name) =>
+      _writeR(duplicatePlaylistJob(playlistId, name));
+  Future<String> freePlaylistName(String base) =>
+      _db.run(freePlaylistNameJob(base));
+  Future<void> setPlaylistRule(int playlistId, String? rule) =>
+      _write(setPlaylistRuleJob(playlistId, rule));
+  Future<Map<int, List<Track>>> playlistCoverTracks() =>
+      _db.run(playlistCoverTracksJob());
+  Future<List<String>> mostPlayedPaths(int limit) =>
+      _db.run(mostPlayedPathsJob(limit));
+  Future<List<String>> recentlyAddedPaths(int limit) =>
+      _db.run(recentlyAddedPathsJob(limit));
+  Future<List<String>> neverPlayedPaths(int limit) =>
+      _db.run(neverPlayedPathsJob(limit));
+  Future<List<String>> recentlyPlayedPaths(int limit) =>
+      _db.run(recentlyPlayedPathsJob(limit));
 
   /// A read-only query of the Companion's own (companion_library.dart).
   Future<T> read<T>(DbJob<T> job) => _db.run(job);

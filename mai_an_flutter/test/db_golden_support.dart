@@ -38,9 +38,11 @@ List<List<Object?>> dbRows(ResultSet rs) => [
 
 String _collapse(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
 
-/// The Mac companion's change log (lib/data/companion_log.dart): the
-/// port's own tables, triggers and index, outside the schema Python makes.
+/// The Mac companion's change log (lib/data/companion_log.dart) and smart
+/// playlists' rules (lib/data/playlists.dart): the port's own tables,
+/// triggers and index, outside the schema Python makes.
 bool _companionLog(String name) =>
+    name == 'playlist_rules' ||
     name.startsWith('companion_') ||
     name.startsWith('trg_cc_') ||
     name.startsWith('idx_cc_');

@@ -276,6 +276,18 @@ class UiServer {
       case '/api/upload':
         return await _upload(req);
       // ── the phone's playlists ──
+      case '/api/library/import_m3u':
+        final b = await _body(req);
+        try {
+          final r = server.library.importM3u(
+            '${b['name'] ?? 'Imported.m3u'}',
+            '${b['text'] ?? ''}',
+          );
+          server.changed();
+          return _ok(req, r);
+        } on FormatException catch (e) {
+          return _bad(req, e.message);
+        }
       case '/api/library/op':
         final b = await _body(req);
         try {

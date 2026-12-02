@@ -6,6 +6,7 @@ import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/browse_controller.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
+import 'package:mai_an_lab/library/smart_playlists.dart';
 import 'package:mai_an_lab/library/track_query.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -55,8 +56,6 @@ void main() {
         AlbumNode(:final album) => '${'  ' * n.depth}al:${album.title}',
         TrackNode(:final track) => '${'  ' * n.depth}t:${track.title}',
         PlaylistNode(:final playlist) => 'p:${playlist.name}',
-        EmptyPlaylistNode() => '${'  ' * n.depth}(empty)',
-        NewPlaylistNode() => '+new',
       },
   ];
 
@@ -184,7 +183,7 @@ void main() {
   });
 
   test(
-    'playlists: create, open, add, reorder, remove, rename, delete',
+    'playlists: create, add, reorder, sort, remove, undo, rename, delete',
     () async {
       final lib = LibraryController(
         () => LibraryRepository.open(path, writable: true),
@@ -193,50 +192,73 @@ void main() {
       await lib.load();
       b.setView(LibraryView.playlists);
       await pumpEventQueue();
-      expect(labels(b), ['+new']);
+      expect(labels(b), isEmpty);
+      expect(b.total, 0);
 
       var (id, err) = await b.createPlaylist('  Mix ', paths: ['/m/2', '/m/1']);
       expect(err, isNull);
-      expect(labels(b), ['p:Mix', '+new']);
+      expect(labels(b), ['p:Mix']);
       final (_, clash) = await b.createPlaylist('MIX');
       expect(clash, 'UNIQUE constraint failed: playlists.name');
 
+      // A playlist row doesn't open inline: it has its own page.
       await b.toggle(b.rows.first);
-      expect(labels(b), ['p:Mix', '  t:Airbag', '  t:Army of Me', '+new']);
-      expect(await b.addToPlaylist(id!, ['/m/4', '/m/2']), isNull);
-      expect(labels(b), [
-        'p:Mix',
-        '  t:Airbag',
-        '  t:Army of Me',
-        '  t:Idioteque',
-        '+new',
-      ]);
-      expect((b.rows.first as PlaylistNode).playlist.trackCount, 3);
+      expect(labels(b), ['p:Mix']);
 
-      // Last to first; the play context follows the new order.
-      expect(await b.movePlaylistTrack(id, 2, 0), isNull);
-      expect(labels(b).sublist(1, 4), [
-        '  t:Idioteque',
-        '  t:Airbag',
-        '  t:Army of Me',
-      ]);
-      expect((b.rows[2] as TrackNode).context.map((t) => t.path), [
-        '/m/4',
-        '/m/2',
-        '/m/1',
-      ]);
+      final rev = b.playlistRevision;
+      expect(await b.addToPlaylist(id!, ['/m/4', '/m/2']), isNull);
+      expect(b.playlistRevision, greaterThan(rev));
+      Future<List<String>> paths() async => [
+        for (final t in await b.playlistTracks(id)) t.path,
+      ];
+      expect(await paths(), ['/m/2', '/m/1', '/m/4']);
+      final row = (b.rows.first as PlaylistNode).playlist;
+      expect(row.present, 3);
+      expect(b.covers[id]!.map((t) => t.path), ['/m/2', '/m/1', '/m/4']);
+
+      expect(await b.reorderPlaylist(id, ['/m/4', '/m/2', '/m/1']), isNull);
+      expect(await paths(), ['/m/4', '/m/2', '/m/1']);
+
+      expect(await b.sortPlaylist(id, PlaylistOrder.title), isNull);
+      expect(await paths(), ['/m/2', '/m/1', '/m/4']); // Airbag, Army, Idio
+      expect(await b.sortPlaylist(id, PlaylistOrder.added), isNull);
+      expect(await paths(), ['/m/2', '/m/1', '/m/4']); // 300, 100, 50
+      expect(await b.sortPlaylist(id, PlaylistOrder.reverse), isNull);
+      expect(await paths(), ['/m/4', '/m/1', '/m/2']);
+
+      // Remove two, then undo puts them back where they were.
+      final before = await paths();
+      expect(await b.removeManyFromPlaylist(id, ['/m/4', '/m/2']), isNull);
+      expect(await paths(), ['/m/1']);
+      expect(await b.restoreToPlaylist(id, ['/m/4', '/m/2'], before), isNull);
+      expect(await paths(), before);
+
+      // A track that left the library: counted as missing, listed apart,
+      // kept by reorders, removed on request.
       final repo = lib.repository!;
-      expect((await repo.tracksInPlaylist(id)).map((t) => t.path), [
-        '/m/4',
-        '/m/2',
-        '/m/1',
-      ]);
+      await repo.addTracksToPlaylist(id, ['/gone/x.flac']);
+      expect(await b.missingPaths(id), ['/gone/x.flac']);
+      expect(await b.reorderPlaylist(id, ['/m/2', '/m/1', '/m/4']), isNull);
+      expect(await b.missingPaths(id), ['/gone/x.flac']);
+      final listed = (await b.playlist(id))!;
+      expect((listed.trackCount, listed.present, listed.missing), (4, 3, 1));
+      expect(await b.removeMissing(id), isNull);
+      expect(await b.missingPaths(id), isEmpty);
+
+      // Duplicate: a plain copy under a free name.
+      final (copy, copyName, dupErr) = await b.duplicatePlaylist(listed);
+      expect(dupErr, isNull);
+      expect(copyName, 'Mix copy');
+      expect([
+        for (final t in await b.playlistTracks(copy!)) t.path,
+      ], await paths());
+      expect(labels(b).toSet(), {'p:Mix', 'p:Mix copy'});
+      expect(await b.deletePlaylist(copy), isNull);
 
       for (final p in ['/m/4', '/m/2', '/m/1']) {
         expect(await b.removeFromPlaylist(id, p), isNull);
       }
-      expect(labels(b), ['p:Mix', '  (empty)', '+new']);
-      expect((b.rows.first as PlaylistNode).playlist.trackCount, 0);
+      expect((b.rows.first as PlaylistNode).playlist.present, 0);
 
       expect(
         await b.updatePlaylist(id, name: 'Road', color: '#FF5555'),
@@ -247,15 +269,97 @@ void main() {
 
       lib.setQuery('rod');
       await pumpEventQueue();
-      expect(labels(b), ['p:Road']); // closest match; no create row
+      expect(labels(b), ['p:Road']); // closest match
       expect(b.closestMatch, isTrue);
       lib.setQuery('');
       await pumpEventQueue();
 
       expect(await b.deletePlaylist(id), isNull);
-      expect(labels(b), ['+new']);
+      expect(labels(b), isEmpty);
       b.dispose();
       lib.dispose();
     },
   );
+
+  test('smart playlists: live rules refill, plain again on request', () async {
+    final lib = LibraryController(
+      () => LibraryRepository.open(path, writable: true),
+    );
+    final b = BrowseController(lib, views: LibraryView.values);
+    await lib.load();
+    b.setView(LibraryView.playlists);
+    await pumpEventQueue();
+
+    const rule = SmartRule(kind: SmartKind.recentlyAdded, size: 2);
+    final (id, err) = await b.createSmart('New', rule);
+    expect(err, isNull);
+    Future<List<String>> paths() async => [
+      for (final t in await b.playlistTracks(id!)) t.path,
+    ];
+    expect(await paths(), ['/m/2', '/m/3']);
+    var p = (await b.playlist(id!))!;
+    expect(SmartRule.decode(p.rule)?.kind, SmartKind.recentlyAdded);
+
+    // A newer track arrives: the next refresh picks it up.
+    await lib.repository!.debugExecute([
+      (
+        "INSERT INTO tracks (id, album_id, title, path, added_date) "
+            "VALUES (5, 1, 'Hyperballad', '/m/5', 400)",
+        const [],
+      ),
+    ]);
+    await b.refreshIfLive(p);
+    expect(await paths(), ['/m/5', '/m/2']);
+
+    // Resized and saved.
+    expect(
+      await b.refreshSmart(id, rule.copyWith(size: 3), save: true),
+      isNull,
+    );
+    expect(await paths(), ['/m/5', '/m/2', '/m/3']);
+    p = (await b.playlist(id))!;
+    expect(SmartRule.decode(p.rule)?.size, 3);
+
+    // Never played: none have counts yet; newest first.
+    final (np, _) = await b.createSmart(
+      'Unheard',
+      const SmartRule(kind: SmartKind.neverPlayed, size: 10),
+    );
+    expect((await b.playlistTracks(np!)).length, 5);
+
+    // A walk without analysed songs can't start.
+    final (w, walkErr) = await b.createSmart(
+      'Walk',
+      const SmartRule(kind: SmartKind.walk, seed: '/m/1'),
+    );
+    expect(w, isNull);
+    expect(walkErr, isNotNull);
+
+    expect(await b.makePlain(id), isNull);
+    p = (await b.playlist(id))!;
+    expect(p.rule, isNull);
+    expect(await paths(), ['/m/5', '/m/2', '/m/3']);
+    b.dispose();
+    lib.dispose();
+  });
+
+  test('smart rules round-trip and tolerate junk', () {
+    const r = SmartRule(
+      kind: SmartKind.walk,
+      size: 50,
+      seed: '/m/1',
+      seedLabel: 'Army of Me · Björk',
+      focused: true,
+    );
+    final back = SmartRule.decode(r.encode())!;
+    expect(
+      (back.kind, back.size, back.seed, back.seedLabel, back.focused),
+      (SmartKind.walk, 50, '/m/1', 'Army of Me · Björk', true),
+    );
+    expect(back.live, isFalse);
+    expect(back.suggestedName, 'Walk from Army of Me');
+    expect(SmartRule.decode('{"kind":"nope"}'), isNull);
+    expect(SmartRule.decode('not json'), isNull);
+    expect(SmartRule.decode(null), isNull);
+  });
 }

@@ -203,19 +203,35 @@ void main() {
     await settle();
     await tester.tap(find.text('Mix'));
     await settle();
-    expect(find.text('Added 2 tracks to Mix.'), findsOneWidget);
+    expect(find.text('Added 2 songs to Mix.'), findsOneWidget);
     expect(find.textContaining('selected'), findsNothing);
 
-    // The playlist, in its own tab.
+    // The playlist: a row in its tab, its own page on a tap.
     await tester.tap(find.byTooltip('Playlists'));
     await settle();
-    expect(find.text('2 tracks'), findsOneWidget);
+    expect(find.text('2 songs  ·  4 min'), findsOneWidget);
+    expect(find.byTooltip('Play Mix'), findsOneWidget);
+    expect(find.text('Create New Playlist'), findsNothing); // one + only
     await tester.tap(find.text('Mix'));
     await settle();
-    expect(find.byTooltip('Remove from Playlist'), findsNWidgets(2));
-    await tester.tap(find.byTooltip('Remove from Playlist').first);
+    expect(find.text('Shuffle'), findsOneWidget);
+    expect(find.byIcon(Icons.drag_handle_rounded), findsNWidgets(2));
+
+    // Swipe a song away; Undo brings it back.
+    await tester.drag(find.text('First'), const Offset(-600, 0));
     await settle();
-    expect(find.text('1 track'), findsOneWidget);
+    await settle(); // the write, the listing, then the page reload
+    expect(find.text('First'), findsNothing);
+    expect(find.textContaining('1 song  ·'), findsOneWidget);
+    expect(find.text('Undo'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await settle();
+    await settle();
+    expect(find.text('First'), findsOneWidget);
+    expect(find.textContaining('2 songs'), findsWidgets);
+
+    await tester.tap(find.byTooltip('Back'));
+    await settle();
 
     // Delete Track removes the file and the row.
     await tester.tap(find.byTooltip('Tracks'));

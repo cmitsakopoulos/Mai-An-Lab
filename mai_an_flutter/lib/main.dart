@@ -299,6 +299,7 @@ Future<void> main() async {
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,
     onPlaylistsChanged: library.playlistsChangedElsewhere,
+    stations: library.stations,
   );
   reporter.connected = () => sync.isConnected ? sync.client : null;
   // Analysis on the Mac: by hand from Settings, or on its own while

@@ -114,6 +114,56 @@ void main() {
       expect(await lib.rev(), await lib.rev());
     });
 
+    test('smart playlists, sorts and copies from the Mac', () async {
+      final r = await lib.apply([
+        {
+          'id': 's1',
+          'op': 'smart',
+          'name': 'Fresh',
+          'rule': {'kind': 'recentlyAdded', 'size': 2},
+        },
+        {'id': 's2', 'op': 'sort', 'playlist': 1, 'by': 'title'},
+        {'id': 's3', 'op': 'sort', 'playlist': 1, 'by': 'reverse'},
+        {'id': 's4', 'op': 'duplicate', 'playlist': 1},
+        {
+          'id': 's5',
+          'op': 'smart',
+          'name': 'Walk',
+          'rule': {'kind': 'walk', 'seed': '/m/a.flac'},
+        },
+      ]);
+      expect([for (final x in r) x['ok']], [true, true, true, true, false]);
+      final byName = {
+        for (final p in await repo.allPlaylists('name')) p.displayName: p,
+      };
+      expect(byName.keys, containsAll(['Fresh', 'Road trip copy']));
+      expect(byName['Fresh']!.rule, contains('recentlyAdded'));
+      expect(
+        [for (final t in await repo.tracksInPlaylist(1)) t.path],
+        ['/m/b.flac', '/m/a.flac'], // Alpha, Beta reversed
+      );
+      // A live smart playlist refuses hand edits until made plain.
+      final fresh = byName['Fresh']!.id;
+      final r2 = await lib.apply([
+        {
+          'id': 'x1',
+          'op': 'add',
+          'playlist': fresh,
+          'paths': ['/m/c.mp3'],
+        },
+        {'id': 'x2', 'op': 'refresh', 'playlist': fresh, 'size': 3},
+        {'id': 'x3', 'op': 'plain', 'playlist': fresh},
+        {'id': 'x4', 'op': 'remove', 'playlist': fresh, 'path': '/m/a.flac'},
+      ]);
+      expect([for (final x in r2) x['ok']], [false, true, true, true]);
+      expect(r2.first['error'], contains('smart playlist'));
+      expect((await repo.tracksInPlaylist(fresh)).length, 2);
+      // The rule travels to the Mac with the playlist.
+      final snap = await lib.snapshot();
+      final wire = (snap['playlists'] as List).cast<Map<String, Object?>>();
+      expect(wire.any((p) => p.containsKey('smart')), isFalse); // made plain
+    });
+
     test('the Mac\'s edits apply in order; bad ones are refused', () async {
       final r = await lib.apply([
         {'id': 'e1', 'op': 'rename', 'playlist': 2, 'name': 'Calmer'},

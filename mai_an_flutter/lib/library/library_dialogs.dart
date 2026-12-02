@@ -4,6 +4,7 @@ import '../core/py_text.dart';
 import '../data/library_repository.dart';
 import '../ui/tokens.dart';
 import 'browse_view.dart' show playlistColor;
+import 'smart_playlists.dart';
 import '../ui/frost.dart';
 
 /// The Library tab's dialogs: library.py `_create_playlist_dialog` and the
@@ -32,6 +33,9 @@ Future<void> showPlaylistNameDialog(
   bool closeFirst = false,
   bool withHint = false,
   void Function(String error)? onError,
+  String initial = '',
+  String title = 'New Playlist',
+  String confirmLabel = 'Create',
 }) => showDialog<void>(
   context: context,
   builder: (dialog) => _NameDialog(
@@ -39,6 +43,9 @@ Future<void> showPlaylistNameDialog(
     closeFirst: closeFirst,
     withHint: withHint,
     onError: onError,
+    initial: initial,
+    title: title,
+    confirmLabel: confirmLabel,
   ),
 );
 
@@ -48,19 +55,29 @@ class _NameDialog extends StatefulWidget {
     required this.closeFirst,
     required this.withHint,
     this.onError,
+    this.initial = '',
+    this.title = 'New Playlist',
+    this.confirmLabel = 'Create',
   });
 
   final Future<String?> Function(String name) onSubmit;
   final bool closeFirst;
   final bool withHint;
   final void Function(String error)? onError;
+  final String initial;
+  final String title;
+  final String confirmLabel;
 
   @override
   State<_NameDialog> createState() => _NameDialogState();
 }
 
 class _NameDialogState extends State<_NameDialog> {
-  final _field = TextEditingController();
+  late final _field = TextEditingController(text: widget.initial)
+    ..selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: widget.initial.length,
+    );
   String? _error;
   bool _busy = false;
 
@@ -97,7 +114,7 @@ class _NameDialogState extends State<_NameDialog> {
     final accent = Theme.of(context).colorScheme.primary;
     return AlertDialog(
       backgroundColor: Tokens.surface,
-      title: const Text('New Playlist'),
+      title: Text(widget.title),
       content: TextField(
         controller: _field,
         autofocus: true,
@@ -123,7 +140,7 @@ class _NameDialogState extends State<_NameDialog> {
           child: const Text('Cancel'),
         ),
         if (widget.closeFirst)
-          TextButton(onPressed: _submit, child: const Text('Create'))
+          TextButton(onPressed: _submit, child: Text(widget.confirmLabel))
         else
           FilledButton(
             style: FilledButton.styleFrom(
@@ -131,7 +148,7 @@ class _NameDialogState extends State<_NameDialog> {
               foregroundColor: Tokens.bg,
             ),
             onPressed: _busy ? null : _submit,
-            child: const Text('Create'),
+            child: Text(widget.confirmLabel),
           ),
       ],
     );
@@ -328,21 +345,25 @@ Future<(PlaylistRow?, bool)?> showAddToPlaylistSheet(
                   ),
                   const Divider(color: Tokens.border),
                   for (final p in playlists)
-                    ListTile(
-                      leading: Icon(
-                        Icons.queue_music_rounded,
-                        color: playlistColor(p.color) ?? palette.playlist,
+                    if (!(SmartRule.decode(p.rule)?.live ?? false))
+                      ListTile(
+                        leading: Icon(
+                          Icons.queue_music_rounded,
+                          color: playlistColor(p.color) ?? palette.playlist,
+                        ),
+                        title: Text(
+                          p.displayName,
+                          style: const TextStyle(color: Tokens.text),
+                        ),
+                        subtitle: Text(
+                          '${p.present} ${p.present == 1 ? 'song' : 'songs'}',
+                          style: const TextStyle(
+                            color: Tokens.dim,
+                            fontSize: 10,
+                          ),
+                        ),
+                        onTap: () => Navigator.pop(sheet, (p, false)),
                       ),
-                      title: Text(
-                        p.displayName,
-                        style: const TextStyle(color: Tokens.text),
-                      ),
-                      subtitle: Text(
-                        '${p.trackCount} tracks',
-                        style: const TextStyle(color: Tokens.dim, fontSize: 10),
-                      ),
-                      onTap: () => Navigator.pop(sheet, (p, false)),
-                    ),
                 ],
               ),
             ),

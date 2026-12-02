@@ -134,7 +134,7 @@ class LibraryLink {
     }
     final byId = <int, Map<String, Object?>>{};
     for (final r in db.select(
-      'SELECT id, name, color, created FROM playlists '
+      'SELECT id, name, color, created, smart, missing FROM playlists '
       'ORDER BY name COLLATE NOCASE, id',
     )) {
       final p = <String, Object?>{
@@ -142,6 +142,8 @@ class LibraryLink {
         'name': r['name'],
         'color': r['color'],
         'created': r['created'],
+        'smart': _smart(r['smart']),
+        'missing': r['missing'] as int? ?? 0,
         'paths': <String>[],
       };
       byId[r['id'] as int] = p;
@@ -309,6 +311,8 @@ class LibraryLink {
       'name': _str(p['name']),
       'color': _color(p['color']),
       'created': (p['created'] as num?)?.toInt(),
+      'smart': _smart(p['smart']),
+      'missing': (p['missing'] as num?)?.toInt() ?? 0,
       'paths': [
         for (final x in (p['paths'] as List? ?? const []))
           if (x is String) x,
@@ -324,8 +328,8 @@ class LibraryLink {
     final db = _store.db;
     final del = db.prepare('DELETE FROM playlists WHERE id = ?');
     final pl = db.prepare(
-      'INSERT INTO playlists (id, pos, name, color, created) '
-      'VALUES (?, 0, ?, ?, ?)',
+      'INSERT INTO playlists (id, pos, name, color, created, smart, missing) '
+      'VALUES (?, 0, ?, ?, ?, ?, ?)',
     );
     final row = db.prepare(
       'INSERT INTO playlist_tracks (playlist, pos, path) VALUES (?, ?, ?)',
@@ -336,7 +340,14 @@ class LibraryLink {
       }
       for (final p in now) {
         del.execute([p['id']]);
-        pl.execute([p['id'], p['name'], p['color'], p['created']]);
+        pl.execute([
+          p['id'],
+          p['name'],
+          p['color'],
+          p['created'],
+          _smartText(p['smart']),
+          p['missing'] ?? 0,
+        ]);
         var j = 0;
         for (final x in p['paths'] as List<String>) {
           row.execute([p['id'], j++, x]);
@@ -410,8 +421,8 @@ class LibraryLink {
     final db = _store.db;
     db.execute('DELETE FROM playlists'); // and their rows (ON DELETE CASCADE)
     final pl = db.prepare(
-      'INSERT INTO playlists (id, pos, name, color, created) '
-      'VALUES (?, ?, ?, ?, ?)',
+      'INSERT INTO playlists (id, pos, name, color, created, smart, missing) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?)',
     );
     final row = db.prepare(
       'INSERT INTO playlist_tracks (playlist, pos, path) VALUES (?, ?, ?)',
@@ -422,7 +433,15 @@ class LibraryLink {
       for (final p in pls) {
         final id = p['id'] as int;
         if (!seen.add(id)) continue; // a duplicate id: the first one wins
-        pl.execute([id, i++, p['name'], p['color'], p['created']]);
+        pl.execute([
+          id,
+          i++,
+          p['name'],
+          p['color'],
+          p['created'],
+          _smartText(p['smart']),
+          p['missing'] ?? 0,
+        ]);
         var j = 0;
         for (final x in p['paths'] as List<String>) {
           row.execute([id, j++, x]);
@@ -438,6 +457,45 @@ class LibraryLink {
     final s = v == null ? '' : '$v';
     return s.length > 500 ? s.substring(0, 500) : s;
   }
+
+  /// A smart playlist's rule as the phone sends it (a JSON string), as a
+  /// map the page reads; null for a plain playlist or junk.
+  static Map<String, Object?>? _smart(Object? v) {
+    if (v is Map) return v.cast<String, Object?>();
+    if (v is! String || v.isEmpty) return null;
+    try {
+      final m = jsonDecode(v);
+      return m is Map ? m.cast<String, Object?>() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String? _smartText(Object? v) =>
+      v is Map ? jsonEncode(v) : (v is String ? v : null);
+
+  /// A rule whose order is the rule's: hand edits are refused.
+  static bool _live(Map<String, Object?> p) {
+    final s = p['smart'];
+    return s is Map && s['kind'] != null && s['kind'] != 'walk';
+  }
+
+  static const smartKinds = {
+    'walk',
+    'mostPlayed',
+    'recentlyAdded',
+    'recentlyPlayed',
+    'neverPlayed',
+    'genre',
+  };
+  static const sortKeys = {
+    'title',
+    'artist',
+    'album',
+    'added',
+    'duration',
+    'reverse',
+  };
 
   static final _hex = RegExp(r'^#[0-9a-fA-F]{6}$');
   static String? _color(Object? v) =>
@@ -461,6 +519,25 @@ class LibraryLink {
         throw const FormatException('That playlist is being deleted');
       }
       return i;
+    }
+
+    /// A playlist whose songs may be edited by hand.
+    int editable() {
+      final i = playlistId();
+      final p = playlists.firstWhere((p) => p['id'] == i);
+      if (_live(p)) {
+        throw const FormatException(
+          'It is a smart playlist that updates itself. Make it a plain '
+          'playlist first',
+        );
+      }
+      return i;
+    }
+
+    Map<String, Object?> smartOf(int i) {
+      final s = playlists.firstWhere((p) => p['id'] == i)['smart'];
+      if (s is! Map) throw const FormatException('It is not a smart playlist');
+      return s.cast<String, Object?>();
     }
 
     String name(String key) {
@@ -517,24 +594,87 @@ class LibraryLink {
         // there since is never deleted by mistake.
         op['name'] = playlists.firstWhere((p) => p['id'] == id)['name'];
       case 'add':
-        op['playlist'] = playlistId();
+        op['playlist'] = editable();
         op['paths'] = paths();
         if ((op['paths'] as List).isEmpty) {
           throw const FormatException('No tracks to add');
         }
       case 'remove':
-        op['playlist'] = playlistId();
+        op['playlist'] = editable();
         final p = body['path'];
         if (p is! String || p.isEmpty) {
           throw const FormatException('Which track?');
         }
         op['path'] = p;
       case 'order':
-        op['playlist'] = playlistId();
+        op['playlist'] = editable();
         op['paths'] = [
           for (final p in (body['paths'] as List? ?? const []))
             if (p is String) p,
         ];
+      case 'smart':
+        final n = name('name');
+        if (_view().any(
+          (p) => '${p['name']}'.toLowerCase() == n.toLowerCase(),
+        )) {
+          throw FormatException('There is already a playlist called $n');
+        }
+        final r = body['rule'];
+        if (r is! Map || !smartKinds.contains(r['kind'])) {
+          throw const FormatException('Fill it with what?');
+        }
+        final size = (r['size'] as num?)?.toInt() ?? 25;
+        final rule = <String, Object?>{
+          'kind': r['kind'],
+          'size': size.clamp(1, 500),
+        };
+        if (r['kind'] == 'walk') {
+          final seed = r['seed'];
+          if (seed is! String || !catalogue.containsKey(seed)) {
+            throw const FormatException('Choose a song to start the walk from');
+          }
+          rule['seed'] = seed;
+          final t = catalogue[seed]!;
+          rule['seed_label'] = '${t['t']} · ${t['a']}';
+          if (r['focused'] == true) rule['focused'] = true;
+        }
+        if (r['kind'] == 'genre') {
+          final g = '${r['genre'] ?? ''}'.trim();
+          if (g.isEmpty) throw const FormatException('Which genre?');
+          rule['genre'] = g;
+        }
+        op['name'] = n;
+        op['rule'] = rule;
+        if (_color(body['color']) case final c?) op['color'] = c;
+      case 'refresh':
+        final i = playlistId();
+        smartOf(i);
+        op['playlist'] = i;
+        if (body['size'] case final num n) op['size'] = n.toInt().clamp(1, 500);
+      case 'extend':
+        final i = playlistId();
+        if (smartOf(i)['kind'] != 'walk') {
+          throw const FormatException('Only a seed walk can be extended');
+        }
+        op['playlist'] = i;
+        op['count'] = ((body['count'] as num?)?.toInt() ?? 10).clamp(1, 100);
+      case 'plain':
+        final i = playlistId();
+        smartOf(i);
+        op['playlist'] = i;
+      case 'sort':
+        op['playlist'] = editable();
+        final by = '${body['by'] ?? ''}';
+        if (!sortKeys.contains(by))
+          throw const FormatException('Sort by what?');
+        op['by'] = by;
+      case 'duplicate':
+        op['playlist'] = playlistId();
+        if (body['name'] case final String n when n.trim().isNotEmpty) {
+          op['name'] = n.trim();
+        }
+      case 'remove_missing':
+        op['playlist'] = playlistId();
       default:
         throw FormatException('Unknown edit: $kind');
     }
@@ -550,6 +690,87 @@ class LibraryLink {
     _saveOps();
     onQueued?.call();
     return op;
+  }
+
+  /// A new playlist from an M3U file's [text]: each entry matched to a
+  /// phone track by path, then file name, then artist and title. Returns
+  /// the queued edit and how many entries matched and didn't.
+  Map<String, Object?> importM3u(String fileName, String text) {
+    var name = fileName.replaceFirst(
+      RegExp(r'\.m3u8?$', caseSensitive: false),
+      '',
+    );
+    final byName = <String, String?>{};
+    final byMeta = <String, String?>{};
+    String low(Object? v) => '${v ?? ''}'.trim().toLowerCase();
+    for (final t in catalogue.values) {
+      final p = t['p'] as String;
+      final n = p.split('/').last.toLowerCase();
+      byName[n] = byName.containsKey(n) ? null : p;
+      final m = '${low(t['a'])}\u0000${low(t['t'])}';
+      byMeta[m] = byMeta.containsKey(m) ? null : p;
+    }
+    final seen = <String>{};
+    final paths = <String>[];
+    var missed = 0, entries = 0;
+    String? artist, title;
+    for (final raw in const LineSplitter().convert(text)) {
+      final line = raw.replaceAll('\uFEFF', '').trim();
+      if (line.isEmpty) continue;
+      final up = line.toUpperCase();
+      if (up.startsWith('#PLAYLIST:')) {
+        if (line.substring(10).trim() case final n when n.isNotEmpty) name = n;
+        continue;
+      }
+      if (up.startsWith('#EXTINF:')) {
+        final comma = line.indexOf(',');
+        final info = comma < 0 ? '' : line.substring(comma + 1).trim();
+        final dash = info.indexOf(' - ');
+        artist = dash > 0 ? info.substring(0, dash) : null;
+        title = dash > 0
+            ? info.substring(dash + 3)
+            : (info.isEmpty ? null : info);
+        continue;
+      }
+      if (line.startsWith('#')) continue;
+      entries++;
+      var loc = line.startsWith('file://')
+          ? Uri.decodeFull(line.substring(7))
+          : line;
+      loc = loc.replaceAll('\\', '/');
+      String? hit = catalogue.containsKey(loc) ? loc : null;
+      hit ??= byName[loc.split('/').last.toLowerCase()];
+      if (hit == null && title != null) {
+        hit = byMeta['${low(artist)}\u0000${low(title)}'];
+      }
+      artist = null;
+      title = null;
+      if (hit == null) {
+        missed++;
+      } else if (seen.add(hit)) {
+        paths.add(hit);
+      }
+    }
+    if (paths.isEmpty) {
+      throw FormatException(
+        entries == 0
+            ? 'That file lists no songs'
+            : 'None of its $entries songs are on the phone',
+      );
+    }
+    final taken = {for (final p in _view()) '${p['name']}'.toLowerCase()};
+    var free = name.trim().isEmpty ? 'Imported' : name.trim();
+    if (free.length > 190) free = free.substring(0, 190);
+    for (var n = 2; taken.contains(free.toLowerCase()); n++) {
+      free = '${name.trim()} $n';
+    }
+    final op = enqueue({
+      'op': 'create',
+      'name': free,
+      'color': '#FF9F0A',
+      'paths': paths,
+    });
+    return {'op': op, 'matched': paths.length, 'missed': missed};
   }
 
   /// Take back an edit the phone hasn't applied yet.
@@ -662,7 +883,63 @@ class LibraryLink {
             for (final x in o['paths'] as List) x as String,
           ]);
           mark(p, id);
+        case 'smart':
+          out.add({
+            'id': id,
+            'name': o['name'],
+            'color': o['color'],
+            'created': (o['at'] as int) ~/ 1000,
+            'smart': o['rule'],
+            'paths': <String>[],
+            'new': true,
+            'waiting': [id],
+          });
+        case 'sort':
+          final p = find(o['playlist']);
+          if (p == null) continue;
+          p['paths'] = _sorted(p['paths'] as List<String>, '${o['by']}');
+          mark(p, id);
+        case 'plain':
+          final p = find(o['playlist']);
+          if (p == null) continue;
+          p['smart'] = null;
+          mark(p, id);
+        case 'remove_missing':
+          final p = find(o['playlist']);
+          if (p == null) continue;
+          p['missing'] = 0;
+          mark(p, id);
+        case 'refresh' || 'extend' || 'duplicate':
+          final p = find(o['playlist']);
+          if (p != null) mark(p, id);
       }
+    }
+    return out;
+  }
+
+  /// The phone's one-shot sorts, done here too so the page shows the new
+  /// order before the phone has applied it.
+  List<String> _sorted(List<String> paths, String by) {
+    if (by == 'reverse') return paths.reversed.toList();
+    String f(String p, String k) => '${catalogue[p]?[k] ?? ''}'.toLowerCase();
+    final out = [...paths];
+    switch (by) {
+      case 'title':
+        out.sort((a, b) => f(a, 't').compareTo(f(b, 't')));
+      case 'artist':
+        out.sort((a, b) {
+          final c = f(a, 'a').compareTo(f(b, 'a'));
+          return c != 0 ? c : f(a, 'al').compareTo(f(b, 'al'));
+        });
+      case 'album':
+        out.sort((a, b) => f(a, 'al').compareTo(f(b, 'al')));
+      case 'duration':
+        out.sort(
+          (a, b) => ((catalogue[a]?['d'] as int?) ?? 0).compareTo(
+            (catalogue[b]?['d'] as int?) ?? 0,
+          ),
+        );
+      // 'added': the Mac doesn't know when; the phone's order arrives soon.
     }
     return out;
   }
@@ -712,6 +989,8 @@ class LibraryLink {
           'new': p['new'] == true,
           'deleting': p['deleting'] == true,
           'waiting': (p['waiting'] as List?)?.length ?? 0,
+          'smart': p['smart'],
+          'missing': p['missing'] ?? 0,
         },
     ],
   };

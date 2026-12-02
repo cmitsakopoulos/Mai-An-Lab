@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../library/playlist_actions.dart';
 import '../../ui/frost.dart';
 import '../../ui/sliding_segmented.dart';
 import '../../ui/tokens.dart';
@@ -121,6 +122,16 @@ class _QueueSheetState extends State<QueueSheet> {
                         ],
                       ),
                     ),
+                    if (PlaylistActions.current case final pl?
+                        when pl.canSaveQueue)
+                      IconButton(
+                        icon: const Icon(Icons.playlist_add_rounded),
+                        color: Tokens.dim,
+                        iconSize: 20,
+                        tooltip: 'Save as playlist',
+                        onPressed: () =>
+                            pl.saveQueue(context, openAfter: false),
+                      ),
                     TextButton(
                       onPressed: () {
                         player.clearQueue();

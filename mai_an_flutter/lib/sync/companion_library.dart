@@ -7,6 +7,9 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../data/companion_log.dart';
 import '../data/library_repository.dart';
+import '../library/browse_controller.dart' show PlaylistOrder;
+import '../library/smart_playlists.dart';
+import '../stations/station.dart';
 import 'companion_client.dart';
 
 /// What the phone shares with the Mac companion (companion v2, see
@@ -51,7 +54,11 @@ class RepoCompanionLibrary implements CompanionLibrary {
     required this.repository,
     this.onPlaylistsChanged,
     this.device = MaianNative.deviceHealth,
+    this.stations,
   });
+
+  /// The station graphs, for seed walks the Mac asks for.
+  final Future<StationSource?> Function()? stations;
 
   /// The library from main.dart's LibraryController: `library.repository`.
   final LibraryRepository? Function() repository;
@@ -175,6 +182,28 @@ class RepoCompanionLibrary implements CompanionLibrary {
           return p;
         }
 
+        /// A playlist whose songs may be edited by hand: not a live smart
+        /// one (the phone refuses those edits too).
+        int editable() {
+          final p = target();
+          if (SmartRule.decode(playlists[p]!.rule)?.live ?? false) {
+            throw const _Refused(
+              'It is a smart playlist that updates itself. Make it a plain '
+              'playlist first',
+            );
+          }
+          return p;
+        }
+
+        SmartRule ruleOf(int p) {
+          final r = SmartRule.decode(playlists[p]!.rule);
+          if (r == null) throw const _Refused('It is not a smart playlist');
+          return r;
+        }
+
+        Future<StationSource?> graphs() async =>
+            stations == null ? null : await stations!();
+
         Future<List<String>> known(Object? paths) async {
           final want = [
             for (final p in (paths as List? ?? const []))
@@ -222,19 +251,103 @@ class RepoCompanionLibrary implements CompanionLibrary {
             }
             await repo.deletePlaylist(pid);
           case 'add':
-            final pid = target();
+            final pid = editable();
             final paths = await known(o['paths']);
             if (paths.isEmpty) {
               throw const _Refused('Those tracks are no longer on the phone');
             }
             await repo.addTracksToPlaylist(pid, paths);
           case 'remove':
-            await repo.removeTrackFromPlaylist(target(), '${o['path']}');
+            await repo.removeTrackFromPlaylist(editable(), '${o['path']}');
           case 'order':
-            await repo.reorderPlaylist(target(), [
+            await repo.reorderPlaylist(editable(), [
               for (final p in (o['paths'] as List? ?? const []))
                 if (p is String) p,
             ]);
+          case 'smart':
+            // {name, color?, rule: {kind, size, seed?, focused?, genre?}}
+            final name = '${o['name'] ?? ''}'.trim();
+            if (name.isEmpty) throw const _Refused('The name is empty');
+            if (playlists.values.any(
+              (p) => (p.name ?? '').toLowerCase() == name.toLowerCase(),
+            )) {
+              throw _Refused('There is already a playlist called $name');
+            }
+            var rule = SmartRule.decode(jsonEncode(o['rule']));
+            if (rule == null) throw const _Refused('That rule is unknown here');
+            if (rule.kind == SmartKind.walk && rule.seedLabel == null) {
+              final t = (await repo.tracksBrief([rule.seed ?? '']))[rule.seed];
+              if (t != null) {
+                rule = SmartRule(
+                  kind: rule.kind,
+                  size: rule.size,
+                  seed: rule.seed,
+                  seedLabel: '${t.title} · ${t.artist}',
+                  focused: rule.focused,
+                );
+              }
+            }
+            final paths = await _resolve(rule, repo, graphs);
+            if (paths.isEmpty) {
+              throw const _Refused('Nothing matches yet');
+            }
+            final pid = await repo.createPlaylist(name);
+            await repo.setPlaylistRule(pid, rule.encode());
+            if (o['color'] case final String c when c.isNotEmpty) {
+              await repo.updatePlaylist(pid, color: c);
+            }
+            await repo.addTracksToPlaylist(pid, paths);
+          case 'refresh':
+            // A live rule refilled, or a walk rebuilt; with size, resized.
+            final pid = target();
+            var rule = ruleOf(pid);
+            if (o['size'] case final num n) {
+              rule = rule.copyWith(size: n.toInt().clamp(1, 500));
+              await repo.setPlaylistRule(pid, rule.encode());
+            }
+            await repo.replacePlaylistTracks(
+              pid,
+              await _resolve(rule, repo, graphs),
+            );
+          case 'extend':
+            final pid = target();
+            final rule = ruleOf(pid);
+            if (rule.live) throw const _Refused('Only a walk can be extended');
+            final have = [
+              for (final t in await repo.tracksInPlaylist(pid)) t.path,
+              ...await repo.missingPlaylistPaths(pid),
+            ];
+            final more = await extendWalk(
+              rule,
+              graphs,
+              have: have,
+              count: ((o['count'] as num?)?.toInt() ?? 10).clamp(1, 100),
+            );
+            if (more.isEmpty) {
+              throw const _Refused('The walk has nowhere further to go');
+            }
+            await repo.addTracksToPlaylist(pid, more);
+          case 'plain':
+            await repo.setPlaylistRule(target(), null);
+          case 'sort':
+            final pid = editable();
+            final by = PlaylistOrder.values.asNameMap()['${o['by']}'];
+            if (by == null) throw const _Refused('Sort by what?');
+            final tracks = [...await repo.tracksInPlaylist(pid)];
+            if (by != PlaylistOrder.reverse) tracks.sort(by.compare);
+            final order = [for (final t in tracks) t.path];
+            await repo.reorderPlaylist(
+              pid,
+              by == PlaylistOrder.reverse ? order.reversed.toList() : order,
+            );
+          case 'duplicate':
+            final pid = target();
+            final name = await repo.freePlaylistName(
+              '${o['name'] ?? '${playlists[pid]!.displayName} copy'}',
+            );
+            await repo.duplicatePlaylist(pid, name);
+          case 'remove_missing':
+            await repo.removeMissingFromPlaylist(target());
           default:
             throw _Refused('This app doesn\'t know "${o['op']}" edits');
         }
@@ -248,6 +361,19 @@ class RepoCompanionLibrary implements CompanionLibrary {
     }
     if (changed) onPlaylistsChanged?.call();
     return out;
+  }
+}
+
+/// [resolveSmartRule], with a walk's problems as refusals the Mac shows.
+Future<List<String>> _resolve(
+  SmartRule rule,
+  LibraryRepository repo,
+  Future<StationSource?> Function() graphs,
+) async {
+  try {
+    return await resolveSmartRule(rule, repo, graphs);
+  } on SmartRuleException catch (e) {
+    throw _Refused(e.message);
   }
 }
 
@@ -328,6 +454,14 @@ String libraryRevJob(Database db) {
         )
         .first
         .values,
+    if (_hasRules(db))
+      ...db
+          .select(
+            "SELECT COALESCE(GROUP_CONCAT(playlist_id || ':' || rule, '|'), '') "
+            'FROM playlist_rules',
+          )
+          .first
+          .values,
   ];
   return sha1.convert(utf8.encode(parts.join('\u0001'))).toString();
 }
@@ -343,6 +477,18 @@ Map<String, Object?> librarySnapshotJob(Database db) {
   )) {
     (paths[r['id'] as int] ??= []).add(r['p'] as String);
   }
+  final rules = <int, String>{
+    if (_hasRules(db))
+      for (final r in db.select('SELECT playlist_id, rule FROM playlist_rules'))
+        r['playlist_id'] as int: r['rule'] as String,
+  };
+  final missing = <int, int>{
+    for (final r in db.select(
+      'SELECT playlist_id AS id, COUNT(*) AS n FROM playlist_tracks '
+      'WHERE track_path NOT IN (SELECT path FROM tracks) GROUP BY playlist_id',
+    ))
+      r['id'] as int: r['n'] as int,
+  };
   return {
     'rev': libraryRevJob(db),
     'playlists': [
@@ -354,6 +500,8 @@ Map<String, Object?> librarySnapshotJob(Database db) {
           'name': r['name'],
           'color': r['color'],
           'created': r['created'],
+          'smart': ?rules[r['id']],
+          'missing': ?missing[r['id']],
           'paths': paths[r['id']] ?? const <String>[],
         },
     ],
@@ -375,6 +523,13 @@ Map<String, Object?> librarySnapshotWithLogJob(Database db) => {
   ...companionLogStateJob(db),
   'plays': companionAllPlays(db),
 };
+
+bool _hasRules(Database db) => db
+    .select(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'playlist_rules'",
+    )
+    .isNotEmpty;
 
 /// Which of [paths] are tracks in the library.
 Set<String> Function(Database) existingPathsJob(List<String> paths) => (db) {

@@ -226,7 +226,7 @@ class Store {
 
 /// Each entry takes the schema from version i to i + 1. Never edit one that
 /// has shipped: add another.
-final List<void Function(Database)> _migrations = [_v1, _v2];
+final List<void Function(Database)> _migrations = [_v1, _v2, _v3];
 
 void _v1(Database db) {
   db.execute('''
@@ -318,5 +318,16 @@ void _v2(Database db) {
       UNIQUE (path, at, event)
     );
     CREATE INDEX plays_at ON plays (at);
+  ''');
+}
+
+/// Smart playlists: the phone's rule (JSON) and how many of a playlist's
+/// rows have left its library. The copy is dropped so the phone resends it
+/// with both (the phone is the source of truth).
+void _v3(Database db) {
+  db.execute('''
+    ALTER TABLE playlists ADD COLUMN smart TEXT;
+    ALTER TABLE playlists ADD COLUMN missing INTEGER NOT NULL DEFAULT 0;
+    DELETE FROM meta WHERE key = 'library';
   ''');
 }

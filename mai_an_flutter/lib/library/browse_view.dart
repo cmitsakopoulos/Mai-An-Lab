@@ -8,14 +8,16 @@ import '../ui/sliding_segmented.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'genre_colors.dart';
+import 'playlist_actions.dart';
+import 'playlist_cover.dart';
+import 'smart_playlists.dart';
 import 'selection.dart';
 import 'track_row.dart';
 
 /// The Genres, Artists, Albums and Playlists views: library.py's expandable
 /// rows (`_genre_row`, `_artist_row`, `_album_row`, `_playlist_row`, and
 /// `_track_row` under an album or a playlist). Tapping a row opens or closes
-/// it. A playlist's tracks reorder by their drag handle, within their
-/// playlist only (Flet's DragTarget group). With the metadata workbench
+/// it; a playlist row opens the playlist's own page. With the metadata workbench
 /// wired in, an artist row carries "Fix artist info" and a genre row
 /// "Curate in Workbench".
 class BrowseList extends StatelessWidget {
@@ -28,10 +30,7 @@ class BrowseList extends StatelessWidget {
     required this.onAlbumMenu,
     required this.onPlayGenre,
     required this.selection,
-    required this.onCreatePlaylist,
-    required this.onEditPlaylist,
-    required this.onDeletePlaylist,
-    required this.onRemoveFromPlaylist,
+    required this.playlists,
     this.onEditArtist,
     this.onCurateGenre,
     this.topPadding = 0,
@@ -47,10 +46,9 @@ class BrowseList extends StatelessWidget {
   final void Function(AlbumRow album) onAlbumMenu;
   final void Function(GenreRow genre) onPlayGenre;
   final SelectionController selection;
-  final VoidCallback onCreatePlaylist;
-  final void Function(PlaylistRow playlist) onEditPlaylist;
-  final void Function(PlaylistRow playlist) onDeletePlaylist;
-  final void Function(int playlistId, Track track) onRemoveFromPlaylist;
+
+  /// Opening, playing and making playlists.
+  final PlaylistActions playlists;
 
   /// `open_artist_metadata_editor`: the workbench focused on one artist.
   final void Function(String artist)? onEditArtist;
@@ -85,7 +83,32 @@ class BrowseList extends StatelessWidget {
         final noPlaylists =
             controller.view == LibraryView.playlists &&
             !controller.loading &&
-            !controller.rows.any((r) => r is PlaylistNode);
+            controller.total == 0;
+        if (noPlaylists) {
+          // One centred invitation; the header's + does the same.
+          final palette = CategoryPalette.of(context);
+          return Padding(
+            padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
+            child: Center(
+              child: SingleChildScrollView(
+                child: _EmptyBrowse(
+                  icon: CategoryIcons.playlist,
+                  accent: palette.playlist,
+                  title: 'No playlists yet',
+                  body:
+                      'Make one by hand, let a smart playlist fill itself,\n'
+                      'or bring one in from an M3U file.',
+                  actionIcon: Icons.add_rounded,
+                  actionLabel: 'New playlist',
+                  filled: true,
+                  onAction: playlists.canWrite
+                      ? () => playlists.createMenu(context)
+                      : null,
+                ),
+              ),
+            ),
+          );
+        }
         final noGenres =
             controller.view == LibraryView.genres &&
             !controller.loading &&
@@ -100,39 +123,35 @@ class BrowseList extends StatelessWidget {
               final playing = p?.stopped == false ? p?.nowPlaying?.path : null;
               final rows = controller.rows;
               final palette = CategoryPalette.of(context);
-              return ReorderableListView.builder(
+              if (noGenres) {
+                return ListView(
+                  padding: EdgeInsets.only(
+                    top: topPadding,
+                    bottom: bottomPadding,
+                  ),
+                  children: [
+                    _EmptyBrowse(
+                      icon: CategoryIcons.genre,
+                      accent: palette.genre,
+                      title: 'No genres found.',
+                      body:
+                          'Enrich artist tags in Settings to classify genres.',
+                      actionIcon: Icons.tune_rounded,
+                      actionLabel: 'METADATA WORKBENCH',
+                      onAction: onCurateGenre == null
+                          ? null
+                          : () => onCurateGenre!(''),
+                    ),
+                  ],
+                );
+              }
+              return ListView.builder(
                 padding: EdgeInsets.only(
                   top: topPadding,
                   bottom: bottomPadding,
                 ),
-                buildDefaultDragHandles: false,
-                header: noPlaylists
-                    ? _EmptyBrowse(
-                        icon: CategoryIcons.playlist,
-                        accent: palette.playlist,
-                        title: 'No playlists yet.',
-                        body: 'Create your first playlist below.',
-                        actionIcon: Icons.add_rounded,
-                        actionLabel: 'CREATE PLAYLIST',
-                        onAction: onCreatePlaylist,
-                      )
-                    : noGenres
-                    ? _EmptyBrowse(
-                        icon: CategoryIcons.genre,
-                        accent: palette.genre,
-                        title: 'No genres found.',
-                        body:
-                            'Enrich artist tags in Settings to classify genres.',
-                        actionIcon: Icons.tune_rounded,
-                        actionLabel: 'METADATA WORKBENCH',
-                        onAction: onCurateGenre == null
-                            ? null
-                            : () => onCurateGenre!(''),
-                      )
-                    : null,
                 itemCount: rows.length,
-                onReorder: (from, to) => _reorder(rows, from, to),
-                itemBuilder: (context, i) => _row(context, rows[i], i, playing),
+                itemBuilder: (context, i) => _row(context, rows[i], playing),
               );
             },
           ),
@@ -141,31 +160,7 @@ class BrowseList extends StatelessWidget {
     );
   }
 
-  /// A playlist track dropped at [to] (ReorderableListView's index, before
-  /// the row is taken out). Only moves inside its own playlist count.
-  void _reorder(List<BrowseNode> rows, int from, int to) {
-    final src = rows[from];
-    if (src is! TrackNode || src.playlistId == null) return;
-    final id = src.playlistId;
-    bool inBlock(int i) =>
-        i >= 0 &&
-        i < rows.length &&
-        rows[i] is TrackNode &&
-        (rows[i] as TrackNode).playlistId == id;
-    var first = from;
-    while (inBlock(first - 1)) {
-      first--;
-    }
-    var last = from;
-    while (inBlock(last + 1)) {
-      last++;
-    }
-    final target = to > from ? to - 1 : to;
-    if (target < first || target > last || target == from) return;
-    controller.movePlaylistTrack(id!, from - first, target - first);
-  }
-
-  Widget _track(BuildContext context, TrackNode n, int index, String? playing) {
+  Widget _track(BuildContext context, TrackNode n, String? playing) {
     final t = n.track;
     final picking = selection.active;
     return SizedBox(
@@ -174,42 +169,18 @@ class BrowseList extends StatelessWidget {
       child: TrackRow(
         track: t,
         depth: n.depth,
-        inAlbum: n.playlistId == null,
+        inAlbum: true,
         playing: t.path == playing,
         selected: picking ? selection.contains(t.path) : null,
         onTap: picking
             ? () => selection.toggle(t)
             : () => onPlayTrack(t, n.context),
         onLongPress: () => onTrackMenu(t),
-        trailing: n.playlistId == null
-            ? null
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ReorderableDragStartListener(
-                    index: index,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      child: Icon(
-                        Icons.drag_handle_rounded,
-                        color: Tokens.dim,
-                        size: 18,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.remove_circle_outline, size: 18),
-                    color: context.status(const Color(0xFFFF4444)),
-                    tooltip: 'Remove from Playlist',
-                    onPressed: () => onRemoveFromPlaylist(n.playlistId!, t),
-                  ),
-                ],
-              ),
       ),
     );
   }
 
-  Widget _row(BuildContext context, BrowseNode n, int index, String? playing) =>
+  Widget _row(BuildContext context, BrowseNode n, String? playing) =>
       switch (n) {
         GenreNode(:final genre) => _GenreTile(
           key: ValueKey(n.key),
@@ -239,22 +210,15 @@ class BrowseList extends StatelessWidget {
           onTap: () => controller.toggle(n),
           onLongPress: () => onAlbumMenu(album),
         ),
-        TrackNode() => _track(context, n, index, playing),
+        TrackNode() => _track(context, n, playing),
         PlaylistNode(:final playlist) => _PlaylistTile(
           key: ValueKey(n.key),
           playlist: playlist,
-          expanded: controller.isExpanded(n),
-          onTap: () => controller.toggle(n),
-          onEdit: () => onEditPlaylist(playlist),
-          onDelete: () => onDeletePlaylist(playlist),
-        ),
-        EmptyPlaylistNode() => _EmptyPlaylistRow(
-          key: ValueKey(n.key),
-          depth: n.depth,
-        ),
-        NewPlaylistNode() => _NewPlaylistRow(
-          key: ValueKey(n.key),
-          onTap: onCreatePlaylist,
+          cover: controller.covers[playlist.id] ?? const [],
+          onTap: () => playlists.open(context, playlist),
+          onLongPress: () => playlists.rowMenu(context, playlist),
+          onPlay: () => playlists.play(context, playlist),
+          onShuffle: () => playlists.play(context, playlist, shuffle: true),
         ),
       };
 }
@@ -292,7 +256,6 @@ class _Tile extends StatelessWidget {
     required this.trailing,
     required this.onTap,
     this.onLongPress,
-    this.afterChevron = const [],
   });
 
   final IconData icon;
@@ -309,9 +272,6 @@ class _Tile extends StatelessWidget {
   final List<Widget> trailing;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
-
-  /// Buttons after the chevron (the playlist row's delete).
-  final List<Widget> afterChevron;
 
   @override
   Widget build(BuildContext context) => ListTile(
@@ -348,7 +308,6 @@ class _Tile extends StatelessWidget {
       children: [
         ...trailing,
         _Chevron(expanded: expanded, accent: accent),
-        ...afterChevron,
       ],
     ),
     onTap: onTap,
@@ -498,102 +457,75 @@ class _PlaylistTile extends StatelessWidget {
   const _PlaylistTile({
     super.key,
     required this.playlist,
-    required this.expanded,
+    required this.cover,
     required this.onTap,
-    required this.onEdit,
-    required this.onDelete,
+    required this.onLongPress,
+    required this.onPlay,
+    required this.onShuffle,
   });
 
   final PlaylistRow playlist;
-  final bool expanded;
+  final List<Track> cover;
   final VoidCallback onTap;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
+  final VoidCallback onLongPress;
+  final VoidCallback onPlay;
+  final VoidCallback onShuffle;
 
   @override
   Widget build(BuildContext context) {
-    final n = playlist.trackCount;
     final palette = CategoryPalette.of(context);
     final accent = playlistColor(playlist.color) ?? palette.playlist;
-    return _Tile(
-      icon: CategoryIcons.playlist,
-      accent: accent,
-      indent: 0,
-      title: playlist.displayName,
-      titleLines: 3,
-      subtitle: '$n ${n == 1 ? 'track' : 'tracks'}',
-      expanded: expanded,
-      tint: 0.06,
-      trailing: [
-        IconButton(
-          icon: const Icon(Icons.edit_outlined, size: 16),
-          color: accent.withValues(alpha: 0.65),
-          tooltip: 'Edit playlist',
-          onPressed: onEdit,
-        ),
-      ],
-      afterChevron: [
-        IconButton(
-          icon: const Icon(Icons.delete_outline, size: 16),
-          color: context.status(const Color(0xFFFF5555)).withValues(alpha: 0.5),
-          tooltip: 'Delete playlist',
-          onPressed: onDelete,
-        ),
-      ],
-      onTap: onTap,
-    );
-  }
-}
-
-class _EmptyPlaylistRow extends StatelessWidget {
-  const _EmptyPlaylistRow({super.key, required this.depth});
-  final int depth;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(20.0 * depth + 12 + 16, 13, 25, 13),
-    child: const Row(
-      children: [
-        Icon(Icons.playlist_remove_rounded, color: Tokens.dim, size: 18),
-        SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            'Playlist is empty',
-            style: TextStyle(
-              color: Tokens.dim,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-class _NewPlaylistRow extends StatelessWidget {
-  const _NewPlaylistRow({super.key, required this.onTap});
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = CategoryPalette.of(context).playlist;
+    final smart = SmartRule.decode(playlist.rule);
+    final has = playlist.present > 0;
     return ListTile(
-      tileColor: accent.withValues(alpha: 0.05),
-      leading: Icon(Icons.add_circle_outline_rounded, color: accent),
+      contentPadding: const EdgeInsets.only(left: 16, right: 8),
+      minVerticalPadding: 10,
+      leading: PlaylistCover(
+        tracks: cover,
+        accent: accent,
+        size: 48,
+        icon: smart == null
+            ? CategoryIcons.playlist
+            : Icons.auto_awesome_rounded,
+      ),
       title: Text(
-        'Create New Playlist',
-        style: TextStyle(
-          color: accent,
-          fontWeight: FontWeight.w800,
+        playlist.displayName,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: Tokens.text,
           fontSize: 14,
+          fontWeight: FontWeight.w600,
         ),
       ),
-      subtitle: const Text(
-        'Organize your music collection',
-        style: TextStyle(color: Tokens.dim, fontSize: 12),
+      subtitle: Text(
+        [
+          if (smart != null) smart.kind.label,
+          playlistSubtitle(playlist),
+        ].join('  ·  '),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(color: Tokens.dim, fontSize: 12),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            icon: const Icon(Icons.shuffle_rounded, size: 20),
+            color: Tokens.dim,
+            tooltip: 'Shuffle ${playlist.displayName}',
+            onPressed: has ? onShuffle : null,
+          ),
+          IconButton(
+            icon: const Icon(Icons.play_arrow_rounded, size: 24),
+            color: accent,
+            tooltip: 'Play ${playlist.displayName}',
+            onPressed: has ? onPlay : null,
+          ),
+        ],
       ),
       onTap: onTap,
+      onLongPress: onLongPress,
     );
   }
 }
@@ -610,7 +542,9 @@ class _EmptyBrowse extends StatelessWidget {
     required this.actionIcon,
     required this.actionLabel,
     required this.onAction,
+    this.filled = false,
   });
+  final bool filled;
   final IconData icon;
   final Color accent;
   final String title;
@@ -640,13 +574,26 @@ class _EmptyBrowse extends StatelessWidget {
           textAlign: TextAlign.center,
           style: const TextStyle(color: Tokens.dim, fontSize: 14),
         ),
-        if (onAction != null) ...[
+        if (onAction != null && !filled) ...[
           const SizedBox(height: 22),
           TextButton.icon(
             onPressed: onAction,
             style: TextButton.styleFrom(foregroundColor: accent),
             icon: Icon(actionIcon, size: 16),
             label: Text(actionLabel, style: const TextStyle(fontSize: 13)),
+          ),
+        ],
+        if (onAction != null && filled) ...[
+          const SizedBox(height: 22),
+          FilledButton.icon(
+            onPressed: onAction,
+            style: FilledButton.styleFrom(
+              backgroundColor: accent,
+              foregroundColor: Tokens.onAccent(accent),
+              minimumSize: const Size(180, 44),
+            ),
+            icon: Icon(actionIcon, size: 18),
+            label: Text(actionLabel),
           ),
         ],
       ],

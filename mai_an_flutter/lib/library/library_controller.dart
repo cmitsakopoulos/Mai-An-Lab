@@ -117,6 +117,17 @@ class LibraryController extends ChangeNotifier
   /// The database is the port's own: playlists and deletes may write it.
   bool get canWrite => _repo?.writable ?? false;
 
+  /// The music folder scans index, or null where there is none.
+  Future<String?> libraryFolderPath() async {
+    final f = _libraryFolder;
+    if (f == null) return null;
+    try {
+      return await f();
+    } catch (_) {
+      return null;
+    }
+  }
+
   LoadState state = LoadState.loading;
   String? error;
   Duration? loadTime;

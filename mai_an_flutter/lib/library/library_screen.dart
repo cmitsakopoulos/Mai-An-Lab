@@ -17,6 +17,7 @@ import 'browse_controller.dart';
 import 'browse_view.dart';
 import 'library_controller.dart';
 import 'library_dialogs.dart';
+import 'playlist_actions.dart';
 import 'selection.dart';
 import 'track_menu.dart';
 import 'track_query.dart';
@@ -94,9 +95,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// from outside, so the box follows the controller.
   late final _search = TextEditingController(text: controller.query);
 
+  /// Playlists, from here and from the player's screens.
+  late final playlists = PlaylistActions(
+    browse: browse,
+    player: widget.player,
+    haptics: widget.haptics,
+  );
+
   @override
   void initState() {
     super.initState();
+    PlaylistActions.current = playlists;
     widget.player.addListener(_bindMessages);
     _bindMessages();
     _libraryMessages = controller.messages.listen(_snack);
@@ -123,6 +132,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _messages?.cancel();
     _libraryMessages?.cancel();
     controller.removeListener(_syncSearch);
+    if (identical(PlaylistActions.current, playlists)) {
+      PlaylistActions.current = null;
+    }
     _search.dispose();
     if (_standalone) selection.dispose();
     super.dispose();
@@ -191,6 +203,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
             title: 'Library',
             caption: _caption(),
             actions: [
+              if (browse.view == LibraryView.playlists && controller.canWrite)
+                HeaderAction(
+                  icon: Icons.add_rounded,
+                  tooltip: 'New playlist',
+                  accent: true,
+                  onPressed: () => playlists.createMenu(context),
+                ),
               _sortMenu(),
               if (controller.canScan)
                 HeaderAction(
@@ -293,10 +312,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onAlbumMenu: _albumMenu,
               onPlayGenre: _playGenre,
               selection: selection,
-              onCreatePlaylist: _createPlaylist,
-              onEditPlaylist: _editPlaylist,
-              onDeletePlaylist: _deletePlaylist,
-              onRemoveFromPlaylist: _removeFromPlaylist,
+              playlists: playlists,
               onEditArtist: widget.onEditArtist,
               onCurateGenre: widget.onCurateGenre,
               topPadding: topChromeHeight,
@@ -573,82 +589,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     selection.exit();
   }
 
-  /// library.py `_open_add_to_playlist_sheet`, for one track (the track
-  /// menu) or the selection.
+  /// The Add to Playlist sheet, for one track (the track menu) or the
+  /// selection (which then ends).
   Future<void> _addToPlaylist(
     List<Track> tracks, {
     bool fromSelection = false,
-  }) async {
-    final paths = [
-      for (final t in tracks)
-        if (t.path.isNotEmpty) t.path,
-    ];
-    if (paths.isEmpty) return;
-    final playlists = await browse.playlistsByName();
-    if (!mounted) return;
-    final picked = await showAddToPlaylistSheet(context, playlists);
-    if (!mounted || picked == null) return;
-    switch (picked) {
-      case (null, true):
-        await showPlaylistNameDialog(
-          context,
-          onSubmit: (name) async {
-            final (_, err) = await browse.createPlaylist(name, paths: paths);
-            if (err != null) return 'Could not create playlist: $err';
-            if (fromSelection) selection.exit();
-            return null;
-          },
-        );
-      case (final PlaylistRow p, _):
-        final err = await browse.addToPlaylist(p.id, paths);
-        if (err != null) {
-          _snack('Failed to add track: $err');
-        } else if (fromSelection) {
-          _snack('Added ${paths.length} tracks to ${p.displayName}.');
-          selection.exit();
-        }
-      default:
-    }
-  }
-
-  /// library.py `_create_playlist_dialog` (the Playlists tab).
-  void _createPlaylist() => showPlaylistNameDialog(
-    context,
-    closeFirst: true,
-    withHint: true,
-    onSubmit: (name) async => (await browse.createPlaylist(name)).$2,
-    onError: (err) => _snack('Failed: $err'),
-  );
-
-  void _editPlaylist(PlaylistRow p) => showPlaylistEditor(
-    context,
-    playlist: p,
-    onSave: (name, color) async {
-      final err = await browse.updatePlaylist(p.id, name: name, color: color);
-      if (err != null) _snack('Could not save playlist: $err');
-    },
-  );
-
-  /// main.py `confirm_delete_playlist` + `_delete_playlist`.
-  Future<void> _deletePlaylist(PlaylistRow p) async {
-    final ok = await confirmDelete(
-      context,
-      title: 'Delete Playlist?',
-      message:
-          "Permanently delete playlist '${p.displayName}'? Tracks will "
-          'remain in your library.',
-    );
-    if (!ok) return;
-    final err = await browse.deletePlaylist(p.id);
-    _snack(
-      err == null ? 'Playlist deleted.' : 'Could not delete playlist: $err',
-    );
-  }
-
-  Future<void> _removeFromPlaylist(int playlistId, Track t) async {
-    final err = await browse.removeFromPlaylist(playlistId, t.path);
-    if (err != null) _snack('Could not remove track: $err');
-  }
+  }) => playlists.addPaths(context, [
+    for (final t in tracks)
+      if (t.path.isNotEmpty) t.path,
+  ], onDone: fromSelection ? selection.exit : null);
 
   /// main.py `confirm_delete_track` + `_delete_track`.
   Future<void> _deleteTrack(Track t) async {

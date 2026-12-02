@@ -7,6 +7,9 @@ import '../core/text_fold.dart';
 import '../data/browse_queries.dart';
 import '../data/library_repository.dart';
 import 'library_controller.dart';
+import 'm3u.dart';
+import 'smart_playlists.dart';
+import 'smart_playlists.dart' as smart show extendWalk;
 import 'track_query.dart';
 
 /// The Library tab's views. Bar order and the initial view follow library.py
@@ -64,6 +67,39 @@ enum GenreSort {
   final String label;
 }
 
+/// The one-shot sorts of a playlist's ⋯ menu.
+enum PlaylistOrder {
+  title('Title'),
+  artist('Artist'),
+  album('Album'),
+  added('Date added'),
+  duration('Length'),
+  reverse('Reverse current order');
+
+  const PlaylistOrder(this.label);
+  final String label;
+
+  int compare(Track a, Track b) {
+    int text(String x, String y) => x.toLowerCase().compareTo(y.toLowerCase());
+    return switch (this) {
+      title => text(a.title, b.title),
+      artist =>
+        text(a.artist, b.artist) != 0
+            ? text(a.artist, b.artist)
+            : text(a.album, b.album) != 0
+            ? text(a.album, b.album)
+            : (a.trackNum ?? 0).compareTo(b.trackNum ?? 0),
+      album =>
+        text(a.album, b.album) != 0
+            ? text(a.album, b.album)
+            : (a.trackNum ?? 0).compareTo(b.trackNum ?? 0),
+      added => (b.addedDate ?? 0).compareTo(a.addedDate ?? 0),
+      duration => a.duration.compareTo(b.duration),
+      reverse => 0,
+    };
+  }
+}
+
 /// Playlists tab sort (db_manager `get_all_playlists`). Flet coerces the
 /// shared sort to "date" on entering the tab unless it is already "name" or
 /// "date", which makes Date Created the usual start.
@@ -105,38 +141,19 @@ final class AlbumNode extends BrowseNode {
 }
 
 final class TrackNode extends BrowseNode {
-  const TrackNode(
-    super.key,
-    super.depth,
-    this.track,
-    this.context, {
-    this.playlistId,
-  });
+  const TrackNode(super.key, super.depth, this.track, this.context);
   final Track track;
 
-  /// The album or playlist the row sits in: tapping plays it from this track
-  /// (`source=("album", …)` / `("playlist", id)`).
+  /// The album the row sits in: tapping plays it from this track
+  /// (`source=("album", …)`).
   final List<Track> context;
-
-  /// Set under a playlist: the row has the drag handle and the remove
-  /// button, and the subtitle keeps the album.
-  final int? playlistId;
 }
 
+/// A playlist row. Playlists open as their own page (playlist_page.dart),
+/// not inline, so this row never expands.
 final class PlaylistNode extends BrowseNode {
   const PlaylistNode(super.key, super.depth, this.playlist);
   final PlaylistRow playlist;
-}
-
-/// library.py `_empty_playlist_widget`: "Playlist is empty".
-final class EmptyPlaylistNode extends BrowseNode {
-  const EmptyPlaylistNode(super.key, super.depth);
-}
-
-/// library.py `_new_playlist_row`, last in the Playlists tab (not while
-/// searching).
-final class NewPlaylistNode extends BrowseNode {
-  const NewPlaylistNode() : super('new-playlist', 0);
 }
 
 /// State for the Albums, Artists and Genres views. The Tracks view stays in
@@ -237,9 +254,7 @@ class BrowseController extends ChangeNotifier {
   /// library.py `_toggle_node`: open a row onto its children (loaded once),
   /// or close it and everything under it.
   Future<void> toggle(BrowseNode n) async {
-    if (n is TrackNode || n is EmptyPlaylistNode || n is NewPlaylistNode) {
-      return;
-    }
+    if (n is TrackNode || n is PlaylistNode) return;
     if (_expanded.remove(n.key)) {
       _expanded.removeWhere((k) => k.startsWith('${n.key}/'));
       _flatten();
@@ -373,14 +388,13 @@ class BrowseController extends ChangeNotifier {
               (p, fold(p.name ?? '')),
           ];
           if (gen != _generation) return;
-          _top = [
-            ..._filter(
-              list,
-              fields: (p) => [p.name ?? ''],
-              node: (p) => PlaylistNode('p\u0001${p.id}', 0, p),
-            ),
-            if (queryWords(library.query).isEmpty) const NewPlaylistNode(),
-          ];
+          covers = await repo.playlistCoverTracks();
+          if (gen != _generation) return;
+          _top = _filter(
+            list,
+            fields: (p) => [p.name ?? ''],
+            node: (p) => PlaylistNode('p\u0001${p.id}', 0, p),
+          );
         case LibraryView.tracks:
           return;
       }
@@ -445,20 +459,7 @@ class BrowseController extends ChangeNotifier {
           for (final t in tracks)
             TrackNode('${n.key}/t\u0001${t.id}', d, t, tracks),
         ];
-      case PlaylistNode(:final playlist):
-        final tracks = await repo.tracksInPlaylist(playlist.id);
-        if (tracks.isEmpty) return [EmptyPlaylistNode('${n.key}/empty', d)];
-        return [
-          for (final t in tracks)
-            TrackNode(
-              '${n.key}/t\u0001${t.path}',
-              d,
-              t,
-              tracks,
-              playlistId: playlist.id,
-            ),
-        ];
-      case TrackNode() || EmptyPlaylistNode() || NewPlaylistNode():
+      case TrackNode() || PlaylistNode():
         return const [];
     }
   }
@@ -479,24 +480,45 @@ class BrowseController extends ChangeNotifier {
     rows = out;
   }
 
-  // ── playlist writes ──────────────────────────────────────────────────────
-  // Each returns null when it worked, else the error text (SQLite's message,
-  // as Python's str(exc)) for the screen's snackbar.
+  // ── playlists ────────────────────────────────────────────────────────────
+  // Every write returns an error message, or null when it worked, and
+  // reloads the listing. [playlistRevision] moves on each change (here or
+  // from the Mac) so an open playlist page reloads too.
+
+  /// Each playlist's cover tracks (up to four albums), for the mosaics.
+  Map<int, List<Track>> covers = const {};
+
+  /// Bumped whenever any playlist may have changed.
+  int playlistRevision = 0;
 
   /// The playlists, by name, for the Add to Playlist sheet.
   Future<List<PlaylistRow>> playlistsByName() async =>
       await library.repository?.allPlaylists('name') ?? const [];
+
+  /// One playlist as listed now, or null when it is gone.
+  Future<PlaylistRow?> playlist(int id) async =>
+      library.repository?.playlist(id);
+
+  /// The playlist's tracks still in the library, in order.
+  Future<List<Track>> playlistTracks(int id) async =>
+      await library.repository?.tracksInPlaylist(id) ?? const [];
+
+  /// The playlist's rows whose file has left the library.
+  Future<List<String>> missingPaths(int id) async =>
+      await library.repository?.missingPlaylistPaths(id) ?? const [];
 
   /// `create_playlist` (+ `add_track_to_playlist` for [paths]). Returns the
   /// new id, or the error.
   Future<(int?, String?)> createPlaylist(
     String name, {
     List<String> paths = const [],
+    String? rule,
   }) async {
     final repo = library.repository;
     if (repo == null) return (null, 'The library is not open.');
     try {
       final id = await repo.createPlaylist(name);
+      if (rule != null) await repo.setPlaylistRule(id, rule);
       if (paths.isNotEmpty) await repo.addTracksToPlaylist(id, paths);
       await _playlistsChanged();
       return (id, null);
@@ -506,7 +528,7 @@ class BrowseController extends ChangeNotifier {
   }
 
   Future<String?> addToPlaylist(int id, List<String> paths) =>
-      _playlistWrite((r) => r.addTracksToPlaylist(id, paths), reopen: id);
+      _playlistWrite((r) => r.addTracksToPlaylist(id, paths));
 
   Future<String?> updatePlaylist(int id, {String? name, String? color}) =>
       _playlistWrite((r) => r.updatePlaylist(id, name: name, color: color));
@@ -514,95 +536,210 @@ class BrowseController extends ChangeNotifier {
   Future<String?> deletePlaylist(int id) =>
       _playlistWrite((r) => r.deletePlaylist(id));
 
-  /// `_remove_playlist_track_in_place`: the row goes at once ("Playlist is
-  /// empty" if it was the last), then the write.
-  Future<String?> removeFromPlaylist(int id, String path) {
-    final key = 'p\u0001$id';
-    final kids = _children[key];
-    if (kids != null) {
-      final left = [
-        for (final c in kids)
-          if (!(c is TrackNode && c.track.path == path)) c,
-      ];
-      _children[key] = left.whereType<TrackNode>().isEmpty
-          ? [EmptyPlaylistNode('$key/empty', 1)]
-          : _withContext(left);
-      _flatten();
-      notifyListeners();
+  Future<String?> removeFromPlaylist(int id, String path) =>
+      _playlistWrite((r) => r.removeTrackFromPlaylist(id, path));
+
+  Future<String?> removeManyFromPlaylist(int id, List<String> paths) =>
+      _playlistWrite((r) => r.removeTracksFromPlaylist(id, paths));
+
+  /// The playlist's present tracks in [paths]' order; the missing rows
+  /// follow, as they were.
+  Future<String?> reorderPlaylist(int id, List<String> paths) =>
+      _playlistWrite((r) => r.reorderPlaylist(id, paths));
+
+  /// Undo of a removal: [paths] go back, then the whole playlist takes
+  /// [order] (what it was before).
+  Future<String?> restoreToPlaylist(
+    int id,
+    List<String> paths,
+    List<String> order,
+  ) => _playlistWrite((r) async {
+    await r.addTracksToPlaylist(id, paths);
+    await r.reorderPlaylist(id, order);
+  });
+
+  Future<String?> removeMissing(int id) =>
+      _playlistWrite((r) => r.removeMissingFromPlaylist(id));
+
+  /// One-shot sort: the order is written once, so later edits keep it.
+  Future<String?> sortPlaylist(
+    int id,
+    PlaylistOrder by, {
+    bool reverse = false,
+  }) async {
+    final tracks = [...await playlistTracks(id)];
+    if (by != PlaylistOrder.reverse) tracks.sort(by.compare);
+    final order = [for (final t in tracks) t.path];
+    return reorderPlaylist(
+      id,
+      by == PlaylistOrder.reverse || reverse ? order.reversed.toList() : order,
+    );
+  }
+
+  /// A plain copy (the rule isn't copied). Returns the new id and name.
+  Future<(int?, String?, String?)> duplicatePlaylist(PlaylistRow p) async {
+    final repo = library.repository;
+    if (repo == null) return (null, null, 'The library is not open.');
+    try {
+      final name = await repo.freePlaylistName('${p.displayName} copy');
+      final id = await repo.duplicatePlaylist(p.id, name);
+      await _playlistsChanged();
+      return (id, name, null);
+    } catch (e) {
+      return (null, null, _err(e));
     }
-    return _playlistWrite(
-      (r) => r.removeTrackFromPlaylist(id, path),
-      keepChildren: id,
-    );
   }
 
-  /// `_move_playlist_track_to_target`: [from] and [to] are positions among
-  /// the playlist's rows as shown, [to] counted after [from] is taken out.
-  /// The list moves at once, then the write.
-  Future<String?> movePlaylistTrack(int id, int from, int to) {
-    final key = 'p\u0001$id';
-    final kids = _children[key];
-    if (kids == null || from == to) return Future.value();
-    final rows = kids.whereType<TrackNode>().toList();
-    if (from < 0 || from >= rows.length) return Future.value();
-    final moved = rows.removeAt(from);
-    rows.insert(to.clamp(0, rows.length), moved);
-    _children[key] = _withContext(rows);
-    _flatten();
-    notifyListeners();
-    return _playlistWrite(
-      (r) => r.movePlaylistTrack(id, from, to),
-      keepChildren: id,
+  /// A smart playlist is a plain one again: its songs stay as they are.
+  Future<String?> makePlain(int id) =>
+      _playlistWrite((r) => r.setPlaylistRule(id, null));
+
+  // ── smart playlists ──────────────────────────────────────────────────────
+
+  /// A new smart playlist, filled at once. Returns its id, or the error.
+  Future<(int?, String?)> createSmart(
+    String name,
+    SmartRule rule, {
+    String? color,
+  }) async {
+    final repo = library.repository;
+    if (repo == null) return (null, 'The library is not open.');
+    final List<String> paths;
+    try {
+      paths = await resolveSmartRule(rule, repo, library.stations);
+    } catch (e) {
+      return (null, _err(e));
+    }
+    if (paths.isEmpty) {
+      return (null, 'Nothing matches yet, so the playlist would be empty.');
+    }
+    final (id, err) = await createPlaylist(
+      name,
+      paths: paths,
+      rule: rule.encode(),
     );
+    if (id != null && color != null) {
+      await _playlistWrite((r) => r.updatePlaylist(id, color: color));
+    }
+    return (id, err);
   }
 
-  /// A playlist's track rows with the play context matching their order.
-  List<BrowseNode> _withContext(List<BrowseNode> rows) {
-    final tracks = [for (final r in rows.whereType<TrackNode>()) r.track];
-    return [
-      for (final r in rows)
-        r is TrackNode
-            ? TrackNode(
-                r.key,
-                r.depth,
-                r.track,
-                tracks,
-                playlistId: r.playlistId,
-              )
-            : r,
-    ];
+  /// Refill a smart playlist from its rule. Quiet when nothing changed.
+  /// [rule] replaces the stored one (a new size, say).
+  Future<String?> refreshSmart(
+    int id,
+    SmartRule rule, {
+    bool save = false,
+  }) async {
+    final repo = library.repository;
+    if (repo == null) return 'The library is not open.';
+    try {
+      final paths = await resolveSmartRule(rule, repo, library.stations);
+      if (save) await repo.setPlaylistRule(id, rule.encode());
+      final changed = await repo.replacePlaylistTracks(id, paths);
+      if (changed || save) await _playlistsChanged();
+      return null;
+    } catch (e) {
+      return _err(e);
+    }
+  }
+
+  /// A live playlist refills itself before it is shown or played.
+  Future<void> refreshIfLive(PlaylistRow p) async {
+    final rule = SmartRule.decode(p.rule);
+    if (rule == null || !rule.live || !library.canWrite) return;
+    final err = await refreshSmart(p.id, rule);
+    if (err != null) debugPrint('playlists: refresh of ${p.id} failed: $err');
+  }
+
+  /// Continue a seed walk past the songs it holds. Returns how many came.
+  Future<(int, String?)> extendWalk(
+    int id,
+    SmartRule rule, {
+    int count = 10,
+  }) async {
+    final repo = library.repository;
+    if (repo == null) return (0, 'The library is not open.');
+    try {
+      final have = [
+        ...[for (final t in await playlistTracks(id)) t.path],
+        ...await missingPaths(id),
+      ];
+      final more = await smart.extendWalk(
+        rule,
+        library.stations,
+        have: have,
+        count: count,
+      );
+      if (more.isEmpty) return (0, 'The walk has nowhere further to go.');
+      final err = await addToPlaylist(id, more);
+      return (err == null ? more.length : 0, err);
+    } catch (e) {
+      return (0, _err(e));
+    }
+  }
+
+  // ── M3U ──────────────────────────────────────────────────────────────────
+
+  /// Write the playlist as an `.m3u8` into [dir]. Returns the file path.
+  Future<(String?, String?)> exportM3u(PlaylistRow p, String dir) async {
+    try {
+      final tracks = await playlistTracks(p.id);
+      final path = await writeM3u(dir, p.displayName, tracks);
+      return (path, null);
+    } catch (e) {
+      return (null, _err(e));
+    }
+  }
+
+  /// A new playlist from an M3U file. Returns its id, how many entries
+  /// matched and how many didn't, or the error.
+  Future<(int?, int, int, String?)> importM3u(String file) async {
+    final repo = library.repository;
+    if (repo == null) return (null, 0, 0, 'The library is not open.');
+    try {
+      final parsed = await readM3u(file);
+      final (paths, unmatched) = matchM3u(parsed, library.allTracks);
+      if (paths.isEmpty) {
+        return (
+          null,
+          0,
+          unmatched,
+          'None of its ${parsed.entries.length} songs are in your library.',
+        );
+      }
+      final name = await repo.freePlaylistName(parsed.name);
+      final (id, err) = await createPlaylist(name, paths: paths);
+      return (id, paths.length, unmatched, err);
+    } catch (e) {
+      return (null, 0, 0, _err(e));
+    }
   }
 
   Future<String?> _playlistWrite(
-    Future<void> Function(LibraryRepository) write, {
-    int? reopen,
-    int? keepChildren,
-  }) async {
+    Future<void> Function(LibraryRepository) write,
+  ) async {
     final repo = library.repository;
     if (repo == null) return 'The library is not open.';
     try {
       await write(repo);
     } catch (e) {
-      // The list may be ahead of the database now: reload it.
       await _playlistsChanged();
       return _err(e);
     }
-    await _playlistsChanged(keepChildren: keepChildren, reopen: reopen);
+    await _playlistsChanged();
     return null;
   }
 
-  /// Playlist rows changed: the listing (counts, names, colours) is reloaded
-  /// in the Playlists tab, keeping what is open. [keepChildren]'s rows are
-  /// already right (an in-place edit); [reopen]'s are fetched again.
-  Future<void> _playlistsChanged({int? keepChildren, int? reopen}) async {
+  /// Playlist rows changed: the listing (counts, names, colours, covers) is
+  /// reloaded in the Playlists tab, and open pages hear of it.
+  Future<void> _playlistsChanged() async {
     _playlists.clear();
-    _children.removeWhere(
-      (k, _) =>
-          k.startsWith('p\u0001') &&
-          (keepChildren == null || k != 'p\u0001$keepChildren'),
-    );
-    if (reopen != null) _children.remove('p\u0001$reopen');
-    if (view != LibraryView.playlists) return;
+    playlistRevision++;
+    if (view != LibraryView.playlists) {
+      notifyListeners();
+      return;
+    }
     await _refresh(++_generation);
   }
 

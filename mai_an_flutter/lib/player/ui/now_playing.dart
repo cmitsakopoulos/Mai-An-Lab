@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../library/library_controller.dart';
+import '../../library/playlist_actions.dart';
 import '../../ui/app_switch.dart';
 import '../../ui/frost.dart';
 import '../../ui/tokens.dart';
@@ -149,6 +150,16 @@ class _NowPlayingState extends State<NowPlaying> {
                                           Navigator.of(context).pop(),
                                     ),
                                     const Spacer(),
+                                    if (PlaylistActions.current case final pl?
+                                        when pl.canWrite)
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.playlist_add_rounded,
+                                        ),
+                                        color: Tokens.dim,
+                                        tooltip: 'Add to playlist',
+                                        onPressed: () => pl.addPlaying(context),
+                                      ),
                                     _QueuePill(
                                       onTap: () => QueueSheet.open(context, p),
                                     ),

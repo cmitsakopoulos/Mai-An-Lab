@@ -55,6 +55,11 @@ void installCompanionLog(Database db) {
     for (final sql in _triggers) {
       db.execute(sql);
     }
+    if (_hasRuleTable(db)) {
+      for (final sql in _ruleTriggers) {
+        db.execute(sql);
+      }
+    }
     if (_meta(db, 'epoch') == null) {
       _newEpoch(db);
     } else {
@@ -258,6 +263,8 @@ Map<int, Map<String, Object?>> _playlists(Database db, List<int> ids) {
         'name': r['name'],
         'color': r['color'],
         'created': r['created'],
+        'smart': ?_ruleOf(db, r['id'] as int),
+        'missing': ?_missingOf(db, r['id'] as int),
         'paths': <String>[],
       };
     }
@@ -356,6 +363,9 @@ const _triggerNames = [
   'trg_cc_pt_delete',
   'trg_cc_pt_update',
   'trg_cc_history_insert',
+  'trg_cc_rules_insert',
+  'trg_cc_rules_delete',
+  'trg_cc_rules_update',
 ];
 
 final _triggers = [
@@ -427,3 +437,49 @@ final _triggers = [
   BEGIN ${_log('play', 'CAST(NEW.rowid AS TEXT)')} END
   ''',
 ];
+
+/// Smart playlists' rules travel with their playlist (playlists.dart
+/// `installPlaylistRules`); only where that table exists.
+final _ruleTriggers = [
+  '''
+  CREATE TRIGGER trg_cc_rules_insert AFTER INSERT ON playlist_rules
+  BEGIN ${_log('playlist', 'CAST(NEW.playlist_id AS TEXT)')} END
+  ''',
+  '''
+  CREATE TRIGGER trg_cc_rules_delete AFTER DELETE ON playlist_rules
+  BEGIN ${_log('playlist', 'CAST(OLD.playlist_id AS TEXT)')} END
+  ''',
+  '''
+  CREATE TRIGGER trg_cc_rules_update AFTER UPDATE OF rule ON playlist_rules
+  WHEN OLD.rule IS NOT NEW.rule
+  BEGIN ${_log('playlist', 'CAST(NEW.playlist_id AS TEXT)')} END
+  ''',
+];
+
+bool _hasRuleTable(Database db) => db
+    .select(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'playlist_rules'",
+    )
+    .isNotEmpty;
+
+/// How many of the playlist's rows have left the library, or null for none.
+int? _missingOf(Database db, int id) {
+  final n =
+      db.select(
+            'SELECT COUNT(*) AS n FROM playlist_tracks WHERE playlist_id = ? '
+            'AND track_path NOT IN (SELECT path FROM tracks)',
+            [id],
+          ).first['n']
+          as int;
+  return n == 0 ? null : n;
+}
+
+/// The rule column of the wire playlist (`smart`), or null.
+String? _ruleOf(Database db, int id) {
+  if (!_hasRuleTable(db)) return null;
+  final r = db.select('SELECT rule FROM playlist_rules WHERE playlist_id = ?', [
+    id,
+  ]);
+  return r.isEmpty ? null : r.first['rule'] as String?;
+}
