@@ -1,15 +1,36 @@
-/// Settings page module (`/js/pages/settings.js`).
+/// Settings page module (`/js/pages/settings.js`): This Mac + manifest-driven Phone settings (B3).
 const uiPageSettingsJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, post, el, hhmm, sw, fill, badge, btn, qrPair, viaOf, awaySince, linked,
-  SVCS, toast,
+  $, post, el, hhmm, sw, fill, badge, btn, empty, qrPair, viaOf, awaySince,
+  linked, SVCS, toast,
 } from '/js/core.js';
-import {confirmPrompt} from '/js/components.js';
+import {rpcCall, rpcCan} from '/js/rpc.js';
+import {confirmPrompt, renderManifestForm} from '/js/components.js';
 
 let relayUi = null;
+let tab = 'mac';
+let phoneManifest = null;
+let phoneLoading = false;
+let phoneError = null;
+let phoneFilter = '';
+let phoneLastLive = false;
+const busyKeys = new Set();
 
 export function renderSettings(s) {
+  const isPhone = tab === 'phone';
+  $('settingsMac').hidden = isPhone;
+  $('settingsPhone').hidden = !isPhone;
+  for (const b of $('settingsTabs').children) b.classList.toggle('on', b.dataset.t === tab);
+  $('settingsSub').textContent = isPhone
+    ? 'Live settings from the phone. Changes apply right away; secrets are write-only.'
+    : 'How this Mac behaves, how the phone reaches it, and what runs in the background.';
+
+  if (isPhone) {
+    renderPhoneSettings(s);
+    return;
+  }
+
   const live = app.live;
   const box = $('svcs'); let on = 0;
   SVCS.forEach(([id, title, desc, status]) => {
@@ -48,6 +69,107 @@ export function renderSettings(s) {
       });
       if (ok) post('/api/unpair');
     }, 'danger')));
+}
+
+// ── Phone settings (B3, manifest-driven over RPC) ──
+function renderPhoneSettings(s) {
+  const canManifest = rpcCan(s, 'settings.manifest');
+  if (canManifest && !phoneLastLive) {
+    phoneManifest = null;
+    phoneError = null;
+  }
+  phoneLastLive = canManifest;
+
+  $('phoneSettingsBar').hidden = !canManifest;
+  if (!canManifest) {
+    const why = app.live
+      ? app.live.name + ' needs an update to expose its settings over the live link.'
+      : 'Connect the phone (or turn on Stay reachable) to view and edit its settings here.';
+    fill('phoneSettingsBody', el('div', {class: 'card'}, empty('sliders', 'Phone settings are offline', why)));
+    return;
+  }
+
+  if (!phoneManifest && !phoneLoading && !phoneError) {
+    loadPhoneManifest();
+    return;
+  }
+  drawPhoneManifest();
+}
+
+async function loadPhoneManifest(silent = false) {
+  if (phoneLoading) return;
+  phoneLoading = true;
+  phoneError = null;
+  if (!silent && !phoneManifest) {
+    fill('phoneSettingsBody', el('div', {class: 'card'}, empty('sliders', 'Loading phone settings…', 'Fetching the manifest from the phone.')));
+  }
+  try {
+    phoneManifest = await rpcCall('settings.manifest', {}, {timeoutMs: 8000});
+  } catch (e) {
+    phoneError = e.message || 'Could not load settings from the phone';
+  } finally {
+    phoneLoading = false;
+    if (tab === 'phone') drawPhoneManifest();
+  }
+}
+
+function drawPhoneManifest() {
+  if (phoneError) {
+    fill('phoneSettingsBody', el('div', {class: 'card'}, empty('alert', 'Could not load phone settings', phoneError),
+      el('div', {class: 'btns', style: 'justify-content:center;margin-top:10px'}, btn('Try again', () => loadPhoneManifest(), 'primary', 'refresh'))));
+    return;
+  }
+  if (!phoneManifest) return;
+  const q = phoneFilter.trim().toLowerCase();
+  const sections = (phoneManifest.sections || []).map(sec => {
+    if (!q) return sec;
+    const fields = (sec.fields || []).filter(f =>
+      [sec.title, f.label, f.description, f.help, f.key, f.phoneOnlyReason].filter(Boolean).join(' ').toLowerCase().includes(q));
+    return fields.length ? {...sec, fields} : null;
+  }).filter(Boolean);
+
+  $('phoneSettingsMeta').textContent = (app.live ? app.live.name + ' · ' : '') + 'rev ' + phoneManifest.rev;
+  if (!sections.length) {
+    fill('phoneSettingsBody', el('div', {class: 'card'}, empty('search', 'No phone settings match', 'Try a different filter.')));
+    return;
+  }
+
+  fill('phoneSettingsBody', renderManifestForm(sections, {
+    busyKeys,
+    onChange: async (key, value, field) => {
+      if (!phoneManifest) return false;
+      busyKeys.add(key);
+      try {
+        const res = await rpcCall('settings.set', {key, value, baseRev: phoneManifest.rev}, {timeoutMs: 10000});
+        phoneManifest.rev = res.rev;
+        updateLocalField(key, field.type === 'secret' ? {isSet: !!res.isSet} : {value: res.value});
+        toast(field.type === 'secret'
+          ? (res.isSet ? field.label + ' updated on phone' : field.label + ' cleared on phone')
+          : 'Saved on phone', {tone: 'ok'});
+        drawPhoneManifest();
+        return true;
+      } catch (e) {
+        if (e.code === 'conflict') {
+          toast('Settings changed on the phone — refreshed', {tone: 'bad'});
+          await loadPhoneManifest(true);
+        } else {
+          toast(e.message || 'The phone refused that change', {tone: 'bad'});
+        }
+        return false;
+      } finally {
+        busyKeys.delete(key);
+      }
+    },
+  }));
+}
+
+function updateLocalField(key, patch) {
+  if (!phoneManifest) return;
+  for (const sec of (phoneManifest.sections || [])) {
+    for (const f of (sec.fields || [])) {
+      if (f.key === key) { Object.assign(f, patch); return; }
+    }
+  }
 }
 
 function renderRemote(s) {
@@ -125,5 +247,16 @@ async function setService(id, input) {
 export function initSettings() {
   $('notify').addEventListener('change', e => post('/api/notify', {on: e.target.checked}));
   $('login').addEventListener('change', e => post('/api/login-item', {on: e.target.checked}));
+  $('settingsTabs').addEventListener('click', e => {
+    const t = e.target.dataset && e.target.dataset.t;
+    if (!t || t === tab) return;
+    tab = t;
+    if (app.S) renderSettings(app.S);
+  });
+  $('phoneSettingsQ').addEventListener('input', e => {
+    phoneFilter = e.target.value;
+    drawPhoneManifest();
+  });
+  $('phoneSettingsRefresh').addEventListener('click', () => loadPhoneManifest());
 }
 ''';

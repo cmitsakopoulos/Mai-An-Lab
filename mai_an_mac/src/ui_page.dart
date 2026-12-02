@@ -179,17 +179,31 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Settings ── -->
   <section class="page" data-page="settings" hidden>
-    <div class="page-head"><div><h1>Settings</h1><p>How this Mac behaves, how the phone reaches it, and what runs in the background.</p></div></div>
-    <div class="grid g2">
-      <div class="card"><div class="head"><h2>General</h2></div>
-        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Notifications</div><div class="x">When tracks arrive, a build finishes or the phone installs an update.</div></div><span class="switch"><input type="checkbox" id="notify"><span></span></span></label>
-        <label class="opt" style="cursor:pointer"><div><div class="t">Open at login</div><div class="x">Start in the background when you log in to this Mac.</div></div><span class="switch"><input type="checkbox" id="login"><span></span></span></label>
-      </div>
-      <div class="card"><div class="head"><h2>Phone connection</h2><div class="right" id="pairRight"></div></div><div id="pairCard"></div></div>
+    <div class="page-head">
+      <div><h1>Settings</h1><p id="settingsSub">How this Mac behaves, how the phone reaches it, and what runs in the background.</p></div>
+      <div class="right"><div class="seg" id="settingsTabs"><button data-t="mac" class="on">This Mac</button><button data-t="phone">Phone</button></div></div>
     </div>
-    <div class="card" style="margin-top:16px"><div class="head"><h2>Remote access</h2><div class="sub">How the phone reaches this Mac away from home.</div><div class="right" id="remoteRight"></div></div><div id="remoteCard"></div></div>
-    <div class="card" style="margin-top:16px"><div class="head"><h2>Background services</h2><div class="sub">Turn off what you don't need. Switches are remembered.</div><div class="right" id="svcRight"></div></div><div class="svcs" id="svcs"></div></div>
-    <div class="card danger-zone" style="margin-top:16px"><div class="head"><h2>Danger zone</h2></div><div id="dangerCard"></div></div>
+    <div id="settingsMac">
+      <div class="grid g2">
+        <div class="card"><div class="head"><h2>General</h2></div>
+          <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Notifications</div><div class="x">When tracks arrive, a build finishes or the phone installs an update.</div></div><span class="switch"><input type="checkbox" id="notify"><span></span></span></label>
+          <label class="opt" style="cursor:pointer"><div><div class="t">Open at login</div><div class="x">Start in the background when you log in to this Mac.</div></div><span class="switch"><input type="checkbox" id="login"><span></span></span></label>
+        </div>
+        <div class="card"><div class="head"><h2>Phone connection</h2><div class="right" id="pairRight"></div></div><div id="pairCard"></div></div>
+      </div>
+      <div class="card" style="margin-top:16px"><div class="head"><h2>Remote access</h2><div class="sub">How the phone reaches this Mac away from home.</div><div class="right" id="remoteRight"></div></div><div id="remoteCard"></div></div>
+      <div class="card" style="margin-top:16px"><div class="head"><h2>Background services</h2><div class="sub">Turn off what you don't need. Switches are remembered.</div><div class="right" id="svcRight"></div></div><div class="svcs" id="svcs"></div></div>
+      <div class="card danger-zone" style="margin-top:16px"><div class="head"><h2>Danger zone</h2></div><div id="dangerCard"></div></div>
+    </div>
+    <div id="settingsPhone" hidden>
+      <div class="lib-bar" id="phoneSettingsBar">
+        <input type="search" id="phoneSettingsQ" placeholder="Filter phone settings">
+        <span class="grow"></span>
+        <span class="tiny mute num" id="phoneSettingsMeta"></span>
+        <button class="ghost" id="phoneSettingsRefresh">Refresh</button>
+      </div>
+      <div id="phoneSettingsBody"></div>
+    </div>
   </section>
 
   <!-- ── Now playing on the phone (v3): only while the link is live ── -->

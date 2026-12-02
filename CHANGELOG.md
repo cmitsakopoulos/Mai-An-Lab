@@ -16,6 +16,11 @@ engine, which ship together under one version. The format follows
   REST blob handles for large payloads, and an audit log on the phone of
   mutating Mac actions. Playback and queue controls use RPC when both sides
   support protocol 2 while staying compatible with 3.1.0 builds.
+- **Phone settings from the Mac.** Settings now includes a **Phone** tab
+  rendered from the phone's live settings manifest (`settings.manifest` /
+  `settings.set`), with inline ⓘ help, validation, optimistic concurrency
+  (`baseRev`), write-only secrets (set or clear, never read back), and clear
+  reasons for Android-only settings.
 
 ### Changed
 

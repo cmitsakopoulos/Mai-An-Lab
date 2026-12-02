@@ -506,6 +506,19 @@ conversational, and the phone's screen may stay the better place for it.
   - Phone exposes canonical confirmation copy via `ui.confirms` RPC
     (`mai_an_flutter/lib/sync/remote_confirms.dart`); Mac UI replaces all
     browser `window.confirm()` calls with modal confirms backed by phone copy.
+- **B3 done.** Manifest-driven phone settings over RPC:
+  - Phone (`mai_an_flutter/lib/sync/settings_rpc.dart`, wired in `main.dart`):
+    `RemoteSettingsService` publishes `settings.manifest` (sections for
+    Companion & Sync, Storage & Downloads, Appearance & Navigation, Haptics,
+    Accounts & Sources, AI Assistant, Library & Metadata, and Android
+    Permissions) and `settings.set {key, value, baseRev}` with monotonic `rev`
+    optimistic concurrency (refuses stale `baseRev` with `conflict` + current
+    `rev`), strict write-only secrets (never returned in manifest/results or
+    audit log), and `phoneOnly` denial with Android reasons.
+  - Mac (`mai_an_mac/src/ui/page_settings.dart`, `ui_page.dart`): Settings
+    now has **This Mac | Phone** tabs; the Phone tab filters and renders the
+    manifest with `renderManifestForm`, refreshes automatically on `conflict`,
+    and supports write-only secret Set/Clear.
 
 ## Decisions (2026-12-02)
 
