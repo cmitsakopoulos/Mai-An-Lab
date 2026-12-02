@@ -394,6 +394,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       final ip = '${s?['ip'] ?? ''}';
       final via = (ip == '127.0.0.1' || ip == '::1') ? 'USB' : ip;
       status = 'Connected · $name ($via)';
+      if (m.linkProblem case final p?) {
+        dot = context.warning;
+        status = 'Paired with $name, not syncing: $p';
+      }
       final macFv = s?['features_version'];
       if (macFv != null && macFv != 0 && macFv != kFeaturesVersion) {
         status +=

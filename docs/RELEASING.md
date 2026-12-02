@@ -1,0 +1,107 @@
+# Branches, versions and releases
+
+How Mai An is developed and released since 3.0.0. What changed in each
+release is in [CHANGELOG.md](../CHANGELOG.md).
+
+## Branches
+
+- **`master` holds released code only.** Every commit on it could ship.
+  The Mac's one-line installer is downloaded from `master`
+  (`mai_an_mac/install.sh`), so a broken `master` breaks installs for
+  everyone.
+- **All work happens on a short-lived branch cut from `master`**, named
+  for what it does: `mac/library-search`, `phone/queue-undo`,
+  `fix/usb-reconnect`, `chore/…`, `docs/…`. Keep each branch to one piece
+  of work.
+- **A branch merges back when** the tests pass, it has been checked on the
+  Pixel (and on the Mac, if it touches the Companion), and its changelog
+  entry is written under `[Unreleased]`.
+- **Merging does not release.** Several branches can land in `master`
+  before a release is cut from it.
+- Old lines of work are kept as tags, not branches: `flet-final` is the
+  last commit of the Python app.
+
+## Versions
+
+One version covers the whole product: the app, the Mac Companion and the
+Soulseek engine release together, and the release assets carry it.
+
+| Change | Bump | Example |
+|---|---|---|
+| Fixes only | patch | 3.0.0 → 3.0.1 |
+| New features, and older phones or Macs still work | minor | 3.0.1 → 3.1.0 |
+| Something an older install can't handle: pairing, the database, a raised minimum link protocol | major | 3.1.0 → 4.0.0 |
+
+Where the version is written (tests keep each pair equal):
+
+| Part | Files | Test |
+|---|---|---|
+| App | `mai_an_flutter/pubspec.yaml` (`3.0.0+5`), `lib/core/app_version.dart` | `app_version_test.dart` |
+| Mac Companion | `mai_an_mac/pubspec.yaml`, `appVersion` in `src/server.dart` | `version_test.dart` |
+
+- **The build number after `+` must go up with every APK release,**
+  including patches. It is Android's `versionCode`, and Android won't
+  install an update with a lower one.
+- **The Soulseek engine has its own numbers:** a display version in
+  `SoulseekEngine.csproj` and an AIDL API version (2) in
+  [SOULSEEK_ENGINE_CONTRACT.md](../mai_an_flutter/docs/SOULSEEK_ENGINE_CONTRACT.md).
+  Its version code is generated from the build time, so it always goes up.
+  The app refuses an engine whose API version doesn't match.
+- **Tags look like `v3.1.0`,** with no dot after the `v`. The Flet tags
+  (`v.1.0.0` to `v.2.0.0`) keep their old form.
+
+## The phone ↔ Mac link protocol
+
+The app version says what was released. The **link protocol** says what
+the phone and the Mac can say to each other. It's one whole number, kept in
+two places that mirror each other:
+
+| Side | File | Constants |
+|---|---|---|
+| Phone | `mai_an_flutter/lib/sync/link_protocol.dart` | `kLinkProtocol`, `kMinMacLink` |
+| Mac | `mai_an_mac/src/server.dart` | `linkProtocol`, `minPhoneLink` |
+
+- **Bump the protocol** (both sides, in the same branch) when an endpoint,
+  a ping field or a live-link frame changes in a way the other side's
+  previous release would misread. Adding an optional field that older
+  builds ignore doesn't need a bump.
+- **Raise a minimum** only when this side can no longer work with the
+  other side's older release at all. That makes the release a major
+  version.
+- **On a mismatch** the phone and the Mac stay paired and keep pinging.
+  The Mac can still offer the phone its update, but nothing else is
+  exchanged: the Mac answers other requests with `426`, and the phone
+  doesn't send them. Both say what to update. Finding the Mac, pairing,
+  updates and problem reports always work.
+- Builds that predate the check (3.0.0) count as protocol 1.
+
+## Making a release
+
+1. **Pick the version** from the table above and move the changelog's
+   `[Unreleased]` entries under it, with the date.
+2. **Bump the versions:** the app's version and build number, and the
+   Mac's version. If the link protocol changed, check that both sides of
+   it went in.
+3. **Run the tests:** `flutter test` in `mai_an_flutter`, and `dart test`
+   in `mai_an_mac`. Everything must pass. A test that fails for reasons
+   other than the code gets fixed or made opt-in, never ignored.
+4. **Build:**
+   - app: `flutter build apk --release --target-platform android-arm64` (signed with the release key, see
+     the [app README](../mai_an_flutter/README.md));
+   - engine: `./build.sh --release` in `soulseek_engine`;
+   - Mac: `./make_app.sh --release` in `mai_an_mac`.
+5. **Check it on the Pixel and the Mac:** install over the previous
+   release, and check that pairing, sync, the USB cable and the update
+   offer still work.
+6. **Merge to `master`, tag, push:** `git tag -a vX.Y.Z -m "Mai An X.Y.Z"`,
+   then push `master` and the tag.
+7. **Publish the GitHub release** with these assets (the installer looks
+   for the Mac names):
+   - `Mai-An-X.Y.Z-android-arm64.apk`
+   - `Mai-An-Soulseek-Engine-X.Y.Z-android-arm64.apk`
+   - `Mai-An-Companion-X.Y.Z-macOS-arm64.zip` and its `.sha256`
+   - `SHA256SUMS.txt` covering all of them
+
+   Use the changelog entry as the release notes.
+8. **Check the installer** against the published release:
+   `curl -fsSL …/install.sh | bash`.

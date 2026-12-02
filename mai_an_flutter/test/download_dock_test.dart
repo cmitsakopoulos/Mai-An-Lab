@@ -12,6 +12,7 @@ import 'package:mai_an_lab/core/notification_router.dart';
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/downloads/companion_download.dart';
+import 'package:mai_an_lab/downloads/download_dock.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart';
 import 'package:mai_an_lab/library/browse_controller.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
@@ -137,6 +138,8 @@ void main() {
     expect(find.text('2 downloading'), findsOneWidget);
     expect(find.text('Transferring · Song 1'), findsOneWidget);
 
+    // Let the pill finish growing in (AnimatedSize) before tapping it.
+    await tester.pump(const Duration(seconds: 1));
     await tester.tap(find.text('2 downloading'));
     await tester.pumpAndSettle();
     expect(find.text('Downloads'), findsOneWidget);
@@ -154,7 +157,15 @@ void main() {
     expect(queue.isIdle, isTrue);
 
     // Dismissing a finished job.
-    await tester.tap(find.byTooltip('Dismiss').first);
+    // The sheet's row, not the pill's "finished" card behind the sheet.
+    await tester.tap(
+      find
+          .descendant(
+            of: find.byType(DownloadSheet),
+            matching: find.byTooltip('Dismiss'),
+          )
+          .first,
+    );
     await tester.pumpAndSettle();
     expect(find.text('1 finished'), findsOneWidget);
     Navigator.of(tester.element(find.text('Downloads'))).pop();
@@ -172,6 +183,8 @@ void main() {
       ),
       findsOneWidget,
     );
+    // The finished card clears itself after a few seconds; let it.
+    await tester.pump(const Duration(seconds: 6));
     await tester.runAsync(() => lib.repository!.close());
   });
 }

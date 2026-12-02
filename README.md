@@ -126,7 +126,8 @@ it keeps a copy too.
 
 The technical side is all written down: how each part is built, the design
 decisions, and the plans they came from. Start at
-**[docs/README.md](docs/README.md)**.
+**[docs/README.md](docs/README.md)**. What changed in each release is in
+[CHANGELOG.md](CHANGELOG.md).
 
 | Part | Folder |
 |---|---|

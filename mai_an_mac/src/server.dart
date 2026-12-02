@@ -22,6 +22,29 @@ import 'updates.dart';
 import 'usb_link.dart';
 
 const appVersion = '3.0.0';
+
+/// The phone ↔ Mac link protocol (the phone's lib/sync/link_protocol.dart
+/// has the mirror pair). Bump [linkProtocol] when a change to the endpoints
+/// or the live link would confuse an older phone build; raise [minPhoneLink]
+/// when this Mac can no longer serve an older phone at all. Phones before
+/// the check (3.0.0) send no X-Link-Protocol and count as 1.
+const linkProtocol = 1;
+const minPhoneLink = 1;
+
+/// What an outdated phone may still do: find and pair with this Mac, and
+/// fetch the update that fixes the mismatch.
+const _linkAlwaysOpen = {
+  '/api/v1/ping',
+  '/api/v1/pair',
+  '/api/v1/app/apk',
+  '/api/v1/app/engine.apk',
+  '/api/v1/app/status',
+  '/api/v1/report',
+};
+
+int _linkOf(HttpRequest req) =>
+    int.tryParse(req.headers.value('x-link-protocol') ?? '') ?? 1;
+
 const defaultPort = 8945;
 
 /// Wrong PINs tolerated before the PIN rotates: a 4-digit PIN falls to a
@@ -60,6 +83,9 @@ class ClientInfo {
   /// The Soulseek engine on the phone (X-Engine-Version, "1.0.0+3"):
   /// empty when it isn't installed or the app is too old to say.
   String engineVersion = '';
+
+  /// The phone's link protocol (X-Link-Protocol; 1 when it doesn't say).
+  int link = 1;
 }
 
 /// What the current (or last) offload from a phone looks like from here.
@@ -673,6 +699,18 @@ class CompanionServer {
   Future<void> _dispatch(HttpRequest req) async {
     try {
       final key = '${req.method} ${req.uri.path}';
+      if (!_linkAlwaysOpen.contains(req.uri.path) &&
+          _linkOf(req) < minPhoneLink) {
+        try {
+          await req.drain<void>().timeout(const Duration(seconds: 5));
+        } catch (_) {}
+        return await _json(req, {
+          'error':
+              'This app is too old for the Mac Companion. '
+              'Install the update the Mac offers',
+          'min_phone_link': minPhoneLink,
+        }, 426);
+      }
       switch (key) {
         case 'GET /api/v1/ping':
           return await _ping(req);
@@ -791,6 +829,7 @@ class CompanionServer {
     } else {
       c.lastSeen = DateTime.now();
     }
+    if (req != null) c.link = _linkOf(req);
     final v = req?.headers.value('x-app-version');
     if (v != null && v.isNotEmpty && v != c.appVersion) {
       final was = c.appVersion;
@@ -854,6 +893,9 @@ class CompanionServer {
       // whether its token still works instead of on the next 401.
       'authorized': ok,
       'companion_version': appVersion,
+      // The link protocol this Mac speaks and the oldest phone it serves.
+      'link': linkProtocol,
+      'min_phone_link': minPhoneLink,
       // The phone app build on offer (only to a paired phone).
       'app_update': ?offer,
       // The Soulseek engine build that goes with it (a separate APK).
@@ -1845,6 +1887,8 @@ class CompanionServer {
             'app_version': c.appVersion,
             'app_package': c.appPackage,
             'engine_version': c.engineVersion,
+            'link': c.link,
+            'link_ok': c.link >= minPhoneLink,
           },
       ],
       'update': {

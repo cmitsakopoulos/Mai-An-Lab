@@ -283,7 +283,7 @@ void main() {
       expect(engineAlongText(u), contains('Soulseek engine 1.0.0 (3)'));
 
       final run = u.update();
-      await pumpEventQueue();
+      await _untilInstalling(platform, soulseekEnginePackage);
       expect(u.chaining, isTrue);
       expect(platform.installedAs, [soulseekEnginePackage]);
       expect(File(platform.installs.single).readAsBytesSync(), engineServed);
@@ -319,7 +319,10 @@ void main() {
       await u.handleOffer(client, offerFor(served));
       await e.handleOffer(client, engineOffer());
       final run = u.update();
-      await pumpEventQueue();
+      // The engine downloads over a real socket first: under a busy suite
+      // that takes longer than one event-queue pump, and a result sent
+      // before the install starts is never heard.
+      await _untilInstalling(platform, soulseekEnginePackage);
       platform.emit('failed', 'no space', soulseekEnginePackage);
       await run;
       expect(e.state, AppUpdateState.failed);
@@ -373,4 +376,13 @@ void main() {
     expect(u.error, contains('different key'));
     expect(statuses.last, 'failed');
   });
+}
+
+/// Waits (real time, up to 10 s) until [package]'s install has been handed
+/// to the platform.
+Future<void> _untilInstalling(FakePlatform platform, String package) async {
+  for (var i = 0; i < 500 && !platform.installedAs.contains(package); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+  expect(platform.installedAs, contains(package));
 }

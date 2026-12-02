@@ -681,12 +681,22 @@ class CompanionSyncManager extends ChangeNotifier {
     debugPrint('Connected to $name at ${c.host}:${c.port}');
     _offer(c, info);
     notifyListeners();
-    unawaited(checkPendingTransfers(promptUser: true));
-    _healthAt = null;
-    unawaited(_shareWithMac(c, info));
     _macLive = (info['live'] as num? ?? 0) >= 1;
+    _healthAt = null;
+    // Mismatched link protocols: stay paired so updates still arrive, and
+    // exchange nothing else (the hub shows [linkProblem]).
+    if (c.linkBlocked != null) {
+      _syncLive();
+      return;
+    }
+    unawaited(checkPendingTransfers(promptUser: true));
+    unawaited(_shareWithMac(c, info));
     _syncLive();
   }
+
+  /// Why this phone and the connected Mac can't exchange anything but
+  /// updates (link_protocol.dart), or null.
+  String? get linkProblem => client?.linkBlocked;
 
   void _setDisconnected([String reason = '']) {
     final was = isConnected;
@@ -1000,8 +1010,17 @@ class CompanionSyncManager extends ChangeNotifier {
       return;
     }
     _offer(c, info);
-    unawaited(_shareWithMac(c, info));
     _macLive = (info['live'] as num? ?? 0) >= 1;
+    final blocked = c.linkBlocked != null;
+    if (blocked != _linkWasBlocked) {
+      _linkWasBlocked = blocked;
+      notifyListeners();
+    }
+    if (blocked) {
+      _syncLive();
+      return;
+    }
+    unawaited(_shareWithMac(c, info));
     _syncLive();
     unawaited(offload?.maybeAuto());
     await _flushAcks();
@@ -1130,10 +1149,13 @@ class CompanionSyncManager extends ChangeNotifier {
       _macLive &&
       (!host.inBackground || (isPlaying?.call() ?? false));
 
+  /// The last heartbeat found the link protocols mismatched.
+  bool _linkWasBlocked = false;
+
   /// Open or close the link to match [_liveWanted].
   void _syncLive() {
     final c = client;
-    if (!_liveWanted || c == null) {
+    if (!_liveWanted || c == null || c.linkBlocked != null) {
       _stopLive();
       return;
     }
@@ -1234,7 +1256,7 @@ class CompanionSyncManager extends ChangeNotifier {
     final c = client;
     if (!isConnected || c == null || what.isEmpty) return;
     try {
-      if (what.contains('transfers')) {
+      if (what.contains('transfers') && c.linkBlocked == null) {
         if (host.inBackground) {
           await _backgroundTransferCheck();
         } else {
@@ -1245,7 +1267,9 @@ class CompanionSyncManager extends ChangeNotifier {
         final info = await c.ping(timeout: const Duration(seconds: 3));
         if (info['authorized'] != true || !identical(client, c)) return;
         if (what.contains('update') && !host.inBackground) _offer(c, info);
-        if (what.contains('library')) await _shareWithMac(c, info);
+        if (what.contains('library') && c.linkBlocked == null) {
+          await _shareWithMac(c, info);
+        }
       }
     } catch (e) {
       debugPrint('live poke ($what) failed: $e');

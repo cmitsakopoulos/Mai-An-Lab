@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 import '../core/py_text.dart';
+import 'link_protocol.dart';
 import 'multipart.dart';
 
 /// utils/sync/client.py: the phone's half of the Companion protocol, spoken
@@ -134,8 +135,21 @@ class CompanionClient {
   /// engine's version). Set by the app and engine updaters.
   static Map<String, String> appHeaders = const {};
 
+  /// Why this phone and the Mac can't work together (see
+  /// link_protocol.dart), from the last ping; null when they can. While it
+  /// is set only [kLinkAlwaysOpen] requests go out.
+  String? linkBlocked;
+
+  void _gate(String path) {
+    final m = linkBlocked;
+    if (m != null && !kLinkAlwaysOpen.contains(path)) {
+      throw CompanionLinkMismatch(m);
+    }
+  }
+
   Map<String, String> headers() => {
     'X-Device-Name': pyQuote(deviceName),
+    'X-Link-Protocol': '$kLinkProtocol',
     ...appHeaders,
     if (authToken case final t? when t.isNotEmpty) 'Authorization': 'Bearer $t',
   };
@@ -155,6 +169,14 @@ class CompanionClient {
   static void _check(_Reply r, String what) {
     if (r.status == 401) {
       throw CompanionAuthError('$what: not paired (HTTP 401)');
+    }
+    if (r.status == 426) {
+      // The Mac refuses this app's link protocol (link_protocol.dart).
+      var msg = 'This app is too old for the Mac Companion';
+      try {
+        if (r.json()['error'] case final String e) msg = e;
+      } catch (_) {}
+      throw CompanionLinkMismatch(msg);
     }
     if (r.status != 200) {
       throw CompanionHttpError('$what: HTTP ${r.status}', status: r.status);
@@ -184,7 +206,11 @@ class CompanionClient {
     Duration timeout = const Duration(milliseconds: 1500),
   }) async {
     final r = await _request('GET', '/api/v1/ping', total: timeout);
-    if (r.status == 200) return r.json();
+    if (r.status == 200) {
+      final info = r.json();
+      linkBlocked = linkMismatch(info);
+      return info;
+    }
     throw CompanionHttpError(
       'Server returned status ${r.status}',
       status: r.status,
@@ -505,6 +531,7 @@ class CompanionClient {
     Map<String, Object?> json,
     String what,
   ) async {
+    _gate(path);
     final body = gzip.encode(utf8.encode(jsonEncode(json)));
     final http = HttpClient()..connectionTimeout = _transferConnect;
     try {
@@ -529,6 +556,7 @@ class CompanionClient {
   /// Mac's mini-player. Small (the app's resolved cover is a downscaled
   /// JPEG); the Mac shrinks it further.
   Future<void> postNowArt(String key, List<int> bytes) async {
+    _gate('/api/v1/now/art');
     final http = HttpClient()..connectionTimeout = _transferConnect;
     try {
       final req = await http.postUrl(
@@ -586,6 +614,11 @@ class CompanionClient {
     Object? json,
     bool auth = true,
   }) {
+    try {
+      _gate(path);
+    } on CompanionLinkMismatch catch (e) {
+      return Future.error(e);
+    }
     final http = HttpClient()..connectionTimeout = total ?? _transferConnect;
     Future<_Reply> run() async {
       final req = await http.openUrl(method, Uri.parse('$baseUrl$path'));
@@ -607,6 +640,7 @@ class CompanionClient {
   }
 
   Future<_Reply> _upload(String path, MultipartBody body) async {
+    _gate(path);
     final http = HttpClient()..connectionTimeout = _transferConnect;
     try {
       final req = await http.postUrl(Uri.parse('$baseUrl$path'));

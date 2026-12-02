@@ -1,0 +1,47 @@
+# Changelog
+
+Every release of Mai An: the Android app, the Mac Companion and the Soulseek
+engine, which ship together under one version. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). How releases are made is in
+[docs/RELEASING.md](docs/RELEASING.md).
+
+## [Unreleased]
+
+### Added
+
+- **Version check between the phone and the Mac.** Each side now tells the
+  other which link protocol it speaks. If one is too old for the other,
+  they stay paired and the Mac can still send the phone its update, but
+  nothing else is exchanged until the old one is updated. The phone shows
+  "Paired with …, not syncing" with the reason, and the Mac's Overview
+  names the phone that needs updating. 3.0.0 builds count as protocol 1,
+  so they keep working with this release.
+
+### Fixed
+
+- Tests that failed for reasons other than the code: the downloads pill
+  test tapped the pill before it had finished animating in; the settings
+  search test still expected the group names the app had before the
+  settings redesign; an update test raced a real download; and the
+  real-library scan test now runs only when asked to
+  (`MAIAN_REAL_SCAN=1`).
+
+## [3.0.0] - 2026-12-02
+
+The first public release of the rewrite in Dart and Flutter, replacing the
+Python (Flet) app.
+
+### Added
+
+- Mai An Companion for the Mac: a page for the phone's library,
+  playlists, transfers, health and now playing, with one-line install.
+- A USB cable link to the Mac over Android Open Accessory, without USB
+  debugging.
+- Soulseek as a full client in a separate engine app, only ever online
+  behind a VPN.
+- A 10-band equaliser, and Punch (experimental).
+- Smart playlists, seed walks, and M3U import and export.
+
+[Unreleased]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/releases/tag/v3.0.0

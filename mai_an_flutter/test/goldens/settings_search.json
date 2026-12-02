@@ -354,7 +354,9 @@
   {
    "query": "sync",
    "titles": [
-    "Companion & Sync"
+    "Companion & Sync",
+    "Storage & Paths",
+    "Metadata"
    ]
   },
   {
@@ -414,16 +416,15 @@
    "titles": []
   },
   {
-   "query": "general",
+   "query": "library & sync",
    "titles": [
     "Companion & Sync",
     "Storage & Paths",
-    "Authentication",
-    "AI Assistant (Jarvis)"
+    "Metadata"
    ]
   },
   {
-   "query": "customisation",
+   "query": "look & feel",
    "titles": [
     "Appearance",
     "Audio & DSP",
@@ -431,8 +432,16 @@
    ]
   },
   {
-   "query": "developer tools",
+   "query": "services",
    "titles": [
+    "Authentication",
+    "AI Assistant (Jarvis)"
+   ]
+  },
+  {
+   "query": "system",
+   "titles": [
+    "AI Assistant (Jarvis)",
     "Permissions",
     "Database Management",
     "Advanced",
@@ -440,8 +449,9 @@
    ]
   },
   {
-   "query": "DEVELOPER",
+   "query": "SYSTEM",
    "titles": [
+    "AI Assistant (Jarvis)",
     "Permissions",
     "Database Management",
     "Advanced",

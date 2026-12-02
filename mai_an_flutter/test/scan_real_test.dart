@@ -2,9 +2,12 @@
 // (PORT_MAP §0 rule 3). Personal data, so the goldens are gitignored:
 //
 //   ~/miniconda3/bin/python tool/export_scan_goldens.py [--music DIR]
-//   flutter test test/scan_real_test.dart
+//   MAIAN_REAL_SCAN=1 flutter test test/scan_real_test.dart
 //
-// Skipped when there is no export or the folder is gone.
+// Off unless MAIAN_REAL_SCAN=1: the folder changes whenever music is added,
+// so the counts drift away from the export and a normal run would fail for
+// reasons that have nothing to do with the code. Re-export first, then run
+// it on purpose. Also skipped when there is no export or the folder is gone.
 import 'dart:convert';
 import 'dart:io';
 
@@ -19,6 +22,10 @@ import 'tinytag_test.dart' show expectSameTags, tagResult;
 const _dir = '../tools/state_backups/goldens/mac_music';
 
 void main() {
+  if (Platform.environment['MAIAN_REAL_SCAN'] != '1') {
+    test('real scan goldens', () {}, skip: 'set MAIAN_REAL_SCAN=1 to run');
+    return;
+  }
   final tagsFile = File('$_dir/tags.json');
   final scanFile = File('$_dir/scan.json');
   if (!tagsFile.existsSync() || !scanFile.existsSync()) {

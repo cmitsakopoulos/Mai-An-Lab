@@ -1,8 +1,11 @@
-// The Settings search against Flet's (PORT_MAP §0 rule 3): the rows
-// settings.py `_render_hub_or_search` lists for each query, in order.
+// The Settings search: the rows each query lists, in order.
 //
-//   ~/miniconda3/bin/python tool/export_settings_goldens.py
-//   flutter test test/settings_search_test.dart
+// The golden began as Flet's own output (settings.py `_render_hub_or_search`,
+// exported by tool/export_settings_goldens.py). Since 3.0.0 it is Mai An's:
+// the settings redesign renamed the hub's groups (General, Customisation,
+// Developer tools → Library & Sync, Services & AI, Look & Feel, System), so
+// the group queries follow the new names. Edit the JSON by hand when the
+// search changes on purpose; don't regenerate it from Flet.
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,7 +17,7 @@ void main() {
       jsonDecode(File('test/goldens/settings_search.json').readAsStringSync())
           as Map<String, dynamic>;
 
-  test('every query lists what Flet lists', () {
+  test('every query lists what it should', () {
     for (final q in (golden['queries'] as List).cast<Map<String, dynamic>>()) {
       final query = q['query'] as String;
       expect(

@@ -20,6 +20,7 @@ and use Mai An, start at the [main README](../README.md).
 | [SOULSEEK_ENGINE_CONTRACT.md](../mai_an_flutter/docs/SOULSEEK_ENGINE_CONTRACT.md) | The interface between the app and the engine APK (AIDL, API version 2). |
 | [SOULSEEK_INVESTIGATION.md](../mai_an_flutter/docs/SOULSEEK_INVESTIGATION.md) | Why Soulseek is built the way it is: the network's rules, the VPN-only design, the evidence log. |
 | [PORT_MAP.md](../mai_an_flutter/docs/PORT_MAP.md) | The port from the Python (Flet) app: the data contract, the decisions, the module map. |
+| [RELEASING.md](RELEASING.md) | How work is branched, versioned and released, and the phone ↔ Mac link protocol. |
 | [RELEASE_PLAN.md](../mai_an_flutter/docs/RELEASE_PLAN.md) | What 3.0.0 needed: signing, backups, the icon, packaging for the Mac, moving the pre-release app. |
 
 ## Archived plans
