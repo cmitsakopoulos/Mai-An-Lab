@@ -50,6 +50,7 @@ import 'search/new_releases.dart';
 import 'search/search_controller.dart';
 import 'search/search_history.dart';
 import 'settings/config_controller.dart';
+import 'settings/maintenance_jobs.dart';
 import 'settings/settings_page.dart';
 import 'sources/streamrip_api.dart' show buildSourceClient;
 import 'sources/streamrip_search.dart';
@@ -62,6 +63,7 @@ import 'sync/problem_reports.dart';
 import 'sync/state_bundles.dart';
 import 'sync/companion_library.dart';
 import 'sync/dsp_offload.dart';
+import 'sync/maintenance_rpc.dart';
 import 'sync/dsp_rpc.dart';
 import 'sync/metadata_rpc.dart';
 import 'sync/now_share.dart';
@@ -476,6 +478,17 @@ Future<void> main() async {
           libraryFolder: () => resolveLibraryFolder(dataDir),
         )
       : null;
+  // Backup, offload, database and cache upkeep, and config.toml from the
+  // Mac (Pack 4).
+  RemoteMaintenanceService(
+    sync: sync,
+    library: library,
+    config: settings,
+    bundles: bundles,
+    jobs: writable
+        ? MaintenanceJobs(dataDir: dataDir, library: library, player: player)
+        : null,
+  ).registerRpc(sync.rpc);
   // Settings' writes reach the screens at once (Flet: restart_ui).
   settings.addListener(() {
     final c = settings.config;

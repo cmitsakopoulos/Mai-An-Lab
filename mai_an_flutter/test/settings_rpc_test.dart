@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/assistant/llm_engine.dart';
+import 'package:mai_an_lab/assistant/personality_presets.dart';
 import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/sync/link_cost.dart';
@@ -10,6 +12,16 @@ import 'package:mai_an_lab/sync/settings_rpc.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 
 import 'sync_fakes.dart';
+
+class _FakeEngine extends LlmEngine {
+  _FakeEngine(this.answer, {super.apiKey}) : super(provider: 'gemini');
+  final LlmResponse answer;
+  @override
+  Future<LlmResponse> chatCompletion(
+    List<Map<String, Object?>> messages, {
+    List<Map<String, Object?>>? tools,
+  }) async => answer;
+}
 
 class _MemHost implements SyncHost {
   final prefs = <String, Object?>{};
@@ -41,6 +53,8 @@ void main() {
   late CompanionSyncManager sync;
   late RemoteSettingsService service;
   late RpcRegistry rpc;
+  var engineAnswer = LlmResponse(content: 'OK');
+  var keys = <String>[];
 
   Future<Map<String, Object?>> callRpc(
     String method, [
@@ -109,8 +123,20 @@ research_mode = "hybrid"
       deviceName: () async => 'Pixel 8',
     );
     rpc = sync.rpc;
-    service = RemoteSettingsService(config: config, sync: sync)
-      ..registerRpc(rpc);
+    engineAnswer = LlmResponse(content: 'OK');
+    keys = [];
+    service = RemoteSettingsService(
+      config: config,
+      sync: sync,
+      engineFor: (a) => _FakeEngine(engineAnswer, apiKey: a.geminiApiKey),
+      listModels: (key) async {
+        keys.add(key);
+        return [
+          (id: defaultGeminiModel, name: 'Lite'),
+          (id: 'gemini-3.5-pro', name: 'Pro'),
+        ];
+      },
+    )..registerRpc(rpc);
   });
 
   tearDown(() async {
@@ -277,5 +303,57 @@ research_mode = "hybrid"
     });
     expect(heavyRes['ok'], isTrue);
     expect(sync.heavyAway, HeavyAway.homeOnly);
+  });
+
+  test('haptic pickers, AI actions and directive presets (Pack 4)', () async {
+    final data = (await callRpc('settings.manifest'))['data'] as Map;
+    final fields = {
+      for (final sec in (data['sections'] as List).cast<Map<String, Object?>>())
+        for (final f in (sec['fields'] as List).cast<Map<String, Object?>>()) f['key']: f,
+    };
+    final swipe = fields['haptics.swipe_queue_intensity']!;
+    expect(swipe['type'], 'enum');
+    expect(swipe['value'], 'medium');
+    expect([for (final o in swipe['options'] as List) (o as Map)['value']],
+        contains('vibrate'));
+    expect(fields['haptics.network_tap_intensity']!['value'], 'selection');
+
+    final res = await callRpc('settings.set', {
+      'key': 'haptics.swipe_queue_intensity',
+      'value': 'heavy',
+      'baseRev': data['rev'],
+    });
+    expect(res['ok'], isTrue, reason: '${res['err']}');
+    expect(config.string('haptics', 'swipe_queue_intensity', ''), 'heavy');
+    final bad = await callRpc('settings.set', {
+      'key': 'haptics.swipe_queue_intensity',
+      'value': 'selection',
+      'baseRev': (res['data'] as Map)['rev'],
+    });
+    expect((bad['err'] as Map)['code'], RpcException.badArgs);
+
+    expect(fields['assistant.test_connection']!['rpc'], 'settings.ai_test');
+    expect(fields['assistant.load_models']!['rpc'], 'settings.ai_models');
+    final directive = fields['assistant.personality_prompt']!;
+    expect(directive['multiline'], isTrue);
+    expect((directive['presets'] as List).length, kPersonalityPresets.length);
+
+    final models = (await callRpc('settings.ai_models'))['data'] as Map;
+    expect(keys.single, 'AIza-super-secret-gemini-key');
+    expect(models['current'], 'gemini-2.5-flash');
+    final values = [for (final o in models['models'] as List) (o as Map)['value']];
+    expect(values, [defaultGeminiModel, 'gemini-3.5-pro', 'gemini-2.5-flash']);
+    // The key never comes back.
+    expect(jsonEncode(models), isNot(contains('AIza')));
+
+    final good = (await callRpc('settings.ai_test'))['data'] as Map;
+    expect(good['ok'], isTrue);
+    expect(good['message'], '✓ gemini connection OK.');
+    expect(good['models'], isA<List<Object?>>());
+
+    engineAnswer = LlmResponse.failure('403 forbidden');
+    final failed = (await callRpc('settings.ai_test'))['data'] as Map;
+    expect(failed['ok'], isFalse);
+    expect(failed['message'], '✗ Connection failed: 403 forbidden');
   });
 }

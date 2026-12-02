@@ -104,4 +104,29 @@ const Map<String, Map<String, Object?>> kRemoteConfirms = {
     'cancel': 'Cancel',
     'danger': true,
   },
+  // Settings → Database Management: the phone's dialogs read these too.
+  'maintenance.library_index': {
+    'title': 'Clear Library Index?',
+    'message':
+        'This will clear all indexed music, playlists, and metadata from the local database, leaving configuration, history, and play counts intact.\n\nYour actual music files will NOT be touched.',
+    'confirm': 'Clear Index',
+    'cancel': 'Cancel',
+    'danger': true,
+  },
+  'maintenance.dsp_features': {
+    'title': 'Clear DSP Features?',
+    'message':
+        'This will purge all extracted acoustic DSP features and PCA space definitions, forcing a full recalculation/re-scan on your next sweep.\n\nYour library index will remain intact.',
+    'confirm': 'Clear DSP',
+    'cancel': 'Cancel',
+    'danger': true,
+  },
+  'maintenance.wipe_db': {
+    'title': 'Wipe Library Database?',
+    'message':
+        'This will clear the search index and all metadata from the database. \n\nIMPORTANT: Your local music files will NOT be touched or deleted.',
+    'confirm': 'Wipe Database',
+    'cancel': 'Cancel',
+    'danger': true,
+  },
 };

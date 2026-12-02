@@ -1,9 +1,10 @@
 import 'dart:async';
 
-import '../assistant/llm_engine.dart'
-    show defaultGeminiModel, defaultOllamaEndpoint, defaultOllamaModel;
+import '../assistant/llm_engine.dart';
+import '../assistant/personality_presets.dart';
 import '../core/app_config.dart';
 import '../settings/config_controller.dart';
+import '../settings/groups.dart' show HapticsGroup;
 import '../ui/tokens.dart';
 import 'link_cost.dart';
 import 'reachability.dart';
@@ -26,7 +27,10 @@ class RemoteSettingsService {
     required this.config,
     this.sync,
     this.reachability,
-  }) {
+    LlmEngine Function(AssistantConfig a)? engineFor,
+    Future<List<GeminiModel>> Function(String apiKey)? listModels,
+  }) : _engineFor = engineFor ?? _defaultEngine,
+       _listModels = listModels ?? listGeminiModels {
     config.addListener(_onSourceChanged);
     sync?.addListener(_onSourceChanged);
     reachability?.addListener(_onSourceChanged);
@@ -35,6 +39,21 @@ class RemoteSettingsService {
   final ConfigController config;
   final CompanionSyncManager? sync;
   final Reachability? reachability;
+  final LlmEngine Function(AssistantConfig a) _engineFor;
+  final Future<List<GeminiModel>> Function(String apiKey) _listModels;
+
+  /// Settings → AI Assistant's Test Connection, on what is saved.
+  static LlmEngine _defaultEngine(AssistantConfig a) => LlmEngine(
+    provider: a.llmProvider.isEmpty ? 'gemini' : a.llmProvider,
+    apiKey: a.geminiApiKey.trim(),
+    model: a.geminiModel.isEmpty ? defaultGeminiModel : a.geminiModel,
+    ollamaEndpoint: a.ollamaEndpoint.trim().isEmpty
+        ? defaultOllamaEndpoint
+        : a.ollamaEndpoint.trim(),
+    ollamaModel: a.ollamaModel.trim().isEmpty
+        ? defaultOllamaModel
+        : a.ollamaModel.trim(),
+  );
 
   int _rev = 1;
   bool _writing = false;
@@ -42,7 +61,12 @@ class RemoteSettingsService {
   /// Monotonic settings revision for optimistic concurrency (`baseRev`).
   int get rev => _rev;
 
-  static const rpcMethodNames = ['settings.manifest', 'settings.set'];
+  static const rpcMethodNames = [
+    'settings.manifest',
+    'settings.set',
+    'settings.ai_test',
+    'settings.ai_models',
+  ];
 
   void dispose() {
     config.removeListener(_onSourceChanged);
@@ -70,7 +94,95 @@ class RemoteSettingsService {
         summarize: (p) => 'key=${p['key']}',
         handler: (p, _) => applySet(p),
       ),
+      RpcMethod(
+        name: 'settings.ai_test',
+        version: 1,
+        mutates: false,
+        summarize: (_) => 'test',
+        handler: (_, _) => aiTest(),
+      ),
+      RpcMethod(
+        name: 'settings.ai_models',
+        version: 1,
+        mutates: false,
+        summarize: (_) => 'models',
+        handler: (_, _) => aiModels(),
+      ),
     ]);
+  }
+
+  /// Test Connection: one short request to the saved provider. A failed
+  /// test is an answer, not an error. On Gemini the model list comes too.
+  Future<Map<String, Object?>> aiTest() async {
+    final a = config.config.assistant;
+    final engine = _engineFor(a);
+    if (!engine.isConfigured) {
+      throw const RpcException(
+        RpcException.badArgs,
+        'Enter your API key or a local endpoint first.',
+      );
+    }
+    final provider = engine.provider;
+    try {
+      final res = await engine.chatCompletion([
+        {'role': 'user', 'content': 'Reply with the single word: OK'},
+      ]);
+      if (!res.success) {
+        return {
+          'ok': false,
+          'message': '✗ Connection failed: ${res.errorMessage}',
+        };
+      }
+    } catch (e) {
+      return {'ok': false, 'message': '✗ Connection failed: $e'};
+    }
+    Map<String, Object?>? models;
+    if (provider == 'gemini') {
+      try {
+        models = await aiModels();
+      } catch (_) {
+        // The test passed; the list is a bonus.
+      }
+    }
+    return {
+      'ok': true,
+      'message': '✓ $provider connection OK.',
+      ...?models,
+    };
+  }
+
+  /// Load Gemini Models for the saved key.
+  Future<Map<String, Object?>> aiModels() async {
+    final a = config.config.assistant;
+    final key = a.geminiApiKey.trim();
+    if (key.isEmpty) {
+      throw const RpcException(
+        RpcException.badArgs,
+        'Enter your Gemini API key first.',
+      );
+    }
+    final List<GeminiModel> list;
+    try {
+      list = await _listModels(key);
+    } catch (e) {
+      throw RpcException(
+        RpcException.unavailable,
+        "Couldn't load Gemini models: $e",
+      );
+    }
+    final current = a.geminiModel.isEmpty ? defaultGeminiModel : a.geminiModel;
+    return {
+      'current': current,
+      'models': [
+        for (final m in list)
+          {
+            'value': m.id,
+            'label': m.id == defaultGeminiModel ? '${m.id} (default)' : m.id,
+          },
+        if (!list.any((m) => m.id == current))
+          {'value': current, 'label': '$current (not offered for this key)'},
+      ],
+    };
   }
 
   Map<String, Object?> manifest() {
@@ -375,6 +487,21 @@ class RemoteSettingsService {
             'help': 'Vibration for gestures and actions. Android only.',
             'value': c.haptics.enabled,
           },
+          for (final (k, label, options, def) in HapticsGroup.rows)
+            {
+              'key': 'haptics.${k}_intensity',
+              'type': 'enum',
+              'label': label,
+              'help': 'None turns this one off.',
+              'value': _validOption(
+                config.string('haptics', '${k}_intensity', def),
+                options,
+                def,
+              ),
+              'options': [
+                for (final (v, t) in options) {'value': v, 'label': t},
+              ],
+            },
         ],
       },
       {
@@ -528,6 +655,26 @@ class RemoteSettingsService {
             'constraints': {'maxLength': 120},
           },
           {
+            'key': 'assistant.load_models',
+            'type': 'action',
+            'label': 'Gemini models',
+            'help':
+                'Lists the models your saved Gemini key can use, so the model '
+                'above becomes a list to pick from.',
+            'actionLabel': 'Load Gemini models',
+            'rpc': 'settings.ai_models',
+          },
+          {
+            'key': 'assistant.test_connection',
+            'type': 'action',
+            'label': 'AI connection',
+            'help':
+                'Sends one short request to the saved provider and says '
+                'whether it answered.',
+            'actionLabel': 'Test connection',
+            'rpc': 'settings.ai_test',
+          },
+          {
             'key': 'assistant.research_mode',
             'type': 'enum',
             'label': 'Research paradigm',
@@ -566,6 +713,11 @@ class RemoteSettingsService {
             'help': 'Custom personality prompt for Jarvis. Leave blank for default.',
             'value': asst.personalityPrompt,
             'constraints': {'maxLength': 2000},
+            'multiline': true,
+            'presets': [
+              for (final (label, text, _) in kPersonalityPresets)
+                {'label': label, 'value': text},
+            ],
           },
         ],
       },
@@ -818,6 +970,13 @@ class RemoteSettingsService {
       throw const RpcException(RpcException.internal, 'Could not write config.toml');
     }
   }
+
+  /// [value] when it is one of [options], else [fallback].
+  static String _validOption(
+    String value,
+    List<(String, String)> options,
+    String fallback,
+  ) => options.any((o) => o.$1 == value) ? value : fallback;
 
   static const _validQuality = {'', 'mp3', 'cd', 'hires'};
   static const _validStartupPages = {'Library', 'Search', 'Jarvis'};

@@ -569,7 +569,7 @@ button.pill .clr svg{width:12px;height:12px}
   padding:20px;box-shadow:0 24px 64px rgba(0,0,0,.5)}
 .modal-head{display:flex;align-items:center;gap:12px}
 .modal-head h2{margin:0;font-size:16px;letter-spacing:-.01em}
-.modal-body{margin:12px 0 0;font-size:13.5px;line-height:1.5;color:var(--mute)}
+.modal-body{margin:12px 0 0;font-size:13.5px;line-height:1.5;color:var(--mute);white-space:pre-line}
 .modal-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 .sheet-scrim{position:fixed;inset:0;z-index:59;background:rgba(0,0,0,.32);opacity:0;pointer-events:none;transition:opacity .2s}
 .sheet-scrim.open{opacity:1;pointer-events:auto}
@@ -596,6 +596,17 @@ button.pill .clr svg{width:12px;height:12px}
 .mf-range input[type=range]{flex:1}
 .mf-val{min-width:44px;text-align:right}
 .mf-secret{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mf-wide{flex-direction:column;align-items:stretch}
+.mf-wide .mf-ctl{flex:1;display:block}
+.mf-long{display:flex;flex-direction:column;gap:10px}
+.mf-long textarea{min-height:96px}
+.mf-presets{display:flex;flex-wrap:wrap;gap:8px}
+.mf-presets .chip.on{border-color:var(--accent);color:var(--accent)}
+.mf-presets .chip.mute{color:var(--mute)}
+.cfg-editor{width:100%;min-height:58vh;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;tab-size:2}
+.care-row{display:flex;align-items:center;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
+.care-row:first-child{border-top:0;padding-top:0}
+.care-row .grow{min-width:0}
 
 /* Phase B4: Audio & DSP (EQ curve, sliders, Punch meter) */
 .dsp-select{font:inherit;font-size:12.5px;font-weight:600;color:var(--ink);background:var(--card2);border:1px solid var(--line2);

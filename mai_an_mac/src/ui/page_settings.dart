@@ -6,7 +6,7 @@ import {
   linked, SVCS, toast,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
-import {confirmPrompt, renderManifestForm} from '/js/components.js';
+import {confirmPrompt, renderManifestForm, openSheet} from '/js/components.js';
 
 let relayUi = null;
 let tab = 'mac';
@@ -16,6 +16,9 @@ let phoneError = null;
 let phoneFilter = '';
 let phoneLastLive = false;
 const busyKeys = new Set();
+// Gemini models the phone listed for its saved key (Load Gemini models /
+// Test connection): the model field becomes a list to pick from.
+let geminiModels = null;
 
 export function renderSettings(s) {
   const isPhone = tab === 'phone';
@@ -134,8 +137,11 @@ function drawPhoneManifest() {
     return;
   }
 
-  fill('phoneSettingsBody', renderManifestForm(sections, {
+  const shown = sections.map(sec => ({...sec, fields: (sec.fields || []).map(f =>
+    f.key === 'assistant.gemini_model' && geminiModels ? {...f, type: 'enum', options: geminiModels} : f)}));
+  fill('phoneSettingsBody', renderManifestForm(shown, {
     busyKeys,
+    onAction: (key, field) => runPhoneAction(key, field),
     onChange: async (key, value, field) => {
       if (!phoneManifest) return false;
       busyKeys.add(key);
@@ -160,7 +166,75 @@ function drawPhoneManifest() {
         busyKeys.delete(key);
       }
     },
-  }));
+  }), rawConfigCard(q));
+}
+
+/// A manifest action the phone runs (`field.rpc`): Test connection, Load
+/// Gemini models.
+async function runPhoneAction(key, field) {
+  if (!field.rpc || busyKeys.has(key)) return;
+  busyKeys.add(key);
+  drawPhoneManifest();
+  try {
+    const res = await rpcCall(field.rpc, {}, {timeoutMs: 45000});
+    if (res && Array.isArray(res.models) && res.models.length) geminiModels = res.models;
+    if (res && res.message) toast(res.message, {tone: res.ok === false ? 'bad' : 'ok'});
+    else if (res && res.models) toast(res.models.length + ' Gemini models available.', {tone: 'ok'});
+  } catch (e) {
+    toast(e.message || 'The phone could not do that', {tone: 'bad'});
+  } finally {
+    busyKeys.delete(key);
+    drawPhoneManifest();
+  }
+}
+
+// ── Raw config.toml (Settings → Advanced on the phone) ──
+function rawConfigCard(q) {
+  if (!rpcCan(app.S, 'config.raw_read')) return null;
+  if (q && !'raw configuration config.toml advanced toml file'.includes(q)) return null;
+  return el('div', {class: 'card', style: 'margin-top:16px'},
+    el('div', {class: 'head'}, el('div', {}, el('h2', {}, 'Raw configuration'), el('div', {class: 'sub'}, 'Edits the phone\'s config.toml directly; saved exactly as typed.'))),
+    el('div', {class: 'btns'}, btn('Edit config.toml…', openRawConfig, '', 'file')));
+}
+
+async function openRawConfig() {
+  const area = el('textarea', {class: 'cfg-editor', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'config.toml'});
+  let original = '';
+  const saveBtn = btn('Save configuration', async () => {
+    saveBtn.disabled = true;
+    try {
+      const res = await rpcCall('config.raw_save', {text: area.value}, {timeoutMs: 15000});
+      original = area.value;
+      if (res.warning) toast(res.warning, {tone: 'bad'});
+      else toast('Configuration saved.', {tone: 'ok'});
+      loadPhoneManifest(true);
+      sheet.close();
+    } catch (e) {
+      toast('Save failed: ' + (e.message || e), {tone: 'bad'});
+      saveBtn.disabled = false;
+    }
+  }, 'primary', 'check');
+  saveBtn.disabled = true;
+  area.addEventListener('input', () => { saveBtn.disabled = area.value === original; });
+  area.addEventListener('keydown', e => {
+    if (e.key === 'Tab') { e.preventDefault(); area.setRangeText('  ', area.selectionStart, area.selectionEnd, 'end'); area.dispatchEvent(new Event('input')); }
+    if (e.key === 's' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); if (!saveBtn.disabled) saveBtn.click(); }
+  });
+  const sheet = openSheet({
+    title: 'config.toml',
+    subtitle: 'On ' + (app.live ? app.live.name : 'the phone') + '. Saved exactly as typed; a file that doesn\'t parse leaves the phone on its current settings.',
+    width: 'min(760px, 96vw)',
+    body: el('div', {class: 'empty'}, el('b', {}, 'Reading config.toml from the phone…')),
+    actions: [btn('Cancel', () => sheet.close(), 'ghost'), saveBtn],
+  });
+  try {
+    const res = await rpcCall('config.raw_read', {}, {timeoutMs: 10000});
+    original = area.value = res.text || '';
+    sheet.setBody(area);
+    area.focus();
+  } catch (e) {
+    sheet.setBody(el('div', {class: 'notice bad'}, e.message || 'Could not read config.toml'));
+  }
 }
 
 function updateLocalField(key, patch) {

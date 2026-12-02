@@ -241,7 +241,8 @@ export function renderManifestForm(sections = [], {
         });
         ctl = el('label', {class: 'switch'}, input, el('span', {}));
       } else if (type === 'enum' || type === 'select') {
-        const opts = field.options || c.options || [];
+        const opts = [...(field.options || c.options || [])];
+        if (val != null && val !== '' && !opts.some(o => String(typeof o === 'object' ? o.value : o) === String(val))) opts.push({value: val, label: String(val)});
         const sel = el('select', {disabled: isDisabled, 'aria-label': field.label || key},
           ...opts.map(o => {
             const ov = typeof o === 'object' ? o.value : o;
@@ -331,6 +332,40 @@ export function renderManifestForm(sections = [], {
         }, field.danger ? 'danger' : 'ghost');
         b.disabled = isDisabled;
         ctl = b;
+      } else if (field.multiline || (field.presets && field.presets.length)) {
+        // Long text (the Jarvis directive): typed or picked from the
+        // presets, then saved, as on the phone.
+        const saved = val == null ? '' : String(val);
+        const area = el('textarea', {
+          rows: '4',
+          maxlength: c.maxLength != null ? String(c.maxLength) : null,
+          placeholder: field.placeholder || '',
+          disabled: isDisabled,
+          'aria-label': field.label || key,
+        });
+        area.value = saved;
+        const chips = (field.presets || []).map(pr => {
+          const chip = el('button', {type: 'button', class: 'chip' + (pr.value === '' ? ' mute' : ''), disabled: isDisabled, onclick: () => { area.value = pr.value; sync(); area.focus(); }}, pr.label);
+          chip.dataset.v = pr.value;
+          return chip;
+        });
+        const saveBtn = btn('Save', async () => {
+          const next = area.value.trim();
+          if (!await maybeConfirm(next)) return;
+          saveBtn.disabled = true;
+          const ok = await onChange(key, next, field);
+          if (ok === false) sync();
+        }, 'primary');
+        const sync = () => {
+          const t = area.value.trim();
+          saveBtn.disabled = isDisabled || t === saved.trim();
+          for (const ch of chips) ch.classList.toggle('on', ch.dataset.v !== '' && ch.dataset.v === t);
+        };
+        area.addEventListener('input', sync);
+        sync();
+        ctl = el('div', {class: 'mf-long'}, area,
+          chips.length ? el('div', {class: 'mf-presets'}, chips) : null,
+          el('div', {class: 'btns'}, saveBtn));
       } else {
         const input = el('input', {
           type: 'text',
@@ -355,7 +390,8 @@ export function renderManifestForm(sections = [], {
         ctl = input;
       }
 
-      card.append(el('div', {class: 'opt mf-row' + (isPhoneOnly ? ' mf-phone-only' : '')}, meta, el('div', {class: 'mf-ctl'}, ctl)));
+      const wide = ctl && ctl.classList && ctl.classList.contains('mf-long');
+      card.append(el('div', {class: 'opt mf-row' + (isPhoneOnly ? ' mf-phone-only' : '') + (wide ? ' mf-wide' : '')}, meta, el('div', {class: 'mf-ctl'}, ctl)));
     }
     wrap.append(card);
   }

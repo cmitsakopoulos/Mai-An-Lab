@@ -6,7 +6,7 @@ import {
   badge, empty, notice, item, ver, btn, toast, nTracks,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
-import {confirmAction, openSheet} from '/js/components.js';
+import {confirmAction, confirmPrompt, openSheet} from '/js/components.js';
 
 let histDays = 30, histKey = '', histData = null, chartW = 0;
 
@@ -19,6 +19,14 @@ let upkeepJobKind = null; // 'scan' | 'analysis'
 let upkeepJobUnsub = null;
 let upkeepProgress = null;
 
+// Backup, offload controls, database & cache (Pack 4)
+let care = null;
+let careAt = 0;
+let careLoading = false;
+let careLastLive = false;
+let careBusy = null; // 'backup' | job kind | 'offload'
+let backupStage = '';
+
 function uid(prefix) {
   return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
 }
@@ -30,6 +38,7 @@ export function renderPhone(s) {
   fill('phoneEmpty', h ? null : el('div', {class: 'card'}, empty('phone', 'No health report yet',
     live ? live.name + ' runs a Mai An without health reports. Update it from the Updates page and its battery, storage and library show here.' : 'When the phone connects it reports its battery, storage and library here, then every 5 minutes.')));
   renderUpkeep(s);
+  renderCare(s);
   renderOffload(s);
   renderSessions(s);
   if (!h) { fill('phoneHeadRight'); return; }
@@ -144,7 +153,9 @@ function lineChart(box, pts, fmt, opt) {
 
 function renderOffload(s) {
   const o = s.offload, out = [];
-  if (!o.total) out.push(el('div', {class: 'small mute'}, 'Idle. Start “Offload to Mac” on the phone and the analysis runs here, using every core.'));
+  const ctl = offloadControls(s);
+  if (ctl) out.push(ctl);
+  if (!o.total) out.push(el('div', {class: 'small mute'}, ctl ? 'Idle. The phone sends the tracks it hasn\'t analysed and the analysis runs here, using every core.' : 'Idle. Start “Offload to Mac” on the phone and the analysis runs here, using every core.'));
   else {
     const pct = Math.min(100, Math.round(o.done / o.total * 100)), done = o.done >= o.total;
     out.push(el('div', {class: 'row between'}, el('span', {class: 'strong', style: 'font-size:20px'}, pct + '%'), el('span', {class: 'small mute'}, o.done + ' of ' + o.total + ' tracks' + (o.active && o.rate ? ' · ' + o.rate.toFixed(1) + '/s' : ''))));
@@ -166,6 +177,189 @@ function renderSessions(s) {
     const open = x.end == null, len = ((x.end || x.last || Date.now()) - x.start) / 1000;
     return item(open ? 'ok' : '', 'phone', x.device, when(x.start) + (open ? ' · connected now' : ' · ' + dur(len)), open ? badge('Live', 'ok') : null);
   })) : empty(null, 'No connections yet', 'Each time the phone connects it shows here.'));
+}
+
+// ── Backup, offload controls, database & cache (Pack 4) ──
+function renderCare(s) {
+  const can = rpcCan(s, 'phone.maintenance_state');
+  if (can && !careLastLive) { care = null; careAt = 0; }
+  careLastLive = can;
+  if (!can) {
+    fill('careRight');
+    fill('careBody', el('div', {class: 'small mute'}, app.live ? app.live.name + ' needs an update to back up and clear its database from here.' : 'Connect the phone (or turn on Stay reachable) to back it up and clear its database from here.'));
+    return;
+  }
+  // Fresh enough: the offload's state changes on its own.
+  if (!careLoading && (!care || Date.now() - careAt > 10000)) loadCare();
+  if (care) drawCare();
+  else fill('careBody', el('div', {class: 'small mute'}, 'Checking the phone…'));
+}
+
+async function loadCare() {
+  if (careLoading) return;
+  careLoading = true;
+  try {
+    care = await rpcCall('phone.maintenance_state', {}, {timeoutMs: 10000});
+    careAt = Date.now();
+  } catch (_) {
+    careAt = Date.now();
+  } finally {
+    careLoading = false;
+    if (document.body.dataset.page === 'phone' && app.S) { drawCare(); renderOffload(app.S); }
+  }
+}
+
+function careRow(ico, title, sub, ...buttons) {
+  return el('div', {class: 'care-row'}, icon(ico),
+    el('div', {class: 'grow'}, el('div', {class: 'strong'}, title), sub ? el('div', {class: 'tiny mute'}, sub) : null),
+    el('div', {class: 'btns'}, buttons));
+}
+
+function drawCare() {
+  const c = care;
+  if (!c) return;
+  const b = c.backup || {}, db = c.database || {};
+  const backingUp = careBusy === 'backup' || b.running;
+  fill('careRight', backingUp ? badge('Backing up', 'acc') : null);
+  const rows = [];
+  if (b.available && rpcCan(app.S, 'phone.backup_to_mac')) {
+    const go = btn(backingUp ? 'Backing up…' : 'Back up now', backupNow, 'primary', 'up');
+    go.disabled = !!careBusy || b.running;
+    rows.push(careRow('up', 'Back up phone to this Mac', backingUp && backupStage ? backupStage : 'Library database, play history, similarity graph and settings, as one bundle saved on this Mac.', go));
+  }
+  if (db.available && rpcCan(app.S, 'maintenance.run')) {
+    const off = !!careBusy || !db.writable || db.busy;
+    const job = (label, kind, cls) => { const x = btn(careBusy === kind ? 'Working…' : label, () => runCareJob(kind), cls); x.disabled = off; return x; };
+    rows.push(careRow('disk', 'Database', !db.writable ? 'The library on the phone is read-only.' : db.busy ? 'Waiting for the scan or analysis on the phone to finish.' : 'Your music files are never touched.',
+      job('Clear library index…', 'library_index', 'ghost danger'),
+      job('Clear DSP features…', 'dsp_features', 'ghost danger'),
+      job('Wipe database…', 'wipe_db', 'danger')));
+    const cache = (label, kind) => { const x = btn(careBusy === kind ? 'Clearing…' : label, () => runCareJob(kind), 'ghost'); x.disabled = !!careBusy; return x; };
+    rows.push(careRow('trash', 'Caches', 'Album artwork and track previews the phone keeps.',
+      cache('Clear artwork cache', 'artwork_cache'),
+      cache('Clear preview cache', 'preview_cache')));
+  }
+  fill('careBody', rows.length ? rows : el('div', {class: 'small mute'}, 'Nothing to do here on this phone.'));
+}
+
+const CARE_FALLBACK = {
+  library_index: {title: 'Clear Library Index?', message: 'This will clear all indexed music, playlists, and metadata from the local database, leaving configuration, history, and play counts intact.\n\nYour actual music files will NOT be touched.', confirm: 'Clear Index', cancel: 'Cancel', danger: true},
+  dsp_features: {title: 'Clear DSP Features?', message: 'This will purge all extracted acoustic DSP features and PCA space definitions, forcing a full recalculation/re-scan on your next sweep.\n\nYour library index will remain intact.', confirm: 'Clear DSP', cancel: 'Cancel', danger: true},
+  wipe_db: {title: 'Wipe Library Database?', message: 'This will clear the search index and all metadata from the database. \n\nIMPORTANT: Your local music files will NOT be touched or deleted.', confirm: 'Wipe Database', cancel: 'Cancel', danger: true},
+};
+
+async function runCareJob(kind) {
+  if (careBusy) return;
+  // The phone asks for the database jobs, not for the caches.
+  if (CARE_FALLBACK[kind] && !await confirmAction('maintenance.' + kind, {fallback: CARE_FALLBACK[kind]})) return;
+  careBusy = kind;
+  drawCare();
+  try {
+    const r = await rpcCall('maintenance.run', {kind}, {timeoutMs: 120000});
+    toast(r.message || 'Done', {tone: 'ok'});
+  } catch (e) {
+    toast(e.message || 'The phone could not do that', {tone: 'bad'});
+  } finally {
+    careBusy = null;
+    careAt = 0;
+    drawCare();
+    loadCare();
+    if (CARE_FALLBACK[kind]) loadUpkeep(true);
+  }
+}
+
+async function backupNow() {
+  if (careBusy) return;
+  careBusy = 'backup';
+  backupStage = 'Starting…';
+  const id = uid('backup');
+  const unsub = app.events ? app.events.onRpcEvent(id, d => { if (d && d.stage) { backupStage = d.stage; drawCare(); } }) : null;
+  drawCare();
+  try {
+    const r = await rpcCall('phone.backup_to_mac', {}, {timeoutMs: 600000, id});
+    toast('Backup saved on Mac: ' + (r.saved || 'done'), {tone: 'ok'});
+  } catch (e) {
+    toast(e.code === 'conflict' ? 'A backup is already running on the phone' : 'Backup failed: ' + (e.message || e), {tone: 'bad'});
+  } finally {
+    if (unsub) unsub();
+    careBusy = null;
+    backupStage = '';
+    careAt = 0;
+    loadCare();
+  }
+}
+
+/// Start, cancel and the automatic switch for the phone's DSP offload, on
+/// the Analysis on this Mac card.
+function offloadControls(s) {
+  const po = care && care.offload;
+  if (!po || !po.available || !rpcCan(s, 'phone.offload_start')) return null;
+  const running = po.running || careBusy === 'offload';
+  const btns = [];
+  if (running) {
+    const c = btn(po.cancelling ? 'Cancelling…' : 'Cancel', cancelOffload, 'ghost danger');
+    c.disabled = !!po.cancelling || !po.running;
+    btns.push(c);
+  } else {
+    const n = po.missing;
+    const go = btn(n ? 'Analyse ' + nTracks(n) + ' here' : 'Analyse on this Mac', startOffload, 'primary', 'bolt');
+    go.disabled = !!careBusy || n === 0 || s.offload.active;
+    btns.push(go);
+  }
+  const auto = el('input', {type: 'checkbox', checked: po.autoEnabled ? true : null, onchange: e => setAutoOffload(e.target)});
+  return el('div', {style: 'margin-bottom:12px'},
+    el('div', {class: 'row between', style: 'gap:12px;flex-wrap:wrap'},
+      el('div', {class: 'small mute'}, running ? (po.automatic ? 'Started on its own while charging. ' : '') + (po.detail || 'Sending tracks…') : po.missing === 0 ? 'Every track on the phone is analysed.' : po.missing != null ? nTracks(po.missing) + ' on the phone need acoustic analysis.' : ''),
+      el('div', {class: 'btns'}, btns)),
+    el('label', {class: 'opt', style: 'border-top:0;padding:10px 0 0;cursor:pointer'},
+      el('div', {}, el('div', {class: 't'}, 'Analyse on the Mac automatically'), el('div', {class: 'x'}, 'While charging, with Mai An open or playing and the Mac connected')),
+      el('span', {class: 'switch'}, auto, el('span', {}))));
+}
+
+async function startOffload() {
+  if (careBusy) return;
+  careBusy = 'offload';
+  renderOffload(app.S);
+  try {
+    let r = await rpcCall('phone.offload_start', {}, {timeoutMs: 30000});
+    if (r.needsConfirm) {
+      // Away from home: the phone's own cost question.
+      const ok = await confirmPrompt({title: r.title, message: r.message, confirm: r.confirm || 'Start', cancel: r.cancel || 'Not now'});
+      if (!ok) return;
+      r = await rpcCall('phone.offload_start', {confirmed: true}, {timeoutMs: 30000});
+    }
+    toast(r.started ? 'Sending ' + nTracks(r.total) + ' to this Mac for analysis' : (r.message || 'Nothing to analyse'), {tone: 'ok'});
+  } catch (e) {
+    toast(e.message || 'Could not start the offload', {tone: 'bad'});
+  } finally {
+    careBusy = null;
+    careAt = 0;
+    loadCare();
+  }
+}
+
+async function cancelOffload() {
+  try {
+    await rpcCall('phone.offload_cancel', {}, {timeoutMs: 10000});
+    toast('Cancelling offload…');
+  } catch (e) {
+    toast(e.message || 'Could not cancel', {tone: 'bad'});
+  }
+  careAt = 0;
+  loadCare();
+}
+
+async function setAutoOffload(input) {
+  const on = input.checked;
+  try {
+    const r = await rpcCall('phone.offload_auto', {on}, {timeoutMs: 10000});
+    if (care && care.offload) care.offload.autoEnabled = !!r.autoEnabled;
+  } catch (e) {
+    input.checked = !on;
+    toast(e.message || 'The phone refused that change', {tone: 'bad'});
+  }
+  careAt = 0;
+  loadCare();
 }
 
 // ── Library upkeep (Phase B8) ──
