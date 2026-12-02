@@ -22,6 +22,10 @@ import 'shared.dart';
 ///   While it's open, keys that aren't paired may connect, but their streams
 ///   reach only [_pairingSocket], never the server. The phone proves it holds
 ///   the secret; its key is pinned, and it gets the token.
+/// * **Relay** (A6, D1): n0's public relays by default, or a self-hosted
+///   iroh-relay ([setRelay]). The pairing code, the enroll reply and the
+///   ping carry it to the phone, and a phone on the live link is told just
+///   before the Mac moves. With one set, nothing of n0's is used.
 class P2pHost {
   P2pHost({
     required this.settings,
@@ -29,6 +33,7 @@ class P2pHost {
     this.log,
     this.onChange,
     this.onPaired,
+    this.onRelayChanging,
     this.libraryCandidates,
   });
 
@@ -39,6 +44,14 @@ class P2pHost {
 
   /// A phone paired by QR code: what it's told (token, server name).
   final Map<String, Object?> Function(String name)? onPaired;
+
+  /// The relay is about to change to this (null: n0's): tell a connected
+  /// phone, which then follows.
+  final void Function(String? relay)? onRelayChanging;
+
+  /// How long a connected phone is given to hear of a relay change before
+  /// the Mac moves.
+  static const relayHeadsUp = Duration(milliseconds: 1500);
 
   /// Where to look for libmaian_p2p.dylib (tests); by default next to the
   /// binary (the .app) and in the repo's maian_p2p/target/release.
@@ -62,6 +75,13 @@ class P2pHost {
   bool get available => _lib != null;
   String? get id => settings.get('p2p_id') as String?;
   String? get phone => settings.get('p2p_phone') as String?;
+
+  /// The self-hosted relay in use, or null for n0's public relays.
+  String? get relay {
+    final v = settings.get('p2p_relay');
+    return v is String && v.isNotEmpty ? v : null;
+  }
+
   int? get port => _http?.port;
 
   /// Whether [req] came through the tunnel's listener.
@@ -142,7 +162,13 @@ class P2pHost {
       final text = Uri(
         scheme: 'maian',
         host: 'pair',
-        queryParameters: {'v': '1', 'id': id!, 's': secret, 'n': name},
+        queryParameters: {
+          'v': '1',
+          'id': id!,
+          's': secret,
+          'n': name,
+          'r': ?relay,
+        },
       ).toString();
       final sock = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
       sock.listen(_onPairingStream);
@@ -255,7 +281,73 @@ class P2pHost {
         await _applyGate();
       }
     });
-    return {'id': id, 'relay': status()['home_relay']};
+    return {'id': id, 'relay': relay};
+  }
+
+  // ── relay (A6) ────────────────────────────────────────────────────────────
+
+  /// Use the self-hosted iroh-relay at [url] instead of n0's, or n0's again
+  /// for null or ''. A new relay must answer its `/ping` first, so a typo
+  /// doesn't cut the phone off. A phone connected now is told, then the
+  /// tunnel restarts on the new relay; a phone away and not connected
+  /// learns it only at its next connection at home, over the cable, or by
+  /// scanning a new code. An open pairing code is withdrawn (it names the
+  /// old relay). Throws [FormatException] for a bad URL and [StateError]
+  /// when the relay doesn't answer.
+  Future<void> setRelay(String? url) async {
+    String? next;
+    if (url != null && url.trim().isNotEmpty) {
+      next = p2pRelayUrl(url);
+      if (next == null) {
+        throw const FormatException(
+          'Not a relay address: it needs https:// and a host name',
+        );
+      }
+    }
+    if (next == relay) return;
+    if (next != null) await probeRelay(next);
+    final connected = status()['connected'] == true;
+    onRelayChanging?.call(next);
+    if (connected) await Future<void>.delayed(relayHeadsUp);
+    await _serial(() async {
+      settings.set('p2p_relay', next);
+      log?.call(
+        next == null
+            ? "Remote access: back on n0's public relays"
+            : 'Remote access: using the relay at $next',
+      );
+      _endPairing();
+      await _tunnel?.stop();
+      _tunnel = null;
+      await _applyGate();
+    });
+  }
+
+  /// Checks that an iroh-relay answers at [url] (its `/ping`, which every
+  /// iroh-relay serves). Throws [StateError] with the reason.
+  static Future<void> probeRelay(
+    String url, {
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    final c = HttpClient()..connectionTimeout = timeout;
+    try {
+      final req = await c.getUrl(Uri.parse('$url/ping')).timeout(timeout);
+      final res = await req.close().timeout(timeout);
+      await res.drain<void>().catchError((_) {});
+      if (res.statusCode != 200) {
+        throw StateError(
+          "No relay answers at $url (its /ping said ${res.statusCode})",
+        );
+      }
+    } on StateError {
+      rethrow;
+    } on TimeoutException {
+      throw StateError('No relay answers at $url (timed out)');
+    } catch (e) {
+      throw StateError('No relay answers at $url ($e)');
+    } finally {
+      c.close(force: true);
+    }
   }
 
   /// Unpair: no phone may reach the Mac remotely any more.
@@ -290,6 +382,7 @@ class P2pHost {
         _tunnel = await lib.start({
           'secret': settings.get('p2p_secret'),
           'serve': '127.0.0.1:$port',
+          'relay': ?relay,
           ...gate,
         });
       }
@@ -319,6 +412,8 @@ class P2pHost {
       'phone': phone,
       'running': _tunnel != null,
       'pairing': pairing,
+      'relay': relay,
+      'home_relay': s['home_relay'],
       'connected': s['connected'] == true,
       'path': p2pPathLabel(s),
       'error': _error ?? s['last_error'],

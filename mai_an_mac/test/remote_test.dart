@@ -266,4 +266,93 @@ void main() {
       );
     });
   });
+
+  // A6: a self-hosted iroh-relay instead of n0's. Uses `iroh-relay --dev`
+  // (plain HTTP on 127.0.0.1:3340): cargo install iroh-relay --features
+  // server, or point MAIAN_RELAY_BIN at one.
+  group('self-hosted relay', () {
+    final bin =
+        Platform.environment['MAIAN_RELAY_BIN'] ??
+        '${Platform.environment['HOME']}/.cargo/bin/iroh-relay';
+    const url = 'http://127.0.0.1:3340';
+    Process? relay;
+
+    setUp(() async {
+      if (!File(bin).existsSync()) return;
+      relay = await Process.start(bin, ['--dev']);
+      relay!.stdout.drain<void>();
+      relay!.stderr.drain<void>();
+      for (var i = 0; i < 100; i++) {
+        try {
+          await P2pHost.probeRelay(url, timeout: const Duration(seconds: 1));
+          return;
+        } catch (_) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      }
+    });
+
+    tearDown(() async {
+      relay?.kill();
+      await relay?.exitCode;
+      relay = null;
+    });
+
+    test('a bad or silent relay is refused, and nothing changes', () async {
+      await expectLater(
+        srv.remote.setRelay('relay.example.com'),
+        throwsA(isA<FormatException>()),
+      );
+      await expectLater(
+        srv.remote.setRelay('http://127.0.0.1:9'),
+        throwsA(isA<StateError>()),
+      );
+      expect(srv.remote.relay, isNull);
+    });
+
+    test(
+      'the phone finds the Mac through it alone',
+      () async {
+        await srv.remote.setRelay('$url/');
+        expect(srv.remote.relay, url);
+        final base = 'http://127.0.0.1:${srv.port}';
+        final ping = await call('GET', '$base/api/v1/ping', token: srv.token);
+        expect((ping.json['p2p'] as Map)['relay'], url);
+        final code = P2pPairCode.parse(
+          (await srv.remote.openPairing('Studio Mac'))['text']! as String,
+        )!;
+        expect(code.relay, url);
+        await srv.remote.closePairing();
+
+        final phone = p2p.keygen();
+        final r = await call(
+          'POST',
+          '$base/api/v1/p2p/enroll',
+          token: srv.token,
+          body: {'id': phone['id']},
+        );
+        expect(r.json['relay'], url);
+        final t = await p2p.start({
+          'secret': phone['secret'],
+          'dial': srv.remote.id,
+          'relay': url,
+        });
+        tunnels.add(t);
+        final authed = await call(
+          'GET',
+          'http://${t.local}/api/v1/ping',
+          token: srv.token,
+        );
+        expect(authed.json['authorized'], isTrue);
+        expect(t.status()['home_relay'], '$url/');
+        expect(srv.remote.toJson()['home_relay'], '$url/');
+
+        await srv.remote.setRelay('');
+        expect(srv.remote.relay, isNull);
+        expect(srv.remote.toJson()['running'], isTrue);
+      },
+      skip: File(bin).existsSync() ? null : 'needs iroh-relay ($bin)',
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
+  });
 }

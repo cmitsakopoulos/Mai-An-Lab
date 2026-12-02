@@ -29,7 +29,7 @@ use std::{
 };
 
 use iroh::{
-    Endpoint, EndpointId, SecretKey,
+    Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey,
     endpoint::{Connection, RecvStream, SendStream, presets},
 };
 use serde_json::{Value, json};
@@ -101,6 +101,7 @@ impl Shared {
 pub struct Tunnel {
     endpoint: Endpoint,
     role: Role,
+    relay: Option<RelayUrl>,
     /// Where the dial side actually listens (the port may have been 0).
     pub local: Option<SocketAddr>,
     shared: Arc<Shared>,
@@ -108,8 +109,22 @@ pub struct Tunnel {
 }
 
 impl Tunnel {
-    pub async fn start(secret: SecretKey, role: Role) -> Result<Tunnel, String> {
-        let mut b = Endpoint::builder(presets::N0).secret_key(secret);
+    /// `relay`: a self-hosted iroh-relay (plan A6, D1), or None for n0's
+    /// public relays. With one, nothing of n0's is used: the endpoint homes
+    /// on that relay alone and publishes nothing to n0's DNS. The dial side
+    /// then can't look the Mac up by key, so it dials the Mac at that relay
+    /// (both sides are given the same URL: the pairing code carries it).
+    pub async fn start(
+        secret: SecretKey,
+        role: Role,
+        relay: Option<RelayUrl>,
+    ) -> Result<Tunnel, String> {
+        let mut b = match &relay {
+            None => Endpoint::builder(presets::N0),
+            Some(u) => Endpoint::builder(presets::Minimal)
+                .relay_mode(RelayMode::Custom(RelayMap::from(u.clone()))),
+        }
+        .secret_key(secret);
         if matches!(role, Role::Serve { .. }) {
             b = b.alpns(vec![ALPN.to_vec()]);
         }
@@ -123,7 +138,11 @@ impl Tunnel {
                     .await
                     .map_err(|e| format!("listen on {listen}: {e}"))?;
                 local = l.local_addr().ok();
-                tasks.push(tokio::spawn(hold(endpoint.clone(), *peer, shared.clone())));
+                let mut to = EndpointAddr::new(*peer);
+                if let Some(u) = &relay {
+                    to = to.with_relay_url(u.clone());
+                }
+                tasks.push(tokio::spawn(hold(endpoint.clone(), to, shared.clone())));
                 tasks.push(tokio::spawn(dial_accept(l, shared.clone())));
             }
             Role::Serve { gate, target } => {
@@ -131,7 +150,7 @@ impl Tunnel {
                 tasks.push(tokio::spawn(serve(endpoint.clone(), *target, shared.clone())));
             }
         }
-        Ok(Tunnel { endpoint, role, local, shared, tasks })
+        Ok(Tunnel { endpoint, role, relay, local, shared, tasks })
     }
 
     pub fn id(&self) -> EndpointId {
@@ -172,6 +191,7 @@ impl Tunnel {
             "pairing": self.shared.gate.lock().unwrap().pairing.is_some(),
             "role": match self.role { Role::Dial { .. } => "dial", Role::Serve { .. } => "serve" },
             "local": self.local.map(|a| a.to_string()),
+            "relay": self.relay.as_ref().map(|u| u.to_string()),
             "home_relay": addr.relay_urls().next().map(|u| u.to_string()),
             "my_addrs": addr.ip_addrs().map(|a| a.to_string()).collect::<Vec<_>>(),
             "connected": conn.is_some(),
@@ -229,10 +249,10 @@ fn path_summary(conn: &Connection) -> Value {
 /// Dial side: keep one connection to the peer, reconnecting with backoff.
 /// Holding it is what makes the phone reachable ("Live"); stopping the
 /// tunnel is how the phone stops being reachable.
-async fn hold(endpoint: Endpoint, peer: EndpointId, s: Arc<Shared>) {
+async fn hold(endpoint: Endpoint, peer: EndpointAddr, s: Arc<Shared>) {
     let mut backoff = Duration::from_secs(1);
     loop {
-        match tokio::time::timeout(CONNECT_TIMEOUT, endpoint.connect(peer, ALPN)).await {
+        match tokio::time::timeout(CONNECT_TIMEOUT, endpoint.connect(peer.clone(), ALPN)).await {
             Ok(Ok(conn)) => {
                 let since = Instant::now();
                 s.connects.fetch_add(1, Ordering::Relaxed);

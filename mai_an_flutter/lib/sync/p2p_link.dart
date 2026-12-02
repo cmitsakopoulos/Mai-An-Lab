@@ -16,6 +16,8 @@ import 'package:ffi/ffi.dart';
 /// Mac's Companion server. The Mac **serves**: `{"secret", "serve":
 /// "127.0.0.1:port", "allow": [phoneId]}` pipes the paired phone's streams
 /// into that port. iroh does discovery, hole punching, relays and the TLS.
+/// Both may add `"relay": url`, a self-hosted iroh-relay used instead of
+/// n0's (A6); both sides must name the same one.
 ///
 /// Starting and stopping block for a moment (binding sockets, closing the
 /// connection), so they run on a helper isolate; [P2pTunnel.status] is
@@ -260,13 +262,37 @@ String? p2pPathLabel(Map<String, Object?> status) {
   return rtt is num ? '$kind · ${rtt.round()} ms' : kind;
 }
 
+/// A self-hosted iroh-relay's URL as both sides keep it (plan A6), or null
+/// when [text] isn't one: http(s), a host, no query. Trailing slashes go.
+String? p2pRelayUrl(String text) {
+  final u = Uri.tryParse(text.trim());
+  if (u == null ||
+      !(u.scheme == 'https' || u.scheme == 'http') ||
+      u.host.isEmpty ||
+      u.hasQuery ||
+      u.hasFragment ||
+      u.userInfo.isNotEmpty) {
+    return null;
+  }
+  return u.toString().replaceFirst(RegExp(r'/+$'), '');
+}
+
 /// A Mac's pairing QR code (plan step A2):
-/// `maian://pair?v=1&id=<mac key>&s=<one-time secret>&n=<Mac name>`.
+/// `maian://pair?v=1&id=<mac key>&s=<one-time secret>&n=<Mac name>`, plus
+/// `&r=<relay URL>` when the Mac uses its own relay (A6).
 class P2pPairCode {
-  const P2pPairCode({required this.id, required this.secret, this.name});
+  const P2pPairCode({
+    required this.id,
+    required this.secret,
+    this.name,
+    this.relay,
+  });
   final String id;
   final String secret;
   final String? name;
+
+  /// The Mac's self-hosted relay; null for n0's public relays.
+  final String? relay;
 
   /// The code in [text], or null when it isn't one (any other QR code).
   static P2pPairCode? parse(String text) {
@@ -279,11 +305,16 @@ class P2pPairCode {
         !RegExp(r'^[0-9a-f]{32}$').hasMatch(s)) {
       return null;
     }
+    final r = q['r'];
+    final relay = r == null || r.isEmpty ? null : p2pRelayUrl(r);
+    // A relay that can't be used: the phone couldn't reach this Mac.
+    if (r != null && r.isNotEmpty && relay == null) return null;
     final n = q['n'];
     return P2pPairCode(
       id: id,
       secret: s,
       name: n == null || n.isEmpty ? null : n,
+      relay: relay,
     );
   }
 }

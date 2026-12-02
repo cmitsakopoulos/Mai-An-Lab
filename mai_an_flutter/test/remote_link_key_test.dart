@@ -90,4 +90,28 @@ void main() {
     await touch(link());
     expect(prefs['companion_p2p_secret'], hasLength(64));
   }, skip: skip);
+
+  group('relay (A6)', () {
+    test('the ping names the relay; an old Mac means n0', () async {
+      final r = link();
+      await r.relayFromPing({
+        'p2p': {'id': 'a' * 64, 'relay': 'https://relay.example.com/'},
+      }, restart: true);
+      expect(r.relay, 'https://relay.example.com');
+      await r.relayFromPing({
+        'p2p': {'id': 'a' * 64},
+      }, restart: true);
+      expect(r.relay, isNull);
+      expect(prefs['companion_p2p_relay'], '');
+    }, skip: skip);
+
+    test('no remote link on the Mac, or a bad URL: nothing changes', () async {
+      final r = link();
+      await r.useRelay('https://relay.example.com', restart: false);
+      await r.relayFromPing({'status': 'ok'}, restart: true);
+      expect(r.relay, 'https://relay.example.com');
+      await r.useRelay('not a url', restart: true);
+      expect(r.relay, 'https://relay.example.com');
+    }, skip: skip);
+  });
 }

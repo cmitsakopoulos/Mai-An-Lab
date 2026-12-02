@@ -9,7 +9,8 @@ import 'dart:io';
 ///
 /// Frames are JSON text, `{"t": <type>, ...}`.
 ///   Mac → phone: hello {v}, poke {what}, cmd {id, op, ...}, pong,
-///                watch {on} (a Companion page is open, or none is)
+///                watch {on} (a Companion page is open, or none is),
+///                p2p {relay} (the remote link moves to this relay now)
 ///   phone → Mac: hello {v, device}, now {...}, queue {...}, ack {id, ok},
 ///                ping
 class LiveLink {

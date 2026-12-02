@@ -187,6 +187,7 @@ const uiHtml = r'''<!doctype html>
       </div>
       <div class="card"><div class="head"><h2>Phone connection</h2><div class="right" id="pairRight"></div></div><div id="pairCard"></div></div>
     </div>
+    <div class="card" style="margin-top:16px"><div class="head"><h2>Remote access</h2><div class="sub">How the phone reaches this Mac away from home.</div><div class="right" id="remoteRight"></div></div><div id="remoteCard"></div></div>
     <div class="card" style="margin-top:16px"><div class="head"><h2>Background services</h2><div class="sub">Turn off what you don't need. Switches are remembered.</div><div class="right" id="svcRight"></div></div><div class="svcs" id="svcs"></div></div>
     <div class="card danger-zone" style="margin-top:16px"><div class="head"><h2>Danger zone</h2></div><div id="dangerCard"></div></div>
   </section>

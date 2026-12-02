@@ -21,8 +21,12 @@ import 'p2p_link.dart';
 ///   address; everything (REST, the live WebSocket, transfers) then runs
 ///   over it unchanged, end-to-end encrypted, direct where the networks
 ///   allow and relayed where they don't.
+/// * **Relay** (A6): n0's public relays, or the Mac's self-hosted one
+///   (`companion_p2p_relay`). The phone learns it from the pairing code,
+///   from every ping, and from the live link just before the Mac moves.
 /// * The tunnel runs only while the app is open or playing, like the rest
 ///   of the link. The phone stays the one who decides when it's reachable.
+///
 /// Seals the link's secret key so prefs never hold it in the clear.
 abstract interface class SecretVault {
   Future<String> seal(String plain);
@@ -72,6 +76,44 @@ class RemoteLink extends ChangeNotifier {
   String? get macId {
     final v = _pref('companion_p2p_mac');
     return v is String && v.isNotEmpty ? v : null;
+  }
+
+  /// The Mac's self-hosted relay, or null for n0's public relays.
+  String? get relay {
+    final v = _pref('companion_p2p_relay');
+    return v is String && v.isNotEmpty ? v : null;
+  }
+
+  /// The Mac uses [url] (null: n0's relays). A running tunnel is stopped
+  /// when [restart] (the next [ensureRunning] dials the new relay); without
+  /// it, a tunnel that works is left alone and the change applies at its
+  /// next start. A URL that isn't one is ignored.
+  Future<void> useRelay(Object? url, {required bool restart}) async {
+    String? next;
+    if (url is String && url.isNotEmpty) {
+      next = p2pRelayUrl(url);
+      if (next == null) return;
+    }
+    if (next == relay) return;
+    await _savePref('companion_p2p_relay', next ?? '');
+    debugPrint(
+      next == null
+          ? "Remote link: the Mac is on n0's relays"
+          : 'Remote link: the Mac uses the relay at $next',
+    );
+    if (restart) await stop();
+    notifyListeners();
+  }
+
+  /// The relay named in a Mac's ping (`p2p.relay`); a Mac with no remote
+  /// link says nothing, and one from before A6 means n0's.
+  Future<void> relayFromPing(
+    Map<String, Object?> ping, {
+    required bool restart,
+  }) async {
+    final p = ping['p2p'];
+    if (!available || p is! Map) return;
+    await useRelay(p['relay'], restart: restart);
   }
 
   String? get myId {
@@ -171,9 +213,10 @@ class RemoteLink extends ChangeNotifier {
     if (!available) {
       throw P2pError("This phone can't use the remote link.");
     }
-    final prev = macId;
+    final prev = macId, prevRelay = relay;
     await stop();
     await _savePref('companion_p2p_mac', code.id);
+    await _savePref('companion_p2p_relay', code.relay ?? '');
     try {
       final port = await ensureRunning();
       if (port == null) {
@@ -191,6 +234,7 @@ class RemoteLink extends ChangeNotifier {
     } catch (e) {
       await stop();
       await _savePref('companion_p2p_mac', prev ?? '');
+      await _savePref('companion_p2p_relay', prevRelay ?? '');
       rethrow;
     }
   }
@@ -220,6 +264,7 @@ class RemoteLink extends ChangeNotifier {
         'secret': await _secret(),
         'dial': macId,
         'listen': '127.0.0.1:0',
+        'relay': ?relay,
       });
       _tunnel = t;
       lastError = null;

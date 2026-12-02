@@ -251,6 +251,18 @@ class UiServer {
         } on StateError catch (e) {
           return _bad(req, e.message, 503);
         }
+      case '/api/remote/relay':
+        final b = await _body(req);
+        try {
+          await server.remote.setRelay(
+            b['url'] is String ? b['url']! as String : null,
+          );
+          return _ok(req);
+        } on FormatException catch (e) {
+          return _bad(req, e.message);
+        } on StateError catch (e) {
+          return _bad(req, e.message, 502);
+        }
       case '/api/remote/pair/cancel':
         await server.remote.closePairing();
         return _ok(req);

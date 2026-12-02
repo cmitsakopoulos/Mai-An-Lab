@@ -431,6 +431,11 @@ class CompanionServer {
       _notify('Phone paired', '$name (by QR code)');
       return {'token': token, 'server_name': deviceName};
     },
+    onRelayChanging: (relay) {
+      for (final p in live.peers) {
+        p.send({'t': 'p2p', 'relay': relay});
+      }
+    },
     libraryCandidates: p2pLibraries,
   );
   final int beaconUdpPort;
@@ -980,9 +985,15 @@ class CompanionServer {
       if (ok) 'live': LiveLink.version,
       // Remote link: the phone may enroll its key (POST /api/v1/p2p/enroll)
       // and then reach this Mac from anywhere. `id` lets an enrolled phone
-      // notice the Mac's key changed.
+      // notice the Mac's key changed; `relay` is the Mac's self-hosted
+      // relay (A6), null for n0's.
       if (ok && remote.available)
-        'p2p': {'v': 1, 'id': remote.id, 'phone': remote.phone},
+        'p2p': {
+          'v': 1,
+          'id': remote.id,
+          'phone': remote.phone,
+          'relay': remote.relay,
+        },
     });
   }
 

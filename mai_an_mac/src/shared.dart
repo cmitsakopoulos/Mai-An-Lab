@@ -15,4 +15,11 @@ export '../../mai_an_flutter/lib/analysis/audio_features.dart'
 export '../../mai_an_flutter/lib/downloads/file_names.dart'
     show cleanFilename, normalizeNfc;
 export '../../mai_an_flutter/lib/sync/p2p_link.dart'
-    show P2pLib, P2pTunnel, P2pError, P2pPairCode, p2pPair, p2pPathLabel;
+    show
+        P2pLib,
+        P2pTunnel,
+        P2pError,
+        P2pPairCode,
+        p2pPair,
+        p2pPathLabel,
+        p2pRelayUrl;

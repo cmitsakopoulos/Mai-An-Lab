@@ -20,7 +20,8 @@
 //! "127.0.0.1:0"}`. For the Mac: `{"secret": hex, "serve": "127.0.0.1:<port>"}`
 //! plus a gate: `"allow": ["<phone id>"]` (empty admits no one) and, while
 //! pairing is open, `"pairing": "127.0.0.1:<port>"`. `maian_p2p_set` takes
-//! a gate alone.
+//! a gate alone. Either side may add `"relay": "https://…"`, a self-hosted
+//! iroh-relay used instead of n0's (both sides must name the same one).
 
 pub mod qr;
 pub mod tunnel;
@@ -36,7 +37,7 @@ use std::{
     },
 };
 
-use iroh::{EndpointId, SecretKey};
+use iroh::{EndpointId, RelayUrl, SecretKey};
 use serde_json::{Value, json};
 use tunnel::{Gate, Role, Tunnel};
 
@@ -88,8 +89,21 @@ pub fn parse_id(s: &str) -> Result<EndpointId, String> {
     EndpointId::from_str(s.trim()).map_err(|e| format!("bad endpoint id {s:?}: {e}"))
 }
 
-/// Parses a start config (see the crate docs) into a key and a role.
-pub fn parse_config(v: &Value) -> Result<(SecretKey, Role), String> {
+/// A self-hosted relay's URL: http(s) with a host. None for n0's relays.
+pub fn parse_relay(v: &Value) -> Result<Option<RelayUrl>, String> {
+    let Some(s) = v["relay"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let u = RelayUrl::from_str(s).map_err(|e| format!("bad relay URL {s:?}: {e}"))?;
+    if !matches!(u.scheme(), "https" | "http") || u.host_str().unwrap_or("").is_empty() {
+        return Err(format!("bad relay URL {s:?}: needs https:// and a host"));
+    }
+    Ok(Some(u))
+}
+
+/// Parses a start config (see the crate docs) into a key, a role and the
+/// relay.
+pub fn parse_config(v: &Value) -> Result<(SecretKey, Role, Option<RelayUrl>), String> {
     let secret = parse_secret(v["secret"].as_str().ok_or("missing secret")?)?;
     let addr = |k: &str, d: &str| -> Result<SocketAddr, String> {
         let s = v[k].as_str().unwrap_or(d);
@@ -106,7 +120,7 @@ pub fn parse_config(v: &Value) -> Result<(SecretKey, Role), String> {
     if !a.ip().is_loopback() {
         return Err(format!("{a} is not a loopback address"));
     }
-    Ok((secret, role))
+    Ok((secret, role, parse_relay(v)?))
 }
 
 /// Who a serving tunnel lets in: `{"allow": [ids], "pairing": addr|null}`.
@@ -151,8 +165,8 @@ pub extern "C" fn maian_p2p_keygen() -> *mut c_char {
 pub unsafe extern "C" fn maian_p2p_start(config: *const c_char) -> *mut c_char {
     let r = (|| {
         let v: Value = serde_json::from_str(unsafe { arg(config) }?).map_err(|e| e.to_string())?;
-        let (secret, role) = parse_config(&v)?;
-        let t = runtime().block_on(Tunnel::start(secret, role))?;
+        let (secret, role, relay) = parse_config(&v)?;
+        let t = runtime().block_on(Tunnel::start(secret, role, relay))?;
         let reply = json!({
             "id": t.id().to_string(),
             "local": t.local.map(|a| a.to_string()),

@@ -864,8 +864,15 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     unawaited(checkPendingTransfers(promptUser: true));
     unawaited(_shareWithMac(c, info));
-    if (remote case final r? when !viaRemote(c)) {
-      unawaited(r.enrollIfNeeded(c, info));
+    if (remote case final r?) {
+      // Over the tunnel, a tunnel that works is kept; elsewhere it's
+      // restarted on the relay the Mac names.
+      final carried = viaRemote(c);
+      unawaited(
+        r
+            .relayFromPing(info, restart: !carried)
+            .then((_) => carried ? null : r.enrollIfNeeded(c, info)),
+      );
     }
     _syncLive();
   }
@@ -1444,6 +1451,20 @@ class CompanionSyncManager extends ChangeNotifier {
       // now-playing ticks rest (A4, quiet while reachable).
       case 'watch':
         _nowShare?.watched = f['on'] != false;
+      // The Mac moves the remote link to another relay (A6) in a moment:
+      // follow it. Over the tunnel, this connection ends with it.
+      case 'p2p':
+        final r = remote;
+        if (r != null) {
+          final carried = viaRemote();
+          unawaited(
+            r.useRelay(f['relay'], restart: true).then((_) {
+              if (carried && !viaRemote() && isConnected) {
+                _setDisconnected('The Mac changed its relay');
+              }
+            }),
+          );
+        }
       case 'cmd' when QueueShare.ops.contains(f['op']):
         touch();
         final q = _queueShare;
