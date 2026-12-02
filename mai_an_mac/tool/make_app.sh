@@ -108,6 +108,8 @@ if [[ -f $P2P ]]; then
   install_name_tool -id @loader_path/libmaian_p2p.dylib \
     "$APP/Contents/Resources/libmaian_p2p.dylib" 2>/dev/null || true
   codesign --force --sign - "$APP/Contents/Resources/libmaian_p2p.dylib" >/dev/null 2>&1 || true
+  [[ -f ../maian_p2p/THIRD_PARTY_LICENSES.txt ]] &&
+    cp ../maian_p2p/THIRD_PARTY_LICENSES.txt "$APP/Contents/Resources/maian_p2p-LICENSES.txt"
 elif ((release)); then
   echo "maian_p2p not built (maian_p2p/build.sh --mac): a release needs the remote link" >&2
   exit 1

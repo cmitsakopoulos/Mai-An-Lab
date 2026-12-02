@@ -91,6 +91,8 @@ flutter:
     - assets/config_template.toml
     # Soulseek.NET's licence with its section 7 Additional Terms (the engine).
     - assets/licenses/soulseek_net_LICENSE.txt
+    # Rust crates statically linked into libmaian_p2p.so (iroh, tokio, etc.).
+    - assets/licenses/maian_p2p_LICENSES.txt
 
   # To add assets to your application, add an assets section, like this:
   # assets:
