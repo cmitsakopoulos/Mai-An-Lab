@@ -539,6 +539,32 @@ void main() {
       expect(bad.status, 400);
     });
 
+    test('Send again: the same build, offered afresh', () async {
+      final none = await call(
+        'POST',
+        '$uiBase/api/update/resend',
+        headers: h,
+        json: {},
+      );
+      expect(none.status, 400);
+      await srv.updates.publish(writeApk('${tmp.path}/k.apk', code: 31).path);
+      expect(srv.updates.offer!.containsKey('resent_at'), isFalse);
+      srv.updates.setPhoneStatus({'state': 'failed', 'error': 'x'});
+      expect(srv.updates.history.last['outcome'], 'failed');
+      final r = await call(
+        'POST',
+        '$uiBase/api/update/resend',
+        headers: h,
+        json: {},
+      );
+      expect(r.status, 200);
+      final o = srv.updates.offer!;
+      expect(o['resent_at'], isA<int>());
+      expect(o['version_code'], 31);
+      expect(srv.updates.phoneStatus, isNull);
+      expect(srv.updates.history.last.containsKey('outcome'), isFalse);
+    });
+
     test('state carries the update and the activity log', () async {
       await srv.updates.publish(writeApk('${tmp.path}/j.apk').path);
       final s = await srv.snapshot();

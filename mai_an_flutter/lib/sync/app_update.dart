@@ -335,6 +335,14 @@ class AppUpdater extends ChangeNotifier {
   bool _evaluating = false;
   Object? _promptedSha;
 
+  /// What makes an offer new: its bytes, and the Mac's "Send again"
+  /// (`resent_at`), which offers the same build afresh.
+  static String? offerIdentity(Map<String, Object?>? o) {
+    if (o == null) return null;
+    final again = o['resent_at'];
+    return again == null ? '${o['sha256']}' : '${o['sha256']}@$again';
+  }
+
   /// Every ping's offer (null: none). Cheap when nothing changed.
   Future<void> handleOffer(
     CompanionClient client,
@@ -346,7 +354,13 @@ class AppUpdater extends ChangeNotifier {
     if (isEngine && !busy) changed = await _refreshEngine();
     final b = build;
     if (b == null && !isEngine) return;
-    final sameOffer = !changed && o?['sha256'] == offer?['sha256'];
+    final sameOffer =
+        !changed && offerIdentity(o) == offerIdentity(offer);
+    // Sent again while an install never reported back (Android's flow was
+    // dismissed without a result): that install is over.
+    if (!sameOffer && o != null && state == AppUpdateState.installing) {
+      _abandonInstall();
+    }
     // Notes can be edited on the Mac after the build is offered.
     if (sameOffer &&
         o != null &&
@@ -375,11 +389,11 @@ class AppUpdater extends ChangeNotifier {
         error = next == AppUpdateState.failed ? _keyMessage : '';
       }
       notifyListeners();
-      final sha = o?['sha256'];
+      final id = offerIdentity(o);
       if (next == AppUpdateState.available &&
-          sha != _promptedSha &&
-          pref(_declinedPref) != sha) {
-        _promptedSha = sha;
+          id != _promptedSha &&
+          pref(_declinedPref) != id) {
+        _promptedSha = id;
         onAvailable?.call(this);
       }
     } finally {
@@ -428,8 +442,8 @@ class AppUpdater extends ChangeNotifier {
   /// "Not now": don't pop the dialog again for this build (nor for the
   /// engine that came with it).
   Future<void> decline() async {
-    final sha = offer?['sha256'];
-    if (sha != null) await savePref(_declinedPref, sha);
+    final id = offerIdentity(offer);
+    if (id != null) await savePref(_declinedPref, id);
     _report('declined');
     final e = engine;
     if (e != null && e.state == AppUpdateState.available) await e.decline();
@@ -545,6 +559,7 @@ class AppUpdater extends ChangeNotifier {
   }
 
   Future<void> _install(CompanionClient c, File f) async {
+    _installAttempt++;
     state = AppUpdateState.installing;
     _installDone = Completer<void>();
     notifyListeners();
@@ -560,9 +575,36 @@ class AppUpdater extends ChangeNotifier {
   /// Settings → Install unknown apps; [resumed] continues on the way back.
   Future<void> allowInstalls() => platform.openInstallSettings();
 
+  int _installAttempt = 0;
+
+  /// How long an install may stay silent once the app is back in front.
+  /// Android normally answers within a moment of its screen closing; when
+  /// it doesn't (Play Protect's "scan this app?" cancelled, the screen
+  /// swiped away), the install is over and no result will ever come.
+  Duration installGrace = const Duration(seconds: 6);
+
+  static const interruptedMessage =
+      "The install didn't finish: Android's install screen was closed or "
+      'cancelled (a Play Protect scan, for example). Try again.';
+
+  /// The install stopped without a word from Android: offer it again.
+  void _abandonInstall() {
+    if (state != AppUpdateState.installing) return;
+    _fail(interruptedMessage);
+  }
+
   /// The app came back to the foreground: carry on if installs are now
-  /// allowed.
+  /// allowed; give up on an install Android has gone quiet about.
   Future<void> resumed() async {
+    if (engine case final e?) unawaited(e.resumed());
+    if (state == AppUpdateState.installing) {
+      final attempt = _installAttempt;
+      await Future<void>.delayed(installGrace);
+      if (state == AppUpdateState.installing && attempt == _installAttempt) {
+        _abandonInstall();
+      }
+      return;
+    }
     if (state != AppUpdateState.needsPermission) return;
     final f = _downloaded, c = _client;
     if (f == null || c == null) return;

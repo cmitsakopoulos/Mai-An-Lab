@@ -1053,7 +1053,7 @@ function renderUpdates(s) {
   } else {
     let note = linked(s) ? 'The phone is live: it sees it right away and asks before installing.' : 'The phone sees it on its next check (every 15 s while Mai An is open) and asks before installing.';
     if (st === 'installed') note = (u.phone.device || 'The phone') + ' runs this build.';
-    else if (st === 'declined') note = 'Declined on the phone. It asks again for the next build.';
+    else if (st === 'declined') note = 'Declined on the phone. Send again to ask once more.';
     else if (st === 'failed') note = 'Install failed: ' + (u.phone.error || 'unknown error');
     else if (st === 'installing') note = 'Waiting for the install to be confirmed on the phone.';
     if (live && live.app_package && live.app_package !== c.package) note = 'This APK is ' + c.package + ' but the phone runs ' + live.app_package + ': it won\'t be offered.';
@@ -1061,7 +1061,7 @@ function renderUpdates(s) {
       stepsFor(st), servedBar(u.served),
       el('div', {class: 'small ' + (st === 'failed' ? '' : 'mute'), style: st === 'failed' ? 'color:var(--bad)' : ''}, note),
       el('dl', {class: 'kv', style: 'margin-top:12px'}, el('dt', {}, 'Package'), el('dd', {class: 'mono'}, c.package), el('dt', {}, 'From'), el('dd', {}, (c.file_name || 'APK') + ' · ' + c.source), el('dt', {}, 'SHA-256'), el('dd', {class: 'mono', title: c.sha256}, c.sha256.slice(0, 20) + '…')));
-    fill('updRight', more([{label: 'Show in Finder', icon: 'folder', run: () => post('/api/update/reveal')}, {label: 'Replace with another APK…', icon: 'box', run: chooseApk}, '-',
+    fill('updRight', st !== 'installed' ? btn('Send again', () => post('/api/update/resend'), 'ghost', 'down') : null, more([{label: 'Show in Finder', icon: 'folder', run: () => post('/api/update/reveal')}, {label: 'Replace with another APK…', icon: 'box', run: chooseApk}, '-',
       {label: 'Withdraw the offer', icon: 'undo', danger: true, run: () => post('/api/update/withdraw')}], 'More for the app build'));
   }
   renderNotes(s);
@@ -1082,7 +1082,7 @@ function renderUpdates(s) {
       stepsFor(installed ? 'installed' : est), servedBar(e.served),
       keyOk ? el('div', {class: 'small mute'}, note) : notice('bad', 'alert', 'Signed with a different key than the app: the phone will refuse it. Rebuild the engine with ~/.android/debug.keystore.'),
       el('dl', {class: 'kv', style: 'margin-top:12px'}, el('dt', {}, 'From'), el('dd', {}, (ec.file_name || 'APK') + ' · ' + ec.source), el('dt', {}, 'Signing key'), el('dd', {class: 'mono', title: ec.signer || ''}, ec.signer ? ec.signer.slice(0, 20) + '…' : 'unsigned')));
-    fill('engRight', more([{label: 'Show in Finder', icon: 'folder', run: () => post('/api/update/reveal', {target: 'engine'})}, '-',
+    fill('engRight', !installed ? btn('Send again', () => post('/api/update/resend', {target: 'engine'}), 'ghost', 'down') : null, more([{label: 'Show in Finder', icon: 'folder', run: () => post('/api/update/reveal', {target: 'engine'})}, '-',
       {label: 'Withdraw the offer', icon: 'undo', danger: true, run: () => post('/api/update/withdraw', {target: 'engine'})}], 'More for the engine build'));
   }
   renderBuild(s);
