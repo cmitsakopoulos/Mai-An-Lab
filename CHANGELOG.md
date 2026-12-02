@@ -26,6 +26,9 @@ engine, which ship together under one version. The format follows
   settings redesign; an update test raced a real download; and the
   real-library scan test now runs only when asked to
   (`MAIAN_REAL_SCAN=1`).
+- `make_app.sh --install` now waits for the old Companion to exit before
+  starting the new one. It used to start too soon, find the phone's port
+  still taken, and move the phone to 8946.
 
 ## [3.0.0] - 2026-12-02
 
