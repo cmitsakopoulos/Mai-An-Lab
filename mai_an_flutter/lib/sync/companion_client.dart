@@ -444,25 +444,56 @@ class CompanionClient {
   /// Download the app build the Mac offers ([path] from the ping's
   /// `app_update`) to [dest]. Returns the bytes written. Stalls are bounded,
   /// not the total: 30-100 MB over a slow hotspot takes a while.
+  ///
+  /// The bytes go to `<dest>.part` first, which a dropped link leaves
+  /// behind: the next try asks only for the rest (A5), as long as the Mac
+  /// still offers the build whose `"sha256"` is [sha256].
   Future<int> downloadAppUpdate(
     String path,
     File dest, {
+    String? sha256,
     void Function(int received, int total)? progress,
     bool Function()? cancelled,
   }) async {
     final http = HttpClient()..connectionTimeout = _transferConnect;
+    final part = File('${dest.path}.part');
     IOSink? out;
     try {
       final req = await http.getUrl(Uri.parse('$baseUrl$path'));
       headers().forEach(req.headers.set);
+      final have = sha256 != null && part.existsSync() ? part.lengthSync() : 0;
+      if (have > 0) {
+        req.headers
+          ..set(HttpHeaders.rangeHeader, 'bytes=$have-')
+          ..set(HttpHeaders.ifRangeHeader, '"$sha256"');
+      }
       final resp = await req.close().timeout(_transferRead);
-      if (resp.statusCode != 200) {
+      if (resp.statusCode == 416) {
+        // Nothing left to ask for, or the piece is wrong: start over.
+        await resp.drain<void>().catchError((_) {});
+        if (part.existsSync()) part.deleteSync();
+        throw const CompanionHttpError('The download restarted. Try again.');
+      }
+      if (resp.statusCode != 200 && resp.statusCode != 206) {
         await resp.drain<void>().catchError((_) {});
         _check(_Reply(resp.statusCode, const []), 'App download');
       }
-      final total = resp.contentLength;
-      var got = 0;
-      out = dest.openWrite();
+      var got = 0, total = resp.contentLength;
+      final resumed = resp.statusCode == 206;
+      if (resumed) {
+        final m = RegExp(
+          r'^bytes (\d+)-\d+/(\d+)$',
+        ).firstMatch(resp.headers.value('content-range')?.trim() ?? '');
+        if (m == null || int.parse(m[1]!) != have) {
+          await resp.drain<void>().catchError((_) {});
+          if (part.existsSync()) part.deleteSync();
+          throw const CompanionHttpError('The download restarted. Try again.');
+        }
+        got = have;
+        total = int.parse(m[2]!);
+      }
+      out = part.openWrite(mode: resumed ? FileMode.append : FileMode.write);
+      progress?.call(got, total);
       await for (final chunk in resp.timeout(_transferRead)) {
         if (cancelled?.call() ?? false) {
           throw const CompanionHttpError('Cancelled');
@@ -472,6 +503,14 @@ class CompanionClient {
         progress?.call(got, total);
       }
       await out.flush();
+      await out.close();
+      out = null;
+      if (total > 0 && got != total) {
+        throw CompanionHttpError(
+          'The download stopped at $got of $total bytes',
+        );
+      }
+      part.renameSync(dest.path);
       return got;
     } finally {
       await out?.close();

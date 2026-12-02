@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'file_names.dart';
@@ -107,15 +108,27 @@ Future<List<String>> companionDownload(
   var destPath = normalizeNfc('${_withSlash(downloadDir)}$filename');
   progress?.call('Transferring', 0, 'Receiving $filename from Mac...');
 
+  final dir = _withSlash(downloadDir);
+  _prunePieces(dir);
   final http = (httpClient ?? HttpClient.new)()
     ..connectionTimeout = _connectTimeout;
-  // Streamed to a .part file and renamed only once complete and
-  // size-checked: a dropped Wi-Fi link used to leave a truncated file under
-  // the real name, which the scanner then imported.
-  var partPath = '$destPath.part';
-  var downloaded = 0;
+  // Streamed to a hidden piece file and renamed only once complete and
+  // size-checked: a dropped link used to leave a truncated file under the
+  // real name, which the scanner then imported. The piece is named after
+  // the Mac's tag for the file and kept when the link drops, so the next
+  // try asks only for the rest (A5).
+  final stem = '.$filename.${_pieceKey(url)}';
+  var piece = _findPiece(dir, stem);
+  // A piece survives a failed try unless there is a reason to drop it.
+  var keep = true;
   try {
     final req = await http.getUrl(Uri.parse(url));
+    final have = piece == null ? 0 : await File(piece.path).length();
+    if (piece != null && have > 0) {
+      req.headers
+        ..set(HttpHeaders.rangeHeader, 'bytes=$have-')
+        ..set(HttpHeaders.ifRangeHeader, '"${piece.tag}"');
+    }
     final resp = await req.close().timeout(_readStall);
     if (resp.statusCode == 401) {
       await resp.drain<void>().catchError((_) {});
@@ -131,6 +144,12 @@ Future<List<String>> companionDownload(
         'Track is no longer queued on the Mac',
       );
     }
+    if (resp.statusCode == 416) {
+      // The piece is no use (the whole file, or longer than it now is):
+      // the retry fetches it whole.
+      await resp.drain<void>().catchError((_) {});
+      throw const DownloadError('OSError', 'Transfer restarted');
+    }
     if (resp.statusCode >= 400) {
       await resp.drain<void>().catchError((_) {});
       // aiohttp's ClientResponseError.
@@ -139,13 +158,32 @@ Future<List<String>> companionDownload(
         "${resp.statusCode}, message='${resp.reasonPhrase}', url='$url'",
       );
     }
-    final totalBytes = resp.contentLength > 0 ? resp.contentLength : 0;
+    var downloaded = 0;
+    int totalBytes;
+    final resumed = resp.statusCode == 206;
+    if (resumed) {
+      final cr = _contentRange(resp.headers.value('content-range'));
+      if (cr == null || cr.first != have || piece == null) {
+        await resp.drain<void>().catchError((_) {});
+        throw const DownloadError('OSError', 'Transfer restarted');
+      }
+      downloaded = have;
+      totalBytes = cr.total;
+    } else {
+      totalBytes = resp.contentLength > 0 ? resp.contentLength : 0;
+      // Whole file: whatever piece we had is of something else.
+      if (piece != null) await _delete(piece.path);
+      final tag = _safeTag(resp.headers.value('etag'));
+      piece = (path: '$dir$stem.${tag ?? 'whole'}.part', tag: tag ?? '');
+    }
     final dest = File(destPath);
-    if (totalBytes > 0 &&
+    if (!resumed &&
+        totalBytes > 0 &&
         await dest.exists() &&
         await dest.length() == totalBytes) {
       // Same file already received (re-sent from the Mac).
       await resp.drain<void>().catchError((_) {});
+      await _delete(piece.path);
       progress?.call('Finished', 100, 'Already on this device.');
       return [destPath];
     }
@@ -159,12 +197,19 @@ Future<List<String>> companionDownload(
         n++;
       }
       destPath = '$stem ($n)$ext';
-      partPath = '$destPath.part';
     }
-    final sink = File(partPath).openWrite();
+    // Only a tagged piece can be picked up again: without the tag the next
+    // try couldn't tell whether the Mac still has the same file.
+    keep = piece.tag.isNotEmpty;
+    final sink = File(
+      piece.path,
+    ).openWrite(mode: resumed ? FileMode.append : FileMode.write);
     try {
       await for (final chunk in resp.timeout(_readStall)) {
-        if (isCancelled?.call() ?? false) throw const JobCancelled();
+        if (isCancelled?.call() ?? false) {
+          keep = false;
+          throw const JobCancelled();
+        }
         sink.add(chunk);
         downloaded += chunk.length;
         if (progress != null) {
@@ -172,13 +217,15 @@ Future<List<String>> companionDownload(
           progress(
             'Transferring',
             pct < 99 ? pct : 99,
-            '${_mb(downloaded)}/${_mb(totalBytes)} MB',
+            '${_mb(downloaded)}/${_mb(totalBytes)} MB'
+                '${resumed ? ' (resumed)' : ''}',
           );
         }
       }
     } finally {
       await sink.close();
     }
+    if (totalBytes > 0 && downloaded > totalBytes) keep = false;
     if (totalBytes > 0 && downloaded != totalBytes) {
       throw DownloadError(
         'OSError',
@@ -186,17 +233,20 @@ Future<List<String>> companionDownload(
       );
     }
     if (downloaded == 0) {
+      keep = false;
       throw const DownloadError('OSError', 'Mac sent an empty file');
     }
-    await File(partPath).rename(destPath);
+    await File(piece.path).rename(destPath);
+    piece = null;
+  } catch (e) {
+    // A refusal (not paired, no longer queued) or a bad file isn't worth
+    // keeping; a dropped link is.
+    if (e is DownloadError && e.pyType != 'OSError') keep = false;
+    if (e is DownloadError && e.message == 'Transfer restarted') keep = false;
+    rethrow;
   } finally {
     http.close(force: true);
-    final part = File(partPath);
-    try {
-      if (await part.exists()) await part.delete();
-    } on FileSystemException {
-      // Python ignores it too.
-    }
+    if (piece != null && !keep) await _delete(piece.path);
   }
 
   if (onSaved != null) {
@@ -209,6 +259,82 @@ Future<List<String>> companionDownload(
 }
 
 String _withSlash(String dir) => dir.endsWith('/') ? dir : '$dir/';
+
+typedef _Piece = ({String path, String tag});
+
+/// The Mac's ETag, made safe for a file name (it is `"size-mtime"` or
+/// `"sha256"`), or null when it has none (an older Mac: no resume).
+String? _safeTag(String? etag) {
+  if (etag == null) return null;
+  final t = etag.trim().replaceAll('"', '');
+  return RegExp(r'^[A-Za-z0-9-]{1,80}$').hasMatch(t) ? t : null;
+}
+
+/// Which track a piece belongs to: the Mac's path and the quality, so two
+/// "01. Intro.flac" from different albums never share one. FNV-1a, so it
+/// stays the same across runs.
+String _pieceKey(String url) {
+  var h = 0x811c9dc5;
+  final key =
+      '${_queryFirst(url, 'path', '')}\u0000'
+      '${_queryFirst(url, 'quality', '')}';
+  for (final b in utf8.encode(key)) {
+    h = ((h ^ b) * 0x01000193) & 0xffffffff;
+  }
+  return h.toRadixString(16).padLeft(8, '0');
+}
+
+/// A piece kept from an earlier try of the track whose pieces start with
+/// [stem], if any.
+_Piece? _findPiece(String dir, String stem) {
+  final prefix = '$stem.';
+  try {
+    for (final e in Directory(dir).listSync(followLinks: false)) {
+      if (e is! File) continue;
+      final name = e.path.substring(e.path.lastIndexOf('/') + 1);
+      if (!name.startsWith(prefix) || !name.endsWith('.part')) continue;
+      final tag = _safeTag(
+        name.substring(prefix.length, name.length - '.part'.length),
+      );
+      if (tag != null && tag != 'whole') return (path: e.path, tag: tag);
+    }
+  } on FileSystemException {
+    // No piece, then.
+  }
+  return null;
+}
+
+/// Pieces nobody came back for within a week: the Mac dropped the track,
+/// or the phone stopped asking.
+void _prunePieces(String dir) {
+  final old = DateTime.now().subtract(const Duration(days: 7));
+  try {
+    for (final e in Directory(dir).listSync(followLinks: false)) {
+      if (e is! File) continue;
+      final name = e.path.substring(e.path.lastIndexOf('/') + 1);
+      if (!name.startsWith('.') || !name.endsWith('.part')) continue;
+      if (e.statSync().modified.isBefore(old)) e.deleteSync();
+    }
+  } on FileSystemException {
+    // Best effort.
+  }
+}
+
+Future<void> _delete(String path) async {
+  try {
+    final f = File(path);
+    if (await f.exists()) await f.delete();
+  } on FileSystemException {
+    // Python ignores it too.
+  }
+}
+
+/// `Content-Range: bytes first-last/total`.
+({int first, int total})? _contentRange(String? v) {
+  final m = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$').firstMatch(v?.trim() ?? '');
+  if (m == null) return null;
+  return (first: int.parse(m[1]!), total: int.parse(m[3]!));
+}
 
 /// `os.path.splitext`'s split point: the last dot of the name, unless the
 /// name is all leading dots.

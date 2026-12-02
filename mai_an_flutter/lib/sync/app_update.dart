@@ -354,8 +354,7 @@ class AppUpdater extends ChangeNotifier {
     if (isEngine && !busy) changed = await _refreshEngine();
     final b = build;
     if (b == null && !isEngine) return;
-    final sameOffer =
-        !changed && offerIdentity(o) == offerIdentity(offer);
+    final sameOffer = !changed && offerIdentity(o) == offerIdentity(offer);
     // Sent again while an install never reported back (Android's flow was
     // dismissed without a result): that install is over.
     if (!sameOffer && o != null && state == AppUpdateState.installing) {
@@ -513,13 +512,18 @@ class AppUpdater extends ChangeNotifier {
         progress = 0;
         notifyListeners();
         final dir = await platform.downloadDir();
+        // Named by the build's hash too, so a piece kept from a dropped
+        // download is only ever continued with the same build.
+        final sha = o['sha256'] is String ? o['sha256'] as String : '';
         f = File(
           '${dir.path}/${isEngine ? 'soulseek_engine' : 'mai_an'}_'
-          '${o['version_code']}.apk',
+          '${o['version_code']}'
+          '${sha.length >= 8 ? '_${sha.substring(0, 8)}' : ''}.apk',
         );
         await c.downloadAppUpdate(
           '${o['path'] ?? '/api/v1/app/apk'}',
           f,
+          sha256: sha.isEmpty ? null : sha,
           cancelled: () => _cancel,
           progress: (got, total) {
             final t = total > 0 ? total : offerSize;

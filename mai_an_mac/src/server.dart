@@ -1251,31 +1251,28 @@ class CompanionServer {
       'at': DateTime.now().millisecondsSinceEpoch,
     };
     final remote = _from(req);
-    final r = req.response
-      ..statusCode = 200
-      ..headers.contentType = _audioType(send)
-      ..headers.set(
-        'content-disposition',
-        "attachment; filename*=UTF-8''${_rfc5987(_baseName(send))}",
-      )
-      ..contentLength = total;
-    var sentBytes = 0;
     var lastPush = 0;
+    final int from;
     try {
-      await r.addStream(
-        f.openRead().map((c) {
-          sentBytes += c.length;
-          prog['sent'] = sentBytes;
-          if (sentBytes >= total) prog['done'] = true;
+      from = await _sendFile(
+        req,
+        f,
+        type: _audioType(send),
+        etag: fileTag(f),
+        headers: {
+          'content-disposition':
+              "attachment; filename*=UTF-8''${_rfc5987(_baseName(send))}",
+        },
+        sent: (at) {
+          prog['sent'] = at;
+          if (at >= total) prog['done'] = true;
           final now = DateTime.now().millisecondsSinceEpoch;
           if (now - lastPush > 300) {
             lastPush = now;
             _changed();
           }
-          return c;
-        }),
+        },
       );
-      await r.close();
       prog['done'] = true;
     } catch (e) {
       streaming.remove(id);
@@ -1283,7 +1280,63 @@ class CompanionServer {
       rethrow;
     }
     _changed();
-    _note('Sent ${_baseName(path)} to $remote');
+    if (from < 0) return;
+    _note(
+      'Sent ${_baseName(path)} to $remote'
+      '${from > 0 ? ' (resumed at ${_size(from)})' : ''}',
+    );
+  }
+
+  /// Send [f] whole, or the piece a resuming phone asks for with `Range`
+  /// (A5: a 40 MB FLAC that drops on a train picks up where it stopped).
+  /// [sent] hears the absolute position after each chunk, so progress
+  /// counts what the phone already had. Returns where it started, or -1
+  /// when the range was past the end (416).
+  Future<int> _sendFile(
+    HttpRequest req,
+    File f, {
+    required ContentType type,
+    required String etag,
+    Map<String, String> headers = const {},
+    void Function(int at)? sent,
+  }) async {
+    final total = f.lengthSync();
+    final want = byteRange(
+      req.headers.value('range'),
+      req.headers.value('if-range'),
+      etag,
+      total,
+    );
+    final r = req.response
+      ..headers.set('accept-ranges', 'bytes')
+      ..headers.set('etag', etag);
+    headers.forEach(r.headers.set);
+    if (want != null && want.$2 < 0) {
+      r
+        ..statusCode = 416
+        ..headers.set('content-range', 'bytes */$total');
+      await r.close();
+      return -1;
+    }
+    final (first, last) = want ?? (0, total - 1);
+    r
+      ..statusCode = want == null ? 200 : 206
+      ..headers.contentType = type
+      ..contentLength = last - first + 1;
+    if (want != null) {
+      r.headers.set('content-range', 'bytes $first-$last/$total');
+    }
+    var at = first;
+    sent?.call(at);
+    await r.addStream(
+      f.openRead(first, last + 1).map((c) {
+        at += c.length;
+        sent?.call(at);
+        return c;
+      }),
+    );
+    await r.close();
+    return first;
   }
 
   Future<String> _transcode(String path, Quality q) =>
@@ -1521,15 +1574,6 @@ class CompanionServer {
       'state': 'downloading',
       'device': who,
     }, target: isEngine ? 'engine' : 'app');
-    final r = req.response
-      ..statusCode = 200
-      ..headers.contentType = ContentType(
-        'application',
-        'vnd.android.package-archive',
-      )
-      ..headers.set('etag', '"${c['sha256']}"')
-      ..headers.set('x-sha256', '${c['sha256']}')
-      ..contentLength = f.lengthSync();
     final total = f.lengthSync();
     slot.served = {
       'sent': 0,
@@ -1539,19 +1583,22 @@ class CompanionServer {
     };
     var n = 0, lastPush = 0;
     try {
-      await r.addStream(
-        f.openRead().map((c) {
-          n += c.length;
+      await _sendFile(
+        req,
+        f,
+        type: ContentType('application', 'vnd.android.package-archive'),
+        etag: '"${c['sha256']}"',
+        headers: {'x-sha256': '${c['sha256']}'},
+        sent: (at) {
+          n = at;
           slot.served?['sent'] = n;
           final now = DateTime.now().millisecondsSinceEpoch;
           if (now - lastPush > 300) {
             lastPush = now;
             _changed();
           }
-          return c;
-        }),
+        },
       );
-      await r.close();
       slot.served?['done'] = DateTime.now().millisecondsSinceEpoch;
     } catch (e) {
       slot.served?['error'] = 'The download stopped at ${_size(n)}';
