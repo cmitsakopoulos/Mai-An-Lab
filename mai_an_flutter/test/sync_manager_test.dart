@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
@@ -86,7 +87,11 @@ void main() {
     sweeps = [];
   });
 
-  CompanionSyncManager make(FakeAsync async, {List<String>? sweepFinds}) {
+  CompanionSyncManager make(
+    FakeAsync async, {
+    List<String>? sweepFinds,
+    ValueListenable<int?>? cable,
+  }) {
     final m = CompanionSyncManager(
       host,
       clientFactory: (h, p, t, n) => FakeCompanionClient(mac, h, p, t),
@@ -98,6 +103,7 @@ void main() {
       },
       deviceName: () async => 'Pixel',
       clock: _Clock(async),
+      cablePort: cable,
     );
     return host.manager = m;
   }
@@ -140,6 +146,54 @@ void main() {
         async.flushMicrotasks();
         expect(m.isConnected, isTrue);
         expect(host.prefs.containsKey('companion_paired_host'), isFalse);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('the USB cable (accessory mode): plugged in connects at once, '
+        'pulled out drops the session', () {
+      fakeAsync((async) {
+        final cable = ValueNotifier<int?>(null);
+        mac
+          ..host = '127.0.0.1'
+          ..port = 41234;
+        // The fake Mac wants its token; the real one trusts loopback
+        // (mai_an_mac/test/aoa_mux_test.dart).
+        host.prefs['companion_paired_token'] = 'tok';
+        final m = make(async, cable: cable)..start();
+        async.flushMicrotasks();
+        expect(m.isConnected, isFalse);
+        cable.value = 41234;
+        async.flushMicrotasks();
+        expect(m.isConnected, isTrue);
+        expect(m.client!.port, 41234);
+        expect(host.prefs.containsKey('companion_paired_host'), isFalse);
+        cable.value = null;
+        async.flushMicrotasks();
+        expect(m.isConnected, isFalse);
+        expect(m.lastError, 'USB cable unplugged');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('plugging the cable in wakes a sync gone idle', () {
+      fakeAsync((async) {
+        final cable = ValueNotifier<int?>(null);
+        mac
+          ..host = '127.0.0.1'
+          ..port = 41234;
+        // The fake Mac wants its token; the real one trusts loopback
+        // (mai_an_mac/test/aoa_mux_test.dart).
+        host.prefs['companion_paired_token'] = 'tok';
+        final m = make(async, cable: cable)..start();
+        async.elapse(const Duration(minutes: 16));
+        expect(m.isAsleep, isTrue);
+        cable.value = 41234;
+        async.flushMicrotasks();
+        expect(m.isAsleep, isFalse);
+        expect(m.isConnected, isTrue);
         m.stop();
         async.flushTimers();
       });

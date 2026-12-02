@@ -1206,9 +1206,21 @@ async function copyText(t, msg) {
 }
 
 // ── Settings ──
+function usbStatus(s) {
+  const u = s.services.usb_link || {};
+  if (!s.services.phone) return ['', 'Needs the phone connection'];
+  if (!s.services.usb) return ['', 'Off: plugging the phone in only charges it'];
+  switch (u.state) {
+    case 'live': return ['on', 'Connected: ' + (u.phone || 'phone')];
+    case 'waiting': case 'switching': return ['busy', u.detail];
+    case 'nolib': case 'error': case 'noaoa': return ['', u.detail];
+    default: return ['on', 'Ready: plug the phone in'];
+  }
+}
 const SVCS = [
   ['phone', 'Phone connection', 'Lets the phone pair, sync, offload and fetch updates.', s => s.services.listening ? ['on', 'Listening on port ' + s.port] : ['', 'Off: the phone can\'t reach this Mac']],
   ['beacon', 'Discovery', 'Announces this Mac on the network every 2 s so the phone finds it.', s => !s.services.phone ? ['', 'Needs the phone connection'] : s.services.beacon_live ? ['on', 'Announcing'] : ['', 'Off: a phone that paired before still connects']],
+  ['usb', 'USB cable', 'Connects a phone plugged into this Mac: no Wi-Fi, no pairing, no USB debugging (Android accessory mode, as wired Android Auto).', usbStatus],
   ['offload', 'Analysis for the phone', 'Analyses tracks the phone offloads (ffmpeg).', s => s.services.offload ? (s.offload.active ? ['busy', 'Analysing now'] : ['on', 'Ready']) : ['', 'Off: the phone analyses on its own']],
   ['gentle', 'Low-power analysis', 'One track at a time instead of one per core: slower, cooler, quieter.', s => [s.services.gentle ? 'on' : '', 'Uses ' + s.services.workers + (s.services.workers === 1 ? ' core' : ' cores')]],
   ['awake', 'Keep the Mac awake during jobs', 'Stops sleep while tracks are analysed or sent.', s => s.services.awake_now ? ['busy', 'Holding the Mac awake now'] : [s.services.awake ? 'on' : '', s.services.awake ? 'Only while a job runs' : 'Off: the Mac may sleep mid-job']],
@@ -1230,7 +1242,7 @@ function renderSettings(s) {
     if (document.activeElement !== input) input.checked = v;
     const [cls, text] = status(s);
     const st = tile.querySelector('.s'); st.className = 's ' + cls; st.lastChild.textContent = text;
-    tile.classList.toggle('dis', (id === 'beacon' && !s.services.phone) || (id === 'gentle' && !s.services.offload));
+    tile.classList.toggle('dis', ((id === 'beacon' || id === 'usb') && !s.services.phone) || (id === 'gentle' && !s.services.offload));
   });
   fill('svcRight', badge(on + ' of ' + SVCS.length + ' on'));
   sw('notify', s.notify); sw('login', s.login_item);

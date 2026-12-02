@@ -300,8 +300,10 @@ class CompanionSyncManager extends ChangeNotifier {
     Future<String> Function()? deviceName,
     Stopwatch? clock,
     this.usbPort = defaultCompanionPort,
+    ValueListenable<int?>? cablePort,
     List<Duration>? liveBackoff,
   }) : _liveBackoff = liveBackoff,
+       _cablePort = cablePort,
        _newClient =
            clientFactory ??
            ((h, p, t, n) =>
@@ -314,6 +316,7 @@ class CompanionSyncManager extends ChangeNotifier {
        _clock = clock ?? (Stopwatch()..start()) {
     _enabled = host.pref('companion_sync_enabled') == true;
     _lastActivity = _clock.elapsed;
+    _cablePort?.addListener(_cableChanged);
   }
 
   static Future<String> _defaultDeviceName() => deviceName();
@@ -328,6 +331,11 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// Where `adb reverse` puts the Mac (tests move it off the real port).
   final int usbPort;
+
+  /// The USB cable link's loopback port while it is live (UsbCableLink:
+  /// Android Open Accessory, no USB debugging), else null.
+  final ValueListenable<int?>? _cablePort;
+  int? _cableWas;
 
   /// Companion v3's live link: a WebSocket to a Mac whose ping says `live`,
   /// held while the app is in the foreground or playing. The Mac pokes it
@@ -706,13 +714,43 @@ class CompanionSyncManager extends ChangeNotifier {
   /// 127.0.0.1 first: with `adb reverse tcp:8945 tcp:8945` the USB cable is
   /// the most reliable path and needs no pairing.
   List<(String, int)> _candidates() {
-    final out = [('127.0.0.1', usbPort)];
+    final out = [
+      if (_cablePort?.value case final p?) ('127.0.0.1', p),
+      ('127.0.0.1', usbPort),
+    ];
     final h = _pref('companion_paired_host', '')! as String;
     if (h.isNotEmpty) {
       final p = _prefPort();
       if (!out.contains((h, p))) out.add((h, p));
     }
     return out;
+  }
+
+  /// The cable was plugged in (the Mac answered over it) or pulled out.
+  /// Plugging in is a user act: it wakes a sleeping sync and connects at
+  /// once. Pulling out drops a session that ran over it, and the probe
+  /// loop falls back to Wi-Fi.
+  void _cableChanged() {
+    final p = _cablePort?.value, was = _cableWas;
+    _cableWas = p;
+    if (!_enabled) return;
+    if (p == null) {
+      final c = client;
+      if (isConnected &&
+          c != null &&
+          was != null &&
+          c.port == was &&
+          _loopback.contains(c.host)) {
+        _setDisconnected('USB cable unplugged');
+      }
+      return;
+    }
+    touch();
+    if (isAsleep) {
+      unawaited(start());
+    } else if (!isConnected) {
+      unawaited(probeOnce());
+    }
   }
 
   Future<void> probeOnce() async {
@@ -1557,6 +1595,7 @@ class CompanionSyncManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    _cablePort?.removeListener(_cableChanged);
     _gen++;
     _changeTimer?.cancel();
     unawaited(_libraryChanges?.cancel());

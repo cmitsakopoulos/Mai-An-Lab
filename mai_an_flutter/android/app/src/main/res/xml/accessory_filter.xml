@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Mac Companion's identity in the Android Open Accessory handshake
+     (mai_an_mac/src/usb_host.dart). Plugging into it offers to open Mai An;
+     "Always" makes the USB cable link connect by itself from then on. -->
+<resources>
+    <usb-accessory manufacturer="Mai An" model="Companion" version="1"/>
+</resources>

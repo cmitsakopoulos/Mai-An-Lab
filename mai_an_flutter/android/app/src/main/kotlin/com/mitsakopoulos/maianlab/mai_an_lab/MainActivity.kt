@@ -1,6 +1,8 @@
 package com.mitsakopoulos.maianlab.mai_an_lab
 
 import android.content.Context
+import android.content.Intent
+import android.os.Bundle
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
@@ -23,8 +25,27 @@ class MainActivity : AudioServiceActivity() {
         private var multicastLock: WifiManager.MulticastLock? = null
     }
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        UsbLink.onIntent(intent)
+    }
+
+    // singleTop: plugging in while the app is open lands here.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        UsbLink.onIntent(intent)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // The USB cable link to the Mac Companion (no USB debugging).
+        val usb = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mai_an/usb")
+        UsbLink.listener = { status -> usb.invokeMethod("status", status) }
+        usb.setMethodCallHandler { call, result ->
+            if (call.method == "status") result.success(UsbLink.status())
+            else result.notImplemented()
+        }
+        UsbLink.start(applicationContext)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mai_an/app")
         // Install results arrive on a receiver; Dart hears them here.
         AppUpdates.listener = { status, message, pkg ->
