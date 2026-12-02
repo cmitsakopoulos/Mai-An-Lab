@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../src/home.dart';
+import '../src/phone_away.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
 
@@ -223,6 +224,88 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 5200));
     expect(DateTime.now().difference(c.lastSeen).inSeconds, lessThan(6));
     await p.ws.close();
+  });
+
+  group('why the phone left (A7)', () {
+    test('a goodbye with a reason is kept, and cleared on return', () async {
+      final token = await pair();
+      final p = await Phone.connect(token);
+      await p.next();
+      await p.ws.close(1000, 'reachable-off:battery');
+      await until(() => srv.away.last != null);
+      expect(srv.away.last!['why'], 'reachable-off:battery');
+      expect(srv.away.last!['device'], 'Pixel 8');
+      expect(srv.away.last!['via'], '127.0.0.1');
+      final s = await srv.snapshot();
+      final a = s['away']! as Map;
+      expect(a['code'], 'off');
+      expect(a['title'], 'Stay reachable turned itself off');
+      expect('${a['detail']}', contains('battery ran low'));
+      // It survives a restart of the Mac.
+      expect(PhoneAway(srv.settings).last!['why'], 'reachable-off:battery');
+      final back = await Phone.connect(token);
+      await back.next();
+      expect(srv.away.last, isNull);
+      expect((await srv.snapshot())['away'], isNull);
+      await back.ws.close();
+    });
+
+    test('a link that drops without a goodbye was lost', () async {
+      final token = await pair();
+      // A WebSocket by hand, so it can vanish with no close frame.
+      final sock = await Socket.connect('127.0.0.1', srv.port);
+      sock.write(
+        'GET /api/v1/live HTTP/1.1\r\n'
+        'Host: 127.0.0.1\r\n'
+        'Upgrade: websocket\r\nConnection: Upgrade\r\n'
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
+        'Sec-WebSocket-Version: 13\r\n'
+        'Authorization: Bearer $token\r\n'
+        'X-Device-Name: Pixel%208\r\n\r\n',
+      );
+      final got = StringBuffer();
+      final sub = sock.listen((d) => got.write(latin1.decode(d)));
+      await until(() => got.toString().contains('\r\n\r\n'));
+      expect(got.toString(), startsWith('HTTP/1.1 101'));
+      await until(() => srv.live.up);
+      await sub.cancel();
+      sock.destroy();
+      await until(() => srv.away.last != null);
+      expect(srv.away.last!['why'], 'lost');
+      expect(srv.away.explain()!['code'], 'lost');
+    });
+
+    test('the words for each reason', () {
+      expect(
+        PhoneAway.describe('background').$2,
+        'Mai An is closed on the phone',
+      );
+      expect(PhoneAway.describe('idle').$1, 'off');
+      expect(
+        PhoneAway.describe('sync-off').$2,
+        contains('Companion Sync is off'),
+      );
+      expect(PhoneAway.describe('unpaired').$1, 'unpaired');
+      expect(
+        PhoneAway.describe('reachable-off:timer').$3,
+        contains('timer ran out'),
+      );
+      expect(
+        PhoneAway.describe('reachable-off:you').$2,
+        'Stay reachable was turned off on the phone',
+      );
+      expect(PhoneAway.describe('Bye').$1, 'closed');
+    });
+
+    test('a pairing reset forgets it', () async {
+      final token = await pair();
+      final p = await Phone.connect(token);
+      await p.next();
+      await p.ws.close(1000, 'background');
+      await until(() => srv.away.last != null);
+      srv.resetPairing();
+      expect(srv.away.last, isNull);
+    });
   });
 
   group('now playing', () {

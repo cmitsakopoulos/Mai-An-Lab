@@ -661,8 +661,8 @@ class CompanionSyncManager extends ChangeNotifier {
   void _sleep() {
     isAsleep = true;
     _stopListener();
-    _stopLive();
-    unawaited(remote?.stop());
+    _stopLive('idle');
+    _afterLive(() => isAsleep, () => remote?.stop());
     _gen++;
     isConnected = false;
     isSearching = false;
@@ -697,8 +697,8 @@ class CompanionSyncManager extends ChangeNotifier {
     isSearching = false;
     isConnected = false;
     _stopListener();
-    _stopLive();
-    unawaited(remote?.stop());
+    _stopLive('sync-off');
+    _afterLive(() => !_enabled, () => remote?.stop());
     _gen++;
     if (_pinPrompt case final p?) host.dismissPinPrompt(p);
     if (_transferPrompt case final t?) host.dismissTransferPrompt(t);
@@ -710,7 +710,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// loops idle themselves while in the background.
   void handleAppBackground() {
     _stopListener();
-    _syncLive();
+    _syncLive(why: 'background');
     _syncRemote();
   }
 
@@ -720,7 +720,18 @@ class CompanionSyncManager extends ChangeNotifier {
     final r = remote;
     if (r == null || _attending || r.port == null) return;
     if (viaRemote()) _setDisconnected('In the background');
-    unawaited(r.stop());
+    // After the live link's goodbye, which may run through the tunnel.
+    _afterLive(() => !_attending, r.stop);
+  }
+
+  /// Runs [then] once the live link's close has gone out (A7: it carries
+  /// the reason), if [still] holds by then.
+  void _afterLive(bool Function() still, Future<void>? Function() then) {
+    unawaited(
+      _liveClosing.then((_) async {
+        if (still()) await then();
+      }),
+    );
   }
 
   /// The player started or stopped: in the background that decides whether
@@ -730,7 +741,7 @@ class CompanionSyncManager extends ChangeNotifier {
       unawaited(start());
       return;
     }
-    _syncLive();
+    _syncLive(why: 'background');
     _syncRemote();
   }
 
@@ -778,7 +789,7 @@ class CompanionSyncManager extends ChangeNotifier {
         unawaited(probeOnce());
       }
     }
-    _syncLive();
+    _syncLive(why: 'reachable-off:${reachability?.offReason ?? ''}');
     _syncRemote();
   }
 
@@ -818,8 +829,10 @@ class CompanionSyncManager extends ChangeNotifier {
     await _savePref('companion_paired_name', '');
     if (h.isNotEmpty) _pinSnoozedUntil[h] = _clock.elapsed + _pinSnooze;
     _promptedTransferIds.clear();
+    _stopLive('unpaired');
     _setDisconnected();
-    unawaited(remote?.forget());
+    final r = remote;
+    if (r != null) _afterLive(() => true, r.forget);
     discoveredServer = null;
     notifyListeners();
     host.snack('Unpaired from Mac Companion.', icon: SyncIcon.linkOff);
@@ -850,6 +863,7 @@ class CompanionSyncManager extends ChangeNotifier {
       unawaited(_savePref('companion_paired_port', c.port));
     }
     unawaited(_savePref('companion_paired_name', name));
+    _markConnected();
     _stopListener();
     debugPrint('Connected to $name at ${c.host}:${c.port}');
     _offer(c, info);
@@ -881,6 +895,32 @@ class CompanionSyncManager extends ChangeNotifier {
   /// updates (link_protocol.dart), or null.
   String? get linkProblem => client?.linkBlocked;
 
+  /// When this phone was last connected to the Mac (any carrier), or null.
+  DateTime? get lastConnectedAt {
+    final v = _pref('companion_last_connected', 0);
+    return v is int && v > 0 ? DateTime.fromMillisecondsSinceEpoch(v) : null;
+  }
+
+  void _markConnected() => unawaited(
+    _savePref(
+      'companion_last_connected',
+      DateTime.now().millisecondsSinceEpoch,
+    ),
+  );
+
+  /// Away from home (A7): why the remote link doesn't reach the Mac, for
+  /// Companion & Sync. Null while connected, or with nothing to say.
+  String? get remoteTrouble {
+    final r = remote;
+    if (isConnected || !_enabled || isAsleep || !isPaired) return null;
+    if (r == null || !r.available) return null;
+    if (!r.enrolled) {
+      return 'Away from home this phone reaches the Mac once it has '
+          'connected at home or over the cable, or scanned its QR code.';
+    }
+    return r.trouble;
+  }
+
   void _setDisconnected([String reason = '']) {
     final was = isConnected;
     isConnected = false;
@@ -891,6 +931,7 @@ class CompanionSyncManager extends ChangeNotifier {
     _misses = 0;
     if (isSearching) _startListener();
     if (was) {
+      _markConnected();
       final why = reason.isEmpty ? 'disconnected' : reason;
       debugPrint('Companion link down: $why');
     }
@@ -956,6 +997,8 @@ class CompanionSyncManager extends ChangeNotifier {
     final rp = await remote?.ensureRunning();
     if (rp != null && !isConnected && _attending) {
       await handleDiscoveredServer({'ip': '127.0.0.1', 'port': rp});
+      // Still nothing: is it the relay? (A7, shown in Companion & Sync.)
+      if (!isConnected) unawaited(remote?.maybeCheckRelay());
     }
   }
 
@@ -1389,11 +1432,12 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The last heartbeat found the link protocols mismatched.
   bool _linkWasBlocked = false;
 
-  /// Open or close the link to match [_liveWanted].
-  void _syncLive() {
+  /// Open or close the link to match [_liveWanted]; [why] tells the Mac
+  /// why it closes (see [LiveLink.stop]).
+  void _syncLive({String why = 'Bye'}) {
     final c = client;
     if (!_liveWanted || c == null || c.linkBlocked != null) {
-      _stopLive();
+      _stopLive(why);
       return;
     }
     final headers = c.headers();
@@ -1412,7 +1456,10 @@ class CompanionSyncManager extends ChangeNotifier {
     )..start();
   }
 
-  void _stopLive() {
+  /// The last live link's close, until it has gone out.
+  Future<void> _liveClosing = Future.value();
+
+  void _stopLive([String why = 'Bye']) {
     final l = _live;
     _live = null;
     _liveKey = null;
@@ -1421,7 +1468,7 @@ class CompanionSyncManager extends ChangeNotifier {
     _pokes.clear();
     _nowShare?.detach();
     _queueShare?.detach();
-    if (l != null) unawaited(l.stop());
+    if (l != null) _liveClosing = l.stop(why).catchError((_) {});
   }
 
   void _onLiveState(bool up, {required bool reconnected}) {

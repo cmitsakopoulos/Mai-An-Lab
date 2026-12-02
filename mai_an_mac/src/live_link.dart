@@ -13,6 +13,9 @@ import 'dart:io';
 ///                p2p {relay} (the remote link moves to this relay now)
 ///   phone → Mac: hello {v, device}, now {...}, queue {...}, ack {id, ok},
 ///                ping
+/// A phone that lets go on purpose closes with 1000 and says why
+/// (`background`, `idle`, `sync-off`, `unpaired`, `reachable-off:<why>`):
+/// see phone_away.dart.
 class LiveLink {
   LiveLink({
     this.onChange,
@@ -54,9 +57,11 @@ class LiveLink {
   bool get up => _peers.isNotEmpty;
 
   /// Upgrade [req] (already authorized) to the link for [device]. A second
-  /// socket from the same phone replaces the first.
-  Future<void> accept(HttpRequest req, String device) async {
-    final ip = req.connectionInfo?.remoteAddress.address ?? '';
+  /// socket from the same phone replaces the first. [via] says where it
+  /// came from as the page shows it (`remote` for the tunnel); the
+  /// socket's address by default.
+  Future<void> accept(HttpRequest req, String device, {String? via}) async {
+    final ip = via ?? req.connectionInfo?.remoteAddress.address ?? '';
     final ws = await WebSocketTransformer.upgrade(req);
     ws.pingInterval = pingInterval;
     final peer = LivePeer._(device, ip, ws);
@@ -105,12 +110,17 @@ class LiveLink {
   void _gone(LivePeer peer) {
     if (!identical(_peers[peer.device], peer)) return; // replaced
     _peers.remove(peer.device);
-    log?.call('Live link down with ${peer.device}');
+    final why = peer.closeCode == 1000 ? peer.closeReason ?? '' : 'lost';
+    log?.call(
+      'Live link down with ${peer.device}${why.isEmpty ? '' : ' ($why)'}',
+    );
     onDown?.call(peer);
     onChange?.call();
   }
 
   /// A phone's socket closed (not replaced): what it shared is stale.
+  /// [LivePeer.closeCode] and [LivePeer.closeReason] say why: the phone
+  /// closes with 1000 and its reason (A7); no code means it was lost.
   void Function(LivePeer peer)? onDown;
 
   final _acks = <String, Completer<Map<String, Object?>>>{};
@@ -175,6 +185,10 @@ class LivePeer {
   final DateTime since;
   DateTime? lastFrame;
   int version = 0;
+
+  /// The close frame, once the socket has closed.
+  int? get closeCode => _ws.closeCode;
+  String? get closeReason => _ws.closeReason;
 
   void send(Map<String, Object?> frame) {
     if (_ws.readyState != WebSocket.open) return;

@@ -434,6 +434,28 @@ conversational, and the phone's screen may stay the better place for it.
   - Not done: auth on the relay (iroh-relay's access control); the phone
     shows no relay setting of its own, only what the Mac uses.
 
+- **A7 built, awaiting the Pixel check.**
+  - The phone closes its live link with a reason (WebSocket close 1000):
+    `background`, `reachable-off:<timer|battery|saver|android|you>`,
+    `idle`, `sync-off`, `unpaired`. It waits (≤1 s) for that close to go
+    out before stopping the tunnel it may run through. No close frame
+    means `lost`. No change to maian_p2p.
+  - Mac (`PhoneAway`, settings `phone_away`, kept across restarts,
+    cleared when the live link comes back): Overview says why and since
+    when, the sidebar and Settings say it in short. While the paired
+    phone is away, `P2pHost` checks the relay it would come through
+    (`/ping` of the own relay or the home relay; no home relay after
+    30 s means none reachable) once a minute while a page is open.
+    "Waiting for the phone": tracks (and size), playlist edits, the app
+    update. A tunnel client shows as "Remote · direct · 4 ms".
+  - Phone (Companion & Sync, under the status line): why the tunnel
+    doesn't reach the Mac (refused: pair again; the relay check failed;
+    no answer), "Last connected …" (`companion_last_connected`), and
+    problem reports waiting. Not set up yet: says to connect at home
+    once.
+  - Not done: the phone can't know what the Mac holds for it while
+    apart (it learns at the next connection).
+
 ## Decisions (2026-12-02)
 
 - **D1 Relays:** both are supported. The default is n0's public relays, and a

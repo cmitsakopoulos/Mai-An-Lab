@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -53,8 +54,12 @@ class RemoteLink extends ChangeNotifier {
     required Object? Function(String) pref,
     required Future<void> Function(String, Object?) savePref,
     this.vault,
+    Future<void> Function(String url)? relayProbe,
+    DateTime Function()? clock,
   }) : _pref = pref,
-       _savePref = savePref;
+       _savePref = savePref,
+       _relayProbe = relayProbe ?? probeRelay,
+       _now = clock ?? DateTime.now;
 
   /// Where the key is sealed; null keeps it as plain prefs (tests, desktop).
   final SecretVault? vault;
@@ -69,6 +74,22 @@ class RemoteLink extends ChangeNotifier {
   P2pTunnel? _tunnel;
   Future<P2pTunnel?>? _starting;
   String? lastError;
+
+  final Future<void> Function(String url) _relayProbe;
+  final DateTime Function() _now;
+  DateTime? _since;
+
+  /// The last relay check (A7): `{ok, url, at, error}`, or null.
+  Map<String, Object?>? relayCheck;
+  bool _checking = false;
+
+  /// While the tunnel can't reach the Mac, the relay is checked this
+  /// often, the first time after [relayCheckAfter].
+  static const relayCheckEvery = Duration(minutes: 1);
+  static const relayCheckAfter = Duration(seconds: 15);
+
+  /// n0's relays: how long without a home relay counts as none reachable.
+  static const homeRelayGrace = Duration(seconds: 30);
 
   bool get available => lib != null;
 
@@ -267,6 +288,8 @@ class RemoteLink extends ChangeNotifier {
         'relay': ?relay,
       });
       _tunnel = t;
+      _since = _now();
+      relayCheck = null;
       lastError = null;
       notifyListeners();
       return t;
@@ -277,10 +300,99 @@ class RemoteLink extends ChangeNotifier {
     }
   }
 
+  /// Why the tunnel doesn't reach the Mac (A7), for Companion & Sync; null
+  /// while it's connected, not running, or still trying for the first time.
+  String? get trouble {
+    if (_tunnel == null) return null;
+    final s = status();
+    if (s['connected'] == true) return null;
+    final err = '${s['last_error'] ?? ''}';
+    if (err.contains('not paired')) {
+      return "The Mac doesn't know this phone any more. Connect at home or "
+          'over the cable, or scan its QR code, to pair again.';
+    }
+    final c = relayCheck;
+    if (c != null && c['ok'] == false) return '${c['error']}';
+    if (err.isEmpty) return null;
+    return "The Mac doesn't answer. It may be asleep or offline, or Mai An "
+        "Companion isn't running on it.";
+  }
+
+  /// Checks the relay the tunnel goes through, at most every
+  /// [relayCheckEvery], while it can't reach the Mac. The probe loop calls
+  /// it.
+  Future<void> maybeCheckRelay() async {
+    final since = _since;
+    if (_tunnel == null || since == null || _checking) return;
+    final s = status();
+    final now = _now();
+    if (s['connected'] == true) {
+      relayCheck = null;
+      return;
+    }
+    if (now.difference(since) < relayCheckAfter) return;
+    final last = relayCheck?['at'];
+    if (last is int &&
+        now.difference(DateTime.fromMillisecondsSinceEpoch(last)) <
+            relayCheckEvery) {
+      return;
+    }
+    final home = s['home_relay'];
+    final url =
+        relay ??
+        (home is String && home.isNotEmpty
+            ? home.replaceFirst(RegExp(r'/+$'), '')
+            : null);
+    Map<String, Object?> r;
+    if (url == null) {
+      if (now.difference(since) < homeRelayGrace) return;
+      r = {
+        'ok': false,
+        'error': "This phone can't reach n0's relays. Is it online?",
+      };
+    } else {
+      _checking = true;
+      try {
+        await _relayProbe(url);
+        r = {'ok': true, 'url': url};
+      } catch (e) {
+        r = {
+          'ok': false,
+          'url': url,
+          'error':
+              "The relay at $url doesn't answer, so the Mac can't be reached "
+              'from away. Wi-Fi at home and the cable still work.',
+        };
+        debugPrint('Remote link: relay check failed: $e');
+      } finally {
+        _checking = false;
+      }
+    }
+    final changed = relayCheck?['ok'] != r['ok'];
+    relayCheck = {...r, 'at': _now().millisecondsSinceEpoch};
+    if (changed) notifyListeners();
+  }
+
+  /// Whether an iroh-relay answers at [url] (its `/ping`). Throws when not.
+  static Future<void> probeRelay(String url) async {
+    const t = Duration(seconds: 8);
+    final c = HttpClient()..connectionTimeout = t;
+    try {
+      final req = await c.getUrl(Uri.parse('$url/ping')).timeout(t);
+      final res = await req.close().timeout(t);
+      await res.drain<void>().catchError((_) {});
+      if (res.statusCode != 200) throw HttpException('${res.statusCode}');
+    } finally {
+      c.close(force: true);
+    }
+  }
+
   /// Ends the tunnel: the phone stops being reachable from afar.
   Future<void> stop() async {
     final t = _tunnel;
     _tunnel = null;
+    _since = null;
+    relayCheck = null;
     if (t == null) return;
     await t.stop();
     notifyListeners();

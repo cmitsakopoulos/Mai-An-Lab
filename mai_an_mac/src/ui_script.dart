@@ -228,7 +228,32 @@ window.addEventListener('scroll', e => { if (menuOpen && !menuOpen.pop.contains(
 // ── state ──
 let S = null, live = null;
 function liveClient(s) { return s.clients.find(c => c.ago < 45) || null; }
-function viaOf(c) { return (c.ip === '127.0.0.1' || c.ip === '::1') ? 'USB cable' : 'Wi-Fi · ' + c.ip; }
+function viaOf(c) {
+  if (c.ip === 'remote') { const r = S && S.remote; return 'Remote · ' + (r && r.path ? r.path : 'connecting'); }
+  return (c.ip === '127.0.0.1' || c.ip === '::1') ? 'USB cable' : 'Wi-Fi · ' + c.ip;
+}
+// A7: why the phone isn't here, and what waits for it.
+const hhmm = t => Date.now() - t < 20 * 3600e3 ? new Date(t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : when(t);
+function relayTrouble(s) { const r = s.remote, c = r && r.relay_check; return r && r.phone && c && c.ok === false ? c : null; }
+function waitingFor(s) {
+  const out = [], n = s.pending.length, e = s.library.pending;
+  if (n) { const b = s.pending.reduce((a, t) => a + (t.size || 0), 0); out.push(n + (n === 1 ? ' track' : ' tracks') + (b ? ' (' + size(b) + ')' : '')); }
+  if (e) out.push(e + (e === 1 ? ' playlist edit' : ' playlist edits'));
+  const u = s.update.current, st = s.update.phone && s.update.phone.state, c = s.clients[0];
+  if (u && st !== 'installed' && !(c && c.app_version === u.version_name + '+' + u.version_code)) out.push('Mai An ' + u.version_name);
+  return out;
+}
+function awaySince(a) { return (a.code === 'lost' ? 'Last heard from at ' : 'Since ') + hhmm(a.at) + (a.via === 'remote' ? ', away from home' : ''); }
+function awayInfo(s) {
+  const a = s.away, rt = relayTrouble(s), w = waitingFor(s);
+  if (!a && !rt && !w.length) return null;
+  return [
+    a ? el('div', {class: 'lede'}, el('b', {}, a.title + '.'), a.detail ? ' ' + a.detail : '') : el('div', {class: 'lede'}, 'Open Mai An on the phone with Companion Sync on: it finds this Mac by itself.'),
+    a ? el('div', {class: 'small mute'}, awaySince(a)) : null,
+    rt ? notice('warn', 'alert', rt.url ? 'The relay at ' + rt.url + ' doesn\'t answer, so the phone can\'t reach this Mac from away. Wi-Fi at home and the cable still work.' : rt.error) : null,
+    w.length ? el('div', {class: 'small', style: 'margin-top:8px'}, el('b', {}, 'Waiting for the phone: '), w.join(' · ')) : null,
+  ];
+}
 const H_ = () => (S && S.health && S.health.latest) || null;
 // v3: the phone holds a live link, so what waits reaches it at once.
 const linked = s => !!(live && s.live && s.live.up && (s.live.devices || []).includes(live.name));
@@ -254,7 +279,7 @@ function renderSide(s) {
   const bat = live && h && h.battery && h.battery.level != null ? ' · ' + h.battery.level + '%' + (h.battery.charging ? ' ⚡' : '') : '';
   // v3: the phone holds a live link (instant transfers and edits).
   $('who').title = linked(s) ? 'Live: what you send reaches the phone at once' : 'The phone';
-  $('whoSub').textContent = live ? (linked(s) ? 'Live · ' : '') + viaOf(live) + bat : (s.last_client ? 'Last seen: ' + s.last_client : 'Waiting to pair');
+  $('whoSub').textContent = live ? (linked(s) ? 'Live · ' : '') + viaOf(live) + bat : (s.away ? s.away.title : s.last_client ? 'Last seen: ' + s.last_client : 'Waiting to pair');
   $('ver').textContent = 'v' + s.version;
   const set = (id, text, cls) => { const e = $(id); e.textContent = text || ''; e.className = 'count' + (cls ? ' ' + cls : ''); };
   const moving = s.pending.length + (s.prep ? s.prep.total - s.prep.done : 0) + (s.incoming ? 1 : 0);
@@ -300,11 +325,13 @@ function renderHome(s) {
         el('div', {class: 'chips'}, chips)),
       el('div', {class: 'btns'}, btn('Send music', () => go('transfers'), 'primary', 'send'), btn('Library', () => go('library'), '', 'search'))));
   } else {
+    const why = s.last_client ? awayInfo(s) : null;
     hero.replaceChildren(el('div', {class: 'row', style: 'gap:18px;align-items:flex-start;flex-wrap:wrap'},
       el('div', {class: 'phone off'}, icon('phone')),
       el('div', {class: 'grow'},
         el('h2', {}, s.last_client ? s.last_client + ' isn\'t connected' : 'Pair your phone'),
-        el('div', {class: 'lede'}, s.last_client ? 'Open Mai An on the phone with Companion Sync on: it finds this Mac by itself. A new phone pairs with this PIN:' : 'On the phone: Settings → Companion & Sync → Find Mac, then enter'),
+        why || el('div', {class: 'lede'}, s.last_client ? 'Open Mai An on the phone with Companion Sync on: it finds this Mac by itself. A new phone pairs with this PIN:' : 'On the phone: Settings → Companion & Sync → Find Mac, then enter'),
+        why ? el('div', {class: 'small mute', style: 'margin-top:12px'}, 'A new phone pairs with this PIN:') : null,
         el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
         el('div', {class: 'small mute'}, 'Or by hand: ', el('span', {class: 'mono'}, s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network')),
         qrPair(s)),
@@ -1265,7 +1292,7 @@ function renderSettings(s) {
   fill('pairRight', !s.services.phone ? badge('Off', 'warn') : linked(s) ? badge('Live', 'ok') : live ? badge('Connected', 'ok') : null);
   fill('pairCard', el('div', {class: 'small mute'}, 'A new phone pairs with this PIN (Settings → Companion & Sync → Find Mac):'),
     el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
-    el('dl', {class: 'kv', style: 'margin:10px 0 14px'}, el('dt', {}, 'Address'), el('dd', {class: 'mono'}, addr), el('dt', {}, 'Phone'), el('dd', {}, live ? live.name + ' · ' + viaOf(live) : s.last_client ? s.last_client + ' (last seen)' : '—')),
+    el('dl', {class: 'kv', style: 'margin:10px 0 14px'}, el('dt', {}, 'Address'), el('dd', {class: 'mono'}, addr), el('dt', {}, 'Phone'), el('dd', {}, live ? live.name + ' · ' + viaOf(live) : s.last_client ? s.last_client + (s.away ? ' · ' + s.away.title.toLowerCase() : ' (last seen)') : '—')),
     el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), '', 'undo')), qrPair(s));
   renderRemote(s);
   fill('dangerCard', el('div', {class: 'opt', style: 'border-top:0;padding-top:0'},
@@ -1284,17 +1311,17 @@ function renderRemote(s) {
   }
   fill('remoteRight', r.connected ? badge('Connected' + (r.path ? ' · ' + r.path : ''), 'ok') : r.phone ? badge('Phone paired') : badge('No phone yet'));
   if (!relayUi || !card.contains(relayUi.root)) {
-    const using = el('dd', {class: 'ell'}), home = el('dd', {class: 'mono ell'});
+    const using = el('dd', {class: 'ell'}), home = el('dd', {class: 'mono ell'}), phone = el('dd', {}), check = el('dd', {}), checkT = el('dt', {}, 'Relay check');
     const input = el('input', {type: 'text', placeholder: 'https://relay.example.com', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Relay address', style: 'flex:1;min-width:220px'});
     const save = btn('Use this relay', () => setRelay(input.value.trim()), 'ghost');
     const back = btn('Back to n0\'s relays', () => setRelay(''), 'ghost');
     input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } });
     const root = el('div', {},
       el('div', {class: 'small mute'}, 'When the phone and this Mac can\'t reach each other directly, the link goes through a relay. The link is end-to-end encrypted: the relay\'s operator sees which two devices talk and when, never what they say. n0\'s public relays are the default; run your own iroh-relay to keep even that to yourself.'),
-      el('dl', {class: 'kv', style: 'margin:12px 0'}, el('dt', {}, 'Relay'), using, el('dt', {}, 'Connected to'), home),
+      el('dl', {class: 'kv', style: 'margin:12px 0'}, el('dt', {}, 'Phone'), phone, el('dt', {}, 'Relay'), using, el('dt', {}, 'Connected to'), home, checkT, check),
       el('div', {class: 'btns', style: 'flex-wrap:wrap'}, input, save, back),
       el('div', {class: 'small mute', style: 'margin-top:8px'}, 'A phone connected now is told before the Mac moves. A phone that\'s away and not connected learns the new relay only at its next connection at home or over the cable, or from a new QR code.'));
-    relayUi = {root, using, home, input, save, back};
+    relayUi = {root, using, home, phone, check, checkT, input, save, back};
     card.replaceChildren(root);
   }
   const u = relayUi;
@@ -1302,6 +1329,11 @@ function renderRemote(s) {
   u.using.className = r.relay ? 'mono ell' : 'ell';
   u.home.textContent = r.home_relay ? r.home_relay.replace(/\/$/, '') : r.running ? 'connecting…' : 'not running (no phone paired)';
   u.back.hidden = !r.relay;
+  u.phone.textContent = r.connected ? 'Connected · ' + (r.path || 'connecting') : !r.phone ? 'None set up yet: it sets itself up the first time the phone connects at home or over the cable' : live ? 'Connected at home (' + viaOf(live) + ')' : s.away ? s.away.title + ' · ' + awaySince(s.away).toLowerCase() : 'Not connected';
+  const c = r.relay_check;
+  u.check.textContent = !c ? '' : (c.ok ? 'The relay answers' : c.error || 'The relay doesn\'t answer') + ' · checked ' + hhmm(c.at);
+  u.check.style.color = c && !c.ok ? 'var(--bad)' : '';
+  u.check.hidden = u.checkT.hidden = !c;
 }
 async function setRelay(url) {
   const r = S && S.remote, u = relayUi;

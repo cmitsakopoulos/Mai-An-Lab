@@ -72,6 +72,29 @@ class P2pHost {
   /// Wrong secrets before the code is withdrawn.
   static const maxPairingFailures = 5;
 
+  /// While the paired phone isn't connected, the relay it would come
+  /// through is checked this often (only while someone looks: [toJson]).
+  static const relayCheckEvery = Duration(minutes: 1);
+
+  /// n0's relays: how long after the start a missing home relay counts as
+  /// none reachable.
+  static const homeRelayGrace = Duration(seconds: 30);
+
+  /// The last relay check (A7): `{ok, url, at, error}`, or null.
+  Map<String, Object?>? _relayCheck;
+  DateTime? _tunnelSince;
+  bool _checking = false;
+
+  /// Stands in for [probeRelay] in tests.
+  Future<void> Function(String url)? debugProbe;
+
+  /// Tests: make the last relay check [by] older, so the next is due.
+  void debugAge(Duration by) {
+    final c = _relayCheck, at = c?['at'];
+    if (c == null || at is! int) return;
+    _relayCheck = {...c, 'at': at - by.inMilliseconds};
+  }
+
   bool get available => _lib != null;
   String? get id => settings.get('p2p_id') as String?;
   String? get phone => settings.get('p2p_phone') as String?;
@@ -385,6 +408,8 @@ class P2pHost {
           'relay': ?relay,
           ...gate,
         });
+        _tunnelSince = DateTime.now();
+        _relayCheck = null;
       }
       _error = null;
     } on P2pError catch (e) {
@@ -404,6 +429,66 @@ class P2pHost {
 
   Map<String, Object?> status() => _tunnel?.status() ?? const {};
 
+  /// Whether the relay the phone would come through answers (A7), checked
+  /// at most every [relayCheckEvery] while the paired phone isn't
+  /// connected. Gives the last result: `{ok, url, at, error}`, or null.
+  Map<String, Object?>? checkRelay(Map<String, Object?> s, {DateTime? now}) {
+    final t = now ?? DateTime.now();
+    if (phone == null || _tunnel == null || s['connected'] == true) {
+      _relayCheck = null;
+      return null;
+    }
+    final last = _relayCheck?['at'];
+    final due =
+        last is! int ||
+        t.difference(DateTime.fromMillisecondsSinceEpoch(last)) >=
+            relayCheckEvery;
+    if (_checking || !due) return _relayCheck;
+    final home = s['home_relay'];
+    final url =
+        relay ??
+        (home is String && home.isNotEmpty
+            ? home.replaceFirst(RegExp(r'/+$'), '')
+            : null);
+    if (url == null) {
+      final since = _tunnelSince;
+      if (since != null && t.difference(since) >= homeRelayGrace) {
+        _relayCheck = {
+          'ok': false,
+          'url': null,
+          'at': t.millisecondsSinceEpoch,
+          'error':
+              "This Mac isn't connected to any of n0's relays. Is it "
+              'online?',
+        };
+      }
+      return _relayCheck;
+    }
+    _checking = true;
+    final probe = debugProbe ?? probeRelay;
+    unawaited(
+      probe(url)
+          .then<Map<String, Object?>>(
+            (_) => {'ok': true, 'url': url},
+            onError: (Object e) => {
+              'ok': false,
+              'url': url,
+              'error': e is StateError ? e.message : '$e',
+            },
+          )
+          .then((r) {
+            _checking = false;
+            final was = _relayCheck?['ok'];
+            _relayCheck = {...r, 'at': DateTime.now().millisecondsSinceEpoch};
+            if (was != r['ok'] && r['ok'] == false) {
+              log?.call('Remote access: ${r['error']}');
+            }
+            onChange?.call();
+          }),
+    );
+    return _relayCheck;
+  }
+
   Map<String, Object?> toJson() {
     final s = status();
     return {
@@ -417,6 +502,7 @@ class P2pHost {
       'connected': s['connected'] == true,
       'path': p2pPathLabel(s),
       'error': _error ?? s['last_error'],
+      'relay_check': checkRelay(s),
       'bytes_up': s['bytes_up'],
       'bytes_down': s['bytes_down'],
     };

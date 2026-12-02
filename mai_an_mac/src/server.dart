@@ -13,6 +13,7 @@ import 'library_link.dart';
 import 'live_link.dart';
 import 'mac.dart';
 import 'p2p_host.dart';
+import 'phone_away.dart';
 import 'multipart.dart';
 import 'net.dart';
 import 'reports.dart';
@@ -159,8 +160,15 @@ class CompanionServer {
     reports = ProblemReports(home, settings);
     health = PhoneHealth(home);
     library = LibraryLink(home)..onQueued = () => live.poke('library');
+    away = PhoneAway(settings);
     live = LiveLink(onChange: _changed, log: _note, onFrame: _liveFrame)
       ..onDown = (p) {
+        away.left(
+          p.device,
+          p.ip,
+          code: p.closeCode,
+          reason: p.closeReason,
+        );
         if (nowPlaying?['device'] == p.device) nowPlaying = null;
         if (nowQueue?['device'] == p.device) nowQueue = null;
         nowCan = const [];
@@ -453,6 +461,9 @@ class CompanionServer {
   late final Pool pool;
   late final AppUpdates updates;
   late final AppBuilder builder;
+
+  /// Why the phone isn't here (A7): what it said when it let go.
+  late final PhoneAway away;
   final _prepPool = Pool(3);
 
   /// The last lines logged, for the control page's Activity list.
@@ -715,6 +726,7 @@ class CompanionServer {
     token = _newToken();
     settings.set('token', token);
     settings.set('last_client', null);
+    away.back();
     clients.clear();
     unawaited(remote.forget());
     // The sockets were opened with the old token.
@@ -1081,7 +1093,8 @@ class CompanionServer {
     }
     final who = _deviceOf(req);
     _seen(who, _from(req), req);
-    await live.accept(req, who);
+    away.back();
+    await live.accept(req, who, via: _from(req));
   }
 
   Future<void> _pair(HttpRequest req) async {
@@ -2022,6 +2035,7 @@ class CompanionServer {
       'receive_dir': receiveDir,
       'quality': settings.quality,
       'last_client': settings.lastClient,
+      'away': away.explain(),
       'clients': [
         for (final c in cl)
           {

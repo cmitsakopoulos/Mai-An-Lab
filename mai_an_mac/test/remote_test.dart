@@ -354,5 +354,37 @@ void main() {
       skip: File(bin).existsSync() ? null : 'needs iroh-relay ($bin)',
       timeout: const Timeout(Duration(seconds: 90)),
     );
+
+    test(
+      'a relay that goes down is noticed while the phone is away (A7)',
+      () async {
+        await srv.remote.setRelay(url);
+        final phone = p2p.keygen();
+        await srv.remote.enroll(phone['id']! as String);
+        Map<String, Object?>? check() =>
+            srv.remote.toJson()['relay_check'] as Map<String, Object?>?;
+        check();
+        for (var i = 0; i < 100 && check() == null; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(check(), containsPair('ok', true));
+        expect(check(), containsPair('url', url));
+
+        relay!.kill();
+        await relay!.exitCode;
+        relay = null;
+        // Not again within the minute; then it finds the relay gone.
+        expect(check(), containsPair('ok', true));
+        srv.remote.debugAge(P2pHost.relayCheckEvery);
+        check();
+        for (var i = 0; i < 200 && check()?['ok'] != false; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(check(), containsPair('ok', false));
+        expect('${check()!['error']}', contains('No relay answers at $url'));
+      },
+      skip: File(bin).existsSync() ? null : 'needs iroh-relay ($bin)',
+      timeout: const Timeout(Duration(seconds: 60)),
+    );
   });
 }

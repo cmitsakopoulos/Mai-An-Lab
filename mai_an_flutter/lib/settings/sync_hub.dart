@@ -87,6 +87,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   void initState() {
     super.initState();
     m.addListener(_changed);
+    m.remote?.addListener(_changed);
     final o = _offload;
     o?.addListener(_offloadChanged);
     _offloadEnds = o?.finished.listen(_offloadEnded);
@@ -98,6 +99,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   @override
   void dispose() {
     m.removeListener(_changed);
+    m.remote?.removeListener(_changed);
     m.offload?.removeListener(_offloadChanged);
     unawaited(_offloadEnds?.cancel());
     _ip.dispose();
@@ -487,6 +489,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             ],
           ),
         ),
+        ?_awayTile(),
         SettingsTile(
           leading: const SettingsIcon(Icons.radar_rounded),
           title: findLabel,
@@ -816,6 +819,36 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         ?problems,
       ],
     );
+  }
+
+  /// While the Mac can't be reached (A7): why, when it last was, and what
+  /// waits for it.
+  Widget? _awayTile() {
+    if (m.isConnected || !m.enabled || m.isAsleep || !m.isPaired) return null;
+    final lines = <String>[
+      ?m.remoteTrouble,
+      if (m.lastConnectedAt case final t?) 'Last connected ${_when(t)}',
+      if (m.reporter?.pending.length case final n? when n > 0)
+        'Waiting for the Mac: $n problem ${n == 1 ? 'report' : 'reports'}',
+    ];
+    if (lines.isEmpty) return null;
+    return SettingsCustomTile(
+      key: const ValueKey('sync-away'),
+      child: Padding(
+        padding: const EdgeInsets.only(left: 20),
+        child: Text(lines.join('\n'), style: SettingsStyle.subtitle),
+      ),
+    );
+  }
+
+  String _when(DateTime t) {
+    final now = DateTime.now();
+    final time = TimeOfDay.fromDateTime(t).format(context);
+    if (t.year == now.year && t.month == now.month && t.day == now.day) {
+      return 'at $time';
+    }
+    final day = MaterialLocalizations.of(context).formatShortMonthDay(t);
+    return 'on $day, $time';
   }
 
   /// Stay reachable (A4): the same switch as the Quick Settings tile.

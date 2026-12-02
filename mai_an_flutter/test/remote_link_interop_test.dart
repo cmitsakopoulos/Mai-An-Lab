@@ -207,4 +207,41 @@ void main() {
     skip: skip,
     timeout: const Timeout(Duration(minutes: 3)),
   );
+
+  test(
+    'a relay that does not answer: the phone says so (A7)',
+    () async {
+      final prefs = <String, Object?>{};
+      var now = DateTime.now();
+      final lib = P2pLib.open([_lib])!;
+      final mac = lib.keygen();
+      final remote = RemoteLink(
+        lib: lib,
+        pref: (k) => prefs[k],
+        savePref: (k, v) async => prefs[k] = v,
+        clock: () => now,
+      );
+      prefs['companion_p2p_mac'] = mac['id'];
+      prefs['companion_p2p_relay'] = 'http://127.0.0.1:9';
+      try {
+        expect(await remote.ensureRunning(), isNotNull);
+        await remote.maybeCheckRelay();
+        expect(remote.relayCheck, isNull, reason: 'too early to tell');
+        now = now.add(RemoteLink.relayCheckAfter);
+        await remote.maybeCheckRelay();
+        expect(remote.relayCheck, containsPair('ok', false));
+        expect(
+          remote.trouble,
+          contains("The relay at http://127.0.0.1:9 doesn't answer"),
+        );
+        await remote.stop();
+        expect(remote.trouble, isNull);
+        expect(remote.relayCheck, isNull);
+      } finally {
+        await remote.stop();
+      }
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
 }

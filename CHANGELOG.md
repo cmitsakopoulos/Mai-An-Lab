@@ -54,6 +54,20 @@ engine, which ship together under one version. The format follows
   connected then. With your own relay set, neither side uses n0's
   services at all.
 
+- **Why the phone isn't connected** (in progress, on `remote/phase-a`).
+  When the phone lets go of the link, it tells the Mac why: Mai An was
+  closed, Stay reachable turned itself off (timer, low battery, Battery
+  Saver), Companion Sync went idle or was turned off, or the phone
+  unpaired. The Mac's Overview shows that and since when; a phone that
+  vanished without a word shows as lost. While the phone is away, the Mac
+  checks its relay once a minute and says when it doesn't answer, and it
+  lists what's waiting for the phone (tracks with their size, playlist
+  edits, an app update). In Companion & Sync, the phone says why it
+  can't reach the Mac (no answer, the relay down, no longer paired), when
+  it was last connected, and what waits to be sent. A phone connected
+  from away now shows as "Remote · direct · 12 ms" on the Mac instead of
+  a Wi-Fi address.
+
 - **Version check between the phone and the Mac.** Each side now tells the
   other which link protocol it speaks. If one is too old for the other,
   they stay paired and the Mac can still send the phone its update, but
