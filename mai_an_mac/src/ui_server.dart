@@ -79,6 +79,13 @@ class UiServer {
             return _send(req, 200, 'text/css; charset=utf-8', uiCss);
           case '/app.js':
             return _send(req, 200, 'text/javascript; charset=utf-8', uiJs);
+          case final p when uiModules.containsKey(p):
+            return _send(
+              req,
+              200,
+              'text/javascript; charset=utf-8',
+              uiModules[p]!,
+            );
           case '/api/health/history':
             final days =
                 int.tryParse(req.uri.queryParameters['days'] ?? '') ?? 30;

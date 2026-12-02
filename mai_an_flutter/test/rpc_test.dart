@@ -170,10 +170,10 @@ class _FakeQueue extends ChangeNotifier implements RemoteQueue {
 
 void main() {
   group('RpcRegistry', () {
-    test('advertises core methods and notifies on dynamic changes', () {
+    test('advertises core methods and notifies on dynamic changes', () async {
       final changes = <Map<String, int>>[];
       final rpc = RpcRegistry(onMethodsChanged: changes.add);
-      expect(rpc.can, {'audit.list': 1, 'rpc.methods': 1});
+      expect(rpc.can, {'audit.list': 1, 'rpc.methods': 1, 'ui.confirms': 1});
 
       rpc.register(
         RpcMethod(name: 'demo.ping', version: 2, handler: (_, _) => 'pong'),
@@ -184,6 +184,14 @@ void main() {
       rpc.unregister('demo.ping');
       expect(rpc.can.containsKey('demo.ping'), isFalse);
       expect(changes.length, 2);
+
+      // ui.confirms returns canonical confirmation copy for the Mac UI.
+      final sent = <Map<String, Object?>>[];
+      rpc.handleCall({'t': 'call', 'id': 'cf1', 'm': 'ui.confirms'}, sent.add);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final confirms = ((sent.single['data'] as Map)['confirms'] as Map);
+      expect(confirms.containsKey('playlist.delete'), isTrue);
+      expect(confirms.containsKey('queue.clear_upcoming'), isTrue);
     });
 
     test('dispatches calls, validates params, and maps errors', () async {

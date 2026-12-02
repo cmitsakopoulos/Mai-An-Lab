@@ -1,0 +1,76 @@
+/// Canonical confirmation dialog texts shared between the phone and the Mac
+/// Companion over RPC (`ui.confirms`), so destructive or consequential actions
+/// say the exact same thing on both devices.
+///
+/// Placeholders like `{name}`, `{count}`, `{device}`, `{seed}` and `{size}` are
+/// interpolated by the caller when present.
+const Map<String, Map<String, Object?>> kRemoteConfirms = {
+  'queue.clear_upcoming': {
+    'title': 'Clear up next?',
+    'message': 'Clear the {count} tracks after this one on {device}?',
+    'confirm': 'Clear',
+    'cancel': 'Cancel',
+    'danger': true,
+  },
+  'playlist.delete': {
+    'title': 'Delete playlist?',
+    'message': 'Delete "{name}" from the phone? The tracks stay in the library.',
+    'confirm': 'Delete',
+    'cancel': 'Cancel',
+    'danger': true,
+  },
+  'playlist.rebuild_walk': {
+    'title': 'Rebuild walk playlist?',
+    'message':
+        'Walk again from {seed}? Songs you added, removed or moved are replaced.',
+    'confirm': 'Rebuild',
+    'cancel': 'Cancel',
+    'danger': false,
+  },
+  'playlist.resize_walk': {
+    'title': 'Resize walk playlist?',
+    'message': 'Rebuild the walk at {size} songs? Your edits to it go.',
+    'confirm': 'Rebuild',
+    'cancel': 'Cancel',
+    'danger': false,
+  },
+  'library.remove_missing': {
+    'title': 'Remove missing files?',
+    'message':
+        'Removes library entries whose audio files no longer exist on the phone.',
+    'confirm': 'Remove',
+    'cancel': 'Cancel',
+    'danger': true,
+  },
+  'library.rescan': {
+    'title': 'Rescan library?',
+    'message':
+        'Scans your music folders on the phone for new, changed or moved tracks.',
+    'confirm': 'Rescan',
+    'cancel': 'Cancel',
+    'danger': false,
+  },
+  'settings.clear_secret': {
+    'title': 'Clear saved credential?',
+    'message': 'Removes "{name}" from the phone.',
+    'confirm': 'Clear',
+    'cancel': 'Cancel',
+    'danger': true,
+  },
+  'metadata.apply_batch': {
+    'title': 'Write metadata to audio files?',
+    'message':
+        'Writes edits for {count} tracks to the audio files on the phone and updates the library.',
+    'confirm': 'Apply',
+    'cancel': 'Cancel',
+    'danger': false,
+  },
+  'soulseek.connect': {
+    'title': 'Go online on Soulseek?',
+    'message':
+        'Connects your phone to the Soulseek network. The phone enforces the VPN check and keeps its foreground notification visible.',
+    'confirm': 'Go online',
+    'cancel': 'Cancel',
+    'danger': false,
+  },
+};

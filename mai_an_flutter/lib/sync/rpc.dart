@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'remote_confirms.dart';
+
 /// Structured error returned in a `result` frame when an RPC call fails.
 class RpcException implements Exception {
   const RpcException(this.code, this.message, {this.details});
@@ -256,6 +258,14 @@ class RpcRegistry {
           final limit = raw is num ? raw.toInt() : 100;
           return {'entries': audit.recent(limit: limit)};
         },
+      ),
+      notify: false,
+    );
+    register(
+      RpcMethod(
+        name: 'ui.confirms',
+        version: 1,
+        handler: (_, _) => {'confirms': kRemoteConfirms},
       ),
       notify: false,
     );

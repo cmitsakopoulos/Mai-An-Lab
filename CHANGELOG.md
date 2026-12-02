@@ -17,6 +17,15 @@ engine, which ship together under one version. The format follows
   mutating Mac actions. Playback and queue controls use RPC when both sides
   support protocol 2 while staying compatible with 3.1.0 builds.
 
+### Changed
+
+- **Modular Mac Companion UI with shared components.** Split the Companion web
+  UI into native ES modules per page (no JS build step) with shared modal
+  confirm dialogs, slide-over sheets, sortable data tables, manifest-driven
+  forms, and a multiplexed RPC/state event stream. Confirmation dialogs for
+  phone actions now fetch their copy from the phone via `ui.confirms` RPC so
+  both devices use identical wording.
+
 ## [3.1.0] - 2026-12-02
 
 ### Added

@@ -493,6 +493,19 @@ conversational, and the phone's screen may stay the better place for it.
     loopback), `POST /api/rpc/call` and `POST /api/rpc/cancel`, SSE
     forwarding of `event: rpc` on `/api/events`, and transparent RPC/legacy
     dispatch in `nowCommand`.
+- **B2 done.** Modular Mac Companion UI with native ES modules (no JS build
+  toolchain):
+  - Split `ui_script.dart` into `mai_an_mac/src/ui/` (`app.dart`, `state.dart`,
+    `rpc.dart`, `core.dart`, `components.dart`, `player.dart`, and one module
+    per page under `/js/pages/*.js`), compiled into the Mac binary and served
+    by `UiServer` at `/js/*.js`.
+  - Shared components in `/js/components.js` + `/js/rpc.js`: modal confirm
+    dialog (`confirmPrompt` / `confirmAction`), slide-over sheet (`openSheet`),
+    sortable/selectable `dataTable`, `renderManifestForm`, toast tones, and
+    multiplexed `createEventStream` (state snapshots + `event: rpc`).
+  - Phone exposes canonical confirmation copy via `ui.confirms` RPC
+    (`mai_an_flutter/lib/sync/remote_confirms.dart`); Mac UI replaces all
+    browser `window.confirm()` calls with modal confirms backed by phone copy.
 
 ## Decisions (2026-12-02)
 

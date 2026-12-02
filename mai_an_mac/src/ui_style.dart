@@ -525,4 +525,42 @@ button.pill .clr svg{width:12px;height:12px}
 .qf .t b{display:block;font-size:12.5px;font-weight:600}
 .qf .t small{display:block;font-size:11.5px;color:var(--mute)}
 .qd-head #qdMore:empty{display:none}
+
+/* Phase B shared components: modal confirm, reusable sheet, manifest form, toast tones */
+.toast.bad{border-color:rgba(255,69,58,.45);color:var(--bad)}
+.toast.ok{border-color:rgba(48,209,88,.45);color:var(--ok)}
+.modal-scrim{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.48);backdrop-filter:blur(4px);
+  display:grid;place-items:center;padding:20px;animation:fade .15s ease}
+.modal{width:min(420px,100%);background:var(--card);border:1px solid var(--line2);border-radius:16px;
+  padding:20px;box-shadow:0 24px 64px rgba(0,0,0,.5)}
+.modal-head{display:flex;align-items:center;gap:12px}
+.modal-head h2{margin:0;font-size:16px;letter-spacing:-.01em}
+.modal-body{margin:12px 0 0;font-size:13.5px;line-height:1.5;color:var(--mute)}
+.modal-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.sheet-scrim{position:fixed;inset:0;z-index:59;background:rgba(0,0,0,.32);opacity:0;pointer-events:none;transition:opacity .2s}
+.sheet-scrim.open{opacity:1;pointer-events:auto}
+.sheet{position:fixed;top:0;right:0;bottom:0;z-index:60;width:min(460px,94vw);background:var(--card);
+  border-left:1px solid var(--line2);box-shadow:-18px 0 48px rgba(0,0,0,.35);
+  display:flex;flex-direction:column;transform:translateX(100%);transition:transform .24s cubic-bezier(.2,.8,.2,1)}
+.sheet.open{transform:none}
+.sheet-head{display:flex;align-items:flex-start;gap:12px;padding:18px 20px;border-bottom:1px solid var(--line)}
+.sheet-head h2{margin:0;font-size:16px}
+.sheet-body{flex:1;overflow:auto;padding:18px 20px}
+.sheet-foot{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:1px solid var(--line)}
+.sheet-foot[hidden]{display:none}
+.mf-root{display:flex;flex-direction:column;gap:16px}
+.mf-row{align-items:flex-start;gap:16px}
+.mf-meta{flex:1;min-width:0}
+.mf-meta .t{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mf-help-btn{width:22px;height:22px;padding:0;color:var(--mute)}
+.mf-help-btn svg{width:14px;height:14px}
+.mf-help{margin-top:6px;padding:8px 10px;border-radius:10px;background:var(--card2);font-size:12px;line-height:1.45;color:var(--mute)}
+.mf-reason{margin-top:4px}
+.mf-phone-only{opacity:.72}
+.mf-ctl{flex:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mf-range{display:flex;align-items:center;gap:10px;min-width:190px}
+.mf-range input[type=range]{flex:1}
+.mf-val{min-width:44px;text-align:right}
+.mf-secret{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+@keyframes fade{from{opacity:0}to{opacity:1}}
 ''';
