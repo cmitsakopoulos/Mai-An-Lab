@@ -144,65 +144,6 @@ offer, wherever the phone is.
 
 ### Phase A: remote
 
-**A0 Dev shortcut, no code (S).** Use the existing Tailscale setup (the Mac
-is `100.122.228.64`), with ProtonVPN off, to try the current companion
-remotely. This needs a "manual Mac address" field on the phone; the field
-stays as an advanced option. It tells us early what feels slow or breaks over
-distance, before we build P2P.
-
-**A1 iroh spike (M).**
-- Build `maian_p2p`, a Rust cdylib with a C surface of about 6 calls: create
-  an endpoint from a secret key, report its node id, dial a node id, accept,
-  open a bidirectional stream, read/write/close.
-- Use it from `dart:ffi` on the Mac (bundled the way libusb is, by
-  make_app.sh) and on the phone (cross-built with the NDK). Evaluate the
-  third-party `iroh_quic` Dart package, but expect to own the thin binding.
-- Test matrix: home Wi-Fi ↔ isolating public Wi-Fi; cellular; phone on
-  ProtonVPN; a UDP-blocked network (must fall back to a relay on 443); LAN
-  with both devices on it (must go direct).
-- Record for each case: direct or relayed, RTT, throughput, idle battery per
-  hour, APK and app size added.
-- Also check Android's rules for the Stay reachable service:
-  - the foreground service type: `connectedDevice` or `specialUse`, not
-    `dataSync`, which Android 15 caps at 6 h a day;
-  - whether a Quick Settings tile tap may start it directly. If it may not,
-    the tile opens an invisible activity that starts it.
-- **Exit criteria:** it works in every case, and idle drain is acceptable.
-  Otherwise fall back to tsnet and re-plan.
-
-**A2 Device keys and pairing v2 (M).**
-- Each device gets an Ed25519 identity key, stored in Keystore on the phone
-  and in Keychain or `companion.db` on the Mac.
-- Pairing is by QR code (D4). The Mac page shows a QR code holding the Mac's
-  node id, a one-time secret (valid for 5 minutes, single use) and the relay
-  list.
-  - The phone scans it, dials the Mac over iroh, and proves it holds the
-    secret.
-  - Both sides then pin each other's key.
-  - iroh's QUIC/TLS does all the encryption; we write no crypto of our own.
-- Fallback when the camera can't be used: pair over the USB cable, whose
-  physical connection is the trust.
-- One phone ↔ one Mac (D5). Pairing a new Mac replaces the old pairing on
-  both sides.
-- Unpair revokes the key.
-- The scanner is a camera package that doesn't need Google Play services
-  (to choose in A2). Android asks for camera permission at scan time only.
-
-**A3 One tunnel, several carriers (M).** Generalise what the AOA mux already
-does. A carrier delivers the phone's TCP streams into the Mac's own server:
-
-| Carrier | What it is |
-|---|---|
-| USB (AOA) | Exists today. |
-| P2P (iroh) | Direct path on the LAN, hole-punched or relayed elsewhere. |
-| Plain LAN | Kept for one release as a fallback, then dropped. |
-
-So REST, WebSocket and transfers keep working unchanged over every carrier.
-**Invariant:** P2P streams land on a listener with `trustLoopback = false`,
-and they also carry the token. Being on loopback must never be the only proof
-of identity for anything that came over the internet. The Mac page shows the
-path: USB · LAN · direct · relayed.
-
 **A4 Reachability (M).** The phone decides when it can be reached. Three
 levels, each a deliberate choice:
 
@@ -440,6 +381,35 @@ conversational, and the phone's screen may stay the better place for it.
   - To measure on the Pixel: whether the tile may start the service
     directly (Android 14+), drain per hour while Live with the screen off,
     and whether the link survives Doze without a wake lock.
+
+- **A5 built, awaiting the Pixel check.**
+  - Resume: the Mac answers `Range`/`If-Range` on tracks and app/engine
+    APKs (206/416; the ETag is size-mtime for tracks, sha256 for APKs). A
+    phone track download that drops keeps a hidden piece
+    (`.<name>.<track key>.<etag>.part` in the download folder) and the next
+    try fetches only the rest; a changed file starts over. Cancels and
+    refusals drop the piece, and pieces a week old are pruned. APKs resume
+    from `<apk>.part`, named by version and hash.
+  - The cost of a path (`LinkCost`): only over the remote tunnel, relayed
+    (iroh's selected path) and/or metered (Android's
+    `isActiveNetworkMetered`, which answers for the network under a VPN).
+    USB, the LAN and a direct path on Wi-Fi cost nothing and ask nothing.
+  - "Heavy jobs away from home" (Companion → Transfers from Mac):
+    - *Ask each time* (default): tracks the Mac sends are offered in the
+      dialog with "About 120 MB, through a relay, on mobile data." instead
+      of downloading on their own; Send to Mac and Offload to Mac ask with
+      the size first; the update prompt shows the line.
+    - *Always*: as at home.
+    - *Only on home network or USB*: tracks from the Mac and automatic
+      analysis wait (the Sync screen says how many); anything started by
+      hand still asks.
+  - The Mac now puts each transfer's `size` (the encode when there is one)
+    in the pending list.
+  - Art needed nothing: the phone already sends a 512 px JPEG once per
+    album.
+  - Not done: resuming uploads (Send to Mac, offload audio); an upload that
+    drops is sent again whole. The Mac page doesn't show the cost yet (A7
+    adds the path there).
 
 ## Decisions (2026-12-02)
 
