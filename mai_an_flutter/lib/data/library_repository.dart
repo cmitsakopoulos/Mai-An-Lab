@@ -118,6 +118,7 @@ class LibraryRepository {
     if (writable) {
       try {
         await db.run(migrateLibrary);
+        await db.run(recountPlays);
         await db.run(installCompanionLog);
       } catch (_) {
         await db.close();

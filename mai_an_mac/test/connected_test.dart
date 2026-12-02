@@ -522,7 +522,8 @@ void main() {
         [for (final p in lib.playlists) p['name']],
         ['Bright', 'Road trip'],
       );
-      expect(lib.plays, 2);
+      // The skip is history, not a play.
+      expect(lib.plays, 1);
       expect([for (final t in lib.search('anna')) t['p']], ['/m/a.flac']);
 
       // The same page again (a lost reply) changes nothing.
@@ -537,7 +538,7 @@ void main() {
       final again = LibraryLink(srv.home);
       expect(again.epoch, 'e1');
       expect(again.seq, 12);
-      expect(again.plays, 2);
+      expect(again.plays, 1);
       expect(again.catalogue['/m/a.flac']!['a'], 'Anna');
       expect(
         [for (final p in again.playlists) p['name']],

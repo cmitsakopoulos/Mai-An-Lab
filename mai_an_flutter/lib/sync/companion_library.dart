@@ -279,7 +279,8 @@ Map<String, Object?> libraryStatsJob(Database db) {
     plays =
         db.select(
               'SELECT COUNT(*) AS n FROM playback_history '
-              "WHERE played_at >= ? AND event IN ('completed', 'played')",
+              // Listens only: 'played' is the assistant picking a track.
+              "WHERE played_at >= ? AND event = 'completed'",
               [weekAgo],
             ).first['n']
             as int;

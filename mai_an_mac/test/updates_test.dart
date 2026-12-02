@@ -551,21 +551,30 @@ void main() {
   });
 
   group('Soulseek engine', () {
-    test('the build with the highest version is picked, not the newest file', () {
-      const pkg = 'com.maian.soulseek_engine';
-      final dbg = Directory('${tmp.path}/eng/bin/Debug/net10.0-android')
-        ..createSync(recursive: true);
-      final rel = Directory('${tmp.path}/eng/bin/Release/net10.0-android/android-arm64')
-        ..createSync(recursive: true);
-      final old = writeApk('${dbg.path}/$pkg-Signed.apk', package: pkg, code: 1);
-      final fresh = writeApk('${rel.path}/$pkg-Signed.apk', package: pkg, code: 480000)
-        // .NET's packager stamps the zip's date onto some APKs.
-        ..setLastModifiedSync(DateTime.utc(1981));
-      expect(newestEngineApk('${tmp.path}/eng')?.path, fresh.path);
-      // Equal versions: the newer file wins.
-      writeApk(old.path, package: pkg, code: 480000);
-      expect(newestEngineApk('${tmp.path}/eng')?.path, old.path);
-    });
+    test(
+      'the build with the highest version is picked, not the newest file',
+      () {
+        const pkg = 'com.maian.soulseek_engine';
+        final dbg = Directory('${tmp.path}/eng/bin/Debug/net10.0-android')
+          ..createSync(recursive: true);
+        final rel = Directory(
+          '${tmp.path}/eng/bin/Release/net10.0-android/android-arm64',
+        )..createSync(recursive: true);
+        final old = writeApk(
+          '${dbg.path}/$pkg-Signed.apk',
+          package: pkg,
+          code: 1,
+        );
+        final fresh =
+            writeApk('${rel.path}/$pkg-Signed.apk', package: pkg, code: 480000)
+              // .NET's packager stamps the zip's date onto some APKs.
+              ..setLastModifiedSync(DateTime.utc(1981));
+        expect(newestEngineApk('${tmp.path}/eng')?.path, fresh.path);
+        // Equal versions: the newer file wins.
+        writeApk(old.path, package: pkg, code: 480000);
+        expect(newestEngineApk('${tmp.path}/eng')?.path, old.path);
+      },
+    );
 
     test('the signing key is read from the v2 block', () {
       final f = writeApk('${tmp.path}/s.apk', signedBy: 'mai-an key');

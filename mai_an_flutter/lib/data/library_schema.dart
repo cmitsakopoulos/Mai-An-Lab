@@ -255,6 +255,39 @@ const _releaseSyncLogIndex = '''
             ON release_sync_log (sync_date, status)
         ''';
 
+/// Play counts are the listens in the history and nothing else: a track's
+/// `play_counts.count` becomes its number of 'completed' rows (the ledger's
+/// ≥30 s of audible time, play_ledger.dart). The Flet app also bumped the
+/// count on every track change whenever its native play log was missing
+/// (main.py `_on_current_path` → `increment_play_count`), so a tap or a
+/// skip counted as a play and the migrated counts ran ~3.5× the real
+/// listens. Those taps left no history row, so they cannot be told apart
+/// and are dropped. Idempotent: recordListens keeps the two in step, so
+/// after the first repair this touches no rows. Returns rows changed.
+///
+/// Not part of [migrateLibrary], which stays what db_manager does (the
+/// golden tests); LibraryRepository runs it right after.
+int recountPlays(Database db) {
+  try {
+    db.execute('''
+      UPDATE play_counts SET count = (
+          SELECT COUNT(*) FROM playback_history h
+          WHERE h.track_path = play_counts.track_path
+            AND h.event = 'completed')
+      WHERE count IS NOT (
+          SELECT COUNT(*) FROM playback_history h
+          WHERE h.track_path = play_counts.track_path
+            AND h.event = 'completed')
+    ''');
+  } on SqliteException catch (e) {
+    debugPrint('play count repair skipped: $e');
+    return 0;
+  }
+  final n = db.updatedRows;
+  if (n > 0) debugPrint('play count repair: $n tracks recounted from history');
+  return n;
+}
+
 /// v4 timbre blobs (88 float32s) lose the 20-float mfcc_delta block at
 /// [40, 60) and become v5 (68). Blobs of any other length are left alone.
 void _migrateFeaturesV4ToV5(Database db) {

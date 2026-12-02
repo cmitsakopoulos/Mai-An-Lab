@@ -116,6 +116,41 @@ void main() {
     }
   });
 
+  test('play counts are rebuilt from listens, not track changes', () {
+    final db = sqlite3.open(':memory:');
+    addTearDown(db.close);
+    migrateLibrary(db);
+    // As the Flet app left it: a count bumped on every track change.
+    db.execute(
+      'INSERT INTO play_counts (track_path, count, last_played) VALUES '
+      "('/a.flac', 44, 1), ('/b.flac', 3, 1), ('/c.flac', 0, 1)",
+    );
+    recordListens(db, [
+      (path: '/a.flac', listenedS: 200, durationS: 240, endedAt: 10),
+      (path: '/a.flac', listenedS: 4, durationS: 240, endedAt: 20),
+      (path: '/a.flac', listenedS: 31, durationS: 240, endedAt: 30),
+      (path: '/c.flac', listenedS: 60, durationS: 0, endedAt: 40),
+    ]);
+    db.execute(
+      'INSERT INTO playback_history (track_path, played_at, event) '
+      "VALUES ('/b.flac', 50, 'played')",
+    );
+    int count(String p) =>
+        db.select('SELECT count FROM play_counts WHERE track_path = ?', [
+              p,
+            ]).first['count']
+            as int;
+    expect(recountPlays(db), 2);
+    expect([count('/a.flac'), count('/b.flac'), count('/c.flac')], [2, 0, 1]);
+    // Already in step: nothing to write, and the next listen adds one.
+    expect(recountPlays(db), 0);
+    recordListens(db, [
+      (path: '/b.flac', listenedS: 90, durationS: 180, endedAt: 60),
+    ]);
+    expect(count('/b.flac'), 1);
+    expect(recountPlays(db), 0);
+  });
+
   test('a line without an end time is stamped now', () {
     final db = sqlite3.open(':memory:');
     addTearDown(db.close);

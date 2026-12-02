@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:sqlite3/sqlite3.dart';
+
 import 'home.dart';
 import 'store.dart';
 
@@ -44,8 +46,20 @@ class LibraryLink {
   String epoch = '';
   int seq = 0;
 
-  /// How many plays the copy holds.
+  /// How many listens the copy holds: [kListen] rows, not skips or the
+  /// assistant's picks.
   int plays = 0;
+
+  /// The phone's event for a real listen (≥30 s of audible time, or half a
+  /// short track). 'skipped_early' is a shorter play and 'played' is the
+  /// assistant choosing a track; neither is a play.
+  static const kListen = 'completed';
+
+  static int _listens(Database db) =>
+      db.select('SELECT COUNT(*) AS n FROM plays WHERE event = ?', [
+            kListen,
+          ]).first['n']
+          as int;
 
   /// When the snapshot (or the last delta) arrived (ms), and from which
   /// phone.
@@ -140,7 +154,7 @@ class LibraryLink {
         r['path'] as String,
       );
     }
-    plays = db.select('SELECT COUNT(*) AS n FROM plays').first['n'] as int;
+    plays = _listens(db);
     pending.addAll(_store.list('library_ops'));
     _seq =
         (_store.value('meta', 'library_op_seq') as num?)?.toInt() ??
@@ -351,8 +365,7 @@ class LibraryLink {
     } finally {
       st.close();
     }
-    plays =
-        _store.db.select('SELECT COUNT(*) AS n FROM plays').first['n'] as int;
+    plays = _listens(_store.db);
   }
 
   static const _trackFields = ['p', 't', 'a', 'al', 'd', 'f'];
@@ -867,7 +880,7 @@ class LibraryLink {
         'rows': [
           for (final r in db.select(
             "SELECT path, COUNT(*) AS n, MAX(at) AS last FROM plays "
-            "WHERE at >= ? AND event NOT LIKE '%skip%' "
+            "WHERE at >= ? AND event = '$kListen' "
             'GROUP BY path ORDER BY n DESC, last DESC LIMIT ?',
             [since, limit],
           ))

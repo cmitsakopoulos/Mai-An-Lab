@@ -49,7 +49,7 @@ void main() {
       (
         "INSERT INTO play_counts (track_path, count, timbre, "
             "features_version, pca_coords) VALUES "
-            "('/m/1.flac', 3, x'00', 5, x'00')",
+            "('/m/1.flac', 1, x'00', 5, x'00')",
         const [],
       ),
       ("INSERT INTO playlists (id, name) VALUES (1, 'P')", const []),
@@ -60,7 +60,7 @@ void main() {
       ),
       (
         'INSERT INTO playback_history (track_path, played_at, event) '
-            "VALUES ('/m/1.flac', 1, 'listen')",
+            "VALUES ('/m/1.flac', 1, 'completed')",
         const [],
       ),
     ]);
@@ -108,7 +108,7 @@ void main() {
       expect(row['timbre'], isNull);
       expect(row['features_version'], 0);
       expect(row['pca_coords'], isNull);
-      expect(row['count'], 3);
+      expect(row['count'], 1);
     });
 
     test('wipe_database empties everything it lists', () async {

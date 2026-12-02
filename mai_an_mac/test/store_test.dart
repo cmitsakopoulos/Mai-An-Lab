@@ -409,8 +409,11 @@ void main() {
               {'id': 2, 'p': '/m/a.flac', 'at': 999500, 'e': 'completed'},
               {'id': 3, 'p': '/m/b.flac', 'at': 999900, 'e': 'skipped', 's': 4},
               {'id': 4, 'p': '/gone.flac', 'at': 1, 'e': 'completed'},
+              {'id': 5, 'p': '/m/b.flac', 'at': 999800, 'e': 'played'},
             ],
           }, device: 'P');
+      // Listens only: not the skip, not the assistant's pick.
+      expect(l.plays, 3);
       List<String?> titles(Map r) => [
         for (final t in r['rows'] as List) t['t'],
       ];
@@ -445,12 +448,12 @@ void main() {
       final recent = l.history()['rows'] as List;
       expect(
         [for (final r in recent) r['p']],
-        ['/m/b.flac', '/m/a.flac', '/m/a.flac', '/gone.flac'],
+        ['/m/b.flac', '/m/b.flac', '/m/a.flac', '/m/a.flac', '/gone.flac'],
       );
       expect(recent.first['t'], 'Beta');
       expect(recent.first['at'], 999900000);
       expect(recent.last['missing'], true);
-      // Skips don't count; plays older than the window neither.
+      // Skips and picks don't count; plays older than the window neither.
       final top = l.history(top: true, days: 1)['rows'] as List;
       expect(
         [
