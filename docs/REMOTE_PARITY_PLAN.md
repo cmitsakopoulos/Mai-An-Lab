@@ -519,6 +519,19 @@ conversational, and the phone's screen may stay the better place for it.
     now has **This Mac | Phone** tabs; the Phone tab filters and renders the
     manifest with `renderManifestForm`, refreshes automatically on `conflict`,
     and supports write-only secret Set/Clear.
+- **B4 done.** EQ / Dynamism / Punch over RPC:
+  - Phone (`mai_an_flutter/lib/sync/dsp_rpc.dart`, wired in `main.dart`):
+    `RemoteDspService` exposes `dsp.state`, `dsp.set` (supports debounced live
+    `persist: false` drags and persisted commits), `dsp.preset` (apply/save/delete
+    custom EQ presets and apply Punch presets), and `dsp.meter_sub` (long-lived
+    live Punch meter + Dynamism boost event stream), reusing the exact ranges,
+    reserved preset names, Dynamism feature-coverage check, and crossover gap
+    rules of `audio_dsp.dart`, `punch_section.dart`, and `player/punch.dart`.
+  - Mac (`mai_an_mac/src/ui/page_audio.dart`, `ui_page.dart`, `player.dart`):
+    New **Audio & DSP** page (and mini-player EQ button) with interactive smooth
+    SVG EQ curve, debounced 10-band sliders, system/custom preset management
+    (with phone-sourced `dsp.delete_preset` confirm), Dynamism controls, and
+    Punch live meter + grouped linear/log sliders.
 
 ## Decisions (2026-12-02)
 

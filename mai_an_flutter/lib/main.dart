@@ -61,6 +61,7 @@ import 'sync/problem_reports.dart';
 import 'sync/state_bundles.dart';
 import 'sync/companion_library.dart';
 import 'sync/dsp_offload.dart';
+import 'sync/dsp_rpc.dart';
 import 'sync/now_share.dart';
 import 'sync/queue_share.dart';
 import 'sync/reachability.dart';
@@ -345,6 +346,15 @@ Future<void> main() async {
     config: settings,
     sync: sync,
     reachability: reach,
+  ).registerRpc(sync.rpc);
+  RemoteDspService(
+    config: settings,
+    player: player,
+    featureCoverage: () async {
+      final repo = library.repository;
+      if (repo == null) return (0, 0);
+      return repo.featureCoverage();
+    },
   ).registerRpc(sync.rpc);
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,

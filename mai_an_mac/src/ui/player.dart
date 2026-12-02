@@ -3,8 +3,9 @@ const uiPlayerJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, get, el, icon, clock, nTracks, fill, empty, notice, more, popper,
-  getMenuOpen, linked, toast,
+  getMenuOpen, linked, toast, go,
 } from '/js/core.js';
+import {rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
 
 let npBase = 0, npAt = 0, npScrub = false, npWant = null, npArt;
@@ -39,6 +40,8 @@ export function renderMini(s) {
   }
   miniPlaying(n.playing);
   paintToggles(n);
+  const ma = $('miniAudio');
+  if (ma) ma.hidden = !rpcCan(s, 'dsp.state');
   $('miniOn').replaceChildren(el('span', {class: 'dot on'}), 'On ' + n.device);
   $('miniDur').textContent = clock(n.dur);
   tickMini();
@@ -281,6 +284,7 @@ export function initPlayer() {
   $('miniShuf').addEventListener('click', () => app.NP && setShuffle(!app.NP.shuffle));
   $('miniRep').addEventListener('click', () => app.NP && setRepeat(REPEAT_NEXT[app.NP.repeat] || 'none'));
   popper($('miniAdd'), b => app.NP && app.addToPlaylist(b, [app.NP.path], '“' + (app.NP.title || 'It') + '”'));
+  if ($('miniAudio')) $('miniAudio').addEventListener('click', () => go('audio'));
   $('miniOpen').addEventListener('click', () => app.qdOpen ? closeQueue() : openQueue());
   $('miniNext').addEventListener('click', () => nowCmd('next'));
   $('miniBar').addEventListener('input', e => {

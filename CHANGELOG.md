@@ -21,6 +21,12 @@ engine, which ship together under one version. The format follows
   `settings.set`), with inline ⓘ help, validation, optimistic concurrency
   (`baseRev`), write-only secrets (set or clear, never read back), and clear
   reasons for Android-only settings.
+- **Audio & DSP control from the Mac (EQ, Dynamism, Punch).** A new **Audio &
+  DSP** page (also reachable from the mini-player) controls the phone's 10-band
+  equalizer (interactive curve, debounced live sliders, system and custom
+  presets), Dynamism enhancement, and Punch transient expander (presets, live
+  band meter, and all timing/range/crossover sliders) using the phone's own
+  validation rules.
 
 ### Changed
 

@@ -11,6 +11,7 @@ import {renderHome, renderReports, renderReportsSeen, initHome} from '/js/pages/
 import {renderPhone, initPhone} from '/js/pages/phone.js';
 import {renderLibrary, setFilter, paintNowRow, libPlayFrom, initLibrary} from '/js/pages/library.js';
 import {renderPlaylists, addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
+import {renderAudio, leaveAudio, initAudio} from '/js/pages/audio.js';
 import {renderTransfers, handleFiles, initTransfers} from '/js/pages/transfers.js';
 import {renderUpdates, chooseApk, initUpdates} from '/js/pages/updates.js';
 import {renderSettings, initSettings} from '/js/pages/settings.js';
@@ -23,13 +24,14 @@ const PAGES = {
   home: renderHome,
   library: renderLibrary,
   playlists: renderPlaylists,
+  audio: renderAudio,
   transfers: renderTransfers,
   phone: renderPhone,
   updates: renderUpdates,
   settings: renderSettings,
 };
 
-const ALIAS = {music: 'transfers', app: 'updates', reports: 'home'};
+const ALIAS = {music: 'transfers', app: 'updates', reports: 'home', dsp: 'audio', eq: 'audio'};
 
 let wasLiveUp = false;
 
@@ -79,6 +81,8 @@ function render(s) {
 
 function showPage(p) {
   if (!PAGES[p]) p = 'home';
+  const prev = document.body.dataset.page;
+  if (prev === 'audio' && p !== 'audio') leaveAudio();
   for (const sec of document.querySelectorAll('section.page')) sec.hidden = sec.dataset.page !== p;
   for (const a of $('menu').children) a.classList.toggle('on', a.dataset.page === p);
   document.body.dataset.page = p;
@@ -113,6 +117,7 @@ initHome();
 initPhone();
 initLibrary();
 initPlaylists();
+initAudio();
 initTransfers();
 initUpdates();
 initSettings();
@@ -121,7 +126,7 @@ initPlayer();
 window.addEventListener('hashchange', route);
 window.addEventListener('keydown', e => {
   if (hasOpenOverlay() || e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
-  const i = '1234567'.indexOf(e.key);
+  const i = '12345678'.indexOf(e.key);
   if (i >= 0) showPage(Object.keys(PAGES)[i]);
 });
 $('who').addEventListener('click', () => go('phone'));

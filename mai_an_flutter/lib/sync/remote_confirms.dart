@@ -73,4 +73,11 @@ const Map<String, Map<String, Object?>> kRemoteConfirms = {
     'cancel': 'Cancel',
     'danger': false,
   },
+  'dsp.delete_preset': {
+    'title': "Delete '{name}'?",
+    'message': 'This custom EQ preset will be removed.',
+    'confirm': 'Delete',
+    'cancel': 'Cancel',
+    'danger': true,
+  },
 };
