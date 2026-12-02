@@ -2,7 +2,7 @@
 const uiPageAudioJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, el, sv, fill, badge, btn, empty, notice, icon, toast,
+  $, el, sv, fill, badge, btn, empty, notice, icon, toast, go,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {confirmAction} from '/js/components.js';
@@ -93,8 +93,14 @@ export function renderAudio(s) {
     return;
   }
 
-  // While actively dragging a slider, avoid tearing down the DOM on periodic state ticks.
+  // While actively dragging a slider or editing a form control inside Audio & DSP,
+  // avoid tearing down the DOM on periodic state ticks.
   if (eqDragging || punchDragging) return;
+  const ae = document.activeElement;
+  if (ae && $('audioBody').contains(ae) && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) {
+    syncMeterSubscription();
+    return;
+  }
 
   drawAudio();
   syncMeterSubscription();
@@ -522,7 +528,11 @@ function buildDynamismCard(dyn) {
       el('div', {class: 'ico warn'}, icon('bolt')),
       el('div', {}, el('h2', {}, 'Dynamic Punchiness'), el('div', {class: 'sub'}, 'Automatically boosts gain from track energy and beat strength.')),
     ),
-    !dyn.available && dyn.note ? notice('warn', 'alert', dyn.note) : null,
+    !dyn.available && dyn.note ? notice('warn', 'alert', dyn.note,
+      btn('Open Library upkeep', () => {
+        go('phone');
+        setTimeout(() => { const c = $('upkeepCard'); if (c) c.scrollIntoView({behavior: 'smooth', block: 'start'}); }, 60);
+      }, 'ghost', 'arrow')) : null,
     el('label', {class: 'opt', style: 'cursor:pointer'},
       el('div', {},
         el('div', {class: 't'}, 'Enable Dynamism Enhancement'),

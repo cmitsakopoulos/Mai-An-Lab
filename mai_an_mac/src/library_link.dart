@@ -1153,8 +1153,9 @@ class LibraryLink {
       if (!catalogue.containsKey(path)) 'missing': true,
     };
     if (top) {
-      final since =
-          _now().subtract(Duration(days: days)).millisecondsSinceEpoch / 1000;
+      final since = days <= 0
+          ? 0.0
+          : _now().subtract(Duration(days: days)).millisecondsSinceEpoch / 1000;
       return {
         'rows': [
           for (final r in db.select(

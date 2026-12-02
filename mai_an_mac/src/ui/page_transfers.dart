@@ -96,7 +96,8 @@ function drawPhoneDownloads() {
   for (const j of jobs) {
     const sub = [j.artist, j.source ? j.source.toUpperCase() : null, j.qualityLabel, j.status, j.detail].filter(Boolean).join(' · ');
     if (j.state === 'downloading') {
-      rows.push(progressItem('out', 'down', j.title || 'Download', sub, Math.round(j.percent || 0), !j.percent));
+      rows.push(progressItem('out', 'down', j.title || 'Download', sub, Math.round(j.percent || 0), !j.percent,
+        btn('Cancel', () => dlAction({action: 'cancel_current'}), 'ghost danger', 'x')));
     } else {
       const tone = j.state === 'done' ? 'ok' : j.state === 'failed' ? 'bad' : j.state === 'cancelled' ? 'warn' : '';
       const acts = [];
@@ -110,13 +111,27 @@ function drawPhoneDownloads() {
     const pct = t.size ? Math.round(pctOf(t.bytes || 0, t.size)) : 0;
     const sub = ['Soulseek · ' + t.username, size(t.size), t.queuePosition != null ? 'queue #' + t.queuePosition : null, t.message].filter(Boolean).join(' · ');
     if (t.state === 'transferring') {
-      rows.push(progressItem('in', 'down', t.basename || t.filename, sub, pct, !t.size));
+      rows.push(progressItem('in', 'down', t.basename || t.filename, sub, pct, !t.size,
+        btn('Cancel', () => slskTxAction({action: 'cancel', id: t.id}), 'ghost danger', 'x')));
     } else {
       const tone = t.state === 'completed' ? 'ok' : t.state === 'failed' ? 'bad' : t.state === 'paused' || t.state === 'cancelled' ? 'warn' : '';
       const active = t.state === 'requested' || t.state === 'queuedRemotely' || t.state === 'paused';
       rows.push(item(tone, t.state === 'completed' ? 'check' : 'down', t.basename || t.filename, sub,
         badge(t.state, tone),
         active ? btn('Cancel', () => slskTxAction({action: 'cancel', id: t.id}), 'ghost danger', 'x') : null));
+    }
+  }
+
+  const slskUploads = slsk.uploads || [];
+  for (const u of slskUploads) {
+    const pct = u.size ? Math.round(pctOf(u.bytes || 0, u.size)) : 0;
+    const fname = (u.filename || '').split(/[\\/]/).pop() || u.filename || 'Upload';
+    const sub = ['Soulseek upload → ' + u.username, size(u.size)].filter(Boolean).join(' · ');
+    if (u.state === 'transferring') {
+      rows.push(progressItem('out', 'up', fname, sub, pct, !u.size));
+    } else {
+      const tone = u.state === 'completed' ? 'ok' : u.state === 'failed' ? 'bad' : u.state === 'cancelled' ? 'warn' : '';
+      rows.push(item(tone, u.state === 'completed' ? 'check' : 'up', fname, sub, badge('upload · ' + u.state, tone)));
     }
   }
 

@@ -257,7 +257,11 @@ export function renderMetadata(s) {
     loadWorkbench();
     return;
   }
-  drawWorkbench();
+  const ae = document.activeElement;
+  if (ae && $('metaBody').contains(ae) && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) {
+    return;
+  }
+  if (!$('metaBody').children.length) drawWorkbench();
 }
 
 async function loadWorkbench({refresh = false, silent = false} = {}) {
@@ -343,8 +347,8 @@ function drawWorkbench() {
 
   const counts = d.counts || {};
   const cov = d.coverage || {};
-  const totalArtists = counts.all ?? cov.total_artists ?? 0;
-  const enriched = cov.complete ?? cov.enriched ?? Math.max(0, totalArtists - (counts.gaps || 0));
+  const totalArtists = counts.all ?? cov.total_artists ?? cov.total ?? 0;
+  const enriched = cov.placeable ?? cov.complete ?? cov.enriched ?? Math.max(0, totalArtists - (counts.gaps || 0));
   const pct = totalArtists ? Math.round((enriched / totalArtists) * 100) : 0;
   const running = !!(MB.runId || d.syncing || d.researching);
 
@@ -403,7 +407,12 @@ function drawWorkbench() {
     ),
   );
 
+  const wasQFocused = document.activeElement && document.activeElement.id === 'metaQ';
+  const selStart = wasQFocused ? document.activeElement.selectionStart : null;
+  const selEnd = wasQFocused ? document.activeElement.selectionEnd : null;
+
   const qInput = el('input', {
+    id: 'metaQ',
     type: 'search',
     value: MB.q,
     placeholder: 'Search artist or genre…',
@@ -533,6 +542,12 @@ function drawWorkbench() {
       pag,
     ),
   );
+  if (wasQFocused) {
+    qInput.focus();
+    if (selStart != null && selEnd != null) {
+      try { qInput.setSelectionRange(selStart, selEnd); } catch (_) {}
+    }
+  }
 }
 
 // ── Per-Artist Editor & Lookup Sheet ──
@@ -567,6 +582,9 @@ function openArtistSheet(artist, wbData) {
       acts.push(btn('Merge into ' + r.canonical, async () => {
         if (await runArtistAction({action: 'merge', alias: name, canonical: r.canonical}, 'Merged into ' + r.canonical)) sheet.close();
       }, 'primary'));
+      acts.push(btn('Separate alias', async () => {
+        if (await runArtistAction({action: 'separate', alias: name, canonical: r.canonical}, 'Kept ' + name + ' separate')) sheet.close();
+      }, 'ghost'));
     }
     if (r.kind === 'audit' && r.suggest_country) {
       acts.push(btn('Apply fix', async () => {
@@ -582,6 +600,21 @@ function openArtistSheet(artist, wbData) {
       if (await runArtistAction({action: 'looks_right', artists: [name]}, 'Kept as is')) sheet.close();
     }, 'ghost'));
     reviewKids.push(notice('warn', 'alert', el('div', {}, el('b', {}, r.text || 'Needs review')), ...acts));
+  }
+  if (artist.suggestion && artist.suggestion.origin === 'ai') {
+    const sug = artist.suggestion;
+    reviewKids.push(notice('acc', 'spark',
+      el('div', {},
+        el('b', {}, 'AI suggestion ready'),
+        el('div', {class: 'tiny mute'}, [(sug.genres || []).join(', '), sug.country].filter(Boolean).join(' · ')),
+      ),
+      btn('Accept', async () => {
+        if (await runArtistAction({action: 'accept', artists: [name]}, 'Accepted AI suggestion')) sheet.close();
+      }, 'primary'),
+      btn('Dismiss AI', async () => {
+        if (await runArtistAction({action: 'dismiss_ai', artist: name}, 'Dismissed AI suggestion')) sheet.close();
+      }, 'ghost'),
+    ));
   }
 
   // Lookup results container

@@ -23,19 +23,22 @@ const uiHtml = r'''<!doctype html>
       <div><b>Mai An</b><span>Companion for Mac</span></div>
     </div>
     <div class="who" id="who" title="The phone"><span class="dot" id="whoDot"></span><div class="ell"><div class="t ell" id="whoName">Connecting…</div><div class="s ell" id="whoSub"></div></div></div>
-    <nav class="menu" id="menu">
-      <a href="#home" data-page="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span class="l">Overview</span><span class="count" id="cHome"></span></a>
-      <a href="#library" data-page="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M8.5 4v16"/><path d="m13 4.5 4.5 15.2M17 4l4.3 15.5"/></svg><span class="l">Library</span><span class="count" id="cLibrary"></span></a>
-      <a href="#search" data-page="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="l">Search</span><span class="count" id="cSearch"></span></a>
-      <a href="#metadata" data-page="metadata"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg><span class="l">Metadata</span><span class="count" id="cMetadata"></span></a>
-      <a href="#playlists" data-page="playlists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h12M3 18h8"/><path d="M19 15V6l3 1.5"/><circle cx="17" cy="17" r="2.5"/></svg><span class="l">Playlists</span><span class="count" id="cPlaylists"></span></a>
-      <a href="#stations" data-page="stations"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="17" cy="17" r="2"/><path d="M8.2 16.5 15.8 7.6M8.5 17.8l6.5-.5"/></svg><span class="l">Stations</span><span class="count" id="cStations"></span></a>
-      <a href="#jarvis" data-page="jarvis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M5 19h4M17 17l1 2.5L20.5 20.5 18 21.5 17 24"/></svg><span class="l">Jarvis</span><span class="count" id="cJarvis"></span></a>
-      <a href="#audio" data-page="audio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Audio &amp; DSP</span><span class="count" id="cAudio"></span></a>
-      <a href="#transfers" data-page="transfers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M3 8l4-4 4 4"/><path d="M17 20V4M13 16l4 4 4-4"/></svg><span class="l">Transfers</span><span class="count" id="cTransfers"></span></a>
-      <a href="#phone" data-page="phone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/></svg><span class="l">Phone health</span><span class="count" id="cPhone"></span></a>
-      <a href="#updates" data-page="updates"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg><span class="l">Updates</span><span class="count" id="cUpdates"></span></a>
-      <a href="#settings" data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Settings</span><span class="count" id="cSettings"></span></a>
+    <nav class="menu" id="menu" aria-label="Main navigation">
+      <div class="nav-group">Listen</div>
+      <a href="#home" data-page="home" title="Overview (1 or g h)" aria-label="Overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span class="l">Overview</span><span class="count" id="cHome"></span></a>
+      <a href="#library" data-page="library" title="Library (2 or g l)" aria-label="Library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M8.5 4v16"/><path d="m13 4.5 4.5 15.2M17 4l4.3 15.5"/></svg><span class="l">Library</span><span class="count" id="cLibrary"></span></a>
+      <a href="#search" data-page="search" title="Search (3 or g s)" aria-label="Search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="l">Search</span><span class="count" id="cSearch"></span></a>
+      <a href="#playlists" data-page="playlists" title="Playlists (4 or g p)" aria-label="Playlists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h12M3 18h8"/><path d="M19 15V6l3 1.5"/><circle cx="17" cy="17" r="2.5"/></svg><span class="l">Playlists</span><span class="count" id="cPlaylists"></span></a>
+      <a href="#stations" data-page="stations" title="Stations (5 or g w)" aria-label="Stations"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="17" cy="17" r="2"/><path d="M8.2 16.5 15.8 7.6M8.5 17.8l6.5-.5"/></svg><span class="l">Stations</span><span class="count" id="cStations"></span></a>
+      <a href="#jarvis" data-page="jarvis" title="Jarvis (6 or g j)" aria-label="Jarvis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M5 19h4M17 17l1 2.5L20.5 20.5 18 21.5 17 24"/></svg><span class="l">Jarvis</span><span class="count" id="cJarvis"></span></a>
+      <div class="nav-group">Curate &amp; Sound</div>
+      <a href="#audio" data-page="audio" title="Audio &amp; DSP (7 or g a)" aria-label="Audio and DSP"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Audio &amp; DSP</span><span class="count" id="cAudio"></span></a>
+      <a href="#metadata" data-page="metadata" title="Metadata (8 or g m)" aria-label="Metadata"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg><span class="l">Metadata</span><span class="count" id="cMetadata"></span></a>
+      <div class="nav-group">Device &amp; Sync</div>
+      <a href="#transfers" data-page="transfers" title="Transfers (9 or g t)" aria-label="Transfers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M3 8l4-4 4 4"/><path d="M17 20V4M13 16l4 4 4-4"/></svg><span class="l">Transfers</span><span class="count" id="cTransfers"></span></a>
+      <a href="#phone" data-page="phone" title="Phone health (0 or g f)" aria-label="Phone health"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/></svg><span class="l">Phone health</span><span class="count" id="cPhone"></span></a>
+      <a href="#updates" data-page="updates" title="Updates (- or g u)" aria-label="Updates"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg><span class="l">Updates</span><span class="count" id="cUpdates"></span></a>
+      <a href="#settings" data-page="settings" title="Settings (= or g ,)" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="l">Settings</span><span class="count" id="cSettings"></span></a>
     </nav>
     <div class="foot"><span id="ver"></span><button class="ghost" id="quit" title="Stop the companion">Quit</button></div>
   </aside>
@@ -97,6 +100,13 @@ const uiHtml = r'''<!doctype html>
         <input type="search" id="libQ" placeholder="Search title, artist, album or file">
         <button class="pill" id="libArtist" aria-haspopup="listbox"></button>
         <button class="pill" id="libAlbum" aria-haspopup="listbox"></button>
+        <div class="seg" id="libRange" hidden aria-label="Most played range">
+          <button data-d="7">7d</button>
+          <button data-d="30" class="on">30d</button>
+          <button data-d="90">90d</button>
+          <button data-d="0">All</button>
+        </div>
+        <button class="ghost small" id="libClear" hidden>Clear filters</button>
         <span class="grow"></span>
         <span class="small mute num" id="libCount"></span>
       </div>
@@ -109,6 +119,7 @@ const uiHtml = r'''<!doctype html>
       <button id="selLast">Add to queue</button>
       <button id="selPl" aria-haspopup="listbox">Add to playlist…</button>
       <button id="selTags" title="Edit tags on the phone">Edit tags…</button>
+      <button class="danger" id="selDel" title="Delete selected tracks from the phone">Delete…</button>
       <button class="ghost icon" id="selX" title="Clear the selection (Esc)" aria-label="Clear the selection"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
   </section>

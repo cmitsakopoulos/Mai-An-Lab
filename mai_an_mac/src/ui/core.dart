@@ -301,11 +301,13 @@ export function healthWarnings(s) {
   return out;
 }
 
-export function progressItem(cls, ic, title, sub, pct, indet) {
+export function progressItem(cls, ic, title, sub, pct, indet, ...end) {
   const b = el('div', {class: 'bar blue' + (indet ? ' indet' : ''), style: 'margin-top:6px'}, el('i', {}));
   if (!indet) b.firstChild.style.width = pct + '%';
+  const tail = end.flat().filter(Boolean);
   return el('div', {class: 'item'}, el('div', {class: 'thumb ' + cls}, icon(ic)),
-    el('div', {class: 't'}, el('b', {}, title), el('small', {}, sub), b));
+    el('div', {class: 't'}, el('b', {}, title), el('small', {}, sub), b),
+    tail.length ? el('div', {class: 'end'}, tail) : null);
 }
 
 export function movingItems(s) {

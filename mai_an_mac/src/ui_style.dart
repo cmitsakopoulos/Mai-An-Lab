@@ -48,8 +48,10 @@ svg{display:block}
 .dot.on{background:var(--ok);box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 20%,transparent);animation:pulse 2.4s infinite}
 .dot.off{background:var(--bad)} .dot.busy{background:var(--accent)}
 @keyframes pulse{50%{box-shadow:0 0 0 7px transparent}}
-nav.menu{display:flex;flex-direction:column;gap:2px}
-nav.menu a{display:flex;align-items:center;gap:11px;padding:8px 10px;border-radius:10px;color:var(--mute);text-decoration:none;font-weight:550;font-size:13.5px}
+nav.menu{display:flex;flex-direction:column;gap:2px;overflow-y:auto;padding-right:2px}
+nav.menu .nav-group{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--faint);padding:12px 10px 4px;user-select:none}
+nav.menu .nav-group:first-child{padding-top:2px}
+nav.menu a{display:flex;align-items:center;gap:11px;padding:7px 10px;border-radius:10px;color:var(--mute);text-decoration:none;font-weight:550;font-size:13.5px}
 nav.menu a svg{width:18px;height:18px;flex:none;opacity:.85}
 nav.menu a:hover{color:var(--ink);background:var(--card)}
 nav.menu a.on{color:var(--ink);background:var(--card2);box-shadow:inset 0 0 0 1px var(--line)}
@@ -67,8 +69,8 @@ nav.menu a.on svg{color:var(--accent);opacity:1}
 @media (max-width:860px){
   .app{grid-template-columns:1fr}
   .side{position:sticky;height:auto;flex-direction:row;align-items:center;padding:10px;gap:10px;overflow-x:auto;z-index:10;border-right:0;border-bottom:1px solid var(--line)}
-  .brand span,.who,.side .foot{display:none}
-  nav.menu{flex-direction:row}
+  .brand span,.who,.side .foot,nav.menu .nav-group{display:none}
+  nav.menu{flex-direction:row;overflow:visible;padding-right:0}
   nav.menu a span.l{display:none}
   .content{padding:20px 16px 60px}
 }
@@ -152,9 +154,13 @@ button.danger{color:var(--bad)}
 button.icon{padding:5px;border-radius:8px}
 button:disabled{opacity:.45;cursor:default;filter:none}
 .btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-input[type=text],input[type=search]{font:inherit;font-size:13px;color:var(--ink);background:var(--card2);border:1px solid var(--line2);
+input[type=text],input[type=search],input[type=password],input[type=number],input[type=url],select{
+  font:inherit;font-size:13px;color:var(--ink);background:var(--card2);border:1px solid var(--line2);
   border-radius:10px;padding:7px 11px;outline:none;width:100%}
-input[type=text]:focus,input[type=search]:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+select{width:auto;cursor:pointer;font-size:12.5px;font-weight:600;padding:6px 10px}
+input[type=text]:focus,input[type=search]:focus,input[type=password]:focus,input[type=number]:focus,input[type=url]:focus,select:focus,textarea:focus{
+  border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+input[type=range],input[type=checkbox]{accent-color:var(--accent)}
 textarea{width:100%;min-height:80px;resize:vertical;font:12.5px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:var(--ink);
   background:var(--card2);border:1px solid var(--line2);border-radius:10px;padding:9px 11px;outline:none}
 .seg{display:inline-flex;background:var(--card2);border-radius:10px;padding:3px;border:1px solid var(--line)}
@@ -326,11 +332,13 @@ body.dragging:not([data-page=transfers]):not([data-page=playlists]) .veil{displa
 .toast.show{opacity:1;transform:translateX(-50%)}
 
 /* ── now playing on the phone (v3) ── */
-.mini{position:sticky;bottom:16px;margin-top:28px;z-index:20;display:grid;
+body.has-mini .content{padding-bottom:132px}
+body.has-mini .jarvis-shell{height:calc(100vh - 285px)}
+.mini{position:fixed;left:calc(var(--side) + 24px);right:24px;bottom:16px;max-width:1192px;margin:0 auto;z-index:25;display:grid;
   grid-template-columns:minmax(0,1.2fr) auto minmax(0,1.6fr) auto;align-items:center;gap:16px;
   padding:10px 18px 10px 10px;border-radius:18px;border:1px solid var(--line2);
-  background:var(--card);
-  box-shadow:0 18px 44px rgba(0,0,0,.32)}
+  background:color-mix(in srgb,var(--card) 94%,transparent);backdrop-filter:blur(14px);
+  box-shadow:0 18px 44px rgba(0,0,0,.38)}
 .mini .art{width:48px;height:48px;border-radius:10px;background:var(--card3);overflow:hidden;display:grid;place-items:center;color:var(--mute)}
 .mini .art img{width:100%;height:100%;object-fit:cover;display:block}
 .mini .art svg{width:20px;height:20px}
@@ -356,12 +364,18 @@ body.dragging:not([data-page=transfers]):not([data-page=playlists]) .veil{displa
 .mini .on{font-size:11.5px;color:var(--mute);white-space:nowrap;display:flex;align-items:center;gap:6px}
 .mini .on .dot{width:6px;height:6px;animation:none;box-shadow:none}
 .mini.paused .art{opacity:.75}
-.has-mini .toast{bottom:104px}
+.has-mini .toast{bottom:100px}
 @media (max-width:1100px){
+  body.has-mini .content{padding-bottom:166px}
   .mini{grid-template-columns:minmax(0,1fr) auto auto;row-gap:6px}
   .mini .scrub{grid-column:1/-1}
   .mini .on{display:none}
   .mini .tail{grid-row:1;grid-column:3}
+  .has-mini .toast{bottom:136px}
+  .has-mini .selbar{bottom:142px}
+}
+@media (max-width:860px){
+  .mini{left:12px;right:12px;bottom:12px}
 }
 .mini .tail{display:flex;align-items:center;gap:10px;justify-content:flex-end}
 .mini .tail .ib svg{width:17px;height:17px}

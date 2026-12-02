@@ -6,7 +6,7 @@ import {
   empty, notice, item, btn, go, swatch, SWATCHES, openMenu, openPicker, closeMenu,
   showPop, more, popper, linked, toast,
 } from '/js/core.js';
-import {confirmAction} from '/js/components.js';
+import {confirmAction, openSheet} from '/js/components.js';
 
 let plSel = null, plData = null, plKey = '', plFilter = '', plSearch = '', plResults = [], plDrag = null;
 
@@ -209,17 +209,27 @@ function smartLine(sm) {
 
 export function smartPop(anchor, seed) {
   closeMenu();
-  let kind = 'walk', size = 25, seedPath = seed ? seed.p : null, named = false;
-  const kindSel = el('select', {'aria-label': 'Fill it with'}, Object.entries(SMART).map(([k, v]) => el('option', {value: k}, v)));
-  const sizeSel = el('select', {'aria-label': 'Songs'}, [10, 25, 50, 100].map(n => el('option', {value: String(n), selected: n === 25 ? '' : null}, n + ' songs')));
-  const blurb = el('div', {class: 'tiny mute'});
-  const seedBox = el('div', {});
-  const seedLabel = el('div', {class: 'small'});
-  const seedFind = el('input', {type: 'search', placeholder: 'Find the seed song', 'aria-label': 'Seed song'});
-  const seedRes = el('div', {class: 'results', style: 'max-height:160px;overflow:auto'});
+  let kind = 'walk', size = 25, seedPath = seed ? seed.p : null, named = false, color = SWATCHES[3];
+  const kindSel = el('select', {'aria-label': 'Fill it with', style: 'width:100%'}, Object.entries(SMART).map(([k, v]) => el('option', {value: k}, v)));
+  const sizeSel = el('select', {'aria-label': 'Songs', style: 'width:100%'}, [10, 25, 50, 100].map(n => el('option', {value: String(n), selected: n === 25 ? '' : null}, n + ' songs')));
+  const blurb = el('div', {class: 'small mute'});
+  const seedBox = el('div', {class: 'stack'});
+  const seedLabel = el('div', {class: 'small strong'});
+  const seedFind = el('input', {type: 'search', placeholder: 'Find the seed song…', 'aria-label': 'Seed song'});
+  const seedRes = el('div', {class: 'results', style: 'max-height:200px;overflow:auto'});
   const focused = el('input', {type: 'checkbox'});
+  const genreWrap = el('div', {class: 'tag-field'});
   const genre = el('input', {type: 'text', placeholder: 'Genre (as the phone names it)', 'aria-label': 'Genre'});
+  genreWrap.append(el('label', {class: 'small strong'}, 'Genre'), genre);
   const name = el('input', {type: 'text', placeholder: 'Playlist name', maxlength: '200', 'aria-label': 'Playlist name'});
+  const sws = el('div', {class: 'sws'}, SWATCHES.map(c => el('button', {
+    type: 'button',
+    class: c === color ? 'on' : '',
+    title: c,
+    'aria-label': 'Colour ' + c,
+    style: '--c:' + c,
+    onclick: e => { color = c; for (const x of sws.children) x.classList.toggle('on', x === e.currentTarget); },
+  })));
   let seedTitle = seed ? (seed.t || seed.p.split('/').pop()) : '';
   const suggest = () => {
     if (named) return;
@@ -227,7 +237,8 @@ export function smartPop(anchor, seed) {
   };
   const draw = () => {
     blurb.textContent = SMART_BLURB[kind];
-    seedBox.hidden = kind !== 'walk'; genre.hidden = kind !== 'genre';
+    seedBox.hidden = kind !== 'walk';
+    genreWrap.hidden = kind !== 'genre';
     seedLabel.textContent = seedPath ? 'Starts from: ' + seedTitle : 'Choose the song it starts from';
   };
   let tm;
@@ -241,7 +252,13 @@ export function smartPop(anchor, seed) {
   sizeSel.addEventListener('change', () => { size = +sizeSel.value; });
   genre.addEventListener('input', suggest);
   name.addEventListener('input', () => { named = true; });
-  seedBox.append(seedLabel, seedFind, seedRes, el('label', {class: 'small row', style: 'gap:6px;margin-top:4px'}, focused, 'Stay in its genre'));
+  seedBox.append(
+    seedLabel,
+    seedFind,
+    seedRes,
+    el('label', {class: 'small row', style: 'gap:8px;cursor:pointer'}, focused, 'Stay in its genre (focused walk)'),
+  );
+  let sheet = null;
   const create = async () => {
     const n = name.value.trim(); if (!n) { name.focus(); return; }
     if (kind === 'walk' && !seedPath) { seedFind.focus(); return; }
@@ -249,18 +266,33 @@ export function smartPop(anchor, seed) {
     const rule = {kind, size};
     if (kind === 'walk') { rule.seed = seedPath; if (focused.checked) rule.focused = true; }
     if (kind === 'genre') rule.genre = genre.value.trim();
-    const r = await op({op: 'smart', name: n, color: SWATCHES[3], rule}, 'Making “' + n + '”');
-    if (r._ok) { closeMenu(); plSel = r.op.id; plKey = ''; go('playlists'); app.render(app.S); }
+    const r = await op({op: 'smart', name: n, color, rule}, 'Making “' + n + '”');
+    if (r._ok) { if (sheet) sheet.close(); plSel = r.op.id; plKey = ''; go('playlists'); app.render(app.S); }
   };
   name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); create(); } });
-  const pop = el('div', {class: 'menu-pop form', role: 'dialog', 'aria-label': 'Smart playlist', style: 'width:340px'},
-    el('div', {class: 'small strong'}, 'Smart playlist'),
-    el('div', {class: 'row', style: 'gap:8px'}, kindSel, sizeSel), blurb, seedBox, genre, name,
-    el('div', {class: 'btns'}, btn('Create', create, 'primary'), btn('Cancel', () => closeMenu(true), 'ghost')),
-    el('div', {class: 'tiny mute'}, 'The phone fills it from its own library and play history.'));
-  draw(); suggest();
-  showPop(pop, anchor, true);
-  (seed ? name : kindSel).focus();
+  draw();
+  suggest();
+  sheet = openSheet({
+    title: 'New smart playlist',
+    subtitle: 'The phone fills it from its own library and play history.',
+    width: 'min(480px, 95vw)',
+    body: el('div', {class: 'stack'},
+      el('div', {class: 'grid g2'},
+        el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Rule'), kindSel),
+        el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Size'), sizeSel),
+      ),
+      blurb,
+      seedBox,
+      genreWrap,
+      el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Playlist name'), name),
+      el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Colour'), sws),
+    ),
+    actions: [
+      btn('Cancel', () => sheet.close(), 'ghost'),
+      btn('Create smart playlist', create, 'primary', 'spark'),
+    ],
+  });
+  setTimeout(() => (seed ? name : kindSel).focus(), 30);
 }
 
 function importM3u() {

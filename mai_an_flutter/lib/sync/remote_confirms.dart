@@ -96,4 +96,12 @@ const Map<String, Map<String, Object?>> kRemoteConfirms = {
     'cancel': 'Cancel',
     'danger': true,
   },
+  'library.delete_tracks': {
+    'title': 'Delete {count} track(s) from phone?',
+    'message':
+        'Permanently deletes the selected audio file(s) from the phone and removes them from the library.',
+    'confirm': 'Delete',
+    'cancel': 'Cancel',
+    'danger': true,
+  },
 };

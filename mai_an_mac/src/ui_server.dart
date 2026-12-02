@@ -154,7 +154,7 @@ class UiServer {
               jsonEncode(
                 server.library.history(
                   top: q['top'] == '1',
-                  days: (int.tryParse(q['days'] ?? '') ?? 30).clamp(1, 3650),
+                  days: (int.tryParse(q['days'] ?? '') ?? 30).clamp(0, 3650),
                 ),
               ),
             );

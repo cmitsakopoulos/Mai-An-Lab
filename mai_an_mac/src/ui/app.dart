@@ -28,15 +28,21 @@ const PAGES = {
   home: renderHome,
   library: renderLibrary,
   search: renderSearch,
-  metadata: renderMetadata,
   playlists: renderPlaylists,
   stations: renderStations,
   jarvis: renderAssistant,
   audio: renderAudio,
+  metadata: renderMetadata,
   transfers: renderTransfers,
   phone: renderPhone,
   updates: renderUpdates,
   settings: renderSettings,
+};
+
+const PAGE_KEYS = '1234567890-=';
+const G_CHORDS = {
+  h: 'home', l: 'library', s: 'search', p: 'playlists', w: 'stations', j: 'jarvis',
+  a: 'audio', m: 'metadata', t: 'transfers', f: 'phone', u: 'updates', ',': 'settings',
 };
 
 const ALIAS = {music: 'transfers', app: 'updates', reports: 'home', dsp: 'audio', eq: 'audio', tags: 'metadata', soulseek: 'search', walk: 'stations', assistant: 'jarvis', ai: 'jarvis'};
@@ -95,7 +101,7 @@ function showPage(p) {
   if (prev === 'jarvis' && p !== 'jarvis') leaveAssistant();
   if (prev === 'transfers' && p !== 'transfers') leaveTransfers();
   for (const sec of document.querySelectorAll('section.page')) sec.hidden = sec.dataset.page !== p;
-  for (const a of $('menu').children) a.classList.toggle('on', a.dataset.page === p);
+  for (const a of $('menu').querySelectorAll('a[data-page]')) a.classList.toggle('on', a.dataset.page === p);
   document.body.dataset.page = p;
   if (location.hash !== '#' + p) history.replaceState(null, '', '#' + p);
   window.scrollTo(0, 0);
@@ -140,9 +146,21 @@ initSettings();
 initPlayer();
 
 window.addEventListener('hashchange', route);
+let gChordAt = 0;
 window.addEventListener('keydown', e => {
   if (hasOpenOverlay() || e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
-  const i = '123456789'.indexOf(e.key);
+  const now = Date.now();
+  if (gChordAt && now - gChordAt < 1000) {
+    gChordAt = 0;
+    const dest = G_CHORDS[e.key.toLowerCase()];
+    if (dest) { e.preventDefault(); showPage(dest); return; }
+  }
+  if (e.key === 'g') { gChordAt = now; return; }
+  if (e.key === '/') {
+    const active = document.querySelector('section.page:not([hidden]) input[type=search]');
+    if (active) { e.preventDefault(); active.focus(); active.select(); return; }
+  }
+  const i = PAGE_KEYS.indexOf(e.key);
   if (i >= 0) showPage(Object.keys(PAGES)[i]);
 });
 $('who').addEventListener('click', () => go('phone'));

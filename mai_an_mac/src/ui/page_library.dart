@@ -3,10 +3,10 @@ const uiPageLibraryJs = r'''
 import {app} from '/js/state.js';
 import {
   $, get, el, icon, compact, agoMs, dur, mmss, nTracks, fill, empty, btn, go,
-  openPicker, more, popper, getMenuOpen,
+  openPicker, more, popper, getMenuOpen, toast,
 } from '/js/core.js';
-import {rpcCan} from '/js/rpc.js';
-import {hasOpenOverlay} from '/js/components.js';
+import {rpcCall, rpcCan} from '/js/rpc.js';
+import {confirmAction, hasOpenOverlay} from '/js/components.js';
 
 const LB = {
   view: 'tracks', q: '', sort: 'artist', desc: false, artist: null, album: null, days: 30,
@@ -24,6 +24,13 @@ export function renderLibrary(s) {
   for (const b of $('libTabs').children) b.classList.toggle('on', b.dataset.v === LB.view);
   if (!L.known) return;
   $('libArtist').hidden = $('libAlbum').hidden = LB.view !== 'tracks';
+  if ($('libRange')) {
+    $('libRange').hidden = LB.view !== 'top';
+    for (const b of $('libRange').children) b.classList.toggle('on', Number(b.dataset.d) === LB.days);
+  }
+  if ($('libClear')) {
+    $('libClear').hidden = !(LB.q || LB.artist || LB.album);
+  }
   pill($('libArtist'), LB.artist, 'All artists');
   pill($('libAlbum'), LB.album, 'All albums');
   const key = [LB.view, LB.q, LB.sort, LB.desc, LB.artist, LB.album, LB.days, L.seq, L.rev, L.at, L.plays].join('|');
@@ -118,7 +125,8 @@ function drawLib() {
 
 function libCount() {
   const v = LB.view;
-  $('libCount').textContent = (v === 'tracks' ? nTracks(LB.total) + (LB.seconds ? ' · ' + dur(LB.seconds) : '') : v === 'recent' ? 'The last ' + nTracks(LB.total) + ' played' : nTracks(LB.total) + ' · last ' + LB.days + ' days')
+  const topSuffix = LB.days > 0 ? ' · last ' + LB.days + ' days' : ' · all time';
+  $('libCount').textContent = (v === 'tracks' ? nTracks(LB.total) + (LB.seconds ? ' · ' + dur(LB.seconds) : '') : v === 'recent' ? 'The last ' + nTracks(LB.total) + ' played' : nTracks(LB.total) + topSuffix)
     + (LB.sel.size ? ' · ' + LB.sel.size.toLocaleString() + ' selected' : '');
 }
 
@@ -167,6 +175,40 @@ function drawSelbar() {
     $('selTags').disabled = !canTag;
     $('selTags').title = canTag ? 'Edit track tags on the phone' : 'Connect the phone (live link) to edit tags';
   }
+  if ($('selDel')) {
+    const canDel = rpcCan(app.S, 'library.delete_tracks');
+    $('selDel').disabled = !canDel;
+    $('selDel').title = canDel ? 'Delete selected audio files from the phone' : 'Connect the phone (live link) to delete tracks';
+  }
+}
+
+async function deleteTracksFromPhone(paths) {
+  if (!paths || !paths.length) return;
+  if (!rpcCan(app.S, 'library.delete_tracks')) {
+    toast('Connect the phone (live link) to delete tracks', {tone: 'bad'});
+    return;
+  }
+  const ok = await confirmAction('library.delete_tracks', {
+    vars: {count: String(paths.length)},
+    fallback: {
+      title: 'Delete ' + nTracks(paths.length) + ' from phone?',
+      message: 'Permanently deletes the selected audio file(s) from the phone and removes them from the library.',
+      confirm: 'Delete',
+      cancel: 'Cancel',
+      danger: true,
+    },
+  });
+  if (!ok) return;
+  try {
+    const res = await rpcCall('library.delete_tracks', {paths}, {timeoutMs: 30000});
+    const n = res.deleted ?? paths.length;
+    toast('Deleted ' + nTracks(n) + ' from phone', {tone: 'ok'});
+    LB.sel.clear();
+    LB.key = '';
+    if (app.S) renderLibrary(app.S);
+  } catch (e) {
+    toast(e.message || 'Could not delete tracks', {tone: 'bad'});
+  }
 }
 
 export function libPlayFrom(i) {
@@ -191,6 +233,8 @@ function rowMenu(b, i) {
     '-',
     !many && t.a ? {label: 'All by ' + t.a, icon: 'user', run: () => setFilter('artist', t.a)} : null,
     !many && t.al ? {label: 'The album ' + t.al, icon: 'disc', run: () => setFilter('album', t.al)} : null,
+    '-',
+    {label: many ? 'Delete ' + nTracks(paths.length) + ' from phone…' : 'Delete from phone…', icon: 'trash', danger: true, disabled: !rpcCan(app.S, 'library.delete_tracks'), run: () => deleteTracksFromPhone(paths)},
   ];
 }
 
@@ -222,12 +266,32 @@ export function initLibrary() {
   let libT;
   $('libQ').addEventListener('input', e => { clearTimeout(libT); libT = setTimeout(() => { LB.q = e.target.value; LB.sel.clear(); if (app.S) renderLibrary(app.S); }, 180); });
   $('libTabs').addEventListener('click', e => { const v = e.target.dataset && e.target.dataset.v; if (!v || v === LB.view) return; LB.view = v; LB.rows = []; LB.sel.clear(); LB.anchor = null; if (app.S) renderLibrary(app.S); });
+  if ($('libRange')) {
+    $('libRange').addEventListener('click', e => {
+      const d = e.target.dataset && e.target.dataset.d;
+      if (d == null) return;
+      LB.days = Number(d);
+      LB.rows = [];
+      if (app.S) renderLibrary(app.S);
+    });
+  }
+  if ($('libClear')) {
+    $('libClear').addEventListener('click', () => {
+      LB.q = '';
+      $('libQ').value = '';
+      LB.artist = null;
+      LB.album = null;
+      LB.sel.clear();
+      if (app.S) renderLibrary(app.S);
+    });
+  }
   $('selX').addEventListener('click', () => { LB.sel.clear(); paintSel(); });
   $('selPlay').addEventListener('click', () => { const p = selPaths(); app.playPaths(p, 0, nTracks(p.length)); });
   $('selNext').addEventListener('click', () => app.enqueue('queue_next', selPaths()));
   $('selLast').addEventListener('click', () => app.enqueue('queue_last', selPaths()));
   popper($('selPl'), b => app.addToPlaylist(b, selPaths()));
   if ($('selTags')) $('selTags').addEventListener('click', () => app.openTrackTagEditor(selPaths()));
+  if ($('selDel')) $('selDel').addEventListener('click', () => deleteTracksFromPhone(selPaths()));
   document.addEventListener('keydown', e => {
     if (document.body.dataset.page !== 'library' || getMenuOpen() || app.qdOpen || hasOpenOverlay()) return;
     if (e.target.closest && e.target.closest('input,textarea,[contenteditable]')) return;
