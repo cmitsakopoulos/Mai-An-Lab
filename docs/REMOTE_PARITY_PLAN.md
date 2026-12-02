@@ -366,6 +366,33 @@ conversational, and the phone's screen may stay the better place for it.
 | Opening a remote-control surface | Pinned keys, no loopback trust for P2P, the Host/Origin checks on the page kept, and an audit log on the phone of what the Mac changed. |
 | Scope creep | Ship per step. Each one gets a CHANGELOG entry, tests, and a Pixel check. |
 
+## Progress (branch `remote/phase-a`)
+
+- **A0 done.** `mai_an_mac/tool/link_check.py` names the path the phone
+  uses (USB, Tailscale direct/relayed, hotspot, LAN) and logs it with
+  `--watch`. First finding: with the Mac on the Pixel's hotspot,
+  Tailscale was relayed through Paris/Frankfurt (~80–100 ms) while the
+  hotspot itself answered in ~8–26 ms.
+- **A1 built, awaiting the Pixel matrix.** `maian_p2p` (iroh 1.5, Rust)
+  is a TCP-over-QUIC tunnel with a five-call C surface (keygen, start,
+  status, stop, free; JSON in and out), so REST, WebSocket and transfers
+  run over it unchanged. That also covers A3's carrier design.
+  - Mac: `P2pHost` serves the enrolled phone's key into a loopback
+    listener that is never trusted for being on loopback.
+  - Phone: `RemoteLink` enrolls at home (a stopgap until A2's QR code)
+    and dials when neither USB nor the LAN answers, while the app is open
+    or playing.
+  - Measured on the Mac: found by key alone, relay → direct upgrade,
+    ~1 ms HTTP round trips, unpaired key refused.
+  - Sizes: the Mac dylib is 6.1 MB, the Android .so 8.2 MB. The APK went
+    from 29.7 to 38.0 MB, because the .so is stored uncompressed. Worth
+    trimming (opt-level "z", fewer features) before release.
+  - Still to measure on the Pixel: direct vs relayed per network, RTT,
+    throughput, idle battery per hour, and whether Android lets iroh list
+    interfaces. Without that list it would be relay-only.
+  - Before a release: ship the Rust crates' licences (cargo-about), and
+    keep the phone's key in Keystore rather than prefs (A2).
+
 ## Decisions (2026-12-02)
 
 - **D1 Relays:** both are supported. The default is n0's public relays, and a
