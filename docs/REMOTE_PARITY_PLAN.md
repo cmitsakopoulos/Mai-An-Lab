@@ -411,6 +411,29 @@ conversational, and the phone's screen may stay the better place for it.
     drops is sent again whole. The Mac page doesn't show the cost yet (A7
     adds the path there).
 
+- **A6 built, awaiting the Pixel check.**
+  - `maian_p2p` takes an optional `"relay"` URL on both sides. With one,
+    the endpoint uses that relay alone and none of n0's services: no n0
+    relays and no publishing to or lookup in n0's DNS. The phone then
+    can't find the Mac by key, so it dials the Mac's id *at* that relay.
+    Measured on the Mac with `iroh-relay --dev`: found through the local
+    relay, then upgraded to a direct path (~1 ms).
+  - Mac: Settings → Remote access shows the relay in use and takes a new
+    address. The Mac first checks the relay's `/ping`, so a typo can't cut
+    the phone off. A connected phone gets a `p2p {relay}` frame on the
+    live link 1.5 s before the Mac restarts its endpoint on the new relay.
+    An open pairing code is withdrawn, since it names the old relay.
+  - Phone (`companion_p2p_relay`): learns the relay from the pairing code
+    (`&r=`), every ping (`p2p.relay`; a Mac from before A6 means n0), the
+    enroll reply, and the live frame. A change restarts the tunnel, except
+    for a ping over a tunnel that already works.
+  - The catch, said on the Mac page: a phone that's away and not
+    connected when the relay changes can't be told. It reaches the Mac
+    again after connecting at home or over the cable, or scanning a new
+    code. The Mac asks before changing in that case.
+  - Not done: auth on the relay (iroh-relay's access control); the phone
+    shows no relay setting of its own, only what the Mac uses.
+
 ## Decisions (2026-12-02)
 
 - **D1 Relays:** both are supported. The default is n0's public relays, and a

@@ -44,6 +44,16 @@ engine, which ship together under one version. The format follows
   the now-playing position every few seconds while no Companion page is
   open on the Mac, and sends it at once when one opens.
 
+- **Your own relay** (in progress, on `remote/phase-a`). When the phone
+  and the Mac can't reach each other directly, the link goes through a
+  relay, which sees which two devices talk and when, but never what they
+  say. n0's public relays stay the default. Settings → Remote access on
+  the Mac now takes the address of your own `iroh-relay` instead; the Mac
+  checks that it answers before switching. The phone learns it from the
+  QR code, at every connection, and just before the Mac moves, if it's
+  connected then. With your own relay set, neither side uses n0's
+  services at all.
+
 - **Version check between the phone and the Mac.** Each side now tells the
   other which link protocol it speaks. If one is too old for the other,
   they stay paired and the Mac can still send the phone its update, but
