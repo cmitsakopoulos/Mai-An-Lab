@@ -16,7 +16,7 @@ Built on [Soulseek.NET](https://github.com/jpdillingham/Soulseek.NET), used unmo
 | `src/VpnGate.cs` | The VPN lock. The default network must be the VPN Mai-An checked, and it must route all public IPv4 (`src/VpnRoutes.cs`). The process and every socket are bound to it, and the session ends the moment it changes, routes included. |
 | `src/MusicSink.cs` | Saves downloads to `Music/Soulseek/<folder>/<file>` through MediaStore. |
 | `src/CallbackProxy.cs` | One-way callbacks to Mai-An. .NET's generated proxy ignores `oneway`. |
-| `src/ServerConfig.cs` | The server, fixed at build time. The official network is refused. |
+| `src/ServerConfig.cs` | The server, fixed at build time. An engine built without one can't connect anywhere. |
 | `src/SafePath.cs`, `src/Json.cs` | The peer filename rules and the contract's JSON. |
 | `tools/TestPeer/` | A Mac-side test peer: it shares a folder, or searches and downloads. |
 
@@ -25,20 +25,21 @@ Built on [Soulseek.NET](https://github.com/jpdillingham/Soulseek.NET), used unmo
 You need the .NET 10 SDK with the Android workload (`~/.dotnet`), the Android SDK at `$ANDROID_HOME`, and JDK 17.
 
 ```sh
+./build.sh --release    # the Soulseek network (server.slsknet.org:2271): what releases ship
 ./build.sh              # test server = this Mac's Wi-Fi address, port 2242
 ./build.sh host:port    # another test server
 ```
 
 The APK lands in `bin/Release/net10.0-android/android-arm64/com.maian.soulseek_engine-Signed.apk`.
-- It's signed with `~/.android/debug.keystore`, the same key as Mai-An, so Android lets it declare the shared permission and Mai-An trusts it.
+- It's signed with Mai-An's release key, read from `../mai_an_flutter/android/key.properties` (passwords passed through the environment). The same key as Mai-An is what lets Android accept the shared permission and Mai-An trust the engine. Without that file `build.sh` stops. To build your own pair, make a keystore and a `key.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) and build Mai-An with it too.
 - Its version code is the number of minutes since 2026-01-01, so each build is newer than the last.
 - The Mac companion finds it and offers it to the phone alongside the app update (`mai_an_mac/README.md`).
 
 It's built for arm64 only, without AOT: the AOT pack isn't published for Apple-silicon hosts, and the engine runs only during a session.
 
-## Test against Soulfind (never the real network)
+## Test against Soulfind
 
-Until Mai-An is a full client (milestone M4), the engine only talks to [Soulfind](https://github.com/soulfind-dev/soulfind), a server meant for local testing.
+Mai-An is a full client since milestone M4 (chat, rooms, search, downloads, uploads), so release builds use the real network, and only with a non-empty share. Development still happens against [Soulfind](https://github.com/soulfind-dev/soulfind), a server meant for local testing.
 
 1. **Server** (on the Mac, built in `~/Developer/soulfind`; new accounts register on first login):
    ```sh

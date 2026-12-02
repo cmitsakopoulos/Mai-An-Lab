@@ -124,13 +124,13 @@ Facts for the README:
   - a Developer ID certificate and notarisation (Apple Developer Program,
     $99 a year);
   - documenting the steps (or `xattr -dr com.apple.quarantine`).
-- [ ] **M3 Architecture (decision: Apple silicon only, said in the README).** `dart build cli` builds for the host only, so the
+- [x] **M3 Architecture: Apple silicon only, said in both READMEs.** `dart build cli` builds for the host only, so the
   app (and the bundled libusb) is Apple silicon only. Either say so in the
   README or also build on Intel.
 - [x] **M4 Licences.** `libusb-COPYING.txt` (LGPL-2.1) and the app's
   `LICENSE.txt` (GPL-3.0) ship in `Contents/Resources`. A release build
-  stops if libusb is missing. Still to do: a THIRD_PARTY.md row for
-  libusb.
+  stops if libusb is missing. THIRD_PARTY.md has a Mac companion section
+  (libusb, ffmpeg).
 - [x] **M5 Version.** 3.0.0, aligned with the app.
   - Fixed: the server reported `0.3.2` while pubspec said `0.3.3`, so
     every open of the app restarted the companion instead of showing its
@@ -156,7 +156,7 @@ Facts for the README:
 
 ### Repository and release
 
-- [ ] Commit the USB cable link work and everything above; merge
+- [x] Commit the USB cable link work and everything above; merge
   `flutter-port` into `master`.
 - [ ] Tag `vX.Y.Z` (D4) and make a GitHub release with:
   - the app APK, the engine APK and the Mac zip;
@@ -164,6 +164,16 @@ Facts for the README:
   - short release notes.
 
 ## Documentation
+
+Done 2026-12-02: the fact pass, the root README (150 lines, with the
+one-line Mac install), `mai_an_mac/README.md` rewritten,
+`soulseek_engine/README.md` fixed, `mai_an_flutter/README.md` (developer
+notes), `docs/README.md` (index) and two Mac screenshots in `docs/images/`
+from the demo page. Phone screenshots are still to add (the phone was
+locked; real-library shots are the owner's call). `config_template.toml`
+is kept as GPL-3.0 (THIRD_PARTY.md, PORT_MAP.md §6).
+
+The plan as written:
 
 Order: fact pass → Mac and engine READMEs → developer docs → root README →
 screenshots → docs index.

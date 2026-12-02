@@ -12,7 +12,7 @@ Code the port copies, translates, or depends on, for attribution in Settings →
 | tomlkit 0.15.2: `InlineTable.as_string` translated; remaining editing behaviour reproduced from outputs | `lib/core/config_file.dart` (licence text above `_InlineTable`) | https://github.com/python-poetry/tomlkit (PyPI `tomlkit==0.15.2`) | MIT, © 2018 Sébastien Eustace |
 | CPython `math.hypot` (`vector_norm` in `Modules/mathmodule.c`) translated | `lib/core/py_num.dart` `pyHypot` | https://github.com/python/cpython (3.13) | PSF License v2 |
 | CPython `difflib.SequenceMatcher.ratio` translated | `lib/core/py_difflib.dart` | https://github.com/python/cpython (3.13, `Lib/difflib.py`) | PSF License v2 |
-| `config.toml` template: streamrip's `config.toml` plus app sections (`utils/config.toml`, copied as-is) | `assets/config_template.toml` | https://github.com/nathom/streamrip (via Flet app) | GPL-3.0 (streamrip). ⚠️ Decide before release ([PORT_MAP.md §6](PORT_MAP.md#6-decisions)) |
+| `config.toml` template: streamrip's `config.toml` plus app sections (`utils/config.toml`, copied as-is) | `assets/config_template.toml` | https://github.com/nathom/streamrip (via Flet app) | GPL-3.0 (streamrip). Kept as-is for v3.0.0: this project is GPL-3.0 too, so the licences match ([PORT_MAP.md §6](PORT_MAP.md#6-decisions)) |
 | streamrip-derived filename cleaning (`clean_filename`: behaviour-only, no code copied) | `lib/downloads/file_names.dart` | https://github.com/nathom/streamrip | GPL-3.0 upstream; clean-room implementation. Check before porting anything else from streamrip |
 | CPython `re` semantics (`\s`, `\w`, `\b`, `IGNORECASE`, `.`, `$`, `MULTILINE`) & `json.dumps` defaults (behaviour-only, no code copied) | `lib/core/py_re.dart`, `lib/core/py_re_tables.dart`, `lib/core/py_json.dart` | CPython `re` / `json` | PSF License v2; no code copied |
 | numpy float32 reduction order (`mean`/`std`) and `np.corrcoef` arithmetic (behaviour-only, bit-checked, no code copied) | `lib/stations/acoustic_geometry.dart` | https://github.com/numpy/numpy (2.4) | BSD-3-Clause; no numpy code copied |
@@ -24,6 +24,13 @@ Code the port copies, translates, or depends on, for attribution in Settings →
 | Soulseek.NET 10.0.2 (NuGet `Soulseek`): the whole Soulseek protocol, used as a library | `soulseek_engine/` (engine APK and `tools/TestPeer`) | https://github.com/jpdillingham/Soulseek.NET | GPL-3.0-only with §7 Additional Terms (read in full 2026-12-01, from the NuGet package's `LICENSE`). Used unmodified, so the Modified-Version and rebranding terms (3, 4) don't apply. What applies and where it's met: notices visible in the interface (2a: Settings → About → Soulseek engine, and the Licenses page); the full licence with every copy (2d: `soulseek_engine/LICENSE`, `assets/LICENSE` in the engine APK, `mai_an_flutter/assets/licenses/soulseek_net_LICENSE.txt`); a client version unique to us (5: `20261201`, `ServerConfig.DefaultClientVersion`, changeable in Settings → Account → Soulseek); no claim of endorsement (4e) |
 | .NET for Android runtime and base libraries, shipped inside the engine APK | `soulseek_engine/` | https://github.com/dotnet/android, https://github.com/dotnet/runtime | MIT |
 | Soulfind (development only, never shipped): the local test server | `~/Developer/soulfind`, see `soulseek_engine/README.md` | https://github.com/soulfind-dev/soulfind | GPL-3.0-or-later |
+
+## The Mac companion (`mai_an_mac/`)
+
+| What | Where | Source | License |
+|---|---|---|---|
+| libusb 1.0 (Homebrew build): the USB cable link (AOA handshake and bulk transfers), loaded through `dart:ffi` | `src/usb_host.dart`; the dylib is bundled in `Mai An Companion.app/Contents/Resources` by `tool/make_app.sh` | https://libusb.info, https://github.com/libusb/libusb | LGPL-2.1-or-later. Used unmodified as a separate shared library, which the user can replace; the licence ships as `Contents/Resources/libusb-COPYING.txt` |
+| ffmpeg (not bundled): audio analysis and AAC conversion, run as a separate program the user installs | `src/ffmpeg.dart` | https://ffmpeg.org | LGPL-2.1-or-later / GPL-2.0-or-later, depending on the user's build |
 
 ## Templates, algorithms & guidance adopted
 

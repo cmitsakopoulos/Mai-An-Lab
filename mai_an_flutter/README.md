@@ -1,17 +1,124 @@
-# mai_an_lab
+# Mai An: the Android app (developer notes)
 
-A new Flutter project.
+This is the Flutter app. Users want the [root README](../README.md); this
+page is for building and changing the app. Design records and plans are
+indexed in [docs/README.md](../docs/README.md).
 
-## Getting Started
+## Build and run
 
-This project is a starting point for a Flutter application.
+You need:
 
-A few resources to get you started if this is your first Flutter project:
+- Flutter (Dart 3.11 or later);
+- the Android SDK (`$ANDROID_HOME`) and JDK 17;
+- a phone with USB debugging on, for the scripts.
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+```sh
+flutter test
+tool/install_phone.sh              # debug build: install over adb and launch
+tool/install_phone.sh --release    # release build, for daily use
+tool/install_phone.sh --profile    # release speed plus DevTools
+flutter build apk --release --target-platform android-arm64
+```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+`install_phone.sh --help` lists the rest: `--db` seeds a library, `--grant`
+skips the permission prompts, `--logs` and `--wifi IP:PORT`.
+
+### Signing
+
+Every build type (debug, profile, release) is signed with the key named in
+`android/key.properties` (`storeFile`, `storePassword`, `keyAlias`,
+`keyPassword`; git ignores this file). Because they share a key, they install
+over each other and keep their data. The Soulseek engine is signed with the
+same key (`soulseek_engine/build.sh`), which is what lets the app trust it.
+Without `key.properties`, builds fall back to the debug key. A fork can make
+its own key, but can't install over a build signed with ours.
+
+The application ID is `com.mitsakopoulos.maianlab.mai_an_lab`. The
+`-PmaianLegacyPort=true` build (`.port`, "Mai An (port)") exists only for
+`tool/migrate_port.sh`, which moved the pre-release app's data into this
+one.
+
+## Where things are
+
+| Folder | What |
+|---|---|
+| `lib/app_shell.dart`, `lib/main.dart` | Start-up, the three tabs (Jarvis, Search, Library) and the data folder. |
+| `lib/library/` | Library browsing, playlists (smart playlists, seed walks, M3U), and the acoustic network view. |
+| `lib/search/` | Search across the library, Qobuz, Deezer and Soulseek, plus new releases. |
+| `lib/sources/` | The Qobuz and Deezer clients, downloadable streams, Deezer stream decryption and the tagger. |
+| `lib/downloads/` | The download queue, quality picker, history and file names. |
+| `lib/player/` | Playback (`audio_handler`, `player_controller`), queue, auto-play, the EQ (`dsp.dart`) and Punch (`punch.dart`). |
+| `lib/analysis/` | On-phone audio analysis: FFT, mel and chroma features, tempo and key. |
+| `lib/stations/` | Acoustic geometry (PCA), the artist graph, genre taxonomy and stations. |
+| `lib/assistant/` | Jarvis: the LLM client (Gemini or a local Ollama / LM Studio server), its tools, the agent runner and voice. |
+| `lib/metadata/` | The metadata workbench: MusicBrainz, Qobuz and AI lookups, and audits. |
+| `lib/soulseek/` | The Soulseek UI, session, chat and shares. It talks to the engine APK through `maian_native`. |
+| `lib/sync/` | Mac Companion sync: discovery, the client, the USB cable, live link (now playing), app updates, state bundles and problem reports. |
+| `lib/scan/` | The library scanner and tag reader (a translation of tinytag). |
+| `lib/data/` | SQLite (`library.db`): schema, queries, the play ledger and state export. |
+| `lib/settings/` | Settings, built from one kit (`settings_kit.dart`) and searchable. |
+| `lib/core/` | Config (`config.toml`), text matching and folding, and the Python-parity helpers (below). |
+| `lib/ui/` | Shared widgets and design tokens. |
+
+### Native code
+
+| Where | What |
+|---|---|
+| `packages/maian_native/` | The Android plugin, written in Kotlin. It contains: the media notification and library task service, the 10-band EQ (`EqEffect.kt`, DynamicsProcessing on Android 9+, the stock equaliser below), Punch (`PunchProcessor.kt`), and the bridge to the Soulseek engine (`SoulseekBridge.kt`, `SoulseekEngineLink.kt`). Its package is still `com.flet.flet_audio_service`, from the Flet app; renaming it is planned after 3.0.0. |
+| `packages/just_audio/` | just_audio 0.10.6, vendored with one change so the player's audio sink runs Punch ([MAI_AN_PATCH.md](packages/just_audio/MAI_AN_PATCH.md)). |
+| `android/app/…/MainActivity.kt` | Platform channels. |
+| `android/app/…/AppUpdates.kt` | Installs updates offered by the Mac (PackageInstaller sessions). |
+| `android/app/…/UsbLink.kt` | The phone's half of the USB cable link (Android Open Accessory). |
+| `../soulseek_engine/` | Soulseek as a separate, UI-less APK in C#/.NET. See [its README](../soulseek_engine/README.md) and [the contract](docs/SOULSEEK_ENGINE_CONTRACT.md). |
+
+**Punch is experimental.** It is a band-split transient expander placed in
+the player's audio sink: crossovers at 120 Hz, 500 Hz and 3 kHz, with a
+separate amount for each band. It is off by default and lives in its own
+`[punch]` table in `config.toml`. Its settings are under Settings → Audio,
+marked experimental. Expect its sound and its controls to change.
+
+## Why some code looks unusual
+
+The app is a port of a Python (Flet) app, and it had to open that app's
+`library.db`, `config.toml` and state bundles and produce **the same
+results**. That covers search ranking, file names, acoustic coordinates and
+stations. So a few things are translated to match Python's behaviour:
+
+- `lib/core/py_*.dart`: Python's `re`, `json.dumps`, `difflib`, number
+  formatting and string methods.
+- `lib/core/*_table.dart`: Unicode tables (NFKD and NFC, casefold, digit
+  values), generated from CPython by the scripts in `tool/gen_*.py`.
+- `lib/stations/acoustic_geometry.dart`: numpy's float32 summation order and
+  scikit-learn's SVD sign convention, so the coordinates match bit for bit.
+
+Every outside source is credited in
+[docs/THIRD_PARTY.md](docs/THIRD_PARTY.md). The port's record (module map,
+decisions, golden tests) is in [docs/PORT_MAP.md](docs/PORT_MAP.md) and
+[docs/PORT_HISTORY.md](docs/PORT_HISTORY.md).
+
+## Tests
+
+```sh
+flutter test                                       # everything
+flutter test test/mac_companion_interop_test.dart  # the phone's client against a real `maian serve`
+```
+
+- `test/goldens/*.json` hold outputs recorded from the Python app, so the
+  port is checked against them.
+- `*_real_test.dart` files use a real library and real audio when one is
+  present, and skip otherwise.
+- The analyzer runs in strict mode (`analysis_options.yaml`).
+
+## Data on the phone
+
+The app keeps its data in its private files folder:
+
+- `library.db`: tracks, playlists, play counts and features;
+- `config.toml`: settings, including credentials;
+- the prefs, queue, chat and history JSON files.
+
+Android backup is off (`allowBackup="false"`, `data_extraction_rules.xml`),
+because `config.toml` holds tokens and passwords. To move to a new phone, use
+**Settings → Advanced → Export State**. That writes a zip with the database,
+config and the data files listed in `kBundleDataFiles`. Import it on the new
+phone, or let the Mac Companion keep a copy.

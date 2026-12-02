@@ -1,5 +1,7 @@
 # Mai An Lab: Flet → Flutter port map
 
+> The port is finished and shipped as **3.0.0** (2026-12-02; [RELEASE_PLAN.md](RELEASE_PLAN.md)). The status lines below are as of the date they give.
+
 *Updated: 2026-11-25. Branch `flutter-port`, version **`0.3.0+4`** (last tag `v0.1.0`; tags `v0.2.0` and `v0.3.0` not yet created). **Phases 0–7 code is complete** (84/91 Flet features ported; 889 desktop tests pass including real-library and real-audio goldens; strict Dart analyzer clean). Decisions A, B and C are resolved (§6).*
 
 *Primary blocker right now: **on-device verification**: the phone still has an older pre-scan/pre-Settings build, so Phases 1–7 are `🧪` (written & tested on desktop, not yet verified in daily phone use). Next: **Device hardening (H, `v0.3.x`)**: playback ↔ OS bugs seen on the phone and performance, then the **pre-cutover UI Polish pass**, Android cutover (§5), and **Phase 8** (macOS).*
@@ -86,7 +88,7 @@ Replaces the Flet APK in place with zero data loss:
 
 ## 6. Decisions
 
-- **Still open (pre-release):** `assets/config_template.toml` is streamrip's GPL-3.0 template + app sections ([THIRD_PARTY.md](THIRD_PARTY.md)). Keep as-is (same as Flet APK) or replace with a clean custom template before shipping.
+- **Decided (v3.0.0):** `assets/config_template.toml` (streamrip's GPL-3.0 template + app sections) is kept as-is: the project is GPL-3.0 too ([THIRD_PARTY.md](THIRD_PARTY.md)).
 
 ---
 
@@ -150,7 +152,7 @@ Permanent deliberate differences from Flet (do **not** "fix" these back to Flet'
 4. [x] **Phase 6** code (Sources, Downloads, New Releases & On-Phone DSP — §4, Decisions A & B). Bumped to `0.2.0+3`; tag `v0.2.0` and push when ready.
 5. [x] **Phase 7** code (Metadata Workbench, Auto-Enrichment & Lean Onboarding — §4). Bumped to `0.3.0+4`; tag `v0.3.0` when ready. Phone checks: the boot pass notification (30 s after launch), a scan → pass, Settings → Metadata Sync (MusicBrainz and Qobuz), AI Research with a Gemini key, Library edit/curate buttons, notification Retry/Review buttons, Jarvis "set X's genre to Y" → yes, and a fresh install (clear data) showing the wizard.
 6. [ ] **Pre-cutover UI Polish pass** (insets, Hero/sheet motion, tabular typography, Network touch feel).
-7. [ ] **Decide `assets/config_template.toml`** (keep GPL-3.0 template vs clean rewrite) and complete **Android Cutover (§5)**.
+7. [x] **Decide `assets/config_template.toml`** (kept, GPL-3.0 like the project) and complete **Android Cutover (§5)**.
 8. [ ] **Phase 8** (macOS responsive desktop layout, AVFoundation player, sync server + ffmpeg transcoder).
 9. [ ] *(Optional)* Backport the 4 Flet bugs (§7) to `master`.
 

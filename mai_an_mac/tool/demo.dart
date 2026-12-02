@@ -94,7 +94,7 @@ Future<void> main(List<String> args) async {
     final c = HttpClient();
     final r = await c.openUrl(m, Uri.parse('$base$p'));
     r.headers.set('x-device-name', 'Pixel%208');
-    r.headers.set('x-app-version', '0.4.0+12');
+    r.headers.set('x-app-version', '3.0.0+5');
     r.headers.set('x-app-package', 'com.mitsakopoulos.maianlab.mai_an_lab');
     r.headers.set('x-engine-version', '1.0.0+4');
     if (body != null) {
@@ -139,7 +139,7 @@ Future<void> main(List<String> args) async {
       'analysed': tracks - 300,
       'plays_7d': 163,
     },
-    'app': {'version': '0.4.0+12', 'engine': '1.0.0+4'},
+    'app': {'version': '3.0.0+5', 'engine': '1.0.0+4'},
   });
   final cat = [
     for (var i = 0; i < 60; i++)

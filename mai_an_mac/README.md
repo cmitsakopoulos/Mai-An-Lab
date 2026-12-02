@@ -1,139 +1,165 @@
-# maian: Mai An Companion for the Mac
+# Mai An Companion for the Mac
 
-Pure Dart, no Flutter/Xcode/Python. Pairs the phone, runs DSP offload, moves
-files both ways, and ships new builds of the phone app to the phone. Speaks
-the same Companion protocol as the Flet app.
+The Mac half of Mai An. It pairs with the phone and analyses audio for it with
+ffmpeg. It moves tracks both ways, edits the phone's playlists, and controls
+playback. It also hands the phone new builds of the app. Pure Dart, with no
+Flutter, Xcode or Python needed. It runs in the background, and its page opens
+in your browser at `http://localhost:8946`.
 
-    tool/make_app.sh --install   # build "Mai An Companion.app" into ~/Applications
+![The Overview page with the Now playing panel open](../docs/images/mac-overview.png)
 
-    dart compile exe cli/maian.dart -o build/maian
-    ./build/maian                # pair, offload, receive; opens the control page
-    ./build/maian send A.flac B.flac   # queue files for the phone
-    ./build/maian publish app.apk      # offer a phone app build
-    ./build/maian status
-    ./build/maian quit
+## Install
 
-Needs `ffmpeg` (brew install ffmpeg) for offload and AAC conversion, and
-`libusb` (brew install libusb) to build with the USB cable link.
-Files live in `~/Library/Application Support/MaiAn` (`MAIAN_HOME` to move);
-tracks from the phone go to `~/Music/MaiAn` (changeable on the page). The
-app runs in the background; its log is `~/Library/Logs/MaiAn/companion.log`.
+```sh
+curl -fsSL https://raw.githubusercontent.com/cmitsakopoulos/Mai-An-Lab/master/mai_an_mac/install.sh | bash
+```
 
-## Phone app updates
+You need an Apple-silicon Mac (M1 or later) on macOS 11 or later. The
+[script](install.sh) is short; read it first if you like. It:
 
-1. On the control page, **Phone app → Build & offer to phone**
-   runs `flutter build apk --release` (64-bit ARM only by default; optionally
-   raising pubspec's `+N` first) with your login shell's environment, shows
-   the output, and offers the APK when it's done. Or build in a terminal:
-   `flutter build apk --release` in `mai_an_flutter`. The app watches
-   `build/app/outputs/flutter-apk/app-release.apk` there and offers each new
-   build (never an older versionCode). Or drop any APK on the control page,
-   or `maian publish`.
-2. The phone sees the offer in its next heartbeat (15 s while Companion Sync
-   is on), asks, downloads, checks the SHA-256 and hands it to Android's
-   installer. Settings → Companion & Sync → App Updates shows it too.
-3. The control page follows it: Offered → Downloaded → Installing → Installed.
+1. downloads the latest release and checks its SHA-256;
+2. puts **Mai An Companion** in `~/Applications`;
+3. offers to install ffmpeg with Homebrew;
+4. opens the app.
 
-### The Soulseek engine ships with it
+Run it again to update. `bash install.sh --uninstall` removes the app and
+keeps your data.
 
-The Soulseek engine (`com.maian.soulseek_engine`, a separate APK) has its
-own slot next to the app's. Drop its APK on the page (with the app's, or on
-its own), `maian publish` it, or let the page watch the engine project:
-**Phone app updates → Engine build folder** finds the newest
-`com.maian.soulseek_engine-Signed.apk` up to four levels down (where
-`dotnet build -c Release` puts it). The bundled app watches
-`../soulseek_engine` by default.
+The app isn't signed with an Apple Developer ID. Installed this way, macOS
+opens it without asking. If you download the zip from the
+[Releases](https://github.com/cmitsakopoulos/Mai-An-Lab/releases) page in a
+browser instead, unzip it and move the app to Applications. Then on first
+open, go to **System Settings → Privacy & Security → Open Anyway**. All of
+the source is in this repository.
 
-The phone sees it as the ping's `engine_update` and downloads it from
-`/api/v1/app/engine.apk`. When both are new, the app's dialog says "Also
-installs Soulseek engine …" and **Update now** installs the engine first,
-then the app. An engine on its own gets its own prompt. The engine can't
-update while Soulseek is online.
+On first run macOS asks twice: once to accept incoming connections (the
+phone talks to port 8945), and once for local network access (discovery).
+Allow both.
 
-Mai-An only trusts an engine signed with its own key, so the Mac reads each
-APK's v2/v3 signing certificate and refuses an engine signed with a
-different key than the app (the .NET SDK signs with its own debug keystore
-unless the `.csproj` sets `AndroidKeyStore=true` and `AndroidSigningKeyStore` to
-`~/.android/debug.keystore`, alias `androiddebugkey`, password `android`).
-The phone checks the same before it downloads anything.
-
-Android only installs a build signed with the same key as the installed app
-(here `~/.android/debug.keystore`), and only after the user confirms. A
-same-version rebuild is offered too (the phone compares hashes), so bumping
-`version:` is optional during development. The phone needs a build with this
-feature installed once over USB before it can update itself.
+**ffmpeg** (`brew install ffmpeg`) is needed to analyse audio for the phone
+and to convert tracks to AAC. Everything else works without it, and the page
+tells you when it's missing.
 
 ## The page
 
-A sidebar app at `http://localhost:8946`: **Overview** (the phone, what's
-moving, what needs a look), **Phone health**, **Playlists**, **Transfers**,
-**Updates**, **Reports**, **Settings**. Keys 1–7 switch pages.
-`dart run tool/demo.dart` serves it with made-up data (no phone needed).
-The source is `src/ui_page.dart` (HTML), `src/ui_style.dart` and
-`src/ui_script.dart`.
+| Page | What's on it |
+|---|---|
+| **Overview** | The phone and how it's connected, what's moving, what needs a look, problem reports from the phone. |
+| **Library** | The phone's tracks, searchable, with recently and most played. Play, queue or add any track to a playlist. |
+| **Playlists** | Rename, recolour, reorder, add and remove tracks, and make new playlists, including smart ones. Edits made while the phone is away are applied when it next connects. |
+| **Transfers** | Tracks going to and from the phone, with live progress. Drop files on the page to send them. |
+| **Phone health** | Battery, storage, memory and library charts, plus connection history. |
+| **Updates** | Offer a new phone app (and Soulseek engine) build. Advanced settings can build it from a Flutter project. |
+| **Settings** | Pairing, where received tracks go, and each background service. |
 
-## Connected to the phone (companion v2)
+Keys 1–7 switch pages. While the phone is connected, a **Now playing** bar
+and panel show what's playing and what's up next. They can play, skip,
+shuffle, repeat and queue.
 
-A phone running a Mai An that knows it (see `docs/COMPANION_V2_PLAN.md`)
-shares more during its heartbeat. The Mac never reaches into the phone: it
-only sees what the phone sends.
+![The Library page](../docs/images/mac-library.png)
 
-- **Health**: battery, storage, memory, library numbers and formats, sent
-  on connect and every 5 minutes (`POST /api/v1/phone/health`). The Mac
-  keeps a sample per 10 minutes for the charts (`health.jsonl`) and the
-  connection sessions (`sessions.json`).
-- **Playlists**: the phone sends its playlists and a slim track catalogue
-  when they change (`POST /api/v1/library/snapshot`, gzip). Edits made on
-  the page (rename, colour, add, remove, reorder by drag, new, delete) queue
-  in `library_ops.json` and show at once, marked as waiting; the phone pulls
-  them (`GET /api/v1/library/ops`), applies them with its own playlist code,
-  acks each (`POST /api/v1/library/ops/ack`) and sends a fresh snapshot.
-  Edits made while the phone is away apply when it next connects.
-- **Progress**: tracks the phone downloads, tracks it sends and app updates
-  it fetches show live byte counts; tracks it confirmed go to `sent.json`,
-  and every build offered (and what became of it) to `updates/history.json`.
+## How the phone connects
 
-Older phones simply don't send any of this; everything else works as
-before.
+On the phone, go to **Settings → Companion & Sync**. Pairing takes a 4-digit
+PIN once. After that the phone finds the Mac by itself, in this order:
 
-## USB cable (no USB debugging)
+- **Wi-Fi.** The Mac broadcasts a beacon every 2 s on UDP 54545. On a phone
+  hotspot it sends the beacon straight to the phone, because Android may drop
+  broadcasts.
+- **USB cable.** For networks that keep devices apart, such as public or
+  managed Wi-Fi. The companion puts the phone into **Android Open Accessory**
+  mode, the protocol wired Android Auto uses, so **USB debugging isn't
+  needed**. The first time, Android asks to open Mai An: tick *Always*. While
+  the cable link is up, the phone's file-transfer (MTP) mode is unavailable.
+  Turning the USB tile off gives the phone back.
+- **`adb reverse tcp:8945 tcp:8945`** still works, for developers.
 
-On networks that keep devices apart (public or managed Wi-Fi), plug the
-phone into the Mac. The companion switches it into **Android Open
-Accessory** mode, the protocol wired Android Auto runs on, so the phone
-needs no developer options. The first time, Android asks to open Mai An for
-"Companion": tick *Always* and the cable just works from then on.
+## Where things are kept
 
-- `src/usb_host.dart` does the AOA handshake and the bulk pipe on libusb
-  (bundled into the .app by `make_app.sh`; `brew install libusb` to build).
-- `src/aoa_mux.dart` carries the phone app's TCP connections over that pipe
-  to this server on 127.0.0.1, so the phone is a loopback client: trusted
-  without a PIN, exactly as `adb reverse` was. The phone's half is
-  `mai_an_flutter/android/.../UsbLink.kt`.
-- While connected, the phone's file-transfer (MTP) mode is unavailable;
-  switching the USB tile off hands the phone back as it was. `--no-usb`
-  keeps `serve` off the USB bus.
-- `adb reverse tcp:8945 tcp:8945` still works too.
+| Path | What |
+|---|---|
+| `~/Library/Application Support/MaiAn/` | `companion.db` (pairing, the phone's library and playlists, health, transfer and update history, the analysis cache), problem reports, state backups the phone uploaded, the outbox and the build on offer. Set `MAIAN_HOME` to move it. |
+| `~/Music/MaiAn/` | Tracks sent from the phone (changeable in Settings). |
+| `~/Library/Logs/MaiAn/companion.log` | The log. |
 
 ## Background services
 
-**Settings → Background** switches each one off and remembers it: the
-phone connection (port 8945), discovery (UDP beacon every 2 s), the USB
-cable, analysis for
-the phone (503 to the phone when off; the phone stops its run), low-power
-analysis (one core), keeping the Mac awake during jobs, the build-folder
-watcher (every 4 s), and stopping Gradle after builds (frees 1-2 GB). The
-page's refresh timer only runs while a page is open.
+**Settings → Background** turns each service off, and the setting is
+remembered:
 
-## Notes
+- the phone connection;
+- discovery;
+- the USB cable;
+- analysis for the phone (the phone stops its run when it's off);
+- low-power analysis (one core);
+- keeping the Mac awake during jobs;
+- the build-folder watcher;
+- stopping Gradle after builds, which frees 1–2 GB.
 
-- `src/shared.dart` re-exports the phone app's pure-Dart DSP and file-name
-  code, so Mac and phone compute identical features.
-- Opening the app while an older version runs replaces it (by PID if it
-  predates the Quit command); `make_app.sh --install` does the same.
-- Tests: `dart test` here; `flutter test test/mac_companion_interop_test.dart`
-  in `mai_an_flutter` runs the phone's real client (and app updater) against
-  `maian serve`.
-- On a phone hotspot the Mac beacons by unicast to its default gateway (the
-  phone), since Android may drop broadcasts.
-- `tool/make_icon.dart` draws the app icon; `make_app.sh` packs it.
+The page's refresh timer only runs while the page is open.
+
+## Phone app updates
+
+The **Updates** page offers a build to the phone. You can drop an APK on the
+page, run `maian publish app.apk`, or let it watch a Flutter project's
+`build/app/outputs/flutter-apk/`. It never offers an older versionCode. The
+Soulseek engine has its own slot beside the app.
+
+On its next check, the phone asks you to update. It then downloads the
+build, checks the SHA-256 and hands it to Android's installer. When both
+the app and the engine are new, the engine installs first. The engine can't
+update while Soulseek is online.
+
+Android only installs a build signed with the same key as the installed app.
+The Mac reads each APK's signing certificate and refuses an engine signed
+with a different key from the app; the phone checks the same before it
+downloads anything.
+
+## Command line
+
+The app is a wrapper around `maian`:
+
+```sh
+maian [serve]              # what the app runs: pair, analyse, move files; opens the page
+maian send A.flac B.flac   # queue files for the phone (--quality original|aac_256k|aac_vbr_max)
+maian publish app.apk      # offer a phone app or Soulseek engine build
+maian status
+maian quit
+maian --help               # every option (ports, --no-usb, --pin, --home, …)
+```
+
+## Building it
+
+```sh
+dart test
+tool/make_app.sh --install     # build "Mai An Companion.app" for this Mac into ~/Applications
+tool/make_app.sh --release     # build/Mai-An-Companion-<version>-macOS-arm64.zip + .sha256
+dart run tool/demo.dart        # the page with made-up data, no phone needed
+```
+
+To build you need the Dart SDK (3.11 or later) and `brew install libusb`.
+`make_app.sh` bundles libusb (LGPL-2.1, whose licence ships in the app).
+
+- `--release` leaves out this machine's folders. It compiles from a neutral
+  path, because Dart keeps source paths for stack traces, and it refuses to
+  package anything that still contains your home folder.
+- `tool/shot.js` takes screenshots of the page. `tool/make_icon.dart` draws
+  the icon.
+
+### Code
+
+| File | What it does |
+|---|---|
+| `cli/maian.dart` | The commands and options. |
+| `src/server.dart` | The phone-facing HTTP server (port 8945) and the Companion protocol. |
+| `src/ui_server.dart`, `src/ui_page.dart`, `src/ui_style.dart`, `src/ui_script.dart` | The page (port 8946). |
+| `src/beacon.dart`, `src/net.dart` | Discovery. |
+| `src/usb_host.dart`, `src/usb_link.dart`, `src/aoa_mux.dart` | The USB cable link. It does the AOA handshake and bulk pipe on libusb, and carries the phone's TCP connections to this server on 127.0.0.1. The phone's half is `mai_an_flutter/android/…/UsbLink.kt`. |
+| `src/live_link.dart` | Now playing and remote control. |
+| `src/library_link.dart`, `src/transfers.dart` | The phone's library and playlists, and file transfers. |
+| `src/features.dart`, `src/ffmpeg.dart`, `src/shared.dart` | Analysis. `shared.dart` re-exports the phone app's pure-Dart DSP, so the Mac and the phone compute identical features. |
+| `src/updates.dart`, `src/apk.dart`, `src/builder.dart` | Offering builds, reading APK certificates, building the phone app. |
+| `src/store.dart`, `src/home.dart` | `companion.db` and the data folder. |
+
+The phone side of the protocol is tested against a real `maian serve` by
+`flutter test test/mac_companion_interop_test.dart` in `mai_an_flutter`.
