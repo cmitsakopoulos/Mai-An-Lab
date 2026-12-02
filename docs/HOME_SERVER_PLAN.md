@@ -2,7 +2,8 @@
 
 Status: agreed direction, 2026-12-03, after 3.2.0. Nothing is built yet.
 The decisions are listed first; the work follows in four stages, each one a
-release that stands on its own.
+release that stands on its own: 3.3 redesign, 4.0 one library and play
+anywhere, 4.1 MCP and backups, 5.0 home server.
 
 The goal: sitting at the computer gives you everything the phone gives you —
 browse, play, discover, curate, tune the sound — and in time the computer
@@ -21,6 +22,12 @@ person and their devices, open source.
 3. **You choose where playback happens:** the phone or the computer. Which
    file plays is decided by where the sound comes out (see stage 3).
 4. **3.2.0 first** (released 2026-12-03), then this plan.
+5. **The song is the unit, files are its children** (relational). Metadata
+   belongs to the song, so a song's FLAC and AAC can never disagree: the
+   database enforces it and every file's tags follow it.
+6. **Phone copies are AAC at the highest quality**, carrying every tag and
+   the artwork.
+7. **The new library and playing anywhere ship together as 4.0.**
 
 ## Where we start (3.2.0)
 
@@ -121,95 +128,118 @@ eviction. Playlists get generated four-cover mosaics (or a chosen cover).
 row on either device; Home and Listening show real data on the Pixel; the
 live RPC check (`mai_an_mac/tool/live_rpc_check.py`) covers the new methods.
 
-## Stage 2 — One library, many locations (4.0.0)
+## Stage 2 — One library, play anywhere (4.0.0)
 
-A major version: the database schema changes and the link protocol's
-minimum rises.
+A major version: a relational library replaces the path-keyed one, and the
+link protocol's minimum rises. Playing anywhere ships with it, because it is
+what the new model is for.
 
 ### 2a. Shared core
 
 Extract `mai_an_core`, a plain Dart package used by the phone and `maian`:
-schema and migrations, the repository, tag reading, the scanner's matching
-rules, stations and the graph build. `debugPrint`/`compute` become small
-injected hooks. After this, the Mac can hold a real library, not a mirror.
+schema and migrations, the repository, tag reading and writing, matching,
+stations and the graph build. `debugPrint`/`compute` become small injected
+hooks. After this, the Mac holds a real library, not a mirror.
 
-### 2b. Tracks, copies and locations
+### 2b. The song is the unit; files are its children
 
-- **Location:** somewhere files live — the phone's storage, a Mac folder, an
-  external drive (recognised by volume UUID; shown offline when unplugged).
-- **Track:** the recording, with a stable id. Metadata, play history, play
-  counts, playlists, features and the station graph hang off the track id,
-  not a path. A migration turns today's paths into tracks.
-- **Copy:** one file of a track in one location: path, format, bitrate,
-  size, modified time. A track has one or more copies.
-- **Matching** two files as the same track: MusicBrainz recording id when
-  both have one; otherwise normalised artist + album + title + track number
-  with duration within 2 s. Uncertain matches go to a review list in
-  Metadata, never merged silently.
+| Table | Holds | Never holds |
+|---|---|---|
+| `songs` | Stable id; title, artists (via `song_artists`), album, track and disc number, genre, year, composer, lyrics, artwork id, ratings; `meta_rev` | Anything about a particular file |
+| `albums`, `artists` | Album and artist facts, aliases, MusicBrainz ids | — |
+| `artwork` | Images stored once, addressed by content hash | — |
+| `files` | One row per file: song id, location, path, codec, bitrate, sample rate, bit depth, size, audio fingerprint, `written_rev` | Title, artist, album, artwork… |
+| `locations` | The phone's storage, a Mac folder, a drive (volume UUID), online or not | — |
+| `song_revisions` | Every metadata change: who (phone, Mac, Jarvis, MCP), when, before → after | — |
 
-### 2c. The master
+Play history, play counts, playlists, features and the station graph point
+at `songs.id`, never at a path. A migration turns each of today's paths into
+a song with one file.
+
+### 2c. One truth for metadata
+
+- **Metadata lives only on the song.** A file has no metadata of its own:
+  its tags are a *projection* of the song, written by the device that holds
+  the file. The FLAC and the AAC of a song can't disagree, because neither
+  is the source.
+- **Continuity is enforced by revision.** Every edit raises `songs.meta_rev`.
+  A file whose `written_rev` is behind is stale, and its device rewrites its
+  tags and artwork on the next pass (an unplugged drive catches up when it
+  returns). The library shows how many files are still stale.
+- **Only technical facts differ per file:** codec, bitrate, sample rate, bit
+  depth, size, encoder delay, ReplayGain measured on that file.
+- **An outside edit never forks the song.** If a scan finds a file whose
+  tags were changed by another program, that becomes a *proposed* change to
+  the song, shown in Metadata for review. Accepting applies it to the song
+  (and so to every file); rejecting rewrites the file from the song.
+- **Matching files to songs:** the audio fingerprint (Chromaprint/AcoustID)
+  recognises a FLAC and its AAC as the same recording even though the bytes
+  differ; MusicBrainz recording ids and normalised tags plus duration back
+  it up. Uncertain matches wait in a review list, never merged silently.
+- **Undo** falls out of `song_revisions`: any change, from any device or
+  tool, can be reverted.
+
+### 2d. The master and the copies
 
 - Settings → Library & Files → **Master library**: the phone, a folder on
   this Mac, or a drive. Default stays the phone, so 3.x users see no change.
-- The master holds the full-quality files and the catalogue of record.
-  On a drive, the catalogue lives on the drive itself (`.maian/library.db`),
-  so the library travels with it to another computer.
-- Changing the master is a guided move: copy the catalogue, verify counts
-  and history, then switch. Undo is possible until the old one is cleared.
+  The master holds the full-quality files and the catalogue of record; on a
+  drive, the catalogue lives on the drive (`.maian/library.db`) and travels
+  with it. Changing the master is a guided move with verification and undo.
+- Per other location, a **copy rule**: what (everything / chosen playlists,
+  albums, artists / nothing), the format, and a space budget (least-played
+  copies go first).
+- **Phone copies are AAC at the highest quality:** Apple's encoder at its
+  maximum VBR setting (`aac_at`, already the Mac's "AAC VBR max"), with
+  every tag and the artwork written from the song.
+- **Inbox:** files that arrive on a device that isn't the master (the
+  phone's downloads, Soulseek) are offered to the master: copy up, keep
+  only there, or discard.
 
-### 2d. Copies elsewhere
+### 2e. Play anywhere
 
-Per non-master location, a **copy rule**:
-
-- **What:** everything / chosen playlists, albums and artists / nothing.
-- **Format:** original, or converted (AAC 256 or Opus 160, done on the Mac
-  with ffmpeg, which already converts for the phone today).
-- **Space budget:** a cap; the least-played copies go first.
-- **Inbox:** files that arrive on a non-master device (the phone's
-  downloads, Soulseek) are offered to the master: copy up, keep only here,
-  or discard.
-
-Edits made anywhere apply to the track and reach every copy; tags are
-written into copies on the next sync.
-
-### 2e. Where is it, in the UI
-
-- A **Where** column in Library: one badge per location, with the format
-  (`Mac · FLAC`, `Pixel · M4A`), greyed when that location is offline.
-- Filters: only on the master, missing from the phone, lossless only,
-  converted copies; sort by best quality available.
-- Bulk actions: "Make available on the phone (M4A)", "Copy to drive",
-  "Remove the phone's copy" (the master copy stays).
-
-**Done when:** a library with its master on the Mac and an M4A subset on the
-Pixel keeps play history, playlists and edits in step both ways, survives a
-drive being unplugged, and a master switch round-trips without loss.
-
-## Stage 3 — Play anywhere (4.x)
-
-- **Output picker**, as in Spotify Connect: "Playing on Pixel 8 / This Mac".
-  Hand the queue and position over between them.
-- **Which file plays** is decided by the output:
-  1. a copy in a location that device can read directly (best quality first);
-  2. otherwise streamed from the master over the link (LAN, USB or remote),
-     converted when the connection is metered, with the existing data-cost
-     notice;
-  3. otherwise the track is greyed out with the reason ("only on the drive,
-     which is unplugged").
-  This answers the split-library question: the output says where the sound
-  comes out, and the catalogue says which copy feeds it.
+- **Output picker**, as in Spotify Connect: "Playing on Pixel 8 / This Mac",
+  with the queue and position handed over between them.
+- **The output decides which file plays:** a file that device can read
+  (best quality first); else streamed from the master over the link,
+  converted when the connection is metered, with the existing data-cost
+  notice; else greyed out with the reason ("only on the drive, which is
+  unplugged").
 - **The Mac player** runs in the browser page with Web Audio: the 10-band EQ
   as biquad filters, Dynamism and Punch ported to an AudioWorklet from the
-  phone's processors, so a track sounds the same on both. Any browser on the
-  home network can play the same way, which is the base of stage 4. A native
-  player inside `maian` (playing on with the page closed) only if the
-  browser proves limiting.
-- **The phone streams from the master** when a track has no copy on it,
-  with the resumable transfers from 3.1.
+  phone's processors, so a song sounds the same on both. A native player in
+  `maian` only if the browser proves limiting.
 
-**Done when:** a track that exists only as FLAC on the Mac plays on the
-phone (streamed), an M4A-only track plays on the Mac, and Sound settings
-sound the same on both outputs.
+### 2f. In the UI
+
+- Library: a **Where** column (`Mac · FLAC`, `Pixel · AAC`, greyed when
+  offline), filters (missing from the phone, lossless only, stale tags),
+  sort by best quality; bulk "Make available on the phone", "Copy to
+  drive", "Remove the phone's copy".
+- A song page: every field, artwork (drop an image, or pick from
+  MusicBrainz/Qobuz), its files with their technical facts, its history
+  with undo, and its listening stats.
+
+**Done when:** a library mastered on the Mac with an AAC subset on the Pixel
+keeps history, playlists and edits in step both ways; an edit made on
+either device reaches the tags of every file; a FLAC-only song plays on the
+phone (streamed) and an AAC-only song plays on the Mac; a drive survives
+being unplugged; a master switch round-trips without loss.
+
+## Stage 3 — Your library from any tool (4.1.0)
+
+- **MCP server in `maian`** (localhost only): Claude Desktop, Claude Code or
+  any MCP client on the laptop can search the library, read a song with its
+  files and history, propose or apply metadata and artwork fixes, and find
+  duplicates and gaps. Writes go through the same validation, recorded in
+  `song_revisions` with the tool as the author, so every fix can be undone.
+  Bulk changes ask for confirmation in the Companion, as the phone would.
+- **Backup in one step:** the catalogue (`library.db`) plus the artwork
+  store is the whole library's brain; copies can be rebuilt from the master.
+  Scheduled snapshots to a chosen folder or drive, restorable from the
+  browser.
+- **Look things up from the browser:** a song or artist page links out to
+  MusicBrainz, Discogs and lyrics, and pulls facts back in as proposals.
 
 ## Stage 4 — Home server (5.0.0)
 
@@ -223,18 +253,14 @@ sound the same on both outputs.
 
 ## Still to decide
 
-- Converted format for phone copies: AAC 256 (plays everywhere) or Opus 160
-  (smaller, as good).
-- Whether converted copies carry the full tags and artwork, or the app
-  supplies them from the catalogue.
 - Where the station graph is built when the master is on the Mac: on the
   Mac (fast, always on) and shipped to the phone, or on each device.
-- Whether stage 1d's stats should also count plays from Subsonic clients
-  (stage 4).
+- How long `song_revisions` keeps history (forever is small: text diffs).
+- Whether plays from Subsonic clients (stage 4) count in Listening.
 
 ## How each stage is checked
 
 As in [RELEASING.md](RELEASING.md): tests on both sides, the live RPC check
 against the Pixel, then a hands-on pass of the new screens on the Pixel and
-the Mac before the merge. Stages 2 and 3 add a fixture library spread across
+the Mac before the merge. Stage 2 adds a fixture library spread across
 a Mac folder, a disk image standing in for a drive, and the phone.

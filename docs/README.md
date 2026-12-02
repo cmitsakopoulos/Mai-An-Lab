@@ -21,7 +21,7 @@ and use Mai An, start at the [main README](../README.md).
 | [SOULSEEK_INVESTIGATION.md](../mai_an_flutter/docs/SOULSEEK_INVESTIGATION.md) | Why Soulseek is built the way it is: the network's rules, the VPN-only design, the evidence log. |
 | [PORT_MAP.md](../mai_an_flutter/docs/PORT_MAP.md) | The port from the Python (Flet) app: the data contract, the decisions, the module map. |
 | [RELEASING.md](RELEASING.md) | How work is branched, versioned and released, and the phone ↔ Mac link protocol. |
-| [HOME_SERVER_PLAN.md](HOME_SERVER_PLAN.md) | The plan after 3.2: Companion redesign, one library across phone, Mac and drives, play anywhere, home server. |
+| [HOME_SERVER_PLAN.md](HOME_SERVER_PLAN.md) | The plan after 3.2: Companion redesign (3.3), one relational library and play anywhere (4.0), MCP and backups (4.1), home server (5.0). |
 | [RELEASE_PLAN.md](../mai_an_flutter/docs/RELEASE_PLAN.md) | What 3.0.0 needed: signing, backups, the icon, packaging for the Mac, moving the pre-release app. |
 
 ## Archived plans
