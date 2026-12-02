@@ -188,9 +188,14 @@ class BeaconListener {
       return;
     }
     _sock = sock;
-    sock.listen((event) {
-      if (event == RawSocketEvent.read) _drain(sock!);
-    });
+    sock.listen(
+      (event) {
+        if (event == RawSocketEvent.read) _drain(sock!);
+      },
+      // A failed broadcast send (e.g. EPERM on VPN/cellular) can be reported
+      // on the socket stream rather than synchronously from send().
+      onError: (Object e) => debugPrint('Discovery socket error: $e'),
+    );
     unawaited(_query());
     _queryTimer = Timer.periodic(_queryInterval, (_) => _query());
   }
