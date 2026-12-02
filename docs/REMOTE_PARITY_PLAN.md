@@ -566,6 +566,18 @@ conversational, and the phone's screen may stay the better place for it.
     live VPN/status banner, lossless/free-slot filters, and folder/file
     downloads); **Transfers** gains a live-subscribed **Phone downloads** card
     for Qobuz, Deezer, and Soulseek transfers.
+- **B7 done.** Stations & explained random walks over RPC:
+  - Phone (`mai_an_flutter/lib/stations/artist_graph.dart`, `station.dart`,
+    `sync/stations_rpc.dart`, wired in `main.dart`): Added `takeExplained` and
+    `walkExplained` (bit-for-bit identical track selection to `take`) returning
+    the seed, each step's candidates, affinity/segue/total scores, why chosen,
+    and a 2D PCA artist/genre neighborhood subgraph via `stations.status` and
+    `stations.walk`.
+  - Mac (`mai_an_mac/src/ui/page_stations.dart`, `page_library.dart`,
+    `ui_page.dart`): New **Stations** page (and "Explore station walk…" in
+    Library row menus) with interactive HiDPI `<canvas>` graph visualization,
+    hover/click step inspection with candidate score breakdown, steer-away
+    reject support, **Play this walk**, and **Save as playlist**.
 
 ## Decisions (2026-12-02)
 

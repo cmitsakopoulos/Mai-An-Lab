@@ -41,6 +41,12 @@ engine, which ship together under one version. The format follows
   live on the **Transfers** page. Soulseek follows the parity rule: the phone
   enforces its VPN gate and loud foreground notification while the Mac mirrors
   the live connection banner and transfer state.
+- **Stations & random walks on the Mac.** Added an explain trace output to the
+  phone's station and artist-graph engine (`stations.walk` / `stations.status`)
+  returning each step's candidates, affinity/segue scores, reasons, and 2D
+  neighborhood graph. A new **Stations** page (also reachable from Library row
+  menus) renders the walk path over the artist/genre graph on an interactive
+  canvas with steer-away, **Play this walk**, and **Save as playlist**.
 
 ### Changed
 

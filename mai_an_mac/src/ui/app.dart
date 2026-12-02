@@ -12,6 +12,7 @@ import {renderPhone, initPhone} from '/js/pages/phone.js';
 import {renderLibrary, setFilter, paintNowRow, libPlayFrom, initLibrary} from '/js/pages/library.js';
 import {renderMetadata, openTrackTagEditor, initMetadata} from '/js/pages/metadata.js';
 import {renderPlaylists, addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
+import {renderStations, seedStation, initStations} from '/js/pages/stations.js';
 import {renderSearch, leaveSearch, initSearch} from '/js/pages/search.js';
 import {renderAudio, leaveAudio, initAudio} from '/js/pages/audio.js';
 import {renderTransfers, leaveTransfers, handleFiles, initTransfers} from '/js/pages/transfers.js';
@@ -28,6 +29,7 @@ const PAGES = {
   search: renderSearch,
   metadata: renderMetadata,
   playlists: renderPlaylists,
+  stations: renderStations,
   audio: renderAudio,
   transfers: renderTransfers,
   phone: renderPhone,
@@ -35,7 +37,7 @@ const PAGES = {
   settings: renderSettings,
 };
 
-const ALIAS = {music: 'transfers', app: 'updates', reports: 'home', dsp: 'audio', eq: 'audio', tags: 'metadata', soulseek: 'search'};
+const ALIAS = {music: 'transfers', app: 'updates', reports: 'home', dsp: 'audio', eq: 'audio', tags: 'metadata', soulseek: 'search', walk: 'stations'};
 
 let wasLiveUp = false;
 
@@ -113,7 +115,7 @@ function stopped() {
 // Register cross-module hooks.
 Object.assign(app, {
   render, showPage, setFilter, paintNowRow, libPlayFrom,
-  openTrackTagEditor,
+  openTrackTagEditor, seedStation,
   addToPlaylist, newPlaylistPop, smartPop, op,
   queueWhy, queueItems, playFromItem, playPaths, enqueue, canDo,
   drawNP, openQueue, closeQueue, chooseApk, handleFiles,
@@ -126,6 +128,7 @@ initLibrary();
 initSearch();
 initMetadata();
 initPlaylists();
+initStations();
 initAudio();
 initTransfers();
 initUpdates();

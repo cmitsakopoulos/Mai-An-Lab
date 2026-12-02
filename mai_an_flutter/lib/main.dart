@@ -69,6 +69,7 @@ import 'sync/reachability.dart';
 import 'sync/rpc.dart';
 import 'sync/search_rpc.dart';
 import 'sync/settings_rpc.dart';
+import 'sync/stations_rpc.dart';
 import 'sync/sync_manager.dart';
 import 'sync/usb_cable.dart';
 import 'ui/frost.dart';
@@ -379,6 +380,9 @@ Future<void> main() async {
     downloads: downloads,
     config: settings,
     soulseek: soulseek,
+  ).registerRpc(sync.rpc);
+  RemoteStationsService(
+    stations: library.stations,
   ).registerRpc(sync.rpc);
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,

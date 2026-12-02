@@ -600,5 +600,23 @@ button.pill .clr svg{width:12px;height:12px}
 /* Phase B5: Metadata editor & workbench */
 .tag-field{display:flex;flex-direction:column;gap:5px}
 .tag-field label{color:var(--mute)}
+
+/* Phase B7: Stations & random walks */
+.st-seed-box{position:relative;flex:1;min-width:220px;max-width:420px}
+.st-seed-box .qd-found{left:0;right:0}
+.walk-canvas-wrap{position:relative;background:var(--card2);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.walk-canvas{width:100%;height:340px;display:block}
+.walk-tip{position:absolute;pointer-events:none;transform:translate(-50%,-100%);background:var(--ink);color:var(--bg);
+  font-size:11.5px;font-weight:600;padding:4px 9px;border-radius:8px;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.35);z-index:4}
+.walk-list{display:flex;flex-direction:column;gap:2px;max-height:480px;overflow:auto}
+.walk-step{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;cursor:pointer;min-width:0}
+.walk-step:hover{background:var(--card2)}
+.walk-step.on{background:var(--accent-soft);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent)}
+.walk-step .t{flex:1;min-width:0}
+.walk-step .t b{display:block;font-size:13px;font-weight:600}
+.walk-step .t small{display:block;font-size:11.5px;color:var(--mute)}
+.ws-idx{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;flex:none;font-size:11px;font-weight:700;
+  background:var(--card3);color:var(--ink)}
+.ws-idx.seed{background:var(--accent);color:var(--accent-ink)}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 ''';

@@ -212,6 +212,179 @@ class StationSource {
     maxPerArtist: maxPerArtist,
     maxPerAlbum: maxPerAlbum,
   ).take(length);
+
+  /// Deterministic walk with full per-step candidates, scores, reasons, and a
+  /// 2D artist/genre neighborhood subgraph for visualization.
+  Map<String, Object?>? walkExplained(
+    String seed, {
+    int length = 15,
+    Iterable<String> avoid = const [],
+    Iterable<String> reject = const [],
+    int maxPerArtist = 2,
+    int maxPerAlbum = 1,
+    bool focused = false,
+    int maxCandidates = 6,
+    int maxGraphNodes = 56,
+  }) {
+    final seedIdx = indexOf[seed];
+    if (seedIdx == null) return null;
+    final st = open(
+      seed,
+      avoid: avoid,
+      focused: focused,
+      maxPerArtist: maxPerArtist,
+      maxPerAlbum: maxPerAlbum,
+    );
+    if (reject.isNotEmpty) st.reject(reject);
+    final rawSteps = st.takeExplained(length, maxCandidates: maxCandidates);
+
+    final seedUnit = graph.unitOf[seedIdx];
+    final visitedOrder = <int, int>{seedUnit: 0};
+    final includedUnits = <int>{seedUnit};
+
+    for (final s in rawSteps) {
+      visitedOrder.putIfAbsent(s.unit, () => s.step);
+      includedUnits.add(s.unit);
+    }
+    // Add runner-up candidates as context nodes in the neighborhood graph.
+    for (final s in rawSteps) {
+      for (final c in s.candidates) {
+        if (includedUnits.length >= maxGraphNodes) break;
+        includedUnits.add(c.unit);
+      }
+    }
+    // Fill remaining node budget with nearest graph neighbors of the seed.
+    if (includedUnits.length < maxGraphNodes) {
+      final seedRow = graph.row(seedUnit);
+      final order = List.generate(graph.length, (i) => i)
+        ..sort((a, b) => seedRow[b].compareTo(seedRow[a]));
+      for (final u in order) {
+        if (includedUnits.length >= maxGraphNodes) break;
+        if (seedRow[u] >= minAffinity) includedUnits.add(u);
+      }
+    }
+
+    // Project artist centroids onto the first two PCA axes (normalized to [-1, 1]).
+    final unitList = includedUnits.toList()..sort();
+    double rawX(int u) => dim >= 1 ? graph.centroids[u * dim] : 0.0;
+    double rawY(int u) => dim >= 2 ? graph.centroids[u * dim + 1] : 0.0;
+    var minX = double.infinity, maxX = double.negativeInfinity;
+    var minY = double.infinity, maxY = double.negativeInfinity;
+    for (final u in unitList) {
+      final vx = rawX(u), vy = rawY(u);
+      if (vx < minX) minX = vx;
+      if (vx > maxX) maxX = vx;
+      if (vy < minY) minY = vy;
+      if (vy > maxY) maxY = vy;
+    }
+    final spanX = (maxX - minX).abs() > 1e-6 ? (maxX - minX) : 1.0;
+    final spanY = (maxY - minY).abs() > 1e-6 ? (maxY - minY) : 1.0;
+    double normX(int u) => ((rawX(u) - minX) / spanX) * 2.0 - 1.0;
+    double normY(int u) => ((rawY(u) - minY) / spanY) * 2.0 - 1.0;
+
+    Map<String, Object?> trackInfo(int idx) {
+      final u = graph.unitOf[idx];
+      return {
+        'path': paths[idx],
+        'title': titles[idx] ?? paths[idx].split('/').last,
+        'artist': artists[idx] ?? graph.units[u],
+        'album': albums[idx] ?? '',
+        'bpm': double.parse(bpm[idx].toStringAsFixed(1)),
+        'energy': double.parse(energy[idx].toStringAsFixed(3)),
+        'unit': u,
+        'unitName': graph.units[u],
+        'genres': graph.topTagsOf(u, limit: 4),
+      };
+    }
+
+    final nodes = <Map<String, Object?>>[
+      for (final u in unitList)
+        {
+          'id': u,
+          'name': graph.units[u],
+          'genres': graph.topTagsOf(u, limit: 4),
+          'culture': graph.culture[u],
+          'trackCount': graph.tracksOf[u].length,
+          'isSeed': u == seedUnit,
+          'visited': visitedOrder.containsKey(u),
+          'firstStep': visitedOrder[u],
+          'x': double.parse(normX(u).toStringAsFixed(4)),
+          'y': double.parse(normY(u).toStringAsFixed(4)),
+        },
+    ];
+
+    // Edges: affinity/collab background edges + directed walk edges.
+    final edges = <Map<String, Object?>>[];
+    final seenBg = <String>{};
+    for (final a in unitList) {
+      final row = graph.row(a);
+      for (final b in unitList) {
+        if (b <= a) continue;
+        final w = row[b];
+        final isCollab =
+            graph.collab[a].contains(b) || graph.sameAct[a].contains(b);
+        if (isCollab || w >= 0.42) {
+          final key = '$a-$b';
+          if (seenBg.add(key)) {
+            edges.add({
+              'from': a,
+              'to': b,
+              'weight': double.parse(w.toStringAsFixed(3)),
+              'kind': isCollab ? 'collab' : 'affinity',
+            });
+          }
+        }
+      }
+    }
+
+    var prevU = seedUnit;
+    for (final s in rawSteps) {
+      edges.add({
+        'from': prevU,
+        'to': s.unit,
+        'weight': double.parse(s.score.toStringAsFixed(3)),
+        'kind': 'walk',
+        'step': s.step,
+      });
+      prevU = s.unit;
+    }
+
+    return {
+      'seed': trackInfo(seedIdx),
+      'flavour': st.flavour,
+      'focused': focused,
+      'steps': [
+        for (final s in rawSteps)
+          {
+            'step': s.step,
+            ...trackInfo(s.trackIndex),
+            'affinity': double.parse(s.affinity.toStringAsFixed(3)),
+            'segue': double.parse(s.segue.toStringAsFixed(3)),
+            'score': double.parse(s.score.toStringAsFixed(3)),
+            'flavour': s.flavour,
+            'why': s.why,
+            'candidates': [
+              for (final c in s.candidates)
+                {
+                  ...trackInfo(c.trackIndex),
+                  'affinity': double.parse(c.affinity.toStringAsFixed(3)),
+                  'segue': double.parse(c.segue.toStringAsFixed(3)),
+                  'score': double.parse(c.score.toStringAsFixed(3)),
+                  'seedAffinity': double.parse(
+                    c.seedAffinity.toStringAsFixed(3),
+                  ),
+                  'prevAffinity': double.parse(
+                    c.prevAffinity.toStringAsFixed(3),
+                  ),
+                  'why': c.why,
+                  'chosen': c.chosen,
+                },
+            ],
+          },
+      ],
+      'graph': {'nodes': nodes, 'edges': edges},
+    };
+  }
 }
 
 String? _truthy(String? s) => (s == null || s.isEmpty) ? null : s;
@@ -241,6 +414,9 @@ class Station implements StationHandle {
   @override
   List<String> take(int n) =>
       _d == null ? const [] : [for (final i in _d.take(n)) _src.paths[i]];
+
+  List<DriftStep> takeExplained(int n, {int maxCandidates = 6}) =>
+      _d == null ? const [] : _d.takeExplained(n, maxCandidates: maxCandidates);
 
   List<int> _idx(Iterable<String> paths) => [
     for (final p in paths) ?_src.indexOf[p],
