@@ -401,6 +401,10 @@ class CompanionServer {
     dispatch: _dispatch,
     log: _note,
     onChange: _changed,
+    onPaired: (name) {
+      _notify('Phone paired', '$name (by QR code)');
+      return {'token': token, 'server_name': deviceName};
+    },
     libraryCandidates: p2pLibraries,
   );
   final int beaconUdpPort;
@@ -1923,6 +1927,7 @@ class CompanionServer {
       ],
       'port': port,
       'pin': pin,
+      'remote': remote.toJson(),
       'ffmpeg': ffmpeg?.path,
       'cached_tracks': cache.length,
       'receive_dir': receiveDir,

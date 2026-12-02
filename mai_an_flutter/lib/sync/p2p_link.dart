@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
@@ -37,6 +39,21 @@ class P2pLib {
       _stop = lib.lookupFunction<Int32 Function(Int64), int Function(int)>(
         'maian_p2p_stop',
       ),
+      _set = lib
+          .lookupFunction<
+            Pointer<Utf8> Function(Int64, Pointer<Utf8>),
+            Pointer<Utf8> Function(int, Pointer<Utf8>)
+          >('maian_p2p_set'),
+      _qrSvg = lib
+          .lookupFunction<
+            Pointer<Utf8> Function(Pointer<Utf8>),
+            Pointer<Utf8> Function(Pointer<Utf8>)
+          >('maian_p2p_qr_svg'),
+      _qrScan = lib
+          .lookupFunction<
+            Pointer<Utf8> Function(Pointer<Uint8>, Int32, Int32, Int32),
+            Pointer<Utf8> Function(Pointer<Uint8>, int, int, int)
+          >('maian_p2p_qr_scan'),
       _free = lib
           .lookupFunction<Void Function(Pointer<Utf8>), void Function(Pointer<Utf8>)>(
             'maian_p2p_free',
@@ -49,6 +66,9 @@ class P2pLib {
   final Pointer<Utf8> Function(Pointer<Utf8>) _start;
   final Pointer<Utf8> Function(int) _status;
   final int Function(int) _stop;
+  final Pointer<Utf8> Function(int, Pointer<Utf8>) _set;
+  final Pointer<Utf8> Function(Pointer<Utf8>) _qrSvg;
+  final Pointer<Utf8> Function(Pointer<Uint8>, int, int, int) _qrScan;
   final void Function(Pointer<Utf8>) _free;
 
   static const androidName = 'libmaian_p2p.so';
@@ -100,6 +120,52 @@ class P2pLib {
     );
   }
 
+  /// [text] as an SVG QR code (the Mac's pairing code).
+  String qrSvg(String text) {
+    final r = _withString(text, _qrSvg);
+    if (r['error'] case final e?) throw P2pError('$e');
+    return r['svg']! as String;
+  }
+
+  /// The text of a QR code in a greyscale frame ([stride] bytes per row),
+  /// or null. Takes tens of milliseconds: [qrScanAsync] keeps it off the
+  /// UI thread.
+  String? qrScan(Uint8List luma, int width, int height, int stride) {
+    if (luma.length < stride * (height - 1) + width) return null;
+    final p = malloc<Uint8>(luma.length);
+    try {
+      p.asTypedList(luma.length).setAll(0, luma);
+      final r = _call(_qrScan(p, width, height, stride));
+      return r['text'] as String?;
+    } finally {
+      malloc.free(p);
+    }
+  }
+
+  Future<String?> qrScanAsync(
+    Uint8List luma,
+    int width,
+    int height,
+    int stride,
+  ) {
+    final path = this.path;
+    return Isolate.run(
+      () => P2pLib.open([path])!.qrScan(luma, width, height, stride),
+    );
+  }
+
+  Map<String, Object?> _withString(
+    String s,
+    Pointer<Utf8> Function(Pointer<Utf8>) f,
+  ) {
+    final c = s.toNativeUtf8();
+    try {
+      return _call(f(c));
+    } finally {
+      malloc.free(c);
+    }
+  }
+
   Map<String, Object?> _startSync(String json) {
     final c = json.toNativeUtf8();
     try {
@@ -133,6 +199,19 @@ class P2pTunnel {
   Map<String, Object?> status() =>
       _stopped ? const {'stopped': true} : _lib._call(_lib._status(handle));
 
+  /// Serve side: who is let in now, `{"allow": [ids], "pairing":
+  /// "127.0.0.1:port" | null}`. A key dropped from `allow` is cut off.
+  void set(Map<String, Object?> gate) {
+    if (_stopped) throw P2pError('stopped');
+    final c = jsonEncode(gate).toNativeUtf8();
+    try {
+      final r = _lib._call(_lib._set(handle, c));
+      if (r['error'] case final e?) throw P2pError('$e');
+    } finally {
+      malloc.free(c);
+    }
+  }
+
   Future<void> stop() async {
     if (_stopped) return;
     _stopped = true;
@@ -158,4 +237,72 @@ String? p2pPathLabel(Map<String, Object?> status) {
   final kind = sel['kind'] == 'relay' ? 'relayed' : 'direct';
   final rtt = sel['rtt_ms'];
   return rtt is num ? '$kind · ${rtt.round()} ms' : kind;
+}
+
+/// A Mac's pairing QR code (plan step A2):
+/// `maian://pair?v=1&id=<mac key>&s=<one-time secret>&n=<Mac name>`.
+class P2pPairCode {
+  const P2pPairCode({required this.id, required this.secret, this.name});
+  final String id;
+  final String secret;
+  final String? name;
+
+  /// The code in [text], or null when it isn't one (any other QR code).
+  static P2pPairCode? parse(String text) {
+    final u = Uri.tryParse(text.trim());
+    if (u == null || u.scheme != 'maian' || u.host != 'pair') return null;
+    final q = u.queryParameters;
+    final id = q['id'] ?? '', s = q['s'] ?? '';
+    if (q['v'] != '1' ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(id) ||
+        !RegExp(r'^[0-9a-f]{32}$').hasMatch(s)) {
+      return null;
+    }
+    final n = q['n'];
+    return P2pPairCode(id: id, secret: s, name: n == null || n.isEmpty ? null : n);
+  }
+}
+
+/// Proves the pairing secret to the Mac through a dial tunnel to it (its
+/// local port): the Mac's pairing socket answers with one JSON line,
+/// `{"status": "paired", "token", "server_name", "id"}` or `{"error"}`.
+/// Throws [P2pError] for an error reply or a dropped line.
+Future<Map<String, Object?>> p2pPair(
+  int port, {
+  required String secret,
+  required String deviceName,
+  Duration timeout = const Duration(seconds: 30),
+}) async {
+  final sock = await Socket.connect(
+    InternetAddress.loopbackIPv4,
+    port,
+  ).timeout(timeout);
+  try {
+    sock.write(
+      '${jsonEncode({'secret': secret, 'device_name': deviceName})}\n',
+    );
+    await sock.flush();
+    final bytes = <int>[];
+    await for (final chunk in sock.timeout(timeout)) {
+      bytes.addAll(chunk);
+      if (bytes.contains(10) || bytes.length > 65536) break;
+    }
+    final line = utf8.decode(bytes, allowMalformed: true).split('\n').first;
+    if (line.trim().isEmpty) {
+      throw P2pError("The Mac didn't answer. Is its pairing code still open?");
+    }
+    final r = jsonDecode(line);
+    if (r is! Map<String, Object?>) throw P2pError('Bad reply from the Mac');
+    if (r['error'] case final e?) throw P2pError('$e');
+    if (r['status'] != 'paired' || r['token'] is! String) {
+      throw P2pError('Bad reply from the Mac');
+    }
+    return r;
+  } on TimeoutException {
+    throw P2pError("The Mac didn't answer in time.");
+  } on SocketException catch (e) {
+    throw P2pError("Couldn't reach the Mac: ${e.message}");
+  } finally {
+    sock.destroy();
+  }
 }

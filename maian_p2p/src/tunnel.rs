@@ -9,12 +9,17 @@
 //! * **serve** (Mac): accepts connections only from the paired phone's key,
 //!   and pipes each stream into a local TCP port: the Companion server's
 //!   untrusted listener, never the loopback-trusted one.
+//! * **pairing** (Mac, while its QR code is shown): a key that isn't paired
+//!   yet is let in, but its streams reach only the pairing socket, which
+//!   first reads `peer <id>\n` (who is calling, as iroh authenticated it).
+//!   Once the Mac pins that key, its next stream reaches the server.
 //!
 //! iroh supplies everything else: dialing by public key, hole punching,
 //! relays, and QUIC's TLS 1.3 with both keys authenticated. There is no
 //! crypto of our own here.
 
 use std::{
+    collections::HashSet,
     net::SocketAddr,
     sync::{
         Arc, Mutex,
@@ -45,17 +50,38 @@ const KIND_TCP: u8 = 1;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// How long a key that isn't paired may stay connected for pairing.
+const PAIRING_WINDOW: Duration = Duration::from_secs(120);
+
+/// Who the serve side lets in, changeable while it runs ([Tunnel::set]).
+#[derive(Clone, Debug, Default)]
+pub struct Gate {
+    /// Paired keys: their streams reach the target. Empty admits none.
+    pub allow: HashSet<EndpointId>,
+    /// Any key (the CLI's tests only).
+    pub any: bool,
+    /// While pairing is open: where other keys' streams go.
+    pub pairing: Option<SocketAddr>,
+}
+
+impl Gate {
+    fn admits(&self, id: &EndpointId) -> bool {
+        self.any || self.allow.contains(id)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Role {
     /// Phone side: carry TCP connections made to `listen` to `peer`.
     Dial { peer: EndpointId, listen: SocketAddr },
-    /// Mac side: accept the keys in `allow` (none when empty; any key with
-    /// `any`, for tests only) and pipe their streams to `target`.
-    Serve { allow: Vec<EndpointId>, any: bool, target: SocketAddr },
+    /// Mac side: let in whom `gate` admits and pipe their streams to
+    /// `target`.
+    Serve { gate: Gate, target: SocketAddr },
 }
 
 #[derive(Default)]
 struct Shared {
+    gate: Mutex<Gate>,
     conn: Mutex<Option<Connection>>,
     connected_since: Mutex<Option<Instant>>,
     last_error: Mutex<Option<String>>,
@@ -100,14 +126,9 @@ impl Tunnel {
                 tasks.push(tokio::spawn(hold(endpoint.clone(), *peer, shared.clone())));
                 tasks.push(tokio::spawn(dial_accept(l, shared.clone())));
             }
-            Role::Serve { allow, any, target } => {
-                tasks.push(tokio::spawn(serve(
-                    endpoint.clone(),
-                    allow.clone(),
-                    *any,
-                    *target,
-                    shared.clone(),
-                )));
+            Role::Serve { gate, target } => {
+                *shared.gate.lock().unwrap() = gate.clone();
+                tasks.push(tokio::spawn(serve(endpoint.clone(), *target, shared.clone())));
             }
         }
         Ok(Tunnel { endpoint, role, local, shared, tasks })
@@ -115,6 +136,29 @@ impl Tunnel {
 
     pub fn id(&self) -> EndpointId {
         self.endpoint.id()
+    }
+
+    /// Serve side: change who is let in. The connection of a key no longer
+    /// admitted is closed at once (unpair revokes).
+    pub fn set(&self, gate: Gate) -> Result<(), String> {
+        if !matches!(self.role, Role::Serve { .. }) {
+            return Err("only a serving tunnel has a gate".into());
+        }
+        if let Some(p) = gate.pairing
+            && !p.ip().is_loopback()
+        {
+            return Err(format!("{p} is not a loopback address"));
+        }
+        let mut cur = self.shared.conn.lock().unwrap();
+        if let Some(c) = cur.as_ref()
+            && !gate.admits(&c.remote_id())
+        {
+            c.close(1u32.into(), b"not paired");
+            *cur = None;
+            *self.shared.connected_since.lock().unwrap() = None;
+        }
+        *self.shared.gate.lock().unwrap() = gate;
+        Ok(())
     }
 
     /// A JSON snapshot: identity, the path in use, and traffic counters.
@@ -125,6 +169,7 @@ impl Tunnel {
         let path = conn.as_ref().map(path_summary).unwrap_or(json!(null));
         json!({
             "id": self.endpoint.id().to_string(),
+            "pairing": self.shared.gate.lock().unwrap().pairing.is_some(),
             "role": match self.role { Role::Dial { .. } => "dial", Role::Serve { .. } => "serve" },
             "local": self.local.map(|a| a.to_string()),
             "home_relay": addr.relay_urls().next().map(|u| u.to_string()),
@@ -238,47 +283,80 @@ async fn dial_accept(l: TcpListener, s: Arc<Shared>) {
     }
 }
 
-/// Serve side: accept the paired key only, then pipe every stream.
-async fn serve(
-    endpoint: Endpoint,
-    allow: Vec<EndpointId>,
-    any: bool,
-    target: SocketAddr,
-    s: Arc<Shared>,
-) {
+/// Serve side: let in paired keys (and, while pairing is open, others),
+/// then route each stream by what the gate says *now*.
+async fn serve(endpoint: Endpoint, target: SocketAddr, s: Arc<Shared>) {
     while let Some(incoming) = endpoint.accept().await {
-        let allow = allow.clone();
         let s = s.clone();
         tokio::spawn(async move {
             let conn = match incoming.await {
                 Ok(c) => c,
                 Err(e) => return s.error(format!("handshake: {e}")),
             };
-            if !any && !allow.contains(&conn.remote_id()) {
-                s.error(format!("refused unpaired key {}", conn.remote_id().fmt_short()));
+            let peer = conn.remote_id();
+            let (admitted, pairing) = {
+                let g = s.gate.lock().unwrap();
+                (g.admits(&peer), g.pairing.is_some())
+            };
+            if !admitted && !pairing {
+                s.error(format!("refused unpaired key {}", peer.fmt_short()));
                 conn.close(1u32.into(), b"not paired");
                 return;
             }
-            s.connects.fetch_add(1, Ordering::Relaxed);
-            *s.connected_since.lock().unwrap() = Some(Instant::now());
-            *s.conn.lock().unwrap() = Some(conn.clone());
+            if admitted {
+                current(&s, &conn);
+            } else {
+                // A pairing caller gets a while to pair, not a standing line.
+                let c = conn.clone();
+                let s2 = s.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(PAIRING_WINDOW).await;
+                    if !s2.gate.lock().unwrap().admits(&c.remote_id()) {
+                        c.close(1u32.into(), b"pairing timed out");
+                    }
+                });
+            }
             loop {
                 match conn.accept_bi().await {
                     Ok((send, mut recv)) => {
+                        let (admitted, pairing) = {
+                            let g = s.gate.lock().unwrap();
+                            (g.admits(&peer), g.pairing)
+                        };
+                        if admitted {
+                            current(&s, &conn);
+                        }
+                        let (to, header) = match (admitted, pairing) {
+                            (true, _) => (target, None),
+                            (false, Some(p)) => (p, Some(format!("peer {peer}\n"))),
+                            (false, None) => {
+                                conn.close(1u32.into(), b"not paired");
+                                break;
+                            }
+                        };
                         let s = s.clone();
                         tokio::spawn(async move {
                             let mut kind = [0u8];
                             if recv.read_exact(&mut kind).await.is_err() || kind[0] != KIND_TCP {
                                 return;
                             }
-                            match TcpStream::connect(target).await {
-                                Ok(tcp) => pipe(tcp, send, recv, &s).await,
-                                Err(e) => s.error(format!("connect {target}: {e}")),
+                            match TcpStream::connect(to).await {
+                                Ok(mut tcp) => {
+                                    if let Some(h) = header
+                                        && tcp.write_all(h.as_bytes()).await.is_err()
+                                    {
+                                        return;
+                                    }
+                                    pipe(tcp, send, recv, &s).await
+                                }
+                                Err(e) => s.error(format!("connect {to}: {e}")),
                             }
                         });
                     }
                     Err(e) => {
-                        s.error(format!("connection closed: {e}"));
+                        if admitted || s.gate.lock().unwrap().admits(&peer) {
+                            s.error(format!("connection closed: {e}"));
+                        }
                         break;
                     }
                 }
@@ -289,6 +367,16 @@ async fn serve(
                 *s.connected_since.lock().unwrap() = None;
             }
         });
+    }
+}
+
+/// The paired phone's connection is the one the status reports.
+fn current(s: &Shared, conn: &Connection) {
+    let mut cur = s.conn.lock().unwrap();
+    if cur.as_ref().map(|c| c.stable_id()) != Some(conn.stable_id()) {
+        *cur = Some(conn.clone());
+        *s.connected_since.lock().unwrap() = Some(Instant::now());
+        s.connects.fetch_add(1, Ordering::Relaxed);
     }
 }
 

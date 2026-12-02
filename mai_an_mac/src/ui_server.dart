@@ -238,6 +238,15 @@ class UiServer {
       case '/api/unpair':
         server.resetPairing();
         return _ok(req);
+      case '/api/remote/pair':
+        try {
+          return _ok(req, await server.remote.openPairing(server.deviceName));
+        } on StateError catch (e) {
+          return _bad(req, e.message, 503);
+        }
+      case '/api/remote/pair/cancel':
+        await server.remote.closePairing();
+        return _ok(req);
       case '/api/cancel-send':
         server.cancelPreparing();
         return _ok(req);

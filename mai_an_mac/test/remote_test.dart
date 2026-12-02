@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../src/home.dart';
+import '../src/p2p_host.dart';
 import '../src/server.dart';
 import '../src/shared.dart';
 
@@ -182,4 +183,87 @@ void main() {
     },
     timeout: const Timeout(Duration(seconds: 90)),
   );
+
+  group('QR pairing', () {
+    Future<(P2pPairCode, P2pTunnel)> scan() async {
+      final shown = await srv.remote.openPairing('Studio Mac');
+      final code = P2pPairCode.parse(shown['text']! as String)!;
+      expect(code.id, srv.remote.id);
+      expect(code.name, 'Studio Mac');
+      expect(shown['svg'], startsWith('<svg'));
+      final t = await dial(p2p.keygen()['secret'] as String);
+      return (code, t);
+    }
+
+    test(
+      'the code pairs a new key from anywhere, once',
+      () async {
+        final (code, t) = await scan();
+        // Before pairing, the key reaches only the pairing socket: no
+        // HTTP, so no PIN to guess from the internet.
+        await expectLater(
+          call('POST', 'http://${t.local}/api/v1/pair', body: {'pin': '1234'}),
+          throwsA(anything),
+        );
+        final r = await p2pPair(
+          t.localPort!,
+          secret: code.secret,
+          deviceName: 'Pixel 8',
+        );
+        expect(r['token'], srv.token);
+        expect(r['server_name'], srv.deviceName);
+        expect(r['id'], srv.remote.id);
+        expect(srv.remote.phone, t.id);
+        expect(srv.remote.pairing, isNull);
+        // The same connection now reaches the server, with the token.
+        final ping = await call(
+          'GET',
+          'http://${t.local}/api/v1/ping',
+          token: r['token'] as String,
+        );
+        expect(ping.json['authorized'], isTrue);
+        // Single use: the code is gone.
+        await expectLater(
+          p2pPair(t.localPort!, secret: code.secret, deviceName: 'again'),
+          throwsA(anything),
+        );
+      },
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
+
+    test(
+      'wrong secrets are refused; five withdraw the code',
+      () async {
+        final (code, t) = await scan();
+        for (var i = 0; i < P2pHost.maxPairingFailures; i++) {
+          await expectLater(
+            p2pPair(t.localPort!, secret: 'f' * 32, deviceName: 'x'),
+            throwsA(isA<P2pError>()),
+          );
+        }
+        expect(srv.remote.pairing, isNull);
+        expect(srv.remote.phone, isNull);
+        expect(code.secret, hasLength(32));
+      },
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
+
+    test('codes that are not ours are ignored', () {
+      expect(P2pPairCode.parse('https://example.com'), isNull);
+      expect(
+        P2pPairCode.parse('maian://pair?v=2&id=${'a' * 64}&s=${'b' * 32}'),
+        isNull,
+      );
+      expect(
+        P2pPairCode.parse('maian://pair?v=1&id=xyz&s=${'b' * 32}'),
+        isNull,
+      );
+      expect(
+        P2pPairCode.parse(
+          'maian://pair?v=1&id=${'a' * 64}&s=${'b' * 32}',
+        )?.name,
+        isNull,
+      );
+    });
+  });
 }

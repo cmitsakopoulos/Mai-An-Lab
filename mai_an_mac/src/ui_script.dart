@@ -118,6 +118,19 @@ function item(thumbCls, ic, title, sub, ...end) {
     el('div', {class: 't'}, el('b', {}, title), sub ? el('small', {}, sub) : null),
     end.length ? el('div', {class: 'end'}, ...end) : null);
 }
+// Remote pairing (A2): a one-time QR code the phone scans from anywhere.
+function qrPair(s) {
+  const r = s.remote;
+  if (!r || !r.available) return null;
+  const p = r.pairing;
+  if (!p) return el('div', {class: 'btns', style: 'margin-top:10px'}, btn('Pair with QR code', () => post('/api/remote/pair'), 'ghost', 'phone'));
+  const box = el('div', {class: 'qrbox'}); box.innerHTML = p.svg;
+  const min = Math.max(1, Math.ceil((p.expires_at - Date.now()) / 60000));
+  return el('div', {class: 'qrpair'}, box, el('div', {class: 'grow'},
+    el('div', {class: 't'}, 'Scan with the phone'),
+    el('div', {class: 'small mute'}, 'On the phone: Settings → Companion & Sync → Scan QR code. It works from anywhere, no Wi-Fi needed. The code pairs one phone and expires in ' + min + ' min.'),
+    el('div', {class: 'btns', style: 'margin-top:10px'}, btn('Cancel', () => post('/api/remote/pair/cancel'), 'ghost'))));
+}
 function btn(text, onclick, cls, ic) { return el('button', {class: cls || '', onclick}, ic ? icon(ic) : null, text); }
 function go(page) { location.hash = '#' + page; }
 
@@ -293,7 +306,8 @@ function renderHome(s) {
         el('h2', {}, s.last_client ? s.last_client + ' isn\'t connected' : 'Pair your phone'),
         el('div', {class: 'lede'}, s.last_client ? 'Open Mai An on the phone with Companion Sync on: it finds this Mac by itself. A new phone pairs with this PIN:' : 'On the phone: Settings → Companion & Sync → Find Mac, then enter'),
         el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
-        el('div', {class: 'small mute'}, 'Or by hand: ', el('span', {class: 'mono'}, s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network'))),
+        el('div', {class: 'small mute'}, 'Or by hand: ', el('span', {class: 'mono'}, s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network')),
+        qrPair(s)),
       el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), 'ghost'))));
   }
   // tiles
@@ -1252,7 +1266,7 @@ function renderSettings(s) {
   fill('pairCard', el('div', {class: 'small mute'}, 'A new phone pairs with this PIN (Settings → Companion & Sync → Find Mac):'),
     el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
     el('dl', {class: 'kv', style: 'margin:10px 0 14px'}, el('dt', {}, 'Address'), el('dd', {class: 'mono'}, addr), el('dt', {}, 'Phone'), el('dd', {}, live ? live.name + ' · ' + viaOf(live) : s.last_client ? s.last_client + ' (last seen)' : '—')),
-    el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), '', 'undo')));
+    el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), '', 'undo')), qrPair(s));
   fill('dangerCard', el('div', {class: 'opt', style: 'border-top:0;padding-top:0'},
     el('div', {}, el('div', {class: 't'}, 'Unpair every phone'), el('div', {class: 'x'}, 'Each phone forgets this Mac and needs the PIN again. Transfers waiting for it are kept.')),
     btn('Unpair…', () => confirm('Unpair every phone? They need a new PIN to reconnect.') && post('/api/unpair'), 'danger')));

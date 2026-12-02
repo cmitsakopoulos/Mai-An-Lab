@@ -1,21 +1,27 @@
 //! maian_p2p: the phone ↔ Mac link over iroh, for Dart through `dart:ffi`.
 //!
-//! The C surface is five calls. Every string crosses as UTF-8 JSON; every
+//! The C surface is eight calls. Every string crosses as UTF-8 JSON; every
 //! string this library returns is freed with `maian_p2p_free`.
 //!
 //! ```c
 //! char* maian_p2p_keygen(void);                 // {"secret": hex, "id": str}
 //! char* maian_p2p_start(const char* config);    // {"handle": n, "id", "local"} | {"error"}
 //! char* maian_p2p_status(int64_t handle);       // see Tunnel::status | {"error"}
+//! char* maian_p2p_set(int64_t handle, const char* gate); // {"ok": true} | {"error"}
 //! int32_t maian_p2p_stop(int64_t handle);       // 0, or -1 for an unknown handle
+//! char* maian_p2p_qr_svg(const char* text);     // {"svg"} | {"error"}
+//! char* maian_p2p_qr_scan(const uint8_t* luma, int32_t w, int32_t h, int32_t stride);
+//!                                               // {"text"} | {}
 //! void  maian_p2p_free(char* s);
 //! ```
 //!
 //! `config` for the phone: `{"secret": hex, "dial": "<mac id>", "listen":
-//! "127.0.0.1:0"}`. For the Mac: `{"secret": hex, "serve": "127.0.0.1:<port>",
-//! "allow": ["<phone id>"]}`.
-//! An empty `allow` admits no one.
+//! "127.0.0.1:0"}`. For the Mac: `{"secret": hex, "serve": "127.0.0.1:<port>"}`
+//! plus a gate: `"allow": ["<phone id>"]` (empty admits no one) and, while
+//! pairing is open, `"pairing": "127.0.0.1:<port>"`. `maian_p2p_set` takes
+//! a gate alone.
 
+pub mod qr;
 pub mod tunnel;
 
 use std::{
@@ -31,7 +37,7 @@ use std::{
 
 use iroh::{EndpointId, SecretKey};
 use serde_json::{Value, json};
-use tunnel::{Role, Tunnel};
+use tunnel::{Gate, Role, Tunnel};
 
 fn runtime() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
@@ -91,15 +97,7 @@ pub fn parse_config(v: &Value) -> Result<(SecretKey, Role), String> {
     let role = if let Some(peer) = v["dial"].as_str() {
         Role::Dial { peer: parse_id(peer)?, listen: addr("listen", "127.0.0.1:0")? }
     } else if v["serve"].is_string() {
-        // "*" admits any key: for the CLI's tests only. An empty list
-        // admits none.
-        let ids: Vec<&str> = v["allow"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
-            .unwrap_or_default();
-        let any = ids.contains(&"*");
-        let allow = ids.into_iter().filter(|x| *x != "*").map(parse_id).collect::<Result<_, _>>()?;
-        Role::Serve { allow, any, target: addr("serve", "")? }
+        Role::Serve { gate: parse_gate(v)?, target: addr("serve", "")? }
     } else {
         return Err("config needs \"dial\" or \"serve\"".into());
     };
@@ -108,6 +106,29 @@ pub fn parse_config(v: &Value) -> Result<(SecretKey, Role), String> {
         return Err(format!("{a} is not a loopback address"));
     }
     Ok((secret, role))
+}
+
+/// Who a serving tunnel lets in: `{"allow": [ids], "pairing": addr|null}`.
+/// "*" in `allow` admits any key (the CLI's tests only); an empty list
+/// admits none.
+pub fn parse_gate(v: &Value) -> Result<Gate, String> {
+    let ids: Vec<&str> = v["allow"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+        .unwrap_or_default();
+    let any = ids.contains(&"*");
+    let allow = ids.into_iter().filter(|x| *x != "*").map(parse_id).collect::<Result<_, _>>()?;
+    let pairing = match v["pairing"].as_str() {
+        None => None,
+        Some(p) => {
+            let a: SocketAddr = p.parse().map_err(|e| format!("bad pairing address {p:?}: {e}"))?;
+            if !a.ip().is_loopback() {
+                return Err(format!("{a} is not a loopback address"));
+            }
+            Some(a)
+        }
+    };
+    Ok(Gate { allow, any, pairing })
 }
 
 unsafe fn arg<'a>(p: *const c_char) -> Result<&'a str, String> {
@@ -153,6 +174,50 @@ pub extern "C" fn maian_p2p_status(handle: i64) -> *mut c_char {
     match tunnels().lock().unwrap().get(&handle) {
         Some(t) => out(t.status()),
         None => err("unknown handle"),
+    }
+}
+
+/// # Safety
+/// `gate` is a NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn maian_p2p_set(handle: i64, gate: *const c_char) -> *mut c_char {
+    let r = (|| {
+        let v: Value = serde_json::from_str(unsafe { arg(gate) }?).map_err(|e| e.to_string())?;
+        let g = parse_gate(&v)?;
+        let _rt = runtime().enter();
+        match tunnels().lock().unwrap().get(&handle) {
+            Some(t) => t.set(g),
+            None => Err("unknown handle".into()),
+        }
+    })();
+    match r {
+        Ok(()) => out(json!({ "ok": true })),
+        Err(e) => err(e),
+    }
+}
+
+/// # Safety
+/// `text` is a NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn maian_p2p_qr_svg(text: *const c_char) -> *mut c_char {
+    match unsafe { arg(text) }.and_then(qr::svg) {
+        Ok(svg) => out(json!({ "svg": svg })),
+        Err(e) => err(e),
+    }
+}
+
+/// # Safety
+/// `luma` points to at least `stride * (h - 1) + w` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn maian_p2p_qr_scan(luma: *const u8, w: i32, h: i32, stride: i32) -> *mut c_char {
+    if luma.is_null() || w <= 0 || h <= 0 || stride < w {
+        return out(json!({}));
+    }
+    let (w, h, stride) = (w as usize, h as usize, stride as usize);
+    let data = unsafe { std::slice::from_raw_parts(luma, stride * (h - 1) + w) };
+    match qr::scan(data, w, h, stride) {
+        Some(t) => out(json!({ "text": t })),
+        None => out(json!({})),
     }
 }
 

@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'home.dart';
 import 'shared.dart';
@@ -15,14 +17,18 @@ import 'shared.dart';
 /// * The tunnel admits only that key and pipes its streams into a second,
 ///   loopback-only listener. Requests arriving there are **never** trusted
 ///   for being on loopback: they need the token like any LAN request.
-///
-/// QR pairing (A2) will replace enrollment as the way keys are exchanged.
+/// * **QR pairing** (A2) pairs a phone from anywhere: [openPairing] shows a
+///   code with this Mac's id and a one-time secret (5 minutes, single use).
+///   While it's open, keys that aren't paired may connect, but their streams
+///   reach only [_pairingSocket], never the server. The phone proves it holds
+///   the secret; its key is pinned, and it gets the token.
 class P2pHost {
   P2pHost({
     required this.settings,
     required this.dispatch,
     this.log,
     this.onChange,
+    this.onPaired,
     this.libraryCandidates,
   });
 
@@ -30,6 +36,9 @@ class P2pHost {
   final void Function(HttpRequest) dispatch;
   final void Function(String)? log;
   final void Function()? onChange;
+
+  /// A phone paired by QR code: what it's told (token, server name).
+  final Map<String, Object?> Function(String name)? onPaired;
 
   /// Where to look for libmaian_p2p.dylib (tests); by default next to the
   /// binary (the .app) and in the repo's maian_p2p/target/release.
@@ -40,6 +49,15 @@ class P2pHost {
   P2pTunnel? _tunnel;
   String? _error;
   Future<void>? _busy;
+  ServerSocket? _pairingSocket;
+  _Pairing? _pairing;
+  Timer? _pairingTimer;
+
+  /// How long a pairing code is good for.
+  static const pairingLifetime = Duration(minutes: 5);
+
+  /// Wrong secrets before the code is withdrawn.
+  static const maxPairingFailures = 5;
 
   bool get available => _lib != null;
   String? get id => settings.get('p2p_id') as String?;
@@ -83,15 +101,144 @@ class P2pHost {
       s.listen(dispatch);
       _http = s;
     }
-    await _restartTunnel();
+    await _applyGate();
   });
 
   Future<void> stop() => _serial(() async {
+    _endPairing();
     await _tunnel?.stop();
     _tunnel = null;
     await _http?.close(force: true);
     _http = null;
   });
+
+  // ── QR pairing ────────────────────────────────────────────────────────────
+
+  /// The open pairing code, or null.
+  Map<String, Object?>? get pairing {
+    final p = _pairing;
+    if (p == null) return null;
+    return {
+      'text': p.text,
+      'expires_at': p.expires.millisecondsSinceEpoch,
+      'svg': p.svg,
+    };
+  }
+
+  /// Show a new pairing code (replacing any open one) for [name], this
+  /// Mac's name as the phone will show it. Throws [StateError] when the
+  /// remote link can't run.
+  Future<Map<String, Object?>> openPairing(String name) async {
+    await start();
+    final lib = _lib;
+    if (lib == null) throw StateError(_error ?? 'Remote link unavailable');
+    await _serial(() async {
+      _endPairing();
+      final r = Random.secure();
+      final secret = [
+        for (var i = 0; i < 16; i++)
+          r.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ].join();
+      final text = Uri(
+        scheme: 'maian',
+        host: 'pair',
+        queryParameters: {'v': '1', 'id': id!, 's': secret, 'n': name},
+      ).toString();
+      final sock = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      sock.listen(_onPairingStream);
+      _pairingSocket = sock;
+      _pairing = _Pairing(
+        secret: secret,
+        text: text,
+        svg: lib.qrSvg(text),
+        expires: DateTime.now().add(pairingLifetime),
+      );
+      _pairingTimer = Timer(pairingLifetime, () => unawaited(closePairing()));
+      log?.call('Pairing code shown (valid for 5 minutes)');
+      await _applyGate();
+    });
+    return pairing!;
+  }
+
+  /// Withdraw the pairing code.
+  Future<void> closePairing() => _serial(() async {
+    if (_pairing == null) return;
+    _endPairing();
+    await _applyGate();
+  });
+
+  void _endPairing() {
+    _pairingTimer?.cancel();
+    _pairingTimer = null;
+    _pairing = null;
+    final s = _pairingSocket;
+    _pairingSocket = null;
+    unawaited(s?.close());
+  }
+
+  /// One pairing caller: `peer <id>\n` from the tunnel, then the phone's
+  /// `{"secret", "device_name"}\n`; one JSON line back, then close.
+  Future<void> _onPairingStream(Socket sock) async {
+    Future<void> reply(Map<String, Object?> m) async {
+      try {
+        sock.write('${jsonEncode(m)}\n');
+        await sock.flush();
+      } catch (_) {}
+      await sock.close().catchError((_) => sock);
+      sock.destroy();
+    }
+
+    try {
+      final bytes = <int>[];
+      await for (final chunk in sock.timeout(const Duration(seconds: 15))) {
+        bytes.addAll(chunk);
+        if (bytes.length > 8192) return reply({'error': 'Too long'});
+        if (bytes.where((c) => c == 10).length >= 2) break;
+      }
+      final lines = utf8.decode(bytes, allowMalformed: true).split('\n');
+      if (lines.length < 2 || !lines[0].startsWith('peer ')) {
+        return reply({'error': 'Bad pairing request'});
+      }
+      final peer = lines[0].substring(5).trim();
+      final body = jsonDecode(lines[1]);
+      if (body is! Map) return reply({'error': 'Bad pairing request'});
+      final name = '${body['device_name'] ?? 'Android phone'}';
+      Map<String, Object?>? ok;
+      await _serial(() async {
+        final p = _pairing;
+        if (p == null || DateTime.now().isAfter(p.expires)) return;
+        if (!_constEq('${body['secret'] ?? ''}', p.secret)) {
+          if (++p.failures >= maxPairingFailures) {
+            log?.call('Too many wrong pairing codes: code withdrawn');
+            _endPairing();
+            await _applyGate();
+          }
+          return;
+        }
+        if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(peer)) return;
+        _endPairing();
+        settings.set('p2p_phone', peer);
+        log?.call(
+          'Remote access: $name paired by QR code '
+          '(key ${peer.substring(0, 10)}…)',
+        );
+        await _applyGate();
+        ok = {'status': 'paired', 'id': id, ...?onPaired?.call(name)};
+      });
+      await reply(ok ?? {'error': 'This pairing code is no longer valid'});
+    } catch (_) {
+      await reply({'error': 'Bad pairing request'});
+    }
+  }
+
+  static bool _constEq(String a, String b) {
+    if (a.length != b.length) return false;
+    var d = 0;
+    for (var i = 0; i < a.length; i++) {
+      d |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return d == 0;
+  }
 
   /// [phoneId] may now reach this Mac from anywhere; any phone enrolled
   /// before can't. Returns what the phone needs to dial: this Mac's id.
@@ -105,7 +252,7 @@ class P2pHost {
         log?.call(
           'Remote access: phone key ${phoneId.substring(0, 10)}… enrolled',
         );
-        await _restartTunnel();
+        await _applyGate();
       }
     });
     return {'id': id, 'relay': status()['home_relay']};
@@ -116,24 +263,36 @@ class P2pHost {
     if (phone == null) return;
     settings.set('p2p_phone', null);
     log?.call('Remote access: phone key removed');
-    await _restartTunnel();
+    await _applyGate();
   });
 
-  Future<void> _restartTunnel() async {
-    await _tunnel?.stop();
-    _tunnel = null;
+  /// Make the tunnel match who may connect: the enrolled phone, and
+  /// anyone pairing while a code is shown. Nothing to admit: no tunnel at
+  /// all, so nothing can connect.
+  Future<void> _applyGate() async {
     final lib = _lib, p = phone, port = _http?.port;
-    // No enrolled phone: nothing runs, nothing can connect.
-    if (lib == null || p == null || port == null) {
+    final pairingPort = _pairingSocket?.port;
+    final gate = <String, Object?>{
+      'allow': [?p],
+      'pairing': pairingPort == null ? null : '127.0.0.1:$pairingPort',
+    };
+    if (lib == null || port == null || (p == null && pairingPort == null)) {
+      await _tunnel?.stop();
+      _tunnel = null;
       onChange?.call();
       return;
     }
     try {
-      _tunnel = await lib.start({
-        'secret': settings.get('p2p_secret'),
-        'serve': '127.0.0.1:$port',
-        'allow': [p],
-      });
+      final t = _tunnel;
+      if (t != null) {
+        t.set(gate);
+      } else {
+        _tunnel = await lib.start({
+          'secret': settings.get('p2p_secret'),
+          'serve': '127.0.0.1:$port',
+          ...gate,
+        });
+      }
       _error = null;
     } on P2pError catch (e) {
       _error = e.message;
@@ -159,6 +318,7 @@ class P2pHost {
       'id': id,
       'phone': phone,
       'running': _tunnel != null,
+      'pairing': pairing,
       'connected': s['connected'] == true,
       'path': p2pPathLabel(s),
       'error': _error ?? s['last_error'],
@@ -166,4 +326,18 @@ class P2pHost {
       'bytes_down': s['bytes_down'],
     };
   }
+}
+
+class _Pairing {
+  _Pairing({
+    required this.secret,
+    required this.text,
+    required this.svg,
+    required this.expires,
+  });
+  final String secret;
+  final String text;
+  final String svg;
+  final DateTime expires;
+  int failures = 0;
 }
