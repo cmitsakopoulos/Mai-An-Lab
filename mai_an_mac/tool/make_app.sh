@@ -98,6 +98,22 @@ elif ((release)); then
 else
   echo "Note: libusb not found (brew install libusb): the app builds without USB" >&2
 fi
+# maian_p2p, the remote link (src/p2p_host.dart looks next to the binary).
+# Built here when rustup's cargo is around; a release requires it.
+P2P=../maian_p2p/target/release/libmaian_p2p.dylib
+../maian_p2p/build.sh --mac >/dev/null 2>&1 || true
+if [[ -f $P2P ]]; then
+  cp "$P2P" "$APP/Contents/Resources/libmaian_p2p.dylib"
+  chmod u+w "$APP/Contents/Resources/libmaian_p2p.dylib"
+  install_name_tool -id @loader_path/libmaian_p2p.dylib \
+    "$APP/Contents/Resources/libmaian_p2p.dylib" 2>/dev/null || true
+  codesign --force --sign - "$APP/Contents/Resources/libmaian_p2p.dylib" >/dev/null 2>&1 || true
+elif ((release)); then
+  echo "maian_p2p not built (maian_p2p/build.sh --mac): a release needs the remote link" >&2
+  exit 1
+else
+  echo "Note: maian_p2p not built (maian_p2p/build.sh --mac): the app builds without the remote link" >&2
+fi
 cp ../LICENSE "$APP/Contents/Resources/LICENSE.txt"
 
 cat > "$APP/Contents/Info.plist" <<PLIST

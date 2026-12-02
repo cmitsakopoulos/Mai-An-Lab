@@ -49,6 +49,8 @@ dependencies:
   flutter_tts: ^4.2.0
   speech_to_text: ^7.0.0
   crypto: ^3.0.6
+  # dart:ffi strings for maian_p2p (the remote link).
+  ffi: ^2.2.0
 
 dependency_overrides:
   # just_audio with one patch: the app's own audio processors (Punch) in

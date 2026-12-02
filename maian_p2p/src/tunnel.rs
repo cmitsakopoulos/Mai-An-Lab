@@ -49,9 +49,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 pub enum Role {
     /// Phone side: carry TCP connections made to `listen` to `peer`.
     Dial { peer: EndpointId, listen: SocketAddr },
-    /// Mac side: accept `allow` (any key when empty, for spikes only) and
-    /// pipe their streams to `target`.
-    Serve { allow: Vec<EndpointId>, target: SocketAddr },
+    /// Mac side: accept the keys in `allow` (none when empty; any key with
+    /// `any`, for tests only) and pipe their streams to `target`.
+    Serve { allow: Vec<EndpointId>, any: bool, target: SocketAddr },
 }
 
 #[derive(Default)]
@@ -100,10 +100,11 @@ impl Tunnel {
                 tasks.push(tokio::spawn(hold(endpoint.clone(), *peer, shared.clone())));
                 tasks.push(tokio::spawn(dial_accept(l, shared.clone())));
             }
-            Role::Serve { allow, target } => {
+            Role::Serve { allow, any, target } => {
                 tasks.push(tokio::spawn(serve(
                     endpoint.clone(),
                     allow.clone(),
+                    *any,
                     *target,
                     shared.clone(),
                 )));
@@ -238,7 +239,13 @@ async fn dial_accept(l: TcpListener, s: Arc<Shared>) {
 }
 
 /// Serve side: accept the paired key only, then pipe every stream.
-async fn serve(endpoint: Endpoint, allow: Vec<EndpointId>, target: SocketAddr, s: Arc<Shared>) {
+async fn serve(
+    endpoint: Endpoint,
+    allow: Vec<EndpointId>,
+    any: bool,
+    target: SocketAddr,
+    s: Arc<Shared>,
+) {
     while let Some(incoming) = endpoint.accept().await {
         let allow = allow.clone();
         let s = s.clone();
@@ -247,7 +254,7 @@ async fn serve(endpoint: Endpoint, allow: Vec<EndpointId>, target: SocketAddr, s
                 Ok(c) => c,
                 Err(e) => return s.error(format!("handshake: {e}")),
             };
-            if !allow.is_empty() && !allow.contains(&conn.remote_id()) {
+            if !any && !allow.contains(&conn.remote_id()) {
                 s.error(format!("refused unpaired key {}", conn.remote_id().fmt_short()));
                 conn.close(1u32.into(), b"not paired");
                 return;

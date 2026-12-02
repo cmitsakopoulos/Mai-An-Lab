@@ -32,6 +32,7 @@ serve options
   --no-announce     Don't broadcast to the network (still answers queries)
   --no-notify       No macOS notifications this run
   --no-usb          Leave USB alone (no phone over the cable)
+  --no-remote       No remote link: the phone reaches this Mac only on Wi-Fi or USB
   --udp-port N      Discovery port to listen on (default 54545)
   --watch-apk D     Offer each new D/app-release.apk to the phone
   --default-watch-apk D
@@ -108,6 +109,7 @@ class _Args {
     'help',
     'no-announce',
     'no-usb',
+    'no-remote',
     'no-trust-loopback',
     'no-notify',
   };
@@ -154,6 +156,8 @@ Future<int> _serve(_Args a) async {
     trustLoopback: !a.flags.contains('no-trust-loopback'),
     // The phone over a USB cable; --no-usb leaves the Mac's USB bus alone.
     usb: !a.flags.contains('no-usb'),
+    // The remote link (iroh); --no-remote keeps the Mac LAN/USB-only.
+    p2p: !a.flags.contains('no-remote'),
     beaconUdpPort: a.intOpt('udp-port') ?? udpPort,
     beaconTargets: a.flags.contains('no-announce') ? const [] : null,
     log: _log,

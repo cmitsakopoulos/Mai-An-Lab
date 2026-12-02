@@ -14,6 +14,7 @@
 //! `config` for the phone: `{"secret": hex, "dial": "<mac id>", "listen":
 //! "127.0.0.1:0"}`. For the Mac: `{"secret": hex, "serve": "127.0.0.1:<port>",
 //! "allow": ["<phone id>"]}`.
+//! An empty `allow` admits no one.
 
 pub mod tunnel;
 
@@ -90,12 +91,15 @@ pub fn parse_config(v: &Value) -> Result<(SecretKey, Role), String> {
     let role = if let Some(peer) = v["dial"].as_str() {
         Role::Dial { peer: parse_id(peer)?, listen: addr("listen", "127.0.0.1:0")? }
     } else if v["serve"].is_string() {
-        let allow = v["allow"]
+        // "*" admits any key: for the CLI's tests only. An empty list
+        // admits none.
+        let ids: Vec<&str> = v["allow"]
             .as_array()
-            .map(|a| a.iter().filter_map(|x| x.as_str()).map(parse_id).collect())
-            .transpose()?
+            .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
             .unwrap_or_default();
-        Role::Serve { allow, target: addr("serve", "")? }
+        let any = ids.contains(&"*");
+        let allow = ids.into_iter().filter(|x| *x != "*").map(parse_id).collect::<Result<_, _>>()?;
+        Role::Serve { allow, any, target: addr("serve", "")? }
     } else {
         return Err("config needs \"dial\" or \"serve\"".into());
     };

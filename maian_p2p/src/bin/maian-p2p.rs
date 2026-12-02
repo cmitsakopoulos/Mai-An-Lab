@@ -1,7 +1,7 @@
 //! A command-line tunnel for trying the link before the apps use it.
 //!
 //!   maian-p2p keygen
-//!   maian-p2p serve <secret> <127.0.0.1:port> [allowed-id ...]
+//!   maian-p2p serve <secret> <127.0.0.1:port> <allowed-id|*> ...
 //!   maian-p2p dial  <secret> <peer-id> [127.0.0.1:port]
 //!
 //! Both print the status as JSON every 5 seconds. Same library, same
@@ -21,7 +21,7 @@ async fn main() {
             println!("secret {}\nid     {}", maian_p2p::hex(&k.to_bytes()), k.public());
             return;
         }
-        Some("serve") if a.len() >= 3 => {
+        Some("serve") if a.len() >= 4 => {
             json!({"secret": a[1], "serve": a[2], "allow": a[3..]})
         }
         Some("dial") if a.len() >= 3 => json!({
@@ -31,7 +31,7 @@ async fn main() {
         }),
         _ => {
             eprintln!(
-                "usage: maian-p2p keygen | serve <secret> <127.0.0.1:port> [allowed-id ...] \
+                "usage: maian-p2p keygen | serve <secret> <127.0.0.1:port> <allowed-id|*> ... \
                  | dial <secret> <peer-id> [127.0.0.1:port]"
             );
             std::process::exit(2);
