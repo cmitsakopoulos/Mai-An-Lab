@@ -4,7 +4,6 @@
 //
 // Needs the built library (maian_p2p/build.sh --mac) and the internet
 // (n0's discovery and relays), so it runs only with MAIAN_P2P_TEST=1.
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,6 +13,22 @@ import 'package:mai_an_lab/sync/p2p_link.dart';
 import 'package:mai_an_lab/sync/remote_link.dart';
 
 const _lib = '../maian_p2p/target/release/libmaian_p2p.dylib';
+
+/// POST to the Mac page's API, as the page itself does.
+Future<Map<String, Object?>> _page(String home, String path) async {
+  final uiPort = int.parse(File('$home/ui.port').readAsStringSync());
+  final http = HttpClient();
+  try {
+    final req = await http.postUrl(Uri.parse('http://127.0.0.1:$uiPort$path'));
+    req.headers.set('x-maian', '1');
+    req.headers.contentType = ContentType.json;
+    req.write('{}');
+    final r = await req.close();
+    return jsonDecode(await utf8.decodeStream(r)) as Map<String, Object?>;
+  } finally {
+    http.close();
+  }
+}
 
 Future<(Process, int, StringBuffer)> _serve(String home) async {
   final proc = await Process.start('dart', [
@@ -109,6 +124,69 @@ void main() {
         // No token through the tunnel: loopback, but never trusted.
         final stranger = CompanionClient('127.0.0.1', port: tport);
         expect((await stranger.ping())['authorized'], isFalse);
+      } catch (e) {
+        // ignore: avoid_print
+        print(out);
+        rethrow;
+      } finally {
+        await remote.stop();
+        proc.kill(ProcessSignal.sigint);
+        await proc.exitCode.timeout(
+          const Duration(seconds: 10),
+          onTimeout: () {
+            proc.kill(ProcessSignal.sigkill);
+            return -1;
+          },
+        );
+        tmp.deleteSync(recursive: true);
+      }
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
+  test(
+    'QR pairing: scan the code, pair from anywhere, then sync over the tunnel',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('maian_qr_phone_');
+      final home = '${tmp.path}/home';
+      final (proc, port, out) = await _serve(home);
+      final prefs = <String, Object?>{};
+      final remote = RemoteLink(
+        lib: P2pLib.open([_lib]),
+        pref: (k) => prefs[k],
+        savePref: (k, v) async => prefs[k] = v,
+      );
+      try {
+        final shown = await _page(home, '/api/remote/pair');
+        expect(shown['svg'], startsWith('<svg'));
+        final code = P2pPairCode.parse(shown['text']! as String)!;
+
+        final r = await remote.pair(code, deviceName: 'Pixel');
+        final token = r['token']! as String;
+        expect(remote.macId, code.id);
+        expect(remote.enrolled, isTrue);
+
+        final away = CompanionClient(
+          '127.0.0.1',
+          port: remote.port!,
+          authToken: token,
+          deviceName: 'Pixel',
+        );
+        final info = await away.ping(timeout: const Duration(seconds: 30));
+        expect(info['authorized'], isTrue);
+        expect((info['p2p']! as Map)['phone'], remote.myId);
+        // Used: a second phone with the same code gets nowhere.
+        final other = RemoteLink(
+          lib: P2pLib.open([_lib]),
+          pref: (k) => null,
+          savePref: (k, v) async {},
+        );
+        await expectLater(
+          other.pair(code, deviceName: 'Thief'),
+          throwsA(isA<P2pError>()),
+        );
+        await other.stop();
       } catch (e) {
         // ignore: avoid_print
         print(out);

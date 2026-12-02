@@ -19,6 +19,17 @@ engine, which ship together under one version. The format follows
   or "remote, relayed · 80 ms". It runs only while Mai An is open or
   playing. "Unpair every phone" on the Mac revokes it.
 
+- **Pair by QR code, from anywhere** (in progress, on `remote/phase-a`).
+  On the Mac, **Pair with QR code** shows a code that is good for one
+  phone and for five minutes. On the phone, Companion & Sync →
+  **Scan QR code** pairs over the internet, with no PIN and no shared
+  Wi-Fi. A code is withdrawn after five wrong tries. Until a phone has
+  paired, it reaches only the pairing step on the Mac, never the
+  Companion itself. The scanner uses the camera without Google Play
+  services, and Android asks for camera access only when you first scan.
+  The phone's link key is now sealed by Android Keystore, and a copy of
+  the app's data on another device can't pose as this phone.
+
 - **Version check between the phone and the Mac.** Each side now tells the
   other which link protocol it speaks. If one is too old for the other,
   they stay paired and the Mac can still send the phone its update, but

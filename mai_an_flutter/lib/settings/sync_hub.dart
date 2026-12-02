@@ -11,7 +11,9 @@ import '../sync/app_update_view.dart';
 import '../sync/companion_client.dart' show defaultCompanionPort;
 import '../sync/dsp_offload.dart';
 import '../sync/offload_library.dart';
+import '../sync/p2p_link.dart' show P2pLib;
 import '../sync/problem_reports.dart';
+import '../sync/qr_scan_page.dart';
 import '../sync/state_bundles.dart';
 import '../sync/sync_manager.dart';
 import '../library/library_dialogs.dart' show confirmDelete;
@@ -339,6 +341,25 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     if (!_found && !_manual) setState(() => _manual = true);
   }
 
+  /// Pair by the Mac's QR code: from anywhere, over the remote link.
+  Future<void> _scanQr(P2pLib lib) async {
+    final code = await QrScanPage.open(context, lib);
+    if (code == null || !mounted) return;
+    final mac = code.name ?? 'your Mac';
+    setState(() => _finding = true);
+    _showDiagnosis('Pairing with $mac over the internet…');
+    final err = await m.pairByCode(code);
+    if (!mounted) return;
+    _finding = false;
+    _showDiagnosis(
+      err ??
+          (m.isConnected
+              ? 'Paired with $mac.'
+              : 'Paired with $mac. Connecting…'),
+      ok: err == null,
+    );
+  }
+
   Future<void> _toggle(bool on) async {
     if (on) {
       await m.start();
@@ -462,6 +483,14 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           trailing: _finding ? spinner : null,
           onTap: _finding ? null : _find,
         ),
+        if (m.remote?.lib case final lib?)
+          SettingsTile(
+            leading: const SettingsIcon(Icons.qr_code_scanner_rounded),
+            title: 'Scan QR code',
+            subtitle: "Pair with the code on your Mac's page, from anywhere",
+            titleColor: accent,
+            onTap: _finding ? null : () => _scanQr(lib),
+          ),
         if (linked)
           SettingsTile.action(
             leading: SettingsIcon(

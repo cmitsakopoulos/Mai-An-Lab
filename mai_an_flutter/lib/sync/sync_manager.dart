@@ -9,6 +9,7 @@ import 'companion_client.dart';
 import 'companion_library.dart';
 import 'problem_reports.dart';
 import 'discovery.dart';
+import 'p2p_link.dart' show P2pError, P2pPairCode;
 import 'remote_link.dart';
 import 'dsp_offload.dart';
 import 'now_share.dart';
@@ -1017,6 +1018,54 @@ class CompanionSyncManager extends ChangeNotifier {
     } catch (e) {
       return 'Connection failed: $e';
     }
+  }
+
+  // ── QR pairing (remote link) ───────────────────────────────────────────────
+
+  /// Pair with the Mac whose code was scanned, from anywhere, then connect
+  /// over the remote link. Null when paired, else why not.
+  Future<String?> pairByCode(P2pPairCode code) async {
+    final r = remote;
+    if (r == null || !r.available) {
+      return "This phone can't use the remote link.";
+    }
+    final sameMac = r.macId == code.id;
+    if (isConnected) _setDisconnected('Pairing by QR code');
+    final Map<String, Object?> res;
+    try {
+      res = await r.pair(code, deviceName: await _deviceNameOf());
+    } on P2pError catch (e) {
+      return e.message;
+    } catch (e) {
+      return 'Pairing failed: $e';
+    }
+    await _savePref('companion_paired_token', res['token']);
+    final name = '${res['server_name'] ?? code.name ?? 'Mac Companion'}';
+    await _savePref('companion_paired_name', name);
+    if (!sameMac) {
+      // Another Mac's address would answer "not authorized" and ask for
+      // its PIN. At home, the beacon finds this one's.
+      await _savePref('companion_paired_host', '');
+      await _savePref('companion_paired_port', defaultCompanionPort);
+    }
+    touch();
+    if (!_enabled || isAsleep) await start();
+    final port = r.port;
+    if (port != null && !isConnected) {
+      try {
+        await handleDiscoveredServer({
+          'ip': '127.0.0.1',
+          'port': port,
+        }, interactive: true);
+      } catch (e) {
+        debugPrint('QR pairing: first connect failed: $e');
+      }
+    }
+    host.snack(
+      isConnected ? 'Paired with $name' : 'Paired with $name; connecting…',
+      icon: SyncIcon.check,
+    );
+    return null;
   }
 
   // ── heartbeat and transfers ────────────────────────────────────────────────

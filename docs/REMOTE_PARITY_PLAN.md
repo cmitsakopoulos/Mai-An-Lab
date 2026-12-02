@@ -390,8 +390,29 @@ conversational, and the phone's screen may stay the better place for it.
   - Still to measure on the Pixel: direct vs relayed per network, RTT,
     throughput, idle battery per hour, and whether Android lets iroh list
     interfaces. Without that list it would be relay-only.
-  - Before a release: ship the Rust crates' licences (cargo-about), and
-    keep the phone's key in Keystore rather than prefs (A2).
+  - Before a release: ship the Rust crates' licences (cargo-about).
+- **A2 built, awaiting the Pixel check.**
+  - The serve gate changes while running (`maian_p2p_set`). While a code
+    is shown, keys that aren't paired are let in, but their streams reach
+    only a loopback pairing socket that is told the caller's key (`peer
+    <id>\n`). The PIN endpoint is never reachable from the internet.
+  - Code: `maian://pair?v=1&id=<mac key>&s=<128-bit secret>&n=<name>`,
+    5 minutes, single use, withdrawn after 5 wrong secrets. The right
+    secret pins the caller's key and returns the token.
+  - QR is in `maian_p2p` (the `qrcode` crate draws it, `rqrr` decodes
+    camera frames), so the phone uses the `camera` plugin (CameraX) with
+    no ML Kit or Play services. APK +1.4 MB.
+  - The phone's secret is sealed by an AES-GCM key in Android Keystore
+    (`KeyVault.kt`). A plain key from A1 is sealed and wiped on first use.
+    A sealed key that won't open (data restored on another device) makes
+    a new identity, which re-pairs.
+  - Kept for now: enroll over LAN/USB (it auto-pins phones that were
+    PIN-paired before A2). The USB fallback for pairing without a camera
+    is enroll over the cable, which already works.
+  - The Mac's key stays in settings (`companion.db`, next to the pairing
+    token, inside `~/Library/Application Support`, which is 0700).
+    Keychain would add little for a key the companion must read
+    unattended.
 
 ## Decisions (2026-12-02)
 

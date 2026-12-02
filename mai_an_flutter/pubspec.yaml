@@ -51,6 +51,8 @@ dependencies:
   crypto: ^3.0.6
   # dart:ffi strings for maian_p2p (the remote link).
   ffi: ^2.2.0
+  # The pairing QR scanner (CameraX: no Play services; maian_p2p decodes).
+  camera: ^0.12.0+2
 
 dependency_overrides:
   # just_audio with one patch: the app's own audio processors (Punch) in

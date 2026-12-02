@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- The playback and background-task service permissions (WAKE_LOCK,
          FOREGROUND_SERVICE_*) and the Soulseek engine's are merged in from
          packages/maian_native. -->
@@ -8,8 +9,9 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32"/>
+    <!-- The camera plugin (pairing QR scanner) asks for 28: ours wins. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="29"/>
+        android:maxSdkVersion="29" tools:replace="android:maxSdkVersion"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Phase 4 (Companion sync): HTTP to the Mac's CompanionServer, the
          active network's address for discovery, and the multicast lock that

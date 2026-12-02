@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import 'companion_client.dart';
 import 'p2p_link.dart';
@@ -8,6 +9,9 @@ import 'p2p_link.dart';
 /// The phone's end of the remote link (REMOTE_PARITY_PLAN.md, phase A):
 /// reach the paired Mac from anywhere, with no VPN and no port forwarding.
 ///
+/// * **QR pairing** ([pair]): the phone scans the Mac's code, dials the Mac
+///   by the key in it, proves the one-time secret, and gets the token. No
+///   Wi-Fi in common, no PIN.
 /// * While paired over Wi-Fi or USB, the phone **enrolls**: it hands the Mac
 ///   its iroh key and keeps the Mac's (`companion_p2p_mac`). The Mac's ping
 ///   says which phone key it holds, so a Mac that forgot this phone (unpair,
@@ -19,13 +23,38 @@ import 'p2p_link.dart';
 ///   allow and relayed where they don't.
 /// * The tunnel runs only while the app is open or playing, like the rest
 ///   of the link. The phone stays the one who decides when it's reachable.
+/// Seals the link's secret key so prefs never hold it in the clear.
+abstract interface class SecretVault {
+  Future<String> seal(String plain);
+
+  /// Null when [sealed] wasn't sealed on this device (data copied from
+  /// elsewhere, Keystore reset).
+  Future<String?> open(String sealed);
+}
+
+/// Android Keystore (KeyVault.kt): an AES-GCM key that never leaves it.
+class AndroidSecretVault implements SecretVault {
+  static const _ch = MethodChannel('mai_an/app');
+  @override
+  Future<String> seal(String plain) async =>
+      (await _ch.invokeMethod<String>('sealSecret', plain))!;
+  @override
+  Future<String?> open(String sealed) =>
+      _ch.invokeMethod<String>('openSecret', sealed);
+}
+
 class RemoteLink extends ChangeNotifier {
   RemoteLink({
     required this.lib,
     required Object? Function(String) pref,
     required Future<void> Function(String, Object?) savePref,
+    this.vault,
   }) : _pref = pref,
        _savePref = savePref;
+
+  /// Where the key is sealed; null keeps it as plain prefs (tests, desktop).
+  final SecretVault? vault;
+  String? _cached;
 
   /// Null where the library isn't packaged (desktop, tests): then this
   /// does nothing.
@@ -65,13 +94,43 @@ class RemoteLink extends ChangeNotifier {
     return p2pPathLabel(status()) ?? 'connecting';
   }
 
+  /// This phone's iroh secret key: sealed by [vault] when there is one (a
+  /// plain one from before is sealed and wiped on first use). A sealed key
+  /// that no longer opens makes a new identity: the Mac learns it again at
+  /// the next enroll or QR pairing.
   Future<String> _secret() async {
-    final s = _pref('companion_p2p_secret');
-    if (s is String && s.length == 64 && myId != null) return s;
-    final k = lib!.keygen();
-    await _savePref('companion_p2p_secret', k['secret']);
-    await _savePref('companion_p2p_id', k['id']);
-    return k['secret']! as String;
+    if (_cached case final c? when myId != null) return c;
+    final v = vault;
+    String? s;
+    var fromSealed = false;
+    final sealed = _pref('companion_p2p_secret_sealed');
+    if (v != null && sealed is String && sealed.isNotEmpty) {
+      s = await v.open(sealed);
+      fromSealed = s != null;
+      if (s == null) debugPrint("Remote link: the sealed key didn't open");
+    }
+    final plain = _pref('companion_p2p_secret');
+    if (s == null && plain is String && plain.length == 64) s = plain;
+    if (s == null || s.length != 64 || myId == null) {
+      final k = lib!.keygen();
+      s = k['secret']! as String;
+      fromSealed = false;
+      await _savePref('companion_p2p_id', k['id']);
+    }
+    if (!fromSealed) {
+      if (v != null) {
+        try {
+          await _savePref('companion_p2p_secret_sealed', await v.seal(s));
+          await _savePref('companion_p2p_secret', '');
+        } catch (e) {
+          debugPrint('Remote link: Keystore unavailable ($e); key kept plain');
+          await _savePref('companion_p2p_secret', s);
+        }
+      } else {
+        await _savePref('companion_p2p_secret', s);
+      }
+    }
+    return _cached = s;
   }
 
   /// Called on every connection that isn't the tunnel itself: enroll with
@@ -99,6 +158,40 @@ class RemoteLink extends ChangeNotifier {
     } catch (e) {
       lastError = '$e';
       debugPrint('Remote link: enroll failed: $e');
+    }
+  }
+
+  /// Pair with the Mac whose code was scanned: on success it is the Mac
+  /// this phone dials, and the reply carries `token` and `server_name`.
+  /// Throws [P2pError] with a message for the user.
+  Future<Map<String, Object?>> pair(
+    P2pPairCode code, {
+    required String deviceName,
+  }) async {
+    if (!available) {
+      throw P2pError("This phone can't use the remote link.");
+    }
+    final prev = macId;
+    await stop();
+    await _savePref('companion_p2p_mac', code.id);
+    try {
+      final port = await ensureRunning();
+      if (port == null) {
+        throw P2pError(lastError ?? "Couldn't start the remote link.");
+      }
+      final r = await p2pPair(
+        port,
+        secret: code.secret,
+        deviceName: deviceName,
+      );
+      lastError = null;
+      debugPrint('Remote link: paired with ${code.id.substring(0, 10)}…');
+      notifyListeners();
+      return r;
+    } catch (e) {
+      await stop();
+      await _savePref('companion_p2p_mac', prev ?? '');
+      rethrow;
     }
   }
 

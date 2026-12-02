@@ -113,6 +113,21 @@ class MainActivity : AudioServiceActivity() {
                         }.start()
                     }
                 }
+                // The remote link's key, sealed by Keystore (KeyVault).
+                "sealSecret" -> {
+                    val plain = call.arguments as? String
+                    if (plain == null) result.error("args", "no secret", null)
+                    else try {
+                        result.success(KeyVault.seal(plain))
+                    } catch (e: Exception) {
+                        result.error("keystore", e.message, null)
+                    }
+                }
+                "openSecret" -> {
+                    val sealed = call.arguments as? String
+                    if (sealed == null) result.error("args", "no secret", null)
+                    else result.success(KeyVault.open(sealed))
+                }
                 else -> result.notImplemented()
             }
         }

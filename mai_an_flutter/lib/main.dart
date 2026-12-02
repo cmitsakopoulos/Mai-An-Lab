@@ -302,6 +302,7 @@ Future<void> main() async {
     lib: P2pLib.platform(),
     pref: syncHost.pref,
     savePref: syncHost.savePref,
+    vault: Platform.isAndroid ? AndroidSecretVault() : null,
   );
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,
