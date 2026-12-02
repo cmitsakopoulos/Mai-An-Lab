@@ -62,6 +62,7 @@ import 'sync/state_bundles.dart';
 import 'sync/companion_library.dart';
 import 'sync/dsp_offload.dart';
 import 'sync/dsp_rpc.dart';
+import 'sync/metadata_rpc.dart';
 import 'sync/now_share.dart';
 import 'sync/queue_share.dart';
 import 'sync/reachability.dart';
@@ -354,6 +355,22 @@ Future<void> main() async {
       final repo = library.repository;
       if (repo == null) return (0, 0);
       return repo.featureCoverage();
+    },
+  ).registerRpc(sync.rpc);
+  RemoteMetadataService(
+    repository: () => library.repository,
+    metadata: metadata,
+    workbench: workbench,
+    reloadLibrary: library.reload,
+    downloadBlob: (handle) {
+      final client = sync.client;
+      if (client == null) {
+        throw const RpcException(
+          RpcException.unavailable,
+          'Phone is not connected to the Mac',
+        );
+      }
+      return client.downloadRpcBlob(handle);
     },
   ).registerRpc(sync.rpc);
   sync.companionLibrary = RepoCompanionLibrary(

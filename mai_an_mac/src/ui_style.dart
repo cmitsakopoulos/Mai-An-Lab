@@ -596,5 +596,9 @@ button.pill .clr svg{width:12px;height:12px}
 .pm-bar i{position:absolute;left:4px;right:4px;height:0;border-radius:3px;transition:height .12s linear,top .12s linear}
 .pm-bar i.pos{background:var(--accent)}
 .pm-bar i.neg{background:var(--warn)}
+
+/* Phase B5: Metadata editor & workbench */
+.tag-field{display:flex;flex-direction:column;gap:5px}
+.tag-field label{color:var(--mute)}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 ''';

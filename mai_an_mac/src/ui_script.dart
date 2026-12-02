@@ -4,6 +4,7 @@ import 'ui/core.dart';
 import 'ui/page_audio.dart';
 import 'ui/page_home.dart';
 import 'ui/page_library.dart';
+import 'ui/page_metadata.dart';
 import 'ui/page_phone.dart';
 import 'ui/page_playlists.dart';
 import 'ui/page_settings.dart';
@@ -25,6 +26,7 @@ const Map<String, String> uiModules = {
   '/js/pages/home.js': uiPageHomeJs,
   '/js/pages/phone.js': uiPagePhoneJs,
   '/js/pages/library.js': uiPageLibraryJs,
+  '/js/pages/metadata.js': uiPageMetadataJs,
   '/js/pages/playlists.js': uiPagePlaylistsJs,
   '/js/pages/audio.js': uiPageAudioJs,
   '/js/pages/transfers.js': uiPageTransfersJs,

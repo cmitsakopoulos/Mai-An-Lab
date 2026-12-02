@@ -26,6 +26,7 @@ const uiHtml = r'''<!doctype html>
     <nav class="menu" id="menu">
       <a href="#home" data-page="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span class="l">Overview</span><span class="count" id="cHome"></span></a>
       <a href="#library" data-page="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M8.5 4v16"/><path d="m13 4.5 4.5 15.2M17 4l4.3 15.5"/></svg><span class="l">Library</span><span class="count" id="cLibrary"></span></a>
+      <a href="#metadata" data-page="metadata"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg><span class="l">Metadata</span><span class="count" id="cMetadata"></span></a>
       <a href="#playlists" data-page="playlists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h12M3 18h8"/><path d="M19 15V6l3 1.5"/><circle cx="17" cy="17" r="2.5"/></svg><span class="l">Playlists</span><span class="count" id="cPlaylists"></span></a>
       <a href="#audio" data-page="audio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Audio &amp; DSP</span><span class="count" id="cAudio"></span></a>
       <a href="#transfers" data-page="transfers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M3 8l4-4 4 4"/><path d="M17 20V4M13 16l4 4 4-4"/></svg><span class="l">Transfers</span><span class="count" id="cTransfers"></span></a>
@@ -100,8 +101,18 @@ const uiHtml = r'''<!doctype html>
       <button id="selNext">Play next</button>
       <button id="selLast">Add to queue</button>
       <button id="selPl" aria-haspopup="listbox">Add to playlist…</button>
+      <button id="selTags" title="Edit tags on the phone">Edit tags…</button>
       <button class="ghost icon" id="selX" title="Clear the selection (Esc)" aria-label="Clear the selection"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
+  </section>
+
+  <!-- ── Metadata Workbench (Phase B5) ── -->
+  <section class="page" data-page="metadata" hidden>
+    <div class="page-head">
+      <div><h1>Metadata</h1><p>Audit artist metadata, fix gaps, and run MusicBrainz, Qobuz, or AI lookups on the phone.</p></div>
+      <div class="right" id="metaHeadRight"></div>
+    </div>
+    <div id="metaBody"></div>
   </section>
 
   <!-- ── Playlists ── -->

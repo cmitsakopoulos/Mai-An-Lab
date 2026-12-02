@@ -27,6 +27,13 @@ engine, which ship together under one version. The format follows
   presets), Dynamism enhancement, and Punch transient expander (presets, live
   band meter, and all timing/range/crossover sliders) using the phone's own
   validation rules.
+- **Track tag editing & Metadata Workbench from the Mac.** Edit single or
+  multi-selected track tags (including cover art upload) from the Mac Library;
+  writes go through the phone's tagger with conflict detection so stale edits
+  are shown instead of overwritten. A new **Metadata** page brings the artist
+  metadata workbench, audit review queue, batch genre/country editing,
+  MusicBrainz / Qobuz / AI lookups, and cancellable streamed Sync and AI
+  research passes to the Mac.
 
 ### Changed
 

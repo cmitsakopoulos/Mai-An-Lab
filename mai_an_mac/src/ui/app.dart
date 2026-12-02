@@ -10,6 +10,7 @@ import {confirmPrompt, hasOpenOverlay} from '/js/components.js';
 import {renderHome, renderReports, renderReportsSeen, initHome} from '/js/pages/home.js';
 import {renderPhone, initPhone} from '/js/pages/phone.js';
 import {renderLibrary, setFilter, paintNowRow, libPlayFrom, initLibrary} from '/js/pages/library.js';
+import {renderMetadata, openTrackTagEditor, initMetadata} from '/js/pages/metadata.js';
 import {renderPlaylists, addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
 import {renderAudio, leaveAudio, initAudio} from '/js/pages/audio.js';
 import {renderTransfers, handleFiles, initTransfers} from '/js/pages/transfers.js';
@@ -23,6 +24,7 @@ import {
 const PAGES = {
   home: renderHome,
   library: renderLibrary,
+  metadata: renderMetadata,
   playlists: renderPlaylists,
   audio: renderAudio,
   transfers: renderTransfers,
@@ -31,7 +33,7 @@ const PAGES = {
   settings: renderSettings,
 };
 
-const ALIAS = {music: 'transfers', app: 'updates', reports: 'home', dsp: 'audio', eq: 'audio'};
+const ALIAS = {music: 'transfers', app: 'updates', reports: 'home', dsp: 'audio', eq: 'audio', tags: 'metadata'};
 
 let wasLiveUp = false;
 
@@ -107,6 +109,7 @@ function stopped() {
 // Register cross-module hooks.
 Object.assign(app, {
   render, showPage, setFilter, paintNowRow, libPlayFrom,
+  openTrackTagEditor,
   addToPlaylist, newPlaylistPop, smartPop, op,
   queueWhy, queueItems, playFromItem, playPaths, enqueue, canDo,
   drawNP, openQueue, closeQueue, chooseApk, handleFiles,
@@ -116,6 +119,7 @@ Object.assign(app, {
 initHome();
 initPhone();
 initLibrary();
+initMetadata();
 initPlaylists();
 initAudio();
 initTransfers();
@@ -126,7 +130,7 @@ initPlayer();
 window.addEventListener('hashchange', route);
 window.addEventListener('keydown', e => {
   if (hasOpenOverlay() || e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
-  const i = '12345678'.indexOf(e.key);
+  const i = '123456789'.indexOf(e.key);
   if (i >= 0) showPage(Object.keys(PAGES)[i]);
 });
 $('who').addEventListener('click', () => go('phone'));

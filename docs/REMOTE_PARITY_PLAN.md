@@ -532,6 +532,23 @@ conversational, and the phone's screen may stay the better place for it.
     SVG EQ curve, debounced 10-band sliders, system/custom preset management
     (with phone-sourced `dsp.delete_preset` confirm), Dynamism controls, and
     Punch live meter + grouped linear/log sliders.
+- **B5 done.** Track tag editing & Metadata Workbench over RPC:
+  - Phone (`mai_an_flutter/lib/sync/metadata_rpc.dart`, `data/scan_writes.dart`,
+    `data/library_repository.dart`, wired in `main.dart`): `RemoteMetadataService`
+    exposes `meta.track_tags`, `meta.apply` (writes FLAC/MP3/M4A tags via
+    `tagFile`, supports cover art via B1's `/api/v1/rpc/blob` handle store,
+    updates `library.db` in place, checks `baseRev` and per-track `expected`
+    fields so conflicts are reported instead of overwritten), `meta.workbench`,
+    `meta.artist_action` (single & batch genre/country edits, audit fixes,
+    accept/looks-right/reject, merge/separate, MB candidate apply),
+    `meta.lookup` (MusicBrainz, Qobuz, AI), and cancellable streamed
+    `meta.sync` / `meta.research`.
+  - Mac (`mai_an_mac/src/ui/page_metadata.dart`, `page_library.dart`,
+    `ui_page.dart`): Library row menu & multi-select bar open a slide-over
+    Track Tag Editor sheet (with cover art upload, phone confirm copy, and
+    conflict display); new **Metadata** page exposes the full artist workbench,
+    audit queue, batch genre/country sheet, online lookups, and streamed
+    Sync/Research progress with cancel.
 
 ## Decisions (2026-12-02)
 

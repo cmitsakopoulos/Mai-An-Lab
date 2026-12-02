@@ -5,6 +5,7 @@ import {
   $, get, el, icon, compact, agoMs, dur, mmss, nTracks, fill, empty, btn, go,
   openPicker, more, popper, getMenuOpen,
 } from '/js/core.js';
+import {rpcCan} from '/js/rpc.js';
 import {hasOpenOverlay} from '/js/components.js';
 
 const LB = {
@@ -161,6 +162,11 @@ function drawSelbar() {
   $('selPlay').disabled = !app.canDo('play_paths');
   $('selPlay').title = app.canDo('play_paths') ? 'Play the selection on the phone, in place of its queue' : (why || 'Update Mai An on the phone to play from here');
   for (const id of ['selNext', 'selLast']) { $(id).disabled = !!why; $(id).title = why || ''; }
+  if ($('selTags')) {
+    const canTag = rpcCan(app.S, 'meta.apply');
+    $('selTags').disabled = !canTag;
+    $('selTags').title = canTag ? 'Edit track tags on the phone' : 'Connect the phone (live link) to edit tags';
+  }
 }
 
 export function libPlayFrom(i) {
@@ -179,6 +185,7 @@ function rowMenu(b, i) {
     ...app.queueItems(paths, null),
     {label: 'Add to playlist…', icon: 'addpl', run: () => app.addToPlaylist(b, paths, what)},
     {label: 'New playlist from ' + (many ? 'these' : 'this') + '…', icon: 'plus', run: () => app.newPlaylistPop(b, paths)},
+    {label: many ? 'Edit tags for ' + nTracks(paths.length) + '…' : 'Edit tags…', icon: 'file', disabled: !rpcCan(app.S, 'meta.apply'), run: () => app.openTrackTagEditor(paths)},
     many ? null : {label: 'Seed walk playlist from this…', icon: 'spark', run: () => app.smartPop(b, t)},
     '-',
     !many && t.a ? {label: 'All by ' + t.a, icon: 'user', run: () => setFilter('artist', t.a)} : null,
@@ -219,6 +226,7 @@ export function initLibrary() {
   $('selNext').addEventListener('click', () => app.enqueue('queue_next', selPaths()));
   $('selLast').addEventListener('click', () => app.enqueue('queue_last', selPaths()));
   popper($('selPl'), b => app.addToPlaylist(b, selPaths()));
+  if ($('selTags')) $('selTags').addEventListener('click', () => app.openTrackTagEditor(selPaths()));
   document.addEventListener('keydown', e => {
     if (document.body.dataset.page !== 'library' || getMenuOpen() || app.qdOpen || hasOpenOverlay()) return;
     if (e.target.closest && e.target.closest('input,textarea,[contenteditable]')) return;
