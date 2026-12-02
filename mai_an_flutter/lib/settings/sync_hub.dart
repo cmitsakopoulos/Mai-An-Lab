@@ -392,7 +392,11 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       final s = m.discoveredServer;
       final name = '${s?['name'] ?? 'Mac Companion'}';
       final ip = '${s?['ip'] ?? ''}';
-      final via = (ip == '127.0.0.1' || ip == '::1') ? 'USB' : ip;
+      final via = m.viaRemote()
+          ? 'remote, ${m.remote?.pathLabel ?? 'connecting'}'
+          : (ip == '127.0.0.1' || ip == '::1')
+          ? 'USB'
+          : ip;
       status = 'Connected · $name ($via)';
       if (m.linkProblem case final p?) {
         dot = context.warning;

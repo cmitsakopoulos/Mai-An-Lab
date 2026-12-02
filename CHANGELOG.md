@@ -10,6 +10,15 @@ engine, which ship together under one version. The format follows
 
 ### Added
 
+- **The phone reaches the Mac from anywhere** (in progress, on
+  `remote/phase-a`). Once the phone has been paired at home, it can sync
+  with the Mac from another network, cellular or public Wi-Fi, with no VPN
+  and no router setup. The link is end-to-end encrypted, goes straight
+  between the two devices when the networks allow, and through a relay
+  when they don't. Companion & Sync shows which: "remote, direct · 12 ms"
+  or "remote, relayed · 80 ms". It runs only while Mai An is open or
+  playing. "Unpair every phone" on the Mac revokes it.
+
 - **Version check between the phone and the Mac.** Each side now tells the
   other which link protocol it speaks. If one is too old for the other,
   they stay paired and the Mac can still send the phone its update, but

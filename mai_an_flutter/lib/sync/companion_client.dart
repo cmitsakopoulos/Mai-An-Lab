@@ -217,6 +217,19 @@ class CompanionClient {
     );
   }
 
+  /// Remote link: hand the Mac this phone's iroh key; the reply carries
+  /// the Mac's (`id`). Needs the token.
+  Future<Map<String, Object?>> p2pEnroll(String id) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/p2p/enroll',
+      total: const Duration(seconds: 10),
+      json: {'id': id},
+    );
+    _check(r, 'Remote link');
+    return r.json();
+  }
+
   /// Pair with the Mac's 4-digit PIN for a persistent token.
   Future<String?> pair(String pin, {String? deviceName}) async {
     final r = await _request(

@@ -53,6 +53,8 @@ import 'sources/streamrip_api.dart' show buildSourceClient;
 import 'sources/streamrip_search.dart';
 import 'sync/app_sync_host.dart';
 import 'sync/app_update.dart';
+import 'sync/p2p_link.dart';
+import 'sync/remote_link.dart';
 import 'sync/problem_reports.dart';
 import 'sync/state_bundles.dart';
 import 'sync/companion_library.dart';
@@ -295,6 +297,12 @@ Future<void> main() async {
     cablePort: UsbCableLink.instance.port,
   );
   sync.reporter = reporter;
+  // The Mac from anywhere, once enrolled at home (null library: off).
+  sync.remote = RemoteLink(
+    lib: P2pLib.platform(),
+    pref: syncHost.pref,
+    savePref: syncHost.savePref,
+  );
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,
     onPlaylistsChanged: library.playlistsChangedElsewhere,

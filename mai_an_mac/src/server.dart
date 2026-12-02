@@ -950,7 +950,8 @@ class CompanionServer {
       // Remote link: the phone may enroll its key (POST /api/v1/p2p/enroll)
       // and then reach this Mac from anywhere. `id` lets an enrolled phone
       // notice the Mac's key changed.
-      if (ok && remote.available) 'p2p': {'v': 1, 'id': remote.id},
+      if (ok && remote.available)
+        'p2p': {'v': 1, 'id': remote.id, 'phone': remote.phone},
     });
   }
 

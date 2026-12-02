@@ -9,6 +9,7 @@ import 'companion_client.dart';
 import 'companion_library.dart';
 import 'problem_reports.dart';
 import 'discovery.dart';
+import 'remote_link.dart';
 import 'dsp_offload.dart';
 import 'now_share.dart';
 import 'queue_share.dart';
@@ -438,6 +439,15 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Problem reports waiting for the Mac; sent on the next ping.
   ProblemReporter? reporter;
 
+  /// The Mac from anywhere (iroh); null where the library isn't packaged.
+  RemoteLink? remote;
+
+  /// Whether [c] runs over the remote link's tunnel.
+  bool viaRemote([CompanionClient? c]) {
+    final x = c ?? client;
+    return x != null && (remote?.carries(x.host, x.port) ?? false);
+  }
+
   /// What this phone shares with a v2 Mac (health, playlists) and the
   /// playlist edits it applies from there. Null in tests that don't need it.
   CompanionLibrary? get companionLibrary => _companionLibrary;
@@ -545,6 +555,7 @@ class CompanionSyncManager extends ChangeNotifier {
     isAsleep = true;
     _stopListener();
     _stopLive();
+    unawaited(remote?.stop());
     _gen++;
     isConnected = false;
     isSearching = false;
@@ -580,6 +591,7 @@ class CompanionSyncManager extends ChangeNotifier {
     isConnected = false;
     _stopListener();
     _stopLive();
+    unawaited(remote?.stop());
     _gen++;
     if (_pinPrompt case final p?) host.dismissPinPrompt(p);
     if (_transferPrompt case final t?) host.dismissTransferPrompt(t);
@@ -592,6 +604,16 @@ class CompanionSyncManager extends ChangeNotifier {
   void handleAppBackground() {
     _stopListener();
     _syncLive();
+    _syncRemote();
+  }
+
+  /// Out of sight and silent: the remote tunnel goes (and with it a session
+  /// that ran over it). Probing starts it again on return.
+  void _syncRemote() {
+    final r = remote;
+    if (r == null || _attending || r.port == null) return;
+    if (viaRemote()) _setDisconnected('In the background');
+    unawaited(r.stop());
   }
 
   /// The player started or stopped: in the background that decides whether
@@ -602,6 +624,7 @@ class CompanionSyncManager extends ChangeNotifier {
       return;
     }
     _syncLive();
+    _syncRemote();
   }
 
   bool get _playing => isPlaying?.call() ?? false;
@@ -647,6 +670,7 @@ class CompanionSyncManager extends ChangeNotifier {
     if (h.isNotEmpty) _pinSnoozedUntil[h] = _clock.elapsed + _pinSnooze;
     _promptedTransferIds.clear();
     _setDisconnected();
+    unawaited(remote?.forget());
     discoveredServer = null;
     notifyListeners();
     host.snack('Unpaired from Mac Companion.', icon: SyncIcon.linkOff);
@@ -691,6 +715,9 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     unawaited(checkPendingTransfers(promptUser: true));
     unawaited(_shareWithMac(c, info));
+    if (remote case final r? when !viaRemote(c)) {
+      unawaited(r.enrollIfNeeded(c, info));
+    }
     _syncLive();
   }
 
@@ -768,6 +795,11 @@ class CompanionSyncManager extends ChangeNotifier {
     for (final (h, p) in _candidates()) {
       await handleDiscoveredServer({'ip': h, 'port': p});
       if (isConnected || pinPromptOpen) return;
+    }
+    // Neither the cable nor the LAN: the remote link, if enrolled.
+    final rp = await remote?.ensureRunning();
+    if (rp != null && !isConnected && _attending) {
+      await handleDiscoveredServer({'ip': '127.0.0.1', 'port': rp});
     }
   }
 
