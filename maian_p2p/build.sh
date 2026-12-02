@@ -29,6 +29,11 @@ done
 PATH="$PATH:$HOME/.cargo/bin"
 command -v cargo >/dev/null || { echo "cargo not found: install rustup" >&2; exit 1; }
 
+# Keep the builder's home and checkout paths out of panic/tracing strings
+# (make_app.sh --release refuses bundles that mention $HOME).
+remap="--remap-path-prefix=$HOME/.cargo/registry/src=/crates --remap-path-prefix=$(pwd)=/maian_p2p --remap-path-prefix=$HOME=/home"
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$remap"
+
 if ((mac)); then
   cargo build --release --lib
   echo "Mac: $(pwd)/target/release/libmaian_p2p.dylib"
