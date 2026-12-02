@@ -158,7 +158,10 @@ Facts for the README:
 
 - [x] Commit the USB cable link work and everything above; merge
   `flutter-port` into `master`.
-- [ ] Tag `vX.Y.Z` (D4) and make a GitHub release with:
+- [x] Tagged `v3.0.0` and released on GitHub on 2026-12-02, with the app
+  APK, engine APK, Mac zip, its `.sha256` and `SHA256SUMS.txt`. The
+  one-line installer was checked against the live release (download,
+  checksum, signature). The release was made with:
   - the app APK, the engine APK and the Mac zip;
   - SHA-256 checksums;
   - short release notes.
