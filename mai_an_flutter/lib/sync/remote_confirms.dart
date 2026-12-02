@@ -80,4 +80,20 @@ const Map<String, Map<String, Object?>> kRemoteConfirms = {
     'cancel': 'Cancel',
     'danger': true,
   },
+  'library.rebuild_analysis': {
+    'title': 'Rebuild Acoustic Index?',
+    'message':
+        'Purges existing DSP features and recomputes {count} tracks on the phone from scratch. Your audio files and play counts will NOT be touched.',
+    'confirm': 'Rebuild All',
+    'cancel': 'Cancel',
+    'danger': true,
+  },
+  'library.delete_duplicates': {
+    'title': 'Delete {count} duplicate files?',
+    'message':
+        'Permanently deletes the selected duplicate audio files from the phone and removes them from the library.',
+    'confirm': 'Delete',
+    'cancel': 'Cancel',
+    'danger': true,
+  },
 };

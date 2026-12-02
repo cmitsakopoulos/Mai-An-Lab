@@ -3,10 +3,25 @@ const uiPagePhoneJs = r'''
 import {app} from '/js/state.js';
 import {
   $, get, el, sv, icon, size, compact, agoMs, dur, when, day, pctOf, fill, meter,
-  badge, empty, notice, item, ver,
+  badge, empty, notice, item, ver, btn, toast, nTracks,
 } from '/js/core.js';
+import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
+import {confirmAction, openSheet} from '/js/components.js';
 
 let histDays = 30, histKey = '', histData = null, chartW = 0;
+
+// Library upkeep state (Phase B8)
+let upkeep = null;
+let upkeepLoading = false;
+let upkeepLastLive = false;
+let upkeepJobId = null;
+let upkeepJobKind = null; // 'scan' | 'analysis'
+let upkeepJobUnsub = null;
+let upkeepProgress = null;
+
+function uid(prefix) {
+  return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+}
 
 export function renderPhone(s) {
   const live = app.live;
@@ -14,6 +29,7 @@ export function renderPhone(s) {
   $('phoneBody').hidden = !h;
   fill('phoneEmpty', h ? null : el('div', {class: 'card'}, empty('phone', 'No health report yet',
     live ? live.name + ' runs a Mai An without health reports. Update it from the Updates page and its battery, storage and library show here.' : 'When the phone connects it reports its battery, storage and library here, then every 5 minutes.')));
+  renderUpkeep(s);
   renderOffload(s);
   renderSessions(s);
   if (!h) { fill('phoneHeadRight'); return; }
@@ -150,6 +166,298 @@ function renderSessions(s) {
     const open = x.end == null, len = ((x.end || x.last || Date.now()) - x.start) / 1000;
     return item(open ? 'ok' : '', 'phone', x.device, when(x.start) + (open ? ' · connected now' : ' · ' + dur(len)), open ? badge('Live', 'ok') : null);
   })) : empty(null, 'No connections yet', 'Each time the phone connects it shows here.'));
+}
+
+// ── Library upkeep (Phase B8) ──
+function renderUpkeep(s) {
+  const can = rpcCan(s, 'library.status');
+  if (can && !upkeepLastLive) {
+    upkeep = null;
+  }
+  upkeepLastLive = can;
+
+  if (!can) {
+    fill('upkeepRight');
+    const why = app.live
+      ? app.live.name + ' needs an update to run library upkeep over the live link.'
+      : 'Connect the phone (or turn on Stay reachable) to rescan, remove missing files, check duplicates, and monitor analysis.';
+    fill('upkeepBody', el('div', {class: 'small mute'}, why));
+    return;
+  }
+
+  if (!upkeep && !upkeepLoading) {
+    loadUpkeep();
+    return;
+  }
+  drawUpkeep();
+}
+
+async function loadUpkeep(silent = false) {
+  if (upkeepLoading) return;
+  upkeepLoading = true;
+  if (!silent && !upkeep) {
+    fill('upkeepBody', el('div', {class: 'small mute'}, 'Checking library & analysis status on the phone…'));
+  }
+  try {
+    upkeep = await rpcCall('library.status', {}, {timeoutMs: 10000});
+  } catch (_) {
+  } finally {
+    upkeepLoading = false;
+    if (document.body.dataset.page === 'phone') drawUpkeep();
+  }
+}
+
+async function runUpkeepStream(kind, method, params, doneMsg) {
+  if (upkeepJobId) return;
+  const id = uid(kind);
+  upkeepJobId = id;
+  upkeepJobKind = kind;
+  upkeepProgress = {progress: null, status: kind === 'scan' ? 'Starting scan…' : 'Starting analysis…'};
+  if (app.events) {
+    upkeepJobUnsub = app.events.onRpcEvent(id, data => {
+      upkeepProgress = data;
+      if (document.body.dataset.page === 'phone') drawUpkeep();
+    });
+  }
+  drawUpkeep();
+  try {
+    const res = await rpcCall(method, params, {timeoutMs: 120000, id});
+    if (res && res.status && typeof res.status === 'object') upkeep = res.status;
+    else if (res && res.totalTracks != null) upkeep = res;
+    toast((res && res.notice) || doneMsg, {tone: 'ok'});
+  } catch (e) {
+    if (e.code === 'cancelled') toast('Cancelled');
+    else toast(e.message || 'Upkeep operation failed', {tone: 'bad'});
+  } finally {
+    if (upkeepJobUnsub) { upkeepJobUnsub(); upkeepJobUnsub = null; }
+    upkeepJobId = null;
+    upkeepJobKind = null;
+    upkeepProgress = null;
+    await loadUpkeep(true);
+  }
+}
+
+async function openMissingSheet() {
+  const sheet = openSheet({
+    title: 'Missing audio files',
+    subtitle: 'Checking whether indexed library files still exist on the phone.',
+    body: el('div', {class: 'empty'}, icon('search'), el('b', {}, 'Checking files on the phone…')),
+  });
+  try {
+    const res = await rpcCall('library.missing', {}, {timeoutMs: 25000});
+    const tracks = res.tracks || [];
+    if (!tracks.length) {
+      sheet.setBody(empty('check', 'No missing files', 'Every track in the phone library exists on disk.'));
+      sheet.setActions([btn('Close', () => sheet.close(), 'primary')]);
+      return;
+    }
+    sheet.setSubtitle(nTracks(res.count) + ' no longer exist on disk.');
+    sheet.setBody(el('div', {class: 'list'}, tracks.map(t =>
+      item('warn', 'alert', t.title || t.path.split('/').pop(), [t.artist, t.album, t.path].filter(Boolean).join(' · ')),
+    )));
+    sheet.setActions([
+      btn('Cancel', () => sheet.close(), 'ghost'),
+      btn('Remove ' + nTracks(res.count), async () => {
+        const ok = await confirmAction('library.remove_missing', {
+          fallback: {
+            title: 'Remove missing files?',
+            message: 'Removes library entries whose audio files no longer exist on the phone.',
+            confirm: 'Remove',
+            cancel: 'Cancel',
+            danger: true,
+          },
+        });
+        if (!ok) return;
+        try {
+          const r = await rpcCall('library.remove_missing', {}, {timeoutMs: 20000});
+          toast('Removed ' + nTracks(r.removed || 0) + ' missing entries', {tone: 'ok'});
+          sheet.close();
+          loadUpkeep(true);
+        } catch (e) {
+          toast(e.message || 'Could not remove missing entries', {tone: 'bad'});
+        }
+      }, 'danger', 'trash'),
+    ]);
+  } catch (e) {
+    sheet.setBody(notice('bad', 'alert', e.message || 'Could not check missing files'));
+    sheet.setActions([btn('Close', () => sheet.close(), 'ghost')]);
+  }
+}
+
+async function openDuplicatesSheet() {
+  const sheet = openSheet({
+    title: 'Duplicate tracks',
+    subtitle: 'Grouped by matching artist and title.',
+    width: 'min(580px, 95vw)',
+    body: el('div', {class: 'empty'}, icon('search'), el('b', {}, 'Scanning for duplicates…')),
+  });
+  try {
+    const res = await rpcCall('library.duplicates', {}, {timeoutMs: 20000});
+    const groups = res.groups || [];
+    if (!groups.length) {
+      sheet.setBody(empty('check', 'No duplicates found', 'Every artist + title in the phone library is unique.'));
+      sheet.setActions([btn('Close', () => sheet.close(), 'primary')]);
+      return;
+    }
+    const sel = new Set();
+    // Pre-select recommended extras (non-highest quality copies)
+    for (const g of groups) {
+      for (const t of g.tracks) {
+        if (!t.recommendedKeep) sel.add(t.path);
+      }
+    }
+    const delBtn = btn('Delete selected (' + sel.size + ')', async () => {
+      if (!sel.size) { toast('Select at least one duplicate to delete'); return; }
+      const ok = await confirmAction('library.delete_duplicates', {
+        vars: {count: String(sel.size)},
+        fallback: {
+          title: 'Delete ' + sel.size + ' duplicate files?',
+          message: 'Permanently deletes the selected duplicate audio files from the phone and removes them from the library.',
+          confirm: 'Delete',
+          cancel: 'Cancel',
+          danger: true,
+        },
+      });
+      if (!ok) return;
+      delBtn.disabled = true;
+      try {
+        const r = await rpcCall('library.delete_tracks', {paths: [...sel]}, {timeoutMs: 30000});
+        const n = (r.deleted || []).length;
+        const errs = (r.errors || []).length;
+        toast('Deleted ' + nTracks(n) + (errs ? ' · ' + errs + ' failed' : ''), {tone: errs ? 'bad' : 'ok'});
+        sheet.close();
+        loadUpkeep(true);
+      } catch (e) {
+        toast(e.message || 'Delete failed', {tone: 'bad'});
+        delBtn.disabled = false;
+      }
+    }, 'danger', 'trash');
+
+    const updateBtn = () => {
+      delBtn.lastChild.textContent = 'Delete selected (' + sel.size + ')';
+      delBtn.disabled = sel.size === 0;
+    };
+
+    sheet.setSubtitle(res.groupCount + ' duplicate groups (' + res.duplicateCount + ' extra files)');
+    sheet.setBody(el('div', {class: 'stack'}, groups.map(g => el('div', {class: 'card flat', style: 'padding:12px'},
+      el('div', {class: 'strong', style: 'margin-bottom:6px'}, (g.artist || 'Unknown') + ' — ' + (g.title || 'Unknown')),
+      el('div', {class: 'list'}, g.tracks.map(t => el('label', {class: 'item', style: 'cursor:pointer;padding:6px 0'},
+        el('input', {
+          type: 'checkbox',
+          checked: sel.has(t.path) ? true : null,
+          onchange: e => { if (e.target.checked) sel.add(t.path); else sel.delete(t.path); updateBtn(); },
+        }),
+        el('div', {class: 't'},
+          el('b', {class: 'ell'}, [t.album || 'Unknown album', t.format, t.bitrate ? Math.round(t.bitrate) + ' kbps' : null, t.size ? size(t.size) : null].filter(Boolean).join(' · ')),
+          el('small', {class: 'mono ell'}, t.path),
+        ),
+        t.recommendedKeep ? badge('Keep', 'ok') : badge('Extra', 'warn'),
+      ))),
+    ))));
+    sheet.setActions([btn('Cancel', () => sheet.close(), 'ghost'), delBtn]);
+  } catch (e) {
+    sheet.setBody(notice('bad', 'alert', e.message || 'Could not scan duplicates'));
+    sheet.setActions([btn('Close', () => sheet.close(), 'ghost')]);
+  }
+}
+
+function drawUpkeep() {
+  const u = upkeep;
+  if (!u) return;
+  const an = u.analysis || {};
+  const gr = u.graph || {};
+  const busy = !!(upkeepJobId || u.scanning || an.running);
+  const ratio = an.total ? pctOf(an.analysed || 0, an.total) : 0;
+
+  fill('upkeepRight',
+    an.missing > 0 ? badge(an.missing + ' unanalysed', 'warn') : (an.total > 0 ? badge('All indexed', 'ok') : null),
+    btn('Refresh', () => loadUpkeep(), 'ghost', 'refresh'),
+  );
+
+  let progBox = null;
+  if (upkeepJobId && upkeepProgress) {
+    const p = upkeepProgress.progress;
+    const indet = p == null || p < 0;
+    const bar = el('div', {class: 'bar blue' + (indet ? ' indet' : ''), style: 'margin-top:8px'}, el('i', {}));
+    if (!indet) bar.firstChild.style.width = Math.round(Math.min(1, Math.max(0, p)) * 100) + '%';
+    progBox = el('div', {class: 'notice acc', style: 'margin-bottom:12px'},
+      icon('wave'),
+      el('div', {class: 'grow'},
+        el('b', {}, upkeepJobKind === 'scan' ? 'Rescanning phone library…' : 'Running acoustic analysis on phone…'),
+        el('div', {class: 'tiny mute'}, upkeepProgress.status || 'Working…'),
+        bar,
+      ),
+      upkeepJobKind === 'analysis' ? btn('Cancel', () => rpcCancel(upkeepJobId), 'ghost danger') : null,
+    );
+  }
+
+  const rescanBtn = btn('Rescan library', async () => {
+    const ok = await confirmAction('library.rescan', {
+      fallback: {
+        title: 'Rescan library?',
+        message: 'Scans your music folders on the phone for new, changed or moved tracks.',
+        confirm: 'Rescan',
+        cancel: 'Cancel',
+      },
+    });
+    if (ok) runUpkeepStream('scan', 'library.rescan', {}, 'Library scan complete');
+  }, '', 'refresh');
+  rescanBtn.disabled = busy || !u.canScan;
+
+  const missingBtn = btn('Check missing files…', openMissingSheet, '', 'alert');
+  missingBtn.disabled = busy || !u.canWrite;
+
+  const dupBtn = btn('Find duplicates…', openDuplicatesSheet, '', 'copy');
+  dupBtn.disabled = busy || !u.canWrite;
+
+  const analyseBtn = btn(an.missing > 0 ? 'Analyse ' + an.missing + ' missing' : 'Analyse missing', () =>
+    runUpkeepStream('analysis', 'library.analyse', {mode: 'missing'}, 'Acoustic analysis finished'), 'primary', 'wave');
+  analyseBtn.disabled = busy || !u.canWrite || !(an.missing > 0);
+
+  const rebuildBtn = btn('Rebuild all DSP…', async () => {
+    const ok = await confirmAction('library.rebuild_analysis', {
+      vars: {count: String(an.total || u.totalTracks || 0)},
+      fallback: {
+        title: 'Rebuild Acoustic Index?',
+        message: 'Purges existing DSP features and recomputes all tracks on the phone from scratch.',
+        confirm: 'Rebuild All',
+        cancel: 'Cancel',
+        danger: true,
+      },
+    });
+    if (ok) runUpkeepStream('analysis', 'library.analyse', {mode: 'rebuild_all'}, 'Acoustic index rebuilt');
+  }, 'ghost danger');
+  rebuildBtn.disabled = busy || !u.canWrite || !u.totalTracks;
+
+  const graphBtn = btn('Rebuild graph', async () => {
+    try {
+      const r = await rpcCall('library.rebuild_graph', {}, {timeoutMs: 60000});
+      if (r && r.status) upkeep = r.status;
+      toast('Similarity graph rebuilt (' + (r.tracks || 0) + ' tracks)', {tone: 'ok'});
+      drawUpkeep();
+    } catch (e) {
+      toast(e.message || 'Graph rebuild failed', {tone: 'bad'});
+    }
+  }, 'ghost');
+  graphBtn.disabled = busy || !u.canWrite;
+
+  fill('upkeepBody',
+    progBox,
+    el('div', {class: 'row between small', style: 'margin-bottom:6px'},
+      el('span', {class: 'strong'}, 'Acoustic index on phone'),
+      el('span', {class: 'mute num'}, (an.analysed || 0).toLocaleString() + ' / ' + (an.total || 0).toLocaleString() + ' tracks · ' + Math.round(ratio) + '%' + (gr.ready ? ' · graph ready' : '')),
+    ),
+    meter([[ratio, an.missing === 0 && an.total > 0 ? 'ok' : 'acc']], 'thin'),
+    u.libraryFolder ? el('div', {class: 'tiny mute mono ell', style: 'margin-top:8px'}, 'Folder: ' + u.libraryFolder) : null,
+    el('div', {class: 'btns', style: 'margin-top:14px'},
+      rescanBtn,
+      missingBtn,
+      dupBtn,
+      analyseBtn,
+      graphBtn,
+      rebuildBtn,
+    ),
+  );
 }
 
 export function initPhone() {

@@ -47,6 +47,11 @@ engine, which ship together under one version. The format follows
   neighborhood graph. A new **Stations** page (also reachable from Library row
   menus) renders the walk path over the artist/genre graph on an interactive
   canvas with steer-away, **Play this walk**, and **Save as playlist**.
+- **Library upkeep from the Mac.** **Phone health** now includes a **Library
+  upkeep** card powered by phone RPC (`library.status`, `library.rescan`,
+  `library.missing` / `library.remove_missing`, `library.duplicates` /
+  `library.delete_tracks`, streamed cancellable `library.analyse`, and
+  `library.rebuild_graph`) behind the phone's confirmation copy.
 
 ### Changed
 

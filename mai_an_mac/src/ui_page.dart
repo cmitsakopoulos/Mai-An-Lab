@@ -76,6 +76,10 @@ const uiHtml = r'''<!doctype html>
         <div class="card"><div class="head"><h2>Battery</h2><div class="right"><span class="sub">at each report</span></div></div><div class="chart" id="chBattery"></div></div>
       </div>
     </div>
+    <div class="card" id="upkeepCard" style="margin-top:16px">
+      <div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9"/><path d="M17.6 6.4 20 4l-2-2-2.4 2.4"/><path d="m11 7 6 6 3-3-6-6z"/></svg></div><div><h2>Library upkeep</h2><div class="sub">Rescan folders, clean missing files, review duplicates, and run acoustic analysis on the phone.</div></div><div class="right" id="upkeepRight"></div></div>
+      <div id="upkeepBody"></div>
+    </div>
     <div class="grid g2" style="margin-top:16px">
       <div class="card"><div class="head"><div class="ico warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Analysis on this Mac</h2><div class="right" id="offRight"></div></div><div id="offBody"></div></div>
       <div class="card"><div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div><h2>Connections</h2><div class="right"><span class="sub" id="connWeek"></span></div></div><div id="sessions"></div></div>

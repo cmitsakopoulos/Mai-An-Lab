@@ -71,6 +71,7 @@ import 'sync/search_rpc.dart';
 import 'sync/settings_rpc.dart';
 import 'sync/stations_rpc.dart';
 import 'sync/sync_manager.dart';
+import 'sync/upkeep_rpc.dart';
 import 'sync/usb_cable.dart';
 import 'ui/frost.dart';
 import 'ui/keyboard_guard.dart';
@@ -383,6 +384,9 @@ Future<void> main() async {
   ).registerRpc(sync.rpc);
   RemoteStationsService(
     stations: library.stations,
+  ).registerRpc(sync.rpc);
+  RemoteUpkeepService(
+    library: library,
   ).registerRpc(sync.rpc);
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,

@@ -578,6 +578,18 @@ conversational, and the phone's screen may stay the better place for it.
     Library row menus) with interactive HiDPI `<canvas>` graph visualization,
     hover/click step inspection with candidate score breakdown, steer-away
     reject support, **Play this walk**, and **Save as playlist**.
+- **B8 done.** Library upkeep over RPC:
+  - Phone (`mai_an_flutter/lib/sync/upkeep_rpc.dart`, `remote_confirms.dart`,
+    wired in `main.dart`): `RemoteUpkeepService` exposes `library.status`,
+    streamed `library.rescan`, `library.missing` / `library.remove_missing`,
+    `library.duplicates` (ranks lossless / higher-bitrate copy as recommended
+    keep) / `library.delete_tracks`, streamed cancellable `library.analyse`
+    (`missing` or `rebuild_all`), and `library.rebuild_graph`.
+  - Mac (`mai_an_mac/src/ui/page_phone.dart`, `ui_page.dart`): **Phone health**
+    adds a **Library upkeep** card with live acoustic index progress bar,
+    rescan, missing-files review sheet, duplicates cleanup sheet, on-phone
+    analysis / rebuild with cancel, and similarity graph rebuild, all using
+    phone-sourced confirmation dialogs.
 
 ## Decisions (2026-12-02)
 
