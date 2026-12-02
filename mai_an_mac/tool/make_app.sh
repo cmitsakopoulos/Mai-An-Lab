@@ -206,6 +206,13 @@ if ((install)); then
   was_running=0
   if curl -fsS -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/" 2>/dev/null; then
     was_running=1
+    # Its PIDs, to wait for them to exit: the page stops answering before
+    # the process lets go of the phone's port (8945), and a new copy started
+    # in that gap moves the phone to 8946.
+    old_pids=""
+    for p in $(lsof -nP -t -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null); do
+      [[ "$(ps -o comm= -p "$p")" == *maian ]] && old_pids="$old_pids $p"
+    done
     curl -fsS -o /dev/null --max-time 3 -X POST -H 'x-maian: 1' \
       "http://127.0.0.1:$PORT/api/quit" 2>/dev/null || true
     stopped=0
@@ -225,6 +232,10 @@ if ((install)); then
         sleep 0.2
       done
     fi
+    for p in $old_pids; do
+      for _ in $(seq 1 50); do kill -0 "$p" 2>/dev/null || break; sleep 0.2; done
+      kill -0 "$p" 2>/dev/null && { echo "Stopping the old companion (PID $p)"; kill "$p"; sleep 1; }
+    done
     [[ $stopped == 1 ]] || echo "Warning: the running companion did not stop; quit it before opening the app" >&2
   fi
   mkdir -p "$HOME/Applications"
