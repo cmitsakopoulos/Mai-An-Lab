@@ -148,6 +148,31 @@ const uiHtml = r'''<!doctype html>
       <button class="primary" id="searchGo" hidden>Search</button>
       <button class="danger" id="searchStop" hidden>Stop</button>
     </div>
+    <div class="lib-bar" id="searchRefine" hidden>
+      <select class="dsp-select" id="searchSort" aria-label="Sort results"></select>
+      <input type="search" id="searchFilter" placeholder="Filter these results" aria-label="Filter these results" style="max-width:220px">
+      <label class="row small" id="searchOwnedWrap" style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="searchHideOwned"><span></span></span>Hide owned</label>
+      <div class="seg" id="slskView" hidden aria-label="Soulseek view"><button data-v="files" class="on">Files</button><button data-v="folders">Folders</button></div>
+      <select class="dsp-select" id="slskFormat" hidden aria-label="Format">
+        <option value="">Any format</option>
+        <option value="flac">FLAC</option>
+        <option value="alac">ALAC / WAV</option>
+        <option value="mp3">MP3</option>
+        <option value="aac">AAC / M4A</option>
+        <option value="ogg">OGG / Opus</option>
+      </select>
+      <select class="dsp-select" id="slskMinBr" hidden aria-label="Minimum bitrate">
+        <option value="0">Any bitrate</option>
+        <option value="192">192 kbps +</option>
+        <option value="256">256 kbps +</option>
+        <option value="320">320 kbps +</option>
+      </select>
+      <label class="row small" id="slskLosslessWrap" hidden style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="slskLossless"><span></span></span>Lossless only</label>
+      <label class="row small" id="slskFreeWrap" hidden style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="slskFree"><span></span></span>Free slot only</label>
+      <span class="grow"></span>
+      <button class="ghost small" id="searchRefineClear" hidden>Clear filters</button>
+      <button class="ghost small" id="searchSelect" hidden>Select</button>
+    </div>
     <div id="searchBody"></div>
   </section>
 

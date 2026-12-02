@@ -6,11 +6,14 @@ import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/downloads/companion_download.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart';
+import 'package:mai_an_lab/search/local_search.dart';
+import 'package:mai_an_lab/search/search_history.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/soulseek/soulseek_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/soulseek/soulseek_platform.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+import 'package:mai_an_lab/soulseek/soulseek_shares.dart';
 import 'package:mai_an_lab/sources/downloadable.dart';
 import 'package:mai_an_lab/sources/source_client.dart';
 import 'package:mai_an_lab/sources/streamrip_search.dart';
@@ -259,6 +262,10 @@ void main() {
   late _FakeSlskEngine engine;
   late SoulseekSession soulseek;
   late RpcRegistry rpc;
+  late SearchHistoryStore history;
+  late ShareLibrary shares;
+  var landingRefreshes = 0;
+  var releaseRefreshes = 0;
 
   Future<Map<String, Object?>> callRpc(
     String method, [
@@ -314,11 +321,42 @@ listen_port = 50300
       reconnectFloor: Duration.zero,
     );
     rpc = RpcRegistry();
+    history = SearchHistoryStore(tmp.path);
+    shares = ShareLibrary(
+      folder: () => '/music/share',
+      scan: (_) async => const [
+        ShareEntry(
+          virtualPath: r'@@maian\share\a.flac',
+          path: '/music/share/a.flac',
+          size: 10,
+        ),
+      ],
+    );
+    landingRefreshes = 0;
+    releaseRefreshes = 0;
     RemoteSearchService(
       searcher: searcher,
       downloads: downloads,
       config: config,
       soulseek: soulseek,
+      shares: shares,
+      history: history,
+      landing: ({required bool refresh}) async {
+        if (refresh) landingRefreshes++;
+        return {
+          'newReleases': [
+            {'title': 'Tomorrow', 'artist': 'BoC', 'dateLabel': 'Today'},
+          ],
+          'mostPlayed': const [],
+        };
+      },
+      refreshReleases: () => releaseRefreshes++,
+      ownership: (item) async => OwnershipInfo(
+        mediaType: '${item['media_type']}',
+        isInLibrary: item['ui_title'] == 'Roygbiv',
+      ),
+      deezerPreview: (id) async =>
+          id == '7' ? 'https://cdns-preview.dzcdn.net/7.mp3' : null,
       soulseekSearchTimeout: const Duration(milliseconds: 250),
     ).registerRpc(rpc);
   });
@@ -333,129 +371,238 @@ listen_port = 50300
     tmp.deleteSync(recursive: true);
   });
 
-  test('search.online streams items and downloads.enqueue adds to phone queue', () async {
-    final frames = <Map<String, Object?>>[];
-    final res = await callRpc(
-      'search.online',
-      {
-        'query': 'Roygbiv',
-        'source': 'qobuz',
-        'mediaTypes': ['track'],
-      },
-      frames,
-      'q1',
-    );
-    expect(res['ok'], isTrue);
-    final items = (res['data']! as Map)['items']! as List;
-    expect(items, hasLength(1));
-    expect((items.first as Map)['ui_title'], 'Roygbiv');
-
-    // Enqueue returned item into phone DownloadQueue
-    final enq = await callRpc('downloads.enqueue', {
-      'items': items,
-      'qualityTier': 'hires',
-    });
-    expect(enq['ok'], isTrue);
-    expect((enq['data']! as Map)['queued'], 1);
-    expect(downloads.activeCount, 1);
-
-    // Check downloads.state and remove
-    final st = await callRpc('downloads.state');
-    final jobs = (st['data']! as Map)['jobs']! as List;
-    expect(jobs, hasLength(1));
-    final jobId = (jobs.first as Map)['id']! as String;
-
-    final rem = await callRpc('downloads.action', {
-      'action': 'remove',
-      'id': jobId,
-    });
-    expect(rem['ok'], isTrue);
-    expect(downloads.activeCount, 0);
-  });
-
-  test('soulseek enforces VPN gate and streams cancellable peer search events', () async {
-    // VPN off → phone denies going online
-    platform.vpnUp = false;
-    final blocked = await callRpc('soulseek.connect');
-    expect(blocked['ok'], isFalse);
-    expect((blocked['err']! as Map)['code'], RpcException.denied);
-    expect(((blocked['err']! as Map)['details']! as Map)['block'], 'noVpn');
-
-    // VPN on → goes online and streams peer search responses
-    platform.vpnUp = true;
-    final frames = <Map<String, Object?>>[];
-    rpc.handleCall(
-      {'t': 'call', 'id': 'sl1', 'm': 'soulseek.search', 'p': {'query': 'Roygbiv'}},
-      frames.add,
-    );
-
-    // Wait for first peer event to arrive
-    for (var i = 0; i < 100; i++) {
-      if (frames.any((f) => f['t'] == 'event' && f['sub'] == 'sl1')) break;
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    final peerEvents = frames
-        .where((f) => f['t'] == 'event' && f['sub'] == 'sl1')
-        .toList();
-    expect(peerEvents, isNotEmpty);
-    final peer = (peerEvents.first['data']! as Map)['response']! as Map;
-    expect(peer['username'], 'peer_alice');
-
-    // Cancel active search cleanly
-    rpc.handleCancel({'t': 'cancel', 'id': 'sl1'}, frames.add);
-    expect(
-      frames.any(
-        (f) =>
-            f['t'] == 'result' &&
-            f['id'] == 'sl1' &&
-            f['ok'] == false &&
-            (f['err']! as Map)['code'] == RpcException.cancelled,
-      ),
-      isTrue,
-    );
-
-    // Queue a Soulseek download
-    final dl = await callRpc('soulseek.download', {
-      'username': 'peer_alice',
-      'files': [
+  test(
+    'search.online streams items and downloads.enqueue adds to phone queue',
+    () async {
+      final frames = <Map<String, Object?>>[];
+      final res = await callRpc(
+        'search.online',
         {
-          'filename': r'@@music\Boards\01 - Roygbiv.flac',
-          'size': 18000000,
+          'query': 'Roygbiv',
+          'source': 'qobuz',
+          'mediaTypes': ['track'],
         },
-      ],
-    });
-    expect(dl['ok'], isTrue);
-    expect((dl['data']! as Map)['queued'], 1);
-    expect(soulseek.transfers, hasLength(1));
+        frames,
+        'q1',
+      );
+      expect(res['ok'], isTrue);
+      final items = (res['data']! as Map)['items']! as List;
+      expect(items, hasLength(1));
+      expect((items.first as Map)['ui_title'], 'Roygbiv');
 
-    // Disconnect
-    final off = await callRpc('soulseek.disconnect');
-    expect(off['ok'], isTrue);
-    expect((off['data']! as Map)['phase'], 'offline');
-  });
+      // Enqueue returned item into phone DownloadQueue
+      final enq = await callRpc('downloads.enqueue', {
+        'items': items,
+        'qualityTier': 'hires',
+      });
+      expect(enq['ok'], isTrue);
+      expect((enq['data']! as Map)['queued'], 1);
+      expect(downloads.activeCount, 1);
 
-  test('downloads.subscribe pushes live state updates until cancelled', () async {
-    final frames = <Map<String, Object?>>[];
-    final subRes = await callRpc('downloads.subscribe', {}, frames, 'sub1');
-    expect(subRes['ok'], isTrue);
-    final subId = (subRes['data']! as Map)['sub']! as String;
+      // Check downloads.state and remove
+      final st = await callRpc('downloads.state');
+      final jobs = (st['data']! as Map)['jobs']! as List;
+      expect(jobs, hasLength(1));
+      final jobId = (jobs.first as Map)['id']! as String;
 
-    // Enqueue triggers an event push
-    downloads.enqueue({
+      final rem = await callRpc('downloads.action', {
+        'action': 'remove',
+        'id': jobId,
+      });
+      expect(rem['ok'], isTrue);
+      expect(downloads.activeCount, 0);
+    },
+  );
+
+  test(
+    'soulseek enforces VPN gate and streams cancellable peer search events',
+    () async {
+      // VPN off → phone denies going online
+      platform.vpnUp = false;
+      final blocked = await callRpc('soulseek.connect');
+      expect(blocked['ok'], isFalse);
+      expect((blocked['err']! as Map)['code'], RpcException.denied);
+      expect(((blocked['err']! as Map)['details']! as Map)['block'], 'noVpn');
+
+      // VPN on → goes online and streams peer search responses
+      platform.vpnUp = true;
+      final frames = <Map<String, Object?>>[];
+      rpc.handleCall({
+        't': 'call',
+        'id': 'sl1',
+        'm': 'soulseek.search',
+        'p': {'query': 'Roygbiv'},
+      }, frames.add);
+
+      // Wait for first peer event to arrive
+      for (var i = 0; i < 100; i++) {
+        if (frames.any((f) => f['t'] == 'event' && f['sub'] == 'sl1')) break;
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      final peerEvents = frames
+          .where((f) => f['t'] == 'event' && f['sub'] == 'sl1')
+          .toList();
+      expect(peerEvents, isNotEmpty);
+      final peer = (peerEvents.first['data']! as Map)['response']! as Map;
+      expect(peer['username'], 'peer_alice');
+
+      // Cancel active search cleanly
+      rpc.handleCancel({'t': 'cancel', 'id': 'sl1'}, frames.add);
+      expect(
+        frames.any(
+          (f) =>
+              f['t'] == 'result' &&
+              f['id'] == 'sl1' &&
+              f['ok'] == false &&
+              (f['err']! as Map)['code'] == RpcException.cancelled,
+        ),
+        isTrue,
+      );
+
+      // Queue a Soulseek download
+      final dl = await callRpc('soulseek.download', {
+        'username': 'peer_alice',
+        'files': [
+          {'filename': r'@@music\Boards\01 - Roygbiv.flac', 'size': 18000000},
+        ],
+      });
+      expect(dl['ok'], isTrue);
+      expect((dl['data']! as Map)['queued'], 1);
+      expect(soulseek.transfers, hasLength(1));
+
+      // Disconnect
+      final off = await callRpc('soulseek.disconnect');
+      expect(off['ok'], isTrue);
+      expect((off['data']! as Map)['phase'], 'offline');
+    },
+  );
+
+  test(
+    'downloads.subscribe pushes live state updates until cancelled',
+    () async {
+      final frames = <Map<String, Object?>>[];
+      final subRes = await callRpc('downloads.subscribe', {}, frames, 'sub1');
+      expect(subRes['ok'], isTrue);
+      final subId = (subRes['data']! as Map)['sub']! as String;
+
+      // Enqueue triggers an event push
+      downloads.enqueue({
+        'source': 'qobuz',
+        'media_type': 'track',
+        'id': '99',
+        'ui_title': 'Aquarius',
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+      final evs = frames
+          .where((f) => f['t'] == 'event' && f['sub'] == subId)
+          .toList();
+      expect(evs, isNotEmpty);
+      final lastJobs = (evs.last['data']! as Map)['jobs']! as List;
+      expect(lastJobs, hasLength(1));
+
+      rpc.handleCancel({'t': 'cancel', 'id': subId}, frames.add);
+      expect(rpc.subscriptionCount, 0);
+    },
+  );
+
+  test('search.online records history and marks owned results', () async {
+    final res = await callRpc('search.online', {
+      'query': 'Roygbiv',
       'source': 'qobuz',
-      'media_type': 'track',
-      'id': '99',
-      'ui_title': 'Aquarius',
+      'mediaTypes': ['track'],
     });
-    await Future<void>.delayed(const Duration(milliseconds: 180));
-    final evs = frames
-        .where((f) => f['t'] == 'event' && f['sub'] == subId)
-        .toList();
-    expect(evs, isNotEmpty);
-    final lastJobs = (evs.last['data']! as Map)['jobs']! as List;
-    expect(lastJobs, hasLength(1));
+    final item = ((res['data']! as Map)['items']! as List).first as Map;
+    expect(item['is_in_library'], isTrue);
+    expect(item['owned_badge'], 'IN LIBRARY');
 
-    rpc.handleCancel({'t': 'cancel', 'id': subId}, frames.add);
-    expect(rpc.subscriptionCount, 0);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final h = await callRpc('search.history');
+    expect((h['data']! as Map)['recent'], ['Roygbiv']);
+
+    // record:false keeps the history untouched.
+    await callRpc('search.online', {
+      'query': 'Aquarius',
+      'source': 'qobuz',
+      'mediaTypes': ['track'],
+      'record': false,
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final h2 = await callRpc('search.history');
+    expect((h2['data']! as Map)['recent'], ['Roygbiv']);
   });
+
+  test('search.landing, refresh_releases and preview', () async {
+    final l = await callRpc('search.landing', {'refresh': true});
+    expect(l['ok'], isTrue);
+    final data = l['data']! as Map;
+    expect(
+      (data['newReleases']! as List).single,
+      containsPair('title', 'Tomorrow'),
+    );
+    expect(data['recent'], isEmpty);
+    expect(landingRefreshes, 1);
+
+    final r = await callRpc('search.refresh_releases');
+    expect(r['ok'], isTrue);
+    expect(releaseRefreshes, 1);
+
+    final p = await callRpc('search.preview', {'source': 'deezer', 'id': '7'});
+    expect((p['data']! as Map)['url'], 'https://cdns-preview.dzcdn.net/7.mp3');
+    final miss = await callRpc('search.preview', {
+      'source': 'deezer',
+      'id': '8',
+    });
+    expect((miss['err']! as Map)['code'], RpcException.notFound);
+    final bad = await callRpc('search.preview', {
+      'source': 'soulseek',
+      'id': '8',
+    });
+    expect((bad['err']! as Map)['code'], RpcException.badArgs);
+  });
+
+  test(
+    'soulseek stay online, wishlist, share rescan and upload actions',
+    () async {
+      // Stay online needs a live session.
+      final early = await callRpc('soulseek.stay_online', {'on': true});
+      expect((early['err']! as Map)['code'], RpcException.unavailable);
+
+      expect((await callRpc('soulseek.connect'))['ok'], isTrue);
+      final on = await callRpc('soulseek.stay_online', {'on': true});
+      expect((on['data']! as Map)['stayOnline'], isTrue);
+      final off = await callRpc('soulseek.stay_online', {'on': false});
+      expect((off['data']! as Map)['stayOnline'], isFalse);
+
+      final add = await callRpc('soulseek.wishlist_add', {'term': 'Geogaddi'});
+      expect(add['ok'], isTrue);
+      expect(
+        ((add['data']! as Map)['terms']! as List).single,
+        containsPair('term', 'Geogaddi'),
+      );
+      final dup = await callRpc('soulseek.wishlist_add', {'term': 'geogaddi'});
+      expect((dup['err']! as Map)['code'], RpcException.badArgs);
+      final hits = await callRpc('soulseek.wishlist_hits', {
+        'term': 'Geogaddi',
+      });
+      expect((hits['data']! as Map)['responses'], isEmpty);
+      final rm = await callRpc('soulseek.wishlist_remove', {
+        'term': 'Geogaddi',
+      });
+      expect((rm['data']! as Map)['terms'], isEmpty);
+
+      final scan = await callRpc('soulseek.share_rescan');
+      expect((scan['data']! as Map)['files'], 1);
+      expect(((scan['data']! as Map)['soulseek']! as Map)['shareFiles'], 1);
+
+      final unknown = await callRpc('soulseek.transfer_action', {
+        'action': 'cancel_upload',
+        'id': 99,
+      });
+      expect((unknown['err']! as Map)['code'], RpcException.notFound);
+      final clear = await callRpc('soulseek.transfer_action', {
+        'action': 'clear_finished_uploads',
+      });
+      expect(clear['ok'], isTrue);
+    },
+  );
 }

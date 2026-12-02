@@ -462,6 +462,17 @@ details.fold[open] .fold-body{animation:fold .22s cubic-bezier(.2,.8,.2,1)}
 /* Library */
 .lib-bar{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
 .lib-bar input{max-width:340px}
+.rel-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px}
+.rel{display:flex;flex-direction:column;gap:3px;padding:8px;border:1px solid var(--line);border-radius:12px;background:none;color:inherit;text-align:left;cursor:pointer;min-width:0;font:inherit}
+.rel:hover{border-color:var(--line2);background:var(--card2)}
+.rel img,.rel .ph{width:100%;aspect-ratio:1;border-radius:8px;object-fit:cover;background:var(--card2);display:grid;place-items:center;color:var(--mute);margin-bottom:4px}
+.rel .ph svg{width:28px;height:28px}
+.rel b,.rel small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rel b{font-size:12.5px;font-weight:600}
+.rel small{font-size:11.5px;color:var(--mute)}
+button.chip{cursor:pointer;color:inherit;font-family:inherit}
+button.chip:hover{border-color:var(--line2)}
+.item>input[type=checkbox]{flex:none;margin:0 2px 0 0}
 button.pill{border-radius:99px;padding:6px 10px 6px 13px;max-width:240px;font-weight:550;color:var(--mute)}
 button.pill:hover{color:var(--ink)}
 button.pill.on{color:var(--ink);background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}

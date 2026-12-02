@@ -127,18 +127,26 @@ function drawPhoneDownloads() {
     const pct = u.size ? Math.round(pctOf(u.bytes || 0, u.size)) : 0;
     const fname = (u.filename || '').split(/[\\/]/).pop() || u.filename || 'Upload';
     const sub = ['Soulseek upload → ' + u.username, size(u.size)].filter(Boolean).join(' · ');
+    const upDone = u.state === 'completed' || u.state === 'failed' || u.state === 'cancelled';
+    const cancelUp = !upDone && rpcCan(app.S, 'soulseek.stay_online')
+      ? btn('Cancel', () => slskTxAction({action: 'cancel_upload', id: u.id}), 'ghost danger', 'x') : null;
     if (u.state === 'transferring') {
-      rows.push(progressItem('out', 'up', fname, sub, pct, !u.size));
+      rows.push(progressItem('out', 'up', fname, sub, pct, !u.size, cancelUp));
     } else {
       const tone = u.state === 'completed' ? 'ok' : u.state === 'failed' ? 'bad' : u.state === 'cancelled' ? 'warn' : '';
-      rows.push(item(tone, u.state === 'completed' ? 'check' : 'up', fname, sub, badge('upload · ' + u.state, tone)));
+      rows.push(item(tone, u.state === 'completed' ? 'check' : 'up', fname, sub, badge('upload · ' + u.state, tone), cancelUp));
     }
   }
 
   const hasFinished = jobs.some(j => j.state === 'done' || j.state === 'failed' || j.state === 'cancelled') ||
     slskTxs.some(t => t.state === 'completed' || t.state === 'failed' || t.state === 'cancelled');
+  const upsFinished = rpcCan(app.S, 'soulseek.stay_online') &&
+    slskUploads.some(u => u.state === 'completed' || u.state === 'failed' || u.state === 'cancelled');
   fill('phoneDownloadsRight',
-    hasFinished ? btn('Clear finished', () => { dlAction({action: 'clear_finished'}); slskTxAction({action: 'clear_finished'}); }, 'ghost') : null,
+    hasFinished || upsFinished ? btn('Clear finished', () => {
+      if (hasFinished) { dlAction({action: 'clear_finished'}); slskTxAction({action: 'clear_finished'}); }
+      if (upsFinished) slskTxAction({action: 'clear_finished_uploads'});
+    }, 'ghost') : null,
   );
   fill('phoneDownloadsBody', rows.length ? el('div', {class: 'list'}, rows) : empty('down', 'No phone downloads', 'Downloads queued from Search (Qobuz, Deezer, Soulseek) appear here live.'));
 }

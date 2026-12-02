@@ -382,6 +382,13 @@ Future<void> main() async {
     downloads: downloads,
     config: settings,
     soulseek: soulseek,
+    shares: soulseekShares,
+    history: searchHistory,
+    landing: ({required bool refresh}) =>
+        RemoteSearchService.landingJson(landing, refresh: refresh),
+    refreshReleases: landing.triggerManualReleasesRefresh,
+    ownership: (item) =>
+        RemoteSearchService.ownershipFor(library.repository, item),
   ).registerRpc(sync.rpc);
   RemoteStationsService(
     stations: library.stations,

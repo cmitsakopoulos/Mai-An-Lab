@@ -76,6 +76,7 @@ void main() {
         'al': 'Album',
         'd': 61,
         'f': 'flac',
+        'ad': 1,
       },
       {
         'p': '/m/b.flac',
@@ -84,6 +85,7 @@ void main() {
         'al': 'Album',
         'd': 61,
         'f': 'flac',
+        'ad': 1,
       },
     ]);
   });

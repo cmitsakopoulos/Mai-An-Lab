@@ -1,11 +1,32 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
+import '../data/library_repository.dart';
 import '../downloads/download_queue.dart';
+import '../search/landing_controller.dart';
+import '../search/local_search.dart';
+import '../search/new_releases.dart';
+import '../search/search_history.dart';
 import '../settings/config_controller.dart';
 import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_session.dart';
+import '../soulseek/soulseek_shares.dart';
+import '../soulseek/soulseek_store.dart';
 import '../sources/streamrip_search.dart';
 import 'rpc.dart';
+
+/// What the library already holds for one online result (`is_in_library`
+/// badges), or null when the library is not open yet.
+typedef OwnershipLookup =
+    Future<OwnershipInfo?> Function(Map<String, Object?> item);
+
+/// The Search landing cards as JSON ([refresh] rebuilds them first).
+typedef LandingLoader =
+    Future<Map<String, Object?>> Function({required bool refresh});
+
+/// A 30-second Deezer preview URL for a track id, or null.
+typedef DeezerPreviewLookup = Future<String?> Function(String trackId);
 
 /// Phone-side RPC service for online search (Qobuz / Deezer), Soulseek search
 /// and session control, and the phone's download queue (Phase B6).
@@ -24,14 +45,30 @@ class RemoteSearchService {
     required this.downloads,
     required this.config,
     this.soulseek,
+    this.shares,
+    this.history,
+    this.landing,
+    this.refreshReleases,
+    this.ownership,
+    DeezerPreviewLookup? deezerPreview,
     this.soulseekSearchTimeout = const Duration(seconds: 40),
     this.maxSoulseekResponses = 250,
-  });
+  }) : deezerPreview = deezerPreview ?? fetchDeezerPreview;
 
   final StreamripSearcher searcher;
   final DownloadQueue downloads;
   final ConfigController config;
   final SoulseekSession? soulseek;
+
+  /// What Soulseek shares (rescanned from the Mac like Settings → Soulseek).
+  final ShareLibrary? shares;
+
+  /// Recent searches; Mac searches are recorded like phone ones.
+  final SearchHistoryStore? history;
+  final LandingLoader? landing;
+  final void Function()? refreshReleases;
+  final OwnershipLookup? ownership;
+  final DeezerPreviewLookup deezerPreview;
   final Duration soulseekSearchTimeout;
   final int maxSoulseekResponses;
 
@@ -39,6 +76,10 @@ class RemoteSearchService {
     'search.online',
     'search.album_tracks',
     'search.artist_albums',
+    'search.landing',
+    'search.refresh_releases',
+    'search.history',
+    'search.preview',
     'downloads.state',
     'downloads.enqueue',
     'downloads.action',
@@ -49,6 +90,12 @@ class RemoteSearchService {
     'soulseek.search',
     'soulseek.download',
     'soulseek.transfer_action',
+    'soulseek.stay_online',
+    'soulseek.wishlist',
+    'soulseek.wishlist_add',
+    'soulseek.wishlist_remove',
+    'soulseek.wishlist_hits',
+    'soulseek.share_rescan',
   ];
 
   void registerRpc(RpcRegistry rpc) {
@@ -70,6 +117,31 @@ class RemoteSearchService {
         version: 1,
         mutates: false,
         handler: (p, _) => artistAlbums(p),
+      ),
+      RpcMethod(
+        name: 'search.landing',
+        version: 1,
+        mutates: false,
+        handler: (p, _) => landingState(p),
+      ),
+      RpcMethod(
+        name: 'search.refresh_releases',
+        version: 1,
+        mutates: true,
+        summarize: (_) => 'new_releases',
+        handler: (_, _) => refreshNewReleases(),
+      ),
+      RpcMethod(
+        name: 'search.history',
+        version: 1,
+        mutates: false,
+        handler: (_, _) => searchHistory(),
+      ),
+      RpcMethod(
+        name: 'search.preview',
+        version: 1,
+        mutates: false,
+        handler: (p, _) => previewUrl(p),
       ),
       RpcMethod(
         name: 'downloads.state',
@@ -139,6 +211,46 @@ class RemoteSearchService {
         summarize: (p) => 'action=${p['action']}',
         handler: (p, _) => soulseekTransferAction(p),
       ),
+      RpcMethod(
+        name: 'soulseek.stay_online',
+        version: 1,
+        mutates: true,
+        summarize: (p) => 'on=${p['on'] == true}',
+        handler: (p, _) => soulseekStayOnline(p),
+      ),
+      RpcMethod(
+        name: 'soulseek.wishlist',
+        version: 1,
+        mutates: false,
+        handler: (_, _) => soulseekWishlist(),
+      ),
+      RpcMethod(
+        name: 'soulseek.wishlist_add',
+        version: 1,
+        mutates: true,
+        summarize: (_) => 'add',
+        handler: (p, _) => soulseekWishlistAdd(p),
+      ),
+      RpcMethod(
+        name: 'soulseek.wishlist_remove',
+        version: 1,
+        mutates: true,
+        summarize: (_) => 'remove',
+        handler: (p, _) => soulseekWishlistRemove(p),
+      ),
+      RpcMethod(
+        name: 'soulseek.wishlist_hits',
+        version: 1,
+        mutates: false,
+        handler: (p, _) => soulseekWishlistHits(p),
+      ),
+      RpcMethod(
+        name: 'soulseek.share_rescan',
+        version: 1,
+        mutates: true,
+        summarize: (_) => 'rescan',
+        handler: (_, _) => soulseekShareRescan(),
+      ),
     ]);
   }
 
@@ -191,6 +303,13 @@ class RemoteSearchService {
     if (res.error != null && res.items.isEmpty) {
       throw RpcException(RpcException.unavailable, res.error!);
     }
+    if (offset == 0 && params['record'] != false) {
+      unawaited(history?.add(query));
+    }
+    await _annotateOwnership(res.items);
+    if (ctx.cancelled) {
+      throw const RpcException(RpcException.cancelled, 'Search cancelled');
+    }
 
     // Stream results in chunks so UI can render progressively.
     const chunkSize = 25;
@@ -215,6 +334,7 @@ class RemoteSearchService {
       throw const RpcException(RpcException.badArgs, 'Missing albumId');
     }
     final items = await searcher.getAlbumTracks(albumId, source: source);
+    await _annotateOwnership(items);
     return {'source': source, 'albumId': albumId, 'items': items};
   }
 
@@ -232,7 +352,187 @@ class RemoteSearchService {
       limit: limit,
       offset: offset,
     );
+    await _annotateOwnership(items);
     return {'source': source, 'artistId': artistId, 'items': items};
+  }
+
+  /// Adds `is_in_library` / `owned_tracks` / `owned_badge` to each result,
+  /// as the phone's Search does. A failing lookup leaves the result as is.
+  Future<void> _annotateOwnership(List<Map<String, Object?>> items) async {
+    final lookup = ownership;
+    if (lookup == null || items.isEmpty) return;
+    await Future.wait([
+      for (final r in items)
+        () async {
+          final mt = '${r['media_type'] ?? 'track'}';
+          if (mt != 'track' && mt != 'album' && mt != 'artist') return;
+          try {
+            final info = await lookup(r);
+            if (info == null) return;
+            r['is_in_library'] = info.isInLibrary;
+            r['owned_tracks'] = info.ownedTracks;
+            r['owned_badge'] = info.badgeLabel;
+          } catch (_) {}
+        }(),
+    ]);
+  }
+
+  /// [annotateOwnership] over [repo] for one result map.
+  static Future<OwnershipInfo?> ownershipFor(
+    LibraryRepository? repo,
+    Map<String, Object?> r,
+  ) async {
+    if (repo == null) return null;
+    return annotateOwnership(
+      repo,
+      mediaType: '${r['media_type'] ?? 'track'}',
+      title: '${r['ui_title'] ?? r['name'] ?? ''}',
+      artist: '${r['ui_subtitle'] ?? r['artist'] ?? ''}',
+      numTracks: (r['num_tracks'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  // ── Landing, history, previews ───────────────────────────────────────────
+
+  Future<Map<String, Object?>> landingState(Map<String, Object?> params) async {
+    final l = landing;
+    if (l == null) {
+      throw const RpcException(
+        RpcException.unavailable,
+        'Search landing is not available on this phone',
+      );
+    }
+    final out = await l(refresh: params['refresh'] == true);
+    return {...out, 'recent': await _recent()};
+  }
+
+  Map<String, Object?> refreshNewReleases() {
+    final r = refreshReleases;
+    if (r == null) {
+      throw const RpcException(
+        RpcException.unavailable,
+        'New releases are not available on this phone',
+      );
+    }
+    r();
+    return {'ok': true};
+  }
+
+  Future<Map<String, Object?>> searchHistory() async => {
+    'recent': await _recent(),
+  };
+
+  Future<List<String>> _recent() async =>
+      (await history?.load()) ?? const <String>[];
+
+  /// A playable preview URL for one Qobuz / Deezer track: Qobuz's MP3 stream
+  /// (the Mac plays its first 30 s) or Deezer's public 30 s preview (Deezer
+  /// streams are encrypted). Played on the Mac only; the phone queue is
+  /// untouched.
+  Future<Map<String, Object?>> previewUrl(Map<String, Object?> params) async {
+    final source = '${params['source'] ?? 'qobuz'}'.trim().toLowerCase();
+    final id = '${params['id'] ?? ''}'.trim();
+    if (id.isEmpty) {
+      throw const RpcException(RpcException.badArgs, 'Missing track id');
+    }
+    String? url;
+    try {
+      if (source == 'qobuz') {
+        url = await searcher.getTrackStreamUrl(id, quality: 1, source: source);
+      } else if (source == 'deezer') {
+        url = await deezerPreview(id);
+      } else {
+        throw RpcException(RpcException.badArgs, 'No previews for "$source"');
+      }
+    } on RpcException {
+      rethrow;
+    } catch (e) {
+      throw RpcException(RpcException.unavailable, 'Preview unavailable: $e');
+    }
+    if (url == null || url.isEmpty) {
+      throw const RpcException(
+        RpcException.notFound,
+        'No preview for this track',
+      );
+    }
+    return {'source': source, 'id': id, 'url': url, 'maxSeconds': 30};
+  }
+
+  /// `api.deezer.com/track/<id>` → `preview` (public, no account).
+  static Future<String?> fetchDeezerPreview(String trackId) async {
+    if (!RegExp(r'^\d+$').hasMatch(trackId)) return null;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final req = await client.getUrl(Uri.parse('$kDeezerApi/track/$trackId'));
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200) return null;
+      final body = await resp.transform(utf8.decoder).join();
+      final j = jsonDecode(body);
+      final p = j is Map ? j['preview'] : null;
+      return p is String && p.startsWith('https://') ? p : null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// [LandingController]'s cards as JSON for `search.landing`.
+  static Future<Map<String, Object?>> landingJson(
+    LandingController l, {
+    required bool refresh,
+  }) async {
+    if (refresh || !l.hasCards) {
+      await l.refresh();
+    } else {
+      l.onShow();
+    }
+    final sync = l.latestReleaseSync;
+    final counts = l.counts;
+    return {
+      'sections': {
+        'newReleases': l.sections.newReleases,
+        'mostListened': l.sections.mostListened,
+        'topArtists': l.sections.topArtists,
+        'topGenres': l.sections.topGenres,
+        'stats': l.sections.stats,
+      },
+      'refreshingReleases': l.isRefreshingReleases,
+      'newReleases': [
+        for (final r in l.newReleases)
+          {...r.toJson(), 'dateLabel': releaseDateLabel(r.date)},
+      ],
+      'releaseSync': sync == null
+          ? null
+          : {
+              'finishedAt': sync.finishedAt,
+              'artistsChecked': sync.artistsChecked,
+              'newFound': sync.newFound,
+            },
+      'mostPlayed': [
+        for (final t in l.mostPlayed)
+          {
+            'path': t.path,
+            'title': t.title,
+            'artist': t.artist,
+            'count': t.count,
+          },
+      ],
+      'topArtists': [
+        for (final a in l.topArtists)
+          {'name': a.name, 'plays': a.plays, 'tracks': a.secondary},
+      ],
+      'topGenres': [
+        for (final g in l.topGenres)
+          {'name': g.name, 'plays': g.plays, 'albums': g.secondary},
+      ],
+      'counts': counts == null
+          ? null
+          : {
+              'tracks': counts.tracks,
+              'albums': counts.albums,
+              'artists': counts.artists,
+              'playlists': counts.playlists,
+            },
+    };
   }
 
   // ── Phone Download Queue ──────────────────────────────────────────────────
@@ -404,6 +704,11 @@ class RemoteSearchService {
       'uploadingCount': s.uploadingCount,
       'transfers': [for (final t in s.transfers) _slskTransferJson(t)],
       'uploads': [for (final u in s.uploads) _slskUploadJson(u)],
+      'shareFiles': shares?.entries == null ? null : shares!.fileCount,
+      'shareScanning': shares?.scanning ?? false,
+      'shareScannedAtMs': shares?.scannedAt?.millisecondsSinceEpoch,
+      'wishlistCount': s.chat.store.wishlist.length,
+      'wishlistNewHits': s.chat.newHitCount,
     };
   }
 
@@ -555,7 +860,9 @@ class RemoteSearchService {
     return {'queued': queued, 'skipped': skipped, 'soulseek': soulseekState()};
   }
 
-  Map<String, Object?> soulseekTransferAction(Map<String, Object?> params) {
+  Future<Map<String, Object?>> soulseekTransferAction(
+    Map<String, Object?> params,
+  ) async {
     final s = _requireSoulseek();
     final action = params['action'];
     switch (action) {
@@ -570,12 +877,94 @@ class RemoteSearchService {
       case 'clear_finished':
         s.clearFinished();
         return {'ok': true, 'soulseek': soulseekState()};
+      case 'cancel_upload':
+        final id = (params['id'] as num?)?.toInt();
+        final match = s.uploads.where((u) => u.id == id).toList();
+        if (match.isEmpty) {
+          throw RpcException(RpcException.notFound, 'Unknown upload "$id"');
+        }
+        await s.cancelUpload(match.first);
+        return {'ok': true, 'soulseek': soulseekState()};
+      case 'clear_finished_uploads':
+        s.clearFinishedUploads();
+        return {'ok': true, 'soulseek': soulseekState()};
       default:
         throw RpcException(
           RpcException.badArgs,
           'Unknown Soulseek transfer action "$action"',
         );
     }
+  }
+
+  /// Settings-free twin of the phone's "Stay online when I leave" switch:
+  /// capped, with the phone's own reminders and notification.
+  Map<String, Object?> soulseekStayOnline(Map<String, Object?> params) {
+    final s = _requireSoulseek();
+    final on = params['on'] == true;
+    if (on && !s.isConnected) {
+      throw const RpcException(
+        RpcException.unavailable,
+        'Go online on Soulseek first',
+      );
+    }
+    s.setStayOnline(on);
+    return soulseekState();
+  }
+
+  Future<Map<String, Object?>> soulseekWishlist() async {
+    final s = _requireSoulseek();
+    await s.chat.store.load();
+    return {
+      'max': SoulseekStore.maxWishlist,
+      'terms': [
+        for (final t in s.chat.store.wishlist)
+          {
+            'term': t,
+            'hits': s.chat.hitsFor(t).length,
+            'newHits': s.chat.newHitsFor(t),
+          },
+      ],
+    };
+  }
+
+  Future<Map<String, Object?>> soulseekWishlistAdd(
+    Map<String, Object?> params,
+  ) async {
+    final s = _requireSoulseek();
+    final why = await s.chat.addWishlist('${params['term'] ?? ''}');
+    if (why != null) throw RpcException(RpcException.badArgs, why);
+    return soulseekWishlist();
+  }
+
+  Future<Map<String, Object?>> soulseekWishlistRemove(
+    Map<String, Object?> params,
+  ) async {
+    final s = _requireSoulseek();
+    await s.chat.removeWishlist('${params['term'] ?? ''}');
+    return soulseekWishlist();
+  }
+
+  Map<String, Object?> soulseekWishlistHits(Map<String, Object?> params) {
+    final s = _requireSoulseek();
+    final term = '${params['term'] ?? ''}';
+    final hits = s.chat.hitsFor(term);
+    s.chat.sawHits(term);
+    return {
+      'term': term,
+      'responses': [for (final r in hits) _slskResponseJson(r)],
+    };
+  }
+
+  Future<Map<String, Object?>> soulseekShareRescan() async {
+    final sh = shares;
+    if (sh == null) {
+      throw const RpcException(
+        RpcException.unavailable,
+        'Soulseek sharing is not available on this phone',
+      );
+    }
+    final list = await sh.rescan();
+    return {'files': list.length, 'soulseek': soulseekState()};
   }
 
   // ── Serialization helpers ─────────────────────────────────────────────────
