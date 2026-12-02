@@ -102,15 +102,7 @@ class RemoteSettingsService {
 
     final rawQuality = rawGeneral is Map && rawGeneral['default_quality'] is String
         ? (rawGeneral['default_quality'] as String).trim().toLowerCase()
-        : 'cd';
-
-    final requireVpn = rawSoulseek is Map && rawSoulseek['require_vpn'] is bool
-        ? rawSoulseek['require_vpn'] as bool
-        : true;
-
-    final maxUploadSlots = rawSoulseek is Map && rawSoulseek['max_upload_slots'] is num
-        ? (rawSoulseek['max_upload_slots'] as num).toInt()
-        : 3;
+        : '';
 
     final shareFolder = rawSoulseek is Map && rawSoulseek['share_folder'] is String
         ? rawSoulseek['share_folder'] as String
@@ -192,12 +184,12 @@ class RemoteSettingsService {
             'type': 'enum',
             'label': 'Default download quality',
             'help': 'Preferred audio tier when downloading from Qobuz or Deezer.',
-            'value': _validQuality.contains(rawQuality) ? rawQuality : 'cd',
+            'value': _validQuality.contains(rawQuality) ? rawQuality : '',
             'options': const [
+              {'value': '', 'label': 'Ask every time'},
               {'value': 'mp3', 'label': 'MP3 320 kbps'},
               {'value': 'cd', 'label': 'FLAC 16-bit / 44.1 kHz (CD)'},
-              {'value': 'hires_96', 'label': 'Hi-Res 24-bit / 96 kHz'},
-              {'value': 'hires_192', 'label': 'Hi-Res 24-bit / 192 kHz'},
+              {'value': 'hires', 'label': 'Hi-Res FLAC (24-bit)'},
             ],
           },
           {
@@ -241,7 +233,6 @@ class RemoteSettingsService {
               {'value': 'Library', 'label': 'Library'},
               {'value': 'Search', 'label': 'Search'},
               {'value': 'Jarvis', 'label': 'Jarvis'},
-              {'value': 'Settings', 'label': 'Settings'},
             ],
           },
           {
@@ -279,7 +270,6 @@ class RemoteSettingsService {
             'options': const [
               {'value': 'harmonised', 'label': 'Harmonised'},
               {'value': 'multi', 'label': 'Multi-color'},
-              {'value': 'accent', 'label': 'Accent only'},
             ],
           },
           {
@@ -465,28 +455,28 @@ class RemoteSettingsService {
             'constraints': {'min': 1024, 'max': 65535, 'step': 1},
           },
           {
-            'key': 'soulseek.require_vpn',
-            'type': 'bool',
-            'label': 'Soulseek: Require active VPN',
-            'help': 'Refuses to connect to Soulseek unless a VPN is active on the phone.',
-            'value': requireVpn,
-            'confirm': {
-              'title': 'Disable Soulseek VPN check?',
-              'message':
-                  'Without the VPN check, Soulseek can connect directly over your normal internet connection.',
-              'confirm': 'Disable check',
-              'cancel': 'Cancel',
-              'danger': true,
-              'whenValue': false,
-            },
+            'key': 'soulseek.upload_slots_wifi',
+            'type': 'int',
+            'label': 'Soulseek upload slots (Wi-Fi)',
+            'help': 'Concurrent uploads allowed on Wi-Fi (1–10).',
+            'value': sk.uploadSlotsWifi,
+            'constraints': {'min': 1, 'max': 10, 'step': 1},
           },
           {
-            'key': 'soulseek.max_upload_slots',
+            'key': 'soulseek.upload_slots_cellular',
             'type': 'int',
-            'label': 'Soulseek upload slots',
-            'help': 'No speed limit: fewer at once each finish sooner.',
-            'value': maxUploadSlots,
-            'constraints': {'min': 1, 'max': 20, 'step': 1},
+            'label': 'Soulseek upload slots (Cellular)',
+            'help': 'Concurrent uploads allowed on mobile data (1–10).',
+            'value': sk.uploadSlotsCellular,
+            'constraints': {'min': 1, 'max': 10, 'step': 1},
+          },
+          {
+            'key': 'soulseek.client_version',
+            'type': 'int',
+            'label': 'Soulseek client minor version',
+            'help': 'Client minor version reported at Soulseek login.',
+            'value': sk.clientVersion,
+            'constraints': {'min': 1, 'max': 999, 'step': 1},
           },
           {
             'key': 'soulseek.share_folder',
@@ -541,12 +531,14 @@ class RemoteSettingsService {
             'key': 'assistant.research_mode',
             'type': 'enum',
             'label': 'Research paradigm',
-            'value': asst.researchMode.isEmpty ? 'hybrid' : asst.researchMode,
+            'value': _validResearchModes.contains(asst.researchMode)
+                ? asst.researchMode
+                : 'hybrid',
             'options': const [
-              {'value': 'hybrid', 'label': 'Hybrid'},
-              {'value': 'grounding', 'label': 'Web grounding'},
-              {'value': 'snippets', 'label': 'Snippets'},
-              {'value': 'off', 'label': 'Off'},
+              {'value': 'hybrid', 'label': 'Smart Hybrid (Recommended)'},
+              {'value': 'weights', 'label': 'Training Weights Only'},
+              {'value': 'web_snippets', 'label': 'Web Search Snippets'},
+              {'value': 'google_grounding', 'label': 'Google Search Grounding'},
             ],
           },
           {
@@ -827,7 +819,13 @@ class RemoteSettingsService {
     }
   }
 
-  static const _validQuality = {'mp3', 'cd', 'hires_96', 'hires_192'};
-  static const _validStartupPages = {'Library', 'Search', 'Jarvis', 'Settings'};
-  static const _validPillStyles = {'harmonised', 'multi', 'accent'};
+  static const _validQuality = {'', 'mp3', 'cd', 'hires'};
+  static const _validStartupPages = {'Library', 'Search', 'Jarvis'};
+  static const _validPillStyles = {'harmonised', 'multi'};
+  static const _validResearchModes = {
+    'hybrid',
+    'weights',
+    'web_snippets',
+    'google_grounding',
+  };
 }

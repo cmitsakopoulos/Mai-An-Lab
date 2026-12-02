@@ -165,13 +165,13 @@ research_mode = "hybrid"
     // Valid write succeeds and bumps rev.
     final ok = await callRpc('settings.set', {
       'key': 'general.default_quality',
-      'value': 'hires_96',
+      'value': 'hires',
       'baseRev': rev1,
     });
     expect(ok['ok'], isTrue);
     final rev2 = (ok['data'] as Map)['rev'] as int;
     expect(rev2, greaterThan(rev1));
-    expect(config.string('general', 'default_quality', ''), 'hires_96');
+    expect(config.string('general', 'default_quality', ''), 'hires');
 
     // Reusing stale rev1 is refused with conflict and current rev.
     final stale = await callRpc('settings.set', {
@@ -182,7 +182,7 @@ research_mode = "hybrid"
     expect(stale['ok'], isFalse);
     expect((stale['err'] as Map)['code'], RpcException.conflict);
     expect(((stale['err'] as Map)['details'] as Map)['rev'], rev2);
-    expect(config.string('general', 'default_quality', ''), 'hires_96');
+    expect(config.string('general', 'default_quality', ''), 'hires');
 
     // A local edit on the phone also bumps rev and causes conflict for stale Mac.
     await config.update({
