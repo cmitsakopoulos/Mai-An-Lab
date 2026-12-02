@@ -1,0 +1,144 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import '../src/home.dart';
+import '../src/server.dart';
+import '../src/ui_page.dart';
+import '../src/ui_server.dart';
+
+void main() {
+  test('every ES module import resolves to an existing module and export', () {
+    final importRe = RegExp(
+      r'''import\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]''',
+      multiLine: true,
+    );
+
+    Map<String, Set<String>> exportsOf(String source) {
+      final names = <String>{};
+      for (final m in RegExp(
+        r'export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)',
+      ).allMatches(source)) {
+        names.add(m.group(1)!);
+      }
+      for (final m in RegExp(r'export\s*\{([^}]+)\}').allMatches(source)) {
+        for (final part in m.group(1)!.split(',')) {
+          final t = part.trim();
+          if (t.isEmpty) continue;
+          final asParts = t.split(RegExp(r'\s+as\s+'));
+          names.add(asParts.last.trim());
+        }
+      }
+      return {'names': names};
+    }
+
+    final exportMap = {
+      for (final e in uiModules.entries) e.key: exportsOf(e.value)['names']!,
+    };
+
+    for (final entry in uiModules.entries) {
+      for (final m in importRe.allMatches(entry.value)) {
+        final rawNames = m.group(1)!;
+        final target = m.group(2)!;
+        expect(
+          uiModules.containsKey(target),
+          isTrue,
+          reason: '${entry.key} imports missing module $target',
+        );
+        final targetExports = exportMap[target]!;
+        for (final raw in rawNames.split(',')) {
+          final cleaned = raw.trim();
+          if (cleaned.isEmpty) continue;
+          final imported = cleaned.split(RegExp(r'\s+as\s+')).first.trim();
+          expect(
+            targetExports.contains(imported),
+            isTrue,
+            reason: '${entry.key} imports "$imported" which $target does not export',
+          );
+        }
+      }
+    }
+  });
+
+  test('no page module calls raw browser confirm()', () {
+    final rawConfirm = RegExp(r'(^|[^.\w])confirm\s*\(');
+    for (final entry in uiModules.entries) {
+      expect(
+        rawConfirm.hasMatch(entry.value),
+        isFalse,
+        reason: '${entry.key} should use confirmPrompt or confirmAction instead of window.confirm()',
+      );
+    }
+  });
+
+  test('every ES module passes JavaScript syntax check via node', () async {
+    final which = await Process.run('which', ['node']);
+    if (which.exitCode != 0) return;
+
+    for (final entry in uiModules.entries) {
+      final p = await Process.start('node', ['--input-type=module', '--check']);
+      p.stdin.write(entry.value);
+      await p.stdin.close();
+      final stderr = await utf8.decodeStream(p.stderr);
+      final code = await p.exitCode;
+      expect(
+        code,
+        0,
+        reason: 'JS syntax error in ${entry.key}:\n$stderr',
+      );
+    }
+  });
+
+  test('UiServer serves HTML entry and all ES modules with JS content-type', () async {
+    final tmp = Directory.systemTemp.createTempSync('maian_uimod_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final home = MaiAnHome('${tmp.path}/home');
+    final settings = Settings.load(home)
+      ..set('receive_dir', '${tmp.path}/recv');
+    final srv = CompanionServer(
+      home: home,
+      settings: settings,
+      port: 0,
+      pin: '4821',
+      deviceName: 'Mac',
+      trustLoopback: false,
+      beaconUdpPort: 0,
+      beaconTargets: const [],
+    )..notifier = (_, _) {};
+    await srv.start();
+    addTearDown(srv.stop);
+    final ui = UiServer(srv, port: 0);
+    await ui.start();
+    addTearDown(ui.stop);
+
+    final c = HttpClient();
+    addTearDown(() => c.close(force: true));
+
+    final rootReq = await c.getUrl(Uri.parse('http://localhost:${ui.port}/'));
+    final rootResp = await rootReq.close();
+    final html = await utf8.decodeStream(rootResp);
+    expect(rootResp.statusCode, 200);
+    expect(html, contains('<script type="module" src="/js/app.js"></script>'));
+
+    for (final path in uiModules.keys) {
+      final r = await c.getUrl(Uri.parse('http://localhost:${ui.port}$path'));
+      final resp = await r.close();
+      final body = await utf8.decodeStream(resp);
+      expect(resp.statusCode, 200, reason: path);
+      expect(
+        resp.headers.value(HttpHeaders.contentTypeHeader),
+        contains('text/javascript'),
+        reason: path,
+      );
+      expect(body, uiModules[path]);
+    }
+
+    final missReq = await c.getUrl(
+      Uri.parse('http://localhost:${ui.port}/js/does_not_exist.js'),
+    );
+    final missResp = await missReq.close();
+    await missResp.drain<void>();
+    expect(missResp.statusCode, 404);
+  });
+}

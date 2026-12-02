@@ -1,217 +1,164 @@
 # Handoff: picking up Mai An (2026-12-02)
 
 For an agent continuing this work. Read this first, then
-[RELEASING.md](RELEASING.md) (the versioning and branch rules) and the
-Progress section of [REMOTE_PARITY_PLAN.md](REMOTE_PARITY_PLAN.md) (the
-current project).
+[RELEASING.md](RELEASING.md) (the versioning and branch rules) and
+[REMOTE_PARITY_PLAN.md](REMOTE_PARITY_PLAN.md) (Phase B specs and Progress).
 
 ## Where things stand
 
-- **Released:** v3.0.0 (2026-12-02). `master` = 3.0.0 plus release
-  hygiene. Only `master`, `remote/phase-a` and `fix/update-retry` (already
-  merged into `remote/phase-a`) exist.
-- **Current branch: `remote/phase-a`.** Phase A of the plan: the phone
-  reaches the Mac from anywhere over iroh (Rust `maian_p2p`, through
-  `dart:ffi`). Steps A0–A7 are built and committed. Each step awaits the
-  user's check on their Pixel 8.
-- **Last commit: `6e69bc7`.** It fixes the app crashing ~2 s after every
-  launch, and two USB cable fixes.
-  - The crash: `maian_p2p` panicked under `panic = "abort"`, because
-    iroh's Android code wanted a JNI context.
-  - Cable: the cable now takes over a Wi-Fi or remote session.
-  - Cable: the Mac retries the accessory switch while the phone is
-    locked.
-  - Verified on the Pixel: no crash and the session connects. The
-    cable-while-locked case still needs the user to unlock the phone and
-    confirm.
-- **Next:**
-  1. The user's Pixel check of A2–A7 and `6e69bc7`. Fix whatever they
-     report.
-  2. **A8 acceptance** (the user's hands and places):
-     - Away from home, on public Wi-Fi with ProtonVPN, then on cellular.
-     - Each time: install a build offered by the Mac, land a playlist
-       edit made on the Mac, and send a track both ways.
-     - Then a week of daily use.
-  3. Release phase A (below). Phase B (parity) starts only after A8.
+- **Released:** `v3.1.0` (2026-12-02, tag `v3.1.0` on `master` at `e82c6bc`).
+  Phase A (remote connectivity over iroh, QR pairing, Stay reachable,
+  resumable transfers, self-hosted relay, away UX, USB cable fixes) is
+  shipped, published on GitHub, and verified via `install.sh` and on the
+  user's Pixel 8. `remote/phase-a` is deleted.
+- **Current branch: `parity/phase-b`** (cut off `master` at `e82c6bc`).
+- **Completed on `parity/phase-b` (all tested and analyzed clean):**
+  1. **B1 (`904dec4`) — RPC on the live link (Link protocol 2):**
+     - Bumped `kLinkProtocol = 2` (`mai_an_flutter/lib/sync/link_protocol.dart`),
+       `linkProtocol = 2` (`mai_an_mac/src/server.dart`), and `LiveLink.version = 2`
+       on both sides. Minimums stay `1` so 3.1.0 builds remain compatible.
+     - Phone (`mai_an_flutter/lib/sync/rpc.dart`): `RpcRegistry` handling
+       `call {id, m, p}`, `result {id, ok, data | err}`, `event {sub, data}`,
+       and `cancel {id}`; versioned methods advertised in `hello.can` and
+       dynamic `can` frames; call-scoped and long-lived subscriptions;
+       `cancelAll()` on disconnect; bounded JSONL `RemoteAuditLog`
+       (`remote_audit.jsonl`, exposed via `audit.list`).
+     - Existing `NowShare` (`player.*`) and `QueueShare` (`queue.*`) commands
+       migrated to RPC methods while keeping legacy `cmd`/`ack` for v1 Macs.
+     - Mac (`mai_an_mac/src/rpc.dart`, `live_link.dart`, `server.dart`,
+       `ui_server.dart`): `LiveLink.call` / `cancel` / `events`, bounded
+       `RpcBlobStore` for large payloads over REST (`/api/v1/rpc/blob` and UI
+       `/api/rpc/blob`), `POST /api/rpc/call`, `POST /api/rpc/cancel`, SSE
+       forwarding of `event: rpc` on `/api/events`, and transparent RPC/legacy
+       dispatch in `nowCommand`.
+  2. **B2 (`d8f85fd`) — Modular Mac UI & shared components:**
+     - Split `mai_an_mac/src/ui_script.dart` into native ES modules under
+       `mai_an_mac/src/ui/` (`app.dart`, `state.dart`, `rpc.dart`, `core.dart`,
+       `components.dart`, `player.dart`, and one module per page under
+       `/js/pages/*.js`), compiled into the binary and served by `UiServer` at
+       `/js/*.js` (zero JS build toolchain).
+     - Shared components in `/js/components.js` + `/js/rpc.js`: modal
+       `confirmPrompt` / `confirmAction`, slide-over `openSheet`, sortable
+       `dataTable`, `renderManifestForm`, toast tones, and multiplexed
+       `createEventStream` (state snapshots + `event: rpc`).
+     - Phone serves canonical confirmation texts via `ui.confirms` RPC
+       (`mai_an_flutter/lib/sync/remote_confirms.dart`); all raw
+       `window.confirm()` calls in the Mac UI are replaced.
+     - `mai_an_mac/test/ui_modules_test.dart` verifies every ES module's
+       imports/exports, checks no raw `confirm()` exists, and syntax-checks
+       every module with `node --input-type=module --check`.
+  3. **B3 (`6b0c3be`) — Manifest-driven settings parity:**
+     - Phone (`mai_an_flutter/lib/sync/settings_rpc.dart`, wired in
+       `main.dart`): `RemoteSettingsService` publishes `settings.manifest` and
+       `settings.set {key, value, baseRev}` across Companion & Sync, Storage,
+       Appearance, Haptics, Accounts & Sources, AI Assistant, Library &
+       Metadata, and Android Permissions.
+     - Optimistic concurrency (`baseRev`) refuses stale writes with `conflict`
+       + current `rev`; secrets (`qobuz.password_or_token`, `qobuz.app_secret`,
+       `deezer.arl`, `soulseek.password`, `assistant.gemini_api_key`) are
+       strictly write-only (never returned or audited); Android-only settings
+       are `phoneOnly: true` with explicit reasons and denied if written.
+     - Mac (`mai_an_mac/src/ui/page_settings.dart`, `ui_page.dart`): Settings
+       now has **This Mac | Phone** tabs; the Phone tab filters and renders
+       `settings.manifest` via `renderManifestForm` and auto-refreshes on
+       `conflict`.
 
-## Versioning: the rules you must follow
+## Next steps (continue on `parity/phase-b`, step by step)
 
-The full rulebook is [RELEASING.md](RELEASING.md). The parts people get
-wrong:
+Commit each step separately with unit/integration tests, clean
+`flutter analyze` & `dart analyze`, and `[Unreleased]` entries in
+`CHANGELOG.md` + `docs/REMOTE_PARITY_PLAN.md`:
 
-- **`master` is released code only.** Never commit features straight to
-  it. Work on a short-lived branch off `master` (`mac/…`, `phone/…`,
-  `fix/…`, `chore/…`, `docs/…`). A set of features that only make sense
-  together uses one feature branch, as phase A does. A branch merges once
-  three things are true:
-  - the tests pass;
-  - the user has checked it on the Pixel (and on the Mac, if it touches
-    the Companion);
-  - its CHANGELOG entry is written.
-- **Merging doesn't release.** Don't bump versions while building. Bump
-  them only when cutting a release.
-- **One SemVer for the app and the Mac.** App: `mai_an_flutter/pubspec.yaml`
-  (`3.0.0+5`) plus `lib/core/app_version.dart`. Mac: `mai_an_mac/pubspec.yaml`
-  plus `appVersion` in `src/server.dart`. Tests keep each pair equal.
-  - The build number after `+` goes up with **every** APK. It is
-    Android's versionCode.
-  - The Soulseek engine has its own display version and AIDL API
-    version (2).
-- **Bump size:** fixes are a patch, features a minor, anything an older
-  install can't handle a major.
-  - **Phase A is a minor: 3.1.0.** The user once said "3.1.1". Confirm
-    the number with them when releasing.
-  - Phase A plus the update-retry fix ship together as one release (the
-    user's decision).
-- **Link protocol** (`kLinkProtocol`/`kMinMacLink` in
-  `mai_an_flutter/lib/sync/link_protocol.dart`, mirrored by
-  `linkProtocol`/`minPhoneLink` in `mai_an_mac/src/server.dart`) is
-  currently **1** on both sides.
-  - Bump it, on both sides in the same branch, when a wire change would
-    confuse the other side's previous release.
-  - Adding an optional field that older builds ignore doesn't need a
-    bump.
-  - Raising a minimum makes the release a major.
-- **CHANGELOG.md:** every user-visible change gets an entry under
-  `[Unreleased]` in the branch that makes it. Write for users, not
-  developers. Phase A entries say "(in progress, on `remote/phase-a`)";
-  drop that wording at release.
-- **Tags** look like `v3.1.0` (no dot after the `v`). The Flet-era tags
-  `v.1.0.0`–`v.2.0.0` and `flet-final` stay as they are.
+1. **B4 — EQ / Punch / DSP (S):**
+   - Phone RPC (`dsp.state` / `dsp.set` or `dsp.preset`): expose 10-band EQ
+     gains, presets, Dynamism enhancement, and Punch settings using the exact
+     same validation as `mai_an_flutter/lib/settings/audio_dsp.dart`,
+     `punch_section.dart`, and `player/dsp.dart`.
+   - Mac UI: live debounced sliders and preset picker (e.g. a new Audio / DSP
+     page or sheet accessible from the mini-player and sidebar).
+2. **B5 — Metadata editing (L):**
+   - Mac reads track tags from its library mirror.
+   - Phone RPC `meta.apply {edits[], baseRev}` goes through the phone's
+     `metadata_service` (tag writer stays on the phone); conflicts are shown,
+     not overwritten.
+   - Support batch edits, the workbench audit list, and MusicBrainz / Qobuz /
+     AI lookups as RPC calls on the phone (and cover uploads via B1's
+     `/api/rpc/blob` handle store if needed).
+3. **B6 — Search & downloads (M):**
+   - Local search runs on the Mac's mirror (instant).
+   - Online sources (Qobuz/Deezer) and Soulseek run as RPC calls streaming
+     results over `event {sub, data}` (cancellable via `cancel {id}`).
+   - Downloads enter the phone's download queue and appear on Transfers.
+   - Soulseek follows the parity rule: going online is allowed, the phone
+     enforces the VPN gate and keeps its loud foreground notification; the Mac
+     shows the same banner and state changes. Chat stays on the phone in the
+     first cut.
+4. **B7 — Stations & random walks (M):**
+   - Add explain output to `station.dart` and `artist_graph.dart` (seed, each
+     step, candidates, scores, why chosen).
+   - Mac draws the walk over the artist/genre graph on a `<canvas>`, reusing
+     Play (`queue.play_paths`) and Save-as-playlist ops.
+5. **B8 — Library upkeep (S):**
+   - RPC wrappers for rescan, remove missing, duplicates, and analysis status
+     (streamed progress via `event` frames where long-running).
+6. **B9 — Assistant (optional):** Ask the user after B8 whether to add Jarvis
+   chat to the Mac or keep it phone-only.
+7. **Pixel + Mac check & release (`v3.2.0`):**
+   - Build & install `mai_an_mac` (`./tool/make_app.sh --install`) and Android
+     release APK (`flutter build apk --release --target-platform android-arm64`)
+     so the user can test B1–B8 on Pixel 8 + Mac before merging `parity/phase-b`
+     into `master` and cutting `v3.2.0`.
+8. **Phase C — Offload as jobs:** After Phase B ships, measure Pixel jobs >10 s
+   and build the job weight model sharing Dart via `mai_an_mac/src/shared.dart`.
 
-### Releasing phase A, when the user says go
+## Versioning & branch rules (summary of `RELEASING.md`)
 
-Follow RELEASING.md's "Making a release" step by step. In short:
-
-1. Move the `[Unreleased]` entries under `## [3.1.0] - <date>`.
-2. Bump the app to `3.1.0+6` (or higher) and the Mac to `3.1.0`.
-3. Run `flutter test` and `dart test`. Everything must be green.
-4. Build:
-   - app: `flutter build apk --release --target-platform android-arm64`;
-   - engine: `./build.sh --release` in `soulseek_engine`;
-   - Mac: `./make_app.sh --release` in `mai_an_mac/tool`.
-5. The user checks an install over 3.0.0 on the Pixel and the Mac.
-6. Merge to `master` and tag.
-7. Publish the GitHub release with the exact asset names in RELEASING.md.
-   `install.sh` depends on `-macOS-arm64.zip` and its `.sha256`.
-8. Test the curl installer.
-
-Also before release:
-- Delete the merged `fix/update-retry` branch, locally and on GitHub.
-- Consider trimming the `.so` size (see "Known open items").
+- **`master` holds released code only.** Never commit unreleased work to
+  `master`; keep committing step by step on `parity/phase-b`.
+- **Don't bump app/Mac versions until cutting a release.** Currently both are
+  at `3.1.0` (`3.1.0+6` on Android). Next release with Phase B will be `3.2.0`
+  (`3.2.0+7`), minor because `minPhoneLink` and `kMinMacLink` remain `1`.
+- **Link protocol is already bumped to `2`** on both sides for Phase B; adding
+  new RPC methods advertised in `can` does NOT require bumping `kLinkProtocol`
+  again.
+- **CHANGELOG.md:** add user-facing entries under `[Unreleased]` per step.
 
 ## How to work with this user
 
-- **They test on a Pixel 8.** You build and install; they check. Report
-  what they need to try, in a short list. Don't claim something works on
-  the phone unless you saw it there: logcat, the Mac's log or its page.
-- **Commit each step on the branch,** with tests, and a message that says
-  what and why. End commit messages with the attribution line the
-  session gives you.
-- **You can't push.** Claude Code's auto-mode classifier blocks
-  `git push`, so give the user the commands to run. There is no `gh` CLI
-  either. The 3.0.0 release went through the GitHub API with the git
-  keychain credential.
-- **Output style is Concise.** Lead with the result. No recaps.
-- **The Mac may do anything the phone UI can,** behind the same
-  confirmations. Don't add Mac-only restrictions (see the "mac-parity"
-  memory). Reasons that do justify a limit:
-  - Android dialogs that must be tapped on the phone;
-  - the Soulseek VPN gate;
-  - secrets crossing an unencrypted link.
-- **Remote design rules the user set:**
-  - Phone-controlled reachability is a feature, not a limitation (Stay
-    reachable is a Quick Settings tile).
-  - Heavy jobs away from home are never forbidden. They show a notice
-    with a data estimate (setting "Heavy jobs away from home").
-  - P2P streams never get loopback trust.
+- **They test on a Pixel 8.** You build/test locally; they verify on the
+  Pixel. Never claim something works on the phone unless directly observed in
+  `adb logcat`, `~/Library/Logs/MaiAn/companion.log`, or `/api/state`.
+- **Never push to GitHub yourself** — give the user the `git push` / publish
+  commands when ready. There is no `gh` CLI installed.
+- **Output style is concise.** Lead with the result, no recaps, clickable
+  `file://` links for referenced files.
+- **Mac parity rule:** Mac may do anything the phone UI can behind the same
+  confirmations. Only Android OS consents (permissions, SAF, VPN consent,
+  foreground tile), the Soulseek VPN gate, and secret protection justify limits.
 - **Never print the release key password**
-  (`mai_an_flutter/android/key.properties`, gitignored). The key is at
-  `~/Documents/MaiAn-Signing/maian-release.jks`.
+  (`mai_an_flutter/android/key.properties`, gitignored).
 
-## Building, running, debugging
+## Building, running, testing
 
-**Rust library (`maian_p2p`).**
-- `maian_p2p/build.sh --android` builds the arm64 `.so` into the app's
-  `jniLibs`. That file is **gitignored**, so a fresh clone must run this
-  before `flutter build`. `--mac` builds the dylib that `make_app.sh`
-  bundles.
-- Put rustup's cargo first: `PATH=/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH`.
-- Keep `panic = "unwind"`. iroh's Android code relies on `catch_unwind`,
-  and every FFI entry point is wrapped in `guard()`.
-
-**Phone app.**
-- Build: `cd mai_an_flutter && flutter build apk --release --target-platform android-arm64`.
-- The Mac watches `build/app/outputs/flutter-apk` and offers each new
-  build to the phone as an update. To install directly instead:
-  `adb install -r build/app/outputs/flutter-apk/app-release.apk`.
-  Package: `com.mitsakopoulos.maianlab.mai_an_lab`.
-
-**Mac Companion.**
-- Install: `mai_an_mac/tool/make_app.sh --install` builds, installs to
-  `~/Applications` and restarts it.
-- Log: `~/Library/Logs/MaiAn/companion.log`.
-- Page: http://localhost:8946. `/api/state` is the full snapshot as JSON.
-- After a reinstall it can take ~15–20 s before the page answers.
-
-**Tests.**
-- `flutter test` in `mai_an_flutter`. `agent_progress_test` "streamed
-  text…" flakes under full-suite load; rerun it alone. Any other red test
-  is real.
-- `dart test` in `mai_an_mac`. The remote suite is opt-in:
-  `MAIAN_P2P_TEST=1 dart test test/remote_test.dart`. It uses a local
-  relay, `~/.cargo/bin/iroh-relay --dev`.
-- `flutter analyze` and `dart analyze` must be clean.
-
-**Phone logs.**
-- Use `adb logcat` with these tags:
-  - `maian-p2p` (Rust panics and warnings; Rust's stderr never reaches
-    logcat);
-  - `MaiAnUsb` (the cable);
-  - `flutter`;
-  - `libc` (`Fatal signal`).
-- Crashes: `adb logcat -b crash -d`. Tombstones weren't kept on this
-  phone.
-
-**The USB cable (AOA).**
-- adb drops while the Mac switches the phone to accessory mode. In
-  accessory mode (USB product `0x2d01`) adb works again.
-- Android ignores the switch while the phone is locked. The Mac now
-  retries every 15 s and its page says to unlock the phone.
-
-**Waiting.** Foreground `sleep` is blocked: use the Monitor tool with an
-`until` loop.
-
-## Known open items
-
-- **A1:** measure keepalive cost on the Pixel. The APK grew ~8 MB for the
-  `.so`; try `opt-level = "z"` and fewer iroh features before release.
-- **A5:** uploads (Send to Mac, offload audio) don't resume. A5 has no
-  CHANGELOG entry yet: add one.
-- **A6:** no auth on a self-hosted relay. A phone that's away when the
-  Mac changes relay can't follow until it reconnects at home or over the
-  cable, or scans a QR code.
-- **A7:** the phone can't see what the Mac holds for it while they're
-  apart.
-- **`6e69bc7`:** the two cable fixes need a CHANGELOG "Fixed" entry. The
-  crash itself never shipped, so it needs none. Also add a line to the
-  plan's Progress.
-- **The Mac switches to the relay over a live cable?** It shouldn't now.
-  Watch the Mac's log: "Phone connected: Pixel 8 (remote)" while the
-  cable is live would mean a regression.
-- **Unexplained:** once, a freshly installed Companion logged "Stopping"
-  ~5 s after starting, and a relaunch stayed up. A reinstalled `.app` has
-  also hung before its page came up, probably on macOS's Local Network
-  prompt. Workaround: start `Resources/maian` from the terminal with the
-  launcher's flags.
-
-## Other plans on file
-
-Done or parked; details are in the memory files and the docs:
-- settings redesign and info buttons (done);
-- edge cleanup (done);
-- playlists overhaul (in daily use);
-- Dynamism v2 EQ and Punch (Punch is experimental);
-- the Soulseek engine (VPN-only, fail-closed);
-- Search UI redesign (after Soulseek);
-- phone screenshots for the README (the user's call).
+- **Rust (`maian_p2p`):**
+  `PATH=/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH`
+  `./maian_p2p/build.sh --android` (gitignored `.so`) and `--mac` (`.dylib`).
+  Keep `panic = "unwind"` and `--remap-path-prefix` (required by
+  `make_app.sh --release` privacy check).
+- **Phone APK:**
+  `cd mai_an_flutter && flutter build apk --release --target-platform android-arm64`
+  (Mac watches `build/app/outputs/flutter-apk` and offers it automatically, or
+  `adb install -r build/app/outputs/flutter-apk/app-release.apk`).
+- **Mac Companion:**
+  `cd mai_an_mac && ./tool/make_app.sh --install` (log at
+  `~/Library/Logs/MaiAn/companion.log`, UI at `http://localhost:8946`).
+  Note: after a fresh `.app` install, macOS may pop a Local Network permission
+  prompt that blocks UI port 8946 until clicked.
+- **Tests (all green as of `6b0c3be`):**
+  - `cd mai_an_mac && dart analyze && dart test` (`138` passed, `1` skipped;
+    opt-in remote test: `MAIAN_P2P_TEST=1 dart test test/remote_test.dart`).
+  - `cd mai_an_flutter && flutter analyze && flutter test`
+    (note: `agent_progress_test` "streamed text…" occasionally flakes under
+    full-suite load — rerun alone to confirm).
+  - B1–B3 quick targeted suite:
+    `cd mai_an_flutter && flutter test test/rpc_test.dart test/settings_rpc_test.dart test/link_protocol_test.dart test/now_share_test.dart test/queue_share_test.dart test/companion_v3_live_test.dart`

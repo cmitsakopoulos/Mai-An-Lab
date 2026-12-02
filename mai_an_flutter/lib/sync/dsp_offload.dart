@@ -155,9 +155,12 @@ class DspOffload extends ChangeNotifier {
 
   /// Send the tracks without current features (or [paths]) to the Mac,
   /// store what comes back, then rebuild the similarity graph.
+  /// [costConfirmed]: the cost question was already asked (on the Mac,
+  /// which started it), so the phone doesn't ask again.
   Future<OffloadOutcome> run({
     bool automatic = false,
     List<String>? paths,
+    bool costConfirmed = false,
   }) async {
     OffloadOutcome out(OffloadEnd e, [String summary = '']) =>
         (end: e, analysed: 0, failed: 0, total: 0, summary: summary);
@@ -182,9 +185,10 @@ class DspOffload extends ChangeNotifier {
     // Their audio goes to the Mac (what its cache knows doesn't): over a
     // relay or mobile data, say how much at most and ask.
     if (!automatic &&
+        !costConfirmed &&
         !await manager.okToMove(
           'Analyse ${missing.length} tracks on the Mac?',
-          () => _sizeOf(missing),
+          () => offloadSizeOf(missing),
           go: 'Start',
         )) {
       running = false;
@@ -313,7 +317,8 @@ class DspOffload extends ChangeNotifier {
 
 /// The most a run could upload: every file's size (the Mac's cache may
 /// answer for some).
-int _sizeOf(List<String> paths) {
+/// The bytes [paths] would move (what the cost question quotes).
+int offloadSizeOf(List<String> paths) {
   var n = 0;
   for (final p in paths) {
     try {

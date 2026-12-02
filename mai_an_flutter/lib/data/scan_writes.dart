@@ -35,6 +35,153 @@ class ScannedTrack {
   final int? trackNum;
 }
 
+/// A single track metadata update applied in-place (preserving `tracks.id` and
+/// triggering FTS, album/artist counts, and companion change-log triggers).
+class TrackMetadataPatch {
+  const TrackMetadataPatch({
+    required this.path,
+    required this.title,
+    required this.artist,
+    required this.album,
+    this.year,
+    this.genre,
+    this.trackNum,
+    this.addedDate,
+    this.updateAlbumYear = false,
+    this.updateAlbumGenre = false,
+  });
+
+  final String path;
+  final String title;
+  final String artist;
+  final String album;
+  final String? year;
+  final String? genre;
+  final int? trackNum;
+  final double? addedDate;
+  final bool updateAlbumYear;
+  final bool updateAlbumGenre;
+}
+
+/// Read full metadata rows for [paths] from `tracks` joined with `albums` and
+/// `artists`.
+Map<String, Map<String, Object?>> Function(Database) trackMetadataByPathsJob(
+  List<String> paths,
+) => (db) {
+  if (paths.isEmpty) return const {};
+  final out = <String, Map<String, Object?>>{};
+  for (var i = 0; i < paths.length; i += 400) {
+    final chunk = paths.sublist(
+      i,
+      i + 400 > paths.length ? paths.length : i + 400,
+    );
+    final ph = List.filled(chunk.length, '?').join(',');
+    final rows = db.select(
+      '''
+      SELECT t.path, t.title, t.track_num, t.duration, t.format,
+             t.added_date, t.bitrate, t.artist_tag,
+             al.title AS album, al.year AS year, al.genre AS genre,
+             ar.name AS artist
+      FROM tracks t
+      JOIN albums al ON al.id = t.album_id
+      JOIN artists ar ON ar.id = al.artist_id
+      WHERE t.path IN ($ph)
+      ''',
+      chunk,
+    );
+    for (final r in rows) {
+      final p = r['path'] as String;
+      out[p] = {
+        'path': p,
+        'title': r['title'] as String? ?? '',
+        'artist': r['artist'] as String? ?? '',
+        'artist_tag': r['artist_tag'] as String?,
+        'album': r['album'] as String? ?? '',
+        'year': r['year'] as String? ?? '',
+        'genre': r['genre'] as String? ?? '',
+        'track_num': (r['track_num'] as num?)?.toInt(),
+        'duration': (r['duration'] as num?)?.toDouble() ?? 0.0,
+        'format': r['format'] as String? ?? '',
+        'bitrate': r['bitrate'],
+        'added_date': (r['added_date'] as num?)?.toDouble(),
+      };
+    }
+  }
+  return out;
+};
+
+/// Update existing tracks' metadata in place (creating/resolving target artist
+/// and album rows, updating album year/genre if requested, and pruning orphans).
+void Function(Database) updateTracksMetadataJob(
+  List<TrackMetadataPatch> patches,
+  Map<String, String> aliases,
+) => (db) {
+  if (patches.isEmpty) return;
+  final insertArtist = db.prepare(
+    'INSERT OR IGNORE INTO artists (name) VALUES (?)',
+  );
+  final selectArtist = db.prepare('SELECT id FROM artists WHERE name = ?');
+  final insertAlbum = db.prepare(
+    'INSERT OR IGNORE INTO albums (artist_id, title, year, genre) '
+    'VALUES (?, ?, ?, ?)',
+  );
+  final selectAlbum = db.prepare(
+    'SELECT id FROM albums WHERE artist_id = ? AND title = ?',
+  );
+  final updateAlbumYear = db.prepare('UPDATE albums SET year = ? WHERE id = ?');
+  final updateAlbumGenre = db.prepare(
+    'UPDATE albums SET genre = ? WHERE id = ?',
+  );
+  final updateTrack = db.prepare('''
+    UPDATE tracks
+    SET album_id = ?, title = ?, track_num = ?, added_date = COALESCE(?, added_date), artist_tag = ?
+    WHERE path = ?
+  ''');
+  try {
+    _transaction(db, () {
+      for (final p in patches) {
+        var artistName = p.artist.isNotEmpty
+            ? pyStrip(p.artist)
+            : 'Unknown Artist';
+        artistName = aliases[pyCasefold(artistName)] ?? artistName;
+        insertArtist.execute([artistName]);
+        final artistId = selectArtist.select([artistName]).first['id'] as int;
+
+        final albumTitle = p.album.isNotEmpty
+            ? pyStrip(p.album)
+            : 'Unknown Album';
+        insertAlbum.execute([artistId, albumTitle, p.year, p.genre]);
+        final albumId =
+            selectAlbum.select([artistId, albumTitle]).first['id'] as int;
+        if (p.updateAlbumYear) {
+          updateAlbumYear.execute([p.year, albumId]);
+        }
+        if (p.updateAlbumGenre) {
+          updateAlbumGenre.execute([p.genre, albumId]);
+        }
+        updateTrack.execute([
+          albumId,
+          p.title,
+          p.trackNum,
+          p.addedDate,
+          _artistTag(p.artist, aliases),
+          p.path,
+        ]);
+      }
+      db.execute('DELETE FROM albums WHERE track_count <= 0');
+      db.execute('DELETE FROM artists WHERE album_count <= 0');
+    });
+  } finally {
+    insertArtist.close();
+    selectArtist.close();
+    insertAlbum.close();
+    selectAlbum.close();
+    updateAlbumYear.close();
+    updateAlbumGenre.close();
+    updateTrack.close();
+  }
+};
+
 // The scanner's writes: db_manager.py's methods of the same names, as DB
 // isolate jobs. Python's `clear_caches` has no counterpart: its artist and
 // album caches only save a SELECT, and the jobs below look each name up

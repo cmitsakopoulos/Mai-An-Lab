@@ -50,21 +50,31 @@ import 'search/new_releases.dart';
 import 'search/search_controller.dart';
 import 'search/search_history.dart';
 import 'settings/config_controller.dart';
+import 'settings/maintenance_jobs.dart';
 import 'settings/settings_page.dart';
 import 'sources/streamrip_api.dart' show buildSourceClient;
 import 'sources/streamrip_search.dart';
 import 'sync/app_sync_host.dart';
 import 'sync/app_update.dart';
+import 'sync/assistant_rpc.dart';
 import 'sync/p2p_link.dart';
 import 'sync/remote_link.dart';
 import 'sync/problem_reports.dart';
 import 'sync/state_bundles.dart';
 import 'sync/companion_library.dart';
 import 'sync/dsp_offload.dart';
+import 'sync/maintenance_rpc.dart';
+import 'sync/dsp_rpc.dart';
+import 'sync/metadata_rpc.dart';
 import 'sync/now_share.dart';
 import 'sync/queue_share.dart';
 import 'sync/reachability.dart';
+import 'sync/rpc.dart';
+import 'sync/search_rpc.dart';
+import 'sync/settings_rpc.dart';
+import 'sync/stations_rpc.dart';
 import 'sync/sync_manager.dart';
+import 'sync/upkeep_rpc.dart';
 import 'sync/usb_cable.dart';
 import 'ui/frost.dart';
 import 'ui/keyboard_guard.dart';
@@ -300,6 +310,7 @@ Future<void> main() async {
     syncHost,
     cablePort: UsbCableLink.instance.port,
   );
+  sync.auditLog = RemoteAuditLog(file: File('$dataDir/remote_audit.jsonl'));
   sync.reporter = reporter;
   // The Mac from anywhere, once enrolled at home (null library: off).
   sync.remote = RemoteLink(
@@ -338,6 +349,85 @@ Future<void> main() async {
     report();
   }
   sync.reachability = reach;
+  RemoteSettingsService(
+    config: settings,
+    sync: sync,
+    reachability: reach,
+  ).registerRpc(sync.rpc);
+  RemoteDspService(
+    config: settings,
+    player: player,
+    featureCoverage: () async {
+      final repo = library.repository;
+      if (repo == null) return (0, 0);
+      return repo.featureCoverage();
+    },
+  ).registerRpc(sync.rpc);
+  RemoteMetadataService(
+    repository: () => library.repository,
+    metadata: metadata,
+    workbench: workbench,
+    reloadLibrary: library.reload,
+    downloadBlob: (handle) {
+      final client = sync.client;
+      if (client == null) {
+        throw const RpcException(
+          RpcException.unavailable,
+          'Phone is not connected to the Mac',
+        );
+      }
+      return client.downloadRpcBlob(handle);
+    },
+  ).registerRpc(sync.rpc);
+  RemoteSearchService(
+    searcher: searcher,
+    downloads: downloads,
+    config: settings,
+    soulseek: soulseek,
+    shares: soulseekShares,
+    history: searchHistory,
+    landing: ({required bool refresh}) =>
+        RemoteSearchService.landingJson(landing, refresh: refresh),
+    refreshReleases: landing.triggerManualReleasesRefresh,
+    ownership: (item) =>
+        RemoteSearchService.ownershipFor(library.repository, item),
+  ).registerRpc(sync.rpc);
+  RemoteStationsService(
+    stations: library.stations,
+    roadmapLoader: ({
+      required double distance,
+      required int maxNeighbors,
+      required int maxClusters,
+    }) => RemoteStationsService.buildRoadmap(
+      repo: library.repository,
+      player: player.value,
+      distance: distance,
+      maxNeighbors: maxNeighbors,
+      maxClusters: maxClusters,
+    ),
+  ).registerRpc(sync.rpc);
+  RemoteUpkeepService(
+    library: library,
+    sendToMac: (paths) async {
+      final found = await library.tracksBrief(paths);
+      final items = [
+        for (final p in paths)
+          if (found[p] case final t?)
+            <String, Object?>{
+              'path': t.path,
+              'title': t.title,
+              'artist': t.artist,
+              'album': t.album,
+            },
+      ];
+      if (items.isEmpty) return 0;
+      return sync.sendTracks(items);
+    },
+  ).registerRpc(sync.rpc);
+  RemoteAssistantService(
+    assistant: assistant,
+    loadConfig: () => settings.config.assistant,
+  ).registerRpc(sync.rpc);
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,
     onPlaylistsChanged: library.playlistsChangedElsewhere,
@@ -388,6 +478,17 @@ Future<void> main() async {
           libraryFolder: () => resolveLibraryFolder(dataDir),
         )
       : null;
+  // Backup, offload, database and cache upkeep, and config.toml from the
+  // Mac (Pack 4).
+  RemoteMaintenanceService(
+    sync: sync,
+    library: library,
+    config: settings,
+    bundles: bundles,
+    jobs: writable
+        ? MaintenanceJobs(dataDir: dataDir, library: library, player: player)
+        : null,
+  ).registerRpc(sync.rpc);
   // Settings' writes reach the screens at once (Flet: restart_ui).
   settings.addListener(() {
     final c = settings.config;
@@ -450,7 +551,12 @@ Future<void> main() async {
   // The Mac's live link stays up in the background only while playing.
   sync.isPlaying = () => p.playing;
   // Now playing on the Mac, and its remote control.
-  sync.nowShare = NowShare(PlayerRemote(p));
+  sync.nowShare = NowShare(
+    PlayerRemote(
+      p,
+      lookupTrack: (path) async => (await library.tracksBrief([path]))[path],
+    ),
+  );
   // The play queue on the Mac, edited from there too.
   sync.queueShare = QueueShare(PlayerQueue(p, library.tracksBrief));
   var wasPlaying = p.playing;

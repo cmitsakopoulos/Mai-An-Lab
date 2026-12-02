@@ -1,0 +1,400 @@
+/// Shared Phase B UI components (`/js/components.js`):
+/// confirm dialog (phone-sourced via RPC), slide-over sheet, data table,
+/// manifest-driven form renderer, and toast.
+const uiComponentsJs = r'''
+import {el, icon, btn, badge, empty, more, closeMenu, toast} from '/js/core.js';
+import {getConfirmSpec, formatConfirm} from '/js/rpc.js';
+
+export {toast};
+
+let openOverlays = 0;
+export function hasOpenOverlay() { return openOverlays > 0; }
+
+// ── Confirm dialog ──
+/// Show an accessible modal confirmation dialog and resolve true/false.
+export function confirmPrompt({title = 'Confirm', message = '', confirm = 'Confirm', cancel = 'Cancel', danger = false} = {}) {
+  closeMenu();
+  return new Promise(resolve => {
+    const prevFocus = document.activeElement;
+    let settled = false;
+    const finish = ok => {
+      if (settled) return;
+      settled = true;
+      openOverlays = Math.max(0, openOverlays - 1);
+      document.removeEventListener('keydown', onKey, true);
+      scrim.remove();
+      if (prevFocus && prevFocus.isConnected && prevFocus.focus) prevFocus.focus();
+      resolve(ok);
+    };
+    const onKey = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); finish(false); }
+    };
+    const cancelBtn = btn(cancel, () => finish(false), 'ghost');
+    const okBtn = btn(confirm, () => finish(true), danger ? 'danger' : 'primary');
+    const dialog = el('div', {class: 'modal', role: 'alertdialog', 'aria-modal': 'true', 'aria-label': title},
+      el('div', {class: 'modal-head'},
+        el('div', {class: 'ico ' + (danger ? 'bad' : 'acc')}, icon(danger ? 'alert' : 'info')),
+        el('h2', {}, title)),
+      message ? el('div', {class: 'modal-body'}, message) : null,
+      el('div', {class: 'modal-foot'}, cancelBtn, okBtn));
+    const scrim = el('div', {class: 'modal-scrim', onclick: e => { if (e.target === scrim) finish(false); }}, dialog);
+    openOverlays++;
+    document.body.append(scrim);
+    document.addEventListener('keydown', onKey, true);
+    (danger ? cancelBtn : okBtn).focus();
+  });
+}
+
+/// Ask confirmation using the phone's canonical text (`ui.confirms` RPC),
+/// falling back cleanly when offline or talking to a protocol 1 phone.
+export async function confirmAction(key, {vars = {}, fallback = {}} = {}) {
+  const remote = await getConfirmSpec(key);
+  const spec = formatConfirm(remote || fallback, vars);
+  return confirmPrompt(spec);
+}
+
+// ── Slide-over sheet ──
+/// Open a reusable slide-over drawer sheet with Esc/backdrop close and focus restore.
+export function openSheet({title = '', subtitle = '', body = null, actions = [], onClose = null, width = null} = {}) {
+  closeMenu();
+  const prevFocus = document.activeElement;
+  let closed = false;
+  const titleEl = el('h2', {}, title);
+  const subEl = el('div', {class: 'small mute'}, subtitle);
+  const bodyEl = el('div', {class: 'sheet-body'});
+  const footEl = el('div', {class: 'sheet-foot'});
+
+  const setBody = content => {
+    bodyEl.replaceChildren(...(Array.isArray(content) ? content : [content]).filter(x => x != null && x !== false));
+  };
+  const setActions = items => {
+    const list = (items || []).filter(Boolean);
+    footEl.hidden = !list.length;
+    footEl.replaceChildren(...list);
+  };
+
+  if (body != null) setBody(body);
+  setActions(actions);
+
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    openOverlays = Math.max(0, openOverlays - 1);
+    document.removeEventListener('keydown', onKey, true);
+    scrim.remove();
+    panel.remove();
+    if (onClose) onClose();
+    if (prevFocus && prevFocus.isConnected && prevFocus.focus) prevFocus.focus();
+  };
+  const onKey = e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); }
+  };
+
+  const closeBtn = el('button', {class: 'ghost icon', type: 'button', title: 'Close (Esc)', 'aria-label': 'Close', onclick: close}, icon('x'));
+  const panel = el('aside', {class: 'sheet open', role: 'dialog', 'aria-modal': 'true', 'aria-label': title || 'Details', style: width ? 'width:' + width : null},
+    el('div', {class: 'sheet-head'}, el('div', {class: 'grow'}, titleEl, subEl), closeBtn),
+    bodyEl,
+    footEl);
+  const scrim = el('div', {class: 'sheet-scrim open', onclick: close});
+
+  openOverlays++;
+  document.body.append(scrim, panel);
+  document.addEventListener('keydown', onKey, true);
+  setTimeout(() => closeBtn.focus(), 0);
+
+  return {
+    el: panel,
+    bodyEl,
+    close,
+    setBody,
+    setActions,
+    setTitle: t => { titleEl.textContent = t; panel.setAttribute('aria-label', t || 'Details'); },
+    setSubtitle: t => { subEl.textContent = t || ''; },
+  };
+}
+
+// ── Reusable data table ──
+/// Render a sortable, selectable table. Every cell is DOM-constructed (never raw HTML).
+export function dataTable({
+  columns = [],
+  rows = [],
+  rowKey = (r, i) => String(i),
+  sort = null,
+  onSort = null,
+  selected = null,
+  playingKey = null,
+  onRowClick = null,
+  onRowDoubleClick = null,
+  rowMenu = null,
+  emptyState = null,
+  className = 'tracks',
+} = {}) {
+  const thead = el('thead', {}, el('tr', {},
+    ...columns.map(col => {
+      const sortable = !!(col.sortKey && onSort);
+      const on = sortable && sort && sort.key === col.sortKey;
+      const cls = [col.className || '', sortable ? 'sort' : '', on ? 'on' + (sort.desc ? ' desc' : '') : ''].filter(Boolean).join(' ');
+      return el('th', {
+        class: cls || null,
+        style: col.align ? 'text-align:' + col.align : null,
+        'aria-sort': on ? (sort.desc ? 'descending' : 'ascending') : null,
+        onclick: sortable ? () => onSort(col.sortKey) : null,
+      }, col.label || '');
+    }),
+    rowMenu ? el('th', {class: 'x'}) : null));
+
+  const tbody = el('tbody');
+  if (!rows.length) {
+    const span = columns.length + (rowMenu ? 1 : 0);
+    tbody.append(el('tr', {}, el('td', {colspan: span}, emptyState || empty('search', 'Nothing here', ''))));
+  } else {
+    rows.forEach((row, i) => {
+      const key = rowKey(row, i);
+      const isSel = !!(selected && selected.has(key));
+      const isPlay = playingKey != null && key === playingKey;
+      const tr = el('tr', {
+        'data-key': key,
+        'data-i': i,
+        class: [isSel ? 'sel' : '', isPlay ? 'playing' : '', row.missing ? 'missing' : ''].filter(Boolean).join(' ') || null,
+        onclick: onRowClick ? e => onRowClick(e, row, i) : null,
+        ondblclick: onRowDoubleClick ? e => onRowDoubleClick(e, row, i) : null,
+      },
+        ...columns.map(col => {
+          const val = col.render ? col.render(row, i, {selected: isSel, playing: isPlay}) : row[col.key];
+          return el('td', {
+            class: col.cellClass || col.className || null,
+            style: col.align ? 'text-align:' + col.align : null,
+          }, val == null ? '' : val);
+        }),
+        rowMenu ? el('td', {class: 'x'}, more(b => rowMenu(b, row, i), 'Row actions')) : null);
+      tbody.append(tr);
+    });
+  }
+  return el('table', {class: className}, thead, tbody);
+}
+
+// ── Form from manifest (B3 Settings / B4 DSP) ──
+/// Render manifest sections into interactive controls with ⓘ help, constraints,
+/// phone-provided confirm prompts, write-only secrets, and `phoneOnly` reasons.
+export function renderManifestForm(sections = [], {
+  values = {},
+  onChange = async () => true,
+  onAction = async () => {},
+  disabled = false,
+  busyKeys = null,
+} = {}) {
+  const wrap = el('div', {class: 'mf-root'});
+
+  for (const sec of sections) {
+    const card = el('div', {class: 'card mf-sec'});
+    card.append(el('div', {class: 'head'},
+      el('div', {}, el('h2', {}, sec.title || ''), sec.subtitle ? el('div', {class: 'sub'}, sec.subtitle) : null)));
+
+    for (const field of (sec.fields || [])) {
+      const key = field.key;
+      const val = values[key] !== undefined ? values[key] : field.value;
+      const isPhoneOnly = !!field.phoneOnly;
+      const isBusy = !!(busyKeys && busyKeys.has(key));
+      const isDisabled = disabled || isPhoneOnly || isBusy || !!field.disabled;
+      const c = field.constraints || {};
+
+      const helpBtn = field.help ? el('button', {
+        type: 'button',
+        class: 'ghost icon mf-help-btn',
+        title: field.help,
+        'aria-label': 'Info: ' + (field.label || key),
+        onclick: () => {
+          helpBox.hidden = !helpBox.hidden;
+        },
+      }, icon('info')) : null;
+
+      const helpBox = field.help ? el('div', {class: 'mf-help', hidden: true}, field.help) : null;
+
+      const meta = el('div', {class: 'mf-meta'},
+        el('div', {class: 't'},
+          el('span', {}, field.label || key),
+          helpBtn,
+          isPhoneOnly ? badge('Phone only', 'warn') : null),
+        field.description ? el('div', {class: 'x'}, field.description) : null,
+        isPhoneOnly && field.phoneOnlyReason ? el('div', {class: 'tiny mute mf-reason'}, field.phoneOnlyReason) : null,
+        helpBox);
+
+      const maybeConfirm = async nextVal => {
+        if (!field.confirm) return true;
+        const spec = typeof field.confirm === 'string'
+          ? {title: field.label || 'Confirm', message: field.confirm, confirm: 'Apply', cancel: 'Cancel'}
+          : field.confirm;
+        if (spec.whenValue !== undefined && spec.whenValue !== nextVal) return true;
+        return confirmPrompt(spec);
+      };
+
+      let ctl = null;
+      const type = field.type || 'string';
+
+      if (type === 'bool') {
+        const input = el('input', {type: 'checkbox', checked: !!val, disabled: isDisabled});
+        input.addEventListener('change', async () => {
+          const next = input.checked;
+          if (!await maybeConfirm(next)) { input.checked = !next; return; }
+          const ok = await onChange(key, next, field);
+          if (ok === false) input.checked = !next;
+        });
+        ctl = el('label', {class: 'switch'}, input, el('span', {}));
+      } else if (type === 'enum' || type === 'select') {
+        const opts = [...(field.options || c.options || [])];
+        if (val != null && val !== '' && !opts.some(o => String(typeof o === 'object' ? o.value : o) === String(val))) opts.push({value: val, label: String(val)});
+        const sel = el('select', {disabled: isDisabled, 'aria-label': field.label || key},
+          ...opts.map(o => {
+            const ov = typeof o === 'object' ? o.value : o;
+            const ol = typeof o === 'object' ? (o.label || String(ov)) : String(o);
+            return el('option', {value: String(ov), selected: String(ov) === String(val) ? '' : null}, ol);
+          }));
+        let prev = sel.value;
+        sel.addEventListener('change', async () => {
+          const raw = sel.value;
+          const match = opts.find(o => String(typeof o === 'object' ? o.value : o) === raw);
+          const next = match && typeof match === 'object' ? match.value : raw;
+          if (!await maybeConfirm(next)) { sel.value = prev; return; }
+          const ok = await onChange(key, next, field);
+          if (ok === false) sel.value = prev; else prev = sel.value;
+        });
+        ctl = sel;
+      } else if (type === 'slider' || type === 'range') {
+        const min = c.min ?? 0, max = c.max ?? 100, step = c.step ?? 1, unit = c.unit || '';
+        const out = el('span', {class: 'small num mf-val'}, String(val ?? min) + unit);
+        const range = el('input', {type: 'range', min: String(min), max: String(max), step: String(step), value: String(val ?? min), disabled: isDisabled, 'aria-label': field.label || key});
+        range.addEventListener('input', () => { out.textContent = range.value + unit; });
+        range.addEventListener('change', async () => {
+          const next = Number(range.value);
+          if (!await maybeConfirm(next)) { range.value = String(val ?? min); out.textContent = range.value + unit; return; }
+          await onChange(key, next, field);
+        });
+        ctl = el('div', {class: 'mf-range'}, range, out);
+      } else if (type === 'number' || type === 'int' || type === 'float') {
+        const input = el('input', {
+          type: 'number',
+          value: val == null ? '' : String(val),
+          min: c.min != null ? String(c.min) : null,
+          max: c.max != null ? String(c.max) : null,
+          step: c.step != null ? String(c.step) : (type === 'int' ? '1' : 'any'),
+          disabled: isDisabled,
+          style: 'width:110px',
+          'aria-label': field.label || key,
+        });
+        const commit = async () => {
+          const n = type === 'int' ? parseInt(input.value, 10) : parseFloat(input.value);
+          if (Number.isNaN(n)) { input.value = val == null ? '' : String(val); return; }
+          if ((c.min != null && n < c.min) || (c.max != null && n > c.max)) {
+            toast('Must be between ' + (c.min ?? '−∞') + ' and ' + (c.max ?? '∞'), {tone: 'bad'});
+            input.value = val == null ? '' : String(val);
+            return;
+          }
+          if (!await maybeConfirm(n)) { input.value = val == null ? '' : String(val); return; }
+          const ok = await onChange(key, n, field);
+          if (ok === false) input.value = val == null ? '' : String(val);
+        };
+        input.addEventListener('change', commit);
+        ctl = el('div', {class: 'row', style: 'gap:6px'}, input, c.unit ? el('span', {class: 'tiny mute'}, c.unit) : null);
+      } else if (type === 'secret') {
+        const isSet = !!(field.isSet || val === true);
+        const input = el('input', {
+          type: 'password',
+          placeholder: isSet ? 'Saved on phone (enter new to replace)' : (field.placeholder || 'Enter value'),
+          autocomplete: 'off',
+          disabled: isDisabled,
+          style: 'min-width:190px',
+          'aria-label': field.label || key,
+        });
+        const saveBtn = btn('Set', async () => {
+          const v = input.value;
+          if (!v) { input.focus(); return; }
+          if (!await maybeConfirm(v)) return;
+          const ok = await onChange(key, v, field);
+          if (ok !== false) input.value = '';
+        }, 'ghost');
+        saveBtn.disabled = isDisabled;
+        const clearBtn = isSet ? btn('Clear', async () => {
+          const ok = await confirmAction('settings.clear_secret', {
+            vars: {name: field.label || key},
+            fallback: {title: 'Clear saved credential?', message: 'Removes "' + (field.label || key) + '" from the phone.', confirm: 'Clear', cancel: 'Cancel', danger: true},
+          });
+          if (!ok) return;
+          await onChange(key, null, field);
+        }, 'ghost danger') : null;
+        if (clearBtn) clearBtn.disabled = isDisabled;
+        ctl = el('div', {class: 'mf-secret'},
+          badge(isSet ? 'Set' : 'Not set', isSet ? 'ok' : ''),
+          input, saveBtn, clearBtn);
+      } else if (type === 'action') {
+        const b = btn(field.actionLabel || field.label || 'Run', async () => {
+          if (!await maybeConfirm(true)) return;
+          await onAction(key, field);
+        }, field.danger ? 'danger' : 'ghost');
+        b.disabled = isDisabled;
+        ctl = b;
+      } else if (field.multiline || (field.presets && field.presets.length)) {
+        // Long text (the Jarvis directive): typed or picked from the
+        // presets, then saved, as on the phone.
+        const saved = val == null ? '' : String(val);
+        const area = el('textarea', {
+          rows: '4',
+          maxlength: c.maxLength != null ? String(c.maxLength) : null,
+          placeholder: field.placeholder || '',
+          disabled: isDisabled,
+          'aria-label': field.label || key,
+        });
+        area.value = saved;
+        const chips = (field.presets || []).map(pr => {
+          const chip = el('button', {type: 'button', class: 'chip' + (pr.value === '' ? ' mute' : ''), disabled: isDisabled, onclick: () => { area.value = pr.value; sync(); area.focus(); }}, pr.label);
+          chip.dataset.v = pr.value;
+          return chip;
+        });
+        const saveBtn = btn('Save', async () => {
+          const next = area.value.trim();
+          if (!await maybeConfirm(next)) return;
+          saveBtn.disabled = true;
+          const ok = await onChange(key, next, field);
+          if (ok === false) sync();
+        }, 'primary');
+        const sync = () => {
+          const t = area.value.trim();
+          saveBtn.disabled = isDisabled || t === saved.trim();
+          for (const ch of chips) ch.classList.toggle('on', ch.dataset.v !== '' && ch.dataset.v === t);
+        };
+        area.addEventListener('input', sync);
+        sync();
+        ctl = el('div', {class: 'mf-long'}, area,
+          chips.length ? el('div', {class: 'mf-presets'}, chips) : null,
+          el('div', {class: 'btns'}, saveBtn));
+      } else {
+        const input = el('input', {
+          type: 'text',
+          value: val == null ? '' : String(val),
+          placeholder: field.placeholder || '',
+          maxlength: c.maxLength != null ? String(c.maxLength) : null,
+          disabled: isDisabled,
+          style: 'min-width:180px',
+          'aria-label': field.label || key,
+        });
+        input.addEventListener('change', async () => {
+          const next = input.value;
+          if (c.pattern && !new RegExp(c.pattern).test(next)) {
+            toast(c.patternError || 'Invalid value', {tone: 'bad'});
+            input.value = val == null ? '' : String(val);
+            return;
+          }
+          if (!await maybeConfirm(next)) { input.value = val == null ? '' : String(val); return; }
+          const ok = await onChange(key, next, field);
+          if (ok === false) input.value = val == null ? '' : String(val);
+        });
+        ctl = input;
+      }
+
+      const wide = ctl && ctl.classList && ctl.classList.contains('mf-long');
+      card.append(el('div', {class: 'opt mf-row' + (isPhoneOnly ? ' mf-phone-only' : '') + (wide ? ' mf-wide' : '')}, meta, el('div', {class: 'mf-ctl'}, ctl)));
+    }
+    wrap.append(card);
+  }
+  return wrap;
+}
+''';

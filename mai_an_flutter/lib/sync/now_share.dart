@@ -5,9 +5,11 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
+import '../data/library_repository.dart' show Track;
 import '../player/playback_backend.dart' show Repeat;
 import '../player/player_controller.dart';
 import '../player/queue_entry.dart';
+import 'rpc.dart';
 
 /// What the Mac may see of the player and do with it.
 abstract interface class RemotePlayer implements Listenable {
@@ -15,6 +17,9 @@ abstract interface class RemotePlayer implements Listenable {
   bool get playing;
   bool get shuffle;
   Repeat get repeat;
+  bool get autoplay;
+  String? get autoplayGenre;
+  double get loudnessBoost;
 
   /// Where playback really is (the UI's position isn't ticked in the
   /// background).
@@ -39,17 +44,34 @@ abstract interface class RemotePlayer implements Listenable {
 
   /// The phone's own Repeat button: none → one → all.
   void cycleRepeat();
+
+  /// Turn Auto-Play on or off.
+  void setAutoplay(bool on);
+
+  /// Play [path] and start Auto-Play radio from it. Returns false if missing.
+  Future<bool> startRadio(String path);
 }
 
 /// [RemotePlayer] over the app's [PlayerController].
 class PlayerRemote implements RemotePlayer {
-  PlayerRemote(this.p);
+  PlayerRemote(this.p, {this.lookupTrack});
   final PlayerController p;
+  final Future<Track?> Function(String path)? lookupTrack;
 
   @override
-  void addListener(VoidCallback l) => p.addListener(l);
+  void addListener(VoidCallback l) {
+    p.addListener(l);
+    p.autoplay?.addListener(l);
+    p.loudnessBoost.addListener(l);
+  }
+
   @override
-  void removeListener(VoidCallback l) => p.removeListener(l);
+  void removeListener(VoidCallback l) {
+    p.removeListener(l);
+    p.autoplay?.removeListener(l);
+    p.loudnessBoost.removeListener(l);
+  }
+
   @override
   QueueEntry? get nowPlaying => p.nowPlaying;
   @override
@@ -58,6 +80,12 @@ class PlayerRemote implements RemotePlayer {
   bool get shuffle => p.shuffle;
   @override
   Repeat get repeat => p.repeat;
+  @override
+  bool get autoplay => p.autoplay?.enabled ?? false;
+  @override
+  String? get autoplayGenre => p.autoplay?.currentGenre;
+  @override
+  double get loudnessBoost => p.loudnessBoost.value;
   @override
   Duration get position => p.livePosition;
   @override
@@ -82,6 +110,36 @@ class PlayerRemote implements RemotePlayer {
   void toggleShuffle() => unawaited(p.toggleShuffle());
   @override
   void cycleRepeat() => p.cycleRepeat();
+  @override
+  void setAutoplay(bool on) => p.autoplay?.setMode(on);
+
+  @override
+  Future<bool> startRadio(String path) async {
+    final ap = p.autoplay;
+    if (ap == null || path.isEmpty) return false;
+    final found = await lookupTrack?.call(path);
+    if (found != null) {
+      ap.startRadio(found);
+      return true;
+    }
+    final inQueue = p.queue.entries.where((e) => e.path == path).toList();
+    if (inQueue.isNotEmpty) {
+      final q = inQueue.first;
+      ap.startRadio(
+        Track(
+          id: 0,
+          path: q.path,
+          title: q.title,
+          artist: q.artist,
+          album: q.album,
+          duration: q.duration,
+          format: '',
+        ),
+      );
+      return true;
+    }
+    return false;
+  }
 }
 
 /// Companion v3 step 3: now playing on the Mac. While the live link is up
@@ -170,6 +228,9 @@ class NowShare {
       player.playing,
       player.shuffle,
       player.repeat.name,
+      player.autoplay,
+      player.autoplayGenre ?? '',
+      (player.loudnessBoost * 10).round(),
       player.duration.inSeconds,
       player.art ?? '',
     ].join('|');
@@ -234,6 +295,9 @@ class NowShare {
       'playing': player.playing,
       'shuffle': player.shuffle,
       'repeat': player.repeat.name,
+      'autoplay': player.autoplay,
+      if (player.autoplayGenre != null) 'autoplayGenre': player.autoplayGenre,
+      'loudnessBoost': double.parse(player.loudnessBoost.toStringAsFixed(2)),
       'art': key != null && _artSent.contains(key) ? key : null,
       'can': can,
       'at': _sentAt.millisecondsSinceEpoch,
@@ -264,16 +328,95 @@ class NowShare {
     }
   }
 
-  /// A `cmd` frame from the Mac: applied, and the `ack` to send back.
-  Map<String, Object?> handle(Map<String, Object?> f) {
-    Map<String, Object?> ack(bool ok, [String? error]) => {
-      't': 'ack',
-      'id': f['id'],
-      'ok': ok,
-      'error': ?error,
-    };
-    if (player.nowPlaying == null) return ack(false, 'Nothing is loaded');
-    switch (f['op']) {
+  /// RPC method names owned by [NowShare] (link protocol 2).
+  static const rpcMethodNames = [
+    'player.play',
+    'player.pause',
+    'player.toggle',
+    'player.next',
+    'player.previous',
+    'player.seek',
+    'player.shuffle',
+    'player.repeat',
+    'player.autoplay',
+    'player.start_radio',
+  ];
+
+  /// Register playback RPC methods on [rpc].
+  void registerRpc(RpcRegistry rpc) {
+    RpcMethod m(
+      String name,
+      String op, {
+      String Function(Map<String, Object?> p)? summarize,
+    }) => RpcMethod(
+      name: name,
+      version: 1,
+      mutates: true,
+      summarize: summarize,
+      handler: (p, _) {
+        _apply(op, p);
+        return null;
+      },
+    );
+
+    rpc.registerAll([
+      m('player.play', 'play'),
+      m('player.pause', 'pause'),
+      m('player.toggle', 'toggle'),
+      m('player.next', 'next'),
+      m('player.previous', 'previous'),
+      m('player.seek', 'seek', summarize: (p) => 'ms=${p['ms']}'),
+      m('player.shuffle', 'shuffle', summarize: (p) => 'on=${p['on']}'),
+      m('player.repeat', 'repeat', summarize: (p) => 'mode=${p['mode']}'),
+      RpcMethod(
+        name: 'player.autoplay',
+        version: 1,
+        mutates: true,
+        summarize: (p) => 'on=${p['on']}',
+        handler: (p, _) {
+          final want = p['on'] is bool ? p['on']! as bool : !player.autoplay;
+          player.setAutoplay(want);
+          _soon();
+          return {
+            'autoplay': player.autoplay,
+            if (player.autoplayGenre != null)
+              'autoplayGenre': player.autoplayGenre,
+          };
+        },
+      ),
+      RpcMethod(
+        name: 'player.start_radio',
+        version: 1,
+        mutates: true,
+        summarize: (p) => 'path=${p['path']}',
+        handler: (p, _) async {
+          final path = '${p['path'] ?? player.nowPlaying?.path ?? ''}'.trim();
+          if (path.isEmpty) {
+            throw const RpcException(
+              RpcException.badArgs,
+              'Missing track path for radio',
+            );
+          }
+          final ok = await player.startRadio(path);
+          if (!ok) {
+            throw const RpcException(
+              RpcException.notFound,
+              'Track not found on the phone',
+            );
+          }
+          _soon();
+          return {'ok': true, 'autoplay': player.autoplay, 'path': path};
+        },
+      ),
+    ]);
+  }
+
+  /// Apply a playback operation; throws [RpcException] on failure.
+  void _apply(String op, Map<String, Object?> f) {
+    if (player.nowPlaying == null) {
+      throw const RpcException(RpcException.unavailable, 'Nothing is loaded');
+    }
+    switch (op) {
       case 'play':
         player.play();
       case 'pause':
@@ -286,7 +429,9 @@ class NowShare {
         player.previous();
       case 'seek':
         final ms = f['ms'];
-        if (ms is! num || ms < 0) return ack(false, 'Where to?');
+        if (ms is! num || ms < 0) {
+          throw const RpcException(RpcException.badArgs, 'Where to?');
+        }
         player.seek(Duration(milliseconds: ms.toInt()));
       case 'shuffle':
         // `on` names the state wanted, so a repeat tap is harmless.
@@ -303,10 +448,26 @@ class NowShare {
           }
         }
       default:
-        return ack(false, 'Unknown command ${f['op']}');
+        throw RpcException(RpcException.notFound, 'Unknown command $op');
     }
     // The Mac hears the result at once, not after the debounce.
     _soon();
-    return ack(true);
+  }
+
+  /// A legacy `cmd` frame from a protocol 1 Mac: applied, and the `ack` to
+  /// send back.
+  Map<String, Object?> handle(Map<String, Object?> f) {
+    Map<String, Object?> ack(bool ok, [String? error]) => {
+      't': 'ack',
+      'id': f['id'],
+      'ok': ok,
+      'error': ?error,
+    };
+    try {
+      _apply('${f['op'] ?? ''}', f);
+      return ack(true);
+    } on RpcException catch (e) {
+      return ack(false, e.message);
+    }
   }
 }

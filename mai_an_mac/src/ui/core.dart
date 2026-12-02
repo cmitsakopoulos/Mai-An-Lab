@@ -1,0 +1,353 @@
+/// Core DOM, icon, formatting, menu, and status helpers (`/js/core.js`).
+const uiCoreJs = r'''
+import {app} from '/js/state.js';
+
+export const $ = id => document.getElementById(id);
+export const H = {'x-maian': '1'};
+
+let toastT;
+export function toast(t, {tone = '', duration = 2800} = {}) {
+  const e = $('toast');
+  if (!e) return;
+  e.textContent = t;
+  e.className = 'toast show' + (tone ? ' ' + tone : '');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => e.classList.remove('show'), duration);
+}
+
+export async function post(p, body) {
+  const r = await fetch(p, {method: 'POST', headers: {...H, 'content-type': 'application/json'}, body: JSON.stringify(body || {})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok && j.error) toast(j.error, {tone: 'bad'});
+  return {...j, _ok: r.ok};
+}
+
+export async function get(p) {
+  const r = await fetch(p);
+  return r.json();
+}
+
+export function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c);
+  return e;
+}
+
+const NS = 'http://www.w3.org/2000/svg';
+export function sv(tag, attrs) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  return e;
+}
+
+export const ICON = {
+  note: 'M9 18V5l12-2v13|M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0|M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+  box: 'M21 8 12 3 3 8v8l9 5 9-5z|M3 8l9 5 9-5|M12 13v8',
+  x: 'M6 6l12 12|M18 6 6 18',
+  phone: 'M8 2.5h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2z|M11 18.5h2',
+  battery: 'M3 8h15a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z|M22 11v2',
+  bolt: 'M13 2 4 14h7l-1 8 9-12h-7z',
+  disk: 'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0|M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6|M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+  chip: 'M6 6h12v12H6z|M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4',
+  up: 'M12 19V5|m5 12 7-7 7 7',
+  down: 'M12 5v14|m19 12-7 7-7-7',
+  check: 'M20 6 9 17l-5-5',
+  alert: 'M12 9v4|M12 17h.01|M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
+  info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M12 11v5|M12 8h.01',
+  list: 'M3 6h12|M3 12h12|M3 18h8|M19 15V6l3 1.5|M19 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+  clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M12 7v5l3 2',
+  wave: 'M3 12h3l3-7 4 14 3-7h5',
+  plus: 'M12 5v14|M5 12h14',
+  trash: 'M3 6h18|M8 6V4h8v2|M6 6l1 14h10l1-14',
+  grip: 'M9 6h.01|M15 6h.01|M9 12h.01|M15 12h.01|M9 18h.01|M15 18h.01',
+  send: 'M22 2 11 13|M22 2 15 22l-4-9-9-4z',
+  folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  wrench: 'm15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9|M17.6 6.4 20 4l-2-2-2.4 2.4|m11 7 6 6 3-3-6-6z',
+  arrow: 'M5 12h14|m13 6 6 6-6 6',
+  undo: 'M9 14 4 9l5-5|M4 9h11a5 5 0 0 1 0 10h-3',
+  thermo: 'M14 14.8V4a2 2 0 0 0-4 0v10.8a4 4 0 1 0 4 0z',
+  dot: 'M12 12h.01',
+  more: 'M5 12h.01|M12 12h.01|M19 12h.01',
+  spark: 'M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z|M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z',
+  sort: 'M3 6h11|M3 12h8|M3 18h5|M18 6v14|m15 17 3 3 3-3',
+  copy: 'M9 9h11v11H9z|M5 15H4V4h11v1',
+  refresh: 'M21 12a9 9 0 1 1-2.6-6.4|M21 3v6h-6',
+  file: 'M14 3H6v18h12V7z|M14 3v4h4',
+  playnext: 'M3 6h13|M3 12h8|M3 18h8|M15 13.5v7l6-3.5z',
+  queue: 'M3 6h13|M3 12h13|M3 18h8|M18 15v6|M15 18h6',
+  shuffle: 'M16 3h5v5|M4 20 21 3|M21 16v5h-5|M15 15l6 6|M4 4l5 5',
+  play: 'M7 4.5v15l12.5-7.5z',
+  repeat: 'm17 2 4 4-4 4|M3 11v-1a4 4 0 0 1 4-4h14|m7 22-4-4 4-4|M21 13v1a4 4 0 0 1-4 4H3',
+  addpl: 'M3 6h12|M3 12h8|M3 18h8|M18 12v8|M14 16h8',
+  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z|m20 20-4-4',
+  user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z|M4 21a8 8 0 0 1 16 0',
+  disc: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
+  lock: 'M5 11h14v10H5z|M8 11V7a4 4 0 0 1 8 0v4',
+  sliders: 'M4 21v-7|M4 10V3|M12 21v-9|M12 8V3|M20 21v-5|M20 12V3|M1 14h6|M9 8h6|M17 16h6',
+};
+
+export function icon(name) {
+  const s = sv('svg', {viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round'});
+  for (const d of (ICON[name] || ICON.dot).split('|')) s.append(sv('path', {d}));
+  return s;
+}
+
+// ── formatting ──
+export const size = n => n == null ? '—' : n >= 1e12 ? (n / 1e12).toFixed(2) + ' TB' : n >= 1e9 ? (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' kB';
+export const compact = n => n == null ? '—' : n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K' : n.toLocaleString();
+export function ago(s) {
+  if (s == null) return '';
+  if (s < 10) return 'just now';
+  if (s < 90) return s + ' s ago';
+  if (s < 5400) return Math.round(s / 60) + ' min ago';
+  if (s < 129600) return Math.round(s / 3600) + ' h ago';
+  return Math.round(s / 86400) + ' d ago';
+}
+export const since = t => Math.max(0, Math.round((Date.now() - t) / 1000));
+export const agoMs = t => ago(since(t));
+export function dur(sec) {
+  sec = Math.round(sec || 0);
+  if (sec < 60) return sec + ' s';
+  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  return h ? h + ' h' + (m ? ' ' + m + ' min' : '') : m + ' min';
+}
+export const clock = ms => { const t = Math.max(0, Math.round(ms / 1000)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+export const mmss = s => Math.floor(s / 60) + ':' + String(Math.round(s) % 60).padStart(2, '0');
+export const when = t => new Date(t).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+export const day = t => new Date(t).toLocaleDateString([], {month: 'short', day: 'numeric'});
+export const hhmm = t => Date.now() - t < 20 * 3600e3 ? new Date(t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : when(t);
+export const qLabel = q => ({original: 'Original', aac_256k: 'AAC 256', aac_vbr_max: 'AAC best', aac_320k: 'AAC 320', aac_192k: 'AAC 192'}[q] || q);
+export const ver = v => v ? v.replace('+', ' (') + ')' : '';
+export const nTracks = n => n.toLocaleString() + ' track' + (n === 1 ? '' : 's');
+export const pctOf = (a, b) => b ? Math.max(0, Math.min(100, a / b * 100)) : 0;
+export const saveLater = (fn, ms) => { let t; return v => { clearTimeout(t); t = setTimeout(() => fn(v), ms); }; };
+
+export function sw(id, v) { const e = $(id); if (document.activeElement !== e) e.checked = !!v; }
+export function fill(id, ...kids) { $(id).replaceChildren(...kids.flat().filter(k => k != null && k !== false)); }
+export function meter(parts, cls) {
+  const m = el('div', {class: 'meter' + (cls ? ' ' + cls : '')});
+  for (const [w, c] of parts) { const i = el('i', {class: c || ''}); i.style.width = w + '%'; m.append(i); }
+  return m;
+}
+export function badge(text, cls) { return el('span', {class: 'badge' + (cls ? ' ' + cls : '')}, text); }
+export function empty(ic, title, text) { return el('div', {class: 'empty'}, ic ? icon(ic) : null, el('b', {}, title), text); }
+export function notice(cls, ic, body, ...actions) { return el('div', {class: 'notice ' + cls}, icon(ic), el('div', {class: 'grow'}, body), actions.length ? el('div', {class: 'btns'}, ...actions) : null); }
+export function item(thumbCls, ic, title, sub, ...end) {
+  return el('div', {class: 'item'}, el('div', {class: 'thumb ' + (thumbCls || '')}, icon(ic)),
+    el('div', {class: 't'}, el('b', {}, title), sub ? el('small', {}, sub) : null),
+    end.length ? el('div', {class: 'end'}, ...end) : null);
+}
+export function btn(text, onclick, cls, ic) { return el('button', {class: cls || '', onclick}, ic ? icon(ic) : null, text); }
+export function go(page) { location.hash = '#' + page; }
+export function swatch(c) { const e = el('span', {class: 'sw'}); e.style.background = c || '#FF9F0A'; return e; }
+export const SWATCHES = ['#FF9F0A', '#FF453A', '#FF375F', '#BF5AF2', '#5E5CE6', '#0A84FF', '#40C8E0', '#30D158', '#FFD60A', '#AC8E68'];
+
+export async function copyText(t, msg) {
+  try { await navigator.clipboard.writeText(t); }
+  catch (_) { const a = el('textarea', {}); a.value = t; document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); }
+  toast(msg || 'Copied');
+}
+
+export function qrPair(s) {
+  const r = s.remote;
+  if (!r || !r.available) return null;
+  const p = r.pairing;
+  if (!p) return el('div', {class: 'btns', style: 'margin-top:10px'}, btn('Pair with QR code', () => post('/api/remote/pair'), 'ghost', 'phone'));
+  const box = el('div', {class: 'qrbox'}); box.innerHTML = p.svg;
+  const min = Math.max(1, Math.ceil((p.expires_at - Date.now()) / 60000));
+  return el('div', {class: 'qrpair'}, box, el('div', {class: 'grow'},
+    el('div', {class: 't'}, 'Scan with the phone'),
+    el('div', {class: 'small mute'}, 'On the phone: Settings → Companion & Sync → Scan QR code. It works from anywhere, no Wi-Fi needed. The code pairs one phone and expires in ' + min + ' min.'),
+    el('div', {class: 'btns', style: 'margin-top:10px'}, btn('Cancel', () => post('/api/remote/pair/cancel'), 'ghost'))));
+}
+
+// ── ⋯ menus & searchable pickers ──
+let menuOpen = null;
+export function getMenuOpen() { return menuOpen; }
+
+export function closeMenu(refocus) {
+  const m = menuOpen; if (!m) return;
+  menuOpen = null; m.pop.remove(); m.anchor.setAttribute('aria-expanded', 'false');
+  if (refocus && m.anchor.isConnected) m.anchor.focus();
+}
+
+export function showPop(pop, anchor, form) {
+  document.body.append(pop);
+  const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight, m = 8;
+  const left = Math.max(m, Math.min(r.right - w, innerWidth - w - m));
+  const below = r.bottom + 4 + h <= innerHeight - m;
+  const top = below ? r.bottom + 4 : Math.max(m, r.top - h - 4);
+  pop.style.left = left + 'px'; pop.style.top = top + 'px';
+  pop.style.transformOrigin = (below ? 'top ' : 'bottom ') + (left + w / 2 < r.left + r.width / 2 ? 'left' : 'right');
+  anchor.setAttribute('aria-expanded', 'true');
+  menuOpen = {pop, anchor, form: !!form};
+}
+
+export function openMenu(anchor, items) {
+  closeMenu();
+  const pop = el('div', {class: 'menu-pop', role: 'menu'});
+  for (const it of (typeof items === 'function' ? items(anchor) : items)) {
+    if (!it) continue;
+    if (it === '-') { if (pop.lastChild && !pop.lastChild.classList.contains('sep')) pop.append(el('div', {class: 'sep', role: 'separator'})); continue; }
+    if (it.note) { pop.append(el('div', {class: 'note'}, it.note)); continue; }
+    pop.append(el('button', {class: 'mi' + (it.danger ? ' danger' : ''), role: 'menuitem', disabled: !!it.disabled, onclick: () => { closeMenu(true); it.run(); }},
+      it.icon ? icon(it.icon) : el('i'), el('span', {}, it.label)));
+  }
+  if (pop.lastChild && pop.lastChild.classList.contains('sep')) pop.lastChild.remove();
+  showPop(pop, anchor);
+  const first = pop.querySelector('.mi:not(:disabled)'); if (first) first.focus();
+}
+
+export function openPicker(anchor, opts) {
+  closeMenu();
+  const pop = el('div', {class: 'menu-pop picker', role: 'listbox'});
+  const input = el('input', {type: 'search', placeholder: opts.placeholder || 'Filter', 'aria-label': opts.placeholder || 'Filter'});
+  const list = el('div', {class: 'scroll'});
+  const row = it => el('button', {class: 'mi' + (it.on ? ' on' : ''), role: 'option', disabled: !!it.disabled, title: it.title || null, onclick: () => { closeMenu(true); it.run(); }},
+    it.swatch ? swatch(it.swatch) : it.icon ? icon(it.icon) : el('i'), el('span', {class: 'grow ell'}, it.label), it.sub != null ? el('small', {}, String(it.sub)) : null);
+  const MAX = 250;
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    const hits = q ? opts.items.filter(it => (it.label + ' ' + (it.find || '')).toLowerCase().includes(q)) : opts.items;
+    const kids = [];
+    if (!q) for (const it of opts.top || []) kids.push(row(it));
+    if (!q && opts.top && opts.top.length && hits.length) kids.push(el('div', {class: 'sep'}));
+    for (const it of hits.slice(0, MAX)) kids.push(row(it));
+    if (hits.length > MAX) kids.push(el('div', {class: 'note'}, (hits.length - MAX).toLocaleString() + ' more: type to narrow it down'));
+    if (!hits.length) kids.push(q && opts.create ? row(opts.create(input.value.trim())) : el('div', {class: 'note'}, opts.empty || 'Nothing matches'));
+    list.replaceChildren(...kids);
+  };
+  input.addEventListener('input', draw);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const f = list.querySelector('.mi:not(:disabled)'); if (f) f.click(); } });
+  pop.append(input, list);
+  if (opts.foot && opts.foot.length) pop.append(el('div', {class: 'sep'}), ...opts.foot.map(row));
+  draw();
+  showPop(pop, anchor, true);
+  input.focus();
+  const on = list.querySelector('.mi.on'); if (on) on.scrollIntoView({block: 'nearest'});
+}
+
+export function more(items, label) {
+  const b = el('button', {class: 'ghost icon more', type: 'button', title: label || 'More', 'aria-label': label || 'More', 'aria-haspopup': 'menu', 'aria-expanded': 'false'}, icon('more'));
+  b.addEventListener('click', e => { e.stopPropagation(); if (menuOpen && menuOpen.anchor === b) closeMenu(); else openMenu(b, items); });
+  return b;
+}
+
+export function popper(b, open) {
+  b.addEventListener('click', e => { e.stopPropagation(); if (menuOpen && menuOpen.anchor === b) closeMenu(); else open(b); });
+  return b;
+}
+
+document.addEventListener('pointerdown', e => { if (menuOpen && !menuOpen.pop.contains(e.target) && !menuOpen.anchor.contains(e.target)) closeMenu(); }, true);
+document.addEventListener('keydown', e => {
+  if (!menuOpen) return;
+  if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeMenu(true); return; }
+  if (e.key === 'Tab') { if (!menuOpen.form) closeMenu(); return; }
+  if (e.target.tagName === 'INPUT' && (e.key === 'Home' || e.key === 'End')) return;
+  const all = [...menuOpen.pop.querySelectorAll('.mi:not(:disabled)')]; if (!all.length) return;
+  const i = all.indexOf(document.activeElement);
+  const to = {ArrowDown: (i + 1) % all.length, ArrowUp: (i - 1 + all.length) % all.length, Home: 0, End: all.length - 1}[e.key];
+  if (to != null) { e.preventDefault(); e.stopImmediatePropagation(); all[to].focus(); }
+}, true);
+window.addEventListener('resize', () => closeMenu());
+window.addEventListener('scroll', e => { if (menuOpen && !menuOpen.pop.contains(e.target)) closeMenu(); }, true);
+
+// ── shared derived state helpers ──
+export function liveClient(s) {
+  const c = s.clients.find(c => c.ago < 45) || null;
+  return !c || (s.away && c.link_ok !== false) ? null : c;
+}
+export function viaOf(c) {
+  if (c.ip === 'remote') { const r = app.S && app.S.remote; return 'Remote · ' + (r && r.path ? r.path : 'connecting'); }
+  return (c.ip === '127.0.0.1' || c.ip === '::1') ? 'USB cable' : 'Wi-Fi · ' + c.ip;
+}
+export function relayTrouble(s) { const r = s.remote, c = r && r.relay_check; return r && r.phone && c && c.ok === false ? c : null; }
+export function waitingFor(s) {
+  const out = [], n = s.pending.length, e = s.library.pending;
+  if (n) { const b = s.pending.reduce((a, t) => a + (t.size || 0), 0); out.push(n + (n === 1 ? ' track' : ' tracks') + (b ? ' (' + size(b) + ')' : '')); }
+  if (e) out.push(e + (e === 1 ? ' playlist edit' : ' playlist edits'));
+  const u = s.update.current, st = s.update.phone && s.update.phone.state, c = s.clients[0];
+  if (u && st !== 'installed' && !(c && c.app_version === u.version_name + '+' + u.version_code)) out.push('Mai An ' + u.version_name);
+  return out;
+}
+export function awaySince(a) { return (a.code === 'lost' ? 'Last heard from at ' : 'Since ') + hhmm(a.at) + (a.via === 'remote' ? ', away from home' : ''); }
+export function awayInfo(s) {
+  const a = s.away, rt = relayTrouble(s), w = waitingFor(s);
+  if (!a && !rt && !w.length) return null;
+  return [
+    a ? el('div', {class: 'lede'}, el('b', {}, a.title + '.'), a.detail ? ' ' + a.detail : '') : el('div', {class: 'lede'}, 'Open Mai An on the phone with Companion Sync on: it finds this Mac by itself.'),
+    a ? el('div', {class: 'small mute'}, awaySince(a)) : null,
+    rt ? notice('warn', 'alert', rt.url ? 'The relay at ' + rt.url + ' doesn\'t answer, so the phone can\'t reach this Mac from away. Wi-Fi at home and the cable still work.' : rt.error) : null,
+    w.length ? el('div', {class: 'small', style: 'margin-top:8px'}, el('b', {}, 'Waiting for the phone: '), w.join(' · ')) : null,
+  ];
+}
+export const H_ = () => (app.S && app.S.health && app.S.health.latest) || null;
+export const linked = s => !!(app.live && s.live && s.live.up && (s.live.devices || []).includes(app.live.name));
+
+export function healthWarnings(s) {
+  const h = s.health.latest, out = [];
+  if (!h) return out;
+  const b = h.battery || {}, st = h.storage || {};
+  if (st.total && st.free / st.total < 0.08) out.push(['bad', 'disk', 'The phone is almost full', size(st.free) + ' free of ' + size(st.total)]);
+  if (b.level != null && b.level < 15 && !b.charging) out.push(['warn', 'battery', 'The phone\'s battery is low', b.level + '% and not charging']);
+  if (b.temp != null && b.temp >= 42) out.push(['warn', 'thermo', 'The phone is running hot', 'Battery at ' + b.temp.toFixed(1) + ' °C']);
+  return out;
+}
+
+export function progressItem(cls, ic, title, sub, pct, indet, ...end) {
+  const b = el('div', {class: 'bar blue' + (indet ? ' indet' : ''), style: 'margin-top:6px'}, el('i', {}));
+  if (!indet) b.firstChild.style.width = pct + '%';
+  const tail = end.flat().filter(Boolean);
+  return el('div', {class: 'item'}, el('div', {class: 'thumb ' + cls}, icon(ic)),
+    el('div', {class: 't'}, el('b', {}, title), el('small', {}, sub), b),
+    tail.length ? el('div', {class: 'end'}, tail) : null);
+}
+
+export function movingItems(s) {
+  const out = [];
+  const b = s.build;
+  if (b.phase === 'running' || b.phase === 'publishing') out.push(progressItem('warn', 'wrench', 'Building Mai An', b.phase === 'publishing' ? 'Offering to the phone…' : 'Building ' + clock(Date.now() - b.started_at), b.last_ms ? Math.min(95, (Date.now() - b.started_at) / b.last_ms * 100) : 0, !b.last_ms || b.phase === 'publishing'));
+  const o = s.offload;
+  if (o.active) out.push(progressItem('warn', 'wave', 'Analysing for the phone', o.done + ' of ' + o.total + ' tracks' + (o.rate ? ' · ' + o.rate.toFixed(1) + '/s' : ''), pctOf(o.done, o.total)));
+  if (s.prep) out.push(progressItem('out', 'note', 'Preparing tracks for the phone', s.prep.done + ' of ' + s.prep.total + (s.prep.title ? ' · ' + s.prep.title : ''), pctOf(s.prep.done, s.prep.total)));
+  if (s.incoming) { const i = s.incoming; out.push(progressItem('in', 'down', 'Receiving ' + i.name, 'From ' + i.from + ' · ' + size(i.bytes) + (i.total ? ' of ' + size(i.total) : ''), i.total ? pctOf(i.bytes, i.total) : 0, !i.total)); }
+  for (const t of s.pending) {
+    const p = s.streaming[t.id];
+    if (p && !p.done) out.push(progressItem('out', 'up', t.title, 'The phone is downloading · ' + size(p.sent) + ' of ' + size(p.total), pctOf(p.sent, p.total)));
+  }
+  for (const [served, name] of [[s.update.served, 'Mai An'], [s.engine_update.served, 'the Soulseek engine']]) {
+    if (served && !served.done && !served.error) out.push(progressItem('ok', 'down', 'The phone is downloading ' + name, size(served.sent) + ' of ' + size(served.total), pctOf(served.sent, served.total)));
+  }
+  return out;
+}
+
+export function usbStatus(s) {
+  const u = s.services.usb_link || {};
+  if (!s.services.phone) return ['', 'Needs the phone connection'];
+  if (!s.services.usb) return ['', 'Off: plugging the phone in only charges it'];
+  switch (u.state) {
+    case 'live': return ['on', 'Connected: ' + (u.phone || 'phone')];
+    case 'waiting': case 'switching': return ['busy', u.detail];
+    case 'nolib': case 'error': case 'noaoa': return ['', u.detail];
+    default: return ['on', 'Ready: plug the phone in'];
+  }
+}
+
+export const SVCS = [
+  ['phone', 'Phone connection', 'Lets the phone pair, sync, offload and fetch updates.', s => s.services.listening ? ['on', 'Listening on port ' + s.port] : ['', 'Off: the phone can\'t reach this Mac']],
+  ['beacon', 'Discovery', 'Announces this Mac on the network every 2 s so the phone finds it.', s => !s.services.phone ? ['', 'Needs the phone connection'] : s.services.beacon_live ? ['on', 'Announcing'] : ['', 'Off: a phone that paired before still connects']],
+  ['usb', 'USB cable', 'Connects a phone plugged into this Mac: no Wi-Fi, no pairing, no USB debugging (Android accessory mode, as wired Android Auto).', usbStatus],
+  ['offload', 'Analysis for the phone', 'Analyses tracks the phone offloads (ffmpeg).', s => s.services.offload ? (s.offload.active ? ['busy', 'Analysing now'] : ['on', 'Ready']) : ['', 'Off: the phone analyses on its own']],
+  ['gentle', 'Low-power analysis', 'One track at a time instead of one per core: slower, cooler, quieter.', s => [s.services.gentle ? 'on' : '', 'Uses ' + s.services.workers + (s.services.workers === 1 ? ' core' : ' cores')]],
+  ['awake', 'Keep the Mac awake during jobs', 'Stops sleep while tracks are analysed or sent.', s => s.services.awake_now ? ['busy', 'Holding the Mac awake now'] : [s.services.awake ? 'on' : '', s.services.awake ? 'Only while a job runs' : 'Off: the Mac may sleep mid-job']],
+  ['watch', 'Watch for new builds', 'Checks the build folders every 4 s and offers each new APK.', s => !s.update.watch_dir ? ['', 'No folder chosen'] : [s.services.watch ? 'on' : '', s.services.watch ? 'Watching' : 'Off']],
+  ['stop_gradle', 'Stop Gradle after builds', 'Frees 1–2 GB of memory after each build; the next one starts a little slower.', s => [s.services.stop_gradle ? 'on' : '', s.services.stop_gradle ? 'Stops after each build' : 'Gradle stays running']],
+];
+''';

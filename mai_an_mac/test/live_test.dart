@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../src/home.dart';
+import '../src/live_link.dart';
 import '../src/phone_away.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
@@ -110,7 +111,7 @@ void main() {
       }
     }
 
-    expect((await ping(token))['live'], 1);
+    expect((await ping(token))['live'], LiveLink.version);
     expect((await ping()).containsKey('live'), isFalse);
   });
 
@@ -143,7 +144,7 @@ void main() {
   test('hello, then the page sees the link up', () async {
     final token = await pair();
     final p = await Phone.connect(token);
-    expect(await p.next(), {'t': 'hello', 'v': 1});
+    expect(await p.next(), {'t': 'hello', 'v': LiveLink.version});
     final live = (await srv.snapshot())['live'] as Map;
     expect(live['up'], isTrue);
     expect(live['devices'], ['Pixel 8']);

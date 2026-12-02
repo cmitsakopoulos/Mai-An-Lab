@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../analysis/library_analysis.dart';
@@ -14,15 +13,17 @@ import '../library/browse_controller.dart';
 import '../library/browse_view.dart';
 import '../library/library_dialogs.dart';
 import '../library/track_query.dart';
-import '../player/queue_store.dart';
+import '../player/queue_store.dart' show Prefs;
 import '../scan/library_folder.dart';
 import '../soulseek/soulseek_legal.dart';
 import '../data/state_export.dart' show defaultBundleDir;
+import '../sync/remote_confirms.dart';
 import '../sync/state_bundles.dart' show kSnapshotName;
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'accent_picker.dart';
 import 'folder_browser.dart';
+import 'maintenance_jobs.dart';
 import 'settings_kit.dart';
 import 'settings_page.dart';
 
@@ -1107,67 +1108,28 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
   /// A maintenance job, or a PCA recompute, is running.
   bool _busy = false, _pcaBusy = false;
 
-  /// main.py `open_maintenance_confirmation` / `open_wipe_confirmation`.
-  Future<void> _confirmThen(
-    String title,
-    String message,
-    String button,
-    Future<String> Function() action,
-  ) async {
+  late final MaintenanceJobs _jobs = MaintenanceJobs(
+    dataDir: d.dataDir,
+    library: d.library,
+    player: d.player,
+  );
+
+  /// main.py `open_maintenance_confirmation` / `open_wipe_confirmation`;
+  /// the texts are the ones the Mac shows ([kRemoteConfirms]).
+  Future<void> _confirmThen(String kind) async {
+    final spec = kRemoteConfirms['maintenance.$kind']!;
     final ok = await confirmDelete(
       context,
-      title: title,
-      message: message,
-      confirmLabel: button,
+      title: '${spec['title']}',
+      message: '${spec['message']}',
+      confirmLabel: '${spec['confirm']}',
     );
     if (!ok || !mounted) return;
     setState(() => _busy = true);
-    final text = await action();
+    final r = await _jobs.run(kind);
     if (!mounted) return;
     setState(() => _busy = false);
-    showSettingsSnack(context, text);
-  }
-
-  /// The queue goes with the index (main.py: `audio_engine.clear_queue()`
-  /// and the queue files).
-  Future<void> _clearQueue() async {
-    final player = d.player.value;
-    if (player != null) {
-      player.stop();
-      player.clearQueue();
-      await player.settled;
-    }
-    final store = QueueStore(d.dataDir);
-    for (final p in [
-      store.queueStatePath,
-      store.positionPath,
-      for (final n in ['regular', 'shuffle', 'similar'])
-        store.partitionPath('queue_$n.json'),
-    ]) {
-      try {
-        await File(p).delete();
-      } on FileSystemException {
-        // Not there.
-      }
-    }
-  }
-
-  Future<String> _run(
-    Future<void> Function() job, {
-    required String ok,
-    required String failed,
-    bool clearsQueue = false,
-  }) async {
-    final repo = d.library.repository;
-    if (repo == null) return '$failed: the library is not open';
-    try {
-      await job();
-      if (clearsQueue) await _clearQueue();
-      await d.library.reload();
-      return ok;
-    } catch (e) {
-      return '$failed: $e';
-    }
+    showSettingsSnack(context, r.text);
   }
 
   /// `_do_recompute_pca`: `build_acoustic_edges` alone.
@@ -1272,22 +1234,7 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
                 title: 'Library Index',
                 subtitle: 'Clear indexed music, playlists and metadata',
                 destructive: true,
-                onTap: when(
-                  () => _confirmThen(
-                    'Clear Library Index?',
-                    'This will clear all indexed music, playlists, and '
-                        'metadata from the local database, leaving '
-                        'configuration, history, and play counts intact.'
-                        '\n\nYour actual music files will NOT be touched.',
-                    'Clear Index',
-                    () => _run(
-                      repo!.clearLibraryIndex,
-                      ok: 'Library index cleared successfully.',
-                      failed: 'Failed to clear library index',
-                      clearsQueue: true,
-                    ),
-                  ),
-                ),
+                onTap: when(() => _confirmThen('library_index')),
               ),
             ),
             SettingsAnchor(
@@ -1297,21 +1244,7 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
                 title: 'DSP Features',
                 subtitle: 'Purge acoustic features and the PCA space',
                 destructive: true,
-                onTap: when(
-                  () => _confirmThen(
-                    'Clear DSP Features?',
-                    'This will purge all extracted acoustic DSP features '
-                        'and PCA space definitions, forcing a full '
-                        'recalculation/re-scan on your next sweep.\n\n'
-                        'Your library index will remain intact.',
-                    'Clear DSP',
-                    () => _run(
-                      repo!.clearDspFeatures,
-                      ok: 'Acoustic DSP features cleared successfully.',
-                      failed: 'Failed to clear DSP features',
-                    ),
-                  ),
-                ),
+                onTap: when(() => _confirmThen('dsp_features')),
               ),
             ),
             SettingsAnchor(
@@ -1324,21 +1257,7 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
                 title: 'Wipe DB',
                 subtitle: 'Clear the search index and all metadata',
                 destructive: true,
-                onTap: when(
-                  () => _confirmThen(
-                    'Wipe Library Database?',
-                    'This will clear the search index and all metadata '
-                        'from the database. \n\nIMPORTANT: Your local music '
-                        'files will NOT be touched or deleted.',
-                    'Wipe Database',
-                    () => _run(
-                      repo!.wipeDatabase,
-                      ok: 'Library database wiped successfully.',
-                      failed: 'Wipe failed',
-                      clearsQueue: true,
-                    ),
-                  ),
-                ),
+                onTap: when(() => _confirmThen('wipe_db')),
               ),
             ),
             if (_busy)
@@ -1428,45 +1347,11 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
     super.dispose();
   }
 
-  /// main.py `clear_album_artwork_cache`: Flet's `temp/` (all but
-  /// `.nomedia`), and the artwork cache the Kotlin resolver keeps
-  /// (`cacheDir/np_art`), which the port uses instead.
-  Future<String> _clearAlbumCache() async {
-    try {
-      final temp = Directory('${d.dataDir}${Platform.pathSeparator}temp');
-      if (await temp.exists()) {
-        await for (final e in temp.list()) {
-          if (e.uri.pathSegments.where((s) => s.isNotEmpty).last ==
-              '.nomedia') {
-            continue;
-          }
-          try {
-            await e.delete(recursive: true);
-          } on FileSystemException {
-            // Python skips what it can't remove.
-          }
-        }
-      }
-      if (Platform.isAndroid) {
-        final art = Directory('${(await getTemporaryDirectory()).path}/np_art');
-        if (await art.exists()) await art.delete(recursive: true);
-      }
-      return 'Album artwork cache cleared.';
-    } catch (e) {
-      return 'Failed to clear album cache: $e';
-    }
-  }
-
-  /// main.py `clear_preview_cache`.
-  Future<String> _clearPreviewCache() async {
-    try {
-      final dir = Directory('${d.dataDir}${Platform.pathSeparator}previews');
-      if (await dir.exists()) await dir.delete(recursive: true);
-      return 'Preview cache cleared.';
-    } catch (e) {
-      return 'Could not clear cache: $e';
-    }
-  }
+  late final MaintenanceJobs _jobs = MaintenanceJobs(
+    dataDir: d.dataDir,
+    library: d.library,
+    player: d.player,
+  );
 
   /// `_on_export_state_click`: on Android the bundle browser picks the
   /// folder; elsewhere ~/Downloads (Flet's fallback when no folder is
@@ -1556,9 +1441,9 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
     }
   }
 
-  Future<void> _snackOf(Future<String> Function() job) async {
-    final text = await job();
-    if (mounted) showSettingsSnack(context, text);
+  Future<void> _snackOf(Future<MaintenanceResult> Function() job) async {
+    final r = await job();
+    if (mounted) showSettingsSnack(context, r.text);
   }
 
   /// `_save_config`: the text as typed.
@@ -1614,7 +1499,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
                   Icons.image_rounded,
                   color: context.palette.album,
                 ),
-                onTap: () => _snackOf(_clearAlbumCache),
+                onTap: () => _snackOf(_jobs.clearAlbumCache),
               ),
               SettingsTile.action(
                 title: 'Clear Preview Cache',
@@ -1622,7 +1507,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
                   Icons.music_note_rounded,
                   color: context.palette.track,
                 ),
-                onTap: () => _snackOf(_clearPreviewCache),
+                onTap: () => _snackOf(_jobs.clearPreviewCache),
               ),
             ],
           ),

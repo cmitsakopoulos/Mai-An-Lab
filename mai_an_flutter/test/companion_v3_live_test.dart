@@ -16,6 +16,7 @@ import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/sync/live_link.dart';
 import 'package:mai_an_lab/sync/now_share.dart';
 import 'package:mai_an_lab/sync/queue_share.dart';
+import 'package:mai_an_lab/sync/rpc.dart';
 import 'package:mai_an_lab/player/play_queue.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 
@@ -89,6 +90,16 @@ class _Player extends ChangeNotifier implements RemotePlayer {
   void seek(Duration to) {}
   @override
   void toggleShuffle() {}
+  @override
+  bool get autoplay => false;
+  @override
+  String? get autoplayGenre => null;
+  @override
+  double get loudnessBoost => 0.0;
+  @override
+  void setAutoplay(bool on) {}
+  @override
+  Future<bool> startRadio(String path) async => true;
   @override
   void cycleRepeat() {}
 }
@@ -622,6 +633,78 @@ void main() {
       skip: canRun ? false : 'needs ../mai_an_mac',
       timeout: const Timeout(Duration(minutes: 3)),
     );
+
+    test(
+      'B1: RPC calls, capabilities, audit log and blob handles round-trip with the real Mac',
+      () async {
+        final token = await CompanionClient(
+          '127.0.0.1',
+          port: port,
+          deviceName: 'Pixel 8',
+        ).pair('4821');
+        final host = _Host()
+          ..prefs['companion_sync_enabled'] = true
+          ..prefs['companion_paired_token'] = token;
+        final m = host.manager = CompanionSyncManager(
+          host,
+          listenerFactory: (f) => FakeListener(f, []),
+          deviceName: () async => 'Pixel 8',
+          usbPort: port,
+          liveBackoff: _fast,
+        );
+        m.rpc.register(
+          RpcMethod(
+            name: 'demo.write',
+            mutates: true,
+            summarize: (p) => 'v=${p['v']}',
+            handler: (p, _) => {'echo': p['v']},
+          ),
+        );
+        await m.start();
+        await _until(() => m.isLive, reason: 'no live link:\n$out');
+
+        // Mac snapshot advertises phone's RPC methods.
+        Map<Object?, Object?>? can;
+        for (var i = 0; i < 60; i++) {
+          final live = (await _state(uiPort))['live'] as Map<Object?, Object?>;
+          can = live['can'] as Map<Object?, Object?>?;
+          if (can != null && can['demo.write'] == 1) break;
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(can?['demo.write'], 1);
+
+        // UI calls RPC method on the real phone manager.
+        final res = await _postJson(uiPort, '/api/rpc/call', {
+          'method': 'demo.write',
+          'params': {'v': 'hello'},
+        });
+        expect(res, {'ok': true, 'data': {'echo': 'hello'}});
+
+        // Audit log recorded the mutating call and exposes it via audit.list.
+        final audit = await _postJson(uiPort, '/api/rpc/call', {
+          'method': 'audit.list',
+          'params': {'limit': 5},
+        });
+        final entries = ((audit['data'] as Map)['entries'] as List);
+        expect(entries.length, 1);
+        expect((entries.single as Map)['m'], 'demo.write');
+        expect((entries.single as Map)['summary'], 'v=hello');
+
+        // Blob handle round-trip over REST.
+        final up = await m.client!.uploadRpcBlob(
+          utf8.encode('big payload'),
+          contentType: 'text/plain',
+        );
+        final handle = up['handle'] as String;
+        final got = await m.client!.downloadRpcBlob(handle);
+        expect(utf8.decode(got), 'big payload');
+
+        await m.stop();
+        m.dispose();
+      },
+      skip: canRun ? false : 'needs ../mai_an_mac',
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
   });
 }
 
@@ -650,6 +733,14 @@ Future<Map<String, Object?>> _state(int uiPort) async {
 }
 
 Future<void> _post(int uiPort, String path, Map<String, Object?> body) async {
+  await _postJson(uiPort, path, body);
+}
+
+Future<Map<String, Object?>> _postJson(
+  int uiPort,
+  String path,
+  Map<String, Object?> body,
+) async {
   final http = HttpClient();
   try {
     final req = await http.postUrl(Uri.parse('http://127.0.0.1:$uiPort$path'));
@@ -657,7 +748,9 @@ Future<void> _post(int uiPort, String path, Map<String, Object?> body) async {
     req.headers.contentType = ContentType.json;
     req.write(jsonEncode(body));
     final r = await req.close();
-    expect(r.statusCode, 200, reason: await utf8.decodeStream(r));
+    final text = await utf8.decodeStream(r);
+    expect(r.statusCode, 200, reason: text);
+    return jsonDecode(text) as Map<String, Object?>;
   } finally {
     http.close();
   }

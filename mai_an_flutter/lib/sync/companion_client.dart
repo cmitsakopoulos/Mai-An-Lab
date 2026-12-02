@@ -655,6 +655,60 @@ class CompanionClient {
     _check(r, 'Playlist edits');
   }
 
+  /// Link protocol 2: upload a large RPC payload to the Mac and receive its
+  /// `{handle, bytes, content_type}` so the WebSocket stays small.
+  Future<Map<String, Object?>> uploadRpcBlob(
+    List<int> bytes, {
+    String contentType = 'application/octet-stream',
+    String? handle,
+  }) async {
+    _gate('/api/v1/rpc/blob');
+    final q = handle == null || handle.isEmpty
+        ? ''
+        : '?handle=${Uri.encodeQueryComponent(handle)}';
+    final http = HttpClient()..connectionTimeout = _transferConnect;
+    try {
+      final req = await http.postUrl(Uri.parse('$baseUrl/api/v1/rpc/blob$q'));
+      headers().forEach(req.headers.set);
+      req.headers.set(HttpHeaders.contentTypeHeader, contentType);
+      req.contentLength = bytes.length;
+      req.add(bytes);
+      final r = await _Reply.read(
+        await req.close().timeout(_transferRead),
+        _transferRead,
+      );
+      _check(r, 'RPC payload upload');
+      return r.json();
+    } finally {
+      http.close(force: true);
+    }
+  }
+
+  /// Link protocol 2: fetch a large RPC payload staged by the Mac by [handle].
+  Future<List<int>> downloadRpcBlob(String handle) async {
+    _gate('/api/v1/rpc/blob');
+    final http = HttpClient()..connectionTimeout = _transferConnect;
+    try {
+      final req = await http.getUrl(
+        Uri.parse(
+          '$baseUrl/api/v1/rpc/blob?handle=${Uri.encodeQueryComponent(handle)}',
+        ),
+      );
+      headers().forEach(req.headers.set);
+      final resp = await req.close().timeout(_transferRead);
+      final buf = BytesBuilder(copy: false);
+      await for (final chunk in resp.timeout(_transferRead)) {
+        buf.add(chunk);
+      }
+      if (resp.statusCode != 200) {
+        _check(_Reply(resp.statusCode, buf.takeBytes()), 'RPC payload download');
+      }
+      return buf.takeBytes();
+    } finally {
+      http.close(force: true);
+    }
+  }
+
   // ── transport ─────────────────────────────────────────────────────────────
 
   /// A JSON (or empty) request. [total] bounds the whole exchange, as an

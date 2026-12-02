@@ -1,0 +1,742 @@
+/// Mini-player & phone play queue drawer module (`/js/player.js`).
+const uiPlayerJs = r'''
+import {app} from '/js/state.js';
+import {
+  $, post, get, el, icon, clock, nTracks, fill, empty, notice, more, popper,
+  getMenuOpen, linked, toast, go, badge, btn,
+} from '/js/core.js';
+import {rpcCall, rpcCan} from '/js/rpc.js';
+import {confirmAction, hasOpenOverlay} from '/js/components.js';
+
+let npBase = 0, npAt = 0, npScrub = false, npWant = null, npArt;
+const npHold = {};
+const REPEAT_NEXT = {none: 'one', one: 'all', all: 'none'};
+const REPEAT_SAYS = {none: 'Repeat is off', one: 'Repeating this track', all: 'Repeating the queue'};
+
+export const canDo = op => !!(app.S && linked(app.S) && (app.S.can || []).includes(op));
+
+export function renderMini(s) {
+  const n = s.now, up = !!(n && s.live && s.live.up);
+  $('mini').hidden = !up;
+  document.body.classList.toggle('has-mini', up);
+  if (!up) { app.NP = null; return; }
+  if (npWant && performance.now() < npWant.until && n.playing !== npWant.playing) n.playing = npWant.playing;
+  else npWant = null;
+  for (const k of ['shuffle', 'repeat', 'autoplay']) {
+    const h = npHold[k];
+    if (h && performance.now() < h.until && n[k] !== h.v) n[k] = h.v; else delete npHold[k];
+  }
+  const was = app.NP && app.NP.path;
+  app.NP = n;
+  if (was !== n.path && document.body.dataset.page === 'library') app.paintNowRow();
+  if (was !== n.path && app.qdOpen && qdMode === 'roadmap') fetchRoadmap();
+  npBase = n.pos + (n.playing ? n.age : 0);
+  npAt = performance.now();
+  $('miniTitle').textContent = n.title || 'Unknown';
+  $('miniTitle').title = n.title || '';
+  $('miniSub').textContent = [n.artist, n.album].filter(Boolean).join(' · ');
+  if (npArt !== n.art) {
+    npArt = n.art;
+    fill('miniArt', n.art ? el('img', {src: '/api/now/art?key=' + encodeURIComponent(n.art), alt: ''}) : icon('note'));
+  }
+  miniPlaying(n.playing);
+  paintToggles(n);
+  const mb = $('miniBoost');
+  if (mb) {
+    const boost = Number(n.loudnessBoost) || 0;
+    mb.hidden = boost <= 0.05;
+    if (!mb.hidden) mb.textContent = '⚡ +' + boost.toFixed(1) + ' dB';
+  }
+  const ma = $('miniAudio');
+  if (ma) ma.hidden = !rpcCan(s, 'dsp.state');
+  $('miniOn').replaceChildren(el('span', {class: 'dot on'}), 'On ' + n.device);
+  $('miniDur').textContent = clock(n.dur);
+  tickMini();
+}
+
+function miniPlaying(on) {
+  $('mini').classList.toggle('paused', !on);
+  $('miniPlayIco').toggleAttribute('hidden', on);
+  $('miniPauseIco').toggleAttribute('hidden', !on);
+  $('miniPlay').title = on ? 'Pause' : 'Play';
+  $('miniPlay').setAttribute('aria-label', on ? 'Pause' : 'Play');
+}
+
+function npPos() {
+  if (!app.NP) return 0;
+  const p = app.NP.playing ? npBase + (performance.now() - npAt) : npBase;
+  return app.NP.dur ? Math.min(p, app.NP.dur) : p;
+}
+
+function tickMini() {
+  if (!app.NP || npScrub) return;
+  const p = npPos(), bar = $('miniBar');
+  $('miniPos').textContent = clock(p);
+  bar.value = app.NP.dur ? Math.round(p / app.NP.dur * 1000) : 0;
+  bar.style.setProperty('--p', bar.value / 10 + '%');
+}
+
+async function nowCmd(op, extra) {
+  const r = await post('/api/now/cmd', {op, ...(extra || {})});
+  if (!r._ok) npWant = null;
+  return r;
+}
+
+function paintToggles(n) {
+  $('miniShuf').hidden = !canDo('shuffle'); $('miniRep').hidden = !canDo('repeat');
+  $('miniShuf').setAttribute('aria-pressed', String(!!n.shuffle));
+  $('miniRep').setAttribute('aria-pressed', String(n.repeat !== 'none'));
+  $('miniRep').dataset.mode = n.repeat;
+  $('miniRep').title = REPEAT_SAYS[n.repeat] + ' · click: ' + REPEAT_SAYS[REPEAT_NEXT[n.repeat]].toLowerCase();
+  const ap = $('miniAutoplay');
+  if (ap) {
+    const canAp = rpcCan(app.S, 'player.autoplay');
+    ap.hidden = !canAp;
+    ap.setAttribute('aria-pressed', String(!!n.autoplay));
+    ap.title = n.autoplay
+      ? 'Auto-Play is on' + (n.autoplayGenre ? ' (' + n.autoplayGenre + ')' : '')
+      : 'Turn on Auto-Play (queue similar tracks automatically)';
+  }
+}
+
+async function setAutoplay(on) {
+  if (!app.NP || !rpcCan(app.S, 'player.autoplay')) return;
+  npHold.autoplay = {v: on, until: performance.now() + 3000};
+  app.NP.autoplay = on;
+  paintToggles(app.NP);
+  if (app.qdOpen) drawNP();
+  try {
+    await rpcCall('player.autoplay', {on}, {timeoutMs: 8000});
+  } catch (e) {
+    delete npHold.autoplay;
+    toast(e.message || 'Could not change Auto-Play', {tone: 'bad'});
+  }
+}
+
+export async function startRadio(path, label) {
+  if (!rpcCan(app.S, 'player.start_radio')) {
+    toast('Connect the phone (live link) to start Radio', {tone: 'bad'});
+    return;
+  }
+  try {
+    await rpcCall('player.start_radio', {path}, {timeoutMs: 10000});
+    toast('Started Radio from ' + (label || 'track'), {tone: 'ok'});
+    if (app.qdOpen && qdMode === 'roadmap') setTimeout(fetchRoadmap, 400);
+  } catch (e) {
+    toast(e.message || 'Could not start Radio', {tone: 'bad'});
+  }
+}
+
+function seekRelative(deltaMs) {
+  if (!app.NP) return;
+  const ms = Math.max(0, Math.min(app.NP.dur || Infinity, npPos() + deltaMs));
+  npBase = ms; npAt = performance.now(); tickMini();
+  nowCmd('seek', {ms: Math.round(ms)});
+}
+
+function setShuffle(on) {
+  if (!app.NP) return;
+  npHold.shuffle = {v: on, until: performance.now() + 3000};
+  app.NP.shuffle = on; paintToggles(app.NP); if (app.qdOpen) drawNP();
+  nowCmd('shuffle', {on});
+}
+
+function setRepeat(mode) {
+  if (!app.NP) return;
+  npHold.repeat = {v: mode, until: performance.now() + 3000};
+  app.NP.repeat = mode; paintToggles(app.NP); if (app.qdOpen) drawNP();
+  nowCmd('repeat', {mode});
+}
+
+// ── Play queue drawer & Queue Roadmap ──
+let QD = null, qdRev = null, qdDrag = null, npSig = '';
+let qdMode = 'list'; // 'list' | 'roadmap'
+let rmData = null, rmDist = 0.35, rmLoading = false, rmSel = null, rmPreview = [], rmHits = [], rmDistTimer = null;
+
+function syncQdMode() {
+  const canRm = rpcCan(app.S, 'stations.roadmap');
+  if (!canRm && qdMode === 'roadmap') qdMode = 'list';
+  const wrap = $('qdModeWrap');
+  if (wrap) wrap.hidden = !canRm;
+  if ($('qdMode')) {
+    for (const b of $('qdMode').children) b.classList.toggle('on', b.dataset.m === qdMode);
+  }
+  if ($('qdFindWrap')) $('qdFindWrap').hidden = qdMode !== 'list';
+  if ($('qdList')) $('qdList').hidden = qdMode !== 'list';
+  if ($('qdRoadmap')) $('qdRoadmap').hidden = qdMode !== 'roadmap';
+}
+
+async function fetchRoadmap() {
+  if (!app.qdOpen || qdMode !== 'roadmap' || !rpcCan(app.S, 'stations.roadmap')) return;
+  rmLoading = true;
+  if (!rmData) fill('qdRoadmap', empty('spark', 'Loading Queue Roadmap…', 'Reading acoustic coordinates from the phone.'));
+  try {
+    rmData = await rpcCall('stations.roadmap', {distance: rmDist, maxNeighbors: 16, maxClusters: 10}, {timeoutMs: 15000});
+    rmSel = null;
+    rmPreview = [];
+  } catch (e) {
+    rmData = {error: e.message || 'Could not load Queue Roadmap'};
+  } finally {
+    rmLoading = false;
+    if (app.qdOpen && qdMode === 'roadmap') drawRoadmap();
+  }
+}
+
+async function previewRoadmapSeed(path) {
+  rmPreview = [];
+  if (!path || !rpcCan(app.S, 'stations.walk')) return;
+  try {
+    const tr = await rpcCall('stations.walk', {seed: path, length: 5}, {timeoutMs: 10000});
+    const pts = [];
+    if (tr && tr.seed) pts.push(tr.seed.path);
+    for (const s of (tr && tr.steps) || []) pts.push(s.path);
+    rmPreview = pts;
+    if (app.qdOpen && qdMode === 'roadmap') paintRoadmapCanvas();
+  } catch (_) {}
+}
+
+function drawRoadmap() {
+  const host = $('qdRoadmap');
+  if (!host) return;
+  if (!rmData) {
+    fill('qdRoadmap', empty('spark', 'Loading Queue Roadmap…', ''));
+    return;
+  }
+  if (rmData.error) {
+    fill('qdRoadmap', notice('bad', 'alert', rmData.error, btn('Retry', fetchRoadmap, 'ghost', 'refresh')));
+    return;
+  }
+  if (!rmData.hasPca) {
+    fill('qdRoadmap', empty('wave', 'No acoustic map yet',
+      'Analyse tracks on the phone (Phone health → Library upkeep) to unlock the live Queue Roadmap.'));
+    return;
+  }
+  const canvas = el('canvas', {class: 'rm-canvas', id: 'rmCanvas', 'aria-label': 'Live Queue Roadmap'});
+  canvas.addEventListener('click', e => {
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    let best = null, bestD = Infinity;
+    for (const h of rmHits) {
+      const d = Math.hypot(x - h.x, y - h.y);
+      if (d <= h.r + 10 && d < bestD) { best = h; bestD = d; }
+    }
+    rmSel = best;
+    rmPreview = [];
+    drawRoadmapInfo();
+    paintRoadmapCanvas();
+    if (best && best.seedPath && best.kind !== 'current') {
+      previewRoadmapSeed(best.seedPath);
+    }
+  });
+
+  const distVal = el('span', {class: 'tiny mute num', style: 'min-width:36px;text-align:right'}, Math.round(rmDist * 100) + '%');
+  const distSlider = el('input', {
+    type: 'range', min: '0', max: '100', step: '5', value: String(Math.round(rmDist * 100)),
+    'aria-label': 'Roadmap distance',
+    oninput: e => {
+      rmDist = Number(e.target.value) / 100;
+      distVal.textContent = Math.round(rmDist * 100) + '%';
+      clearTimeout(rmDistTimer);
+      rmDistTimer = setTimeout(fetchRoadmap, 180);
+    },
+  });
+
+  const infoBox = el('div', {id: 'rmInfo'});
+  fill('qdRoadmap',
+    el('div', {class: 'rm-bar'},
+      el('span', {class: 'tiny mute'}, 'Close'),
+      distSlider,
+      el('span', {class: 'tiny mute'}, 'Far'),
+      distVal,
+      btn('', fetchRoadmap, 'ghost icon', 'refresh'),
+    ),
+    el('div', {class: 'rm-wrap'}, canvas),
+    el('div', {class: 'legend'},
+      el('span', {}, el('i', {style: 'background:var(--accent)'}), 'Now & Up Next'),
+      el('span', {}, el('i', {style: 'background:var(--teal)'}), 'Neighbours'),
+      el('span', {}, el('i', {style: 'background:var(--violet)'}), 'Clusters'),
+    ),
+    infoBox,
+  );
+  drawRoadmapInfo();
+  requestAnimationFrame(paintRoadmapCanvas);
+}
+
+function drawRoadmapInfo() {
+  const box = $('rmInfo');
+  if (!box) return;
+  if (!rmSel) {
+    box.replaceChildren(el('div', {class: 'tiny mute'},
+      'Click any neighbour dot or distant genre cluster to preview its trail and reseed Radio from there.'));
+    return;
+  }
+  const s = rmSel;
+  const acts = [];
+  if (s.seedPath && rpcCan(app.S, 'player.start_radio')) {
+    acts.push(btn('Start Radio here', () => startRadio(s.seedPath, s.title), 'primary', 'spark'));
+  }
+  if (s.seedPath && canDo('play_paths')) {
+    acts.push(btn('Play next', () => enqueue('queue_next', [s.seedPath], '“' + s.title + '”'), '', 'playnext'));
+    acts.push(btn('Play now', () => playPaths([s.seedPath], 0, '“' + s.title + '”'), 'ghost', 'play'));
+  }
+  box.replaceChildren(el('div', {class: 'rm-info'},
+    el('div', {class: 'row between'},
+      el('div', {class: 'grow ell'},
+        el('b', {class: 'small ell', style: 'display:block'}, s.title),
+        el('div', {class: 'tiny mute ell'}, s.sub),
+      ),
+      badge(s.tag, s.tone || ''),
+    ),
+    acts.length ? el('div', {class: 'btns'}, acts) : null,
+  ));
+}
+
+function paintRoadmapCanvas() {
+  const canvas = $('rmCanvas');
+  if (!canvas || !rmData || !rmData.hasPca) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = canvas.clientWidth || 360;
+  const h = canvas.clientHeight || 300;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const cx = w / 2, cy = h / 2;
+  const pad = 28;
+  const radius = Math.min(cx, cy) - pad;
+
+  // Gather all coordinates to compute uniform scale.
+  let maxR = 0.001;
+  const pts = [
+    ...(rmData.upcoming || []),
+    ...(rmData.neighbors || []),
+    ...(rmData.clusters || []),
+  ];
+  for (const p of pts) {
+    if (typeof p.x === 'number' && typeof p.y === 'number') {
+      const r = Math.hypot(p.x, p.y);
+      if (r > maxR) maxR = r;
+    }
+  }
+  const toScreen = (x, y) => [cx + (x / maxR) * radius, cy - (y / maxR) * radius];
+
+  // Concentric radar rings.
+  ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+  ctx.lineWidth = 1;
+  for (const f of [0.33, 0.66, 1.0]) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * f, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  rmHits = [];
+  const coordByPath = new Map();
+  if (rmData.current && rmData.current.path) coordByPath.set(rmData.current.path, [cx, cy]);
+
+  // Distant clusters.
+  for (const c of (rmData.clusters || [])) {
+    const [sx, sy] = toScreen(c.x, c.y);
+    const r = Math.max(11, Math.min(22, 9 + Math.sqrt(c.count || 1) * 1.8));
+    const isSel = rmSel && rmSel.kind === 'cluster' && rmSel.title === c.label;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fillStyle = isSel ? 'rgba(191,90,242,0.42)' : 'rgba(191,90,242,0.18)';
+    ctx.fill();
+    ctx.strokeStyle = isSel ? '#ffd60a' : 'rgba(191,90,242,0.7)';
+    ctx.lineWidth = isSel ? 2 : 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#e5e5ea';
+    ctx.font = '600 10px -apple-system,system-ui,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(c.label || '').slice(0, 14), sx, sy + r + 11);
+    const rep = c.representative || {};
+    if (rep.path) coordByPath.set(rep.path, [sx, sy]);
+    rmHits.push({
+      kind: 'cluster', x: sx, y: sy, r,
+      title: c.label || 'Cluster',
+      sub: (c.count || 0) + ' tracks · rep: ' + (rep.title || '') + (rep.artist ? ' — ' + rep.artist : ''),
+      tag: (c.count || 0) + ' tracks', tone: 'blue',
+      seedPath: rep.path,
+    });
+  }
+
+  // Immediate neighbours.
+  for (const nb of (rmData.neighbors || [])) {
+    const [sx, sy] = toScreen(nb.x, nb.y);
+    coordByPath.set(nb.path, [sx, sy]);
+    const isSel = rmSel && rmSel.seedPath === nb.path;
+    ctx.beginPath();
+    ctx.arc(sx, sy, isSel ? 6.5 : 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = isSel ? '#ffd60a' : '#40c8e0';
+    ctx.fill();
+    rmHits.push({
+      kind: 'neighbor', x: sx, y: sy, r: 7,
+      title: nb.title || (nb.path || '').split('/').pop(),
+      sub: [nb.artist, nb.genre].filter(Boolean).join(' · '),
+      tag: 'Neighbour', tone: '',
+      seedPath: nb.path,
+    });
+  }
+
+  // Upcoming queue path.
+  const upCoords = [[cx, cy]];
+  for (const u of (rmData.upcoming || [])) {
+    if (typeof u.x !== 'number' || typeof u.y !== 'number') continue;
+    const [sx, sy] = toScreen(u.x, u.y);
+    coordByPath.set(u.path, [sx, sy]);
+    upCoords.push([sx, sy]);
+  }
+  if (upCoords.length > 1) {
+    ctx.beginPath();
+    ctx.moveTo(upCoords[0][0], upCoords[0][1]);
+    for (let i = 1; i < upCoords.length; i++) ctx.lineTo(upCoords[i][0], upCoords[i][1]);
+    ctx.strokeStyle = 'rgba(255,214,10,0.65)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  for (const u of (rmData.upcoming || [])) {
+    if (typeof u.x !== 'number' || typeof u.y !== 'number') continue;
+    const [sx, sy] = toScreen(u.x, u.y);
+    const isSel = rmSel && rmSel.seedPath === u.path;
+    ctx.beginPath();
+    ctx.arc(sx, sy, isSel ? 9 : 7.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffd60a';
+    ctx.fill();
+    ctx.fillStyle = '#151200';
+    ctx.font = '700 9.5px -apple-system,system-ui,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(u.step), sx, sy + 0.5);
+    rmHits.push({
+      kind: 'upcoming', x: sx, y: sy, r: 9,
+      title: u.title || (u.path || '').split('/').pop(),
+      sub: [u.artist, u.genre].filter(Boolean).join(' · '),
+      tag: u.autoplay ? 'Auto-play #' + u.step : 'Up next #' + u.step, tone: 'acc',
+      seedPath: u.path,
+    });
+  }
+
+  // Preview trajectory if user clicked an off-queue node/cluster.
+  if (rmPreview.length > 1) {
+    const linePts = rmPreview.map(p => coordByPath.get(p)).filter(Boolean);
+    if (linePts.length > 1) {
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(linePts[0][0], linePts[0][1]);
+      for (let i = 1; i < linePts.length; i++) ctx.lineTo(linePts[i][0], linePts[i][1]);
+      ctx.strokeStyle = '#30d158';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Center node: Now Playing.
+  ctx.beginPath();
+  ctx.arc(cx, cy, 13, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,214,10,0.22)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx, cy, 7.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffd60a';
+  ctx.fill();
+  ctx.strokeStyle = '#151200';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  if (rmData.current) {
+    rmHits.push({
+      kind: 'current', x: cx, y: cy, r: 12,
+      title: rmData.current.title || 'Now playing',
+      sub: [rmData.current.artist, rmData.current.genre].filter(Boolean).join(' · '),
+      tag: 'Now playing', tone: 'ok',
+      seedPath: rmData.current.path,
+    });
+  }
+}
+
+export function queueWhy() {
+  if (!app.S || !linked(app.S)) return app.live ? 'Open Mai An on ' + app.live.name + ' to use its queue.' : 'The phone is not connected.';
+  if (!app.S.queue) return 'Update Mai An on the phone to use its queue from here.';
+  return null;
+}
+
+export function queueItems(paths, what) {
+  const why = queueWhy(), none = !paths.length;
+  return [
+    {label: 'Play next', icon: 'playnext', disabled: !!why || none, run: () => enqueue('queue_next', paths, what)},
+    {label: 'Add to queue', icon: 'queue', disabled: !!why || none, run: () => enqueue('queue_last', paths, what)},
+    why ? {note: why} : null,
+  ];
+}
+
+export function playFromItem(paths, i, what) {
+  return {
+    label: 'Play from here', icon: 'play', disabled: !canDo('play_paths'),
+    run: () => paths ? playPaths(paths, i, what) : app.libPlayFrom(i),
+  };
+}
+
+export async function playPaths(paths, start, what) {
+  if (!canDo('play_paths')) { toast(queueWhy() || 'Update Mai An on the phone to play from this Mac'); return; }
+  if (!paths.length) return;
+  const from = paths.length > 500 ? Math.max(0, Math.min(start - 100, paths.length - 500)) : 0;
+  const cut = paths.slice(from, from + 500);
+  const r = await post('/api/now/cmd', {op: 'play_paths', paths: cut, start: start - from});
+  if (r._ok) toast('Playing ' + (what || (cut.length === 1 ? 'it' : nTracks(cut.length))) + ' on ' + ((app.S.queue && app.S.queue.device) || (app.live && app.live.name) || 'the phone'));
+}
+
+export async function enqueue(op, paths, what) {
+  const cut = paths.slice(0, 500);
+  const r = await post('/api/now/cmd', {op, paths: cut});
+  if (!r._ok) return;
+  const n = what || (cut.length === 1 ? 'It' : cut.length + ' tracks');
+  toast((op === 'queue_next' ? n + ' plays next' : n + ' is in the queue').replace(/^the/, 'The') + ' on ' + (app.S.queue ? app.S.queue.device : 'the phone') + (paths.length > cut.length ? ' (the first 500)' : ''));
+}
+
+export function renderQueue(s) {
+  const q = s.queue && s.live && s.live.up ? s.queue : null;
+  $('miniQueue').hidden = !q;
+  if (!q) { if (app.qdOpen) closeQueue(); QD = null; qdRev = null; return; }
+  const after = Math.max(0, q.total - 1);
+  $('miniQueue').title = after ? 'Up next: ' + after.toLocaleString() + ' track' + (after === 1 ? '' : 's') : 'Up next';
+  if (app.qdOpen && q.rev !== qdRev && qdDrag == null) fetchQueue();
+}
+
+async function fetchQueue() {
+  qdRev = app.S && app.S.queue ? app.S.queue.rev : null;
+  const d = await get('/api/now/queue').catch(() => null);
+  if (!d || !d.rows || !app.qdOpen) return;
+  QD = d; qdRev = d.rev;
+  if (qdDrag == null) drawQueue();
+}
+
+export function openQueue() {
+  if (!app.S || !app.S.queue) return;
+  app.qdOpen = true; $('qd').classList.add('open'); $('qdScrim').classList.add('open'); $('miniQueue').setAttribute('aria-pressed', 'true');
+  drawNP();
+  syncQdMode();
+  if (qdMode === 'roadmap') {
+    fetchRoadmap();
+  } else {
+    if (!QD) fill('qdList', el('div', {class: 'empty'}, 'Loading the queue…'));
+    fetchQueue();
+  }
+  setTimeout(() => $('qdClose').focus(), 0);
+}
+
+export function closeQueue() {
+  app.qdOpen = false; qdDrag = null; $('qd').classList.remove('open'); $('qdScrim').classList.remove('open'); $('miniQueue').setAttribute('aria-pressed', 'false');
+  $('qdFind').value = ''; fill('qdFound'); $('qdFound').classList.remove('show');
+}
+
+async function queueCmd(op, extra) {
+  const r = await post('/api/now/cmd', {op, rev: QD ? QD.rev : null, ...(extra || {})});
+  if (!r._ok) { qdRev = null; fetchQueue(); }
+  return r;
+}
+
+function drawQueue() {
+  const d = QD; if (!d) return;
+  const rows = d.rows, rest = rows.slice(1);
+  const after = Math.max(0, d.total - 1), canMove = !d.shuffle;
+  $('qdSub').textContent = 'On ' + d.device + ' · ' + (after ? nTracks(after) + ' up next' : 'nothing after this');
+  fill('qdMore', more(b => [
+    {label: 'Save up next as a playlist…', icon: 'addpl', disabled: !rows.length, run: () => app.newPlaylistPop(b, rows.map(x => x.path))},
+    {label: 'Clear up next', icon: 'trash', danger: true, disabled: !rest.length, run: clearUpcoming},
+  ], 'Queue actions'));
+  const kids = [];
+  if (d.shuffle) kids.push(notice('acc', 'shuffle', el('span', {}, el('b', {}, 'Shuffle is on. '), 'This is the order they play in. Turn shuffle off on the phone to reorder.')));
+  if (!rest.length) kids.push(empty('list', 'Nothing queued after this', 'Find a track above, or use Play next in the Library.'));
+  else {
+    const list = el('div', {class: 'qd-rows'});
+    const kind = r => d.shuffle ? 'Next' : r.ap ? 'Auto-play' : r.q ? 'Queued by you' : 'Next';
+    rest.forEach((r, k) => {
+      if (k === 0 || kind(r) !== kind(rest[k - 1])) list.append(el('div', {class: 'qd-label'}, kind(r)));
+      list.append(qRow(r, k + 1, canMove, list));
+    });
+    kids.push(list);
+    if (d.total > rows.length) kids.push(el('div', {class: 'tiny mute', style: 'padding:10px 12px'}, '+ ' + (d.total - rows.length).toLocaleString() + ' more on the phone'));
+  }
+  fill('qdList', kids);
+}
+
+function qRow(r, pos, canMove, list) {
+  const now = pos === 0, title = r.title || (r.path || '').split('/').pop();
+  const row = el('div', {class: 'qrow' + (now ? ' now' : ''), draggable: canMove && !now ? 'true' : null, ondblclick: now ? null : () => queueCmd('play_at', {index: r.i, path: r.path})},
+    el('span', {class: 'qi'}, now ? icon('wave') : canMove ? el('span', {class: 'handle', title: 'Drag to reorder'}, String(pos)) : String(pos)),
+    el('div', {class: 't'}, el('b', {class: 'ell'}, title), el('small', {class: 'ell'}, r.artist || 'Unknown artist')),
+    el('span', {class: 'qd-dur'}, r.dur ? clock(r.dur) : ''),
+    now ? el('span', {class: 'qd-gap'}) : more(() => [
+      {label: 'Play now', icon: 'play', run: () => queueCmd('play_at', {index: r.i, path: r.path})},
+      {label: 'Add to playlist…', icon: 'addpl', run: () => app.addToPlaylist(row.querySelector('button.more'), [r.path], '“' + title + '”')},
+      '-',
+      {label: 'Remove from the queue', icon: 'x', danger: true, run: () => {
+        QD.rows = QD.rows.filter(x => x !== r); QD.total--;
+        for (const x of QD.rows) if (x.i > r.i) x.i--;
+        drawQueue(); queueCmd('remove', {index: r.i, path: r.path});
+      }},
+    ], 'Actions for ' + title));
+  if (!canMove || now) return row;
+  row.addEventListener('dragstart', e => { qdDrag = pos; row.classList.add('drag'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/x-maian-queue', String(pos)); });
+  row.addEventListener('dragend', () => { qdDrag = null; row.classList.remove('drag'); for (const x of list.children) x.classList.remove('over-up', 'over-down'); if (qdRev !== (app.S && app.S.queue && app.S.queue.rev)) fetchQueue(); });
+  row.addEventListener('dragover', e => {
+    if (qdDrag == null) return; e.preventDefault(); e.stopPropagation();
+    for (const x of list.children) x.classList.remove('over-up', 'over-down');
+    if (qdDrag !== pos) row.classList.add(qdDrag > pos ? 'over-up' : 'over-down');
+  });
+  row.addEventListener('drop', e => {
+    if (qdDrag == null) return; e.preventDefault(); e.stopPropagation();
+    const fromPos = qdDrag; qdDrag = null;
+    if (fromPos === pos) return drawQueue();
+    const from = QD.rows[fromPos].i, to = r.i, path = QD.rows[fromPos].path;
+    const [m] = QD.rows.splice(fromPos, 1); QD.rows.splice(pos, 0, m);
+    QD.rows.forEach((x, k) => { if (k) x.i = QD.rows[0].i + k; });
+    drawQueue();
+    queueCmd('move', {from, to, path});
+  });
+  return row;
+}
+
+async function clearUpcoming() {
+  if (!QD) return;
+  const n = QD.total - 1;
+  if (n > 10) {
+    const ok = await confirmAction('queue.clear_upcoming', {
+      vars: {count: n.toLocaleString(), device: QD.device},
+      fallback: {title: 'Clear up next?', message: 'Clear the ' + n.toLocaleString() + ' tracks after this one on ' + QD.device + '?', confirm: 'Clear', cancel: 'Cancel', danger: true},
+    });
+    if (!ok) return;
+  }
+  QD.rows = QD.rows.slice(0, 1); QD.total = 1; drawQueue();
+  queueCmd('clear_upcoming');
+}
+
+export function drawNP() {
+  const n = app.NP;
+  if (!n) { npSig = ''; fill('np'); return; }
+  const boost = Number(n.loudnessBoost) || 0;
+  const sig = [
+    n.path, n.art, n.shuffle, n.repeat, !!n.autoplay, n.autoplayGenre || '',
+    Math.round(boost * 10), canDo('shuffle'), canDo('repeat'),
+    rpcCan(app.S, 'player.autoplay'), rpcCan(app.S, 'player.start_radio'),
+    app.S.library.known,
+  ].join('|');
+  if (sig === npSig) return;
+  npSig = sig;
+  const tog = (on, ic, label, title, run, extra) => el('button', {class: 'ib tog', 'aria-pressed': String(!!on), title, 'aria-label': label, onclick: run}, icon(ic), extra || null);
+  const acts = [];
+  acts.push(el('button', {class: 'ghost np-seek', title: 'Seek back 10 seconds', 'aria-label': 'Seek back 10 seconds', onclick: () => seekRelative(-10000)}, '−10s'));
+  acts.push(el('button', {class: 'ghost np-seek', title: 'Seek forward 10 seconds', 'aria-label': 'Seek forward 10 seconds', onclick: () => seekRelative(10000)}, '+10s'));
+  if (canDo('shuffle')) acts.push(tog(n.shuffle, 'shuffle', 'Shuffle', n.shuffle ? 'Shuffle is on: the whole library, shuffled' : 'Shuffle the whole library, as the phone\'s Shuffle does', () => setShuffle(!n.shuffle)));
+  if (canDo('repeat')) { const b = tog(n.repeat !== 'none', 'repeat', 'Repeat', REPEAT_SAYS[n.repeat], () => setRepeat(REPEAT_NEXT[n.repeat] || 'none'), el('i', {class: 'one'}, '1')); b.dataset.mode = n.repeat; acts.push(b); }
+  if (rpcCan(app.S, 'player.autoplay')) {
+    acts.push(tog(n.autoplay, 'spark', 'Auto-Play', n.autoplay ? 'Auto-Play is on' + (n.autoplayGenre ? ' (' + n.autoplayGenre + ')' : '') : 'Turn on Auto-Play', () => setAutoplay(!n.autoplay)));
+  }
+  const add = popper(el('button', {class: 'ib', title: 'Add to a playlist', 'aria-label': 'Add to a playlist', 'aria-haspopup': 'listbox'}, icon('addpl')), b => app.addToPlaylist(b, [n.path], '“' + (n.title || 'It') + '”'));
+  acts.push(add);
+  if (rpcCan(app.S, 'player.start_radio')) {
+    acts.push(el('button', {class: 'ghost np-seek', title: 'Start Radio from this track', onclick: () => startRadio(n.path, n.title || 'this track')}, 'Radio'));
+  }
+  const badges = [];
+  if (boost > 0.05) {
+    badges.push(el('button', {class: 'badge warn mini-boost', title: 'Dynamism active boost — open Audio & DSP', onclick: () => { closeQueue(); go('audio'); }}, '⚡ +' + boost.toFixed(1) + ' dB'));
+  }
+  if (n.autoplay && n.autoplayGenre) {
+    badges.push(badge('Auto-Play · ' + n.autoplayGenre, 'acc'));
+  }
+  const lnk = (text, k) => text ? el('span', {class: 'lnk', title: 'Show in the Library', onclick: () => { closeQueue(); app.setFilter(k, text); }}, text) : null;
+  fill('np', el('div', {class: 'np-art'}, n.art ? el('img', {src: '/api/now/art?key=' + encodeURIComponent(n.art), alt: ''}) : icon('note')),
+    el('div', {class: 'np-t'}, el('b', {}, n.title || 'Unknown'), el('div', {class: 'small mute'}, lnk(n.artist, 'artist'), n.artist && n.album ? ' · ' : null, lnk(n.album, 'album')),
+      badges.length ? el('div', {class: 'btns', style: 'margin-top:6px'}, badges) : null,
+      el('div', {class: 'np-acts'}, acts)));
+}
+
+export function initPlayer() {
+  setInterval(tickMini, 250);
+  $('miniPlay').addEventListener('click', () => {
+    if (!app.NP) return;
+    npBase = npPos(); npAt = performance.now();
+    app.NP.playing = !app.NP.playing;
+    npWant = {playing: app.NP.playing, until: performance.now() + 2500};
+    miniPlaying(app.NP.playing);
+    nowCmd('toggle');
+  });
+  $('miniPrev').addEventListener('click', () => nowCmd('previous'));
+  $('miniShuf').addEventListener('click', () => app.NP && setShuffle(!app.NP.shuffle));
+  $('miniRep').addEventListener('click', () => app.NP && setRepeat(REPEAT_NEXT[app.NP.repeat] || 'none'));
+  if ($('miniAutoplay')) $('miniAutoplay').addEventListener('click', () => app.NP && setAutoplay(!app.NP.autoplay));
+  if ($('miniBoost')) $('miniBoost').addEventListener('click', () => go('audio'));
+  if ($('qdMode')) {
+    $('qdMode').addEventListener('click', e => {
+      const m = e.target.dataset && e.target.dataset.m;
+      if (!m || m === qdMode) return;
+      qdMode = m;
+      syncQdMode();
+      if (qdMode === 'roadmap') fetchRoadmap();
+      else fetchQueue();
+    });
+  }
+  popper($('miniAdd'), b => app.NP && app.addToPlaylist(b, [app.NP.path], '“' + (app.NP.title || 'It') + '”'));
+  if ($('miniAudio')) $('miniAudio').addEventListener('click', () => go('audio'));
+  $('miniOpen').addEventListener('click', () => app.qdOpen ? closeQueue() : openQueue());
+  $('miniNext').addEventListener('click', () => nowCmd('next'));
+  $('miniBar').addEventListener('input', e => {
+    if (!app.NP) return;
+    npScrub = true;
+    const ms = e.target.value / 1000 * app.NP.dur;
+    $('miniPos').textContent = clock(ms);
+    e.target.style.setProperty('--p', e.target.value / 10 + '%');
+  });
+  $('miniBar').addEventListener('change', e => {
+    npScrub = false;
+    if (!app.NP || !app.NP.dur) return;
+    const ms = Math.round(e.target.value / 1000 * app.NP.dur);
+    npBase = ms; npAt = performance.now();
+    nowCmd('seek', {ms});
+  });
+  document.addEventListener('keydown', e => {
+    if (!app.NP || e.metaKey || e.ctrlKey || e.altKey || getMenuOpen() || hasOpenOverlay()) return;
+    if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable]')) return;
+    if (e.code === 'Space') {
+      if (e.target.closest && e.target.closest('button')) return;
+      e.preventDefault(); $('miniPlay').click();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const fwd = e.key === 'ArrowRight';
+      if (e.shiftKey) { nowCmd(fwd ? 'next' : 'previous'); return; }
+      const ms = Math.max(0, Math.min(app.NP.dur || Infinity, npPos() + (fwd ? 10000 : -10000)));
+      npBase = ms; npAt = performance.now(); tickMini();
+      nowCmd('seek', {ms: Math.round(ms)});
+    }
+  });
+  $('miniQueue').addEventListener('click', () => app.qdOpen ? closeQueue() : openQueue());
+  $('qdClose').addEventListener('click', closeQueue);
+  $('qdScrim').addEventListener('click', closeQueue);
+
+  let qdFindT;
+  $('qdFind').addEventListener('input', e => {
+    clearTimeout(qdFindT);
+    const q = e.target.value.trim();
+    if (!q) { fill('qdFound'); $('qdFound').classList.remove('show'); return; }
+    qdFindT = setTimeout(async () => {
+      const r = await get('/api/library/search?q=' + encodeURIComponent(q)).catch(() => null);
+      if (!r || $('qdFind').value.trim() !== q) return;
+      const why = queueWhy();
+      fill('qdFound', r.tracks.length ? r.tracks.slice(0, 30).map(t => el('div', {class: 'qf'},
+        el('div', {class: 't'}, el('b', {class: 'ell'}, t.t || t.p.split('/').pop()), el('small', {class: 'ell'}, [t.a, t.al].filter(Boolean).join(' · '))),
+        el('button', {class: 'ghost icon', title: 'Play next', 'aria-label': 'Play next', disabled: !!why, onclick: () => enqueue('queue_next', [t.p], '“' + (t.t || 'It') + '”')}, icon('playnext')),
+        el('button', {class: 'ghost icon', title: 'Add to queue', 'aria-label': 'Add to queue', disabled: !!why, onclick: () => enqueue('queue_last', [t.p], '“' + (t.t || 'It') + '”')}, icon('queue'))))
+        : [el('div', {class: 'small mute', style: 'padding:10px 12px'}, 'No tracks match.')]);
+      $('qdFound').classList.add('show');
+    }, 160);
+  });
+  $('qdFind').addEventListener('keydown', e => { if (e.key === 'Escape' && e.target.value) { e.preventDefault(); e.stopPropagation(); e.target.value = ''; fill('qdFound'); $('qdFound').classList.remove('show'); } });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && app.qdOpen && !getMenuOpen() && !hasOpenOverlay()) { e.preventDefault(); closeQueue(); $('miniQueue').focus(); }
+  });
+}
+''';

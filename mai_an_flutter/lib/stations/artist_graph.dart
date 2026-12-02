@@ -502,6 +502,61 @@ class ArtistGraph {
     if (t == 0 || weight[best] <= 0) return null;
     return genreDisplayLabel(tags[best]);
   }
+
+  /// Highest-weight canonical tags for artist unit [u].
+  List<String> topTagsOf(int u, {int limit = 5}) {
+    if (!hasTags || u < 0 || u >= length) return const [];
+    final t = tags.length;
+    final scored = <(int, double)>[];
+    for (var c = 0; c < t; c++) {
+      final v = w[u * t + c];
+      if (v > 0) scored.add((c, v));
+    }
+    scored.sort((a, b) => b.$2.compareTo(a.$2));
+    return [for (final e in scored.take(limit)) genreDisplayLabel(tags[e.$1])];
+  }
+
+  /// Shared canonical tags between artist units [a] and [b], display-formatted.
+  List<String> sharedTags(int a, int b, {int limit = 4}) {
+    if (!hasTags || a < 0 || a >= length || b < 0 || b >= length) {
+      return const [];
+    }
+    final t = tags.length;
+    final both = <(int, double)>[];
+    for (var c = 0; c < t; c++) {
+      final wa = w[a * t + c];
+      final wb = w[b * t + c];
+      if (wa > 0 && wb > 0) both.add((c, math.min(wa, wb)));
+    }
+    both.sort((x, y) => y.$2.compareTo(x.$2));
+    return [for (final e in both.take(limit)) genreDisplayLabel(tags[e.$1])];
+  }
+
+  /// Human-readable reason connecting [toUnit] from [fromUnit] and [seedUnit].
+  String explainConnection(int fromUnit, int toUnit, int seedUnit) {
+    if (toUnit == fromUnit) return 'Same artist (smooth segue)';
+    if (sameAct[fromUnit].contains(toUnit) || sameAct[seedUnit].contains(toUnit)) {
+      return 'Same act';
+    }
+    if (collab[fromUnit].contains(toUnit) || collab[seedUnit].contains(toUnit)) {
+      return 'Collaborator';
+    }
+    final sharedPrev = sharedTags(fromUnit, toUnit, limit: 3);
+    if (sharedPrev.isNotEmpty) {
+      return 'Shared genres: ${sharedPrev.join(', ')}';
+    }
+    final sharedSeed = sharedTags(seedUnit, toUnit, limit: 3);
+    if (sharedSeed.isNotEmpty) {
+      return 'Matches seed genres: ${sharedSeed.join(', ')}';
+    }
+    final top = topTagsOf(toUnit, limit: 2);
+    if (top.isNotEmpty) {
+      return inferred[toUnit]
+          ? 'Inferred acoustic match (${top.join(', ')})'
+          : 'Related genre bridge (${top.join(', ')})';
+    }
+    return 'Acoustic similarity';
+  }
 }
 
 String? _truthy(String? s) => (s == null || s.isEmpty) ? null : s;
@@ -585,6 +640,56 @@ class _Ring {
   }
 }
 
+/// One candidate considered during a [Drift] step.
+class DriftCandidate {
+  const DriftCandidate({
+    required this.unit,
+    required this.trackIndex,
+    required this.affinity,
+    required this.segue,
+    required this.score,
+    required this.seedAffinity,
+    required this.prevAffinity,
+    required this.why,
+    required this.chosen,
+  });
+
+  final int unit;
+  final int trackIndex;
+  final double affinity;
+  final double segue;
+  final double score;
+  final double seedAffinity;
+  final double prevAffinity;
+  final String why;
+  final bool chosen;
+}
+
+/// One chosen step of a [Drift] walk along with its candidate breakdown.
+class DriftStep {
+  const DriftStep({
+    required this.step,
+    required this.unit,
+    required this.trackIndex,
+    required this.affinity,
+    required this.segue,
+    required this.score,
+    required this.flavour,
+    required this.why,
+    required this.candidates,
+  });
+
+  final int step;
+  final int unit;
+  final int trackIndex;
+  final double affinity;
+  final double segue;
+  final double score;
+  final String? flavour;
+  final String why;
+  final List<DriftCandidate> candidates;
+}
+
 /// A resumable station from one seed track over an [ArtistGraph].
 class Drift {
   Drift(
@@ -664,6 +769,31 @@ class Drift {
       if (j == null) break;
       _emit(j);
       out.add(j);
+    }
+    return out;
+  }
+
+  /// Same deterministic walk as [take], recording candidates, scores, and why
+  /// each step was chosen.
+  List<DriftStep> takeExplained(int n, {int maxCandidates = 6}) {
+    final out = <DriftStep>[];
+    while (out.length < n) {
+      final picked = _pickExplained(maxCandidates: maxCandidates);
+      if (picked == null) break;
+      _emit(picked.trackIndex);
+      out.add(
+        DriftStep(
+          step: out.length + 1,
+          unit: picked.unit,
+          trackIndex: picked.trackIndex,
+          affinity: picked.affinity,
+          segue: picked.segue,
+          score: picked.score,
+          flavour: flavour(),
+          why: picked.why,
+          candidates: picked.candidates,
+        ),
+      );
     }
     return out;
   }
@@ -813,6 +943,97 @@ class Drift {
       }
     }
     return best;
+  }
+
+  DriftStep? _pickExplained({int maxCandidates = 6}) {
+    final ref = _reference();
+    final inside = _inside;
+    double floor;
+    if (inside != null) {
+      for (var u = 0; u < ref.length; u++) {
+        if (!inside[u]) ref[u] = double.negativeInfinity;
+      }
+      floor = double.negativeInfinity;
+    } else {
+      floor = minAffinity;
+    }
+    final segue = _segue();
+    final order = List.generate(ref.length, (i) => i)
+      ..sort((a, b) => ref[b].compareTo(ref[a]));
+
+    final prevUnit = g.unitOf[_last];
+    final seedRow = g.row(seedUnit);
+    final prevRow = g.row(prevUnit);
+
+    int? best;
+    var bestUnit = -1;
+    var bestAff = 0.0;
+    var bestSeg = 0.0;
+    var bestScore = double.negativeInfinity;
+    final evaluated = <DriftCandidate>[];
+
+    for (final u in order) {
+      final r = ref[u];
+      if (r == double.negativeInfinity || r < floor) break;
+      final canBeat = _f32(r + _acousticW32) > bestScore;
+      if (!canBeat && evaluated.length >= maxCandidates) break;
+      final j = _track(u, segue);
+      if (j == null) continue;
+      final seg = segue[j];
+      final total = r + acousticW * seg;
+      final why = g.explainConnection(prevUnit, u, seedUnit);
+      if (canBeat && total > bestScore) {
+        best = j;
+        bestUnit = u;
+        bestAff = r;
+        bestSeg = seg;
+        bestScore = total;
+      }
+      if (evaluated.length < maxCandidates * 3) {
+        evaluated.add(
+          DriftCandidate(
+            unit: u,
+            trackIndex: j,
+            affinity: r,
+            segue: seg,
+            score: total,
+            seedAffinity: seedRow[u],
+            prevAffinity: prevRow[u],
+            why: why,
+            chosen: false,
+          ),
+        );
+      }
+    }
+    if (best == null) return null;
+
+    evaluated.sort((a, b) => b.score.compareTo(a.score));
+    final top = [
+      for (final c in evaluated.take(maxCandidates))
+        DriftCandidate(
+          unit: c.unit,
+          trackIndex: c.trackIndex,
+          affinity: c.affinity,
+          segue: c.segue,
+          score: c.score,
+          seedAffinity: c.seedAffinity,
+          prevAffinity: c.prevAffinity,
+          why: c.why,
+          chosen: c.trackIndex == best,
+        ),
+    ];
+    final chosenWhy = g.explainConnection(prevUnit, bestUnit, seedUnit);
+    return DriftStep(
+      step: 0,
+      unit: bestUnit,
+      trackIndex: best,
+      affinity: bestAff,
+      segue: bestSeg,
+      score: bestScore,
+      flavour: null,
+      why: chosenWhy,
+      candidates: top,
+    );
   }
 
   void _emit(int j) {

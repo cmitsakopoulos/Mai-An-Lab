@@ -475,6 +475,132 @@ conversational, and the phone's screen may stay the better place for it.
     switch immediately to the away card when the phone closes instead of
     showing a stale connected banner for 45 s. Verified on Pixel 8.
 
+## Progress (branch `parity/phase-b`)
+
+- **B1 done.** Link protocol 2 (`call`, `result`, `event`, `cancel`) over the
+  live WebSocket with backwards compatibility (`minPhoneLink` / `kMinMacLink`
+  remain 1):
+  - Phone (`mai_an_flutter/lib/sync/rpc.dart`): `RpcRegistry` with versioned
+    methods advertised in `hello.can` and dynamic `can` updates, streaming
+    `event {sub, data}` (call-scoped and long-lived subscriptions), `cancel`
+    and disconnect cleanup, and a bounded JSONL `RemoteAuditLog`
+    (`remote_audit.jsonl`, exposed via `audit.list`). Existing `NowShare` and
+    `QueueShare` commands migrated to `player.*` and `queue.*` RPC methods
+    while keeping legacy `cmd`/`ack` for 3.1.0 Macs.
+  - Mac (`mai_an_mac/src/rpc.dart`, `live_link.dart`, `server.dart`,
+    `ui_server.dart`): `LiveLink.call` / `cancel` / `events`, `RpcBlobStore`
+    on `/api/v1/rpc/blob` (phone-authenticated) and `/api/rpc/blob` (UI
+    loopback), `POST /api/rpc/call` and `POST /api/rpc/cancel`, SSE
+    forwarding of `event: rpc` on `/api/events`, and transparent RPC/legacy
+    dispatch in `nowCommand`.
+- **B2 done.** Modular Mac Companion UI with native ES modules (no JS build
+  toolchain):
+  - Split `ui_script.dart` into `mai_an_mac/src/ui/` (`app.dart`, `state.dart`,
+    `rpc.dart`, `core.dart`, `components.dart`, `player.dart`, and one module
+    per page under `/js/pages/*.js`), compiled into the Mac binary and served
+    by `UiServer` at `/js/*.js`.
+  - Shared components in `/js/components.js` + `/js/rpc.js`: modal confirm
+    dialog (`confirmPrompt` / `confirmAction`), slide-over sheet (`openSheet`),
+    sortable/selectable `dataTable`, `renderManifestForm`, toast tones, and
+    multiplexed `createEventStream` (state snapshots + `event: rpc`).
+  - Phone exposes canonical confirmation copy via `ui.confirms` RPC
+    (`mai_an_flutter/lib/sync/remote_confirms.dart`); Mac UI replaces all
+    browser `window.confirm()` calls with modal confirms backed by phone copy.
+- **B3 done.** Manifest-driven phone settings over RPC:
+  - Phone (`mai_an_flutter/lib/sync/settings_rpc.dart`, wired in `main.dart`):
+    `RemoteSettingsService` publishes `settings.manifest` (sections for
+    Companion & Sync, Storage & Downloads, Appearance & Navigation, Haptics,
+    Accounts & Sources, AI Assistant, Library & Metadata, and Android
+    Permissions) and `settings.set {key, value, baseRev}` with monotonic `rev`
+    optimistic concurrency (refuses stale `baseRev` with `conflict` + current
+    `rev`), strict write-only secrets (never returned in manifest/results or
+    audit log), and `phoneOnly` denial with Android reasons.
+  - Mac (`mai_an_mac/src/ui/page_settings.dart`, `ui_page.dart`): Settings
+    now has **This Mac | Phone** tabs; the Phone tab filters and renders the
+    manifest with `renderManifestForm`, refreshes automatically on `conflict`,
+    and supports write-only secret Set/Clear.
+- **B4 done.** EQ / Dynamism / Punch over RPC:
+  - Phone (`mai_an_flutter/lib/sync/dsp_rpc.dart`, wired in `main.dart`):
+    `RemoteDspService` exposes `dsp.state`, `dsp.set` (supports debounced live
+    `persist: false` drags and persisted commits), `dsp.preset` (apply/save/delete
+    custom EQ presets and apply Punch presets), and `dsp.meter_sub` (long-lived
+    live Punch meter + Dynamism boost event stream), reusing the exact ranges,
+    reserved preset names, Dynamism feature-coverage check, and crossover gap
+    rules of `audio_dsp.dart`, `punch_section.dart`, and `player/punch.dart`.
+  - Mac (`mai_an_mac/src/ui/page_audio.dart`, `ui_page.dart`, `player.dart`):
+    New **Audio & DSP** page (and mini-player EQ button) with interactive smooth
+    SVG EQ curve, debounced 10-band sliders, system/custom preset management
+    (with phone-sourced `dsp.delete_preset` confirm), Dynamism controls, and
+    Punch live meter + grouped linear/log sliders.
+- **B5 done.** Track tag editing & Metadata Workbench over RPC:
+  - Phone (`mai_an_flutter/lib/sync/metadata_rpc.dart`, `data/scan_writes.dart`,
+    `data/library_repository.dart`, wired in `main.dart`): `RemoteMetadataService`
+    exposes `meta.track_tags`, `meta.apply` (writes FLAC/MP3/M4A tags via
+    `tagFile`, supports cover art via B1's `/api/v1/rpc/blob` handle store,
+    updates `library.db` in place, checks `baseRev` and per-track `expected`
+    fields so conflicts are reported instead of overwritten), `meta.workbench`,
+    `meta.artist_action` (single & batch genre/country edits, audit fixes,
+    accept/looks-right/reject, merge/separate, MB candidate apply),
+    `meta.lookup` (MusicBrainz, Qobuz, AI), and cancellable streamed
+    `meta.sync` / `meta.research`.
+  - Mac (`mai_an_mac/src/ui/page_metadata.dart`, `page_library.dart`,
+    `ui_page.dart`): Library row menu & multi-select bar open a slide-over
+    Track Tag Editor sheet (with cover art upload, phone confirm copy, and
+    conflict display); new **Metadata** page exposes the full artist workbench,
+    audit queue, batch genre/country sheet, online lookups, and streamed
+    Sync/Research progress with cancel.
+- **B6 done.** Search, online downloads, and Soulseek parity over RPC:
+  - Phone (`mai_an_flutter/lib/sync/search_rpc.dart`, wired in `main.dart`):
+    `RemoteSearchService` exposes streamed, cancellable `search.online`
+    (Qobuz/Deezer), `search.album_tracks`, `search.artist_albums`,
+    `downloads.state` / `downloads.enqueue` / `downloads.action` /
+    `downloads.subscribe` (pushing live DownloadQueue + Soulseek updates), and
+    `soulseek.state` / `soulseek.connect` / `soulseek.disconnect` /
+    streamed cancellable `soulseek.search` / `soulseek.download` /
+    `soulseek.transfer_action`. All Soulseek sessions go through
+    `SoulseekSession.goOnline()` so the phone enforces the VPN gate and keeps
+    its foreground notification.
+  - Mac (`mai_an_mac/src/ui/page_search.dart`, `page_transfers.dart`,
+    `ui_page.dart`): New **Search** page with Local (instant mirror), Qobuz,
+    Deezer, and Soulseek tabs (with phone-sourced `soulseek.connect` confirm,
+    live VPN/status banner, lossless/free-slot filters, and folder/file
+    downloads); **Transfers** gains a live-subscribed **Phone downloads** card
+    for Qobuz, Deezer, and Soulseek transfers.
+- **B7 done.** Stations & explained random walks over RPC:
+  - Phone (`mai_an_flutter/lib/stations/artist_graph.dart`, `station.dart`,
+    `sync/stations_rpc.dart`, wired in `main.dart`): Added `takeExplained` and
+    `walkExplained` (bit-for-bit identical track selection to `take`) returning
+    the seed, each step's candidates, affinity/segue/total scores, why chosen,
+    and a 2D PCA artist/genre neighborhood subgraph via `stations.status` and
+    `stations.walk`.
+  - Mac (`mai_an_mac/src/ui/page_stations.dart`, `page_library.dart`,
+    `ui_page.dart`): New **Stations** page (and "Explore station walk…" in
+    Library row menus) with interactive HiDPI `<canvas>` graph visualization,
+    hover/click step inspection with candidate score breakdown, steer-away
+    reject support, **Play this walk**, and **Save as playlist**.
+- **B8 done.** Library upkeep over RPC:
+  - Phone (`mai_an_flutter/lib/sync/upkeep_rpc.dart`, `remote_confirms.dart`,
+    wired in `main.dart`): `RemoteUpkeepService` exposes `library.status`,
+    streamed `library.rescan`, `library.missing` / `library.remove_missing`,
+    `library.duplicates` (ranks lossless / higher-bitrate copy as recommended
+    keep) / `library.delete_tracks`, streamed cancellable `library.analyse`
+    (`missing` or `rebuild_all`), and `library.rebuild_graph`.
+  - Mac (`mai_an_mac/src/ui/page_phone.dart`, `ui_page.dart`): **Phone health**
+    adds a **Library upkeep** card with live acoustic index progress bar,
+    rescan, missing-files review sheet, duplicates cleanup sheet, on-phone
+    analysis / rebuild with cancel, and similarity graph rebuild, all using
+    phone-sourced confirmation dialogs.
+- **B9 done.** Jarvis assistant over RPC:
+  - Phone (`mai_an_flutter/lib/sync/assistant_rpc.dart`, `assistant_controller.dart`,
+    wired in `main.dart`): `RemoteAssistantService` exposes `assistant.state`,
+    streamed `assistant.send` (live `LiveTurn` tool steps + token drafts, quiet
+    TTS by default unless `speak: true`), long-lived `assistant.subscribe`,
+    `assistant.clear`, and `assistant.set_tts` without exposing API keys.
+  - Mac (`mai_an_mac/src/ui/page_assistant.dart`, `ui_page.dart`, `ui/app.dart`):
+    new **Jarvis** page with live synced thread, streamed tool checklist &
+    drafts, safe DOM markdown formatting, quick prompt chips, clickable option
+    chips, clear history, and phone voice-reply toggle.
+
 ## Decisions (2026-12-02)
 
 - **D1 Relays:** both are supported. The default is n0's public relays, and a

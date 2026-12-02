@@ -8,6 +8,99 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-03
+
+### Added
+
+- **Live-link RPC and remote audit log (link protocol 2).** The Mac Companion
+  and phone now speak versioned RPC calls (`call`/`result`/`event`/`cancel`)
+  over the live link, with a phone-side method registry advertised in `can`,
+  REST blob handles for large payloads, and an audit log on the phone of
+  mutating Mac actions. Playback and queue controls use RPC when both sides
+  support protocol 2 while staying compatible with 3.1.0 builds.
+- **Phone settings from the Mac.** Settings now includes a **Phone** tab
+  rendered from the phone's live settings manifest (`settings.manifest` /
+  `settings.set`), with inline ⓘ help, validation, optimistic concurrency
+  (`baseRev`), write-only secrets (set or clear, never read back), and clear
+  reasons for Android-only settings.
+- **Audio & DSP control from the Mac (EQ, Dynamism, Punch).** A new **Audio &
+  DSP** page (also reachable from the mini-player) controls the phone's 10-band
+  equalizer (interactive curve, debounced live sliders, system and custom
+  presets), Dynamism enhancement, and Punch transient expander (presets, live
+  band meter, and all timing/range/crossover sliders) using the phone's own
+  validation rules.
+- **Track tag editing & Metadata Workbench from the Mac.** Edit single or
+  multi-selected track tags (including cover art upload) from the Mac Library;
+  writes go through the phone's tagger with conflict detection so stale edits
+  are shown instead of overwritten. A new **Metadata** page brings the artist
+  metadata workbench, audit review queue, batch genre/country editing,
+  MusicBrainz / Qobuz / AI lookups, and cancellable streamed Sync and AI
+  research passes to the Mac.
+- **Search, online downloads, and Soulseek from the Mac.** A new **Search**
+  page searches the Mac's local library mirror instantaneously and runs
+  streamed, cancellable searches against Qobuz, Deezer, and Soulseek on the
+  phone. Downloads queue directly into the phone's download queue and appear
+  live on the **Transfers** page. Soulseek follows the parity rule: the phone
+  enforces its VPN gate and loud foreground notification while the Mac mirrors
+  the live connection banner and transfer state.
+- **Stations & random walks on the Mac.** Added an explain trace output to the
+  phone's station and artist-graph engine (`stations.walk` / `stations.status`)
+  returning each step's candidates, affinity/segue scores, reasons, and 2D
+  neighborhood graph. A new **Stations** page (also reachable from Library row
+  menus) renders the walk path over the artist/genre graph on an interactive
+  canvas with steer-away, **Play this walk**, and **Save as playlist**.
+- **Library upkeep from the Mac.** **Phone health** now includes a **Library
+  upkeep** card powered by phone RPC (`library.status`, `library.rescan`,
+  `library.missing` / `library.remove_missing`, `library.duplicates` /
+  `library.delete_tracks`, streamed cancellable `library.analyse`, and
+  `library.rebuild_graph`) behind the phone's confirmation copy.
+- **Jarvis assistant from the Mac.** A new **Jarvis** page connects to the
+  phone's `AssistantController` over RPC (`assistant.state`, streamed
+  `assistant.send`, live `assistant.subscribe`, `assistant.clear`, and
+  `assistant.set_tts`), streaming live tool-call checklists, token drafts,
+  clickable option chips, and synced conversation history without exposing API
+  keys.
+- **Auto-Play, Start Radio and the queue roadmap on the Mac.** The
+  mini-player gains ±10 s seek, the Dynamism badge, an Auto-Play switch and
+  **Start Radio** from any track. A **Queue Roadmap** shows where Auto-Play
+  is heading next, cluster by cluster, as the phone plans it.
+- **A richer Library on the Mac.** Genre, year, date added and bitrate
+  columns, filters and sorting; **Pull to Mac** copies chosen tracks from the
+  phone to this Mac; playlists support multi-select.
+- **Search that starts somewhere.** Before you type, Search shows recent
+  searches, new releases from your artists, your most played tracks, artists
+  and genres, and library counts. Results can be sorted, filtered, narrowed
+  to what you don't own yet and downloaded in batches. Online results play a
+  30-second preview on the Mac without touching the phone's queue.
+- **Soulseek power controls.** Stay online, the wishlist (with its hits),
+  share rescans, a files/folders view with format, bitrate, lossless and
+  free-slot filters, and cancelling or clearing uploads from Transfers.
+- **Phone upkeep from the Mac.** **Phone health** can back the phone up to
+  this Mac, start or cancel analysis on the Mac and switch automatic
+  analysis, clear the library index, the DSP features or the whole database,
+  and clear the artwork and preview caches. Every one asks the phone's own
+  confirmation. Away from home, the data-cost question for analysis is asked
+  on the Mac.
+- **Every phone setting, including config.toml.** Settings → Phone adds the
+  haptic intensity pickers, AI **Test connection** and **Load Gemini
+  models**, the Jarvis personality presets, and a raw `config.toml` editor
+  that warns before the phone would ignore an invalid file.
+
+### Changed
+
+- **Modular Mac Companion UI with shared components.** Split the Companion web
+  UI into native ES modules per page (no JS build step) with shared modal
+  confirm dialogs, slide-over sheets, sortable data tables, manifest-driven
+  forms, and a multiplexed RPC/state event stream. Confirmation dialogs for
+  phone actions now fetch their copy from the phone via `ui.confirms` RPC so
+  both devices use identical wording.
+- **A tidier Companion.** The sidebar is grouped into Listen, Curate & Sound
+  and Device & Sync; the mini-player docks to the bottom of the window; form
+  controls are dark throughout; typing is no longer interrupted by live
+  updates on Audio & DSP and Metadata. Library can delete tracks and clear
+  filters, Metadata can separate aliases and dismiss AI reviews, and
+  Transfers can cancel the current download and lists Soulseek uploads.
+
 ## [3.1.0] - 2026-12-02
 
 ### Added

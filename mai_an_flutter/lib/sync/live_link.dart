@@ -15,6 +15,7 @@ class LiveLink {
     required this.headers,
     required this.onFrame,
     this.onState,
+    this.capabilities,
     this.device = '',
     Future<WebSocket> Function(String url, Map<String, String> headers)?
     connect,
@@ -23,7 +24,7 @@ class LiveLink {
     this.closeWait = const Duration(seconds: 1),
   }) : _connect = connect ?? _defaultConnect;
 
-  static const version = 1;
+  static const version = 2;
 
   static const defaultBackoff = [
     Duration(seconds: 1),
@@ -35,6 +36,9 @@ class LiveLink {
   final String url;
   final Map<String, String> headers;
   final String device;
+
+  /// Versioned RPC methods advertised in `hello.can` (link protocol 2).
+  final Map<String, int> Function()? capabilities;
 
   /// A frame from the Mac other than hello and pong. [reconnected] is true
   /// for the hello of every connection after the first, when a poke may
@@ -65,9 +69,13 @@ class LiveLink {
   int _failures = 0;
   int _connects = 0;
   int _gen = 0;
+  int _peerVersion = 0;
 
   bool get running => _running;
   bool get up => _ws?.readyState == WebSocket.open;
+
+  /// The Mac's live-link version from its `hello` frame (0 until received).
+  int get peerVersion => _peerVersion;
 
   /// Pending reconnect (tests: no zombie timers after [stop]).
   bool get retryPending => _retry?.isActive ?? false;
@@ -107,6 +115,12 @@ class LiveLink {
     } catch (_) {}
   }
 
+  /// Push an updated versioned method map while the socket is open.
+  void sendCapabilities(Map<String, int> methods) {
+    if (!up) return;
+    send({'t': 'can', 'methods': methods});
+  }
+
   Future<void> _open(int gen) async {
     WebSocket ws;
     try {
@@ -122,9 +136,16 @@ class LiveLink {
     ws.pingInterval = pingInterval;
     _ws = ws;
     _failures = 0;
+    _peerVersion = 0;
     final reconnected = _connects++ > 0;
     var announced = false;
-    send({'t': 'hello', 'v': version, 'device': device});
+    final caps = capabilities?.call();
+    send({
+      't': 'hello',
+      'v': version,
+      'device': device,
+      if (caps != null && caps.isNotEmpty) 'can': caps,
+    });
     ws.listen(
       (data) {
         if (gen != _gen || data is! String) return;
@@ -137,6 +158,7 @@ class LiveLink {
           return;
         }
         if (f['t'] == 'hello') {
+          _peerVersion = (f['v'] as num?)?.toInt() ?? 1;
           if (!announced) {
             announced = true;
             onState?.call(true, reconnected: reconnected);

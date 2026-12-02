@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../data/library_repository.dart' show Track;
 import '../player/player_controller.dart';
 import '../player/queue_entry.dart';
+import 'rpc.dart';
 
 /// What the Mac may see of the play queue and do with it.
 abstract interface class RemoteQueue implements Listenable {
@@ -210,16 +211,59 @@ class QueueShare {
     });
   }
 
-  /// A queue `cmd` from the Mac: applied, and the `ack` to send back.
-  Future<Map<String, Object?>> handle(Map<String, Object?> f) async {
-    Map<String, Object?> ack(bool ok, [String? error]) => {
-      't': 'ack',
-      'id': f['id'],
-      'ok': ok,
-      'error': ?error,
-    };
-    final op = f['op'];
-    if (!ops.contains(op)) return ack(false, 'Unknown command $op');
+  /// RPC method names owned by [QueueShare] (link protocol 2).
+  static const rpcMethodNames = [
+    'queue.next',
+    'queue.last',
+    'queue.play_paths',
+    'queue.play_at',
+    'queue.remove',
+    'queue.move',
+    'queue.clear_upcoming',
+  ];
+
+  /// Register queue RPC methods on [rpc].
+  void registerRpc(RpcRegistry rpc) {
+    String pathCount(Map<String, Object?> p) {
+      final list = p['paths'];
+      return '${list is List ? list.length : 0} tracks';
+    }
+
+    RpcMethod m(
+      String name,
+      String op, {
+      String Function(Map<String, Object?> p)? summarize,
+    }) => RpcMethod(
+      name: name,
+      version: 1,
+      mutates: true,
+      summarize: summarize,
+      handler: (p, _) async {
+        await _apply(op, p);
+        return {'rev': _rev};
+      },
+    );
+
+    rpc.registerAll([
+      m('queue.next', 'queue_next', summarize: pathCount),
+      m('queue.last', 'queue_last', summarize: pathCount),
+      m('queue.play_paths', 'play_paths', summarize: pathCount),
+      m('queue.play_at', 'play_at', summarize: (p) => 'index=${p['index']}'),
+      m('queue.remove', 'remove', summarize: (p) => 'index=${p['index']}'),
+      m(
+        'queue.move',
+        'move',
+        summarize: (p) => '${p['from']}->${p['to']}',
+      ),
+      m('queue.clear_upcoming', 'clear_upcoming'),
+    ]);
+  }
+
+  /// Apply a queue operation; throws [RpcException] on failure.
+  Future<void> _apply(String op, Map<String, Object?> f) async {
+    if (!ops.contains(op)) {
+      throw RpcException(RpcException.notFound, 'Unknown command $op');
+    }
     _refresh();
     final rows = queue.rows;
     final cur = queue.current;
@@ -235,7 +279,11 @@ class QueueShare {
       final i = index(op == 'move' ? 'from' : 'index');
       final path = f['path'];
       if (i == null || path is! String || rows[i].path != path) {
-        return ack(false, 'The queue just changed on the phone. Try again.');
+        throw RpcException(
+          RpcException.conflict,
+          'The queue just changed on the phone. Try again.',
+          details: {'rev': _rev},
+        );
       }
     }
     switch (op) {
@@ -244,16 +292,28 @@ class QueueShare {
           for (final p in (f['paths'] is List ? f['paths'] as List : const []))
             if (p is String && p.isNotEmpty) p,
         ];
-        if (paths.isEmpty) return ack(false, 'Which tracks?');
-        if (paths.length > maxPaths) return ack(false, 'Too many tracks');
+        if (paths.isEmpty) {
+          throw const RpcException(RpcException.badArgs, 'Which tracks?');
+        }
+        if (paths.length > maxPaths) {
+          throw const RpcException(RpcException.badArgs, 'Too many tracks');
+        }
         final Map<String, QueueEntry> found;
         try {
           found = await queue.lookup(paths.toSet().toList());
         } catch (e) {
-          return ack(false, 'The library is busy: $e');
+          throw RpcException(
+            RpcException.unavailable,
+            'The library is busy: $e',
+          );
         }
         final add = [for (final p in paths) ?found[p]];
-        if (add.isEmpty) return ack(false, 'Those tracks are not on the phone');
+        if (add.isEmpty) {
+          throw const RpcException(
+            RpcException.notFound,
+            'Those tracks are not on the phone',
+          );
+        }
         if (op == 'play_paths') {
           // `start` names a row of [paths]; tracks gone from the library
           // drop out, so find where it landed.
@@ -272,21 +332,38 @@ class QueueShare {
         }
       case 'play_at':
         final i = index('index');
-        if (i == null) return ack(false, 'That row is gone');
+        if (i == null) {
+          throw const RpcException(RpcException.conflict, 'That row is gone');
+        }
         queue.playAt(i);
       case 'remove':
         final i = index('index');
-        if (i == null) return ack(false, 'That row is gone');
-        if (i == cur) return ack(false, 'That one is playing: skip it instead');
+        if (i == null) {
+          throw const RpcException(RpcException.conflict, 'That row is gone');
+        }
+        if (i == cur) {
+          throw const RpcException(
+            RpcException.badArgs,
+            'That one is playing: skip it instead',
+          );
+        }
         queue.removeAt(i);
       case 'move':
         if (queue.shuffle) {
-          return ack(false, 'Turn shuffle off on the phone to reorder');
+          throw const RpcException(
+            RpcException.badArgs,
+            'Turn shuffle off on the phone to reorder',
+          );
         }
         final from = index('from'), to = index('to');
-        if (from == null || to == null) return ack(false, 'That row is gone');
+        if (from == null || to == null) {
+          throw const RpcException(RpcException.conflict, 'That row is gone');
+        }
         if (from <= cur || to <= cur) {
-          return ack(false, 'Only what plays next can be moved');
+          throw const RpcException(
+            RpcException.badArgs,
+            'Only what plays next can be moved',
+          );
         }
         queue.move(from, to);
       case 'clear_upcoming':
@@ -295,6 +372,22 @@ class QueueShare {
     }
     // The Mac hears the result at once, not after the debounce.
     if (_refresh() || _rev != _sentRev) _soon();
-    return ack(true);
+  }
+
+  /// A legacy queue `cmd` from a protocol 1 Mac: applied, and the `ack` to
+  /// send back.
+  Future<Map<String, Object?>> handle(Map<String, Object?> f) async {
+    Map<String, Object?> ack(bool ok, [String? error]) => {
+      't': 'ack',
+      'id': f['id'],
+      'ok': ok,
+      'error': ?error,
+    };
+    try {
+      await _apply('${f['op'] ?? ''}', f);
+      return ack(true);
+    } on RpcException catch (e) {
+      return ack(false, e.message);
+    }
   }
 }

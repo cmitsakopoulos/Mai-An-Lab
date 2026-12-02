@@ -34,7 +34,7 @@ export 'network_queries.dart' show NeighborRow, NetworkTrackRow;
 export 'playlists.dart' show PlaylistRow;
 export 'release_queries.dart'
     show ArtistReleaseRow, ReleaseItem, ReleaseSyncEntry;
-export 'scan_writes.dart' show ScannedTrack;
+export 'scan_writes.dart' show ScannedTrack, TrackMetadataPatch;
 
 class Track {
   const Track({
@@ -145,6 +145,13 @@ class LibraryRepository {
     List<ScannedTrack> tracks,
     Map<String, String> aliases,
   ) => _write(insertTracksBatchJob(tracks, aliases));
+  Future<Map<String, Map<String, Object?>>> trackMetadataByPaths(
+    List<String> paths,
+  ) => _db.run(trackMetadataByPathsJob(paths));
+  Future<void> updateTracksMetadata(
+    List<TrackMetadataPatch> patches,
+    Map<String, String> aliases,
+  ) => _write(updateTracksMetadataJob(patches, aliases));
   Future<void> beginBulkImport() => _write(beginBulkImportJob);
   Future<void> endBulkImport() => _write(endBulkImportJob);
   Future<void> pruneOrphans() => _write(pruneOrphansJob);

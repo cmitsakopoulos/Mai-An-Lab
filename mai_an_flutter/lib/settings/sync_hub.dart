@@ -1,13 +1,12 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../core/progress_notify.dart';
 import '../data/library_repository.dart' show kFeaturesVersion;
 import '../sync/app_update.dart';
 import '../sync/app_update_view.dart';
+import '../sync/backup_upload.dart';
 import '../sync/companion_client.dart' show defaultCompanionPort;
 import '../sync/dsp_offload.dart';
 import '../sync/link_cost.dart';
@@ -271,58 +270,35 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     );
   }
 
-  bool _uploading = false;
-
-  /// `_do_upload_bundle`: a fresh timestamped bundle, sent to the Mac with
-  /// the link held awake, then deleted here (the Mac has it). The `sync`
-  /// notification follows it. A second tap while one runs does nothing.
+  /// `_do_upload_bundle` ([BackupUpload]). A second tap while one runs
+  /// (here or started from the Mac) does nothing.
   Future<void> uploadBundle() async {
     final bundles = widget.bundles;
-    final client = m.client;
     final messenger = ScaffoldMessenger.of(context);
     final danger = context.danger;
-    if (bundles == null || _uploading) return;
-    if (client == null || !m.isConnected) {
-      showSnackOn(messenger, 'Connect to Mac first', color: context.warning);
-      return;
-    }
-    _uploading = true;
-    final notifier = ProgressNotifier('sync', 'State Backup Upload')
-      ..stage('Creating snapshot bundle…');
-    showSnackOn(
-      messenger,
-      'Creating snapshot bundle...',
-      icon: Icons.ios_share_rounded,
-    );
-    var summary = '';
+    final warning = context.warning;
+    if (bundles == null || BackupUpload.running) return;
     try {
-      await m.activity(() async {
-        try {
-          final path = await bundles.export();
-          notifier.stage('Transmitting bundle to Mac…');
-          showSnackOn(
-            messenger,
-            'Transmitting bundle to Mac...',
-            icon: Icons.cloud_upload_rounded,
-          );
-          final res = await client.uploadStateBundle(path);
-          final saved = '${res['saved_path'] ?? 'mai_an_lab_state.zip'}';
-          summary = 'Backup saved on Mac: ${saved.split('/').last}';
-          showSnackOn(messenger, summary, icon: Icons.check_circle);
-          try {
-            File(path).deleteSync();
-          } on FileSystemException {
-            // Already gone.
-          }
-        } catch (e) {
-          summary = 'Backup upload failed: $e';
-          showSnackOn(messenger, 'Backup failed: $e', color: danger);
-        } finally {
-          notifier.finish(summary);
-        }
-      });
-    } finally {
-      _uploading = false;
+      final saved = await BackupUpload.run(
+        manager: m,
+        bundles: bundles,
+        stage: (text) => showSnackOn(
+          messenger,
+          text,
+          icon: text.startsWith('Creating')
+              ? Icons.ios_share_rounded
+              : Icons.cloud_upload_rounded,
+        ),
+      );
+      showSnackOn(
+        messenger,
+        'Backup saved on Mac: $saved',
+        icon: Icons.check_circle,
+      );
+    } on BackupRefused catch (e) {
+      if (!e.busy) showSnackOn(messenger, e.message, color: warning);
+    } catch (e) {
+      showSnackOn(messenger, 'Backup failed: $e', color: danger);
     }
   }
 
