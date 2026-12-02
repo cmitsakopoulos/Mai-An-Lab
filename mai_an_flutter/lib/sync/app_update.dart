@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'companion_client.dart';
+import 'link_cost.dart';
 
 /// Updates of this app, offered by the Mac Companion.
 ///
@@ -204,6 +205,10 @@ class AppUpdater extends ChangeNotifier {
 
   /// Why an install can't start right now (the engine is in use), or null.
   final String? Function()? installBlocked;
+
+  /// What the download costs on the path in use (A5), shown before it
+  /// starts; null or free: nothing to say.
+  LinkCost? Function()? linkCost;
 
   /// The engine's updater, installed first by this app's [update], so one
   /// tap brings both to the Mac's builds.

@@ -10,6 +10,7 @@ import '../sync/app_update.dart';
 import '../sync/app_update_view.dart';
 import '../sync/companion_client.dart' show defaultCompanionPort;
 import '../sync/dsp_offload.dart';
+import '../sync/link_cost.dart';
 import '../sync/offload_library.dart';
 import '../sync/p2p_link.dart' show P2pLib;
 import '../sync/problem_reports.dart';
@@ -160,6 +161,12 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       _snack('No pending transfers found on Mac.');
       return;
     }
+    // Over a relay or mobile data: the dialog says what they'd move.
+    await m.refreshLinkCost();
+    if (m.heavy(automatic: false) != HeavyVerdict.go) {
+      m.promptTransfers(transfers);
+      return;
+    }
     final n = m.downloadTransfers(transfers);
     final noun = '$n track${n != 1 ? 's' : ''}';
     _snack('Queued $noun in Download Dock', icon: SyncIcon.check);
@@ -245,7 +252,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         );
       case OffloadEnd.authLost || OffloadEnd.netLost || OffloadEnd.macOff:
         showSnackOn(messenger, r.summary, color: context.danger);
-      case OffloadEnd.notConnected || OffloadEnd.busy || OffloadEnd.nothing:
+      case OffloadEnd.notConnected ||
+          OffloadEnd.busy ||
+          OffloadEnd.declined ||
+          OffloadEnd.nothing:
         break;
     }
   }
@@ -561,8 +571,13 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           title: _pending > 0
               ? 'Download ($_pending) from Mac'
               : 'Download from Mac',
-          subtitle: _transfersText,
-          onTap: linked && _pending > 0 ? _downloadTransfers : null,
+          subtitle: m.heldForHome > 0
+              ? '${m.heldForHome} track${m.heldForHome != 1 ? 's' : ''} '
+                    'waiting for your home network or USB.'
+              : _transfersText,
+          onTap: linked && (_pending > 0 || m.heldForHome > 0)
+              ? _downloadTransfers
+              : null,
         ),
         SettingsTile.action(
           leading: const SettingsIcon(Icons.refresh_rounded),
@@ -577,6 +592,30 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             subtitle: 'Off: tracks sent from the Mac download on their own',
             value: m.askBeforeDownload,
             onChanged: (v) => unawaited(m.setAskBeforeDownload(v)),
+          ),
+        ),
+        SettingsAnchor(
+          id: 'companion.heavy',
+          child: SettingsPickerTile<HeavyAway>(
+            leading: const SettingsIcon(Icons.network_check_rounded),
+            title: 'Heavy jobs away from home',
+            info:
+                'Away from home the remote link may run through a relay '
+                '(slower) or over mobile data. Tracks, app updates, Send to '
+                'Mac and analysis on the Mac move a lot of data.\n\n'
+                'Ask each time: they say how much and wait for your OK. '
+                'Tracks the Mac sends are offered instead of downloaded.\n\n'
+                'Always: they go ahead.\n\n'
+                'Only on home network or USB: tracks the Mac sends and '
+                'automatic analysis wait until the phone is home. What you '
+                'start yourself still asks.\n\n'
+                'At home, over USB, or on a direct path over Wi-Fi, nothing '
+                'is asked.',
+            value: m.heavyAway,
+            options: [
+              for (final h in HeavyAway.values) SettingsOption(h, h.label),
+            ],
+            onChanged: (h) => unawaited(m.setHeavyAway(h)),
           ),
         ),
       ],

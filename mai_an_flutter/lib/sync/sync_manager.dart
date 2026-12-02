@@ -9,7 +9,8 @@ import 'companion_client.dart';
 import 'companion_library.dart';
 import 'problem_reports.dart';
 import 'discovery.dart';
-import 'p2p_link.dart' show P2pError, P2pPairCode;
+import 'link_cost.dart';
+import 'p2p_link.dart' show P2pError, P2pPairCode, p2pRelayed;
 import 'reachability.dart';
 import 'remote_link.dart';
 import 'dsp_offload.dart';
@@ -247,6 +248,17 @@ class TransferPrompt {
     return s;
   }
 
+  /// What downloading them costs on the path the phone is on now, or null
+  /// when it's free (USB, home network): "About 120 MB, through a relay."
+  String? get cost {
+    final c = _manager.linkCost;
+    return c == null || !c.costly ? null : c.notice(transfersSize(transfers));
+  }
+
+  /// The setting holds these until the phone is home; Download still
+  /// fetches them.
+  bool get heldForHome => _manager.heavyAway == HeavyAway.homeOnly;
+
   /// Download: hand them to the queue.
   void download() {
     _manager.host.dismissTransferPrompt(this);
@@ -451,6 +463,79 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// The Mac from anywhere (iroh); null where the library isn't packaged.
   RemoteLink? remote;
+
+  /// Whether the phone's own network is metered (mobile data). Null: never.
+  Future<bool> Function()? meteredProbe;
+
+  LinkCost? _cost;
+
+  /// Stands in for the real path in tests.
+  @visibleForTesting
+  LinkCost? debugLinkCost;
+
+  /// What heavy transfers cost on the path in use (A5): null over USB or
+  /// the home network. Refreshed with every heartbeat.
+  LinkCost? get linkCost => debugLinkCost ?? (viaRemote() ? _cost : null);
+
+  /// Looks at the path again: the tunnel's (direct or relayed) and the
+  /// phone's network (metered or not).
+  Future<LinkCost?> refreshLinkCost() async {
+    LinkCost? now;
+    if (viaRemote()) {
+      var metered = false;
+      try {
+        metered = await meteredProbe?.call() ?? false;
+      } catch (_) {}
+      // A path not settled yet counts as relayed: iroh starts there.
+      final relayed = p2pRelayed(remote?.status() ?? const {}) ?? true;
+      now = LinkCost(relayed: relayed, metered: metered);
+    }
+    if (now != _cost) {
+      _cost = now;
+      notifyListeners();
+    }
+    return now;
+  }
+
+  /// The "Heavy jobs away from home" setting.
+  HeavyAway get heavyAway => HeavyAway.parse(_pref(HeavyAway.pref, 'ask'));
+
+  Future<void> setHeavyAway(HeavyAway h) async {
+    await _savePref(HeavyAway.pref, h.wire);
+    notifyListeners();
+  }
+
+  /// What a heavy job should do on the path in use now.
+  HeavyVerdict heavy({required bool automatic}) =>
+      heavyVerdict(linkCost, heavyAway, automatic: automatic);
+
+  /// Tracks the Mac has waiting that the setting holds until home.
+  int heldForHome = 0;
+
+  /// Asks the user about a heavy job on a costly path; null: go ahead.
+  Future<bool> Function({
+    required String title,
+    required String message,
+    required String go,
+  })?
+  confirmCost;
+
+  /// A heavy job the user just asked for ([title], e.g. "Send 12 tracks to
+  /// the Mac?"): true to go ahead. Over a relay or mobile data, and unless
+  /// the setting says always, it says what it moves and asks first.
+  /// [bytes] is only worked out when it asks.
+  Future<bool> okToMove(
+    String title,
+    int? Function() bytes, {
+    String go = 'Go',
+  }) async {
+    await refreshLinkCost();
+    final c = linkCost;
+    if (heavy(automatic: false) == HeavyVerdict.go || c == null) return true;
+    final ask = confirmCost;
+    if (ask == null) return true;
+    return ask(title: title, message: c.notice(bytes()), go: go);
+  }
 
   /// Whether [c] runs over the remote link's tunnel.
   bool viaRemote([CompanionClient? c]) {
@@ -1166,6 +1251,7 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     unawaited(_shareWithMac(c, info));
     _syncLive();
+    await refreshLinkCost();
     unawaited(offload?.maybeAuto());
     await _flushAcks();
     if (background) {
@@ -1492,6 +1578,16 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     bool fresh(Map<String, Object?> t) => !_inFlightIds.contains('${t['id']}');
     transfers = transfers.where(fresh).toList();
+    // The path first: the check right after connecting comes before any
+    // heartbeat has looked.
+    if (transfers.isNotEmpty) await refreshLinkCost();
+    final held = heavy(automatic: true) == HeavyVerdict.wait;
+    if ((held ? transfers.length : 0) != heldForHome) {
+      heldForHome = held ? transfers.length : 0;
+      notifyListeners();
+    }
+    // Held for home: no download, no dialog; the Sync screen says so.
+    if (held) return transfers;
     bool canPrompt() => promptUser && !transferPromptOpen && !host.inBackground;
     if (transfers.isNotEmpty && canPrompt()) {
       final n = _autoAccept(transfers);
@@ -1522,6 +1618,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// failure nor use.
   Future<void> _backgroundTransferCheck() async {
     var transfers = await checkPendingTransfers();
+    if (heldForHome > 0) return;
     if (transfers.isNotEmpty && _autoAccept(transfers) > 0) {
       // The download queue's own notification takes it from here.
       transfers = [
@@ -1621,12 +1718,19 @@ class CompanionSyncManager extends ChangeNotifier {
   /// decision. A transfer that keeps failing drops back to the dialog.
   int _autoAccept(List<Map<String, Object?>> transfers) {
     if (askBeforeDownload) return 0;
+    // Over a relay or mobile data: offered with what it costs instead.
+    if (heavy(automatic: true) != HeavyVerdict.go) return 0;
     final auto = [
       for (final t in transfers)
         if ((_autoFailures['${t['id']}'] ?? 0) < _autoAcceptMaxFailures) t,
     ];
     return auto.isEmpty ? 0 : downloadTransfers(auto);
   }
+
+  /// Offer [transfers] in the dialog, with what they cost: the Sync
+  /// screen's Download on a costly path.
+  void promptTransfers(List<Map<String, Object?>> transfers) =>
+      _promptTransfers(transfers);
 
   void _promptTransfers(List<Map<String, Object?>> transfers) {
     if (transferPromptOpen) return;

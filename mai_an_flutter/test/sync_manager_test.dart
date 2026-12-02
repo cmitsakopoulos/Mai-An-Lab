@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
+import 'package:mai_an_lab/sync/link_cost.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 
 import 'sync_fakes.dart';
@@ -69,6 +70,7 @@ Map<String, Object?> _t(
   'extension': 'flac',
   'stream_path': '/api/v1/tracks/stream?path=%2F$id&quality=$q',
   'dsp_features': dsp ? {'bpm': 1} : null,
+  'size': 3 << 20,
 };
 
 void main() {
@@ -550,6 +552,85 @@ void main() {
         expect(host.snacks.last, 'Queued 3 tracks in Download Dock');
         m.stop();
         async.flushTimers();
+      });
+    });
+
+    group('away from home (A5)', () {
+      const relayed = LinkCost(relayed: true, metered: true);
+      const home = LinkCost(relayed: false, metered: false);
+
+      test('ask (the default): offered with what they cost', () {
+        fakeAsync((async) {
+          pair();
+          mac.pending = [_t('a'), _t('b')];
+          final m = make(async)..debugLinkCost = relayed;
+          m.start();
+          async.flushMicrotasks();
+          expect(host.q!.items, isEmpty);
+          final p = host.transferPrompts.single;
+          expect(p.cost, 'About 6.0 MB, through a relay, on mobile data.');
+          expect(p.heldForHome, isFalse);
+          p.download();
+          expect(host.q!.items, hasLength(2));
+          m.stop();
+          async.flushTimers();
+        });
+      });
+
+      test('only at home: held, then fetched once home', () {
+        fakeAsync((async) {
+          pair();
+          host.prefs[HeavyAway.pref] = 'home';
+          mac.pending = [_t('a'), _t('b')];
+          final m = make(async)..debugLinkCost = relayed;
+          m.start();
+          async.flushMicrotasks();
+          expect(host.q!.items, isEmpty);
+          expect(host.transferPrompts, isEmpty);
+          expect(m.heldForHome, 2);
+          m.debugLinkCost = home;
+          async.elapse(const Duration(seconds: 15));
+          expect(host.q!.items.map((i) => i['id']), ['a', 'b']);
+          expect(m.heldForHome, 0);
+          m.stop();
+          async.flushTimers();
+        });
+      });
+
+      test('always: downloaded as at home', () {
+        fakeAsync((async) {
+          pair();
+          host.prefs[HeavyAway.pref] = 'always';
+          mac.pending = [_t('a')];
+          final m = make(async)..debugLinkCost = relayed;
+          m.start();
+          async.flushMicrotasks();
+          expect(host.q!.items, hasLength(1));
+          m.stop();
+          async.flushTimers();
+        });
+      });
+
+      test('what you start yourself asks, with the size', () {
+        fakeAsync((async) {
+          pair();
+          final m = make(async)..debugLinkCost = relayed;
+          final asked = <String>[];
+          m.confirmCost = ({required title, required message, required go}) {
+            asked.add('$title | $message | $go');
+            return Future.value(false);
+          };
+          bool? ok;
+          m.okToMove('Send 2 tracks?', () => 5 << 20).then((v) => ok = v);
+          async.flushMicrotasks();
+          expect(ok, isFalse);
+          expect(asked.single, startsWith('Send 2 tracks? | About 5.0 MB'));
+          m.debugLinkCost = home;
+          m.okToMove('Send 2 tracks?', () => 5 << 20).then((v) => ok = v);
+          async.flushMicrotasks();
+          expect(ok, isTrue);
+          expect(asked, hasLength(1));
+        });
       });
     });
 

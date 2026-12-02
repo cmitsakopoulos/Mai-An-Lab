@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:maian_native/maian_native.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -305,6 +306,13 @@ Future<void> main() async {
     savePref: syncHost.savePref,
     vault: Platform.isAndroid ? AndroidSecretVault() : null,
   );
+  // Heavy jobs away from home (A5): what a transfer costs, and asking.
+  if (Platform.isAndroid) {
+    const ch = MethodChannel('mai_an/app');
+    sync.meteredProbe = () async =>
+        await ch.invokeMethod<bool>('activeNetworkMetered') ?? false;
+  }
+  sync.confirmCost = syncHost.confirmCost;
   // Stay reachable (A4): the Quick Settings tile keeps the link up with
   // the app closed, and may have started this engine with no screen.
   final reach = Platform.isAndroid ? Reachability(AndroidReachability()) : null;
@@ -359,6 +367,7 @@ Future<void> main() async {
     );
     await engine.init();
     updater.engine = engine;
+    updater.linkCost = engine.linkCost = () => sync.linkCost;
     // Its own prompt only when the app has nothing new (else the app's
     // prompt covers both).
     engine.onAvailable = (e) {

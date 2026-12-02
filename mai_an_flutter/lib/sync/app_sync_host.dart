@@ -144,6 +144,35 @@ class AppSyncHost implements SyncHost {
     _show(updater, AppUpdateDialog(updater: updater), () {});
   }
 
+  /// A heavy job on a relayed or metered path: what it moves, and go or
+  /// not ([CompanionSyncManager.okToMove]).
+  Future<bool> confirmCost({
+    required String title,
+    required String message,
+    required String go,
+  }) async {
+    final ctx = navigator.currentContext;
+    if (ctx == null) return false;
+    final ok = await showDialog<bool>(
+      context: ctx,
+      builder: (c) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(go),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
   @override
   Future<Map<String, Object?>?> storedFeatures(String path) async =>
       library.repository?.storedFeatures(path);

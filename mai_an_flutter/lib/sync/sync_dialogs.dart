@@ -166,6 +166,29 @@ class TransferDialog extends StatelessWidget {
               p.summary,
               style: const TextStyle(color: Tokens.dim, fontSize: 13),
             ),
+            if (p.cost case final cost?) ...[
+              const SizedBox(height: 8),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.network_check_rounded,
+                    size: 16,
+                    color: context.warning,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      p.heldForHome
+                          ? '$cost Your setting keeps these for when the '
+                                'phone is home; Download fetches them now.'
+                          : cost,
+                      style: TextStyle(color: context.warning, fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 10),
             Container(
               height: math.min(260, 44.0 * count + 16),

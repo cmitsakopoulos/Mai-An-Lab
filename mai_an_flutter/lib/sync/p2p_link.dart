@@ -58,9 +58,10 @@ class P2pLib {
             Pointer<Utf8> Function(Pointer<Uint8>, int, int, int)
           >('maian_p2p_qr_scan'),
       _free = lib
-          .lookupFunction<Void Function(Pointer<Utf8>), void Function(Pointer<Utf8>)>(
-            'maian_p2p_free',
-          );
+          .lookupFunction<
+            Void Function(Pointer<Utf8>),
+            void Function(Pointer<Utf8>)
+          >('maian_p2p_free');
 
   /// What [open] was given that loaded (a file path, or the bare name
   /// Android resolves from the APK).
@@ -241,6 +242,14 @@ class P2pError implements Exception {
 
 /// "direct · 4 ms" / "relayed · 80 ms" from a [P2pTunnel.status], or null
 /// while not connected.
+/// Whether the tunnel's path runs through a relay; null until it has one.
+bool? p2pRelayed(Map<String, Object?> status) {
+  if (status['connected'] != true) return null;
+  final path = status['path'];
+  final sel = path is Map ? path['selected'] : null;
+  return sel is Map ? sel['kind'] == 'relay' : null;
+}
+
 String? p2pPathLabel(Map<String, Object?> status) {
   if (status['connected'] != true) return null;
   final path = status['path'];
@@ -271,7 +280,11 @@ class P2pPairCode {
       return null;
     }
     final n = q['n'];
-    return P2pPairCode(id: id, secret: s, name: n == null || n.isEmpty ? null : n);
+    return P2pPairCode(
+      id: id,
+      secret: s,
+      name: n == null || n.isEmpty ? null : n,
+    );
   }
 }
 

@@ -535,6 +535,7 @@ void main() {
       expect(t['title'], 'Song');
       expect(t['artist'], 'A');
       expect(t['extension'], 'flac');
+      expect(t['size'], 3000);
       expect(t['stream_path'], startsWith('/api/v1/tracks/stream?path='));
 
       final d = await call('GET', '${t['stream_path']}&token=$token');

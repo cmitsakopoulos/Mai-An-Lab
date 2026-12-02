@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,7 @@ import '../core/py_num.dart';
 import '../data/library_repository.dart' show kFeaturesVersion;
 import 'companion_client.dart'
     show CompanionAuthError, CompanionHttpError, isNetworkError;
+import 'link_cost.dart' show HeavyVerdict;
 import 'offload_library.dart';
 import 'sync_manager.dart';
 
@@ -16,6 +18,9 @@ enum OffloadEnd {
   /// No Mac, or one already running: nothing was started.
   notConnected,
   busy,
+
+  /// Away from home, the user said not now to what it would move.
+  declined,
 
   /// Every track already has features.
   nothing,
@@ -110,6 +115,9 @@ class DspOffload extends ChangeNotifier {
   /// it looks at most every [autoEvery] unless [force]d.
   Future<bool> maybeAuto({bool force = false}) async {
     if (!autoEnabled || running || !_live) return false;
+    // Away from home on a relay or mobile data: only when the setting
+    // says always.
+    if (manager.heavy(automatic: true) != HeavyVerdict.go) return false;
     final now = _clock();
     if (_quietUntil case final q? when now < q) return false;
     if (!force && _checkedAt != null && now - _checkedAt! < autoEvery) {
@@ -170,6 +178,17 @@ class DspOffload extends ChangeNotifier {
     if (missing.isEmpty) {
       running = false;
       return out(OffloadEnd.nothing, 'All tracks already analysed!');
+    }
+    // Their audio goes to the Mac (what its cache knows doesn't): over a
+    // relay or mobile data, say how much at most and ask.
+    if (!automatic &&
+        !await manager.okToMove(
+          'Analyse ${missing.length} tracks on the Mac?',
+          () => _sizeOf(missing),
+          go: 'Start',
+        )) {
+      running = false;
+      return out(OffloadEnd.declined);
     }
     _cancel = false;
     progress = 0;
@@ -290,4 +309,18 @@ class DspOffload extends ChangeNotifier {
     unawaited(_ends.close());
     super.dispose();
   }
+}
+
+/// The most a run could upload: every file's size (the Mac's cache may
+/// answer for some).
+int _sizeOf(List<String> paths) {
+  var n = 0;
+  for (final p in paths) {
+    try {
+      n += File(p).lengthSync();
+    } on FileSystemException {
+      // Skipped by the run too.
+    }
+  }
+  return n;
 }

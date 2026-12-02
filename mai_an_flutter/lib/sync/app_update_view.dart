@@ -22,7 +22,7 @@ String appUpdateStatusText(AppUpdater u) {
     AppUpdateState.available =>
       '${u.isRebuild ? 'A rebuild of' : 'Mai An'} ${u.offerLabel} '
           '(${formatBytes(u.offerSize)}${u.offerIsDebug ? ', debug build' : ''}) '
-          'is ready on your Mac. $mine',
+          'is ready on your Mac. $mine${_costText(u)}',
     AppUpdateState.downloading =>
       u.progress == null
           ? 'Downloading from the Mac…'
@@ -38,6 +38,16 @@ String appUpdateStatusText(AppUpdater u) {
   };
 }
 
+/// Away from home (a relay, mobile data): what the download moves, before
+/// it starts. The engine comes along when it has an update too.
+String _costText(AppUpdater u) {
+  final c = u.linkCost?.call();
+  if (c == null || !c.costly) return '';
+  var bytes = u.offerSize;
+  if (engineAlongText(u) != null) bytes += u.engine!.offerSize;
+  return '\n${c.notice(bytes)}';
+}
+
 String _engineStatusText(AppUpdater u) {
   final b = u.build;
   final mine = b == null
@@ -51,7 +61,7 @@ String _engineStatusText(AppUpdater u) {
     AppUpdateState.upToDate => 'Soulseek engine ${b?.label ?? ''}: up to date.',
     AppUpdateState.available =>
       'Soulseek engine ${u.offerLabel} (${formatBytes(u.offerSize)}) is ready '
-          'on your Mac. $mine',
+          'on your Mac. $mine${_costText(u)}',
     AppUpdateState.downloading =>
       u.progress == null
           ? 'Downloading the engine…'

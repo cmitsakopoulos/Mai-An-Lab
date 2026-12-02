@@ -64,6 +64,17 @@ object AppChannels {
                     result.success(activity?.get()?.moveTaskToBack(true) ?: false)
                 // Companion discovery (PORT_MAP §1 row 17).
                 "defaultRouteIpv4" -> result.success(defaultRouteIpv4(app))
+                // Remote link (A5): heavy transfers say when they'd use
+                // mobile data. Through a VPN, Android answers for the
+                // network underneath.
+                "activeNetworkMetered" -> result.success(
+                    try {
+                        app.getSystemService(ConnectivityManager::class.java)
+                            ?.isActiveNetworkMetered ?: false
+                    } catch (e: Exception) {
+                        false
+                    }
+                )
                 "acquireMulticastLock" -> {
                     acquireMulticastLock(app)
                     result.success(null)

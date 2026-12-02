@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../data/library_repository.dart';
@@ -54,6 +56,18 @@ Future<bool> _reachMac(CompanionSyncManager m, CompanionTarget target) async {
   return false;
 }
 
+int _sizeOf(List<Map<String, Object?>> items) {
+  var n = 0;
+  for (final t in items) {
+    try {
+      n += File('${t['path']}').lengthSync();
+    } on FileSystemException {
+      // Gone: the send says so.
+    }
+  }
+  return n;
+}
+
 /// send.py `send_tracks` on the phone: progress lives in the `sync`
 /// notification, the result in a snackbar. Returns how many were handed
 /// to the worker.
@@ -73,6 +87,13 @@ Future<int> sendTracks(CompanionSyncManager m, List<Track> tracks) async {
   var target = companionTarget(m);
   if (!m.isConnected && !await _reachMac(m, target)) return 0;
   target = companionTarget(m); // the reply may have renamed the Mac
+  if (!await m.okToMove(
+    'Send $noun to ${target.name}?',
+    () => _sizeOf(items),
+    go: 'Send',
+  )) {
+    return 0;
+  }
   final n = m.sendTracks(items);
   if (n > 0) {
     m.host.snack('Sending $noun to ${target.name}…', icon: SyncIcon.upload);

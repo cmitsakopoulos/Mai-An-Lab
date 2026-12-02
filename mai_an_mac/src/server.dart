@@ -1941,9 +1941,12 @@ class CompanionServer {
     _changed();
     Map<String, Object?>? dsp;
     if (precompute) dsp = await featuresFor(path);
+    // What the phone will fetch: the encode when there is one. Away from
+    // home it says how much that is before it downloads (A5).
+    var send = path;
     if (q != Quality.original && ffmpeg != null) {
       try {
-        await awake(() => _transcode(path, q));
+        send = await awake(() => _transcode(path, q));
       } catch (e) {
         // The stream handler retries (and falls back to the original).
         _note('Pre-encode failed for ${_baseName(path)}: $e');
@@ -1969,6 +1972,7 @@ class CompanionServer {
       'extension': ext,
       'stream_url': 'http://$ip:$port$streamPath',
       'stream_path': streamPath,
+      'size': _fileSize(send),
       'dsp_features': dsp,
       'timestamp': DateTime.now().millisecondsSinceEpoch / 1000,
     };
