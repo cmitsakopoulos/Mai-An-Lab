@@ -4,6 +4,11 @@
 #   tool/make_app.sh            build into build/
 #   tool/make_app.sh --install  also install to ~/Applications (Spotlight and
 #                               Launchpad find it) and restart a running copy
+#   tool/make_app.sh --release  the build for GitHub: no paths from this
+#                               checkout in the app, plus
+#                               build/Mai-An-Companion-<version>-macOS-<arch>.zip
+#                               and its .sha256 (mai_an_mac/install.sh
+#                               fetches those)
 #
 # Opening the app starts `maian serve` in the background (no Terminal
 # window; the log is ~/Library/Logs/MaiAn/companion.log) and opens the
@@ -14,6 +19,15 @@
 # mai_an_flutter/build/app/outputs/flutter-apk/app-release.apk, so
 # `flutter build apk` there is enough to offer the build to the phone.
 set -euo pipefail
+
+install=0 release=0
+for a in "$@"; do
+  case $a in
+    --install) install=1 ;;
+    --release) release=1 ;;
+    *) echo "Unknown option: $a" >&2; exit 2 ;;
+  esac
+done
 
 cd "$(dirname "$0")/.."
 NAME="Mai An Companion"
@@ -30,8 +44,22 @@ mkdir -p build
 # `dart build cli`, not `dart compile exe`: package:sqlite3 has a build hook,
 # which `compile exe` refuses. The hook links macOS's own libsqlite3
 # (pubspec.yaml), so the bundle is the one binary.
-dart build cli -t bin/maian.dart -o build/cli >/dev/null
-cp build/cli/bundle/bin/maian build/maian
+if ((release)); then
+  # The binary keeps each source file's path for stack traces: compile a
+  # copy in a neutral folder so this Mac's home path isn't in it. Only the
+  # phone app's lib/ comes along (src/shared.dart re-exports parts of it).
+  SRC=/tmp/maian-release/Mai-An-Lab
+  rm -rf /tmp/maian-release && mkdir -p "$SRC/mai_an_flutter"
+  rsync -a --exclude build --exclude .dart_tool ./ "$SRC/mai_an_mac/"
+  rsync -a ../mai_an_flutter/lib "$SRC/mai_an_flutter/"
+  (cd "$SRC/mai_an_mac" && dart pub get >/dev/null &&
+    dart build cli -t bin/maian.dart -o build/cli >/dev/null)
+  cp "$SRC/mai_an_mac/build/cli/bundle/bin/maian" build/maian
+  rm -rf /tmp/maian-release
+else
+  dart build cli -t bin/maian.dart -o build/cli >/dev/null
+  cp build/cli/bundle/bin/maian build/maian
+fi
 
 # The icon: drawn by tool/make_icon.dart, packed by macOS's own tools.
 ICONSET=build/AppIcon.iconset
@@ -48,6 +76,29 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp build/maian "$APP/Contents/Resources/maian"
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# libusb, for the phone over a USB cable (src/usb_host.dart looks next to
+# the binary first). It links only macOS's own frameworks, so the copy runs
+# anywhere; without it the USB tile says to install it.
+LIBUSB=""
+for d in /opt/homebrew/lib /usr/local/lib /opt/local/lib; do
+  [[ -f "$d/libusb-1.0.0.dylib" ]] && { LIBUSB="$d/libusb-1.0.0.dylib"; break; }
+done
+if [[ -n "$LIBUSB" ]]; then
+  cp -L "$LIBUSB" "$APP/Contents/Resources/libusb-1.0.0.dylib"
+  chmod u+w "$APP/Contents/Resources/libusb-1.0.0.dylib"
+  install_name_tool -id @loader_path/libusb-1.0.0.dylib \
+    "$APP/Contents/Resources/libusb-1.0.0.dylib" 2>/dev/null || true
+  codesign --force --sign - "$APP/Contents/Resources/libusb-1.0.0.dylib" >/dev/null 2>&1 || true
+  # LGPL-2.1: its licence ships with it.
+  lic="$(cd "$(dirname "$(realpath "$LIBUSB")")/.." && pwd)/COPYING"
+  [[ -f $lic ]] && cp "$lic" "$APP/Contents/Resources/libusb-COPYING.txt"
+elif ((release)); then
+  echo "libusb not found (brew install libusb): a release needs the USB cable link" >&2
+  exit 1
+else
+  echo "Note: libusb not found (brew install libusb): the app builds without USB" >&2
+fi
+cp ../LICENSE "$APP/Contents/Resources/LICENSE.txt"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -115,23 +166,39 @@ LOG="$LOGS/companion.log"
 if [[ -f "$LOG" && $(stat -f %z "$LOG") -gt 5000000 ]]; then
   mv -f "$LOG" "$LOG.1"
 fi
-nohup "$RES/maian" serve \
-  --default-watch-apk "@APK_DIR@" \
-  --default-watch-engine "@ENGINE_DIR@" \
-  --default-flutter-project "@PROJECT@" \
+nohup "$RES/maian" serve @DEFAULTS@ \
   "$@" >>"$LOG" 2>&1 </dev/null &
 disown
 LAUNCH
-sed -i '' -e "s#@VERSION@#${VERSION%%+*}#" -e "s#@APK_DIR@#$APK_DIR#" \
-  -e "s#@ENGINE_DIR@#$ENGINE_DIR#" \
-  -e "s#@PROJECT@#$PROJECT#" "$APP/Contents/MacOS/launch"
+# A developer build watches this checkout's app and engine builds; a release
+# carries no paths from this Mac (the page's Advanced section can still be
+# pointed at a project).
+DEFAULTS=""
+if ((!release)); then
+  DEFAULTS="--default-watch-apk \"$APK_DIR\" --default-watch-engine \"$ENGINE_DIR\" --default-flutter-project \"$PROJECT\""
+fi
+sed -i '' -e "s#@VERSION@#${VERSION%%+*}#" -e "s#@DEFAULTS@#$DEFAULTS#" \
+  "$APP/Contents/MacOS/launch"
 
 chmod +x "$APP/Contents/MacOS/launch" "$APP/Contents/Resources/maian"
 codesign --force --sign - "$APP/Contents/Resources/maian" >/dev/null 2>&1 || true
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 echo "Built $APP ($VERSION)"
 
-if [[ "${1:-}" == "--install" ]]; then
+if ((release)); then
+  if grep -rlF "$HOME" "$APP" >/dev/null 2>&1; then
+    echo "The release app still names $HOME:" >&2
+    grep -rlF "$HOME" "$APP" >&2
+    exit 1
+  fi
+  ZIP="build/Mai-An-Companion-${VERSION%%+*}-macOS-$(uname -m).zip"
+  rm -f "$ZIP"
+  ditto -c -k --keepParent "$APP" "$ZIP"
+  (cd build && shasum -a 256 "$(basename "$ZIP")" >"$(basename "$ZIP").sha256")
+  echo "Release: $ZIP ($(du -h "$ZIP" | cut -f1)), $ZIP.sha256"
+fi
+
+if ((install)); then
   DEST="$HOME/Applications/$NAME.app"
   # A running copy keeps serving the OLD binary until it stops: stop it
   # (by PID if it is too old to have Quit), install, start the new one.

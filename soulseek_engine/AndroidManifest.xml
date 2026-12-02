@@ -31,10 +31,9 @@
       android:name="android.permission.READ_EXTERNAL_STORAGE"
       android:maxSdkVersion="32" />
 
-  <!-- Mai-An (the Flet build and the Flutter port), for the caller check. -->
+  <!-- Mai-An, for the caller check. -->
   <queries>
     <package android:name="com.mitsakopoulos.maianlab.mai_an_lab" />
-    <package android:name="com.mitsakopoulos.maianlab.mai_an_lab.port" />
   </queries>
 
   <application

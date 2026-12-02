@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Near-black with a faint warm glow behind the waveform, as on the Mac. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="54" android:centerY="55"
+                android:gradientRadius="48"
+                android:startColor="#FF3D3417"
+                android:centerColor="#FF221E13"
+                android:endColor="#FF14120E" />
+        </aapt:attr>
+    </path>
+</vector>

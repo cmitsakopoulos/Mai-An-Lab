@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon's waveform, the same as the Mac Companion's
+     (mai_an_mac/tool/make_icon.dart), scaled into the adaptive icon's
+     66 dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M32.825,49.625 A2.975,2.975 0,0 1 38.775,49.625 L38.775,58.375 A2.975,2.975 0,0 1 32.825,58.375 Z M41.925,40.350 A2.975,2.975 0,0 1 47.875,40.350 L47.875,67.650 A2.975,2.975 0,0 1 41.925,67.650 Z M51.025,33.350 A2.975,2.975 0,0 1 56.975,33.350 L56.975,74.650 A2.975,2.975 0,0 1 51.025,74.650 Z M60.125,43.850 A2.975,2.975 0,0 1 66.075,43.850 L66.075,64.150 A2.975,2.975 0,0 1 60.125,64.150 Z M69.225,51.375 A2.975,2.975 0,0 1 75.175,51.375 L75.175,56.625 A2.975,2.975 0,0 1 69.225,56.625 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54" android:startY="30.55"
+                android:endX="54" android:endY="77.45"
+                android:startColor="#FFFFDB29"
+                android:endColor="#FFFFC70A" />
+        </aapt:attr>
+    </path>
+</vector>

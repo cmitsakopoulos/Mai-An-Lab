@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Build the Flutter port, install it on the connected Android phone and start
-# it. Installs as com.mitsakopoulos.maianlab.mai_an_lab.port, next to the Flet
-# app, never over it (PORT_MAP §1 row 1).
+# Build Mai An, install it on the connected Android phone and start it
+# (com.mitsakopoulos.maianlab.mai_an_lab).
 #
 #   tool/install_phone.sh                 debug build: install, launch
 #   tool/install_phone.sh --db            ...and copy the newest phone state
@@ -25,14 +24,15 @@
 # the app's private folder (run-as). A release build is fast but not
 # debuggable, so --db needs a debug build installed at that moment: run
 # `--db` once, then `--release`; the database stays. All three modes are
-# signed with ~/.android/debug.keystore, so they install over each other.
+# signed with Mai An's release key (android/key.properties), so they install
+# over each other.
 # Judge speed (scrolling, DSP seconds per track) only in --profile/--release.
 #
 # Several devices attached: ANDROID_SERIAL=<serial> tool/install_phone.sh
 # Another adb: ADB=/path/to/adb tool/install_phone.sh
 set -euo pipefail
 
-PKG=com.mitsakopoulos.maianlab.mai_an_lab.port
+PKG=com.mitsakopoulos.maianlab.mai_an_lab
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$(cd "$HERE/.." && pwd)"
 
@@ -136,7 +136,7 @@ fi
 
 # ── launch ──────────────────────────────────────────────────────────────────
 "$ADB" shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
-echo "Started. In the launcher it is \"Mai An (port)\", next to the Flet app."
+echo "Started. In the launcher it is \"Mai An\"."
 
 if ((logs)); then
   pid=""

@@ -1536,11 +1536,15 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
     showSnackOn(m, 'Importing state...', icon: Icons.file_download_rounded);
     try {
       final result = await bundles.import(zipPath);
-      final replaced = result.replaced.keys.join(', ');
+      final keys = result.replaced.keys;
+      final files = keys.where((k) => !k.startsWith('data/')).toList();
+      final settings = keys.any((k) => k.startsWith('data/'));
+      if (settings) files.add('settings');
       showSnackOn(
         m,
-        'Imported ${replaced.isEmpty ? 'nothing' : replaced}. '
-        'Library reloaded.',
+        'Imported ${files.isEmpty ? 'nothing' : files.join(', ')}. '
+        'Library reloaded.'
+        '${settings ? ' Close and reopen Mai An to apply the settings.' : ''}',
         icon: Icons.check_circle,
         color: accent,
       );

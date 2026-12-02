@@ -19,8 +19,9 @@ import 'shared.dart';
 import 'transfers.dart';
 import 'builder.dart';
 import 'updates.dart';
+import 'usb_link.dart';
 
-const appVersion = '0.3.2';
+const appVersion = '3.0.0';
 const defaultPort = 8945;
 
 /// Wrong PINs tolerated before the PIN rotates: a 4-digit PIN falls to a
@@ -109,6 +110,7 @@ class CompanionServer {
     this.beaconTargets,
     this.beaconInterval = const Duration(seconds: 2),
     this.dspJobs,
+    this.usb = false,
     this.log,
   }) : deviceName = deviceName ?? Platform.localHostname,
        pin = pin ?? _newPin(),
@@ -353,6 +355,11 @@ class CompanionServer {
   final Ffmpeg? ffmpeg;
   final String deviceName;
   final bool trustLoopback;
+
+  /// Whether this server may drive the USB link (the real `serve` does;
+  /// tests never touch the Mac's USB bus).
+  final bool usb;
+  UsbLink? _usb;
   final int beaconUdpPort;
   final int? beaconAnnouncePort;
   final List<String>? beaconTargets;
@@ -468,10 +475,29 @@ class CompanionServer {
     port = s.port;
     s.listen(_dispatch);
     if (beaconOn) await _startBeacon();
+    if (usbOn) await _startUsb();
+  }
+
+  Future<void> _startUsb() async {
+    if (!usb || _usb != null) return;
+    final u = _usb = UsbLink(
+      name: deviceName,
+      port: () => port,
+      onChange: _changed,
+      log: _note,
+    );
+    await u.start();
+  }
+
+  Future<void> _stopUsb() async {
+    final u = _usb;
+    _usb = null;
+    await u?.stop();
   }
 
   Future<void> _unlisten() async {
     await live.closeAll('Phone connection off');
+    await _stopUsb();
     _beacon?.stop();
     _beacon = null;
     await _http?.close(force: true);
@@ -514,6 +540,9 @@ class CompanionServer {
   /// The UDP beacon (every few seconds) that lets the phone find the Mac.
   bool get beaconOn => settings.get('svc_beacon') != false;
 
+  /// The phone over a USB cable (Android Open Accessory, no USB debugging).
+  bool get usbOn => settings.get('svc_usb') != false;
+
   /// Analysing tracks for the phone (ffmpeg, several cores).
   bool get offloadOn => settings.get('svc_offload') != false;
 
@@ -529,6 +558,7 @@ class CompanionServer {
   static const services = [
     'phone',
     'beacon',
+    'usb',
     'offload',
     'gentle',
     'awake',
@@ -557,6 +587,16 @@ class CompanionServer {
         what = on
             ? 'Discovery on'
             : 'Discovery off: a phone that knows this Mac still connects';
+      case 'usb':
+        settings.set('svc_usb', on);
+        if (!on) {
+          await _stopUsb();
+        } else if (_http != null) {
+          await _startUsb();
+        }
+        what = on
+            ? 'USB cable on: a phone plugged into this Mac connects'
+            : 'USB cable off: the phone is handed back as it was';
       case 'offload':
         settings.set('svc_offload', on);
         what = on ? 'Analysis for the phone on' : 'Analysis for the phone off';
@@ -1828,6 +1868,8 @@ class CompanionServer {
         'listening': _http != null,
         'beacon': beaconOn,
         'beacon_live': _beacon != null,
+        'usb': usbOn,
+        'usb_link': _usb?.toJson() ?? {'state': usb ? 'off' : 'unavailable'},
         'offload': offloadOn,
         'gentle': gentle,
         'workers': pool.size,

@@ -9,16 +9,12 @@ import '../data/state_export.dart';
 import '../library/library_controller.dart';
 import '../settings/config_controller.dart';
 
-/// The boot snapshot's name. Flet's is `mai_an_lab_state_latest.zip`; until
-/// cutover (§5) both apps sit on the phone and would overwrite each other's
-/// snapshot, which the Mac offload and fresh_build_android.sh read, so the
-/// port writes its own.
-const kSnapshotName = 'mai_an_lab_port_state_latest.zip';
+/// The boot snapshot's name, rewritten on every start.
+const kSnapshotName = 'mai_an_lab_state_latest.zip';
 
-/// The bundle ingested at boot. Flet's is `mai_an_lab_state_import.zip`
-/// (fresh_build_android.sh pushes it before launching Flet); the port takes
-/// its own until cutover, so it never swallows one meant for Flet.
-const kAutoImportName = 'mai_an_lab_port_state_import.zip';
+/// A bundle with this name in Downloads is ingested at the next start (and
+/// deleted): how a new phone takes over the old one's state.
+const kAutoImportName = 'mai_an_lab_state_import.zip';
 
 /// Where main.py looks for the boot import, in order.
 const kAutoImportDirs = ['/sdcard/Download', '/storage/emulated/0/Download'];
@@ -61,12 +57,13 @@ class StateBundles {
   /// folder when null). Returns its path.
   Future<String> export({String? outDir}) {
     final db = dbPath, cfg = configPath, hist = searchHistoryPath;
-    final dir = outDir ?? bundleDir;
+    final dir = outDir ?? bundleDir, data = dataDir;
     return Isolate.run(
       () => exportState(
         dbPath: db,
         configPath: cfg,
         searchHistoryPath: hist,
+        dataDir: data,
         outDir: dir,
       ),
     );
@@ -76,8 +73,13 @@ class StateBundles {
   /// replaced, then the library reopened (migrated) and config.toml read
   /// again, so the app carries on with the imported state (Flet asks for a
   /// relaunch instead, §7).
+  ///
+  /// The data files (prefs, queue, chats) land on disk but the running app
+  /// keeps what it loaded: they apply on the next start
+  /// ([ImportResult.replaced] names them, `data/…`).
   Future<ImportResult> import(String zipPath) async {
     final db = dbPath, cfg = configPath, hist = searchHistoryPath;
+    final data = dataDir;
     final result = await library.replaceDatabase(
       () => Isolate.run(
         () => importState(
@@ -85,6 +87,7 @@ class StateBundles {
           dbPath: db,
           configPath: cfg,
           searchHistoryPath: hist,
+          dataDir: data,
         ),
       ),
     );
@@ -106,7 +109,7 @@ class StateBundles {
       var target = bundleDir;
       if (!Directory(target).existsSync()) target = dataDir;
       final db = dbPath, cfg = configPath, hist = searchHistoryPath;
-      final dir = target;
+      final dir = target, data = dataDir;
       final out = await Isolate.run(
         () => exportStateSnapshot(
           dbPath: db,
@@ -114,6 +117,7 @@ class StateBundles {
           outDir: dir,
           name: kSnapshotName,
           searchHistoryPath: hist,
+          dataDir: data,
         ),
       );
       debugPrint('Auto-export state snapshot: $out');
@@ -177,6 +181,7 @@ class StateBundles {
           dbPath: dbPath,
           configPath: cfg,
           searchHistoryPath: hist,
+          dataDir: dataDir,
         ),
       );
       File(path).deleteSync();

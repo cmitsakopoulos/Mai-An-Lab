@@ -14,7 +14,7 @@ void main() {
     expect(match!.group(1), '$kAppVersion+$kAppBuildNumber');
   });
 
-  test('version follows SemVer and stays above Flet versionCode 1', () {
+  test('version follows SemVer and the build number is a valid versionCode', () {
     expect(
       RegExp(r'^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$').hasMatch(kAppVersion),
       isTrue,
@@ -22,8 +22,8 @@ void main() {
     );
     expect(
       kAppBuildNumber,
-      greaterThan(1),
-      reason: 'Android versionCode must exceed Flet (1) for in-place cutover',
+      greaterThanOrEqualTo(5),
+      reason: 'the Android versionCode only goes up (5 was the first release)',
     );
   });
 }

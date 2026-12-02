@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copy a library database into the Flutter port (debug build) on a connected
+# Copy a library database into Mai An (debug build) on a connected
 # Android device or emulator.
 #
 #   tool/push_db.sh                     newest phone state bundle in
@@ -19,7 +19,7 @@
 # first: it holds the database open read-write. Start it again afterwards.
 set -euo pipefail
 
-PKG=com.mitsakopoulos.maianlab.mai_an_lab.port
+PKG=com.mitsakopoulos.maianlab.mai_an_lab
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 

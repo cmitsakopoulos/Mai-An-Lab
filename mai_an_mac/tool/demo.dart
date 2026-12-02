@@ -95,10 +95,7 @@ Future<void> main(List<String> args) async {
     final r = await c.openUrl(m, Uri.parse('$base$p'));
     r.headers.set('x-device-name', 'Pixel%208');
     r.headers.set('x-app-version', '0.4.0+12');
-    r.headers.set(
-      'x-app-package',
-      'com.mitsakopoulos.maianlab.mai_an_lab.port',
-    );
+    r.headers.set('x-app-package', 'com.mitsakopoulos.maianlab.mai_an_lab');
     r.headers.set('x-engine-version', '1.0.0+4');
     if (body != null) {
       r.headers.contentType = ContentType.json;

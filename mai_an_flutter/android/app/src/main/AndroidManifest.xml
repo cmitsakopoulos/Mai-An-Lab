@@ -1,9 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Phase 1 (phone player): the Flet app's permissions minus the ones no
-         ported feature uses yet. RECORD_AUDIO (voice) comes with phase 5.
-         The playback service permissions (WAKE_LOCK, FOREGROUND_SERVICE_*) are merged in from the shared
-         plugin manifest (packages/maian_native). -->
-    <!-- Playback of /storage/emulated/0/Music/…: all-files access, as Flet.
+    <!-- The playback and background-task service permissions (WAKE_LOCK,
+         FOREGROUND_SERVICE_*) and the Soulseek engine's are merged in from
+         packages/maian_native. -->
+    <!-- Playback of /storage/emulated/0/Music/…: all-files access.
          Sideload only: Play policy rejects MANAGE_EXTERNAL_STORAGE. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
@@ -28,10 +27,20 @@
          Android still asks the user, and only installs builds signed with
          this app's own key. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- The USB cable link to the Mac Companion: Android Open Accessory, the
+         protocol wired Android Auto uses, so no USB debugging is needed
+         (UsbLink.kt). Optional: phones without it still install. -->
+    <uses-feature android:name="android.hardware.usb.accessory" android:required="false"/>
+    <!-- No Android backup: config.toml holds the Qobuz token, Deezer ARL,
+         LLM key and Soulseek password, which must not leave the phone. A new
+         phone gets everything through Settings → Advanced → Export State. -->
     <application
         android:label="@string/app_name"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -54,6 +63,13 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Plugged into the Mac Companion (accessory_filter.xml). -->
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"
+                android:resource="@xml/accessory_filter"/>
         </activity>
         <receiver
             android:name=".InstallResultReceiver"

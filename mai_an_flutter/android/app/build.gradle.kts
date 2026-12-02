@@ -1,9 +1,26 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Mai An's release key: android/key.properties (not in git) names the
+// keystore and its password. Every build type is signed with it, so debug,
+// profile and release builds install over each other, and the Soulseek
+// engine (signed with the same key) trusts them all. Without the file (a
+// fresh clone) builds fall back to the debug key: they run, but can't
+// update an installed Mai An.
+val keyProps = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+// tool/migrate_port.sh only: a debuggable build under the pre-release ID
+// (…mai_an_lab.port), signed like that app was (the debug key), so adb can
+// read its data and move it into this one. ORG_GRADLE_PROJECT_maianLegacyPort.
+val legacyPort = project.findProperty("maianLegacyPort") == "true"
 
 android {
     namespace = "com.mitsakopoulos.maianlab.mai_an_lab"
@@ -19,32 +36,38 @@ android {
         jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
+    signingConfigs {
+        if (keyProps.containsKey("storeFile")) {
+            create("maian") {
+                storeFile = file(keyProps.getProperty("storeFile"))
+                storePassword = keyProps.getProperty("storePassword")
+                keyAlias = keyProps.getProperty("keyAlias")
+                keyPassword = keyProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     defaultConfig {
-        // Same base ID as the shipping Flet app, on purpose: at cutover the
-        // Flutter build installs as an in-place UPDATE of it (same ID, same
-        // signing key, higher versionCode) and inherits its data dir, library.db
-        // included. See docs/PORT_MAP.md, "Cutover".
+        // The release ID. The Soulseek engine's manifest names it in <queries>
+        // for its caller check (soulseek_engine/AndroidManifest.xml).
         applicationId = "com.mitsakopoulos.maianlab.mai_an_lab"
-        // Until cutover, the port is a SEPARATE app. Without this suffix,
-        // `flutter run` would install over the Flet app (both are signed with
-        // ~/.android/debug.keystore at versionCode 1), or uninstall it and
-        // wipe its data on a signature/version conflict.
-        applicationIdSuffix = ".port"
-        resValue("string", "app_name", "Mai An (port)")
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
+        resValue("string", "app_name", "Mai An")
+        if (legacyPort) {
+            applicationIdSuffix = ".port"
+            resValue("string", "app_name", "Mai An (port)")
+        }
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
+    val signing = signingConfigs.findByName("maian")?.takeUnless { legacyPort }
+        ?: signingConfigs.getByName("debug")
     buildTypes {
-        release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
-        }
+        getByName("debug") { signingConfig = signing }
+        getByName("profile") { signingConfig = signing }
+        getByName("release") { signingConfig = signing }
     }
 }
 

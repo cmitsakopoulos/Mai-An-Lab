@@ -60,6 +60,7 @@ import 'sync/dsp_offload.dart';
 import 'sync/now_share.dart';
 import 'sync/queue_share.dart';
 import 'sync/sync_manager.dart';
+import 'sync/usb_cable.dart';
 import 'ui/frost.dart';
 import 'ui/keyboard_guard.dart';
 import 'ui/toast.dart';
@@ -71,15 +72,9 @@ import 'ui/tokens.dart';
 /// data dir, so a desktop run never writes into the Flet app's.
 const _dbOverride = String.fromEnvironment('LIBRARY_DB');
 
-/// The same layout a Flet-built app uses: FLET_APP_STORAGE_DATA is
-/// `<application support dir>/data`, and library.db, queue_state.json,
-/// flet_prefs.json etc. sit directly in it. On Android that is
-/// `/data/user/0/<pkg>/files/data`.
-///
-/// Keeping the layout identical is what makes the cutover free: once this app
-/// ships under the Flet app's package ID, it finds the user's files where
-/// they already are. Until then (package suffix `.port`), tool/push_db.sh
-/// copies a database in.
+/// The app's data folder, `<application support dir>/data`: library.db,
+/// queue_state.json, flet_prefs.json etc. sit directly in it. On Android that
+/// is `/data/user/0/<pkg>/files/data` (tool/push_db.sh copies a database in).
 Future<String> resolveDataDir() async {
   final support = await getApplicationSupportDirectory();
   final dir = Directory('${support.path}${Platform.pathSeparator}data');
@@ -294,7 +289,11 @@ Future<void> main() async {
     library: library,
     queue: downloads,
   );
-  final sync = syncHost.manager = CompanionSyncManager(syncHost);
+  unawaited(UsbCableLink.instance.start());
+  final sync = syncHost.manager = CompanionSyncManager(
+    syncHost,
+    cablePort: UsbCableLink.instance.port,
+  );
   sync.reporter = reporter;
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,

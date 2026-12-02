@@ -8,13 +8,35 @@ import '../core/zip_archive.dart';
 import 'companion_log.dart';
 
 /// utils/state_export.py: the state bundle, a ZIP of library.db (an online
-/// backup, consistent while the app writes), config.toml and
-/// recent_searches.json, with a manifest. Bundles cross between the Flet
+/// backup, consistent while the app writes), config.toml,
+/// recent_searches.json and the data folder's other state
+/// ([kBundleDataFiles]), with a manifest. Bundles cross between the Flet
 /// app and the port in both directions. Synchronous: callers run these on
 /// a background isolate.
 
 /// `BUNDLE_VERSION`: import refuses any other.
 const kBundleVersion = 3;
+
+/// The data folder's other state, carried as `data/<name>` so a bundle
+/// moves the whole app to a new phone (Android backup is off, see
+/// AndroidManifest.xml): every pref (appearance, EQ, Punch, Soulseek,
+/// Companion pairing), chats, the download history, the network view, the
+/// queue and listens not yet counted. Only these names are read back, so a
+/// bundle can't write anywhere else. Device-only files (problem reports,
+/// the native player's resume point) and caches stay out. Bundles without
+/// them still import (the members are optional).
+const kBundleDataFiles = [
+  'flet_prefs.json',
+  'chat_history.json',
+  'soulseek_chat.json',
+  'history.json',
+  'graph_state.json',
+  'queue_state.json',
+  'queue_regular.json',
+  'queue_shuffle.json',
+  'queue_pos.json',
+  'play_ledger.jsonl',
+];
 
 /// export_state's timestamped names, and the prefix its pruning keeps five
 /// of (`mai_an_lab_state_*.zip`).
@@ -71,6 +93,7 @@ void _writeBundle({
   required String tmpDb,
   required String? configPath,
   required String? searchHistoryPath,
+  required String? dataDir,
   required Map<String, Object?> manifestHead,
 }) {
   final contents = <String, Object?>{};
@@ -87,6 +110,11 @@ void _writeBundle({
     add('library.db', tmpDb);
     add('config.toml', configPath);
     add('recent_searches.json', searchHistoryPath);
+    if (dataDir != null) {
+      for (final name in kBundleDataFiles) {
+        add('data/$name', '$dataDir${Platform.pathSeparator}$name');
+      }
+    }
     zip.addString(
       'manifest.json',
       const JsonEncoder.withIndent(
@@ -112,6 +140,7 @@ Future<String> exportState({
   required String dbPath,
   required String? configPath,
   String? searchHistoryPath,
+  String? dataDir,
   String? outDir,
   DateTime? now,
 }) async {
@@ -127,6 +156,7 @@ Future<String> exportState({
       tmpDb: tmpDb,
       configPath: configPath,
       searchHistoryPath: searchHistoryPath,
+      dataDir: dataDir,
       manifestHead: {'bundle_version': kBundleVersion, 'exported_at': ts},
     );
   } finally {
@@ -138,14 +168,18 @@ Future<String> exportState({
 
 /// export_state's auto-prune: the folder's `mai_an_lab_state_*.zip` files
 /// beyond the newest [keep] (by mtime) are deleted.
+final _timestamped = RegExp(
+  '^${RegExp.escape(kBundlePrefix)}\\d{8}_\\d{6}\\.zip\$',
+);
+
 void pruneBundles(String dir, {int keep = 5}) {
   try {
     final found = <(DateTime, String)>[];
     for (final e in Directory(dir).listSync(followLinks: false)) {
       final name = e.uri.pathSegments.last;
-      if (e is File &&
-          name.startsWith(kBundlePrefix) &&
-          name.endsWith('.zip')) {
+      // Timestamped exports only: never the boot snapshot or a bundle
+      // waiting to be imported, which share the prefix.
+      if (e is File && _timestamped.hasMatch(name)) {
         found.add((e.lastModifiedSync(), e.path));
       }
     }
@@ -177,6 +211,7 @@ Future<String> exportStateSnapshot({
   required String outDir,
   required String name,
   String? searchHistoryPath,
+  String? dataDir,
   DateTime? now,
 }) async {
   Directory(outDir).createSync(recursive: true);
@@ -198,6 +233,7 @@ Future<String> exportStateSnapshot({
       tmpDb: tmpDb,
       configPath: configPath,
       searchHistoryPath: searchHistoryPath,
+      dataDir: dataDir,
       manifestHead: {
         'bundle_version': kBundleVersion,
         'exported_at': bundleTimestamp(now ?? DateTime.now()),
@@ -259,6 +295,7 @@ ImportResult importState({
   required String dbPath,
   required String? configPath,
   String? searchHistoryPath,
+  String? dataDir,
 }) {
   final manifest = inspectBundle(zipPath);
   if (manifest['error'] case final e?) throw BundleError('$e');
@@ -304,6 +341,11 @@ ImportResult importState({
     }
     replace('config.toml', configPath);
     replace('recent_searches.json', searchHistoryPath);
+    if (dataDir != null) {
+      for (final name in kBundleDataFiles) {
+        replace('data/$name', '$dataDir${Platform.pathSeparator}$name');
+      }
+    }
   } finally {
     zip.close();
   }

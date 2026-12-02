@@ -13,7 +13,8 @@ the same Companion protocol as the Flet app.
     ./build/maian status
     ./build/maian quit
 
-Needs `ffmpeg` (brew install ffmpeg) for offload and AAC conversion.
+Needs `ffmpeg` (brew install ffmpeg) for offload and AAC conversion, and
+`libusb` (brew install libusb) to build with the USB cable link.
 Files live in `~/Library/Application Support/MaiAn` (`MAIAN_HOME` to move);
 tracks from the phone go to `~/Music/MaiAn` (changeable on the page). The
 app runs in the background; its log is `~/Library/Logs/MaiAn/companion.log`.
@@ -95,10 +96,30 @@ only sees what the phone sends.
 Older phones simply don't send any of this; everything else works as
 before.
 
+## USB cable (no USB debugging)
+
+On networks that keep devices apart (public or managed Wi-Fi), plug the
+phone into the Mac. The companion switches it into **Android Open
+Accessory** mode, the protocol wired Android Auto runs on, so the phone
+needs no developer options. The first time, Android asks to open Mai An for
+"Companion": tick *Always* and the cable just works from then on.
+
+- `src/usb_host.dart` does the AOA handshake and the bulk pipe on libusb
+  (bundled into the .app by `make_app.sh`; `brew install libusb` to build).
+- `src/aoa_mux.dart` carries the phone app's TCP connections over that pipe
+  to this server on 127.0.0.1, so the phone is a loopback client: trusted
+  without a PIN, exactly as `adb reverse` was. The phone's half is
+  `mai_an_flutter/android/.../UsbLink.kt`.
+- While connected, the phone's file-transfer (MTP) mode is unavailable;
+  switching the USB tile off hands the phone back as it was. `--no-usb`
+  keeps `serve` off the USB bus.
+- `adb reverse tcp:8945 tcp:8945` still works too.
+
 ## Background services
 
 **Settings → Background** switches each one off and remembers it: the
-phone connection (port 8945), discovery (UDP beacon every 2 s), analysis for
+phone connection (port 8945), discovery (UDP beacon every 2 s), the USB
+cable, analysis for
 the phone (503 to the phone when off; the phone stops its run), low-power
 analysis (one core), keeping the Mac awake during jobs, the build-folder
 watcher (every 4 s), and stopping Gradle after builds (frees 1-2 GB). The

@@ -31,6 +31,7 @@ serve options
   --no-open         Don't open the browser
   --no-announce     Don't broadcast to the network (still answers queries)
   --no-notify       No macOS notifications this run
+  --no-usb          Leave USB alone (no phone over the cable)
   --udp-port N      Discovery port to listen on (default 54545)
   --watch-apk D     Offer each new D/app-release.apk to the phone
   --default-watch-apk D
@@ -50,6 +51,11 @@ send options
 ''';
 
 Future<void> main(List<String> args) async {
+  // Before anything else: `maian --help` used to fall through to serve.
+  if (args.any((a) => a == '--help' || a == '-h')) {
+    stdout.write(_usage);
+    return;
+  }
   final cmd = args.isNotEmpty && !args.first.startsWith('-')
       ? args.first
       : 'serve';
@@ -67,7 +73,7 @@ Future<void> main(List<String> args) async {
       exit(await _publish(_Args(rest)));
     case 'quit':
       exit(await _quit(_Args(rest)));
-    case 'help' || '--help' || '-h':
+    case 'help':
       stdout.write(_usage);
     default:
       stderr.write('Unknown command "$cmd".\n$_usage');
@@ -101,6 +107,7 @@ class _Args {
     'no-dsp',
     'help',
     'no-announce',
+    'no-usb',
     'no-trust-loopback',
     'no-notify',
   };
@@ -145,6 +152,8 @@ Future<int> _serve(_Args a) async {
     deviceName: await _computerName(),
     // Hidden, for tests: pairing by PIN even over loopback.
     trustLoopback: !a.flags.contains('no-trust-loopback'),
+    // The phone over a USB cable; --no-usb leaves the Mac's USB bus alone.
+    usb: !a.flags.contains('no-usb'),
     beaconUdpPort: a.intOpt('udp-port') ?? udpPort,
     beaconTargets: a.flags.contains('no-announce') ? const [] : null,
     log: _log,

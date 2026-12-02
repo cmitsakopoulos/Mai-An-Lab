@@ -38,7 +38,9 @@
     <!--
       Sign with Mai-An's key, or Android refuses the install (both apps
       declare BIND_ENGINE), Mai-An refuses to bind, and the Mac companion
-      refuses to offer the build.
+      refuses to offer the build. build.sh passes Mai-An's release key from
+      mai_an_flutter/android/key.properties (passwords through env:); these
+      debug-key defaults only suit a Mai-An that is also debug-signed.
     -->
     <AndroidKeyStore>true</AndroidKeyStore>
     <AndroidSigningKeyStore>$(HOME)/.android/debug.keystore</AndroidSigningKeyStore>

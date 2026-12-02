@@ -273,9 +273,15 @@ void main() {
 
     test('keeps the newest five bundles', () async {
       for (var i = 0; i < 7; i++) {
-        final f = File('$bundleDir/mai_an_lab_state_old$i.zip')
+        final f = File('$bundleDir/mai_an_lab_state_2020010${i + 1}_000000.zip')
           ..writeAsStringSync('x');
         f.setLastModifiedSync(DateTime(2020, 1, 1 + i));
+      }
+      // Same prefix, not exports: the boot snapshot and a pending import.
+      for (final n in ['latest', 'import']) {
+        File('$bundleDir/mai_an_lab_state_$n.zip')
+          ..writeAsStringSync('x')
+          ..setLastModifiedSync(DateTime(2019));
       }
       File('$bundleDir/other.zip').writeAsStringSync('x');
       final out = await export();
@@ -285,10 +291,12 @@ void main() {
       expect(
         left,
         [
-          'mai_an_lab_state_old3.zip',
-          'mai_an_lab_state_old4.zip',
-          'mai_an_lab_state_old5.zip',
-          'mai_an_lab_state_old6.zip',
+          'mai_an_lab_state_20200104_000000.zip',
+          'mai_an_lab_state_20200105_000000.zip',
+          'mai_an_lab_state_20200106_000000.zip',
+          'mai_an_lab_state_20200107_000000.zip',
+          'mai_an_lab_state_import.zip',
+          'mai_an_lab_state_latest.zip',
           out.split('/').last,
           'other.zip',
         ]..sort(),
@@ -361,6 +369,55 @@ void main() {
       expect(File(configPath).readAsStringSync(), 'new\n');
       expect(_titles(dbPath), ['Song']);
       expect(File('${tmp.path}/recent_searches.json').existsSync(), isFalse);
+    });
+
+    test('the data folder moves with the bundle, and nothing else', () async {
+      final from = Directory('${tmp.path}/old')..createSync();
+      final to = Directory('${tmp.path}/new')..createSync();
+      File('${from.path}/flet_prefs.json').writeAsStringSync('{"eq": 3}');
+      File('${from.path}/soulseek_chat.json').writeAsStringSync('[]');
+      File('${from.path}/problem_reports.json').writeAsStringSync('[1]');
+      final b = await exportState(
+        dbPath: dbPath,
+        configPath: configPath,
+        dataDir: from.path,
+        outDir: bundleDir,
+      );
+      final manifest = inspectBundle(b);
+      expect(
+        (manifest['contents'] as Map).keys,
+        containsAll(['data/flet_prefs.json', 'data/soulseek_chat.json']),
+      );
+      expect(
+        (manifest['contents'] as Map).keys,
+        isNot(contains('data/problem_reports.json')),
+      );
+
+      // A member outside the list never lands, even if a bundle carries it.
+      final z = ZipWriter('${tmp.path}/evil.zip');
+      final r0 = ZipReader(b);
+      for (final n in r0.names.where((n) => n != 'library.db')) {
+        z.addString(n, utf8.decode(r0.read(n)!));
+      }
+      r0.close();
+      z
+        ..addString('data/../escape.json', '{}')
+        ..close();
+
+      final r = importState(
+        zipPath: '${tmp.path}/evil.zip',
+        dbPath: '${to.path}/library.db',
+        configPath: '${to.path}/config.toml',
+        dataDir: to.path,
+      );
+      expect(r.replaced.keys, contains('data/flet_prefs.json'));
+      expect(
+        File('${to.path}/flet_prefs.json').readAsStringSync(),
+        '{"eq": 3}',
+      );
+      expect(File('${to.path}/soulseek_chat.json').existsSync(), isTrue);
+      expect(File('${to.path}/problem_reports.json').existsSync(), isFalse);
+      expect(File('${tmp.path}/escape.json').existsSync(), isFalse);
     });
   });
 }
