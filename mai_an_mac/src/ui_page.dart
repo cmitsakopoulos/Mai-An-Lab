@@ -90,7 +90,7 @@ const uiHtml = r'''<!doctype html>
       <div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9"/><path d="M17.6 6.4 20 4l-2-2-2.4 2.4"/><path d="m11 7 6 6 3-3-6-6z"/></svg></div><div><h2>Library upkeep</h2><div class="sub">Rescan folders, clean missing files, review duplicates, and run acoustic analysis on the phone.</div></div><div class="right" id="upkeepRight"></div></div>
       <div id="upkeepBody"></div>
     </div>
-    <div class="card" id="careCard" style="margin-top:16px">
+    <div class="card" id="sec-care" style="margin-top:16px">
       <div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div><div><h2>Backup &amp; database</h2><div class="sub">Back up the phone to this Mac, and clear its database tables and caches.</div></div><div class="right" id="careRight"></div></div>
       <div id="careBody"></div>
     </div>
@@ -396,6 +396,9 @@ const uiHtml = r'''<!doctype html>
       </div>
       <div class="card" data-block="services" data-group="mac" data-device="mac" data-keywords="services background discovery usb cable analysis offload ffmpeg awake sleep low power cores">
         <div class="head"><div><h2>Background services</h2><div class="sub">Turn off what you don't need. Switches are remembered.</div></div><div class="right" id="svcRight"></div></div><div class="svcs" id="svcs"></div>
+      </div>
+      <div class="card" data-block="care" data-group="advanced" data-device="phone" data-keywords="database wipe clear index dsp features pca recompute cache artwork preview backup restore maintenance">
+        <div class="head"><div><h2>Database, caches and backup</h2><div class="sub">Clear the phone's library index, DSP features or caches, wipe its database, or back it up to this Mac. Your music files are never touched.</div></div><div class="right"><button class="ghost" id="setOpenCare">Open on Devices</button></div></div>
       </div>
       <div class="card" data-block="rawcfg" data-group="advanced" data-device="phone" data-keywords="raw configuration config.toml toml file advanced" data-needs="config.raw_read">
         <div class="head"><div><h2>Raw configuration</h2><div class="sub">Edits the phone's config.toml directly; saved exactly as typed.</div></div><div class="right"><button class="ghost" id="setRawCfg">Edit config.toml…</button></div></div>

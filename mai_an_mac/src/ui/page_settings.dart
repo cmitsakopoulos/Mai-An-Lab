@@ -26,7 +26,7 @@ const GROUPS = [
   ['sync', 'Sync & Remote', 'Pairing, transfers, and reaching this Mac away from home.'],
   ['mac', 'This Mac', 'Notifications, login, and what runs in the background.'],
   ['system', 'Phone system', 'Android-only: haptics and permissions.'],
-  ['advanced', 'Advanced', 'The phone\'s config.toml.'],
+  ['advanced', 'Advanced', 'The phone\'s database, caches and config.toml.'],
 ];
 const TITLE = Object.fromEntries(GROUPS.map(([id, t]) => [id, t]));
 // Phones before 3.3 send no `group`: place their rows by section.
@@ -471,6 +471,7 @@ export function initSettings() {
   $('notify').addEventListener('change', e => post('/api/notify', {on: e.target.checked}));
   $('login').addEventListener('change', e => post('/api/login-item', {on: e.target.checked}));
   $('setOpenSound').addEventListener('click', () => go('audio'));
+  $('setOpenCare').addEventListener('click', () => go('devices/care'));
   $('setRawCfg').addEventListener('click', openRawConfig);
   let t = 0;
   $('setQ').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => { query = e.target.value; draw(); }, 120); });
