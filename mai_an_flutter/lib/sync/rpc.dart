@@ -109,11 +109,8 @@ class RpcMethod {
 /// Mac over the live link. Never stores secret values — callers supply a safe
 /// summary per method.
 class RemoteAuditLog {
-  RemoteAuditLog({
-    this.file,
-    this.maxEntries = 500,
-    DateTime Function()? now,
-  }) : _now = now ?? DateTime.now {
+  RemoteAuditLog({this.file, this.maxEntries = 500, DateTime Function()? now})
+    : _now = now ?? DateTime.now {
     _load();
   }
 
@@ -328,10 +325,7 @@ class RpcRegistry {
     }
     final params = rawParams == null
         ? const <String, Object?>{}
-        : {
-            for (final e in (rawParams as Map).entries)
-              '${e.key}': e.value,
-          };
+        : {for (final e in (rawParams as Map).entries) '${e.key}': e.value};
     if (_inFlight.containsKey(id)) {
       _sendErr(send, id, RpcException.badArgs, 'Duplicate call id $id');
       return;
@@ -372,12 +366,7 @@ class RpcRegistry {
       try {
         final data = await method.handler(params, ctx);
         if (_finish(id, flight)) {
-          send({
-            't': 'result',
-            'id': id,
-            'ok': true,
-            'data': ?data,
-          });
+          send({'t': 'result', 'id': id, 'ok': true, 'data': ?data});
           if (method.mutates) {
             audit.record(
               method: name,
@@ -478,11 +467,7 @@ class RpcRegistry {
       't': 'result',
       'id': id,
       'ok': false,
-      'err': {
-        'code': code,
-        'message': message,
-        'details': ?details,
-      },
+      'err': {'code': code, 'message': message, 'details': ?details},
     });
   }
 

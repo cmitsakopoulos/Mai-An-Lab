@@ -8,10 +8,58 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
-Planned as 3.3.0: the Mac Companion redesign. Link protocol unchanged (the
-new phone methods are advertised in `can`; older Macs ignore them).
+### 4.0.0 (planned): one library, played anywhere
 
-### Added
+Major: the phone's database becomes a library of songs (each with its
+files), converted once at first start (a backup is kept as
+`library.db.before-4.0`). Link protocol unchanged: the new fields are
+optional, so a 3.x Mac ignores them and a 4.0 Mac with a 3.x phone just
+has no songs.
+
+#### Added
+
+- **Songs, not files.** A song holds the metadata; every copy of it (the
+  phone's AAC, the Mac's FLAC, one on a drive) is a file of that song, and
+  plays, playlists and edits follow the song. Every change is kept in the
+  song's history and can be undone.
+- **Folders and drives on the Mac** (Settings → Library & Files). Add any
+  folder or drive; it's scanned in the background, and its files join the
+  songs they belong to by tags and length (and by audio fingerprint when
+  Chromaprint is installed). A drive that's unplugged keeps its songs,
+  shown greyed. Unsure matches wait in **To review**, never merged
+  silently.
+- **Tags kept in step.** An edit reaches the tags of every copy, on the
+  phone and in Mac folders where you've turned **Write tags** on (off by
+  default). Cover art, ReplayGain and other tags the song doesn't hold are
+  kept; a file that can't be rewritten safely is left alone. A file changed
+  by another program becomes a suggestion in To review.
+- **Play on this Mac.** An output picker in the mini-player moves the queue
+  between the phone and the Mac. The Mac plays its best copy, converting
+  what the browser can't play, and has the phone send songs only the phone
+  holds; the EQ, Dynamism and Punch apply as on the phone.
+- **Where each song is.** The Library's Where column shows every copy (the
+  phone, each folder or drive, the format, lossless, offline), with filters
+  (only on this Mac, only on the phone, lossless, tags waiting) and a sort
+  by best quality. Songs only the Mac holds appear and play on the Mac.
+- **A page per song**: every field, every copy with its technical facts,
+  how it's been listened to and why (you, autoplay, a playlist, Jarvis),
+  and, for songs this Mac holds, editing and history with undo.
+- Plays record who chose the song (you, autoplay, a playlist, Jarvis), and
+  plays heard on the Mac count on Listening.
+
+#### Changed
+
+- The phone's tag editor and scans go through the song library; the Mac
+  keeps its copy of the phone's library in `catalogue.db`.
+- MP3 and M4A tag writing no longer drops cover art, ReplayGain or
+  MusicBrainz ids.
+
+### 3.3.0 (planned): the Mac Companion redesign
+
+Link protocol unchanged (the new phone methods are advertised in `can`;
+older Macs ignore them).
+
+#### Added
 
 - **Home for listening.** The Mac's Home page leads with what's playing
   (large cover, controls, the next four tracks), then shelves: new releases
@@ -36,7 +84,7 @@ new phone methods are advertised in `can`; older Macs ignore them).
 - **Devices page.** The phone's card, this Mac's card, things worth a look,
   phone health, updates and problem reports, in one place.
 
-### Changed
+#### Changed
 
 - The Mac's sidebar is grouped by what you do: Listen (Home, Library,
   Search, Playlists, Stations, Jarvis), Shape (Sound, Metadata, Listening),

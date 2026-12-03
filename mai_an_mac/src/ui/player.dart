@@ -3,28 +3,46 @@ const uiPlayerJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, get, el, icon, clock, nTracks, fill, empty, notice, more, popper,
-  getMenuOpen, linked, toast, go, badge, btn,
+  getMenuOpen, linked, toast, go, badge, btn, openMenu,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
+import {
+  MAC_OPS, macNow, macQueue, macCmd, macPlay, macEnqueue, macTakeOver, macActive,
+  chosenOutput, setOutput, onMacChange,
+} from '/js/macplayer.js';
 
 let npBase = 0, npAt = 0, npScrub = false, npWant = null, npArt;
 const npHold = {};
 const REPEAT_NEXT = {none: 'one', one: 'all', all: 'none'};
 const REPEAT_SAYS = {none: 'Repeat is off', one: 'Repeating this track', all: 'Repeating the queue'};
 
-export const canDo = op => !!(app.S && linked(app.S) && (app.S.can || []).includes(op));
+const phoneCan = op => !!(app.S && linked(app.S) && (app.S.can || []).includes(op));
+
+/// Whether songs play on this Mac (step 2.9): as chosen, else here while
+/// something plays here or the phone can't take them.
+export function isMac() {
+  const c = chosenOutput();
+  if (c === 'mac') return true;
+  if (c === 'phone') return false;
+  return macActive() || !phoneCan('play_paths');
+}
+
+export const canDo = op => isMac() ? MAC_OPS.has(op) : phoneCan(op);
 
 export function renderMini(s) {
-  const n = s.now, up = !!(n && s.live && s.live.up);
+  const mac = isMac();
+  const n = mac ? macNow() : s.now, up = mac ? !!n : !!(n && s.live && s.live.up);
   $('mini').hidden = !up;
   document.body.classList.toggle('has-mini', up);
   if (!up) { app.NP = null; return; }
-  if (npWant && performance.now() < npWant.until && n.playing !== npWant.playing) n.playing = npWant.playing;
-  else npWant = null;
-  for (const k of ['shuffle', 'repeat', 'autoplay']) {
-    const h = npHold[k];
-    if (h && performance.now() < h.until && n[k] !== h.v) n[k] = h.v; else delete npHold[k];
+  if (!mac) {
+    if (npWant && performance.now() < npWant.until && n.playing !== npWant.playing) n.playing = npWant.playing;
+    else npWant = null;
+    for (const k of ['shuffle', 'repeat', 'autoplay']) {
+      const h = npHold[k];
+      if (h && performance.now() < h.until && n[k] !== h.v) n[k] = h.v; else delete npHold[k];
+    }
   }
   const was = app.NP && app.NP.path;
   app.NP = n;
@@ -44,14 +62,68 @@ export function renderMini(s) {
   const mb = $('miniBoost');
   if (mb) {
     const boost = Number(n.loudnessBoost) || 0;
-    mb.hidden = boost <= 0.05;
+    mb.hidden = mac || boost <= 0.05;
     if (!mb.hidden) mb.textContent = '⚡ +' + boost.toFixed(1) + ' dB';
   }
   const ma = $('miniAudio');
   if (ma) ma.hidden = !rpcCan(s, 'dsp.state');
-  $('miniOn').replaceChildren(el('span', {class: 'dot on'}), 'On ' + n.device);
+  const onTitle = (mac ? fromSays(n) + ' · ' : '') + 'Choose where it plays';
+  if ($('miniOn').dataset.k !== n.device + onTitle) {
+    $('miniOn').dataset.k = n.device + onTitle;
+    $('miniOn').replaceChildren(el('button', {class: 'out-pick', type: 'button', 'aria-haspopup': 'menu', title: onTitle},
+      el('span', {class: 'dot on'}), 'On ' + n.device, el('span', {class: 'chev', 'aria-hidden': 'true'}, '▾')));
+  }
   $('miniDur').textContent = clock(n.dur);
   tickMini();
+}
+
+function fromSays(n) {
+  if (n.from === 'phone') return (n.loading ? 'Fetching from ' : 'Streamed from ') + ((app.live && app.live.name) || 'the phone');
+  return 'From ' + (n.location || 'this Mac') + (n.format ? ' · ' + String(n.format).toUpperCase() : '');
+}
+
+// ── Where it plays: this Mac or the phone, the queue handed over ──
+function outputItems() {
+  const phone = (app.live && app.live.name) || (app.S && app.S.queue && app.S.queue.device) || 'the phone';
+  const mac = isMac(), can = phoneCan('play_paths');
+  return [
+    {label: 'This Mac', icon: mac ? 'check' : 'mac', run: () => switchOutput('mac')},
+    {label: phone, icon: mac ? 'phone' : 'check', disabled: !can, run: () => switchOutput('phone')},
+    can ? null : {note: queueWhyPhone() || 'Update Mai An on the phone to play from here.'},
+    '-',
+    {note: 'What\'s playing moves over, from where it is.'},
+  ];
+}
+
+export async function switchOutput(to) {
+  const mac = isMac();
+  if ((to === 'mac') === mac) { setOutput(to); return; }
+  if (to === 'mac') {
+    const n = app.S && app.S.now && app.S.live && app.S.live.up ? app.S.now : null;
+    const at = n ? npPos() / 1000 : 0, playing = !!(n && n.playing);
+    setOutput('mac');
+    if (n && n.path) {
+      const d = await get('/api/now/queue').catch(() => null);
+      const refs = d && d.rows && d.rows.length ? d.rows.map(r => r.path) : [n.path];
+      if (playing) await post('/api/now/cmd', {op: 'pause'});
+      const ok = await macPlay(refs, 0, null, {at, paused: !playing, quiet: true, source: 'you'});
+      toast(ok ? 'Moved to this Mac' : 'Nothing of it can play on this Mac', {tone: ok ? 'ok' : 'bad'});
+      if (!ok) setOutput('phone');
+    } else toast('Songs play on this Mac now');
+  } else {
+    const h = macTakeOver();
+    setOutput('phone');
+    const name = (app.live && app.live.name) || 'the phone';
+    if (h && h.refs.length) {
+      const r = await post('/api/now/cmd', {op: 'play_paths', paths: h.refs.slice(0, 500), start: 0});
+      if (r._ok) {
+        if (h.at > 1) setTimeout(() => post('/api/now/cmd', {op: 'seek', ms: Math.round(h.at * 1000)}), 700);
+        if (!h.playing) setTimeout(() => post('/api/now/cmd', {op: 'pause'}), 900);
+        toast('Moved to ' + name, {tone: 'ok'});
+      }
+    } else toast('Songs play on ' + name + ' now');
+  }
+  if (app.S) { renderMini(app.S); renderQueue(app.S); if (app.qdOpen) { fetchQueue(); drawNP(); } }
 }
 
 function miniPlaying(on) {
@@ -77,6 +149,7 @@ function tickMini() {
 }
 
 export async function nowCmd(op, extra) {
+  if (isMac()) return macCmd(op, extra || {});
   const r = await post('/api/now/cmd', {op, ...(extra || {})});
   if (!r._ok) npWant = null;
   return r;
@@ -90,7 +163,7 @@ function paintToggles(n) {
   $('miniRep').title = REPEAT_SAYS[n.repeat] + ' · click: ' + REPEAT_SAYS[REPEAT_NEXT[n.repeat]].toLowerCase();
   const ap = $('miniAutoplay');
   if (ap) {
-    const canAp = rpcCan(app.S, 'player.autoplay');
+    const canAp = !isMac() && rpcCan(app.S, 'player.autoplay');
     ap.hidden = !canAp;
     ap.setAttribute('aria-pressed', String(!!n.autoplay));
     ap.title = n.autoplay
@@ -459,6 +532,10 @@ function paintRoadmapCanvas() {
 }
 
 export function queueWhy() {
+  return isMac() ? null : queueWhyPhone();
+}
+
+function queueWhyPhone() {
   if (!app.S || !linked(app.S)) return app.live ? 'Open Mai An on ' + app.live.name + ' to use its queue.' : 'The phone is not connected.';
   if (!app.S.queue) return 'Update Mai An on the phone to use its queue from here.';
   return null;
@@ -480,7 +557,26 @@ export function playFromItem(paths, i, what) {
   };
 }
 
+const macOnly = p => typeof p === 'string' && p.startsWith('song:');
+
 export async function playPaths(paths, start, what) {
+  if (!isMac() && !phoneCan('play_paths') && chosenOutput() === 'phone') {
+    // The phone was chosen but can't take them: this Mac can.
+    setOutput('mac');
+    toast((queueWhyPhone() || 'The phone can\'t play from here.') + ' Playing on this Mac.');
+  }
+  // Songs only this Mac holds (`song:<id>`) can't play on the phone yet.
+  if (!isMac() && paths.some(macOnly)) {
+    if (macOnly(paths[start])) {
+      setOutput('mac');
+      toast('That song is only on this Mac, so it plays here.');
+    } else {
+      const keep = paths.filter(p => !macOnly(p));
+      start = keep.indexOf(paths[start]);
+      paths = keep;
+    }
+  }
+  if (isMac()) { await macPlay(paths, start, what); return; }
   if (!canDo('play_paths')) { toast(queueWhy() || 'Update Mai An on the phone to play from this Mac'); return; }
   if (!paths.length) return;
   const from = paths.length > 500 ? Math.max(0, Math.min(start - 100, paths.length - 500)) : 0;
@@ -490,6 +586,11 @@ export async function playPaths(paths, start, what) {
 }
 
 export async function enqueue(op, paths, what) {
+  if (isMac()) return macEnqueue(op, paths, what);
+  if (paths.some(macOnly)) {
+    paths = paths.filter(p => !macOnly(p));
+    if (!paths.length) { toast('Only on this Mac: choose This Mac to play it'); return; }
+  }
   const cut = paths.slice(0, 500);
   const r = await post('/api/now/cmd', {op, paths: cut});
   if (!r._ok) return;
@@ -498,7 +599,7 @@ export async function enqueue(op, paths, what) {
 }
 
 export function renderQueue(s) {
-  const q = s.queue && s.live && s.live.up ? s.queue : null;
+  const q = isMac() ? (macActive() ? macQueue() : null) : s.queue && s.live && s.live.up ? s.queue : null;
   $('miniQueue').hidden = !q;
   if (!q) { if (app.qdOpen) closeQueue(); QD = null; qdRev = null; return; }
   const after = Math.max(0, q.total - 1);
@@ -507,6 +608,7 @@ export function renderQueue(s) {
 }
 
 async function fetchQueue() {
+  if (isMac()) { QD = macQueue(); qdRev = QD.rev; if (qdDrag == null) drawQueue(); return; }
   qdRev = app.S && app.S.queue ? app.S.queue.rev : null;
   const d = await get('/api/now/queue').catch(() => null);
   if (!d || !d.rows || !app.qdOpen) return;
@@ -515,7 +617,7 @@ async function fetchQueue() {
 }
 
 export function openQueue() {
-  if (!app.S || !app.S.queue) return;
+  if (!app.S || (!isMac() && !app.S.queue)) return;
   app.qdOpen = true; $('qd').classList.add('open'); $('qdScrim').classList.add('open'); $('miniQueue').setAttribute('aria-pressed', 'true');
   drawNP();
   syncQdMode();
@@ -534,6 +636,7 @@ export function closeQueue() {
 }
 
 async function queueCmd(op, extra) {
+  if (isMac()) { await macCmd(op, extra || {}); fetchQueue(); return {_ok: true}; }
   const r = await post('/api/now/cmd', {op, rev: QD ? QD.rev : null, ...(extra || {})});
   if (!r._ok) { qdRev = null; fetchQueue(); }
   return r;
@@ -542,14 +645,18 @@ async function queueCmd(op, extra) {
 function drawQueue() {
   const d = QD; if (!d) return;
   const rows = d.rows, rest = rows.slice(1);
-  const after = Math.max(0, d.total - 1), canMove = !d.shuffle;
+  const mac = isMac(), after = Math.max(0, d.total - 1), canMove = !d.shuffle || mac;
   $('qdSub').textContent = 'On ' + d.device + ' · ' + (after ? nTracks(after) + ' up next' : 'nothing after this');
+  const phoneName = (app.live && app.live.name) || 'the phone';
   fill('qdMore', more(b => [
+    mac ? {label: 'Move to ' + phoneName, icon: 'phone', disabled: !phoneCan('play_paths'), run: () => switchOutput('phone')}
+      : {label: 'Move to this Mac', icon: 'mac', run: () => switchOutput('mac')},
+    '-',
     {label: 'Save up next as a playlist…', icon: 'addpl', disabled: !rows.length, run: () => app.newPlaylistPop(b, rows.map(x => x.path))},
     {label: 'Clear up next', icon: 'trash', danger: true, disabled: !rest.length, run: clearUpcoming},
   ], 'Queue actions'));
   const kids = [];
-  if (d.shuffle) kids.push(notice('acc', 'shuffle', el('span', {}, el('b', {}, 'Shuffle is on. '), 'This is the order they play in. Turn shuffle off on the phone to reorder.')));
+  if (d.shuffle && !mac) kids.push(notice('acc', 'shuffle', el('span', {}, el('b', {}, 'Shuffle is on. '), 'This is the order they play in. Turn shuffle off on the phone to reorder.')));
   if (!rest.length) kids.push(empty('list', 'Nothing queued after this', 'Find a track above, or use Play next in the Library.'));
   else {
     const list = el('div', {class: 'qd-rows'});
@@ -623,7 +730,7 @@ export function drawNP() {
     n.path, n.art, n.shuffle, n.repeat, !!n.autoplay, n.autoplayGenre || '',
     Math.round(boost * 10), canDo('shuffle'), canDo('repeat'),
     rpcCan(app.S, 'player.autoplay'), rpcCan(app.S, 'player.start_radio'),
-    app.S.library.known,
+    app.S.library.known, n.mac ? fromSays(n) : '',
   ].join('|');
   if (sig === npSig) return;
   npSig = sig;
@@ -631,14 +738,14 @@ export function drawNP() {
   const acts = [];
   acts.push(el('button', {class: 'ghost np-seek', title: 'Seek back 10 seconds', 'aria-label': 'Seek back 10 seconds', onclick: () => seekRelative(-10000)}, '−10s'));
   acts.push(el('button', {class: 'ghost np-seek', title: 'Seek forward 10 seconds', 'aria-label': 'Seek forward 10 seconds', onclick: () => seekRelative(10000)}, '+10s'));
-  if (canDo('shuffle')) acts.push(tog(n.shuffle, 'shuffle', 'Shuffle', n.shuffle ? 'Shuffle is on: the whole library, shuffled' : 'Shuffle the whole library, as the phone\'s Shuffle does', () => setShuffle(!n.shuffle)));
+  if (canDo('shuffle')) acts.push(tog(n.shuffle, 'shuffle', 'Shuffle', n.mac ? (n.shuffle ? 'Shuffle is on: up next is shuffled' : 'Shuffle up next') : n.shuffle ? 'Shuffle is on: the whole library, shuffled' : 'Shuffle the whole library, as the phone\'s Shuffle does', () => setShuffle(!n.shuffle)));
   if (canDo('repeat')) { const b = tog(n.repeat !== 'none', 'repeat', 'Repeat', REPEAT_SAYS[n.repeat], () => setRepeat(REPEAT_NEXT[n.repeat] || 'none'), el('i', {class: 'one'}, '1')); b.dataset.mode = n.repeat; acts.push(b); }
-  if (rpcCan(app.S, 'player.autoplay')) {
+  if (!n.mac && rpcCan(app.S, 'player.autoplay')) {
     acts.push(tog(n.autoplay, 'spark', 'Auto-Play', n.autoplay ? 'Auto-Play is on' + (n.autoplayGenre ? ' (' + n.autoplayGenre + ')' : '') : 'Turn on Auto-Play', () => setAutoplay(!n.autoplay)));
   }
   const add = popper(el('button', {class: 'ib', title: 'Add to a playlist', 'aria-label': 'Add to a playlist', 'aria-haspopup': 'listbox'}, icon('addpl')), b => app.addToPlaylist(b, [n.path], '“' + (n.title || 'It') + '”'));
   acts.push(add);
-  if (rpcCan(app.S, 'player.start_radio')) {
+  if (!n.mac && rpcCan(app.S, 'player.start_radio')) {
     acts.push(el('button', {class: 'ghost np-seek', title: 'Start Radio from this track', onclick: () => startRadio(n.path, n.title || 'this track')}, 'Radio'));
   }
   const badges = [];
@@ -651,12 +758,24 @@ export function drawNP() {
   const lnk = (text, k) => text ? el('span', {class: 'lnk', title: 'Show in the Library', onclick: () => { closeQueue(); app.setFilter(k, text); }}, text) : null;
   fill('np', el('div', {class: 'np-art'}, n.art ? el('img', {src: '/api/now/art?key=' + encodeURIComponent(n.art), alt: ''}) : icon('note')),
     el('div', {class: 'np-t'}, el('b', {}, n.title || 'Unknown'), el('div', {class: 'small mute'}, lnk(n.artist, 'artist'), n.artist && n.album ? ' · ' : null, lnk(n.album, 'album')),
+      n.mac ? el('div', {class: 'tiny mute', style: 'margin-top:4px'}, fromSays(n)) : null,
       badges.length ? el('div', {class: 'btns', style: 'margin-top:6px'}, badges) : null,
       el('div', {class: 'np-acts'}, acts)));
 }
 
 export function initPlayer() {
   setInterval(tickMini, 250);
+  onMacChange(() => {
+    if (!app.S || !isMac()) return;
+    renderMini(app.S); renderQueue(app.S);
+    if (app.qdOpen) { fetchQueue(); drawNP(); }
+  });
+  $('miniOn').addEventListener('click', e => {
+    const b = e.target.closest('.out-pick');
+    if (!b) return;
+    e.stopPropagation();
+    openMenu(b, outputItems());
+  });
   $('miniPlay').addEventListener('click', () => {
     if (!app.NP) return;
     npBase = npPos(); npAt = performance.now();

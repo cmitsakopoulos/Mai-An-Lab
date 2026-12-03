@@ -179,6 +179,7 @@ class PlayerController extends ChangeNotifier {
     Track target, {
     required List<Track> context,
     bool generalView = false,
+    String? source,
   }) async {
     if (generalView && queue.isNotEmpty) {
       final existing = queue.entries.indexWhere((t) => t.path == target.path);
@@ -201,7 +202,9 @@ class PlayerController extends ChangeNotifier {
       _setQueue(lib, idx);
       return;
     }
-    final items = [for (final t in context) QueueEntry.fromTrack(t)];
+    final items = [
+      for (final t in context) QueueEntry.fromTrack(t, source: source),
+    ];
     final idx = items.indexWhere((t) => t.path == target.path);
     if (items.isEmpty) {
       _messages.add('No playable media found.');

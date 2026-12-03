@@ -1,3 +1,4 @@
+import 'library_where.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -6,6 +7,7 @@ import 'dart:typed_data';
 import 'library_link.dart';
 import 'mac.dart';
 import 'multipart.dart';
+import 'playback.dart';
 import 'server.dart';
 import 'shared.dart';
 import 'ui_page.dart';
@@ -132,6 +134,10 @@ class UiServer {
                   genre: named('genre'),
                   offset: int.tryParse(q['offset'] ?? '') ?? 0,
                   limit: (int.tryParse(q['limit'] ?? '') ?? 200).clamp(1, 1000),
+                  where: server.where,
+                  filter: LibraryWhere.filters.contains(q['where'])
+                      ? q['where']
+                      : null,
                 ),
               ),
             );
@@ -155,6 +161,7 @@ class UiServer {
               jsonEncode(
                 server.library.stats(
                   days: (int.tryParse(q['days'] ?? '') ?? 30).clamp(0, 3650),
+                  where: server.where,
                 ),
               ),
             );
@@ -168,8 +175,83 @@ class UiServer {
                 server.library.history(
                   top: q['top'] == '1',
                   days: (int.tryParse(q['days'] ?? '') ?? 30).clamp(0, 3650),
+                  where: server.where,
                 ),
               ),
+            );
+          case '/api/locations':
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(server.locations.list()),
+            );
+          case '/api/catalogue/reviews':
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode({'reviews': server.locations.reviews()}),
+            );
+          case '/api/play/file':
+            final id = int.tryParse(req.uri.queryParameters['id'] ?? '');
+            final f = id == null
+                ? null
+                : await server.playback.fileFor(
+                    id,
+                    asFlac: req.uri.queryParameters['as'] == 'flac',
+                  );
+            if (f == null) return _send(req, 404, 'text/plain', 'Not found');
+            return MacPlayback.serve(req, f);
+          case '/api/song':
+            final d = server.songPage.describe(
+              req.uri.queryParameters['ref'] ?? '',
+            );
+            if (d == null) {
+              return _send(
+                req,
+                404,
+                'application/json',
+                '{"error":"No such song"}',
+              );
+            }
+            return _send(req, 200, 'application/json', jsonEncode(d));
+          case '/api/play/sound':
+            // What Dynamism reads for a song (2.9c): analysed here once,
+            // as the phone does, and kept with the other features.
+            final src = server.playback.sourceOf(
+              req.uri.queryParameters['ref'] ?? '',
+            );
+            final f = src == null ? null : await server.featuresFor(src.path);
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode({
+                'features': f == null
+                    ? null
+                    : {
+                        for (final k in const [
+                          'energy',
+                          'beat_strength',
+                          'spectral_contrast',
+                        ])
+                          k: f[k],
+                      },
+              }),
+            );
+          case '/api/play/cached':
+            final f = server.playback.cached(
+              req.uri.queryParameters['k'] ?? '',
+            );
+            if (f == null) return _send(req, 404, 'text/plain', 'Not found');
+            return MacPlayback.serve(req, f);
+          case '/api/catalogue/proposals':
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode({'proposals': server.locations.proposals()}),
             );
           case '/api/state':
             return _send(
@@ -398,10 +480,7 @@ class UiServer {
         }
         final params = rawParams == null
             ? const <String, Object?>{}
-            : {
-                for (final e in (rawParams as Map).entries)
-                  '${e.key}': e.value,
-              };
+            : {for (final e in (rawParams as Map).entries) '${e.key}': e.value};
         final timeoutMs = b['timeout_ms'];
         final timeout = Duration(
           milliseconds: (timeoutMs is num ? timeoutMs.toInt() : 15000).clamp(
@@ -413,13 +492,7 @@ class UiServer {
             ? b['id'] as String
             : null;
         final device = b['device'] is String ? b['device'] as String : null;
-        final r = await server.rpcCall(
-          method,
-          params,
-          timeout,
-          device,
-          id,
-        );
+        final r = await server.rpcCall(method, params, timeout, device, id);
         return _send(
           req,
           r.httpStatus,
@@ -477,6 +550,162 @@ class UiServer {
         server.settings.set('notify', b['on'] == true);
         server.note('Notifications ${b['on'] == true ? 'on' : 'off'}');
         return _ok(req);
+      // ── the Mac's folders and drives (4.0 step 2.6) ──
+      case '/api/locations/add':
+        final b = await _body(req);
+        final path = b['path'] is String
+            ? b['path'] as String
+            : await chooseFolder(prompt: 'Add a music folder or drive');
+        if (path == null) return _ok(req, {'id': null});
+        try {
+          return _ok(req, {
+            'id': server.locations.add(
+              path,
+              writeTags: b['write_tags'] == true,
+            ),
+          });
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        }
+      case '/api/locations/scan':
+      case '/api/locations/cancel':
+      case '/api/locations/remove':
+        final b = await _body(req);
+        final id = b['id'];
+        if (id is! int) return _bad(req, 'Missing id');
+        try {
+          switch (path) {
+            case '/api/locations/scan':
+              unawaited(server.locations.scan(id));
+            case '/api/locations/cancel':
+              server.locations.cancel(id);
+            default:
+              server.locations.remove(id);
+          }
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        }
+        return _ok(req);
+      case '/api/locations/write_tags':
+        final b = await _body(req);
+        final id = b['id'];
+        if (id is! int || b['on'] is! bool) return _bad(req, 'Missing id');
+        try {
+          server.locations.setWriteTags(id, b['on'] as bool);
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        }
+        return _ok(req);
+      case '/api/catalogue/review':
+        final b = await _body(req);
+        final id = b['id'];
+        if (id is! int || b['same'] is! bool) return _bad(req, 'Missing id');
+        try {
+          server.locations.decide(id, same: b['same'] as bool);
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        }
+        return _ok(req);
+      case '/api/play/phone':
+        final b = await _body(req);
+        final path = b['path'];
+        if (path is! String || path.isEmpty) return _bad(req, 'Which song?');
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode(
+            await server.playback.fromPhone(
+              path,
+              can: {
+                for (final c in (b['can'] as List?) ?? const [])
+                  if (c is String) c,
+              },
+              confirmed: b['confirmed'] == true,
+            ),
+          ),
+        );
+      case '/api/song/edit':
+      case '/api/song/undo':
+        final b = await _body(req);
+        final id = b['id'];
+        if (id is! int) return _bad(req, 'Which song?');
+        try {
+          final Map<String, Object?> out;
+          if (path == '/api/song/edit') {
+            final ch = b['changes'];
+            if (ch is! Map) return _bad(req, 'What changed?');
+            out = {'rev': server.songPage.edit(id, ch.cast<String, Object?>())};
+          } else {
+            final rev = b['rev'];
+            if (rev is! int) return _bad(req, 'Which change?');
+            final r = server.songPage.undo(id, rev);
+            out = {'rev': r.rev, 'skipped': r.skipped};
+          }
+          // The files follow (only where tags are written).
+          server.locations.projectSoon(after: const Duration(seconds: 1));
+          return _send(req, 200, 'application/json', jsonEncode(out));
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}: ${e.invalidValue}');
+        } on StateError catch (e) {
+          return _bad(req, e.message);
+        }
+      case '/api/play/played':
+        final b = await _body(req);
+        final ref = b['ref'], secs = b['seconds'], dur = b['dur'];
+        if (ref is! String || secs is! num) return _bad(req, 'Which song?');
+        final src = b['source'];
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({
+            'event': server.playback.played(
+              ref,
+              seconds: secs.toDouble(),
+              dur: dur is num ? dur / 1000 : null,
+              source: src is String && src.length < 20 ? src : 'you',
+            ),
+          }),
+        );
+      case '/api/play/resolve':
+        final b = await _body(req);
+        final refs = b['refs'];
+        if (refs is! List) return _bad(req, 'Missing refs');
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({
+            'items': server.playback.resolve(
+              [
+                for (final r in refs.take(1000))
+                  if (r is String && r.isNotEmpty) r,
+              ],
+              {
+                for (final c in (b['can'] as List?) ?? const [])
+                  if (c is String) c,
+              },
+            ),
+          }),
+        );
+      case '/api/catalogue/proposal':
+        final b = await _body(req);
+        final ids = b['ids'];
+        if (ids is! List || ids.any((i) => i is! int) || b['accept'] is! bool) {
+          return _bad(req, 'Missing ids');
+        }
+        try {
+          return _ok(req, {
+            'settled': server.locations.settle(
+              ids.cast<int>(),
+              accept: b['accept'] as bool,
+              appliedThere: b['applied_there'] == true,
+            ),
+          });
+        } on StateError catch (e) {
+          return _bad(req, e.message);
+        }
       case '/api/login-item':
         final b = await _body(req);
         await setLoginItem(b['on'] == true);
@@ -871,9 +1100,7 @@ class UiServer {
       });
     });
     final rpcSub = server.rpcEvents.listen((ev) {
-      unawaited(
-        send(() async => 'event: rpc\ndata: ${jsonEncode(ev)}\n\n'),
-      );
+      unawaited(send(() async => 'event: rpc\ndata: ${jsonEncode(ev)}\n\n'));
     });
     final keepAlive = Timer.periodic(
       eventPing,

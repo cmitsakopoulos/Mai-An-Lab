@@ -1,12 +1,14 @@
 import 'ui/app.dart';
 import 'ui/components.dart';
 import 'ui/core.dart';
+import 'ui/mac_player.dart';
 import 'ui/covers.dart';
 import 'ui/page_assistant.dart';
 import 'ui/page_audio.dart';
 import 'ui/page_devices.dart';
 import 'ui/page_home.dart';
 import 'ui/page_library.dart';
+import 'ui/page_library_files.dart';
 import 'ui/page_listening.dart';
 import 'ui/page_metadata.dart';
 import 'ui/page_phone.dart';
@@ -17,7 +19,9 @@ import 'ui/page_stations.dart';
 import 'ui/page_transfers.dart';
 import 'ui/page_updates.dart';
 import 'ui/player.dart';
+import 'ui/punch_worklet.dart';
 import 'ui/rpc.dart';
+import 'ui/song_sheet.dart';
 import 'ui/state.dart';
 
 /// Native ES modules for the Mac Companion control page (no JS build step).
@@ -29,7 +33,11 @@ const Map<String, String> uiModules = {
   '/js/core.js': uiCoreJs,
   '/js/components.js': uiComponentsJs,
   '/js/covers.js': uiCoversJs,
+  '/js/library_files.js': uiLibraryFilesJs,
   '/js/player.js': uiPlayerJs,
+  '/js/macplayer.js': uiMacPlayerJs,
+  '/js/song.js': uiSongSheetJs,
+  '/js/punch-worklet.js': uiPunchWorkletJs,
   '/js/pages/home.js': uiPageHomeJs,
   '/js/pages/devices.js': uiPageDevicesJs,
   '/js/pages/phone.js': uiPagePhoneJs,

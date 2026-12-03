@@ -1,0 +1,60 @@
+import 'dart:io';
+
+import 'package:mai_an_core/catalogue.dart';
+import 'package:mai_an_core/metadata_objects.dart';
+import 'package:mai_an_core/tagger.dart';
+import 'package:mai_an_core/tinytag.dart';
+import 'package:test/test.dart';
+
+/// The tag reader and writer run on plain Dart (the Mac), not only in
+/// Flutter. The full suites stay in mai_an_flutter/test, next to their
+/// goldens; this proves the package stands alone.
+void main() {
+  late Directory tmp;
+  setUp(() => tmp = Directory.systemTemp.createTempSync('core_tags_'));
+  tearDown(() => tmp.deleteSync(recursive: true));
+
+  const meta = TrackMetadata(
+    id: '1',
+    title: 'Jóga',
+    artist: 'Björk',
+    album: AlbumMetadata(
+      id: 'a',
+      album: 'Homogenic',
+      artist: 'Björk',
+      year: '1997',
+      tracktotal: 10,
+      disctotal: 1,
+      genres: ['Electronic'],
+    ),
+    tracknumber: 2,
+    discnumber: 1,
+  );
+
+  for (final name in ['tagged.flac', 'tagged.m4a', 'id3v24_utf8.mp3']) {
+    test('reads and rewrites $name', () async {
+      final f = File('test/fixtures/$name').copySync('${tmp.path}/$name');
+      final before = TinyTag.get(f.path);
+      expect(before.duration, greaterThan(0));
+      await tagFile(f.path, meta);
+      final after = TinyTag.get(f.path);
+      expect(after.title, 'Jóga');
+      expect(after.artist, 'Björk');
+      expect(after.album, 'Homogenic');
+      expect(after.track, 2);
+      expect(after.duration, closeTo(before.duration!, 0.05));
+      // As the catalogue sees it.
+      final tags = songTagsOf(after);
+      expect(tags, containsPair('title', 'Jóga'));
+      expect(tags, containsPair('album_artist', 'Björk'));
+      expect(tags, containsPair('track_no', 2));
+      expect(
+        tags.values.whereType<String>().where((v) => v.trim().isEmpty),
+        isEmpty,
+      );
+      final facts = fileFactsOf(after, codec: 'x');
+      expect(facts.size, f.lengthSync());
+      expect(facts.duration, after.duration);
+    });
+  }
+}

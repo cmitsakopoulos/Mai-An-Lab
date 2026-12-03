@@ -149,7 +149,7 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Library: the phone's catalogue, browsed and acted on ── -->
   <section class="page" data-page="library" hidden>
-    <div class="page-head"><div><h1>Library</h1><p id="libSub">The phone's tracks, copied to this Mac.</p></div>
+    <div class="page-head"><div><h1>Library</h1><p id="libSub">Your songs, on the phone and on this Mac.</p></div>
       <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="recent">Recently played</button><button data-v="top">Most played</button></div></div></div>
     <div id="libEmpty"></div>
     <div id="libMain">
@@ -158,6 +158,7 @@ const uiHtml = r'''<!doctype html>
         <button class="pill" id="libArtist" aria-haspopup="listbox"></button>
         <button class="pill" id="libAlbum" aria-haspopup="listbox"></button>
         <button class="pill" id="libGenre" aria-haspopup="listbox"></button>
+        <button class="pill" id="libWhere" aria-haspopup="listbox"></button>
         <div class="seg" id="libRange" hidden aria-label="Most played range">
           <button data-d="7">7d</button>
           <button data-d="30" class="on">30d</button>
@@ -377,6 +378,12 @@ const uiHtml = r'''<!doctype html>
     </div>
     <!-- This Mac's own blocks; settings.js moves each into its group. -->
     <div hidden id="setMacBlocks">
+      <div class="card" data-block="locations" data-group="library" data-device="mac" data-keywords="folder folders drive drives disk volume location locations scan master music library files mac write tags fingerprint chromaprint">
+        <div class="head"><div><h2>Folders and drives</h2><div class="sub">Where the library's songs are. The same song in several places is one song, with a file in each.</div></div><div class="right"><button class="ghost" id="locAdd">Add a folder or drive…</button></div></div><div id="locList"></div><div id="locFoot"></div>
+      </div>
+      <div class="card" data-block="inbox" data-group="library" data-device="mac" data-keywords="review inbox proposals proposal match matches duplicate same song tags disagree conflict">
+        <div class="head"><div><h2>To review</h2><div class="sub">Matches the scan wasn't sure of, and tags a file says differently from the library.</div></div><div class="right" id="inboxRight"></div></div><div id="inboxList"></div>
+      </div>
       <div class="card" data-block="sound" data-group="playback" data-device="phone" data-keywords="equaliser equalizer eq punch acoustic index dsp preset sound">
         <div class="head"><div><h2>Equaliser, Punch and the acoustic index</h2><div class="sub">They have their own page, with the curve and a live preview.</div></div><div class="right"><button class="ghost" id="setOpenSound">Open Sound</button></div></div>
       </div>

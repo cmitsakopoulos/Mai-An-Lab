@@ -1,0 +1,235 @@
+import 'dart:io';
+
+import 'catalogue.dart';
+import 'fingerprint.dart';
+import 'scan_tags.dart';
+import 'tinytag.dart';
+
+/// How a scan of a location went.
+class LocationScanResult {
+  /// Files read, by [Catalogue.addFile] outcome, plus `unreadable`.
+  final outcomes = <String, int>{};
+
+  /// Files on disk unchanged since the last scan (not read again).
+  int unchanged = 0;
+
+  /// Files gone from the location since the last scan.
+  int removed = 0;
+
+  /// The location's folder wasn't there (an unplugged drive): nothing was
+  /// changed.
+  bool offline = false;
+
+  int get read => outcomes.values.fold(0, (a, b) => a + b);
+
+  Map<String, Object?> toJson() => {
+    'read': read,
+    'unchanged': unchanged,
+    'removed': removed,
+    'offline': offline,
+    'outcomes': outcomes,
+  };
+}
+
+/// Where a scan is: [done] of [total] files on disk looked at.
+typedef ScanProgress = void Function(int done, int total, String? path);
+
+/// The audio files the catalogue takes, by lower-case extension.
+const kAudioExtensions = {
+  '.mp3',
+  '.flac',
+  '.m4a',
+  '.mp4',
+  '.aac',
+  '.ogg',
+  '.oga',
+  '.opus',
+  '.wav',
+  '.aif',
+  '.aiff',
+  '.aifc',
+  '.wma',
+};
+
+/// Scans the folder of location [locationId] (its `root`) into [cat].
+///
+/// Paths are kept relative to the root, so a drive that mounts elsewhere,
+/// or a folder that moves, keeps its files. A file whose size and
+/// modification time haven't changed isn't read again. New and changed
+/// files are read with the core tag reader and fingerprinted with
+/// [fingerprint] when given (`fpcalc`), then matched by [Catalogue.addFile]:
+/// a copy of a known song joins it, an unsure one waits for review. Files
+/// gone from disk leave the catalogue (their songs stay). Hidden folders
+/// and files are skipped.
+///
+/// Writes go in batches of [batch] files, each one transaction, so a
+/// large first scan doesn't hold one transaction for minutes. [cancelled]
+/// is checked between files: a cancelled scan keeps what it wrote and
+/// removes nothing. Must not be called inside a transaction.
+LocationScanResult scanLocation(
+  Catalogue cat,
+  int locationId, {
+  Fingerprinter? fingerprint,
+  ScanProgress? onProgress,
+  bool Function()? cancelled,
+  int batch = 100,
+}) {
+  final db = cat.db;
+  final out = LocationScanResult();
+  final loc = db.select('SELECT root FROM locations WHERE id = ?', [
+    locationId,
+  ]);
+  if (loc.isEmpty) throw StateError('No location $locationId');
+  final root = loc.first['root'] as String?;
+  if (root == null || !Directory(root).existsSync()) {
+    cat.setOnline(locationId, false);
+    out.offline = true;
+    return out;
+  }
+  final base = root.endsWith('/') ? root : '$root/';
+
+  final disk = <String, File>{};
+  void walk(Directory d) {
+    final List<FileSystemEntity> kids;
+    try {
+      kids = d.listSync(followLinks: false);
+    } on FileSystemException {
+      return; // unreadable folder: skip it, keep going
+    }
+    for (final e in kids) {
+      final name = e.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
+      if (name.startsWith('.')) continue;
+      if (e is Directory) {
+        walk(e);
+      } else if (e is File) {
+        final dot = name.lastIndexOf('.');
+        if (dot <= 0) continue;
+        if (!kAudioExtensions.contains(name.substring(dot).toLowerCase())) {
+          continue;
+        }
+        disk[e.path.substring(base.length)] = e;
+      }
+    }
+  }
+
+  walk(Directory(root));
+
+  final known = <String, ({int? size, double? mtime})>{
+    for (final r in db.select(
+      'SELECT path, size, mtime FROM files WHERE location_id = ?',
+      [locationId],
+    ))
+      r['path'] as String: (
+        size: r['size'] as int?,
+        mtime: (r['mtime'] as num?)?.toDouble(),
+      ),
+  };
+
+  final paths = disk.keys.toList()..sort();
+  var done = 0;
+  var stopped = false;
+  // Read outside any transaction (tags, and fpcalc decoding audio, are the
+  // slow part), then written [batch] at a time, so other writers to the
+  // database (the phone's link) never wait long.
+  final ready = <(String, Map<String, Object?>, FileFacts)>[];
+  void flush() {
+    if (ready.isEmpty) return;
+    db.execute('BEGIN');
+    try {
+      for (final (rel, tags, facts) in ready) {
+        final r = cat.addFile(locationId, rel, tags: tags, facts: facts);
+        out.outcomes[r.outcome] = (out.outcomes[r.outcome] ?? 0) + 1;
+      }
+      db.execute('COMMIT');
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
+    ready.clear();
+  }
+
+  void unreadable() =>
+      out.outcomes['unreadable'] = (out.outcomes['unreadable'] ?? 0) + 1;
+
+  for (final rel in paths) {
+    if (cancelled?.call() ?? false) {
+      stopped = true;
+      break;
+    }
+    final f = disk[rel]!;
+    onProgress?.call(done++, paths.length, rel);
+    final FileStat st;
+    try {
+      st = f.statSync();
+    } on FileSystemException {
+      continue;
+    }
+    final mtime = st.modified.millisecondsSinceEpoch / 1000;
+    final k = known[rel];
+    if (k != null && k.size == st.size && k.mtime == mtime) {
+      out.unchanged++;
+      continue;
+    }
+    final codec = rel.substring(rel.lastIndexOf('.') + 1).toUpperCase();
+    final TinyTag tag;
+    try {
+      tag = TinyTag.get(f.path);
+    } catch (_) {
+      // Not audio after all, or damaged: left out (and tried again on the
+      // next scan), never a nameless song.
+      unreadable();
+      continue;
+    }
+    final facts = fileFactsOf(tag, codec: codec, mtime: mtime);
+    final tags = songTagsOf(tag);
+    // Nothing to hear and nothing said: a stray file with an audio name.
+    if (facts.duration == null && tags.isEmpty) {
+      unreadable();
+      continue;
+    }
+    // Untitled: the file's name, as the phone's scanner does.
+    if (!tags.containsKey('title')) {
+      final name = rel.substring(rel.lastIndexOf('/') + 1);
+      tags['title'] = name.substring(0, name.lastIndexOf('.'));
+    }
+    ready.add((
+      rel,
+      tags,
+      FileFacts(
+        codec: facts.codec,
+        bitrate: facts.bitrate,
+        sampleRate: facts.sampleRate,
+        bitDepth: facts.bitDepth,
+        channels: facts.channels,
+        size: st.size,
+        mtime: mtime,
+        duration: facts.duration,
+        fingerprint: fingerprint?.call(f.path),
+      ),
+    ));
+    if (ready.length >= batch) flush();
+  }
+  flush();
+  if (!stopped) {
+    db.execute('BEGIN');
+    try {
+      for (final p in known.keys) {
+        if (disk.containsKey(p)) continue;
+        cat.removePath(locationId, p);
+        out.removed++;
+      }
+      cat.setOnline(locationId, true);
+      db.execute('COMMIT');
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+  onProgress?.call(done, paths.length, null);
+  return out;
+}
+
+/// The file's full path on disk at a location with [root] (paths at Mac
+/// locations are relative to it).
+String pathAt(String root, String rel) =>
+    root.endsWith('/') ? '$root$rel' : '$root/$rel';

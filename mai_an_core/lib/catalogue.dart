@@ -1,0 +1,10 @@
+/// The song catalogue: songs, their files at each location, revisions,
+/// proposals and plays (4.0).
+library;
+
+export 'src/catalogue.dart';
+export 'src/scan_tags.dart';
+export 'src/fingerprint.dart';
+export 'src/location_scan.dart';
+export 'src/projection.dart';
+export 'src/inbox.dart';

@@ -194,6 +194,17 @@ textarea{width:100%;min-height:80px;resize:vertical;font:12.5px/1.5 -apple-syste
 .item .t b{display:block;font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .item .t small{display:block;color:var(--mute);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .item .end{display:flex;align-items:center;gap:8px;flex:none}
+.item.loc .t small,.item.inbox .t small{white-space:normal}
+.item.inbox{align-items:flex-start}
+.item.inbox .t b>.badge{display:inline-flex;width:auto;margin:0 0 0 8px;vertical-align:2px;font-size:10.5px}
+.item .t b.inline{display:inline;font-size:inherit;white-space:normal}
+.item small .bad{color:var(--bad)}
+.lf-note{font-size:12px;color:var(--mute);margin-top:10px} .lf-note:first-child{margin-top:2px}
+.lf-label{font-size:12px;color:var(--mute)}
+.loc-tags{display:flex;align-items:center;gap:6px;cursor:pointer;margin-right:4px}
+.inbox-h{font-size:11px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--mute);margin:14px 0 2px}
+.inbox-h:first-child{margin-top:2px}
+button.busy{opacity:.55;pointer-events:none}
 .thumb{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;flex:none;background:var(--card2);color:var(--mute)}
 .thumb svg{width:16px;height:16px}
 .thumb.in{color:var(--violet);background:color-mix(in srgb,var(--violet) 14%,transparent)}
@@ -364,6 +375,10 @@ body.has-mini .jarvis-shell{height:calc(100vh - 285px)}
 .mini input[type=range]:hover::-webkit-slider-runnable-track{background:linear-gradient(90deg,var(--accent) var(--p),var(--card3) var(--p))}
 .mini .on{font-size:11.5px;color:var(--mute);white-space:nowrap;display:flex;align-items:center;gap:6px}
 .mini .on .dot{width:6px;height:6px;animation:none;box-shadow:none}
+.mini .out-pick{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:3px 6px;margin:-3px -6px;border-radius:6px;color:inherit}
+.mini .out-pick:hover{background:var(--card2);color:var(--ink)}
+.mini .out-pick:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.mini .out-pick .chev{font-size:11px;line-height:1;opacity:.8}
 .mini.paused .art{opacity:.75}
 .has-mini .toast{bottom:100px}
 @media (max-width:1100px){
@@ -490,6 +505,11 @@ button.pill .clr svg{width:12px;height:12px}
 .tracks.lib td{padding:6px 8px}
 .tracks.lib td.n{text-align:right;color:var(--mute)}
 .tracks.lib td.w{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tracks.lib th.wh{width:172px} .tracks.lib td.wh{white-space:nowrap;overflow:hidden}
+.where{display:inline-flex;align-items:center;gap:4px;max-width:150px;font-size:11px;line-height:16px;padding:1px 6px;margin:1px 4px 1px 0;border:1px solid var(--line);border-radius:5px;color:var(--mute);vertical-align:middle}
+.where svg{width:11px;height:11px;flex:none} .where b{font-weight:600;letter-spacing:.02em;flex:none} .where.ll{color:var(--ink)} .where.off{opacity:.45;border-style:dashed}
+.where .stale{width:6px;height:6px;border-radius:50%;background:var(--warn);flex:none}
+@media (max-width:1100px){.tracks.lib th.wh{width:120px} .where{max-width:110px}}
 .tracks.lib tbody tr{cursor:default;user-select:none;-webkit-user-select:none}
 .tracks.lib tbody tr:hover td{background:var(--card2)}
 .tracks.lib tbody tr.sel td{background:var(--accent-soft)}
@@ -581,6 +601,14 @@ button.pill .clr svg{width:12px;height:12px}
 .sheet-head{display:flex;align-items:flex-start;gap:12px;padding:18px 20px;border-bottom:1px solid var(--line)}
 .sheet-head h2{margin:0;font-size:16px}
 .sheet-body{flex:1;overflow:auto;padding:18px 20px}
+.song-head{display:flex;gap:14px;align-items:center;margin-bottom:6px}
+.song-sec{margin-top:18px} .song-sec-h{display:flex;align-items:baseline;gap:8px;margin-bottom:8px} .song-sec-h h3{font-size:13px;margin:0}
+.song-dl{display:grid;grid-template-columns:120px 1fr;gap:6px 12px;margin:0;font-size:13px} .song-dl dt{color:var(--mute)} .song-dl dd{margin:0;overflow-wrap:anywhere}
+.song-dl dd.lyrics{white-space:pre-wrap;max-height:160px;overflow:auto;font-size:12px} .song-dl.edit dt{align-self:center} .song-dl.edit input{width:100%}
+.song-file{padding:8px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:6px;display:grid;gap:2px} .song-file.off{opacity:.55;border-style:dashed}
+.song-file svg{width:13px;height:13px}
+.song-rev{padding:8px 0;border-top:1px solid var(--line)} .song-rev:first-of-type{border-top:0}
+.song-plays{margin-top:6px;display:grid;gap:2px}
 .sheet-foot{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:1px solid var(--line)}
 .sheet-foot[hidden]{display:none}
 .mf-root{display:flex;flex-direction:column;gap:16px}

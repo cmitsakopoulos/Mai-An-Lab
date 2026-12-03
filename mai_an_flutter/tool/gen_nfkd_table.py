@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates lib/core/nfkd_fold_table.dart: what Python's
+"""Generates mai_an_core/lib/src/nfkd_fold_table.dart: what Python's
 `"".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))`
 does to each BMP character (metadata_enrich._fold). Dart has no Unicode
 normaliser. Hangul syllables are decomposed arithmetically in Dart instead.
@@ -9,7 +9,7 @@ normaliser. Hangul syllables are decomposed arithmetically in Dart instead.
 import os
 import unicodedata as u
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "core", "nfkd_fold_table.dart")
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "mai_an_core", "lib", "src", "nfkd_fold_table.dart")
 
 pairs, comb = [], []
 start = None

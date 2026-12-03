@@ -126,11 +126,7 @@ class LiveLink {
       case 'event':
         final sub = f['sub'];
         if (sub is String && sub.isNotEmpty && !_events.isClosed) {
-          _events.add({
-            'device': peer.device,
-            'sub': sub,
-            'data': f['data'],
-          });
+          _events.add({'device': peer.device, 'sub': sub, 'data': f['data']});
         }
       default:
         onFrame?.call(peer, f);

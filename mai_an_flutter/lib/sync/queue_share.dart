@@ -250,11 +250,7 @@ class QueueShare {
       m('queue.play_paths', 'play_paths', summarize: pathCount),
       m('queue.play_at', 'play_at', summarize: (p) => 'index=${p['index']}'),
       m('queue.remove', 'remove', summarize: (p) => 'index=${p['index']}'),
-      m(
-        'queue.move',
-        'move',
-        summarize: (p) => '${p['from']}->${p['to']}',
-      ),
+      m('queue.move', 'move', summarize: (p) => '${p['from']}->${p['to']}'),
       m('queue.clear_upcoming', 'clear_upcoming'),
     ]);
   }

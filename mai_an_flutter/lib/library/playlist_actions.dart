@@ -69,7 +69,9 @@ class PlaylistActions {
     final list = [...tracks];
     if (shuffle) list.shuffle(math.Random());
     if (p.shuffle) p.disableShuffleOrder();
-    unawaited(p.playTrack(from ?? list.first, context: list));
+    unawaited(
+      p.playTrack(from ?? list.first, context: list, source: 'playlist'),
+    );
     haptics?.trigger('swipe_queue');
   }
 

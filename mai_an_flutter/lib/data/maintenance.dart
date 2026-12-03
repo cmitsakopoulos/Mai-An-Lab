@@ -19,7 +19,9 @@ void clearLibraryIndexJob(Database db) => _maintain(
     'albums',
     'artists',
   ],
-  optional: ['fts_search'],
+  // The catalogue's files go with the index; songs and plays stay, and a
+  // rescan reattaches files to them.
+  optional: ['fts_search', 'files', 'match_review'],
 );
 
 /// main.py `wipe_database`: everything the library knows, play history
@@ -37,7 +39,18 @@ void wipeDatabaseJob(Database db) => _maintain(
     'albums',
     'artists',
   ],
-  optional: ['artist_enrichment', 'genre_affinity', 'fts_search'],
+  optional: [
+    'artist_enrichment',
+    'genre_affinity',
+    'fts_search',
+    // The catalogue too (locations and this phone's id stay).
+    'files',
+    'match_review',
+    'proposals',
+    'song_revisions',
+    'plays',
+    'songs',
+  ],
 );
 
 /// main.py `clear_dsp_features`: every track's analysis and coordinates,
@@ -92,4 +105,11 @@ void _maintain(
   // VACUUM renumbers playback_history's rowids, the play keys of the Mac
   // companion's log: it resyncs in full.
   renewCompanionEpoch(db);
+  // …and the catalogue's import mark: it rereads the history (a play it
+  // has is ignored).
+  try {
+    db.execute("DELETE FROM catalogue_meta WHERE key = 'history_rowid'");
+  } on SqliteException {
+    // no catalogue yet
+  }
 }

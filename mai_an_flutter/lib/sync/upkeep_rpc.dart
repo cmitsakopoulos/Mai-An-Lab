@@ -228,10 +228,7 @@ class RemoteUpkeepService {
         });
       }
     }
-    return {
-      'count': missing.length,
-      'tracks': missing.take(500).toList(),
-    };
+    return {'count': missing.length, 'tracks': missing.take(500).toList()};
   }
 
   /// Remove DB rows for tracks whose audio files are missing on disk.
@@ -263,10 +260,7 @@ class RemoteUpkeepService {
       await library.reload();
       await library.refreshDspCoverage();
     }
-    return {
-      'removed': toRemove.length,
-      'totalTracks': library.total,
-    };
+    return {'removed': toRemove.length, 'totalTracks': library.total};
   }
 
   /// Detect duplicate tracks grouped by normalized `(artist, title)`.
@@ -291,8 +285,8 @@ class RemoteUpkeepService {
 
     int qualityRank(Map<String, Object?> row) {
       final fmt = '${row['format']}'.toUpperCase();
-      final lossless = const {'FLAC', 'WAV', 'ALAC', 'AIFF', 'WV', 'APE'}
-              .contains(fmt)
+      final lossless =
+          const {'FLAC', 'WAV', 'ALAC', 'AIFF', 'WV', 'APE'}.contains(fmt)
           ? 100000
           : 0;
       final br = (row['bitrate'] as num?)?.toInt() ?? 0;
@@ -317,9 +311,9 @@ class RemoteUpkeepService {
       });
     }
     groups.sort(
-      (a, b) => '${a['artist']} ${a['title']}'
-          .toLowerCase()
-          .compareTo('${b['artist']} ${b['title']}'.toLowerCase()),
+      (a, b) => '${a['artist']} ${a['title']}'.toLowerCase().compareTo(
+        '${b['artist']} ${b['title']}'.toLowerCase(),
+      ),
     );
     return {
       'groupCount': groups.length,
@@ -353,11 +347,7 @@ class RemoteUpkeepService {
       }
     }
     await library.refreshDspCoverage();
-    return {
-      'deleted': deleted,
-      'errors': errors,
-      'totalTracks': library.total,
-    };
+    return {'deleted': deleted, 'errors': errors, 'totalTracks': library.total};
   }
 
   /// Run on-phone acoustic analysis (`missing` or `rebuild_all`), streaming
@@ -398,10 +388,7 @@ class RemoteUpkeepService {
     try {
       await analysis.run(entry, notice: (n) => noticeText = n.text);
       await library.refreshDspCoverage();
-      return {
-        'notice': noticeText,
-        'status': await status(),
-      };
+      return {'notice': noticeText, 'status': await status()};
     } finally {
       analysis.removeListener(onProgress);
     }
@@ -415,10 +402,6 @@ class RemoteUpkeepService {
       );
     }
     final res = await library.rebuildSimilarityGraph(metadata: true);
-    return {
-      'tracks': res.tracks,
-      'dims': res.dims,
-      'status': await status(),
-    };
+    return {'tracks': res.tracks, 'dims': res.dims, 'status': await status()};
   }
 }

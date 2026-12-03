@@ -6,6 +6,7 @@ import {
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {confirmAction} from '/js/components.js';
+import {soundFromPhone} from '/js/macplayer.js';
 
 let dsp = null;
 let loading = false;
@@ -119,6 +120,7 @@ async function loadDsp(silent = false) {
   }
   try {
     dsp = await rpcCall('dsp.state', {}, {timeoutMs: 8000});
+    soundFromPhone(dsp);
     eqType = dsp.eq && dsp.eq.presetType === 'custom' ? 'custom' : 'system';
   } catch (e) {
     loadError = e.message || 'Could not load DSP state from the phone';
@@ -196,6 +198,7 @@ async function sendDspSet(payload, {silent = false, redraw = true} = {}) {
   try {
     const next = await rpcCall('dsp.set', payload, {timeoutMs: 8000});
     dsp = next;
+    soundFromPhone(dsp);
     if (next.eq && payload.persist !== false) {
       eqType = next.eq.presetType === 'custom' ? 'custom' : 'system';
     }
@@ -214,6 +217,7 @@ async function sendPreset(params, successMsg) {
   try {
     const next = await rpcCall('dsp.preset', params, {timeoutMs: 8000});
     dsp = next;
+    soundFromPhone(dsp);
     if (next.eq) eqType = next.eq.presetType === 'custom' ? 'custom' : 'system';
     if (successMsg) toast(successMsg, {tone: 'ok'});
     drawAudio();

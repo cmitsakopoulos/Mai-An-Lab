@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates lib/core/nfkd_casefold_table.dart: the characters for which
+"""Generates mai_an_core/lib/src/nfkd_casefold_table.dart: the characters for which
 web_research._fold,
 
     "".join(ch for ch in unicodedata.normalize("NFKD", s).casefold()
@@ -17,7 +17,7 @@ import os
 import sys
 import unicodedata as u
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "core", "nfkd_casefold_table.dart")
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "mai_an_core", "lib", "src", "nfkd_casefold_table.dart")
 
 
 def fold(s):

@@ -1,3 +1,5 @@
+import 'song_page.dart';
+import 'library_where.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -8,10 +10,12 @@ import 'beacon.dart';
 import 'covers.dart';
 import 'features.dart';
 import 'ffmpeg.dart';
+import 'playback.dart';
 import 'health.dart';
 import 'home.dart';
 import 'library_link.dart';
 import 'live_link.dart';
+import 'locations.dart';
 import 'mac.dart';
 import 'p2p_host.dart';
 import 'phone_away.dart';
@@ -25,7 +29,7 @@ import 'builder.dart';
 import 'updates.dart';
 import 'usb_link.dart';
 
-const appVersion = '3.3.0';
+const appVersion = '4.0.0';
 
 /// The phone ↔ Mac link protocol (the phone's lib/sync/link_protocol.dart
 /// has the mirror pair). Bump [linkProtocol] when a change to the endpoints
@@ -161,16 +165,13 @@ class CompanionServer {
     builder = AppBuilder(settings, updates, log: _note, onChange: _changed);
     reports = ProblemReports(home, settings);
     health = PhoneHealth(home);
-    library = LibraryLink(home)..onQueued = () => live.poke('library');
+    library = LibraryLink(home)
+      ..onQueued = (() => live.poke('library'))
+      ..onSongs = (() => locations.projectSoon());
     away = PhoneAway(settings);
     live = LiveLink(onChange: _changed, log: _note, onFrame: _liveFrame)
       ..onDown = (p) {
-        away.left(
-          p.device,
-          p.ip,
-          code: p.closeCode,
-          reason: p.closeReason,
-        );
+        away.left(p.device, p.ip, code: p.closeCode, reason: p.closeReason);
         if (nowPlaying?['device'] == p.device) nowPlaying = null;
         if (nowQueue?['device'] == p.device) nowQueue = null;
         nowCan = const [];
@@ -495,6 +496,32 @@ class CompanionServer {
   /// The phone's playlists and the edits made here for it to apply.
   late final LibraryLink library;
 
+  /// The Mac's own folders and drives in the 4.0 catalogue (step 2.6).
+  late final MacLocations locations = MacLocations(home, onChange: _changed);
+
+  /// Playing songs on this Mac (step 2.9): which file, and serving it.
+  /// A song's page (2.10b).
+  late final SongPage songPage = SongPage(
+    home.catalogue,
+    playback,
+    phoneLive: () => live.up,
+  );
+
+  /// Where each song is, for the Library (2.10).
+  late final LibraryWhere where = LibraryWhere(
+    home.catalogue,
+    phoneLive: () => live.up,
+  );
+
+  late final MacPlayback playback = MacPlayback(
+    home,
+    ffmpeg: ffmpeg,
+    askPhone: (m, p, t) => rpcCall(m, p, t),
+    phoneLive: () =>
+        live.up && live.peers.any((p) => p.can.containsKey('play.send')),
+    phoneName: () => _activeDevice(),
+  );
+
   /// Tracks the phone is downloading from us right now, by transfer id:
   /// `{sent, total, at}`; `done` once the whole file went out.
   final streaming = <String, Map<String, Object?>>{};
@@ -620,12 +647,9 @@ class CompanionServer {
       final dir = Directory(receiveDir);
       _disk = await diskSpace(dir.existsSync() ? dir.path : home.root.path);
     }
-    return {
-      'os': macOsVersion(),
-      'free': _disk?.free,
-      'total': _disk?.total,
-    };
+    return {'os': macOsVersion(), 'free': _disk?.free, 'total': _disk?.total};
   }
+
   bool get running => _http != null;
 
   /// The UDP port the discovery beacon is bound to (tests).
@@ -902,6 +926,8 @@ class CompanionServer {
           return await _rpcBlobUpload(req);
         case 'GET /api/v1/rpc/blob':
           return await _rpcBlobDownload(req);
+        case 'POST /api/v1/play/upload':
+          return await _playUpload(req);
         case 'POST /api/v1/now/art':
           return await _nowArtUpload(req);
         case 'POST /api/v1/pair':
@@ -1249,6 +1275,16 @@ class CompanionServer {
     } on FormatException catch (e) {
       return _json(req, {'error': e.message}, 400);
     }
+  }
+
+  /// Step 2.9b: a song the Mac asked the phone for, to play here.
+  Future<void> _playUpload(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final q = req.uri.queryParameters;
+    final ok = await playback.receive(q['token'] ?? '', req, error: q['error']);
+    return ok
+        ? _json(req, {'ok': true})
+        : _json(req, {'error': 'Nobody is waiting for it'}, 404);
   }
 
   /// Link protocol 2: phone fetches a large RPC payload staged by the Mac.
@@ -2235,6 +2271,7 @@ class CompanionServer {
         'app_signer': updates.appSigner,
       },
       'notify': settings.notify,
+      'catalogue': {'rev': locations.rev, 'busy': locations.busy},
       'services': {
         'phone': phoneOn,
         'listening': _http != null,

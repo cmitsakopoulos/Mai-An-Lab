@@ -10,9 +10,10 @@ void main() {
   // made every open restart the companion instead of showing the page.
   test('appVersion matches pubspec.yaml', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
-    final v = RegExp(r'^version:\s*(\S+)', multiLine: true)
-        .firstMatch(pubspec)!
-        .group(1)!;
+    final v = RegExp(
+      r'^version:\s*(\S+)',
+      multiLine: true,
+    ).firstMatch(pubspec)!.group(1)!;
     expect(appVersion, v.split('+').first);
   });
 }

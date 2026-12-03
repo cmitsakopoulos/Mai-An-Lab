@@ -3,6 +3,9 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
+import 'package:mai_an_core/catalogue.dart' show fileFactsOf, songTagsOf;
+
+import '../data/catalogue_sync.dart' show Projected, projectFilesBatch;
 import '../data/library_repository.dart';
 import 'storage_paths.dart';
 import 'tinytag.dart';
@@ -106,6 +109,8 @@ List<ScannedTrack> readTagsBatch(List<(String, double)> batch) {
           addedDate: mtime,
           bitrate: _truthy(tag.bitrate) ? tag.bitrate! : 0,
           trackNum: tag.track,
+          songTags: songTagsOf(tag),
+          facts: fileFactsOf(tag, codec: formatOf(path), mtime: mtime),
         ),
       );
     } catch (e) {
@@ -180,6 +185,8 @@ class LibraryScanner {
     final total = toProcess.length;
     if (total == 0) {
       await repo.pruneOrphans();
+      await _readImports();
+      await _projectStale();
       return 0;
     }
 
@@ -209,7 +216,65 @@ class LibraryScanner {
     }
     await repo.checkpoint();
     await repo.pruneOrphans();
+    await _readImports();
+    await _projectStale();
     return processed;
+  }
+
+  /// Files whose tags are behind their songs (a merge, a turned-down
+  /// proposal; the metadata editor writes its own) get them rewritten from
+  /// the song: artwork and tags the song doesn't hold stay. A file that
+  /// can't be rewritten intact is left as it was and tried next scan.
+  Future<void> _projectStale() async {
+    var after = 0, done = 0, failed = 0;
+    while (!_stop) {
+      final batch = await repo.catalogueStale(after, readChunkSize);
+      if (batch.isEmpty) break;
+      after = batch.last.id;
+      final out = await Isolate.run(() => projectFilesBatch(batch));
+      await repo.catalogueProjected(out);
+      done += out.where((Projected o) => o.error == null).length;
+      failed += out.where((Projected o) => o.error != null).length;
+      onProgress?.call(100, 'Updating tags: $done written');
+    }
+    if (failed > 0) {
+      debugPrint('Tags: $failed files could not be rewritten');
+    }
+  }
+
+  /// Files the 4.0 catalogue imported from the 3.x tables hold guesses
+  /// (one artist per track, no composer or disc) until their tags are read
+  /// once. The first scan after the update reads them all, in the
+  /// background like any scan; later scans find none.
+  Future<void> _readImports() async {
+    var left = await repo.catalogueUnreadImportCount();
+    if (left == 0) return;
+    final total = left;
+    List<String>? last;
+    while (!_stop) {
+      final paths = await repo.catalogueUnreadImports(readChunkSize * 4);
+      // Done, or a write that keeps failing (logged): don't spin.
+      if (paths.isEmpty || listEquals(paths, last)) break;
+      last = paths;
+      final batch = [for (final p in paths) (p, _mtimeOf(p) ?? 0.0)];
+      final read = await Isolate.run(() => readTagsBatch(batch));
+      await repo.catalogueReadImports(paths, read);
+      left = (left - paths.length).clamp(0, total);
+      onProgress?.call(
+        (total - left) / total * 100,
+        'Reading tags for the 4.0 library: ${total - left}/$total',
+      );
+    }
+  }
+}
+
+double? _mtimeOf(String path) {
+  try {
+    final st = FileStat.statSync(path);
+    if (st.type == FileSystemEntityType.notFound) return null;
+    return st.modified.microsecondsSinceEpoch / 1e6;
+  } on FileSystemException {
+    return null;
   }
 }
 

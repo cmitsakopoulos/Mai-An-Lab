@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:mai_an_core/catalogue.dart';
+import 'package:sqlite3/sqlite3.dart';
+
 import 'store.dart';
 
 /// Where the Mac side keeps its files: one folder, nothing else on disk.
@@ -8,6 +11,8 @@ import 'store.dart';
 ///   companion.db      settings (the pairing token), the phone's library,
 ///                     health, transfer and update history, the reports
 ///                     index, the DSP feature cache ([Store])
+///   catalogue.db      the 4.0 song catalogue (mai_an_core): the phone's
+///                     songs, files and plays as it reports them
 ///   db_snapshots/     copies of companion.db taken before a migration
 ///   reports/          problem reports from the phone (attachments)
 ///   state_backups/    state bundles the phone uploaded
@@ -42,6 +47,21 @@ class MaiAnHome {
     '${root.path}/companion.db',
     snapshots: Directory('${root.path}/db_snapshots'),
   );
+
+  /// `catalogue.db`, opened on first use. Its own file: its `plays` table
+  /// is song-keyed, unlike companion.db's.
+  late final Catalogue catalogue = () {
+    final db = sqlite3.open('${root.path}/catalogue.db');
+    try {
+      db.execute('PRAGMA journal_mode = WAL');
+      db.execute('PRAGMA synchronous = NORMAL');
+      db.execute('PRAGMA busy_timeout = 5000');
+      return Catalogue(db);
+    } catch (_) {
+      db.close();
+      rethrow;
+    }
+  }();
 
   Directory get backups => Directory('${root.path}/state_backups');
   Directory get outbox => Directory('${root.path}/outbox');

@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:mai_an_core/catalogue.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'home.dart';
+import 'library_where.dart';
 import 'store.dart';
 
 /// The phone's playlists as the Mac last saw them, and the edits made here
@@ -21,7 +23,14 @@ import 'store.dart';
 ///
 /// Kept in `companion.db`: `tracks` (searched through `tracks_fts`),
 /// `playlists` and `playlist_tracks`, `plays`, `library_ops` (the edits
-/// waiting), and `meta.library` (rev, epoch, seq, when, which phone).
+/// waiting), and `meta.library` (rev, epoch, seq, when, which phone, loc).
+///
+/// A 4.0 phone also sends its song catalogue: songs keyed by uid, each
+/// track's song (`u`), each play's song and who chose it, and its location
+/// uid (`loc`). Those are mirrored into the Mac's core [Catalogue]
+/// (`catalogue.db`, [MaiAnHome.catalogue]), the phone's songs owned by the
+/// phone. A mirror failure is logged and never fails the link: the tracks
+/// above still drive the Mac's pages until 2.10.
 class LibraryLink {
   LibraryLink(MaiAnHome home, {DateTime Function()? now})
     : _home = home,
@@ -45,6 +54,16 @@ class LibraryLink {
   /// for a phone without one) and the last seq applied.
   String epoch = '';
   int seq = 0;
+
+  /// The phone's catalogue location uid the mirror holds (4.0), or empty.
+  String loc = '';
+
+  /// The phone's songs changed in the mirror: the Mac's copies of them may
+  /// need their tags rewritten (step 2.7).
+  void Function()? onSongs;
+
+  /// The mirror failed in this process: don't ask for resyncs to retry it.
+  bool _mirrorBroken = false;
 
   /// How many listens the copy holds: [kListen] rows, not skips or the
   /// assistant's picks.
@@ -114,6 +133,7 @@ class LibraryLink {
       rev = _str(m['rev']);
       epoch = _str(m['epoch']);
       seq = (m['seq'] as num?)?.toInt() ?? 0;
+      loc = _str(m['loc']);
       at = (m['at'] as num?)?.toInt() ?? 0;
       device = _str(m['device']);
     }
@@ -178,6 +198,7 @@ class LibraryLink {
     at = _now().millisecondsSinceEpoch;
     this.device = device;
     _store.tx(() => _take(body));
+    _mirror(body, full: true);
   }
 
   /// Make [body] the copy, in memory and in the store. [wipe] rewrites
@@ -213,6 +234,7 @@ class LibraryLink {
     'rev': rev,
     'epoch': epoch,
     'seq': seq,
+    'loc': loc,
     'at': at,
     'device': device,
   });
@@ -232,6 +254,12 @@ class LibraryLink {
       throw const FormatException('Not a library delta');
     }
     if (e.isEmpty || e != epoch || from > seq) {
+      return {'resync': true, 'epoch': epoch, 'seq': seq};
+    }
+    // A phone whose songs the mirror doesn't hold (it moved to 4.0, or this
+    // Mac did): one full snapshot brings them.
+    if (body['loc'] case final String l
+        when l.isNotEmpty && l != loc && !_mirrorBroken) {
       return {'resync': true, 'epoch': epoch, 'seq': seq};
     }
     Map up = body['upserts'] is Map ? body['upserts'] as Map : const {};
@@ -289,7 +317,116 @@ class LibraryLink {
         );
         return c != 0 ? c : (a['id'] as int).compareTo(b['id'] as int);
       });
+    _mirror(body, full: false);
     return {'seq': seq};
+  }
+
+  /// The phone's songs, files and plays in [body] (a snapshot when [full],
+  /// else a delta) into the Mac's catalogue, in one transaction.
+  void _mirror(Map<String, Object?> body, {required bool full}) {
+    final l = body['loc'];
+    if (l is! String || l.isEmpty) return;
+    List list(Object? v) => v is List ? v : const [];
+    final Map up = full
+        ? body
+        : (body['upserts'] is Map ? body['upserts'] as Map : const {});
+    final Map del = !full && body['deletes'] is Map
+        ? body['deletes'] as Map
+        : const {};
+    final Catalogue cat;
+    try {
+      cat = _home.catalogue;
+      cat.db.execute('BEGIN');
+    } catch (e) {
+      _mirrorFailed(e);
+      return;
+    }
+    try {
+      final at = cat.ensureLocation(
+        uid: l,
+        kind: 'phone',
+        name: device.isEmpty ? 'Phone' : device,
+      );
+      final uids = <String>{};
+      for (final s in list(up['songs'])) {
+        if (s is! Map || s['u'] is! String) continue;
+        final u = s['u'] as String;
+        uids.add(u);
+        cat.mirrorSong(
+          u,
+          {
+            for (final f in Catalogue.songFields)
+              if (s[f] != null) f: s[f],
+          },
+          owner: l,
+          metaRev: (s['rev'] as num?)?.toInt() ?? 1,
+          duration: (s['d'] as num?)?.toDouble(),
+          keep: const {'lyrics', 'artwork'},
+        );
+      }
+      final paths = <String>{};
+      for (final t in list(up['tracks'])) {
+        if (t is! Map || t['p'] is! String || t['u'] is! String) continue;
+        final song = cat.songIdByUid(t['u'] as String);
+        if (song == null) continue;
+        final p = t['p'] as String;
+        paths.add(p);
+        num? pos(Object? v) => v is num && v > 0 ? v : null;
+        cat.mirrorFile(
+          at,
+          p,
+          song,
+          facts: FileFacts(
+            codec: t['f'] is String ? t['f'] as String : null,
+            bitrate: pos(t['br'])?.round(),
+            duration: pos(t['d'])?.toDouble(),
+          ),
+          added: pos(t['ad'])?.toDouble(),
+        );
+      }
+      for (final p in list(del['tracks'])) {
+        if (p is String) cat.removePath(at, p);
+      }
+      for (final u in list(del['songs'])) {
+        if (u is String) cat.forgetSong(u, at);
+      }
+      if (full) {
+        cat.pruneMirror(at, paths: paths, uids: uids);
+        cat.clearPlaysOf(l);
+      }
+      for (final r in list(up['plays'])) {
+        if (r is! Map || r['u'] is! String) continue;
+        final t = r['at'], e = r['e'];
+        if (t is! num || e is! String) continue;
+        final song = cat.songIdByUid(r['u'] as String);
+        if (song == null) continue;
+        cat.recordPlay(
+          song,
+          at: t.toDouble(),
+          event: e,
+          seconds: (r['s'] as num?)?.toDouble(),
+          source: r['src'] is String ? r['src'] as String : null,
+          device: l,
+        );
+      }
+      cat.db.execute('COMMIT');
+    } catch (e) {
+      try {
+        cat.db.execute('ROLLBACK');
+      } catch (_) {}
+      _mirrorFailed(e);
+      return;
+    }
+    if (list(up['songs']).isNotEmpty) onSongs?.call();
+    if (full && loc != l) {
+      loc = l;
+      _saveMeta();
+    }
+  }
+
+  void _mirrorFailed(Object e) {
+    _mirrorBroken = true;
+    stderr.writeln('Library: the song catalogue mirror failed: $e');
   }
 
   /// A wire track, cleaned; null if it has no path.
@@ -1111,6 +1248,7 @@ class LibraryLink {
     'added',
     'time',
     'format',
+    'quality',
   };
 
   /// A page of the catalogue for the Library table: tracks matching
@@ -1125,10 +1263,27 @@ class LibraryLink {
     String? genre,
     int offset = 0,
     int limit = 200,
+    LibraryWhere? where,
+    String? filter,
   }) {
     Iterable<Map<String, Object?>> rows = query.trim().isEmpty
         ? catalogue.values
         : search(query, limit: 1 << 30);
+    // Songs only this Mac holds join the phone's (Library 4.0 step 2.10).
+    if (where != null && filter != 'phone_only') {
+      final words = query.toLowerCase().split(RegExp(r'\s+'))
+        ..removeWhere((w) => w.isEmpty);
+      rows = rows.followedBy(
+        where.macOnlyRows().where((t) {
+          final hay = '${t['t'] ?? ''} ${t['a'] ?? ''} ${t['al'] ?? ''}'
+              .toLowerCase();
+          return words.every(hay.contains);
+        }),
+      );
+    }
+    if (where != null && filter != null) {
+      rows = rows.where((t) => where.passes(t['p']! as String, filter));
+    }
     if (artist != null) rows = rows.where((t) => t['a'] == artist);
     if (album != null) rows = rows.where((t) => t['al'] == album);
     if (genre != null) {
@@ -1158,6 +1313,10 @@ class LibraryLink {
         'added' => ((a['ad'] as int?) ?? 0).compareTo((b['ad'] as int?) ?? 0),
         'time' => ((a['d'] as int?) ?? 0).compareTo((b['d'] as int?) ?? 0),
         'format' => byText('f', a, b),
+        'quality' when where != null =>
+          where
+              .rank(a['p']! as String)
+              .compareTo(where.rank(b['p']! as String)),
         _ => byText('a', a, b),
       };
       if (c != 0) return desc ? -c : c;
@@ -1172,7 +1331,13 @@ class LibraryLink {
     return {
       'total': list.length,
       'seconds': list.fold<int>(0, (s, t) => s + ((t['d'] as int?) ?? 0)),
-      'rows': list.sublist(from, (from + limit).clamp(from, list.length)),
+      'rows': [
+        for (final t in list.sublist(
+          from,
+          (from + limit).clamp(from, list.length),
+        ))
+          where == null ? t : {...t, 'w': where.column(t['p']! as String)},
+      ],
     };
   }
 
@@ -1228,15 +1393,26 @@ class LibraryLink {
   /// any `skip…` event. Days and hours are local time. Tops are by listens,
   /// then time. `library` is the catalogue's make-up: formats, lossless
   /// share, bitrate bands and tracks added per month (the last 24).
-  Map<String, Object?> stats({int days = 30, int top = 10}) {
+  ///
+  /// With [where], plays heard on this Mac (Library 4.0) count too, and a
+  /// song only the Mac holds is described by its Library row.
+  Map<String, Object?> stats({
+    int days = 30,
+    int top = 10,
+    LibraryWhere? where,
+  }) {
     final now = _now();
     final since = days <= 0
         ? 0.0
         : now.subtract(Duration(days: days)).millisecondsSinceEpoch / 1000;
-    final rows = _store.db.select(
-      'SELECT path, at, event, seconds FROM plays WHERE at >= ? ORDER BY at',
-      [since],
+    final rows = _withMac(
+      _store.db.select(
+        'SELECT path, at, event, seconds FROM plays WHERE at >= ? ORDER BY at',
+        [since],
+      ),
+      where?.macPlays(since: since),
     );
+    final catalogue = _catalogueWith(where);
     var seconds = 0, listens = 0, skips = 0;
     final perDay = <String, List<int>>{};
     final hours = List.filled(24, 0);
@@ -1354,9 +1530,12 @@ class LibraryLink {
       final from =
           now.subtract(Duration(days: days * 2)).millisecondsSinceEpoch / 1000;
       var ps = 0, pl = 0;
-      for (final r in _store.db.select(
-        'SELECT path, event, seconds FROM plays WHERE at >= ? AND at < ?',
-        [from, since],
+      for (final r in _withMac(
+        _store.db.select(
+          'SELECT path, at, event, seconds FROM plays WHERE at >= ? AND at < ?',
+          [from, since],
+        ),
+        where?.macPlays(since: from, until: since),
       )) {
         final listen = '${r['event']}' == kListen;
         if (listen) pl++;
@@ -1423,8 +1602,10 @@ class LibraryLink {
     bool top = false,
     int days = 30,
     int limit = 200,
+    LibraryWhere? where,
   }) {
     final db = _store.db;
+    final catalogue = _catalogueWith(where);
     Map<String, Object?> row(String path) => {
       ...?catalogue[path],
       'p': path,
@@ -1434,29 +1615,47 @@ class LibraryLink {
       final since = days <= 0
           ? 0.0
           : _now().subtract(Duration(days: days)).millisecondsSinceEpoch / 1000;
+      final byPath = <String, List<num>>{};
+      for (final r in db.select(
+        "SELECT path, COUNT(*) AS n, MAX(at) AS last FROM plays "
+        "WHERE at >= ? AND event = '$kListen' GROUP BY path",
+        [since],
+      )) {
+        byPath[r['path'] as String] = [r['n'] as int, r['last'] as num];
+      }
+      for (final r in where?.macPlays(since: since) ?? const []) {
+        if (r['event'] != kListen) continue;
+        final v = byPath.putIfAbsent(r['path'] as String, () => [0, 0]);
+        v[0] += 1;
+        if ((r['at'] as num) > v[1]) v[1] = r['at'] as num;
+      }
+      final ranked = byPath.entries.toList()
+        ..sort((a, b) {
+          final c = b.value[0].compareTo(a.value[0]);
+          return c != 0 ? c : b.value[1].compareTo(a.value[1]);
+        });
       return {
         'rows': [
-          for (final r in db.select(
-            "SELECT path, COUNT(*) AS n, MAX(at) AS last FROM plays "
-            "WHERE at >= ? AND event = '$kListen' "
-            'GROUP BY path ORDER BY n DESC, last DESC LIMIT ?',
-            [since, limit],
-          ))
+          for (final e in ranked.take(limit))
             {
-              ...row(r['path'] as String),
-              'n': r['n'],
-              'last': ((r['last'] as num) * 1000).round(),
+              ...row(e.key),
+              'n': e.value[0],
+              'last': (e.value[1] * 1000).round(),
             },
         ],
       };
     }
+    final recent = _withMac(
+      db.select(
+        'SELECT path, at, event, seconds FROM plays '
+        'ORDER BY at DESC, id DESC LIMIT ?',
+        [limit],
+      ).reversed,
+      where?.macPlays(),
+    ).reversed.take(limit);
     return {
       'rows': [
-        for (final r in db.select(
-          'SELECT path, at, event, seconds FROM plays '
-          'ORDER BY at DESC, id DESC LIMIT ?',
-          [limit],
-        ))
+        for (final r in recent)
           {
             ...row(r['path'] as String),
             'at': ((r['at'] as num) * 1000).round(),
@@ -1465,6 +1664,39 @@ class LibraryLink {
           },
       ],
     };
+  }
+
+  /// [phone] plays (oldest first, or newest first) with [mac]'s merged in,
+  /// oldest first.
+  static List<Map<String, Object?>> _withMac(
+    Iterable<Map<String, Object?>> phone,
+    List<Map<String, Object?>>? mac,
+  ) {
+    final all = [
+      for (final r in phone)
+        {
+          'path': r['path'],
+          'at': r['at'],
+          'event': r['event'],
+          'seconds': r['seconds'],
+        },
+      ...?mac,
+    ];
+    // Stable (by position on ties), so same-second plays keep their order.
+    final order = List.generate(all.length, (i) => i)
+      ..sort((i, j) {
+        final c = (all[i]['at'] as num).compareTo(all[j]['at'] as num);
+        return c != 0 ? c : i - j;
+      });
+    return [for (final i in order) all[i]];
+  }
+
+  /// The phone's catalogue, plus songs only this Mac holds.
+  Map<String, Map<String, Object?>> _catalogueWith(LibraryWhere? where) {
+    if (where == null) return catalogue;
+    final mac = where.macOnlyRows();
+    if (mac.isEmpty) return catalogue;
+    return {...catalogue, for (final r in mac) r['p'] as String: r};
   }
 
   /// What the phone pulls.

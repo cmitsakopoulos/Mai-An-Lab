@@ -150,9 +150,7 @@ class RemoteDspService {
       customPresets[name] = eqToBands(gains);
     });
 
-    final activePreset = _liveEqGains != null
-        ? 'Custom'
-        : dspCfg.activePreset;
+    final activePreset = _liveEqGains != null ? 'Custom' : dspCfg.activePreset;
     final presetType = kSystemPresets.contains(activePreset)
         ? 'system'
         : 'custom';
@@ -302,8 +300,7 @@ class RemoteDspService {
         );
       }
       final punchMap = _stringMap(rawPunch);
-      final basePunch =
-          _livePunch ?? PunchConfig.fromToml(config.raw['punch']);
+      final basePunch = _livePunch ?? PunchConfig.fromToml(config.raw['punch']);
       nextPunch = _validatePunchPatch(basePunch, punchMap);
     }
 
@@ -424,7 +421,10 @@ class RemoteDspService {
             name == 'Custom' ||
             custom.containsKey(name);
         if (!isKnown) {
-          throw RpcException(RpcException.notFound, 'Unknown EQ preset "$name"');
+          throw RpcException(
+            RpcException.notFound,
+            'Unknown EQ preset "$name"',
+          );
         }
         _liveEqGains = null;
         _writing = true;
@@ -566,15 +566,12 @@ class RemoteDspService {
       try {
         final m = await _readPunchMeter();
         if (!active) return;
-        ctx.emit(
-          {
-            'bands': m?.bands ?? const <double>[],
-            'limiterDb': m?.limiterDb ?? 0.0,
-            'active': m?.active ?? false,
-            'activeBoostDb': player?.value?.loudnessBoost.value ?? 0.0,
-          },
-          sub: subId,
-        );
+        ctx.emit({
+          'bands': m?.bands ?? const <double>[],
+          'limiterDb': m?.limiterDb ?? 0.0,
+          'active': m?.active ?? false,
+          'activeBoostDb': player?.value?.loudnessBoost.value ?? 0.0,
+        }, sub: subId);
       } catch (_) {
         // Ignore transient meter probe failures.
       } finally {
@@ -643,10 +640,7 @@ class RemoteDspService {
       }
       if (p != 'Custom') {
         if (!kPunchPresets.containsKey(p)) {
-          throw RpcException(
-            RpcException.badArgs,
-            'Unknown Punch preset "$p"',
-          );
+          throw RpcException(RpcException.badArgs, 'Unknown Punch preset "$p"');
         }
         next = next.withPreset(p);
       }

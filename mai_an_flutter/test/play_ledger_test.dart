@@ -126,10 +126,28 @@ void main() {
       "('/a.flac', 44, 1), ('/b.flac', 3, 1), ('/c.flac', 0, 1)",
     );
     recordListens(db, [
-      (path: '/a.flac', listenedS: 200, durationS: 240, endedAt: 10),
-      (path: '/a.flac', listenedS: 4, durationS: 240, endedAt: 20),
-      (path: '/a.flac', listenedS: 31, durationS: 240, endedAt: 30),
-      (path: '/c.flac', listenedS: 60, durationS: 0, endedAt: 40),
+      (
+        path: '/a.flac',
+        listenedS: 200,
+        durationS: 240,
+        endedAt: 10,
+        source: null,
+      ),
+      (
+        path: '/a.flac',
+        listenedS: 4,
+        durationS: 240,
+        endedAt: 20,
+        source: null,
+      ),
+      (
+        path: '/a.flac',
+        listenedS: 31,
+        durationS: 240,
+        endedAt: 30,
+        source: null,
+      ),
+      (path: '/c.flac', listenedS: 60, durationS: 0, endedAt: 40, source: null),
     ]);
     db.execute(
       'INSERT INTO playback_history (track_path, played_at, event) '
@@ -145,7 +163,13 @@ void main() {
     // Already in step: nothing to write, and the next listen adds one.
     expect(recountPlays(db), 0);
     recordListens(db, [
-      (path: '/b.flac', listenedS: 90, durationS: 180, endedAt: 60),
+      (
+        path: '/b.flac',
+        listenedS: 90,
+        durationS: 180,
+        endedAt: 60,
+        source: null,
+      ),
     ]);
     expect(count('/b.flac'), 1);
     expect(recountPlays(db), 0);

@@ -11,6 +11,7 @@ import '../player/dsp.dart';
 import '../stations/station.dart';
 import 'assistant_queries.dart';
 import 'browse_queries.dart';
+import 'catalogue_sync.dart';
 import 'companion_log.dart';
 import '../sync/companion_client.dart' show FeatureRow;
 import 'feature_store.dart';
@@ -120,7 +121,9 @@ class LibraryRepository {
         await db.run(migrateLibrary);
         await db.run(recountPlays);
         await db.run(installPlaylistRules);
+        await db.run(ensureCatalogueJob);
         await db.run(installCompanionLog);
+        await db.run((d) => openCatalogueJob(d, path));
       } catch (_) {
         await db.close();
         rethrow;
@@ -153,6 +156,29 @@ class LibraryRepository {
     Map<String, String> aliases,
   ) => _write(updateTracksMetadataJob(patches, aliases));
   Future<void> beginBulkImport() => _write(beginBulkImportJob);
+
+  // The 4.0 catalogue's first read of files imported from 3.x
+  // (catalogue_sync.dart).
+  Future<int> catalogueUnreadImportCount() =>
+      _db.run((db) => catalogueUnreadCountJob(db));
+  Future<List<String>> catalogueUnreadImports(int limit) =>
+      _db.run((db) => catalogueUnreadJob(db, limit));
+  Future<void> catalogueReadImports(
+    List<String> paths,
+    List<ScannedTrack> read,
+  ) => _write((db) => catalogueReadImportsJob(db, paths, read));
+  // Files whose tags are behind their songs (4.0 step 2.7).
+  Future<List<StaleFile>> catalogueStale(int afterId, int limit) =>
+      _db.run((db) => catalogueStaleJob(db, afterId, limit));
+  Future<void> catalogueProjected(List<Projected> done) =>
+      _write((db) => catalogueProjectedJob(db, done));
+
+  // What waits for the listener (4.0 step 2.8; catalogue_sync.dart).
+  Future<Map<String, Object?>> catalogueInbox() => _db.run(catalogueInboxJob);
+  Future<bool> catalogueReview(int id, {required bool same}) =>
+      _writeR(catalogueReviewJob(id, same));
+  Future<int> catalogueSettle(List<int> ids, {required bool accept}) =>
+      _writeR(catalogueSettleJob(ids, accept));
   Future<void> endBulkImport() => _write(endBulkImportJob);
   Future<void> pruneOrphans() => _write(pruneOrphansJob);
   Future<void> checkpoint() => _write(checkpointJob);
@@ -229,6 +255,13 @@ class LibraryRepository {
   /// many lack current features (`get_tracks_missing_features`).
   Future<(int total, int missing)> featureCoverage() =>
       _db.run(_featureCoverageJob);
+
+  /// Whether [path] is one of the library's tracks.
+  Future<bool> hasTrack(String path) => _db.run(
+    (db) => db.select('SELECT 1 FROM tracks WHERE path = ? LIMIT 1', [
+      path,
+    ]).isNotEmpty,
+  );
 
   Future<bool> hasCurrentFeatures(String path) =>
       _db.run(_hasFeaturesJob(path));
