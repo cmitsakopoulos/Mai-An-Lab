@@ -32,7 +32,7 @@ import 'backup.dart';
 import 'lookup.dart';
 import 'mcp.dart';
 
-const appVersion = '4.0.0';
+const appVersion = '4.1.0';
 
 /// The phone ↔ Mac link protocol (the phone's lib/sync/link_protocol.dart
 /// has the mirror pair). Bump [linkProtocol] when a change to the endpoints
