@@ -19,7 +19,12 @@ void main() {
     Map<String, Object?> params = const {},
   ]) async {
     final sent = <Map<String, Object?>>[];
-    rpc.handleCall({'t': 'call', 'id': 'u1', 'm': method, 'p': params}, sent.add);
+    rpc.handleCall({
+      't': 'call',
+      'id': 'u1',
+      'm': method,
+      'p': params,
+    }, sent.add);
     for (var i = 0; i < 200; i++) {
       final results = sent.where((f) => f['t'] == 'result').toList();
       if (results.isNotEmpty) return results.first;
@@ -30,12 +35,16 @@ void main() {
 
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('maian_upkeep_rpc_');
-    final f1 = File('${tmp.path}/01_roygbiv.flac')..writeAsBytesSync([1, 2, 3, 4]);
+    final f1 = File('${tmp.path}/01_roygbiv.flac')
+      ..writeAsBytesSync([1, 2, 3, 4]);
     final f2 = File('${tmp.path}/01_roygbiv.mp3')..writeAsBytesSync([1, 2]);
     final fMissing = '${tmp.path}/gone.flac';
     existingFiles = {f1.path, f2.path};
 
-    repo = await LibraryRepository.open('${tmp.path}/library.db', writable: true);
+    repo = await LibraryRepository.open(
+      '${tmp.path}/library.db',
+      writable: true,
+    );
     await repo.insertTracksBatch([
       ScannedTrack(
         title: 'Roygbiv',
@@ -102,75 +111,84 @@ void main() {
     expect(an['analysed'], 0);
   });
 
-  test('library.missing and library.remove_missing find and purge missing entries', () async {
-    final miss = await callRpc('library.missing');
-    expect(miss['ok'], isTrue);
-    final md = miss['data']! as Map;
-    expect(md['count'], 1);
-    expect(((md['tracks']! as List).first as Map)['title'], 'Ghost Track');
+  test(
+    'library.missing and library.remove_missing find and purge missing entries',
+    () async {
+      final miss = await callRpc('library.missing');
+      expect(miss['ok'], isTrue);
+      final md = miss['data']! as Map;
+      expect(md['count'], 1);
+      expect(((md['tracks']! as List).first as Map)['title'], 'Ghost Track');
 
-    final removed = await callRpc('library.remove_missing');
-    expect(removed['ok'], isTrue);
-    expect((removed['data']! as Map)['removed'], 1);
-    expect((removed['data']! as Map)['totalTracks'], 2);
+      final removed = await callRpc('library.remove_missing');
+      expect(removed['ok'], isTrue);
+      expect((removed['data']! as Map)['removed'], 1);
+      expect((removed['data']! as Map)['totalTracks'], 2);
 
-    final after = await callRpc('library.missing');
-    expect((after['data']! as Map)['count'], 0);
-  });
+      final after = await callRpc('library.missing');
+      expect((after['data']! as Map)['count'], 0);
+    },
+  );
 
-  test('library.duplicates ranks lossless first and library.delete_tracks removes selected duplicate', () async {
-    final dups = await callRpc('library.duplicates');
-    expect(dups['ok'], isTrue);
-    final dd = dups['data']! as Map;
-    expect(dd['groupCount'], 1);
-    expect(dd['duplicateCount'], 1);
+  test(
+    'library.duplicates ranks lossless first and library.delete_tracks removes selected duplicate',
+    () async {
+      final dups = await callRpc('library.duplicates');
+      expect(dups['ok'], isTrue);
+      final dd = dups['data']! as Map;
+      expect(dd['groupCount'], 1);
+      expect(dd['duplicateCount'], 1);
 
-    final group = (dd['groups']! as List).first as Map;
-    final tracks = group['tracks']! as List;
-    expect((tracks[0] as Map)['format'], 'FLAC');
-    expect((tracks[0] as Map)['recommendedKeep'], isTrue);
-    expect((tracks[1] as Map)['format'], 'MP3');
-    expect((tracks[1] as Map)['recommendedKeep'], isFalse);
+      final group = (dd['groups']! as List).first as Map;
+      final tracks = group['tracks']! as List;
+      expect((tracks[0] as Map)['format'], 'FLAC');
+      expect((tracks[0] as Map)['recommendedKeep'], isTrue);
+      expect((tracks[1] as Map)['format'], 'MP3');
+      expect((tracks[1] as Map)['recommendedKeep'], isFalse);
 
-    final mp3Path = (tracks[1] as Map)['path']! as String;
-    final del = await callRpc('library.delete_tracks', {
-      'paths': [mp3Path],
-    });
-    expect(del['ok'], isTrue);
-    expect((del['data']! as Map)['deleted'], [mp3Path]);
-    expect(File(mp3Path).existsSync(), isFalse);
-
-    final dupsAfter = await callRpc('library.duplicates');
-    expect((dupsAfter['data']! as Map)['groupCount'], 0);
-  });
-
-  test('library.send_to_mac invokes sendToMac callback and validates paths', () async {
-    final sent = <String>[];
-    final rpc2 = RpcRegistry();
-    RemoteUpkeepService(
-      library: library,
-      sendToMac: (paths) async {
-        sent.addAll(paths);
-        return paths.length;
-      },
-    ).registerRpc(rpc2);
-
-    Future<Map<String, Object?>> call2(String m, Map<String, Object?> p) {
-      final c = Completer<Map<String, Object?>>();
-      rpc2.handleCall({'t': 'call', 'id': m, 'm': m, 'p': p}, (f) {
-        if (f['t'] == 'result' && !c.isCompleted) c.complete(f);
+      final mp3Path = (tracks[1] as Map)['path']! as String;
+      final del = await callRpc('library.delete_tracks', {
+        'paths': [mp3Path],
       });
-      return c.future;
-    }
+      expect(del['ok'], isTrue);
+      expect((del['data']! as Map)['deleted'], [mp3Path]);
+      expect(File(mp3Path).existsSync(), isFalse);
 
-    final bad = await call2('library.send_to_mac', const {});
-    expect(bad['ok'], isFalse);
+      final dupsAfter = await callRpc('library.duplicates');
+      expect((dupsAfter['data']! as Map)['groupCount'], 0);
+    },
+  );
 
-    final ok = await call2('library.send_to_mac', {
-      'paths': ['/m/a.flac', '/m/b.flac'],
-    });
-    expect(ok['ok'], isTrue);
-    expect((ok['data']! as Map)['queued'], 2);
-    expect(sent, ['/m/a.flac', '/m/b.flac']);
-  });
+  test(
+    'library.send_to_mac invokes sendToMac callback and validates paths',
+    () async {
+      final sent = <String>[];
+      final rpc2 = RpcRegistry();
+      RemoteUpkeepService(
+        library: library,
+        sendToMac: (paths) async {
+          sent.addAll(paths);
+          return paths.length;
+        },
+      ).registerRpc(rpc2);
+
+      Future<Map<String, Object?>> call2(String m, Map<String, Object?> p) {
+        final c = Completer<Map<String, Object?>>();
+        rpc2.handleCall({'t': 'call', 'id': m, 'm': m, 'p': p}, (f) {
+          if (f['t'] == 'result' && !c.isCompleted) c.complete(f);
+        });
+        return c.future;
+      }
+
+      final bad = await call2('library.send_to_mac', const {});
+      expect(bad['ok'], isFalse);
+
+      final ok = await call2('library.send_to_mac', {
+        'paths': ['/m/a.flac', '/m/b.flac'],
+      });
+      expect(ok['ok'], isTrue);
+      expect((ok['data']! as Map)['queued'], 2);
+      expect(sent, ['/m/a.flac', '/m/b.flac']);
+    },
+  );
 }

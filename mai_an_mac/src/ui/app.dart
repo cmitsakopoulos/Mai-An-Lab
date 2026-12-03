@@ -71,6 +71,7 @@ function renderSide(s) {
   $('who').title = linked(s) ? 'Live: what you send reaches the phone at once' : 'The phone';
   $('whoSub').textContent = live ? (linked(s) ? 'Live · ' : '') + viaOf(live) + bat : (s.away ? s.away.title : s.last_client ? 'Last seen: ' + s.last_client : 'Waiting to pair');
   $('ver').textContent = 'v' + s.version;
+  app.restarting = !!(s.companion_update && s.companion_update.phase === 'restarting');
   const set = (id, text, cls) => { const e = $(id); e.textContent = text || ''; e.className = 'count' + (cls ? ' ' + cls : ''); };
   const moving = s.pending.length + (s.prep ? s.prep.total - s.prep.done : 0) + (s.incoming ? 1 : 0);
   set('tabTx', moving || '', 'acc');
@@ -143,6 +144,16 @@ function route() {
 function stopped() {
   document.body.classList.add('stopped');
   $('whoDot').className = 'dot off';
+  // Updating itself (4.3): wait for the new version, then reload.
+  if (app.restarting) {
+    $('whoName').textContent = 'Updating Mai An Companion…';
+    $('whoSub').textContent = 'It opens again by itself';
+    const t0 = Date.now();
+    const again = () => fetch('/api/state').then(r => r.ok ? location.reload() : Promise.reject())
+      .catch(() => { if (Date.now() - t0 < 180000) setTimeout(again, 1500); else { app.restarting = false; stopped(); } });
+    setTimeout(again, 2000);
+    return;
+  }
   $('whoName').textContent = 'Companion stopped';
   $('whoSub').textContent = 'Open Mai An Companion again';
 }

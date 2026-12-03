@@ -64,8 +64,10 @@ function statusLine(s) {
     bits.push(s.name);
   }
   const issues = (s.reports.unseen || 0) + healthWarnings(s).length;
+  const cu = s.companion_update;
   fill('homeSub', bits.join(' · '),
-    issues ? el('a', {class: 'lnk', href: '#devices', style: 'margin-left:10px'}, badge(issues === 1 ? '1 thing to look at' : issues + ' things to look at', 'bad')) : null);
+    issues ? el('a', {class: 'lnk', href: '#devices', style: 'margin-left:10px'}, badge(issues === 1 ? '1 thing to look at' : issues + ' things to look at', 'bad')) : null,
+    cu && cu.available && !cu.why_not ? el('a', {class: 'lnk', href: '#settings/selfupdate', style: 'margin-left:10px'}, badge('Companion ' + cu.latest + ' is out', 'ok')) : null);
 }
 
 // ── Pairing (before any phone has paired) or why the phone is away ──

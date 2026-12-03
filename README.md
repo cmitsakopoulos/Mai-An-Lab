@@ -79,19 +79,26 @@ on a phone hotspot, or over a USB cable without developer options.
 
 ### Android phone
 
-1. Download `Mai-An-3.0.0-android-arm64.apk` from the
+1. Download `Mai-An-<version>-android-arm64.apk` from the
    [latest release](https://github.com/cmitsakopoulos/Mai-An-Lab/releases/latest).
    Open it on the phone and allow your browser or file manager to install
    apps when asked.
 2. Open Mai An and follow the set-up. It asks for access to your music
    files, which it needs to play from `Music/`, and for notifications.
-3. Soulseek is optional: also install
-   `Mai-An-Soulseek-Engine-3.0.0-android-arm64.apk`.
+3. Soulseek is optional. To use it, install the engine from **Settings →
+   Updates → Install Soulseek engine** (or download
+   `Mai-An-Soulseek-Engine-<version>-android-arm64.apk` yourself).
 
 You need Android 7.0 or later on a 64-bit ARM phone. The Soulseek engine
 needs Android 10 or later. Mai An isn't on Google Play, because Play doesn't
-allow its all-files access. Later updates install over the top and keep your
-data, either from the Mac companion or from a newer APK.
+allow its all-files access.
+
+**Updates** don't need the Mac. Once a day the app asks GitHub for the
+newest release and offers it in **Settings → Updates**; nothing downloads
+until you tap Update. The Soulseek engine updates along with it. Each
+download is checked against the release's checksum and must be signed with
+the same key as the installed app. Updates install over the top and keep
+your data. The daily check can be turned off; Check now always works.
 
 ### Mac (Mai An Companion)
 
@@ -103,7 +110,9 @@ curl -fsSL https://raw.githubusercontent.com/cmitsakopoulos/Mai-An-Lab/master/ma
 
 It downloads the latest release, checks its checksum, and installs **Mai An
 Companion** to `~/Applications`. It offers to install ffmpeg, then opens the
-app. Run the same line again to update.
+app. The Companion then updates itself: **Settings → This Mac → Companion
+updates** checks GitHub daily and offers **Update & restart**. Running the
+same line again also updates it.
 
 - You need an Apple-silicon Mac (M1 or later) on macOS 11 or later.
 - The app isn't signed with an Apple Developer ID. If you download the zip

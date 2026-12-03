@@ -218,8 +218,7 @@ void main() {
       });
     });
 
-    test('plugging the cable in moves a Wi-Fi (or remote) session onto it',
-        () {
+    test('plugging the cable in moves a Wi-Fi (or remote) session onto it', () {
       fakeAsync((async) {
         final cable = ValueNotifier<int?>(null);
         pair();
@@ -266,26 +265,28 @@ void main() {
       });
     });
 
-    test('a live cable missed on plug-in is picked up on the next heartbeat',
-        () {
-      fakeAsync((async) {
-        final cable = ValueNotifier<int?>(null);
-        pair();
-        final m = make(async, cable: cable)..start();
-        async.flushMicrotasks();
-        expect((m.client!.host, m.client!.port), (mac.host, 8945));
-        // Plug in before the Mac answers over the cable: initial probe misses.
-        cable.value = 41234;
-        async.flushMicrotasks();
-        expect((m.client!.host, m.client!.port), (mac.host, 8945));
-        // Cable starts answering; the next heartbeat switches onto it.
-        mac.also.add(('127.0.0.1', 41234));
-        async.elapse(const Duration(seconds: 16));
-        expect((m.client!.host, m.client!.port), ('127.0.0.1', 41234));
-        m.stop();
-        async.flushTimers();
-      });
-    });
+    test(
+      'a live cable missed on plug-in is picked up on the next heartbeat',
+      () {
+        fakeAsync((async) {
+          final cable = ValueNotifier<int?>(null);
+          pair();
+          final m = make(async, cable: cable)..start();
+          async.flushMicrotasks();
+          expect((m.client!.host, m.client!.port), (mac.host, 8945));
+          // Plug in before the Mac answers over the cable: initial probe misses.
+          cable.value = 41234;
+          async.flushMicrotasks();
+          expect((m.client!.host, m.client!.port), (mac.host, 8945));
+          // Cable starts answering; the next heartbeat switches onto it.
+          mac.also.add(('127.0.0.1', 41234));
+          async.elapse(const Duration(seconds: 16));
+          expect((m.client!.host, m.client!.port), ('127.0.0.1', 41234));
+          m.stop();
+          async.flushTimers();
+        });
+      },
+    );
 
     test('moving from remote to the cable stops the remote tunnel', () {
       fakeAsync((async) {
@@ -312,30 +313,32 @@ void main() {
       });
     });
 
-    test('backgrounding mid-probe stops the remote tunnel instead of leaking it',
-        () {
-      fakeAsync((async) {
-        final gate = Completer<void>();
-        final remote = _FakeRemote(45555, startCompleter: gate);
-        host.prefs['companion_paired_token'] = 'tok';
-        mac
-          ..host = '127.0.0.1'
-          ..port = 45555;
-        final m = make(async)..remote = remote;
-        m.start();
-        async.flushMicrotasks();
-        expect(remote.starting, isTrue);
-        // App goes to background before remote.ensureRunning finishes.
-        host.background = true;
-        m.handleAppBackground();
-        gate.complete();
-        async.flushMicrotasks();
-        expect(remote.running, isFalse);
-        expect(m.isConnected, isFalse);
-        m.stop();
-        async.flushTimers();
-      });
-    });
+    test(
+      'backgrounding mid-probe stops the remote tunnel instead of leaking it',
+      () {
+        fakeAsync((async) {
+          final gate = Completer<void>();
+          final remote = _FakeRemote(45555, startCompleter: gate);
+          host.prefs['companion_paired_token'] = 'tok';
+          mac
+            ..host = '127.0.0.1'
+            ..port = 45555;
+          final m = make(async)..remote = remote;
+          m.start();
+          async.flushMicrotasks();
+          expect(remote.starting, isTrue);
+          // App goes to background before remote.ensureRunning finishes.
+          host.background = true;
+          m.handleAppBackground();
+          gate.complete();
+          async.flushMicrotasks();
+          expect(remote.running, isFalse);
+          expect(m.isConnected, isFalse);
+          m.stop();
+          async.flushTimers();
+        });
+      },
+    );
 
     test('plugging the cable in wakes a sync gone idle', () {
       fakeAsync((async) {

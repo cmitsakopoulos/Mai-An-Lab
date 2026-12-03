@@ -349,13 +349,15 @@ class _SoulseekSheet extends StatelessWidget {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(e.message),
-          action: e.block == SoulseekBlock.notifications
-              ? SnackBarAction(
-                  label: 'Settings',
-                  onPressed: () =>
-                      unawaited(s.platform.openNotificationSettings()),
-                )
-              : null,
+          action: switch (e.block) {
+            SoulseekBlock.notifications => SnackBarAction(
+              label: 'Settings',
+              onPressed: () => unawaited(s.platform.openNotificationSettings()),
+            ),
+            SoulseekBlock.engineMissing when s.installEngine != null =>
+              SnackBarAction(label: 'Install', onPressed: s.installEngine!),
+            _ => null,
+          },
         ),
       );
     }

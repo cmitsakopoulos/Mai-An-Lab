@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -43,18 +44,38 @@ object AppUpdates {
     /** [pkg] as installed, or null if it isn't (or isn't visible: `<queries>`). */
     fun info(context: Context, pkg: String): Map<String, Any?>? {
         val pm = context.packageManager
-        @Suppress("DEPRECATION")
-        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
-            else PackageManager.GET_SIGNATURES
         val pi = try {
             if (Build.VERSION.SDK_INT >= 33) {
-                pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(flags.toLong()))
+                pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(signingFlags.toLong()))
             } else {
-                @Suppress("DEPRECATION") pm.getPackageInfo(pkg, flags)
+                @Suppress("DEPRECATION") pm.getPackageInfo(pkg, signingFlags)
             }
         } catch (_: PackageManager.NameNotFoundException) {
             return null
         }
+        return describe(pi, pkg, pi.applicationInfo?.sourceDir)
+    }
+
+    /**
+     * What an APK file is before it's installed: its package, version and
+     * signing keys (a build downloaded from GitHub is checked against this
+     * app's keys first). Null if Android can't read it.
+     */
+    fun archiveInfo(context: Context, path: String): Map<String, Any?>? {
+        val pm = context.packageManager
+        val pi = (if (Build.VERSION.SDK_INT >= 33) {
+            pm.getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(signingFlags.toLong()))
+        } else {
+            @Suppress("DEPRECATION") pm.getPackageArchiveInfo(path, signingFlags)
+        }) ?: return null
+        return describe(pi, pi.packageName ?: return null, path)
+    }
+
+    @Suppress("DEPRECATION")
+    private val signingFlags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
+        else PackageManager.GET_SIGNATURES
+
+    private fun describe(pi: PackageInfo, pkg: String, apkPath: String?): Map<String, Any?> {
         val code = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode
             else @Suppress("DEPRECATION") pi.versionCode.toLong()
         @Suppress("DEPRECATION")
@@ -72,7 +93,7 @@ object AppUpdates {
             "package" to pkg,
             "versionCode" to code,
             "versionName" to (pi.versionName ?: ""),
-            "apkPath" to pi.applicationInfo?.sourceDir,
+            "apkPath" to apkPath,
             "lastUpdateTime" to pi.lastUpdateTime,
             "sdk" to Build.VERSION.SDK_INT,
             "signers" to signers,

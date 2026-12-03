@@ -712,6 +712,26 @@ class UiServer {
         await _ok(req);
         onQuit?.call();
         return;
+      // This Companion's own updates from GitHub (4.3).
+      case '/api/companion-update/check':
+        final u = server.selfUpdate;
+        if (u != null) await u.check();
+        return _ok(req);
+      case '/api/companion-update/install':
+        final u = server.selfUpdate;
+        await _ok(req);
+        if (u != null) unawaited(u.install());
+        return;
+      case '/api/companion-update/cancel':
+        server.selfUpdate?.cancel();
+        return _ok(req);
+      case '/api/companion-update/auto':
+        final b = await _body(req);
+        server.selfUpdate?.auto = b['on'] == true;
+        server.note(
+          'Daily Companion update check ${b['on'] == true ? 'on' : 'off'}',
+        );
+        return _ok(req);
       case '/api/artist-pictures':
         final b = await _body(req);
         server.settings.set('artist_pictures', b['on'] == true);

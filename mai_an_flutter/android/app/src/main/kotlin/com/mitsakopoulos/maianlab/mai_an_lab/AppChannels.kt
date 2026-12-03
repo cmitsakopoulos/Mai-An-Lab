@@ -100,6 +100,19 @@ object AppChannels {
                     if (pkg == null) result.error("args", "no package", null)
                     else result.success(AppUpdates.info(app, pkg))
                 }
+                // A downloaded APK, before it is installed.
+                "archiveInfo" -> {
+                    val path = call.arguments as? String
+                    if (path == null) result.error("args", "no path", null)
+                    else Thread {
+                        val info = try {
+                            AppUpdates.archiveInfo(app, path)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        main.post { result.success(info) }
+                    }.start()
+                }
                 "canInstallPackages" -> result.success(AppUpdates.canInstall(app))
                 "openInstallSettings" -> {
                     AppUpdates.openInstallSettings(activity?.get() ?: app)

@@ -748,6 +748,22 @@ class RemoteSettingsService {
         ],
       },
       {
+        'id': 'updates',
+        'title': 'Updates',
+        'subtitle': 'New versions of Mai An from GitHub',
+        'fields': [
+          {
+            'key': 'general.check_updates',
+            'type': 'bool',
+            'label': 'Check for updates daily',
+            'help':
+                'Once a day the phone asks GitHub whether a newer Mai An is '
+                'out. Nothing downloads until you tap Update.',
+            'value': c.checkUpdates,
+          },
+        ],
+      },
+      {
         'id': 'permissions',
         'title': 'Android Permissions & System',
         'subtitle': 'OS-level consents managed directly on the phone',

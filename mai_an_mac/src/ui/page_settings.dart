@@ -14,7 +14,7 @@ import {forgetArtists} from '/js/covers.js';
 import {app} from '/js/state.js';
 import {
   $, post, el, hhmm, sw, fill, badge, btn, qrPair, viaOf, awaySince,
-  linked, SVCS, toast, stateBox, hl, go,
+  linked, SVCS, toast, stateBox, hl, go, notice, agoMs, size,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmPrompt, renderManifestForm, openSheet} from '/js/components.js';
@@ -297,6 +297,48 @@ function syncBar() {
 }
 
 // ── This Mac's blocks: filled in place on every state push ──
+// This Companion's own updates from GitHub (4.3).
+let cuSig = '';
+function renderCompanionUpdate(s) {
+  const u = s.companion_update;
+  if (!u) return;
+  sw('cuAuto', u.auto);
+  fill('cuRight', u.available ? badge(u.latest + ' is out', 'ok') : u.latest ? badge('Up to date') : null);
+  const checked = u.checked_at ? 'Last checked ' + agoMs(Date.parse(u.checked_at)) : 'Not checked yet';
+  // Rebuilt only when something changed, so "What's new" stays open.
+  const sig = JSON.stringify([u, Math.floor(Date.now() / 60000)]);
+  if (sig === cuSig) return;
+  cuSig = sig;
+  const busy = u.phase !== 'idle';
+  const pct = Math.round((u.progress || 0) * 100);
+  fill('cuBody',
+    el('dl', {class: 'kv', style: 'margin:0 0 10px'},
+      el('dt', {}, 'This Mac'), el('dd', {}, 'v' + u.version),
+      el('dt', {}, 'Latest'), el('dd', {}, u.latest ? 'v' + u.latest : '—'),
+      el('dt', {}, 'Checked'), el('dd', {}, checked)),
+    u.error ? notice('warn', 'alert', u.error) : null,
+    u.available && u.why_not ? notice('', 'info', u.why_not) : null,
+    u.phase === 'downloading' ? el('div', {}, el('div', {class: 'small mute'}, 'Downloading… ' + pct + '%'),
+      el('div', {class: 'bar blue', style: 'margin-top:6px'}, el('i', {style: 'width:' + pct + '%'}))) : null,
+    u.phase === 'verifying' ? el('div', {class: 'small mute'}, 'Checking the download…') : null,
+    u.phase === 'restarting' ? el('div', {class: 'small mute'}, 'Restarting into ' + u.latest + '… this page reloads by itself.') : null,
+    u.available && u.notes && !busy ? el('details', {style: 'margin:8px 0'}, el('summary', {}, 'What’s new in ' + u.latest),
+      el('div', {class: 'small', style: 'white-space:pre-wrap;margin-top:6px;max-height:260px;overflow:auto'}, u.notes)) : null,
+    el('div', {class: 'btns', style: 'margin-top:8px'},
+      u.available && !u.why_not && !busy ? btn('Update & restart', async () => {
+        const ok = await confirmPrompt({
+          title: 'Update to ' + u.latest + '?',
+          message: 'Downloads ' + size(u.size) + ' from GitHub, checks it, then restarts the Companion. The phone reconnects by itself.',
+          confirm: 'Update & restart',
+          cancel: 'Not now',
+        });
+        if (ok) post('/api/companion-update/install');
+      }, '', 'down') : null,
+      u.phase === 'downloading' ? btn('Cancel', () => post('/api/companion-update/cancel'), 'ghost') : null,
+      btn(u.checking ? 'Checking…' : 'Check now', e => { e.currentTarget.disabled = true; post('/api/companion-update/check'); }, 'ghost', 'refresh')));
+  if (u.checking || busy) $('cuBody').querySelectorAll('button').forEach(b => { if (b.textContent.startsWith('Check')) b.disabled = true; });
+}
+
 function renderMacBlocks(s) {
   const live = app.live;
   const box = $('svcs'); let on = 0;
@@ -317,6 +359,7 @@ function renderMacBlocks(s) {
   });
   fill('svcRight', badge(on + ' of ' + SVCS.length + ' on'));
   sw('notify', s.notify); sw('login', s.login_item); sw('artistPics', !!s.artist_pictures);
+  renderCompanionUpdate(s);
   const addr = s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network';
   fill('pairRight', !s.services.phone ? badge('Off', 'warn') : linked(s) ? badge('Live', 'ok') : live ? badge('Connected', 'ok') : null);
   fill('pairCard', el('div', {class: 'small mute'}, 'A new phone pairs with this PIN (Settings → Companion & Sync → Find Mac):'),
@@ -479,6 +522,7 @@ export function initSettings() {
     $('setRail').append(link);
   }
   $('notify').addEventListener('change', e => post('/api/notify', {on: e.target.checked}));
+  $('cuAuto').addEventListener('change', e => post('/api/companion-update/auto', {on: e.target.checked}));
   $('artistPics').addEventListener('change', e => {
     if (app.S) app.S.artist_pictures = e.target.checked;
     if (e.target.checked) forgetArtists();

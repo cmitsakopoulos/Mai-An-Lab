@@ -395,10 +395,7 @@ void main() {
         'memory_ms = nan\nmax_boost_db = -5.0\nattack_ms = inf\n'
             'amounts = [9.0, -9.0, nan, 0.0]\nfloor_db = 100.0',
       ),
-      (
-        'wrong types',
-        'crossovers_hz = "x"\namounts = [true]\npreset = 3',
-      ),
+      ('wrong types', 'crossovers_hz = "x"\namounts = [true]\npreset = 3'),
       (
         'nine crossovers',
         'crossovers_hz = [40, 80, 160, 320, 640, 1280, 2560, 5120, 10240]',

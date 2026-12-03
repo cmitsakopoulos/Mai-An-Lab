@@ -55,39 +55,53 @@ void main() {
     expect(pics.knownMissing('None'), isFalse);
   });
 
-  test('a failed download is tried again; an oversized one is a miss', () async {
-    final asked = <String>[];
-    final fail = make({'A': 'https://x.dzcdn.net/a.jpg'}, asked, bytes: (_) => null);
-    expect(await fail.fileFor('A'), isNull);
-    expect(fail.knownMissing('A'), isFalse);
-    final big = make(
-      {'B': 'https://x.dzcdn.net/b.jpg'},
-      asked,
-      bytes: (_) => List.filled(ArtistPictures.maxBytes + 1, 0),
-    );
-    expect(await big.fileFor('B'), isNull);
-    expect(big.knownMissing('B'), isTrue);
-  });
+  test(
+    'a failed download is tried again; an oversized one is a miss',
+    () async {
+      final asked = <String>[];
+      final fail = make(
+        {'A': 'https://x.dzcdn.net/a.jpg'},
+        asked,
+        bytes: (_) => null,
+      );
+      expect(await fail.fileFor('A'), isNull);
+      expect(fail.knownMissing('A'), isFalse);
+      final big = make(
+        {'B': 'https://x.dzcdn.net/b.jpg'},
+        asked,
+        bytes: (_) => List.filled(ArtistPictures.maxBytes + 1, 0),
+      );
+      expect(await big.fileFor('B'), isNull);
+      expect(big.knownMissing('B'), isTrue);
+    },
+  );
 
-  test('art.artists uploads pictures and leaves out names it could not reach', () async {
-    final asked = <String>[];
-    final pics = make({'A': 'https://x.dzcdn.net/a.jpg', 'B': '', 'C': null}, asked);
-    final uploads = <String>[];
-    final svc = RemoteArtService(
-      resolve: (_) async => null,
-      upload: (k, _) async => uploads.add(k),
-      artists: pics,
-    );
-    final res = await svc.artistPictures({
-      'names': ['A', 'B', 'C', 'A', 7, ''],
-    });
-    final covers = res['covers'] as Map;
-    expect(covers.keys, unorderedEquals(['A', 'B']));
-    expect(covers['B'], isNull);
-    expect(covers['A'], RemoteArtService.keyFor(pics.known('A')!));
-    expect(uploads, [covers['A']]);
-    expect(() => svc.artistPictures({}), throwsA(isA<RpcException>()));
-  });
+  test(
+    'art.artists uploads pictures and leaves out names it could not reach',
+    () async {
+      final asked = <String>[];
+      final pics = make({
+        'A': 'https://x.dzcdn.net/a.jpg',
+        'B': '',
+        'C': null,
+      }, asked);
+      final uploads = <String>[];
+      final svc = RemoteArtService(
+        resolve: (_) async => null,
+        upload: (k, _) async => uploads.add(k),
+        artists: pics,
+      );
+      final res = await svc.artistPictures({
+        'names': ['A', 'B', 'C', 'A', 7, ''],
+      });
+      final covers = res['covers'] as Map;
+      expect(covers.keys, unorderedEquals(['A', 'B']));
+      expect(covers['B'], isNull);
+      expect(covers['A'], RemoteArtService.keyFor(pics.known('A')!));
+      expect(uploads, [covers['A']]);
+      expect(() => svc.artistPictures({}), throwsA(isA<RpcException>()));
+    },
+  );
 
   test('art.artists stops looking up online after its time budget', () async {
     final asked = <String>[];
@@ -115,7 +129,10 @@ void main() {
 
   test('art.artists is advertised only with a picture store', () {
     final rpc = RpcRegistry();
-    RemoteArtService(resolve: (_) async => null, upload: (_, _) async {}).registerRpc(rpc);
+    RemoteArtService(
+      resolve: (_) async => null,
+      upload: (_, _) async {},
+    ).registerRpc(rpc);
     expect(rpc.can['art.artists'], isNull);
     final rpc2 = RpcRegistry();
     RemoteArtService(

@@ -13,6 +13,7 @@ import 'ffmpeg.dart';
 import 'playback.dart';
 import 'health.dart';
 import 'home.dart';
+import 'self_update.dart';
 import 'library_link.dart';
 import 'live_link.dart';
 import 'locations.dart';
@@ -655,6 +656,10 @@ class CompanionServer {
   final TransferQueue queue;
   late final Pool pool;
   late final AppUpdates updates;
+
+  /// This Companion's own updates from GitHub (4.3); set by `maian serve`,
+  /// which knows how it was started and how to quit.
+  SelfUpdate? selfUpdate;
   late final AppBuilder builder;
 
   /// Why the phone isn't here (A7): what it said when it let go.
@@ -838,6 +843,7 @@ class CompanionServer {
   }
 
   Future<void> stop() async {
+    selfUpdate?.stop();
     covers.flush();
     artistPics.flush();
     _tick?.cancel();
@@ -2362,6 +2368,7 @@ class CompanionServer {
       },
       'notify': settings.notify,
       'artist_pictures': settings.artistPictures,
+      'companion_update': ?selfUpdate?.toJson(),
       'catalogue': {'rev': locations.rev, 'busy': locations.busy},
       'mcp': {'on': mcpKey.on, 'rev': mcp.usedRev},
       'backup': {'rev': this.backups.rev, 'running': this.backups.running},

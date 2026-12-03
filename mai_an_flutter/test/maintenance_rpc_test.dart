@@ -93,10 +93,13 @@ void main() {
     for (var i = 0; i < 400; i++) {
       final r = sent.where((f) => f['t'] == 'result').toList();
       if (r.isNotEmpty) {
-        return (r.first, [
-          for (final f in sent)
-            if (f['t'] == 'event') f['data']! as Map<String, Object?>,
-        ]);
+        return (
+          r.first,
+          [
+            for (final f in sent)
+              if (f['t'] == 'event') f['data']! as Map<String, Object?>,
+          ],
+        );
       }
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
@@ -266,52 +269,58 @@ void main() {
     expect(await errCode('phone.backup_to_mac'), 'internal');
   });
 
-  test('database and cache jobs, with the phone confirmations shared', () async {
-    for (final k in MaintenanceJobs.databaseKinds) {
-      expect(kRemoteConfirms['maintenance.$k'], isNotNull);
-    }
-    expect(await errCode('maintenance.run', {'kind': 'rm -rf'}), 'bad_args');
+  test(
+    'database and cache jobs, with the phone confirmations shared',
+    () async {
+      for (final k in MaintenanceJobs.databaseKinds) {
+        expect(kRemoteConfirms['maintenance.$k'], isNotNull);
+      }
+      expect(await errCode('maintenance.run', {'kind': 'rm -rf'}), 'bad_args');
 
-    final previews = Directory('${tmp.path}/previews')..createSync();
-    File('${previews.path}/x.mp3').writeAsBytesSync([1]);
-    final p = await ok('maintenance.run', {'kind': 'preview_cache'});
-    expect(p['message'], 'Preview cache cleared.');
-    expect(previews.existsSync(), isFalse);
+      final previews = Directory('${tmp.path}/previews')..createSync();
+      File('${previews.path}/x.mp3').writeAsBytesSync([1]);
+      final p = await ok('maintenance.run', {'kind': 'preview_cache'});
+      expect(p['message'], 'Preview cache cleared.');
+      expect(previews.existsSync(), isFalse);
 
-    final temp = Directory('${tmp.path}/temp')..createSync();
-    File('${temp.path}/.nomedia').writeAsStringSync('');
-    File('${temp.path}/art.jpg').writeAsBytesSync([1]);
-    await ok('maintenance.run', {'kind': 'artwork_cache'});
-    expect(File('${temp.path}/art.jpg').existsSync(), isFalse);
-    expect(File('${temp.path}/.nomedia').existsSync(), isTrue);
+      final temp = Directory('${tmp.path}/temp')..createSync();
+      File('${temp.path}/.nomedia').writeAsStringSync('');
+      File('${temp.path}/art.jpg').writeAsBytesSync([1]);
+      await ok('maintenance.run', {'kind': 'artwork_cache'});
+      expect(File('${temp.path}/art.jpg').existsSync(), isFalse);
+      expect(File('${temp.path}/.nomedia').existsSync(), isTrue);
 
-    final d = await ok('maintenance.run', {'kind': 'dsp_features'});
-    expect(d['message'], 'Acoustic DSP features cleared successfully.');
-    expect(library.total, 1);
+      final d = await ok('maintenance.run', {'kind': 'dsp_features'});
+      expect(d['message'], 'Acoustic DSP features cleared successfully.');
+      expect(library.total, 1);
 
-    final i = await ok('maintenance.run', {'kind': 'library_index'});
-    expect(i['message'], 'Library index cleared successfully.');
-    expect(i['totalTracks'], 0);
-  });
+      final i = await ok('maintenance.run', {'kind': 'library_index'});
+      expect(i['message'], 'Library index cleared successfully.');
+      expect(i['totalTracks'], 0);
+    },
+  );
 
-  test('raw config.toml: read, save as typed, warn when it does not parse', () async {
-    final r = await ok('config.raw_read');
-    expect(r['text'], contains('startup_page'));
+  test(
+    'raw config.toml: read, save as typed, warn when it does not parse',
+    () async {
+      final r = await ok('config.raw_read');
+      expect(r['text'], contains('startup_page'));
 
-    final good = await ok('config.raw_save', {
-      'text': '[general]\nstartup_page = "Search"\n',
-    });
-    expect(good['saved'], isTrue);
-    expect(good.containsKey('warning'), isFalse);
-    expect(config.config.startupPage, 'Search');
+      final good = await ok('config.raw_save', {
+        'text': '[general]\nstartup_page = "Search"\n',
+      });
+      expect(good['saved'], isTrue);
+      expect(good.containsKey('warning'), isFalse);
+      expect(config.config.startupPage, 'Search');
 
-    final bad = await ok('config.raw_save', {'text': '[general\nbroken'});
-    expect(bad['saved'], isTrue);
-    expect(bad['warning'], contains('not valid TOML'));
-    expect(await config.readText(), '[general\nbroken');
-    // The phone keeps what it had.
-    expect(config.config.startupPage, 'Search');
+      final bad = await ok('config.raw_save', {'text': '[general\nbroken'});
+      expect(bad['saved'], isTrue);
+      expect(bad['warning'], contains('not valid TOML'));
+      expect(await config.readText(), '[general\nbroken');
+      // The phone keeps what it had.
+      expect(config.config.startupPage, 'Search');
 
-    expect(await errCode('config.raw_save', {}), 'bad_args');
-  });
+      expect(await errCode('config.raw_save', {}), 'bad_args');
+    },
+  );
 }

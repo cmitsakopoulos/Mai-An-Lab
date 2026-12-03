@@ -14,16 +14,20 @@ void main() {
     expect(match!.group(1), '$kAppVersion+$kAppBuildNumber');
   });
 
-  test('version follows SemVer and the build number is a valid versionCode', () {
-    expect(
-      RegExp(r'^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$').hasMatch(kAppVersion),
-      isTrue,
-      reason: 'kAppVersion must be valid SemVer 2.0.0',
-    );
-    expect(
-      kAppBuildNumber,
-      greaterThanOrEqualTo(5),
-      reason: 'the Android versionCode only goes up (5 was the first release)',
-    );
-  });
+  test(
+    'version follows SemVer and the build number is a valid versionCode',
+    () {
+      expect(
+        RegExp(r'^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$').hasMatch(kAppVersion),
+        isTrue,
+        reason: 'kAppVersion must be valid SemVer 2.0.0',
+      );
+      expect(
+        kAppBuildNumber,
+        greaterThanOrEqualTo(5),
+        reason:
+            'the Android versionCode only goes up (5 was the first release)',
+      );
+    },
+  );
 }

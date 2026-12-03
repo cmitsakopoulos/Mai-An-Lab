@@ -113,7 +113,12 @@ void main() {
     Map<String, Object?> params = const {},
   ]) async {
     final sent = <Map<String, Object?>>[];
-    rpc.handleCall({'t': 'call', 'id': 'w1', 'm': method, 'p': params}, sent.add);
+    rpc.handleCall({
+      't': 'call',
+      'id': 'w1',
+      'm': method,
+      'p': params,
+    }, sent.add);
     for (var i = 0; i < 100 && sent.isEmpty; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
@@ -135,102 +140,124 @@ void main() {
     for (final s in explained) {
       expect(s.why, isNotEmpty);
       expect(s.candidates, isNotEmpty);
-      expect(s.candidates.any((c) => c.chosen && c.trackIndex == s.trackIndex), isTrue);
+      expect(
+        s.candidates.any((c) => c.chosen && c.trackIndex == s.trackIndex),
+        isTrue,
+      );
     }
   });
 
-  test('stations.status and stations.walk return trace, candidates, and 2D graph', () async {
-    final st = await callRpc('stations.status');
-    expect(st['ok'], isTrue);
-    final sd = st['data']! as Map;
-    expect(sd['ready'], isTrue);
-    expect(sd['indexedCount'], 6);
-    expect(sd['artistCount'], 5);
+  test(
+    'stations.status and stations.walk return trace, candidates, and 2D graph',
+    () async {
+      final st = await callRpc('stations.status');
+      expect(st['ok'], isTrue);
+      final sd = st['data']! as Map;
+      expect(sd['ready'], isTrue);
+      expect(sd['indexedCount'], 6);
+      expect(sd['artistCount'], 5);
 
-    final walk = await callRpc('stations.walk', {
-      'seed': '/music/boc/roygbiv.flac',
-      'length': 4,
-      'focused': true,
-    });
-    expect(walk['ok'], isTrue);
-    final data = walk['data']! as Map;
-    final seed = data['seed']! as Map;
-    expect(seed['title'], 'Roygbiv');
+      final walk = await callRpc('stations.walk', {
+        'seed': '/music/boc/roygbiv.flac',
+        'length': 4,
+        'focused': true,
+      });
+      expect(walk['ok'], isTrue);
+      final data = walk['data']! as Map;
+      final seed = data['seed']! as Map;
+      expect(seed['title'], 'Roygbiv');
 
-    final steps = data['steps']! as List;
-    expect(steps, isNotEmpty);
-    final firstStep = steps.first as Map;
-    expect(firstStep['why'], isNotEmpty);
-    expect(firstStep['score'], isA<num>());
-    expect(firstStep['affinity'], isA<num>());
-    expect(firstStep['segue'], isA<num>());
-    expect(firstStep['candidates'], isNotEmpty);
+      final steps = data['steps']! as List;
+      expect(steps, isNotEmpty);
+      final firstStep = steps.first as Map;
+      expect(firstStep['why'], isNotEmpty);
+      expect(firstStep['score'], isA<num>());
+      expect(firstStep['affinity'], isA<num>());
+      expect(firstStep['segue'], isA<num>());
+      expect(firstStep['candidates'], isNotEmpty);
 
-    // Focused walk stays away from thrash metal
-    expect(
-      steps.any((s) => (s as Map)['path'] == '/music/metal/master.flac'),
-      isFalse,
-    );
+      // Focused walk stays away from thrash metal
+      expect(
+        steps.any((s) => (s as Map)['path'] == '/music/metal/master.flac'),
+        isFalse,
+      );
 
-    final graph = data['graph']! as Map;
-    final nodes = graph['nodes']! as List;
-    final edges = graph['edges']! as List;
-    expect(nodes.any((n) => (n as Map)['isSeed'] == true), isTrue);
-    expect(edges.any((e) => (e as Map)['kind'] == 'walk'), isTrue);
-  });
+      final graph = data['graph']! as Map;
+      final nodes = graph['nodes']! as List;
+      final edges = graph['edges']! as List;
+      expect(nodes.any((n) => (n as Map)['isSeed'] == true), isTrue);
+      expect(edges.any((e) => (e as Map)['kind'] == 'walk'), isTrue);
+    },
+  );
 
-  test('stations.walk supports reject steering and returns not_found for unknown seed', () async {
-    final missing = await callRpc('stations.walk', {
-      'seed': '/music/does_not_exist.flac',
-    });
-    expect(missing['ok'], isFalse);
-    expect((missing['err']! as Map)['code'], RpcException.notFound);
+  test(
+    'stations.walk supports reject steering and returns not_found for unknown seed',
+    () async {
+      final missing = await callRpc('stations.walk', {
+        'seed': '/music/does_not_exist.flac',
+      });
+      expect(missing['ok'], isFalse);
+      expect((missing['err']! as Map)['code'], RpcException.notFound);
 
-    final steered = await callRpc('stations.walk', {
-      'seed': '/music/boc/roygbiv.flac',
-      'length': 3,
-      'reject': ['/music/aphex/xtal.flac'],
-    });
-    expect(steered['ok'], isTrue);
-    final steps = (steered['data']! as Map)['steps']! as List;
-    expect(
-      steps.any((s) => (s as Map)['path'] == '/music/aphex/xtal.flac'),
-      isFalse,
-    );
-  });
+      final steered = await callRpc('stations.walk', {
+        'seed': '/music/boc/roygbiv.flac',
+        'length': 3,
+        'reject': ['/music/aphex/xtal.flac'],
+      });
+      expect(steered['ok'], isTrue);
+      final steps = (steered['data']! as Map)['steps']! as List;
+      expect(
+        steps.any((s) => (s as Map)['path'] == '/music/aphex/xtal.flac'),
+        isFalse,
+      );
+    },
+  );
 
-  test('stations.roadmap delegates to roadmapLoader with clamped distance', () async {
-    double? seenDist;
-    final rpc2 = RpcRegistry();
-    RemoteStationsService(
-      stations: () async => source,
-      roadmapLoader: ({
-        required double distance,
-        required int maxNeighbors,
-        required int maxClusters,
-      }) async {
-        seenDist = distance;
-        return {
-          'hasPca': true,
-          'distance': distance,
-          'current': {'path': '/music/boc/roygbiv.flac', 'x': 0.0, 'y': 0.0},
-          'upcoming': const [],
-          'neighbors': const [],
-          'clusters': const [],
-        };
-      },
-    ).registerRpc(rpc2);
+  test(
+    'stations.roadmap delegates to roadmapLoader with clamped distance',
+    () async {
+      double? seenDist;
+      final rpc2 = RpcRegistry();
+      RemoteStationsService(
+        stations: () async => source,
+        roadmapLoader:
+            ({
+              required double distance,
+              required int maxNeighbors,
+              required int maxClusters,
+            }) async {
+              seenDist = distance;
+              return {
+                'hasPca': true,
+                'distance': distance,
+                'current': {
+                  'path': '/music/boc/roygbiv.flac',
+                  'x': 0.0,
+                  'y': 0.0,
+                },
+                'upcoming': const [],
+                'neighbors': const [],
+                'clusters': const [],
+              };
+            },
+      ).registerRpc(rpc2);
 
-    final c = Completer<Map<String, Object?>>();
-    rpc2.handleCall(
-      {'t': 'call', 'id': 'rm1', 'm': 'stations.roadmap', 'p': {'distance': 2.5}},
-      (f) {
-        if (f['t'] == 'result' && !c.isCompleted) c.complete(f);
-      },
-    );
-    final res = await c.future;
-    expect(res['ok'], isTrue);
-    expect(seenDist, 1.0);
-    expect((res['data']! as Map)['hasPca'], isTrue);
-  });
+      final c = Completer<Map<String, Object?>>();
+      rpc2.handleCall(
+        {
+          't': 'call',
+          'id': 'rm1',
+          'm': 'stations.roadmap',
+          'p': {'distance': 2.5},
+        },
+        (f) {
+          if (f['t'] == 'result' && !c.isCompleted) c.complete(f);
+        },
+      );
+      final res = await c.future;
+      expect(res['ok'], isTrue);
+      expect(seenDist, 1.0);
+      expect((res['data']! as Map)['hasPca'], isTrue);
+    },
+  );
 }

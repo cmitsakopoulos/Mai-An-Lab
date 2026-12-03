@@ -62,7 +62,12 @@ void main() {
     Map<String, Object?> params = const {},
   ]) async {
     final sent = <Map<String, Object?>>[];
-    rpc.handleCall({'t': 'call', 'id': 'r1', 'm': method, 'p': params}, sent.add);
+    rpc.handleCall({
+      't': 'call',
+      'id': 'r1',
+      'm': method,
+      'p': params,
+    }, sent.add);
     for (var i = 0; i < 100 && sent.isEmpty; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
@@ -147,46 +152,57 @@ research_mode = "hybrid"
     tmp.deleteSync(recursive: true);
   });
 
-  test('manifest advertises sections, phoneOnly reasons, and NEVER leaks secrets', () async {
-    expect(rpc.can['settings.manifest'], 1);
-    expect(rpc.can['settings.set'], 1);
+  test(
+    'manifest advertises sections, phoneOnly reasons, and NEVER leaks secrets',
+    () async {
+      expect(rpc.can['settings.manifest'], 1);
+      expect(rpc.can['settings.set'], 1);
 
-    final res = await callRpc('settings.manifest');
-    expect(res['ok'], isTrue, reason: '$res');
-    final wire = jsonEncode(res);
+      final res = await callRpc('settings.manifest');
+      expect(res['ok'], isTrue, reason: '$res');
+      final wire = jsonEncode(res);
 
-    // None of the stored secret values may ever appear in the manifest payload.
-    expect(wire, isNot(contains('super-secret-qobuz-token')));
-    expect(wire, isNot(contains('qobuz-app-secret-xyz')));
-    expect(wire, isNot(contains('deezer-secret-arl-cookie')));
-    expect(wire, isNot(contains('soulseek-secret-password')));
-    expect(wire, isNot(contains('AIza-super-secret-gemini-key')));
+      // None of the stored secret values may ever appear in the manifest payload.
+      expect(wire, isNot(contains('super-secret-qobuz-token')));
+      expect(wire, isNot(contains('qobuz-app-secret-xyz')));
+      expect(wire, isNot(contains('deezer-secret-arl-cookie')));
+      expect(wire, isNot(contains('soulseek-secret-password')));
+      expect(wire, isNot(contains('AIza-super-secret-gemini-key')));
 
-    final data = res['data'] as Map<String, Object?>;
-    expect(data['rev'], isA<int>());
-    final sections = (data['sections'] as List).cast<Map<String, Object?>>();
-    final allFields = [
-      for (final s in sections) ...(s['fields'] as List).cast<Map<String, Object?>>(),
-    ];
+      final data = res['data'] as Map<String, Object?>;
+      expect(data['rev'], isA<int>());
+      final sections = (data['sections'] as List).cast<Map<String, Object?>>();
+      final allFields = [
+        for (final s in sections)
+          ...(s['fields'] as List).cast<Map<String, Object?>>(),
+      ];
 
-    // Secrets report isSet: true without value.
-    final gemini = allFields.firstWhere((f) => f['key'] == 'assistant.gemini_api_key');
-    expect(gemini['type'], 'secret');
-    expect(gemini['isSet'], isTrue);
-    expect(gemini.containsKey('value'), isFalse);
+      // Secrets report isSet: true without value.
+      final gemini = allFields.firstWhere(
+        (f) => f['key'] == 'assistant.gemini_api_key',
+      );
+      expect(gemini['type'], 'secret');
+      expect(gemini['isSet'], isTrue);
+      expect(gemini.containsKey('value'), isFalse);
 
-    // Phone-only entries carry explicit reasons.
-    final downloads = allFields.firstWhere((f) => f['key'] == 'storage.downloads_folder');
-    expect(downloads['phoneOnly'], isTrue);
-    expect('${downloads['phoneOnlyReason']}', contains('SAF'));
+      // Phone-only entries carry explicit reasons.
+      final downloads = allFields.firstWhere(
+        (f) => f['key'] == 'storage.downloads_folder',
+      );
+      expect(downloads['phoneOnly'], isTrue);
+      expect('${downloads['phoneOnlyReason']}', contains('SAF'));
 
-    final perms = allFields.firstWhere((f) => f['key'] == 'permissions.android');
-    expect(perms['phoneOnly'], isTrue);
-    expect('${perms['phoneOnlyReason']}', contains('Android'));
-  });
+      final perms = allFields.firstWhere(
+        (f) => f['key'] == 'permissions.android',
+      );
+      expect(perms['phoneOnly'], isTrue);
+      expect('${perms['phoneOnlyReason']}', contains('Android'));
+    },
+  );
 
   test('settings.set enforces baseRev optimistic concurrency', () async {
-    final m1 = (await callRpc('settings.manifest'))['data'] as Map<String, Object?>;
+    final m1 =
+        (await callRpc('settings.manifest'))['data'] as Map<String, Object?>;
     final rev1 = m1['rev'] as int;
 
     // Valid write succeeds and bumps rev.
@@ -225,98 +241,108 @@ research_mode = "hybrid"
     expect(config.config.startupPage, 'Search');
   });
 
-  test('secrets are write-only: can be set and cleared, never returned or audited', () async {
-    final rev1 = ((await callRpc('settings.manifest'))['data'] as Map)['rev'] as int;
+  test(
+    'secrets are write-only: can be set and cleared, never returned or audited',
+    () async {
+      final rev1 =
+          ((await callRpc('settings.manifest'))['data'] as Map)['rev'] as int;
 
-    // Update Gemini API key.
-    final setRes = await callRpc('settings.set', {
-      'key': 'assistant.gemini_api_key',
-      'value': 'new-brand-secret-999',
-      'baseRev': rev1,
-    });
-    expect(setRes['ok'], isTrue);
-    expect(jsonEncode(setRes), isNot(contains('new-brand-secret-999')));
-    expect((setRes['data'] as Map)['isSet'], isTrue);
-    expect(config.config.assistant.geminiApiKey, 'new-brand-secret-999');
+      // Update Gemini API key.
+      final setRes = await callRpc('settings.set', {
+        'key': 'assistant.gemini_api_key',
+        'value': 'new-brand-secret-999',
+        'baseRev': rev1,
+      });
+      expect(setRes['ok'], isTrue);
+      expect(jsonEncode(setRes), isNot(contains('new-brand-secret-999')));
+      expect((setRes['data'] as Map)['isSet'], isTrue);
+      expect(config.config.assistant.geminiApiKey, 'new-brand-secret-999');
 
-    // Clear Deezer ARL.
-    final rev2 = (setRes['data'] as Map)['rev'] as int;
-    final clearRes = await callRpc('settings.set', {
-      'key': 'deezer.arl',
-      'value': null,
-      'baseRev': rev2,
-    });
-    expect(clearRes['ok'], isTrue);
-    expect((clearRes['data'] as Map)['isSet'], isFalse);
-    expect(config.config.sources.deezer.arl, isEmpty);
+      // Clear Deezer ARL.
+      final rev2 = (setRes['data'] as Map)['rev'] as int;
+      final clearRes = await callRpc('settings.set', {
+        'key': 'deezer.arl',
+        'value': null,
+        'baseRev': rev2,
+      });
+      expect(clearRes['ok'], isTrue);
+      expect((clearRes['data'] as Map)['isSet'], isFalse);
+      expect(config.config.sources.deezer.arl, isEmpty);
 
-    // Audit log recorded the keys, never the secret values.
-    final auditWire = jsonEncode(rpc.audit.recent());
-    expect(auditWire, contains('key=assistant.gemini_api_key'));
-    expect(auditWire, contains('key=deezer.arl'));
-    expect(auditWire, isNot(contains('new-brand-secret-999')));
-  });
+      // Audit log recorded the keys, never the secret values.
+      final auditWire = jsonEncode(rpc.audit.recent());
+      expect(auditWire, contains('key=assistant.gemini_api_key'));
+      expect(auditWire, contains('key=deezer.arl'));
+      expect(auditWire, isNot(contains('new-brand-secret-999')));
+    },
+  );
 
-  test('enforces phoneOnly denial, validation constraints, and Companion prefs', () async {
-    var rev = ((await callRpc('settings.manifest'))['data'] as Map)['rev'] as int;
+  test(
+    'enforces phoneOnly denial, validation constraints, and Companion prefs',
+    () async {
+      var rev =
+          ((await callRpc('settings.manifest'))['data'] as Map)['rev'] as int;
 
-    // Phone-only setting is denied.
-    final denied = await callRpc('settings.set', {
-      'key': 'storage.downloads_folder',
-      'value': '/tmp/hack',
-      'baseRev': rev,
-    });
-    expect(denied['ok'], isFalse);
-    expect((denied['err'] as Map)['code'], RpcException.denied);
+      // Phone-only setting is denied.
+      final denied = await callRpc('settings.set', {
+        'key': 'storage.downloads_folder',
+        'value': '/tmp/hack',
+        'baseRev': rev,
+      });
+      expect(denied['ok'], isFalse);
+      expect((denied['err'] as Map)['code'], RpcException.denied);
 
-    // Bad hex accent is rejected.
-    final badAccent = await callRpc('settings.set', {
-      'key': 'appearance.accent_color',
-      'value': 'not-a-color',
-      'baseRev': rev,
-    });
-    expect(badAccent['ok'], isFalse);
-    expect((badAccent['err'] as Map)['code'], RpcException.badArgs);
+      // Bad hex accent is rejected.
+      final badAccent = await callRpc('settings.set', {
+        'key': 'appearance.accent_color',
+        'value': 'not-a-color',
+        'baseRev': rev,
+      });
+      expect(badAccent['ok'], isFalse);
+      expect((badAccent['err'] as Map)['code'], RpcException.badArgs);
 
-    // Out-of-range port is rejected.
-    final badPort = await callRpc('settings.set', {
-      'key': 'soulseek.listen_port',
-      'value': 80,
-      'baseRev': rev,
-    });
-    expect(badPort['ok'], isFalse);
-    expect((badPort['err'] as Map)['code'], RpcException.badArgs);
+      // Out-of-range port is rejected.
+      final badPort = await callRpc('settings.set', {
+        'key': 'soulseek.listen_port',
+        'value': 80,
+        'baseRev': rev,
+      });
+      expect(badPort['ok'], isFalse);
+      expect((badPort['err'] as Map)['code'], RpcException.badArgs);
 
-    // Companion prefs write cleanly through CompanionSyncManager.
-    final askRes = await callRpc('settings.set', {
-      'key': 'companion.ask_before_download',
-      'value': true,
-      'baseRev': rev,
-    });
-    expect(askRes['ok'], isTrue);
-    expect(sync.askBeforeDownload, isTrue);
-    rev = (askRes['data'] as Map)['rev'] as int;
+      // Companion prefs write cleanly through CompanionSyncManager.
+      final askRes = await callRpc('settings.set', {
+        'key': 'companion.ask_before_download',
+        'value': true,
+        'baseRev': rev,
+      });
+      expect(askRes['ok'], isTrue);
+      expect(sync.askBeforeDownload, isTrue);
+      rev = (askRes['data'] as Map)['rev'] as int;
 
-    final heavyRes = await callRpc('settings.set', {
-      'key': 'companion.heavy_away',
-      'value': 'home',
-      'baseRev': rev,
-    });
-    expect(heavyRes['ok'], isTrue);
-    expect(sync.heavyAway, HeavyAway.homeOnly);
-  });
+      final heavyRes = await callRpc('settings.set', {
+        'key': 'companion.heavy_away',
+        'value': 'home',
+        'baseRev': rev,
+      });
+      expect(heavyRes['ok'], isTrue);
+      expect(sync.heavyAway, HeavyAway.homeOnly);
+    },
+  );
 
   test('haptic pickers, AI actions and directive presets (Pack 4)', () async {
     final data = (await callRpc('settings.manifest'))['data'] as Map;
     final fields = {
       for (final sec in (data['sections'] as List).cast<Map<String, Object?>>())
-        for (final f in (sec['fields'] as List).cast<Map<String, Object?>>()) f['key']: f,
+        for (final f in (sec['fields'] as List).cast<Map<String, Object?>>())
+          f['key']: f,
     };
     final swipe = fields['haptics.swipe_queue_intensity']!;
     expect(swipe['type'], 'enum');
     expect(swipe['value'], 'medium');
-    expect([for (final o in swipe['options'] as List) (o as Map)['value']],
-        contains('vibrate'));
+    expect([
+      for (final o in swipe['options'] as List) (o as Map)['value'],
+    ], contains('vibrate'));
     expect(fields['haptics.network_tap_intensity']!['value'], 'selection');
 
     final res = await callRpc('settings.set', {
@@ -342,7 +368,9 @@ research_mode = "hybrid"
     final models = (await callRpc('settings.ai_models'))['data'] as Map;
     expect(keys.single, 'AIza-super-secret-gemini-key');
     expect(models['current'], 'gemini-2.5-flash');
-    final values = [for (final o in models['models'] as List) (o as Map)['value']];
+    final values = [
+      for (final o in models['models'] as List) (o as Map)['value'],
+    ];
     expect(values, [defaultGeminiModel, 'gemini-3.5-pro', 'gemini-2.5-flash']);
     // The key never comes back.
     expect(jsonEncode(models), isNot(contains('AIza')));
@@ -358,39 +386,56 @@ research_mode = "hybrid"
     expect(failed['message'], '✗ Connection failed: 403 forbidden');
   });
 
-  test('every manifest field has a rail group; defaults match a fresh install', () async {
-    final data = (await callRpc('settings.manifest'))['data'] as Map<String, Object?>;
-    expect(data['groups'], kSettingGroups);
-    final fields = [
-      for (final s in (data['sections'] as List).cast<Map<String, Object?>>())
-        ...(s['fields'] as List).cast<Map<String, Object?>>(),
-    ];
-    for (final f in fields) {
-      expect(kSettingGroups, contains(f['group']), reason: '${f['key']} has no rail group');
-    }
-    // Every table entry is a real field (the reachability rows only appear
-    // when the phone has Stay reachable, which this test doesn't build).
-    final keys = {for (final f in fields) f['key']};
-    final stray = kSettingMeta.keys.where((k) => !keys.contains(k)).toSet();
-    expect(stray, {'companion.reachable_timer', 'companion.reachable_battery'});
-
-    // A fresh install's values are the advertised defaults.
-    final fresh = Directory.systemTemp.createTempSync('maian_settings_fresh_');
-    final freshConfig = await ConfigController.load(
-      ConfigStore(fresh.path, template: () async => ''),
-    );
-    final freshService = RemoteSettingsService(config: freshConfig, sync: sync);
-    try {
-      final secs = freshService.manifest()['sections'] as List<Map<String, Object?>>;
-      for (final s in secs) {
-        for (final f in s['fields'] as List<Map<String, Object?>>) {
-          if (!f.containsKey('default') || !f.containsKey('value')) continue;
-          expect(f['value'], f['default'], reason: '${f['key']} default');
-        }
+  test(
+    'every manifest field has a rail group; defaults match a fresh install',
+    () async {
+      final data =
+          (await callRpc('settings.manifest'))['data'] as Map<String, Object?>;
+      expect(data['groups'], kSettingGroups);
+      final fields = [
+        for (final s in (data['sections'] as List).cast<Map<String, Object?>>())
+          ...(s['fields'] as List).cast<Map<String, Object?>>(),
+      ];
+      for (final f in fields) {
+        expect(
+          kSettingGroups,
+          contains(f['group']),
+          reason: '${f['key']} has no rail group',
+        );
       }
-    } finally {
-      freshService.dispose();
-      fresh.deleteSync(recursive: true);
-    }
-  });
+      // Every table entry is a real field (the reachability rows only appear
+      // when the phone has Stay reachable, which this test doesn't build).
+      final keys = {for (final f in fields) f['key']};
+      final stray = kSettingMeta.keys.where((k) => !keys.contains(k)).toSet();
+      expect(stray, {
+        'companion.reachable_timer',
+        'companion.reachable_battery',
+      });
+
+      // A fresh install's values are the advertised defaults.
+      final fresh = Directory.systemTemp.createTempSync(
+        'maian_settings_fresh_',
+      );
+      final freshConfig = await ConfigController.load(
+        ConfigStore(fresh.path, template: () async => ''),
+      );
+      final freshService = RemoteSettingsService(
+        config: freshConfig,
+        sync: sync,
+      );
+      try {
+        final secs =
+            freshService.manifest()['sections'] as List<Map<String, Object?>>;
+        for (final s in secs) {
+          for (final f in s['fields'] as List<Map<String, Object?>>) {
+            if (!f.containsKey('default') || !f.containsKey('value')) continue;
+            expect(f['value'], f['default'], reason: '${f['key']} default');
+          }
+        }
+      } finally {
+        freshService.dispose();
+        fresh.deleteSync(recursive: true);
+      }
+    },
+  );
 }

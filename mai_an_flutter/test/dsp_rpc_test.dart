@@ -26,7 +26,12 @@ void main() {
   ]) async {
     final sent = allFrames ?? <Map<String, Object?>>[];
     final startLen = sent.length;
-    rpc.handleCall({'t': 'call', 'id': 'r1', 'm': method, 'p': params}, sent.add);
+    rpc.handleCall({
+      't': 'call',
+      'id': 'r1',
+      'm': method,
+      'p': params,
+    }, sent.add);
     for (var i = 0; i < 100; i++) {
       final results = sent
           .skip(startLen)
@@ -74,132 +79,151 @@ preset = "Punchy"
     tmp.deleteSync(recursive: true);
   });
 
-  test('dsp.state returns EQ, Dynamism, and Punch defaults and metadata', () async {
-    final res = await callRpc('dsp.state');
-    expect(res['ok'], isTrue);
-    final data = res['data']! as Map<String, Object?>;
-    final eq = data['eq']! as Map<String, Object?>;
-    final dyn = data['dynamism']! as Map<String, Object?>;
-    final punch = data['punch']! as Map<String, Object?>;
+  test(
+    'dsp.state returns EQ, Dynamism, and Punch defaults and metadata',
+    () async {
+      final res = await callRpc('dsp.state');
+      expect(res['ok'], isTrue);
+      final data = res['data']! as Map<String, Object?>;
+      final eq = data['eq']! as Map<String, Object?>;
+      final dyn = data['dynamism']! as Map<String, Object?>;
+      final punch = data['punch']! as Map<String, Object?>;
 
-    expect(eq['enabled'], isFalse);
-    expect(eq['activePreset'], 'Flat');
-    expect(eq['presetType'], 'system');
-    expect(eq['gains'], List.filled(kEqBands, 0.0));
-    expect(eq['centresHz'], kEqCentresHz);
-    expect(eq['minDb'], kEqMinDb);
-    expect(eq['maxDb'], kEqMaxDb);
+      expect(eq['enabled'], isFalse);
+      expect(eq['activePreset'], 'Flat');
+      expect(eq['presetType'], 'system');
+      expect(eq['gains'], List.filled(kEqBands, 0.0));
+      expect(eq['centresHz'], kEqCentresHz);
+      expect(eq['minDb'], kEqMinDb);
+      expect(eq['maxDb'], kEqMaxDb);
 
-    expect(dyn['enabled'], isFalse);
-    expect(dyn['available'], isTrue);
-    expect(dyn['autoAnalyse'], isTrue);
+      expect(dyn['enabled'], isFalse);
+      expect(dyn['available'], isTrue);
+      expect(dyn['autoAnalyse'], isTrue);
 
-    expect(punch['enabled'], isFalse);
-    expect(punch['preset'], 'Punchy');
-    expect(punch['presets'], containsAll(['Subtle', 'Punchy', 'Heavy', 'Drop', 'Tame']));
-    expect((punch['ranges']! as Map).containsKey('attack_ms'), isTrue);
-  });
+      expect(punch['enabled'], isFalse);
+      expect(punch['preset'], 'Punchy');
+      expect(
+        punch['presets'],
+        containsAll(['Subtle', 'Punchy', 'Heavy', 'Drop', 'Tame']),
+      );
+      expect((punch['ranges']! as Map).containsKey('attack_ms'), isTrue);
+    },
+  );
 
-  test('dsp.set validates EQ gains and supports live vs persisted writes', () async {
-    // Reject wrong band count
-    final badLen = await callRpc('dsp.set', {
-      'eq': {'gains': [1, 2, 3]},
-    });
-    expect(badLen['ok'], isFalse);
-    expect((badLen['err']! as Map)['code'], RpcException.badArgs);
+  test(
+    'dsp.set validates EQ gains and supports live vs persisted writes',
+    () async {
+      // Reject wrong band count
+      final badLen = await callRpc('dsp.set', {
+        'eq': {
+          'gains': [1, 2, 3],
+        },
+      });
+      expect(badLen['ok'], isFalse);
+      expect((badLen['err']! as Map)['code'], RpcException.badArgs);
 
-    // Reject out-of-range gain
-    final badRange = await callRpc('dsp.set', {
-      'eq': {'gains': [15, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
-    });
-    expect(badRange['ok'], isFalse);
-    expect((badRange['err']! as Map)['code'], RpcException.badArgs);
+      // Reject out-of-range gain
+      final badRange = await callRpc('dsp.set', {
+        'eq': {
+          'gains': [15, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        },
+      });
+      expect(badRange['ok'], isFalse);
+      expect((badRange['err']! as Map)['code'], RpcException.badArgs);
 
-    // Live update (persist: false) does not touch config.toml yet
-    final liveGains = [2.0, 1.5, 0.0, -1.0, 0.5, 0.0, 1.0, 2.0, 3.0, 1.5];
-    final liveRes = await callRpc('dsp.set', {
-      'persist': false,
-      'eq': {'gains': liveGains},
-    });
-    expect(liveRes['ok'], isTrue);
-    final liveEq = (liveRes['data']! as Map)['eq']! as Map;
-    expect(liveEq['gains'], liveGains);
-    expect(liveEq['activePreset'], 'Custom');
-    expect(DspConfig.fromToml(config.raw['dsp']).activePreset, 'Flat');
+      // Live update (persist: false) does not touch config.toml yet
+      final liveGains = [2.0, 1.5, 0.0, -1.0, 0.5, 0.0, 1.0, 2.0, 3.0, 1.5];
+      final liveRes = await callRpc('dsp.set', {
+        'persist': false,
+        'eq': {'gains': liveGains},
+      });
+      expect(liveRes['ok'], isTrue);
+      final liveEq = (liveRes['data']! as Map)['eq']! as Map;
+      expect(liveEq['gains'], liveGains);
+      expect(liveEq['activePreset'], 'Custom');
+      expect(DspConfig.fromToml(config.raw['dsp']).activePreset, 'Flat');
 
-    // Persisted update writes to config.toml and enables EQ
-    final saveRes = await callRpc('dsp.set', {
-      'persist': true,
-      'eq': {'enabled': true, 'gains': liveGains},
-    });
-    expect(saveRes['ok'], isTrue);
-    final persisted = DspConfig.fromToml(config.raw['dsp']);
-    expect(persisted.equalizerEnabled, isTrue);
-    expect(persisted.activePreset, 'Custom');
-    expect(persisted.customPresets['Custom'], liveGains);
-  });
+      // Persisted update writes to config.toml and enables EQ
+      final saveRes = await callRpc('dsp.set', {
+        'persist': true,
+        'eq': {'enabled': true, 'gains': liveGains},
+      });
+      expect(saveRes['ok'], isTrue);
+      final persisted = DspConfig.fromToml(config.raw['dsp']);
+      expect(persisted.equalizerEnabled, isTrue);
+      expect(persisted.activePreset, 'Custom');
+      expect(persisted.customPresets['Custom'], liveGains);
+    },
+  );
 
-  test('dsp.preset saves, applies, and deletes custom EQ presets with phone rules', () async {
-    // Reject empty or reserved names
-    for (final bad in ['', '   ', 'Flat', 'Rock', 'Custom']) {
-      final r = await callRpc('dsp.preset', {
+  test(
+    'dsp.preset saves, applies, and deletes custom EQ presets with phone rules',
+    () async {
+      // Reject empty or reserved names
+      for (final bad in ['', '   ', 'Flat', 'Rock', 'Custom']) {
+        final r = await callRpc('dsp.preset', {
+          'target': 'eq',
+          'action': 'save',
+          'name': bad,
+        });
+        expect(r['ok'], isFalse, reason: 'should reject "$bad"');
+        expect((r['err']! as Map)['code'], RpcException.badArgs);
+      }
+
+      // Save custom preset
+      final customGains = [3.0, 2.5, 1.0, 0.0, -1.0, -1.5, 0.0, 1.5, 2.5, 3.0];
+      final saved = await callRpc('dsp.preset', {
         'target': 'eq',
         'action': 'save',
-        'name': bad,
+        'name': 'Late Night',
+        'gains': customGains,
       });
-      expect(r['ok'], isFalse, reason: 'should reject "$bad"');
-      expect((r['err']! as Map)['code'], RpcException.badArgs);
-    }
+      expect(saved['ok'], isTrue);
+      final savedEq = (saved['data']! as Map)['eq']! as Map;
+      expect(savedEq['activePreset'], 'Late Night');
+      expect(savedEq['presetType'], 'custom');
+      expect((savedEq['customPresets']! as Map)['Late Night'], customGains);
 
-    // Save custom preset
-    final customGains = [3.0, 2.5, 1.0, 0.0, -1.0, -1.5, 0.0, 1.5, 2.5, 3.0];
-    final saved = await callRpc('dsp.preset', {
-      'target': 'eq',
-      'action': 'save',
-      'name': 'Late Night',
-      'gains': customGains,
-    });
-    expect(saved['ok'], isTrue);
-    final savedEq = (saved['data']! as Map)['eq']! as Map;
-    expect(savedEq['activePreset'], 'Late Night');
-    expect(savedEq['presetType'], 'custom');
-    expect((savedEq['customPresets']! as Map)['Late Night'], customGains);
+      // Apply system preset
+      final rock = await callRpc('dsp.preset', {
+        'target': 'eq',
+        'action': 'apply',
+        'name': 'Rock',
+      });
+      expect(rock['ok'], isTrue);
+      final rockEq = (rock['data']! as Map)['eq']! as Map;
+      expect(rockEq['activePreset'], 'Rock');
+      expect(rockEq['gains'], kEqPresets['Rock']);
 
-    // Apply system preset
-    final rock = await callRpc('dsp.preset', {
-      'target': 'eq',
-      'action': 'apply',
-      'name': 'Rock',
-    });
-    expect(rock['ok'], isTrue);
-    final rockEq = (rock['data']! as Map)['eq']! as Map;
-    expect(rockEq['activePreset'], 'Rock');
-    expect(rockEq['gains'], kEqPresets['Rock']);
+      // Re-apply custom preset, then delete it → active resets to Flat
+      await callRpc('dsp.preset', {
+        'target': 'eq',
+        'action': 'apply',
+        'name': 'Late Night',
+      });
+      final del = await callRpc('dsp.preset', {
+        'target': 'eq',
+        'action': 'delete',
+        'name': 'Late Night',
+      });
+      expect(del['ok'], isTrue);
+      final delEq = (del['data']! as Map)['eq']! as Map;
+      expect(delEq['activePreset'], 'Flat');
+      expect(
+        (delEq['customPresets']! as Map).containsKey('Late Night'),
+        isFalse,
+      );
 
-    // Re-apply custom preset, then delete it → active resets to Flat
-    await callRpc('dsp.preset', {
-      'target': 'eq',
-      'action': 'apply',
-      'name': 'Late Night',
-    });
-    final del = await callRpc('dsp.preset', {
-      'target': 'eq',
-      'action': 'delete',
-      'name': 'Late Night',
-    });
-    expect(del['ok'], isTrue);
-    final delEq = (del['data']! as Map)['eq']! as Map;
-    expect(delEq['activePreset'], 'Flat');
-    expect((delEq['customPresets']! as Map).containsKey('Late Night'), isFalse);
-
-    // Cannot delete default preset
-    final delBad = await callRpc('dsp.preset', {
-      'target': 'eq',
-      'action': 'delete',
-      'name': 'Flat',
-    });
-    expect(delBad['ok'], isFalse);
-  });
+      // Cannot delete default preset
+      final delBad = await callRpc('dsp.preset', {
+        'target': 'eq',
+        'action': 'delete',
+        'name': 'Flat',
+      });
+      expect(delBad['ok'], isFalse);
+    },
+  );
 
   test('dsp.set enforces Dynamism feature coverage gate', () async {
     coverage = (5, 5); // all missing
@@ -222,14 +246,18 @@ preset = "Punchy"
   test('dsp.set and dsp.preset validate and apply Punch parameters', () async {
     // Invalid crossover gap
     final badCross = await callRpc('dsp.set', {
-      'punch': {'crossovers_hz': [120, 130, 3000]},
+      'punch': {
+        'crossovers_hz': [120, 130, 3000],
+      },
     });
     expect(badCross['ok'], isFalse);
     expect((badCross['err']! as Map)['code'], RpcException.badArgs);
 
     // Invalid amounts length
     final badAmt = await callRpc('dsp.set', {
-      'punch': {'amounts': [0.5, 0.2]},
+      'punch': {
+        'amounts': [0.5, 0.2],
+      },
     });
     expect(badAmt['ok'], isFalse);
 

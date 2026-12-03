@@ -642,21 +642,26 @@ listen_port = 50300
     expect((await callRpc('search.landing'))['ok'], isTrue);
   });
 
-  test('search.image fetches Qobuz covers with the VPN and refuses cut-off images', () async {
-    vpn = true;
-    Future<String?> code(String m, [Map<String, Object?> p = const {}]) async =>
-        ((await callRpc(m, p))['err'] as Map?)?['code'] as String?;
-    final q = await callRpc('search.image', {
-      'url': 'https://static.qobuz.com/images/covers/ab/cd/1_600.jpg',
-    });
-    expect((q['data']! as Map)['type'], 'image/jpeg');
-    expect(
-      await code('search.image', {
-        'url': 'https://coverartarchive.org/release-group/huge/front-1200',
-      }),
-      RpcException.unavailable,
-    );
-  });
+  test(
+    'search.image fetches Qobuz covers with the VPN and refuses cut-off images',
+    () async {
+      vpn = true;
+      Future<String?> code(
+        String m, [
+        Map<String, Object?> p = const {},
+      ]) async => ((await callRpc(m, p))['err'] as Map?)?['code'] as String?;
+      final q = await callRpc('search.image', {
+        'url': 'https://static.qobuz.com/images/covers/ab/cd/1_600.jpg',
+      });
+      expect((q['data']! as Map)['type'], 'image/jpeg');
+      expect(
+        await code('search.image', {
+          'url': 'https://coverartarchive.org/release-group/huge/front-1200',
+        }),
+        RpcException.unavailable,
+      );
+    },
+  );
 
   test('without network facts the gate stays shut', () async {
     final r = RpcRegistry();

@@ -108,6 +108,22 @@ two places that mirror each other:
    - `Mai-An-Companion-X.Y.Z-macOS-arm64.zip` and its `.sha256`
    - `SHA256SUMS.txt` covering all of them
 
-   Use the changelog entry as the release notes.
+   Use the changelog entry as the release notes: the phone and the Mac
+   show them under "What's new".
+
+   **The asset names are an API.** Since 4.3 the phone, the engine
+   install and the Mac's self-update find their files by these exact
+   names on the latest release (`releases/latest`, so not a draft or a
+   pre-release). Rename one and those updates stop finding it. Every file
+   needs a checksum: GitHub's own asset digest, or a line in
+   `SHA256SUMS.txt`; if the two disagree, nothing is offered.
+
+   The phone installs only an APK signed with the key of the app already
+   installed (the release key, SHA-256
+   `aacd6f0d…cb426f16`). A Pixel running a debug build doesn't get
+   GitHub updates; it's told to reinstall from a release once.
 8. **Check the installer** against the published release:
    `curl -fsSL …/install.sh | bash`.
+9. **Check the updates find it:** on a phone on the previous release,
+   Settings → Updates → Check now offers the new version; on the Mac,
+   Settings → This Mac → Companion updates → Check now does too.

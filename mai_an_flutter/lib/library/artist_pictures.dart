@@ -100,7 +100,8 @@ class ArtistPictures {
       if (bytes == null) return null; // a failed fetch is tried again later
       if (bytes.isNotEmpty && bytes.length <= maxBytes) {
         dir.createSync(recursive: true);
-        file = '${sha1.convert(utf8.encode(k)).toString().substring(0, 20)}.jpg';
+        file =
+            '${sha1.convert(utf8.encode(k)).toString().substring(0, 20)}.jpg';
         File('${dir.path}/$file').writeAsBytesSync(bytes, flush: true);
       }
     }

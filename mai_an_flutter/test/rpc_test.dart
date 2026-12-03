@@ -238,10 +238,7 @@ void main() {
         ),
       );
       rpc.register(
-        RpcMethod(
-          name: 'boom',
-          handler: (_, _) => throw StateError('kaboom'),
-        ),
+        RpcMethod(name: 'boom', handler: (_, _) => throw StateError('kaboom')),
       );
 
       final sent = <Map<String, Object?>>[];
@@ -261,7 +258,12 @@ void main() {
           'm': 'math.add',
           'p': {'a': 2, 'b': 3},
         }),
-        {'t': 'result', 'id': 'r1', 'ok': true, 'data': {'sum': 5}},
+        {
+          't': 'result',
+          'id': 'r1',
+          'ok': true,
+          'data': {'sum': 5},
+        },
       );
 
       final bad = await invoke({
@@ -310,7 +312,11 @@ void main() {
       rpc.handleCall({'t': 'call', 'id': 'r1', 'm': 'search.slow'}, sent.add);
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(sent, [
-        {'t': 'event', 'sub': 'r1', 'data': {'hit': 1}},
+        {
+          't': 'event',
+          'sub': 'r1',
+          'data': {'hit': 1},
+        },
       ]);
 
       rpc.handleCancel({'t': 'cancel', 'id': 'r1'}, sent.add);
@@ -330,38 +336,45 @@ void main() {
       expect(sent.length, countAfterCancel);
     });
 
-    test('long-lived subscriptions emit after result and stop on cancel', () async {
-      final rpc = RpcRegistry();
-      var cleanedUp = false;
-      late RpcContext savedCtx;
-      late String subId;
+    test(
+      'long-lived subscriptions emit after result and stop on cancel',
+      () async {
+        final rpc = RpcRegistry();
+        var cleanedUp = false;
+        late RpcContext savedCtx;
+        late String subId;
 
-      rpc.register(
-        RpcMethod(
-          name: 'sub.open',
-          handler: (_, ctx) {
-            savedCtx = ctx;
-            subId = ctx.subscribe(() => cleanedUp = true);
-            return {'sub': subId};
-          },
-        ),
-      );
+        rpc.register(
+          RpcMethod(
+            name: 'sub.open',
+            handler: (_, ctx) {
+              savedCtx = ctx;
+              subId = ctx.subscribe(() => cleanedUp = true);
+              return {'sub': subId};
+            },
+          ),
+        );
 
-      final sent = <Map<String, Object?>>[];
-      rpc.handleCall({'t': 'call', 'id': 'r1', 'm': 'sub.open'}, sent.add);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(sent.single['ok'], isTrue);
-      expect((sent.single['data'] as Map)['sub'], subId);
+        final sent = <Map<String, Object?>>[];
+        rpc.handleCall({'t': 'call', 'id': 'r1', 'm': 'sub.open'}, sent.add);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(sent.single['ok'], isTrue);
+        expect((sent.single['data'] as Map)['sub'], subId);
 
-      savedCtx.emit({'n': 1}, sub: subId);
-      expect(sent.last, {'t': 'event', 'sub': subId, 'data': {'n': 1}});
+        savedCtx.emit({'n': 1}, sub: subId);
+        expect(sent.last, {
+          't': 'event',
+          'sub': subId,
+          'data': {'n': 1},
+        });
 
-      rpc.handleCancel({'t': 'cancel', 'id': subId}, sent.add);
-      expect(cleanedUp, isTrue);
-      final before = sent.length;
-      savedCtx.emit({'n': 2}, sub: subId);
-      expect(sent.length, before);
-    });
+        rpc.handleCancel({'t': 'cancel', 'id': subId}, sent.add);
+        expect(cleanedUp, isTrue);
+        final before = sent.length;
+        savedCtx.emit({'n': 2}, sub: subId);
+        expect(sent.length, before);
+      },
+    );
 
     test('cancelAll cleans up in-flight calls and subscriptions', () async {
       final rpc = RpcRegistry();
@@ -539,7 +552,11 @@ void main() {
       });
       expect(added['ok'], isTrue);
       final rev = (added['data'] as Map)['rev'] as int;
-      expect(q.rows.map((r) => r.path), ['/m/a.flac', '/m/c.flac', '/m/b.flac']);
+      expect(q.rows.map((r) => r.path), [
+        '/m/a.flac',
+        '/m/c.flac',
+        '/m/b.flac',
+      ]);
 
       // Stale rev with mismatched path returns structured conflict with rev.
       final stale = await call('2', 'queue.remove', {

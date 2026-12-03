@@ -378,6 +378,11 @@ const uiHtml = r'''<!doctype html>
         <div class="head"><div><h2>Artist pictures</h2><div class="sub">For the Companion's artist tiles. The phone's own screens don't change.</div></div></div>
         <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Show artist pictures</div><div class="x">The phone looks each artist up once on Deezer's free API, by name only and without the VPN, like new releases. Off, artists show their initial.</div></div><span class="switch"><input type="checkbox" id="artistPics"><span></span></span></label>
       </div>
+      <div class="card" data-block="selfupdate" data-group="mac" data-device="mac" data-keywords="update updates upgrade version github release new companion restart">
+        <div class="head"><div><h2>Companion updates</h2><div class="sub">New versions of this app, from its GitHub releases.</div></div><div class="right" id="cuRight"></div></div>
+        <div id="cuBody"></div>
+        <label class="opt" style="cursor:pointer"><div><div class="t">Check daily</div><div class="x">Once a day this Mac asks GitHub whether a newer Companion is out. Nothing installs until you click Update &amp; restart. The phone checks for its own updates.</div></div><span class="switch"><input type="checkbox" id="cuAuto"><span></span></span></label>
+      </div>
       <div class="card" data-block="general" data-group="mac" data-device="mac" data-keywords="notifications login startup launch">
         <div class="head"><h2>General</h2></div>
         <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Notifications</div><div class="x">When tracks arrive, a build finishes or the phone installs an update.</div></div><span class="switch"><input type="checkbox" id="notify"><span></span></span></label>

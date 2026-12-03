@@ -9,6 +9,7 @@ import '../src/ffmpeg.dart';
 import '../src/home.dart';
 import '../src/mcp_bridge.dart';
 import '../src/net.dart';
+import '../src/self_update.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
 import '../src/updates.dart' show guessEngineDir;
@@ -223,6 +224,20 @@ Future<int> _serve(_Args a) async {
   );
   await ui.start();
   home.uiPortFile.writeAsStringSync('${ui.port}');
+  // Its own updates from GitHub (4.3). A developer build (watching a
+  // checkout) and a bare `dart run` only check.
+  server.selfUpdate = SelfUpdate(
+    home: home,
+    settings: settings,
+    version: appVersion,
+    bundle: SelfUpdate.bundleOf(Platform.resolvedExecutable),
+    devBuild: a.opts['default-watch-apk'] != null,
+    log: _log,
+    onChange: server.changed,
+    quit: () {
+      if (!quit.isCompleted) quit.complete();
+    },
+  )..start();
 
   final ips = [
     for (final i in await localInterfaces())

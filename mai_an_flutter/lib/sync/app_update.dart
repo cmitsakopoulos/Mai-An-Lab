@@ -5,18 +5,24 @@ import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:mai_an_core/releases.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'companion_client.dart';
 import 'link_cost.dart';
 
-/// Updates of this app, offered by the Mac Companion.
+/// Updates of this app, offered by the Mac Companion or found on GitHub.
 ///
 /// The Mac puts the offer in every ping (package, version, size, SHA-256).
 /// A newer build, or the same version rebuilt (a different hash than the
 /// APK we run from), becomes [AppUpdateState.available]; [update] downloads
 /// it, checks the hash and hands it to Android's PackageInstaller, which
 /// asks the user and refuses anything not signed with our own key.
+///
+/// GitHub's latest release ([UpdateChecker]) is a second offer, used when
+/// its version is newer than both this install and the Mac's offer. Its
+/// download is checked twice: the hash GitHub published, then the APK's
+/// own package, version and signing key ([AppUpdatePlatform.archiveInfo]).
 ///
 /// The Soulseek engine (a separate APK) ships the same way, in the ping's
 /// `engine_update`: a second [AppUpdater] with [AppUpdater.package] set.
@@ -70,6 +76,10 @@ abstract class AppUpdatePlatform {
 
   /// Another installed app (the Soulseek engine), or null if it isn't.
   Future<AppBuild?> packageInfo(String package);
+
+  /// What a downloaded APK is (package, version, signing keys), or null
+  /// when Android can't read it.
+  Future<AppBuild?> archiveInfo(String path);
   Future<String> sha256Of(String path);
   Future<bool> canInstall();
   Future<void> openInstallSettings();
@@ -130,6 +140,19 @@ class AndroidAppUpdatePlatform implements AppUpdatePlatform {
   }
 
   @override
+  Future<AppBuild?> archiveInfo(String path) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return AppBuild.fromMap(
+        await _ch.invokeMapMethod<String, Object?>('archiveInfo', path),
+      );
+    } catch (e) {
+      debugPrint('archiveInfo unavailable: $e');
+      return null;
+    }
+  }
+
+  @override
   Future<String> sha256Of(String path) => Isolate.run(
     () async => '${await sha256.bind(File(path).openRead()).first}',
   );
@@ -159,7 +182,8 @@ enum AppUpdateState {
   /// Nothing offered, or nothing newer.
   none,
 
-  /// The Mac offers exactly what we run.
+  /// The offer is exactly what we run (the Mac's build, or GitHub's
+  /// latest release).
   upToDate,
   available,
   downloading,
@@ -178,7 +202,9 @@ class AppUpdater extends ChangeNotifier {
     AppUpdatePlatform? platform,
     this.package,
     this.installBlocked,
-  }) : platform = platform ?? AndroidAppUpdatePlatform();
+    GithubReleases? github,
+  }) : platform = platform ?? AndroidAppUpdatePlatform(),
+       github = github ?? GithubReleases();
 
   /// The Soulseek engine's updater (the ping's `engine_update`).
   factory AppUpdater.engine({
@@ -186,15 +212,20 @@ class AppUpdater extends ChangeNotifier {
     required Future<void> Function(String key, Object? value) savePref,
     AppUpdatePlatform? platform,
     String? Function()? installBlocked,
+    GithubReleases? github,
   }) => AppUpdater(
     pref: pref,
     savePref: savePref,
     platform: platform,
     package: soulseekEnginePackage,
     installBlocked: installBlocked,
+    github: github,
   );
 
   final AppUpdatePlatform platform;
+
+  /// Where GitHub offers download from.
+  final GithubReleases github;
   final Object? Function(String key) pref;
   final Future<void> Function(String key, Object? value) savePref;
 
@@ -209,6 +240,13 @@ class AppUpdater extends ChangeNotifier {
   /// What the download costs on the path in use (A5), shown before it
   /// starts; null or free: nothing to say.
   LinkCost? Function()? linkCost;
+
+  /// What a GitHub download costs (mobile data), from [UpdateChecker].
+  LinkCost? Function()? githubCost;
+
+  /// What the download of the offer in use costs, by where it comes from.
+  LinkCost? get downloadCost =>
+      fromGithub ? githubCost?.call() : linkCost?.call();
 
   /// The engine's updater, installed first by this app's [update], so one
   /// tap brings both to the Mac's builds.
@@ -227,8 +265,24 @@ class AppUpdater extends ChangeNotifier {
 
   AppBuild? build;
   AppUpdateState state = AppUpdateState.none;
+
+  /// The offer in use: the Mac's or GitHub's (see [_pick]).
   Map<String, Object?>? offer;
+  Map<String, Object?>? _macOffer, _githubOffer;
   CompanionClient? _client;
+
+  /// For the engine: whether GitHub's offer wins over the Mac's (it does
+  /// while the app itself updates from GitHub, so the two match).
+  bool Function()? preferGithub;
+
+  /// The offer in use came from GitHub, not the Mac.
+  bool get fromGithub => offer?['source'] == 'github';
+
+  /// The Mac's offer, whether or not it is the one in use.
+  Map<String, Object?>? get macOffer => _macOffer;
+
+  /// GitHub's offer, whether or not it is the one in use.
+  Map<String, Object?>? get githubOffer => _githubOffer;
   double? progress;
   String error = '';
   File? _downloaded;
@@ -264,10 +318,14 @@ class AppUpdater extends ChangeNotifier {
 
   String get offerLabel {
     final o = offer;
-    return o == null ? '' : '${o['version_name']} (${o['version_code']})';
+    if (o == null) return '';
+    final code = o['version_code'];
+    return code == null
+        ? '${o['version_name']}'
+        : '${o['version_name']} ($code)';
   }
 
-  /// "What's new", as written on the Mac's page ('' when none).
+  /// "What's new": the Mac's notes, or the GitHub release's text.
   String get notes => '${offer?['notes'] ?? ''}'.trim();
 
   int get offerSize => (offer?['size'] as num?)?.toInt() ?? 0;
@@ -275,6 +333,7 @@ class AppUpdater extends ChangeNotifier {
 
   /// Same version number as ours: a rebuild, not a newer release.
   bool get isRebuild =>
+      !fromGithub &&
       (offer?['version_code'] as num?)?.toInt() == build?.versionCode;
 
   /// Read this install's version and tell [CompanionClient] to send it.
@@ -296,6 +355,13 @@ class AppUpdater extends ChangeNotifier {
     _sub = platform.results.listen(_onResult);
     // A previous run's download is useless once we've moved on.
     if (!isEngine) unawaited(_cleanup());
+  }
+
+  /// Read the engine's install again (with no Companion there are no pings
+  /// to do it). Nothing for this app's updater.
+  Future<void> refreshInstalled() async {
+    if (!isEngine || !_enabled || busy) return;
+    if (await _refreshEngine()) notifyListeners();
   }
 
   /// The engine as installed now (the user may remove or replace it at any
@@ -337,7 +403,7 @@ class AppUpdater extends ChangeNotifier {
     return _ownSha;
   }
 
-  bool _evaluating = false;
+  Future<void>? _running;
   Object? _promptedSha;
 
   /// What makes an offer new: its bytes, and the Mac's "Send again"
@@ -354,7 +420,61 @@ class AppUpdater extends ChangeNotifier {
     Map<String, Object?>? o,
   ) async {
     _client = client;
-    if (!_enabled || _evaluating) return;
+    _macOffer = o == null ? null : {...o, 'source': 'mac'};
+    await reconsider();
+  }
+
+  /// GitHub's release build for this updater, or null (none, or not one
+  /// to offer). From [UpdateChecker].
+  Future<void> setGithubOffer(Map<String, Object?>? o) async {
+    _githubOffer = o == null ? null : {...o, 'source': 'github'};
+    await reconsider();
+  }
+
+  /// The Mac's offer, unless GitHub has a newer version (the engine's
+  /// versions say nothing: it follows the app, see [preferGithub]).
+  Map<String, Object?>? _pick() {
+    final m = _macOffer, g = _githubOffer;
+    if (g == null) return m;
+    if (m == null) return g;
+    if (isEngine) return preferGithub?.call() == true ? g : m;
+    return isNewerVersion('${g['version_name']}', '${m['version_name']}')
+        ? g
+        : m;
+  }
+
+  bool _again = false;
+
+  /// Judge the offer in use again (a ping, a GitHub check, or the app's
+  /// choice of source changed). Cheap when nothing changed.
+  Future<void> reconsider() {
+    if (!_enabled) return Future.value();
+    // One evaluation at a time; a change meanwhile runs it once more, and
+    // every caller waits for the end.
+    if (_running case final r?) {
+      _again = true;
+      return r;
+    }
+    final done = Completer<void>();
+    _running = done.future;
+    () async {
+      try {
+        do {
+          _again = false;
+          await _reconsider();
+        } while (_again);
+        done.complete();
+      } catch (e, st) {
+        done.completeError(e, st);
+      } finally {
+        _running = null;
+      }
+    }();
+    return done.future;
+  }
+
+  Future<void> _reconsider() async {
+    final o = _pick();
     var changed = false;
     if (isEngine && !busy) changed = await _refreshEngine();
     final b = build;
@@ -380,32 +500,34 @@ class AppUpdater extends ChangeNotifier {
         state != AppUpdateState.upToDate) {
       return;
     }
-    _evaluating = true;
-    try {
-      offer = o;
-      var next = await _judge(b, o);
-      if (next == AppUpdateState.upToDate) await _reportInstalled(client);
-      if (next == AppUpdateState.available && keyMismatch) {
-        next = AppUpdateState.failed;
-      }
-      if (!busy) {
-        state = next;
-        error = next == AppUpdateState.failed ? _keyMessage : '';
-      }
-      notifyListeners();
-      final id = offerIdentity(o);
-      if (next == AppUpdateState.available &&
-          id != _promptedSha &&
-          pref(_declinedPref) != id) {
-        _promptedSha = id;
-        onAvailable?.call(this);
-      }
-    } finally {
-      _evaluating = false;
+    final wasGithub = fromGithub;
+    offer = o;
+    var next = await _judge(b, o);
+    if (next == AppUpdateState.upToDate) await _reportInstalled();
+    if (next == AppUpdateState.available && keyMismatch) {
+      next = AppUpdateState.failed;
+    }
+    if (!busy) {
+      state = next;
+      error = next == AppUpdateState.failed ? _keyMessage : '';
+    }
+    notifyListeners();
+    if (wasGithub != fromGithub) unawaited(engine?.reconsider());
+    final id = offerIdentity(o);
+    if (next == AppUpdateState.available &&
+        id != _promptedSha &&
+        pref(_declinedPref) != id) {
+      _promptedSha = id;
+      onAvailable?.call(this);
     }
   }
 
-  String get _keyMessage => isEngine
+  String get _keyMessage => fromGithub
+      ? 'The GitHub release is signed with Mai An\'s release key, and this '
+            'phone runs a build signed with another (a development build), '
+            'so Android won\'t install it over this one. Update it from the '
+            'Mac that built it.'
+      : isEngine
       ? "The Mac's Soulseek engine isn't signed with Mai An's key, so Mai An "
             "wouldn't trust it. Rebuild it with Mai An's signing key."
       : "The Mac's build is signed with a different key than this app, so "
@@ -413,6 +535,7 @@ class AppUpdater extends ChangeNotifier {
 
   Future<AppUpdateState> _judge(AppBuild? b, Map<String, Object?>? o) async {
     if (o == null) return AppUpdateState.none;
+    if (o['source'] == 'github') return _judgeGithub(b, o);
     if (isEngine) {
       if (o['package'] != package) return AppUpdateState.none;
       // Not installed yet: the Mac's build is the first one.
@@ -429,10 +552,38 @@ class AppUpdater extends ChangeNotifier {
         : AppUpdateState.available;
   }
 
+  /// A release: newer by version (the app), or different bytes from the
+  /// installed engine. Not newer is nothing to offer.
+  Future<AppUpdateState> _judgeGithub(
+    AppBuild? b,
+    Map<String, Object?> o,
+  ) async {
+    if (o['package'] != (package ?? b?.package)) return AppUpdateState.none;
+    if (isEngine) {
+      if (b == null) return AppUpdateState.available;
+      final mine = await _ownHash();
+      if (mine == null) return AppUpdateState.none;
+      return mine == o['sha256']
+          ? AppUpdateState.upToDate
+          : AppUpdateState.available;
+    }
+    final ours = SemVer.tryParse(b?.versionName);
+    final theirs = SemVer.tryParse('${o['version_name']}');
+    if (ours == null || theirs == null) return AppUpdateState.none;
+    final c = theirs.compareTo(ours);
+    return c > 0
+        ? AppUpdateState.available
+        : c == 0
+        ? AppUpdateState.upToDate
+        : AppUpdateState.none;
+  }
+
   /// The Mac learns we run its build (after an install, the new process
-  /// does this on its first ping). Once per build.
-  Future<void> _reportInstalled(CompanionClient c) async {
+  /// does this on its first ping). Once per build; not for GitHub's.
+  Future<void> _reportInstalled() async {
+    final c = _client;
     final sha = offer?['sha256'];
+    if (c == null || fromGithub) return;
     if (sha == null || pref(_reportedPref) == sha) return;
     await savePref(_reportedPref, sha);
     await c.postAppStatus('installed', target: _target);
@@ -440,8 +591,12 @@ class AppUpdater extends ChangeNotifier {
 
   String get _target => isEngine ? 'engine' : 'app';
 
-  void _report(String state, {String? error}) =>
-      unawaited(_client?.postAppStatus(state, error: error, target: _target));
+  /// Tell the Mac how its build is doing (GitHub's are none of its
+  /// business).
+  void _report(String state, {String? error}) {
+    if (fromGithub) return;
+    unawaited(_client?.postAppStatus(state, error: error, target: _target));
+  }
 
   /// "Not now": don't pop the dialog again for this build (nor for the
   /// engine that came with it).
@@ -451,6 +606,26 @@ class AppUpdater extends ChangeNotifier {
     _report('declined');
     final e = engine;
     if (e != null && e.state == AppUpdateState.available) await e.decline();
+    notifyListeners();
+  }
+
+  static const _reminderPref = 'update_reminder_dismissed';
+
+  /// "Not now" was tapped for the update on offer, and it still waits:
+  /// Settings shows a reminder card until it's dismissed.
+  bool get deferred {
+    final id = offerIdentity(offer);
+    return state == AppUpdateState.available &&
+        id != null &&
+        pref(_declinedPref) == id &&
+        pref(_reminderPref) != id;
+  }
+
+  /// The reminder card's ×: gone for this build.
+  Future<void> dismissReminder() async {
+    final id = offerIdentity(offer);
+    if (id != null) await savePref(_reminderPref, id);
+    notifyListeners();
   }
 
   /// The engine goes first and is worth waiting for: Android closes this
@@ -491,7 +666,8 @@ class AppUpdater extends ChangeNotifier {
   /// Download, verify, install (the engine first, if it has an update).
   Future<void> update() async {
     final c = _client, o = offer;
-    if (c == null || o == null || busy) return;
+    final gh = o?['source'] == 'github';
+    if (o == null || busy || (!gh && c == null)) return;
     if (keyMismatch) return _fail(_keyMessage, report: false);
     if (installBlocked?.call() case final why?) {
       return _fail(why, report: false);
@@ -522,20 +698,39 @@ class AppUpdater extends ChangeNotifier {
         final sha = o['sha256'] is String ? o['sha256'] as String : '';
         f = File(
           '${dir.path}/${isEngine ? 'soulseek_engine' : 'mai_an'}_'
-          '${o['version_code']}'
+          '${o['version_code'] ?? o['version_name']}'
           '${sha.length >= 8 ? '_${sha.substring(0, 8)}' : ''}.apk',
         );
-        await c.downloadAppUpdate(
-          '${o['path'] ?? '/api/v1/app/apk'}',
-          f,
-          sha256: sha.isEmpty ? null : sha,
-          cancelled: () => _cancel,
-          progress: (got, total) {
-            final t = total > 0 ? total : offerSize;
-            progress = t > 0 ? got / t : null;
-            notifyListeners();
-          },
-        );
+        void onProgress(int got, int total) {
+          final t = total > 0 ? total : offerSize;
+          progress = t > 0 ? got / t : null;
+          notifyListeners();
+        }
+
+        if (gh) {
+          if (sha.isEmpty) {
+            throw const _Refused('The release has no checksum for this file.');
+          }
+          await github.download(
+            ReleaseAsset(
+              name: '${o['name']}',
+              size: offerSize,
+              url: Uri.parse('${o['url']}'),
+              sha256: sha,
+            ),
+            f,
+            cancelled: () => _cancel,
+            progress: onProgress,
+          );
+        } else {
+          await c!.downloadAppUpdate(
+            '${o['path'] ?? '/api/v1/app/apk'}',
+            f,
+            sha256: sha.isEmpty ? null : sha,
+            cancelled: () => _cancel,
+            progress: onProgress,
+          );
+        }
         state = AppUpdateState.verifying;
         progress = null;
         notifyListeners();
@@ -548,6 +743,12 @@ class AppUpdater extends ChangeNotifier {
             'The download was damaged (checksum mismatch). Try again.',
           );
         }
+        if (await _checkApk(f, gh) case final why?) {
+          try {
+            f.deleteSync();
+          } catch (_) {}
+          throw _Refused(why);
+        }
         _downloaded = f;
         _report('downloaded');
       }
@@ -556,7 +757,7 @@ class AppUpdater extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      await _install(c, f);
+      await _install(f);
     } catch (e) {
       final cancelled = _cancel;
       _fail(cancelled ? '' : _describe(e), report: !cancelled);
@@ -567,7 +768,38 @@ class AppUpdater extends ChangeNotifier {
     }
   }
 
-  Future<void> _install(CompanionClient c, File f) async {
+  /// What the downloaded APK says it is, before Android sees it: this
+  /// app's package (or the engine's), signed with this app's key, and (from
+  /// GitHub) a newer version than the one installed. Null when it passes.
+  Future<String?> _checkApk(File f, bool gh) async {
+    final a = await platform.archiveInfo(f.path);
+    if (a == null) {
+      return gh ? "Android couldn't read the downloaded APK." : null;
+    }
+    final want = package ?? build?.package;
+    if (want != null && a.package != want) {
+      return 'The download is ${a.package}, not '
+          '${isEngine ? 'the Soulseek engine' : 'Mai An'}. Not installing it.';
+    }
+    if (trustedSigners.isNotEmpty &&
+        (gh || a.signers.isNotEmpty) &&
+        !a.signers.any(trustedSigners.contains)) {
+      return isEngine
+          ? "The downloaded engine isn't signed with Mai An's key. Not "
+                'installing it.'
+          : "The download isn't signed with this app's key, so Android "
+                "wouldn't install it over this one.";
+    }
+    final b = build;
+    if (gh && b != null && a.versionCode <= b.versionCode) {
+      return isEngine
+          ? "The Soulseek engine on this phone is newer than the release's."
+          : "The release isn't newer than the build on this phone.";
+    }
+    return null;
+  }
+
+  Future<void> _install(File f) async {
     _installAttempt++;
     state = AppUpdateState.installing;
     _installDone = Completer<void>();
@@ -615,11 +847,11 @@ class AppUpdater extends ChangeNotifier {
       return;
     }
     if (state != AppUpdateState.needsPermission) return;
-    final f = _downloaded, c = _client;
-    if (f == null || c == null) return;
+    final f = _downloaded;
+    if (f == null) return;
     if (await platform.canInstall()) {
       try {
-        await _install(c, f);
+        await _install(f);
       } catch (e) {
         _fail(_describe(e));
       }
@@ -644,8 +876,7 @@ class AppUpdater extends ChangeNotifier {
         if (isEngine) {
           unawaited(
             _refreshEngine().then((_) async {
-              final c = _client;
-              if (c != null) await _reportInstalled(c);
+              await _reportInstalled();
               notifyListeners();
             }),
           );
@@ -666,6 +897,10 @@ class AppUpdater extends ChangeNotifier {
     if (d != null && !d.isCompleted) d.complete();
   }
 
+  /// Something before the download went wrong (finding the release):
+  /// shown where the update's progress would be.
+  void failWith(String why) => _fail(why, report: false);
+
   void _fail(String why, {bool report = true}) {
     state = AppUpdateState.failed;
     error = why;
@@ -676,12 +911,17 @@ class AppUpdater extends ChangeNotifier {
   }
 
   String _describe(Object e) {
+    if (e is _Refused) return e.message;
+    if (e is ReleaseError) return e.message;
     if (e is CompanionAuthError) {
       return 'The Mac no longer accepts this phone. Pair again.';
     }
     if (e is CompanionHttpError) return e.message;
-    if (isNetworkError(e)) {
-      return 'Lost the connection to the Mac during the download.';
+    if (isNetworkError(e) || e is TimeoutException) {
+      return fromGithub
+          ? 'Lost the connection to GitHub during the download. Try again: '
+                'it carries on where it stopped.'
+          : 'Lost the connection to the Mac during the download.';
     }
     if (e is PlatformException) return e.message ?? e.code;
     return '$e';
@@ -692,6 +932,12 @@ class AppUpdater extends ChangeNotifier {
     unawaited(_sub?.cancel());
     super.dispose();
   }
+}
+
+/// A download that isn't what it says it is.
+class _Refused implements Exception {
+  const _Refused(this.message);
+  final String message;
 }
 
 String formatBytes(int n) => n >= 1 << 20

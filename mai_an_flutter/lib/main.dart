@@ -59,6 +59,7 @@ import 'sources/streamrip_api.dart' show buildSourceClient;
 import 'sources/streamrip_search.dart';
 import 'sync/app_sync_host.dart';
 import 'sync/app_update.dart';
+import 'sync/update_check.dart';
 import 'sync/art_rpc.dart';
 import 'sync/assistant_rpc.dart';
 import 'sync/p2p_link.dart';
@@ -543,6 +544,22 @@ Future<void> main() async {
       if (updater.state != AppUpdateState.available) {
         syncHost.showAppUpdatePrompt(e);
       }
+    };
+    // GitHub's releases: no Companion needed (4.3). The engine follows the
+    // app's source, so an update from GitHub brings GitHub's engine.
+    engine.preferGithub = () => updater.fromGithub;
+    final checker = UpdateChecker(
+      app: updater,
+      pref: syncHost.pref,
+      savePref: syncHost.savePref,
+      enabled: () => settings.config.checkUpdates,
+      metered: sync.meteredProbe,
+    );
+    sync.updateChecker = checker;
+    checker.start();
+    soulseek.installEngine = () {
+      syncHost.showAppUpdatePrompt(engine);
+      unawaited(checker.installEngine());
     };
   }
   downloadHost.sync = sync;

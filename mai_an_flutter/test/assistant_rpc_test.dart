@@ -133,76 +133,87 @@ void main() {
     expect(jsonEncode(data), isNot(contains('super-secret-api-key-1234')));
   });
 
-  test('assistant.send streams tool trail + draft and suppresses TTS by default', () async {
-    final out = await call('assistant.send', {'text': 'chill jazz'});
-    expect(out.res['ok'], isTrue);
-    expect(out.events, isNotEmpty);
-    expect(
-      out.events.any((e) {
-        final live = e['live'] as Map?;
-        final steps = live?['steps'] as List?;
-        return steps != null && steps.isNotEmpty;
-      }),
-      isTrue,
-    );
-    final data = (out.res['data'] as Map).cast<String, Object?>();
-    final reply = (data['reply'] as Map).cast<String, Object?>();
-    expect(reply['text'], 'Found 3 tracks for you.');
-    expect((reply['tools'] as List).length, 1);
-    expect(spoken, isEmpty);
+  test(
+    'assistant.send streams tool trail + draft and suppresses TTS by default',
+    () async {
+      final out = await call('assistant.send', {'text': 'chill jazz'});
+      expect(out.res['ok'], isTrue);
+      expect(out.events, isNotEmpty);
+      expect(
+        out.events.any((e) {
+          final live = e['live'] as Map?;
+          final steps = live?['steps'] as List?;
+          return steps != null && steps.isNotEmpty;
+        }),
+        isTrue,
+      );
+      final data = (out.res['data'] as Map).cast<String, Object?>();
+      final reply = (data['reply'] as Map).cast<String, Object?>();
+      expect(reply['text'], 'Found 3 tracks for you.');
+      expect((reply['tools'] as List).length, 1);
+      expect(spoken, isEmpty);
 
-    // Explicitly opting into phone voice reply speaks it.
-    final outSpeak = await call('assistant.send', {
-      'text': 'ambient',
-      'speak': true,
-    });
-    expect(outSpeak.res['ok'], isTrue);
-    expect(spoken, ['Found 3 tracks for you.']);
-  });
+      // Explicitly opting into phone voice reply speaks it.
+      final outSpeak = await call('assistant.send', {
+        'text': 'ambient',
+        'speak': true,
+      });
+      expect(outSpeak.res['ok'], isTrue);
+      expect(spoken, ['Found 3 tracks for you.']);
+    },
+  );
 
-  test('assistant.send validates empty text and rejects concurrent turns', () async {
-    final empty = await call('assistant.send', {'text': '   '});
-    expect(empty.res['ok'], isFalse);
-    expect((empty.res['err'] as Map)['code'], RpcException.badArgs);
+  test(
+    'assistant.send validates empty text and rejects concurrent turns',
+    () async {
+      final empty = await call('assistant.send', {'text': '   '});
+      expect(empty.res['ok'], isFalse);
+      expect((empty.res['err'] as Map)['code'], RpcException.badArgs);
 
-    final gate = Completer<void>();
-    runner.gate = gate;
-    final first = call('assistant.send', {'text': 'first'});
-    await Future<void>.delayed(const Duration(milliseconds: 25));
+      final gate = Completer<void>();
+      runner.gate = gate;
+      final first = call('assistant.send', {'text': 'first'});
+      await Future<void>.delayed(const Duration(milliseconds: 25));
 
-    final second = await call('assistant.send', {'text': 'second'});
-    expect(second.res['ok'], isFalse);
-    expect((second.res['err'] as Map)['code'], 'busy');
+      final second = await call('assistant.send', {'text': 'second'});
+      expect(second.res['ok'], isFalse);
+      expect((second.res['err'] as Map)['code'], 'busy');
 
-    gate.complete();
-    final firstOut = await first;
-    expect(firstOut.res['ok'], isTrue);
-  });
+      gate.complete();
+      final firstOut = await first;
+      expect(firstOut.res['ok'], isTrue);
+    },
+  );
 
-  test('assistant.clear and assistant.set_tts update controller state', () async {
-    await call('assistant.send', {'text': 'hello'});
-    expect(controller.messages.length, 2);
+  test(
+    'assistant.clear and assistant.set_tts update controller state',
+    () async {
+      await call('assistant.send', {'text': 'hello'});
+      expect(controller.messages.length, 2);
 
-    final cleared = await call('assistant.clear');
-    expect(cleared.res['ok'], isTrue);
-    expect(controller.messages, isEmpty);
-    expect(((cleared.res['data'] as Map)['messages'] as List), isEmpty);
+      final cleared = await call('assistant.clear');
+      expect(cleared.res['ok'], isTrue);
+      expect(controller.messages, isEmpty);
+      expect(((cleared.res['data'] as Map)['messages'] as List), isEmpty);
 
-    final ttsOff = await call('assistant.set_tts', {'enabled': false});
-    expect(ttsOff.res['ok'], isTrue);
-    expect(controller.ttsEnabled, isFalse);
+      final ttsOff = await call('assistant.set_tts', {'enabled': false});
+      expect(ttsOff.res['ok'], isTrue);
+      expect(controller.ttsEnabled, isFalse);
 
-    final badTts = await call('assistant.set_tts', {'enabled': 'nope'});
-    expect(badTts.res['ok'], isFalse);
-    expect((badTts.res['err'] as Map)['code'], RpcException.badArgs);
-  });
+      final badTts = await call('assistant.set_tts', {'enabled': 'nope'});
+      expect(badTts.res['ok'], isFalse);
+      expect((badTts.res['err'] as Map)['code'], RpcException.badArgs);
+    },
+  );
 
   test('assistant.subscribe pushes state updates until cancelled', () async {
     final sent = <Map<String, Object?>>[];
-    rpc.handleCall(
-      {'t': 'call', 'id': 'sub1', 'm': 'assistant.subscribe', 'p': <String, Object?>{}},
-      sent.add,
-    );
+    rpc.handleCall({
+      't': 'call',
+      'id': 'sub1',
+      'm': 'assistant.subscribe',
+      'p': <String, Object?>{},
+    }, sent.add);
     await Future<void>.delayed(const Duration(milliseconds: 30));
     final res = sent.firstWhere((f) => f['t'] == 'result');
     expect(res['ok'], isTrue);
@@ -212,10 +223,7 @@ void main() {
     controller.clearChat();
     await controller.sendUserText('ping', speak: false);
     await Future<void>.delayed(const Duration(milliseconds: 30));
-    expect(
-      sent.any((f) => f['t'] == 'event' && f['sub'] == subId),
-      isTrue,
-    );
+    expect(sent.any((f) => f['t'] == 'event' && f['sub'] == subId), isTrue);
 
     final countBeforeCancel = sent.length;
     rpc.handleCancel({'t': 'cancel', 'id': subId}, sent.add);

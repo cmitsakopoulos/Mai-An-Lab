@@ -678,7 +678,10 @@ void main() {
           'method': 'demo.write',
           'params': {'v': 'hello'},
         });
-        expect(res, {'ok': true, 'data': {'echo': 'hello'}});
+        expect(res, {
+          'ok': true,
+          'data': {'echo': 'hello'},
+        });
 
         // Audit log recorded the mutating call and exposes it via audit.list.
         final audit = await _postJson(uiPort, '/api/rpc/call', {

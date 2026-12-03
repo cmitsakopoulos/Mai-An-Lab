@@ -1,0 +1,252 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../sync/app_update.dart';
+import '../sync/app_update_view.dart';
+import '../sync/update_check.dart';
+import '../ui/tokens.dart';
+import 'config_controller.dart';
+import 'settings_kit.dart';
+import 'settings_page.dart' show GroupBody;
+
+/// Settings → System → Updates: new versions from GitHub (and the Mac's,
+/// when it offers one), Check now, the daily check, and the Soulseek
+/// engine. Works with no Companion at all.
+class UpdatesGroup extends StatefulWidget {
+  const UpdatesGroup({super.key, required this.checker, required this.config});
+
+  final UpdateChecker checker;
+  final ConfigController config;
+
+  @override
+  State<UpdatesGroup> createState() => _UpdatesGroupState();
+}
+
+class _UpdatesGroupState extends State<UpdatesGroup> {
+  UpdateChecker get c => widget.checker;
+
+  @override
+  void initState() {
+    super.initState();
+    // What a download would cost, before anyone taps.
+    unawaited(c.refreshLocal());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = c.app;
+    return ListenableBuilder(
+      listenable: Listenable.merge([c, app, ?app.engine, widget.config]),
+      builder: (context, _) {
+        final e = app.engine;
+        final hot = _hot(app);
+        final engineCard =
+            e != null && !app.chaining && engineAlongText(app) == null;
+        return GroupBody(
+          children: [
+            SettingsAnchor(
+              id: 'updates.check',
+              child: SettingsSection(
+                header: 'Mai An',
+                info:
+                    'Each check asks GitHub (github.com) for the newest '
+                    'release: a few kilobytes, no account. Nothing downloads '
+                    'until you tap Update now. A build from your Mac shows '
+                    'here too, and the newer of the two is offered.',
+                children: [
+                  if (hot)
+                    SettingsCustomTile(child: AppUpdatePanel(updater: app))
+                  else
+                    SettingsTile(
+                      leading: const SettingsIcon(
+                        Icons.verified_rounded,
+                        color: Tokens.dim,
+                      ),
+                      title:
+                          'This phone runs '
+                          '${app.build?.label ?? 'an unknown build'}',
+                      subtitle: _statusLine(app),
+                    ),
+                  SettingsTile.action(
+                    key: const ValueKey('updates-check-now'),
+                    leading: c.checking
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: Padding(
+                              padding: EdgeInsets.all(3),
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          )
+                        : const SettingsIcon(Icons.refresh_rounded),
+                    title: c.checking ? 'Checking…' : 'Check now',
+                    subtitle: _lastCheckLine(),
+                    onTap: c.checking || app.busy
+                        ? null
+                        : () => unawaited(c.check()),
+                  ),
+                  SettingsTile.toggle(
+                    switchKey: const ValueKey('updates-daily'),
+                    leading: const SettingsIcon(Icons.schedule_rounded),
+                    title: 'Check daily',
+                    subtitle: 'Once a day, in the background',
+                    value: widget.config.config.checkUpdates,
+                    onChanged: (v) => unawaited(
+                      widget.config.update({
+                        'general': {'check_updates': v},
+                      }),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (e != null)
+              SettingsAnchor(
+                id: 'updates.engine',
+                child: SettingsSection(
+                  header: 'Soulseek engine',
+                  info:
+                      'Soulseek runs in a separate small app, the engine, '
+                      'so Mai An itself never touches the network for it. '
+                      'Only needed if you use Soulseek. It updates together '
+                      'with Mai An.',
+                  children: [
+                    if (e.build == null && !_hot(e) && !c.installingEngine)
+                      SettingsTile.action(
+                        key: const ValueKey('updates-install-engine'),
+                        leading: const SettingsIcon(Icons.download_rounded),
+                        title: 'Install Soulseek engine',
+                        subtitle: 'About 4 MB from GitHub',
+                        onTap: () => unawaited(c.installEngine()),
+                      )
+                    else if (engineCard && (_hot(e) || c.installingEngine))
+                      SettingsCustomTile(
+                        child: c.installingEngine && !_hot(e)
+                            ? const Text(
+                                'Finding the engine on GitHub…',
+                                style: TextStyle(color: Tokens.dim),
+                              )
+                            : AppUpdatePanel(updater: e),
+                      )
+                    else
+                      SettingsTile(
+                        leading: const SettingsIcon(
+                          Icons.hub_rounded,
+                          color: Tokens.dim,
+                        ),
+                        title: e.build == null
+                            ? 'Not installed'
+                            : 'Installed: ${e.build!.label}',
+                        subtitle: engineAlongText(app) == null
+                            ? null
+                            : 'Comes with the update above',
+                      ),
+                  ],
+                ),
+              ),
+            if (c.error case final err?)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text(
+                  err,
+                  style: TextStyle(color: context.danger, fontSize: 13),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  static bool _hot(AppUpdater u) =>
+      u.state != AppUpdateState.none && u.state != AppUpdateState.upToDate;
+
+  String? _statusLine(AppUpdater u) {
+    final latest = c.latest;
+    if (u.state == AppUpdateState.upToDate) return 'Up to date';
+    if (latest != null) return 'The latest release is ${latest.versionName}';
+    return null;
+  }
+
+  String _lastCheckLine() {
+    final at = c.lastCheck;
+    if (at == null) return 'Not checked yet';
+    final d = DateTime.now().difference(at);
+    final ago = d.inMinutes < 1
+        ? 'just now'
+        : d.inMinutes < 60
+        ? '${d.inMinutes} min ago'
+        : d.inHours < 24
+        ? '${d.inHours} h ago'
+        : '${d.inDays} d ago';
+    return 'Last checked $ago';
+  }
+}
+
+/// At the top of Settings, after "Not now": the update still waits. Tap
+/// for the Updates page; × hides it for this version.
+class UpdateReminderCard extends StatelessWidget {
+  const UpdateReminderCard({
+    super.key,
+    required this.updater,
+    required this.onOpen,
+  });
+
+  final AppUpdater updater;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+    return Material(
+      key: const ValueKey('update-reminder'),
+      color: Tokens.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: accent.withValues(alpha: 0.5)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onOpen,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 4, 12),
+          child: Row(
+            children: [
+              Icon(Icons.system_update_rounded, color: accent, size: 24),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Mai An ${updater.offerLabel} is ready',
+                      style: const TextStyle(
+                        color: Tokens.text,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      updater.fromGithub
+                          ? 'From GitHub. Tap to update.'
+                          : 'From your Mac. Tap to update.',
+                      style: const TextStyle(color: Tokens.dim, fontSize: 12.5),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                key: const ValueKey('update-reminder-dismiss'),
+                tooltip: 'Dismiss',
+                icon: const Icon(Icons.close_rounded, color: Tokens.dim),
+                onPressed: () => unawaited(updater.dismissReminder()),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

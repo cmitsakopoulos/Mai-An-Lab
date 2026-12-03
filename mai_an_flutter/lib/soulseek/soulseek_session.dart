@@ -84,6 +84,10 @@ class SoulseekSession extends ChangeNotifier {
   }
 
   final SoulseekPlatform platform;
+
+  /// Fetches and installs the engine (GitHub's, from Settings → Updates);
+  /// null where there's no updater. The "isn't installed" message offers it.
+  VoidCallback? installEngine;
   final SoulseekConfig Function() config;
 
   /// M4: messages, the room, the wishlist, privileges, browsing.
@@ -243,8 +247,8 @@ class SoulseekSession extends ChangeNotifier {
     _block(
       id.installed,
       SoulseekBlock.engineMissing,
-      "The Soulseek engine isn't installed. Install it from your Mac: "
-      'Settings → Companion & Sync → App Updates.',
+      "The Soulseek engine isn't installed. Install it from Settings → "
+      'Updates (or from your Mac).',
     );
     _block(
       id.trusted,

@@ -34,6 +34,7 @@ enum SettingsPage {
   permissions('Permissions'),
   database('Database Management'),
   advanced('Advanced'),
+  updates('Updates'),
   about('About');
 
   const SettingsPage(this.title);
@@ -178,6 +179,17 @@ const kSettingEntries = [
       'configuration', 'config.toml', 'file', 'text editor', 'export',
       'backup', 'import', 'developer', 'lobotomize', 'fresh install',
       'reset', 'onboarding test', 'demo', 'sample results', 'mock search',
+    ],
+  ),
+  SettingEntry(
+    page: SettingsPage.updates,
+    title: 'Updates',
+    subtitle: 'New versions from GitHub and the Soulseek engine',
+    category: 'SYSTEM',
+    icon: Icons.system_update_rounded,
+    keywords: [
+      'update', 'updates', 'upgrade', 'new version', 'github', 'release', //
+      'check', 'apk', 'install', 'soulseek engine', 'engine', 'daily',
     ],
   ),
   SettingEntry(
@@ -387,6 +399,18 @@ const kSettingRows = [
     'config',
     'raw',
     'editor',
+  ]),
+  SettingRow(SettingsPage.updates, 'updates.check', 'Check for updates', [
+    'check',
+    'update',
+    'daily',
+    'github',
+    'version',
+  ]),
+  SettingRow(SettingsPage.updates, 'updates.engine', 'Soulseek engine', [
+    'soulseek',
+    'engine',
+    'install',
   ]),
   SettingRow(SettingsPage.about, 'about.licenses', 'Licenses', [
     'license',

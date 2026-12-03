@@ -19,9 +19,7 @@ void main() {
     P2pLegal.register();
     final entries = await LicenseRegistry.licenses.toList();
     expect(
-      entries.any(
-        (e) => e.packages.contains('maian_p2p (iroh & Rust crates)'),
-      ),
+      entries.any((e) => e.packages.contains('maian_p2p (iroh & Rust crates)')),
       isTrue,
     );
   });

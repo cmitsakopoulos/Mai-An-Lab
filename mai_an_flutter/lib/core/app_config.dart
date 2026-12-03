@@ -30,7 +30,12 @@ class AppConfig {
     this.assistant = const AssistantConfig(),
     this.sources = const SourceConfig(),
     this.autoEnrichMetadata = true,
+    this.checkUpdates = true,
   });
+
+  /// `general.check_updates`: look on GitHub once a day for a newer Mai An
+  /// (and its Soulseek engine). Downloads still wait for a tap.
+  final bool checkUpdates;
 
   /// `general.auto_enrich_metadata` (main.py `_enrich_metadata_async`): the
   /// automatic artist-metadata pass at launch and after a scan. No settings
@@ -130,6 +135,10 @@ class AppConfig {
       sources: SourceConfig.fromTomlMap(doc),
       autoEnrichMetadata: LibraryTabs.parseBool(
         general is Map ? general['auto_enrich_metadata'] : null,
+        true,
+      ),
+      checkUpdates: LibraryTabs.parseBool(
+        general is Map ? general['check_updates'] : null,
         true,
       ),
     );

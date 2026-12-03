@@ -31,6 +31,11 @@ class FakePlatform implements AppUpdatePlatform {
   @override
   Future<AppBuild?> packageInfo(String package) async =>
       package == engine?.package ? engine : null;
+
+  /// What a downloaded APK says it is (null: unreadable, as off Android).
+  AppBuild? archive;
+  @override
+  Future<AppBuild?> archiveInfo(String path) async => archive;
   @override
   Future<String> sha256Of(String path) async =>
       '${sha256.convert(File(path).readAsBytesSync())}';

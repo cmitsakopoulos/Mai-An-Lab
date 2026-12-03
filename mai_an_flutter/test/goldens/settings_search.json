@@ -286,12 +286,14 @@
   {
    "query": "version",
    "titles": [
+    "Updates",
     "About"
    ]
   },
   {
    "query": "github",
    "titles": [
+    "Updates",
     "About"
    ]
   },
@@ -404,6 +406,7 @@
     "Permissions",
     "Database Management",
     "Advanced",
+    "Updates",
     "About"
    ]
   },
@@ -445,6 +448,7 @@
     "Permissions",
     "Database Management",
     "Advanced",
+    "Updates",
     "About"
    ]
   },
@@ -455,6 +459,7 @@
     "Permissions",
     "Database Management",
     "Advanced",
+    "Updates",
     "About"
    ]
   },

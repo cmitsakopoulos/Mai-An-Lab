@@ -283,33 +283,36 @@ void main() {
     expect(p.repeat, Repeat.one);
   });
 
-  test('now frame publishes autoplay and loudnessBoost; RPC toggles autoplay and starts radio', () async {
-    p.autoplay = true;
-    p.autoplayGenre = 'ambient';
-    p.loudnessBoost = 2.4;
-    share.attach(sent.add);
-    expect(sent.last['autoplay'], isTrue);
-    expect(sent.last['autoplayGenre'], 'ambient');
-    expect(sent.last['loudnessBoost'], 2.4);
+  test(
+    'now frame publishes autoplay and loudnessBoost; RPC toggles autoplay and starts radio',
+    () async {
+      p.autoplay = true;
+      p.autoplayGenre = 'ambient';
+      p.loudnessBoost = 2.4;
+      share.attach(sent.add);
+      expect(sent.last['autoplay'], isTrue);
+      expect(sent.last['autoplayGenre'], 'ambient');
+      expect(sent.last['loudnessBoost'], 2.4);
 
-    final rpc = RpcRegistry();
-    share.registerRpc(rpc);
-    Future<Map<String, Object?>> call(String m, Map<String, Object?> params) {
-      final c = Completer<Map<String, Object?>>();
-      rpc.handleCall({'t': 'call', 'id': m, 'm': m, 'p': params}, (f) {
-        if (f['t'] == 'result' && !c.isCompleted) c.complete(f);
-      });
-      return c.future;
-    }
+      final rpc = RpcRegistry();
+      share.registerRpc(rpc);
+      Future<Map<String, Object?>> call(String m, Map<String, Object?> params) {
+        final c = Completer<Map<String, Object?>>();
+        rpc.handleCall({'t': 'call', 'id': m, 'm': m, 'p': params}, (f) {
+          if (f['t'] == 'result' && !c.isCompleted) c.complete(f);
+        });
+        return c.future;
+      }
 
-    final r1 = await call('player.autoplay', {'on': false});
-    expect(r1['ok'], isTrue);
-    expect((r1['data']! as Map)['autoplay'], isFalse);
-    expect(p.autoplay, isFalse);
+      final r1 = await call('player.autoplay', {'on': false});
+      expect(r1['ok'], isTrue);
+      expect((r1['data']! as Map)['autoplay'], isFalse);
+      expect(p.autoplay, isFalse);
 
-    final r2 = await call('player.start_radio', {'path': '/m/a.flac'});
-    expect(r2['ok'], isTrue);
-    expect(p.autoplay, isTrue);
-    expect(p.calls, contains('radio /m/a.flac'));
-  });
+      final r2 = await call('player.start_radio', {'path': '/m/a.flac'});
+      expect(r2['ok'], isTrue);
+      expect(p.autoplay, isTrue);
+      expect(p.calls, contains('radio /m/a.flac'));
+    },
+  );
 }

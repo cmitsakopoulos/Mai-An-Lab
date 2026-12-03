@@ -130,6 +130,7 @@ class RemoteSearchService {
 
   /// Previews: about 37 s of a 320 kbps MP3, well inside one link frame.
   static const maxPreviewBytes = 1500000;
+
   /// Big enough for a full-size cover; base64 still fits one link frame.
   static const maxCoverBytes = 2500000;
   final Duration soulseekSearchTimeout;

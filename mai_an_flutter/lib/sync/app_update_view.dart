@@ -15,18 +15,30 @@ String appUpdateStatusText(AppUpdater u) {
   }
   final b = u.build;
   final mine = b == null ? '' : 'This phone runs ${b.label}.';
+  final gh = u.fromGithub;
+  final from = gh ? 'GitHub' : 'the Mac';
   return switch (u.state) {
-    AppUpdateState.none => 'No update from the Mac. $mine',
+    AppUpdateState.none =>
+      u.offer == null
+          ? 'No update found. $mine'
+          : gh
+          ? 'No newer release. $mine'
+          : 'No update from the Mac. $mine',
     AppUpdateState.upToDate =>
-      'Up to date: the Mac offers the build you run ($mine).',
+      gh
+          ? 'Up to date: $mine It is the latest release.'
+          : 'Up to date: the Mac offers the build you run ($mine).',
     AppUpdateState.available =>
-      '${u.isRebuild ? 'A rebuild of' : 'Mai An'} ${u.offerLabel} '
-          '(${formatBytes(u.offerSize)}${u.offerIsDebug ? ', debug build' : ''}) '
-          'is ready on your Mac. $mine${_costText(u)}',
+      gh
+          ? 'Mai An ${u.offerLabel} (${formatBytes(u.offerSize)}) is out on '
+                'GitHub. $mine${_costText(u)}'
+          : '${u.isRebuild ? 'A rebuild of' : 'Mai An'} ${u.offerLabel} '
+                '(${formatBytes(u.offerSize)}${u.offerIsDebug ? ', debug build' : ''}) '
+                'is ready on your Mac. $mine${_costText(u)}',
     AppUpdateState.downloading =>
       u.progress == null
-          ? 'Downloading from the Mac…'
-          : 'Downloading from the Mac… ${(u.progress! * 100).round()}%',
+          ? 'Downloading from $from…'
+          : 'Downloading from $from… ${(u.progress! * 100).round()}%',
     AppUpdateState.verifying => 'Checking the download…',
     AppUpdateState.needsPermission =>
       'Android needs your OK to let Mai An install updates: turn on '
@@ -41,7 +53,7 @@ String appUpdateStatusText(AppUpdater u) {
 /// Away from home (a relay, mobile data): what the download moves, before
 /// it starts. The engine comes along when it has an update too.
 String _costText(AppUpdater u) {
-  final c = u.linkCost?.call();
+  final c = u.downloadCost;
   if (c == null || !c.costly) return '';
   var bytes = u.offerSize;
   if (engineAlongText(u) != null) bytes += u.engine!.offerSize;
@@ -56,12 +68,16 @@ String _engineStatusText(AppUpdater u) {
   return switch (u.state) {
     AppUpdateState.none =>
       b == null
-          ? 'No Soulseek engine from the Mac.'
-          : 'Soulseek engine ${b.label}. No update from the Mac.',
+          ? 'The Soulseek engine isn\'t installed.'
+          : 'Soulseek engine ${b.label}. No update${u.fromGithub || u.offer == null ? '' : ' from the Mac'}.',
     AppUpdateState.upToDate => 'Soulseek engine ${b?.label ?? ''}: up to date.',
     AppUpdateState.available =>
-      'Soulseek engine ${u.offerLabel} (${formatBytes(u.offerSize)}) is ready '
-          'on your Mac. $mine${_costText(u)}',
+      u.fromGithub
+          ? 'Soulseek engine from Mai An ${u.offerLabel} '
+                '(${formatBytes(u.offerSize)}), from GitHub. '
+                '$mine${_costText(u)}'
+          : 'Soulseek engine ${u.offerLabel} (${formatBytes(u.offerSize)}) '
+                'is ready on your Mac. $mine${_costText(u)}',
     AppUpdateState.downloading =>
       u.progress == null
           ? 'Downloading the engine…'
@@ -297,7 +313,11 @@ class AppUpdateDialog extends StatelessWidget {
             Expanded(
               child: Text(
                 updater.isEngine
-                    ? 'Soulseek engine from your Mac'
+                    ? updater.fromGithub
+                          ? 'Soulseek engine'
+                          : 'Soulseek engine from your Mac'
+                    : updater.fromGithub
+                    ? 'Mai An ${updater.offerLabel} is out'
                     : 'App update from your Mac',
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,

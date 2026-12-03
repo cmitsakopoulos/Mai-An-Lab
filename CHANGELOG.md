@@ -8,6 +8,34 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Updates from GitHub, no Mac needed.** Settings → Updates on the phone
+  shows the newest release from GitHub, with what's new. It checks once a
+  day (it can be turned off) and on Check now; nothing downloads until you
+  tap Update. On mobile data it says so first. When the Mac offers a build
+  too, the newer of the two is offered.
+- **A reminder after "Not now".** A card at the top of Settings says an
+  update is still waiting; tap it to update, or dismiss it for that
+  version.
+- **Install the Soulseek engine from the app.** Settings → Updates →
+  Install Soulseek engine fetches the engine of this version from GitHub.
+  Soulseek's "engine isn't installed" message has an Install button. The
+  engine then updates along with the app.
+- **The Mac Companion updates itself.** Settings → This Mac → Companion
+  updates: the version, Check now, a daily check, what's new and **Update &
+  restart**. Home shows when a new Companion is out. The page reloads into
+  the new version by itself. A developer build checks but doesn't install.
+
+### Security
+
+- **Every GitHub download is checked twice.** Its SHA-256 must match the
+  release's, and before installing, the APK must be the expected app,
+  signed with a key of the installed app, and newer than it. Downloads only
+  follow GitHub's own hosts over HTTPS. The Mac checks the zip's checksum
+  and the version of the app inside before swapping, and keeps the old app
+  if the swap fails.
+
 ## [4.2.0] - 2026-12-03
 
 _One search box, VPN-gated Qobuz and Deezer from the Mac, fewer pages,

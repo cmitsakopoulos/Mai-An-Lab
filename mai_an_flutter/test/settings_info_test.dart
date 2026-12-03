@@ -11,9 +11,8 @@ Future<void> _pump(WidgetTester t, Widget child) => t.pumpWidget(
   ),
 );
 
-Finder _info(String title) => find.byWidgetPredicate(
-  (w) => w is SettingsInfoButton && w.title == title,
-);
+Finder _info(String title) =>
+    find.byWidgetPredicate((w) => w is SettingsInfoButton && w.title == title);
 
 void main() {
   testWidgets('section ⓘ opens a sheet with each paragraph', (t) async {

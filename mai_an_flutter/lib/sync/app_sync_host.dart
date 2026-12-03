@@ -132,7 +132,9 @@ class AppSyncHost implements SyncHost {
       postAlert(
         'app_update',
         '$what update ready',
-        'Your Mac has a new build. Tap to install it.',
+        updater.fromGithub
+            ? 'Version ${updater.offerLabel} is out. Tap to install it.'
+            : 'Your Mac has a new build. Tap to install it.',
         navigateTo: 'sync:update',
         action: ('Install', 'sync:update'),
         icon: 'sync',

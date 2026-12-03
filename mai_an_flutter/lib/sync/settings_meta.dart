@@ -285,6 +285,11 @@ const kSettingMeta = <String, SettingMeta>{
     keywords: ['search', 'landing', 'stats', 'statistics'],
     def: true,
   ),
+  'general.check_updates': SettingMeta(
+    'system',
+    keywords: ['update', 'updates', 'github', 'version', 'release', 'new'],
+    def: true,
+  ),
   'general.auto_enrich_metadata': SettingMeta(
     'discovery',
     keywords: ['metadata', 'artist', 'enrich', 'tags', 'bio'],

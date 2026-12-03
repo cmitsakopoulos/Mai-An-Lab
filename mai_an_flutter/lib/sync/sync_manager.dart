@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/progress_notify.dart';
 import 'app_update.dart';
+import 'update_check.dart';
 import 'companion_client.dart';
 import 'companion_library.dart';
 import 'problem_reports.dart';
@@ -472,6 +473,10 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Updates of this app from the Mac; null where there are none (desktop,
   /// most tests). Hears every ping's offer.
   AppUpdater? updater;
+
+  /// GitHub's releases for [updater] (Android): the daily check, Check
+  /// now, and the engine's first install.
+  UpdateChecker? updateChecker;
 
   /// The Soulseek engine's updates (the ping's `engine_update`), which
   /// [updater] installs together with the app's.

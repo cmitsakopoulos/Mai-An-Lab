@@ -17,6 +17,8 @@ import 'groups.dart';
 import 'settings_kit.dart';
 import 'settings_search.dart';
 import 'sync_hub.dart';
+import 'updates_page.dart';
+import '../sync/app_update.dart' show AppUpdater;
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
 import '../ui/toast.dart';
@@ -148,6 +150,7 @@ class SettingsScreenState extends State<SettingsScreen> {
                     onOpenRow: openRow,
                     hasSync: widget.deps.sync != null,
                     hasWorkbench: widget.deps.workbench != null,
+                    updater: widget.deps.sync?.updateChecker?.app,
                     highlight: widget.highlight,
                   )
                 : KeyedSubtree(key: ValueKey(page), child: _subpage(page!)),
@@ -181,6 +184,10 @@ class SettingsScreenState extends State<SettingsScreen> {
       SettingsPage.permissions => const PermissionsGroup(),
       SettingsPage.database => DatabaseGroup(deps: d),
       SettingsPage.advanced => AdvancedGroup(deps: d),
+      SettingsPage.updates => switch (d.sync?.updateChecker) {
+        final c? => UpdatesGroup(checker: c, config: d.config),
+        null => const Center(child: Dim('Updates install on Android.')),
+      },
       SettingsPage.about => const AboutGroup(),
     };
     return SettingsTarget(
@@ -356,7 +363,11 @@ class _Hub extends StatelessWidget {
     required this.hasSync,
     this.hasWorkbench = false,
     this.highlight,
+    this.updater,
   });
+
+  /// This app's updates (Android): the Updates page and the reminder card.
+  final AppUpdater? updater;
 
   final TextEditingController search;
   final ValueChanged<SettingsPage> onOpen;
@@ -386,13 +397,15 @@ class _Hub extends StatelessWidget {
       SettingsPage.permissions => palette.success,
       SettingsPage.database => palette.danger,
       SettingsPage.advanced => const Color(0xFF8E8E93),
+      SettingsPage.updates => palette.decor(const Color(0xFF30D158)),
       SettingsPage.about => const Color(0xFF636366),
     };
   }
 
   bool _has(SettingsPage p) =>
       (hasSync || p != SettingsPage.companion) &&
-      (hasWorkbench || p != SettingsPage.metadata);
+      (hasWorkbench || p != SettingsPage.metadata) &&
+      (updater != null || p != SettingsPage.updates);
 
   Widget _group(
     BuildContext context,
@@ -424,7 +437,7 @@ class _Hub extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: search,
+    listenable: Listenable.merge([search, ?updater]),
     builder: (context, _) => _build(context),
   );
 
@@ -433,6 +446,16 @@ class _Hub extends StatelessWidget {
     final hPad = Tokens.pagePad(context);
     final children = <Widget>[];
     if (query.isEmpty) {
+      // "Not now" on an update: a reminder until it's installed or waved
+      // away.
+      if (updater case final u? when u.deferred) {
+        children.add(
+          UpdateReminderCard(
+            updater: u,
+            onOpen: () => onOpen(SettingsPage.updates),
+          ),
+        );
+      }
       children.addAll([
         _group(context, 'Look & Feel', [
           _entry(SettingsPage.appearance),
@@ -452,6 +475,7 @@ class _Hub extends StatelessWidget {
           _entry(SettingsPage.permissions),
           _entry(SettingsPage.database),
           _entry(SettingsPage.advanced),
+          if (updater != null) _entry(SettingsPage.updates),
           _entry(SettingsPage.about),
         ]),
       ]);

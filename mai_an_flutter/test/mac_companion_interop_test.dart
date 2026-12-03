@@ -170,6 +170,8 @@ class _Platform implements AppUpdatePlatform {
   @override
   Future<AppBuild?> packageInfo(String package) async => null;
   @override
+  Future<AppBuild?> archiveInfo(String path) async => null;
+  @override
   Future<String> sha256Of(String path) async =>
       '${await sha256.bind(File(path).openRead()).first}';
   @override
