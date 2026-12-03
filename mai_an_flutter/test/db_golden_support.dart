@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show Catalogue;
 import 'package:sqlite3/sqlite3.dart';
 
 Map<String, dynamic> loadDbGolden() =>
@@ -43,6 +44,8 @@ String _collapse(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
 /// triggers and index, outside the schema Python makes.
 bool _companionLog(String name) =>
     name == 'playlist_rules' ||
+    // The 4.0 catalogue (mai_an_core), beside the 3.x tables.
+    Catalogue.tables.contains(name) ||
     name.startsWith('companion_') ||
     name.startsWith('trg_cc_') ||
     name.startsWith('idx_cc_');
@@ -76,7 +79,8 @@ Map<String, Object?> dumpDb(Database db) {
     // before the tracks' one.
     final sql = name == 'sqlite_sequence'
         ? 'SELECT ROW_NUMBER() OVER (ORDER BY rowid), * FROM sqlite_sequence '
-              "WHERE name NOT LIKE 'companion\\_%' ESCAPE '\\' ORDER BY 1"
+              "WHERE name NOT LIKE 'companion\\_%' ESCAPE '\\' "
+              "AND name NOT IN ('${Catalogue.tables.join("', '")}') ORDER BY 1"
         : 'SELECT ${fts ? '' : 'rowid, '}* FROM "$name" ORDER BY 1';
     tables[name] = {
       'columns': ['rowid', ...cols],

@@ -3,6 +3,8 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
+import 'package:mai_an_core/catalogue.dart' show fileFactsOf, songTagsOf;
+
 import '../data/library_repository.dart';
 import 'storage_paths.dart';
 import 'tinytag.dart';
@@ -106,6 +108,8 @@ List<ScannedTrack> readTagsBatch(List<(String, double)> batch) {
           addedDate: mtime,
           bitrate: _truthy(tag.bitrate) ? tag.bitrate! : 0,
           trackNum: tag.track,
+          songTags: songTagsOf(tag),
+          facts: fileFactsOf(tag, codec: formatOf(path), mtime: mtime),
         ),
       );
     } catch (e) {
@@ -180,6 +184,7 @@ class LibraryScanner {
     final total = toProcess.length;
     if (total == 0) {
       await repo.pruneOrphans();
+      await _readImports();
       return 0;
     }
 
@@ -209,7 +214,43 @@ class LibraryScanner {
     }
     await repo.checkpoint();
     await repo.pruneOrphans();
+    await _readImports();
     return processed;
+  }
+
+  /// Files the 4.0 catalogue imported from the 3.x tables hold guesses
+  /// (one artist per track, no composer or disc) until their tags are read
+  /// once. The first scan after the update reads them all, in the
+  /// background like any scan; later scans find none.
+  Future<void> _readImports() async {
+    var left = await repo.catalogueUnreadImportCount();
+    if (left == 0) return;
+    final total = left;
+    List<String>? last;
+    while (!_stop) {
+      final paths = await repo.catalogueUnreadImports(readChunkSize * 4);
+      // Done, or a write that keeps failing (logged): don't spin.
+      if (paths.isEmpty || listEquals(paths, last)) break;
+      last = paths;
+      final batch = [for (final p in paths) (p, _mtimeOf(p) ?? 0.0)];
+      final read = await Isolate.run(() => readTagsBatch(batch));
+      await repo.catalogueReadImports(paths, read);
+      left = (left - paths.length).clamp(0, total);
+      onProgress?.call(
+        (total - left) / total * 100,
+        'Reading tags for the 4.0 library: ${total - left}/$total',
+      );
+    }
+  }
+}
+
+double? _mtimeOf(String path) {
+  try {
+    final st = FileStat.statSync(path);
+    if (st.type == FileSystemEntityType.notFound) return null;
+    return st.modified.microsecondsSinceEpoch / 1e6;
+  } on FileSystemException {
+    return null;
   }
 }
 

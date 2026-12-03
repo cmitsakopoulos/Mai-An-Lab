@@ -460,8 +460,10 @@ class RemoteMetadataService {
         );
 
         try {
+          var wrote = false;
           if (File(path).existsSync() && containerForPath(path) != null) {
             await _writeTag(path, trackMeta, coverPath);
+            wrote = true;
           }
           double? mtime;
           try {
@@ -486,6 +488,19 @@ class RemoteMetadataService {
               addedDate: mtime,
               updateAlbumYear: setMap.containsKey('year'),
               updateAlbumGenre: setMap.containsKey('genre'),
+              // What was written into the file, as the song holds it.
+              songChanges: {
+                'title': title,
+                'artist': trackMeta.artist,
+                'album_artist': trackMeta.album.artist,
+                'album': trackMeta.album.album,
+                'year': year,
+                'genre': genre,
+                'track_no': trackNum,
+                'disc_no': discNum,
+              },
+              author: 'mac',
+              fileWritten: wrote,
             ),
           );
           applied.add(path);

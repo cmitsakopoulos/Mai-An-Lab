@@ -11,6 +11,7 @@ import '../player/dsp.dart';
 import '../stations/station.dart';
 import 'assistant_queries.dart';
 import 'browse_queries.dart';
+import 'catalogue_sync.dart';
 import 'companion_log.dart';
 import '../sync/companion_client.dart' show FeatureRow;
 import 'feature_store.dart';
@@ -121,6 +122,7 @@ class LibraryRepository {
         await db.run(recountPlays);
         await db.run(installPlaylistRules);
         await db.run(installCompanionLog);
+        await db.run((d) => openCatalogueJob(d, path));
       } catch (_) {
         await db.close();
         rethrow;
@@ -153,6 +155,17 @@ class LibraryRepository {
     Map<String, String> aliases,
   ) => _write(updateTracksMetadataJob(patches, aliases));
   Future<void> beginBulkImport() => _write(beginBulkImportJob);
+
+  // The 4.0 catalogue's first read of files imported from 3.x
+  // (catalogue_sync.dart).
+  Future<int> catalogueUnreadImportCount() =>
+      _db.run((db) => catalogueUnreadCountJob(db));
+  Future<List<String>> catalogueUnreadImports(int limit) =>
+      _db.run((db) => catalogueUnreadJob(db, limit));
+  Future<void> catalogueReadImports(
+    List<String> paths,
+    List<ScannedTrack> read,
+  ) => _write((db) => catalogueReadImportsJob(db, paths, read));
   Future<void> endBulkImport() => _write(endBulkImportJob);
   Future<void> pruneOrphans() => _write(pruneOrphansJob);
   Future<void> checkpoint() => _write(checkpointJob);

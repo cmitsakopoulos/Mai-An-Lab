@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:mai_an_core/catalogue.dart';
 import 'package:mai_an_core/metadata_objects.dart';
 import 'package:mai_an_core/tagger.dart';
 import 'package:mai_an_core/tinytag.dart';
@@ -42,6 +43,18 @@ void main() {
       expect(after.album, 'Homogenic');
       expect(after.track, 2);
       expect(after.duration, closeTo(before.duration!, 0.05));
+      // As the catalogue sees it.
+      final tags = songTagsOf(after);
+      expect(tags, containsPair('title', 'Jóga'));
+      expect(tags, containsPair('album_artist', 'Björk'));
+      expect(tags, containsPair('track_no', 2));
+      expect(
+        tags.values.whereType<String>().where((v) => v.trim().isEmpty),
+        isEmpty,
+      );
+      final facts = fileFactsOf(after, codec: 'x');
+      expect(facts.size, f.lengthSync());
+      expect(facts.duration, after.duration);
     });
   }
 }

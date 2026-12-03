@@ -1,0 +1,201 @@
+// The 4.0 catalogue riding on the phone's library: the upgrade from 3.x,
+// the scanner, the first read of imported files, deletes and Mac edits.
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/data/library_schema.dart';
+import 'package:mai_an_lab/scan/library_scanner.dart';
+import 'package:mai_an_lab/sources/metadata_objects.dart';
+import 'package:mai_an_lab/sources/tagger.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+void main() {
+  late Directory dir;
+  late String root, dbPath;
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('catalogue_sync');
+    root = '${dir.path}/Music';
+    Directory(root).createSync();
+    dbPath = '${dir.path}/library.db';
+  });
+  tearDown(() => dir.deleteSync(recursive: true));
+
+  /// A real FLAC at [name] with a track artist and an album artist apart.
+  Future<String> flac(String name, {required String title}) async {
+    final p = '$root/$name';
+    File('../mai_an_core/test/fixtures/tagged.flac').copySync(p);
+    await tagFile(
+      p,
+      TrackMetadata(
+        id: p,
+        title: title,
+        artist: 'Björk feat. Thom Yorke',
+        album: const AlbumMetadata(
+          id: 'a',
+          album: 'Selmasongs',
+          artist: 'Björk',
+          year: '2000',
+          tracktotal: 7,
+          disctotal: 1,
+          genres: ['Soundtrack'],
+        ),
+        tracknumber: 3,
+        discnumber: 1,
+        composer: 'Björk',
+      ),
+    );
+    return p;
+  }
+
+  List<Map<String, Object?>> rows(String sql, [List<Object?> args = const []]) {
+    final db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+    try {
+      return [for (final r in db.select(sql, args)) {...r}];
+    } finally {
+      db.close();
+    }
+  }
+
+  Future<LibraryRepository> open() =>
+      LibraryRepository.open(dbPath, writable: true);
+
+  Future<void> scan(LibraryRepository repo) =>
+      LibraryScanner(targetFolder: root, repo: repo).run();
+
+  test('a scan makes songs with every tag, a delete drops the file', () async {
+    final p = await flac('03.flac', title: "I've Seen It All");
+    final repo = await open();
+    await scan(repo);
+    final s = rows(
+      'SELECT s.*, f.codec, f.size, f.written_rev, f.origin FROM songs s '
+      'JOIN files f ON f.song_id = s.id WHERE f.path = ?',
+      [p],
+    ).single;
+    expect(s['title'], "I've Seen It All");
+    expect(s['artist'], 'Björk feat. Thom Yorke');
+    expect(s['album_artist'], 'Björk');
+    expect(s['composer'], 'Björk');
+    expect(s['disc_no'], 1);
+    expect(s['codec'], 'FLAC');
+    expect(s['size'], File(p).lengthSync());
+    expect(s['written_rev'], 1);
+    expect(s['origin'], isNull);
+    // The 3.x table still folds the artists, as before.
+    final t = await repo.debugSelect(
+      'SELECT ar.name FROM tracks t JOIN albums al ON al.id = t.album_id '
+      'JOIN artists ar ON ar.id = al.artist_id',
+    );
+    expect(t.single.single, 'Björk');
+
+    File(p).deleteSync();
+    await scan(repo);
+    await repo.close();
+    expect(rows('SELECT * FROM files'), isEmpty);
+    expect(rows('SELECT * FROM songs'), hasLength(1));
+    expect(rows('SELECT kind, name FROM locations').single, {
+      'kind': 'phone',
+      'name': 'This phone',
+    });
+  });
+
+  test('a 3.x library is imported at start, backed up, then read once', () async {
+    final p = await flac('03.flac', title: 'Scatterheart');
+    final mtime = File(p).lastModifiedSync().microsecondsSinceEpoch / 1e6;
+    // A 3.x database: the old tables only, as the 3.x app left them.
+    final old = sqlite3.open(dbPath);
+    migrateLibrary(old);
+    old.execute("INSERT INTO artists (id, name) VALUES (1, 'Björk')");
+    old.execute(
+      "INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'Selmasongs')",
+    );
+    old.execute(
+      'INSERT INTO tracks (album_id, title, track_num, duration, path, format, '
+      "added_date) VALUES (1, 'Scatterheart', 3, 1.0, ?, 'FLAC', ?)",
+      [p, mtime],
+    );
+    old.execute(
+      "INSERT INTO playback_history VALUES (?, 100, 'completed', NULL, 60)",
+      [p],
+    );
+    old.close();
+
+    final repo = await open();
+    // Imported: guesses from the old tables, not yet read.
+    var s = rows(
+      'SELECT s.artist, s.album_artist, f.origin FROM songs s '
+      'JOIN files f ON f.song_id = s.id',
+    ).single;
+    expect(s, {'artist': 'Björk', 'album_artist': null, 'origin': '3x'});
+    expect(rows('SELECT seconds FROM plays').single['seconds'], 60);
+    expect(File('$dbPath.before-4.0').existsSync(), isTrue);
+
+    // Nothing changed on disk, so the scan reads no file for the old
+    // tables, but it reads the imported ones once.
+    await scan(repo);
+    s = rows(
+      'SELECT s.artist, s.album_artist, s.composer, s.meta_rev, f.origin '
+      'FROM songs s JOIN files f ON f.song_id = s.id',
+    ).single;
+    expect(s, {
+      'artist': 'Björk feat. Thom Yorke',
+      'album_artist': 'Björk',
+      'composer': 'Björk',
+      'meta_rev': 1,
+      'origin': null,
+    });
+    await repo.close();
+
+    // A second start imports nothing more and doesn't back up again.
+    File('$dbPath.before-4.0').deleteSync();
+    final again = await open();
+    await again.close();
+    expect(File('$dbPath.before-4.0').existsSync(), isFalse);
+    expect(rows('SELECT * FROM songs'), hasLength(1));
+    expect(rows('SELECT * FROM plays'), hasLength(1));
+  });
+
+  test('an edit from the Mac lands on the song, the file stays current', () async {
+    final p = await flac('03.flac', title: 'New World');
+    final repo = await open();
+    await scan(repo);
+    await repo.updateTracksMetadata([
+      TrackMetadataPatch(
+        path: p,
+        title: 'New World (Reprise)',
+        artist: 'Björk',
+        album: 'Selmasongs',
+        songChanges: const {'title': 'New World (Reprise)', 'genre': 'Score'},
+        author: 'mac',
+      ),
+    ], const {});
+    await repo.close();
+    final s = rows('SELECT * FROM songs').single;
+    expect(s['title'], 'New World (Reprise)');
+    expect(s['genre'], 'Score');
+    expect(s['meta_rev'], 2);
+    expect(rows('SELECT written_rev FROM files').single['written_rev'], 2);
+    final h = rows('SELECT author, field FROM song_revisions ORDER BY field');
+    expect(h, [
+      {'author': 'mac', 'field': 'genre'},
+      {'author': 'mac', 'field': 'title'},
+    ]);
+  });
+
+  test('clearing the library index keeps songs and plays', () async {
+    await flac('03.flac', title: 'Cvalda');
+    final repo = await open();
+    await scan(repo);
+    await repo.clearLibraryIndex();
+    expect(await repo.debugSelect('SELECT * FROM files'), isEmpty);
+    expect(await repo.debugSelect('SELECT * FROM songs'), hasLength(1));
+    // A rescan reattaches the file to its song.
+    await scan(repo);
+    expect(await repo.debugSelect('SELECT * FROM songs'), hasLength(1));
+    expect(await repo.debugSelect('SELECT * FROM files'), hasLength(1));
+    await repo.wipeDatabase();
+    expect(await repo.debugSelect('SELECT * FROM songs'), isEmpty);
+    await repo.close();
+  });
+}

@@ -3,3 +3,4 @@
 library;
 
 export 'src/catalogue.dart';
+export 'src/scan_tags.dart';

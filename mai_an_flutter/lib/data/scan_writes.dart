@@ -1,6 +1,8 @@
+import 'package:mai_an_core/catalogue.dart' show FileFacts;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/py_text.dart';
+import 'catalogue_sync.dart';
 
 /// One file as the scanner read it: `LibraryScanner._read_tags_batch`'s
 /// dict. Sent between isolates, so plain fields only.
@@ -17,6 +19,8 @@ class ScannedTrack {
     this.duration = 0.0,
     this.bitrate = 0,
     this.trackNum,
+    this.songTags = const {},
+    this.facts,
   });
 
   final String title;
@@ -33,6 +37,14 @@ class ScannedTrack {
   /// INTEGER affinity stores a whole float as an integer, as from Python.
   final num bitrate;
   final int? trackNum;
+
+  /// Every tag as the 4.0 catalogue sees it (`songTagsOf`): the track
+  /// artist and album artist apart, composer, disc, ISRC. The fields above
+  /// fold them the way the 3.x tables do.
+  final Map<String, Object?> songTags;
+
+  /// The file's technical facts, for the catalogue.
+  final FileFacts? facts;
 }
 
 /// A single track metadata update applied in-place (preserving `tracks.id` and
@@ -49,6 +61,9 @@ class TrackMetadataPatch {
     this.addedDate,
     this.updateAlbumYear = false,
     this.updateAlbumGenre = false,
+    this.songChanges,
+    this.author = 'phone',
+    this.fileWritten = true,
   });
 
   final String path;
@@ -61,6 +76,17 @@ class TrackMetadataPatch {
   final double? addedDate;
   final bool updateAlbumYear;
   final bool updateAlbumGenre;
+
+  /// The catalogue fields written into the file (song field → value), so
+  /// the edit lands on the song too; null leaves the catalogue alone.
+  final Map<String, Object?>? songChanges;
+
+  /// Who made the edit, for the song's history (`phone`, `mac`, …).
+  final String author;
+
+  /// The tags were written into the file (false: a format the tagger can't
+  /// write, so the file stays behind the song).
+  final bool fileWritten;
 }
 
 /// Read full metadata rows for [paths] from `tracks` joined with `albums` and
@@ -76,8 +102,7 @@ Map<String, Map<String, Object?>> Function(Database) trackMetadataByPathsJob(
       i + 400 > paths.length ? paths.length : i + 400,
     );
     final ph = List.filled(chunk.length, '?').join(',');
-    final rows = db.select(
-      '''
+    final rows = db.select('''
       SELECT t.path, t.title, t.track_num, t.duration, t.format,
              t.added_date, t.bitrate, t.artist_tag,
              al.title AS album, al.year AS year, al.genre AS genre,
@@ -86,9 +111,7 @@ Map<String, Map<String, Object?>> Function(Database) trackMetadataByPathsJob(
       JOIN albums al ON al.id = t.album_id
       JOIN artists ar ON ar.id = al.artist_id
       WHERE t.path IN ($ph)
-      ''',
-      chunk,
-    );
+      ''', chunk);
     for (final r in rows) {
       final p = r['path'] as String;
       out[p] = {
@@ -170,6 +193,7 @@ void Function(Database) updateTracksMetadataJob(
       }
       db.execute('DELETE FROM albums WHERE track_count <= 0');
       db.execute('DELETE FROM artists WHERE album_count <= 0');
+      catalogueEdited(db, patches);
     });
   } finally {
     insertArtist.close();
@@ -220,6 +244,7 @@ void Function(Database) deleteTracksByPathsJob(List<String> paths) => (db) {
     }
     db.execute('DELETE FROM albums  WHERE track_count <= 0');
     db.execute('DELETE FROM artists WHERE album_count <= 0');
+    catalogueRemoved(db, paths);
   });
 };
 
@@ -336,6 +361,7 @@ void Function(Database) insertTracksBatchJob(
           _artistTag(t.artist, aliases),
         ]);
       }
+      catalogueScanned(db, tracks);
     });
   } finally {
     insertArtist.close();

@@ -32,6 +32,18 @@ class Catalogue {
   final Database db;
   final Random _rand;
 
+  /// The catalogue's tables (their indexes are on these).
+  static const tables = {
+    'catalogue_meta',
+    'locations',
+    'songs',
+    'files',
+    'song_revisions',
+    'proposals',
+    'match_review',
+    'plays',
+  };
+
   /// Catalogue schema version, in `catalogue_meta`.
   static const schemaVersion = 1;
 
@@ -265,6 +277,56 @@ class Catalogue {
       [uid, kind, name, root, volume, first ? 1 : 0, now()],
     );
     return db.lastInsertRowId;
+  }
+
+  /// This database's own location (the phone, or the Mac's library): its
+  /// uid is made once and kept in `catalogue_meta`.
+  int selfLocation({required String kind, required String name}) {
+    final r = db.select(
+      "SELECT value FROM catalogue_meta WHERE key = 'self_location'",
+    );
+    final uid = r.isEmpty ? newUid() : r.first['value'] as String;
+    if (r.isEmpty) {
+      db.execute(
+        "INSERT INTO catalogue_meta (key, value) VALUES ('self_location', ?)",
+        [uid],
+      );
+    }
+    return ensureLocation(uid: uid, kind: kind, name: name);
+  }
+
+  /// Paths at [locationId] imported from 3.x whose tags haven't been read.
+  List<String> unreadImports(int locationId, {int limit = 500}) => [
+    for (final r in db.select(
+      "SELECT path FROM files WHERE location_id = ? AND origin = '3x' "
+      'ORDER BY id LIMIT ?',
+      [locationId, limit],
+    ))
+      r['path'] as String,
+  ];
+
+  /// The file at [locationId]/[path], or null.
+  ({int fileId, int songId, int writtenRev})? fileAt(
+    int locationId,
+    String path,
+  ) {
+    final r = db.select(
+      'SELECT id, song_id, written_rev FROM files '
+      'WHERE location_id = ? AND path = ?',
+      [locationId, path],
+    );
+    if (r.isEmpty) return null;
+    return (
+      fileId: r.first['id'] as int,
+      songId: r.first['song_id'] as int,
+      writtenRev: r.first['written_rev'] as int,
+    );
+  }
+
+  /// Removes the file at [locationId]/[path], if there is one.
+  void removePath(int locationId, String path) {
+    final f = fileAt(locationId, path);
+    if (f != null) removeFile(f.fileId);
   }
 
   List<Map<String, Object?>> locations() => [
