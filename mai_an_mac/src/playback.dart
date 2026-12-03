@@ -74,7 +74,13 @@ class MacPlayback {
     };
   }
 
-  static bool _isLossless(Map<String, Object?> f) =>
+  /// Best first: lossless, then bitrate, then sample rate.
+  static int qualityRank(Map<String, Object?> r) =>
+      (isLossless(r) ? 1 << 30 : 0) +
+      ((r['bitrate'] as int? ?? 0) << 8) +
+      ((r['sample_rate'] as int? ?? 0) >> 10);
+
+  static bool isLossless(Map<String, Object?> f) =>
       _lossless.contains('${f['codec'] ?? ''}'.toUpperCase()) ||
       formatOf(f) == 'alac';
 
@@ -107,11 +113,7 @@ class MacPlayback {
       (r) =>
           File(pathAt(r['root'] as String, r['path'] as String)).existsSync(),
     );
-    int rank(Map<String, Object?> r) =>
-        (_isLossless(r) ? 1 << 30 : 0) +
-        ((r['bitrate'] as int? ?? 0) << 8) +
-        ((r['sample_rate'] as int? ?? 0) >> 10);
-    rows.sort((a, b) => rank(b).compareTo(rank(a)));
+    rows.sort((a, b) => qualityRank(b).compareTo(qualityRank(a)));
     return rows;
   }
 
@@ -142,7 +144,7 @@ class MacPlayback {
           'file': f['id'],
           'location': f['location'],
           'format': fmt,
-          'lossless': _isLossless(f),
+          'lossless': isLossless(f),
           'dur': f['duration'] ?? item['dur'],
           'url': '/api/play/file?id=${f['id']}${direct ? '' : '&as=flac'}',
           if (!direct && ffmpeg == null)

@@ -149,7 +149,7 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Library: the phone's catalogue, browsed and acted on ── -->
   <section class="page" data-page="library" hidden>
-    <div class="page-head"><div><h1>Library</h1><p id="libSub">The phone's tracks, copied to this Mac.</p></div>
+    <div class="page-head"><div><h1>Library</h1><p id="libSub">Your songs, on the phone and on this Mac.</p></div>
       <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="recent">Recently played</button><button data-v="top">Most played</button></div></div></div>
     <div id="libEmpty"></div>
     <div id="libMain">
@@ -158,6 +158,7 @@ const uiHtml = r'''<!doctype html>
         <button class="pill" id="libArtist" aria-haspopup="listbox"></button>
         <button class="pill" id="libAlbum" aria-haspopup="listbox"></button>
         <button class="pill" id="libGenre" aria-haspopup="listbox"></button>
+        <button class="pill" id="libWhere" aria-haspopup="listbox"></button>
         <div class="seg" id="libRange" hidden aria-label="Most played range">
           <button data-d="7">7d</button>
           <button data-d="30" class="on">30d</button>

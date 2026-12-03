@@ -1,3 +1,4 @@
+import 'library_where.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -133,6 +134,10 @@ class UiServer {
                   genre: named('genre'),
                   offset: int.tryParse(q['offset'] ?? '') ?? 0,
                   limit: (int.tryParse(q['limit'] ?? '') ?? 200).clamp(1, 1000),
+                  where: server.where,
+                  filter: LibraryWhere.filters.contains(q['where'])
+                      ? q['where']
+                      : null,
                 ),
               ),
             );

@@ -557,11 +557,24 @@ export function playFromItem(paths, i, what) {
   };
 }
 
+const macOnly = p => typeof p === 'string' && p.startsWith('song:');
+
 export async function playPaths(paths, start, what) {
   if (!isMac() && !phoneCan('play_paths') && chosenOutput() === 'phone') {
     // The phone was chosen but can't take them: this Mac can.
     setOutput('mac');
     toast((queueWhyPhone() || 'The phone can\'t play from here.') + ' Playing on this Mac.');
+  }
+  // Songs only this Mac holds (`song:<id>`) can't play on the phone yet.
+  if (!isMac() && paths.some(macOnly)) {
+    if (macOnly(paths[start])) {
+      setOutput('mac');
+      toast('That song is only on this Mac, so it plays here.');
+    } else {
+      const keep = paths.filter(p => !macOnly(p));
+      start = keep.indexOf(paths[start]);
+      paths = keep;
+    }
   }
   if (isMac()) { await macPlay(paths, start, what); return; }
   if (!canDo('play_paths')) { toast(queueWhy() || 'Update Mai An on the phone to play from this Mac'); return; }
@@ -574,6 +587,10 @@ export async function playPaths(paths, start, what) {
 
 export async function enqueue(op, paths, what) {
   if (isMac()) return macEnqueue(op, paths, what);
+  if (paths.some(macOnly)) {
+    paths = paths.filter(p => !macOnly(p));
+    if (!paths.length) { toast('Only on this Mac: choose This Mac to play it'); return; }
+  }
   const cut = paths.slice(0, 500);
   const r = await post('/api/now/cmd', {op, paths: cut});
   if (!r._ok) return;

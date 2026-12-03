@@ -505,6 +505,11 @@ button.pill .clr svg{width:12px;height:12px}
 .tracks.lib td{padding:6px 8px}
 .tracks.lib td.n{text-align:right;color:var(--mute)}
 .tracks.lib td.w{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tracks.lib th.wh{width:172px} .tracks.lib td.wh{white-space:nowrap;overflow:hidden}
+.where{display:inline-flex;align-items:center;gap:4px;max-width:150px;font-size:11px;line-height:16px;padding:1px 6px;margin:1px 4px 1px 0;border:1px solid var(--line);border-radius:5px;color:var(--mute);vertical-align:middle}
+.where svg{width:11px;height:11px;flex:none} .where b{font-weight:600;letter-spacing:.02em;flex:none} .where.ll{color:var(--ink)} .where.off{opacity:.45;border-style:dashed}
+.where .stale{width:6px;height:6px;border-radius:50%;background:var(--warn);flex:none}
+@media (max-width:1100px){.tracks.lib th.wh{width:120px} .where{max-width:110px}}
 .tracks.lib tbody tr{cursor:default;user-select:none;-webkit-user-select:none}
 .tracks.lib tbody tr:hover td{background:var(--card2)}
 .tracks.lib tbody tr.sel td{background:var(--accent-soft)}

@@ -1,3 +1,4 @@
+import 'library_where.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -498,6 +499,12 @@ class CompanionServer {
   late final MacLocations locations = MacLocations(home, onChange: _changed);
 
   /// Playing songs on this Mac (step 2.9): which file, and serving it.
+  /// Where each song is, for the Library (2.10).
+  late final LibraryWhere where = LibraryWhere(
+    home.catalogue,
+    phoneLive: () => live.up,
+  );
+
   late final MacPlayback playback = MacPlayback(
     home,
     ffmpeg: ffmpeg,

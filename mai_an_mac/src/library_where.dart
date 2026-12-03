@@ -1,0 +1,172 @@
+import 'dart:io';
+
+import 'package:mai_an_core/catalogue.dart';
+
+import 'playback.dart';
+
+/// Where each song is (Library 4.0 step 2.10): every copy of it, on the
+/// phone and in this Mac's folders and drives, for the Library's Where
+/// column, its filters and its quality sort. Rebuilt from `catalogue.db`
+/// whenever it changed (this connection's writes or a scan's).
+class LibraryWhere {
+  LibraryWhere(this._cat, {this.phoneLive});
+  final Catalogue _cat;
+
+  /// Whether the phone is connected now (its copies show greyed when not).
+  final bool Function()? phoneLive;
+
+  String _key = '';
+  final _songOfPath = <String, int>{};
+  final _copies = <int, List<Map<String, Object?>>>{};
+  final _macOnly = <Map<String, Object?>>[];
+
+  /// Filters the Library offers.
+  static const filters = {'mac_only', 'phone_only', 'lossless', 'stale'};
+
+  void _refresh() {
+    final db = _cat.db;
+    // A drive unplugged or the phone gone changes nothing in the
+    // database, so whether each location is there now is part of the key.
+    final live = phoneLive?.call() ?? false;
+    final online = <int, bool>{
+      for (final l in db.select('SELECT id, kind, root FROM locations'))
+        l['id'] as int: l['kind'] == 'phone'
+            ? live
+            : l['root'] != null && Directory(l['root'] as String).existsSync(),
+    };
+    final key =
+        '${db.select('SELECT total_changes() AS n').first['n']}-'
+        '${db.select('PRAGMA data_version').first.values.first}-'
+        '${online.entries.where((e) => e.value).map((e) => e.key).join(',')}';
+    if (key == _key) return;
+    _key = key;
+    _songOfPath.clear();
+    _copies.clear();
+    _macOnly.clear();
+    for (final r in db.select(
+      'SELECT f.song_id, f.path, f.codec, f.bit_depth, f.bitrate, '
+      'f.sample_rate, f.added, f.duration, l.id AS lid, l.kind, l.name, l.root, '
+      // Only where tags are written: elsewhere nothing is waiting.
+      '(l.write_tags = 1 AND ${Catalogue.staleWhere}) AS stale '
+      'FROM files f JOIN locations l ON l.id = f.location_id '
+      'JOIN songs s ON s.id = f.song_id',
+    )) {
+      final kind = r['kind'] as String;
+      final sid = r['song_id'] as int;
+      if (kind == 'phone') _songOfPath[r['path'] as String] = sid;
+      final on = online[r['lid']] ?? false;
+      (_copies[sid] ??= []).add({
+        'k': kind,
+        'n': r['name'],
+        'f': r['codec'],
+        'codec': r['codec'],
+        'bit_depth': r['bit_depth'],
+        'bitrate': r['bitrate'],
+        'sample_rate': r['sample_rate'],
+        'added': r['added'],
+        'duration': r['duration'],
+        'on': on,
+        'stale': r['stale'] == 1,
+      });
+    }
+    for (final list in _copies.values) {
+      // The phone's first (it's the master), then the best.
+      list.sort((a, b) {
+        final p = (a['k'] == 'phone' ? 0 : 1) - (b['k'] == 'phone' ? 0 : 1);
+        if (p != 0) return p;
+        return MacPlayback.qualityRank(b).compareTo(MacPlayback.qualityRank(a));
+      });
+    }
+    final macOnlyIds = [
+      for (final e in _copies.entries)
+        if (!e.value.any((c) => c['k'] == 'phone')) e.key,
+    ];
+    for (var i = 0; i < macOnlyIds.length; i += 500) {
+      final ids = macOnlyIds.sublist(i, (i + 500).clamp(0, macOnlyIds.length));
+      for (final s in db.select(
+        'SELECT id, title, artist, album, genre, year, duration FROM songs '
+        'WHERE id IN (${List.filled(ids.length, '?').join(',')})',
+        ids,
+      )) {
+        final copies = _copies[s['id']]!;
+        final best = _best(copies)!;
+        _macOnly.add({
+          'p': 'song:${s['id']}',
+          't': s['title'],
+          'a': s['artist'],
+          'al': s['album'],
+          'g': s['genre'],
+          'y': s['year'],
+          'd': ((s['duration'] ?? best['duration']) as num?)?.round() ?? 0,
+          'f': best['codec'],
+          'br': best['bitrate'],
+          'ad': copies
+              .map((c) => (c['added'] as num?) ?? 0)
+              .reduce((a, b) => a < b ? a : b)
+              .round(),
+          'mac': true,
+        });
+      }
+    }
+  }
+
+  static Map<String, Object?>? _best(List<Map<String, Object?>> copies) {
+    Map<String, Object?>? best;
+    for (final c in copies) {
+      if (best == null ||
+          MacPlayback.qualityRank(c) > MacPlayback.qualityRank(best)) {
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  /// Songs with a copy here and none on the phone, as Library rows
+  /// (`p: song:<id>`, `mac: true`).
+  List<Map<String, Object?>> macOnlyRows() {
+    _refresh();
+    return _macOnly;
+  }
+
+  /// Every copy of the song behind Library row path [p].
+  List<Map<String, Object?>> copiesOf(String p) {
+    _refresh();
+    final sid = p.startsWith('song:')
+        ? int.tryParse(p.substring(5))
+        : _songOfPath[p];
+    return sid == null ? const [] : (_copies[sid] ?? const []);
+  }
+
+  /// Whether row path [p] passes [filter] (one of [filters]).
+  bool passes(String p, String filter) {
+    final cs = copiesOf(p);
+    return switch (filter) {
+      'mac_only' => p.startsWith('song:'),
+      'phone_only' =>
+        !p.startsWith('song:') && cs.every((c) => c['k'] == 'phone'),
+      'lossless' => cs.any(MacPlayback.isLossless),
+      'stale' => cs.any((c) => c['stale'] == true),
+      _ => true,
+    };
+  }
+
+  /// The best copy's rank, for sorting by quality.
+  int rank(String p) {
+    final b = _best(copiesOf(p));
+    return b == null ? -1 : MacPlayback.qualityRank(b);
+  }
+
+  /// What the Where column shows for row path [p]: `{k, n, f, ll, on,
+  /// stale}` per copy, the phone's first.
+  List<Map<String, Object?>> column(String p) => [
+    for (final c in copiesOf(p))
+      {
+        'k': c['k'],
+        'n': c['n'],
+        'f': '${c['f'] ?? ''}'.toUpperCase(),
+        'll': MacPlayback.isLossless(c),
+        'on': c['on'],
+        if (c['stale'] == true) 'stale': true,
+      },
+  ];
+}

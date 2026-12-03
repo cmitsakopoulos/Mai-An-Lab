@@ -1,3 +1,4 @@
+import 'library_where.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -1247,6 +1248,7 @@ class LibraryLink {
     'added',
     'time',
     'format',
+    'quality',
   };
 
   /// A page of the catalogue for the Library table: tracks matching
@@ -1261,10 +1263,27 @@ class LibraryLink {
     String? genre,
     int offset = 0,
     int limit = 200,
+    LibraryWhere? where,
+    String? filter,
   }) {
     Iterable<Map<String, Object?>> rows = query.trim().isEmpty
         ? catalogue.values
         : search(query, limit: 1 << 30);
+    // Songs only this Mac holds join the phone's (Library 4.0 step 2.10).
+    if (where != null && filter != 'phone_only') {
+      final words = query.toLowerCase().split(RegExp(r'\s+'))
+        ..removeWhere((w) => w.isEmpty);
+      rows = rows.followedBy(
+        where.macOnlyRows().where((t) {
+          final hay = '${t['t'] ?? ''} ${t['a'] ?? ''} ${t['al'] ?? ''}'
+              .toLowerCase();
+          return words.every(hay.contains);
+        }),
+      );
+    }
+    if (where != null && filter != null) {
+      rows = rows.where((t) => where.passes(t['p']! as String, filter));
+    }
     if (artist != null) rows = rows.where((t) => t['a'] == artist);
     if (album != null) rows = rows.where((t) => t['al'] == album);
     if (genre != null) {
@@ -1294,6 +1313,10 @@ class LibraryLink {
         'added' => ((a['ad'] as int?) ?? 0).compareTo((b['ad'] as int?) ?? 0),
         'time' => ((a['d'] as int?) ?? 0).compareTo((b['d'] as int?) ?? 0),
         'format' => byText('f', a, b),
+        'quality' when where != null =>
+          where
+              .rank(a['p']! as String)
+              .compareTo(where.rank(b['p']! as String)),
         _ => byText('a', a, b),
       };
       if (c != 0) return desc ? -c : c;
@@ -1308,7 +1331,13 @@ class LibraryLink {
     return {
       'total': list.length,
       'seconds': list.fold<int>(0, (s, t) => s + ((t['d'] as int?) ?? 0)),
-      'rows': list.sublist(from, (from + limit).clamp(from, list.length)),
+      'rows': [
+        for (final t in list.sublist(
+          from,
+          (from + limit).clamp(from, list.length),
+        ))
+          where == null ? t : {...t, 'w': where.column(t['p']! as String)},
+      ],
     };
   }
 
