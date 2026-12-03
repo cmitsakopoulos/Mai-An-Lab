@@ -83,6 +83,16 @@ Playlists, Stations, Jarvis), **Shape** (Sound, Metadata, Listening),
 - A sidebar count is a number for things waiting, `!` (red) for a problem,
   and `●` (accent) for something ready.
 
+## Settings
+
+One page for both devices. The phone's rows come from `settings.manifest`;
+each field's `group` puts it in the rail, and cards inside a group are named
+for what they hold (Qobuz, Library tabs), with a device badge on the card.
+This Mac's own cards live in `#setMacBlocks` (`ui_page.dart`) with
+`data-group`, `data-device` and `data-keywords`, and are moved into place.
+Link to a setting with `go('settings/<key>')` or a group with
+`go('settings/<group>')`; the row is unfolded, scrolled to and flashed.
+
 ## Safety
 
 Everything from the phone (names, titles, tags, file names) goes in with

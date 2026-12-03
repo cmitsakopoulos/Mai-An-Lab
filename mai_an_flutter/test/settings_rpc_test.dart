@@ -8,6 +8,7 @@ import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/sync/link_cost.dart';
 import 'package:mai_an_lab/sync/rpc.dart';
+import 'package:mai_an_lab/sync/settings_meta.dart';
 import 'package:mai_an_lab/sync/settings_rpc.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 
@@ -151,7 +152,7 @@ research_mode = "hybrid"
     expect(rpc.can['settings.set'], 1);
 
     final res = await callRpc('settings.manifest');
-    expect(res['ok'], isTrue);
+    expect(res['ok'], isTrue, reason: '$res');
     final wire = jsonEncode(res);
 
     // None of the stored secret values may ever appear in the manifest payload.
@@ -355,5 +356,41 @@ research_mode = "hybrid"
     final failed = (await callRpc('settings.ai_test'))['data'] as Map;
     expect(failed['ok'], isFalse);
     expect(failed['message'], '✗ Connection failed: 403 forbidden');
+  });
+
+  test('every manifest field has a rail group; defaults match a fresh install', () async {
+    final data = (await callRpc('settings.manifest'))['data'] as Map<String, Object?>;
+    expect(data['groups'], kSettingGroups);
+    final fields = [
+      for (final s in (data['sections'] as List).cast<Map<String, Object?>>())
+        ...(s['fields'] as List).cast<Map<String, Object?>>(),
+    ];
+    for (final f in fields) {
+      expect(kSettingGroups, contains(f['group']), reason: '${f['key']} has no rail group');
+    }
+    // Every table entry is a real field (the reachability rows only appear
+    // when the phone has Stay reachable, which this test doesn't build).
+    final keys = {for (final f in fields) f['key']};
+    final stray = kSettingMeta.keys.where((k) => !keys.contains(k)).toSet();
+    expect(stray, {'companion.reachable_timer', 'companion.reachable_battery'});
+
+    // A fresh install's values are the advertised defaults.
+    final fresh = Directory.systemTemp.createTempSync('maian_settings_fresh_');
+    final freshConfig = await ConfigController.load(
+      ConfigStore(fresh.path, template: () async => ''),
+    );
+    final freshService = RemoteSettingsService(config: freshConfig, sync: sync);
+    try {
+      final secs = freshService.manifest()['sections'] as List<Map<String, Object?>>;
+      for (final s in secs) {
+        for (final f in s['fields'] as List<Map<String, Object?>>) {
+          if (!f.containsKey('default') || !f.containsKey('value')) continue;
+          expect(f['value'], f['default'], reason: '${f['key']} default');
+        }
+      }
+    } finally {
+      freshService.dispose();
+      fresh.deleteSync(recursive: true);
+    }
   });
 }

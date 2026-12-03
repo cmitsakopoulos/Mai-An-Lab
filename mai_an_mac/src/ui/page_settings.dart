@@ -1,46 +1,300 @@
-/// Settings page module (`/js/pages/settings.js`): This Mac + manifest-driven Phone settings (B3).
+/// Settings page module (`/js/pages/settings.js`): one page for both devices,
+/// grouped by what a setting is for (Companion 3.3, step 1b).
+///
+/// The phone's rows come from `settings.manifest` (each field carries
+/// `group`, `keywords`, `default` and `advanced`; older phones are grouped by
+/// section). This Mac's own blocks live in `#setMacBlocks` and are moved into
+/// their group. `#settings/<group>` and `#settings/<key>` land on a group or
+/// a single row, highlighted.
 const uiPageSettingsJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, post, el, hhmm, sw, fill, badge, btn, empty, qrPair, viaOf, awaySince,
-  linked, SVCS, toast,
+  $, post, el, hhmm, sw, fill, badge, btn, qrPair, viaOf, awaySince,
+  linked, SVCS, toast, stateBox, hl, go,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmPrompt, renderManifestForm, openSheet} from '/js/components.js';
 
+// Rail order. The phone sends group ids; the titles live here.
+const GROUPS = [
+  ['playback', 'Playback & Sound', 'How the phone plays music.'],
+  ['library', 'Library & Files', 'Where the music lives and how the library opens.'],
+  ['downloads', 'Downloads & Sources', 'Quality, folders, and the Qobuz, Deezer and Soulseek accounts.'],
+  ['discovery', 'Discovery & Metadata', 'What Search shows first and how artist details are filled in.'],
+  ['jarvis', 'Jarvis', 'The assistant: provider, model and personality.'],
+  ['look', 'Look & feel', 'The phone app\'s glass, accent and category colours.'],
+  ['sync', 'Sync & Remote', 'Pairing, transfers, and reaching this Mac away from home.'],
+  ['mac', 'This Mac', 'Notifications, login, and what runs in the background.'],
+  ['system', 'Phone system', 'Android-only: haptics and permissions.'],
+  ['advanced', 'Advanced', 'The phone\'s config.toml.'],
+];
+const TITLE = Object.fromEntries(GROUPS.map(([id, t]) => [id, t]));
+// Phones before 3.3 send no `group`: place their rows by section.
+const SECTION_GROUP = {
+  companion: 'sync', storage: 'downloads', appearance: 'look', haptics: 'system',
+  accounts: 'downloads', assistant: 'jarvis', metadata: 'discovery', permissions: 'system',
+};
+// Within a group, rows sit in cards named for what they hold.
+const FAMILIES = [
+  [/^companion\./, 'Transfers and reachability'],
+  [/^(general\.default_quality|storage\.downloads_folder)$/, 'Downloads'],
+  [/^(storage\.library_folder|general\.startup_page|general\.library_sort)$/, 'Library'],
+  [/^appearance\.show_(playlists|genres|artists|albums|tracks)$/, 'Library tabs'],
+  [/^appearance\.(glass_opacity|pill_style|accent_color)$/, 'Colours and glass'],
+  [/^qobuz\./, 'Qobuz'], [/^deezer\./, 'Deezer'], [/^soulseek\./, 'Soulseek'],
+  [/^landing\./, 'Search landing'], [/^general\.auto_enrich/, 'Metadata'],
+  [/^assistant\.(gemini_|load_models)/, 'Gemini'], [/^assistant\.ollama_/, 'Ollama'],
+  [/^(appearance\.show_jarvis|assistant\.)/, 'Assistant'],
+  [/^haptics\./, 'Haptics'], [/^permissions\./, 'Permissions'],
+];
+const familyOf = (f, sec) => (FAMILIES.find(([re]) => re.test(f.key)) || [0, sec.title])[1];
+const groupOf = (f, sec) => f.group || (f.key === 'storage.library_folder' ? 'library' : SECTION_GROUP[sec.id]) || 'advanced';
+
 let relayUi = null;
-let tab = 'mac';
-let phoneManifest = null;
-let phoneLoading = false;
-let phoneError = null;
-let phoneFilter = '';
-let phoneLastLive = false;
+let manifest = null, loading = false, loadError = null, wasLive = false;
+let query = '', device = '', changedOnly = false, showAdvanced = false, systemOpen = false;
+let pendingSub = '', lastSub = null, drawnSig = '';
 const busyKeys = new Set();
 // Gemini models the phone listed for its saved key (Load Gemini models /
 // Test connection): the model field becomes a list to pick from.
 let geminiModels = null;
+const sections = {}; // group id → {sec, cards, link}
+
+const terms = () => query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+const matches = (hay, ts) => ts.every(t => hay.includes(t));
+const isChanged = f => 'default' in f && f.type !== 'secret' && f.type !== 'action' && f.value != null && String(f.value) !== String(f.default);
 
 export function renderSettings(s) {
-  const isPhone = tab === 'phone';
-  $('settingsMac').hidden = isPhone;
-  $('settingsPhone').hidden = !isPhone;
-  for (const b of $('settingsTabs').children) b.classList.toggle('on', b.dataset.t === tab);
-  $('settingsSub').textContent = isPhone
-    ? 'Live settings from the phone. Changes apply right away; secrets are write-only.'
-    : 'How this Mac behaves, how the phone reaches it, and what runs in the background.';
+  const can = rpcCan(s, 'settings.manifest');
+  if (can && !wasLive) { manifest = null; loadError = null; }
+  wasLive = can;
+  if (can && !manifest && !loading && !loadError) loadManifest();
+  renderMacBlocks(s);
+  if (app.sub !== lastSub) { lastSub = app.sub; pendingSub = app.sub || ''; }
+  draw();
+}
 
-  if (isPhone) {
-    renderPhoneSettings(s);
-    return;
+async function loadManifest(silent = false) {
+  if (loading) return;
+  loading = true;
+  loadError = null;
+  if (!silent) draw();
+  try {
+    manifest = await rpcCall('settings.manifest', {}, {timeoutMs: 8000});
+  } catch (e) {
+    loadError = e.message || 'Could not load settings from the phone';
+  } finally {
+    loading = false;
+    draw(true);
+  }
+}
+
+// The phone's rows and this Mac's blocks, sorted into groups, filtered.
+// Only redrawn when something it shows changed, so typing in a field isn't
+// interrupted by the state the Mac pushes every few seconds.
+function draw(force = false) {
+  if (document.body.dataset.page !== 'settings') return;
+  const S = app.S;
+  const can = !!S && rpcCan(S, 'settings.manifest');
+  const ts = terms();
+  // A deep link opens what it points into, and it stays open.
+  if (pendingSub === 'system') systemOpen = true;
+  if (pendingSub && manifest) for (const sec of manifest.sections || []) for (const f of sec.fields || []) {
+    if (f.key !== pendingSub) continue;
+    if (f.advanced) showAdvanced = true;
+    if (groupOf(f, sec) === 'system') systemOpen = true;
+  }
+  const sig = JSON.stringify([can, loading, loadError, manifest && manifest.rev, query, device, changedOnly, showAdvanced, systemOpen, pendingSub,
+    !!geminiModels, [...busyKeys], S && rpcCan(S, 'config.raw_read')]);
+  if (!force && sig === drawnSig) { resolvePending(); return; }
+  drawnSig = sig;
+
+  // The state line above the groups: loading, offline, error.
+  const name = app.live ? app.live.name : 'the phone';
+  $('setMeta').textContent = manifest && can ? name + ' · rev ' + manifest.rev : '';
+  $('setRefresh').hidden = !can;
+  fill('setState',
+    !can ? stateBox('offline', 'The phone\'s settings show when it\'s connected', app.live
+      ? app.live.name + ' needs an update to share its settings over the live link.'
+      : 'Connect the phone (or turn on Stay reachable). This Mac\'s own settings are below.') :
+    loadError ? stateBox('error', 'Could not load the phone\'s settings', loadError, btn('Try again', () => loadManifest(), 'primary', 'refresh')) :
+    !manifest ? stateBox('loading', 'Reading the phone\'s settings…', 'Fetching them over the live link.') : null);
+
+  // Phone fields by group, each group keeping the phone's section order.
+  const byGroup = {};
+  for (const sec of (manifest && can ? manifest.sections || [] : [])) {
+    for (const f0 of sec.fields || []) {
+      const f = f0.key === 'assistant.gemini_model' && geminiModels ? {...f0, type: 'enum', options: geminiModels} : f0;
+      const g = groupOf(f, sec);
+      if (device === 'mac') continue;
+      if (changedOnly && !isChanged(f)) continue;
+      if (ts.length && !matches([f.label, f.help, f.key, sec.title, TITLE[g], ...(f.keywords || [])].join(' ').toLowerCase(), ts)) continue;
+      const fam = familyOf(f, sec);
+      ((byGroup[g] = byGroup[g] || {})[fam] = byGroup[g][fam] || {title: fam, fields: []}).fields.push(f);
+    }
   }
 
+  let any = false;
+  for (const [g] of GROUPS) {
+    const {sec, cards, link} = sections[g];
+    const parts = [];
+    let rows = 0;
+    // Phone cards, one per phone section, advanced rows folded.
+    for (const {title: famTitle, fields} of Object.values(byGroup[g] || {})) {
+      const shown = showAdvanced || ts.length ? fields : fields.filter(f => !f.advanced);
+      const hidden = fields.length - shown.length;
+      const adv = fields.some(f => f.advanced);
+      rows += fields.length;
+      parts.push({order: 50, node: renderManifestForm([{
+        title: famTitle,
+        right: badge('Phone', 'dev'),
+        fields: shown,
+        footer: hidden ? el('button', {class: 'set-more', onclick: () => { showAdvanced = true; draw(); }}, 'Show ' + hidden + ' advanced') :
+          adv && showAdvanced && !ts.length ? el('button', {class: 'set-more', onclick: () => { showAdvanced = false; draw(); }}, 'Hide advanced') : null,
+      }], {
+        busyKeys, highlight: ts, rowIds: true, showReset: changedOnly,
+        onAction: (key, field) => runPhoneAction(key, field),
+        onChange: setPhone,
+      })});
+    }
+    // This Mac's blocks for the group.
+    for (const b of document.querySelectorAll('[data-block][data-group="' + g + '"]')) {
+      const ok = (!b.dataset.needs || (S && rpcCan(S, b.dataset.needs))) && !changedOnly &&
+        (!device || b.dataset.device === device) &&
+        (!ts.length || matches((b.dataset.keywords + ' ' + TITLE[g] + ' ' + b.textContent).toLowerCase(), ts));
+      if (!ok) { $('setMacBlocks').append(b); continue; }
+      const h2 = b.querySelector('.head h2');
+      if (h2) { h2.dataset.t = h2.dataset.t || h2.textContent; h2.replaceChildren(...hl(h2.dataset.t, ts)); }
+      if (!b.querySelector('.head .dev')) {
+        const head = b.querySelector('.head');
+        let right = head.querySelector('.right');
+        if (!right) head.append(right = el('div', {class: 'right'}));
+        right.prepend(badge(b.dataset.device === 'mac' ? 'Mac' : 'Phone', 'dev'));
+      }
+      parts.push({order: {sound: 10, pair: 10, general: 10, services: 20, remote: 60, unpair: 90, rawcfg: 90}[b.dataset.block] || 70, node: b});
+      rows++;
+    }
+    parts.sort((a, b) => a.order - b.order);
+    // Phone system starts folded: Android-only, rarely needed from a Mac.
+    const folded = g === 'system' && !systemOpen && !ts.length && !changedOnly;
+    if (folded && parts.length) {
+      for (const p of parts) if (p.node.dataset && p.node.dataset.block) $('setMacBlocks').append(p.node);
+      cards.replaceChildren(el('button', {class: 'ghost set-unfold', onclick: () => { systemOpen = true; draw(); }}, 'Show ' + rows + ' Android setting' + (rows === 1 ? '' : 's')));
+    } else {
+      cards.replaceChildren(...parts.map(p => p.node));
+    }
+    sec.hidden = !parts.length;
+    link.classList.toggle('dim', !parts.length);
+    link.querySelector('.count').textContent = (ts.length || changedOnly || device) && parts.length ? String(rows) : '';
+    any = any || parts.length > 0;
+  }
+  $('setNone').hidden = any || (!manifest && can);
+  // Section heads stick just under the toolbar, whatever its height.
+  const bar = $('setBar');
+  $('setGroups').style.setProperty('--set-top', bar.offsetHeight + (parseFloat(getComputedStyle(bar).top) || 0) + 'px');
+  spy();
+  resolvePending();
+}
+
+async function setPhone(key, value, field) {
+  if (!manifest) return false;
+  busyKeys.add(key);
+  try {
+    const res = await rpcCall('settings.set', {key, value, baseRev: manifest.rev}, {timeoutMs: 10000});
+    manifest.rev = res.rev;
+    updateLocalField(key, field.type === 'secret' ? {isSet: !!res.isSet} : {value: res.value});
+    toast(field.type === 'secret'
+      ? (res.isSet ? field.label + ' updated on the phone' : field.label + ' cleared on the phone')
+      : 'Saved on the phone', {tone: 'ok'});
+    return true;
+  } catch (e) {
+    if (e.code === 'conflict') {
+      toast('Settings changed on the phone, so they were read again', {tone: 'bad'});
+      await loadManifest(true);
+    } else {
+      toast(e.message || 'The phone refused that change', {tone: 'bad'});
+    }
+    return false;
+  } finally {
+    busyKeys.delete(key);
+    draw();
+  }
+}
+
+/// A manifest action the phone runs (`field.rpc`): Test connection, Load
+/// Gemini models.
+async function runPhoneAction(key, field) {
+  if (!field.rpc || busyKeys.has(key)) return;
+  busyKeys.add(key);
+  draw();
+  try {
+    const res = await rpcCall(field.rpc, {}, {timeoutMs: 45000});
+    if (res && Array.isArray(res.models) && res.models.length) geminiModels = res.models;
+    if (res && res.message) toast(res.message, {tone: res.ok === false ? 'bad' : 'ok'});
+    else if (res && res.models) toast(res.models.length + ' Gemini models available.', {tone: 'ok'});
+  } catch (e) {
+    toast(e.message || 'The phone could not do that', {tone: 'bad'});
+  } finally {
+    busyKeys.delete(key);
+    draw();
+  }
+}
+
+// `#settings/<group>` or `#settings/<key>`: scroll there and flash it, once
+// it exists (a phone row appears only after the manifest arrives).
+function resolvePending() {
+  const sub = pendingSub;
+  if (!sub) return;
+  const t = document.getElementById('sec-' + sub) || document.getElementById('set-' + sub) || document.querySelector('[data-block="' + CSS.escape(sub) + '"]');
+  if (!t) {
+    // A phone key still on its way: wait, unless there's no phone to ask.
+    if (sub.includes('.') && (loading || (!manifest && app.S && rpcCan(app.S, 'settings.manifest')))) return;
+    if (sub.includes('.') && (query || changedOnly || device)) { query = ''; changedOnly = false; device = ''; syncBar(); pendingSub = sub; draw(true); return; }
+    pendingSub = '';
+    return;
+  }
+  pendingSub = '';
+  if (t.closest('[hidden]')) return;
+  setTimeout(() => {
+    t.scrollIntoView({behavior: 'smooth', block: t.classList.contains('set-group') ? 'start' : 'center'});
+    t.classList.add('flash');
+    setTimeout(() => t.classList.remove('flash'), 1600);
+  }, 40);
+}
+
+// Scroll-spy: the rail marks the group under the toolbar.
+function spy() {
+  if (document.body.dataset.page !== 'settings') return;
+  const bar = $('setBar').getBoundingClientRect().bottom;
+  let cur = null;
+  for (const [g] of GROUPS) {
+    const sec = sections[g].sec;
+    if (sec.hidden) continue;
+    if (!cur || sec.getBoundingClientRect().top <= bar + 24) cur = g;
+  }
+  if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) {
+    const last = GROUPS.map(([g]) => g).filter(g => !sections[g].sec.hidden).pop();
+    if (last) cur = last;
+  }
+  for (const [g] of GROUPS) sections[g].link.classList.toggle('on', g === cur);
+}
+
+function syncBar() {
+  $('setQ').value = query;
+  for (const b of $('setDev').children) b.classList.toggle('on', b.dataset.d === device);
+  $('setChanged').classList.toggle('on', changedOnly);
+  $('setChanged').setAttribute('aria-pressed', String(changedOnly));
+}
+
+// ── This Mac's blocks: filled in place on every state push ──
+function renderMacBlocks(s) {
   const live = app.live;
   const box = $('svcs'); let on = 0;
   SVCS.forEach(([id, title, desc, status]) => {
     const v = !!s.services[id]; if (v) on++;
     let tile = box.querySelector('[data-svc="' + id + '"]');
     if (!tile) {
-      tile = el('label', {class: 'svc', 'data-svc': id},
+      tile = el('label', {class: 'svc', 'data-svc': id, id: 'set-mac.' + id},
         el('div', {class: 'd'}, el('div', {class: 't'}, title), el('div', {class: 'x'}, desc), el('div', {class: 's'}, el('span', {class: 'dot'}), el('span', {}))),
         el('span', {class: 'switch'}, el('input', {type: 'checkbox', onchange: e => setService(id, e.target)}), el('span', {})));
       box.append(tile);
@@ -60,7 +314,7 @@ export function renderSettings(s) {
     el('dl', {class: 'kv', style: 'margin:10px 0 14px'}, el('dt', {}, 'Address'), el('dd', {class: 'mono'}, addr), el('dt', {}, 'Phone'), el('dd', {}, live ? live.name + ' · ' + viaOf(live) : s.last_client ? s.last_client + (s.away ? ' · ' + s.away.title.toLowerCase() : ' (last seen)') : '—')),
     el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), '', 'undo')), qrPair(s));
   renderRemote(s);
-  fill('dangerCard', el('div', {class: 'opt', style: 'border-top:0;padding-top:0'},
+  if (!$('dangerCard').childElementCount) fill('dangerCard', el('div', {class: 'opt', style: 'border-top:0;padding-top:0'},
     el('div', {}, el('div', {class: 't'}, 'Unpair every phone'), el('div', {class: 'x'}, 'Each phone forgets this Mac and needs the PIN again. Transfers waiting for it are kept.')),
     btn('Unpair…', async () => {
       const ok = await confirmPrompt({
@@ -74,129 +328,6 @@ export function renderSettings(s) {
     }, 'danger')));
 }
 
-// ── Phone settings (B3, manifest-driven over RPC) ──
-function renderPhoneSettings(s) {
-  const canManifest = rpcCan(s, 'settings.manifest');
-  if (canManifest && !phoneLastLive) {
-    phoneManifest = null;
-    phoneError = null;
-  }
-  phoneLastLive = canManifest;
-
-  $('phoneSettingsBar').hidden = !canManifest;
-  if (!canManifest) {
-    const why = app.live
-      ? app.live.name + ' needs an update to expose its settings over the live link.'
-      : 'Connect the phone (or turn on Stay reachable) to view and edit its settings here.';
-    fill('phoneSettingsBody', el('div', {class: 'card'}, empty('sliders', 'Phone settings are offline', why)));
-    return;
-  }
-
-  if (!phoneManifest && !phoneLoading && !phoneError) {
-    loadPhoneManifest();
-    return;
-  }
-  drawPhoneManifest();
-}
-
-async function loadPhoneManifest(silent = false) {
-  if (phoneLoading) return;
-  phoneLoading = true;
-  phoneError = null;
-  if (!silent && !phoneManifest) {
-    fill('phoneSettingsBody', el('div', {class: 'card'}, empty('sliders', 'Loading phone settings…', 'Fetching the manifest from the phone.')));
-  }
-  try {
-    phoneManifest = await rpcCall('settings.manifest', {}, {timeoutMs: 8000});
-  } catch (e) {
-    phoneError = e.message || 'Could not load settings from the phone';
-  } finally {
-    phoneLoading = false;
-    if (tab === 'phone') drawPhoneManifest();
-  }
-}
-
-function drawPhoneManifest() {
-  if (phoneError) {
-    fill('phoneSettingsBody', el('div', {class: 'card'}, empty('alert', 'Could not load phone settings', phoneError),
-      el('div', {class: 'btns', style: 'justify-content:center;margin-top:10px'}, btn('Try again', () => loadPhoneManifest(), 'primary', 'refresh'))));
-    return;
-  }
-  if (!phoneManifest) return;
-  const q = phoneFilter.trim().toLowerCase();
-  const sections = (phoneManifest.sections || []).map(sec => {
-    if (!q) return sec;
-    const fields = (sec.fields || []).filter(f =>
-      [sec.title, f.label, f.description, f.help, f.key, f.phoneOnlyReason].filter(Boolean).join(' ').toLowerCase().includes(q));
-    return fields.length ? {...sec, fields} : null;
-  }).filter(Boolean);
-
-  $('phoneSettingsMeta').textContent = (app.live ? app.live.name + ' · ' : '') + 'rev ' + phoneManifest.rev;
-  if (!sections.length) {
-    fill('phoneSettingsBody', el('div', {class: 'card'}, empty('search', 'No phone settings match', 'Try a different filter.')));
-    return;
-  }
-
-  const shown = sections.map(sec => ({...sec, fields: (sec.fields || []).map(f =>
-    f.key === 'assistant.gemini_model' && geminiModels ? {...f, type: 'enum', options: geminiModels} : f)}));
-  fill('phoneSettingsBody', renderManifestForm(shown, {
-    busyKeys,
-    onAction: (key, field) => runPhoneAction(key, field),
-    onChange: async (key, value, field) => {
-      if (!phoneManifest) return false;
-      busyKeys.add(key);
-      try {
-        const res = await rpcCall('settings.set', {key, value, baseRev: phoneManifest.rev}, {timeoutMs: 10000});
-        phoneManifest.rev = res.rev;
-        updateLocalField(key, field.type === 'secret' ? {isSet: !!res.isSet} : {value: res.value});
-        toast(field.type === 'secret'
-          ? (res.isSet ? field.label + ' updated on phone' : field.label + ' cleared on phone')
-          : 'Saved on phone', {tone: 'ok'});
-        drawPhoneManifest();
-        return true;
-      } catch (e) {
-        if (e.code === 'conflict') {
-          toast('Settings changed on the phone — refreshed', {tone: 'bad'});
-          await loadPhoneManifest(true);
-        } else {
-          toast(e.message || 'The phone refused that change', {tone: 'bad'});
-        }
-        return false;
-      } finally {
-        busyKeys.delete(key);
-      }
-    },
-  }), rawConfigCard(q));
-}
-
-/// A manifest action the phone runs (`field.rpc`): Test connection, Load
-/// Gemini models.
-async function runPhoneAction(key, field) {
-  if (!field.rpc || busyKeys.has(key)) return;
-  busyKeys.add(key);
-  drawPhoneManifest();
-  try {
-    const res = await rpcCall(field.rpc, {}, {timeoutMs: 45000});
-    if (res && Array.isArray(res.models) && res.models.length) geminiModels = res.models;
-    if (res && res.message) toast(res.message, {tone: res.ok === false ? 'bad' : 'ok'});
-    else if (res && res.models) toast(res.models.length + ' Gemini models available.', {tone: 'ok'});
-  } catch (e) {
-    toast(e.message || 'The phone could not do that', {tone: 'bad'});
-  } finally {
-    busyKeys.delete(key);
-    drawPhoneManifest();
-  }
-}
-
-// ── Raw config.toml (Settings → Advanced on the phone) ──
-function rawConfigCard(q) {
-  if (!rpcCan(app.S, 'config.raw_read')) return null;
-  if (q && !'raw configuration config.toml advanced toml file'.includes(q)) return null;
-  return el('div', {class: 'card', style: 'margin-top:16px'},
-    el('div', {class: 'head'}, el('div', {}, el('h2', {}, 'Raw configuration'), el('div', {class: 'sub'}, 'Edits the phone\'s config.toml directly; saved exactly as typed.'))),
-    el('div', {class: 'btns'}, btn('Edit config.toml…', openRawConfig, '', 'file')));
-}
-
 async function openRawConfig() {
   const area = el('textarea', {class: 'cfg-editor', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'config.toml'});
   let original = '';
@@ -207,7 +338,7 @@ async function openRawConfig() {
       original = area.value;
       if (res.warning) toast(res.warning, {tone: 'bad'});
       else toast('Configuration saved.', {tone: 'ok'});
-      loadPhoneManifest(true);
+      loadManifest(true);
       sheet.close();
     } catch (e) {
       toast('Save failed: ' + (e.message || e), {tone: 'bad'});
@@ -238,8 +369,8 @@ async function openRawConfig() {
 }
 
 function updateLocalField(key, patch) {
-  if (!phoneManifest) return;
-  for (const sec of (phoneManifest.sections || [])) {
+  if (!manifest) return;
+  for (const sec of (manifest.sections || [])) {
     for (const f of (sec.fields || [])) {
       if (f.key === key) { Object.assign(f, patch); return; }
     }
@@ -319,18 +450,37 @@ async function setService(id, input) {
 }
 
 export function initSettings() {
+  // The rail and one section per group, built once.
+  for (const [g, title, desc] of GROUPS) {
+    const cards = el('div', {class: 'set-cards'});
+    const sec = el('section', {class: 'sec set-group', id: 'sec-' + g, hidden: true},
+      el('div', {class: 'sec-head'}, el('div', {}, el('h2', {}, title), el('p', {}, desc))), cards);
+    const link = el('a', {href: '#settings/' + g, onclick: e => {
+      e.preventDefault();
+      if (link.classList.contains('dim')) { window.scrollTo({top: 0, behavior: 'smooth'}); return; }
+      if (g === 'system') systemOpen = true;
+      lastSub = app.sub = g;
+      history.replaceState(null, '', '#settings/' + g);
+      draw();
+      sec.scrollIntoView({behavior: 'smooth', block: 'start'});
+    }}, el('span', {}, title), el('span', {class: 'count num'}));
+    sections[g] = {sec, cards, link};
+    $('setGroups').append(sec);
+    $('setRail').append(link);
+  }
   $('notify').addEventListener('change', e => post('/api/notify', {on: e.target.checked}));
   $('login').addEventListener('change', e => post('/api/login-item', {on: e.target.checked}));
-  $('settingsTabs').addEventListener('click', e => {
-    const t = e.target.dataset && e.target.dataset.t;
-    if (!t || t === tab) return;
-    tab = t;
-    if (app.S) renderSettings(app.S);
+  $('setOpenSound').addEventListener('click', () => go('audio'));
+  $('setRawCfg').addEventListener('click', openRawConfig);
+  let t = 0;
+  $('setQ').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => { query = e.target.value; draw(); }, 120); });
+  $('setDev').addEventListener('click', e => {
+    const d = e.target.dataset && e.target.dataset.d;
+    if (d == null || d === device) return;
+    device = d; syncBar(); draw();
   });
-  $('phoneSettingsQ').addEventListener('input', e => {
-    phoneFilter = e.target.value;
-    drawPhoneManifest();
-  });
-  $('phoneSettingsRefresh').addEventListener('click', () => loadPhoneManifest());
+  $('setChanged').addEventListener('click', () => { changedOnly = !changedOnly; syncBar(); draw(); });
+  $('setRefresh').addEventListener('click', () => loadManifest());
+  window.addEventListener('scroll', spy, {passive: true});
 }
 ''';

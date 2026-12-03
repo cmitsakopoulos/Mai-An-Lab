@@ -9,6 +9,7 @@ import '../ui/tokens.dart';
 import 'link_cost.dart';
 import 'reachability.dart';
 import 'rpc.dart';
+import 'settings_meta.dart';
 import 'sync_manager.dart';
 
 /// Manifest-driven phone settings exposed to the Mac Companion over RPC
@@ -493,6 +494,7 @@ class RemoteSettingsService {
               'type': 'enum',
               'label': label,
               'help': 'None turns this one off.',
+              'default': def,
               'value': _validOption(
                 config.string('haptics', '${k}_intensity', def),
                 options,
@@ -765,7 +767,8 @@ class RemoteSettingsService {
 
     return {
       'rev': _rev,
-      'sections': sections,
+      'groups': kSettingGroups,
+      'sections': attachSettingMeta(sections),
     };
   }
 

@@ -742,4 +742,33 @@ button.badge{cursor:pointer;font:inherit;font-size:11px;font-weight:650}
 .dev-stat .l svg{width:13px;height:13px}
 .dev-stat .v{font-weight:600;font-size:14px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dev .btns{margin-top:auto}
+
+/* Settings (3.3): a rail of groups beside one long page */
+.set-layout{display:grid;grid-template-columns:190px minmax(0,1fr);gap:28px;align-items:start}
+.set-rail{position:sticky;top:72px;display:flex;flex-direction:column;gap:2px;max-height:calc(100vh - 90px);overflow:auto}
+.set-rail a{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:9px;color:var(--mute);text-decoration:none;font-size:13px;font-weight:550}
+.set-rail a:hover{color:var(--ink);background:var(--card)}
+.set-rail a.on{color:var(--ink);background:var(--card2);box-shadow:inset 0 0 0 1px var(--line)}
+.set-rail a.dim{opacity:.45}
+.set-rail .count{margin-left:auto;font-size:11px;color:var(--mute)}
+.set-main{min-width:0}
+.set-main>#setState:empty{display:none}
+.set-main>#setState .state{border:1px dashed var(--line2);border-radius:var(--r);margin-bottom:8px}
+.set-group:first-child{margin-top:0}
+.set-group{scroll-margin-top:calc(var(--set-top,57px) + 8px)}
+.set-group>.sec-head{position:sticky;top:var(--set-top,57px);z-index:4;margin:0 -2px 12px;padding:8px 4px 6px;background:var(--bg)}
+.set-cards{display:flex;flex-direction:column;gap:14px}
+.set-cards .mf-root{display:contents}
+.set-cards .head .right{display:flex;gap:6px;align-items:center}
+.badge.dev{font-weight:600;color:var(--mute)}
+.mf-row{scroll-margin-top:calc(var(--set-top,57px) + 60px);border-radius:10px;transition:background .4s}
+.mf-row.flash,.card.flash{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.svc.flash{box-shadow:inset 0 0 0 2px var(--accent)}
+.set-more{display:block;margin:10px 0 0;padding:0;border:0;background:none;color:var(--mute);font-size:12.5px;font-weight:600;cursor:pointer}
+.set-more:hover{color:var(--ink)}
+.set-unfold{align-self:flex-start}
+mark{background:color-mix(in srgb,var(--accent) 35%,transparent);color:inherit;border-radius:3px;padding:0 1px}
+#setChanged.on{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+#setChanged{cursor:pointer}
+@media (max-width:980px){.set-layout{grid-template-columns:minmax(0,1fr)}.set-rail{display:none}}
 ''';

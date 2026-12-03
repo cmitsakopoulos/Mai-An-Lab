@@ -342,32 +342,52 @@ const uiHtml = r'''<!doctype html>
 
 
 
-  <!-- ── Settings ── -->
+  <!-- ── Settings: one page for both devices, grouped by what each setting is for ── -->
   <section class="page" data-page="settings" hidden>
     <div class="page-head">
-      <div><h1>Settings</h1><p id="settingsSub">How this Mac behaves, how the phone reaches it, and what runs in the background.</p></div>
-      <div class="right"><div class="seg" id="settingsTabs"><button data-t="mac" class="on">This Mac</button><button data-t="phone">Phone</button></div></div>
+      <div><h1>Settings</h1><p id="settingsSub">Both devices in one place, grouped by what a setting is for. Changes apply right away.</p></div>
     </div>
-    <div id="settingsMac">
-      <div class="grid g2">
-        <div class="card"><div class="head"><h2>General</h2></div>
-          <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Notifications</div><div class="x">When tracks arrive, a build finishes or the phone installs an update.</div></div><span class="switch"><input type="checkbox" id="notify"><span></span></span></label>
-          <label class="opt" style="cursor:pointer"><div><div class="t">Open at login</div><div class="x">Start in the background when you log in to this Mac.</div></div><span class="switch"><input type="checkbox" id="login"><span></span></span></label>
-        </div>
-        <div class="card"><div class="head"><h2>Phone connection</h2><div class="right" id="pairRight"></div></div><div id="pairCard"></div></div>
-      </div>
-      <div class="card" style="margin-top:16px"><div class="head"><h2>Remote access</h2><div class="sub">How the phone reaches this Mac away from home.</div><div class="right" id="remoteRight"></div></div><div id="remoteCard"></div></div>
-      <div class="card" style="margin-top:16px"><div class="head"><h2>Background services</h2><div class="sub">Turn off what you don't need. Switches are remembered.</div><div class="right" id="svcRight"></div></div><div class="svcs" id="svcs"></div></div>
-      <div class="card danger-zone" style="margin-top:16px"><div class="head"><h2>Danger zone</h2></div><div id="dangerCard"></div></div>
+    <div class="lib-bar toolbar" id="setBar">
+      <input type="search" id="setQ" placeholder="Search settings" aria-label="Search settings">
+      <div class="seg" id="setDev" role="group" aria-label="Device"><button data-d="" class="on">Both</button><button data-d="phone">Phone</button><button data-d="mac">Mac</button></div>
+      <button class="chip" id="setChanged" aria-pressed="false" title="Only settings that differ from a fresh install">Changed</button>
+      <span class="grow"></span>
+      <span class="tiny mute num" id="setMeta"></span>
+      <button class="ghost" id="setRefresh" title="Read the phone's settings again">Refresh</button>
     </div>
-    <div id="settingsPhone" hidden>
-      <div class="lib-bar toolbar" id="phoneSettingsBar">
-        <input type="search" id="phoneSettingsQ" placeholder="Filter phone settings">
-        <span class="grow"></span>
-        <span class="tiny mute num" id="phoneSettingsMeta"></span>
-        <button class="ghost" id="phoneSettingsRefresh">Refresh</button>
+    <div class="set-layout">
+      <nav class="set-rail" id="setRail" aria-label="Settings groups"></nav>
+      <div class="set-main">
+        <div id="setState"></div>
+        <div id="setGroups"></div>
+        <div class="state empty" id="setNone" hidden><b>No settings match</b><div>Try other words, or clear the filters.</div></div>
       </div>
-      <div id="phoneSettingsBody"></div>
+    </div>
+    <!-- This Mac's own blocks; settings.js moves each into its group. -->
+    <div hidden id="setMacBlocks">
+      <div class="card" data-block="sound" data-group="playback" data-device="phone" data-keywords="equaliser equalizer eq punch acoustic index dsp preset sound">
+        <div class="head"><div><h2>Equaliser, Punch and the acoustic index</h2><div class="sub">They have their own page, with the curve and a live preview.</div></div><div class="right"><button class="ghost" id="setOpenSound">Open Sound</button></div></div>
+      </div>
+      <div class="card" data-block="pair" data-group="sync" data-device="mac" data-keywords="pin qr pair pairing address ip connect">
+        <div class="head"><div><h2>Phone connection</h2><div class="sub">How a new phone pairs with this Mac.</div></div><div class="right" id="pairRight"></div></div><div id="pairCard"></div>
+      </div>
+      <div class="card" data-block="remote" data-group="sync" data-device="mac" data-keywords="remote relay iroh away internet p2p">
+        <div class="head"><div><h2>Remote access</h2><div class="sub">How the phone reaches this Mac away from home.</div></div><div class="right" id="remoteRight"></div></div><div id="remoteCard"></div>
+      </div>
+      <div class="card danger-zone" data-block="unpair" data-group="sync" data-device="mac" data-keywords="unpair forget reset danger">
+        <div class="head"><h2>Unpair</h2></div><div id="dangerCard"></div>
+      </div>
+      <div class="card" data-block="general" data-group="mac" data-device="mac" data-keywords="notifications login startup launch">
+        <div class="head"><h2>General</h2></div>
+        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Notifications</div><div class="x">When tracks arrive, a build finishes or the phone installs an update.</div></div><span class="switch"><input type="checkbox" id="notify"><span></span></span></label>
+        <label class="opt" style="cursor:pointer"><div><div class="t">Open at login</div><div class="x">Start in the background when you log in to this Mac.</div></div><span class="switch"><input type="checkbox" id="login"><span></span></span></label>
+      </div>
+      <div class="card" data-block="services" data-group="mac" data-device="mac" data-keywords="services background discovery usb cable analysis offload ffmpeg awake sleep low power cores">
+        <div class="head"><div><h2>Background services</h2><div class="sub">Turn off what you don't need. Switches are remembered.</div></div><div class="right" id="svcRight"></div></div><div class="svcs" id="svcs"></div>
+      </div>
+      <div class="card" data-block="rawcfg" data-group="advanced" data-device="phone" data-keywords="raw configuration config.toml toml file advanced" data-needs="config.raw_read">
+        <div class="head"><div><h2>Raw configuration</h2><div class="sub">Edits the phone's config.toml directly; saved exactly as typed.</div></div><div class="right"><button class="ghost" id="setRawCfg">Edit config.toml…</button></div></div>
+      </div>
     </div>
   </section>
 

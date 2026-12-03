@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import '../src/home.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
+import 'demo_rpc.dart';
 
 Future<void> main(List<String> args) async {
   final tmp = Directory.systemTemp.createTempSync('maian_demo_');
@@ -375,8 +376,15 @@ Future<void> _livePhone(
   await (await r.close()).drain<void>();
   c.close();
 
+  final rpc = DemoRpc();
+  ws.add(jsonEncode({'t': 'can', 'methods': DemoRpc.can}));
   ws.listen((d) {
     final f = jsonDecode(d as String) as Map;
+    if (f['t'] == 'call') {
+      // A beat of latency, as over Wi-Fi, so loading states show.
+      Future.delayed(const Duration(milliseconds: 250), () => ws.add(rpc.frame(f)));
+      return;
+    }
     if (f['t'] != 'cmd') return;
     final before = i;
     var queueChanged = false;
