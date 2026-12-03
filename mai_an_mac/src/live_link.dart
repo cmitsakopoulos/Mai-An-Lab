@@ -72,6 +72,9 @@ class LiveLink {
     final old = _peers[device];
     _peers[device] = peer;
     if (old != null) {
+      // What was asked over the old socket can't be answered over the new
+      // one: fail it now rather than at its timeout.
+      _failPendingFor(device, only: old);
       unawaited(old._ws.close(4000, 'Replaced by a newer connection'));
     } else {
       log?.call('Live link up with $device');
@@ -174,10 +177,14 @@ class LiveLink {
     onChange?.call();
   }
 
-  void _failPendingFor(String device) {
+  /// Settles what waits on [device]'s answers (only those sent over [only],
+  /// when given) as offline.
+  void _failPendingFor(String device, {LivePeer? only}) {
+    bool dead(_Pending<Object?> p) =>
+        p.device == device && (only == null || identical(p.peer, only));
     final deadAcks = [
       for (final e in _acks.entries)
-        if (e.value.device == device) e.key,
+        if (dead(e.value)) e.key,
     ];
     for (final id in deadAcks) {
       final p = _acks.remove(id);
@@ -187,7 +194,7 @@ class LiveLink {
     }
     final deadCalls = [
       for (final e in _calls.entries)
-        if (e.value.device == device) e.key,
+        if (dead(e.value)) e.key,
     ];
     for (final id in deadCalls) {
       final p = _calls.remove(id);
@@ -238,7 +245,7 @@ class LiveLink {
     if (_calls.containsKey(callId)) {
       return const RpcResult.err('bad_args', 'Duplicate call id');
     }
-    final pending = _calls[callId] = _Pending<RpcResult>(device);
+    final pending = _calls[callId] = _Pending<RpcResult>(device, p);
     p.send({'t': 'call', 'id': callId, 'm': method, 'p': params});
     try {
       return await pending.completer.future.timeout(timeout);
@@ -269,7 +276,7 @@ class LiveLink {
     final p = _peers[device];
     if (p == null) return {'ok': false, 'error': 'The phone is not live'};
     final id = 'c${++_cmdSeq}';
-    final pending = _acks[id] = _Pending<Map<String, Object?>>(device);
+    final pending = _acks[id] = _Pending<Map<String, Object?>>(device, p);
     p.send({...cmd, 't': 'cmd', 'id': id});
     try {
       final a = await pending.completer.future.timeout(timeout);
@@ -322,8 +329,11 @@ class LiveLink {
 }
 
 class _Pending<T> {
-  _Pending(this.device);
+  _Pending(this.device, this.peer);
   final String device;
+
+  /// The socket it went out on.
+  final LivePeer peer;
   final completer = Completer<T>();
 }
 

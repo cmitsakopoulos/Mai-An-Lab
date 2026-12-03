@@ -715,6 +715,31 @@ void main() {
       });
     });
 
+    test('the link drops under the dialog: closed, offered again later', () {
+      fakeAsync((async) {
+        pair();
+        host.prefs[askBeforeDownloadPref] = true;
+        mac.pending = [_t('a')];
+        final m = make(async)..start();
+        async.flushMicrotasks();
+        final p = host.transferPrompts.single;
+        mac.up = false;
+        async.elapse(const Duration(seconds: 30)); // two missed heartbeats
+        expect(m.isConnected, isFalse);
+        expect(m.transferPromptOpen, isFalse);
+        // A Download tapped as it closed queues nothing and says why.
+        p.download();
+        expect(host.q!.items, isEmpty);
+        expect(host.snacks.last, startsWith('Lost the connection to Test Mac'));
+        mac.up = true;
+        async.elapse(const Duration(seconds: 4)); // the probe reconnects
+        expect(m.isConnected, isTrue);
+        expect(host.transferPrompts, hasLength(2));
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
     group('away from home (A5)', () {
       const relayed = LinkCost(relayed: true, metered: true);
       const home = LinkCost(relayed: false, metered: false);

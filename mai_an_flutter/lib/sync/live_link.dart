@@ -135,7 +135,6 @@ class LiveLink {
     }
     ws.pingInterval = pingInterval;
     _ws = ws;
-    _failures = 0;
     _peerVersion = 0;
     final reconnected = _connects++ > 0;
     var announced = false;
@@ -159,6 +158,9 @@ class LiveLink {
         }
         if (f['t'] == 'hello') {
           _peerVersion = (f['v'] as num?)?.toInt() ?? 1;
+          // Only a link that came all the way up resets the backoff: one
+          // the Mac closes right after the upgrade retries slower each time.
+          _failures = 0;
           if (!announced) {
             announced = true;
             onState?.call(true, reconnected: reconnected);

@@ -266,6 +266,17 @@ class TransferPrompt {
     _manager.host.dismissTransferPrompt(this);
     _manager.transferPromptClosed(this);
     final n = _manager.downloadTransfers(transfers);
+    if (n == 0 && !_manager.isConnected) {
+      // The link went while the dialog was open: they wait on the Mac and
+      // are offered again once it's back.
+      _manager._forgetPrompted(transfers);
+      _manager.host.snack(
+        'Lost the connection to $macName. The tracks wait there and are '
+        'offered again when it reconnects.',
+        icon: SyncIcon.linkOff,
+      );
+      return;
+    }
     _manager.host.snack(
       'Queued ${_plural(n, 'track')} in Download Dock',
       icon: SyncIcon.check,
@@ -973,6 +984,12 @@ class CompanionSyncManager extends ChangeNotifier {
     isConnected = false;
     client = null;
     _stopLive();
+    // Its Download needs the link; the same tracks are offered again (or
+    // fetched on their own) once it's back.
+    if (_transferPrompt case final t?) {
+      _forgetPrompted(t.transfers);
+      host.dismissTransferPrompt(t);
+    }
     isSearching = _enabled && !isAsleep;
     lastError = reason;
     _misses = 0;
@@ -1895,6 +1912,10 @@ class CompanionSyncManager extends ChangeNotifier {
     );
     host.showTransferPrompt(p);
   }
+
+  /// [transfers] may be offered again in the dialog.
+  void _forgetPrompted(List<Map<String, Object?>> transfers) =>
+      _promptedTransferIds.removeAll([for (final t in transfers) '${t['id']}']);
 
   void transferPromptClosed(TransferPrompt p) {
     if (identical(_transferPrompt, p)) _transferPrompt = null;

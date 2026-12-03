@@ -36,6 +36,17 @@ engine, which ship together under one version. The format follows
   and the version of the app inside before swapping, and keeps the old app
   if the swap fails.
 
+### Fixed
+
+- **The transfer dialog no longer outlives the link.** When the Mac
+  stopped answering while "Download?" was open, tapping Download said
+  "Queued 0 tracks". The dialog now closes with the link, and the tracks
+  are offered again once the phone reconnects.
+- **Faster answers when the phone switches path.** Moving from Wi-Fi to the
+  cable (or back) replaced the live link, but a Companion action sent just
+  before waited 15 s for "The phone did not answer". It now fails at once,
+  and the phone backs off properly if the Mac keeps closing the link.
+
 ## [4.2.0] - 2026-12-03
 
 _One search box, VPN-gated Qobuz and Deezer from the Mac, fewer pages,

@@ -206,6 +206,25 @@ void main() {
     await b.ws.close();
   });
 
+  test('a call sent over a replaced socket fails at once', () async {
+    final token = await pair();
+    final a = await Phone.connect(token);
+    await a.next();
+    final call = srv.live.call(
+      'Pixel 8',
+      'x.y',
+      const {},
+      const Duration(seconds: 10),
+    );
+    expect((await a.next())['t'], 'call');
+    final b = await Phone.connect(token);
+    await b.next();
+    final r = await call.timeout(const Duration(seconds: 1));
+    expect(r.ok, isFalse);
+    expect(r.code, 'offline');
+    await b.ws.close();
+  });
+
   test('a pairing reset drops the socket', () async {
     final token = await pair();
     final p = await Phone.connect(token);
