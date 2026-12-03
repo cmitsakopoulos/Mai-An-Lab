@@ -210,7 +210,7 @@ async function loadCare() {
 }
 
 function careRow(ico, title, sub, ...buttons) {
-  return el('div', {class: 'care-row'}, icon(ico),
+  return el('div', {class: 'care-row'}, el('div', {class: 'ico'}, icon(ico)),
     el('div', {class: 'grow'}, el('div', {class: 'strong'}, title), sub ? el('div', {class: 'tiny mute'}, sub) : null),
     el('div', {class: 'btns'}, buttons));
 }

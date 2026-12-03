@@ -166,7 +166,8 @@ Future<void> main(List<String> args) async {
           'Trip hop',
           'Electronic; Ambient',
           'IDM; Electronic',
-          'Downtempo',
+          // As tags from some stores come: a dozen genres in one field.
+          'Downtempo;Trip Hop;Electronic;Ambient;Chillout;Dub;Breakbeat;Acid Jazz;Nu Jazz;Lounge;Experimental;Electronica',
         ][i % 4],
         'ad': now ~/ 1000 - (i * 37 % 60) * 86400 * 9,
         'u': 'demo-song-$i',
@@ -357,7 +358,7 @@ Future<void> _livePhone(
       },
   ];
   var i = 0, playing = true, pos = 84000, rev = 1;
-  var shuffle = false, repeat = 'none';
+  var shuffle = false, repeat = 'none', autoplay = true;
   var at = DateTime.now();
   int posNow() =>
       pos + (playing ? DateTime.now().difference(at).inMilliseconds : 0);
@@ -403,6 +404,8 @@ Future<void> _livePhone(
         'playing': playing,
         'shuffle': shuffle,
         'repeat': repeat,
+        'autoplay': autoplay,
+        'autoplayGenre': 'Trip-Hop',
         'art': i == 0 ? 'dec0de00c0fe' : null,
         'can': ['shuffle', 'repeat', 'play_paths'],
         'at': at.millisecondsSinceEpoch,
@@ -479,6 +482,15 @@ Future<void> _livePhone(
       return null;
     },
   );
+  rpc
+    ..onAutoplay = (on) {
+      autoplay = on;
+      send();
+    }
+    ..onRadio = (_) {
+      autoplay = true;
+      send();
+    };
   ws.add(jsonEncode({'t': 'can', 'methods': DemoRpc.can}));
   ws.listen((d) {
     final f = jsonDecode(d as String) as Map;

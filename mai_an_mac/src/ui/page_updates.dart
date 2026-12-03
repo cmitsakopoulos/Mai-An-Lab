@@ -41,6 +41,30 @@ function servedBar(sv_) {
   return el('div', {style: 'margin:4px 0 10px'}, el('div', {class: 'row between small'}, el('span', {}, 'Downloading to ' + (sv_.device || 'the phone')), el('span', {class: 'mute num'}, size(sv_.sent) + ' of ' + size(sv_.total))), b);
 }
 
+// Build a new version from the header: no need to open Advanced. Without a
+// project yet, it opens Advanced at the builder to choose one.
+function buildButton(s) {
+  const b = s.build, running = b.phase === 'running' || b.phase === 'publishing';
+  if (running) { const x = btn(b.phase === 'publishing' ? 'Offering…' : 'Building…', showBuilder, 'ghost', 'wrench'); return x; }
+  return btn('Rebuild', b.project ? startBuild : showBuilder, 'ghost', 'wrench');
+}
+function showBuilder() {
+  $('updAdv').open = true;
+  $('buildCard').scrollIntoView({behavior: 'smooth', block: 'start'});
+}
+async function startBuild() {
+  const ok = await confirmPrompt({
+    title: 'Build a new version?',
+    message: 'Builds the phone app from ' + (app.S.build.project || 'the project').split('/').pop() + ' on this Mac and offers it to the phone, which asks before installing.' + (app.S.build.last_ms ? ' Usually takes about ' + clock(app.S.build.last_ms) + '.' : ''),
+    confirm: 'Build',
+    cancel: 'Cancel',
+  });
+  if (!ok) return;
+  $('buildOut').open = false;
+  await post('/api/build/start');
+  showBuilder();
+}
+
 export async function chooseApk() {
   const r = await post('/api/update/choose');
   if (r.update) toast(offeredText(r.update));
@@ -60,7 +84,7 @@ export function renderUpdates(s) {
   const st = (u.phone && u.phone.state) || '';
   if (!c) {
     fill('updBody', pipeline(onPhone, null), el('div', {class: 'small mute'}, 'No build on offer. New builds in the watched folder are offered on their own; Advanced has the rest.'));
-    fill('updRight', btn('Choose APK…', chooseApk, 'ghost'));
+    fill('updRight', buildButton(s), btn('Choose APK…', chooseApk, 'ghost'));
   } else {
     let note = linked(s) ? 'The phone is live: it sees it right away and asks before installing.' : 'The phone sees it on its next check (every 15 s while Mai An is open) and asks before installing.';
     if (st === 'installed') note = (u.phone.device || 'The phone') + ' runs this build.';
@@ -72,7 +96,7 @@ export function renderUpdates(s) {
       stepsFor(st), servedBar(u.served),
       el('div', {class: 'small ' + (st === 'failed' ? '' : 'mute'), style: st === 'failed' ? 'color:var(--bad)' : ''}, note),
       el('dl', {class: 'kv', style: 'margin-top:12px'}, el('dt', {}, 'Package'), el('dd', {class: 'mono'}, c.package), el('dt', {}, 'From'), el('dd', {}, (c.file_name || 'APK') + ' · ' + c.source), el('dt', {}, 'SHA-256'), el('dd', {class: 'mono', title: c.sha256}, c.sha256.slice(0, 20) + '…')));
-    fill('updRight', st !== 'installed' ? btn('Send again', () => post('/api/update/resend'), 'ghost', 'down') : null, more([{label: 'Show in Finder', icon: 'folder', run: () => post('/api/update/reveal')}, {label: 'Replace with another APK…', icon: 'box', run: chooseApk}, '-',
+    fill('updRight', buildButton(s), st !== 'installed' ? btn('Send again', () => post('/api/update/resend'), 'ghost', 'down') : null, more([{label: 'Show in Finder', icon: 'folder', run: () => post('/api/update/reveal')}, {label: 'Replace with another APK…', icon: 'box', run: chooseApk}, '-',
       {label: 'Withdraw the offer', icon: 'undo', danger: true, run: () => post('/api/update/withdraw')}], 'More for the app build'));
   }
   renderNotes(s);

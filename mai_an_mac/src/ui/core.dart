@@ -132,7 +132,7 @@ export const pctOf = (a, b) => b ? Math.max(0, Math.min(100, a / b * 100)) : 0;
 export const saveLater = (fn, ms) => { let t; return v => { clearTimeout(t); t = setTimeout(() => fn(v), ms); }; };
 
 export function sw(id, v) { const e = $(id); if (document.activeElement !== e) e.checked = !!v; }
-export function fill(id, ...kids) { $(id).replaceChildren(...kids.flat().filter(k => k != null && k !== false)); }
+export function fill(id, ...kids) { (typeof id === 'string' ? $(id) : id).replaceChildren(...kids.flat().filter(k => k != null && k !== false)); }
 export function meter(parts, cls) {
   const m = el('div', {class: 'meter' + (cls ? ' ' + cls : '')});
   for (const [w, c] of parts) { const i = el('i', {class: c || ''}); i.style.width = w + '%'; m.append(i); }

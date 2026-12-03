@@ -14,7 +14,6 @@ import {renderLibrary, setFilter, paintNowRow, libPlayFrom, initLibrary} from '/
 import {renderMetadata, openTrackTagEditor, initMetadata} from '/js/pages/metadata.js';
 import {renderListening, initListening} from '/js/pages/listening.js';
 import {renderPlaylists, addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
-import {renderStations, seedStation, initStations} from '/js/pages/stations.js';
 import {renderAssistant, leaveAssistant, initAssistant} from '/js/pages/assistant.js';
 import {renderSearch, leaveSearch, searchOnline, initSearch} from '/js/pages/search.js';
 import {renderAudio, leaveAudio, initAudio} from '/js/pages/audio.js';
@@ -32,7 +31,6 @@ const PAGES = {
   library: renderLibrary,
   search: renderSearch,
   playlists: renderPlaylists,
-  stations: renderStations,
   jarvis: renderAssistant,
   audio: renderAudio,
   metadata: renderMetadata,
@@ -42,22 +40,20 @@ const PAGES = {
   settings: renderSettings,
 };
 
-// Number keys, in sidebar order. Listening (3.3) came after the keys were
-// learned, so it has only its chord (g y) rather than shifting Devices and
-// Transfers off 9 and 0.
+// Number keys, in sidebar order (Stations went in 4.1.1, so Listening has 8).
 const PAGE_KEYS = {
-  1: 'home', 2: 'library', 3: 'search', 4: 'playlists', 5: 'stations', 6: 'jarvis',
-  7: 'audio', 8: 'metadata', 9: 'devices', 0: 'transfers', ',': 'settings',
+  1: 'home', 2: 'library', 3: 'search', 4: 'playlists', 5: 'jarvis',
+  6: 'audio', 7: 'metadata', 8: 'listening', 9: 'devices', 0: 'transfers', ',': 'settings',
 };
 const G_CHORDS = {
-  h: 'home', l: 'library', s: 'search', p: 'playlists', w: 'stations', j: 'jarvis',
+  h: 'home', l: 'library', s: 'search', p: 'playlists', j: 'jarvis',
   a: 'audio', m: 'metadata', y: 'listening', d: 'devices', f: 'devices', u: 'devices/updates', t: 'transfers', ',': 'settings',
 };
 
 // Old and friendly names: '#updates' still lands on its section.
 const ALIAS = {
   music: 'transfers', overview: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', tags: 'metadata',
-  stats: 'listening', soulseek: 'search', walk: 'stations', assistant: 'jarvis', ai: 'jarvis',
+  stats: 'listening', soulseek: 'search', assistant: 'jarvis', ai: 'jarvis',
   phone: 'devices/health', health: 'devices/health', updates: 'devices/updates', app: 'devices/updates',
   reports: 'devices/reports',
 };
@@ -152,7 +148,7 @@ function stopped() {
 // Register cross-module hooks.
 Object.assign(app, {
   render, showPage, setFilter, paintNowRow, libPlayFrom,
-  openTrackTagEditor, seedStation, searchOnline,
+  openTrackTagEditor, searchOnline,
   addToPlaylist, newPlaylistPop, smartPop, op,
   queueWhy, queueItems, playFromItem, playPaths, enqueue, canDo, startRadio,
   drawNP, openQueue, closeQueue, chooseApk, handleFiles, nowCmd,
@@ -167,7 +163,6 @@ initSearch();
 initMetadata();
 initListening();
 initPlaylists();
-initStations();
 initAssistant();
 initAudio();
 initTransfers();

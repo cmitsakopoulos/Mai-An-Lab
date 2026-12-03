@@ -129,7 +129,9 @@ function drawLib() {
     } else if (v === 'recent') extra = el('td', {class: 'mute w'}, agoMs(t.at), /skip/.test(t.e || '') ? el('span', {class: 'fmt', style: 'margin-left:6px', title: 'Skipped'}, 'skip') : null);
     else extra = el('td', {class: 'n num'}, String(t.n));
     const lnk = (text, k) => text ? el('span', {class: 'lnk', title: 'Show all by ' + text, onclick: e => { e.stopPropagation(); setFilter(k, text); }}, text) : el('span', {class: 'faint'}, '—');
-    const subBits = [t.g, t.y].filter(Boolean).join(' · ');
+    // Tags can hold a dozen genres: show the first, count the rest.
+    const gs = (t.g || '').split(/\s*[;,/|]\s*/).filter(Boolean);
+    const subBits = [gs.length ? gs[0] + (gs.length > 1 ? ' +' + (gs.length - 1) : '') : '', t.y].filter(Boolean).join(' · ');
     const tr = el('tr', {
       'data-i': i,
       class: (LB.sel.has(t.p) ? 'sel' : '') + (t.missing ? ' missing' : '') + (t.mac ? ' maconly' : ''),
@@ -138,7 +140,7 @@ function drawLib() {
     },
       el('td', {class: 'i'}, String(i + 1)),
       el('td', {}, el('div', {class: 'tcell'}, coverArt(t.p, {seed: (t.al && t.al !== 'Unknown') ? t.al : name, size: 36, round: 7}),
-        el('div', {}, el('b', {class: 'ell'}, name), subBits ? el('small', {class: 'ell'}, subBits) : null))),
+        el('div', {}, el('b', {class: 'ell'}, name), subBits ? el('small', {class: 'ell', title: gs.length > 1 ? gs.join(', ') : null}, subBits) : null))),
       el('td', {class: 'ell'}, lnk(t.a, 'artist')),
       el('td', {class: 'ell'}, lnk(t.al, 'album')),
       extra,
@@ -312,7 +314,6 @@ function rowMenu(b, i) {
     !many && t.al && !t.mac ? {label: 'Pull album “' + t.al + '” to Mac', icon: 'folder', disabled: !rpcCan(app.S, 'library.send_to_mac'), run: () => pullAlbumToMac(t.al, t.a)} : null,
     many ? null : {label: 'Redownload in Search…', icon: 'search', disabled: !rpcCan(app.S, 'search.online'), run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '), 'qobuz')},
     many || t.mac ? null : {label: 'Start Radio from this track', icon: 'spark', disabled: !rpcCan(app.S, 'player.start_radio'), run: () => app.startRadio(t.p, t.t || 'track')},
-    many || t.mac ? null : {label: 'Explore station walk…', icon: 'wave', disabled: !rpcCan(app.S, 'stations.walk'), run: () => app.seedStation(t)},
     many || t.mac ? null : {label: 'Seed walk playlist from this…', icon: 'spark', run: () => app.smartPop(b, t)},
     '-',
     !many && t.a ? {label: 'All by ' + t.a, icon: 'user', run: () => setFilter('artist', t.a)} : null,

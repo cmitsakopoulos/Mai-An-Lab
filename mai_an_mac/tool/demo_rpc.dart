@@ -10,6 +10,12 @@ class DemoRpc {
   /// The cover key the demo uploaded for a track path, if any.
   final String? Function(String path)? coverOf;
 
+  /// The demo player's Auto-Play switch and Radio, set by `tool/demo.dart`.
+  void Function(bool on)? onAutoplay;
+  void Function(String path)? onRadio;
+
+  final List<Map<String, Object?>> _chat = [];
+
   int _rev = 1;
   String _toml =
       '[general]\ndefault_quality = "cd"\n\n[appearance]\naccent_color = "#FFD60A"\n';
@@ -28,6 +34,28 @@ class DemoRpc {
     'catalogue.settle': 1,
     'search.landing': 1,
     'search.refresh_releases': 1,
+    'player.autoplay': 1,
+    'player.start_radio': 1,
+    'assistant.state': 1,
+    'assistant.subscribe': 1,
+    'assistant.send': 1,
+    'assistant.clear': 1,
+    'assistant.set_tts': 1,
+    'phone.maintenance_state': 1,
+    'phone.backup_to_mac': 1,
+    'maintenance.run': 1,
+  };
+
+  Map<String, Object?> _assistant() => {
+    'messages': _chat,
+    'thinking': false,
+    'ttsEnabled': false,
+    'hasVoice': true,
+    'llmEnabled': true,
+    'provider': 'gemini',
+    'model': 'gemini-flash-lite-latest',
+    'configured': true,
+    'live': null,
   };
 
   bool _checking = false;
@@ -709,6 +737,37 @@ class DemoRpc {
         _checking = true;
         Future.delayed(const Duration(seconds: 6), () => _checking = false);
         return ok({'started': true});
+      case 'player.autoplay':
+        onAutoplay?.call(p['on'] == true);
+        return ok({'on': p['on'] == true});
+      case 'player.start_radio':
+        onRadio?.call('${p['path']}');
+        return ok({'started': true});
+      case 'assistant.state' || 'assistant.subscribe':
+        return ok(
+          f['m'] == 'assistant.state' ? _assistant() : {'state': _assistant()},
+        );
+      case 'assistant.send':
+        _chat
+          ..add({'sender': 'user', 'text': '${p['text']}'})
+          ..add({
+            'sender': 'assistant',
+            'text': 'Playing **something chill** from your library.',
+            'tools': [
+              {'name': 'play', 'label': 'Play a mix', 'ok': true},
+            ],
+          });
+        return ok(_assistant());
+      case 'assistant.clear':
+        _chat.clear();
+        return ok(_assistant());
+      case 'phone.maintenance_state':
+        return ok({
+          'backup': {'available': true, 'running': false},
+          'database': {'available': true, 'writable': true, 'busy': false},
+        });
+      case 'assistant.set_tts':
+        return ok(_assistant());
       case 'config.raw_read':
         return ok({'text': _toml});
       case 'config.raw_save':

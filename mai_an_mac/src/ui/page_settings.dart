@@ -51,11 +51,18 @@ const FAMILIES = [
   [/^haptics\./, 'Haptics'], [/^permissions\./, 'Permissions'],
 ];
 const familyOf = (f, sec) => (FAMILIES.find(([re]) => re.test(f.key)) || [0, sec.title])[1];
+// Where a setting acts: 'phone', 'mac', or 'both' for how the two work
+// together (pairing, reaching the Mac, transfers). Phone, Mac and Both
+// filter as sets: Phone and Mac each include what's shared; Both is only
+// what's shared.
+const DEV_SAYS = {phone: 'Phone', mac: 'Mac', both: 'Phone & Mac'};
+const showsDev = d => !device || d === 'both' || d === device;
+const deviceOf = (f, sec) => f.device || (groupOf(f, sec) === 'sync' ? 'both' : 'phone');
 const groupOf = (f, sec) => f.group || (f.key === 'storage.library_folder' ? 'library' : SECTION_GROUP[sec.id]) || 'advanced';
 
 let relayUi = null;
 let manifest = null, loading = false, loadError = null, wasLive = false;
-let query = '', device = '', changedOnly = false, showAdvanced = false, systemOpen = false;
+let query = '', device = '', showAdvanced = false, systemOpen = false;
 let pendingSub = '', lastSub = null, drawnSig = '';
 const busyKeys = new Set();
 // Gemini models the phone listed for its saved key (Load Gemini models /
@@ -65,7 +72,6 @@ const sections = {}; // group id → {sec, cards, link}
 
 const terms = () => query.trim().toLowerCase().split(/\s+/).filter(Boolean);
 const matches = (hay, ts) => ts.every(t => hay.includes(t));
-const isChanged = f => 'default' in f && f.type !== 'secret' && f.type !== 'action' && f.value != null && String(f.value) !== String(f.default);
 
 export function renderSettings(s) {
   const can = rpcCan(s, 'settings.manifest');
@@ -110,7 +116,7 @@ function draw(force = false) {
     if (f.advanced) showAdvanced = true;
     if (groupOf(f, sec) === 'system') systemOpen = true;
   }
-  const sig = JSON.stringify([can, loading, loadError, manifest && manifest.rev, query, device, changedOnly, showAdvanced, systemOpen, pendingSub,
+  const sig = JSON.stringify([can, loading, loadError, manifest && manifest.rev, query, device, showAdvanced, systemOpen, pendingSub,
     !!geminiModels, [...busyKeys], S && rpcCan(S, 'config.raw_read')]);
   if (!force && sig === drawnSig) { resolvePending(); return; }
   drawnSig = sig;
@@ -132,11 +138,10 @@ function draw(force = false) {
     for (const f0 of sec.fields || []) {
       const f = f0.key === 'assistant.gemini_model' && geminiModels ? {...f0, type: 'enum', options: geminiModels} : f0;
       const g = groupOf(f, sec);
-      if (device === 'mac') continue;
-      if (changedOnly && !isChanged(f)) continue;
+      if (!showsDev(deviceOf(f, sec))) continue;
       if (ts.length && !matches([f.label, f.help, f.key, sec.title, TITLE[g], ...(f.keywords || [])].join(' ').toLowerCase(), ts)) continue;
       const fam = familyOf(f, sec);
-      ((byGroup[g] = byGroup[g] || {})[fam] = byGroup[g][fam] || {title: fam, fields: []}).fields.push(f);
+      ((byGroup[g] = byGroup[g] || {})[fam] = byGroup[g][fam] || {title: fam, dev: deviceOf(f, sec), fields: []}).fields.push(f);
     }
   }
 
@@ -146,27 +151,27 @@ function draw(force = false) {
     const parts = [];
     let rows = 0;
     // Phone cards, one per phone section, advanced rows folded.
-    for (const {title: famTitle, fields} of Object.values(byGroup[g] || {})) {
+    for (const {title: famTitle, dev, fields} of Object.values(byGroup[g] || {})) {
       const shown = showAdvanced || ts.length ? fields : fields.filter(f => !f.advanced);
       const hidden = fields.length - shown.length;
       const adv = fields.some(f => f.advanced);
       rows += fields.length;
       parts.push({order: 50, node: renderManifestForm([{
         title: famTitle,
-        right: badge('Phone', 'dev'),
+        right: badge(DEV_SAYS[dev], 'dev'),
         fields: shown,
         footer: hidden ? el('button', {class: 'set-more', onclick: () => { showAdvanced = true; draw(); }}, 'Show ' + hidden + ' advanced') :
           adv && showAdvanced && !ts.length ? el('button', {class: 'set-more', onclick: () => { showAdvanced = false; draw(); }}, 'Hide advanced') : null,
       }], {
-        busyKeys, highlight: ts, rowIds: true, showReset: changedOnly,
+        busyKeys, highlight: ts, rowIds: true,
         onAction: (key, field) => runPhoneAction(key, field),
         onChange: setPhone,
       })});
     }
     // This Mac's blocks for the group.
     for (const b of document.querySelectorAll('[data-block][data-group="' + g + '"]')) {
-      const ok = (!b.dataset.needs || (S && rpcCan(S, b.dataset.needs))) && !changedOnly &&
-        (!device || b.dataset.device === device) &&
+      const ok = (!b.dataset.needs || (S && rpcCan(S, b.dataset.needs))) &&
+        showsDev(b.dataset.device) &&
         (!ts.length || matches((b.dataset.keywords + ' ' + TITLE[g] + ' ' + b.textContent).toLowerCase(), ts));
       if (!ok) { $('setMacBlocks').append(b); continue; }
       const h2 = b.querySelector('.head h2');
@@ -175,14 +180,14 @@ function draw(force = false) {
         const head = b.querySelector('.head');
         let right = head.querySelector('.right');
         if (!right) head.append(right = el('div', {class: 'right'}));
-        right.prepend(badge(b.dataset.device === 'mac' ? 'Mac' : 'Phone', 'dev'));
+        right.prepend(badge(DEV_SAYS[b.dataset.device] || 'Phone', 'dev'));
       }
       parts.push({order: {locations: 10, inbox: 20, sound: 10, pair: 10, general: 10, services: 20, remote: 60, unpair: 90, rawcfg: 90}[b.dataset.block] || 70, node: b});
       rows++;
     }
     parts.sort((a, b) => a.order - b.order);
     // Phone system starts folded: Android-only, rarely needed from a Mac.
-    const folded = g === 'system' && !systemOpen && !ts.length && !changedOnly;
+    const folded = g === 'system' && !systemOpen && !ts.length;
     if (folded && parts.length) {
       for (const p of parts) if (p.node.dataset && p.node.dataset.block) $('setMacBlocks').append(p.node);
       cards.replaceChildren(el('button', {class: 'ghost set-unfold', onclick: () => { systemOpen = true; draw(); }}, 'Show ' + rows + ' Android setting' + (rows === 1 ? '' : 's')));
@@ -191,7 +196,7 @@ function draw(force = false) {
     }
     sec.hidden = !parts.length;
     link.classList.toggle('dim', !parts.length);
-    link.querySelector('.count').textContent = (ts.length || changedOnly || device) && parts.length ? String(rows) : '';
+    link.querySelector('.count').textContent = (ts.length || device) && parts.length ? String(rows) : '';
     any = any || parts.length > 0;
   }
   $('setNone').hidden = any || (!manifest && can);
@@ -255,7 +260,7 @@ function resolvePending() {
   if (!t) {
     // A phone key still on its way: wait, unless there's no phone to ask.
     if (sub.includes('.') && (loading || (!manifest && app.S && rpcCan(app.S, 'settings.manifest')))) return;
-    if (sub.includes('.') && (query || changedOnly || device)) { query = ''; changedOnly = false; device = ''; syncBar(); pendingSub = sub; draw(true); return; }
+    if (sub.includes('.') && (query || device)) { query = ''; device = ''; syncBar(); pendingSub = sub; draw(true); return; }
     pendingSub = '';
     return;
   }
@@ -287,9 +292,7 @@ function spy() {
 
 function syncBar() {
   $('setQ').value = query;
-  for (const b of $('setDev').children) b.classList.toggle('on', b.dataset.d === device);
-  $('setChanged').classList.toggle('on', changedOnly);
-  $('setChanged').setAttribute('aria-pressed', String(changedOnly));
+  for (const b of $('setDev').children) { b.classList.toggle('on', b.dataset.d === device); b.setAttribute('aria-pressed', String(b.dataset.d === device)); }
 }
 
 // ── This Mac's blocks: filled in place on every state push ──
@@ -485,10 +488,10 @@ export function initSettings() {
   $('setQ').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => { query = e.target.value; draw(); }, 120); });
   $('setDev').addEventListener('click', e => {
     const d = e.target.dataset && e.target.dataset.d;
-    if (d == null || d === device) return;
-    device = d; syncBar(); draw();
+    if (d == null) return;
+    // Click the lit one again to see every setting.
+    device = d === device ? '' : d; syncBar(); draw();
   });
-  $('setChanged').addEventListener('click', () => { changedOnly = !changedOnly; syncBar(); draw(); });
   $('setRefresh').addEventListener('click', () => loadManifest());
   window.addEventListener('scroll', spy, {passive: true});
 }
