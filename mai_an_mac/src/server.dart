@@ -12,6 +12,7 @@ import 'health.dart';
 import 'home.dart';
 import 'library_link.dart';
 import 'live_link.dart';
+import 'locations.dart';
 import 'mac.dart';
 import 'p2p_host.dart';
 import 'phone_away.dart';
@@ -489,6 +490,9 @@ class CompanionServer {
 
   /// The phone's playlists and the edits made here for it to apply.
   late final LibraryLink library;
+
+  /// The Mac's own folders and drives in the 4.0 catalogue (step 2.6).
+  late final MacLocations locations = MacLocations(home, onChange: _changed);
 
   /// Tracks the phone is downloading from us right now, by transfer id:
   /// `{sent, total, at}`; `done` once the whole file went out.

@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import 'fingerprint.dart';
 import 'py_text.dart';
 
 /// The song catalogue (4.0): the song is the unit, files are its children.
@@ -150,6 +151,7 @@ class Catalogue {
       )''');
     db.execute('CREATE INDEX IF NOT EXISTS idx_files_song ON files(song_id)');
     db.execute('CREATE INDEX IF NOT EXISTS idx_files_fp ON files(fingerprint)');
+    db.execute('CREATE INDEX IF NOT EXISTS idx_files_dur ON files(duration)');
     db.execute('''
       CREATE TABLE IF NOT EXISTS song_revisions (
         id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -670,21 +672,40 @@ class Catalogue {
     FileFacts facts,
   ) {
     final fp = facts.fingerprint;
+    final d = facts.duration;
+    // What the audio says: the same recording as these songs' files, not
+    // these, or can't tell.
+    final other = <int>{}, doubt = <int>{};
     if (fp != null && fp.isNotEmpty) {
-      final r = db.select(
-        'SELECT DISTINCT song_id FROM files WHERE fingerprint = ?',
-        [fp],
-      );
-      if (r.length == 1) {
+      final best = <int, double>{};
+      for (final r in db.select(
+        'SELECT song_id, fingerprint FROM files WHERE fingerprint = ? '
+        'OR (fingerprint IS NOT NULL AND duration BETWEEN ? AND ?)',
+        [fp, (d ?? -1e9) - unsureSeconds, (d ?? -1e9) + unsureSeconds],
+      )) {
+        final id = r['song_id'] as int;
+        final sim = fingerprintSimilarity(fp, r['fingerprint'] as String);
+        if (sim > (best[id] ?? -1)) best[id] = sim;
+      }
+      final same = [
+        for (final e in best.entries)
+          if (e.value >= kSameRecording) e.key,
+      ];
+      if (same.length == 1) {
+        return (sure: same.single, maybe: null, reason: 'fingerprint');
+      }
+      if (same.length > 1) {
         return (
-          sure: r.first['song_id'] as int,
-          maybe: null,
-          reason: 'fingerprint',
+          sure: null,
+          maybe: same.first,
+          reason: 'sounds like several songs',
         );
+      }
+      for (final e in best.entries) {
+        (e.value <= kOtherRecording ? other : doubt).add(e.key);
       }
     }
     final isrc = _clean('isrc', tags['isrc']) as String?;
-    final d = facts.duration;
     bool near(Object? sd, double tol) =>
         d == null || sd == null || ((sd as num) - d).abs() <= tol;
     if (isrc != null) {
@@ -693,10 +714,17 @@ class Catalogue {
       ]);
       final hits = [
         for (final s in r)
-          if (near(s['duration'], unsureSeconds)) s['id'] as int,
+          if (near(s['duration'], unsureSeconds) && !other.contains(s['id']))
+            s['id'] as int,
       ];
       if (hits.length == 1) {
-        return (sure: hits.first, maybe: null, reason: 'isrc');
+        return doubt.contains(hits.first)
+            ? (
+                sure: null,
+                maybe: hits.first,
+                reason: 'same ISRC, audio differs',
+              )
+            : (sure: hits.first, maybe: null, reason: 'isrc');
       }
     }
     final key = matchKey(_text(tags['artist']), _text(tags['title']));
@@ -710,6 +738,9 @@ class Catalogue {
     final sure = <int>[], maybe = <int>[];
     final album = fold(_text(tags['album']));
     for (final c in cands) {
+      // The audio says it's another recording (a live take, a remix
+      // tagged the same): not even worth a review.
+      if (other.contains(c['id'])) continue;
       final sameAlbum = album.isEmpty || fold(c['album'] as String?) == album;
       if (sameAlbum &&
           d != null &&
@@ -721,7 +752,9 @@ class Catalogue {
       }
     }
     if (sure.length == 1) {
-      return (sure: sure.first, maybe: null, reason: 'tags');
+      return doubt.contains(sure.first)
+          ? (sure: null, maybe: sure.first, reason: 'same tags, audio differs')
+          : (sure: sure.first, maybe: null, reason: 'tags');
     }
     if (sure.length > 1) {
       return (sure: null, maybe: sure.first, reason: 'several songs match');
@@ -870,14 +903,16 @@ class Catalogue {
   ];
 
   /// The two are one song: [drop]'s files and plays move to [keep], and
-  /// [drop] goes. Fields [keep] lacks are filled from [drop] as an edit.
+  /// [drop] goes. Fields [keep] lacks are filled from [drop] as an edit,
+  /// unless [keep] is another device's (its edits go through that device).
   void mergeSongs(int keep, int drop, {required String author}) => _tx(() {
     if (keep == drop) return;
     final k = song(keep), d = song(drop);
     if (k == null || d == null) throw StateError('No such song');
     final fill = <String, Object?>{
-      for (final f in songFields)
-        if (k[f] == null && d[f] != null) f: d[f],
+      if (k['owner'] == null)
+        for (final f in songFields)
+          if (k[f] == null && d[f] != null) f: d[f],
     };
     if (fill.isNotEmpty) editSong(keep, fill, author: author);
     db.execute(

@@ -171,6 +171,20 @@ class UiServer {
                 ),
               ),
             );
+          case '/api/locations':
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(server.locations.list()),
+            );
+          case '/api/catalogue/reviews':
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode({'reviews': server.locations.reviews()}),
+            );
           case '/api/state':
             return _send(
               req,
@@ -467,6 +481,47 @@ class UiServer {
         final b = await _body(req);
         server.settings.set('notify', b['on'] == true);
         server.note('Notifications ${b['on'] == true ? 'on' : 'off'}');
+        return _ok(req);
+      // ── the Mac's folders and drives (4.0 step 2.6) ──
+      case '/api/locations/add':
+        final b = await _body(req);
+        final path = b['path'] is String
+            ? b['path'] as String
+            : await chooseFolder(prompt: 'Add a music folder or drive');
+        if (path == null) return _ok(req, {'id': null});
+        try {
+          return _ok(req, {'id': server.locations.add(path)});
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        }
+      case '/api/locations/scan':
+      case '/api/locations/cancel':
+      case '/api/locations/remove':
+        final b = await _body(req);
+        final id = b['id'];
+        if (id is! int) return _bad(req, 'Missing id');
+        try {
+          switch (path) {
+            case '/api/locations/scan':
+              unawaited(server.locations.scan(id));
+            case '/api/locations/cancel':
+              server.locations.cancel(id);
+            default:
+              server.locations.remove(id);
+          }
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        }
+        return _ok(req);
+      case '/api/catalogue/review':
+        final b = await _body(req);
+        final id = b['id'];
+        if (id is! int || b['same'] is! bool) return _bad(req, 'Missing id');
+        try {
+          server.locations.decide(id, same: b['same'] as bool);
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        }
         return _ok(req);
       case '/api/login-item':
         final b = await _body(req);
