@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
+
 import 'home.dart';
 import 'library_link.dart';
 import 'library_where.dart';
@@ -180,6 +182,13 @@ class UiServer {
                   where: server.where,
                 ),
               ),
+            );
+          case '/api/backup':
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(server.backups.status()),
             );
           case '/api/mcp':
             return _send(req, 200, 'application/json', jsonEncode(_mcpInfo()));
@@ -730,6 +739,62 @@ class UiServer {
             ),
           ),
         );
+      case '/api/backup/settings':
+        final b = await _body(req);
+        String? dir;
+        if (b['choose'] == true) {
+          dir = await chooseFolder(prompt: 'Keep library backups in');
+          if (dir == null) {
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(server.backups.status()),
+            );
+          }
+        }
+        try {
+          server.backups.configure(
+            dir: dir,
+            every: b['every'] as String?,
+            keep: b['keep'] as int?,
+          );
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        }
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode(server.backups.status()),
+        );
+      case '/api/backup/now':
+        try {
+          final e = await server.backups.now();
+          return _send(req, 200, 'application/json', jsonEncode(e));
+        } on StateError catch (e) {
+          return _bad(req, e.message);
+        } on FileSystemException catch (e) {
+          return _bad(
+            req,
+            'Couldn\'t write the backup: ${e.osError?.message ?? e.message}',
+          );
+        }
+      case '/api/backup/restore':
+        final b = await _body(req);
+        final path = b['path'];
+        if (path is! String) return _bad(req, 'Which backup?');
+        try {
+          server.backups.stageRestore(path);
+        } on ArgumentError catch (e) {
+          return _bad(req, 'That backup can\'t be used: ${e.message}');
+        } on SqliteException catch (e) {
+          return _bad(req, 'That backup can\'t be read: ${e.message}');
+        }
+        return _ok(req);
+      case '/api/backup/cancel_restore':
+        server.backups.cancelRestore();
+        return _ok(req);
       case '/api/mcp':
         final b = await _body(req);
         if (b['on'] is! bool) return _bad(req, 'On or off?');

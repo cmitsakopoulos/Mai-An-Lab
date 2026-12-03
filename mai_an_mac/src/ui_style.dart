@@ -893,4 +893,5 @@ mark{background:color-mix(in srgb,var(--accent) 35%,transparent);color:inherit;b
 .mcp-snip{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:10px}
 .mcp-snip pre{margin:6px 0 4px;white-space:pre-wrap;word-break:break-all;user-select:all}
 .mcp-used{margin-top:12px;display:grid;gap:2px}
+.bk-list{margin-top:12px;display:grid;gap:6px}
 ''';

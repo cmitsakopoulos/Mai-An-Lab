@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../src/backup.dart' show applyPendingRestore;
 import '../src/beacon.dart' show udpPort;
 import '../src/builder.dart' show guessFlutterProject;
 import '../src/ffmpeg.dart';
@@ -152,6 +153,9 @@ Future<String> _computerName() async {
 
 Future<int> _serve(_Args a) async {
   final home = MaiAnHome.resolve(a.opts['home']);
+  // A restore chosen on the page is put back before anything opens.
+  final restored = applyPendingRestore(home);
+  if (restored != null) _log(restored);
   final settings = Settings.load(home);
   if (a.opts['receive-dir'] case final d? when d.isNotEmpty) {
     settings.set('receive_dir', d);

@@ -384,6 +384,10 @@ const uiHtml = r'''<!doctype html>
       <div class="card" data-block="inbox" data-group="library" data-device="mac" data-keywords="review inbox proposals proposal match matches duplicate same song tags disagree conflict">
         <div class="head"><div><h2>To review</h2><div class="sub">Matches the scan wasn't sure of, and tags a file says differently from the library.</div></div><div class="right" id="inboxRight"></div></div><div id="inboxList"></div>
       </div>
+      <div class="card" data-block="backup" data-group="library" data-device="mac" data-keywords="backup back up restore snapshot schedule drive copy database catalogue safety">
+        <div class="head"><div><h2>Backup</h2><div class="sub">This Mac's library in one folder, on a drive or anywhere you like, and back again.</div></div><div class="right" id="bkRight"></div></div>
+        <div id="bkBody"></div>
+      </div>
       <div class="card" data-block="mcp" data-group="library" data-device="mac" data-keywords="mcp claude other apps tools ai assistant model context protocol api automation">
         <div class="head"><div><h2>Other apps</h2><div class="sub">Let Claude or another MCP client on this Mac search your library and fix its details.</div></div><div class="right" id="mcpRight"></div></div>
         <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Let other apps use the library</div><div class="x">Only apps on this Mac you connect. Changes to several songs, or to the phone's, wait for you in To review.</div></div><span class="switch"><input type="checkbox" id="mcpOn"><span></span></span></label>

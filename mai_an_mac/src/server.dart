@@ -28,6 +28,7 @@ import 'transfers.dart';
 import 'builder.dart';
 import 'updates.dart';
 import 'usb_link.dart';
+import 'backup.dart';
 import 'mcp.dart';
 
 const appVersion = '3.3.0';
@@ -513,6 +514,15 @@ class CompanionServer {
     phoneLive: () => live.up,
   );
 
+  /// Backup in one step (4.1, step 3.2).
+  late final Backups backups = Backups(
+    home,
+    settings.get,
+    settings.set,
+    log: _note,
+    onChange: _changed,
+  );
+
   /// Other apps (4.1, step 3.1): the MCP server and its key.
   late final McpKey mcpKey = McpKey(home.mcpKeyFile);
   late final McpEndpoint mcp = McpEndpoint(
@@ -693,6 +703,7 @@ class CompanionServer {
       }
       final ended = health.tick();
       if (ended || changes.hasListener) _changed();
+      unawaited(backups.tick());
     });
     return port;
   }
@@ -2287,6 +2298,7 @@ class CompanionServer {
       'notify': settings.notify,
       'catalogue': {'rev': locations.rev, 'busy': locations.busy},
       'mcp': {'on': mcpKey.on, 'rev': mcp.usedRev},
+      'backup': {'rev': this.backups.rev, 'running': this.backups.running},
       'services': {
         'phone': phoneOn,
         'listening': _http != null,
