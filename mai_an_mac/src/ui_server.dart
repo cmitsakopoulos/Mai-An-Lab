@@ -1,10 +1,14 @@
-import 'library_where.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
+
+import 'home.dart';
 import 'library_link.dart';
+import 'library_where.dart';
+import 'lookup.dart';
 import 'mac.dart';
 import 'multipart.dart';
 import 'playback.dart';
@@ -73,6 +77,7 @@ class UiServer {
     try {
       if (!_hostOk(req)) return _send(req, 403, 'text/plain', 'Forbidden');
       final path = req.uri.path;
+      if (path == '/mcp') return _mcp(req);
       if (req.method == 'GET') {
         switch (path) {
           case '/':
@@ -179,6 +184,15 @@ class UiServer {
                 ),
               ),
             );
+          case '/api/backup':
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(server.backups.status()),
+            );
+          case '/api/mcp':
+            return _send(req, 200, 'application/json', jsonEncode(_mcpInfo()));
           case '/api/locations':
             return _send(
               req,
@@ -335,6 +349,107 @@ class UiServer {
       ..contentLength = bytes.length;
     r.add(bytes);
     await r.close();
+  }
+
+  /// What Settings → Other apps shows: on or off, how to connect a
+  /// client, and who used the library lately.
+  Map<String, Object?> _mcpInfo() {
+    final exe = Platform.resolvedExecutable;
+    // The built program, or `dart run` while developing.
+    final compiled = !exe.endsWith('/dart') && !exe.endsWith('dart.exe');
+    // `maian mcp` finds this run's files by itself unless they're
+    // elsewhere (--home, or the demo).
+    final root = server.home.root.path;
+    final args = [
+      if (!compiled) ...[
+        'run',
+        File.fromUri(Platform.script.resolve('../bin/maian.dart')).path,
+      ],
+      'mcp',
+      if (root != MaiAnHome.defaultPath()) ...['--home', root],
+    ];
+    return {
+      'on': server.mcpKey.on,
+      'command': exe,
+      'args': args,
+      'url': 'http://127.0.0.1:$port/mcp',
+      'keyFile': server.home.mcpKeyFile.path,
+      'clients': [
+        for (final e in server.mcp.used.entries) {'name': e.key, ...e.value},
+      ],
+    };
+  }
+
+  /// MCP over HTTP (4.1): for other apps on this Mac, with the key from
+  /// Settings (`Authorization: Bearer …`); `maian mcp` forwards here. A
+  /// browser page can't send that header cross-site without a preflight we
+  /// never answer, and doesn't know the key.
+  Future<void> _mcp(HttpRequest req) async {
+    Future<void> no(int status, String why) =>
+        _send(req, status, 'application/json', jsonEncode({'error': why}));
+    final origin = req.headers.value('origin');
+    if (origin != null &&
+        origin != 'http://localhost:$port' &&
+        origin != 'http://127.0.0.1:$port') {
+      return no(403, 'Forbidden');
+    }
+    if (!server.mcpKey.on) {
+      return no(
+        403,
+        'Other apps are turned off: turn them on in Mai An → Settings → '
+        'Other apps.',
+      );
+    }
+    if (!server.mcpKey.accepts(req.headers.value('authorization'))) {
+      return no(401, 'The key is missing or out of date.');
+    }
+    if (req.method == 'DELETE')
+      return _send(req, 200, 'application/json', '{}');
+    if (req.method != 'POST') {
+      req.response.headers.set('allow', 'POST, DELETE');
+      return no(405, 'POST JSON-RPC messages here.');
+    }
+    final bytes = <int>[];
+    await for (final chunk in req) {
+      bytes.addAll(chunk);
+      if (bytes.length > 4 << 20) return no(413, 'Too large');
+    }
+    Object? msg;
+    try {
+      msg = jsonDecode(utf8.decode(bytes));
+    } catch (_) {
+      return _send(
+        req,
+        400,
+        'application/json',
+        jsonEncode({
+          'jsonrpc': '2.0',
+          'id': null,
+          'error': {'code': -32700, 'message': 'Not JSON'},
+        }),
+      );
+    }
+    var session = req.headers.value('mcp-session-id');
+    Object? out;
+    if (msg is List) {
+      final replies = [];
+      for (final m in msg) {
+        final r = server.mcp.handle(m, session: session);
+        session = r.session;
+        if (r.reply != null) replies.add(r.reply);
+      }
+      out = replies.isEmpty ? null : replies;
+    } else {
+      final r = server.mcp.handle(msg, session: session);
+      session = r.session;
+      out = r.reply;
+    }
+    if (session != null) req.response.headers.set('mcp-session-id', session);
+    if (out == null) {
+      req.response.statusCode = 202;
+      return req.response.close();
+    }
+    return _send(req, 200, 'application/json', jsonEncode(out));
   }
 
   Future<Map<String, Object?>> _body(HttpRequest req) async {
@@ -625,6 +740,108 @@ class UiServer {
             ),
           ),
         );
+      case '/api/backup/settings':
+        final b = await _body(req);
+        String? dir;
+        if (b['choose'] == true) {
+          dir = await chooseFolder(prompt: 'Keep library backups in');
+          if (dir == null) {
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(server.backups.status()),
+            );
+          }
+        }
+        try {
+          server.backups.configure(
+            dir: dir,
+            every: b['every'] as String?,
+            keep: b['keep'] as int?,
+          );
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        }
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode(server.backups.status()),
+        );
+      case '/api/backup/now':
+        try {
+          final e = await server.backups.now();
+          return _send(req, 200, 'application/json', jsonEncode(e));
+        } on StateError catch (e) {
+          return _bad(req, e.message);
+        } on FileSystemException catch (e) {
+          return _bad(
+            req,
+            'Couldn\'t write the backup: ${e.osError?.message ?? e.message}',
+          );
+        }
+      case '/api/backup/restore':
+        final b = await _body(req);
+        final path = b['path'];
+        if (path is! String) return _bad(req, 'Which backup?');
+        try {
+          server.backups.stageRestore(path);
+        } on ArgumentError catch (e) {
+          return _bad(req, 'That backup can\'t be used: ${e.message}');
+        } on SqliteException catch (e) {
+          return _bad(req, 'That backup can\'t be read: ${e.message}');
+        }
+        return _ok(req);
+      case '/api/backup/cancel_restore':
+        server.backups.cancelRestore();
+        return _ok(req);
+      case '/api/mcp':
+        final b = await _body(req);
+        if (b['on'] is! bool) return _bad(req, 'On or off?');
+        server.mcpKey.set(b['on'] as bool);
+        return _send(req, 200, 'application/json', jsonEncode(_mcpInfo()));
+      case '/api/lookup/musicbrainz':
+      case '/api/lookup/lyrics':
+        final b = await _body(req);
+        final id = b['id'];
+        if (id is! int) return _bad(req, 'Which song?');
+        final mb = path.endsWith('musicbrainz');
+        final who = mb ? 'MusicBrainz' : 'LRCLIB';
+        try {
+          final out = mb
+              ? await server.lookups.musicbrainz(id)
+              : await server.lookups.lyrics(id);
+          return _send(req, 200, 'application/json', jsonEncode(out));
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        } on LookupError catch (e) {
+          return _bad(req, '$who is $e');
+        } on SocketException {
+          return _bad(req, 'Couldn\'t reach $who: is this Mac online?');
+        } on TimeoutException {
+          return _bad(req, '$who didn\'t answer in time.');
+        } on HandshakeException {
+          return _bad(req, 'Couldn\'t reach $who securely.');
+        } on FormatException {
+          return _bad(req, '$who sent something unexpected.');
+        }
+      case '/api/lookup/use':
+        final b = await _body(req);
+        final id = b['id'], ch = b['changes'], src = b['source'];
+        if (id is! int || ch is! Map || src is! String) {
+          return _bad(req, 'Which song, and what to use?');
+        }
+        try {
+          final out = server.lookups.use(id, ch.cast<String, Object?>(), src);
+          // A change here reaches the files, and the page.
+          server.locations.changed();
+          return _send(req, 200, 'application/json', jsonEncode(out));
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        } on StateError catch (e) {
+          return _bad(req, e.message);
+        }
       case '/api/song/edit':
       case '/api/song/undo':
         final b = await _body(req);

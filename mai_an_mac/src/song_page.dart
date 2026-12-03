@@ -132,8 +132,9 @@ class SongPage {
     };
   }
 
-  /// Edits a song this Mac holds; the files follow by projection.
-  int edit(int id, Map<String, Object?> changes) {
+  /// Edits a song this Mac holds; the files follow by projection. Values
+  /// are trimmed, an empty one clears the field, numbers are checked.
+  int edit(int id, Map<String, Object?> changes, {String author = 'mac'}) {
     for (final k in changes.keys) {
       if (!editable.contains(k)) {
         throw ArgumentError.value(k, 'field', 'can\'t be edited here');
@@ -152,7 +153,7 @@ class SongPage {
           final v => throw ArgumentError.value(v, e.key, 'not text'),
         },
     };
-    return _cat.editSong(id, clean, author: 'mac');
+    return _cat.editSong(id, clean, author: author);
   }
 
   ({int rev, List<String> skipped}) undo(int id, int rev) =>

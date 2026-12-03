@@ -34,6 +34,13 @@ class MacLocations {
     onChange?.call();
   }
 
+  /// The catalogue changed elsewhere (a tool's edit or suggestion): the
+  /// page fetches again, and files follow where tags are written.
+  void changed() {
+    _bump();
+    projectSoon(after: const Duration(seconds: 1));
+  }
+
   /// Whether any scan is running.
   bool get busy => scans.values.any((s) => s['state'] == 'scanning');
 

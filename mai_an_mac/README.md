@@ -125,8 +125,40 @@ maian send A.flac B.flac   # queue files for the phone (--quality original|aac_2
 maian publish app.apk      # offer a phone app or Soulseek engine build
 maian status
 maian quit
+maian mcp                  # MCP over stdio for Claude or another client (Settings → Other apps)
 maian --help               # every option (ports, --no-usb, --pin, --home, …)
 ```
+
+## Other apps (MCP)
+
+Settings → Other apps lets an MCP client on this Mac (Claude Desktop,
+Claude Code, …) use the library: search songs, read one with its files,
+plays and history, edit or suggest metadata, find duplicates and gaps, and
+read listening stats. It's off until you turn it on, and the card shows the
+line to paste into each client. A change to one song this Mac holds applies
+at once and can be undone from the song's page; changes to several songs,
+or to songs the phone holds, wait for you in To review. Clients connect
+through `maian mcp` (stdio) or `POST http://127.0.0.1:8946/mcp` with the key
+in `mcp.key`; nothing is reachable from other machines.
+
+## Backups
+
+Settings → Library & Files → Backup copies this Mac's library (songs,
+files, edits and their history, plays, suggestions), its settings and
+pairing, and the phone's newest state backup into one folder per backup,
+on any folder or drive you choose: by hand, or daily or weekly while Mai An
+runs. Music files aren't copied. A backup holds the pairing key, so keep the
+folder private. Restore… checks the backup and puts it back the next time
+Mai An starts; the databases it replaces are kept in `state_backups/`.
+
+## Looking songs up
+
+A song's page links out to MusicBrainz, Discogs and a lyrics search, and
+can fetch its facts from MusicBrainz (recording id, ISRC, year, album,
+track, genre) and its lyrics from LRCLIB. You tick what to use: a song this
+Mac holds takes it as an edit you can undo; a song the phone holds gets it
+as a suggestion in To review. Only the song's title, artist, album and
+length are sent, and only when you ask.
 
 ## Building it
 

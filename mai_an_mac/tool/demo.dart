@@ -80,7 +80,9 @@ Future<void> main(List<String> args) async {
     ]),
   );
 
-  final settings = Settings.load(home)..set('receive_dir', '${tmp.path}/recv');
+  final settings = Settings.load(home)
+    ..set('receive_dir', '${tmp.path}/recv')
+    ..set('backup_dir', (Directory('${tmp.path}/Backups')..createSync()).path);
   final srv = CompanionServer(
     home: home,
     settings: settings,

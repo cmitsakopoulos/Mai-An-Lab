@@ -8,6 +8,8 @@
 /// a single row, highlighted.
 const uiPageSettingsJs = r'''
 import {renderLibraryFiles, initLibraryFiles} from '/js/library_files.js';
+import {renderMcp, initMcp} from '/js/mcp.js';
+import {renderBackup} from '/js/backup.js';
 import {app} from '/js/state.js';
 import {
   $, post, el, hhmm, sw, fill, badge, btn, qrPair, viaOf, awaySince,
@@ -72,6 +74,8 @@ export function renderSettings(s) {
   if (can && !manifest && !loading && !loadError) loadManifest();
   renderMacBlocks(s);
   renderLibraryFiles(s);
+  renderMcp(s);
+  renderBackup(s);
   if (app.sub !== lastSub) { lastSub = app.sub; pendingSub = app.sub || ''; }
   draw();
 }
@@ -476,6 +480,7 @@ export function initSettings() {
   $('setOpenCare').addEventListener('click', () => go('devices/care'));
   $('setRawCfg').addEventListener('click', openRawConfig);
   initLibraryFiles();
+  initMcp();
   let t = 0;
   $('setQ').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => { query = e.target.value; draw(); }, 120); });
   $('setDev').addEventListener('click', e => {

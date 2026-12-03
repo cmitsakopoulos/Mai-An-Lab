@@ -28,8 +28,11 @@ import 'transfers.dart';
 import 'builder.dart';
 import 'updates.dart';
 import 'usb_link.dart';
+import 'backup.dart';
+import 'lookup.dart';
+import 'mcp.dart';
 
-const appVersion = '4.0.0';
+const appVersion = '4.1.0';
 
 /// The phone ↔ Mac link protocol (the phone's lib/sync/link_protocol.dart
 /// has the mirror pair). Bump [linkProtocol] when a change to the endpoints
@@ -499,7 +502,6 @@ class CompanionServer {
   /// The Mac's own folders and drives in the 4.0 catalogue (step 2.6).
   late final MacLocations locations = MacLocations(home, onChange: _changed);
 
-  /// Playing songs on this Mac (step 2.9): which file, and serving it.
   /// A song's page (2.10b).
   late final SongPage songPage = SongPage(
     home.catalogue,
@@ -513,6 +515,32 @@ class CompanionServer {
     phoneLive: () => live.up,
   );
 
+  /// Backup in one step (4.1, step 3.2).
+  late final Backups backups = Backups(
+    home,
+    settings.get,
+    settings.set,
+    log: _note,
+    onChange: _changed,
+  );
+
+  /// Other apps (4.1, step 3.1): the MCP server and its key.
+  late final McpKey mcpKey = McpKey(home.mcpKeyFile);
+
+  /// Song facts from MusicBrainz and lyrics from LRCLIB (4.1, step 3.3).
+  late final Lookups lookups = Lookups(home.catalogue, version: appVersion);
+  late final McpEndpoint mcp = McpEndpoint(
+    McpTools(
+      cat: home.catalogue,
+      songs: songPage,
+      where: where,
+      library: library,
+      onChange: locations.changed,
+    ),
+    version: appVersion,
+  );
+
+  /// Playing songs on this Mac (step 2.9): which file, and serving it.
   late final MacPlayback playback = MacPlayback(
     home,
     ffmpeg: ffmpeg,
@@ -679,6 +707,7 @@ class CompanionServer {
       }
       final ended = health.tick();
       if (ended || changes.hasListener) _changed();
+      unawaited(backups.tick());
     });
     return port;
   }
@@ -2272,6 +2301,8 @@ class CompanionServer {
       },
       'notify': settings.notify,
       'catalogue': {'rev': locations.rev, 'busy': locations.busy},
+      'mcp': {'on': mcpKey.on, 'rev': mcp.usedRev},
+      'backup': {'rev': this.backups.rev, 'running': this.backups.running},
       'services': {
         'phone': phoneOn,
         'listening': _http != null,

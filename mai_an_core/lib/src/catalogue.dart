@@ -910,6 +910,45 @@ class Catalogue {
       {...r},
   ];
 
+  /// Suggests [changes] (field → value) for song [id] from [source] (a
+  /// tool, say `mcp:Claude`): open proposals for the listener to accept or
+  /// turn down, for any song wherever its truth lives. A value equal to the
+  /// song's, or one already suggested, is skipped; clearing a field isn't
+  /// suggested. Returns how many were added. Unknown fields, `artwork` or an
+  /// unknown song throw [ArgumentError].
+  int suggest(int id, Map<String, Object?> changes, {required String source}) {
+    for (final k in changes.keys) {
+      if (!songFields.contains(k) || k == 'artwork') {
+        throw ArgumentError.value(k, 'field', 'not a song field');
+      }
+    }
+    return _tx(() {
+      final s = song(id);
+      if (s == null) throw ArgumentError.value(id, 'id', 'no such song');
+      final t = now();
+      var n = 0;
+      for (final e in changes.entries) {
+        final v = _clean(e.key, e.value);
+        if (v == null) {
+          throw ArgumentError.value(e.value, e.key, 'empty or not valid');
+        }
+        if ('${s[e.key]}' == '$v') continue;
+        final open = db.select(
+          "SELECT 1 FROM proposals WHERE song_id = ? AND field = ? AND value = ? AND state = 'open'",
+          [id, e.key, '$v'],
+        );
+        if (open.isNotEmpty) continue;
+        db.execute(
+          'INSERT INTO proposals (song_id, file_id, at, source, field, value) '
+          'VALUES (?, NULL, ?, ?, ?, ?)',
+          [id, t, source, e.key, '$v'],
+        );
+        n++;
+      }
+      return n;
+    });
+  }
+
   /// Applies proposal [id] to its song (and so, in time, to every file).
   int acceptProposal(int id, {String author = 'review'}) => _tx(() {
     final p = _proposal(id);

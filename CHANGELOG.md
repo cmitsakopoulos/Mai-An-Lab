@@ -8,6 +8,31 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+### 4.1.0 (planned): your library from any tool
+
+Mac only; the phone and the link are unchanged.
+
+#### Added
+
+- **Other apps (MCP).** Claude Desktop, Claude Code or any MCP client on
+  this Mac can search the library, read a song with its copies, plays and
+  history, edit or suggest metadata, undo, and find duplicates and gaps
+  (Settings → Library & Files → Other apps, off until you turn it on; the
+  card shows the line to paste into each client). One song this Mac holds
+  is edited at once, with undo; several songs, or songs the phone holds,
+  wait for you in To review. `maian mcp` connects clients that start a
+  program.
+- **Backups in one step** (Settings → Library & Files → Backup). This
+  Mac's library, settings and pairing, plus the phone's newest backup, in
+  one folder per backup on any folder or drive: by hand, or daily or
+  weekly. Restore… checks the backup and puts it back at the next start,
+  keeping what it replaces.
+- **Look it up**, on a song's page: links to MusicBrainz, Discogs and a
+  lyrics search, and facts fetched from MusicBrainz (recording id, ISRC,
+  year, album, track, genre) and lyrics from LRCLIB, beside the song's own
+  values. Tick what to use: an edit with undo on a song this Mac holds, a
+  suggestion in To review on one the phone holds.
+
 ### 4.0.0 (planned): one library, played anywhere
 
 Major: the phone's database becomes a library of songs (each with its
