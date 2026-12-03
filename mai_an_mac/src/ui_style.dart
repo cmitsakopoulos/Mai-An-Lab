@@ -821,11 +821,13 @@ button.badge{cursor:pointer;font:inherit;font-size:11px;font-weight:650}
 .dev-ico.on{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
 .dev-ico.mac{background:color-mix(in srgb,var(--blue) 15%,transparent);color:var(--blue)}
 .dev-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.dev-stat{background:var(--card2);border-radius:12px;padding:10px 12px;min-width:0}
+.dev-stat{background:var(--card2);border:1px solid transparent;border-radius:12px;padding:10px 12px;min-width:0}
 .dev-stat .l{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--mute)}
 .dev-stat .l svg{width:13px;height:13px}
 .dev-stat .v{font-weight:600;font-size:14px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dev .btns{margin-top:auto}
+.dev-stat.goes{cursor:pointer;transition:border-color .15s,background .15s}
+.dev-stat.goes:hover{border-color:var(--line2);background:var(--card3)}
+.dev-stat.goes:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 /* Settings (3.3): a rail of groups beside one long page */
 .set-layout{display:grid;grid-template-columns:190px minmax(0,1fr);gap:28px;align-items:start}

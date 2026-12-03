@@ -67,9 +67,21 @@ export function updateState(s) {
   return null;
 }
 
-function stat(ic, label, value, bar) {
-  return el('div', {class: 'dev-stat'}, el('div', {class: 'l'}, icon(ic), label), el('div', {class: 'v'}, value), bar || null);
+// A stat that leads somewhere ([to], a route) is a button: the cards carry
+// no separate link row, since the tabs below already name every place.
+function stat(ic, label, value, bar, to, title) {
+  const kids = [el('div', {class: 'l'}, icon(ic), label), el('div', {class: 'v'}, value), bar || null];
+  if (!to) return el('div', {class: 'dev-stat'}, ...kids);
+  // A div, not a <button>: WebKit centres a button's content whatever its
+  // display, and these cells must line up with the plain ones.
+  const open = () => go(to);
+  return el('div', {class: 'dev-stat goes', role: 'button', tabindex: '0', title: title || '', onclick: open,
+    onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }}, ...kids);
 }
+
+/// The services the Mac card counts, and the sidebar's "N off" with it:
+/// the ones the phone link needs. Builder chores are left out.
+export const CORE_SVCS = ['phone', 'beacon', 'usb', 'offload'];
 
 // ── Refresh on the device cards ── The phone is asked for a fresh health
 // report (it spins until one lands); this Mac reads its disk again.
@@ -115,34 +127,32 @@ function renderCards(s) {
   const name = live ? live.name : (h && h.name) || s.last_client || 'Your phone';
   const up = updateState(s);
   const phoneStats = [];
-  if (b && b.level != null) phoneStats.push(stat(b.charging ? 'bolt' : 'battery', 'Battery', b.level + '%' + (b.charging ? ' · charging' : ''), meter([[b.level, b.level < 15 ? 'bad' : b.level < 30 ? 'warn' : 'ok']], 'thin')));
-  if (st && st.total) { const p = pctOf(st.total - st.free, st.total); phoneStats.push(stat('disk', 'Storage', size(st.free) + ' free', meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin'))); }
+  if (b && b.level != null) phoneStats.push(stat(b.charging ? 'bolt' : 'battery', 'Battery', b.level + '%' + (b.charging ? ' · charging' : ''), meter([[b.level, b.level < 15 ? 'bad' : b.level < 30 ? 'warn' : 'ok']], 'thin'), 'devices/health', 'Phone health'));
+  if (st && st.total) { const p = pctOf(st.total - st.free, st.total); phoneStats.push(stat('disk', 'Storage', size(st.free) + ' free', meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin'), 'devices/health', 'Phone health')); }
   const appV = live && live.app_version ? live.app_version : ap && ap.version;
-  if (appV) phoneStats.push(stat('phone', 'Mai An', ver(appV)));
+  if (appV) phoneStats.push(stat('phone', 'Mai An', ver(appV), null, 'devices/updates', 'Updates'));
   const phone = el('div', {class: 'card dev'},
     el('div', {class: 'dev-head'},
       el('div', {class: 'dev-ico ' + (live ? 'on' : '')}, icon('phone')),
       el('div', {class: 'grow'}, el('h2', {class: 'ell'}, name),
         el('div', {class: 'small mute ell'}, live ? (linked(s) ? 'Live · ' : '') + viaOf(live) + ' · checked in ' + ago(live.ago) : s.away ? s.away.title : s.last_client ? 'Not connected' : 'Not paired yet')),
-      live ? refreshBtn(phoneAsk ? 'Asking ' + name + ' for a fresh report…' : 'Ask ' + name + ' for a fresh report', !!phoneAsk, refreshPhone) : null,
+      live ? refreshBtn(phoneAsk ? 'Asking ' + name + ' for a fresh report…' : 'Ask ' + name + ' for a fresh report', !!phoneAsk, refreshPhone) : btn(s.last_client ? 'Connect' : 'Pair', () => go('settings/sync'), 'ghost'),
       up ? el('button', {class: 'badge ' + up.tone, onclick: () => go('devices/updates')}, up.label) : live ? badge('Connected', 'ok') : badge('Away')),
-    phoneStats.length ? el('div', {class: 'dev-stats'}, phoneStats) : el('div', {class: 'small mute'}, live ? 'Waiting for its first health report.' : 'Its battery, storage and version show here once it connects.'),
-    el('div', {class: 'btns'}, btn('Health', () => go('devices/health'), 'ghost'), btn('Updates', () => go('devices/updates'), 'ghost'), live ? null : btn('Pair', () => go('settings/sync'), 'ghost')));
+    phoneStats.length ? el('div', {class: 'dev-stats'}, phoneStats) : el('div', {class: 'small mute'}, live ? 'Waiting for its first health report.' : 'Its battery, storage and version show here once it connects.'));
   const m = s.mac || {};
-  const on = Object.entries(s.services).filter(([k, v]) => v === true && ['phone', 'beacon', 'usb', 'offload'].includes(k)).length;
+  const on = CORE_SVCS.filter(k => s.services[k] === true).length;
   const macStats = [];
   if (m.total) { const p = pctOf(m.total - m.free, m.total); macStats.push(stat('disk', 'Disk', size(m.free) + ' free', meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin'))); }
-  macStats.push(stat('wave', 'Analysis', s.ffmpeg ? (s.services.offload ? 'Ready' : 'Off') : 'ffmpeg missing'));
-  macStats.push(stat('box', 'Companion', 'v' + s.version));
+  macStats.push(stat('wave', 'Analysis', s.ffmpeg ? (s.services.offload ? 'Ready' : 'Off') : 'ffmpeg missing', null, 'settings/mac', 'Services on this Mac'));
+  macStats.push(stat('box', 'Companion', 'v' + s.version, null, 'settings/mac', 'Companion updates'));
   const mac = el('div', {class: 'card dev'},
     el('div', {class: 'dev-head'},
       el('div', {class: 'dev-ico on mac'}, icon('chip')),
       el('div', {class: 'grow'}, el('h2', {class: 'ell'}, s.name),
         el('div', {class: 'small mute ell'}, ['This Mac', m.os ? 'macOS ' + m.os : null, s.ips.length ? s.ips[0] + ':' + s.port : 'no network'].filter(Boolean).join(' · '))),
       refreshBtn('Check this Mac again', macAsk, refreshMac),
-      badge(on + ' of 4 services on', on === 4 ? 'ok' : '')),
-    el('div', {class: 'dev-stats'}, macStats),
-    el('div', {class: 'btns'}, btn('Services', () => go('settings/mac'), 'ghost'), btn('Received tracks', () => go('devices/transfers'), 'ghost')));
+      el('button', {class: 'badge ' + (on === CORE_SVCS.length ? 'ok' : 'warn'), onclick: () => go('settings/mac')}, on + ' of ' + CORE_SVCS.length + ' services on')),
+    el('div', {class: 'dev-stats'}, macStats));
   fill('devCards', phone, mac);
 }
 

@@ -124,7 +124,9 @@ function draw(force = false) {
 
   // The state line above the groups: loading, offline, error.
   const name = app.live ? app.live.name : 'the phone';
-  $('setMeta').textContent = manifest && can ? name + ' · rev ' + manifest.rev : '';
+  // Whose settings these are; the revision is for debugging only.
+  $('setMeta').textContent = manifest && can ? 'Read from ' + name : '';
+  $('setMeta').title = manifest && can ? 'Settings revision ' + manifest.rev : '';
   $('setRefresh').hidden = !can;
   fill('setState',
     !can ? stateBox('offline', 'The phone\'s settings show when it\'s connected', app.live

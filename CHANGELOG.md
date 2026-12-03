@@ -36,6 +36,21 @@ engine, which ship together under one version. The format follows
   and the version of the app inside before swapping, and keeps the old app
   if the swap fails.
 
+### Changed
+
+- **Device cards without the link rows.** On Devices, the buttons under
+  the phone and Mac cards (Health, Updates, Services, Received tracks)
+  repeated the tabs right below them. They are gone; click a figure on a
+  card instead: battery or storage opens Phone health, the app version
+  Updates, Analysis and the Companion version This Mac's settings. A phone
+  that isn't connected gets a Connect (or Pair) button in its card.
+- **"N off" means something.** The Settings badge in the sidebar counted
+  every switch that was off, preferences included, so a fresh install
+  always showed "1 off" while the Mac card said "4 of 4 services on". Both
+  now count the same four services the phone link needs.
+- Settings no longer shows the phone's settings revision ("rev 12") in its
+  toolbar; it says whose settings they are.
+
 ### Fixed
 
 - **The transfer dialog no longer outlives the link.** When the Mac

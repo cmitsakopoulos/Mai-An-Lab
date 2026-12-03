@@ -3,13 +3,13 @@ const uiAppJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, go, closeMenu, toast, getMenuOpen, liveClient, viaOf, linked,
-  healthWarnings, H_, SVCS,
+  healthWarnings, H_,
 } from '/js/core.js';
 import {createEventStream, clearConfirmCache} from '/js/rpc.js';
 import {confirmPrompt, hasOpenOverlay} from '/js/components.js';
 import {openOmni, omniOpen} from '/js/omni.js';
 import {renderHome, initHome} from '/js/pages/home.js';
-import {renderDevices, renderReportsSeen, initDevices, updateState} from '/js/pages/devices.js';
+import {renderDevices, renderReportsSeen, initDevices, updateState, CORE_SVCS} from '/js/pages/devices.js';
 import {initPhone} from '/js/pages/phone.js';
 import {renderLibrary, setFilter, libSearch, paintNowRow, libPlayFrom, initLibrary} from '/js/pages/library.js';
 import {renderMetadata, openTrackTagEditor, initMetadata} from '/js/pages/metadata.js';
@@ -76,7 +76,9 @@ function renderSide(s) {
   const moving = s.pending.length + (s.prep ? s.prep.total - s.prep.done : 0) + (s.incoming ? 1 : 0);
   set('tabTx', moving || '', 'acc');
   set('cPlaylists', s.library.pending || (s.library.failures.length ? '!' : ''), s.library.failures.length ? 'bad' : 'acc');
-  const off = SVCS.filter(([id]) => !s.services[id]).length;
+  // The same services the Mac card counts: preferences (low-power, keep
+  // awake) and builder chores being off is no problem worth a badge.
+  const off = CORE_SVCS.filter(id => !s.services[id]).length;
   set('cSettings', off ? off + ' off' : '');
   const up = updateState(s), warn = healthWarnings(s).length;
   set('cDevices', s.reports.unseen || (warn || (up && up.tone === 'bad') ? '!' : up ? '●' : ''), s.reports.unseen || warn || (up && up.tone === 'bad') ? 'bad' : 'acc');
