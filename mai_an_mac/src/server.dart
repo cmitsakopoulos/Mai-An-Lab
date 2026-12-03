@@ -25,7 +25,7 @@ import 'builder.dart';
 import 'updates.dart';
 import 'usb_link.dart';
 
-const appVersion = '3.2.0';
+const appVersion = '3.3.0';
 
 /// The phone ↔ Mac link protocol (the phone's lib/sync/link_protocol.dart
 /// has the mirror pair). Bump [linkProtocol] when a change to the endpoints

@@ -8,6 +8,46 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+Planned as 3.3.0: the Mac Companion redesign. Link protocol unchanged (the
+new phone methods are advertised in `can`; older Macs ignore them).
+
+### Added
+
+- **Home for listening.** The Mac's Home page leads with what's playing
+  (large cover, controls, the next four tracks), then shelves: new releases
+  from your artists, your playlists, recently added albums, recently played
+  tracks and your week in listening. Device status is one line; anything
+  that needs a look links to Devices.
+- **Listening page.** Time listened per day, week or month over 7, 30, 90
+  days or all time, compared with the period before; top artists, albums,
+  tracks and genres; how much you play through versus skip; the hours and
+  days you listen; and the library's formats, bitrates, lossless share and
+  growth. Built from the Mac's copy of the play history, so it works while
+  the phone is away.
+- **Album covers on the Mac.** Library rows, playlists (four-cover mosaics,
+  as on the phone) and Home show covers. The phone sends each cover once
+  (`art.covers`), and the Mac keeps them.
+- **One Settings page for both devices.** Settings are grouped by what they
+  do (Playback & Sound, Library & Files, Downloads & Sources, and so on)
+  with a badge for the device each card belongs to, search across every
+  row, "Changed" and per-device filters, reset to default, and links that
+  land on a row (`#settings/<key>`). The phone's manifest gains `group`,
+  `keywords`, `default` and `advanced` per field.
+- **Devices page.** The phone's card, this Mac's card, things worth a look,
+  phone health, updates and problem reports, in one place.
+
+### Changed
+
+- The Mac's sidebar is grouped by what you do: Listen (Home, Library,
+  Search, Playlists, Stations, Jarvis), Shape (Sound, Metadata, Listening),
+  Devices (Devices, Transfers), with Settings at the bottom. Old addresses
+  (`#phone`, `#updates`, `#reports`, `#overview`) still work.
+- Every Mac page follows one layout (title row, toolbar, sections) and one
+  set of empty, loading, offline and error states.
+- A part of a Mac page that fails to draw now shows a message instead of
+  stopping the whole page.
+- The Mac keeps up to 2000 covers (about 60 MB) instead of 200.
+
 ## [3.2.0] - 2026-12-03
 
 ### Added
