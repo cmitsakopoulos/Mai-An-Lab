@@ -3,9 +3,21 @@
 // follow the phone (`mai_an_flutter/lib/sync/*_rpc.dart`); the data is made up.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 class DemoRpc {
-  DemoRpc({this.coverOf});
+  DemoRpc({this.coverOf, this.artBytes, this.trackOf});
+
+  /// The demo library's row for a path (`p`, `t`, `a`, `al`, …), for the
+  /// tag editor.
+  final Map<String, Object?>? Function(String path)? trackOf;
+
+  /// The demo's album art by key, for `search.image`.
+  final List<int>? Function(String key)? artBytes;
+
+  /// The demo phone's VPN (Search's source menu shows it).
+  /// `DEMO_VPN=off dart run tool/demo.dart` shows the VPN-off state.
+  bool vpnUp = Platform.environment['DEMO_VPN'] != 'off';
 
   /// The cover key the demo uploaded for a track path, if any.
   final String? Function(String path)? coverOf;
@@ -29,11 +41,19 @@ class DemoRpc {
     'config.raw_read': 1,
     'config.raw_save': 1,
     'art.covers': 1,
+    'art.artists': 1,
     'catalogue.inbox': 1,
     'catalogue.review': 1,
     'catalogue.settle': 1,
     'search.landing': 1,
     'search.refresh_releases': 1,
+    'search.vpn': 1,
+    'meta.track_tags': 1,
+    'meta.apply': 1,
+    'meta.cover_options': 1,
+    'search.image': 1,
+    'search.online': 1,
+    'search.preview_audio': 1,
     'player.autoplay': 1,
     'player.start_radio': 1,
     'assistant.state': 1,
@@ -678,6 +698,18 @@ class DemoRpc {
         return ok({
           'covers': {for (final x in paths) '$x': coverOf?.call('$x')},
         });
+      case 'art.artists':
+        // Demo artist pictures reuse the album covers; others have none.
+        final names = p['names'];
+        if (names is! List) return err('bad_args', 'Missing names');
+        const pics = {
+          'Massive Attack': 'a1b0c0de000000000000',
+          'Boards of Canada': 'a1b0c0de000000000010',
+          'Bonobo': 'a1b0c0de000000000020',
+        };
+        return ok({
+          'covers': {for (final x in names) '$x': pics['$x']},
+        });
       case 'search.landing':
         final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
         final rel = [
@@ -720,7 +752,9 @@ class DemoRpc {
                 'artist': r.$1,
                 'title': r.$2,
                 'type': r.$3,
-                if (r.$4 != null) 'cover': '/api/now/art?key=${r.$4}',
+                if (r.$4 != null)
+                  'cover':
+                      'https://e-cdns-images.dzcdn.net/images/cover/${r.$4}/250x250.jpg',
                 'dateLabel': r.$5,
               },
           ],
@@ -730,8 +764,111 @@ class DemoRpc {
             'newFound': 5,
           },
           'mostPlayed': [],
-          'topArtists': [],
+          'topArtists': [
+            {'name': 'Massive Attack', 'plays': 8, 'tracks': 5},
+            {'name': 'Aphex Twin', 'plays': 3, 'tracks': 2},
+          ],
           'topGenres': [],
+        });
+      case 'search.vpn':
+        return ok({'known': true, 'vpnUp': vpnUp});
+      case 'meta.track_tags':
+        final paths = p['paths'];
+        if (paths is! List) return err('bad_args', 'Missing paths');
+        return ok({
+          'rev': _rev,
+          'tracks': [
+            for (final x in paths)
+              if (trackOf?.call('$x') case final t?)
+                {
+                  'path': '$x',
+                  'title': t['t'] ?? '',
+                  'artist': t['a'] ?? '',
+                  'albumartist': t['a'] ?? '',
+                  'album': t['al'] ?? '',
+                  'year': '${t['y'] ?? ''}',
+                  'genre': t['g'] ?? '',
+                  'tracknumber': '${t['n'] ?? ''}',
+                  'discnumber': '',
+                  'tagWritable': true,
+                  'folderCover': t['al'] == 'Geogaddi',
+                },
+          ],
+        });
+      case 'meta.apply':
+        final edits = p['edits'];
+        if (edits is! List) return err('bad_args', 'Missing edits');
+        final paths = [for (final e in edits) '${(e as Map)['path']}'];
+        final cover = edits.any((e) {
+          final s = (e as Map)['set'];
+          return s is Map && (s['coverBlob'] != null || s['coverRemove'] == true);
+        });
+        return ok({
+          'applied': paths,
+          'conflicts': [],
+          'errors': [],
+          'rev': ++_rev,
+          'covers': cover ? paths : [],
+        });
+      case 'meta.cover_options':
+        final album = '${p['album'] ?? ''}'.trim();
+        if (album.isEmpty) return err('bad_args', 'Missing album');
+        return ok({
+          'options': [
+            for (var i = 0; i < 3; i++)
+              {
+                'source': 'musicbrainz',
+                'id': 'a1b0c0de0000000000${i}0',
+                'title': i == 0 ? album : '$album (Deluxe)',
+                'artist': '${p['artist'] ?? ''}',
+                'year': '${2001 + i}',
+                'type': i == 2 ? 'Single' : 'Album',
+                'thumb':
+                    'https://coverartarchive.org/release-group/a1b0c0de0000000000${i}0/front-250',
+                'full':
+                    'https://coverartarchive.org/release-group/a1b0c0de0000000000${i}0/front-1200',
+              },
+          ],
+        });
+      case 'search.image':
+        final key = RegExp(
+          r'/(?:cover|release-group)/([0-9a-f]+)/',
+        ).firstMatch('${p['url']}');
+        final b = key == null ? null : artBytes?.call(key.group(1)!);
+        if (b == null) return err('not_found', 'No cover');
+        return ok({'type': 'image/jpeg', 'data': base64Encode(b)});
+      case 'search.online' || 'search.preview_audio':
+        if (!vpnUp) {
+          return err(
+            'denied',
+            'Turn on the VPN on the phone to search Qobuz or Deezer from the Mac.',
+          );
+        }
+        if (f['m'] == 'search.preview_audio') {
+          return err('not_found', 'No preview in the demo');
+        }
+        final q = '${p['query'] ?? ''}';
+        final src = '${p['source'] ?? 'qobuz'}';
+        return ok({
+          'source': src,
+          'query': q,
+          'items': [
+            for (var i = 1; i <= 6; i++)
+              {
+                'id': '$src$i',
+                'source': src,
+                'media_type': i <= 2 ? 'album' : 'track',
+                'ui_title': '$q ${i <= 2 ? 'Album' : 'Track'} $i',
+                'ui_subtitle': 'Demo Artist',
+                'name': '$q $i',
+                'artist': 'Demo Artist',
+                'num_tracks': i <= 2 ? 10 : null,
+                'image':
+                    'https://e-cdns-images.dzcdn.net/images/cover/a1b0c0de0000000000${i % 3}0/250x250-000000-80-0-0.jpg',
+                'duration': 200 + i * 7,
+                'quality': i.isEven ? 'Hi-Res 24/96' : 'CD 16/44.1',
+              },
+          ],
         });
       case 'search.refresh_releases':
         _checking = true;

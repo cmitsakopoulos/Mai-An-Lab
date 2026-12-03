@@ -12,7 +12,21 @@ import '../sources/tagger.dart';
 import 'rpc.dart';
 
 typedef RemoteTagWriter =
-    Future<void> Function(String path, TrackMetadata meta, [String? coverPath]);
+    Future<void> Function(
+      String path,
+      TrackMetadata meta, [
+      String? coverPath,
+      bool removeCover,
+    ]);
+
+/// Cover choices for an album (`meta.cover_options`); null when the
+/// service can't be reached.
+typedef CoverOptions =
+    Future<List<Map<String, Object?>>?> Function({
+      required String album,
+      String artist,
+      int limit,
+    });
 typedef RemoteBlobDownloader = Future<List<int>> Function(String handle);
 
 /// Phone-side RPC service for track tag editing and the Artist Metadata
@@ -24,7 +38,11 @@ typedef RemoteBlobDownloader = Future<List<int>> Function(String handle);
 ///   [tagFile], updates `library.db` in place, and schedules walk-model
 ///   refresh via [MetadataService].
 /// - Cover images staged on the Mac via B1's `/api/rpc/blob` handle store are
-///   fetched over `/api/v1/rpc/blob` and embedded by [tagFile].
+///   fetched over `/api/v1/rpc/blob` and embedded by [tagFile];
+///   `coverRemove` drops the embedded art instead (4.2.0). Afterwards
+///   [coversChanged] lets the app forget the covers it had cached.
+/// - `meta.cover_options {album, artist}` lists MusicBrainz / Cover Art
+///   Archive covers for the Mac to choose from (open services: no VPN).
 /// - Workbench audit, batch genre/country edits, MusicBrainz / Qobuz / AI
 ///   lookups, and cancellable streamed Sync / AI Research passes delegate
 ///   directly to [WorkbenchController].
@@ -35,6 +53,9 @@ class RemoteMetadataService {
     this.workbench,
     this.reloadLibrary,
     this.downloadBlob,
+    this.folderCover,
+    this.coversChanged,
+    this.coverOptions,
     RemoteTagWriter? writeTag,
   }) : _writeTag = writeTag ?? _keepingTagFile {
     workbench?.addListener(_onWorkbenchChanged);
@@ -46,6 +67,15 @@ class RemoteMetadataService {
   final Future<void> Function()? reloadLibrary;
   final RemoteBlobDownloader? downloadBlob;
   final RemoteTagWriter _writeTag;
+
+  /// The folder's cover file for a track (cover.jpg and the like), if any:
+  /// it still shows after the embedded art is removed.
+  final Future<String?> Function(String path)? folderCover;
+
+  /// Called with the paths whose artwork changed.
+  final void Function(List<String> paths)? coversChanged;
+
+  final CoverOptions? coverOptions;
 
   /// The fields the editor sets. Writing only those keeps what else the
   /// file holds: before 4.0 an MP3 or M4A edited from the Mac lost its
@@ -66,7 +96,8 @@ class RemoteMetadataService {
     String path,
     TrackMetadata meta, [
     String? coverPath,
-  ]) => tagFile(path, meta, coverPath, _editorOwns);
+    bool removeCover = false,
+  ]) => tagFile(path, meta, coverPath, _editorOwns, removeCover);
 
   int _rev = 1;
   bool _writing = false;
@@ -83,6 +114,7 @@ class RemoteMetadataService {
     'meta.lookup',
     'meta.sync',
     'meta.research',
+    'meta.cover_options',
   ];
 
   void dispose() {
@@ -143,6 +175,12 @@ class RemoteMetadataService {
             'artists=${p['artists'] is List ? (p['artists']! as List).length : 'auto'}',
         handler: (p, ctx) => runResearch(p, ctx),
       ),
+      RpcMethod(
+        name: 'meta.cover_options',
+        version: 1,
+        mutates: false,
+        handler: (p, _) => coverChoices(p),
+      ),
     ]);
   }
 
@@ -194,9 +232,41 @@ class RemoteMetadataService {
     for (final path in paths) {
       final dbRow = rows[path];
       if (dbRow == null) continue;
-      tracks.add(_readTrackDetail(path, dbRow));
+      final detail = _readTrackDetail(path, dbRow);
+      final folder = folderCover;
+      if (folder != null) {
+        try {
+          detail['folderCover'] = await folder(path) != null;
+        } catch (_) {}
+      }
+      tracks.add(detail);
     }
     return {'rev': _rev, 'tracks': tracks};
+  }
+
+  /// `meta.cover_options {album, artist?}` → `{options: [{source, id,
+  /// title, artist, year, thumb, full}]}`.
+  Future<Map<String, Object?>> coverChoices(Map<String, Object?> params) async {
+    final album = '${params['album'] ?? ''}'.trim();
+    final artist = '${params['artist'] ?? ''}'.trim();
+    if (album.isEmpty || album.length > 300 || artist.length > 300) {
+      throw const RpcException(RpcException.badArgs, 'Missing album');
+    }
+    final find = coverOptions;
+    if (find == null) {
+      throw const RpcException(
+        RpcException.unavailable,
+        'Cover search is not available on this phone',
+      );
+    }
+    final found = await find(album: album, artist: artist, limit: 8);
+    if (found == null) {
+      throw const RpcException(
+        RpcException.unavailable,
+        'MusicBrainz could not be reached',
+      );
+    }
+    return {'options': found};
   }
 
   Map<String, Object?> _readTrackDetail(
@@ -380,6 +450,7 @@ class RemoteMetadataService {
       final dbPatches = <TrackMetadataPatch>[];
       final applied = <String>[];
       final errors = <Map<String, Object?>>[];
+      final coverPaths = <String>[];
       var walkRelevantChanged = false;
 
       for (final edit in edits) {
@@ -449,6 +520,7 @@ class RemoteMetadataService {
         final coverPath = coverHandle != null
             ? coverTempFiles[coverHandle]?.path
             : null;
+        final removeCover = coverPath == null && setMap['coverRemove'] == true;
 
         final genres = genre
             .split(',')
@@ -479,8 +551,9 @@ class RemoteMetadataService {
         try {
           var wrote = false;
           if (File(path).existsSync() && containerForPath(path) != null) {
-            await _writeTag(path, trackMeta, coverPath);
+            await _writeTag(path, trackMeta, coverPath, removeCover);
             wrote = true;
+            if (coverPath != null || removeCover) coverPaths.add(path);
           }
           double? mtime;
           try {
@@ -543,9 +616,15 @@ class RemoteMetadataService {
         }
       }
 
+      if (coverPaths.isNotEmpty) {
+        try {
+          coversChanged?.call(coverPaths);
+        } catch (_) {}
+      }
       return {
         'rev': _rev,
         'applied': applied,
+        'covers': coverPaths,
         'conflicts': conflicts,
         'errors': errors,
       };

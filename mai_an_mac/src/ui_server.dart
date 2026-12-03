@@ -26,6 +26,13 @@ const defaultUiPort = 8946;
 /// must carry a localhost Host header (defeats DNS rebinding) and every POST
 /// the custom `x-maian` header (a cross-site page can't add it without a
 /// CORS preflight, which we never answer).
+/// Only this Companion: no outside images, sounds, scripts or requests.
+const pageCsp =
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; media-src 'self' data: blob:; "
+    "font-src 'self' data:; connect-src 'self'; frame-src 'none'; "
+    "object-src 'none'; base-uri 'none'; form-action 'none'";
+
 class UiServer {
   UiServer(this.server, {this.port = defaultUiPort, this.log, this.onQuit});
 
@@ -81,7 +88,23 @@ class UiServer {
       if (req.method == 'GET') {
         switch (path) {
           case '/':
+            // The page never contacts an outside server itself (4.2.0):
+            // covers and previews come from the phone, behind its VPN where
+            // the service needs one. Links still open in the browser.
+            req.response.headers.set('content-security-policy', pageCsp);
             return _send(req, 200, 'text/html; charset=utf-8', uiHtml);
+          case '/api/ext/cover':
+            final c = await server.releaseCover(
+              req.uri.queryParameters['u'] ?? '',
+            );
+            if (c == null) return _send(req, 404, 'text/plain', 'Not found');
+            final r = req.response
+              ..statusCode = 200
+              ..headers.set('content-type', c.type)
+              ..headers.set('cache-control', 'private, max-age=86400')
+              ..contentLength = c.bytes.length;
+            r.add(c.bytes);
+            return r.close();
           case '/app.css':
             return _send(req, 200, 'text/css; charset=utf-8', uiCss);
           case '/app.js':
@@ -485,6 +508,35 @@ class UiServer {
           'application/json',
           jsonEncode({'covers': await server.covers.lookup(paths)}),
         );
+      // Artist pictures by name (4.2.0), the same way.
+      case '/api/artists':
+        final b = await _body(req);
+        // Off (the default): nothing is asked of the phone.
+        if (!server.settings.artistPictures) {
+          return _send(req, 200, 'application/json', '{"covers":{},"off":true}');
+        }
+        final raw = b['names'];
+        if (raw is! List) return _bad(req, 'Missing names');
+        final names = [
+          for (final n in raw.take(60))
+            if (n is String && n.trim().isNotEmpty && n.length <= 300) n,
+        ];
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({'covers': await server.artistPics.lookup(names)}),
+        );
+      // A cover was edited on these tracks: ask the phone again next time.
+      case '/api/covers/forget':
+        final b = await _body(req);
+        final raw = b['paths'];
+        if (raw is! List) return _bad(req, 'Missing paths');
+        server.covers.forget([
+          for (final p in raw.take(2000))
+            if (p is String && p.isNotEmpty) p,
+        ]);
+        return _ok(req);
       case '/api/rotate-pin':
         server.rotatePin();
         return _ok(req);
@@ -660,6 +712,11 @@ class UiServer {
         await _ok(req);
         onQuit?.call();
         return;
+      case '/api/artist-pictures':
+        final b = await _body(req);
+        server.settings.set('artist_pictures', b['on'] == true);
+        server.note('Artist pictures ${b['on'] == true ? 'on' : 'off'}');
+        return _ok(req);
       case '/api/notify':
         final b = await _body(req);
         server.settings.set('notify', b['on'] == true);
@@ -1085,6 +1142,11 @@ class UiServer {
         server.reports.clear();
         server.changed();
         return _ok(req);
+      case '/api/mac/refresh':
+        server.refreshMac();
+        return _ok(req);
+      case '/api/phone/refresh':
+        return _ok(req, {'asked': server.refreshPhone()});
       case '/api/report/seen':
         server.reports.markSeen();
         server.changed();

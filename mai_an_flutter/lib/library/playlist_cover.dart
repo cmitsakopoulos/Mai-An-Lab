@@ -88,6 +88,10 @@ class PlaylistCover extends StatelessWidget {
 
 final Map<String, String?> _art = {};
 final Map<String, Future<String?>> _pending = {};
+
+/// Forgets every resolved cover, after artwork changed on disk (the Mac's
+/// tag editor, 4.2.0); the next look resolves them again.
+void forgetCoverArt() => _art.clear();
 final Expando<Future<List<String>>> _futures = Expando();
 
 String _key(Track t) => (t.album.isEmpty || t.album == 'Unknown')

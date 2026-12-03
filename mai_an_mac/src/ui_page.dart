@@ -32,11 +32,8 @@ const uiHtml = r'''<!doctype html>
       <a href="#jarvis" data-page="jarvis" title="Jarvis (5 or g j)" aria-label="Jarvis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M5 19h4M17 17l1 2.5L20.5 20.5 18 21.5 17 24"/></svg><span class="l">Jarvis</span><span class="count" id="cJarvis"></span></a>
       <div class="nav-group">Shape</div>
       <a href="#audio" data-page="audio" title="Sound (6 or g a)" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Sound</span><span class="count" id="cAudio"></span></a>
-      <a href="#metadata" data-page="metadata" title="Metadata (7 or g m)" aria-label="Metadata"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg><span class="l">Metadata</span><span class="count" id="cMetadata"></span></a>
-      <a href="#listening" data-page="listening" title="Listening (8 or g y)" aria-label="Listening"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V11M9.3 20V5M14.6 20v-7M20 20V8"/></svg><span class="l">Listening</span><span class="count" id="cListening"></span></a>
       <div class="nav-group">Devices</div>
       <a href="#devices" data-page="devices" title="Devices (9 or g d)" aria-label="Devices"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/></svg><span class="l">Devices</span><span class="count" id="cDevices"></span></a>
-      <a href="#transfers" data-page="transfers" title="Transfers (0 or g t)" aria-label="Transfers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M3 8l4-4 4 4"/><path d="M17 20V4M13 16l4 4 4-4"/></svg><span class="l">Transfers</span><span class="count" id="cTransfers"></span></a>
     </nav>
     <nav class="menu pinned" aria-label="Settings">
       <a href="#settings" data-page="settings" title="Settings (, or g ,)" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="l">Settings</span><span class="count" id="cSettings"></span></a>
@@ -49,6 +46,7 @@ const uiHtml = r'''<!doctype html>
   <!-- ── Overview ── -->
   <section class="page" data-page="home">
     <div class="page-head"><div><h1 id="greet">Home</h1><p id="homeSub">Your phone and this Mac, at a glance.</p></div></div>
+    <button class="omni-field" id="homeOmni" type="button" aria-label="Search your library, or jump to a page or setting (Command K)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="grow">Search your library, or jump to a page or setting…</span><kbd>⌘K</kbd></button>
     <div class="hero" id="hero" hidden></div>
     <div id="homeNow"></div>
     <div class="card" id="nowCard" hidden style="margin-top:16px"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Right now</h2></div><div id="now"></div></div>
@@ -56,7 +54,10 @@ const uiHtml = r'''<!doctype html>
     <section class="sec" id="sec-mine" hidden></section>
     <section class="sec" id="sec-added" hidden></section>
     <section class="sec" id="sec-played" hidden></section>
-    <section class="sec" id="sec-listening" hidden></section>
+    <section class="sec" id="sec-listening" hidden>
+      <div class="sec-head"><div><h2>Listening</h2><p id="lsSub">What you’ve played on your phone.</p></div><div class="right" id="lsRange"></div></div>
+      <div id="lsBody"></div>
+    </section>
   </section>
 
 
@@ -68,6 +69,15 @@ const uiHtml = r'''<!doctype html>
       <div class="sec-head"><div><h2>Worth a look</h2><p>Warnings from the phone and this Mac.</p></div><div class="right"></div></div>
       <div class="card"><div class="list" id="attention"></div></div>
     </div>
+    <div class="dev-tabs toolbar" id="devTabs" role="tablist" aria-label="Devices">
+      <button role="tab" data-tab="health" aria-selected="false">Phone health</button>
+      <button role="tab" data-tab="care" aria-selected="false">Maintenance</button>
+      <button role="tab" data-tab="updates" aria-selected="false">Updates<span class="count" id="tabUpd"></span></button>
+      <button role="tab" data-tab="reports" aria-selected="false">Reports<span class="count" id="tabRep"></span></button>
+      <button role="tab" data-tab="transfers" aria-selected="false">Transfers<span class="count" id="tabTx"></span></button>
+      <button role="tab" data-tab="activity" aria-selected="false">Activity</button>
+    </div>
+    <div class="dev-panel" data-tab="health" role="tabpanel">
     <div class="sec" id="sec-health">
       <div class="sec-head"><div><h2>Phone health</h2><p id="phoneSub">Battery, storage and the library, as the phone reports them.</p></div><div class="right" id="phoneHeadRight"></div></div>
     <div id="phoneEmpty"></div>
@@ -85,6 +95,11 @@ const uiHtml = r'''<!doctype html>
         <div class="card"><div class="head"><h2>Battery</h2><div class="right"><span class="sub">at each report</span></div></div><div class="chart" id="chBattery"></div></div>
       </div>
     </div>
+    </div>
+    </div>
+    <div class="dev-panel" data-tab="care" role="tabpanel" hidden>
+    <div class="sec" id="sec-maint">
+      <div class="sec-head"><div><h2>Maintenance</h2><p>Keep the phone's library in shape, back it up to this Mac, and run its analysis here.</p></div><div class="right"></div></div>
     <div class="card" id="upkeepCard" style="margin-top:16px">
       <div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9"/><path d="M17.6 6.4 20 4l-2-2-2.4 2.4"/><path d="m11 7 6 6 3-3-6-6z"/></svg></div><div><h2>Library upkeep</h2><div class="sub">Rescan folders, clean missing files, review duplicates, and run acoustic analysis on the phone.</div></div><div class="right" id="upkeepRight"></div></div>
       <div id="upkeepBody"></div>
@@ -93,11 +108,10 @@ const uiHtml = r'''<!doctype html>
       <div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div><div><h2>Backup &amp; database</h2><div class="sub">Back up the phone to this Mac, and clear its database tables and caches.</div></div><div class="right" id="careRight"></div></div>
       <div id="careBody"></div>
     </div>
-    <div class="grid g2" style="margin-top:16px">
-      <div class="card"><div class="head"><div class="ico warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Analysis on this Mac</h2><div class="right" id="offRight"></div></div><div id="offBody"></div></div>
-      <div class="card"><div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div><h2>Connections</h2><div class="right"><span class="sub" id="connWeek"></span></div></div><div id="sessions"></div></div>
+      <div class="card" style="margin-top:16px"><div class="head"><div class="ico warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Analysis on this Mac</h2><div class="right" id="offRight"></div></div><div id="offBody"></div></div>
     </div>
     </div>
+    <div class="dev-panel" data-tab="updates" role="tabpanel" hidden>
     <div class="sec" id="sec-updates">
       <div class="sec-head"><div><h2>Updates</h2><p>New builds of the phone app and the Soulseek engine, offered to the phone. It asks before installing.</p></div><div class="right"></div></div>
     <div class="grid g2">
@@ -133,42 +147,70 @@ const uiHtml = r'''<!doctype html>
       </div>
     </details>
     </div>
-    <div class="sec" id="sec-reports" hidden>
+    </div>
+    <div class="dev-panel" data-tab="reports" role="tabpanel" hidden>
+    <div class="sec" id="sec-reports">
       <div class="sec-head"><div><h2>Problem reports</h2><p>From the phone: Companion &amp; Sync → Report a problem, and errors the app catches.</p></div><div class="right"><span id="repRight"></span></div></div>
       <div class="card" id="repCard"><div class="list" id="reports"></div></div>
     </div>
+    </div>
+    <div class="dev-panel" data-tab="activity" role="tabpanel" hidden>
     <div class="sec" id="sec-activity">
       <div class="sec-head"><div><h2>Activity</h2><p>What this Mac and the phone did, as it happened.</p></div><div class="right"></div></div>
-    <details class="adv fold flush" id="logBox">
-      <summary><span class="chev"></span><b>Log</b><span class="mute" id="logSum"></span><span class="grow"></span><button class="ghost" id="logClear">Clear</button></summary>
-      <div class="fold-body"><div class="card"><div class="log" id="log"></div></div></div>
-    </details>
+      <div class="card"><div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div><h2>Connections</h2><div class="right"><span class="sub" id="connWeek"></span></div></div><div id="sessions"></div></div>
+      <div class="card" style="margin-top:16px"><div class="head"><h2>Log</h2><div class="right"><button class="ghost" id="logClear">Clear</button></div></div><div class="log" id="log"></div></div>
+    </div>
+    </div>
+    <div class="dev-panel" data-tab="transfers" role="tabpanel" hidden>
+    <div class="sec" id="sec-transfers">
+      <div class="sec-head"><div><h2>Transfers</h2><p>Music between this Mac and the phone. Drop tracks anywhere on this page to send them.</p></div><div class="right"></div></div>
+    <div class="grid g2">
+      <div class="card">
+        <div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg></div><h2>Send to the phone</h2></div>
+        <div class="row between" style="flex-wrap:wrap;margin-bottom:12px">
+          <div class="seg" id="quality"><button data-q="original">Original</button><button data-q="aac_256k">AAC 256</button><button data-q="aac_vbr_max">AAC best</button></div>
+          <label class="row small" style="gap:8px;cursor:pointer">Analyse first <span class="switch"><input type="checkbox" id="dsp" checked><span></span></span></label>
+        </div>
+        <div class="drop" id="drop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          <b>Drop tracks here</b> or <b>choose files</b><div class="tiny" style="margin-top:4px">FLAC, MP3, AAC, WAV, AIFF, Ogg, Opus</div></div>
+      </div>
+      <div class="card">
+        <div class="head"><div class="ico violet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div><h2>From the phone</h2>
+          <div class="right"><button class="ghost" id="changeDir">Change…</button><button id="openFolder">Open folder</button></div></div>
+        <div class="small mute">Tracks the phone sends land in</div>
+        <div class="mono ell" id="recvDir" style="margin:4px 0 12px"></div>
+        <div class="notice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><div class="grow">On the phone, long-press a track or album → <b style="display:inline">Send to Mac</b>. Artist and album folders are made for you.</div></div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px"><div class="head"><h2>In progress</h2><div class="right" id="queueRight"></div></div><div id="moving"></div></div>
+    <div class="card" id="phoneDownloadsCard" hidden style="margin-top:16px"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></div><div><h2>Phone downloads</h2><div class="sub">Qobuz, Deezer, and Soulseek downloads running on the phone.</div></div><div class="right" id="phoneDownloadsRight"></div></div><div id="phoneDownloadsBody"></div></div>
+    <div class="card" style="margin-top:16px"><div class="head"><h2>History</h2><div class="right"><div class="seg" id="histTabs"><button data-h="sent" class="on">Sent</button><button data-h="received">Received</button><button data-h="backups">Backups</button></div></div></div><div id="history"></div></div>
+    </div>
     </div>
   </section>
 
   <!-- ── Library: the phone's catalogue, browsed and acted on ── -->
   <section class="page" data-page="library" hidden>
     <div class="page-head"><div><h1>Library</h1><p id="libSub">Your songs, on the phone and on this Mac.</p></div>
-      <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="recent">Recently played</button><button data-v="top">Most played</button></div></div></div>
+      <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="recent">Recently played</button><button data-v="metadata">Metadata</button></div></div></div>
     <div id="libEmpty"></div>
     <div id="libMain">
       <div class="lib-bar toolbar">
         <input type="search" id="libQ" placeholder="Search title, artist, album or file">
         <button class="pill" id="libArtist" aria-haspopup="listbox"></button>
         <button class="pill" id="libAlbum" aria-haspopup="listbox"></button>
+        <button class="ghost small" id="libArtwork" hidden title="Change this album’s cover on the phone">Change artwork…</button>
         <button class="pill" id="libGenre" aria-haspopup="listbox"></button>
         <button class="pill" id="libWhere" aria-haspopup="listbox"></button>
-        <div class="seg" id="libRange" hidden aria-label="Most played range">
-          <button data-d="7">7d</button>
-          <button data-d="30" class="on">30d</button>
-          <button data-d="90">90d</button>
-          <button data-d="0">All</button>
-        </div>
         <button class="ghost small" id="libClear" hidden>Clear filters</button>
         <span class="grow"></span>
         <span class="small mute num" id="libCount"></span>
       </div>
       <div class="card lib-card"><table class="tracks lib" id="libTable"></table><div id="libMore"></div></div>
+    </div>
+    <div id="libMeta" hidden>
+      <div class="lib-bar toolbar"><span class="small mute grow">Audit artist metadata, fix gaps, and run MusicBrainz, Qobuz or AI lookups on the phone.</span><div class="row" id="metaHeadRight" style="gap:8px"></div></div>
+      <div id="metaBody"></div>
     </div>
     <div class="selbar" id="selbar" aria-live="polite">
       <b id="selN"></b>
@@ -183,14 +225,16 @@ const uiHtml = r'''<!doctype html>
     </div>
   </section>
 
-  <!-- ── Search (Phase B6: Local mirror, Qobuz, Deezer, Soulseek) ── -->
+  <!-- ── Search (4.2.0: your library; Qobuz, Deezer, Soulseek only when picked) ── -->
   <section class="page" data-page="search" hidden>
     <div class="page-head">
-      <div><h1>Search</h1><p>Instant search in your library mirror, or search Qobuz, Deezer, and Soulseek on the phone.</p></div>
-      <div class="right"><div class="seg" id="searchTabs"><button data-src="local" class="on">Local</button><button data-src="qobuz">Qobuz</button><button data-src="deezer">Deezer</button><button data-src="soulseek">Soulseek</button></div></div>
+      <div><h1>Search</h1><p>Your library, instantly. Qobuz, Deezer and Soulseek only when you pick them, through the phone and its VPN.</p></div>
     </div>
     <div class="lib-bar toolbar">
-      <input type="search" id="searchQ" placeholder="Instant search across this Mac's library mirror…" style="flex:1;max-width:460px">
+      <div class="sbox" id="searchBox" data-src="local">
+        <button class="sbox-src" id="searchSrc" type="button" aria-haspopup="menu" aria-expanded="false" title="Where to search"></button>
+        <input type="search" id="searchQ" placeholder="Search your library…" aria-label="Search">
+      </div>
       <select class="dsp-select" id="searchMediaType" hidden aria-label="Result type">
         <option value="all">All types</option>
         <option value="track">Tracks</option>
@@ -233,23 +277,6 @@ const uiHtml = r'''<!doctype html>
     <div id="searchBody"></div>
   </section>
 
-  <!-- ── Metadata Workbench (Phase B5) ── -->
-  <section class="page" data-page="metadata" hidden>
-    <div class="page-head">
-      <div><h1>Metadata</h1><p>Audit artist metadata, fix gaps, and run MusicBrainz, Qobuz, or AI lookups on the phone.</p></div>
-      <div class="right" id="metaHeadRight"></div>
-    </div>
-    <div id="metaBody"></div>
-  </section>
-
-  <!-- ── Listening ── -->
-  <section class="page" data-page="listening" hidden>
-    <div class="page-head">
-      <div><h1>Listening</h1><p id="lsSub">What you’ve played on your phone.</p></div>
-      <div class="right" id="lsRange"></div>
-    </div>
-    <div id="lsBody"></div>
-  </section>
 
   <!-- ── Playlists ── -->
   <section class="page" data-page="playlists" hidden>
@@ -296,33 +323,6 @@ const uiHtml = r'''<!doctype html>
     </div>
     <div id="audioBody"></div>
   </section>
-
-  <!-- ── Transfers ── -->
-  <section class="page" data-page="transfers" hidden>
-    <div class="page-head"><div><h1>Transfers</h1><p>Music between this Mac and the phone. Drop tracks anywhere on this page.</p></div></div>
-    <div class="grid g2">
-      <div class="card">
-        <div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg></div><h2>Send to the phone</h2></div>
-        <div class="row between" style="flex-wrap:wrap;margin-bottom:12px">
-          <div class="seg" id="quality"><button data-q="original">Original</button><button data-q="aac_256k">AAC 256</button><button data-q="aac_vbr_max">AAC best</button></div>
-          <label class="row small" style="gap:8px;cursor:pointer">Analyse first <span class="switch"><input type="checkbox" id="dsp" checked><span></span></span></label>
-        </div>
-        <div class="drop" id="drop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-          <b>Drop tracks here</b> or <b>choose files</b><div class="tiny" style="margin-top:4px">FLAC, MP3, AAC, WAV, AIFF, Ogg, Opus</div></div>
-      </div>
-      <div class="card">
-        <div class="head"><div class="ico violet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div><h2>From the phone</h2>
-          <div class="right"><button class="ghost" id="changeDir">Change…</button><button id="openFolder">Open folder</button></div></div>
-        <div class="small mute">Tracks the phone sends land in</div>
-        <div class="mono ell" id="recvDir" style="margin:4px 0 12px"></div>
-        <div class="notice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><div class="grow">On the phone, long-press a track or album → <b style="display:inline">Send to Mac</b>. Artist and album folders are made for you.</div></div>
-      </div>
-    </div>
-    <div class="card" style="margin-top:16px"><div class="head"><h2>In progress</h2><div class="right" id="queueRight"></div></div><div id="moving"></div></div>
-    <div class="card" id="phoneDownloadsCard" hidden style="margin-top:16px"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></div><div><h2>Phone downloads</h2><div class="sub">Qobuz, Deezer, and Soulseek downloads running on the phone.</div></div><div class="right" id="phoneDownloadsRight"></div></div><div id="phoneDownloadsBody"></div></div>
-    <div class="card" style="margin-top:16px"><div class="head"><h2>History</h2><div class="right"><div class="seg" id="histTabs"><button data-h="sent" class="on">Sent</button><button data-h="received">Received</button><button data-h="backups">Backups</button></div></div></div><div id="history"></div></div>
-  </section>
-
 
 
   <!-- ── Settings: one page for both devices, grouped by what each setting is for ── -->
@@ -373,6 +373,10 @@ const uiHtml = r'''<!doctype html>
       </div>
       <div class="card danger-zone" data-block="unpair" data-group="sync" data-device="both" data-keywords="unpair forget reset danger">
         <div class="head"><h2>Unpair</h2></div><div id="dangerCard"></div>
+      </div>
+      <div class="card" data-block="artistpics" data-group="discovery" data-device="mac" data-keywords="artist artists picture pictures photo photos image images deezer avatar">
+        <div class="head"><div><h2>Artist pictures</h2><div class="sub">For the Companion's artist tiles. The phone's own screens don't change.</div></div></div>
+        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Show artist pictures</div><div class="x">The phone looks each artist up once on Deezer's free API, by name only and without the VPN, like new releases. Off, artists show their initial.</div></div><span class="switch"><input type="checkbox" id="artistPics"><span></span></span></label>
       </div>
       <div class="card" data-block="general" data-group="mac" data-device="mac" data-keywords="notifications login startup launch">
         <div class="head"><h2>General</h2></div>

@@ -349,4 +349,61 @@ void main() {
       ]);
     },
   );
+
+  // 4.2.0: the Mac's tag editor can replace or remove an album's artwork.
+  // Projected writes (as the editor makes them) must swap or drop the cover
+  // and keep the tags and the audio.
+  const editorOwns = {
+    'title',
+    'artist',
+    'albumartist',
+    'album',
+    'year',
+    'genre',
+    'tracknumber',
+    'discnumber',
+  };
+  final otherJpeg = Uint8List.fromList([
+    ..._fakeJpeg.sublist(0, 4),
+    9,
+    8,
+    7,
+    6,
+    5,
+    4,
+    3,
+    2,
+    1,
+    0xFF,
+    0xD9,
+  ]);
+  for (final (ext, make) in [
+    ('flac', _minimalFlac),
+    ('mp3', _minimalMp3),
+    ('m4a', _minimalMp4),
+  ]) {
+    test(
+      '$ext: a cover can be replaced, then removed, keeping the tags',
+      () async {
+        final f = File('${dir.path}/song.$ext')..writeAsBytesSync(make());
+        final first = File('${dir.path}/a.jpg')..writeAsBytesSync(_fakeJpeg);
+        final second = File('${dir.path}/b.jpg')..writeAsBytesSync(otherJpeg);
+        await tagFile(f.path, _sampleMeta(), first.path);
+        expect(_containsBytes(f.readAsBytesSync(), _fakeJpeg), isTrue);
+
+        await tagFile(f.path, _sampleMeta(), second.path, editorOwns);
+        var bytes = f.readAsBytesSync();
+        expect(_containsBytes(bytes, otherJpeg), isTrue);
+        expect(_containsBytes(bytes, _fakeJpeg), isFalse);
+
+        await tagFile(f.path, _sampleMeta(), null, editorOwns, true);
+        bytes = f.readAsBytesSync();
+        expect(_containsBytes(bytes, otherJpeg), isFalse);
+        final parsed = TinyTag.get(f.path);
+        expect(parsed.title, 'Archangel');
+        expect(parsed.artist, 'Burial');
+        expect(parsed.album, 'Untrue');
+      },
+    );
+  }
 }

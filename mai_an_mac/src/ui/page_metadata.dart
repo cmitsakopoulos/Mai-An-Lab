@@ -2,10 +2,11 @@
 const uiPageMetadataJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, el, icon, fill, badge, btn, empty, notice, toast, nTracks, pctOf,
+  $, el, icon, fill, badge, btn, empty, notice, toast, nTracks, pctOf, extCover,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan, uploadRpcBlob} from '/js/rpc.js';
 import {confirmAction, openSheet} from '/js/components.js';
+import {coverArt, placeholder, forgetCovers} from '/js/covers.js';
 
 const MB = {
   filter: 'all', // 'all' | 'review' | 'gaps' | 'suggestions'
@@ -31,19 +32,259 @@ function uid(prefix) {
   return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
 }
 
+// ── Cover art in the tag editor (4.2.0) ──
+
+const COVER_MAX = 1200;
+
+/// Makes an image the user picked, dropped, pasted or found into a JPEG of at
+/// most 1200 px a side, here on the Mac. A JPEG already that small goes as is.
+async function prepareCover(blob) {
+  if (!blob || !/^image\//.test(blob.type || '')) throw new Error('That isn’t an image');
+  let bmp;
+  try { bmp = await createImageBitmap(blob); } catch (_) { throw new Error('Couldn’t read that image'); }
+  const w = bmp.width, h = bmp.height;
+  if (!w || !h) { bmp.close(); throw new Error('Couldn’t read that image'); }
+  if (blob.type === 'image/jpeg' && Math.max(w, h) <= COVER_MAX && blob.size <= 1500000) {
+    bmp.close();
+    return {blob, w, h};
+  }
+  const k = Math.min(1, COVER_MAX / Math.max(w, h));
+  const cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
+  const c = document.createElement('canvas');
+  c.width = cw; c.height = ch;
+  const g = c.getContext('2d');
+  // Transparent PNGs get a white background, as JPEG has no transparency.
+  g.fillStyle = '#fff'; g.fillRect(0, 0, cw, ch);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(bmp, 0, 0, cw, ch);
+  bmp.close();
+  const out = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.9));
+  if (!out) throw new Error('Couldn’t convert that image');
+  return {blob: out, w: cw, h: ch};
+}
+
+/// Bigger versions of a search result's cover, best first.
+function fullSizes(source, url) {
+  if (!url) return [];
+  if (source === 'qobuz' && /_\d+\.jpg$/.test(url)) return [url.replace(/_\d+\.jpg$/, '_max.jpg'), url];
+  if (source === 'deezer' && /\/\d+x\d+-/.test(url)) return [url.replace(/\/\d+x\d+-/, '/1200x1200-'), url];
+  return [url];
+}
+
+/// The cover part of the tag editor: what the tracks have now, and the
+/// change (a new image, or none) the user has lined up.
+function coverSection(tracks, {single, names}) {
+  const canRemove = rpcCan(app.S, 'meta.cover_options');
+  const st = {mode: 'keep', blob: null, w: 0, h: 0, from: '', url: null};
+  const first = tracks[0];
+  const seed = (first.album || '') + ' ' + (first.artist || '');
+  const art = el('div', {class: 'tc-art'});
+  const line = el('div', {class: 'x'});
+  const note = el('div', {class: 'tiny mute tc-note', hidden: true});
+  const input = el('input', {type: 'file', accept: 'image/*', hidden: true});
+  const finder = el('div', {class: 'tc-find', hidden: true});
+  const keepBtn = btn('Keep current', () => set('keep'), 'ghost', 'undo');
+  const removeBtn = btn('Remove', () => set('remove'), 'ghost', 'trash');
+  if (!canRemove) Object.assign(removeBtn, {disabled: true, title: 'Update Mai An on the phone to remove covers'});
+  const findBtn = btn('Find online…', () => {
+    finder.hidden = !finder.hidden;
+    if (!finder.hidden) findCovers(finder, names(), useUrl);
+  }, 'ghost', 'search');
+  if (!canRemove) Object.assign(findBtn, {disabled: true, title: 'Update Mai An on the phone to find covers'});
+
+  const folderNote = tracks.some(t => t.folderCover)
+    ? (single ? 'This folder' : 'A folder') + ' also has a cover image file, which the phone shows when a track has no cover of its own.'
+    : '';
+
+  function draw() {
+    if (st.url) { URL.revokeObjectURL(st.url); st.url = null; }
+    let tile;
+    if (st.mode === 'new') {
+      st.url = URL.createObjectURL(st.blob);
+      tile = el('div', {class: 'cover'}, el('img', {src: st.url, alt: ''}));
+      line.replaceChildren(el('b', {}, 'New: '), st.w + '×' + st.h + (st.from ? ' · ' + st.from : ''),
+        Math.max(st.w, st.h) < 500 ? el('span', {class: 'tc-warn'}, ' · small, may look soft') : '');
+    } else if (st.mode === 'remove') {
+      tile = el('div', {class: 'cover'}, placeholder(seed, {glyph: 'x'}));
+      line.textContent = single ? 'The embedded cover will be removed.' : 'Embedded covers will be removed from ' + nTracks(tracks.length) + '.';
+    } else {
+      tile = coverArt(first.path, {seed, lazy: false});
+      line.textContent = single ? 'Current cover. Drop or paste an image to replace it.'
+        : 'First track’s cover. Drop or paste an image to use it for all ' + nTracks(tracks.length) + '.';
+    }
+    art.replaceChildren(tile);
+    keepBtn.hidden = st.mode === 'keep';
+    removeBtn.hidden = st.mode === 'remove';
+    note.textContent = st.mode === 'remove' && folderNote ? folderNote : '';
+    note.hidden = !note.textContent;
+  }
+  function set(mode) { st.mode = mode; if (mode !== 'new') st.blob = null; draw(); }
+
+  async function useBlob(blob, from) {
+    try {
+      const c = await prepareCover(blob);
+      Object.assign(st, {mode: 'new', blob: c.blob, w: c.w, h: c.h, from});
+      draw();
+    } catch (e) {
+      toast(e.message || 'Couldn’t use that image', {tone: 'bad'});
+    }
+  }
+  async function useUrl(urls, from) {
+    for (const u of urls) {
+      try {
+        const r = await fetch(extCover(u));
+        if (!r.ok) continue;
+        const b = await r.blob();
+        if (!/^image\//.test(b.type)) continue;
+        await useBlob(b, from);
+        return true;
+      } catch (_) {}
+    }
+    toast('Couldn’t fetch that cover through the phone', {tone: 'bad'});
+    return false;
+  }
+
+  input.addEventListener('change', () => {
+    const f = input.files && input.files[0];
+    input.value = '';
+    if (f) useBlob(f, f.name);
+  });
+
+  const node = el('div', {class: 'tc'},
+    el('div', {class: 'tc-row'},
+      art,
+      el('div', {class: 'grow stack-s'},
+        el('div', {class: 't'}, 'Cover art'),
+        line,
+        note,
+        el('div', {class: 'btns'}, input, btn('Choose…', () => input.click(), 'ghost', 'folder'), findBtn, removeBtn, keepBtn),
+      ),
+    ),
+    finder,
+  );
+  node.addEventListener('dragover', e => {
+    if (![...(e.dataTransfer && e.dataTransfer.types || [])].includes('Files')) return;
+    e.preventDefault(); e.stopPropagation();
+    node.classList.add('drop');
+  });
+  node.addEventListener('dragleave', e => { if (!node.contains(e.relatedTarget)) node.classList.remove('drop'); });
+  node.addEventListener('drop', e => {
+    e.preventDefault(); e.stopPropagation();
+    node.classList.remove('drop');
+    const f = [...(e.dataTransfer.files || [])].find(f => /^image\//.test(f.type));
+    if (f) useBlob(f, f.name); else toast('Drop an image file', {tone: 'bad'});
+  });
+  const onPaste = e => {
+    const items = [...((e.clipboardData && e.clipboardData.items) || [])];
+    const it = items.find(i => i.kind === 'file' && /^image\//.test(i.type));
+    if (!it) return;
+    // Text fields keep their own paste unless an image is on the clipboard.
+    e.preventDefault();
+    const f = it.getAsFile();
+    if (f) useBlob(f, 'pasted image');
+  };
+  document.addEventListener('paste', onPaste);
+  draw();
+  return {
+    node,
+    st,
+    dispose() {
+      document.removeEventListener('paste', onPaste);
+      if (st.url) URL.revokeObjectURL(st.url);
+    },
+  };
+}
+
+/// Cover choices for [album] by [artist]: MusicBrainz / Cover Art Archive
+/// always, Qobuz and Deezer only while the phone's VPN is up. Every image
+/// comes through the phone.
+async function findCovers(box, {album, artist}, use) {
+  box.replaceChildren();
+  if (!album) {
+    box.append(el('div', {class: 'tiny mute'}, 'Fill in the album name to look for covers.'));
+    return;
+  }
+  const section = name => {
+    const msg = el('div', {class: 'tiny mute'}, 'Looking…');
+    const grid = el('div', {class: 'tc-grid'});
+    box.append(el('div', {class: 'tc-src'}, el('div', {class: 'tiny strong'}, name), msg, grid));
+    return {msg, grid};
+  };
+  const tile = (grid, thumb, fulls, title, sub, from) => {
+    const im = el('img', {src: extCover(thumb), alt: '', loading: 'lazy', decoding: 'async'});
+    const b = el('button', {class: 'tc-opt', type: 'button', title: [title, sub].filter(Boolean).join(' · ')},
+      el('div', {class: 'cover'}, im),
+      el('div', {class: 'tiny ell'}, title || ''),
+      el('div', {class: 'tiny mute ell'}, sub || ''));
+    im.addEventListener('error', () => b.remove());
+    b.addEventListener('click', async () => {
+      for (const o of grid.parentNode.parentNode.querySelectorAll('.tc-opt.on')) o.classList.remove('on');
+      b.classList.add('on', 'busy');
+      const ok = await use(fulls, from);
+      b.classList.remove('busy');
+      if (!ok) b.classList.remove('on');
+    });
+    grid.append(b);
+  };
+  const mb = section('MusicBrainz · Cover Art Archive');
+  const jobs = [(async () => {
+    try {
+      const r = await rpcCall('meta.cover_options', {album, artist}, {timeoutMs: 25000});
+      const opts = (r && r.options) || [];
+      mb.msg.textContent = opts.length ? '' : 'Nothing found.';
+      for (const o of opts) {
+        tile(mb.grid, o.thumb, [o.full, o.thumb], o.title, [o.artist, o.year, o.type].filter(Boolean).join(' · '), 'MusicBrainz');
+      }
+    } catch (e) {
+      mb.msg.textContent = e.message || 'MusicBrainz couldn’t be reached.';
+    }
+  })()];
+  let vpn = false;
+  if (rpcCan(app.S, 'search.vpn') && rpcCan(app.S, 'search.online')) {
+    try { vpn = !!(await rpcCall('search.vpn', {}, {timeoutMs: 6000})).vpnUp; } catch (_) {}
+  }
+  if (!vpn) {
+    box.append(el('div', {class: 'tiny mute tc-src'}, 'Turn on the VPN on the phone to look on Qobuz and Deezer too.'));
+  } else {
+    for (const [src, name] of [['qobuz', 'Qobuz'], ['deezer', 'Deezer']]) {
+      const sec = section(name);
+      jobs.push((async () => {
+        try {
+          const r = await rpcCall('search.online', {
+            query: [artist, album].filter(Boolean).join(' '), source: src,
+            mediaTypes: ['album'], limit: 12, record: false,
+          }, {timeoutMs: 30000});
+          const items = ((r && r.items) || []).filter(i => i.media_type !== 'track' && typeof i.image === 'string' && i.image);
+          sec.msg.textContent = items.length ? '' : 'Nothing found.';
+          for (const i of items) {
+            tile(sec.grid, i.image, fullSizes(src, i.image), i.ui_title || i.name, i.artist, name);
+          }
+        } catch (e) {
+          sec.msg.textContent = e.message || name + ' couldn’t be reached.';
+        }
+      })());
+    }
+  }
+  await Promise.all(jobs);
+}
+
 // ── Track Tag Editor Sheet (called from Library single or batch selection) ──
-export async function openTrackTagEditor(paths) {
+/// [artworkOnly] shows just the cover part (Library's "Change album artwork…").
+export async function openTrackTagEditor(paths, {artworkOnly = false} = {}) {
   if (!paths || !paths.length) return;
   if (!rpcCan(app.S, 'meta.track_tags') || !rpcCan(app.S, 'meta.apply')) {
     toast('Connect the phone (with Mai An updated) to edit track tags', {tone: 'bad'});
     return;
   }
   const single = paths.length === 1;
+  let cover = null;
   const sheet = openSheet({
-    title: single ? 'Edit track tags' : 'Batch edit ' + nTracks(paths.length),
-    subtitle: 'Tags are written directly to the audio files on the phone.',
-    width: 'min(540px, 95vw)',
+    title: artworkOnly ? 'Change album artwork' : single ? 'Edit track tags' : 'Batch edit ' + nTracks(paths.length),
+    subtitle: artworkOnly ? 'The cover is written into ' + (single ? 'the audio file' : 'each of the ' + nTracks(paths.length)) + ' on the phone.'
+      : 'Tags are written directly to the audio files on the phone.',
+    width: 'min(560px, 95vw)',
     body: el('div', {class: 'empty'}, icon('file'), el('b', {}, 'Loading tags from the phone…')),
+    onClose: () => { if (cover) cover.dispose(); },
   });
 
   let loaded;
@@ -86,18 +327,27 @@ export async function openTrackTagEditor(paths) {
     );
   };
 
-  let coverFile = null;
-  const coverLabel = el('span', {class: 'tiny mute'}, 'No cover image selected');
-  const coverInput = el('input', {type: 'file', accept: 'image/jpeg,image/png', hidden: true});
-  coverInput.addEventListener('change', () => {
-    coverFile = (coverInput.files && coverInput.files[0]) || null;
-    coverLabel.textContent = coverFile ? coverFile.name + ' (' + Math.round(coverFile.size / 1024) + ' kB)' : 'No cover image selected';
+  const fieldVal = (k, fallback) => {
+    const f = fields[k];
+    const v = f ? f.input.value.trim() : '';
+    return v || fallback;
+  };
+  cover = coverSection(tracks, {
+    single,
+    names: () => ({
+      album: fieldVal('album', common('album')),
+      artist: fieldVal('albumartist', '') || fieldVal('artist', common('albumartist') || common('artist')),
+    }),
   });
 
   const nonWritable = tracks.filter(t => !t.tagWritable);
   const conflictBox = el('div', {style: 'margin-top:12px'});
 
-  const form = el('div', {class: 'stack'},
+  const form = artworkOnly ? el('div', {class: 'stack'},
+    el('div', {class: 'small'}, el('b', {}, common('album') || 'Album'), common('albumartist') || common('artist') ? ' · ' + (common('albumartist') || common('artist')) : ''),
+    cover.node,
+    conflictBox,
+  ) : el('div', {class: 'stack'},
     single ? el('div', {class: 'tiny mute mono ell', title: tracks[0].path}, tracks[0].path) : null,
     nonWritable.length ? notice('warn', 'alert',
       nonWritable.length === tracks.length
@@ -113,13 +363,7 @@ export async function openTrackTagEditor(paths) {
       single ? makeInput('tracknumber', 'Track #', {type: 'text', placeholder: '1'}) : null,
       single ? makeInput('discnumber', 'Disc #', {type: 'text', placeholder: '1'}) : null,
     ),
-    el('div', {class: 'opt'},
-      el('div', {}, el('div', {class: 't'}, 'Embed cover art'), coverLabel),
-      el('div', {class: 'btns'},
-        coverInput,
-        btn('Choose image…', () => coverInput.click(), 'ghost'),
-      ),
-    ),
+    cover.node,
     conflictBox,
   );
 
@@ -135,7 +379,9 @@ export async function openTrackTagEditor(paths) {
         if (v !== '' && v !== f.initial.trim()) patch[k] = v;
       }
     }
-    if (!Object.keys(patch).length && !coverFile) {
+    const cv = cover.st;
+    const coverChange = cv.mode === 'new' || cv.mode === 'remove';
+    if (!Object.keys(patch).length && !coverChange) {
       toast('No changes to apply');
       return;
     }
@@ -154,9 +400,11 @@ export async function openTrackTagEditor(paths) {
     saveBtn.disabled = true;
     conflictBox.replaceChildren();
     try {
-      if (coverFile) {
-        const up = await uploadRpcBlob(coverFile, coverFile.type || 'image/jpeg');
+      if (cv.mode === 'new') {
+        const up = await uploadRpcBlob(cv.blob, cv.blob.type || 'image/jpeg');
         patch.coverBlob = up.handle;
+      } else if (cv.mode === 'remove') {
+        patch.coverRemove = true;
       }
       const edits = tracks.map(t => ({
         path: t.path,
@@ -171,11 +419,14 @@ export async function openTrackTagEditor(paths) {
           tracknumber: t.tracknumber,
         },
       }));
-      const res = await rpcCall('meta.apply', {edits, baseRev}, {timeoutMs: 60000});
+      // Rewriting each file to embed a cover takes a while on big albums.
+      const timeoutMs = coverChange ? Math.min(300000, 60000 + 4000 * tracks.length) : 60000;
+      const res = await rpcCall('meta.apply', {edits, baseRev}, {timeoutMs});
       baseRev = res.rev;
       const conflicts = res.conflicts || [];
       const errors = res.errors || [];
       const applied = res.applied || [];
+      if (coverChange) forgetCovers(res.covers || applied);
       if (conflicts.length || errors.length) {
         renderConflicts(conflictBox, conflicts, errors, () => {
           sheet.close();
@@ -187,7 +438,7 @@ export async function openTrackTagEditor(paths) {
           toast('Conflicts found — nothing was overwritten', {tone: 'bad'});
         }
       } else {
-        toast('Updated tags for ' + nTracks(applied.length), {tone: 'ok'});
+        toast((artworkOnly ? 'Changed the cover of ' : 'Updated tags for ') + nTracks(applied.length), {tone: 'ok'});
         sheet.close();
       }
     } catch (e) {
@@ -235,7 +486,8 @@ function renderConflicts(box, conflicts, errors, onReload, bannerText) {
   box.replaceChildren(...kids);
 }
 
-// ── Metadata Workbench Page ──
+// ── Metadata Workbench (a Library tab since 4.2.0) ──
+const onMeta = () => document.body.dataset.page === 'library' && !$('libMeta').hidden;
 export function renderMetadata(s) {
   const canWb = rpcCan(s, 'meta.workbench');
   if (canWb && !MB.lastLive) {
@@ -286,7 +538,7 @@ async function loadWorkbench({refresh = false, silent = false} = {}) {
     MB.error = e.message || 'Could not load Metadata Workbench';
   } finally {
     MB.loading = false;
-    if (document.body.dataset.page === 'metadata') drawWorkbench();
+    if (onMeta()) drawWorkbench();
   }
 }
 
@@ -312,7 +564,7 @@ async function startStreamedJob(kind, method, params) {
   if (app.events) {
     MB.runUnsub = app.events.onRpcEvent(id, data => {
       MB.runProgress = data;
-      if (document.body.dataset.page === 'metadata') drawWorkbench();
+      if (onMeta()) drawWorkbench();
     });
   }
   drawWorkbench();

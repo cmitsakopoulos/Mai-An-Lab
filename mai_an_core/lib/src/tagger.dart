@@ -168,12 +168,14 @@ List<(String, String)> flacTagPairs(TrackMetadata meta) {
 /// Matches `tagger.tag_file`.
 ///
 /// With [owns], the song's fields are projected onto the file instead: see
-/// [kOwnableTagFields].
+/// [kOwnableTagFields]. [removeCover] drops the embedded artwork (all of
+/// it; a new [coverPath] wins over it).
 Future<void> tagFile(
   String path,
   TrackMetadata meta, [
   String? coverPath,
   Set<String>? owns,
+  bool removeCover = false,
 ]) async {
   final container = containerForPath(path);
   if (container == null) return;
@@ -193,11 +195,29 @@ Future<void> tagFile(
   final Uint8List output;
   switch (container) {
     case TagContainer.flac:
-      output = tagFlacBytes(input, meta, coverBytes: coverBytes, owns: owns);
+      output = tagFlacBytes(
+        input,
+        meta,
+        coverBytes: coverBytes,
+        owns: owns,
+        removeCover: removeCover && coverBytes == null,
+      );
     case TagContainer.mp3:
-      output = tagMp3Bytes(input, meta, coverBytes: coverBytes, owns: owns);
+      output = tagMp3Bytes(
+        input,
+        meta,
+        coverBytes: coverBytes,
+        owns: owns,
+        removeCover: removeCover && coverBytes == null,
+      );
     case TagContainer.aac:
-      output = tagMp4Bytes(input, meta, coverBytes: coverBytes, owns: owns);
+      output = tagMp4Bytes(
+        input,
+        meta,
+        coverBytes: coverBytes,
+        owns: owns,
+        removeCover: removeCover && coverBytes == null,
+      );
   }
   if (identical(output, input)) return;
 
@@ -224,6 +244,7 @@ Uint8List tagFlacBytes(
   TrackMetadata meta, {
   Uint8List? coverBytes,
   Set<String>? owns,
+  bool removeCover = false,
 }) {
   if (input.length < 8 ||
       input[0] != 0x66 ||
@@ -260,6 +281,9 @@ Uint8List tagFlacBytes(
       }
     } else if (blockType == 1) {
       // Drop old padding; we append fresh compact padding if needed.
+    } else if (blockType == 6 && removeCover) {
+      // Removing artwork drops every picture, so no reader falls back to one.
+      continue;
     } else if (blockType == 6 && coverBytes != null) {
       // Replace existing front covers when embedding a new cover.
       if (payload.length >= 4 && _readU32BE(payload, 0) == 3) continue;
@@ -391,6 +415,7 @@ Uint8List tagMp3Bytes(
   TrackMetadata meta, {
   Uint8List? coverBytes,
   Set<String>? owns,
+  bool removeCover = false,
 }) {
   var audioStart = 0, major = 3;
   var kept = const <(String, Uint8List)>[];
@@ -455,7 +480,7 @@ Uint8List tagMp3Bytes(
     final drop = {
       ...written,
       ..._ownedKeys(_id3Owned, owns),
-      if (coverBytes != null && coverBytes.isNotEmpty) 'APIC',
+      if (removeCover || (coverBytes != null && coverBytes.isNotEmpty)) 'APIC',
     };
     for (final (id, raw) in kept) {
       if (!drop.contains(id)) frames.add(raw);
@@ -620,6 +645,7 @@ Uint8List tagMp4Bytes(
   TrackMetadata meta, {
   Uint8List? coverBytes,
   Set<String>? owns,
+  bool removeCover = false,
 }) {
   final topAtoms = _parseAtoms(input, 0, input.length);
   final moovIdx = topAtoms.indexWhere((a) => a.type == 'moov');
@@ -689,6 +715,7 @@ Uint8List tagMp4Bytes(
     meta,
     coverBytes: coverBytes,
     owns: owns,
+    removeCover: removeCover,
     keptUdta: keptUdta,
     keptMeta: keptMeta,
     keptItems: keptItems,
@@ -788,6 +815,7 @@ Uint8List _buildMp4Udta(
   TrackMetadata meta, {
   Uint8List? coverBytes,
   Set<String>? owns,
+  bool removeCover = false,
   List<Uint8List> keptUdta = const [],
   List<Uint8List> keptMeta = const [],
   List<(String, String?, Uint8List)> keptItems = const [],
@@ -880,7 +908,7 @@ Uint8List _buildMp4Udta(
     final drop = {
       ...written,
       ..._ownedKeys(_mp4Owned, owns),
-      if (newCover) 'covr',
+      if (newCover || removeCover) 'covr',
     };
     final dropIsrc = writesIsrc || owns.contains('isrc');
     for (final (type, name, raw) in keptItems) {

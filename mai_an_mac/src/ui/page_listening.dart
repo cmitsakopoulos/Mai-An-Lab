@@ -1,4 +1,5 @@
-/// Listening page module (`/js/pages/listening.js`), Companion 3.3 step 1d.
+/// Listening module (`/js/pages/listening.js`), Companion 3.3 step 1d; a
+/// section at the end of Home since 4.2.0 (`#home/listening`).
 ///
 /// What you've listened to, from the Mac's copy of the phone's play history
 /// (`GET /api/library/stats`), so it works while the phone is away: time per
@@ -8,18 +9,21 @@
 const uiPageListeningJs = r'''
 import {app} from '/js/state.js';
 import {$, get, el, dur, fill, btn, secHead, stateBox, compact, go} from '/js/core.js';
-import {coverArt} from '/js/covers.js';
+import {coverArt, artistArt} from '/js/covers.js';
 
 const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All time']];
-const LS = {days: 30, data: null, key: '', busy: false, err: null, at: 0};
-const onPage = () => document.body.dataset.page === 'listening';
+const LS = {days: 7, data: null, key: '', busy: false, err: null, at: 0};
+const onPage = () => document.body.dataset.page === 'home';
 const two = n => String(n).padStart(2, '0');
 const dayKey = d => d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
 const plays = n => n + ' play' + (n === 1 ? '' : 's');
 
 export function renderListening(s) {
-  drawRange();
   const lib = s.library || {};
+  // Nothing to show until the phone has shared its library with this Mac.
+  $('sec-listening').hidden = !lib.known;
+  if (!lib.known) return;
+  drawRange();
   // Refetch when the range changes, after a sync brought new plays, or once a minute.
   const key = [LS.days, lib.rev, lib.seq, lib.plays, lib.at].join('|');
   if ((key !== LS.key || Date.now() - LS.at > 60000) && !LS.busy) load(key);
@@ -222,7 +226,7 @@ function tops(st) {
     el('div', {class: 'ls-grid two'},
       card('Artists', rankList(st.topArtists || [], {empty: 'No artists yet.', row: r =>
         el('li', {class: 'lnkrow', tabindex: '0', onclick: open('artist', r.name), title: 'Show ' + r.name + ' in the Library'},
-          el('span', {class: 'grow ell'}, r.name), stat(r))})),
+          artistArt(r.name, {size: 32}), el('span', {class: 'grow ell'}, r.name), stat(r))})),
       card('Albums', rankList(st.topAlbums || [], {empty: 'No albums yet.', row: r =>
         el('li', {class: 'lnkrow', tabindex: '0', onclick: open('album', r.name), title: 'Show ' + r.name + ' in the Library'},
           coverArt(r.p, {seed: r.name + ' ' + r.artist, size: 32, round: 5}),

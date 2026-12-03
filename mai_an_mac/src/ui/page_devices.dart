@@ -1,23 +1,60 @@
 /// Devices page module (`/js/pages/devices.js`): one card per device (the
-/// phone, this Mac; drives join in 4.0), what needs a look, problem reports
-/// and the activity log. Phone health and Updates render into their own
-/// sections of the same page (phone.js, updates.js).
+/// phone, this Mac; drives join in 4.0) and what needs a look, then one tab
+/// at a time: Phone health, Maintenance (phone.js), Updates (updates.js),
+/// Problem reports, Transfers (transfers.js, its own page before 4.2.0) and
+/// Activity.
 const uiPageDevicesJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, el, icon, size, ago, agoMs, fill, badge, item, btn, go, meter, pctOf,
-  viaOf, linked, healthWarnings, H_, ver, copyText, more,
+  viaOf, linked, healthWarnings, H_, ver, copyText, more, empty, toast,
 } from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
 import {renderPhone} from '/js/pages/phone.js';
 import {renderUpdates} from '/js/pages/updates.js';
+import {renderTransfers, leaveTransfers} from '/js/pages/transfers.js';
+
+// ── Tabs ── `#devices/<tab>` picks one; a section link such as
+// `#devices/care` opens the tab that holds it. The last tab is remembered.
+const TABS = ['health', 'care', 'updates', 'reports', 'transfers', 'activity'];
+const TAB_OF = {health: 'health', care: 'care', maint: 'care', upkeep: 'care', updates: 'updates', reports: 'reports', transfers: 'transfers', received: 'transfers', activity: 'activity', log: 'activity'};
+let devTab = TABS.includes(localStorage.getItem('maian.devtab')) ? localStorage.getItem('maian.devtab') : 'health';
+let devSub = null;
+
+function paintTabs(s) {
+  if (app.sub !== devSub) { devSub = app.sub; if (TAB_OF[app.sub]) devTab = TAB_OF[app.sub]; }
+  for (const b of $('devTabs').children) {
+    const on = b.dataset.tab === devTab;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  }
+  for (const p of document.querySelectorAll('.dev-panel')) p.hidden = p.dataset.tab !== devTab;
+  const up = updateState(s), R = s.reports;
+  const count = (id, text, cls) => { const e = $(id); e.textContent = text || ''; e.className = 'count' + (cls ? ' ' + cls : ''); };
+  count('tabUpd', up ? '●' : '', up && up.tone === 'bad' ? 'bad' : 'acc');
+  count('tabRep', R.unseen || R.total || '', R.unseen ? 'bad' : '');
+}
+
+function showTab(t) {
+  if (!TABS.includes(t)) return;
+  const bar = $('devTabs'), stuck = bar.getBoundingClientRect().top <= 0.5 && window.scrollY > 0;
+  devTab = devSub = app.sub = t;
+  localStorage.setItem('maian.devtab', t);
+  history.replaceState(null, '', '#devices/' + t);
+  if (app.S) renderDevices(app.S);
+  // Keep the bar where it was: a new tab starts at its top, not mid-way.
+  if (stuck) window.scrollTo(0, bar.parentElement.querySelector('.dev-panel:not([hidden])').offsetTop - bar.offsetHeight - 8);
+}
 
 export function renderDevices(s) {
+  paintTabs(s);
   renderCards(s);
   renderAttention(s);
   renderPhone(s);
   renderUpdates(s);
   renderReports(s);
+  // Only the open Transfers tab follows the phone's downloads live.
+  if (devTab === 'transfers') renderTransfers(s); else leaveTransfers();
   renderLog(s);
 }
 
@@ -34,8 +71,46 @@ function stat(ic, label, value, bar) {
   return el('div', {class: 'dev-stat'}, el('div', {class: 'l'}, icon(ic), label), el('div', {class: 'v'}, value), bar || null);
 }
 
+// ── Refresh on the device cards ── The phone is asked for a fresh health
+// report (it spins until one lands); this Mac reads its disk again.
+let phoneAsk = 0, phoneAskAt = null, macAsk = false;
+
+function refreshBtn(title, busy, run) {
+  const b = el('button', {class: 'ghost icon dev-refresh' + (busy ? ' busy' : ''), title, 'aria-label': title, onclick: run}, icon('refresh'));
+  b.disabled = busy;
+  return b;
+}
+
+async function refreshPhone() {
+  const h = H_(), name = app.live ? app.live.name : 'The phone';
+  phoneAskAt = h && h.at; phoneAsk = Date.now();
+  if (app.S) renderCards(app.S);
+  const r = await post('/api/phone/refresh');
+  if (!r.asked) {
+    phoneAsk = 0;
+    toast(name + ' isn\'t connected, so it can\'t report now.', {tone: 'warn'});
+  }
+  if (app.S) renderCards(app.S);
+  const asked = phoneAsk;
+  setTimeout(() => {
+    if (phoneAsk !== asked || !asked) return;
+    phoneAsk = 0;
+    toast('No new report from ' + name + ' yet: it may need the latest update.', {tone: 'warn'});
+    if (app.S) renderCards(app.S);
+  }, 12000);
+}
+
+async function refreshMac() {
+  macAsk = true;
+  if (app.S) renderCards(app.S);
+  await Promise.all([post('/api/mac/refresh'), new Promise(r => setTimeout(r, 600))]);
+  macAsk = false;
+  if (app.S) renderCards(app.S);
+}
+
 function renderCards(s) {
   const live = app.live, h = H_();
+  if (phoneAsk && h && h.at !== phoneAskAt) phoneAsk = 0;
   const b = h && h.battery, st = h && h.storage, ap = h && h.app;
   const name = live ? live.name : (h && h.name) || s.last_client || 'Your phone';
   const up = updateState(s);
@@ -49,6 +124,7 @@ function renderCards(s) {
       el('div', {class: 'dev-ico ' + (live ? 'on' : '')}, icon('phone')),
       el('div', {class: 'grow'}, el('h2', {class: 'ell'}, name),
         el('div', {class: 'small mute ell'}, live ? (linked(s) ? 'Live · ' : '') + viaOf(live) + ' · checked in ' + ago(live.ago) : s.away ? s.away.title : s.last_client ? 'Not connected' : 'Not paired yet')),
+      live ? refreshBtn(phoneAsk ? 'Asking ' + name + ' for a fresh report…' : 'Ask ' + name + ' for a fresh report', !!phoneAsk, refreshPhone) : null,
       up ? el('button', {class: 'badge ' + up.tone, onclick: () => go('devices/updates')}, up.label) : live ? badge('Connected', 'ok') : badge('Away')),
     phoneStats.length ? el('div', {class: 'dev-stats'}, phoneStats) : el('div', {class: 'small mute'}, live ? 'Waiting for its first health report.' : 'Its battery, storage and version show here once it connects.'),
     el('div', {class: 'btns'}, btn('Health', () => go('devices/health'), 'ghost'), btn('Updates', () => go('devices/updates'), 'ghost'), live ? null : btn('Pair', () => go('settings/sync'), 'ghost')));
@@ -63,9 +139,10 @@ function renderCards(s) {
       el('div', {class: 'dev-ico on mac'}, icon('chip')),
       el('div', {class: 'grow'}, el('h2', {class: 'ell'}, s.name),
         el('div', {class: 'small mute ell'}, ['This Mac', m.os ? 'macOS ' + m.os : null, s.ips.length ? s.ips[0] + ':' + s.port : 'no network'].filter(Boolean).join(' · '))),
+      refreshBtn('Check this Mac again', macAsk, refreshMac),
       badge(on + ' of 4 services on', on === 4 ? 'ok' : '')),
     el('div', {class: 'dev-stats'}, macStats),
-    el('div', {class: 'btns'}, btn('Services', () => go('settings/mac'), 'ghost'), btn('Received tracks', () => go('transfers'), 'ghost')));
+    el('div', {class: 'btns'}, btn('Services', () => go('settings/mac'), 'ghost'), btn('Received tracks', () => go('devices/transfers'), 'ghost')));
   fill('devCards', phone, mac);
 }
 
@@ -97,7 +174,6 @@ export function renderLog(s) {
   const stick = L.scrollTop + L.clientHeight >= L.scrollHeight - 8;
   const fmt = t => new Date(t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
   L.replaceChildren(...lines.map(l => el('div', {}, el('time', {}, fmt(l.at)), l.text)));
-  $('logSum').textContent = lines.length ? ' · ' + lines[lines.length - 1].text : ' · nothing yet';
   if (!lines.length) L.append(el('div', {class: 'faint'}, 'Nothing yet.'));
   if (stick) L.scrollTop = L.scrollHeight;
 }
@@ -118,7 +194,6 @@ export function renderReportsSeen(s) {
 
 export function renderReports(s) {
   const R = s.reports, base = repBase ?? R.seen_at;
-  $('sec-reports').hidden = !R.items.length;
   fill('repRight', R.items.length ? btn('Clear all', async () => {
     const ok = await confirmPrompt({
       title: 'Delete all reports?',
@@ -132,7 +207,7 @@ export function renderReports(s) {
   const sig = R.items.map(r => r.id).join() + '|' + repOpen + '|' + base + '|' + (repOpen && repText[repOpen] ? 1 : 0);
   if (sig === app.repSig) return;
   app.repSig = sig;
-  if (!R.items.length) { fill('reports'); return; }
+  if (!R.items.length) { fill('reports', empty('check', 'No problem reports', 'Reports sent from the phone (Companion & Sync → Report a problem) and errors it catches show here.')); return; }
   fill('reports', R.items.map(r => {
     const isNew = r.at > base, open = repOpen === r.id;
     const row = el('div', {class: 'item', style: 'cursor:pointer', onclick: () => toggleReport(r.id)},
@@ -161,10 +236,11 @@ async function copyReport(id) {
 
 
 export function initDevices() {
-  $('logBox').open = localStorage.getItem('maian.log') === '1';
-  $('logBox').addEventListener('toggle', () => localStorage.setItem('maian.log', $('logBox').open ? '1' : '0'));
-  $('logClear').addEventListener('click', e => {
-    e.preventDefault(); e.stopPropagation();
+  $('devTabs').addEventListener('click', e => {
+    const b = e.target.closest('[data-tab]');
+    if (b) showTab(b.dataset.tab);
+  });
+  $('logClear').addEventListener('click', () => {
     if (app.S && app.S.log.length) {
       logSince = app.S.log[app.S.log.length - 1].at;
       logCount = -1;

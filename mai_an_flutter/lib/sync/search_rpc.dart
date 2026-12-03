@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import '../data/library_repository.dart';
 import '../downloads/download_queue.dart';
@@ -10,6 +11,7 @@ import '../search/new_releases.dart';
 import '../search/search_history.dart';
 import '../settings/config_controller.dart';
 import '../soulseek/soulseek_models.dart';
+import '../soulseek/soulseek_platform.dart';
 import '../soulseek/soulseek_session.dart';
 import '../soulseek/soulseek_shares.dart';
 import '../soulseek/soulseek_store.dart';
@@ -28,10 +30,59 @@ typedef LandingLoader =
 /// A 30-second Deezer preview URL for a track id, or null.
 typedef DeezerPreviewLookup = Future<String?> Function(String trackId);
 
+/// The phone's network as Android reports it.
+typedef NetworkLookup = Future<NetworkStatus> Function();
+
+/// At most [maxBytes] of [url], following redirects only to hosts [allow]
+/// accepts. Null when it can't be fetched.
+typedef BytesFetch =
+    Future<FetchedBytes?> Function(
+      Uri url, {
+      required int maxBytes,
+      required bool Function(Uri) allow,
+    });
+
+/// Bytes the phone fetched for the Mac, so the Mac never contacts the
+/// service itself.
+class FetchedBytes {
+  const FetchedBytes(this.bytes, this.contentType);
+  final List<int> bytes;
+  final String contentType;
+}
+
+/// What the Mac is told when it asks for Qobuz or Deezer without a VPN.
+const kVpnRequiredMessage =
+    'Turn on the VPN on the phone to search Qobuz or Deezer from the Mac.';
+
+/// Hosts that serve new-release covers (Deezer's free API, Cover Art
+/// Archive). These need no VPN: the user ruled them within the services'
+/// terms.
+bool isReleaseCoverHost(Uri u) {
+  if (u.scheme != 'https') return false;
+  final h = u.host.toLowerCase();
+  bool under(String d) => h == d || h.endsWith('.$d');
+  return under('dzcdn.net') ||
+      under('coverartarchive.org') ||
+      under('archive.org');
+}
+
+/// Qobuz's image CDN. Covers from it go through the phone only while the
+/// VPN is up, like every other Qobuz request from the Mac.
+bool isQobuzImageHost(Uri u) {
+  if (u.scheme != 'https') return false;
+  final h = u.host.toLowerCase();
+  return h == 'static.qobuz.com';
+}
+
 /// Phone-side RPC service for online search (Qobuz / Deezer), Soulseek search
 /// and session control, and the phone's download queue (Phase B6).
 ///
 /// Parity & safety rules:
+/// - Qobuz and Deezer (search, album and artist lookups, previews, downloads)
+///   answer the Mac only while the phone's VPN is up. An unknown network
+///   counts as no VPN. New releases (Deezer's free API) are exempt.
+/// - The Mac never contacts the services: previews and covers are fetched
+///   here and sent as bytes.
 /// - Online searches and Soulseek searches stream results over `event {sub, data}`
 ///   and stop immediately when the Mac sends `cancel {id}` or disconnects.
 /// - Soulseek going online from the Mac goes straight through
@@ -51,9 +102,12 @@ class RemoteSearchService {
     this.refreshReleases,
     this.ownership,
     DeezerPreviewLookup? deezerPreview,
+    this.network,
+    BytesFetch? fetchBytes,
     this.soulseekSearchTimeout = const Duration(seconds: 40),
     this.maxSoulseekResponses = 250,
-  }) : deezerPreview = deezerPreview ?? fetchDeezerPreview;
+  }) : deezerPreview = deezerPreview ?? fetchDeezerPreview,
+       fetchBytes = fetchBytes ?? fetchLimited;
 
   final StreamripSearcher searcher;
   final DownloadQueue downloads;
@@ -69,6 +123,15 @@ class RemoteSearchService {
   final void Function()? refreshReleases;
   final OwnershipLookup? ownership;
   final DeezerPreviewLookup deezerPreview;
+
+  /// Null (no Android network facts) counts as no VPN: fail closed.
+  final NetworkLookup? network;
+  final BytesFetch fetchBytes;
+
+  /// Previews: about 37 s of a 320 kbps MP3, well inside one link frame.
+  static const maxPreviewBytes = 1500000;
+  /// Big enough for a full-size cover; base64 still fits one link frame.
+  static const maxCoverBytes = 2500000;
   final Duration soulseekSearchTimeout;
   final int maxSoulseekResponses;
 
@@ -79,7 +142,9 @@ class RemoteSearchService {
     'search.landing',
     'search.refresh_releases',
     'search.history',
-    'search.preview',
+    'search.vpn',
+    'search.image',
+    'search.preview_audio',
     'downloads.state',
     'downloads.enqueue',
     'downloads.action',
@@ -110,13 +175,19 @@ class RemoteSearchService {
         name: 'search.album_tracks',
         version: 1,
         mutates: false,
-        handler: (p, _) => albumTracks(p),
+        handler: (p, _) async {
+          await requireVpn();
+          return albumTracks(p);
+        },
       ),
       RpcMethod(
         name: 'search.artist_albums',
         version: 1,
         mutates: false,
-        handler: (p, _) => artistAlbums(p),
+        handler: (p, _) async {
+          await requireVpn();
+          return artistAlbums(p);
+        },
       ),
       RpcMethod(
         name: 'search.landing',
@@ -138,10 +209,22 @@ class RemoteSearchService {
         handler: (_, _) => searchHistory(),
       ),
       RpcMethod(
-        name: 'search.preview',
+        name: 'search.vpn',
         version: 1,
         mutates: false,
-        handler: (p, _) => previewUrl(p),
+        handler: (_, _) => vpnState(),
+      ),
+      RpcMethod(
+        name: 'search.image',
+        version: 1,
+        mutates: false,
+        handler: (p, _) => releaseCover(p),
+      ),
+      RpcMethod(
+        name: 'search.preview_audio',
+        version: 1,
+        mutates: false,
+        handler: (p, _) => previewAudio(p),
       ),
       RpcMethod(
         name: 'downloads.state',
@@ -155,14 +238,20 @@ class RemoteSearchService {
         mutates: true,
         summarize: (p) =>
             'items=${p['items'] is List ? (p['items']! as List).length : 0}',
-        handler: (p, _) => enqueueDownloads(p),
+        handler: (p, _) async {
+          await requireVpn();
+          return enqueueDownloads(p);
+        },
       ),
       RpcMethod(
         name: 'downloads.action',
         version: 1,
         mutates: true,
         summarize: (p) => 'action=${p['action']}',
-        handler: (p, _) => downloadAction(p),
+        handler: (p, _) async {
+          if (p['action'] == 'retry') await requireVpn();
+          return downloadAction(p);
+        },
       ),
       RpcMethod(
         name: 'downloads.subscribe',
@@ -254,6 +343,30 @@ class RemoteSearchService {
     ]);
   }
 
+  // ── VPN gate ──────────────────────────────────────────────────────────────
+
+  Future<NetworkStatus> _network() async {
+    final n = network;
+    if (n == null) return NetworkStatus.unknown;
+    try {
+      return await n();
+    } catch (_) {
+      return NetworkStatus.unknown;
+    }
+  }
+
+  /// Throws `denied` unless the phone's VPN is up right now.
+  Future<void> requireVpn() async {
+    if (!(await _network()).isVpnUp) {
+      throw const RpcException(RpcException.denied, kVpnRequiredMessage);
+    }
+  }
+
+  Future<Map<String, Object?>> vpnState() async {
+    final n = await _network();
+    return {'known': n.known, 'vpnUp': n.isVpnUp};
+  }
+
   // ── Online search (Qobuz / Deezer) ────────────────────────────────────────
 
   Future<Map<String, Object?>> searchOnline(
@@ -283,6 +396,7 @@ class RemoteSearchService {
     }
     final limit = ((params['limit'] as num?)?.toInt() ?? 40).clamp(1, 100);
     final offset = ((params['offset'] as num?)?.toInt() ?? 0).clamp(0, 5000);
+    await requireVpn();
 
     final res = await searcher.search(
       query,
@@ -425,13 +539,66 @@ class RemoteSearchService {
   Future<List<String>> _recent() async =>
       (await history?.load()) ?? const <String>[];
 
-  /// A playable preview URL for one Qobuz / Deezer track: Qobuz's MP3 stream
-  /// (the Mac plays its first 30 s) or Deezer's public 30 s preview (Deezer
-  /// streams are encrypted). Played on the Mac only; the phone queue is
-  /// untouched.
-  Future<Map<String, Object?>> previewUrl(Map<String, Object?> params) async {
+  /// A preview of one Qobuz / Deezer track, as bytes: the start of Qobuz's
+  /// MP3 stream or Deezer's public 30 s preview (Deezer streams are
+  /// encrypted). Fetched here behind the VPN so the Mac never contacts the
+  /// service. Played on the Mac only; the phone queue is untouched.
+  Future<Map<String, Object?>> previewAudio(Map<String, Object?> params) async {
+    await requireVpn();
     final source = '${params['source'] ?? 'qobuz'}'.trim().toLowerCase();
     final id = '${params['id'] ?? ''}'.trim();
+    final url = await _previewUrl(source, id);
+    final got = await fetchBytes(
+      Uri.parse(url),
+      maxBytes: maxPreviewBytes,
+      allow: (u) => u.scheme == 'https',
+    );
+    if (got == null || got.bytes.isEmpty) {
+      throw const RpcException(
+        RpcException.unavailable,
+        'The preview could not be fetched',
+      );
+    }
+    return {
+      'source': source,
+      'id': id,
+      'type': got.contentType,
+      'data': base64Encode(got.bytes),
+      'maxSeconds': 30,
+    };
+  }
+
+  /// A cover image as bytes, so the Mac's page never loads it from the
+  /// service. Deezer's CDN and Cover Art Archive need no VPN (new releases
+  /// are exempt); Qobuz's CDN needs the VPN like any Qobuz request. An image
+  /// over [maxCoverBytes] is refused rather than sent cut off.
+  Future<Map<String, Object?>> releaseCover(Map<String, Object?> params) async {
+    final u = Uri.tryParse('${params['url'] ?? ''}');
+    if (u == null) {
+      throw const RpcException(RpcException.denied, 'Not a cover image');
+    }
+    final bool Function(Uri) allow;
+    if (isReleaseCoverHost(u)) {
+      allow = isReleaseCoverHost;
+    } else if (isQobuzImageHost(u)) {
+      await requireVpn();
+      allow = isQobuzImageHost;
+    } else {
+      throw const RpcException(RpcException.denied, 'Not a cover image');
+    }
+    final got = await fetchBytes(u, maxBytes: maxCoverBytes + 1, allow: allow);
+    if (got == null ||
+        got.bytes.isEmpty ||
+        !got.contentType.startsWith('image/')) {
+      throw const RpcException(RpcException.notFound, 'No cover');
+    }
+    if (got.bytes.length > maxCoverBytes) {
+      throw const RpcException(RpcException.unavailable, 'Cover is too large');
+    }
+    return {'type': got.contentType, 'data': base64Encode(got.bytes)};
+  }
+
+  Future<String> _previewUrl(String source, String id) async {
     if (id.isEmpty) {
       throw const RpcException(RpcException.badArgs, 'Missing track id');
     }
@@ -455,7 +622,52 @@ class RemoteSearchService {
         'No preview for this track',
       );
     }
-    return {'source': source, 'id': id, 'url': url, 'maxSeconds': 30};
+    return url;
+  }
+
+  /// GETs [url] (redirects followed only to hosts [allow] accepts, at most
+  /// three) and reads at most [maxBytes]; a longer body is cut there, which
+  /// suits a preview.
+  static Future<FetchedBytes?> fetchLimited(
+    Uri url, {
+    required int maxBytes,
+    required bool Function(Uri) allow,
+  }) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      var at = url;
+      for (var hop = 0; hop < 4; hop++) {
+        if (!allow(at)) return null;
+        final req = await client.getUrl(at);
+        req.followRedirects = false;
+        final resp = await req.close().timeout(const Duration(seconds: 15));
+        if (resp.isRedirect) {
+          final loc = resp.headers.value(HttpHeaders.locationHeader);
+          await resp.drain<void>().catchError((_) {});
+          if (loc == null) return null;
+          at = at.resolve(loc);
+          continue;
+        }
+        if (resp.statusCode != 200 && resp.statusCode != 206) {
+          await resp.drain<void>().catchError((_) {});
+          return null;
+        }
+        final out = BytesBuilder(copy: false);
+        await for (final chunk in resp.timeout(const Duration(seconds: 20))) {
+          final room = maxBytes - out.length;
+          out.add(chunk.length > room ? chunk.sublist(0, room) : chunk);
+          if (out.length >= maxBytes) break;
+        }
+        final type =
+            resp.headers.contentType?.mimeType ?? 'application/octet-stream';
+        return FetchedBytes(out.takeBytes(), type);
+      }
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   /// `api.deezer.com/track/<id>` → `preview` (public, no account).

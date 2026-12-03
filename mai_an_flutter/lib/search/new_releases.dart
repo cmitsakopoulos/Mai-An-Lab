@@ -383,6 +383,83 @@ class ReleaseFetcher {
     return (null, status);
   }
 
+  /// An artist's picture on Deezer's free API (4.2.0), for the Mac's artist
+  /// tiles: the first result whose name matches exactly. '' when there is
+  /// none (or only Deezer's blank silhouette), null when Deezer can't be
+  /// reached.
+  Future<String?> deezerArtistPicture(String name) async {
+    final target = normReleaseText(name);
+    if (target.isEmpty) return '';
+    final found = await _deezerGet('search/artist', {'q': name, 'limit': '10'});
+    if (found == null) return null;
+    final list = found['data'];
+    if (list is! List) return '';
+    for (final a in list) {
+      if (a is! Map<String, Object?>) continue;
+      if (normReleaseText('${a['name'] ?? ''}') != target) continue;
+      final pic = '${a['picture_big'] ?? a['picture_medium'] ?? ''}';
+      // Deezer's stand-in for "no picture" has an empty image hash.
+      if (!pic.startsWith('https://') || pic.contains('/artist//')) return '';
+      return pic;
+    }
+    return '';
+  }
+
+  /// Album covers to choose from for the Mac's tag editor (4.2.0):
+  /// MusicBrainz release groups matching [album] (and [artist]), each with
+  /// its Cover Art Archive images. MusicBrainz and the archive are open
+  /// projects, so this needs no VPN. The archive answers 404 for a group
+  /// without art, which the Mac hides. Null when MusicBrainz can't be
+  /// reached.
+  Future<List<Map<String, Object?>>?> coverCandidates({
+    required String album,
+    String artist = '',
+    int limit = 8,
+  }) async {
+    String phrase(String s) =>
+        '"${s.replaceAll(r'\', r'\\').replaceAll('"', r'\"')}"';
+    final a = album.trim(), who = artist.trim();
+    if (a.isEmpty) return const [];
+    final query = [
+      'releasegroup:${phrase(a)}',
+      if (who.isNotEmpty) 'artist:${phrase(who)}',
+    ].join(' AND ');
+    final (data, _) = await _musicBrainzGet('release-group', {
+      'query': query,
+      'limit': '${limit.clamp(1, 25)}',
+      'fmt': 'json',
+    });
+    if (data == null) return null;
+    final raw = data['release-groups'];
+    final out = <Map<String, Object?>>[];
+    if (raw is! List) return out;
+    for (final g in raw) {
+      if (g is! Map) continue;
+      final id = '${g['id'] ?? ''}';
+      if (!RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)) continue;
+      final credit = g['artist-credit'];
+      final by = credit is List
+          ? credit
+                .whereType<Map<Object?, Object?>>()
+                .map((c) => '${c['name'] ?? ''}${c['joinphrase'] ?? ''}')
+                .join()
+          : '';
+      final date = '${g['first-release-date'] ?? ''}';
+      const caa = 'https://coverartarchive.org/release-group';
+      out.add({
+        'source': 'musicbrainz',
+        'id': id,
+        'title': '${g['title'] ?? ''}',
+        'artist': by,
+        'year': date.length >= 4 ? date.substring(0, 4) : '',
+        'type': '${g['primary-type'] ?? ''}',
+        'thumb': '$caa/$id/front-250',
+        'full': '$caa/$id/front-1200',
+      });
+    }
+    return out;
+  }
+
   /// `ReleaseFetcher.musicbrainz_releases`.
   Future<ReleaseFetchResult> musicBrainzReleases(String mbid) async {
     if (mbid.isEmpty) {

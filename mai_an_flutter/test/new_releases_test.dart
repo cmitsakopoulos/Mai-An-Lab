@@ -128,6 +128,35 @@ void main() {
       );
     }
 
+    test('deezerArtistPicture takes only an exact name match', () async {
+      final calls = <String>[];
+      final f = makeFetcher({
+        'search/artist': {
+          'data': [
+            {'name': 'Björk Tribute', 'picture_big': 'https://e-cdns-images.dzcdn.net/images/artist/aa/500x500.jpg'},
+            {'name': 'Bjork', 'picture_big': 'https://e-cdns-images.dzcdn.net/images/artist/bb/500x500.jpg'},
+          ],
+        },
+      }, calls);
+      expect(await f.deezerArtistPicture('Björk'),
+          'https://e-cdns-images.dzcdn.net/images/artist/bb/500x500.jpg');
+      expect(await f.deezerArtistPicture('Nobody Here'), '');
+      expect(await f.deezerArtistPicture('  '), '');
+    });
+
+    test('deezerArtistPicture skips the blank picture and reports offline', () async {
+      final blank = makeFetcher({
+        'search/artist': {
+          'data': [
+            {'name': 'Quiet', 'picture_big': 'https://e-cdns-images.dzcdn.net/images/artist//500x500-000000-80-0-0.jpg'},
+          ],
+        },
+      }, []);
+      expect(await blank.deezerArtistPicture('Quiet'), '');
+      final offline = makeFetcher({}, []);
+      expect(await offline.deezerArtistPicture('Quiet'), isNull);
+    });
+
     test('picks the namesake whose discography overlaps the library', () async {
       final calls = <String>[];
       final fetcher = makeFetcher({

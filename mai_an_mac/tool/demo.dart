@@ -461,6 +461,7 @@ Future<void> _livePhone(
   // Album covers for `art.covers`: three albums have one, Drukqs has none
   // (its tiles show the generated placeholder).
   final albumArt = <String, String>{};
+  final artBytes = <String, List<int>>{};
   for (final (i, (album, a, b)) in [
     ('Mezzanine', [20, 20, 24], [120, 110, 100]),
     ('Geogaddi', [200, 120, 40], [40, 120, 90]),
@@ -469,12 +470,21 @@ Future<void> _livePhone(
     final key = 'a1b0c0de0000000000${i}0';
     final c2 = HttpClient();
     final r2 = await c2.postUrl(Uri.parse('$base/api/v1/now/art?key=$key'));
-    r2.add(await _gradientJpeg(tmp.path, album, a, b));
+    final jpeg = await _gradientJpeg(tmp.path, album, a, b);
+    artBytes[key] = jpeg;
+    r2.add(jpeg);
     await (await r2.close()).drain<void>();
     c2.close();
     albumArt[album] = key;
   }
   final rpc = DemoRpc(
+    artBytes: (k) => artBytes[k],
+    trackOf: (p) {
+      for (final c in cat) {
+        if (c['p'] == p) return c.cast<String, Object?>();
+      }
+      return null;
+    },
     coverOf: (p) {
       for (final c in cat) {
         if (c['p'] == p) return albumArt['${c['al']}'];

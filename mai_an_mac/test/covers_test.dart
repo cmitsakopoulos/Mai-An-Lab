@@ -66,4 +66,58 @@ void main() {
     expect(r.length, 130);
     expect(sizes, [60, 60, 10]);
   });
+
+  test('an edited cover is asked for again', () async {
+    var key = 'old';
+    final asked = <List<String>>[];
+    final idx = CoverIndex(
+      File('${tmp.path}/covers.json'),
+      hasArt: (_) => true,
+      ask: (paths) async {
+        asked.add(paths);
+        return RpcResult.ok({
+          'covers': {for (final p in paths) p: key},
+        });
+      },
+    );
+    expect(await idx.lookup(['/a', '/b']), {'/a': 'old', '/b': 'old'});
+    key = 'new';
+    idx.forget(['/a']);
+    expect(await idx.lookup(['/a', '/b']), {'/a': 'new', '/b': 'old'});
+    expect(asked.last, ['/a']);
+    idx.flush();
+  });
+
+  test('names the phone left out stay unknown (artist pictures)', () async {
+    final asked = <List<String>>[];
+    var round = 0;
+    final idx = CoverIndex(
+      File('${tmp.path}/artists.json'),
+      hasArt: (_) => true,
+      batch: 2,
+      ask: (names) async {
+        asked.add(names);
+        round++;
+        // First time the phone only gets to the first name of each batch.
+        return RpcResult.ok({
+          'covers': {
+            for (final n in names)
+              if (round > 2 || n == names.first) n: n == 'A' ? 'ka' : null,
+          },
+        });
+      },
+    );
+    expect(await idx.lookup(['A', 'B', 'C']), {'A': 'ka', 'B': null, 'C': null});
+    expect(asked, [
+      ['A', 'B'],
+      ['C'],
+    ]);
+    asked.clear();
+    expect(await idx.lookup(['A', 'B', 'C']), {'A': 'ka', 'B': null, 'C': null});
+    // A and C were answered; only B is asked again.
+    expect(asked, [
+      ['B'],
+    ]);
+    idx.flush();
+  });
 }
