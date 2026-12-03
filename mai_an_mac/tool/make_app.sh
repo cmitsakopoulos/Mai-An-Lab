@@ -47,10 +47,12 @@ mkdir -p build
 if ((release)); then
   # The binary keeps each source file's path for stack traces: compile a
   # copy in a neutral folder so this Mac's home path isn't in it. Only the
-  # phone app's lib/ comes along (src/shared.dart re-exports parts of it).
+  # phone app's lib/ comes along (src/shared.dart re-exports parts of it),
+  # and the shared mai_an_core package (a path dependency since 4.0).
   SRC=/tmp/maian-release/Mai-An-Lab
   rm -rf /tmp/maian-release && mkdir -p "$SRC/mai_an_flutter"
   rsync -a --exclude build --exclude .dart_tool ./ "$SRC/mai_an_mac/"
+  rsync -a --exclude build --exclude .dart_tool ../mai_an_core/ "$SRC/mai_an_core/"
   rsync -a ../mai_an_flutter/lib "$SRC/mai_an_flutter/"
   (cd "$SRC/mai_an_mac" && dart pub get >/dev/null &&
     dart build cli -t bin/maian.dart -o build/cli >/dev/null)
