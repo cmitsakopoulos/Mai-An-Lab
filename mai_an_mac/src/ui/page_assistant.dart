@@ -60,7 +60,7 @@ export function initAssistant() {
     });
   }
   const cfgBtn = $('jarvisCfgBtn');
-  if (cfgBtn) cfgBtn.addEventListener('click', () => go('settings'));
+  if (cfgBtn) cfgBtn.addEventListener('click', () => go('settings/jarvis'));
 }
 
 export function leaveAssistant() {

@@ -113,6 +113,11 @@ Future<List<String>> _artFor(List<Track> tracks) =>
       return out;
     }();
 
+/// The cover file for [t] (embedded art, then the folder's cover file), as
+/// the player and the playlist covers resolve it; cached per album. The Mac's
+/// covers (`art.covers`) use it too.
+Future<String?> coverFileFor(Track t) => _one(t);
+
 Future<String?> _one(Track t) {
   final k = _key(t);
   if (_art.containsKey(k)) return Future.value(_art[k]);

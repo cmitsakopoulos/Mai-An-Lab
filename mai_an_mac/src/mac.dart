@@ -119,3 +119,29 @@ ${args.map((a) => '    <string>${esc(a)}</string>').join('\n')}
 </plist>
 ''');
 }
+
+/// Free and total bytes on the volume holding [path] (`df -k`), or null.
+Future<({int free, int total})?> diskSpace(String path) async {
+  try {
+    final r = await Process.run('/bin/df', ['-k', path]);
+    if (r.exitCode != 0) return null;
+    final lines = '${r.stdout}'.trim().split('\n');
+    if (lines.length < 2) return null;
+    final f = lines.last.trim().split(RegExp(r'\s+'));
+    if (f.length < 4) return null;
+    final total = int.tryParse(f[1]), avail = int.tryParse(f[3]);
+    if (total == null || avail == null) return null;
+    return (free: avail * 1024, total: total * 1024);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The macOS version ("15.6"), or null off macOS.
+String? macOsVersion() {
+  if (!Platform.isMacOS) return null;
+  final m = RegExp(r'Version (\d+(?:\.\d+)*)').firstMatch(
+    Platform.operatingSystemVersion,
+  );
+  return m?.group(1);
+}

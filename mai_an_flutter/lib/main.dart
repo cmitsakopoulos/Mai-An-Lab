@@ -26,6 +26,7 @@ import 'downloads/download_history.dart';
 import 'downloads/download_queue.dart';
 import 'library/browse_controller.dart';
 import 'library/library_controller.dart';
+import 'library/playlist_cover.dart' show coverFileFor;
 import 'metadata/metadata_ai.dart';
 import 'metadata/metadata_service.dart';
 import 'metadata/workbench_controller.dart';
@@ -56,6 +57,7 @@ import 'sources/streamrip_api.dart' show buildSourceClient;
 import 'sources/streamrip_search.dart';
 import 'sync/app_sync_host.dart';
 import 'sync/app_update.dart';
+import 'sync/art_rpc.dart';
 import 'sync/assistant_rpc.dart';
 import 'sync/p2p_link.dart';
 import 'sync/remote_link.dart';
@@ -427,6 +429,23 @@ Future<void> main() async {
   RemoteAssistantService(
     assistant: assistant,
     loadConfig: () => settings.config.assistant,
+  ).registerRpc(sync.rpc);
+  // Album covers for the Mac's Home, Library and playlists (3.3, step 1e).
+  RemoteArtService(
+    resolve: (path) async {
+      final t = (await library.tracksBrief([path]))[path];
+      return t == null ? null : coverFileFor(t);
+    },
+    upload: (key, bytes) async {
+      final c = sync.client;
+      if (c == null || !sync.isConnected) {
+        throw const RpcException(
+          RpcException.unavailable,
+          'Phone is not connected to the Mac',
+        );
+      }
+      await c.postNowArt(key, bytes);
+    },
   ).registerRpc(sync.rpc);
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,

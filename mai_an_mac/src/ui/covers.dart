@@ -1,0 +1,146 @@
+/// Album covers in the page (`/js/covers.js`, Companion 3.3 step 1e).
+///
+/// [coverArt] draws a placeholder at once (a gradient and the album's first
+/// letter, from a hash of its name, so it is stable) and swaps in the cover
+/// when the Mac has it. Covers are asked for only once the tile scrolls into
+/// view, in batches, through `POST /api/covers`; the Mac answers known paths
+/// from its index and asks the phone (`art.covers`) for the rest.
+const uiCoversJs = r'''
+import {el, icon} from '/js/core.js';
+
+const H = {'x-maian': '1', 'content-type': 'application/json'};
+// path → {key, at}. A null is retried after a while: it may only mean the
+// phone was away.
+const known = new Map();
+const waiting = new Map();
+const NULL_MS = 120000;
+let timer = 0, busy = false;
+
+export function coverUrl(key) { return '/api/now/art?key=' + encodeURIComponent(key); }
+
+function cached(path) {
+  const k = known.get(path);
+  if (!k) return undefined;
+  if (k.key == null && Date.now() - k.at > NULL_MS) { known.delete(path); return undefined; }
+  return k.key;
+}
+
+/// The cover key for a track path, or null when it has none (or the phone
+/// can't say right now).
+export function coverKey(path) {
+  if (!path) return Promise.resolve(null);
+  const c = cached(path);
+  if (c !== undefined) return Promise.resolve(c);
+  return new Promise(res => {
+    const list = waiting.get(path);
+    if (list) list.push(res); else waiting.set(path, [res]);
+    if (!timer) timer = setTimeout(flush, 40);
+  });
+}
+
+async function flush() {
+  timer = 0;
+  if (busy) { timer = setTimeout(flush, 80); return; }
+  const paths = [...waiting.keys()].slice(0, 200);
+  if (!paths.length) return;
+  const cbs = paths.map(p => { const l = waiting.get(p); waiting.delete(p); return l; });
+  busy = true;
+  let covers = {};
+  try {
+    const r = await fetch('/api/covers', {method: 'POST', headers: H, body: JSON.stringify({paths})});
+    const j = await r.json();
+    covers = (j && j.covers) || {};
+  } catch (_) {}
+  busy = false;
+  const now = Date.now();
+  paths.forEach((p, i) => {
+    const key = typeof covers[p] === 'string' ? covers[p] : null;
+    known.set(p, {key, at: now});
+    for (const cb of cbs[i]) cb(key);
+  });
+  if (waiting.size && !timer) timer = setTimeout(flush, 0);
+}
+
+function hash(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+/// A stable gradient and letter for an album with no cover.
+export function placeholder(seed = '', {glyph = null} = {}) {
+  const h = hash(seed || '?');
+  const a = h % 360, b = (a + 40 + (h >> 9) % 60) % 360;
+  const letter = (seed.replace(/^(the|a|an)\s+/i, '').match(/[\p{L}\p{N}]/u) || [''])[0].toUpperCase();
+  const ph = el('div', {class: 'cover-ph', style: `background:linear-gradient(135deg,hsl(${a} 42% 38%),hsl(${b} 48% 22%))`},
+    glyph ? icon(glyph) : letter ? el('span', {}, letter) : icon('note'));
+  return ph;
+}
+
+// Tiles ask for their cover once they come into view.
+const seen = new WeakMap();
+const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => {
+  for (const e of es) {
+    if (!e.isIntersecting) continue;
+    io.unobserve(e.target);
+    const go = seen.get(e.target); seen.delete(e.target);
+    if (go) go();
+  }
+}, {rootMargin: '300px'}) : null;
+
+function whenSeen(node, go) {
+  if (!io) return go();
+  seen.set(node, go);
+  io.observe(node);
+}
+
+function img(key, onFail) {
+  const i = el('img', {src: coverUrl(key), alt: '', loading: 'lazy', decoding: 'async'});
+  i.addEventListener('error', () => { i.remove(); if (onFail) onFail(); });
+  return i;
+}
+
+/// A cover tile for the album [path] belongs to. [seed] names the album for
+/// the placeholder (e.g. album + artist). [size] in px, or null for CSS.
+export function coverArt(path, {seed = '', size = null, cls = '', round = null} = {}) {
+  const box = el('div', {class: 'cover' + (cls ? ' ' + cls : '')});
+  if (size) box.style.cssText = `width:${size}px;height:${size}px`;
+  if (round != null) box.style.borderRadius = round + 'px';
+  box.append(placeholder(seed));
+  const show = key => { if (key) box.append(img(key)); };
+  const c = cached(path);
+  if (c !== undefined) show(c);
+  else if (path) whenSeen(box, () => coverKey(path).then(show));
+  return box;
+}
+
+/// A playlist's cover, like the phone's: up to four of its albums in a 2×2
+/// grid (one fills it), or the playlist's colour and [glyph] when none has art.
+export function mosaic(tracks = [], {color = '#FF9F0A', size = null, cls = '', glyph = 'note'} = {}) {
+  const box = el('div', {class: 'cover mosaic' + (cls ? ' ' + cls : '')});
+  if (size) box.style.cssText = `width:${size}px;height:${size}px`;
+  const ph = el('div', {class: 'cover-ph tint', style: `--tint:${color}`}, icon(glyph));
+  box.append(ph);
+  // One track per album, the first dozen albums: enough to find four covers.
+  const byAlbum = new Map();
+  for (const t of tracks) {
+    if (!t || !t.p || t.missing) continue;
+    const k = t.al && t.al !== 'Unknown' ? (t.a || '') + '\u0000' + t.al : t.p;
+    if (!byAlbum.has(k)) byAlbum.set(k, t.p);
+    if (byAlbum.size >= 12) break;
+  }
+  const paths = [...byAlbum.values()];
+  if (!paths.length) return box;
+  const draw = keys => {
+    const got = [...new Set(keys.filter(Boolean))];
+    if (!got.length) return;
+    const grid = el('div', {class: 'cover-grid' + (got.length >= 4 ? ' four' : '')},
+      (got.length >= 4 ? got.slice(0, 4) : got.slice(0, 1)).map(k => img(k)));
+    box.append(grid);
+  };
+  const sync = paths.map(cached);
+  if (sync.every(k => k !== undefined)) draw(sync);
+  else whenSeen(box, () => Promise.all(paths.map(coverKey)).then(draw));
+  return box;
+}
+''';

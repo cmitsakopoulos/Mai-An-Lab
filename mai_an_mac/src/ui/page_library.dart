@@ -1,5 +1,6 @@
 /// Library catalogue page module (`/js/pages/library.js`).
 const uiPageLibraryJs = r'''
+import {coverArt} from '/js/covers.js';
 import {app} from '/js/state.js';
 import {
   $, get, el, icon, compact, agoMs, dur, mmss, day, nTracks, fill, empty, btn, go,
@@ -20,6 +21,8 @@ function fmtBitrate(br) {
   return (n >= 10000 ? Math.round(n / 1000) : n) + 'k';
 }
 
+let libSub = '';
+
 export function renderLibrary(s) {
   const live = app.live;
   const L = s.library;
@@ -27,6 +30,8 @@ export function renderLibrary(s) {
   fill('libEmpty', L.known ? null : el('div', {class: 'card'}, empty('search', 'The phone hasn\'t shared its library yet',
     live ? live.name + ' runs a Mai An that doesn\'t share its library. Update it from the Updates page.' : 'When the phone connects it shares its library, and you can browse and play it here.')));
   $('libSub').textContent = L.known ? [compact(L.tracks) + ' tracks on ' + (L.device || 'the phone'), L.plays ? compact(L.plays) + ' plays' : null, 'updated ' + agoMs(L.at)].filter(Boolean).join(' · ') : 'The phone\'s tracks, copied to this Mac.';
+  // `#library/recent` or `#library/top` (from Home) opens that tab, once.
+  if (app.sub !== libSub) { libSub = app.sub; if (['tracks', 'recent', 'top'].includes(libSub) && libSub !== LB.view) { LB.view = libSub; LB.rows = []; LB.sel.clear(); LB.anchor = null; } }
   for (const b of $('libTabs').children) b.classList.toggle('on', b.dataset.v === LB.view);
   if (!L.known) return;
   $('libArtist').hidden = $('libAlbum').hidden = LB.view !== 'tracks';
@@ -122,7 +127,8 @@ function drawLib() {
       ondblclick: e => { e.preventDefault(); libPlayFrom(i); },
     },
       el('td', {class: 'i'}, String(i + 1)),
-      el('td', {}, el('b', {class: 'ell'}, name), subBits ? el('small', {class: 'ell'}, subBits) : null),
+      el('td', {}, el('div', {class: 'tcell'}, coverArt(t.p, {seed: (t.al && t.al !== 'Unknown') ? t.al : name, size: 36, round: 7}),
+        el('div', {}, el('b', {class: 'ell'}, name), subBits ? el('small', {class: 'ell'}, subBits) : null))),
       el('td', {class: 'ell'}, lnk(t.a, 'artist')),
       el('td', {class: 'ell'}, lnk(t.al, 'album')),
       extra,

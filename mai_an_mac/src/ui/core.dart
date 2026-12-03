@@ -136,7 +136,36 @@ export function meter(parts, cls) {
   for (const [w, c] of parts) { const i = el('i', {class: c || ''}); i.style.width = w + '%'; m.append(i); }
   return m;
 }
+/// [text] with each of [terms] (lower-case words) wrapped in <mark>, as
+/// nodes: safe for anything from the phone.
+export function hl(text, terms) {
+  text = String(text ?? '');
+  terms = (Array.isArray(terms) ? terms : String(terms || '').toLowerCase().split(/\s+/)).filter(Boolean);
+  if (!terms.length) return [text];
+  const low = text.toLowerCase(), hit = new Array(text.length).fill(false);
+  for (const t of terms) for (let i = low.indexOf(t); i >= 0; i = low.indexOf(t, i + 1)) hit.fill(true, i, i + t.length);
+  const out = [];
+  for (let i = 0; i < text.length;) {
+    let j = i;
+    while (j < text.length && hit[j] === hit[i]) j++;
+    out.push(hit[i] ? el('mark', {}, text.slice(i, j)) : text.slice(i, j));
+    i = j;
+  }
+  return out;
+}
 export function badge(text, cls) { return el('span', {class: 'badge' + (cls ? ' ' + cls : '')}, text); }
+/// A section header (DESIGN.md): title, one-line description, right-side actions.
+export function secHead(title, desc, ...actions) {
+  return el('div', {class: 'sec-head'}, el('div', {}, el('h2', {}, title), desc ? el('p', {}, desc) : null),
+    actions.length ? el('div', {class: 'right'}, ...actions) : null);
+}
+/// The one empty / loading / offline / error state (DESIGN.md).
+/// kind: 'empty' | 'loading' | 'offline' | 'error'; action: a button or null.
+export function stateBox(kind, title, text, action) {
+  const ic = {loading: 'refresh', offline: 'phone', error: 'alert'}[kind] || 'search';
+  return el('div', {class: 'state ' + kind, role: kind === 'error' ? 'alert' : 'status'}, icon(ic), el('b', {}, title), text ? el('div', {}, text) : null,
+    action ? el('div', {class: 'btns'}, action) : null);
+}
 export function empty(ic, title, text) { return el('div', {class: 'empty'}, ic ? icon(ic) : null, el('b', {}, title), text); }
 export function notice(cls, ic, body, ...actions) { return el('div', {class: 'notice ' + cls}, icon(ic), el('div', {class: 'grow'}, body), actions.length ? el('div', {class: 'btns'}, ...actions) : null); }
 export function item(thumbCls, ic, title, sub, ...end) {

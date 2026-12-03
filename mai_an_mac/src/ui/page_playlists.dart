@@ -7,9 +7,10 @@ import {
   showPop, more, popper, linked, toast,
 } from '/js/core.js';
 import {confirmAction, openSheet} from '/js/components.js';
+import {mosaic} from '/js/covers.js';
 
 let plSel = null, plData = null, plKey = '', plFilter = '', plSearch = '', plResults = [], plDrag = null;
-let plPicked = new Set(), plAnchor = null, plUndo = null;
+let plPicked = new Set(), plAnchor = null, plUndo = null, plSub = '';
 
 const SMART = {walk: 'Seed walk', mostPlayed: 'Most played', recentlyAdded: 'Recently added', recentlyPlayed: 'Recently played', neverPlayed: 'Never played', genre: 'Genre'};
 const SMART_BLURB = {walk: 'Songs that flow on from one song. Made once; edit it freely afterwards.', mostPlayed: 'Your most listened songs. Updates itself.', recentlyAdded: 'The newest songs in the library. Updates itself.', recentlyPlayed: 'What you listened to lately. Updates itself.', neverPlayed: 'Songs not listened to yet. Updates itself.', genre: 'The newest songs of one genre. Updates itself.'};
@@ -67,6 +68,9 @@ export function renderPlaylists(s) {
   if (L.failures.length) banners.push(notice('bad', 'alert', el('span', {}, el('b', {}, 'The phone refused ' + (L.failures.length === 1 ? 'an edit' : L.failures.length + ' edits')), L.failures.map(f => f.error).join(' · ')), btn('Dismiss', () => post('/api/library/dismiss'), 'ghost')));
   fill('plBanners', banners);
   if (!L.known) return;
+  // `#playlists/<id>` (from Home) selects that playlist, once.
+  if (app.sub && app.sub !== plSub && L.playlists.some(p => String(p.id) === app.sub)) { plSel = app.sub; plKey = ''; plPicked.clear(); }
+  plSub = app.sub;
   if (plSel == null && L.playlists.length) plSel = L.playlists[0].id;
   if (plSel != null && !L.playlists.some(p => String(p.id) === String(plSel))) {
     const was = plData && L.playlists.find(p => p.name === plData.name);
@@ -74,7 +78,7 @@ export function renderPlaylists(s) {
   }
   const q = plFilter.toLowerCase();
   fill('plRows', L.playlists.filter(p => !q || String(p.name).toLowerCase().includes(q)).map(p => el('div', {class: 'pl-row' + (String(p.id) === String(plSel) ? ' on' : '') + (p.deleting ? ' deleting' : ''), onclick: () => { plSel = p.id; plKey = ''; plPicked.clear(); plAnchor = null; plUndo = null; app.render(app.S); }},
-    swatch(p.color), el('div', {class: 't'}, el('b', {}, p.name), el('small', {}, (p.smart ? (SMART[p.smart.kind] || 'Smart') + ' · ' : '') + p.count + ' track' + (p.count === 1 ? '' : 's') + (p.seconds ? ' · ' + dur(p.seconds) : ''))),
+    mosaic(p.art || [], {color: p.color || '#FF9F0A', size: 34, cls: 'pl-mini', glyph: p.smart ? 'spark' : 'note'}), el('div', {class: 't'}, el('b', {}, p.name), el('small', {}, (p.smart ? (SMART[p.smart.kind] || 'Smart') + ' · ' : '') + p.count + ' track' + (p.count === 1 ? '' : 's') + (p.seconds ? ' · ' + dur(p.seconds) : ''))),
     p.waiting ? badge(p.new ? 'New' : 'Edited', 'acc') : null)));
   if (!L.playlists.length) { fill('plDetail', empty('list', 'No playlists on the phone', 'Make one here and it appears on the phone.')); return; }
   const key = plSel + '|' + L.rev + '|' + L.at + '|' + L.pending + '|' + L.playlists.length;
@@ -91,9 +95,16 @@ function drawPlaylist() {
   const commit = () => { const n = name.textContent.trim(); if (n && n !== p.name) op({op: 'rename', playlist: p.id, name: n}); else name.textContent = p.name; };
   name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); name.blur(); } if (e.key === 'Escape') { name.textContent = p.name; name.blur(); } });
   name.addEventListener('blur', () => { if (!ro) commit(); });
-  const cover = el('div', {class: 'pl-cover', title: ro ? '' : 'Change the colour'}, icon('note'));
-  cover.style.background = p.color || '#FF9F0A';
-  if (!ro) { const ci = el('input', {type: 'color', value: (p.color || '#FF9F0A').toLowerCase()}); ci.addEventListener('change', e => op({op: 'color', playlist: p.id, color: e.target.value.toUpperCase()})); cover.append(ci); }
+  // The phone's cover: up to four album covers, or the colour when none has art.
+  // The colour stays editable from the swatch in the corner.
+  const cover = mosaic(p.tracks || [], {color: p.color || '#FF9F0A', cls: 'pl-cover', glyph: sm ? 'spark' : 'note'});
+  if (!ro) {
+    const ci = el('input', {type: 'color', value: (p.color || '#FF9F0A').toLowerCase(), title: 'Change the colour'});
+    ci.addEventListener('change', e => op({op: 'color', playlist: p.id, color: e.target.value.toUpperCase()}));
+    const dot = el('label', {class: 'pl-color', title: 'Change the colour'}, ci);
+    dot.style.background = p.color || '#FF9F0A';
+    cover.append(dot);
+  }
   const tracks = p.tracks || [];
   const head = el('div', {class: 'pl-head'}, cover, el('div', {class: 'grow'}, name,
     el('div', {class: 'small mute'}, tracks.length + ' track' + (tracks.length === 1 ? '' : 's') + (p.seconds ? ' · ' + dur(p.seconds) : '') + (p.created ? ' · made ' + day(p.created * 1000) : '')),

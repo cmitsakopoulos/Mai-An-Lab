@@ -263,7 +263,7 @@ function buildStepDetail(tr) {
       step.flavour ? el('span', {class: 'chip'}, 'Flavour: ' + step.flavour) : null,
       step.bpm ? el('span', {class: 'chip num'}, step.bpm + ' BPM') : null,
     ),
-    el('div', {class: 'section-title', style: 'margin-top:16px'}, 'Top candidates considered'),
+    el('div', {class: 'sub-head'}, 'Top candidates considered'),
     cands.length ? el('table', {class: 'tracks'},
       el('thead', {}, el('tr', {},
         el('th', {}, 'Track / Artist'),

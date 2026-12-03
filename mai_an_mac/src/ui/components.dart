@@ -2,7 +2,7 @@
 /// confirm dialog (phone-sourced via RPC), slide-over sheet, data table,
 /// manifest-driven form renderer, and toast.
 const uiComponentsJs = r'''
-import {el, icon, btn, badge, empty, more, closeMenu, toast} from '/js/core.js';
+import {el, icon, btn, badge, empty, more, closeMenu, toast, hl} from '/js/core.js';
 import {getConfirmSpec, formatConfirm} from '/js/rpc.js';
 
 export {toast};
@@ -182,13 +182,20 @@ export function renderManifestForm(sections = [], {
   onAction = async () => {},
   disabled = false,
   busyKeys = null,
+  highlight = null,
+  rowIds = false,
+  showReset = false,
 } = {}) {
   const wrap = el('div', {class: 'mf-root'});
+  const terms = (Array.isArray(highlight) ? highlight : String(highlight || '').toLowerCase().split(/\s+/)).filter(Boolean);
+  const hits = text => !!text && terms.some(t => String(text).toLowerCase().includes(t));
 
   for (const sec of sections) {
     const card = el('div', {class: 'card mf-sec'});
-    card.append(el('div', {class: 'head'},
-      el('div', {}, el('h2', {}, sec.title || ''), sec.subtitle ? el('div', {class: 'sub'}, sec.subtitle) : null)));
+    // sec.right: nodes for the head's right side; sec.footer: a node after the rows.
+    if (sec.title) card.append(el('div', {class: 'head'},
+      el('div', {}, el('h2', {}, hl(sec.title, terms)), sec.subtitle ? el('div', {class: 'sub'}, sec.subtitle) : null),
+      sec.right ? el('div', {class: 'right'}, sec.right) : null));
 
     for (const field of (sec.fields || [])) {
       const key = field.key;
@@ -208,11 +215,12 @@ export function renderManifestForm(sections = [], {
         },
       }, icon('info')) : null;
 
-      const helpBox = field.help ? el('div', {class: 'mf-help', hidden: true}, field.help) : null;
+      // A search that matched only the help text opens it.
+      const helpBox = field.help ? el('div', {class: 'mf-help', hidden: !(hits(field.help) && !hits(field.label))}, hl(field.help, terms)) : null;
 
       const meta = el('div', {class: 'mf-meta'},
         el('div', {class: 't'},
-          el('span', {}, field.label || key),
+          el('span', {}, hl(field.label || key, terms)),
           helpBtn,
           isPhoneOnly ? badge('Phone only', 'warn') : null),
         field.description ? el('div', {class: 'x'}, field.description) : null,
@@ -390,9 +398,17 @@ export function renderManifestForm(sections = [], {
         ctl = input;
       }
 
+      // "Changed" view: put a row back to what a fresh install has.
+      if (showReset && 'default' in field && !isDisabled && type !== 'secret' && type !== 'action' && val != null && String(val) !== String(field.default)) {
+        const shownDefault = (field.options || []).find(o => typeof o === 'object' && String(o.value) === String(field.default));
+        const reset = btn('Reset', async () => { reset.disabled = true; if (await onChange(key, field.default, field) === false) reset.disabled = false; }, 'ghost');
+        reset.title = 'Back to the default: ' + (shownDefault ? shownDefault.label : field.default === '' ? '(empty)' : String(field.default));
+        ctl = el('div', {class: 'row', style: 'gap:8px'}, reset, ctl);
+      }
       const wide = ctl && ctl.classList && ctl.classList.contains('mf-long');
-      card.append(el('div', {class: 'opt mf-row' + (isPhoneOnly ? ' mf-phone-only' : '') + (wide ? ' mf-wide' : '')}, meta, el('div', {class: 'mf-ctl'}, ctl)));
+      card.append(el('div', {class: 'opt mf-row' + (isPhoneOnly ? ' mf-phone-only' : '') + (wide ? ' mf-wide' : ''), id: rowIds ? 'set-' + key : null, 'data-key': key}, meta, el('div', {class: 'mf-ctl'}, ctl)));
     }
+    if (sec.footer) card.append(sec.footer);
     wrap.append(card);
   }
   return wrap;

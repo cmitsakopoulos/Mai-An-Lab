@@ -76,7 +76,7 @@ function tickMini() {
   bar.style.setProperty('--p', bar.value / 10 + '%');
 }
 
-async function nowCmd(op, extra) {
+export async function nowCmd(op, extra) {
   const r = await post('/api/now/cmd', {op, ...(extra || {})});
   if (!r._ok) npWant = null;
   return r;

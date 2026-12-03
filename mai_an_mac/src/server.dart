@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'beacon.dart';
+import 'covers.dart';
 import 'features.dart';
 import 'ffmpeg.dart';
 import 'health.dart';
@@ -24,7 +25,7 @@ import 'builder.dart';
 import 'updates.dart';
 import 'usb_link.dart';
 
-const appVersion = '3.2.0';
+const appVersion = '3.3.0';
 
 /// The phone ↔ Mac link protocol (the phone's lib/sync/link_protocol.dart
 /// has the mirror pair). Bump [linkProtocol] when a change to the endpoints
@@ -284,6 +285,25 @@ class CompanionServer {
     final f = File('${_artDir.path}/$key.jpg');
     return f.existsSync() ? f : null;
   }
+
+  /// Album covers by track path (step 1e); see [CoverIndex].
+  late final CoverIndex covers = CoverIndex(
+    File('${home.cache.path}/covers.json'),
+    hasArt: (k) => nowArt(k) != null,
+    ask: (paths) async {
+      final d = _activeDevice();
+      if (d == null || !live.supports(d, 'art.covers')) {
+        return const RpcResult.err('unavailable', 'No phone sends covers');
+      }
+      return live.call(d, 'art.covers', {
+        'paths': paths,
+      }, const Duration(seconds: 60));
+    },
+  );
+
+  /// Covers kept on disk: about 30 kB each at 320 px, so ~60 MB.
+  static const maxArt = 2000;
+  int _artUploads = 0;
 
   static const nowOps = {
     'play',
@@ -588,6 +608,24 @@ class CompanionServer {
   }
 
   String get receiveDir => settings.receiveDir ?? home.defaultReceiveDir;
+
+  // This Mac's own card on the Devices page: free space where received
+  // tracks land, read at most once a minute.
+  ({int free, int total})? _disk;
+  DateTime _diskAt = DateTime(0);
+  Future<Map<String, Object?>> _macInfo() async {
+    final now = DateTime.now();
+    if (now.difference(_diskAt) > const Duration(minutes: 1)) {
+      _diskAt = now;
+      final dir = Directory(receiveDir);
+      _disk = await diskSpace(dir.existsSync() ? dir.path : home.root.path);
+    }
+    return {
+      'os': macOsVersion(),
+      'free': _disk?.free,
+      'total': _disk?.total,
+    };
+  }
   bool get running => _http != null;
 
   /// The UDP port the discovery beacon is bound to (tests).
@@ -687,6 +725,7 @@ class CompanionServer {
   }
 
   Future<void> stop() async {
+    covers.flush();
     _tick?.cancel();
     _unwatch?.cancel();
     updates.stop();
@@ -1147,17 +1186,25 @@ class CompanionServer {
       } catch (_) {}
     }
     tmp.renameSync(out.path);
-    _pruneArt();
-    _changed();
+    // Listing the folder per cover is wasteful when a page's worth arrives.
+    if (++_artUploads % 25 == 1) _pruneArt();
+    // Library covers arrive in bursts; only the playing one changes the page.
+    if (nowPlaying?['art'] == key) _changed();
     await _json(req, {'status': 'ok'});
   }
 
   void _pruneArt() {
     try {
-      final all = _artDir.listSync().whereType<File>().toList();
-      if (all.length <= 200) return;
-      all.sort((a, b) => a.lastModifiedSync().compareTo(b.lastModifiedSync()));
-      for (final f in all.take(all.length - 200)) {
+      final all = _artDir
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.jpg'))
+          .toList();
+      if (all.length <= maxArt) return;
+      final at = {for (final f in all) f.path: f.lastModifiedSync()};
+      all.sort((a, b) => at[a.path]!.compareTo(at[b.path]!));
+      // Down to 90%, so the next few uploads don't list the folder again.
+      for (final f in all.take(all.length - maxArt * 9 ~/ 10)) {
         f.deleteSync();
       }
     } catch (_) {}
@@ -2155,6 +2202,7 @@ class CompanionServer {
       'ffmpeg': ffmpeg?.path,
       'cached_tracks': cache.length,
       'receive_dir': receiveDir,
+      'mac': await _macInfo(),
       'quality': settings.quality,
       'last_client': settings.lastClient,
       'away': away.explain(),

@@ -133,6 +133,15 @@ def main():
     else:
         record("stations.walk", False, "no seed track found in the roadmap")
 
+    # art.covers (3.3): a seed's cover goes to the Mac's art store.
+    if "art.covers" in names:
+        status, r = call("art.covers", {"paths": [seed] if seed else []})
+        cov = data_of(r).get("covers") if status == 200 else None
+        record("art.covers", isinstance(cov, dict) and (not seed or seed in cov),
+               f"{cov}" if status == 200 else f"{status} {r}")
+        s2, r2 = call("art.covers", {})
+        record("art.covers bad_args", s2 == 400, f"{s2}")
+
     # Round-trip: config.toml saved back exactly as read.
     status, r = call("config.raw_read")
     if status == 200:

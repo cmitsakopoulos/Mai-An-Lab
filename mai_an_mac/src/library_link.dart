@@ -388,7 +388,16 @@ class LibraryLink {
   }
 
   static const _trackFields = [
-    'p', 't', 'a', 'al', 'd', 'f', 'g', 'y', 'ad', 'br',
+    'p',
+    't',
+    'a',
+    'al',
+    'd',
+    'f',
+    'g',
+    'y',
+    'ad',
+    'br',
   ];
 
   void _writeTracks(
@@ -978,6 +987,23 @@ class LibraryLink {
     return s;
   }
 
+  /// One track per album, the first [max] albums, for a playlist's cover
+  /// mosaic (step 1e): `{p, a, al}`, as the page's catalogue rows.
+  List<Map<String, Object?>> _artTracks(List paths, [int max = 12]) {
+    final seen = <String>{};
+    final out = <Map<String, Object?>>[];
+    for (final p in paths) {
+      final t = catalogue[p];
+      if (t == null) continue;
+      final al = '${t['al'] ?? ''}';
+      final k = al.isEmpty || al == 'Unknown' ? '$p' : '${t['a']}\u0000$al';
+      if (!seen.add(k)) continue;
+      out.add({'p': p, 'a': t['a'], 'al': t['al']});
+      if (out.length >= max) break;
+    }
+    return out;
+  }
+
   /// For the event stream: the playlists without their tracks.
   Map<String, Object?> toJson() => {
     'known': known,
@@ -999,6 +1025,7 @@ class LibraryLink {
           'created': p['created'],
           'count': (p['paths'] as List).length,
           'seconds': _seconds(p['paths'] as List),
+          'art': _artTracks(p['paths'] as List),
           'new': p['new'] == true,
           'deleting': p['deleting'] == true,
           'waiting': (p['waiting'] as List?)?.length ?? 0,
@@ -1107,9 +1134,10 @@ class LibraryLink {
     if (genre != null) {
       final want = genre.toLowerCase();
       rows = rows.where(
-        (t) => '${t['g'] ?? ''}'.toLowerCase().split(RegExp(r'[,;/]')).any(
-          (part) => part.trim() == want,
-        ),
+        (t) => '${t['g'] ?? ''}'
+            .toLowerCase()
+            .split(RegExp(r'[,;/]'))
+            .any((part) => part.trim() == want),
       );
     }
     final list = rows.toList();
@@ -1166,8 +1194,9 @@ class LibraryLink {
         }
       }
       return out.values.toList()..sort(
-        (a, b) =>
-            '${a['name']}'.toLowerCase().compareTo('${b['name']}'.toLowerCase()),
+        (a, b) => '${a['name']}'.toLowerCase().compareTo(
+          '${b['name']}'.toLowerCase(),
+        ),
       );
     }
     final key = by == 'album' ? 'al' : 'a';
@@ -1189,6 +1218,202 @@ class LibraryLink {
       (a, b) =>
           '${a['name']}'.toLowerCase().compareTo('${b['name']}'.toLowerCase()),
     );
+  }
+
+  /// Listening over the last [days] (0 = all time), from the mirrored
+  /// plays, for Home's teaser and the Listening page (3.3, steps 1c/1d).
+  ///
+  /// Time listened is each play's `seconds`, or the track's length for a
+  /// completed play that has none. A listen is a `completed` play; a skip is
+  /// any `skip…` event. Days and hours are local time. Tops are by listens,
+  /// then time. `library` is the catalogue's make-up: formats, lossless
+  /// share, bitrate bands and tracks added per month (the last 24).
+  Map<String, Object?> stats({int days = 30, int top = 10}) {
+    final now = _now();
+    final since = days <= 0
+        ? 0.0
+        : now.subtract(Duration(days: days)).millisecondsSinceEpoch / 1000;
+    final rows = _store.db.select(
+      'SELECT path, at, event, seconds FROM plays WHERE at >= ? ORDER BY at',
+      [since],
+    );
+    var seconds = 0, listens = 0, skips = 0;
+    final perDay = <String, List<int>>{};
+    final hours = List.filled(24, 0);
+    final weekdays = List.filled(7, 0);
+    final artists = <String, List<int>>{};
+    final albums = <String, List<Object?>>{};
+    final tracks = <String, List<int>>{};
+    final genres = <String, List<int>>{};
+    String two(int n) => n.toString().padLeft(2, '0');
+    void bump(Map<String, List<int>> m, String k, int secs, bool listen) {
+      final v = m.putIfAbsent(k, () => [0, 0]);
+      if (listen) v[0]++;
+      v[1] += secs;
+    }
+
+    for (final r in rows) {
+      final path = r['path'] as String;
+      final t = catalogue[path];
+      final e = '${r['event']}';
+      final listen = e == kListen;
+      if (e.startsWith('skip')) skips++;
+      if (listen) listens++;
+      final raw = r['seconds'];
+      final secs = raw is num
+          ? raw.round()
+          : listen
+          ? ((t?['d'] as int?) ?? 0)
+          : 0;
+      seconds += secs;
+      final at = DateTime.fromMillisecondsSinceEpoch(
+        ((r['at'] as num) * 1000).round(),
+      );
+      final day = '${at.year}-${two(at.month)}-${two(at.day)}';
+      final d = perDay.putIfAbsent(day, () => [0, 0, 0]);
+      d[0] += secs;
+      if (listen) d[1]++;
+      if (e.startsWith('skip')) d[2]++;
+      if (listen) {
+        hours[at.hour]++;
+        weekdays[at.weekday - 1]++;
+      }
+      if (!listen && secs == 0) continue;
+      bump(tracks, path, secs, listen);
+      if (t == null) continue;
+      final a = '${t['a'] ?? ''}';
+      if (a.isNotEmpty) bump(artists, a, secs, listen);
+      final al = '${t['al'] ?? ''}';
+      if (al.isNotEmpty && al != 'Unknown') {
+        final v = albums.putIfAbsent('$a\u0000$al', () => [al, a, path, 0, 0]);
+        if (listen) v[3] = (v[3] as int) + 1;
+        v[4] = (v[4] as int) + secs;
+      }
+      final seen = <String>{};
+      for (final g in '${t['g'] ?? ''}'.split(RegExp(r'[,;/]'))) {
+        final n = g.trim();
+        if (n.isNotEmpty && seen.add(n.toLowerCase())) {
+          bump(genres, n, secs, listen);
+        }
+      }
+    }
+
+    int byUse(List a, List b) {
+      final c = (b[0] as int).compareTo(a[0] as int);
+      return c != 0 ? c : (b[1] as int).compareTo(a[1] as int);
+    }
+
+    List<Map<String, Object?>> ranked(
+      Map<String, List<int>> m,
+      Map<String, Object?> Function(String k, List<int> v) row,
+    ) {
+      final list = m.entries.toList()..sort((x, y) => byUse(x.value, y.value));
+      return [for (final e in list.take(top)) row(e.key, e.value)];
+    }
+
+    final albumList = albums.values.toList()
+      ..sort((x, y) => byUse([x[3], x[4]], [y[3], y[4]]));
+
+    // The library's make-up.
+    final formats = <String, int>{};
+    final bands = <String, int>{};
+    final added = <String, int>{};
+    var lossless = 0;
+    const losslessFormats = {'flac', 'alac', 'wav', 'aiff', 'aif', 'ape', 'wv'};
+    for (final t in catalogue.values) {
+      final f = '${t['f'] ?? ''}'.toLowerCase();
+      formats[f.isEmpty ? 'other' : f] =
+          (formats[f.isEmpty ? 'other' : f] ?? 0) + 1;
+      if (losslessFormats.contains(f)) lossless++;
+      final br = t['br'];
+      if (br is num && br > 0) {
+        final kbps = br > 10000 ? br / 1000 : br;
+        final band = kbps >= 1400
+            ? 'hi-res'
+            : kbps >= 700
+            ? 'lossless'
+            : kbps >= 256
+            ? '256+'
+            : kbps >= 192
+            ? '192–255'
+            : '<192';
+        bands[band] = (bands[band] ?? 0) + 1;
+      }
+      final ad = t['ad'];
+      if (ad is num && ad > 0) {
+        final at = DateTime.fromMillisecondsSinceEpoch((ad * 1000).round());
+        final m = '${at.year}-${two(at.month)}';
+        added[m] = (added[m] ?? 0) + 1;
+      }
+    }
+    final months = added.keys.toList()..sort();
+
+    // The window before this one, for "vs the 30 days before".
+    Map<String, int>? prev;
+    if (days > 0) {
+      final from =
+          now.subtract(Duration(days: days * 2)).millisecondsSinceEpoch / 1000;
+      var ps = 0, pl = 0;
+      for (final r in _store.db.select(
+        'SELECT path, event, seconds FROM plays WHERE at >= ? AND at < ?',
+        [from, since],
+      )) {
+        final listen = '${r['event']}' == kListen;
+        if (listen) pl++;
+        final raw = r['seconds'];
+        ps += raw is num
+            ? raw.round()
+            : listen
+            ? ((catalogue[r['path']]?['d'] as int?) ?? 0)
+            : 0;
+      }
+      prev = {'seconds': ps, 'listens': pl};
+    }
+
+    return {
+      'days': days,
+      'seconds': seconds,
+      'listens': listens,
+      'skips': skips,
+      'plays': rows.length,
+      'tracksPlayed': tracks.length,
+      'artistsPlayed': artists.length,
+      'first': rows.isEmpty ? null : rows.first['at'],
+      'prev': prev,
+      'perDay': [
+        for (final e
+            in (perDay.entries.toList()
+              ..sort((a, b) => a.key.compareTo(b.key))))
+          {'day': e.key, 's': e.value[0], 'n': e.value[1], 'k': e.value[2]},
+      ],
+      'hours': hours,
+      'weekdays': weekdays,
+      'topArtists': ranked(
+        artists,
+        (k, v) => {'name': k, 'n': v[0], 's': v[1]},
+      ),
+      'topAlbums': [
+        for (final v in albumList.take(top))
+          {'name': v[0], 'artist': v[1], 'p': v[2], 'n': v[3], 's': v[4]},
+      ],
+      'topTracks': ranked(
+        tracks,
+        (k, v) => {...?catalogue[k], 'p': k, 'n': v[0], 's': v[1]},
+      ),
+      'topGenres': ranked(genres, (k, v) => {'name': k, 'n': v[0], 's': v[1]}),
+      'library': {
+        'tracks': catalogue.length,
+        'lossless': lossless,
+        'formats': formats,
+        'bitrates': bands,
+        'added': [
+          for (final m in months.skip(
+            months.length > 24 ? months.length - 24 : 0,
+          ))
+            {'month': m, 'n': added[m]},
+        ],
+      },
+    };
   }
 
   /// The phone's play history, newest first, with each track's catalogue
