@@ -214,4 +214,31 @@ void main() {
     expect((d['fields']! as Map)['year'], '1995');
     expect(page.describe('song:99999'), isNull);
   });
+
+  test('plays heard on this Mac count on Listening and in history', () {
+    final pb = MacPlayback(home);
+    final w = LibraryWhere(home.catalogue);
+    final joga = (w.macOnlyRows().single)['p']! as String;
+    pb.played(joga, seconds: 200, source: 'you');
+    pb.played('/sdcard/Hyperballad.m4a', seconds: 100, source: 'you');
+    pb.played('/sdcard/Hyperballad.m4a', seconds: 2);
+
+    final s = link.stats(days: 7, where: w);
+    expect(s['listens'], 2);
+    expect(s['skips'], 1);
+    expect(s['seconds'], 302);
+    final tops = (s['topTracks']! as List).cast<Map<String, Object?>>();
+    expect(tops.map((t) => t['t']), containsAll(['Jóga', 'Hyperballad']));
+    expect(tops.firstWhere((t) => t['t'] == 'Jóga')['p'], joga);
+    expect(link.stats(days: 7)['listens'], 0, reason: 'the phone\'s alone');
+
+    final recent = (link.history(where: w)['rows']! as List)
+        .cast<Map<String, Object?>>();
+    expect(recent, hasLength(3));
+    expect(recent.every((r) => r['missing'] == null), isTrue);
+    final top = (link.history(top: true, where: w)['rows']! as List)
+        .cast<Map<String, Object?>>();
+    expect(top.map((r) => r['p']).toSet(), {joga, '/sdcard/Hyperballad.m4a'});
+    expect(top.every((r) => r['n'] == 1), isTrue);
+  });
 }

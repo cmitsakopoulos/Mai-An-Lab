@@ -1,4 +1,3 @@
-import 'library_where.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,6 +5,7 @@ import 'package:mai_an_core/catalogue.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'home.dart';
+import 'library_where.dart';
 import 'store.dart';
 
 /// The phone's playlists as the Mac last saw them, and the edits made here
@@ -1393,15 +1393,26 @@ class LibraryLink {
   /// any `skip…` event. Days and hours are local time. Tops are by listens,
   /// then time. `library` is the catalogue's make-up: formats, lossless
   /// share, bitrate bands and tracks added per month (the last 24).
-  Map<String, Object?> stats({int days = 30, int top = 10}) {
+  ///
+  /// With [where], plays heard on this Mac (Library 4.0) count too, and a
+  /// song only the Mac holds is described by its Library row.
+  Map<String, Object?> stats({
+    int days = 30,
+    int top = 10,
+    LibraryWhere? where,
+  }) {
     final now = _now();
     final since = days <= 0
         ? 0.0
         : now.subtract(Duration(days: days)).millisecondsSinceEpoch / 1000;
-    final rows = _store.db.select(
-      'SELECT path, at, event, seconds FROM plays WHERE at >= ? ORDER BY at',
-      [since],
+    final rows = _withMac(
+      _store.db.select(
+        'SELECT path, at, event, seconds FROM plays WHERE at >= ? ORDER BY at',
+        [since],
+      ),
+      where?.macPlays(since: since),
     );
+    final catalogue = _catalogueWith(where);
     var seconds = 0, listens = 0, skips = 0;
     final perDay = <String, List<int>>{};
     final hours = List.filled(24, 0);
@@ -1519,9 +1530,12 @@ class LibraryLink {
       final from =
           now.subtract(Duration(days: days * 2)).millisecondsSinceEpoch / 1000;
       var ps = 0, pl = 0;
-      for (final r in _store.db.select(
-        'SELECT path, event, seconds FROM plays WHERE at >= ? AND at < ?',
-        [from, since],
+      for (final r in _withMac(
+        _store.db.select(
+          'SELECT path, at, event, seconds FROM plays WHERE at >= ? AND at < ?',
+          [from, since],
+        ),
+        where?.macPlays(since: from, until: since),
       )) {
         final listen = '${r['event']}' == kListen;
         if (listen) pl++;
@@ -1588,8 +1602,10 @@ class LibraryLink {
     bool top = false,
     int days = 30,
     int limit = 200,
+    LibraryWhere? where,
   }) {
     final db = _store.db;
+    final catalogue = _catalogueWith(where);
     Map<String, Object?> row(String path) => {
       ...?catalogue[path],
       'p': path,
@@ -1599,29 +1615,47 @@ class LibraryLink {
       final since = days <= 0
           ? 0.0
           : _now().subtract(Duration(days: days)).millisecondsSinceEpoch / 1000;
+      final byPath = <String, List<num>>{};
+      for (final r in db.select(
+        "SELECT path, COUNT(*) AS n, MAX(at) AS last FROM plays "
+        "WHERE at >= ? AND event = '$kListen' GROUP BY path",
+        [since],
+      )) {
+        byPath[r['path'] as String] = [r['n'] as int, r['last'] as num];
+      }
+      for (final r in where?.macPlays(since: since) ?? const []) {
+        if (r['event'] != kListen) continue;
+        final v = byPath.putIfAbsent(r['path'] as String, () => [0, 0]);
+        v[0] += 1;
+        if ((r['at'] as num) > v[1]) v[1] = r['at'] as num;
+      }
+      final ranked = byPath.entries.toList()
+        ..sort((a, b) {
+          final c = b.value[0].compareTo(a.value[0]);
+          return c != 0 ? c : b.value[1].compareTo(a.value[1]);
+        });
       return {
         'rows': [
-          for (final r in db.select(
-            "SELECT path, COUNT(*) AS n, MAX(at) AS last FROM plays "
-            "WHERE at >= ? AND event = '$kListen' "
-            'GROUP BY path ORDER BY n DESC, last DESC LIMIT ?',
-            [since, limit],
-          ))
+          for (final e in ranked.take(limit))
             {
-              ...row(r['path'] as String),
-              'n': r['n'],
-              'last': ((r['last'] as num) * 1000).round(),
+              ...row(e.key),
+              'n': e.value[0],
+              'last': (e.value[1] * 1000).round(),
             },
         ],
       };
     }
+    final recent = _withMac(
+      db.select(
+        'SELECT path, at, event, seconds FROM plays '
+        'ORDER BY at DESC, id DESC LIMIT ?',
+        [limit],
+      ).reversed,
+      where?.macPlays(),
+    ).reversed.take(limit);
     return {
       'rows': [
-        for (final r in db.select(
-          'SELECT path, at, event, seconds FROM plays '
-          'ORDER BY at DESC, id DESC LIMIT ?',
-          [limit],
-        ))
+        for (final r in recent)
           {
             ...row(r['path'] as String),
             'at': ((r['at'] as num) * 1000).round(),
@@ -1630,6 +1664,39 @@ class LibraryLink {
           },
       ],
     };
+  }
+
+  /// [phone] plays (oldest first, or newest first) with [mac]'s merged in,
+  /// oldest first.
+  static List<Map<String, Object?>> _withMac(
+    Iterable<Map<String, Object?>> phone,
+    List<Map<String, Object?>>? mac,
+  ) {
+    final all = [
+      for (final r in phone)
+        {
+          'path': r['path'],
+          'at': r['at'],
+          'event': r['event'],
+          'seconds': r['seconds'],
+        },
+      ...?mac,
+    ];
+    // Stable (by position on ties), so same-second plays keep their order.
+    final order = List.generate(all.length, (i) => i)
+      ..sort((i, j) {
+        final c = (all[i]['at'] as num).compareTo(all[j]['at'] as num);
+        return c != 0 ? c : i - j;
+      });
+    return [for (final i in order) all[i]];
+  }
+
+  /// The phone's catalogue, plus songs only this Mac holds.
+  Map<String, Map<String, Object?>> _catalogueWith(LibraryWhere? where) {
+    if (where == null) return catalogue;
+    final mac = where.macOnlyRows();
+    if (mac.isEmpty) return catalogue;
+    return {...catalogue, for (final r in mac) r['p'] as String: r};
   }
 
   /// What the phone pulls.

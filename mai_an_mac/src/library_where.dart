@@ -17,6 +17,8 @@ class LibraryWhere {
 
   String _key = '';
   final _songOfPath = <String, int>{};
+  final _phonePathOf = <int, String>{};
+  final _macRow = <String, Map<String, Object?>>{};
   final _copies = <int, List<Map<String, Object?>>>{};
   final _macOnly = <Map<String, Object?>>[];
 
@@ -41,6 +43,8 @@ class LibraryWhere {
     if (key == _key) return;
     _key = key;
     _songOfPath.clear();
+    _phonePathOf.clear();
+    _macRow.clear();
     _copies.clear();
     _macOnly.clear();
     for (final r in db.select(
@@ -53,7 +57,10 @@ class LibraryWhere {
     )) {
       final kind = r['kind'] as String;
       final sid = r['song_id'] as int;
-      if (kind == 'phone') _songOfPath[r['path'] as String] = sid;
+      if (kind == 'phone') {
+        _songOfPath[r['path'] as String] = sid;
+        _phonePathOf[sid] ??= r['path'] as String;
+      }
       final on = online[r['lid']] ?? false;
       (_copies[sid] ??= []).add({
         'k': kind,
@@ -106,6 +113,7 @@ class LibraryWhere {
               .round(),
           'mac': true,
         });
+        _macRow[_macOnly.last['p'] as String] = _macOnly.last;
       }
     }
   }
@@ -126,6 +134,33 @@ class LibraryWhere {
   List<Map<String, Object?>> macOnlyRows() {
     _refresh();
     return _macOnly;
+  }
+
+  /// The Library row for `song:<id>` path [p] (a song only this Mac
+  /// holds), or null.
+  Map<String, Object?>? rowFor(String p) {
+    _refresh();
+    return _macRow[p];
+  }
+
+  /// Plays heard on this Mac (2.9) from [since] up to [until] (epoch s),
+  /// oldest first, as the Library's plays: `{path, at, event, seconds}`,
+  /// the path being the phone's copy when it has one, else `song:<id>`.
+  List<Map<String, Object?>> macPlays({double since = 0, double? until}) {
+    _refresh();
+    return [
+      for (final r in _cat.db.select(
+        "SELECT song_id, at, event, seconds FROM plays WHERE device = 'mac' "
+        'AND at >= ? AND at < ? ORDER BY at',
+        [since, until ?? double.maxFinite],
+      ))
+        {
+          'path': _phonePathOf[r['song_id']] ?? 'song:${r['song_id']}',
+          'at': r['at'],
+          'event': r['event'],
+          'seconds': r['seconds'],
+        },
+    ];
   }
 
   /// Every copy of the song behind Library row path [p].
