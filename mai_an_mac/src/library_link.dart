@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:mai_an_core/catalogue.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'home.dart';
@@ -21,7 +22,14 @@ import 'store.dart';
 ///
 /// Kept in `companion.db`: `tracks` (searched through `tracks_fts`),
 /// `playlists` and `playlist_tracks`, `plays`, `library_ops` (the edits
-/// waiting), and `meta.library` (rev, epoch, seq, when, which phone).
+/// waiting), and `meta.library` (rev, epoch, seq, when, which phone, loc).
+///
+/// A 4.0 phone also sends its song catalogue: songs keyed by uid, each
+/// track's song (`u`), each play's song and who chose it, and its location
+/// uid (`loc`). Those are mirrored into the Mac's core [Catalogue]
+/// (`catalogue.db`, [MaiAnHome.catalogue]), the phone's songs owned by the
+/// phone. A mirror failure is logged and never fails the link: the tracks
+/// above still drive the Mac's pages until 2.10.
 class LibraryLink {
   LibraryLink(MaiAnHome home, {DateTime Function()? now})
     : _home = home,
@@ -45,6 +53,12 @@ class LibraryLink {
   /// for a phone without one) and the last seq applied.
   String epoch = '';
   int seq = 0;
+
+  /// The phone's catalogue location uid the mirror holds (4.0), or empty.
+  String loc = '';
+
+  /// The mirror failed in this process: don't ask for resyncs to retry it.
+  bool _mirrorBroken = false;
 
   /// How many listens the copy holds: [kListen] rows, not skips or the
   /// assistant's picks.
@@ -114,6 +128,7 @@ class LibraryLink {
       rev = _str(m['rev']);
       epoch = _str(m['epoch']);
       seq = (m['seq'] as num?)?.toInt() ?? 0;
+      loc = _str(m['loc']);
       at = (m['at'] as num?)?.toInt() ?? 0;
       device = _str(m['device']);
     }
@@ -178,6 +193,7 @@ class LibraryLink {
     at = _now().millisecondsSinceEpoch;
     this.device = device;
     _store.tx(() => _take(body));
+    _mirror(body, full: true);
   }
 
   /// Make [body] the copy, in memory and in the store. [wipe] rewrites
@@ -213,6 +229,7 @@ class LibraryLink {
     'rev': rev,
     'epoch': epoch,
     'seq': seq,
+    'loc': loc,
     'at': at,
     'device': device,
   });
@@ -232,6 +249,12 @@ class LibraryLink {
       throw const FormatException('Not a library delta');
     }
     if (e.isEmpty || e != epoch || from > seq) {
+      return {'resync': true, 'epoch': epoch, 'seq': seq};
+    }
+    // A phone whose songs the mirror doesn't hold (it moved to 4.0, or this
+    // Mac did): one full snapshot brings them.
+    if (body['loc'] case final String l
+        when l.isNotEmpty && l != loc && !_mirrorBroken) {
       return {'resync': true, 'epoch': epoch, 'seq': seq};
     }
     Map up = body['upserts'] is Map ? body['upserts'] as Map : const {};
@@ -289,7 +312,115 @@ class LibraryLink {
         );
         return c != 0 ? c : (a['id'] as int).compareTo(b['id'] as int);
       });
+    _mirror(body, full: false);
     return {'seq': seq};
+  }
+
+  /// The phone's songs, files and plays in [body] (a snapshot when [full],
+  /// else a delta) into the Mac's catalogue, in one transaction.
+  void _mirror(Map<String, Object?> body, {required bool full}) {
+    final l = body['loc'];
+    if (l is! String || l.isEmpty) return;
+    List list(Object? v) => v is List ? v : const [];
+    final Map up = full
+        ? body
+        : (body['upserts'] is Map ? body['upserts'] as Map : const {});
+    final Map del = !full && body['deletes'] is Map
+        ? body['deletes'] as Map
+        : const {};
+    final Catalogue cat;
+    try {
+      cat = _home.catalogue;
+      cat.db.execute('BEGIN');
+    } catch (e) {
+      _mirrorFailed(e);
+      return;
+    }
+    try {
+      final at = cat.ensureLocation(
+        uid: l,
+        kind: 'phone',
+        name: device.isEmpty ? 'Phone' : device,
+      );
+      final uids = <String>{};
+      for (final s in list(up['songs'])) {
+        if (s is! Map || s['u'] is! String) continue;
+        final u = s['u'] as String;
+        uids.add(u);
+        cat.mirrorSong(
+          u,
+          {
+            for (final f in Catalogue.songFields)
+              if (s[f] != null) f: s[f],
+          },
+          owner: l,
+          metaRev: (s['rev'] as num?)?.toInt() ?? 1,
+          duration: (s['d'] as num?)?.toDouble(),
+          keep: const {'lyrics', 'artwork'},
+        );
+      }
+      final paths = <String>{};
+      for (final t in list(up['tracks'])) {
+        if (t is! Map || t['p'] is! String || t['u'] is! String) continue;
+        final song = cat.songIdByUid(t['u'] as String);
+        if (song == null) continue;
+        final p = t['p'] as String;
+        paths.add(p);
+        num? pos(Object? v) => v is num && v > 0 ? v : null;
+        cat.mirrorFile(
+          at,
+          p,
+          song,
+          facts: FileFacts(
+            codec: t['f'] is String ? t['f'] as String : null,
+            bitrate: pos(t['br'])?.round(),
+            duration: pos(t['d'])?.toDouble(),
+          ),
+          added: pos(t['ad'])?.toDouble(),
+        );
+      }
+      for (final p in list(del['tracks'])) {
+        if (p is String) cat.removePath(at, p);
+      }
+      for (final u in list(del['songs'])) {
+        if (u is String) cat.forgetSong(u, at);
+      }
+      if (full) {
+        cat.pruneMirror(at, paths: paths, uids: uids);
+        cat.clearPlaysOf(l);
+      }
+      for (final r in list(up['plays'])) {
+        if (r is! Map || r['u'] is! String) continue;
+        final t = r['at'], e = r['e'];
+        if (t is! num || e is! String) continue;
+        final song = cat.songIdByUid(r['u'] as String);
+        if (song == null) continue;
+        cat.recordPlay(
+          song,
+          at: t.toDouble(),
+          event: e,
+          seconds: (r['s'] as num?)?.toDouble(),
+          source: r['src'] is String ? r['src'] as String : null,
+          device: l,
+        );
+      }
+      cat.db.execute('COMMIT');
+    } catch (e) {
+      try {
+        cat.db.execute('ROLLBACK');
+      } catch (_) {}
+      _mirrorFailed(e);
+      return;
+    }
+    if (full && loc != l) {
+      loc = l;
+      _saveMeta();
+    }
+  }
+
+  void _mirrorFailed(Object e) {
+    _mirrorBroken = true;
+    stderr.writeln('Library: the song catalogue mirror failed: $e');
   }
 
   /// A wire track, cleaned; null if it has no path.

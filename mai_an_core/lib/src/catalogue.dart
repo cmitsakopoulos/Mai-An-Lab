@@ -112,9 +112,17 @@ class Catalogue {
         duration     REAL,
         match_key    TEXT,                -- folded artist + title
         meta_rev     INTEGER NOT NULL DEFAULT 1,
+        owner        TEXT,                -- location uid of the device that
+                                          -- holds its truth; null: this one
         created      REAL NOT NULL,
         updated      REAL NOT NULL
       )''');
+    // Added after the first 4.0 builds.
+    if (!db
+        .select('PRAGMA table_info(songs)')
+        .any((c) => c['name'] == 'owner')) {
+      db.execute('ALTER TABLE songs ADD COLUMN owner TEXT');
+    }
     db.execute(
       'CREATE INDEX IF NOT EXISTS idx_songs_match ON songs(match_key)',
     );
@@ -135,7 +143,8 @@ class Catalogue {
         duration    REAL,
         fingerprint TEXT,
         written_rev INTEGER NOT NULL DEFAULT 0,
-        origin      TEXT,                 -- '3x': imported, tags not yet read
+        origin      TEXT,                 -- '3x': imported, tags not yet read;
+                                          -- 'mirror': another device's file
         added       REAL NOT NULL,
         UNIQUE (location_id, path)
       )''');
@@ -909,6 +918,172 @@ class Catalogue {
     "UPDATE match_review SET state = 'apart' WHERE id = ?",
     [reviewId],
   );
+
+  // ── Mirrors ──
+  //
+  // Another device holds the truth for its songs and files (the phone, for
+  // the Mac): they're copied here as that device reports them, without
+  // revisions or proposals, and its files are never rewritten from here
+  // (origin `mirror`, so never stale). The device keeps the history.
+
+  /// Song [uid], owned by the device at location uid [owner], with exactly
+  /// [fields] (song field → value; a field not given is cleared, except
+  /// those in [keep]) at [metaRev]. Returns its id.
+  int mirrorSong(
+    String uid,
+    Map<String, Object?> fields, {
+    required String owner,
+    required int metaRev,
+    double? duration,
+    Set<String> keep = const {},
+  }) => _tx(() {
+    final id = songIdByUid(uid);
+    final sets = <String, Object?>{
+      for (final f in songFields)
+        if (!keep.contains(f)) f: _clean(f, fields[f]),
+    };
+    if (id == null) {
+      final nid = _insertSong(sets, duration, uid: uid);
+      db.execute('UPDATE songs SET meta_rev = ?, owner = ? WHERE id = ?', [
+        metaRev,
+        owner,
+        nid,
+      ]);
+      return nid;
+    }
+    final s = {...song(id)!, ...sets};
+    db.execute(
+      'UPDATE songs SET ${[for (final k in sets.keys) '$k = ?'].join(', ')}, '
+      'duration = ?, match_key = ?, meta_rev = ?, owner = ?, updated = ? '
+      'WHERE id = ?',
+      [
+        ...sets.values,
+        duration ?? s['duration'],
+        matchKey(_text(s['artist']), _text(s['title'])),
+        metaRev,
+        owner,
+        now(),
+        id,
+      ],
+    );
+    return id;
+  });
+
+  /// [locationId]'s file at [path] belongs to song [songId], as that device
+  /// reports it.
+  int mirrorFile(
+    int locationId,
+    String path,
+    int songId, {
+    FileFacts facts = const FileFacts(),
+    double? added,
+  }) {
+    db.execute(
+      'INSERT INTO files (song_id, location_id, path, codec, bitrate, sample_rate, '
+      'bit_depth, channels, size, mtime, duration, fingerprint, written_rev, added, '
+      "origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'mirror') "
+      'ON CONFLICT (location_id, path) DO UPDATE SET song_id = excluded.song_id, '
+      'codec = excluded.codec, bitrate = excluded.bitrate, '
+      'sample_rate = excluded.sample_rate, bit_depth = excluded.bit_depth, '
+      'channels = excluded.channels, size = excluded.size, mtime = excluded.mtime, '
+      'duration = excluded.duration, fingerprint = excluded.fingerprint, '
+      "added = excluded.added, origin = 'mirror'",
+      [
+        songId,
+        locationId,
+        path,
+        facts.codec,
+        facts.bitrate,
+        facts.sampleRate,
+        facts.bitDepth,
+        facts.channels,
+        facts.size,
+        facts.mtime,
+        facts.duration,
+        facts.fingerprint,
+        added ?? now(),
+      ],
+    );
+    return fileAt(locationId, path)!.fileId;
+  }
+
+  /// The device at [locationId] dropped song [uid]: its files there go,
+  /// and the song with its plays and history unless a file elsewhere still
+  /// holds it (then it's this database's own). Returns whether it went.
+  bool forgetSong(String uid, int locationId) => _tx(() {
+    final id = songIdByUid(uid);
+    if (id == null) return false;
+    for (final r in db.select(
+      'SELECT id FROM files WHERE song_id = ? AND location_id = ?',
+      [id, locationId],
+    )) {
+      removeFile(r['id'] as int);
+    }
+    final owner =
+        db.select('SELECT uid FROM locations WHERE id = ?', [
+              locationId,
+            ]).first['uid']
+            as String;
+    if (song(id)!['owner'] != owner) return false; // not that device's
+    if (db.select('SELECT 1 FROM files WHERE song_id = ?', [id]).isNotEmpty) {
+      db.execute('UPDATE songs SET owner = NULL WHERE id = ?', [id]);
+      return false;
+    }
+    _dropSong(id);
+    return true;
+  });
+
+  /// After a full listing from [locationId]: its files not at [paths] and
+  /// its mirrored songs not in [uids] go (as [forgetSong]).
+  ({int files, int songs}) pruneMirror(
+    int locationId, {
+    required Set<String> paths,
+    required Set<String> uids,
+  }) => _tx(() {
+    var files = 0, songs = 0;
+    for (final r in db.select(
+      'SELECT id, path FROM files WHERE location_id = ?',
+      [locationId],
+    )) {
+      if (!paths.contains(r['path'])) {
+        removeFile(r['id'] as int);
+        files++;
+      }
+    }
+    // Its songs not in the listing: gone, unless a file elsewhere holds
+    // one (then it's this database's own).
+    final owner =
+        db.select('SELECT uid FROM locations WHERE id = ?', [
+              locationId,
+            ]).first['uid']
+            as String;
+    for (final r in db.select(
+      'SELECT s.id, s.uid, EXISTS (SELECT 1 FROM files f WHERE f.song_id = s.id) '
+      'AS held FROM songs s WHERE s.owner = ?',
+      [owner],
+    )) {
+      if (uids.contains(r['uid'])) continue;
+      if (r['held'] == 1) {
+        db.execute('UPDATE songs SET owner = NULL WHERE id = ?', [r['id']]);
+      } else {
+        _dropSong(r['id'] as int);
+        songs++;
+      }
+    }
+    return (files: files, songs: songs);
+  });
+
+  void _dropSong(int id) {
+    for (final t in ['plays', 'song_revisions', 'proposals']) {
+      db.execute('DELETE FROM $t WHERE song_id = ?', [id]);
+    }
+    db.execute('DELETE FROM match_review WHERE song_id = ?', [id]);
+    db.execute('DELETE FROM songs WHERE id = ?', [id]);
+  }
+
+  /// Forgets every play [device] recorded (before a full resend of them).
+  void clearPlaysOf(String device) =>
+      db.execute('DELETE FROM plays WHERE device = ?', [device]);
 
   // ── Plays ──
 

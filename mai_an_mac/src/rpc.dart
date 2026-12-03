@@ -86,11 +86,10 @@ class RpcBlobStore {
   int get count => _blobs.length;
   int get totalBytes => _totalBytes;
 
-  static String generateHandle([int len = 24]) =>
-      String.fromCharCodes([
-        for (var i = 0; i < len; i++)
-          _alphabet.codeUnitAt(_rng.nextInt(_alphabet.length)),
-      ]);
+  static String generateHandle([int len = 24]) => String.fromCharCodes([
+    for (var i = 0; i < len; i++)
+      _alphabet.codeUnitAt(_rng.nextInt(_alphabet.length)),
+  ]);
 
   /// Store [bytes] under [handle] (generated if omitted). Throws
   /// [FormatException] for invalid handles or oversized blobs.

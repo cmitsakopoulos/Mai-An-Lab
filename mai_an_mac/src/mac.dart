@@ -140,8 +140,8 @@ Future<({int free, int total})?> diskSpace(String path) async {
 /// The macOS version ("15.6"), or null off macOS.
 String? macOsVersion() {
   if (!Platform.isMacOS) return null;
-  final m = RegExp(r'Version (\d+(?:\.\d+)*)').firstMatch(
-    Platform.operatingSystemVersion,
-  );
+  final m = RegExp(
+    r'Version (\d+(?:\.\d+)*)',
+  ).firstMatch(Platform.operatingSystemVersion);
   return m?.group(1);
 }

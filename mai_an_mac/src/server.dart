@@ -165,12 +165,7 @@ class CompanionServer {
     away = PhoneAway(settings);
     live = LiveLink(onChange: _changed, log: _note, onFrame: _liveFrame)
       ..onDown = (p) {
-        away.left(
-          p.device,
-          p.ip,
-          code: p.closeCode,
-          reason: p.closeReason,
-        );
+        away.left(p.device, p.ip, code: p.closeCode, reason: p.closeReason);
         if (nowPlaying?['device'] == p.device) nowPlaying = null;
         if (nowQueue?['device'] == p.device) nowQueue = null;
         nowCan = const [];
@@ -620,12 +615,9 @@ class CompanionServer {
       final dir = Directory(receiveDir);
       _disk = await diskSpace(dir.existsSync() ? dir.path : home.root.path);
     }
-    return {
-      'os': macOsVersion(),
-      'free': _disk?.free,
-      'total': _disk?.total,
-    };
+    return {'os': macOsVersion(), 'free': _disk?.free, 'total': _disk?.total};
   }
+
   bool get running => _http != null;
 
   /// The UDP port the discovery beacon is bound to (tests).

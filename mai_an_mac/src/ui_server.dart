@@ -398,10 +398,7 @@ class UiServer {
         }
         final params = rawParams == null
             ? const <String, Object?>{}
-            : {
-                for (final e in (rawParams as Map).entries)
-                  '${e.key}': e.value,
-              };
+            : {for (final e in (rawParams as Map).entries) '${e.key}': e.value};
         final timeoutMs = b['timeout_ms'];
         final timeout = Duration(
           milliseconds: (timeoutMs is num ? timeoutMs.toInt() : 15000).clamp(
@@ -413,13 +410,7 @@ class UiServer {
             ? b['id'] as String
             : null;
         final device = b['device'] is String ? b['device'] as String : null;
-        final r = await server.rpcCall(
-          method,
-          params,
-          timeout,
-          device,
-          id,
-        );
+        final r = await server.rpcCall(method, params, timeout, device, id);
         return _send(
           req,
           r.httpStatus,
@@ -871,9 +862,7 @@ class UiServer {
       });
     });
     final rpcSub = server.rpcEvents.listen((ev) {
-      unawaited(
-        send(() async => 'event: rpc\ndata: ${jsonEncode(ev)}\n\n'),
-      );
+      unawaited(send(() async => 'event: rpc\ndata: ${jsonEncode(ev)}\n\n'));
     });
     final keepAlive = Timer.periodic(
       eventPing,
