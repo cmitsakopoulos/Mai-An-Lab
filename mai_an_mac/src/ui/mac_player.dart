@@ -1,0 +1,280 @@
+/// The player on this Mac (`/js/macplayer.js`, Library 4.0 step 2.9).
+///
+/// Songs play in the page through Web Audio: an `<audio>` element feeds
+/// the phone's 10-band EQ (biquads) and a gain for Dynamism's boost. The
+/// Mac says which file plays (`POST /api/play/resolve`): its own best copy,
+/// else streamed from the phone. The queue lives here; the mini-player and
+/// the queue drawer show it when the output is this Mac. [macNow] answers
+/// in the shape of the phone's `now` frames so they draw it the same way.
+const uiMacPlayerJs = r'''
+import {post, toast, nTracks} from '/js/core.js';
+import {coverKey} from '/js/covers.js';
+
+const OUT_KEY = 'maian.output', EQ_KEY = 'maian.mac_eq';
+const MP = {q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null};
+let audio = null, ctx = null, chain = null, onChange = () => {};
+
+export const MAC_OPS = new Set(['play', 'pause', 'toggle', 'next', 'previous', 'seek', 'shuffle', 'repeat',
+  'play_paths', 'queue_next', 'queue_last', 'play_at', 'remove', 'move', 'clear_upcoming']);
+
+export function onMacChange(fn) { onChange = fn; }
+const changed = () => { MP.rev++; onChange(); };
+
+// ── Output: where the next song plays ──
+export function chosenOutput() { return localStorage.getItem(OUT_KEY); }
+export function setOutput(o) { localStorage.setItem(OUT_KEY, o); }
+
+// ── What this browser decodes ──
+let CAN = null;
+export function canPlay() {
+  if (CAN) return CAN;
+  const a = document.createElement('audio');
+  const ok = t => a.canPlayType(t) !== '';
+  CAN = [
+    ['flac', 'audio/flac'], ['mp3', 'audio/mpeg'], ['aac', 'audio/mp4; codecs="mp4a.40.2"'],
+    ['alac', 'audio/mp4; codecs="alac"'], ['ogg', 'audio/ogg; codecs="vorbis"'],
+    ['opus', 'audio/ogg; codecs="opus"'], ['wav', 'audio/wav'], ['aiff', 'audio/aiff'],
+  ].filter(([, t]) => ok(t)).map(([k]) => k);
+  return CAN;
+}
+
+async function resolve(refs) {
+  const out = [];
+  for (let k = 0; k < refs.length; k += 1000) {
+    const r = await post('/api/play/resolve', {refs: refs.slice(k, k + 1000), can: canPlay()});
+    if (!r._ok) throw new Error(r.error || 'The Mac couldn\'t find these');
+    out.push(...r.items);
+  }
+  return out;
+}
+
+// ── The audio graph ──
+function graph() {
+  if (audio) return;
+  audio = new Audio();
+  audio.preload = 'auto';
+  audio.addEventListener('ended', () => { record(true); advance(1, true); });
+  audio.addEventListener('error', () => {
+    const it = MP.q[MP.i];
+    if (!it || !audio.getAttribute('src')) return;
+    MP.fails++;
+    toast('“' + (it.title || 'This track') + '” couldn\'t play here' + (MP.fails >= 3 ? '; stopped' : ''), {tone: 'bad'});
+    if (MP.fails < 3) advance(1, true); else { audio.pause(); changed(); }
+  });
+  audio.addEventListener('timeupdate', () => {
+    const t = audio.currentTime;
+    if (!audio.paused && t > MP.lastT && t - MP.lastT < 2) MP.heard += t - MP.lastT;
+    MP.lastT = t;
+  });
+  audio.addEventListener('loadedmetadata', () => {
+    if (MP.seekTo != null) { audio.currentTime = Math.min(MP.seekTo, audio.duration || MP.seekTo); MP.seekTo = null; }
+    changed();
+  });
+  for (const e of ['play', 'pause', 'seeked']) audio.addEventListener(e, changed);
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = ctx.createMediaElementSource(audio);
+    const centres = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+    const bands = centres.map((f, k) => {
+      const b = ctx.createBiquadFilter();
+      b.type = k === 0 ? 'lowshelf' : k === centres.length - 1 ? 'highshelf' : 'peaking';
+      b.frequency.value = f;
+      b.Q.value = 1.41; // one octave, as the phone's bands are
+      b.gain.value = 0;
+      return b;
+    });
+    const gain = ctx.createGain();
+    let n = src;
+    for (const b of bands) { n.connect(b); n = b; }
+    n.connect(gain); gain.connect(ctx.destination);
+    chain = {bands, gain};
+    applyEq(savedEq());
+  } catch (_) {
+    chain = null; // Plays without EQ.
+  }
+}
+
+/// The EQ the phone uses, kept here so it applies offline too:
+/// `{enabled, gains: [10 dB values]}`.
+export function savedEq() {
+  try { return JSON.parse(localStorage.getItem(EQ_KEY)) || null; } catch (_) { return null; }
+}
+export function applyEq(eq, boostDb) {
+  if (eq) localStorage.setItem(EQ_KEY, JSON.stringify({enabled: !!eq.enabled, gains: eq.gains}));
+  if (!chain) return;
+  const on = eq && eq.enabled && Array.isArray(eq.gains);
+  chain.bands.forEach((b, k) => { b.gain.value = on ? Number(eq.gains[k]) || 0 : 0; });
+  if (boostDb != null) chain.gain.gain.value = Math.pow(10, Math.max(0, boostDb) / 20);
+}
+
+// ── Plays: a listen counts as on the phone (30 s, or half a short song) ──
+function record(ended) {
+  const it = MP.q[MP.i];
+  if (!it || MP.heard < 1) { MP.heard = 0; return; }
+  const secs = MP.heard;
+  MP.heard = 0;
+  post('/api/play/played', {ref: it.ref, seconds: Math.round(secs * 10) / 10, dur: it.dur || (audio.duration * 1000) || 0, ended: !!ended, source: it.source || 'you'}).catch(() => {});
+}
+
+// ── The queue ──
+function load(i, play = true, at = null) {
+  graph();
+  record(false);
+  MP.i = i;
+  const it = MP.q[i];
+  MP.lastT = 0;
+  MP.seekTo = at;
+  MP.art = null;
+  if (!it) { audio.pause(); audio.removeAttribute('src'); audio.load(); changed(); return; }
+  audio.src = it.url;
+  if (play) {
+    if (ctx && ctx.state === 'suspended') ctx.resume();
+    audio.play().then(() => { MP.fails = 0; }).catch(() => changed());
+  }
+  if (!it.ref.startsWith('song:')) coverKey(it.ref).then(k => { if (MP.q[MP.i] === it) { MP.art = k; changed(); } });
+  changed();
+}
+
+function advance(step, auto) {
+  if (!MP.q.length) return;
+  if (auto && MP.repeat === 'one') return load(MP.i);
+  let j = MP.i + step;
+  if (j >= MP.q.length) {
+    if (MP.repeat === 'all' || !auto) j = 0;
+    else { record(false); audio.pause(); MP.i = MP.q.length - 1; audio.currentTime = 0; changed(); return; }
+  }
+  if (j < 0) j = 0;
+  load(j);
+}
+
+function playable(items, what) {
+  return items.filter(x => x.url).map(x => ({...x, dur: x.dur ? x.dur * 1000 : 0, source: what}));
+}
+
+/// Why some of [items] can't play here, said once: '' when all can.
+function skipped(items) {
+  const bad = items.filter(x => !x.url);
+  if (!bad.length) return '';
+  const why = bad[0].why || 'Not on this Mac';
+  return bad.length === items.length ? why : nTracks(bad.length) + ' skipped: ' + why.charAt(0).toLowerCase() + why.slice(1);
+}
+
+/// Plays [refs] from [start] on this Mac, in place of its queue. [at]:
+/// seconds into the first one (a handover).
+export async function macPlay(refs, start = 0, what = null, opts = {}) {
+  graph();
+  if (ctx && ctx.state === 'suspended') ctx.resume();
+  let items;
+  try { items = await resolve(refs); } catch (e) { toast(e.message, {tone: 'bad'}); return false; }
+  const before = playable(items.slice(0, start), opts.source);
+  const rest = playable(items.slice(start), opts.source);
+  const skip = skipped(items);
+  if (!rest.length) { toast(skip || 'Nothing to play', {tone: 'bad'}); return false; }
+  MP.q = [...before, ...rest];
+  MP.base = MP.q.slice();
+  MP.shuffle = false;
+  load(before.length, opts.paused !== true, opts.at ?? null);
+  if (!opts.quiet || skip) toast((opts.quiet ? '' : 'Playing ' + (what || (rest.length === 1 ? '“' + (rest[0].title || 'it') + '”' : nTracks(rest.length))) + ' on this Mac. ') + (skip ? skip + '.' : ''));
+  return true;
+}
+
+export async function macEnqueue(op, refs, what) {
+  let items;
+  let skip = '';
+  try { const all = await resolve(refs.slice(0, 500)); skip = skipped(all); items = playable(all, 'you'); } catch (e) { toast(e.message, {tone: 'bad'}); return; }
+  if (!items.length) { toast(skip || 'Nothing to add', {tone: 'bad'}); return; }
+  if (!MP.q.length) { MP.q = items; MP.base = items.slice(); load(0); return; }
+  const at = op === 'queue_next' ? MP.i + 1 : MP.q.length;
+  MP.q.splice(at, 0, ...items);
+  MP.base.push(...items);
+  changed();
+  const n = what || (items.length === 1 ? 'It' : nTracks(items.length));
+  toast((op === 'queue_next' ? n + ' plays next on this Mac.' : n + ' is in the queue on this Mac.') + (skip ? ' ' + skip + '.' : ''));
+}
+
+export function macCmd(op, x = {}) {
+  graph();
+  const it = MP.q[MP.i];
+  switch (op) {
+    case 'toggle': if (!it) break; if (audio.paused) { if (ctx && ctx.state === 'suspended') ctx.resume(); audio.play().catch(() => {}); } else audio.pause(); break;
+    case 'play': if (it) audio.play().catch(() => {}); break;
+    case 'pause': audio.pause(); break;
+    case 'next': advance(1, false); break;
+    case 'previous': if (audio.currentTime > 3 || MP.i === 0) { audio.currentTime = 0; } else advance(-1, false); break;
+    case 'seek': if (it) audio.currentTime = Math.max(0, (x.ms || 0) / 1000); break;
+    case 'repeat': MP.repeat = x.mode || 'none'; changed(); break;
+    case 'shuffle': shuffle(!!x.on); break;
+    case 'play_at': if (x.index >= 0 && x.index < MP.q.length) load(x.index); break;
+    case 'remove': if (x.index > MP.i && x.index < MP.q.length) { MP.q.splice(x.index, 1); changed(); } break;
+    case 'move': {
+      const {from, to} = x;
+      if (from > MP.i && to > MP.i && from < MP.q.length && to < MP.q.length) { const [m] = MP.q.splice(from, 1); MP.q.splice(to, 0, m); changed(); }
+      break;
+    }
+    case 'clear_upcoming': MP.q.length = MP.i + 1; changed(); break;
+    case 'play_paths': return macPlay(x.paths || [], x.start || 0);
+    case 'queue_next': case 'queue_last': return macEnqueue(op, x.paths || []);
+  }
+  return Promise.resolve({_ok: true});
+}
+
+function shuffle(on) {
+  MP.shuffle = on;
+  const cur = MP.q[MP.i], later = MP.q.slice(MP.i + 1);
+  if (on) {
+    for (let k = later.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [later[k], later[j]] = [later[j], later[k]]; }
+  } else {
+    // Back to the order they were added in, from the current song on.
+    const left = new Set(later);
+    later.length = 0;
+    const from = MP.base.indexOf(cur);
+    for (const x of [...MP.base.slice(from + 1), ...MP.base.slice(0, Math.max(0, from))]) if (left.has(x)) { later.push(x); left.delete(x); }
+    later.push(...left);
+  }
+  MP.q = [...MP.q.slice(0, MP.i + 1), ...later];
+  changed();
+}
+
+/// Stops here and hands back what was playing: `{refs, at, playing}`.
+export function macTakeOver() {
+  if (!MP.q.length || MP.i < 0) return null;
+  const refs = MP.q.slice(MP.i).map(x => x.ref).filter(r => !r.startsWith('song:'));
+  const out = {refs, at: audio ? audio.currentTime : 0, playing: !!(audio && !audio.paused)};
+  stopMac();
+  return out;
+}
+
+export function stopMac() {
+  if (!audio) return;
+  record(false);
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  MP.q = []; MP.base = []; MP.i = -1;
+  changed();
+}
+
+export const macActive = () => MP.i >= 0 && !!MP.q[MP.i];
+
+/// The song playing here, as the phone's `now` frame says it.
+export function macNow() {
+  const it = MP.q[MP.i];
+  if (!it) return null;
+  const d = audio && isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : it.dur || 0;
+  return {
+    path: it.ref, title: it.title, artist: it.artist, album: it.album, art: MP.art,
+    pos: audio ? audio.currentTime * 1000 : 0, age: 0, dur: d,
+    playing: !!(audio && !audio.paused), device: 'This Mac',
+    shuffle: MP.shuffle, repeat: MP.repeat, autoplay: false, mac: true,
+    from: it.from, format: it.format, location: it.location, lossless: it.lossless,
+  };
+}
+
+/// The queue, as `/api/now/queue` answers.
+export function macQueue() {
+  return {
+    rev: 'mac' + MP.rev, device: 'This Mac', shuffle: MP.shuffle, total: Math.max(0, MP.q.length - MP.i),
+    rows: MP.q.slice(MP.i).map((x, k) => ({i: MP.i + k, path: x.ref, title: x.title, artist: x.artist, dur: x.dur, q: x.source === 'you'})),
+  };
+}
+''';

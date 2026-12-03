@@ -1,0 +1,193 @@
+// Playing songs on this Mac (Library 4.0 step 2.9): the best copy here,
+// a FLAC copy for formats the browser can't decode, byte ranges.
+import 'dart:io';
+
+import 'package:mai_an_core/metadata_objects.dart';
+import 'package:mai_an_core/tagger.dart';
+import 'package:test/test.dart';
+
+import '../src/ffmpeg.dart';
+import '../src/home.dart';
+import '../src/library_link.dart';
+import '../src/locations.dart';
+import '../src/playback.dart';
+
+void main() {
+  late Directory tmp;
+  late MaiAnHome home;
+  late String music;
+
+  setUp(() async {
+    tmp = Directory.systemTemp.createTempSync('playback');
+    home = MaiAnHome('${tmp.path}/home');
+    music = '${tmp.path}/Music';
+    Directory('$music/Post').createSync(recursive: true);
+    LibraryLink(home).ingest({
+      'rev': 'r',
+      'epoch': 'e',
+      'seq': 1,
+      'loc': 'pixel',
+      'playlists': const [],
+      'tracks': [
+        {
+          'p': '/sdcard/Hyperballad.m4a',
+          't': 'Hyperballad',
+          'a': 'Björk',
+          'd': 0,
+          'u': 's1',
+        },
+        {
+          'p': '/sdcard/Isobel.m4a',
+          't': 'Isobel',
+          'a': 'Björk',
+          'd': 0,
+          'u': 's2',
+        },
+      ],
+      'songs': [
+        {
+          'u': 's1',
+          'rev': 1,
+          'd': 0.4,
+          'title': 'Hyperballad',
+          'artist': 'Björk',
+          'album': 'Post',
+        },
+        {
+          'u': 's2',
+          'rev': 1,
+          'd': 0.4,
+          'title': 'Isobel',
+          'artist': 'Björk',
+          'album': 'Post',
+        },
+      ],
+    }, device: 'Pixel');
+  });
+  tearDown(() => tmp.deleteSync(recursive: true));
+
+  Future<void> scanned() async {
+    for (final ext in ['flac', 'm4a']) {
+      final p = '$music/Post/Hyperballad.$ext';
+      File('../mai_an_core/test/fixtures/tagged.$ext').copySync(p);
+      await tagFile(
+        p,
+        TrackMetadata(
+          id: p,
+          title: 'Hyperballad',
+          artist: 'Björk',
+          album: const AlbumMetadata(
+            id: 'a',
+            album: 'Post',
+            artist: 'Björk',
+            year: '1995',
+            tracktotal: 11,
+            disctotal: 1,
+          ),
+          tracknumber: 4,
+          discnumber: 1,
+        ),
+      );
+    }
+    final locs = MacLocations(home, findFp: false);
+    final id = locs.add(music);
+    while (locs.scanning(id)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+  }
+
+  test('the best copy here plays; a phone-only song says why', () async {
+    await scanned();
+    final pb = MacPlayback(home, phoneName: () => 'Pixel');
+    final sid = pb.songOf('/sdcard/Hyperballad.m4a');
+    expect(sid, isNotNull);
+    final copies = pb.copies(sid!);
+    expect(copies, hasLength(2));
+    expect(copies.first['codec'], 'FLAC', reason: 'lossless first');
+
+    final r = pb.resolve(
+      ['/sdcard/Hyperballad.m4a', '/sdcard/Isobel.m4a', 'song:999', '/nope'],
+      {'flac', 'aac', 'mp3'},
+    );
+    expect(r[0]['from'], 'mac');
+    expect(r[0]['format'], 'flac');
+    expect(r[0]['url'], '/api/play/file?id=${copies.first['id']}');
+    expect(r[0]['title'], 'Hyperballad');
+    expect(r[1]['from'], 'phone');
+    expect(r[1]['url'], isNull);
+    expect(r[1]['why'], contains('Pixel'));
+    expect(r[2]['why'], isNotNull);
+    expect(r[3]['why'], isNotNull);
+
+    // A browser without FLAC gets a converted copy, or a reason.
+    final noFlac = pb.resolve(['/sdcard/Hyperballad.m4a'], {'aac'}).single;
+    expect(noFlac['url'], isNull);
+    expect(noFlac['why'], contains('ffmpeg'));
+
+    // Only this Mac's files are served.
+    expect(await pb.fileFor(copies.first['id'] as int), isNotNull);
+    final phoneFile =
+        home.catalogue.db
+                .select(
+                  "SELECT id FROM files WHERE path = '/sdcard/Isobel.m4a'",
+                )
+                .first['id']
+            as int;
+    expect(await pb.fileFor(phoneFile), isNull);
+    File('$music/Post/Hyperballad.flac').deleteSync();
+    expect(pb.copies(sid).first['codec'], isNot('FLAC'));
+  });
+
+  test('a format the browser can\'t play is converted once', () async {
+    final ff = await Ffmpeg.find();
+    if (ff == null) {
+      markTestSkipped('ffmpeg not installed');
+      return;
+    }
+    await scanned();
+    final pb = MacPlayback(home, ffmpeg: ff);
+    final it = pb.resolve(['/sdcard/Hyperballad.m4a'], {'mp3'}).single;
+    expect(it['url'], endsWith('&as=flac'));
+    final id = it['file'] as int;
+    final a = await pb.fileFor(id, asFlac: true);
+    expect(a, isNotNull);
+    expect(a!.path, endsWith('.flac'));
+    expect(a.readAsBytesSync().take(4), 'fLaC'.codeUnits);
+    final again = await pb.fileFor(id, asFlac: true);
+    expect(again!.path, a.path);
+  });
+
+  test('byte ranges are honoured', () async {
+    final f = File('${tmp.path}/x.mp3')
+      ..writeAsBytesSync(List.generate(1000, (i) => i % 256));
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) => MacPlayback.serve(req, f));
+    final http = HttpClient();
+    Future<(int, String?, List<int>)> fetch(String? range) async {
+      final req = await http.get('127.0.0.1', server.port, '/');
+      if (range != null) req.headers.set('range', range);
+      final res = await req.close();
+      final body = <int>[];
+      await for (final c in res) {
+        body.addAll(c);
+      }
+      return (res.statusCode, res.headers.value('content-range'), body);
+    }
+
+    final (s0, _, all) = await fetch(null);
+    expect(s0, 200);
+    expect(all, hasLength(1000));
+    final (s1, cr, part) = await fetch('bytes=10-19');
+    expect(s1, 206);
+    expect(cr, 'bytes 10-19/1000');
+    expect(part, List.generate(10, (i) => 10 + i));
+    final (s2, cr2, tail) = await fetch('bytes=-5');
+    expect(s2, 206);
+    expect(cr2, 'bytes 995-999/1000');
+    expect(tail, hasLength(5));
+    final (s3, _, _) = await fetch('bytes=2000-');
+    expect(s3, 416);
+    http.close(force: true);
+    await server.close(force: true);
+  });
+}

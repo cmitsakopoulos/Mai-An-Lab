@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'library_link.dart';
 import 'mac.dart';
 import 'multipart.dart';
+import 'playback.dart';
 import 'server.dart';
 import 'shared.dart';
 import 'ui_page.dart';
@@ -185,6 +186,16 @@ class UiServer {
               'application/json',
               jsonEncode({'reviews': server.locations.reviews()}),
             );
+          case '/api/play/file':
+            final id = int.tryParse(req.uri.queryParameters['id'] ?? '');
+            final f = id == null
+                ? null
+                : await server.playback.fileFor(
+                    id,
+                    asFlac: req.uri.queryParameters['as'] == 'flac',
+                  );
+            if (f == null) return _send(req, 404, 'text/plain', 'Not found');
+            return MacPlayback.serve(req, f);
           case '/api/catalogue/proposals':
             return _send(
               req,
@@ -545,6 +556,45 @@ class UiServer {
           return _bad(req, '${e.message}');
         }
         return _ok(req);
+      case '/api/play/played':
+        final b = await _body(req);
+        final ref = b['ref'], secs = b['seconds'], dur = b['dur'];
+        if (ref is! String || secs is! num) return _bad(req, 'Which song?');
+        final src = b['source'];
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({
+            'event': server.playback.played(
+              ref,
+              seconds: secs.toDouble(),
+              dur: dur is num ? dur / 1000 : null,
+              source: src is String && src.length < 20 ? src : 'you',
+            ),
+          }),
+        );
+      case '/api/play/resolve':
+        final b = await _body(req);
+        final refs = b['refs'];
+        if (refs is! List) return _bad(req, 'Missing refs');
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({
+            'items': server.playback.resolve(
+              [
+                for (final r in refs.take(1000))
+                  if (r is String && r.isNotEmpty) r,
+              ],
+              {
+                for (final c in (b['can'] as List?) ?? const [])
+                  if (c is String) c,
+              },
+            ),
+          }),
+        );
       case '/api/catalogue/proposal':
         final b = await _body(req);
         final ids = b['ids'];

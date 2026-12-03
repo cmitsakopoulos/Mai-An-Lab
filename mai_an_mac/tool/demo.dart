@@ -169,6 +169,20 @@ Future<void> main(List<String> args) async {
         'ad': now ~/ 1000 - (i * 37 % 60) * 86400 * 9,
         'u': 'demo-song-$i',
       },
+    // A song the Mac also holds (its Music folder, below): it plays from
+    // the Mac's FLAC when the output is this Mac.
+    {
+      'p': '/storage/emulated/0/Music/Björk/Post/04 Hyperballad.m4a',
+      't': 'Hyperballad',
+      'a': 'Björk',
+      'al': 'Post',
+      'd': 0,
+      'f': 'm4a',
+      'br': 256,
+      'g': 'Trip hop',
+      'ad': now ~/ 1000 - 86400,
+      'u': 'demo-hyperballad',
+    },
   ];
   await call('POST', '/api/v1/library/snapshot', {
     'rev': 'demo',
@@ -178,7 +192,7 @@ Future<void> main(List<String> args) async {
         {
           'u': t['u'],
           'rev': 1,
-          'd': t['d'],
+          'd': t['u'] == 'demo-hyperballad' ? 0.4 : t['d'],
           'title': t['t'],
           'artist': t['a'],
           'album': t['al'],

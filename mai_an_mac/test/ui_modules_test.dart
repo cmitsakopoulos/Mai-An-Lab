@@ -54,7 +54,8 @@ void main() {
           expect(
             targetExports.contains(imported),
             isTrue,
-            reason: '${entry.key} imports "$imported" which $target does not export',
+            reason:
+                '${entry.key} imports "$imported" which $target does not export',
           );
         }
       }
@@ -67,7 +68,8 @@ void main() {
       expect(
         rawConfirm.hasMatch(entry.value),
         isFalse,
-        reason: '${entry.key} should use confirmPrompt or confirmAction instead of window.confirm()',
+        reason:
+            '${entry.key} should use confirmPrompt or confirmAction instead of window.confirm()',
       );
     }
   });
@@ -82,63 +84,65 @@ void main() {
       await p.stdin.close();
       final stderr = await utf8.decodeStream(p.stderr);
       final code = await p.exitCode;
-      expect(
-        code,
-        0,
-        reason: 'JS syntax error in ${entry.key}:\n$stderr',
-      );
+      expect(code, 0, reason: 'JS syntax error in ${entry.key}:\n$stderr');
     }
   });
 
-  test('UiServer serves HTML entry and all ES modules with JS content-type', () async {
-    final tmp = Directory.systemTemp.createTempSync('maian_uimod_');
-    addTearDown(() => tmp.deleteSync(recursive: true));
-    final home = MaiAnHome('${tmp.path}/home');
-    final settings = Settings.load(home)
-      ..set('receive_dir', '${tmp.path}/recv');
-    final srv = CompanionServer(
-      home: home,
-      settings: settings,
-      port: 0,
-      pin: '4821',
-      deviceName: 'Mac',
-      trustLoopback: false,
-      beaconUdpPort: 0,
-      beaconTargets: const [],
-    )..notifier = (_, _) {};
-    await srv.start();
-    addTearDown(srv.stop);
-    final ui = UiServer(srv, port: 0);
-    await ui.start();
-    addTearDown(ui.stop);
+  test(
+    'UiServer serves HTML entry and all ES modules with JS content-type',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('maian_uimod_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final home = MaiAnHome('${tmp.path}/home');
+      final settings = Settings.load(home)
+        ..set('receive_dir', '${tmp.path}/recv');
+      final srv = CompanionServer(
+        home: home,
+        settings: settings,
+        port: 0,
+        pin: '4821',
+        deviceName: 'Mac',
+        trustLoopback: false,
+        beaconUdpPort: 0,
+        beaconTargets: const [],
+      )..notifier = (_, _) {};
+      await srv.start();
+      addTearDown(srv.stop);
+      final ui = UiServer(srv, port: 0);
+      await ui.start();
+      addTearDown(ui.stop);
 
-    final c = HttpClient();
-    addTearDown(() => c.close(force: true));
+      final c = HttpClient();
+      addTearDown(() => c.close(force: true));
 
-    final rootReq = await c.getUrl(Uri.parse('http://localhost:${ui.port}/'));
-    final rootResp = await rootReq.close();
-    final html = await utf8.decodeStream(rootResp);
-    expect(rootResp.statusCode, 200);
-    expect(html, contains('<script type="module" src="/js/app.js"></script>'));
-
-    for (final path in uiModules.keys) {
-      final r = await c.getUrl(Uri.parse('http://localhost:${ui.port}$path'));
-      final resp = await r.close();
-      final body = await utf8.decodeStream(resp);
-      expect(resp.statusCode, 200, reason: path);
+      final rootReq = await c.getUrl(Uri.parse('http://localhost:${ui.port}/'));
+      final rootResp = await rootReq.close();
+      final html = await utf8.decodeStream(rootResp);
+      expect(rootResp.statusCode, 200);
       expect(
-        resp.headers.value(HttpHeaders.contentTypeHeader),
-        contains('text/javascript'),
-        reason: path,
+        html,
+        contains('<script type="module" src="/js/app.js"></script>'),
       );
-      expect(body, uiModules[path]);
-    }
 
-    final missReq = await c.getUrl(
-      Uri.parse('http://localhost:${ui.port}/js/does_not_exist.js'),
-    );
-    final missResp = await missReq.close();
-    await missResp.drain<void>();
-    expect(missResp.statusCode, 404);
-  });
+      for (final path in uiModules.keys) {
+        final r = await c.getUrl(Uri.parse('http://localhost:${ui.port}$path'));
+        final resp = await r.close();
+        final body = await utf8.decodeStream(resp);
+        expect(resp.statusCode, 200, reason: path);
+        expect(
+          resp.headers.value(HttpHeaders.contentTypeHeader),
+          contains('text/javascript'),
+          reason: path,
+        );
+        expect(body, uiModules[path]);
+      }
+
+      final missReq = await c.getUrl(
+        Uri.parse('http://localhost:${ui.port}/js/does_not_exist.js'),
+      );
+      final missResp = await missReq.close();
+      await missResp.drain<void>();
+      expect(missResp.statusCode, 404);
+    },
+  );
 }

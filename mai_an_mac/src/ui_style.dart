@@ -375,6 +375,10 @@ body.has-mini .jarvis-shell{height:calc(100vh - 285px)}
 .mini input[type=range]:hover::-webkit-slider-runnable-track{background:linear-gradient(90deg,var(--accent) var(--p),var(--card3) var(--p))}
 .mini .on{font-size:11.5px;color:var(--mute);white-space:nowrap;display:flex;align-items:center;gap:6px}
 .mini .on .dot{width:6px;height:6px;animation:none;box-shadow:none}
+.mini .out-pick{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:3px 6px;margin:-3px -6px;border-radius:6px;color:inherit}
+.mini .out-pick:hover{background:var(--card2);color:var(--ink)}
+.mini .out-pick:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.mini .out-pick .chev{font-size:11px;line-height:1;opacity:.8}
 .mini.paused .art{opacity:.75}
 .has-mini .toast{bottom:100px}
 @media (max-width:1100px){

@@ -176,29 +176,31 @@ void main() {
       expect(cable.batches.every((n) => n <= AoaWire.batch + 1), isTrue);
     });
 
-    test('a restarted Mac resyncs mid-frame and starts a new session',
-        () async {
-      // The phone holds a half-received frame from the old Mac.
-      phone.receive(Uint8List.fromList([3, 0, 0, 0, 9, 0, 0, 0, 200, 1, 2]));
-      final fresh = AoaMux(
-        name: 'Mac 2',
-        connect: () => Socket.connect(InternetAddress.loopbackIPv4, target()),
-        onOutbox: () => cable.pump(mac, phone),
-        helloEvery: const Duration(milliseconds: 200),
-      );
-      await mac.dispose();
-      mac = fresh;
-      // The new Mac's HELLOs first fill the phone's half frame; the bytes
-      // after it misparse, the phone drops to scanning and finds a HELLO.
-      mac.linkUp();
-      await until(() => phone.live && phone.peer == 'Mac 2' && mac.live);
-      final c = HttpClient();
-      final r = await (await c.getUrl(
-        Uri.parse('http://127.0.0.1:$phonePort/again'),
-      )).close();
-      expect(await utf8.decodeStream(r), 'hello /again');
-      c.close(force: true);
-    });
+    test(
+      'a restarted Mac resyncs mid-frame and starts a new session',
+      () async {
+        // The phone holds a half-received frame from the old Mac.
+        phone.receive(Uint8List.fromList([3, 0, 0, 0, 9, 0, 0, 0, 200, 1, 2]));
+        final fresh = AoaMux(
+          name: 'Mac 2',
+          connect: () => Socket.connect(InternetAddress.loopbackIPv4, target()),
+          onOutbox: () => cable.pump(mac, phone),
+          helloEvery: const Duration(milliseconds: 200),
+        );
+        await mac.dispose();
+        mac = fresh;
+        // The new Mac's HELLOs first fill the phone's half frame; the bytes
+        // after it misparse, the phone drops to scanning and finds a HELLO.
+        mac.linkUp();
+        await until(() => phone.live && phone.peer == 'Mac 2' && mac.live);
+        final c = HttpClient();
+        final r = await (await c.getUrl(
+          Uri.parse('http://127.0.0.1:$phonePort/again'),
+        )).close();
+        expect(await utf8.decodeStream(r), 'hello /again');
+        c.close(force: true);
+      },
+    );
   });
 
   test('a silent peer ends the session', () async {

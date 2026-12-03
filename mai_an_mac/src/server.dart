@@ -8,6 +8,7 @@ import 'beacon.dart';
 import 'covers.dart';
 import 'features.dart';
 import 'ffmpeg.dart';
+import 'playback.dart';
 import 'health.dart';
 import 'home.dart';
 import 'library_link.dart';
@@ -495,6 +496,13 @@ class CompanionServer {
 
   /// The Mac's own folders and drives in the 4.0 catalogue (step 2.6).
   late final MacLocations locations = MacLocations(home, onChange: _changed);
+
+  /// Playing songs on this Mac (step 2.9): which file, and serving it.
+  late final MacPlayback playback = MacPlayback(
+    home,
+    ffmpeg: ffmpeg,
+    phoneName: () => _activeDevice(),
+  );
 
   /// Tracks the phone is downloading from us right now, by transfer id:
   /// `{sent, total, at}`; `done` once the whole file went out.
