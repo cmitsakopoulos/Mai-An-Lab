@@ -6,6 +6,7 @@ import '../src/beacon.dart' show udpPort;
 import '../src/builder.dart' show guessFlutterProject;
 import '../src/ffmpeg.dart';
 import '../src/home.dart';
+import '../src/mcp_bridge.dart';
 import '../src/net.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
@@ -21,6 +22,9 @@ maian: Mai An Companion for the Mac
   maian publish APP.apk    Offer this build of the phone app (or its Soulseek
                            engine) to the phone.
   maian quit               Stop a running serve.
+  maian mcp                Let an MCP client (Claude Desktop, Claude Code…)
+                           use your library, through the running serve. Turn
+                           it on first in Settings → Other apps.
 
 serve options
   --port N          Phone-facing port (default 8945)
@@ -74,6 +78,14 @@ Future<void> main(List<String> args) async {
       exit(await _publish(_Args(rest)));
     case 'quit':
       exit(await _quit(_Args(rest)));
+    case 'mcp':
+      final a = _Args(rest);
+      exit(
+        await mcpBridge(
+          MaiAnHome.resolve(a.opts['home']),
+          port: a.intOpt('ui-port'),
+        ),
+      );
     case 'help':
       stdout.write(_usage);
     default:

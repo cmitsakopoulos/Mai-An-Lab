@@ -125,8 +125,21 @@ maian send A.flac B.flac   # queue files for the phone (--quality original|aac_2
 maian publish app.apk      # offer a phone app or Soulseek engine build
 maian status
 maian quit
+maian mcp                  # MCP over stdio for Claude or another client (Settings → Other apps)
 maian --help               # every option (ports, --no-usb, --pin, --home, …)
 ```
+
+## Other apps (MCP)
+
+Settings → Other apps lets an MCP client on this Mac (Claude Desktop,
+Claude Code, …) use the library: search songs, read one with its files,
+plays and history, edit or suggest metadata, find duplicates and gaps, and
+read listening stats. It's off until you turn it on, and the card shows the
+line to paste into each client. A change to one song this Mac holds applies
+at once and can be undone from the song's page; changes to several songs,
+or to songs the phone holds, wait for you in To review. Clients connect
+through `maian mcp` (stdio) or `POST http://127.0.0.1:8946/mcp` with the key
+in `mcp.key`; nothing is reachable from other machines.
 
 ## Building it
 

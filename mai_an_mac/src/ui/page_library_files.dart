@@ -235,14 +235,16 @@ function propRow(p) {
   else if (owned && !live) why = 'This song is the phone\'s: connect the phone to accept.';
   const accept = btn('Use it', () => settle(p, true, viaEditor), 'primary' + (b ? ' busy' : ''));
   if (why) { accept.disabled = true; accept.title = why; }
-  const from = p.file ? where(p.file) + ' · ' + p.file.path : p.source;
+  // A tool's suggestion (4.1, MCP) names the tool; a file's, the file.
+  const tool = !p.file && String(p.source || '').startsWith('mcp:') ? p.source.slice(4) : null;
+  const from = p.file ? where(p.file) + ' · ' + p.file.path : tool ? null : p.source;
   return el('div', {class: 'item inbox'},
     el('div', {class: 't'},
       el('b', {}, songLine(p.song), p.onPhone ? badge('On the phone', 'dev') : null),
       el('small', {}, (FIELD[p.field] || p.field) + ': ',
         el('s', {}, p.current == null || p.current === '' ? 'none' : String(p.current)), ' → ',
         el('b', {class: 'inline'}, String(p.value))),
-      el('small', {class: 'x'}, 'From ' + from + (owned ? ' · the phone holds this song' : '')),
+      el('small', {class: 'x'}, (tool ? 'Suggested by ' + tool + ' (Other apps)' : 'From ' + from) + (owned ? ' · the phone holds this song' : '')),
       why ? el('small', {class: 'x'}, why) : null),
     el('div', {class: 'end'}, accept,
       btn('Keep the library\'s', () => settle(p, false, viaEditor), 'ghost')));

@@ -28,6 +28,7 @@ import 'transfers.dart';
 import 'builder.dart';
 import 'updates.dart';
 import 'usb_link.dart';
+import 'mcp.dart';
 
 const appVersion = '3.3.0';
 
@@ -499,7 +500,6 @@ class CompanionServer {
   /// The Mac's own folders and drives in the 4.0 catalogue (step 2.6).
   late final MacLocations locations = MacLocations(home, onChange: _changed);
 
-  /// Playing songs on this Mac (step 2.9): which file, and serving it.
   /// A song's page (2.10b).
   late final SongPage songPage = SongPage(
     home.catalogue,
@@ -513,6 +513,20 @@ class CompanionServer {
     phoneLive: () => live.up,
   );
 
+  /// Other apps (4.1, step 3.1): the MCP server and its key.
+  late final McpKey mcpKey = McpKey(home.mcpKeyFile);
+  late final McpEndpoint mcp = McpEndpoint(
+    McpTools(
+      cat: home.catalogue,
+      songs: songPage,
+      where: where,
+      library: library,
+      onChange: locations.changed,
+    ),
+    version: appVersion,
+  );
+
+  /// Playing songs on this Mac (step 2.9): which file, and serving it.
   late final MacPlayback playback = MacPlayback(
     home,
     ffmpeg: ffmpeg,
@@ -2272,6 +2286,7 @@ class CompanionServer {
       },
       'notify': settings.notify,
       'catalogue': {'rev': locations.rev, 'busy': locations.busy},
+      'mcp': {'on': mcpKey.on, 'rev': mcp.usedRev},
       'services': {
         'phone': phoneOn,
         'listening': _http != null,

@@ -28,16 +28,17 @@ class MaiAnHome {
 
   /// `$MAIAN_HOME`, else `~/Library/Application Support/MaiAn` on macOS and
   /// `~/.maian` elsewhere.
-  factory MaiAnHome.resolve([String? override]) {
+  factory MaiAnHome.resolve([String? override]) =>
+      MaiAnHome(override ?? defaultPath());
+
+  /// Where [MaiAnHome.resolve] looks without an override.
+  static String defaultPath() {
     final env = Platform.environment;
     final home = env['HOME'] ?? env['USERPROFILE'] ?? Directory.systemTemp.path;
-    final path =
-        override ??
-        env['MAIAN_HOME'] ??
+    return env['MAIAN_HOME'] ??
         (Platform.isMacOS
             ? '$home/Library/Application Support/MaiAn'
             : '$home/.maian');
-    return MaiAnHome(path);
   }
 
   final Directory root;
@@ -78,6 +79,10 @@ class MaiAnHome {
   /// The control page's port while `maian serve` runs, so `maian send` and
   /// `maian status` find it.
   File get uiPortFile => File('${root.path}/ui.port');
+
+  /// The key other apps use to reach the library over MCP (4.1), there
+  /// only while that's on; readable by this user only.
+  File get mcpKeyFile => File('${root.path}/mcp.key');
 
   /// `~/Music/MaiAn`: where tracks sent from the phone land.
   String get defaultReceiveDir {
