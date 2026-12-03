@@ -57,6 +57,10 @@ class LibraryLink {
   /// The phone's catalogue location uid the mirror holds (4.0), or empty.
   String loc = '';
 
+  /// The phone's songs changed in the mirror: the Mac's copies of them may
+  /// need their tags rewritten (step 2.7).
+  void Function()? onSongs;
+
   /// The mirror failed in this process: don't ask for resyncs to retry it.
   bool _mirrorBroken = false;
 
@@ -412,6 +416,7 @@ class LibraryLink {
       _mirrorFailed(e);
       return;
     }
+    if (list(up['songs']).isNotEmpty) onSongs?.call();
     if (full && loc != l) {
       loc = l;
       _saveMeta();

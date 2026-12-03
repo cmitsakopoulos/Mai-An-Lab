@@ -41,6 +41,77 @@ const _kMetadataTypes = [
 
 const _kZeroPadKeys = {'tracknumber', 'discnumber', 'tracktotal', 'disctotal'};
 
+/// The fields a caller can own when it projects a song onto a file
+/// (`owns` on [tagFile] and the `tag*Bytes` functions), by their names in
+/// [attrFromMeta].
+///
+/// Projecting is not the downloader's "write these tags": the file keeps
+/// everything the caller doesn't own (artwork unless a new cover is given,
+/// ReplayGain, MusicBrainz ids, comments, copyright), the tags of an owned
+/// field go when [TrackMetadata] has no value for it, and a zero track or
+/// disc number isn't written. MP3 keeps its ID3v2 version (2.3 or 2.4); a
+/// tag this writer can't carry over intact (ID3v2.2, an unsynchronised
+/// v2.4 tag, a frame it can't parse) throws [FormatException] instead of
+/// losing what it holds.
+const kOwnableTagFields = {
+  'title',
+  'artist',
+  'albumartist',
+  'album',
+  'tracknumber',
+  'discnumber',
+  'year',
+  'genre',
+  'composer',
+  'isrc',
+  'lyrics',
+};
+
+const _flacOwned = {
+  'title': ['TITLE'],
+  'artist': ['ARTIST'],
+  'albumartist': ['ALBUMARTIST', 'ALBUM ARTIST', 'ALBUM_ARTIST'],
+  'album': ['ALBUM'],
+  'tracknumber': ['TRACKNUMBER'],
+  'discnumber': ['DISCNUMBER'],
+  'year': ['YEAR', 'DATE'],
+  'genre': ['GENRE'],
+  'composer': ['COMPOSER'],
+  'isrc': ['ISRC'],
+  'lyrics': ['LYRICS', 'UNSYNCEDLYRICS'],
+};
+
+const _id3Owned = {
+  'title': ['TIT2'],
+  'artist': ['TPE1'],
+  'albumartist': ['TPE2'],
+  'album': ['TALB'],
+  'tracknumber': ['TRCK'],
+  'discnumber': ['TPOS'],
+  'year': ['TYER', 'TDRC'],
+  'genre': ['TCON'],
+  'composer': ['TCOM'],
+  'isrc': ['TSRC'],
+  'lyrics': ['USLT'],
+};
+
+const _mp4Owned = {
+  'title': ['\u00A9nam'],
+  'artist': ['\u00A9ART'],
+  'albumartist': ['aART'],
+  'album': ['\u00A9alb'],
+  'tracknumber': ['trkn'],
+  'discnumber': ['disk'],
+  'year': ['\u00A9day'],
+  'genre': ['\u00A9gen', 'gnre'],
+  'composer': ['\u00A9wrt'],
+  'lyrics': ['\u00A9lyr'],
+};
+
+Set<String> _ownedKeys(Map<String, List<String>> table, Set<String> owns) => {
+  for (final f in owns) ...?table[f],
+};
+
 /// Container format supported by [tagFile].
 enum TagContainer { flac, aac, mp3 }
 
@@ -95,10 +166,14 @@ List<(String, String)> flacTagPairs(TrackMetadata meta) {
 
 /// Tag [path] in place with [meta] and optional cover image at [coverPath].
 /// Matches `tagger.tag_file`.
+///
+/// With [owns], the song's fields are projected onto the file instead: see
+/// [kOwnableTagFields].
 Future<void> tagFile(
   String path,
   TrackMetadata meta, [
   String? coverPath,
+  Set<String>? owns,
 ]) async {
   final container = containerForPath(path);
   if (container == null) return;
@@ -118,11 +193,11 @@ Future<void> tagFile(
   final Uint8List output;
   switch (container) {
     case TagContainer.flac:
-      output = tagFlacBytes(input, meta, coverBytes: coverBytes);
+      output = tagFlacBytes(input, meta, coverBytes: coverBytes, owns: owns);
     case TagContainer.mp3:
-      output = tagMp3Bytes(input, meta, coverBytes: coverBytes);
+      output = tagMp3Bytes(input, meta, coverBytes: coverBytes, owns: owns);
     case TagContainer.aac:
-      output = tagMp4Bytes(input, meta, coverBytes: coverBytes);
+      output = tagMp4Bytes(input, meta, coverBytes: coverBytes, owns: owns);
   }
   if (identical(output, input)) return;
 
@@ -148,6 +223,7 @@ Uint8List tagFlacBytes(
   Uint8List input,
   TrackMetadata meta, {
   Uint8List? coverBytes,
+  Set<String>? owns,
 }) {
   if (input.length < 8 ||
       input[0] != 0x66 ||
@@ -198,10 +274,18 @@ Uint8List tagFlacBytes(
   // Vorbis/FLAC readers (including tinytag) read DATE as `year`, while
   // tagger.py writes YEAR; emit DATE alongside YEAR so both parsers see it.
   final newPairs = [
-    ...flacTagPairs(meta),
+    for (final (k, v) in flacTagPairs(meta))
+      // A projection writes no "00" track or disc.
+      if (owns == null ||
+          !_kZeroPadKeys.contains(k.toLowerCase()) ||
+          int.tryParse(v) != 0)
+        (k, v),
     if (meta.album.year.isNotEmpty) ('DATE', meta.album.year),
   ];
-  final replacedKeys = {for (final (k, _) in newPairs) k.toUpperCase()};
+  final replacedKeys = {
+    for (final (k, _) in newPairs) k.toUpperCase(),
+    if (owns != null) ..._ownedKeys(_flacOwned, owns),
+  };
   final merged = <(String, String)>[
     for (final (k, v) in existingComments)
       if (!replacedKeys.contains(k.toUpperCase())) (k, v),
@@ -306,13 +390,23 @@ Uint8List tagMp3Bytes(
   Uint8List input,
   TrackMetadata meta, {
   Uint8List? coverBytes,
+  Set<String>? owns,
 }) {
-  // Strip any existing leading ID3v2 tag.
-  var audioStart = 0;
-  if (input.length >= 10 &&
+  var audioStart = 0, major = 3;
+  var kept = const <(String, Uint8List)>[];
+  if (owns != null) {
+    final old = _readId3Frames(input);
+    if (old == null) {
+      throw const FormatException(
+        "This MP3's tag can't be rewritten without losing some of it",
+      );
+    }
+    (audioStart, major, kept) = (old.end, old.major, old.frames);
+  } else if (input.length >= 10 &&
       input[0] == 0x49 &&
       input[1] == 0x44 &&
       input[2] == 0x33) {
+    // Strip any existing leading ID3v2 tag.
     final flags = input[5];
     final size = _readSyncsafe32(input, 6);
     final footer = (flags & 0x10) != 0 ? 10 : 0;
@@ -323,13 +417,22 @@ Uint8List tagMp3Bytes(
   }
   final audio = Uint8List.sublistView(input, audioStart);
 
-  // Build ID3v2.3 frames matching tagger.py MP3_KEY.
+  // Build ID3v2 frames matching tagger.py MP3_KEY (v2.3, or v2.4 when a
+  // projection keeps a v2.4 tag's frames).
   final frames = BytesBuilder(copy: false);
+  final written = <String>{};
 
   void addText(String id, String? text) {
     if (text == null || text.isEmpty) return;
     final payload = _encodeId3Utf16(text);
-    _writeId3v23Frame(frames, id, payload);
+    _writeId3Frame(frames, id, payload, major);
+    written.add(id);
+  }
+
+  String? numbers(int n, int total) {
+    if (owns == null) return '$n/$total';
+    if (n <= 0) return null;
+    return total > 0 ? '$n/$total' : '$n';
   }
 
   addText('TIT2', meta.title);
@@ -337,15 +440,27 @@ Uint8List tagMp3Bytes(
   addText('TALB', meta.album.album);
   addText('TPE2', meta.album.artist);
   addText('TCOM', meta.composer);
-  addText('TYER', meta.album.year);
+  addText(major == 4 ? 'TDRC' : 'TYER', meta.album.year);
   addText('TCON', meta.album.getGenres());
   if (meta.lyrics != null && meta.lyrics!.isNotEmpty) {
-    _writeId3v23LangFrame(frames, 'USLT', meta.lyrics!);
+    _writeId3LangFrame(frames, 'USLT', meta.lyrics!, major);
+    written.add('USLT');
   }
   addText('TCOP', meta.album.getCopyright());
-  addText('TRCK', '${meta.tracknumber}/${meta.album.tracktotal}');
-  addText('TPOS', '${meta.discnumber}/${meta.album.disctotal}');
+  addText('TRCK', numbers(meta.tracknumber, meta.album.tracktotal));
+  addText('TPOS', numbers(meta.discnumber, meta.album.disctotal));
   addText('TSRC', meta.isrc);
+
+  if (owns != null) {
+    final drop = {
+      ...written,
+      ..._ownedKeys(_id3Owned, owns),
+      if (coverBytes != null && coverBytes.isNotEmpty) 'APIC',
+    };
+    for (final (id, raw) in kept) {
+      if (!drop.contains(id)) frames.add(raw);
+    }
+  }
 
   if (coverBytes != null && coverBytes.isNotEmpty) {
     final mime = ascii.encode(_coverMime(coverBytes));
@@ -356,14 +471,14 @@ Uint8List tagMp3Bytes(
       ..addByte(0x03) // Front Cover
       ..addByte(0x00) // Empty description terminator
       ..add(coverBytes);
-    _writeId3v23Frame(frames, 'APIC', apic.takeBytes());
+    _writeId3Frame(frames, 'APIC', apic.takeBytes(), major);
   }
 
   final frameBytes = frames.takeBytes();
   final out = BytesBuilder(copy: false);
   out.add([
     0x49, 0x44, 0x33, // "ID3"
-    0x03, 0x00, // v2.3.0
+    major, 0x00, // v2.3.0 or v2.4.0
     0x00, // flags
     ..._encodeSyncsafe32(frameBytes.length),
   ]);
@@ -386,7 +501,56 @@ Uint8List _encodeId3Utf16(String text) {
   return out;
 }
 
-void _writeId3v23LangFrame(BytesBuilder out, String id, String text) {
+/// The frames of [input]'s leading ID3v2 tag, verbatim, and where the audio
+/// starts; none when there is no tag. Null when they can't be carried over
+/// intact: ID3v2.2 (other frame ids), a v2.4 tag unsynchronised as a whole,
+/// or a frame that doesn't parse.
+({int end, int major, List<(String, Uint8List)> frames})? _readId3Frames(
+  Uint8List input,
+) {
+  if (input.length < 10 ||
+      input[0] != 0x49 ||
+      input[1] != 0x44 ||
+      input[2] != 0x33) {
+    return (end: 0, major: 3, frames: const []);
+  }
+  final major = input[3], flags = input[5];
+  final size = _readSyncsafe32(input, 6);
+  final end = 10 + size + ((flags & 0x10) != 0 ? 10 : 0);
+  if (end > input.length || (major != 3 && major != 4)) return null;
+  var body = Uint8List.sublistView(input, 10, 10 + size);
+  if ((flags & 0x80) != 0) {
+    if (major == 4) return null;
+    // v2.3: the whole tag was unsynchronised (0xFF 0x00 for 0xFF).
+    final b = BytesBuilder(copy: false);
+    for (var i = 0; i < body.length; i++) {
+      b.addByte(body[i]);
+      if (body[i] == 0xFF && i + 1 < body.length && body[i + 1] == 0) i++;
+    }
+    body = b.takeBytes();
+  }
+  var pos = 0;
+  if ((flags & 0x40) != 0) {
+    if (body.length < 4) return null;
+    pos = major == 4 ? _readSyncsafe32(body, 0) : _readU32BE(body, 0) + 4;
+  }
+  final frames = <(String, Uint8List)>[];
+  final idOk = RegExp(r'^[A-Z0-9]{4}$');
+  while (pos + 10 <= body.length) {
+    if (body[pos] == 0) break; // padding
+    final id = latin1.decode(Uint8List.sublistView(body, pos, pos + 4));
+    if (!idOk.hasMatch(id)) return null;
+    final n = major == 4
+        ? _readSyncsafe32(body, pos + 4)
+        : _readU32BE(body, pos + 4);
+    if (pos + 10 + n > body.length) return null;
+    frames.add((id, Uint8List.fromList(body.sublist(pos, pos + 10 + n))));
+    pos += 10 + n;
+  }
+  return (end: end, major: major, frames: frames);
+}
+
+void _writeId3LangFrame(BytesBuilder out, String id, String text, int major) {
   final units = text.codeUnits;
   final payload = BytesBuilder(copy: false)
     ..addByte(0x01) // UTF-16 with BOM
@@ -397,12 +561,14 @@ void _writeId3v23LangFrame(BytesBuilder out, String id, String text) {
     payload.addByte(u & 0xFF);
     payload.addByte((u >> 8) & 0xFF);
   }
-  _writeId3v23Frame(out, id, payload.takeBytes());
+  _writeId3Frame(out, id, payload.takeBytes(), major);
 }
 
-void _writeId3v23Frame(BytesBuilder out, String id, Uint8List payload) {
+void _writeId3Frame(BytesBuilder out, String id, Uint8List payload, int major) {
   out.add(ascii.encode(id));
-  out.add(_u32BE(payload.length));
+  out.add(
+    major == 4 ? _encodeSyncsafe32(payload.length) : _u32BE(payload.length),
+  );
   out.add(const [0x00, 0x00]); // flags
   out.add(payload);
 }
@@ -453,6 +619,7 @@ Uint8List tagMp4Bytes(
   Uint8List input,
   TrackMetadata meta, {
   Uint8List? coverBytes,
+  Set<String>? owns,
 }) {
   final topAtoms = _parseAtoms(input, 0, input.length);
   final moovIdx = topAtoms.indexWhere((a) => a.type == 'moov');
@@ -460,12 +627,74 @@ Uint8List tagMp4Bytes(
   final moov = topAtoms[moovIdx];
   final mdatIdx = topAtoms.indexWhere((a) => a.type == 'mdat');
   final moovBeforeMdat = mdatIdx >= 0 && moovIdx < mdatIdx;
+  final moovChildren = _parseAtoms(input, moov.dataOffset, moov.end);
+
+  // A projection keeps what the old udta holds that it doesn't own.
+  final keptUdta = <Uint8List>[], keptMeta = <Uint8List>[];
+  final keptItems = <(String, String?, Uint8List)>[];
+  if (owns != null) {
+    for (final u in moovChildren.where((a) => a.type == 'udta')) {
+      for (final c in _parseAtoms(input, u.dataOffset, u.end)) {
+        if (c.type != 'meta') {
+          keptUdta.add(Uint8List.sublistView(input, c.offset, c.end));
+          continue;
+        }
+        // `meta` is a full box (4 bytes of version and flags) in iTunes
+        // files; QuickTime's has none.
+        final full =
+            !(c.dataLength >= 8 &&
+                latin1.decode(
+                      Uint8List.sublistView(
+                        input,
+                        c.dataOffset + 4,
+                        c.dataOffset + 8,
+                      ),
+                    ) ==
+                    'hdlr');
+        for (final m in _parseAtoms(
+          input,
+          c.dataOffset + (full ? 4 : 0),
+          c.end,
+        )) {
+          if (m.type == 'hdlr' || m.type == 'free') continue;
+          if (m.type != 'ilst') {
+            keptMeta.add(Uint8List.sublistView(input, m.offset, m.end));
+            continue;
+          }
+          for (final it in _parseAtoms(input, m.dataOffset, m.end)) {
+            String? name;
+            if (it.type == '----') {
+              for (final x in _parseAtoms(input, it.dataOffset, it.end)) {
+                if (x.type == 'name' && x.dataLength >= 4) {
+                  name = utf8.decode(
+                    Uint8List.sublistView(input, x.dataOffset + 4, x.end),
+                    allowMalformed: true,
+                  );
+                }
+              }
+            }
+            keptItems.add((
+              it.type,
+              name,
+              Uint8List.sublistView(input, it.offset, it.end),
+            ));
+          }
+        }
+      }
+    }
+  }
 
   // Build new udta -> meta -> (hdlr + ilst).
-  final udtaBytes = _buildMp4Udta(meta, coverBytes: coverBytes);
+  final udtaBytes = _buildMp4Udta(
+    meta,
+    coverBytes: coverBytes,
+    owns: owns,
+    keptUdta: keptUdta,
+    keptMeta: keptMeta,
+    keptItems: keptItems,
+  );
 
   // Rebuild moov children (keeping everything except existing udta).
-  final moovChildren = _parseAtoms(input, moov.dataOffset, moov.end);
   final moovBodyBuilder = BytesBuilder(copy: false);
   for (final child in moovChildren) {
     if (child.type == 'udta') continue;
@@ -555,12 +784,21 @@ Uint8List _mp4DataAtom(int dataType, List<int> payload) {
   return _mp4Atom('data', body.takeBytes());
 }
 
-Uint8List _buildMp4Udta(TrackMetadata meta, {Uint8List? coverBytes}) {
+Uint8List _buildMp4Udta(
+  TrackMetadata meta, {
+  Uint8List? coverBytes,
+  Set<String>? owns,
+  List<Uint8List> keptUdta = const [],
+  List<Uint8List> keptMeta = const [],
+  List<(String, String?, Uint8List)> keptItems = const [],
+}) {
   final ilst = BytesBuilder(copy: false);
+  final written = <String>{};
 
   void addText(String fourcc, String? val) {
     if (val == null || val.isEmpty) return;
     ilst.add(_mp4Atom(fourcc, _mp4DataAtom(1, utf8.encode(val))));
+    written.add(fourcc);
   }
 
   addText('\u00A9nam', meta.title);
@@ -576,41 +814,49 @@ Uint8List _buildMp4Udta(TrackMetadata meta, {Uint8List? coverBytes}) {
   // trkn: 8 bytes [0, 0, trackHi, trackLo, totalHi, totalLo, 0, 0]
   final tn = meta.tracknumber.clamp(0, 0xFFFF);
   final tt = meta.album.tracktotal.clamp(0, 0xFFFF);
-  ilst.add(
-    _mp4Atom(
-      'trkn',
-      _mp4DataAtom(0, [
-        0,
-        0,
-        (tn >> 8) & 0xFF,
-        tn & 0xFF,
-        (tt >> 8) & 0xFF,
-        tt & 0xFF,
-        0,
-        0,
-      ]),
-    ),
-  );
+  // A projection writes no track 0 or disc 0.
+  if (owns == null || tn > 0) {
+    written.add('trkn');
+    ilst.add(
+      _mp4Atom(
+        'trkn',
+        _mp4DataAtom(0, [
+          0,
+          0,
+          (tn >> 8) & 0xFF,
+          tn & 0xFF,
+          (tt >> 8) & 0xFF,
+          tt & 0xFF,
+          0,
+          0,
+        ]),
+      ),
+    );
+  }
 
   // disk: 6 bytes [0, 0, discHi, discLo, totalHi, totalLo]
   final dn = meta.discnumber.clamp(0, 0xFFFF);
   final dt = meta.album.disctotal.clamp(0, 0xFFFF);
-  ilst.add(
-    _mp4Atom(
-      'disk',
-      _mp4DataAtom(0, [
-        0,
-        0,
-        (dn >> 8) & 0xFF,
-        dn & 0xFF,
-        (dt >> 8) & 0xFF,
-        dt & 0xFF,
-      ]),
-    ),
-  );
+  if (owns == null || dn > 0) {
+    written.add('disk');
+    ilst.add(
+      _mp4Atom(
+        'disk',
+        _mp4DataAtom(0, [
+          0,
+          0,
+          (dn >> 8) & 0xFF,
+          dn & 0xFF,
+          (dt >> 8) & 0xFF,
+          dt & 0xFF,
+        ]),
+      ),
+    );
+  }
 
   // ----:com.apple.iTunes:ISRC
-  if (meta.isrc != null && meta.isrc!.isNotEmpty) {
+  final writesIsrc = meta.isrc != null && meta.isrc!.isNotEmpty;
+  if (writesIsrc) {
     final mean = _mp4Atom('mean', [
       0,
       0,
@@ -624,9 +870,26 @@ Uint8List _buildMp4Udta(TrackMetadata meta, {Uint8List? coverBytes}) {
   }
 
   // covr: JPEG (13) or PNG (14)
-  if (coverBytes != null && coverBytes.isNotEmpty) {
+  final newCover = coverBytes != null && coverBytes.isNotEmpty;
+  if (newCover) {
     final fmt = _isPng(coverBytes) ? 14 : 13;
     ilst.add(_mp4Atom('covr', _mp4DataAtom(fmt, coverBytes)));
+  }
+
+  if (owns != null) {
+    final drop = {
+      ...written,
+      ..._ownedKeys(_mp4Owned, owns),
+      if (newCover) 'covr',
+    };
+    final dropIsrc = writesIsrc || owns.contains('isrc');
+    for (final (type, name, raw) in keptItems) {
+      if (drop.contains(type)) continue;
+      if (type == '----' && dropIsrc && name?.toUpperCase() == 'ISRC') {
+        continue;
+      }
+      ilst.add(raw);
+    }
   }
 
   // Standard metadata hdlr atom (`mdir` / `appl`).
@@ -646,8 +909,9 @@ Uint8List _buildMp4Udta(TrackMetadata meta, {Uint8List? coverBytes}) {
     0, 0, 0, 0, // FullBox version + flags
     ...hdlrAtom,
     ...ilstAtom,
+    for (final m in keptMeta) ...m,
   ]);
-  return _mp4Atom('udta', metaAtom);
+  return _mp4Atom('udta', [...metaAtom, for (final u in keptUdta) ...u]);
 }
 
 // ── Binary helpers ────────────────────────────────────────────────────────────

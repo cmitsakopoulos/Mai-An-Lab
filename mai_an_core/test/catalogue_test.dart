@@ -84,9 +84,16 @@ void main() {
         facts: const FileFacts(codec: 'aac', duration: 261.9),
       );
       expect(b.songId, a.songId);
-      // Its tags differ in case: proposals, and the copy is stale.
+      // Its tags differ in case: proposals. The copy is behind, but waits
+      // for them to be settled before it's rewritten.
       expect(b.outcome, 'proposed');
       expect(cat.files(a.songId), hasLength(2));
+      expect(cat.staleCount(locationId: phone), 0);
+      cat.rejectProposal(cat.openProposals().first['id'] as int);
+      expect(cat.staleCount(locationId: phone), 0); // one still open
+      for (final p in cat.openProposals()) {
+        cat.rejectProposal(p['id'] as int);
+      }
       expect(cat.staleCount(locationId: phone), 1);
       expect(cat.staleCount(locationId: mac), 0);
     });

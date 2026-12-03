@@ -6,3 +6,4 @@ export 'src/catalogue.dart';
 export 'src/scan_tags.dart';
 export 'src/fingerprint.dart';
 export 'src/location_scan.dart';
+export 'src/projection.dart';

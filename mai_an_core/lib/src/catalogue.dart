@@ -91,8 +91,16 @@ class Catalogue {
         volume    TEXT,                   -- a drive's volume UUID
         is_master INTEGER NOT NULL DEFAULT 0,
         online    INTEGER NOT NULL DEFAULT 1,
-        last_seen REAL
+        last_seen REAL,
+        write_tags INTEGER NOT NULL DEFAULT 1 -- its files get the songs' tags
       )''');
+    if (!db
+        .select('PRAGMA table_info(locations)')
+        .any((c) => c['name'] == 'write_tags')) {
+      db.execute(
+        'ALTER TABLE locations ADD COLUMN write_tags INTEGER NOT NULL DEFAULT 1',
+      );
+    }
     db.execute('''
       CREATE TABLE IF NOT EXISTS songs (
         id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -270,6 +278,7 @@ class Catalogue {
     required String name,
     String? root,
     String? volume,
+    bool writeTags = true,
   }) {
     final r = db.select('SELECT id FROM locations WHERE uid = ?', [uid]);
     if (r.isNotEmpty) {
@@ -283,12 +292,20 @@ class Catalogue {
     }
     final first = db.select('SELECT 1 FROM locations LIMIT 1').isEmpty;
     db.execute(
-      'INSERT INTO locations (uid, kind, name, root, volume, is_master, last_seen) '
-      'VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [uid, kind, name, root, volume, first ? 1 : 0, now()],
+      'INSERT INTO locations (uid, kind, name, root, volume, is_master, '
+      'last_seen, write_tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [uid, kind, name, root, volume, first ? 1 : 0, now(), writeTags ? 1 : 0],
     );
     return db.lastInsertRowId;
   }
+
+  /// Whether the files at [locationId] get their songs' tags written into
+  /// them ([projectStale]). Given when the location is made ([writeTags]),
+  /// for a folder of someone's music only when they agree.
+  void setWriteTags(int locationId, bool on) => db.execute(
+    'UPDATE locations SET write_tags = ? WHERE id = ?',
+    [on ? 1 : 0, locationId],
+  );
 
   /// This database's own location (the phone, or the Mac's library): its
   /// uid is made once and kept in `catalogue_meta`.
@@ -403,6 +420,8 @@ class Catalogue {
   /// Applies [changes] (field → value; null clears) to song [id] as one
   /// revision by [author]. Returns the new `meta_rev`, or the current one
   /// when nothing changed. Unknown fields throw [ArgumentError].
+  /// A song another device holds ([mirrorSong]) is edited on that device,
+  /// never here: [StateError].
   int editSong(int id, Map<String, Object?> changes, {required String author}) {
     for (final k in changes.keys) {
       if (!songFields.contains(k)) {
@@ -412,6 +431,9 @@ class Catalogue {
     return _tx(() {
       final s = song(id);
       if (s == null) throw StateError('No song $id');
+      if (s['owner'] != null) {
+        throw StateError('Song $id is edited on the device that holds it');
+      }
       final diff = <String, (Object?, Object?)>{};
       changes.forEach((k, v) {
         final nv = _clean(k, v);
@@ -600,7 +622,16 @@ class Catalogue {
         // The new copy's tags may say more, or something else: proposals,
         // and the file is stale until it's rewritten from the song.
         final n = _propose(songId, fileId, tags, source);
-        if (n > 0) outcome = 'proposed';
+        if (n > 0) {
+          outcome = 'proposed';
+        } else {
+          // Its tags agree with the song: nothing to rewrite.
+          db.execute(
+            'UPDATE files SET written_rev = '
+            '(SELECT meta_rev FROM songs WHERE id = ?) WHERE id = ?',
+            [songId, fileId],
+          );
+        }
       } else if (m.maybe != null) {
         db.execute(
           'INSERT INTO match_review (file_id, song_id, at, reason) VALUES (?, ?, ?, ?)',
@@ -803,17 +834,31 @@ class Catalogue {
     return n;
   }
 
+  /// The SQL condition on `files f JOIN songs s` for a stale file: behind
+  /// its song, read at least once (an imported file's song holds guesses
+  /// until then, which must never be written into it), and with no open
+  /// proposals (the listener decides first; rewriting would erase what
+  /// they're deciding about).
+  static const staleWhere =
+      'f.written_rev < s.meta_rev AND f.origin IS NULL AND NOT EXISTS '
+      "(SELECT 1 FROM proposals p WHERE p.file_id = f.id AND p.state = 'open')";
+
   /// Files at [locationId] (or anywhere) whose tags are behind their song.
   /// An imported file waits until it has been read once (its song holds
   /// guesses until then, which must never be written into it).
-  List<Map<String, Object?>> staleFiles({int? locationId, int limit = 500}) => [
+  /// [afterId] continues a listing past the files already seen.
+  List<Map<String, Object?>> staleFiles({
+    int? locationId,
+    int afterId = 0,
+    int limit = 500,
+  }) => [
     for (final r in db.select(
       'SELECT f.id, f.path, f.location_id, f.song_id, f.written_rev, s.meta_rev '
       'FROM files f JOIN songs s ON s.id = f.song_id '
-      'WHERE f.written_rev < s.meta_rev AND f.origin IS NULL '
+      'WHERE $staleWhere AND f.id > ? '
       '${locationId == null ? '' : 'AND f.location_id = ?'} '
       'ORDER BY f.id LIMIT ?',
-      [?locationId, limit],
+      [afterId, ?locationId, limit],
     ))
       {...r},
   ];
@@ -821,17 +866,21 @@ class Catalogue {
   int staleCount({int? locationId}) =>
       db.select(
             'SELECT COUNT(*) AS n FROM files f JOIN songs s ON s.id = f.song_id '
-            'WHERE f.written_rev < s.meta_rev AND f.origin IS NULL '
+            'WHERE $staleWhere '
             '${locationId == null ? '' : 'AND f.location_id = ?'}',
             [?locationId],
           ).first['n']
           as int;
 
-  /// The device holding file [fileId] rewrote its tags from revision [rev].
-  void markWritten(int fileId, int rev) => db.execute(
-    'UPDATE files SET written_rev = MAX(written_rev, ?) WHERE id = ?',
-    [rev, fileId],
-  );
+  /// The device holding file [fileId] rewrote its tags from revision [rev];
+  /// the file's new [size] and [mtime], so the next scan doesn't read it
+  /// again as if someone else had changed it.
+  void markWritten(int fileId, int rev, {int? size, double? mtime}) =>
+      db.execute(
+        'UPDATE files SET written_rev = MAX(written_rev, ?), '
+        'size = COALESCE(?, size), mtime = COALESCE(?, mtime) WHERE id = ?',
+        [rev, size, mtime, fileId],
+      );
 
   void removeFile(int fileId) => _tx(() {
     db.execute('DELETE FROM files WHERE id = ?', [fileId]);
@@ -933,6 +982,10 @@ class Catalogue {
       '((song_id = ? AND file_id IN (SELECT id FROM files WHERE song_id = ?)) OR song_id = ?)',
       [keep, keep, drop],
     );
+    db.execute('DELETE FROM songs WHERE id = ?', [drop]);
+    // Another device's song keeps that device's revision (the next mirror
+    // sets it): the moved files are stale already (written_rev 0).
+    if (k['owner'] != null) return;
     // Its own revision: the moved files are rewritten from [keep].
     final rev = (song(keep)!['meta_rev'] as int) + 1, t = now();
     db.execute('UPDATE songs SET meta_rev = ?, updated = ? WHERE id = ?', [
@@ -945,7 +998,6 @@ class Catalogue {
       "VALUES (?, ?, ?, ?, 'merged', ?, NULL)",
       [keep, rev, t, author, d['uid']],
     );
-    db.execute('DELETE FROM songs WHERE id = ?', [drop]);
   });
 
   /// Not the same song after all: the review closes.

@@ -167,6 +167,11 @@ class LibraryRepository {
     List<String> paths,
     List<ScannedTrack> read,
   ) => _write((db) => catalogueReadImportsJob(db, paths, read));
+  // Files whose tags are behind their songs (4.0 step 2.7).
+  Future<List<StaleFile>> catalogueStale(int afterId, int limit) =>
+      _db.run((db) => catalogueStaleJob(db, afterId, limit));
+  Future<void> catalogueProjected(List<Projected> done) =>
+      _write((db) => catalogueProjectedJob(db, done));
   Future<void> endBulkImport() => _write(endBulkImportJob);
   Future<void> pruneOrphans() => _write(pruneOrphansJob);
   Future<void> checkpoint() => _write(checkpointJob);

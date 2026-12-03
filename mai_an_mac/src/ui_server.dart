@@ -490,7 +490,12 @@ class UiServer {
             : await chooseFolder(prompt: 'Add a music folder or drive');
         if (path == null) return _ok(req, {'id': null});
         try {
-          return _ok(req, {'id': server.locations.add(path)});
+          return _ok(req, {
+            'id': server.locations.add(
+              path,
+              writeTags: b['write_tags'] == true,
+            ),
+          });
         } on ArgumentError catch (e) {
           return _bad(req, '${e.message}');
         }
@@ -509,6 +514,16 @@ class UiServer {
             default:
               server.locations.remove(id);
           }
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        }
+        return _ok(req);
+      case '/api/locations/write_tags':
+        final b = await _body(req);
+        final id = b['id'];
+        if (id is! int || b['on'] is! bool) return _bad(req, 'Missing id');
+        try {
+          server.locations.setWriteTags(id, b['on'] as bool);
         } on ArgumentError catch (e) {
           return _bad(req, '${e.message}');
         }

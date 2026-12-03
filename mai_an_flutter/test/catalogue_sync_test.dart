@@ -12,6 +12,8 @@ import 'package:mai_an_lab/scan/library_scanner.dart';
 import 'package:mai_an_lab/sync/companion_library.dart';
 import 'package:mai_an_lab/sources/metadata_objects.dart';
 import 'package:mai_an_lab/sources/tagger.dart';
+import 'package:mai_an_core/catalogue.dart' show Catalogue;
+import 'package:mai_an_core/tinytag.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
@@ -104,6 +106,32 @@ void main() {
       'kind': 'phone',
       'name': 'This phone',
     });
+  });
+
+  test('a stale file is rewritten from its song after a scan', () async {
+    final p = await flac('03.flac', title: "I've Seen It All");
+    var repo = await open();
+    await scan(repo);
+    await repo.close();
+    // An edit that didn't write the file (as a merge or a turned-down
+    // proposal leaves it).
+    final db = sqlite3.open(dbPath);
+    final id = db.select('SELECT id FROM songs').single['id'] as int;
+    Catalogue(db).editSong(id, {'genre': 'Art pop'}, author: 'test');
+    db.close();
+    expect(TinyTag.get(p).genre, 'Soundtrack');
+
+    repo = await open();
+    await scan(repo);
+    await repo.close();
+    expect(TinyTag.get(p).genre, 'Art pop');
+    expect(TinyTag.get(p).composer, 'Björk', reason: 'the rest stays');
+    final f = rows(
+      'SELECT f.written_rev, s.meta_rev, f.size FROM files f '
+      'JOIN songs s ON s.id = f.song_id',
+    ).single;
+    expect(f['written_rev'], f['meta_rev']);
+    expect(f['size'], File(p).lengthSync());
   });
 
   test('a 3.x library is imported at start, backed up, then read once', () async {

@@ -162,7 +162,9 @@ class CompanionServer {
     builder = AppBuilder(settings, updates, log: _note, onChange: _changed);
     reports = ProblemReports(home, settings);
     health = PhoneHealth(home);
-    library = LibraryLink(home)..onQueued = () => live.poke('library');
+    library = LibraryLink(home)
+      ..onQueued = (() => live.poke('library'))
+      ..onSongs = (() => locations.projectSoon());
     away = PhoneAway(settings);
     live = LiveLink(onChange: _changed, log: _note, onFrame: _liveFrame)
       ..onDown = (p) {

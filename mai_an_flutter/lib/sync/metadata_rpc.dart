@@ -36,7 +36,7 @@ class RemoteMetadataService {
     this.reloadLibrary,
     this.downloadBlob,
     RemoteTagWriter? writeTag,
-  }) : _writeTag = writeTag ?? tagFile {
+  }) : _writeTag = writeTag ?? _keepingTagFile {
     workbench?.addListener(_onWorkbenchChanged);
   }
 
@@ -46,6 +46,27 @@ class RemoteMetadataService {
   final Future<void> Function()? reloadLibrary;
   final RemoteBlobDownloader? downloadBlob;
   final RemoteTagWriter _writeTag;
+
+  /// The fields the editor sets. Writing only those keeps what else the
+  /// file holds: before 4.0 an MP3 or M4A edited from the Mac lost its
+  /// cover art, ReplayGain and MusicBrainz ids (**[added overnight]**,
+  /// 2.7: found while writing the projection).
+  static const _editorOwns = {
+    'title',
+    'artist',
+    'albumartist',
+    'album',
+    'year',
+    'genre',
+    'tracknumber',
+    'discnumber',
+  };
+
+  static Future<void> _keepingTagFile(
+    String path,
+    TrackMetadata meta, [
+    String? coverPath,
+  ]) => tagFile(path, meta, coverPath, _editorOwns);
 
   int _rev = 1;
   bool _writing = false;

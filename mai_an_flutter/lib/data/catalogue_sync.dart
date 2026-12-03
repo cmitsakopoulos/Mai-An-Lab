@@ -199,3 +199,70 @@ void catalogueEdited(Database db, List<TrackMetadataPatch> patches) =>
         if (p.fileWritten) cat.markWritten(f.fileId, rev);
       }
     });
+
+// ── Tag projection (4.0 step 2.7) ──
+
+/// A stale file on the phone, with the song its tags should show.
+typedef StaleFile = ({int id, String path, Map<String, Object?> song});
+
+/// What rewriting one file came to: written at `rev` with its new size and
+/// time, or an error.
+typedef Projected = ({
+  int id,
+  int rev,
+  int? size,
+  double? mtime,
+  String? error,
+});
+
+/// Up to [limit] of the phone's files whose tags are behind their songs (a
+/// merge, a turned-down proposal), after file id [afterId].
+List<StaleFile> catalogueStaleJob(Database db, int afterId, int limit) {
+  try {
+    final cat = catalogueOf(db);
+    return [
+      for (final r in cat.staleFiles(
+        locationId: phoneLocation(db),
+        afterId: afterId,
+        limit: limit,
+      ))
+        if (cat.song(r['song_id'] as int) case final s?)
+          (id: r['id'] as int, path: r['path'] as String, song: s),
+    ];
+  } on SqliteException {
+    return const [];
+  }
+}
+
+/// Rewrites [files] from their songs (no database: runs in a helper
+/// isolate). A format that can't be tagged, or a file that can't be
+/// rewritten intact, is left alone and reported.
+List<Projected> projectFilesBatch(List<StaleFile> files) => [
+  for (final f in files)
+    () {
+      final rev = f.song['meta_rev'] as int;
+      try {
+        final w = projectFile(f.path, f.song);
+        return (id: f.id, rev: rev, size: w.size, mtime: w.mtime, error: null);
+      } catch (e) {
+        return (
+          id: f.id,
+          rev: rev,
+          size: null,
+          mtime: null,
+          error: e is FormatException ? e.message : '$e',
+        );
+      }
+    }(),
+];
+
+/// The files rewritten in [done] are current with their songs.
+void catalogueProjectedJob(Database db, List<Projected> done) =>
+    _guard('projected', () {
+      final cat = catalogueOf(db);
+      for (final d in done) {
+        if (d.error == null) {
+          cat.markWritten(d.id, d.rev, size: d.size, mtime: d.mtime);
+        }
+      }
+    });

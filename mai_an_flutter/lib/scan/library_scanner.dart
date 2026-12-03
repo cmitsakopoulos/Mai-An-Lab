@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:mai_an_core/catalogue.dart' show fileFactsOf, songTagsOf;
 
+import '../data/catalogue_sync.dart' show Projected, projectFilesBatch;
 import '../data/library_repository.dart';
 import 'storage_paths.dart';
 import 'tinytag.dart';
@@ -185,6 +186,7 @@ class LibraryScanner {
     if (total == 0) {
       await repo.pruneOrphans();
       await _readImports();
+      await _projectStale();
       return 0;
     }
 
@@ -215,7 +217,29 @@ class LibraryScanner {
     await repo.checkpoint();
     await repo.pruneOrphans();
     await _readImports();
+    await _projectStale();
     return processed;
+  }
+
+  /// Files whose tags are behind their songs (a merge, a turned-down
+  /// proposal; the metadata editor writes its own) get them rewritten from
+  /// the song: artwork and tags the song doesn't hold stay. A file that
+  /// can't be rewritten intact is left as it was and tried next scan.
+  Future<void> _projectStale() async {
+    var after = 0, done = 0, failed = 0;
+    while (!_stop) {
+      final batch = await repo.catalogueStale(after, readChunkSize);
+      if (batch.isEmpty) break;
+      after = batch.last.id;
+      final out = await Isolate.run(() => projectFilesBatch(batch));
+      await repo.catalogueProjected(out);
+      done += out.where((Projected o) => o.error == null).length;
+      failed += out.where((Projected o) => o.error != null).length;
+      onProgress?.call(100, 'Updating tags: $done written');
+    }
+    if (failed > 0) {
+      debugPrint('Tags: $failed files could not be rewritten');
+    }
   }
 
   /// Files the 4.0 catalogue imported from the 3.x tables hold guesses

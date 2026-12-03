@@ -4,6 +4,7 @@
 import 'dart:io';
 
 import 'package:mai_an_core/metadata_objects.dart';
+import 'package:mai_an_core/tinytag.dart';
 import 'package:mai_an_core/tagger.dart';
 import 'package:test/test.dart';
 
@@ -56,9 +57,14 @@ void main() {
   }
 
   /// The phone's songs, as the link brings them.
-  void phoneHas(List<(String uid, String title, String album)> songs) {
-    LibraryLink(home).ingest({
-      'rev': 'r',
+  void phoneHas(
+    List<(String uid, String title, String album)> songs, {
+    String rev = 'r',
+    int songRev = 1,
+    void Function()? onSongs,
+  }) {
+    (LibraryLink(home)..onSongs = onSongs).ingest({
+      'rev': rev,
       'epoch': 'e',
       'seq': 1,
       'loc': 'pixel',
@@ -71,7 +77,7 @@ void main() {
         for (final (u, t, al) in songs)
           {
             'u': u,
-            'rev': 1,
+            'rev': songRev,
             'd': 0.4,
             'title': t,
             'artist': 'Björk',
@@ -173,5 +179,81 @@ void main() {
     expect(q('SELECT * FROM files'), hasLength(1));
     expect(File('$music/a.flac').existsSync(), isTrue);
     expect(locs.list()['locations'], hasLength(1));
+  });
+
+  test('the Mac\'s copies take the phone\'s tags only when asked', () async {
+    phoneHas([('s1', 'Hyperballad', 'Post')]);
+    await file('Post/04 Hyperballad.flac');
+    // Its own tags say a little more: a genre the phone's song lacks.
+    final p = '$music/Post/04 Hyperballad.flac';
+    await tagFile(
+      p,
+      TrackMetadata(
+        id: p,
+        title: 'Hyperballad',
+        artist: 'Björk',
+        album: const AlbumMetadata(
+          id: 'a',
+          album: 'Post',
+          artist: 'Björk',
+          year: '1995',
+          tracktotal: 11,
+          disctotal: 1,
+          genres: ['Trip hop'],
+        ),
+        tracknumber: 4,
+        discnumber: 1,
+      ),
+    );
+    Future<void> settle(int id) async {
+      while (locs.scanning(id)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+
+    final id = locs.add(music);
+    await settle(id);
+    Map at() =>
+        (locs.list()['locations'] as List).firstWhere((l) => l['id'] == id)
+            as Map;
+    expect(at()['write_tags'], isFalse);
+    // The genre is a proposal for the phone's song; until it's settled the
+    // copy isn't rewritten.
+    final props = home.catalogue.openProposals();
+    expect(props.map((p) => p['value']), contains('Trip hop'));
+    expect(at()['stale'], 0);
+    for (final p in props) {
+      home.catalogue.rejectProposal(p['id'] as int);
+    }
+    expect(at()['stale'], 1);
+    expect(TinyTag.get(p).genre, 'Trip hop'); // not without being asked
+
+    // The listener says yes: the scan rewrites it from the phone's song.
+    locs.setWriteTags(id, true);
+    await settle(id);
+    expect(TinyTag.get(p).genre, isNull);
+    expect(at()['stale'], 0);
+    expect(
+      ((at()['scan'] as Map)['result'] as Map)['tags'],
+      containsPair('written', 1),
+    );
+
+    // The phone renames the song: the copy follows on its own.
+    var told = 0;
+    phoneHas(
+      [('s1', 'Hyperballad (Live)', 'Post')],
+      rev: 'r2',
+      songRev: 2,
+      onSongs: () {
+        told++;
+        locs.projectSoon(after: Duration.zero);
+      },
+    );
+    expect(told, 1);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await settle(id);
+    expect(TinyTag.get(p).title, 'Hyperballad (Live)');
+    expect(locs.reviews(), isEmpty);
+    expect(() => locs.setWriteTags(1, true), throwsArgumentError); // the phone
   });
 }

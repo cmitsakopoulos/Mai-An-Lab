@@ -36,7 +36,8 @@ class MacLocations {
   String get _dbPath => '${_home.root.path}/catalogue.db';
 
   /// Every location with its counts; the Mac's own ones say whether their
-  /// folder is there now.
+  /// folder is there now, whether their files take the songs' tags, and
+  /// how many are waiting for that.
   Map<String, Object?> list() {
     final db = _cat.db;
     final counts = {
@@ -45,6 +46,14 @@ class MacLocations {
         'COUNT(DISTINCT song_id) AS songs FROM files GROUP BY location_id',
       ))
         r['id'] as int: r,
+    };
+    final stale = {
+      for (final r in db.select(
+        'SELECT f.location_id AS id, COUNT(*) AS n FROM files f '
+        'JOIN songs s ON s.id = f.song_id '
+        'WHERE ${Catalogue.staleWhere} GROUP BY f.location_id',
+      ))
+        r['id'] as int: r['n'] as int,
     };
     return {
       'fingerprints': fpcalc != null,
@@ -68,6 +77,8 @@ class MacLocations {
                 : l['root'] != null && Directory('${l['root']}').existsSync(),
             'files': counts[l['id']]?['files'] ?? 0,
             'songs': counts[l['id']]?['songs'] ?? 0,
+            'write_tags': l['write_tags'] == 1,
+            'stale': stale[l['id']] ?? 0,
             'last_seen': l['last_seen'],
             'scan': ?scans[l['id']],
           },
@@ -78,7 +89,11 @@ class MacLocations {
   /// Adds the folder at [path] (a drive when it's under `/Volumes`) and
   /// starts scanning it. Throws [ArgumentError] when it isn't a folder or
   /// overlaps one already added.
-  int add(String path) {
+  ///
+  /// Its files take the songs' tags only with [writeTags]: someone's music
+  /// folder is never rewritten without them saying so (**[added
+  /// overnight]**, 2.7).
+  int add(String path, {bool writeTags = false}) {
     var root = Directory(path).absolute.path;
     if (root.length > 1 && root.endsWith('/')) {
       root = root.substring(0, root.length - 1);
@@ -105,9 +120,45 @@ class MacLocations {
       name: root.split('/').lastWhere((s) => s.isNotEmpty, orElse: () => root),
       root: root,
       volume: drive ? volumeUuid(root) : null,
+      writeTags: writeTags,
     );
     unawaited(scan(id));
     return id;
+  }
+
+  /// Whether location [id]'s files take their songs' tags. Turning it on
+  /// rewrites the stale ones now (a scan, then the rewrite).
+  void setWriteTags(int id, bool on) {
+    final l = _location(id);
+    if (l['kind'] == 'phone') {
+      throw ArgumentError('The phone writes its own files');
+    }
+    _cat.setWriteTags(id, on);
+    onChange?.call();
+    if (on) unawaited(scan(id));
+  }
+
+  Timer? _soon;
+
+  /// Songs changed (the phone edited some): in a few seconds, each Mac
+  /// location that takes tags and has stale files is rescanned and
+  /// rewritten. Bursts of changes make one pass.
+  void projectSoon({Duration after = const Duration(seconds: 3)}) {
+    _soon?.cancel();
+    _soon = Timer(after, () {
+      final stale = {
+        for (final r in _cat.db.select(
+          'SELECT DISTINCT f.location_id AS id FROM files f '
+          'JOIN songs s ON s.id = f.song_id JOIN locations l ON l.id = f.location_id '
+          "WHERE ${Catalogue.staleWhere} AND l.write_tags = 1 "
+          "AND l.kind <> 'phone'",
+        ))
+          r['id'] as int,
+      };
+      for (final id in stale) {
+        if (!scanning(id)) unawaited(scan(id));
+      }
+    });
   }
 
   /// Takes the location out of the library: its files leave the catalogue
@@ -311,7 +362,9 @@ class MacLocations {
 
 /// The scan, in its own isolate with its own connection: `[dbPath,
 /// locationId, fpcalc?, cancelFlag, port]`. Sends `[done, total]` as it
-/// goes, then `{result}` or `{error}`.
+/// goes, then `{result}` or `{error}`. After a full scan, stale files are
+/// rewritten from their songs when the location takes tags (2.7); the
+/// result's `tags` says how that went.
 void _scanEntry(List<Object?> a) {
   final send = a[4] as SendPort;
   try {
@@ -330,7 +383,23 @@ void _scanEntry(List<Object?> a) {
           if (done % 25 == 0 || done == total) send.send([done, total]);
         },
       );
-      send.send({'result': r.toJson()});
+      final out = r.toJson();
+      final cancelled = flag.existsSync();
+      if (!r.offline && !cancelled) {
+        final root =
+            db.select('SELECT root FROM locations WHERE id = ?', [
+                  a[1],
+                ]).first['root']
+                as String;
+        final p = projectStale(
+          Catalogue(db),
+          a[1] as int,
+          fullPath: (rel) => pathAt(root, rel),
+          cancelled: () => flag.existsSync(),
+        );
+        if (!p.disabled) out['tags'] = p.toJson();
+      }
+      send.send({'result': out});
     } finally {
       db.close();
     }
