@@ -201,6 +201,19 @@ class UiServer {
                   );
             if (f == null) return _send(req, 404, 'text/plain', 'Not found');
             return MacPlayback.serve(req, f);
+          case '/api/song':
+            final d = server.songPage.describe(
+              req.uri.queryParameters['ref'] ?? '',
+            );
+            if (d == null) {
+              return _send(
+                req,
+                404,
+                'application/json',
+                '{"error":"No such song"}',
+              );
+            }
+            return _send(req, 200, 'application/json', jsonEncode(d));
           case '/api/play/sound':
             // What Dynamism reads for a song (2.9c): analysed here once,
             // as the phone does, and kept with the other features.
@@ -610,6 +623,31 @@ class UiServer {
             ),
           ),
         );
+      case '/api/song/edit':
+      case '/api/song/undo':
+        final b = await _body(req);
+        final id = b['id'];
+        if (id is! int) return _bad(req, 'Which song?');
+        try {
+          final Map<String, Object?> out;
+          if (path == '/api/song/edit') {
+            final ch = b['changes'];
+            if (ch is! Map) return _bad(req, 'What changed?');
+            out = {'rev': server.songPage.edit(id, ch.cast<String, Object?>())};
+          } else {
+            final rev = b['rev'];
+            if (rev is! int) return _bad(req, 'Which change?');
+            final r = server.songPage.undo(id, rev);
+            out = {'rev': r.rev, 'skipped': r.skipped};
+          }
+          // The files follow (only where tags are written).
+          server.locations.projectSoon(after: const Duration(seconds: 1));
+          return _send(req, 200, 'application/json', jsonEncode(out));
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}: ${e.invalidValue}');
+        } on StateError catch (e) {
+          return _bad(req, e.message);
+        }
       case '/api/play/played':
         final b = await _body(req);
         final ref = b['ref'], secs = b['seconds'], dur = b['dur'];

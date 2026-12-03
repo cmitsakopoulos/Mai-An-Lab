@@ -21,6 +21,7 @@ import 'ui/page_updates.dart';
 import 'ui/player.dart';
 import 'ui/punch_worklet.dart';
 import 'ui/rpc.dart';
+import 'ui/song_sheet.dart';
 import 'ui/state.dart';
 
 /// Native ES modules for the Mac Companion control page (no JS build step).
@@ -35,6 +36,7 @@ const Map<String, String> uiModules = {
   '/js/library_files.js': uiLibraryFilesJs,
   '/js/player.js': uiPlayerJs,
   '/js/macplayer.js': uiMacPlayerJs,
+  '/js/song.js': uiSongSheetJs,
   '/js/punch-worklet.js': uiPunchWorkletJs,
   '/js/pages/home.js': uiPageHomeJs,
   '/js/pages/devices.js': uiPageDevicesJs,

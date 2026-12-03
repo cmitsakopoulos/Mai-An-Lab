@@ -8,6 +8,7 @@ import {
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
+import {openSong} from '/js/song.js';
 
 const LB = {
   view: 'tracks', q: '', sort: 'added', desc: true, artist: null, album: null, genre: null, where: null, days: 30,
@@ -303,6 +304,7 @@ function rowMenu(b, i) {
   return [
     many ? {label: 'Play the selection', icon: 'play', disabled: !app.canDo('play_paths'), run: () => app.playPaths(paths, 0, what)} : app.playFromItem(null, i),
     ...app.queueItems(paths, null),
+    many ? null : {label: 'Song details…', icon: 'info', run: () => openSong(t.p)},
     {label: 'Add to playlist…', icon: 'addpl', disabled: !!off, title: off, run: () => app.addToPlaylist(b, onPhone, what)},
     {label: 'New playlist from ' + (many ? 'these' : 'this') + '…', icon: 'plus', disabled: !!off, title: off, run: () => app.newPlaylistPop(b, onPhone)},
     {label: many ? 'Edit tags for ' + nTracks(onPhone.length) + '…' : 'Edit tags…', icon: 'file', disabled: !!off || !rpcCan(app.S, 'meta.apply'), title: off, run: () => app.openTrackTagEditor(onPhone)},

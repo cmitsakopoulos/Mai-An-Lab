@@ -601,6 +601,14 @@ button.pill .clr svg{width:12px;height:12px}
 .sheet-head{display:flex;align-items:flex-start;gap:12px;padding:18px 20px;border-bottom:1px solid var(--line)}
 .sheet-head h2{margin:0;font-size:16px}
 .sheet-body{flex:1;overflow:auto;padding:18px 20px}
+.song-head{display:flex;gap:14px;align-items:center;margin-bottom:6px}
+.song-sec{margin-top:18px} .song-sec-h{display:flex;align-items:baseline;gap:8px;margin-bottom:8px} .song-sec-h h3{font-size:13px;margin:0}
+.song-dl{display:grid;grid-template-columns:120px 1fr;gap:6px 12px;margin:0;font-size:13px} .song-dl dt{color:var(--mute)} .song-dl dd{margin:0;overflow-wrap:anywhere}
+.song-dl dd.lyrics{white-space:pre-wrap;max-height:160px;overflow:auto;font-size:12px} .song-dl.edit dt{align-self:center} .song-dl.edit input{width:100%}
+.song-file{padding:8px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:6px;display:grid;gap:2px} .song-file.off{opacity:.55;border-style:dashed}
+.song-file svg{width:13px;height:13px}
+.song-rev{padding:8px 0;border-top:1px solid var(--line)} .song-rev:first-of-type{border-top:0}
+.song-plays{margin-top:6px;display:grid;gap:2px}
 .sheet-foot{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:1px solid var(--line)}
 .sheet-foot[hidden]{display:none}
 .mf-root{display:flex;flex-direction:column;gap:16px}
