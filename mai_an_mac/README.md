@@ -151,6 +151,15 @@ runs. Music files aren't copied. A backup holds the pairing key, so keep the
 folder private. Restore… checks the backup and puts it back the next time
 Mai An starts; the databases it replaces are kept in `state_backups/`.
 
+## Looking songs up
+
+A song's page links out to MusicBrainz, Discogs and a lyrics search, and
+can fetch its facts from MusicBrainz (recording id, ISRC, year, album,
+track, genre) and its lyrics from LRCLIB. You tick what to use: a song this
+Mac holds takes it as an edit you can undo; a song the phone holds gets it
+as a suggestion in To review. Only the song's title, artist, album and
+length are sent, and only when you ask.
+
 ## Building it
 
 ```sh

@@ -29,6 +29,7 @@ import 'builder.dart';
 import 'updates.dart';
 import 'usb_link.dart';
 import 'backup.dart';
+import 'lookup.dart';
 import 'mcp.dart';
 
 const appVersion = '3.3.0';
@@ -525,6 +526,9 @@ class CompanionServer {
 
   /// Other apps (4.1, step 3.1): the MCP server and its key.
   late final McpKey mcpKey = McpKey(home.mcpKeyFile);
+
+  /// Song facts from MusicBrainz and lyrics from LRCLIB (4.1, step 3.3).
+  late final Lookups lookups = Lookups(home.catalogue, version: appVersion);
   late final McpEndpoint mcp = McpEndpoint(
     McpTools(
       cat: home.catalogue,

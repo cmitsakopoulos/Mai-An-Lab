@@ -237,14 +237,17 @@ function propRow(p) {
   if (why) { accept.disabled = true; accept.title = why; }
   // A tool's suggestion (4.1, MCP) names the tool; a file's, the file.
   const tool = !p.file && String(p.source || '').startsWith('mcp:') ? p.source.slice(4) : null;
+  const looked = !p.file ? {musicbrainz: 'MusicBrainz', lrclib: 'LRCLIB'}[p.source] : null;
   const from = p.file ? where(p.file) + ' · ' + p.file.path : tool ? null : p.source;
+  // Lyrics are long: their first line stands in.
+  const short = v => { const t = String(v), l = t.split('\n'); return l.length > 1 ? l[0] + ' …' : t; };
   return el('div', {class: 'item inbox'},
     el('div', {class: 't'},
       el('b', {}, songLine(p.song), p.onPhone ? badge('On the phone', 'dev') : null),
       el('small', {}, (FIELD[p.field] || p.field) + ': ',
-        el('s', {}, p.current == null || p.current === '' ? 'none' : String(p.current)), ' → ',
-        el('b', {class: 'inline'}, String(p.value))),
-      el('small', {class: 'x'}, (tool ? 'Suggested by ' + tool + ' (Other apps)' : 'From ' + from) + (owned ? ' · the phone holds this song' : '')),
+        el('s', {}, p.current == null || p.current === '' ? 'none' : short(p.current)), ' → ',
+        el('b', {class: 'inline'}, short(p.value))),
+      el('small', {class: 'x'}, (tool ? 'Suggested by ' + tool + ' (Other apps)' : looked ? 'Found on ' + looked : 'From ' + from) + (owned ? ' · the phone holds this song' : '')),
       why ? el('small', {class: 'x'}, why) : null),
     el('div', {class: 'end'}, accept,
       btn('Keep the library\'s', () => settle(p, false, viaEditor), 'ghost')));

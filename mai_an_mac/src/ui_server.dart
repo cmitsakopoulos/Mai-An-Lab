@@ -8,6 +8,7 @@ import 'package:sqlite3/sqlite3.dart' show SqliteException;
 import 'home.dart';
 import 'library_link.dart';
 import 'library_where.dart';
+import 'lookup.dart';
 import 'mac.dart';
 import 'multipart.dart';
 import 'playback.dart';
@@ -800,6 +801,47 @@ class UiServer {
         if (b['on'] is! bool) return _bad(req, 'On or off?');
         server.mcpKey.set(b['on'] as bool);
         return _send(req, 200, 'application/json', jsonEncode(_mcpInfo()));
+      case '/api/lookup/musicbrainz':
+      case '/api/lookup/lyrics':
+        final b = await _body(req);
+        final id = b['id'];
+        if (id is! int) return _bad(req, 'Which song?');
+        final mb = path.endsWith('musicbrainz');
+        final who = mb ? 'MusicBrainz' : 'LRCLIB';
+        try {
+          final out = mb
+              ? await server.lookups.musicbrainz(id)
+              : await server.lookups.lyrics(id);
+          return _send(req, 200, 'application/json', jsonEncode(out));
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        } on LookupError catch (e) {
+          return _bad(req, '$who is $e');
+        } on SocketException {
+          return _bad(req, 'Couldn\'t reach $who: is this Mac online?');
+        } on TimeoutException {
+          return _bad(req, '$who didn\'t answer in time.');
+        } on HandshakeException {
+          return _bad(req, 'Couldn\'t reach $who securely.');
+        } on FormatException {
+          return _bad(req, '$who sent something unexpected.');
+        }
+      case '/api/lookup/use':
+        final b = await _body(req);
+        final id = b['id'], ch = b['changes'], src = b['source'];
+        if (id is! int || ch is! Map || src is! String) {
+          return _bad(req, 'Which song, and what to use?');
+        }
+        try {
+          final out = server.lookups.use(id, ch.cast<String, Object?>(), src);
+          // A change here reaches the files, and the page.
+          server.locations.changed();
+          return _send(req, 200, 'application/json', jsonEncode(out));
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        } on StateError catch (e) {
+          return _bad(req, e.message);
+        }
       case '/api/song/edit':
       case '/api/song/undo':
         final b = await _body(req);
