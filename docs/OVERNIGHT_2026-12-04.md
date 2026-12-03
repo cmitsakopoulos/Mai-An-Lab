@@ -52,11 +52,13 @@ Companion UI (demo at `dart run tool/demo.dart 8977`, shots via tool/shot.js):
   phone LiveLink backoff resets only on hello, Mac fails calls of a
   replaced socket (F5). Tests: sync_manager_test +1, live_test +1.
 
+- f4c119c Stage 2: U2 device-card stats are the links (div role=button;
+  `.link` class name is taken by a step connector, used `.goes`), U5
+  CORE_SVCS shared by sidebar + Mac card, U4 "Read from <phone>". Mac 193.
+  User asked to skip the timer for stage 2 ("Move to Stage 2 immediately").
+
 ## Next (in order)
 
-- Stage 2 Companion de-dup: U2 device-card footer buttons → clickable
-  stats; U5 sidebar "N off" vs card "N of 4" disagree (count the same 4
-  core services: phone, beacon, usb, offload); U4 "rev N" jargon.
 - Stage 3: U3 move "To review" (data-block=inbox, page_library_files.dart
   drawInbox) from Settings into Library as a tab; renderLibraryFiles is only
   called from renderSettings today.
