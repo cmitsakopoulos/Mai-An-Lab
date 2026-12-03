@@ -1348,12 +1348,38 @@ class LibraryLink {
     }
     final months = added.keys.toList()..sort();
 
+    // The window before this one, for "vs the 30 days before".
+    Map<String, int>? prev;
+    if (days > 0) {
+      final from =
+          now.subtract(Duration(days: days * 2)).millisecondsSinceEpoch / 1000;
+      var ps = 0, pl = 0;
+      for (final r in _store.db.select(
+        'SELECT path, event, seconds FROM plays WHERE at >= ? AND at < ?',
+        [from, since],
+      )) {
+        final listen = '${r['event']}' == kListen;
+        if (listen) pl++;
+        final raw = r['seconds'];
+        ps += raw is num
+            ? raw.round()
+            : listen
+            ? ((catalogue[r['path']]?['d'] as int?) ?? 0)
+            : 0;
+      }
+      prev = {'seconds': ps, 'listens': pl};
+    }
+
     return {
       'days': days,
       'seconds': seconds,
       'listens': listens,
       'skips': skips,
       'plays': rows.length,
+      'tracksPlayed': tracks.length,
+      'artistsPlayed': artists.length,
+      'first': rows.isEmpty ? null : rows.first['at'],
+      'prev': prev,
       'perDay': [
         for (final e
             in (perDay.entries.toList()

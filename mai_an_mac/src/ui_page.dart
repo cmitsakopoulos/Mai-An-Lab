@@ -33,7 +33,8 @@ const uiHtml = r'''<!doctype html>
       <a href="#jarvis" data-page="jarvis" title="Jarvis (6 or g j)" aria-label="Jarvis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M5 19h4M17 17l1 2.5L20.5 20.5 18 21.5 17 24"/></svg><span class="l">Jarvis</span><span class="count" id="cJarvis"></span></a>
       <div class="nav-group">Shape</div>
       <a href="#audio" data-page="audio" title="Sound (7 or g a)" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Sound</span><span class="count" id="cAudio"></span></a>
-      <a href="#metadata" data-page="metadata" title="Metadata (8 or g m)" aria-label="Metadata"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg><span class="l">Metadata</span><span class="count" id="cMetadata"></span></a><!--listening-->
+      <a href="#metadata" data-page="metadata" title="Metadata (8 or g m)" aria-label="Metadata"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg><span class="l">Metadata</span><span class="count" id="cMetadata"></span></a>
+      <a href="#listening" data-page="listening" title="Listening (g y)" aria-label="Listening"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V11M9.3 20V5M14.6 20v-7M20 20V8"/></svg><span class="l">Listening</span><span class="count" id="cListening"></span></a>
       <div class="nav-group">Devices</div>
       <a href="#devices" data-page="devices" title="Devices (9 or g d)" aria-label="Devices"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/></svg><span class="l">Devices</span><span class="count" id="cDevices"></span></a>
       <a href="#transfers" data-page="transfers" title="Transfers (0 or g t)" aria-label="Transfers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M3 8l4-4 4 4"/><path d="M17 20V4M13 16l4 4 4-4"/></svg><span class="l">Transfers</span><span class="count" id="cTransfers"></span></a>
@@ -239,6 +240,15 @@ const uiHtml = r'''<!doctype html>
       <div class="right" id="metaHeadRight"></div>
     </div>
     <div id="metaBody"></div>
+  </section>
+
+  <!-- ── Listening ── -->
+  <section class="page" data-page="listening" hidden>
+    <div class="page-head">
+      <div><h1>Listening</h1><p id="lsSub">What you’ve played on your phone.</p></div>
+      <div class="right" id="lsRange"></div>
+    </div>
+    <div id="lsBody"></div>
   </section>
 
   <!-- ── Playlists ── -->

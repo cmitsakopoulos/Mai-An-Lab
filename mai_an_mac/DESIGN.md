@@ -77,7 +77,8 @@ Playlists, Stations, Jarvis), **Shape** (Sound, Metadata, Listening),
 **Devices** (Devices, Transfers). Settings is pinned at the bottom.
 
 - Number keys follow the sidebar order: 1 to 0, then `,` for Settings.
-  `g` plus a letter jumps too (`g d` Devices, `g u` Updates).
+  Listening came later and has only `g y`, so Devices and Transfers keep 9
+  and 0. `g` plus a letter jumps too (`g d` Devices, `g u` Updates).
 - Old addresses keep working through aliases (`#phone`, `#updates`,
   `#reports`, `#overview`).
 - A sidebar count is a number for things waiting, `!` (red) for a problem,
@@ -97,6 +98,19 @@ when there is something; Home never shows warnings itself. Shelves are
 horizontal rows of 148 px tiles with a play button over the cover on hover;
 a shelf with nothing in it is hidden, not shown empty. Before any phone has
 paired, the pairing card is the first thing on the page.
+
+## Listening
+
+Built from the Mac's copy of the phone's plays (`GET /api/library/stats`),
+so it works while the phone is away. A range switch (7, 30, 90 days, all
+time) sits where a page's primary action goes. Order: four summary tiles
+(time, played through, played-through share, different tracks; time and
+listens compare with the period before), time listened per day, week or
+month, most played (artists, albums, tracks, genres; a click filters the
+Library, double-click on a track plays), when you listen (hour, weekday),
+and the library's make-up. Charts are one series in the accent colour:
+bars with rounded tops, a hairline baseline, the largest value as the only
+axis label, and a tooltip on hover or focus (`.chart-tip`).
 
 ## Settings
 

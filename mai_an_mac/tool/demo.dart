@@ -155,7 +155,15 @@ Future<void> main(List<String> args) async {
         ][i % 4],
         'al': ['Mezzanine', 'Geogaddi', 'Drukqs', 'Migration'][i % 4],
         'd': 180 + i * 7,
-        'f': i % 5 == 0 ? 'mp3' : 'flac',
+        'f': i % 5 == 0 ? 'mp3' : (i % 9 == 4 ? 'm4a' : 'flac'),
+        'br': i % 5 == 0 ? 320 : (i % 9 == 4 ? 256 : (i % 7 == 3 ? 2304 : 950)),
+        'g': [
+          'Trip hop',
+          'Electronic; Ambient',
+          'IDM; Electronic',
+          'Downtempo',
+        ][i % 4],
+        'ad': now ~/ 1000 - (i * 37 % 60) * 86400 * 9,
       },
   ];
   await call('POST', '/api/v1/library/snapshot', {
@@ -183,14 +191,20 @@ Future<void> main(List<String> args) async {
       {'id': 4, 'name': 'Focus', 'color': '#40C8E0', 'paths': <String>[]},
     ],
     'tracks': cat,
+    // Four months of plays, more in the evenings, a few skipped, so
+    // Listening has something to draw.
     'plays': [
-      for (var i = 0; i < 40; i++)
+      for (var i = 0; i < 400; i++)
         {
           'id': i + 1,
-          'p': cat[(i * 7) % 23]['p'],
-          'at': now ~/ 1000 - i * 2700,
+          'p': cat[(i * i * 7 + i) % 37]['p'],
+          'at':
+              now ~/ 1000 -
+              (i * 0.3).floor() * 86400 -
+              [3600, 7200, 10800, 30000, 50000, 5400][i % 6] -
+              (i * 613) % 1800,
           'e': i % 6 == 2 ? 'skipped' : 'completed',
-          's': 120,
+          if (i % 6 == 2) 's': 25,
         },
     ],
   });
@@ -405,7 +419,10 @@ Future<void> _livePhone(
     final f = jsonDecode(d as String) as Map;
     if (f['t'] == 'call') {
       // A beat of latency, as over Wi-Fi, so loading states show.
-      Future.delayed(const Duration(milliseconds: 250), () => ws.add(rpc.frame(f)));
+      Future.delayed(
+        const Duration(milliseconds: 250),
+        () => ws.add(rpc.frame(f)),
+      );
       return;
     }
     if (f['t'] != 'cmd') return;
@@ -539,7 +556,14 @@ Future<List<int>> _gradientJpeg(
     ..add(data);
   final src = File('$dir/$name.bmp')..writeAsBytesSync(bmp.takeBytes());
   final jpg = '$dir/$name.jpg';
-  await Process.run('/usr/bin/sips', ['-s', 'format', 'jpeg', src.path, '--out', jpg]);
+  await Process.run('/usr/bin/sips', [
+    '-s',
+    'format',
+    'jpeg',
+    src.path,
+    '--out',
+    jpg,
+  ]);
   return File(jpg).readAsBytesSync();
 }
 

@@ -17,13 +17,38 @@ void main() {
     lib.ingest({
       'rev': 'r1',
       'tracks': [
-        {'p': '/m/a.flac', 't': 'Alpha', 'a': 'Ana', 'al': 'One', 'd': 200, 'f': 'flac', 'g': 'Jazz; Soul', 'br': 900, 'ad': now - 86400},
-        {'p': '/m/b.mp3', 't': 'Beta', 'a': 'Ben', 'al': 'Two', 'd': 100, 'f': 'mp3', 'br': 320, 'ad': now - 86400 * 40},
+        {
+          'p': '/m/a.flac',
+          't': 'Alpha',
+          'a': 'Ana',
+          'al': 'One',
+          'd': 200,
+          'f': 'flac',
+          'g': 'Jazz; Soul',
+          'br': 900,
+          'ad': now - 86400,
+        },
+        {
+          'p': '/m/b.mp3',
+          't': 'Beta',
+          'a': 'Ben',
+          'al': 'Two',
+          'd': 100,
+          'f': 'mp3',
+          'br': 320,
+          'ad': now - 86400 * 40,
+        },
       ],
       'playlists': [],
       'plays': [
         {'id': 1, 'p': '/m/a.flac', 'at': now - 3600, 'e': 'completed'},
-        {'id': 2, 'p': '/m/a.flac', 'at': now - 7200, 'e': 'completed', 's': 150},
+        {
+          'id': 2,
+          'p': '/m/a.flac',
+          'at': now - 7200,
+          'e': 'completed',
+          's': 150,
+        },
         {'id': 3, 'p': '/m/b.mp3', 'at': now - 600, 'e': 'skipped', 's': 20},
         {'id': 4, 'p': '/m/b.mp3', 'at': now - 86400 * 20, 'e': 'completed'},
       ],
@@ -45,6 +70,17 @@ void main() {
     expect(genres, containsAll(['Jazz', 'Soul']));
     expect((s['topAlbums'] as List).first, containsPair('p', '/m/a.flac'));
     expect((s['hours'] as List).fold<int>(0, (a, b) => a + (b as int)), 2);
+    expect(s['tracksPlayed'], 2);
+    expect(s['artistsPlayed'], 2);
+  });
+
+  test('the period before, for comparison', () {
+    // 30 days: the 20-day-old play is in; nothing in the 30 before.
+    expect(lib.stats(days: 30)['prev'], {'seconds': 0, 'listens': 0});
+    // 14 days: the 20-day-old completed play (100 s, its length) is before.
+    expect(lib.stats(days: 14)['prev'], {'seconds': 100, 'listens': 1});
+    expect(lib.stats(days: 0)['prev'], isNull);
+    expect(lib.stats(days: 0)['first'], now - 86400 * 20);
   });
 
   test('all time, and the library make-up', () {

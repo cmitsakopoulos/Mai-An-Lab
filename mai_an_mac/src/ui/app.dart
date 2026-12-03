@@ -12,6 +12,7 @@ import {renderDevices, renderReportsSeen, initDevices, updateState} from '/js/pa
 import {initPhone} from '/js/pages/phone.js';
 import {renderLibrary, setFilter, paintNowRow, libPlayFrom, initLibrary} from '/js/pages/library.js';
 import {renderMetadata, openTrackTagEditor, initMetadata} from '/js/pages/metadata.js';
+import {renderListening, initListening} from '/js/pages/listening.js';
 import {renderPlaylists, addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
 import {renderStations, seedStation, initStations} from '/js/pages/stations.js';
 import {renderAssistant, leaveAssistant, initAssistant} from '/js/pages/assistant.js';
@@ -35,21 +36,28 @@ const PAGES = {
   jarvis: renderAssistant,
   audio: renderAudio,
   metadata: renderMetadata,
+  listening: renderListening,
   devices: renderDevices,
   transfers: renderTransfers,
   settings: renderSettings,
 };
 
-const PAGE_KEYS = '1234567890,';
+// Number keys, in sidebar order. Listening (3.3) came after the keys were
+// learned, so it has only its chord (g y) rather than shifting Devices and
+// Transfers off 9 and 0.
+const PAGE_KEYS = {
+  1: 'home', 2: 'library', 3: 'search', 4: 'playlists', 5: 'stations', 6: 'jarvis',
+  7: 'audio', 8: 'metadata', 9: 'devices', 0: 'transfers', ',': 'settings',
+};
 const G_CHORDS = {
   h: 'home', l: 'library', s: 'search', p: 'playlists', w: 'stations', j: 'jarvis',
-  a: 'audio', m: 'metadata', d: 'devices', f: 'devices', u: 'devices/updates', t: 'transfers', ',': 'settings',
+  a: 'audio', m: 'metadata', y: 'listening', d: 'devices', f: 'devices', u: 'devices/updates', t: 'transfers', ',': 'settings',
 };
 
 // Old and friendly names: '#updates' still lands on its section.
 const ALIAS = {
   music: 'transfers', overview: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', tags: 'metadata',
-  soulseek: 'search', walk: 'stations', assistant: 'jarvis', ai: 'jarvis',
+  stats: 'listening', soulseek: 'search', walk: 'stations', assistant: 'jarvis', ai: 'jarvis',
   phone: 'devices/health', health: 'devices/health', updates: 'devices/updates', app: 'devices/updates',
   reports: 'devices/reports',
 };
@@ -157,6 +165,7 @@ initPhone();
 initLibrary();
 initSearch();
 initMetadata();
+initListening();
 initPlaylists();
 initStations();
 initAssistant();
@@ -186,8 +195,8 @@ window.addEventListener('keydown', e => {
     const active = document.querySelector('section.page:not([hidden]) input[type=search]');
     if (active) { e.preventDefault(); active.focus(); active.select(); return; }
   }
-  const i = PAGE_KEYS.indexOf(e.key);
-  if (i >= 0 && i < Object.keys(PAGES).length) showPage(Object.keys(PAGES)[i]);
+  const k = PAGE_KEYS[e.key];
+  if (k) showPage(k);
 });
 $('who').addEventListener('click', () => go('devices'));
 $('quit').addEventListener('click', async () => {
