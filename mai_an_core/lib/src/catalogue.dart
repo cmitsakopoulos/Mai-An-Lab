@@ -123,6 +123,7 @@ class Catalogue {
         duration    REAL,
         fingerprint TEXT,
         written_rev INTEGER NOT NULL DEFAULT 0,
+        origin      TEXT,                 -- '3x': imported, tags not yet read
         added       REAL NOT NULL,
         UNIQUE (location_id, path)
       )''');
@@ -287,8 +288,13 @@ class Catalogue {
     return r.isEmpty ? null : r.first['id'] as int;
   }
 
-  int _insertSong(Map<String, Object?> meta, double? duration, {String? uid}) {
-    final t = now();
+  int _insertSong(
+    Map<String, Object?> meta,
+    double? duration, {
+    String? uid,
+    double? created,
+  }) {
+    final t = created ?? now();
     final cols = <String>[], vals = <Object?>[];
     for (final f in songFields) {
       final v = _clean(f, meta[f]);
@@ -439,23 +445,28 @@ class Catalogue {
   // ── Files ──
 
   /// Records a file seen at [locationId] with its [tags] (song fields) and
-  /// technical facts, matching it to a song. [written] says the file's tags
-  /// were just written from its song (a download tagged by us, a rewrite).
+  /// technical facts, matching it to a song. [added] is when it joined the
+  /// library (default now). [origin] `3x` marks a file imported from a 3.x
+  /// library, whose tags were guessed from the old tables
+  /// ([importPhoneLibrary]).
   ///
   /// Returns what happened: `new-song`, `matched`, `review` (new song, but
   /// maybe the same as another), `known` (same file, no change),
-  /// `proposed` (the tags differ from the song: proposals made), `stale`.
+  /// `proposed` (the tags differ from the song: proposals made), `stale`,
+  /// `absorbed` (an imported file read for the first time).
   ({int fileId, int songId, String outcome}) addFile(
     int locationId,
     String path, {
     Map<String, Object?> tags = const {},
     FileFacts facts = const FileFacts(),
     String source = 'file-tags',
+    double? added,
+    String? origin,
   }) {
     return _tx(() {
       final t = now();
       final existing = db.select(
-        'SELECT f.id, f.song_id, f.written_rev, s.meta_rev FROM files f '
+        'SELECT f.id, f.song_id, f.written_rev, f.origin, s.meta_rev FROM files f '
         'JOIN songs s ON s.id = f.song_id WHERE f.location_id = ? AND f.path = ?',
         [locationId, path],
       );
@@ -463,6 +474,10 @@ class Catalogue {
         final e = existing.first;
         final fileId = e['id'] as int, songId = e['song_id'] as int;
         _updateFacts(fileId, facts);
+        if (e['origin'] == '3x' && origin == null) {
+          _absorb(songId, fileId, tags);
+          return (fileId: fileId, songId: songId, outcome: 'absorbed');
+        }
         // A stale file shows old tags on purpose: it's waiting to be
         // rewritten, so its tags say nothing new.
         if ((e['written_rev'] as int) < (e['meta_rev'] as int)) {
@@ -483,13 +498,13 @@ class Catalogue {
         songId = m.sure!;
         outcome = 'matched';
       } else {
-        songId = _insertSong(tags, facts.duration);
+        songId = _insertSong(tags, facts.duration, created: added);
         outcome = 'new-song';
       }
       db.execute(
         'INSERT INTO files (song_id, location_id, path, codec, bitrate, sample_rate, '
-        'bit_depth, channels, size, mtime, duration, fingerprint, written_rev, added) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'bit_depth, channels, size, mtime, duration, fingerprint, written_rev, added, '
+        'origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           songId,
           locationId,
@@ -504,11 +519,11 @@ class Catalogue {
           facts.duration,
           facts.fingerprint,
           // A new song was made from these very tags: they're current.
-          outcome == 'new-song' ? 1 : 0, t,
+          outcome == 'new-song' ? 1 : 0, added ?? t, origin,
         ],
       );
       final fileId = db.lastInsertRowId;
-      if (outcome == 'matched') {
+      if (outcome == 'matched' && origin == null) {
         // The new copy's tags may say more, or something else: proposals,
         // and the file is stale until it's rewritten from the song.
         final n = _propose(songId, fileId, tags, source);
@@ -522,6 +537,36 @@ class Catalogue {
       }
       return (fileId: fileId, songId: songId, outcome: outcome);
     });
+  }
+
+  /// An imported file's real tags replace what the import guessed, field by
+  /// field, except fields the person has edited since (those have a
+  /// revision). Not an edit: no revision, no `meta_rev` change.
+  void _absorb(int songId, int fileId, Map<String, Object?> tags) {
+    final edited = {
+      for (final r in db.select(
+        'SELECT DISTINCT field FROM song_revisions WHERE song_id = ?',
+        [songId],
+      ))
+        r['field'] as String,
+    };
+    final s = song(songId)!;
+    final sets = <String, Object?>{};
+    for (final f in songFields) {
+      if (edited.contains(f) || !tags.containsKey(f)) continue;
+      final v = _clean(f, tags[f]);
+      if (v != null && '${s[f]}' != '$v') sets[f] = v;
+    }
+    if (sets.isNotEmpty) {
+      final artist = sets['artist'] ?? s['artist'];
+      final title = sets['title'] ?? s['title'];
+      db.execute(
+        'UPDATE songs SET ${[for (final k in sets.keys) '$k = ?'].join(', ')}, '
+        'match_key = ? WHERE id = ?',
+        [...sets.values, matchKey(_text(artist), _text(title)), songId],
+      );
+    }
+    db.execute('UPDATE files SET origin = NULL WHERE id = ?', [fileId]);
   }
 
   void _updateFacts(int fileId, FileFacts f) {
@@ -655,11 +700,14 @@ class Catalogue {
   }
 
   /// Files at [locationId] (or anywhere) whose tags are behind their song.
+  /// An imported file waits until it has been read once (its song holds
+  /// guesses until then, which must never be written into it).
   List<Map<String, Object?>> staleFiles({int? locationId, int limit = 500}) => [
     for (final r in db.select(
       'SELECT f.id, f.path, f.location_id, f.song_id, f.written_rev, s.meta_rev '
       'FROM files f JOIN songs s ON s.id = f.song_id '
-      'WHERE f.written_rev < s.meta_rev ${locationId == null ? '' : 'AND f.location_id = ?'} '
+      'WHERE f.written_rev < s.meta_rev AND f.origin IS NULL '
+      '${locationId == null ? '' : 'AND f.location_id = ?'} '
       'ORDER BY f.id LIMIT ?',
       [?locationId, limit],
     ))
@@ -669,7 +717,8 @@ class Catalogue {
   int staleCount({int? locationId}) =>
       db.select(
             'SELECT COUNT(*) AS n FROM files f JOIN songs s ON s.id = f.song_id '
-            'WHERE f.written_rev < s.meta_rev ${locationId == null ? '' : 'AND f.location_id = ?'}',
+            'WHERE f.written_rev < s.meta_rev AND f.origin IS NULL '
+            '${locationId == null ? '' : 'AND f.location_id = ?'}',
             [?locationId],
           ).first['n']
           as int;
