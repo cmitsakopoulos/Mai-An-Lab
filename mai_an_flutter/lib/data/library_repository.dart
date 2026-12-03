@@ -256,6 +256,13 @@ class LibraryRepository {
   Future<(int total, int missing)> featureCoverage() =>
       _db.run(_featureCoverageJob);
 
+  /// Whether [path] is one of the library's tracks.
+  Future<bool> hasTrack(String path) => _db.run(
+    (db) => db.select('SELECT 1 FROM tracks WHERE path = ? LIMIT 1', [
+      path,
+    ]).isNotEmpty,
+  );
+
   Future<bool> hasCurrentFeatures(String path) =>
       _db.run(_hasFeaturesJob(path));
 

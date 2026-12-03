@@ -1,3 +1,4 @@
+import 'dart:async';
 // Playing songs on this Mac (Library 4.0 step 2.9): the best copy here,
 // a FLAC copy for formats the browser can't decode, byte ranges.
 import 'dart:io';
@@ -11,6 +12,7 @@ import '../src/home.dart';
 import '../src/library_link.dart';
 import '../src/locations.dart';
 import '../src/playback.dart';
+import '../src/rpc.dart';
 
 void main() {
   late Directory tmp;
@@ -155,6 +157,97 @@ void main() {
     expect(a.readAsBytesSync().take(4), 'fLaC'.codeUnits);
     final again = await pb.fileFor(id, asFlac: true);
     expect(again!.path, a.path);
+  });
+
+  test('a song only the phone holds is sent here, once', () async {
+    final asked = <Map<String, Object?>>[];
+    var answer = 'send';
+    late MacPlayback pb;
+    pb = MacPlayback(
+      home,
+      phoneLive: () => true,
+      askPhone: (m, p, t) async {
+        expect(m, 'play.send');
+        asked.add(p);
+        switch (answer) {
+          case 'ask':
+            if (p['confirmed'] != true) {
+              return const RpcResult.ok({
+                'needsConfirm': true,
+                'title': 'Stream from the phone?',
+                'message': 'About 30 MB, on mobile data.',
+              });
+            }
+          case 'fail':
+            scheduleMicrotask(
+              () => pb.receive(
+                p['token']! as String,
+                const Stream.empty(),
+                error: 'disk on fire',
+              ),
+            );
+            return const RpcResult.ok({'started': true});
+          case 'refuse':
+            return const RpcResult.err('not_found', 'Not in the library');
+        }
+        scheduleMicrotask(
+          () => pb.receive(
+            p['token']! as String,
+            Stream.fromIterable([
+              [1, 2, 3],
+              [4, 5],
+            ]),
+          ),
+        );
+        return const RpcResult.ok({'started': true, 'bytes': 5});
+      },
+    );
+    final r = pb.resolve(['/sdcard/Isobel.m4a'], {'aac'}).single;
+    expect(r['from'], 'phone');
+    expect(r['stream'], isTrue);
+    expect(r['url'], isNull);
+
+    final got = await pb.fromPhone('/sdcard/Isobel.m4a', can: {'aac'});
+    expect(got['url'], startsWith('/api/play/cached?k=phone-'));
+    final name = Uri.parse(got['url']! as String).queryParameters['k']!;
+    expect(pb.cached(name)!.readAsBytesSync(), [1, 2, 3, 4, 5]);
+    expect(pb.cached('../catalogue.db'), isNull);
+    expect(pb.cached('.hidden'), isNull);
+    // Now it's here: no second ask, and it resolves to the cache.
+    await pb.fromPhone('/sdcard/Isobel.m4a', can: {'aac'});
+    expect(asked, hasLength(1));
+    expect(
+      pb.resolve(['/sdcard/Isobel.m4a'], {'aac'}).single['url'],
+      got['url'],
+    );
+    // A token nobody waits on is turned away.
+    expect(await pb.receive('nope', Stream.value([1])), isFalse);
+
+    // A costly link asks first; the answer goes back with confirmed.
+    File('${pb.cacheDir.path}/$name').deleteSync();
+    answer = 'ask';
+    final q = await pb.fromPhone('/sdcard/Isobel.m4a');
+    expect(q['needsConfirm'], isTrue);
+    expect(q['message'], contains('mobile data'));
+    answer = 'send';
+    final y = await pb.fromPhone('/sdcard/Isobel.m4a', confirmed: true);
+    expect(y['url'], isNotNull);
+    expect(asked.last['confirmed'], isTrue);
+
+    File('${pb.cacheDir.path}/$name').deleteSync();
+    answer = 'fail';
+    expect((await pb.fromPhone('/sdcard/Isobel.m4a'))['error'], 'disk on fire');
+    answer = 'refuse';
+    expect(
+      (await pb.fromPhone('/sdcard/Isobel.m4a'))['error'],
+      'Not in the library',
+    );
+    // Without the phone it says so.
+    final away = MacPlayback(home, phoneName: () => 'Pixel');
+    expect(
+      away.resolve(['/sdcard/Hyperballad.m4a'], {'aac'}).single['why'],
+      contains('Pixel'),
+    );
   });
 
   test('byte ranges are honoured', () async {

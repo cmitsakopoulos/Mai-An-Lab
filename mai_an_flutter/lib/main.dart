@@ -66,6 +66,7 @@ import 'sync/state_bundles.dart';
 import 'sync/companion_library.dart';
 import 'sync/dsp_offload.dart';
 import 'sync/maintenance_rpc.dart';
+import 'sync/play_rpc.dart';
 import 'sync/dsp_rpc.dart';
 import 'sync/catalogue_rpc.dart';
 import 'sync/metadata_rpc.dart';
@@ -387,6 +388,21 @@ Future<void> main() async {
   RemoteCatalogueService(
     repository: () => library.repository,
     afterChange: () => unawaited(library.scan(quiet: true)),
+  ).registerRpc(sync.rpc);
+  // Songs only the phone holds, played on the Mac (4.0 step 2.9b).
+  RemotePlayService(
+    hasTrack: (p) async {
+      final r = library.repository;
+      return r != null && await r.hasTrack(p);
+    },
+    upload: () {
+      final c = sync.client;
+      return c == null || !sync.isConnected ? null : c.uploadForPlay;
+    },
+    cost: () async {
+      await sync.refreshLinkCost();
+      return (sync.linkCost, sync.heavy(automatic: false));
+    },
   ).registerRpc(sync.rpc);
   RemoteSearchService(
     searcher: searcher,

@@ -196,6 +196,12 @@ class UiServer {
                   );
             if (f == null) return _send(req, 404, 'text/plain', 'Not found');
             return MacPlayback.serve(req, f);
+          case '/api/play/cached':
+            final f = server.playback.cached(
+              req.uri.queryParameters['k'] ?? '',
+            );
+            if (f == null) return _send(req, 404, 'text/plain', 'Not found');
+            return MacPlayback.serve(req, f);
           case '/api/catalogue/proposals':
             return _send(
               req,
@@ -556,6 +562,25 @@ class UiServer {
           return _bad(req, '${e.message}');
         }
         return _ok(req);
+      case '/api/play/phone':
+        final b = await _body(req);
+        final path = b['path'];
+        if (path is! String || path.isEmpty) return _bad(req, 'Which song?');
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode(
+            await server.playback.fromPhone(
+              path,
+              can: {
+                for (final c in (b['can'] as List?) ?? const [])
+                  if (c is String) c,
+              },
+              confirmed: b['confirmed'] == true,
+            ),
+          ),
+        );
       case '/api/play/played':
         final b = await _body(req);
         final ref = b['ref'], secs = b['seconds'], dur = b['dur'];

@@ -5,6 +5,8 @@ import 'package:mai_an_core/catalogue.dart';
 
 import 'ffmpeg.dart';
 import 'home.dart';
+import 'rpc.dart';
+import 'transfers.dart' show pathDigest;
 
 /// Play anywhere (Library 4.0 step 2.9): which file plays a song on this
 /// Mac, and serving it to the page's player.
@@ -13,20 +15,34 @@ import 'home.dart';
 /// lists the phone's tracks), or `song:<id>` for a song only the catalogue
 /// knows. The best copy on one of this Mac's folders or drives plays
 /// (lossless first, then the highest bitrate); a song only the phone holds
-/// is streamed from it ([phoneUrl], step 2.9b), else it can't play here,
-/// with the reason.
+/// is streamed from it (step 2.9b: [fromPhone] asks it for the file, which
+/// it sends to [receive], and it plays from the cache), else it can't play
+/// here, with the reason.
 ///
 /// Formats the browser can't decode (it says which it can) are converted
 /// once to FLAC, losslessly, and kept in a small cache.
 class MacPlayback {
-  MacPlayback(this._home, {this.ffmpeg, this.phoneUrl, this.phoneName});
+  MacPlayback(
+    this._home, {
+    this.ffmpeg,
+    this.askPhone,
+    this.phoneLive,
+    this.phoneName,
+  });
 
   final MaiAnHome _home;
   final Ffmpeg? ffmpeg;
 
-  /// A URL that streams [path] from the phone, or null when the phone
-  /// can't send it now.
-  final String? Function(String path)? phoneUrl;
+  /// Calls a method on the live phone.
+  final Future<RpcResult> Function(
+    String method,
+    Map<String, Object?> params,
+    Duration timeout,
+  )?
+  askPhone;
+
+  /// Whether the phone is there to stream from.
+  final bool Function()? phoneLive;
 
   /// The phone's name, for "only on the Pixel".
   final String? Function()? phoneName;
@@ -35,8 +51,8 @@ class MacPlayback {
 
   Directory get cacheDir => Directory('${_home.root.path}/cache/play');
 
-  /// Converted copies kept: about 30 MB each.
-  static const maxCached = 40;
+  /// Converted and streamed copies kept: about 30 MB each.
+  static const maxCached = 60;
 
   static const _lossless = {'FLAC', 'WAV', 'AIFF', 'AIF', 'ALAC', 'APE', 'WV'};
 
@@ -136,10 +152,13 @@ class MacPlayback {
         });
         if (item['why'] != null) item.remove('url');
       } else if (!ref.startsWith('song:')) {
-        final url = phoneUrl?.call(ref);
         item['from'] = 'phone';
-        if (url != null) {
-          item['url'] = url;
+        item['format'] = _phoneFormat(ref);
+        final cached = _phoneCached(ref);
+        if (cached.existsSync()) {
+          item['url'] = '/api/play/cached?k=${cached.uri.pathSegments.last}';
+        } else if (askPhone != null && (phoneLive?.call() ?? false)) {
+          item['stream'] = true;
         } else {
           item['why'] =
               'Only on ${phoneName?.call() ?? 'the phone'}, '
@@ -178,6 +197,139 @@ class MacPlayback {
     return event;
   }
 
+  // ── Streaming from the phone (2.9b) ──
+
+  File _phoneCached(String path) {
+    final dot = path.lastIndexOf('.');
+    final ext = dot < 0 ? 'bin' : path.substring(dot + 1).toLowerCase();
+    return File('${cacheDir.path}/phone-${pathDigest(path)}.$ext');
+  }
+
+  final _incoming =
+      <String, ({String path, Completer<(File?, String?)> done})>{};
+  final _fetching = <String, Future<Map<String, Object?>>>{};
+
+  /// How long a song may take to arrive.
+  static const arrival = Duration(minutes: 10);
+
+  /// Has the phone send [path] here, and answers where it plays from
+  /// (`{url}`), what the phone asks first (`{needsConfirm, title, message,
+  /// confirm, cancel}`: a costly link), or `{error}`. [can] as in
+  /// [resolve]: a format the browser can't decode is converted.
+  Future<Map<String, Object?>> fromPhone(
+    String path, {
+    Set<String> can = const {},
+    bool confirmed = false,
+  }) async {
+    var f = _phoneCached(path);
+    if (!f.existsSync()) {
+      final fut = _fetching[path] ??= _fetch(path, confirmed);
+      final r = await fut;
+      if (identical(_fetching[path], fut)) _fetching.remove(path);
+      if (r['error'] != null || r['needsConfirm'] == true) return r;
+      f = _phoneCached(path);
+      if (!f.existsSync()) return {'error': 'The song didn\'t arrive'};
+    }
+    f.setLastModifiedSync(DateTime.now());
+    final fmt = _phoneFormat(path);
+    if (can.isNotEmpty && !can.contains(fmt)) {
+      final c = await convert(f.path, 'phone-${pathDigest(path)}-flac');
+      if (c == null) {
+        return {'error': 'This browser can\'t play ${fmt.toUpperCase()}'};
+      }
+      f = c;
+    }
+    return {'url': '/api/play/cached?k=${f.uri.pathSegments.last}'};
+  }
+
+  /// The phone file's format, from what the link said of it.
+  String _phoneFormat(String path) {
+    final r = _cat.db.select(
+      'SELECT f.codec, f.bit_depth FROM files f '
+      'JOIN locations l ON l.id = f.location_id '
+      "WHERE l.kind = 'phone' AND f.path = ? LIMIT 1",
+      [path],
+    );
+    final ext = path.substring(path.lastIndexOf('.') + 1);
+    return formatOf({
+      if (r.isNotEmpty) ...r.first,
+      if (r.isEmpty || r.first['codec'] == null) 'codec': ext,
+    });
+  }
+
+  Future<Map<String, Object?>> _fetch(String path, bool confirmed) async {
+    final ask = askPhone;
+    if (ask == null) return {'error': 'The phone isn\'t connected'};
+    final token = RpcBlobStore.generateHandle(32);
+    final done = Completer<(File?, String?)>();
+    _incoming[token] = (path: path, done: done);
+    try {
+      final r = await ask('play.send', {
+        'path': path,
+        'token': token,
+        'confirmed': confirmed,
+      }, const Duration(seconds: 20));
+      if (!r.ok) return {'error': r.error ?? 'The phone couldn\'t send it'};
+      final d = r.data is Map
+          ? (r.data! as Map).cast<String, Object?>()
+          : <String, Object?>{};
+      if (d['needsConfirm'] == true) return d;
+      final (file, error) = await done.future.timeout(
+        arrival,
+        onTimeout: () => (null, 'The phone stopped sending it'),
+      );
+      if (file == null) return {'error': error ?? 'It didn\'t arrive'};
+      return {'ok': true};
+    } finally {
+      _incoming.remove(token);
+    }
+  }
+
+  /// The phone's upload for [token]: [body] is the file, unless [error]
+  /// says why it can't come. False for a token nobody waits on.
+  Future<bool> receive(
+    String token,
+    Stream<List<int>> body, {
+    String? error,
+  }) async {
+    final w = _incoming[token];
+    if (w == null) {
+      await body.drain<void>().catchError((_) {});
+      return false;
+    }
+    if (error != null) {
+      await body.drain<void>().catchError((_) {});
+      if (!w.done.isCompleted) w.done.complete((null, error));
+      return true;
+    }
+    cacheDir.createSync(recursive: true);
+    final out = _phoneCached(w.path);
+    final tmp = File('${cacheDir.path}/.${out.uri.pathSegments.last}.$token');
+    try {
+      final sink = tmp.openWrite();
+      try {
+        await sink.addStream(body);
+      } finally {
+        await sink.close();
+      }
+      tmp.renameSync(out.path);
+      _trim();
+      if (!w.done.isCompleted) w.done.complete((out, null));
+      return true;
+    } catch (e) {
+      if (tmp.existsSync()) tmp.deleteSync();
+      if (!w.done.isCompleted) w.done.complete((null, 'It broke off: $e'));
+      rethrow;
+    }
+  }
+
+  /// A file in the cache, by the name [fromPhone] gave.
+  File? cached(String name) {
+    if (!RegExp(r'^[A-Za-z0-9_-][A-Za-z0-9._-]*$').hasMatch(name)) return null;
+    final f = File('${cacheDir.path}/$name');
+    return f.existsSync() ? f : null;
+  }
+
   /// The file to serve for catalogue file [id]: the file itself, or a FLAC
   /// copy when [asFlac]. Null when it isn't one of this Mac's files, or it
   /// has gone.
@@ -211,7 +363,9 @@ class MacPlayback {
       out.setLastModifiedSync(DateTime.now());
       return Future.value(out);
     }
-    return _converting[key] ??= () async {
+    final busy = _converting[key];
+    if (busy != null) return busy;
+    final fut = () async {
       try {
         cacheDir.createSync(recursive: true);
         final tmp = File('${cacheDir.path}/.$key.flac');
@@ -235,10 +389,16 @@ class MacPlayback {
         tmp.renameSync(out.path);
         _trim();
         return out;
-      } finally {
-        unawaited(Future(() => _converting.remove(key)));
+      } catch (_) {
+        return null;
       }
     }();
+    _converting[key] = fut;
+    // Forgotten once done, so a failed conversion can be tried again.
+    fut.whenComplete(() {
+      if (identical(_converting[key], fut)) _converting.remove(key);
+    });
+    return fut;
   }
 
   void _trim() {

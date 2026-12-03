@@ -78,7 +78,7 @@ export function renderMini(s) {
 }
 
 function fromSays(n) {
-  if (n.from === 'phone') return 'Streamed from ' + ((app.live && app.live.name) || 'the phone');
+  if (n.from === 'phone') return (n.loading ? 'Fetching from ' : 'Streamed from ') + ((app.live && app.live.name) || 'the phone');
   return 'From ' + (n.location || 'this Mac') + (n.format ? ' · ' + String(n.format).toUpperCase() : '');
 }
 

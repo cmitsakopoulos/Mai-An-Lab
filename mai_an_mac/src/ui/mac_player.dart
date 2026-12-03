@@ -9,10 +9,21 @@
 const uiMacPlayerJs = r'''
 import {post, toast, nTracks} from '/js/core.js';
 import {coverKey} from '/js/covers.js';
+import {confirmPrompt} from '/js/components.js';
 
 const OUT_KEY = 'maian.output', EQ_KEY = 'maian.mac_eq';
-const MP = {q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null};
+const MP = {streamOk: false, q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null};
 let audio = null, ctx = null, chain = null, onChange = () => {};
+// A 0-sample WAV, played inside the click: WebKit then lets the song start
+// after the Mac (or the phone) answers.
+const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+const silent = () => !!audio && audio.src.startsWith('data:');
+
+function unlock() {
+  graph();
+  if (ctx && ctx.state === 'suspended') ctx.resume();
+  if (audio.paused && !audio.getAttribute('src')) { audio.src = SILENT; audio.play().catch(() => {}); }
+}
 
 export const MAC_OPS = new Set(['play', 'pause', 'toggle', 'next', 'previous', 'seek', 'shuffle', 'repeat',
   'play_paths', 'queue_next', 'queue_last', 'play_at', 'remove', 'move', 'clear_upcoming']);
@@ -53,10 +64,10 @@ function graph() {
   if (audio) return;
   audio = new Audio();
   audio.preload = 'auto';
-  audio.addEventListener('ended', () => { record(true); advance(1, true); });
+  audio.addEventListener('ended', () => { if (silent()) return; record(true); advance(1, true); });
   audio.addEventListener('error', () => {
     const it = MP.q[MP.i];
-    if (!it || !audio.getAttribute('src')) return;
+    if (!it || !audio.getAttribute('src') || silent()) return;
     MP.fails++;
     toast('“' + (it.title || 'This track') + '” couldn\'t play here' + (MP.fails >= 3 ? '; stopped' : ''), {tone: 'bad'});
     if (MP.fails < 3) advance(1, true); else { audio.pause(); changed(); }
@@ -117,7 +128,35 @@ function record(ended) {
 }
 
 // ── The queue ──
-function load(i, play = true, at = null) {
+// ── Songs only the phone holds: it sends them, they play from the cache ──
+const asking = new Map();
+
+/// Has the phone send [it] here; true once it can play. [quiet]: a
+/// prefetch, which never asks about data cost.
+async function fetchFromPhone(it, quiet) {
+  if (it.url) return true;
+  if (!asking.has(it.ref)) {
+    asking.set(it.ref, post('/api/play/phone', {path: it.ref, can: canPlay(), confirmed: MP.streamOk}).finally(() => asking.delete(it.ref)));
+  }
+  let r = await asking.get(it.ref);
+  if (r.needsConfirm) {
+    if (quiet) return false;
+    const yes = await confirmPrompt({title: r.title, message: r.message, confirm: r.confirm || 'Stream', cancel: r.cancel || 'Not now'});
+    if (!yes) return false;
+    MP.streamOk = true;
+    r = await post('/api/play/phone', {path: it.ref, can: canPlay(), confirmed: true});
+  }
+  if (r.url) { it.url = r.url; return true; }
+  if (!quiet) toast(r.error || 'The phone couldn\'t send it', {tone: 'bad'});
+  return false;
+}
+
+function prefetchNext() {
+  const nx = MP.q[MP.i + 1];
+  if (nx && !nx.url && nx.stream) fetchFromPhone(nx, true);
+}
+
+async function load(i, play = true, at = null) {
   graph();
   record(false);
   MP.i = i;
@@ -125,13 +164,23 @@ function load(i, play = true, at = null) {
   MP.lastT = 0;
   MP.seekTo = at;
   MP.art = null;
+  MP.loading = false;
   if (!it) { audio.pause(); audio.removeAttribute('src'); audio.load(); changed(); return; }
+  if (!it.ref.startsWith('song:')) coverKey(it.ref).then(k => { if (MP.q[MP.i] === it) { MP.art = k; changed(); } });
+  if (!it.url) {
+    audio.pause();
+    MP.loading = true;
+    changed();
+    const ok = await fetchFromPhone(it, false);
+    if (MP.q[MP.i] !== it) return; // Moved on meanwhile.
+    MP.loading = false;
+    if (!ok) { changed(); return; }
+  }
   audio.src = it.url;
   if (play) {
     if (ctx && ctx.state === 'suspended') ctx.resume();
-    audio.play().then(() => { MP.fails = 0; }).catch(() => changed());
+    audio.play().then(() => { MP.fails = 0; prefetchNext(); }).catch(() => changed());
   }
-  if (!it.ref.startsWith('song:')) coverKey(it.ref).then(k => { if (MP.q[MP.i] === it) { MP.art = k; changed(); } });
   changed();
 }
 
@@ -148,12 +197,12 @@ function advance(step, auto) {
 }
 
 function playable(items, what) {
-  return items.filter(x => x.url).map(x => ({...x, dur: x.dur ? x.dur * 1000 : 0, source: what}));
+  return items.filter(x => x.url || x.stream).map(x => ({...x, dur: x.dur ? x.dur * 1000 : 0, source: what}));
 }
 
 /// Why some of [items] can't play here, said once: '' when all can.
 function skipped(items) {
-  const bad = items.filter(x => !x.url);
+  const bad = items.filter(x => !x.url && !x.stream);
   if (!bad.length) return '';
   const why = bad[0].why || 'Not on this Mac';
   return bad.length === items.length ? why : nTracks(bad.length) + ' skipped: ' + why.charAt(0).toLowerCase() + why.slice(1);
@@ -162,8 +211,7 @@ function skipped(items) {
 /// Plays [refs] from [start] on this Mac, in place of its queue. [at]:
 /// seconds into the first one (a handover).
 export async function macPlay(refs, start = 0, what = null, opts = {}) {
-  graph();
-  if (ctx && ctx.state === 'suspended') ctx.resume();
+  unlock();
   let items;
   try { items = await resolve(refs); } catch (e) { toast(e.message, {tone: 'bad'}); return false; }
   const before = playable(items.slice(0, start), opts.source);
@@ -179,6 +227,7 @@ export async function macPlay(refs, start = 0, what = null, opts = {}) {
 }
 
 export async function macEnqueue(op, refs, what) {
+  unlock();
   let items;
   let skip = '';
   try { const all = await resolve(refs.slice(0, 500)); skip = skipped(all); items = playable(all, 'you'); } catch (e) { toast(e.message, {tone: 'bad'}); return; }
@@ -193,7 +242,7 @@ export async function macEnqueue(op, refs, what) {
 }
 
 export function macCmd(op, x = {}) {
-  graph();
+  unlock();
   const it = MP.q[MP.i];
   switch (op) {
     case 'toggle': if (!it) break; if (audio.paused) { if (ctx && ctx.state === 'suspended') ctx.resume(); audio.play().catch(() => {}); } else audio.pause(); break;
@@ -264,7 +313,7 @@ export function macNow() {
   return {
     path: it.ref, title: it.title, artist: it.artist, album: it.album, art: MP.art,
     pos: audio ? audio.currentTime * 1000 : 0, age: 0, dur: d,
-    playing: !!(audio && !audio.paused), device: 'This Mac',
+    playing: !!(audio && !audio.paused), loading: !!MP.loading, device: 'This Mac',
     shuffle: MP.shuffle, repeat: MP.repeat, autoplay: false, mac: true,
     from: it.from, format: it.format, location: it.location, lossless: it.lossless,
   };

@@ -501,6 +501,9 @@ class CompanionServer {
   late final MacPlayback playback = MacPlayback(
     home,
     ffmpeg: ffmpeg,
+    askPhone: (m, p, t) => rpcCall(m, p, t),
+    phoneLive: () =>
+        live.up && live.peers.any((p) => p.can.containsKey('play.send')),
     phoneName: () => _activeDevice(),
   );
 
@@ -908,6 +911,8 @@ class CompanionServer {
           return await _rpcBlobUpload(req);
         case 'GET /api/v1/rpc/blob':
           return await _rpcBlobDownload(req);
+        case 'POST /api/v1/play/upload':
+          return await _playUpload(req);
         case 'POST /api/v1/now/art':
           return await _nowArtUpload(req);
         case 'POST /api/v1/pair':
@@ -1255,6 +1260,16 @@ class CompanionServer {
     } on FormatException catch (e) {
       return _json(req, {'error': e.message}, 400);
     }
+  }
+
+  /// Step 2.9b: a song the Mac asked the phone for, to play here.
+  Future<void> _playUpload(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final q = req.uri.queryParameters;
+    final ok = await playback.receive(q['token'] ?? '', req, error: q['error']);
+    return ok
+        ? _json(req, {'ok': true})
+        : _json(req, {'error': 'Nobody is waiting for it'}, 404);
   }
 
   /// Link protocol 2: phone fetches a large RPC payload staged by the Mac.

@@ -684,6 +684,40 @@ class CompanionClient {
     }
   }
 
+  /// Play anywhere (4.0 step 2.9): sends a library file the Mac asked to
+  /// play, under the one-time [token] it gave. [error] (no file) says why
+  /// it can't come.
+  Future<void> uploadForPlay(String token, {File? file, String? error}) async {
+    _gate('/api/v1/play/upload');
+    final q =
+        'token=${Uri.encodeQueryComponent(token)}'
+        '${error == null ? '' : '&error=${Uri.encodeQueryComponent(error)}'}';
+    final http = HttpClient()..connectionTimeout = _transferConnect;
+    try {
+      final req = await http.postUrl(
+        Uri.parse('$baseUrl/api/v1/play/upload?$q'),
+      );
+      headers().forEach(req.headers.set);
+      req.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'application/octet-stream',
+      );
+      if (file != null) {
+        req.contentLength = await file.length();
+        await req.addStream(file.openRead());
+      } else {
+        req.contentLength = 0;
+      }
+      final r = await _Reply.read(
+        await req.close().timeout(_transferRead),
+        _transferRead,
+      );
+      _check(r, 'Sending a song to play');
+    } finally {
+      http.close(force: true);
+    }
+  }
+
   /// Link protocol 2: fetch a large RPC payload staged by the Mac by [handle].
   Future<List<int>> downloadRpcBlob(String handle) async {
     _gate('/api/v1/rpc/blob');
