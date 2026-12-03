@@ -535,10 +535,12 @@ class ArtistGraph {
   /// Human-readable reason connecting [toUnit] from [fromUnit] and [seedUnit].
   String explainConnection(int fromUnit, int toUnit, int seedUnit) {
     if (toUnit == fromUnit) return 'Same artist (smooth segue)';
-    if (sameAct[fromUnit].contains(toUnit) || sameAct[seedUnit].contains(toUnit)) {
+    if (sameAct[fromUnit].contains(toUnit) ||
+        sameAct[seedUnit].contains(toUnit)) {
       return 'Same act';
     }
-    if (collab[fromUnit].contains(toUnit) || collab[seedUnit].contains(toUnit)) {
+    if (collab[fromUnit].contains(toUnit) ||
+        collab[seedUnit].contains(toUnit)) {
       return 'Collaborator';
     }
     final sharedPrev = sharedTags(fromUnit, toUnit, limit: 3);

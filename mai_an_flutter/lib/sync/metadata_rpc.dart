@@ -255,7 +255,10 @@ class RemoteMetadataService {
         throw const RpcException(RpcException.badArgs, 'Edit missing path');
       }
       if (m['set'] is! Map || (m['set']! as Map).isEmpty) {
-        throw RpcException(RpcException.badArgs, 'Edit for $path has no fields');
+        throw RpcException(
+          RpcException.badArgs,
+          'Edit for $path has no fields',
+        );
       }
       edits.add(m);
       paths.add(path);
@@ -293,11 +296,7 @@ class RemoteMetadataService {
           final expStr = _normComparable(entry.value);
           final curStr = _normComparable(cur[k]);
           if (expStr != curStr) {
-            diffs.add({
-              'field': k,
-              'expected': entry.value,
-              'actual': cur[k],
-            });
+            diffs.add({'field': k, 'expected': entry.value, 'actual': cur[k]});
           }
         }
         if (diffs.isNotEmpty) {
@@ -373,10 +372,7 @@ class RemoteMetadataService {
           final v = setMap[key];
           if (v == null) return '';
           if (v is! String) {
-            throw RpcException(
-              RpcException.badArgs,
-              '$key must be a string',
-            );
+            throw RpcException(RpcException.badArgs, '$key must be a string');
           }
           final s = v.trim();
           if (s.length > 500) {
@@ -583,7 +579,9 @@ class RemoteMetadataService {
       if (!matchesFilter) continue;
       if (q.isNotEmpty) {
         final inName = pyLower(name).contains(q);
-        final inGenres = genreNames(g['genres']).any((n) => pyLower(n).contains(q));
+        final inGenres = genreNames(
+          g['genres'],
+        ).any((n) => pyLower(n).contains(q));
         final inSrc = ((g['source_genres'] as List?) ?? const []).any(
           (n) => pyLower('$n').contains(q),
         );
@@ -645,7 +643,10 @@ class RemoteMetadataService {
       'recentGenres': wb.recentGenres(),
       'vocab': [
         for (final v in wb.vocab.take(80))
-          {'name': '${v['name'] ?? ''}', 'count': (v['count'] as num?)?.toInt() ?? 0},
+          {
+            'name': '${v['name'] ?? ''}',
+            'count': (v['count'] as num?)?.toInt() ?? 0,
+          },
       ],
       'countries': kCountryNames,
       'total': total,
@@ -690,7 +691,10 @@ class RemoteMetadataService {
         case 'save_genres':
           final artists = readNames('artists');
           if (artists.isEmpty) {
-            throw const RpcException(RpcException.badArgs, 'No artists selected');
+            throw const RpcException(
+              RpcException.badArgs,
+              'No artists selected',
+            );
           }
           final genres = readNames('genres');
           final replace = params['replace'] == true;
@@ -698,23 +702,37 @@ class RemoteMetadataService {
           final country = rawCountry is String && rawCountry.trim().isNotEmpty
               ? rawCountry.trim().toUpperCase()
               : null;
-          await wb.saveGenres(artists, genres, replace: replace, country: country);
+          await wb.saveGenres(
+            artists,
+            genres,
+            replace: replace,
+            country: country,
+          );
         case 'accept':
           final artists = readNames('artists');
           if (artists.isEmpty) {
-            throw const RpcException(RpcException.badArgs, 'No artists selected');
+            throw const RpcException(
+              RpcException.badArgs,
+              'No artists selected',
+            );
           }
           await wb.accept(artists);
         case 'apply_fixes':
           final artists = readNames('artists');
           if (artists.isEmpty) {
-            throw const RpcException(RpcException.badArgs, 'No artists selected');
+            throw const RpcException(
+              RpcException.badArgs,
+              'No artists selected',
+            );
           }
           await wb.applyFixes(artists);
         case 'looks_right':
           final artists = readNames('artists');
           if (artists.isEmpty) {
-            throw const RpcException(RpcException.badArgs, 'No artists selected');
+            throw const RpcException(
+              RpcException.badArgs,
+              'No artists selected',
+            );
           }
           await wb.looksRight(artists);
         case 'reject_match':
@@ -774,7 +792,11 @@ class RemoteMetadataService {
     switch (provider) {
       case 'musicbrainz':
         final candidates = await wb.mbCandidates(query);
-        return {'provider': 'musicbrainz', 'query': query, 'candidates': candidates};
+        return {
+          'provider': 'musicbrainz',
+          'query': query,
+          'candidates': candidates,
+        };
       case 'qobuz':
         try {
           final res = await wb.fetchQobuz(query);
@@ -916,8 +938,7 @@ class RemoteMetadataService {
   static String? _nonEmpty(String? s) =>
       s != null && s.trim().isNotEmpty ? s.trim() : null;
 
-  static String _normComparable(Object? v) =>
-      v == null ? '' : '$v'.trim();
+  static String _normComparable(Object? v) => v == null ? '' : '$v'.trim();
 
   static Map<String, Object?> _stringMap(Map<Object?, Object?> m) => {
     for (final e in m.entries) '${e.key}': e.value,

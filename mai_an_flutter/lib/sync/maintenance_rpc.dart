@@ -233,7 +233,10 @@ class RemoteMaintenanceService {
   Future<Map<String, Object?>> offloadAuto(Map<String, Object?> p) async {
     final on = p['on'];
     if (on is! bool) {
-      throw const RpcException(RpcException.badArgs, 'on must be true or false');
+      throw const RpcException(
+        RpcException.badArgs,
+        'on must be true or false',
+      );
     }
     final o = _needOffload();
     await o.setAuto(on);

@@ -145,11 +145,7 @@ class RemoteSettingsService {
         // The test passed; the list is a bonus.
       }
     }
-    return {
-      'ok': true,
-      'message': '✓ $provider connection OK.',
-      ...?models,
-    };
+    return {'ok': true, 'message': '✓ $provider connection OK.', ...?models};
   }
 
   /// Load Gemini Models for the saved key.
@@ -205,19 +201,23 @@ class RemoteSettingsService {
       fallback,
     );
 
-    final rawAccent = rawAppearance is Map && rawAppearance['accent_color'] is String
+    final rawAccent =
+        rawAppearance is Map && rawAppearance['accent_color'] is String
         ? (rawAppearance['accent_color'] as String).trim()
         : '#FFD60A';
 
-    final rawPill = rawAppearance is Map && rawAppearance['pill_style'] is String
+    final rawPill =
+        rawAppearance is Map && rawAppearance['pill_style'] is String
         ? (rawAppearance['pill_style'] as String).trim()
         : c.libraryTabs.categoryStyle.name;
 
-    final rawQuality = rawGeneral is Map && rawGeneral['default_quality'] is String
+    final rawQuality =
+        rawGeneral is Map && rawGeneral['default_quality'] is String
         ? (rawGeneral['default_quality'] as String).trim().toLowerCase()
         : '';
 
-    final shareFolder = rawSoulseek is Map && rawSoulseek['share_folder'] is String
+    final shareFolder =
+        rawSoulseek is Map && rawSoulseek['share_folder'] is String
         ? rawSoulseek['share_folder'] as String
         : '';
 
@@ -296,7 +296,8 @@ class RemoteSettingsService {
             'key': 'general.default_quality',
             'type': 'enum',
             'label': 'Default download quality',
-            'help': 'Preferred audio tier when downloading from Qobuz or Deezer.',
+            'help':
+                'Preferred audio tier when downloading from Qobuz or Deezer.',
             'value': _validQuality.contains(rawQuality) ? rawQuality : '',
             'options': const [
               {'value': '', 'label': 'Ask every time'},
@@ -321,7 +322,8 @@ class RemoteSettingsService {
             'key': 'storage.library_folder',
             'type': 'string',
             'label': 'Local music library folder',
-            'description': 'Managed through Android storage access on the phone.',
+            'description':
+                'Managed through Android storage access on the phone.',
             'value': '',
             'phoneOnly': true,
             'phoneOnlyReason':
@@ -379,7 +381,9 @@ class RemoteSettingsService {
             'type': 'enum',
             'label': 'Category color style',
             'help': 'How artist, album and genre pills are tinted.',
-            'value': _validPillStyles.contains(rawPill) ? rawPill : 'harmonised',
+            'value': _validPillStyles.contains(rawPill)
+                ? rawPill
+                : 'harmonised',
             'options': const [
               {'value': 'harmonised', 'label': 'Harmonised'},
               {'value': 'multi', 'label': 'Multi-color'},
@@ -401,7 +405,8 @@ class RemoteSettingsService {
             'key': 'appearance.show_jarvis',
             'type': 'bool',
             'label': 'Show Jarvis tab',
-            'help': 'Shows or hides the Jarvis AI tab in the phone navigation bar.',
+            'help':
+                'Shows or hides the Jarvis AI tab in the phone navigation bar.',
             'value': c.showJarvis,
           },
           {
@@ -516,7 +521,8 @@ class RemoteSettingsService {
             'key': 'qobuz.use_auth_token',
             'type': 'bool',
             'label': 'Qobuz: Use session token authentication',
-            'help': 'Authenticate with a Qobuz user ID and auth token instead of email/password.',
+            'help':
+                'Authenticate with a Qobuz user ID and auth token instead of email/password.',
             'value': q.useAuthToken,
           },
           {
@@ -530,7 +536,8 @@ class RemoteSettingsService {
             'key': 'qobuz.password_or_token',
             'type': 'secret',
             'label': 'Qobuz password or session token',
-            'help': 'Pre-hashed MD5 password string or session token. Stored on the phone only.',
+            'help':
+                'Pre-hashed MD5 password string or session token. Stored on the phone only.',
             'isSet': q.passwordOrToken.isNotEmpty,
           },
           {
@@ -558,7 +565,8 @@ class RemoteSettingsService {
             'key': 'soulseek.enabled',
             'type': 'bool',
             'label': 'Enable Soulseek',
-            'help': 'Allows connecting to the Soulseek peer-to-peer network from Mai An.',
+            'help':
+                'Allows connecting to the Soulseek peer-to-peer network from Mai An.',
             'value': sk.enabled,
           },
           {
@@ -614,15 +622,15 @@ class RemoteSettingsService {
             'description': shareFolder.isEmpty ? 'Not set' : shareFolder,
             'value': shareFolder,
             'phoneOnly': true,
-            'phoneOnlyReason':
-                'Uses Android\'s folder picker on the phone.',
+            'phoneOnlyReason': 'Uses Android\'s folder picker on the phone.',
           },
         ],
       },
       {
         'id': 'assistant',
         'title': 'AI Assistant (Jarvis)',
-        'subtitle': 'LLM provider, Gemini key, Ollama endpoint and research mode',
+        'subtitle':
+            'LLM provider, Gemini key, Ollama endpoint and research mode',
         'fields': [
           {
             'key': 'assistant.llm_enabled',
@@ -712,7 +720,8 @@ class RemoteSettingsService {
             'key': 'assistant.personality_prompt',
             'type': 'string',
             'label': 'System directive',
-            'help': 'Custom personality prompt for Jarvis. Leave blank for default.',
+            'help':
+                'Custom personality prompt for Jarvis. Leave blank for default.',
             'value': asst.personalityPrompt,
             'constraints': {'maxLength': 2000},
             'multiline': true,
@@ -885,7 +894,8 @@ class RemoteSettingsService {
         final v = value.toDouble();
         final min = c['min'] as num?;
         final max = c['max'] as num?;
-        if ((min != null && v < min - 1e-6) || (max != null && v > max + 1e-6)) {
+        if ((min != null && v < min - 1e-6) ||
+            (max != null && v > max + 1e-6)) {
           throw RpcException(
             RpcException.badArgs,
             '$key must be between ${min ?? '-∞'} and ${max ?? '∞'}',
@@ -895,17 +905,25 @@ class RemoteSettingsService {
       case 'secret':
         if (value == null) return '';
         if (value is! String) {
-          throw RpcException(RpcException.badArgs, '$key requires a string or null');
+          throw RpcException(
+            RpcException.badArgs,
+            '$key requires a string or null',
+          );
         }
         if (value.length > 4096) {
-          throw RpcException(RpcException.badArgs, 'Value for $key is too long');
+          throw RpcException(
+            RpcException.badArgs,
+            'Value for $key is too long',
+          );
         }
         return value.trim();
       case 'string':
         if (value is! String) {
           throw RpcException(RpcException.badArgs, '$key requires a string');
         }
-        final trimmed = key == 'assistant.personality_prompt' ? value : value.trim();
+        final trimmed = key == 'assistant.personality_prompt'
+            ? value
+            : value.trim();
         final maxLen = c['maxLength'] as int?;
         if (maxLen != null && trimmed.length > maxLen) {
           throw RpcException(
@@ -922,7 +940,10 @@ class RemoteSettingsService {
         }
         return trimmed;
       default:
-        throw RpcException(RpcException.badArgs, 'Unsupported setting type $type');
+        throw RpcException(
+          RpcException.badArgs,
+          'Unsupported setting type $type',
+        );
     }
   }
 
@@ -949,10 +970,15 @@ class RemoteSettingsService {
     if (key == 'qobuz.app_secret') {
       final s = value as String? ?? '';
       final ok = await config.update({
-        'qobuz': {'secrets': s.isEmpty ? <String>[] : <String>[s]},
+        'qobuz': {
+          'secrets': s.isEmpty ? <String>[] : <String>[s],
+        },
       });
       if (!ok) {
-        throw const RpcException(RpcException.internal, 'Could not write config.toml');
+        throw const RpcException(
+          RpcException.internal,
+          'Could not write config.toml',
+        );
       }
       return;
     }
@@ -970,7 +996,10 @@ class RemoteSettingsService {
       section: {field: tomlValue},
     });
     if (!ok) {
-      throw const RpcException(RpcException.internal, 'Could not write config.toml');
+      throw const RpcException(
+        RpcException.internal,
+        'Could not write config.toml',
+      );
     }
   }
 

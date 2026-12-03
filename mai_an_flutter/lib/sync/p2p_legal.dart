@@ -15,7 +15,9 @@ abstract final class P2pLegal {
   static void register() {
     LicenseRegistry.addLicense(() async* {
       final text = await rootBundle.loadString(licenseAsset);
-      yield LicenseEntryWithLineBreaks(const ['maian_p2p (iroh & Rust crates)'], text);
+      yield LicenseEntryWithLineBreaks(const [
+        'maian_p2p (iroh & Rust crates)',
+      ], text);
     });
   }
 }

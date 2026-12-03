@@ -701,7 +701,10 @@ class CompanionClient {
         buf.add(chunk);
       }
       if (resp.statusCode != 200) {
-        _check(_Reply(resp.statusCode, buf.takeBytes()), 'RPC payload download');
+        _check(
+          _Reply(resp.statusCode, buf.takeBytes()),
+          'RPC payload download',
+        );
       }
       return buf.takeBytes();
     } finally {

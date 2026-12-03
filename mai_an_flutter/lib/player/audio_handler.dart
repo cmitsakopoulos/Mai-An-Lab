@@ -342,6 +342,8 @@ class AudioPlayerHandler extends BaseAudioHandler
       artist: e.artist,
       album: e.album,
       duration: ms > 0 ? Duration(milliseconds: ms) : null,
+      // Read back by the play ledger.
+      extras: {'source': e.source},
     );
   }
 
@@ -634,6 +636,7 @@ class AudioPlayerHandler extends BaseAudioHandler
         'dur': dur,
         'start': _ledgerStartedAt,
         'end': _nowSecs(),
+        if (item.extras?['source'] case final String src) 'src': src,
       }),
     );
   }

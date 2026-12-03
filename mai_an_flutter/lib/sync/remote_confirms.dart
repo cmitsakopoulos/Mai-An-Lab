@@ -14,7 +14,8 @@ const Map<String, Map<String, Object?>> kRemoteConfirms = {
   },
   'playlist.delete': {
     'title': 'Delete playlist?',
-    'message': 'Delete "{name}" from the phone? The tracks stay in the library.',
+    'message':
+        'Delete "{name}" from the phone? The tracks stay in the library.',
     'confirm': 'Delete',
     'cancel': 'Cancel',
     'danger': true,

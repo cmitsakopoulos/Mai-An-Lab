@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/data/library_schema.dart';
+import 'package:mai_an_lab/data/play_ledger.dart';
+import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/scan/library_scanner.dart';
 import 'package:mai_an_lab/sources/metadata_objects.dart';
 import 'package:mai_an_lab/sources/tagger.dart';
@@ -52,7 +54,9 @@ void main() {
   List<Map<String, Object?>> rows(String sql, [List<Object?> args = const []]) {
     final db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
     try {
-      return [for (final r in db.select(sql, args)) {...r}];
+      return [
+        for (final r in db.select(sql, args)) {...r},
+      ];
     } finally {
       db.close();
     }
@@ -156,32 +160,35 @@ void main() {
     expect(rows('SELECT * FROM plays'), hasLength(1));
   });
 
-  test('an edit from the Mac lands on the song, the file stays current', () async {
-    final p = await flac('03.flac', title: 'New World');
-    final repo = await open();
-    await scan(repo);
-    await repo.updateTracksMetadata([
-      TrackMetadataPatch(
-        path: p,
-        title: 'New World (Reprise)',
-        artist: 'Björk',
-        album: 'Selmasongs',
-        songChanges: const {'title': 'New World (Reprise)', 'genre': 'Score'},
-        author: 'mac',
-      ),
-    ], const {});
-    await repo.close();
-    final s = rows('SELECT * FROM songs').single;
-    expect(s['title'], 'New World (Reprise)');
-    expect(s['genre'], 'Score');
-    expect(s['meta_rev'], 2);
-    expect(rows('SELECT written_rev FROM files').single['written_rev'], 2);
-    final h = rows('SELECT author, field FROM song_revisions ORDER BY field');
-    expect(h, [
-      {'author': 'mac', 'field': 'genre'},
-      {'author': 'mac', 'field': 'title'},
-    ]);
-  });
+  test(
+    'an edit from the Mac lands on the song, the file stays current',
+    () async {
+      final p = await flac('03.flac', title: 'New World');
+      final repo = await open();
+      await scan(repo);
+      await repo.updateTracksMetadata([
+        TrackMetadataPatch(
+          path: p,
+          title: 'New World (Reprise)',
+          artist: 'Björk',
+          album: 'Selmasongs',
+          songChanges: const {'title': 'New World (Reprise)', 'genre': 'Score'},
+          author: 'mac',
+        ),
+      ], const {});
+      await repo.close();
+      final s = rows('SELECT * FROM songs').single;
+      expect(s['title'], 'New World (Reprise)');
+      expect(s['genre'], 'Score');
+      expect(s['meta_rev'], 2);
+      expect(rows('SELECT written_rev FROM files').single['written_rev'], 2);
+      final h = rows('SELECT author, field FROM song_revisions ORDER BY field');
+      expect(h, [
+        {'author': 'mac', 'field': 'genre'},
+        {'author': 'mac', 'field': 'title'},
+      ]);
+    },
+  );
 
   test('clearing the library index keeps songs and plays', () async {
     await flac('03.flac', title: 'Cvalda');
@@ -197,5 +204,52 @@ void main() {
     await repo.wipeDatabase();
     expect(await repo.debugSelect('SELECT * FROM songs'), isEmpty);
     await repo.close();
+  });
+
+  test('a listen becomes a play of the song, with who chose it', () async {
+    final p = await flac('03.flac', title: 'In the Musicals');
+    final repo = await open();
+    await scan(repo);
+    final lines = [
+      '{"id": "file://$p", "ms": 120000, "dur": 240000, "end": 500, "src": "autoplay"}',
+      '{"id": "file://$p", "ms": 3000, "dur": 240000, "end": 600, "src": "jarvis"}',
+      '{"id": "file://$p", "ms": 90000, "dur": 240000, "end": 700}',
+    ];
+    final entries = parseLedgerLines(lines);
+    expect([for (final e in entries) e.source], ['autoplay', 'jarvis', null]);
+    await repo.recordListens(entries);
+    // A replayed drain changes nothing.
+    await repo.recordListens(entries);
+    await repo.close();
+    final plays = rows(
+      'SELECT at, event, seconds, source FROM plays ORDER BY at',
+    );
+    expect(plays, [
+      {'at': 500, 'event': 'completed', 'seconds': 120, 'source': 'autoplay'},
+      {'at': 600, 'event': 'skipped_early', 'seconds': 3, 'source': 'jarvis'},
+      {'at': 700, 'event': 'completed', 'seconds': 90, 'source': null},
+    ]);
+    // The next start's import of the history adds nothing.
+    final again = await open();
+    await again.close();
+    expect(rows('SELECT * FROM plays'), hasLength(3));
+  });
+
+  test('queue rows say who chose them', () {
+    final t = Track(
+      id: 1,
+      path: '/a.flac',
+      title: 'a',
+      artist: 'b',
+      album: 'c',
+      duration: 1,
+      format: 'FLAC',
+    );
+    expect(QueueEntry.fromTrack(t).source, 'you');
+    final pl = QueueEntry.fromTrack(t, source: 'playlist');
+    expect(pl.source, 'playlist');
+    // Queued by hand: the listener's pick.
+    expect(pl.asQueued().source, 'you');
+    expect(QueueEntry({'path': '/a', kAutoplay: true}).source, 'autoplay');
   });
 }

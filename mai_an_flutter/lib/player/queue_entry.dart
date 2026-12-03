@@ -6,6 +6,11 @@ import '../data/library_repository.dart';
 const kQueued = '_queued';
 const kAutoplay = '_autoplay';
 
+/// Who put the row in the queue, for the 4.0 catalogue's plays: `jarvis`,
+/// `playlist`; absent means the listener (auto-play rows carry
+/// [kAutoplay] instead). The port's own key: the Flet app ignores it.
+const kSource = '_source';
+
 /// One row of the play queue, as the Flet app stores it in queue_state.json:
 ///
 ///     {"path", "track_title", "artist_name", "album_title", "duration"?,
@@ -19,7 +24,7 @@ const kAutoplay = '_autoplay';
 class QueueEntry {
   QueueEntry(Map<String, Object?> data) : data = Map.unmodifiable(data);
 
-  factory QueueEntry.fromTrack(Track t) => QueueEntry({
+  factory QueueEntry.fromTrack(Track t, {String? source}) => QueueEntry({
     'path': t.path,
     'track_title': t.title,
     'artist_name': t.artist,
@@ -28,6 +33,7 @@ class QueueEntry {
     // slider from 0 until the decoder reports. Carrying it is harmless to the
     // Flet reader (it reads "duration" when present) and spares that gap.
     if (t.duration > 0) 'duration': t.duration,
+    kSource: ?source,
   });
 
   final Map<String, Object?> data;
@@ -58,6 +64,9 @@ class QueueEntry {
   bool get queued => data[kQueued] == true;
   bool get autoplay => data[kAutoplay] == true;
 
+  /// `autoplay`, a [kSource] tag, or `you`.
+  String get source => autoplay ? 'autoplay' : (_str(data[kSource]) ?? 'you');
+
   /// The id the native player knows this row by (MediaItem.id).
   String get src => pathToUri(path);
 
@@ -65,6 +74,7 @@ class QueueEntry {
   QueueEntry asQueued() => QueueEntry(
     {...data}
       ..remove(kAutoplay)
+      ..remove(kSource)
       ..[kQueued] = true,
   );
 

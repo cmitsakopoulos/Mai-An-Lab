@@ -396,17 +396,18 @@ Future<void> main() async {
   ).registerRpc(sync.rpc);
   RemoteStationsService(
     stations: library.stations,
-    roadmapLoader: ({
-      required double distance,
-      required int maxNeighbors,
-      required int maxClusters,
-    }) => RemoteStationsService.buildRoadmap(
-      repo: library.repository,
-      player: player.value,
-      distance: distance,
-      maxNeighbors: maxNeighbors,
-      maxClusters: maxClusters,
-    ),
+    roadmapLoader:
+        ({
+          required double distance,
+          required int maxNeighbors,
+          required int maxClusters,
+        }) => RemoteStationsService.buildRoadmap(
+          repo: library.repository,
+          player: player.value,
+          distance: distance,
+          maxNeighbors: maxNeighbors,
+          maxClusters: maxClusters,
+        ),
   ).registerRpc(sync.rpc);
   RemoteUpkeepService(
     library: library,

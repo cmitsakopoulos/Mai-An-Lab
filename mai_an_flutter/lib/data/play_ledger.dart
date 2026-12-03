@@ -8,13 +8,16 @@ import 'package:sqlite3/sqlite3.dart';
 import '../core/db_worker.dart';
 import '../core/py_num.dart';
 import '../player/queue_entry.dart' show srcToPath;
+import 'catalogue_sync.dart';
 
 /// `play_ledger.py`: moves the audio handler's play ledger into the
 /// database. The handler appends one JSON line per finished listen to
 /// `play_ledger.jsonl` in the data dir:
 ///
 ///     {"id": "<src uri>", "ms": <audible ms>, "dur": <ms or 0>,
-///      "start": <unix s>, "end": <unix s>}
+///      "start": <unix s>, "end": <unix s>, "src": <who queued it>?}
+///
+/// `src` is the port's (4.0): `you`, `autoplay`, `jarvis`, `playlist`.
 ///
 /// Crash safety, as in Python: the file is renamed to `.draining` before it
 /// is read and deleted only after the database commit. A leftover
@@ -35,6 +38,7 @@ typedef LedgerEntry = ({
   double listenedS,
   double durationS,
   int? endedAt,
+  String? source,
 });
 
 /// `play_ledger.parse_lines`. Lines that aren't JSON (a torn final line from
@@ -65,6 +69,7 @@ List<LedgerEntry> parseLedgerLines(Iterable<String> lines) {
       listenedS: ms / 1000.0,
       durationS: dur / 1000.0,
       endedAt: end == 0 ? null : end,
+      source: raw['src'] is String ? raw['src'] as String : null,
     ));
   }
   return out;
@@ -145,13 +150,14 @@ int recordListens(Database db, List<LedgerEntry> entries, {int? now}) {
           e.durationS,
           minS: kListenCountMinS,
         );
-        history.execute([
-          e.path,
-          endedAt,
-          listen ? 'completed' : 'skipped_early',
-          pyRound1(e.listenedS),
-        ]);
-        if (!listen || db.updatedRows != 1) continue;
+        final event = listen ? 'completed' : 'skipped_early';
+        final seconds = pyRound1(e.listenedS);
+        history.execute([e.path, endedAt, event, seconds]);
+        final fresh = db.updatedRows == 1;
+        if (fresh) {
+          cataloguePlayed(db, e.path, endedAt, event, seconds, e.source);
+        }
+        if (!listen || !fresh) continue;
         counts.execute([e.path, endedAt, e.path]);
         counted++;
       }

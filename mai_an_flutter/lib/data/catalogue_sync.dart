@@ -139,6 +139,34 @@ void catalogueReadImportsJob(
   }
 });
 
+/// A listen the ledger recorded, as a play of the file's song. Same time
+/// and event as its `playback_history` row, so the start-up import's rerun
+/// of the history finds it already there.
+void cataloguePlayed(
+  Database db,
+  String path,
+  int at,
+  String event,
+  double seconds,
+  String? source,
+) => _guard('play', () {
+  final cat = catalogueOf(db);
+  final loc = phoneLocation(db);
+  final f = cat.fileAt(loc, path);
+  if (f == null) return;
+  final uid =
+      db.select('SELECT uid FROM locations WHERE id = ?', [loc]).first['uid']
+          as String;
+  cat.recordPlay(
+    f.songId,
+    at: at.toDouble(),
+    event: event,
+    seconds: seconds,
+    source: source,
+    device: uid,
+  );
+});
+
 /// These files are gone from the phone.
 void catalogueRemoved(Database db, List<String> paths) => _guard('remove', () {
   final cat = catalogueOf(db);

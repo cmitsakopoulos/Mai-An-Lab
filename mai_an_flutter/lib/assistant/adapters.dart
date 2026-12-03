@@ -194,21 +194,18 @@ class ControllerAssistantPlayer implements AssistantPlayer {
   @override
   void setQueue(List<Row> tracks, {int startIndex = 0}) =>
       controller.setQueueEntries([
-        for (final t in tracks) QueueEntry(Map<String, Object?>.of(t)),
+        for (final t in tracks) _jarvis(t),
       ], startIndex: startIndex);
 
   @override
-  void queueLast(Row track) =>
-      controller.queueLastEntry(QueueEntry(Map<String, Object?>.of(track)));
+  void queueLast(Row track) => controller.queueLastEntry(_jarvis(track));
 
   @override
-  void queueNext(Row track) =>
-      controller.queueNextEntry(QueueEntry(Map<String, Object?>.of(track)));
+  void queueNext(Row track) => controller.queueNextEntry(_jarvis(track));
 
   @override
-  void queueLastMany(List<Row> tracks) => controller.queueLastEntries([
-    for (final t in tracks) QueueEntry(Map<String, Object?>.of(t)),
-  ]);
+  void queueLastMany(List<Row> tracks) =>
+      controller.queueLastEntries([for (final t in tracks) _jarvis(t)]);
 
   @override
   void removeFromQueue(int index) => controller.removeAt(index);
@@ -235,3 +232,7 @@ class ControllerAssistantPlayer implements AssistantPlayer {
   @override
   void clearQueue() => controller.clearQueue();
 }
+
+/// A row Jarvis queued: its plays count as Jarvis's picks.
+QueueEntry _jarvis(Map<String, Object?> row) =>
+    QueueEntry({...row, kSource: 'jarvis'});

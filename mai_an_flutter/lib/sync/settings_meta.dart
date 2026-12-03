@@ -70,7 +70,9 @@ SettingMeta? settingMetaFor(String key) {
 /// added to each field. A field that already carries `default` (haptics rows
 /// know theirs) keeps it. Fields are copied, since a literal whose values are
 /// all strings is a `Map<String, String>` and can't take a list or a bool.
-List<Map<String, Object?>> attachSettingMeta(List<Map<String, Object?>> sections) => [
+List<Map<String, Object?>> attachSettingMeta(
+  List<Map<String, Object?>> sections,
+) => [
   for (final sec in sections)
     {
       ...sec,
@@ -348,7 +350,13 @@ const kSettingMeta = <String, SettingMeta>{
   ),
   'permissions.android': SettingMeta(
     'system',
-    keywords: ['permission', 'notifications', 'microphone', 'storage', 'access'],
+    keywords: [
+      'permission',
+      'notifications',
+      'microphone',
+      'storage',
+      'access',
+    ],
   ),
   'permissions.vpn_consent': SettingMeta(
     'system',

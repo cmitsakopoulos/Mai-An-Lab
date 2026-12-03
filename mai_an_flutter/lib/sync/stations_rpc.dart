@@ -145,7 +145,11 @@ class RemoteStationsService {
     final upcoming = <Map<String, Object?>>[];
     final upEntries = player.queue.isEmpty
         ? const <(int, dynamic)>[]
-        : player.queue.upcoming(player.shuffleIndices).skip(1).take(12).toList();
+        : player.queue
+              .upcoming(player.shuffleIndices)
+              .skip(1)
+              .take(12)
+              .toList();
     for (var idx = 0; idx < upEntries.length; idx++) {
       final e = upEntries[idx].$2;
       final p = e.path as String;
@@ -207,7 +211,9 @@ class RemoteStationsService {
           final g = (pair.$1.genre ?? '').trim();
           final label = g.isNotEmpty
               ? g
-              : (pair.$1.clusterId != null ? 'Cluster ${pair.$1.clusterId}' : 'Other');
+              : (pair.$1.clusterId != null
+                    ? 'Cluster ${pair.$1.clusterId}'
+                    : 'Other');
           groups.putIfAbsent(label, () => []).add(pair);
         }
         final sortedGroups = groups.entries.toList()
@@ -285,10 +291,7 @@ class RemoteStationsService {
   Future<Map<String, Object?>> walk(Map<String, Object?> params) async {
     final seed = params['seed'];
     if (seed is! String || seed.trim().isEmpty) {
-      throw const RpcException(
-        RpcException.badArgs,
-        'Missing seed track path',
-      );
+      throw const RpcException(RpcException.badArgs, 'Missing seed track path');
     }
     final src = await stations();
     if (src == null || src.length == 0) {
@@ -306,12 +309,16 @@ class RemoteStationsService {
 
     final length = ((params['length'] as num?)?.toInt() ?? 15).clamp(1, 80);
     final focused = params['focused'] == true;
-    final maxPerArtist =
-        ((params['maxPerArtist'] as num?)?.toInt() ?? 2).clamp(1, 10);
-    final maxPerAlbum =
-        ((params['maxPerAlbum'] as num?)?.toInt() ?? 1).clamp(1, 10);
-    final maxCandidates =
-        ((params['maxCandidates'] as num?)?.toInt() ?? 6).clamp(1, 12);
+    final maxPerArtist = ((params['maxPerArtist'] as num?)?.toInt() ?? 2).clamp(
+      1,
+      10,
+    );
+    final maxPerAlbum = ((params['maxPerAlbum'] as num?)?.toInt() ?? 1).clamp(
+      1,
+      10,
+    );
+    final maxCandidates = ((params['maxCandidates'] as num?)?.toInt() ?? 6)
+        .clamp(1, 12);
     final avoid = [
       for (final p in (params['avoid'] as List? ?? const []))
         if (p is String && p.isNotEmpty) p,

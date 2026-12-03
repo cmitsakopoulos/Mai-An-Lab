@@ -10,10 +10,7 @@ import 'rpc.dart';
 /// live subscription so phone + Mac stay in sync, history clear, and TTS
 /// toggle. API keys are never returned — only provider/model/configured flags.
 class RemoteAssistantService {
-  RemoteAssistantService({
-    required this.assistant,
-    this.loadConfig,
-  });
+  RemoteAssistantService({required this.assistant, this.loadConfig});
 
   final AssistantController assistant;
   final FutureOr<AssistantConfig?> Function()? loadConfig;
@@ -85,10 +82,7 @@ class RemoteAssistantService {
       throw const RpcException(RpcException.badArgs, 'text is required');
     }
     if (assistant.thinking) {
-      throw const RpcException(
-        'busy',
-        'Jarvis is already working on a reply',
-      );
+      throw const RpcException('busy', 'Jarvis is already working on a reply');
     }
     final speak = params['speak'] == true;
 
