@@ -34,6 +34,37 @@
 | 1b+ | done | caa6e1b | Settings → Advanced gains "Database, caches and backup" linking to Devices (`#devices/care`). The 1b note was stale: those tools already had RPC (`maintenance.run`, `phone.maintenance_state`, Pack 4) and live on Devices; duplicating the buttons in Settings would give two places to wipe a database, so it links instead. |
 | 3.3 | ready | 50c53b5 | CHANGELOG `[Unreleased]` written (planned as 3.3.0; moved under the version on release day); versions 3.3.0 / build 8 on both sides. Anatomy audit: all 12 pages have a title row; no `.section-title` left. Phone 1213 tests, Mac 143 pass. **Stage 1 left for you:** check Home and Listening on the Pixel with real data ("Done when"); release per RELEASING.md. |
 
+### Stage 2 breakdown **[added overnight]**
+
+Branch `library/4.0`, cut from `companion/3.3` at ab31dd5. The stage is
+weeks of work, so it is cut into steps that each leave both apps working.
+
+**Decision: grow the song layer beside the path-keyed tables, don't rewrite
+them in one go.** The phone's schema is a port of the Flet app: 112
+references to `track_path` across 12 files (plays, counts, features, the
+graph, partitions, playlists). Rewriting all of that at once, untested on
+the Pixel, risks the play history of a phone in daily use. Instead:
+`songs`/`files`/`locations`/`song_revisions` are added to the same
+`library.db`; every `tracks` row gets a `song_id` and a `files` row; the
+link and every new feature speak **song ids** (a stable `uid`, so the Mac
+and phone agree); old path-keyed tables are moved over one at a time
+(history first, as it gains `source`). The plan's end state is unchanged;
+only the route is. Easy to reverse in the morning if you'd rather do it in
+one cut.
+
+| # | Step | Done when |
+|---|---|---|
+| 2.1 | `mai_an_core` package (pure Dart): move `py_num`, `py_text`, `tinytag` (tag reader), `tagger` (tag writer), `metadata_objects`; the phone re-exports them so its imports don't change | phone + Mac tests pass; the Mac can read and write tags |
+| 2.2 | Catalogue schema in core: `songs` (`uid`, `meta_rev`), `song_artists`, `artwork`, `locations`, `files` (`written_rev`, tech facts), `song_revisions`, `proposals`, `plays` (song-keyed, `source`); `Catalogue` API: add file → match or new song, edit song (revision, raises `meta_rev`), revert, stale files, proposals | unit tests |
+| 2.3 | Migration of a 3.x `library.db`: each track → song + file at the phone location; plays/playlists linked by song; idempotent, backup first | tests on a fixture built with the 3.x schema |
+| 2.4 | Phone adopts it: migration at start-up, scans keep songs/files in step, tag edits go through `editSong`, the ledger records `source` | phone tests; the app opens an old DB |
+| 2.5 | Link: snapshot v2 keyed by song `uid`, link protocol 3 (min 3, so 4.0 is major); the Mac's library becomes a core `Catalogue` | link tests both sides |
+| 2.6 | Mac locations: a folder or drive scanned with the core tag reader; matching by tags + duration (Chromaprint `fpcalc` when installed); review list for unsure matches | tests with temp folders |
+| 2.7 | Tag projection: stale files rewritten from the song by the device that holds them; outside edits become proposals | tests |
+| 2.8 | Master + copy rules + inbox (Settings → Library & Files) | tests + UI |
+| 2.9 | Play anywhere: output picker; the Mac player (Web Audio, EQ biquads, Dynamism/Punch worklet); file choice per output, streaming from the master | demo |
+| 2.10 | UI: Where column, filters, song page with files, history and undo | demo screenshots |
+
 Status: agreed direction, 2026-12-03, after 3.2.0. Nothing is built yet.
 The decisions are listed first; the work follows in four stages, each one a
 release that stands on its own: 3.3 redesign, 4.0 one library and play
