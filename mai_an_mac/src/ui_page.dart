@@ -49,12 +49,14 @@ const uiHtml = r'''<!doctype html>
   <!-- ── Overview ── -->
   <section class="page" data-page="home">
     <div class="page-head"><div><h1 id="greet">Home</h1><p id="homeSub">Your phone and this Mac, at a glance.</p></div></div>
-    <div class="hero" id="hero"></div>
-    <div class="grid g4" id="homeTiles" style="margin-top:16px"></div>
-    <div class="notice" id="quiet" hidden style="margin-top:16px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><div class="grow">All quiet: nothing is moving and nothing needs a look.</div></div>
-    <div class="grid" id="statusGrid" style="margin-top:16px">
-      <div class="card" id="nowCard"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Right now</h2></div><div id="now"></div></div>
-    </div>
+    <div class="hero" id="hero" hidden></div>
+    <div id="homeNow"></div>
+    <div class="card" id="nowCard" hidden style="margin-top:16px"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Right now</h2></div><div id="now"></div></div>
+    <section class="sec" id="sec-releases" hidden></section>
+    <section class="sec" id="sec-mine" hidden></section>
+    <section class="sec" id="sec-added" hidden></section>
+    <section class="sec" id="sec-played" hidden></section>
+    <section class="sec" id="sec-listening" hidden></section>
   </section>
 
 

@@ -22,7 +22,7 @@ import {chooseApk, initUpdates} from '/js/pages/updates.js';
 import {renderSettings, initSettings} from '/js/pages/settings.js';
 import {
   renderMini, renderQueue, drawNP, openQueue, closeQueue, queueWhy, queueItems,
-  playFromItem, playPaths, enqueue, canDo, startRadio, initPlayer,
+  playFromItem, playPaths, enqueue, canDo, startRadio, initPlayer, nowCmd,
 } from '/js/player.js';
 
 // Sidebar order: the number keys follow it (1 … 0, then ,).
@@ -147,7 +147,7 @@ Object.assign(app, {
   openTrackTagEditor, seedStation, searchOnline,
   addToPlaylist, newPlaylistPop, smartPop, op,
   queueWhy, queueItems, playFromItem, playPaths, enqueue, canDo, startRadio,
-  drawNP, openQueue, closeQueue, chooseApk, handleFiles,
+  drawNP, openQueue, closeQueue, chooseApk, handleFiles, nowCmd,
 });
 
 // Initialize pages and global controls.

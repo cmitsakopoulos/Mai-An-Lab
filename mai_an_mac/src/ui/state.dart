@@ -26,6 +26,7 @@ export const app = {
   playPaths: async () => {},
   enqueue: async () => {},
   canDo: () => false,
+  nowCmd: async () => ({_ok: false}),
   drawNP: () => {},
   openQueue: () => {},
   closeQueue: () => {},

@@ -10,7 +10,7 @@ import {confirmAction, openSheet} from '/js/components.js';
 import {mosaic} from '/js/covers.js';
 
 let plSel = null, plData = null, plKey = '', plFilter = '', plSearch = '', plResults = [], plDrag = null;
-let plPicked = new Set(), plAnchor = null, plUndo = null;
+let plPicked = new Set(), plAnchor = null, plUndo = null, plSub = '';
 
 const SMART = {walk: 'Seed walk', mostPlayed: 'Most played', recentlyAdded: 'Recently added', recentlyPlayed: 'Recently played', neverPlayed: 'Never played', genre: 'Genre'};
 const SMART_BLURB = {walk: 'Songs that flow on from one song. Made once; edit it freely afterwards.', mostPlayed: 'Your most listened songs. Updates itself.', recentlyAdded: 'The newest songs in the library. Updates itself.', recentlyPlayed: 'What you listened to lately. Updates itself.', neverPlayed: 'Songs not listened to yet. Updates itself.', genre: 'The newest songs of one genre. Updates itself.'};
@@ -68,6 +68,9 @@ export function renderPlaylists(s) {
   if (L.failures.length) banners.push(notice('bad', 'alert', el('span', {}, el('b', {}, 'The phone refused ' + (L.failures.length === 1 ? 'an edit' : L.failures.length + ' edits')), L.failures.map(f => f.error).join(' · ')), btn('Dismiss', () => post('/api/library/dismiss'), 'ghost')));
   fill('plBanners', banners);
   if (!L.known) return;
+  // `#playlists/<id>` (from Home) selects that playlist, once.
+  if (app.sub && app.sub !== plSub && L.playlists.some(p => String(p.id) === app.sub)) { plSel = app.sub; plKey = ''; plPicked.clear(); }
+  plSub = app.sub;
   if (plSel == null && L.playlists.length) plSel = L.playlists[0].id;
   if (plSel != null && !L.playlists.some(p => String(p.id) === String(plSel))) {
     const was = plData && L.playlists.find(p => p.name === plData.name);

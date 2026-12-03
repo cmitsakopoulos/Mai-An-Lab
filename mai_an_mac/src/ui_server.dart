@@ -146,6 +146,18 @@ class UiServer {
                 ),
               }),
             );
+          case '/api/library/stats':
+            final q = req.uri.queryParameters;
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(
+                server.library.stats(
+                  days: (int.tryParse(q['days'] ?? '') ?? 30).clamp(0, 3650),
+                ),
+              ),
+            );
           case '/api/library/history':
             final q = req.uri.queryParameters;
             return _send(

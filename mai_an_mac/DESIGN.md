@@ -82,6 +82,21 @@ Playlists, Stations, Jarvis), **Shape** (Sound, Metadata, Listening),
   `#reports`, `#overview`).
 - A sidebar count is a number for things waiting, `!` (red) for a problem,
   and `●` (accent) for something ready.
+- Pages take a second part where it helps another page link in:
+  `#playlists/<id>` selects a playlist, `#library/recent` and `#library/top`
+  open those tabs, `#settings/<key>` lands on a row.
+
+## Home
+
+Home is for listening, not for status. Order: now playing (art, controls,
+the next four tracks), what's moving right now (only when something is),
+new releases from your artists, your playlists, recently added albums,
+recently played tracks, and the week's listening. Device status is the one
+line under the greeting, with a red "N things to look at" link to Devices
+when there is something; Home never shows warnings itself. Shelves are
+horizontal rows of 148 px tiles with a play button over the cover on hover;
+a shelf with nothing in it is hidden, not shown empty. Before any phone has
+paired, the pairing card is the first thing on the page.
 
 ## Settings
 

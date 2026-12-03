@@ -1,6 +1,7 @@
 // The phone's RPC side, faked for `tool/demo.dart`: enough of each method
 // for the Companion's pages to draw and to be clicked through. The shapes
 // follow the phone (`mai_an_flutter/lib/sync/*_rpc.dart`); the data is made up.
+import 'dart:async';
 import 'dart:convert';
 
 class DemoRpc {
@@ -21,7 +22,11 @@ class DemoRpc {
     'config.raw_read': 1,
     'config.raw_save': 1,
     'art.covers': 1,
+    'search.landing': 1,
+    'search.refresh_releases': 1,
   };
+
+  bool _checking = false;
 
   final Map<String, Object?> _values = {
     'companion.ask_before_download': false,
@@ -289,6 +294,37 @@ class DemoRpc {
         return ok({
           'covers': {for (final x in paths) '$x': coverOf?.call('$x')},
         });
+      case 'search.landing':
+        final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final rel = [
+          ('Massive Attack', 'Heligoland (Remastered)', 'album', 'a1b0c0de000000000000', '2 days ago'),
+          ('Boards of Canada', 'Tomorrow\'s Harvest Live', 'album', 'a1b0c0de000000000010', 'Last week'),
+          ('Bonobo', 'Fragments II', 'album', 'a1b0c0de000000000020', 'This month'),
+          ('Aphex Twin', 'Blackbox Life Recorder 22f', 'single', null, 'This month'),
+          ('Bonobo', 'Otomo (Edit)', 'single', null, 'Last month'),
+        ];
+        return ok({
+          'sections': {'newReleases': true},
+          'refreshingReleases': _checking,
+          'newReleases': [
+            for (final r in rel)
+              {
+                'artist': r.$1,
+                'title': r.$2,
+                'type': r.$3,
+                if (r.$4 != null) 'cover': '/api/now/art?key=${r.$4}',
+                'dateLabel': r.$5,
+              },
+          ],
+          'releaseSync': {'finishedAt': now - 5400, 'artistsChecked': 4, 'newFound': 5},
+          'mostPlayed': [],
+          'topArtists': [],
+          'topGenres': [],
+        });
+      case 'search.refresh_releases':
+        _checking = true;
+        Future.delayed(const Duration(seconds: 6), () => _checking = false);
+        return ok({'started': true});
       case 'config.raw_read':
         return ok({'text': _toml});
       case 'config.raw_save':
