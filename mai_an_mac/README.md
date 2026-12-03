@@ -141,6 +141,16 @@ or to songs the phone holds, wait for you in To review. Clients connect
 through `maian mcp` (stdio) or `POST http://127.0.0.1:8946/mcp` with the key
 in `mcp.key`; nothing is reachable from other machines.
 
+## Backups
+
+Settings → Library & Files → Backup copies this Mac's library (songs,
+files, edits and their history, plays, suggestions), its settings and
+pairing, and the phone's newest state backup into one folder per backup,
+on any folder or drive you choose: by hand, or daily or weekly while Mai An
+runs. Music files aren't copied. A backup holds the pairing key, so keep the
+folder private. Restore… checks the backup and puts it back the next time
+Mai An starts; the databases it replaces are kept in `state_backups/`.
+
 ## Building it
 
 ```sh
