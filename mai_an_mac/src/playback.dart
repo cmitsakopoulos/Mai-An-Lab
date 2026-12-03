@@ -333,6 +333,21 @@ class MacPlayback {
   /// The file to serve for catalogue file [id]: the file itself, or a FLAC
   /// copy when [asFlac]. Null when it isn't one of this Mac's files, or it
   /// has gone.
+  /// The file [ref] plays from here, for its sound analysis (Dynamism,
+  /// 2.9c): this Mac's best copy, else the copy the phone sent.
+  File? sourceOf(String ref) {
+    final sid = songOf(ref);
+    if (sid != null) {
+      for (final f in copies(sid)) {
+        final file = File(pathAt(f['root']! as String, f['path']! as String));
+        if (file.existsSync()) return file;
+      }
+    }
+    if (ref.startsWith('song:')) return null;
+    final c = _phoneCached(ref);
+    return c.existsSync() ? c : null;
+  }
+
   Future<File?> fileFor(int id, {bool asFlac = false}) async {
     final r = _cat.db.select(
       'SELECT f.path, f.size, f.mtime, l.root, l.kind FROM files f '

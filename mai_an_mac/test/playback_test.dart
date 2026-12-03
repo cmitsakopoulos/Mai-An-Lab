@@ -126,6 +126,10 @@ void main() {
     expect(noFlac['url'], isNull);
     expect(noFlac['why'], contains('ffmpeg'));
 
+    // Dynamism analyses the file that plays: the best copy here.
+    expect(pb.sourceOf('/sdcard/Hyperballad.m4a')!.path, endsWith('.flac'));
+    expect(pb.sourceOf('/sdcard/Isobel.m4a'), isNull);
+
     // Only this Mac's files are served.
     expect(await pb.fileFor(copies.first['id'] as int), isNotNull);
     final phoneFile =

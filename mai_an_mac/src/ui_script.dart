@@ -19,6 +19,7 @@ import 'ui/page_stations.dart';
 import 'ui/page_transfers.dart';
 import 'ui/page_updates.dart';
 import 'ui/player.dart';
+import 'ui/punch_worklet.dart';
 import 'ui/rpc.dart';
 import 'ui/state.dart';
 
@@ -34,6 +35,7 @@ const Map<String, String> uiModules = {
   '/js/library_files.js': uiLibraryFilesJs,
   '/js/player.js': uiPlayerJs,
   '/js/macplayer.js': uiMacPlayerJs,
+  '/js/punch-worklet.js': uiPunchWorkletJs,
   '/js/pages/home.js': uiPageHomeJs,
   '/js/pages/devices.js': uiPageDevicesJs,
   '/js/pages/phone.js': uiPagePhoneJs,

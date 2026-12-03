@@ -1,7 +1,9 @@
 /// The player on this Mac (`/js/macplayer.js`, Library 4.0 step 2.9).
 ///
 /// Songs play in the page through Web Audio: an `<audio>` element feeds
-/// the phone's 10-band EQ (biquads) and a gain for Dynamism's boost. The
+/// Punch (`/js/punch-worklet.js`, the phone's processor), the phone's
+/// 10-band EQ (biquads), Dynamism's boost and a limiter. The sound settings
+/// are the phone's (`dsp.state`), kept here for when it's away. The
 /// Mac says which file plays (`POST /api/play/resolve`): its own best copy,
 /// else streamed from the phone. The queue lives here; the mini-player and
 /// the queue drawer show it when the output is this Mac. [macNow] answers
@@ -10,8 +12,9 @@ const uiMacPlayerJs = r'''
 import {post, toast, nTracks} from '/js/core.js';
 import {coverKey} from '/js/covers.js';
 import {confirmPrompt} from '/js/components.js';
+import {rpcCall, rpcCan} from '/js/rpc.js';
 
-const OUT_KEY = 'maian.output', EQ_KEY = 'maian.mac_eq';
+const OUT_KEY = 'maian.output', SOUND_KEY = 'maian.mac_sound';
 const MP = {streamOk: false, q: [], base: [], i: -1, repeat: 'none', shuffle: false, rev: 0, fails: 0, started: 0, heard: 0, lastT: 0, source: 'you', art: null, seekTo: null};
 let audio = null, ctx = null, chain = null, onChange = () => {};
 // A 0-sample WAV, played inside the click: WebKit then lets the song start
@@ -82,6 +85,7 @@ function graph() {
     changed();
   });
   for (const e of ['play', 'pause', 'seeked']) audio.addEventListener(e, changed);
+  audio.addEventListener('seeking', flushPunch);
   try {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     const src = ctx.createMediaElementSource(audio);
@@ -95,28 +99,104 @@ function graph() {
       return b;
     });
     const gain = ctx.createGain();
+    // As Android's LoudnessEnhancer: the boost never clips.
+    const lim = ctx.createDynamicsCompressor();
+    lim.threshold.value = -1; lim.knee.value = 0; lim.ratio.value = 20;
+    lim.attack.value = 0.002; lim.release.value = 0.08;
     let n = src;
     for (const b of bands) { n.connect(b); n = b; }
-    n.connect(gain); gain.connect(ctx.destination);
-    chain = {bands, gain};
-    applyEq(savedEq());
+    n.connect(gain); gain.connect(lim); lim.connect(ctx.destination);
+    chain = {bands, gain, punch: null};
+    applySound();
+    // Punch goes in first once its worklet loads (needs a secure page:
+    // localhost is). Without it the rest still plays.
+    if (ctx.audioWorklet) {
+      ctx.audioWorklet.addModule('/js/punch-worklet.js').then(() => {
+        const node = new AudioWorkletNode(ctx, 'maian-punch');
+        src.disconnect();
+        src.connect(node);
+        node.connect(bands[0]);
+        chain.punch = node;
+        applySound();
+      }).catch(() => {});
+    }
   } catch (_) {
     chain = null; // Plays without EQ.
   }
 }
 
-/// The EQ the phone uses, kept here so it applies offline too:
-/// `{enabled, gains: [10 dB values]}`.
-export function savedEq() {
-  try { return JSON.parse(localStorage.getItem(EQ_KEY)) || null; } catch (_) { return null; }
+// ── Sound: the phone's EQ, Dynamism and Punch (2.9c) ──
+// Kept here so they apply while the phone is away: `{eq: {enabled, gains},
+// dynamism, punch}` (punch in PunchProcessor's names).
+let sound = loadSound(), soundAt = 0, soundAsking = null;
+const feats = new Map();
+
+function loadSound() {
+  try { return JSON.parse(localStorage.getItem(SOUND_KEY)) || null; } catch (_) { return null; }
 }
-export function applyEq(eq, boostDb) {
-  if (eq) localStorage.setItem(EQ_KEY, JSON.stringify({enabled: !!eq.enabled, gains: eq.gains}));
+
+/// Takes the phone's `dsp.state` answer (from here or the Sound page).
+export function soundFromPhone(dsp) {
+  if (!dsp || !dsp.eq) return;
+  const pu = dsp.punch || {};
+  sound = {
+    eq: {enabled: !!dsp.eq.enabled, gains: (dsp.eq.gains || []).map(Number)},
+    dynamism: !!(dsp.dynamism && dsp.dynamism.enabled),
+    punch: {
+      enabled: pu.enabled === true, crossoversHz: pu.crossovers_hz, amounts: pu.amounts,
+      attackMs: pu.attack_ms, releaseMs: pu.release_ms, memoryMs: pu.memory_ms,
+      maxBoostDb: pu.max_boost_db, floorDb: pu.floor_db, smoothMs: pu.smooth_ms,
+      outputDb: pu.output_db, ceilingDb: pu.ceiling_db, limiterReleaseMs: pu.limiter_release_ms,
+    },
+  };
+  soundAt = Date.now();
+  try { localStorage.setItem(SOUND_KEY, JSON.stringify(sound)); } catch (_) {}
+  applySound();
+}
+
+/// Asks the phone for its settings, at most once a minute.
+function refreshSound() {
+  if (soundAsking || Date.now() - soundAt < 60000 || !rpcCan(null, 'dsp.state')) return;
+  soundAsking = rpcCall('dsp.state', {}, {timeoutMs: 8000}).then(soundFromPhone).catch(() => {}).finally(() => { soundAsking = null; });
+}
+
+const DYN_CONTOUR = [3, 3, 2.1, 1.5, 0.6, 0, 0.6, 1, 1.9, 2.5];
+
+/// player/dsp.dart computeDsp: the base EQ, and when Dynamism is on a boost
+/// of 1–4 dB scaled by the song's energy, beat and contrast (and, with the
+/// EQ off, a contour scaled the same way).
+export function dspFor(s, f) {
+  const eqOn = !!(s && s.eq && s.eq.enabled);
+  const base = Array.from({length: 10}, (_, k) => eqOn ? Number(s.eq.gains[k]) || 0 : 0);
+  if (!s || !s.dynamism || !f || f.energy == null || f.beat_strength == null) return {boostDb: 0, bands: base};
+  const e = f.energy, b = f.beat_strength, c = f.spectral_contrast ?? 0.3;
+  const nc = Math.min(1, Math.max(0, (c - 0.2) / 0.2));
+  const score = Math.round(Math.min(1, Math.max(0, 0.4 * e + 0.3 * b + 0.3 * nc)) * 100) / 100;
+  return {boostDb: 1 + 3 * score, bands: eqOn ? base : DYN_CONTOUR.map(g => score * g)};
+}
+
+function applySound() {
   if (!chain) return;
-  const on = eq && eq.enabled && Array.isArray(eq.gains);
-  chain.bands.forEach((b, k) => { b.gain.value = on ? Number(eq.gains[k]) || 0 : 0; });
-  if (boostDb != null) chain.gain.gain.value = Math.pow(10, Math.max(0, boostDb) / 20);
+  const it = MP.q[MP.i];
+  const d = dspFor(sound, it ? feats.get(it.ref) : null);
+  const t = ctx.currentTime;
+  chain.bands.forEach((b, k) => b.gain.setTargetAtTime(d.bands[k], t, 0.05));
+  chain.gain.gain.setTargetAtTime(Math.pow(10, Math.max(0, d.boostDb) / 20), t, 0.05);
+  if (chain.punch) chain.punch.port.postMessage({params: (sound && sound.punch) || {enabled: false}});
 }
+
+/// The song's features for Dynamism: analysed on this Mac once.
+function trackSound(it) {
+  refreshSound();
+  if (!sound || !sound.dynamism || feats.has(it.ref)) return applySound();
+  applySound();
+  fetch('/api/play/sound?ref=' + encodeURIComponent(it.ref)).then(r => r.json()).then(j => {
+    if (j.features) feats.set(it.ref, j.features);
+    if (MP.q[MP.i] === it) applySound();
+  }).catch(() => {});
+}
+
+function flushPunch() { if (chain && chain.punch) chain.punch.port.postMessage({flush: true}); }
 
 // ── Plays: a listen counts as on the phone (30 s, or half a short song) ──
 function record(ended) {
@@ -177,6 +257,8 @@ async function load(i, play = true, at = null) {
     if (!ok) { changed(); return; }
   }
   audio.src = it.url;
+  flushPunch();
+  trackSound(it);
   if (play) {
     if (ctx && ctx.state === 'suspended') ctx.resume();
     audio.play().then(() => { MP.fails = 0; prefetchNext(); }).catch(() => changed());

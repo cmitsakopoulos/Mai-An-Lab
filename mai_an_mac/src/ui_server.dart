@@ -196,6 +196,30 @@ class UiServer {
                   );
             if (f == null) return _send(req, 404, 'text/plain', 'Not found');
             return MacPlayback.serve(req, f);
+          case '/api/play/sound':
+            // What Dynamism reads for a song (2.9c): analysed here once,
+            // as the phone does, and kept with the other features.
+            final src = server.playback.sourceOf(
+              req.uri.queryParameters['ref'] ?? '',
+            );
+            final f = src == null ? null : await server.featuresFor(src.path);
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode({
+                'features': f == null
+                    ? null
+                    : {
+                        for (final k in const [
+                          'energy',
+                          'beat_strength',
+                          'spectral_contrast',
+                        ])
+                          k: f[k],
+                      },
+              }),
+            );
           case '/api/play/cached':
             final f = server.playback.cached(
               req.uri.queryParameters['k'] ?? '',
