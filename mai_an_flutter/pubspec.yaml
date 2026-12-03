@@ -30,6 +30,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  mai_an_core:
+    path: ../mai_an_core
 
   material_color_utilities: ^0.13.0
   sqlite3: ^3.5.2

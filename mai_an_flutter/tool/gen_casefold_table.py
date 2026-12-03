@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates lib/core/py_unicode_tables.dart: the Unicode data behind
+"""Generates mai_an_core/lib/src/py_unicode_tables.dart: the Unicode data behind
 Python's `str.lower()`, `str.casefold()` and `str.isdecimal()` / `int()`
 that Dart lacks or has from older Unicode data (Dart's toLowerCase misses
 letters added since, such as Georgian Mtavruli).
@@ -21,7 +21,7 @@ import os
 import sys
 import unicodedata as u
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "core", "py_unicode_tables.dart")
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "mai_an_core", "lib", "src", "py_unicode_tables.dart")
 
 lower = [(c, chr(c).lower()) for c in range(sys.maxunicode + 1)
          if not 0xD800 <= c <= 0xDFFF and chr(c).lower() != chr(c)]
