@@ -7,6 +7,7 @@ import {
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
+import {openSong} from '/js/song.js';
 import {
   MAC_OPS, macNow, macQueue, macCmd, macPlay, macEnqueue, macTakeOver, macActive,
   chosenOutput, setOutput, onMacChange,
@@ -51,8 +52,12 @@ export function renderMini(s) {
   npBase = n.pos + (n.playing ? n.age : 0);
   npAt = performance.now();
   $('miniTitle').textContent = n.title || 'Unknown';
-  $('miniTitle').title = n.title || '';
-  $('miniSub').textContent = [n.artist, n.album].filter(Boolean).join(' · ');
+  $('miniTitle').title = (n.title || '') + ' · open Now playing and up next';
+  const artist = known(n.artist), album = known(n.album), subKey = artist + '\n' + album;
+  if ($('miniSub').dataset.k !== subKey) {
+    $('miniSub').dataset.k = subKey;
+    $('miniSub').replaceChildren(...subLinks(artist, album));
+  }
   if (npArt !== n.art) {
     npArt = n.art;
     fill('miniArt', n.art ? el('img', {src: '/api/now/art?key=' + encodeURIComponent(n.art), alt: ''}) : icon('note'));
@@ -65,8 +70,6 @@ export function renderMini(s) {
     mb.hidden = mac || boost <= 0.05;
     if (!mb.hidden) mb.textContent = '⚡ +' + boost.toFixed(1) + ' dB';
   }
-  const ma = $('miniAudio');
-  if (ma) ma.hidden = !rpcCan(s, 'dsp.state');
   const onTitle = (mac ? fromSays(n) + ' · ' : '') + 'Choose where it plays';
   if ($('miniOn').dataset.k !== n.device + onTitle) {
     $('miniOn').dataset.k = n.device + onTitle;
@@ -75,6 +78,37 @@ export function renderMini(s) {
   }
   $('miniDur').textContent = clock(n.dur);
   tickMini();
+}
+
+// Tags say 'Unknown Album' where there is none: show nothing instead.
+const known = v => v && !/^unknown( artist| album)?$/i.test(String(v).trim()) ? String(v) : '';
+
+/// Artist and album as links into the Library.
+function subLinks(artist, album) {
+  const lnk = (text, k) => el('span', {class: 'lnk', role: 'link', tabindex: '0', title: 'Show ' + (k === 'artist' ? 'all by ' : 'the album ') + text + ' in the Library',
+    onclick: () => { closeQueue(); app.setFilter(k, text); },
+    onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); closeQueue(); app.setFilter(k, text); } }}, text);
+  return [artist ? lnk(artist, 'artist') : null, artist && album ? ' · ' : null, album ? lnk(album, 'album') : null].filter(Boolean);
+}
+
+/// The mini-player's ⋯: what's done to the song playing, less often than
+/// play, skip or add.
+function miniMenu() {
+  const n = app.NP;
+  if (!n) return [];
+  const mac = isMac(), artist = known(n.artist), album = known(n.album), what = '“' + (n.title || 'It') + '”';
+  const phonePath = !mac && n.path && !macOnly(n.path);
+  return [
+    {label: 'Song details…', icon: 'info', disabled: !n.path, run: () => openSong(n.path)},
+    !mac ? {label: 'Start Radio from this song', icon: 'spark', disabled: !rpcCan(app.S, 'player.start_radio'), title: 'Up next becomes songs that flow on from this one', run: () => startRadio(n.path, n.title || 'this song')} : null,
+    phonePath ? {label: 'Edit tags…', icon: 'file', disabled: !rpcCan(app.S, 'meta.apply'), run: () => app.openTrackTagEditor([n.path])} : null,
+    '-',
+    artist ? {label: 'All by ' + artist, icon: 'user', run: () => { closeQueue(); app.setFilter('artist', artist); }} : null,
+    album ? {label: 'The album ' + album, icon: 'disc', run: () => { closeQueue(); app.setFilter('album', album); }} : null,
+    !mac && rpcCan(app.S, 'dsp.state') ? {label: 'Sound: EQ and Punch…', icon: 'sliders', run: () => go('audio')} : null,
+    '-',
+    {note: 'Space plays or pauses · ← → jump 10 s · ⇧← ⇧→ skip'},
+  ];
 }
 
 function fromSays(n) {
@@ -130,7 +164,7 @@ function miniPlaying(on) {
   $('mini').classList.toggle('paused', !on);
   $('miniPlayIco').toggleAttribute('hidden', on);
   $('miniPauseIco').toggleAttribute('hidden', !on);
-  $('miniPlay').title = on ? 'Pause' : 'Play';
+  $('miniPlay').title = on ? 'Pause (Space)' : 'Play (Space)';
   $('miniPlay').setAttribute('aria-label', on ? 'Pause' : 'Play');
 }
 
@@ -166,9 +200,10 @@ function paintToggles(n) {
     const canAp = !isMac() && rpcCan(app.S, 'player.autoplay');
     ap.hidden = !canAp;
     ap.setAttribute('aria-pressed', String(!!n.autoplay));
+    ap.setAttribute('aria-label', 'Auto-Play ' + (n.autoplay ? 'on' : 'off'));
     ap.title = n.autoplay
-      ? 'Auto-Play is on' + (n.autoplayGenre ? ' (' + n.autoplayGenre + ')' : '')
-      : 'Turn on Auto-Play (queue similar tracks automatically)';
+      ? 'Auto-Play is on' + (n.autoplayGenre ? ', around ' + n.autoplayGenre : '') + ': when the queue runs out, similar songs follow. Click to turn it off.'
+      : 'Auto-Play is off: playback stops when the queue runs out. Click to keep similar songs coming.';
   }
 }
 
@@ -800,8 +835,20 @@ export function initPlayer() {
     });
   }
   popper($('miniAdd'), b => app.NP && app.addToPlaylist(b, [app.NP.path], '“' + (app.NP.title || 'It') + '”'));
-  if ($('miniAudio')) $('miniAudio').addEventListener('click', () => go('audio'));
-  $('miniOpen').addEventListener('click', () => app.qdOpen ? closeQueue() : openQueue());
+  fill('miniMore', more(() => miniMenu(), 'More for this song'));
+  const toggleNP = () => app.qdOpen ? closeQueue() : openQueue();
+  $('miniOpen').addEventListener('click', toggleNP);
+  $('miniTitle').addEventListener('click', toggleNP);
+  // Hovering the bar shows the time a click would jump to.
+  const bar = $('miniBar'), tip = $('miniTip');
+  bar.addEventListener('pointermove', e => {
+    if (!app.NP || !app.NP.dur) { tip.hidden = true; return; }
+    const r = bar.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    tip.textContent = clock(f * app.NP.dur);
+    tip.style.left = (f * r.width) + 'px';
+    tip.hidden = false;
+  });
+  bar.addEventListener('pointerleave', () => { tip.hidden = true; });
   $('miniNext').addEventListener('click', () => nowCmd('next'));
   $('miniBar').addEventListener('input', e => {
     if (!app.NP) return;

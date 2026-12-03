@@ -246,6 +246,7 @@ function drawAssistant(forceScroll = false) {
     last: msgs.length ? msgs[msgs.length - 1].text : '',
     thinking,
     live,
+    configured: !!(st && st.configured),
   });
   if (sig === JARVIS.lastSig && !forceScroll) return;
   const atBottom = (thread.scrollHeight - thread.scrollTop - thread.clientHeight) < 80;

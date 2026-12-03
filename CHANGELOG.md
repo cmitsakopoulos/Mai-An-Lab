@@ -8,11 +8,47 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
-### 4.1.0 (planned): your library from any tool
+## [4.1.1] - 2026-12-03
+
+_Fixes and polish._
 
 Mac only; the phone and the link are unchanged.
 
-#### Added
+### Changed
+
+- **The player bar is easier to use.** Controls sit in the middle with a
+  wider progress bar that shows the time under the pointer. Auto-Play is a
+  labelled switch rather than an unlabelled sparkle. The artist and album
+  open in the Library. A ⋯ menu holds song details, Start Radio from this
+  song, tag editing and Sound.
+- **Settings: Phone, Mac and Both.** Both now shows only what the phone
+  and this Mac do together (pairing, reaching the Mac away from home,
+  transfers, unpairing) instead of everything. Phone and Mac each include
+  those shared settings. Click the lit filter again to see every setting.
+  The Changed filter is gone.
+- **Rebuild from the Updates card.** Devices → Updates → Mai An app has a
+  Rebuild button that builds the phone app on this Mac and offers it, with
+  a confirmation. Before, it was hidden under Advanced.
+- **Stations page removed.** It did what Auto-Play and Start Radio already
+  do from the player bar. Number keys moved up one: Jarvis 5, Sound 6,
+  Metadata 7 and Listening 8.
+
+### Fixed
+
+- The Jarvis page failed to draw ("null is not an object") and showed
+  nothing to type into.
+- The icons in Devices → Backup & database had no size and stretched
+  across the whole card.
+- A track tagged with many genres pushed its row's text across the whole
+  Library table. Rows now show the first genre and how many more there are.
+
+## [4.1.0] - 2026-12-03
+
+_Your library from any tool._
+
+Mac only; the phone and the link are unchanged.
+
+### Added
 
 - **Other apps (MCP).** Claude Desktop, Claude Code or any MCP client on
   this Mac can search the library, read a song with its copies, plays and
@@ -33,7 +69,9 @@ Mac only; the phone and the link are unchanged.
   values. Tick what to use: an edit with undo on a song this Mac holds, a
   suggestion in To review on one the phone holds.
 
-### 4.0.0 (planned): one library, played anywhere
+## [4.0.0] - 2026-12-03
+
+_One library, played anywhere._
 
 Major: the phone's database becomes a library of songs (each with its
 files), converted once at first start (a backup is kept as
@@ -41,7 +79,7 @@ files), converted once at first start (a backup is kept as
 optional, so a 3.x Mac ignores them and a 4.0 Mac with a 3.x phone just
 has no songs.
 
-#### Added
+### Added
 
 - **Songs, not files.** A song holds the metadata; every copy of it (the
   phone's AAC, the Mac's FLAC, one on a drive) is a file of that song, and
@@ -72,19 +110,21 @@ has no songs.
 - Plays record who chose the song (you, autoplay, a playlist, Jarvis), and
   plays heard on the Mac count on Listening.
 
-#### Changed
+### Changed
 
 - The phone's tag editor and scans go through the song library; the Mac
   keeps its copy of the phone's library in `catalogue.db`.
 - MP3 and M4A tag writing no longer drops cover art, ReplayGain or
   MusicBrainz ids.
 
-### 3.3.0 (planned): the Mac Companion redesign
+## [3.3.0] - 2026-12-03
+
+_The Mac Companion redesign._
 
 Link protocol unchanged (the new phone methods are advertised in `can`;
 older Macs ignore them).
 
-#### Added
+### Added
 
 - **Home for listening.** The Mac's Home page leads with what's playing
   (large cover, controls, the next four tracks), then shelves: new releases
@@ -109,7 +149,7 @@ older Macs ignore them).
 - **Devices page.** The phone's card, this Mac's card, things worth a look,
   phone health, updates and problem reports, in one place.
 
-#### Changed
+### Changed
 
 - The Mac's sidebar is grouped by what you do: Listen (Home, Library,
   Search, Playlists, Stations, Jarvis), Shape (Sound, Metadata, Listening),
@@ -346,6 +386,11 @@ Python (Flet) app.
 - A 10-band equaliser, and Punch (experimental).
 - Smart playlists, seed walks, and M3U import and export.
 
-[Unreleased]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.1.1...HEAD
+[4.1.1]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.1.0...v4.1.1
+[4.1.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.0.0...v4.1.0
+[4.0.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v3.3.0...v4.0.0
+[3.3.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v3.2.0...v3.3.0
+[3.2.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/releases/tag/v3.0.0

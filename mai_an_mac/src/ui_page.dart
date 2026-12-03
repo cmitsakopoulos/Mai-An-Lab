@@ -29,12 +29,11 @@ const uiHtml = r'''<!doctype html>
       <a href="#library" data-page="library" title="Library (2 or g l)" aria-label="Library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M8.5 4v16"/><path d="m13 4.5 4.5 15.2M17 4l4.3 15.5"/></svg><span class="l">Library</span><span class="count" id="cLibrary"></span></a>
       <a href="#search" data-page="search" title="Search (3 or g s)" aria-label="Search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="l">Search</span><span class="count" id="cSearch"></span></a>
       <a href="#playlists" data-page="playlists" title="Playlists (4 or g p)" aria-label="Playlists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h12M3 18h8"/><path d="M19 15V6l3 1.5"/><circle cx="17" cy="17" r="2.5"/></svg><span class="l">Playlists</span><span class="count" id="cPlaylists"></span></a>
-      <a href="#stations" data-page="stations" title="Stations (5 or g w)" aria-label="Stations"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="17" cy="17" r="2"/><path d="M8.2 16.5 15.8 7.6M8.5 17.8l6.5-.5"/></svg><span class="l">Stations</span><span class="count" id="cStations"></span></a>
-      <a href="#jarvis" data-page="jarvis" title="Jarvis (6 or g j)" aria-label="Jarvis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M5 19h4M17 17l1 2.5L20.5 20.5 18 21.5 17 24"/></svg><span class="l">Jarvis</span><span class="count" id="cJarvis"></span></a>
+      <a href="#jarvis" data-page="jarvis" title="Jarvis (5 or g j)" aria-label="Jarvis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M5 19h4M17 17l1 2.5L20.5 20.5 18 21.5 17 24"/></svg><span class="l">Jarvis</span><span class="count" id="cJarvis"></span></a>
       <div class="nav-group">Shape</div>
-      <a href="#audio" data-page="audio" title="Sound (7 or g a)" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Sound</span><span class="count" id="cAudio"></span></a>
-      <a href="#metadata" data-page="metadata" title="Metadata (8 or g m)" aria-label="Metadata"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg><span class="l">Metadata</span><span class="count" id="cMetadata"></span></a>
-      <a href="#listening" data-page="listening" title="Listening (g y)" aria-label="Listening"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V11M9.3 20V5M14.6 20v-7M20 20V8"/></svg><span class="l">Listening</span><span class="count" id="cListening"></span></a>
+      <a href="#audio" data-page="audio" title="Sound (6 or g a)" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Sound</span><span class="count" id="cAudio"></span></a>
+      <a href="#metadata" data-page="metadata" title="Metadata (7 or g m)" aria-label="Metadata"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg><span class="l">Metadata</span><span class="count" id="cMetadata"></span></a>
+      <a href="#listening" data-page="listening" title="Listening (8 or g y)" aria-label="Listening"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V11M9.3 20V5M14.6 20v-7M20 20V8"/></svg><span class="l">Listening</span><span class="count" id="cListening"></span></a>
       <div class="nav-group">Devices</div>
       <a href="#devices" data-page="devices" title="Devices (9 or g d)" aria-label="Devices"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/></svg><span class="l">Devices</span><span class="count" id="cDevices"></span></a>
       <a href="#transfers" data-page="transfers" title="Transfers (0 or g t)" aria-label="Transfers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M3 8l4-4 4 4"/><path d="M17 20V4M13 16l4 4 4-4"/></svg><span class="l">Transfers</span><span class="count" id="cTransfers"></span></a>
@@ -113,7 +112,7 @@ const uiHtml = r'''<!doctype html>
     <div class="card" style="margin-top:16px"><div class="head"><h2>History</h2><div class="right"><span class="sub">every build offered</span></div></div><div class="list timeline" id="updHistory"></div></div>
     <details class="adv" id="updAdv">
       <summary><span class="chev"></span><b>Advanced</b><span class="mute"> · build the app here, build folders, offer an APK by hand</span></summary>
-    <div class="card" >
+    <div class="card" id="buildCard">
       <div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9"/><path d="M17.6 6.4 20 4l-2-2-2.4 2.4"/><path d="m11 7 6 6 3-3-6-6z"/></svg></div><h2>Build the phone app</h2><div class="right" id="buildRight"></div></div>
       <div class="row" style="align-items:flex-start"><div class="grow"><div class="small strong ell" id="buildProj"></div><div class="tiny mute mono ell" id="buildPath"></div></div><button class="ghost" id="buildPick">Change…</button></div>
       <div class="btns" style="margin:12px 0 4px;gap:18px">
@@ -263,35 +262,6 @@ const uiHtml = r'''<!doctype html>
     </div>
   </section>
 
-  <!-- ── Stations & Random Walks (Phase B7) ── -->
-  <section class="page" data-page="stations" hidden>
-    <div class="page-head">
-      <div><h1>Stations &amp; Walks</h1><p>Explore deterministic similarity walks over the phone's artist and genre graph.</p></div>
-      <div class="right" id="stHeadRight"></div>
-    </div>
-    <div class="lib-bar toolbar">
-      <div class="st-seed-box">
-        <input type="search" id="stSeedInput" placeholder="Pick a seed track from your library…" autocomplete="off">
-        <div class="qd-found" id="stFound"></div>
-      </div>
-      <button class="ghost" id="stUseNow" hidden>Use Now Playing</button>
-      <select class="dsp-select" id="stLen" aria-label="Walk length">
-        <option value="10">10 steps</option>
-        <option value="15" selected>15 steps</option>
-        <option value="25">25 steps</option>
-        <option value="40">40 steps</option>
-      </select>
-      <select class="dsp-select" id="stMaxArt" aria-label="Max tracks per artist">
-        <option value="1">1 / artist</option>
-        <option value="2" selected>2 / artist</option>
-        <option value="3">3 / artist</option>
-      </select>
-      <label class="row small" style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="stFocused"><span></span></span>Focused</label>
-      <button class="primary" id="stRun">Walk</button>
-    </div>
-    <div id="stBody"></div>
-  </section>
-
   <!-- ── Jarvis Assistant (Phase B9) ── -->
   <section class="page" data-page="jarvis" hidden>
     <div class="page-head">
@@ -362,8 +332,7 @@ const uiHtml = r'''<!doctype html>
     </div>
     <div class="lib-bar toolbar" id="setBar">
       <input type="search" id="setQ" placeholder="Search settings" aria-label="Search settings">
-      <div class="seg" id="setDev" role="group" aria-label="Device"><button data-d="" class="on">Both</button><button data-d="phone">Phone</button><button data-d="mac">Mac</button></div>
-      <button class="chip" id="setChanged" aria-pressed="false" title="Only settings that differ from a fresh install">Changed</button>
+      <div class="seg" id="setDev" role="group" aria-label="Device"><button data-d="phone" aria-pressed="false" title="What the phone does, and what it shares with this Mac. Click again to see everything">Phone</button><button data-d="mac" aria-pressed="false" title="What this Mac does, and what it shares with the phone. Click again to see everything">Mac</button><button data-d="both" aria-pressed="false" title="Only what the phone and this Mac do together: pairing, reaching the Mac, transfers. Click again to see everything">Both</button></div>
       <span class="grow"></span>
       <span class="tiny mute num" id="setMeta"></span>
       <button class="ghost" id="setRefresh" title="Read the phone's settings again">Refresh</button>
@@ -396,13 +365,13 @@ const uiHtml = r'''<!doctype html>
       <div class="card" data-block="sound" data-group="playback" data-device="phone" data-keywords="equaliser equalizer eq punch acoustic index dsp preset sound">
         <div class="head"><div><h2>Equaliser, Punch and the acoustic index</h2><div class="sub">They have their own page, with the curve and a live preview.</div></div><div class="right"><button class="ghost" id="setOpenSound">Open Sound</button></div></div>
       </div>
-      <div class="card" data-block="pair" data-group="sync" data-device="mac" data-keywords="pin qr pair pairing address ip connect">
+      <div class="card" data-block="pair" data-group="sync" data-device="both" data-keywords="pin qr pair pairing address ip connect">
         <div class="head"><div><h2>Phone connection</h2><div class="sub">How a new phone pairs with this Mac.</div></div><div class="right" id="pairRight"></div></div><div id="pairCard"></div>
       </div>
-      <div class="card" data-block="remote" data-group="sync" data-device="mac" data-keywords="remote relay iroh away internet p2p">
+      <div class="card" data-block="remote" data-group="sync" data-device="both" data-keywords="remote relay iroh away internet p2p">
         <div class="head"><div><h2>Remote access</h2><div class="sub">How the phone reaches this Mac away from home.</div></div><div class="right" id="remoteRight"></div></div><div id="remoteCard"></div>
       </div>
-      <div class="card danger-zone" data-block="unpair" data-group="sync" data-device="mac" data-keywords="unpair forget reset danger">
+      <div class="card danger-zone" data-block="unpair" data-group="sync" data-device="both" data-keywords="unpair forget reset danger">
         <div class="head"><h2>Unpair</h2></div><div id="dangerCard"></div>
       </div>
       <div class="card" data-block="general" data-group="mac" data-device="mac" data-keywords="notifications login startup launch">
@@ -423,22 +392,27 @@ const uiHtml = r'''<!doctype html>
   </section>
 
   <!-- ── Now playing on the phone (v3): only while the link is live ── -->
-  <div class="mini" id="mini" hidden aria-label="Playing on the phone">
-    <button class="np-open" id="miniOpen" title="Now playing and up next" aria-controls="qd"><span class="art" id="miniArt"></span>
-    <span class="meta"><b class="ell" id="miniTitle"></b><small class="ell" id="miniSub"></small></span></button>
-    <div class="ctl">
-      <button class="ib tog" id="miniShuf" hidden aria-pressed="false" title="Shuffle the whole library, as the phone's Shuffle does" aria-label="Shuffle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
-      <button class="ib" id="miniPrev" title="Previous" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5.5v13L9.5 12z"/></svg></button>
-      <button class="ib big" id="miniPlay" title="Play" aria-label="Play"><svg viewBox="0 0 24 24" id="miniPlayIco"><path d="M8 5.2v13.6L19 12z"/></svg><svg viewBox="0 0 24 24" id="miniPauseIco" hidden><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
-      <button class="ib" id="miniNext" title="Next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5.5v13L14.5 12z"/></svg></button>
-      <button class="ib tog" id="miniRep" hidden aria-pressed="false" title="Repeat" aria-label="Repeat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg><i class="one">1</i></button>
-      <button class="ib tog" id="miniAutoplay" hidden aria-pressed="false" title="Auto-Play similar tracks" aria-label="Auto-Play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg></button>
+  <div class="mini" id="mini" hidden aria-label="Now playing">
+    <div class="who-np">
+      <button class="art-btn" id="miniOpen" title="Now playing and up next" aria-label="Open Now playing" aria-controls="qd"><span class="art" id="miniArt"></span></button>
+      <div class="meta"><button class="ttl ell" id="miniTitle" title="Now playing and up next" aria-controls="qd"></button><div class="sub ell" id="miniSub"></div></div>
     </div>
-    <div class="scrub"><span class="num" id="miniPos">0:00</span><input type="range" id="miniBar" min="0" max="1000" value="0" aria-label="Position"><span class="num" id="miniDur">0:00</span></div>
-    <div class="tail"><div class="on" id="miniOn"></div>
-      <button class="badge warn mini-boost" id="miniBoost" hidden title="Dynamism active boost — click for Audio &amp; DSP"></button>
+    <div class="mid">
+      <div class="ctl">
+      <button class="ib tog" id="miniShuf" hidden aria-pressed="false" title="Shuffle the whole library, as the phone's Shuffle does" aria-label="Shuffle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+      <button class="ib" id="miniPrev" title="Previous (⇧←)" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5.5v13L9.5 12z"/></svg></button>
+      <button class="ib big" id="miniPlay" title="Play" aria-label="Play"><svg viewBox="0 0 24 24" id="miniPlayIco"><path d="M8 5.2v13.6L19 12z"/></svg><svg viewBox="0 0 24 24" id="miniPauseIco" hidden><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
+      <button class="ib" id="miniNext" title="Next (⇧→)" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5.5v13L14.5 12z"/></svg></button>
+      <button class="ib tog" id="miniRep" hidden aria-pressed="false" title="Repeat" aria-label="Repeat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg><i class="one">1</i></button>
+      </div>
+      <div class="scrub"><span class="num" id="miniPos">0:00</span><div class="bar-wrap"><input type="range" id="miniBar" min="0" max="1000" value="0" aria-label="Position"><span class="bar-tip" id="miniTip" hidden></span></div><span class="num" id="miniDur">0:00</span></div>
+    </div>
+    <div class="tail">
+      <button class="ap-chip" id="miniAutoplay" hidden aria-pressed="false" title="Auto-Play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg><span>Auto-Play</span></button>
+      <div class="on" id="miniOn"></div>
+      <button class="badge warn mini-boost" id="miniBoost" hidden title="Dynamism active boost — click for Sound"></button>
       <button class="ib" id="miniAdd" title="Add this track to a playlist" aria-label="Add to a playlist" aria-haspopup="listbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
-      <button class="ib" id="miniAudio" hidden title="Audio &amp; DSP (EQ / Punch)" aria-label="Audio &amp; DSP"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
+      <span id="miniMore"></span>
       <button class="ib" id="miniQueue" hidden aria-pressed="false" aria-controls="qd" aria-label="Up next"><svg viewBox="0 0 24 24"><path d="M3 5h13v2H3zM3 11h13v2H3zM3 17h8v2H3zM14 15.2v6.6l6-3.3z"/></svg></button>
     </div>
   </div>

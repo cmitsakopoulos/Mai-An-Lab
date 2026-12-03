@@ -389,7 +389,18 @@ void main() {
         await tester.pump();
       }
       expect(ctrl.liveTurn?.draft, 'You ');
-      await tester.pump();
+      // Under a loaded full-suite run the bubble can take more than one
+      // frame to appear: wait for it rather than for a fixed pump.
+      for (
+        var i = 0;
+        i < 100 && find.textContaining('You').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
       // The checklist stays above the draft; no Copy row while it streams.
       expect(find.textContaining('Searching your library'), findsOneWidget);
       expect(find.textContaining('You'), findsOneWidget);

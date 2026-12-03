@@ -73,12 +73,11 @@ Numbers that change (counts, times, sizes) use `.num` (tabular figures).
 ## Navigation
 
 The sidebar is grouped by what you do: **Listen** (Home, Library, Search,
-Playlists, Stations, Jarvis), **Shape** (Sound, Metadata, Listening),
+Playlists, Jarvis), **Shape** (Sound, Metadata, Listening),
 **Devices** (Devices, Transfers). Settings is pinned at the bottom.
 
 - Number keys follow the sidebar order: 1 to 0, then `,` for Settings.
-  Listening came later and has only `g y`, so Devices and Transfers keep 9
-  and 0. `g` plus a letter jumps too (`g d` Devices, `g u` Updates).
+  `g` plus a letter jumps too (`g d` Devices, `g u` Updates).
 - Old addresses keep working through aliases (`#phone`, `#updates`,
   `#reports`, `#overview`).
 - A sidebar count is a number for things waiting, `!` (red) for a problem,
