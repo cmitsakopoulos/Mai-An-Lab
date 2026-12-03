@@ -67,27 +67,42 @@ void main() {
       track('/m/b.flac', title: 'Two'),
     ], const {});
     final d = await delta(0);
-    expect(d['to'], 2);
-    expect(upserted(d, 'tracks'), [
-      {
-        'p': '/m/a.flac',
-        't': 'One',
-        'a': 'Artist',
-        'al': 'Album',
-        'd': 61,
-        'f': 'flac',
-        'ad': 1,
-      },
-      {
-        'p': '/m/b.flac',
-        't': 'Two',
-        'a': 'Artist',
-        'al': 'Album',
-        'd': 61,
-        'f': 'flac',
-        'ad': 1,
-      },
-    ]);
+    // Each track, and its 4.0 song.
+    expect(d['to'], 4);
+    final tracks = upserted(d, 'tracks').cast<Map<String, Object?>>();
+    final songs = upserted(d, 'songs').cast<Map<String, Object?>>();
+    expect(songs.map((s) => s['title']), unorderedEquals(['One', 'Two']));
+    expect(
+      {for (final t in tracks) t['t']: t['u']},
+      {for (final s in songs) s['title']: s['u']},
+    );
+    expect(songs.first, containsPair('rev', 1));
+    expect(d['loc'], isA<String>());
+    expect(
+      [
+        for (final t in tracks) {...t}..remove('u'),
+      ],
+      [
+        {
+          'p': '/m/a.flac',
+          't': 'One',
+          'a': 'Artist',
+          'al': 'Album',
+          'd': 61,
+          'f': 'flac',
+          'ad': 1,
+        },
+        {
+          'p': '/m/b.flac',
+          't': 'Two',
+          'a': 'Artist',
+          'al': 'Album',
+          'd': 61,
+          'f': 'flac',
+          'ad': 1,
+        },
+      ],
+    );
   });
 
   test('an artist rename resends every track of that artist', () async {
@@ -134,21 +149,22 @@ void main() {
         track('/m/a.flac'),
         track('/m/b.flac'),
       ], const {});
+      final seq = (await state())['seq'];
       await repo.debugExecute([
         ("UPDATE tracks SET title = title WHERE path = '/m/a.flac'", []),
       ]);
-      expect((await state())['seq'], 2);
+      expect((await state())['seq'], seq);
       // The scanner re-reads a.flac: INSERT OR REPLACE, under an outer
       // INSERT OR IGNORE for its artist and album.
       await repo.insertTracksBatch([
         track('/m/a.flac', title: 'New'),
       ], const {});
       final rows = await repo.debugSelect(
-        'SELECT seq, key FROM companion_changes ORDER BY seq',
+        "SELECT key FROM companion_changes WHERE kind = 'track' ORDER BY seq",
       );
       expect(rows, [
-        [2, '/m/b.flac'],
-        [3, '/m/a.flac'],
+        ['/m/b.flac'],
+        ['/m/a.flac'],
       ]);
     },
   );
@@ -203,20 +219,29 @@ void main() {
       for (var i = 0; i < 1200; i++) track('/m/$i.flac'),
     ], const {});
     final e = await epoch();
+    // 1200 tracks and their 1200 songs: five pages.
+    int keys(Map<String, Object?> d) =>
+        upserted(d, 'tracks').length + upserted(d, 'songs').length;
     var d = await delta(0);
-    expect(upserted(d, 'tracks'), hasLength(kCompanionPage));
+    expect(keys(d), kCompanionPage);
     expect(d['more'], true);
     await repo.companionAck(e, d['to'] as int);
+    var tracks = upserted(d, 'tracks').length;
+    for (var page = 2; page <= 4; page++) {
+      d = await delta(d['to'] as int);
+      expect(keys(d), kCompanionPage);
+      tracks += upserted(d, 'tracks').length;
+    }
     d = await delta(d['to'] as int);
-    expect(upserted(d, 'tracks'), hasLength(kCompanionPage));
-    d = await delta(d['to'] as int);
-    expect(upserted(d, 'tracks'), hasLength(200));
+    expect(keys(d), 400);
+    tracks += upserted(d, 'tracks').length;
+    expect(tracks, 1200);
     expect(d['more'], false);
     // A second Mac that has nothing can't catch up from the log.
     expect((await delta(0))['resync'], true);
     // Nor can one from another epoch, or one claiming rows not written.
     expect((await repo.companionDelta('other', 1200))['resync'], true);
-    expect((await delta(5000))['resync'], true);
+    expect((await delta(50000))['resync'], true);
   });
 
   test('a wipe starts a new epoch', () async {

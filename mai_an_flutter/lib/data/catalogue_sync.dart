@@ -5,6 +5,7 @@ import 'package:mai_an_core/catalogue.dart';
 import 'package:mai_an_core/import_3x.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'companion_log.dart';
 import 'scan_writes.dart';
 
 /// Keeps the 4.0 song catalogue (mai_an_core) in step with the phone's
@@ -35,6 +36,10 @@ void _guard(String what, void Function() body) {
   }
 }
 
+/// At start-up, before the companion log is installed (so it logs the
+/// catalogue's changes too): the catalogue's tables.
+void ensureCatalogueJob(Database db) => _guard('schema', () => catalogueOf(db));
+
 /// At start-up: the catalogue's tables, then anything in the old tables it
 /// doesn't have yet (all of it, the first time: a 3.x library). The first
 /// import copies the database to `<db>.before-4.0` first.
@@ -59,6 +64,9 @@ ImportResult? openCatalogueJob(Database db, String dbPath) {
           ? backup
           : null,
     );
+    // The first import logged every song and file: rather than make the
+    // Mac page through that, it resyncs once, with the songs.
+    if (first && out!.files > 0) renewCompanionEpoch(db);
     if (out!.files > 0 || out!.plays > 0) {
       debugPrint(
         'Catalogue: imported ${out!.files} files (${out!.songs} songs), '

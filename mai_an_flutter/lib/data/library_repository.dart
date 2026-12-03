@@ -121,6 +121,7 @@ class LibraryRepository {
         await db.run(migrateLibrary);
         await db.run(recountPlays);
         await db.run(installPlaylistRules);
+        await db.run(ensureCatalogueJob);
         await db.run(installCompanionLog);
         await db.run((d) => openCatalogueJob(d, path));
       } catch (_) {

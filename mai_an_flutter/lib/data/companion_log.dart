@@ -13,6 +13,9 @@ import 'package:sqlite3/sqlite3.dart';
 ///   because the Mac's rows carry the album and artist names.
 /// - `playlist`: the id. The whole playlist is resent, with its order.
 /// - `play`: a `playback_history` rowid (append-only).
+/// - `song`: a 4.0 catalogue song's `uid` (mai_an_core `Catalogue`). A
+///   file joining another song logs its path as `track`, since the track
+///   row carries the song's uid (`u`).
 ///
 /// A re-edit moves the key to a new `seq`, so the log stays as small as
 /// what changed. `companion_meta` holds the `epoch` (a random id; a new one
@@ -57,6 +60,11 @@ void installCompanionLog(Database db) {
     }
     if (_hasRuleTable(db)) {
       for (final sql in _ruleTriggers) {
+        db.execute(sql);
+      }
+    }
+    if (hasCatalogue(db)) {
+      for (final sql in _catalogueTriggers) {
         db.execute(sql);
       }
     }
@@ -124,11 +132,39 @@ int _maxSeq(Database db) {
   return r.isEmpty ? 0 : (r.first['seq'] as int? ?? 0);
 }
 
-/// `{epoch, seq}`: where the log stands.
+/// `{epoch, seq, loc?}`: where the log stands, and the phone's catalogue
+/// location uid (4.0), which the Mac files the phone's songs under.
 Map<String, Object?> companionLogStateJob(Database db) {
   if (!_hasLog(db)) return const {};
-  return {'epoch': _meta(db, 'epoch'), 'seq': _maxSeq(db)};
+  return {
+    'epoch': _meta(db, 'epoch'),
+    'seq': _maxSeq(db),
+    'loc': ?selfLocationUid(db),
+  };
 }
+
+/// Whether the 4.0 catalogue's tables are in this database.
+bool hasCatalogue(Database db) =>
+    db
+        .select(
+          "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' "
+          "AND name IN ('songs', 'files', 'locations', 'catalogue_meta', 'plays')",
+        )
+        .first['n'] ==
+    5;
+
+/// The phone's own catalogue location uid, or null before 4.0.
+String? selfLocationUid(Database db) {
+  if (!hasCatalogue(db)) return null;
+  final r = db.select(
+    "SELECT value FROM catalogue_meta WHERE key = 'self_location'",
+  );
+  return r.isEmpty ? null : r.first['value'] as String?;
+}
+
+const _selfLocationId =
+    '(SELECT l.id FROM locations l WHERE l.uid = '
+    "(SELECT value FROM catalogue_meta WHERE key = 'self_location'))";
 
 /// The Mac holds everything up to [seq] of [epoch]: those rows can go.
 void Function(Database) companionAckJob(String epoch, int seq) => (db) {
@@ -148,8 +184,8 @@ void Function(Database) companionAckJob(String epoch, int seq) => (db) {
 };
 
 /// The rows after [from] in [epoch], as the Mac applies them:
-/// `{epoch, from, to, more, upserts: {tracks, playlists, plays}, deletes:
-/// {tracks, playlists}}`, at most [limit] keys. `{resync: true, epoch,
+/// `{epoch, loc?, from, to, more, upserts: {tracks, playlists, plays,
+/// songs}, deletes: {tracks, playlists, songs}}`, at most [limit] keys. `{resync: true, epoch,
 /// seq}` when the Mac can't catch up from [from] (another epoch, or rows it
 /// lacks were pruned); then it needs a full snapshot.
 Map<String, Object?> Function(Database) companionDeltaJob(
@@ -172,6 +208,7 @@ Map<String, Object?> Function(Database) companionDeltaJob(
   final trackPaths = <String>[];
   final playlistIds = <int>[];
   final playIds = <int>[];
+  final songUids = <String>[];
   for (final r in rows) {
     final key = r['key'] as String;
     switch (r['kind']) {
@@ -181,13 +218,17 @@ Map<String, Object?> Function(Database) companionDeltaJob(
         if (int.tryParse(key) case final id?) playlistIds.add(id);
       case 'play':
         if (int.tryParse(key) case final id?) playIds.add(id);
+      case 'song':
+        songUids.add(key);
     }
   }
   final tracks = _tracks(db, trackPaths);
+  final songs = companionSongs(db, songUids);
   final playlists = _playlists(db, playlistIds);
   final to = rows.isEmpty ? from : rows.last['seq'] as int;
   return {
     'epoch': mine,
+    'loc': ?selfLocationUid(db),
     'from': from,
     'to': to,
     'more': to < top,
@@ -195,6 +236,7 @@ Map<String, Object?> Function(Database) companionDeltaJob(
       'tracks': tracks.values.toList(),
       'playlists': playlists.values.toList(),
       'plays': _plays(db, playIds),
+      'songs': songs.values.toList(),
     },
     'deletes': {
       'tracks': [
@@ -205,20 +247,34 @@ Map<String, Object?> Function(Database) companionDeltaJob(
         for (final id in playlistIds)
           if (!playlists.containsKey(id)) id,
       ],
+      'songs': [
+        for (final u in songUids)
+          if (!songs.containsKey(u)) u,
+      ],
     },
   };
 };
 
 /// Every play, oldest first, for a full resync.
 List<Map<String, Object?>> companionAllPlays(Database db) => [
-  for (final r in db.select(
-    'SELECT rowid AS id, track_path, played_at, event, listened_s '
-    'FROM playback_history ORDER BY rowid',
-  ))
-    _play(r),
+  for (final r in db.select('${_playSelect(db)} ORDER BY h.rowid')) _play(r),
 ];
 
-/// A track as the Mac's catalogue holds it: `{p, t, a, al, d, f, g?, y?, ad?, br?}`.
+/// History rows, with the song and who chose it from the 4.0 catalogue's
+/// play of the same time and event, where there is one.
+String _playSelect(Database db) => hasCatalogue(db)
+    ? 'SELECT h.rowid AS id, h.track_path, h.played_at, h.event, '
+          'h.listened_s, s.uid AS u, p.source AS src FROM playback_history h '
+          'LEFT JOIN files f ON f.location_id = $_selfLocationId '
+          'AND f.path = h.track_path '
+          'LEFT JOIN songs s ON s.id = f.song_id '
+          'LEFT JOIN plays p ON p.song_id = f.song_id '
+          'AND p.at = h.played_at AND p.event = h.event'
+    : 'SELECT h.rowid AS id, h.track_path, h.played_at, h.event, '
+          'h.listened_s FROM playback_history h';
+
+/// A track as the Mac's catalogue holds it: `{p, t, a, al, d, f, g?, y?,
+/// ad?, br?, u?}`; `u` is its 4.0 song's uid.
 Map<String, Object?> companionTrackRow(Row r) => {
   'p': r['p'],
   't': r['t'] ?? '',
@@ -230,22 +286,89 @@ Map<String, Object?> companionTrackRow(Row r) => {
   if ('${r['y'] ?? ''}'.isNotEmpty) 'y': '${r['y']}',
   if (r['ad'] case final num ad when ad > 0) 'ad': ad.round(),
   if (r['br'] case final num br when br > 0) 'br': br.round(),
+  'u': ?r['u'],
 };
 
-const companionTrackSelect =
-    'SELECT t.path AS p, t.title AS t, ar.name AS a, al.title AS al, '
-    't.duration AS d, t.format AS f, '
-    'al.genre AS g, al.year AS y, t.added_date AS ad, t.bitrate AS br '
-    'FROM tracks t '
-    'JOIN albums al ON al.id = t.album_id '
-    'JOIN artists ar ON ar.id = al.artist_id';
+/// The tracks query [companionTrackRow] reads, with the song uid where
+/// the database has the 4.0 catalogue.
+String companionTrackSelect(Database db) => hasCatalogue(db)
+    ? 'SELECT t.path AS p, t.title AS t, ar.name AS a, al.title AS al, '
+          't.duration AS d, t.format AS f, '
+          'al.genre AS g, al.year AS y, t.added_date AS ad, t.bitrate AS br, '
+          's.uid AS u FROM tracks t '
+          'JOIN albums al ON al.id = t.album_id '
+          'JOIN artists ar ON ar.id = al.artist_id '
+          'LEFT JOIN files f ON f.location_id = $_selfLocationId '
+          'AND f.path = t.path '
+          'LEFT JOIN songs s ON s.id = f.song_id'
+    : 'SELECT t.path AS p, t.title AS t, ar.name AS a, al.title AS al, '
+          't.duration AS d, t.format AS f, '
+          'al.genre AS g, al.year AS y, t.added_date AS ad, t.bitrate AS br '
+          'FROM tracks t '
+          'JOIN albums al ON al.id = t.album_id '
+          'JOIN artists ar ON ar.id = al.artist_id';
+
+/// The song fields that travel: all of the catalogue's but lyrics (long,
+/// and only the player's song page wants them; it can ask) and artwork
+/// (a hash into an art store the Mac doesn't share yet).
+const companionSongFields = [
+  'title',
+  'artist',
+  'album_artist',
+  'album',
+  'track_no',
+  'disc_no',
+  'year',
+  'genre',
+  'composer',
+  'isrc',
+  'mb_recording',
+];
+
+/// `{u, rev, d?, <field>?…}`: a song as the Mac's catalogue mirrors it;
+/// empty fields left out.
+Map<String, Object?> companionSongRow(Row r) => {
+  'u': r['uid'],
+  'rev': r['meta_rev'],
+  if (r['duration'] case final num d when d > 0) 'd': d,
+  for (final f in companionSongFields)
+    if (r[f] != null) f: r[f],
+};
+
+final _songSelect =
+    'SELECT uid, meta_rev, duration, ${companionSongFields.join(', ')} '
+    'FROM songs';
+
+/// Every song, for a full resync; empty before 4.0.
+List<Map<String, Object?>> companionAllSongs(Database db) => hasCatalogue(db)
+    ? [
+        for (final r in db.select('$_songSelect ORDER BY id'))
+          companionSongRow(r),
+      ]
+    : const [];
+
+/// The songs with [uids] that still exist, by uid.
+Map<String, Map<String, Object?>> companionSongs(
+  Database db,
+  List<String> uids,
+) {
+  final out = <String, Map<String, Object?>>{};
+  if (uids.isEmpty || !hasCatalogue(db)) return out;
+  for (final chunk in _chunks(uids)) {
+    final marks = List.filled(chunk.length, '?').join(',');
+    for (final r in db.select('$_songSelect WHERE uid IN ($marks)', chunk)) {
+      out[r['uid'] as String] = companionSongRow(r);
+    }
+  }
+  return out;
+}
 
 Map<String, Map<String, Object?>> _tracks(Database db, List<String> paths) {
   final out = <String, Map<String, Object?>>{};
   for (final chunk in _chunks(paths)) {
     final marks = List.filled(chunk.length, '?').join(',');
     for (final r in db.select(
-      '$companionTrackSelect WHERE t.path IN ($marks)',
+      '${companionTrackSelect(db)} WHERE t.path IN ($marks)',
       chunk,
     )) {
       out[r['p'] as String] = companionTrackRow(r);
@@ -292,8 +415,7 @@ List<Map<String, Object?>> _plays(Database db, List<int> ids) {
   for (final chunk in _chunks(ids)) {
     final marks = List.filled(chunk.length, '?').join(',');
     for (final r in db.select(
-      'SELECT rowid AS id, track_path, played_at, event, listened_s '
-      'FROM playback_history WHERE rowid IN ($marks) ORDER BY rowid',
+      '${_playSelect(db)} WHERE h.rowid IN ($marks) ORDER BY h.rowid',
       chunk,
     )) {
       out.add(_play(r));
@@ -302,14 +424,16 @@ List<Map<String, Object?>> _plays(Database db, List<int> ids) {
   return out;
 }
 
-/// `{id, p, at, e, s?}`: rowid, path, when (unix seconds), the event and
-/// the seconds listened.
+/// `{id, p, at, e, s?, u?, src?}`: rowid, path, when (unix seconds), the
+/// event, the seconds listened, the song's uid and who chose it (4.0).
 Map<String, Object?> _play(Row r) => {
   'id': r['id'],
   'p': r['track_path'],
   'at': r['played_at'],
   'e': r['event'],
   if (r['listened_s'] case final num s) 's': s,
+  'u': ?r['u'],
+  'src': ?r['src'],
 };
 
 Iterable<List<T>> _chunks<T>(List<T> xs, [int n = 500]) sync* {
@@ -374,6 +498,10 @@ const _triggerNames = [
   'trg_cc_rules_insert',
   'trg_cc_rules_delete',
   'trg_cc_rules_update',
+  'trg_cc_songs_insert',
+  'trg_cc_songs_delete',
+  'trg_cc_songs_update',
+  'trg_cc_files_update',
 ];
 
 final _triggers = [
@@ -461,6 +589,33 @@ final _ruleTriggers = [
   CREATE TRIGGER trg_cc_rules_update AFTER UPDATE OF rule ON playlist_rules
   WHEN OLD.rule IS NOT NEW.rule
   BEGIN ${_log('playlist', 'CAST(NEW.playlist_id AS TEXT)')} END
+  ''',
+];
+
+/// The 4.0 catalogue (mai_an_core): a song's fields, and a phone file
+/// moving to another song (a merge: its track row's `u` changed). A file
+/// coming or going needs nothing of its own: its track row comes or goes
+/// in the same transaction, and the delta reads `u` as it is then. Only
+/// where the tables exist; other locations' files don't log.
+final _catalogueTriggers = [
+  '''
+  CREATE TRIGGER trg_cc_songs_insert AFTER INSERT ON songs
+  BEGIN ${_log('song', 'NEW.uid')} END
+  ''',
+  '''
+  CREATE TRIGGER trg_cc_songs_delete AFTER DELETE ON songs
+  BEGIN ${_log('song', 'OLD.uid')} END
+  ''',
+  '''
+  CREATE TRIGGER trg_cc_songs_update AFTER UPDATE ON songs
+  WHEN ${_differs(['meta_rev', 'duration', ...companionSongFields])}
+  BEGIN ${_log('song', 'NEW.uid')} END
+  ''',
+  '''
+  CREATE TRIGGER trg_cc_files_update AFTER UPDATE OF song_id, path ON files
+  WHEN NEW.location_id = $_selfLocationId
+  AND (OLD.song_id IS NOT NEW.song_id OR OLD.path IS NOT NEW.path)
+  BEGIN ${_log('track', 'OLD.path')} ${_log('track', 'NEW.path')} END
   ''',
 ];
 

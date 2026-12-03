@@ -3,11 +3,13 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/data/companion_log.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/data/library_schema.dart';
 import 'package:mai_an_lab/data/play_ledger.dart';
 import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/scan/library_scanner.dart';
+import 'package:mai_an_lab/sync/companion_library.dart';
 import 'package:mai_an_lab/sources/metadata_objects.dart';
 import 'package:mai_an_lab/sources/tagger.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -234,6 +236,79 @@ void main() {
     await again.close();
     expect(rows('SELECT * FROM plays'), hasLength(3));
   });
+
+  test('the link carries songs, their ids and who chose each play', () async {
+    final p = await flac('03.flac', title: 'Cvalda');
+    final repo = await open();
+    await scan(repo);
+    await repo.recordListens(
+      parseLedgerLines([
+        '{"id": "file://$p", "ms": 120000, "dur": 240000, "end": 500, "src": "jarvis"}',
+      ]),
+    );
+    final snap = await repo.read(librarySnapshotWithLogJob);
+    final song = (snap['songs'] as List).single as Map;
+    expect(song['title'], 'Cvalda');
+    expect(song['artist'], 'Björk feat. Thom Yorke');
+    expect(song['album_artist'], 'Björk');
+    expect(song['composer'], 'Björk');
+    expect(song.containsKey('lyrics'), isFalse);
+    expect(snap['loc'], rows("SELECT uid FROM locations").single['uid']);
+    final track = (snap['tracks'] as List).single as Map;
+    expect(track['u'], song['u']);
+    final play = (snap['plays'] as List).single as Map;
+    expect(play['u'], song['u']);
+    expect(play['src'], 'jarvis');
+
+    // An edit resends the song.
+    final s = await repo.companionLogState();
+    await repo.updateTracksMetadata([
+      TrackMetadataPatch(
+        path: p,
+        title: 'Cvalda',
+        artist: 'Björk',
+        album: 'Selmasongs',
+        songChanges: const {'genre': 'Score'},
+        author: 'mac',
+      ),
+    ], const {});
+    final d = await repo.companionDelta(s['epoch'] as String, s['seq'] as int);
+    final up = ((d['upserts'] as Map)['songs'] as List).single as Map;
+    expect(up['genre'], 'Score');
+    expect(up['rev'], 2);
+    await repo.close();
+  });
+
+  test(
+    'the first import starts a new epoch: the Mac resyncs with songs',
+    () async {
+      final p = await flac('03.flac', title: 'Scatterheart');
+      final old = sqlite3.open(dbPath);
+      migrateLibrary(old);
+      installCompanionLog(old);
+      old.execute("INSERT INTO artists (id, name) VALUES (1, 'Björk')");
+      old.execute(
+        "INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'Selmasongs')",
+      );
+      old.execute(
+        "INSERT INTO tracks (album_id, title, path, format) VALUES (1, 'S', ?, 'FLAC')",
+        [p],
+      );
+      final before = companionLogStateJob(old)['epoch'];
+      old.close();
+      final repo = await open();
+      final s = await repo.companionLogState();
+      expect(s['epoch'], isNot(before));
+      expect(rows('SELECT * FROM companion_changes'), isEmpty);
+      // From now on the catalogue's changes are logged.
+      await scan(repo);
+      await repo.close();
+      expect(
+        rows("SELECT kind FROM companion_changes WHERE kind = 'song'"),
+        hasLength(1),
+      );
+    },
+  );
 
   test('queue rows say who chose them', () {
     final t = Track(

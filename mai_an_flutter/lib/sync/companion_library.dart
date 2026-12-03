@@ -507,7 +507,7 @@ Map<String, Object?> librarySnapshotJob(Database db) {
     ],
     'tracks': [
       for (final r in db.select(
-        '$companionTrackSelect '
+        '${companionTrackSelect(db)} '
         'ORDER BY ar.name COLLATE NOCASE, al.title COLLATE NOCASE, '
         't.track_num, t.title',
       ))
@@ -522,6 +522,7 @@ Map<String, Object?> librarySnapshotWithLogJob(Database db) => {
   ...librarySnapshotJob(db),
   ...companionLogStateJob(db),
   'plays': companionAllPlays(db),
+  'songs': companionAllSongs(db),
 };
 
 bool _hasRules(Database db) => db
