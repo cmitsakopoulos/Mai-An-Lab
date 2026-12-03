@@ -260,6 +260,22 @@ class UiServer {
 
   Future<void> _post(HttpRequest req, String path) async {
     switch (path) {
+      // Album covers by track path (step 1e): known ones at once, the rest
+      // asked of the phone. POST because a page sends up to 200 paths.
+      case '/api/covers':
+        final b = await _body(req);
+        final raw = b['paths'];
+        if (raw is! List) return _bad(req, 'Missing paths');
+        final paths = [
+          for (final p in raw.take(200))
+            if (p is String && p.isNotEmpty) p,
+        ];
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({'covers': await server.covers.lookup(paths)}),
+        );
       case '/api/rotate-pin':
         server.rotatePin();
         return _ok(req);

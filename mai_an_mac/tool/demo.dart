@@ -376,7 +376,30 @@ Future<void> _livePhone(
   await (await r.close()).drain<void>();
   c.close();
 
-  final rpc = DemoRpc();
+  // Album covers for `art.covers`: three albums have one, Drukqs has none
+  // (its tiles show the generated placeholder).
+  final albumArt = <String, String>{};
+  for (final (i, (album, a, b)) in [
+    ('Mezzanine', [20, 20, 24], [120, 110, 100]),
+    ('Geogaddi', [200, 120, 40], [40, 120, 90]),
+    ('Migration', [30, 60, 140], [210, 170, 200]),
+  ].indexed) {
+    final key = 'a1b0c0de0000000000${i}0';
+    final c2 = HttpClient();
+    final r2 = await c2.postUrl(Uri.parse('$base/api/v1/now/art?key=$key'));
+    r2.add(await _gradientJpeg(tmp.path, album, a, b));
+    await (await r2.close()).drain<void>();
+    c2.close();
+    albumArt[album] = key;
+  }
+  final rpc = DemoRpc(
+    coverOf: (p) {
+      for (final c in cat) {
+        if (c['p'] == p) return albumArt['${c['al']}'];
+      }
+      return null;
+    },
+  );
   ws.add(jsonEncode({'t': 'can', 'methods': DemoRpc.can}));
   ws.listen((d) {
     final f = jsonDecode(d as String) as Map;
@@ -479,6 +502,45 @@ Future<void> _livePhone(
   Timer.periodic(const Duration(seconds: 5), (_) {
     if (playing) send();
   });
+}
+
+/// A diagonal gradient from [a] to [b] (RGB) as a JPEG, through sips.
+Future<List<int>> _gradientJpeg(
+  String dir,
+  String name,
+  List<int> a,
+  List<int> b,
+) async {
+  const w = 96;
+  final px = BytesBuilder();
+  for (var y = w - 1; y >= 0; y--) {
+    for (var x = 0; x < w; x++) {
+      final t = (x + y) / (2 * w);
+      int mix(int i) => (a[i] + (b[i] - a[i]) * t).round();
+      px.add([mix(2), mix(1), mix(0)]);
+    }
+  }
+  final data = px.takeBytes();
+  final bmp = BytesBuilder()
+    ..add([0x42, 0x4D])
+    ..add(_le32(54 + data.length))
+    ..add(_le32(0))
+    ..add(_le32(54))
+    ..add(_le32(40))
+    ..add(_le32(w))
+    ..add(_le32(w))
+    ..add([1, 0, 24, 0])
+    ..add(_le32(0))
+    ..add(_le32(data.length))
+    ..add(_le32(2835))
+    ..add(_le32(2835))
+    ..add(_le32(0))
+    ..add(_le32(0))
+    ..add(data);
+  final src = File('$dir/$name.bmp')..writeAsBytesSync(bmp.takeBytes());
+  final jpg = '$dir/$name.jpg';
+  await Process.run('/usr/bin/sips', ['-s', 'format', 'jpeg', src.path, '--out', jpg]);
+  return File(jpg).readAsBytesSync();
 }
 
 List<int> _le32(int v) => [v & 255, v >> 8 & 255, v >> 16 & 255, v >> 24 & 255];

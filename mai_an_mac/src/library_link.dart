@@ -978,6 +978,23 @@ class LibraryLink {
     return s;
   }
 
+  /// One track per album, the first [max] albums, for a playlist's cover
+  /// mosaic (step 1e): `{p, a, al}`, as the page's catalogue rows.
+  List<Map<String, Object?>> _artTracks(List paths, [int max = 12]) {
+    final seen = <String>{};
+    final out = <Map<String, Object?>>[];
+    for (final p in paths) {
+      final t = catalogue[p];
+      if (t == null) continue;
+      final al = '${t['al'] ?? ''}';
+      final k = al.isEmpty || al == 'Unknown' ? '$p' : '${t['a']}\u0000$al';
+      if (!seen.add(k)) continue;
+      out.add({'p': p, 'a': t['a'], 'al': t['al']});
+      if (out.length >= max) break;
+    }
+    return out;
+  }
+
   /// For the event stream: the playlists without their tracks.
   Map<String, Object?> toJson() => {
     'known': known,
@@ -999,6 +1016,7 @@ class LibraryLink {
           'created': p['created'],
           'count': (p['paths'] as List).length,
           'seconds': _seconds(p['paths'] as List),
+          'art': _artTracks(p['paths'] as List),
           'new': p['new'] == true,
           'deleting': p['deleting'] == true,
           'waiting': (p['waiting'] as List?)?.length ?? 0,

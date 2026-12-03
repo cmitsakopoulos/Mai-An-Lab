@@ -1,6 +1,7 @@
 import 'ui/app.dart';
 import 'ui/components.dart';
 import 'ui/core.dart';
+import 'ui/covers.dart';
 import 'ui/page_assistant.dart';
 import 'ui/page_audio.dart';
 import 'ui/page_devices.dart';
@@ -26,6 +27,7 @@ const Map<String, String> uiModules = {
   '/js/rpc.js': uiRpcJs,
   '/js/core.js': uiCoreJs,
   '/js/components.js': uiComponentsJs,
+  '/js/covers.js': uiCoversJs,
   '/js/player.js': uiPlayerJs,
   '/js/pages/home.js': uiPageHomeJs,
   '/js/pages/devices.js': uiPageDevicesJs,

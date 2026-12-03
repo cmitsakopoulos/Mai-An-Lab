@@ -93,6 +93,19 @@ This Mac's own cards live in `#setMacBlocks` (`ui_page.dart`) with
 Link to a setting with `go('settings/<key>')` or a group with
 `go('settings/<group>')`; the row is unfolded, scrolled to and flashed.
 
+## Covers
+
+Album art comes from `/js/covers.js`. `coverArt(path, {seed, size})` draws a
+placeholder at once (a gradient and the album's first letter, stable per
+album) and lays the cover over it when the Mac has one; `mosaic(tracks,
+{color})` is a playlist's cover, like the phone's (four albums in a 2×2 grid,
+one if fewer than four have art, the playlist's colour if none). Tiles ask
+only once they scroll near view, batched into `POST /api/covers`; the Mac
+answers from `covers.json` and asks the phone (`art.covers`) for the rest.
+Covers show while the phone is away once they've been fetched. Never put a
+bare `<img>` of `/api/now/art` in a new page: use these, so missing art looks
+the same everywhere.
+
 ## Safety
 
 Everything from the phone (names, titles, tags, file names) goes in with

@@ -1,5 +1,6 @@
 /// Library catalogue page module (`/js/pages/library.js`).
 const uiPageLibraryJs = r'''
+import {coverArt} from '/js/covers.js';
 import {app} from '/js/state.js';
 import {
   $, get, el, icon, compact, agoMs, dur, mmss, day, nTracks, fill, empty, btn, go,
@@ -122,7 +123,8 @@ function drawLib() {
       ondblclick: e => { e.preventDefault(); libPlayFrom(i); },
     },
       el('td', {class: 'i'}, String(i + 1)),
-      el('td', {}, el('b', {class: 'ell'}, name), subBits ? el('small', {class: 'ell'}, subBits) : null),
+      el('td', {}, el('div', {class: 'tcell'}, coverArt(t.p, {seed: (t.al && t.al !== 'Unknown') ? t.al : name, size: 36, round: 7}),
+        el('div', {}, el('b', {class: 'ell'}, name), subBits ? el('small', {class: 'ell'}, subBits) : null))),
       el('td', {class: 'ell'}, lnk(t.a, 'artist')),
       el('td', {class: 'ell'}, lnk(t.al, 'album')),
       extra,

@@ -4,6 +4,11 @@
 import 'dart:convert';
 
 class DemoRpc {
+  DemoRpc({this.coverOf});
+
+  /// The cover key the demo uploaded for a track path, if any.
+  final String? Function(String path)? coverOf;
+
   int _rev = 1;
   String _toml = '[general]\ndefault_quality = "cd"\n\n[appearance]\naccent_color = "#FFD60A"\n';
 
@@ -12,9 +17,10 @@ class DemoRpc {
     'settings.manifest': 1,
     'settings.set': 1,
     'settings.ai_test': 1,
-    'settings.gemini_models': 1,
+    'settings.ai_models': 1,
     'config.raw_read': 1,
     'config.raw_save': 1,
+    'art.covers': 1,
   };
 
   final Map<String, Object?> _values = {
@@ -213,7 +219,7 @@ class DemoRpc {
           _f('assistant.gemini_api_key', 'secret', 'Gemini API key', 'jarvis', keywords: ['key', 'api']),
           _f('assistant.gemini_model', 'string', 'Gemini model', 'jarvis', hasDef: false),
           _f('assistant.load_models', 'action', 'Load Gemini models', 'jarvis', actionLabel: 'Load models',
-              rpc: 'settings.gemini_models'),
+              rpc: 'settings.ai_models'),
           _f('assistant.test_connection', 'action', 'Test connection', 'jarvis', actionLabel: 'Test',
               rpc: 'settings.ai_test'),
           _f('assistant.research_mode', 'enum', 'Research mode', 'jarvis', def: 'hybrid',
@@ -270,12 +276,18 @@ class DemoRpc {
         return ok({'rev': _rev, 'key': key, 'value': p['value']});
       case 'settings.ai_test':
         return ok({'ok': true, 'message': '✓ Connected to Gemini (demo)'});
-      case 'settings.gemini_models':
+      case 'settings.ai_models':
         return ok({
           'models': [
             {'value': 'gemini-2.5-flash-lite', 'label': 'gemini-2.5-flash-lite (default)'},
             {'value': 'gemini-3.5-pro', 'label': 'gemini-3.5-pro'},
           ],
+        });
+      case 'art.covers':
+        final paths = p['paths'];
+        if (paths is! List) return err('bad_args', 'Missing paths');
+        return ok({
+          'covers': {for (final x in paths) '$x': coverOf?.call('$x')},
         });
       case 'config.raw_read':
         return ok({'text': _toml});

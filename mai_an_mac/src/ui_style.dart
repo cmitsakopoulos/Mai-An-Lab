@@ -297,9 +297,10 @@ body.dragging:not([data-page=transfers]):not([data-page=playlists]) .veil{displa
 .pl-row .t small{font-size:11.5px;color:var(--mute)}
 .pl-row.deleting{opacity:.45;text-decoration:line-through}
 .pl-head{display:flex;gap:16px;align-items:center;margin-bottom:14px}
-.pl-cover{width:76px;height:76px;border-radius:16px;flex:none;display:grid;place-items:center;color:rgba(0,0,0,.55);cursor:pointer;position:relative;overflow:hidden}
-.pl-cover svg{width:30px;height:30px}
-.pl-cover input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.cover.pl-cover{width:76px;height:76px;border-radius:16px}
+.pl-color{position:absolute;right:5px;bottom:5px;width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.85);box-shadow:0 1px 3px rgba(0,0,0,.4);cursor:pointer;z-index:1}
+.pl-color input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
+.cover.pl-mini{border-radius:8px}
 .pl-name{font-size:22px;font-weight:700;letter-spacing:-.02em;border:1px solid transparent;border-radius:8px;padding:1px 6px;margin-left:-7px;outline:none;min-width:40px}
 .pl-name:hover{border-color:var(--line2)} .pl-name:focus{border-color:var(--accent);background:var(--card2)}
 .tracks{width:100%;border-collapse:collapse;font-size:12.5px}
@@ -771,4 +772,19 @@ mark{background:color-mix(in srgb,var(--accent) 35%,transparent);color:inherit;b
 #setChanged.on{background:var(--accent);color:var(--accent-ink);border-color:transparent}
 #setChanged{cursor:pointer}
 @media (max-width:980px){.set-layout{grid-template-columns:minmax(0,1fr)}.set-rail{display:none}}
+/* Covers (step 1e): placeholder underneath, image or 2x2 grid on top. */
+.cover{position:relative;overflow:hidden;border-radius:10px;flex:none;background:var(--card3);border:1px solid var(--line)}
+.cover img,.cover-grid{position:absolute;inset:0;width:100%;height:100%}
+.cover img{object-fit:cover}
+.cover-grid{display:grid}
+.cover-grid.four{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}
+.cover-grid.four img{position:static}
+.cover-ph{position:absolute;inset:0;display:grid;place-items:center;color:rgba(255,255,255,.82);font-weight:650}
+.cover{container-type:size}
+.cover-ph span{font-size:42cqi;line-height:1}
+.cover-ph svg{width:40%;height:40%}
+.cover-ph.tint{background:linear-gradient(135deg,color-mix(in srgb,var(--tint) 34%,transparent),color-mix(in srgb,var(--tint) 10%,transparent));color:var(--tint)}
+.tcell{display:flex;gap:10px;align-items:center;min-width:0}
+.tcell>div{min-width:0}
+.tcell .cover{border-radius:7px}
 ''';
