@@ -2,6 +2,7 @@ import 'ui/app.dart';
 import 'ui/components.dart';
 import 'ui/core.dart';
 import 'ui/mac_player.dart';
+import 'ui/omni.dart';
 import 'ui/covers.dart';
 import 'ui/page_assistant.dart';
 import 'ui/page_audio.dart';
@@ -38,6 +39,7 @@ const Map<String, String> uiModules = {
   '/js/mcp.js': uiMcpJs,
   '/js/backup.js': uiBackupJs,
   '/js/player.js': uiPlayerJs,
+  '/js/omni.js': uiOmniJs,
   '/js/macplayer.js': uiMacPlayerJs,
   '/js/song.js': uiSongSheetJs,
   '/js/punch-worklet.js': uiPunchWorkletJs,

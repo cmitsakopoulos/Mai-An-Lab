@@ -9,16 +9,16 @@ const uiPageHomeJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, get, el, sv, icon, size, agoMs, dur, fill, item, btn, go, badge,
-  qrPair, viaOf, awayInfo, linked, healthWarnings, H_, movingItems, secHead, toast,
+  qrPair, viaOf, awayInfo, linked, healthWarnings, H_, movingItems, secHead, toast, extCover,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {coverArt, coverUrl, mosaic} from '/js/covers.js';
+import {renderListening} from '/js/pages/listening.js';
 
 const HM = {
   landing: null, landingAt: 0, landingBusy: false,
   added: null, addedKey: '',
   played: null, playedKey: '',
-  stats: null, statsKey: '',
   queue: null, queueRev: null,
   sigs: {},
 };
@@ -157,7 +157,7 @@ function renderMoving(s) {
   const live = app.live;
   const items = movingItems(s);
   const waitingN = s.pending.filter(t => !s.streaming[t.id]).length;
-  if (waitingN) items.push(item('out', 'clock', waitingN + ' track' + (waitingN === 1 ? '' : 's') + ' waiting for the phone', linked(s) ? 'On their way to the phone now' : live ? 'It picks them up on its next check' : 'Sent when the phone connects', btn('View', () => go('transfers'), 'ghost')));
+  if (waitingN) items.push(item('out', 'clock', waitingN + ' track' + (waitingN === 1 ? '' : 's') + ' waiting for the phone', linked(s) ? 'On their way to the phone now' : live ? 'It picks them up on its next check' : 'Sent when the phone connects', btn('View', () => go('devices/transfers'), 'ghost')));
   if (s.library.pending && !linked(s)) items.push(item('', 'list', s.library.pending + ' playlist edit' + (s.library.pending === 1 ? '' : 's') + ' waiting', live ? 'Applied on the phone’s next check' : 'Applied when the phone connects', btn('View', () => go('playlists'), 'ghost')));
   fill('now', el('div', {class: 'list'}, items));
   $('nowCard').hidden = !items.length;
@@ -176,10 +176,6 @@ async function load(s) {
   if (L.known && HM.playedKey !== playKey) {
     HM.playedKey = playKey;
     get('/api/library/history?limit=120').then(d => { HM.played = (d && d.rows) || []; redraw(); }).catch(() => {});
-  }
-  if (L.known && HM.statsKey !== playKey) {
-    HM.statsKey = playKey;
-    get('/api/library/stats?days=7').then(d => { HM.stats = d; redraw(); }).catch(() => {});
   }
   const q = s.queue && s.live && s.live.up ? s.queue : null;
   if (!q) HM.queue = null;
@@ -223,7 +219,8 @@ function drawShelves(s) {
   drawPlaylists(s);
   drawAdded(s);
   drawPlayed(s);
-  drawListening(s);
+  // Listening (its own page before 4.2.0) closes Home.
+  renderListening(s);
 }
 
 function shelf(id, title, desc, tiles, ...actions) {
@@ -251,14 +248,19 @@ function drawReleases(s) {
   const secs = (L && L.sections) || {};
   const list = (L && L.newReleases) || [];
   const can = rpcCan(s, 'search.landing');
-  const sig = [can, secs.newReleases, L && L.refreshingReleases, list.map(r => r.artist + r.title).join(','), rpcCan(s, 'search.refresh_releases')].join('|');
+  const sig = [can, secs.newReleases, L && L.refreshingReleases, list.map(r => r.artist + r.title).join(','), rpcCan(s, 'search.refresh_releases'), rpcCan(s, 'search.image')].join('|');
   if (!changed('releases', sig)) return;
   if (!can || secs.newReleases === false || (!list.length && !(L && L.refreshingReleases))) { shelf('sec-releases', '', '', []); return; }
   const tiles = list.slice(0, 18).map(r => {
     const q = [r.artist, r.title].filter(Boolean).join(' ');
-    const cover = r.cover
-      ? el('div', {class: 'cover'}, el('img', {src: r.cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer'}))
-      : coverArt('', {seed: r.title || ''});
+    // The phone fetches release covers (the page may not); an older phone
+    // can't, so its tiles keep the placeholder instead of a broken image.
+    const cover = coverArt('', {seed: r.title || ''});
+    if (r.cover && rpcCan(s, 'search.image')) {
+      const im = el('img', {src: extCover(r.cover), alt: '', loading: 'lazy'});
+      im.addEventListener('error', () => im.remove());
+      cover.append(im);
+    }
     return tile(cover, r.title || 'Untitled', r.artist || '',
       {note: [r.dateLabel || r.date, r.type === 'single' ? 'Single' : r.type === 'ep' ? 'EP' : null].filter(Boolean).join(' · '), open: () => app.searchOnline(q, 'qobuz', r.type === 'single' ? 'track' : 'album'), hint: 'Find “' + q + '” to download'});
   });
@@ -266,10 +268,11 @@ function drawReleases(s) {
   const desc = L.refreshingReleases ? 'The phone is checking your artists now.'
     : sync && sync.finishedAt ? 'Checked ' + agoMs(sync.finishedAt * (sync.finishedAt < 1e12 ? 1000 : 1)) + ' · ' + sync.artistsChecked + ' artists. Click one to find it to download.'
     : 'Releases by artists in your library. Click one to find it to download.';
+  const noCovers = list.some(r => r.cover) && !rpcCan(s, 'search.image') ? ' Update Mai An on the phone to see their covers.' : '';
   const actions = [];
   if (L.refreshingReleases) actions.push(badge('Checking…', 'warn'));
   else if (rpcCan(s, 'search.refresh_releases')) actions.push(btn('Check now', checkReleases, 'ghost', 'refresh'));
-  shelf('sec-releases', 'New from your artists', desc, tiles.length ? tiles : [el('div', {class: 'small mute'}, 'Looking for new releases…')], ...actions);
+  shelf('sec-releases', 'New from your artists', desc + noCovers, tiles.length ? tiles : [el('div', {class: 'small mute'}, 'Looking for new releases…')], ...actions);
 }
 
 async function playPlaylist(id, name) {
@@ -339,32 +342,6 @@ function drawPlayed(s) {
       play: canPlay() ? () => app.playPaths([r.p], 0, '“' + (r.t || 'Track') + '”') : null,
       hint: canPlay() ? 'Play from here' : r.t}));
   shelf('sec-played', 'Recently played', null, tiles, btn('History', () => go('library/recent'), 'ghost', 'clock'));
-}
-
-function drawListening(s) {
-  const st = HM.stats;
-  const sig = st ? [st.seconds, st.listens, (st.topArtists[0] || {}).name, (st.perDay || []).map(d => d.s).join(',')].join('|') : '';
-  if (!changed('listening', sig)) return;
-  const sec = $('sec-listening');
-  if (!st || !st.plays) { sec.hidden = true; sec.replaceChildren(); return; }
-  // The last seven days, oldest first, empty days included.
-  const by = new Map((st.perDay || []).map(d => [d.day, d]));
-  const days = [];
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 864e5);
-    const k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-    days.push({k, label: d.toLocaleDateString(undefined, {weekday: 'narrow'}), s: (by.get(k) || {}).s || 0});
-  }
-  const max = Math.max(1, ...days.map(d => d.s));
-  const top = st.topArtists[0];
-  sec.hidden = false;
-  sec.replaceChildren(secHead('Your week', null, btn('Listening', () => go('listening'), 'ghost', 'arrow')),
-    el('div', {class: 'card listen-teaser', role: 'button', tabindex: '0', onclick: () => go('listening'), onkeydown: e => { if (e.key === 'Enter') go('listening'); }},
-      el('div', {}, el('div', {class: 'big num'}, dur(st.seconds) || '0 min'), el('div', {class: 'small mute'}, 'listened in the last 7 days')),
-      el('div', {}, el('div', {class: 'big num'}, String(st.listens)), el('div', {class: 'small mute'}, 'tracks played through' + (st.skips ? ' · ' + st.skips + ' skipped' : ''))),
-      top ? el('div', {class: 'grow', style: 'min-width:0'}, el('div', {class: 'big ell'}, top.name), el('div', {class: 'small mute'}, 'top artist · ' + top.n + ' play' + (top.n === 1 ? '' : 's'))) : el('div', {class: 'grow'}),
-      el('div', {class: 'spark-bars', 'aria-label': 'Time listened per day'}, days.map(d =>
-        el('div', {class: 'sb', title: d.k + ': ' + (dur(d.s) || '0 min')}, el('i', {style: 'height:' + Math.max(3, Math.round(d.s / max * 100)) + '%'}), el('span', {}, d.label))))));
 }
 
 export function initHome() {}

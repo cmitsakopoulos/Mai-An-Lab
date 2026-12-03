@@ -7,17 +7,18 @@ import {
 } from '/js/core.js';
 import {createEventStream, clearConfirmCache} from '/js/rpc.js';
 import {confirmPrompt, hasOpenOverlay} from '/js/components.js';
+import {openOmni, omniOpen} from '/js/omni.js';
 import {renderHome, initHome} from '/js/pages/home.js';
 import {renderDevices, renderReportsSeen, initDevices, updateState} from '/js/pages/devices.js';
 import {initPhone} from '/js/pages/phone.js';
-import {renderLibrary, setFilter, paintNowRow, libPlayFrom, initLibrary} from '/js/pages/library.js';
+import {renderLibrary, setFilter, libSearch, paintNowRow, libPlayFrom, initLibrary} from '/js/pages/library.js';
 import {renderMetadata, openTrackTagEditor, initMetadata} from '/js/pages/metadata.js';
-import {renderListening, initListening} from '/js/pages/listening.js';
+import {initListening} from '/js/pages/listening.js';
 import {renderPlaylists, addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
 import {renderAssistant, leaveAssistant, initAssistant} from '/js/pages/assistant.js';
 import {renderSearch, leaveSearch, searchOnline, initSearch} from '/js/pages/search.js';
 import {renderAudio, leaveAudio, initAudio} from '/js/pages/audio.js';
-import {renderTransfers, leaveTransfers, handleFiles, initTransfers} from '/js/pages/transfers.js';
+import {leaveTransfers, handleFiles, initTransfers} from '/js/pages/transfers.js';
 import {chooseApk, initUpdates} from '/js/pages/updates.js';
 import {renderSettings, initSettings} from '/js/pages/settings.js';
 import {
@@ -25,7 +26,8 @@ import {
   playFromItem, playPaths, enqueue, canDo, startRadio, initPlayer, nowCmd,
 } from '/js/player.js';
 
-// Sidebar order: the number keys follow it (1 … 0, then ,).
+// Sidebar order. Since 4.2.0 Metadata is a Library tab, Listening a Home
+// section and Transfers a Devices tab.
 const PAGES = {
   home: renderHome,
   library: renderLibrary,
@@ -33,27 +35,27 @@ const PAGES = {
   playlists: renderPlaylists,
   jarvis: renderAssistant,
   audio: renderAudio,
-  metadata: renderMetadata,
-  listening: renderListening,
   devices: renderDevices,
-  transfers: renderTransfers,
   settings: renderSettings,
 };
 
-// Number keys, in sidebar order (Stations went in 4.1.1, so Listening has 8).
+// Number keys keep their pre-4.2 meaning: 7, 8 and 0 lead to where
+// Metadata, Listening and Transfers went.
 const PAGE_KEYS = {
   1: 'home', 2: 'library', 3: 'search', 4: 'playlists', 5: 'jarvis',
-  6: 'audio', 7: 'metadata', 8: 'listening', 9: 'devices', 0: 'transfers', ',': 'settings',
+  6: 'audio', 7: 'library/metadata', 8: 'home/listening', 9: 'devices', 0: 'devices/transfers', ',': 'settings',
 };
 const G_CHORDS = {
   h: 'home', l: 'library', s: 'search', p: 'playlists', j: 'jarvis',
-  a: 'audio', m: 'metadata', y: 'listening', d: 'devices', f: 'devices', u: 'devices/updates', t: 'transfers', ',': 'settings',
+  a: 'audio', m: 'library/metadata', y: 'home/listening', d: 'devices', f: 'devices', u: 'devices/updates', t: 'devices/transfers', ',': 'settings',
 };
 
-// Old and friendly names: '#updates' still lands on its section.
+// Old and friendly names: '#updates' still lands on its section, and the
+// folded pages' old links ('#transfers', '#metadata', '#listening') too.
 const ALIAS = {
-  music: 'transfers', overview: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', tags: 'metadata',
-  stats: 'listening', soulseek: 'search', assistant: 'jarvis', ai: 'jarvis',
+  transfers: 'devices/transfers', music: 'devices/transfers', metadata: 'library/metadata', tags: 'library/metadata',
+  listening: 'home/listening', stats: 'home/listening',
+  overview: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', soulseek: 'search', assistant: 'jarvis', ai: 'jarvis',
   phone: 'devices/health', health: 'devices/health', updates: 'devices/updates', app: 'devices/updates',
   reports: 'devices/reports',
 };
@@ -71,7 +73,7 @@ function renderSide(s) {
   $('ver').textContent = 'v' + s.version;
   const set = (id, text, cls) => { const e = $(id); e.textContent = text || ''; e.className = 'count' + (cls ? ' ' + cls : ''); };
   const moving = s.pending.length + (s.prep ? s.prep.total - s.prep.done : 0) + (s.incoming ? 1 : 0);
-  set('cTransfers', moving || '');
+  set('tabTx', moving || '', 'acc');
   set('cPlaylists', s.library.pending || (s.library.failures.length ? '!' : ''), s.library.failures.length ? 'bad' : 'acc');
   const off = SVCS.filter(([id]) => !s.services[id]).length;
   set('cSettings', off ? off + ' off' : '');
@@ -116,7 +118,7 @@ function showPage(p, sub = '') {
   if (prev === 'audio' && p !== 'audio') leaveAudio();
   if (prev === 'search' && p !== 'search') leaveSearch();
   if (prev === 'jarvis' && p !== 'jarvis') leaveAssistant();
-  if (prev === 'transfers' && p !== 'transfers') leaveTransfers();
+  if (prev === 'devices' && p !== 'devices') leaveTransfers();
   for (const sec of document.querySelectorAll('section.page')) sec.hidden = sec.dataset.page !== p;
   for (const a of document.querySelectorAll('nav.menu a[data-page]')) a.classList.toggle('on', a.dataset.page === p);
   document.body.dataset.page = p;
@@ -147,8 +149,8 @@ function stopped() {
 
 // Register cross-module hooks.
 Object.assign(app, {
-  render, showPage, setFilter, paintNowRow, libPlayFrom,
-  openTrackTagEditor, searchOnline,
+  render, showPage, setFilter, libSearch, paintNowRow, libPlayFrom,
+  renderMetadata, openTrackTagEditor, searchOnline,
   addToPlaylist, newPlaylistPop, smartPop, op,
   queueWhy, queueItems, playFromItem, playPaths, enqueue, canDo, startRadio,
   drawNP, openQueue, closeQueue, chooseApk, handleFiles, nowCmd,
@@ -178,7 +180,9 @@ window.addEventListener('scroll', () => {
 }, {passive: true});
 let gChordAt = 0;
 window.addEventListener('keydown', e => {
-  if (hasOpenOverlay() || e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
+  // ⌘K: go anywhere, from any page (also over a focused field).
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k' && !hasOpenOverlay()) { e.preventDefault(); openOmni(); return; }
+  if (hasOpenOverlay() || omniOpen() || e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
   const now = Date.now();
   if (gChordAt && now - gChordAt < 1000) {
     gChordAt = 0;
@@ -194,6 +198,12 @@ window.addEventListener('keydown', e => {
   if (k) showPage(k);
 });
 $('who').addEventListener('click', () => go('devices'));
+// Home's search field opens the palette; typing into it carries the letter over.
+$('homeOmni').addEventListener('click', () => openOmni());
+$('homeOmni').addEventListener('keydown', e => {
+  if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); openOmni(e.key); }
+  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openOmni(); }
+});
 $('quit').addEventListener('click', async () => {
   const ok = await confirmPrompt({
     title: 'Stop Mai An Companion?',

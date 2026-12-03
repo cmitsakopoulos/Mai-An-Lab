@@ -4,15 +4,15 @@ import {coverArt} from '/js/covers.js';
 import {app} from '/js/state.js';
 import {
   $, get, el, icon, compact, agoMs, dur, mmss, day, nTracks, fill, empty, btn, go,
-  openPicker, more, popper, getMenuOpen, toast,
+  openPicker, openMenu, more, popper, getMenuOpen, toast,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
 import {openSong} from '/js/song.js';
 
 const LB = {
-  view: 'tracks', q: '', sort: 'added', desc: true, artist: null, album: null, genre: null, where: null, days: 30,
-  rows: [], total: 0, seconds: 0, key: '', sel: new Set(), anchor: null, groups: {}, groupsAt: 0,
+  view: 'tracks', q: '', sort: 'added', desc: true, artist: null, album: null, genre: null, where: null,
+  rows: [], total: 0, seconds: 0, key: '', sel: new Set(), anchor: null, cursor: null, groups: {}, groupsAt: 0,
 };
 let libReq = 0;
 
@@ -35,30 +35,37 @@ let libSub = '';
 export function renderLibrary(s) {
   const live = app.live;
   const L = s.library;
+  // `#library/recent` (from Home) or `#library/metadata` opens that tab, once.
+  if (app.sub !== libSub) { libSub = app.sub; if (['tracks', 'recent', 'metadata'].includes(libSub) && libSub !== LB.view) { LB.view = libSub; LB.rows = []; LB.sel.clear(); LB.anchor = LB.cursor = null; } }
+  for (const b of $('libTabs').children) b.classList.toggle('on', b.dataset.v === LB.view);
+  // Metadata (its own page before 4.2.0) works on the phone, not the copy here.
+  const meta = LB.view === 'metadata';
+  $('libMeta').hidden = !meta;
+  if (meta) {
+    $('libMain').hidden = true;
+    fill('libEmpty');
+    drawSelbar();
+    app.renderMetadata(s);
+    return;
+  }
   $('libMain').hidden = !L.known;
   fill('libEmpty', L.known ? null : el('div', {class: 'card'}, empty('search', 'The phone hasn\'t shared its library yet',
     live ? live.name + ' runs a Mai An that doesn\'t share its library. Update it from the Updates page.' : 'When the phone connects it shares its library, and you can browse and play it here.')));
   $('libSub').textContent = L.known ? [compact(L.tracks) + ' tracks on ' + (L.device || 'the phone'), L.plays ? compact(L.plays) + ' plays' : null, 'updated ' + agoMs(L.at)].filter(Boolean).join(' · ') : 'The phone\'s tracks, copied to this Mac.';
-  // `#library/recent` or `#library/top` (from Home) opens that tab, once.
-  if (app.sub !== libSub) { libSub = app.sub; if (['tracks', 'recent', 'top'].includes(libSub) && libSub !== LB.view) { LB.view = libSub; LB.rows = []; LB.sel.clear(); LB.anchor = null; } }
-  for (const b of $('libTabs').children) b.classList.toggle('on', b.dataset.v === LB.view);
   if (!L.known) return;
   $('libArtist').hidden = $('libAlbum').hidden = $('libWhere').hidden = LB.view !== 'tracks';
   if ($('libGenre')) $('libGenre').hidden = LB.view !== 'tracks';
-  if ($('libRange')) {
-    $('libRange').hidden = LB.view !== 'top';
-    for (const b of $('libRange').children) b.classList.toggle('on', Number(b.dataset.d) === LB.days);
-  }
   if ($('libClear')) {
     $('libClear').hidden = !(LB.q || LB.artist || LB.album || LB.genre || LB.where);
   }
   pill($('libArtist'), LB.artist, 'All artists');
   pill($('libAlbum'), LB.album, 'All albums');
+  if ($('libArtwork')) $('libArtwork').hidden = LB.view !== 'tracks' || !LB.album || !rpcCan(s, 'meta.apply');
   if ($('libGenre')) pill($('libGenre'), LB.genre, 'All genres');
   const wh = WHERE.find(w => w.v === LB.where);
   pill($('libWhere'), wh && wh.label, 'Anywhere');
   const cat = s.catalogue || {};
-  const key = [LB.view, LB.q, LB.sort, LB.desc, LB.artist, LB.album, LB.genre, LB.where, LB.days, L.seq, L.rev, L.at, L.plays, cat.rev, s.live && s.live.up].join('|');
+  const key = [LB.view, LB.q, LB.sort, LB.desc, LB.artist, LB.album, LB.genre, LB.where, L.seq, L.rev, L.at, L.plays, cat.rev, s.live && s.live.up].join('|');
   if (key !== LB.key) { LB.key = key; libLoad(false); }
   else paintNowRow();
   drawSelbar();
@@ -71,6 +78,14 @@ function pill(b, v, none) {
 }
 
 function clearFilter(k) { LB[k] = null; if (k === 'artist') LB.album = null; LB.sel.clear(); renderLibrary(app.S); }
+
+/// Search's "Show in Library": the Tracks tab filtered by [q].
+export function libSearch(q) {
+  LB.view = 'tracks'; LB.q = q || ''; $('libQ').value = LB.q;
+  LB.artist = LB.album = LB.genre = LB.where = null;
+  LB.rows = []; LB.sel.clear(); LB.anchor = LB.cursor = null;
+  if (document.body.dataset.page !== 'library') go('library'); else renderLibrary(app.S);
+}
 
 export function setFilter(k, v) {
   LB.view = 'tracks'; LB.q = ''; $('libQ').value = '';
@@ -90,7 +105,7 @@ async function libLoad(moreRows) {
     });
     d = await get('/api/library/tracks?' + qs).catch(() => null);
   } else {
-    d = await get('/api/library/history?' + (LB.view === 'top' ? 'top=1&days=' + LB.days : '')).catch(() => null);
+    d = await get('/api/library/history').catch(() => null);
     if (d) {
       const words = LB.q.toLowerCase().split(/\s+/).filter(Boolean);
       d.rows = d.rows.filter(t => { const h = [t.t, t.a, t.al, t.p].join(' ').toLowerCase(); return words.every(w => h.includes(w)); });
@@ -116,7 +131,7 @@ function drawLib() {
       onclick: sortable ? () => { if (LB.sort === key) LB.desc = !LB.desc; else { LB.sort = key; LB.desc = key === 'quality'; } renderLibrary(app.S); } : null,
     }, label);
   };
-  const third = {tracks: th('Where', 'quality', 'wh'), recent: th('Played', null, 'w'), top: th('Plays', null, 'n')}[v];
+  const third = {tracks: th('Where', 'quality', 'wh'), recent: th('Played', null, 'w')}[v];
   const addedCol = v === 'tracks' ? th('Added', 'added', 'w') : null;
   const head = el('thead', {}, el('tr', {}, th('#', null, 'i'), th('Title', 'title'), th('Artist', 'artist'), th('Album', 'album'), third, addedCol, th('Time', 'time', 'd'), el('th', {class: 'x'})));
   const tb = el('tbody');
@@ -126,8 +141,7 @@ function drawLib() {
     let extra;
     if (v === 'tracks') {
       extra = whereCell(t, br);
-    } else if (v === 'recent') extra = el('td', {class: 'mute w'}, agoMs(t.at), /skip/.test(t.e || '') ? el('span', {class: 'fmt', style: 'margin-left:6px', title: 'Skipped'}, 'skip') : null);
-    else extra = el('td', {class: 'n num'}, String(t.n));
+    } else extra = el('td', {class: 'mute w'}, agoMs(t.at), /skip/.test(t.e || '') ? el('span', {class: 'fmt', style: 'margin-left:6px', title: 'Skipped'}, 'skip') : null);
     const lnk = (text, k) => text ? el('span', {class: 'lnk', title: 'Show all by ' + text, onclick: e => { e.stopPropagation(); setFilter(k, text); }}, text) : el('span', {class: 'faint'}, '—');
     // Tags can hold a dozen genres: show the first, count the rest.
     const gs = (t.g || '').split(/\s*[;,/|]\s*/).filter(Boolean);
@@ -136,7 +150,8 @@ function drawLib() {
       'data-i': i,
       class: (LB.sel.has(t.p) ? 'sel' : '') + (t.missing ? ' missing' : '') + (t.mac ? ' maconly' : ''),
       onclick: e => libClick(e, i),
-      ondblclick: e => { e.preventDefault(); libPlayFrom(i); },
+      ondblclick: e => { if (e.target.closest('button,.lnk')) return; e.preventDefault(); libPlayFrom(i); },
+      oncontextmenu: e => libContext(e, i),
     },
       el('td', {class: 'i'}, String(i + 1)),
       el('td', {}, el('div', {class: 'tcell'}, coverArt(t.p, {seed: (t.al && t.al !== 'Unknown') ? t.al : name, size: 36, round: 7}),
@@ -174,8 +189,7 @@ function whereCell(t, br) {
 
 function libCount() {
   const v = LB.view;
-  const topSuffix = LB.days > 0 ? ' · last ' + LB.days + ' days' : ' · all time';
-  $('libCount').textContent = (v === 'tracks' ? nTracks(LB.total) + (LB.seconds ? ' · ' + dur(LB.seconds) : '') : v === 'recent' ? 'The last ' + nTracks(LB.total) + ' played' : nTracks(LB.total) + topSuffix)
+  $('libCount').textContent = (v === 'tracks' ? nTracks(LB.total) + (LB.seconds ? ' · ' + dur(LB.seconds) : '') : 'The last ' + nTracks(LB.total) + ' played')
     + (LB.sel.size ? ' · ' + LB.sel.size.toLocaleString() + ' selected' : '');
 }
 
@@ -198,8 +212,38 @@ function libClick(e, i) {
     for (let k = a; k <= b; k++) LB.sel.add(LB.rows[k].p);
     getSelection().removeAllRanges();
   } else if (e.metaKey || e.ctrlKey) { if (LB.sel.has(p)) LB.sel.delete(p); else LB.sel.add(p); LB.anchor = i; }
-  else { const only = LB.sel.size === 1 && LB.sel.has(p); LB.sel.clear(); if (!only) LB.sel.add(p); LB.anchor = i; }
+  // A plain click selects the row (it doesn't toggle it off: a double
+  // click to play starts with two of these).
+  else { LB.sel.clear(); LB.sel.add(p); LB.anchor = i; }
+  LB.cursor = i;
   paintSel();
+}
+
+/// Right-click: the row's ⋯ menu at the pointer. A row outside the
+/// selection becomes the selection first, as in Finder and Music.
+function libContext(e, i) {
+  const t = LB.rows[i];
+  if (!t || e.target.closest('input,textarea')) return;
+  e.preventDefault();
+  if (!LB.sel.has(t.p)) { LB.sel.clear(); LB.sel.add(t.p); LB.anchor = LB.cursor = i; paintSel(); }
+  const tr = e.currentTarget, b = tr.querySelector('td.x button.more');
+  if (b) openMenu(b, rowMenu(b, i), {x: e.clientX, y: e.clientY});
+}
+
+/// ↑/↓ move the selection; with ⇧ they extend it from the anchor.
+function libStep(d, extend) {
+  if (!LB.rows.length) return;
+  const from = LB.cursor != null ? LB.cursor : LB.anchor != null ? LB.anchor : d > 0 ? -1 : LB.rows.length;
+  const i = Math.max(0, Math.min(LB.rows.length - 1, from + d));
+  if (extend && LB.anchor != null) {
+    LB.sel.clear();
+    const [a, b] = [Math.min(LB.anchor, i), Math.max(LB.anchor, i)];
+    for (let k = a; k <= b; k++) LB.sel.add(LB.rows[k].p);
+  } else { LB.sel.clear(); LB.sel.add(LB.rows[i].p); LB.anchor = i; }
+  LB.cursor = i;
+  paintSel();
+  const tr = $('libTable').querySelector('tbody tr[data-i="' + i + '"]');
+  if (tr) tr.scrollIntoView({block: 'nearest'});
 }
 
 function paintSel() {
@@ -211,8 +255,10 @@ function paintSel() {
 const selPhone = () => selPaths().filter(p => !p.startsWith('song:'));
 const selPaths = () => { const seen = new Set(); return LB.rows.filter(r => LB.sel.has(r.p) && !r.missing && !seen.has(r.p) && seen.add(r.p)).map(r => r.p); };
 
+/// The bar is for acting on several tracks; one selected track has its row
+/// (double-click to play, right-click or ⋯ for the rest).
 function drawSelbar() {
-  const n = LB.sel.size, show = n > 0 && document.body.dataset.page === 'library';
+  const n = LB.sel.size, show = n > 1 && document.body.dataset.page === 'library';
   $('selbar').classList.toggle('show', show);
   if (!show) return;
   $('selN').textContent = n.toLocaleString() + ' selected';
@@ -258,6 +304,33 @@ async function pullAlbumToMac(album, artist) {
   const paths = (d && d.rows ? d.rows : []).map(r => r.p).filter(Boolean);
   if (!paths.length) { toast('No tracks found for that album', {tone: 'bad'}); return; }
   await pullToMac(paths, 'album “' + album + '” (' + nTracks(paths.length) + ')');
+}
+
+/// An album's folder; CD1/Disc 2 subfolders count as the album's folder.
+function albumFolder(p) {
+  const parts = p.split('/');
+  parts.pop();
+  if (/^(cd|dis[ck])\s*\d+$/i.test(parts[parts.length - 1] || '')) parts.pop();
+  return parts.join('/');
+}
+
+/// Opens the cover editor for every phone track of [album]. Albums that
+/// share a name (two "Greatest Hits") are told apart by folder: the one
+/// [refPath] sits in, or else the biggest.
+async function changeAlbumArtwork(album, artist, refPath) {
+  if (!album) return;
+  const qs = new URLSearchParams({album, artist: artist || '', limit: '500'});
+  const d = await get('/api/library/tracks?' + qs).catch(() => null);
+  const paths = (d && d.rows ? d.rows : []).map(r => r.p).filter(p => p && !p.startsWith('song:'));
+  if (!paths.length) { toast('No phone tracks found for that album', {tone: 'bad'}); return; }
+  const groups = new Map();
+  for (const p of paths) {
+    const f = albumFolder(p);
+    if (!groups.has(f)) groups.set(f, []);
+    groups.get(f).push(p);
+  }
+  const pick = (refPath && groups.get(albumFolder(refPath))) || [...groups.values()].sort((a, b) => b.length - a.length)[0];
+  app.openTrackTagEditor(pick.slice(0, 200), {artworkOnly: true});
 }
 
 async function deleteTracksFromPhone(paths) {
@@ -310,6 +383,7 @@ function rowMenu(b, i) {
     {label: 'Add to playlist…', icon: 'addpl', disabled: !!off, title: off, run: () => app.addToPlaylist(b, onPhone, what)},
     {label: 'New playlist from ' + (many ? 'these' : 'this') + '…', icon: 'plus', disabled: !!off, title: off, run: () => app.newPlaylistPop(b, onPhone)},
     {label: many ? 'Edit tags for ' + nTracks(onPhone.length) + '…' : 'Edit tags…', icon: 'file', disabled: !!off || !rpcCan(app.S, 'meta.apply'), title: off, run: () => app.openTrackTagEditor(onPhone)},
+    !many && t.al && !t.mac ? {label: 'Change album artwork…', icon: 'disc', disabled: !rpcCan(app.S, 'meta.apply'), run: () => changeAlbumArtwork(t.al, '', t.p)} : null,
     {label: many ? 'Pull ' + nTracks(onPhone.length) + ' to Mac' : 'Pull track to Mac', icon: 'down', disabled: !!off || !rpcCan(app.S, 'library.send_to_mac'), title: off, run: () => pullToMac(onPhone, what)},
     !many && t.al && !t.mac ? {label: 'Pull album “' + t.al + '” to Mac', icon: 'folder', disabled: !rpcCan(app.S, 'library.send_to_mac'), run: () => pullAlbumToMac(t.al, t.a)} : null,
     many ? null : {label: 'Redownload in Search…', icon: 'search', disabled: !rpcCan(app.S, 'search.online'), run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '), 'qobuz')},
@@ -366,16 +440,8 @@ export function initLibrary() {
   }));
   let libT;
   $('libQ').addEventListener('input', e => { clearTimeout(libT); libT = setTimeout(() => { LB.q = e.target.value; LB.sel.clear(); if (app.S) renderLibrary(app.S); }, 180); });
-  $('libTabs').addEventListener('click', e => { const v = e.target.dataset && e.target.dataset.v; if (!v || v === LB.view) return; LB.view = v; LB.rows = []; LB.sel.clear(); LB.anchor = null; if (app.S) renderLibrary(app.S); });
-  if ($('libRange')) {
-    $('libRange').addEventListener('click', e => {
-      const d = e.target.dataset && e.target.dataset.d;
-      if (d == null) return;
-      LB.days = Number(d);
-      LB.rows = [];
-      if (app.S) renderLibrary(app.S);
-    });
-  }
+  $('libTabs').addEventListener('click', e => { const v = e.target.dataset && e.target.dataset.v; if (!v || v === LB.view) return; LB.view = libSub = app.sub = v; history.replaceState(null, '', '#library/' + v); LB.rows = []; LB.sel.clear(); LB.anchor = LB.cursor = null; if (app.S) renderLibrary(app.S); });
+  if ($('libArtwork')) $('libArtwork').addEventListener('click', () => changeAlbumArtwork(LB.album, LB.artist));
   if ($('libClear')) {
     $('libClear').addEventListener('click', () => {
       LB.q = '';
@@ -397,10 +463,13 @@ export function initLibrary() {
   if ($('selPull')) $('selPull').addEventListener('click', () => pullToMac(selPhone()));
   if ($('selDel')) $('selDel').addEventListener('click', () => deleteTracksFromPhone(selPhone()));
   document.addEventListener('keydown', e => {
-    if (document.body.dataset.page !== 'library' || getMenuOpen() || app.qdOpen || hasOpenOverlay()) return;
+    if (document.body.dataset.page !== 'library' || LB.view === 'metadata' || getMenuOpen() || app.qdOpen || hasOpenOverlay()) return;
     if (e.target.closest && e.target.closest('input,textarea,[contenteditable]')) return;
     if ((e.metaKey || e.ctrlKey) && e.key === 'a') { e.preventDefault(); for (const r of LB.rows) LB.sel.add(r.p); paintSel(); }
-    else if (e.key === 'Escape' && LB.sel.size) { LB.sel.clear(); paintSel(); }
+    else if (e.key === 'Escape' && LB.sel.size) { LB.sel.clear(); LB.cursor = null; paintSel(); }
+    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.metaKey && !e.ctrlKey && !e.altKey && LB.view !== 'metadata') {
+      e.preventDefault(); libStep(e.key === 'ArrowDown' ? 1 : -1, e.shiftKey);
+    }
     else if (e.key === 'Enter' && LB.sel.size) { const i = LB.rows.findIndex(r => LB.sel.has(r.p)); if (i >= 0) libPlayFrom(i); }
   });
 }

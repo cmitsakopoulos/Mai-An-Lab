@@ -8,6 +8,96 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-03
+
+_One search box, VPN-gated Qobuz and Deezer from the Mac, fewer pages,
+artwork editing and artist pictures._
+
+Update the phone as well: new Companion features need it, and the Mac
+offers Qobuz and Deezer only to a phone with this release. The link
+protocol is unchanged, so an older phone still pairs and syncs.
+
+### Security
+
+- **Qobuz and Deezer from the Mac need the phone's VPN.** Search, album and
+  artist lookups, previews and downloads that the Mac asks for are refused
+  while the phone's VPN is off; an unknown network counts as off. New
+  releases use Deezer's free API and are exempt. The phone needs this
+  release, and the Mac offers Qobuz and Deezer only to a phone that has it.
+- **The Companion page never contacts an outside server.** A strict content
+  policy keeps it to this Mac. New-release covers and 30-second previews
+  are fetched by the phone and handed over, so the Mac's own address never
+  reaches Deezer or Qobuz. Until the phone has this release, new releases
+  show placeholders and a note to update the phone.
+- **Artist pictures are off until you turn them on.** When on, the phone
+  looks artists up on Deezer's free API without a VPN, like new releases,
+  sending only the artist's name. While off, the Mac asks the phone nothing.
+
+### Added
+
+- **Change a cover from the tag editor.** The editor shows the current
+  cover. Replace it with an image you choose, drop or paste (⌘V), or remove
+  it. The Mac resizes the image to 1200 px at most and saves it as JPEG
+  before sending it. If the folder has its own cover image, the editor says
+  so when you remove one, as the phone then shows the folder's image.
+- **Change album artwork.** "Change album artwork…" in a Library row's menu,
+  and "Change artwork…" next to the album filter, put one cover on every
+  track of the album at once.
+- **Find artwork online.** "Find online…" shows covers from MusicBrainz and
+  Cover Art Archive (open projects, no VPN needed). While the phone's VPN is
+  on, it also shows Qobuz and Deezer covers. The phone fetches every image.
+- **Artist pictures on the Mac.** Turn on Settings → Discovery & Metadata →
+  Show artist pictures, and most listened artists (Home and Search), ⌘K
+  and Deezer or Qobuz artist results show the artist's picture instead of
+  a grey icon. The phone's own screens don't change. The phone looks each artist up once on Deezer's free
+  API, takes only an exact name match, and keeps the picture. An artist
+  with none keeps a round tile with their initial, and is looked up again
+  after 30 days. The phone needs this release.
+- A changed cover shows straight away everywhere: on the Mac's tiles, in
+  the phone's library and in its now-playing notification. The phone needs
+  this release for removing and finding covers.
+
+### Changed
+
+- **One search box.** Search looks in your library by default. Qobuz,
+  Deezer and Soulseek are picked on the magnifying glass at the left of the
+  box, which then takes that source's colour and name. The menu shows
+  whether the phone's VPN is on. Leaving Search goes back to the library,
+  so an online search never starts by accident. Library results have a
+  "Show in Library" button.
+- **Library rows work like a Mac list.** A click selects a track and
+  highlights it clearly; it no longer brings up the action bar. A double
+  click plays, and right-click opens the same menu as ⋯ (for the whole
+  selection when the track is part of it). ↑ and ↓ move the selection, and
+  ⇧ extends it. The action bar now appears only when two or more tracks are
+  selected. Right-click also opens the ⋯ menu on other track tables, such as
+  playlists and search results.
+- **Go anywhere with ⌘K.** A search field on Home, and ⌘K on any page,
+  finds songs, artists, albums, playlists, pages and settings. It only
+  looks on this Mac and the phone; its last row opens Search for anything
+  online.
+- **Fewer pages.** Metadata is now a Library tab, Listening is the last
+  section of Home (7 days by default), and Transfers is a Devices tab with
+  its count on the tab. Old links (`#metadata`, `#listening`, `#transfers`),
+  the number keys and the `g` shortcuts lead to the new places.
+- Dropping an APK on the page opens the Updates tab; in 4.1.1 it landed
+  on Home.
+- **Devices in tabs.** The phone and Mac cards and anything worth a look
+  stay at the top. Below them, Phone health, Maintenance, Updates, Reports
+  and Activity each have a tab instead of one long scroll. Updates and
+  unread reports show a count on their tab, and the last tab is remembered.
+  Links such as `#devices/updates` open the right tab. The activity log is
+  always shown in its tab instead of folded away.
+- **Refresh on the device cards.** The phone's card asks it for a fresh
+  health report straight away instead of at its next five-minute turn. The
+  phone needs this release; older phones ignore the request. This Mac's
+  card reads its disk again.
+
+### Removed
+
+- **Most played in the Library.** The Library keeps Tracks and Recently
+  played. Most played is still in Listening, now at the end of Home.
+
 ## [4.1.1] - 2026-12-03
 
 _Fixes and polish._
@@ -386,7 +476,8 @@ Python (Flet) app.
 - A 10-band equaliser, and Punch (experimental).
 - Smart playlists, seed walks, and M3U import and export.
 
-[Unreleased]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.1.1...HEAD
+[Unreleased]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.1.1...v4.2.0
 [4.1.1]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v3.3.0...v4.0.0

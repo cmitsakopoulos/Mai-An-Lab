@@ -32,7 +32,7 @@ import 'backup.dart';
 import 'lookup.dart';
 import 'mcp.dart';
 
-const appVersion = '4.1.1';
+const appVersion = '4.2.0';
 
 /// The phone ↔ Mac link protocol (the phone's lib/sync/link_protocol.dart
 /// has the mirror pair). Bump [linkProtocol] when a change to the endpoints
@@ -305,6 +305,23 @@ class CompanionServer {
     },
   );
 
+  /// Artist pictures by name (4.2.0): found online by the phone (Deezer's
+  /// free API, like new releases) and sent into the same art store.
+  late final CoverIndex artistPics = CoverIndex(
+    File('${home.cache.path}/artists.json'),
+    hasArt: (k) => nowArt(k) != null,
+    batch: 20,
+    ask: (names) async {
+      final d = _activeDevice();
+      if (d == null || !live.supports(d, 'art.artists')) {
+        return const RpcResult.err('unavailable', 'No phone sends pictures');
+      }
+      return live.call(d, 'art.artists', {
+        'names': names,
+      }, const Duration(seconds: 60));
+    },
+  );
+
   /// Covers kept on disk: about 30 kB each at 320 px, so ~60 MB.
   static const maxArt = 2000;
   int _artUploads = 0;
@@ -376,6 +393,34 @@ class CompanionServer {
       return const RpcResult.err('offline', 'The phone is not live');
     }
     return live.call(target, method, params, timeout, id);
+  }
+
+  /// New-release covers, fetched by the phone so the page never loads them
+  /// from Deezer, Qobuz or Cover Art Archive itself. Kept in memory (newest
+  /// 300 small ones; a full-size cover picked for a tag edit isn't kept).
+  final _releaseCovers = <String, ({String type, List<int> bytes})>{};
+
+  Future<({String type, List<int> bytes})?> releaseCover(String url) async {
+    if (url.isEmpty || url.length > 2048) return null;
+    final hit = _releaseCovers.remove(url);
+    if (hit != null) return _releaseCovers[url] = hit;
+    final r = await rpcCall('search.image', {'url': url});
+    final d = r.data;
+    if (!r.ok || d is! Map || d['data'] is! String) return null;
+    final type = '${d['type'] ?? ''}';
+    if (!type.startsWith('image/')) return null;
+    final List<int> bytes;
+    try {
+      bytes = base64Decode(d['data'] as String);
+    } on FormatException {
+      return null;
+    }
+    final got = (type: type, bytes: bytes);
+    if (bytes.length > 600000) return got;
+    while (_releaseCovers.length >= 300) {
+      _releaseCovers.remove(_releaseCovers.keys.first);
+    }
+    return _releaseCovers[url] = got;
   }
 
   /// Cancel an in-flight RPC call or subscription on the live phone.
@@ -678,6 +723,21 @@ class CompanionServer {
     return {'os': macOsVersion(), 'free': _disk?.free, 'total': _disk?.total};
   }
 
+  /// The Devices page's refresh on this Mac's card: read the disk again now.
+  void refreshMac() {
+    _diskAt = DateTime(0);
+    _changed();
+  }
+
+  /// The refresh on the phone's card: a live phone sends a fresh health
+  /// report at once instead of at its next five-minute turn. Older phones
+  /// ignore the poke.
+  bool refreshPhone() {
+    if (!live.up) return false;
+    live.poke('health');
+    return true;
+  }
+
   bool get running => _http != null;
 
   /// The UDP port the discovery beacon is bound to (tests).
@@ -779,6 +839,7 @@ class CompanionServer {
 
   Future<void> stop() async {
     covers.flush();
+    artistPics.flush();
     _tick?.cancel();
     _unwatch?.cancel();
     updates.stop();
@@ -2300,6 +2361,7 @@ class CompanionServer {
         'app_signer': updates.appSigner,
       },
       'notify': settings.notify,
+      'artist_pictures': settings.artistPictures,
       'catalogue': {'rev': locations.rev, 'busy': locations.busy},
       'mcp': {'on': mcpKey.on, 'rev': mcp.usedRev},
       'backup': {'rev': this.backups.rev, 'running': this.backups.running},

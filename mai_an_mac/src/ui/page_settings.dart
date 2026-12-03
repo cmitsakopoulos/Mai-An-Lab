@@ -10,6 +10,7 @@ const uiPageSettingsJs = r'''
 import {renderLibraryFiles, initLibraryFiles} from '/js/library_files.js';
 import {renderMcp, initMcp} from '/js/mcp.js';
 import {renderBackup} from '/js/backup.js';
+import {forgetArtists} from '/js/covers.js';
 import {app} from '/js/state.js';
 import {
   $, post, el, hhmm, sw, fill, badge, btn, qrPair, viaOf, awaySince,
@@ -315,7 +316,7 @@ function renderMacBlocks(s) {
     tile.classList.toggle('dis', ((id === 'beacon' || id === 'usb') && !s.services.phone) || (id === 'gentle' && !s.services.offload));
   });
   fill('svcRight', badge(on + ' of ' + SVCS.length + ' on'));
-  sw('notify', s.notify); sw('login', s.login_item);
+  sw('notify', s.notify); sw('login', s.login_item); sw('artistPics', !!s.artist_pictures);
   const addr = s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network';
   fill('pairRight', !s.services.phone ? badge('Off', 'warn') : linked(s) ? badge('Live', 'ok') : live ? badge('Connected', 'ok') : null);
   fill('pairCard', el('div', {class: 'small mute'}, 'A new phone pairs with this PIN (Settings → Companion & Sync → Find Mac):'),
@@ -478,6 +479,11 @@ export function initSettings() {
     $('setRail').append(link);
   }
   $('notify').addEventListener('change', e => post('/api/notify', {on: e.target.checked}));
+  $('artistPics').addEventListener('change', e => {
+    if (app.S) app.S.artist_pictures = e.target.checked;
+    if (e.target.checked) forgetArtists();
+    post('/api/artist-pictures', {on: e.target.checked});
+  });
   $('login').addEventListener('change', e => post('/api/login-item', {on: e.target.checked}));
   $('setOpenSound').addEventListener('click', () => go('audio'));
   $('setOpenCare').addEventListener('click', () => go('devices/care'));

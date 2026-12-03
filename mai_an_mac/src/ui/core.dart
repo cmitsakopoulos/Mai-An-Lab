@@ -4,6 +4,9 @@ import {app} from '/js/state.js';
 
 export const $ = id => document.getElementById(id);
 export const H = {'x-maian': '1'};
+/// A new-release cover through this Companion, which has the phone fetch it:
+/// the page never loads images from Deezer or Cover Art Archive itself.
+export const extCover = url => '/api/ext/cover?u=' + encodeURIComponent(url);
 
 let toastT;
 export function toast(t, {tone = '', duration = 2800} = {}) {
@@ -88,6 +91,7 @@ export const ICON = {
   repeat: 'm17 2 4 4-4 4|M3 11v-1a4 4 0 0 1 4-4h14|m7 22-4-4 4-4|M21 13v1a4 4 0 0 1-4 4H3',
   addpl: 'M3 6h12|M3 12h8|M3 18h8|M18 12v8|M14 16h8',
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z|m20 20-4-4',
+  chev: 'm6 9 6 6 6-6',
   external: 'M14 4h6v6|M20 4l-9 9|M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
   user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z|M4 21a8 8 0 0 1 16 0',
   disc: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
@@ -209,19 +213,23 @@ export function closeMenu(refocus) {
   if (refocus && m.anchor.isConnected) m.anchor.focus();
 }
 
-export function showPop(pop, anchor, form) {
+/// [at] ({x, y}, a right-click) opens the pop at the pointer instead of
+/// under [anchor]; [anchor] still owns it for focus and outside clicks.
+export function showPop(pop, anchor, form, at) {
   document.body.append(pop);
-  const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight, m = 8;
+  const w = pop.offsetWidth, h = pop.offsetHeight, m = 8;
+  const r = at ? {left: at.x, right: at.x + w, top: at.y, bottom: at.y, width: w} : anchor.getBoundingClientRect();
   const left = Math.max(m, Math.min(r.right - w, innerWidth - w - m));
   const below = r.bottom + 4 + h <= innerHeight - m;
-  const top = below ? r.bottom + 4 : Math.max(m, r.top - h - 4);
+  // At the pointer the menu stays put and slides up to fit, as on macOS.
+  const top = at ? Math.max(m, Math.min(at.y, innerHeight - h - m)) : below ? r.bottom + 4 : Math.max(m, r.top - h - 4);
   pop.style.left = left + 'px'; pop.style.top = top + 'px';
   pop.style.transformOrigin = (below ? 'top ' : 'bottom ') + (left + w / 2 < r.left + r.width / 2 ? 'left' : 'right');
   anchor.setAttribute('aria-expanded', 'true');
   menuOpen = {pop, anchor, form: !!form};
 }
 
-export function openMenu(anchor, items) {
+export function openMenu(anchor, items, at) {
   closeMenu();
   const pop = el('div', {class: 'menu-pop', role: 'menu'});
   for (const it of (typeof items === 'function' ? items(anchor) : items)) {
@@ -232,7 +240,7 @@ export function openMenu(anchor, items) {
       it.icon ? icon(it.icon) : el('i'), el('span', {}, it.label)));
   }
   if (pop.lastChild && pop.lastChild.classList.contains('sep')) pop.lastChild.remove();
-  showPop(pop, anchor);
+  showPop(pop, anchor, false, at);
   const first = pop.querySelector('.mi:not(:disabled)'); if (first) first.focus();
 }
 
@@ -268,8 +276,20 @@ export function openPicker(anchor, opts) {
 export function more(items, label) {
   const b = el('button', {class: 'ghost icon more', type: 'button', title: label || 'More', 'aria-label': label || 'More', 'aria-haspopup': 'menu', 'aria-expanded': 'false'}, icon('more'));
   b.addEventListener('click', e => { e.stopPropagation(); if (menuOpen && menuOpen.anchor === b) closeMenu(); else openMenu(b, items); });
+  b._menu = items;
   return b;
 }
+
+// Right-click on a table row opens its ⋯ menu at the pointer (Library
+// handles its own rows first, to select them).
+document.addEventListener('contextmenu', e => {
+  if (e.defaultPrevented || e.target.closest('input,textarea,[contenteditable],a')) return;
+  const tr = e.target.closest('tr');
+  const b = tr && [...tr.querySelectorAll('button.more')].pop();
+  if (!b || !b._menu || b.disabled) return;
+  e.preventDefault();
+  openMenu(b, b._menu, {x: e.clientX, y: e.clientY});
+});
 
 export function popper(b, open) {
   b.addEventListener('click', e => { e.stopPropagation(); if (menuOpen && menuOpen.anchor === b) closeMenu(); else open(b); });

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -265,6 +266,8 @@ void main() {
   late SearchHistoryStore history;
   late ShareLibrary shares;
   var landingRefreshes = 0;
+  var vpn = true;
+  var fetched = <Uri>[];
   var releaseRefreshes = 0;
 
   Future<Map<String, Object?>> callRpc(
@@ -334,6 +337,8 @@ listen_port = 50300
     );
     landingRefreshes = 0;
     releaseRefreshes = 0;
+    vpn = true;
+    fetched = [];
     RemoteSearchService(
       searcher: searcher,
       downloads: downloads,
@@ -357,6 +362,17 @@ listen_port = 50300
       ),
       deezerPreview: (id) async =>
           id == '7' ? 'https://cdns-preview.dzcdn.net/7.mp3' : null,
+      network: () async =>
+          NetworkStatus(known: true, vpn: vpn, internet: true, networkId: 'n1'),
+      fetchBytes: (url, {required maxBytes, required allow}) async {
+        fetched.add(url);
+        if (!allow(url)) return null;
+        final image = url.path.endsWith('.jpg') || url.path.contains('front');
+        if (url.path.contains('huge')) {
+          return FetchedBytes(List.filled(maxBytes, 1), 'image/jpeg');
+        }
+        return FetchedBytes([1, 2, 3], image ? 'image/jpeg' : 'audio/mpeg');
+      },
       soulseekSearchTimeout: const Duration(milliseconds: 250),
     ).registerRpc(rpc);
   });
@@ -546,18 +562,120 @@ listen_port = 50300
     expect(r['ok'], isTrue);
     expect(releaseRefreshes, 1);
 
-    final p = await callRpc('search.preview', {'source': 'deezer', 'id': '7'});
-    expect((p['data']! as Map)['url'], 'https://cdns-preview.dzcdn.net/7.mp3');
-    final miss = await callRpc('search.preview', {
+    final p = await callRpc('search.preview_audio', {
+      'source': 'deezer',
+      'id': '7',
+    });
+    expect((p['data']! as Map)['data'], base64Encode([1, 2, 3]));
+    expect((p['data']! as Map)['type'], 'audio/mpeg');
+    expect(fetched.single.toString(), 'https://cdns-preview.dzcdn.net/7.mp3');
+    final miss = await callRpc('search.preview_audio', {
       'source': 'deezer',
       'id': '8',
     });
     expect((miss['err']! as Map)['code'], RpcException.notFound);
-    final bad = await callRpc('search.preview', {
+    final bad = await callRpc('search.preview_audio', {
       'source': 'soulseek',
       'id': '8',
     });
     expect((bad['err']! as Map)['code'], RpcException.badArgs);
+  });
+
+  test('Qobuz and Deezer answer the Mac only behind the VPN', () async {
+    vpn = false;
+    Future<String?> code(String m, [Map<String, Object?> p = const {}]) async =>
+        ((await callRpc(m, p))['err'] as Map?)?['code'] as String?;
+    expect(
+      await code('search.online', {'query': 'x', 'source': 'qobuz'}),
+      RpcException.denied,
+    );
+    expect(
+      await code('search.album_tracks', {'albumId': '1'}),
+      RpcException.denied,
+    );
+    expect(
+      await code('search.artist_albums', {'artistId': '1'}),
+      RpcException.denied,
+    );
+    expect(
+      await code('search.preview_audio', {'source': 'deezer', 'id': '7'}),
+      RpcException.denied,
+    );
+    expect(
+      await code('downloads.enqueue', {
+        'items': [
+          {'source': 'qobuz', 'id': '1', 'media_type': 'track'},
+        ],
+      }),
+      RpcException.denied,
+    );
+    expect(
+      await code('downloads.action', {'action': 'retry', 'id': 'j'}),
+      RpcException.denied,
+    );
+    expect(fetched, isEmpty);
+    final st = await callRpc('search.vpn');
+    expect(st['data'], {'known': true, 'vpnUp': false});
+
+    // New releases are exempt: their covers come without a VPN.
+    final c = await callRpc('search.image', {
+      'url': 'https://e-cdns-images.dzcdn.net/images/cover/1/250x250.jpg',
+    });
+    expect((c['data']! as Map)['type'], 'image/jpeg');
+    expect(
+      await code('search.image', {'url': 'https://evil.example/a.jpg'}),
+      RpcException.denied,
+    );
+    // Qobuz covers are Qobuz requests: VPN only.
+    expect(
+      await code('search.image', {
+        'url': 'https://static.qobuz.com/images/covers/ab/cd/1_600.jpg',
+      }),
+      RpcException.denied,
+    );
+    expect(
+      await code('search.image', {
+        'url': 'http://e-cdns-images.dzcdn.net/a.jpg',
+      }),
+      RpcException.denied,
+    );
+    expect((await callRpc('search.landing'))['ok'], isTrue);
+  });
+
+  test('search.image fetches Qobuz covers with the VPN and refuses cut-off images', () async {
+    vpn = true;
+    Future<String?> code(String m, [Map<String, Object?> p = const {}]) async =>
+        ((await callRpc(m, p))['err'] as Map?)?['code'] as String?;
+    final q = await callRpc('search.image', {
+      'url': 'https://static.qobuz.com/images/covers/ab/cd/1_600.jpg',
+    });
+    expect((q['data']! as Map)['type'], 'image/jpeg');
+    expect(
+      await code('search.image', {
+        'url': 'https://coverartarchive.org/release-group/huge/front-1200',
+      }),
+      RpcException.unavailable,
+    );
+  });
+
+  test('without network facts the gate stays shut', () async {
+    final r = RpcRegistry();
+    RemoteSearchService(
+      searcher: searcher,
+      downloads: downloads,
+      config: config,
+    ).registerRpc(r);
+    final sent = <Map<String, Object?>>[];
+    r.handleCall({
+      't': 'call',
+      'id': 'c1',
+      'm': 'search.online',
+      'p': {'query': 'x'},
+    }, sent.add);
+    for (var i = 0; i < 200 && sent.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect((sent.single['err']! as Map)['code'], RpcException.denied);
   });
 
   test(

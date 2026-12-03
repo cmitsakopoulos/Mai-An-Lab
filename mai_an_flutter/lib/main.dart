@@ -26,7 +26,9 @@ import 'downloads/download_history.dart';
 import 'downloads/download_queue.dart';
 import 'library/browse_controller.dart';
 import 'library/library_controller.dart';
-import 'library/playlist_cover.dart' show coverFileFor;
+import 'library/artist_pictures.dart';
+import 'library/playlist_cover.dart' show coverFileFor, forgetCoverArt;
+import 'library/track_menu.dart' show sidecarCover;
 import 'metadata/metadata_ai.dart';
 import 'metadata/metadata_service.dart';
 import 'metadata/workbench_controller.dart';
@@ -367,6 +369,8 @@ Future<void> main() async {
       return repo.featureCoverage();
     },
   ).registerRpc(sync.rpc);
+  // MusicBrainz covers for the Mac's tag editor (4.2.0), rate-limited.
+  final coverFetcher = ReleaseFetcher();
   RemoteMetadataService(
     repository: () => library.repository,
     metadata: metadata,
@@ -382,6 +386,18 @@ Future<void> main() async {
       }
       return client.downloadRpcBlob(handle);
     },
+    folderCover: sidecarCover,
+    // New or removed artwork from the Mac (4.2.0): every cache that holds
+    // the old picture lets it go.
+    coversChanged: (paths) {
+      forgetCoverArt();
+      final b = player.value?.backend;
+      if (b is AudioPlayerHandler) b.forgetArt(paths);
+      PaintingBinding.instance.imageCache
+        ..clear()
+        ..clearLiveImages();
+    },
+    coverOptions: coverFetcher.coverCandidates,
   ).registerRpc(sync.rpc);
   // The phone's review list on the Mac (4.0 step 2.8); a settle is followed
   // by a quiet scan, whose projection pass rewrites the files behind.
@@ -416,6 +432,8 @@ Future<void> main() async {
     refreshReleases: landing.triggerManualReleasesRefresh,
     ownership: (item) =>
         RemoteSearchService.ownershipFor(library.repository, item),
+    // Qobuz and Deezer answer the Mac only behind the VPN (4.2.0).
+    network: Platform.isAndroid ? NativeSoulseekPlatform().networkStatus : null,
   ).registerRpc(sync.rpc);
   RemoteStationsService(
     stations: library.stations,
@@ -455,7 +473,23 @@ Future<void> main() async {
     loadConfig: () => settings.config.assistant,
   ).registerRpc(sync.rpc);
   // Album covers for the Mac's Home, Library and playlists (3.3, step 1e).
+  // Artist pictures for the Mac (4.2.0): Deezer's free API, like new
+  // releases, fetched and kept by the phone.
+  final artistPictures = ArtistPictures(
+    dir: Directory('$dataDir/artist_art'),
+    find: coverFetcher.deezerArtistPicture,
+    download: (u) async {
+      final got = await RemoteSearchService.fetchLimited(
+        u,
+        maxBytes: ArtistPictures.maxBytes + 1,
+        allow: isReleaseCoverHost,
+      );
+      if (got == null || !got.contentType.startsWith('image/')) return null;
+      return got.bytes.length > ArtistPictures.maxBytes ? const [] : got.bytes;
+    },
+  );
   RemoteArtService(
+    artists: artistPictures,
     resolve: (path) async {
       final t = (await library.tracksBrief([path]))[path];
       return t == null ? null : coverFileFor(t);

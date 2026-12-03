@@ -5,60 +5,93 @@
 /// when the Mac has it. Covers are asked for only once the tile scrolls into
 /// view, in batches, through `POST /api/covers`; the Mac answers known paths
 /// from its index and asks the phone (`art.covers`) for the rest.
+///
+/// [artistArt] does the same for artist pictures by name (4.2.0), through
+/// `POST /api/artists`: the phone finds them on Deezer's free API.
 const uiCoversJs = r'''
 import {el, icon} from '/js/core.js';
+import {app} from '/js/state.js';
 
 const H = {'x-maian': '1', 'content-type': 'application/json'};
-// path → {key, at}. A null is retried after a while: it may only mean the
-// phone was away.
-const known = new Map();
-const waiting = new Map();
 const NULL_MS = 120000;
-let timer = 0, busy = false;
 
 export function coverUrl(key) { return '/api/now/art?key=' + encodeURIComponent(key); }
 
-function cached(path) {
-  const k = known.get(path);
-  if (!k) return undefined;
-  if (k.key == null && Date.now() - k.at > NULL_MS) { known.delete(path); return undefined; }
-  return k.key;
+// Batches lookups by id (a track path, or an artist name) to [url], which
+// answers {covers: {id: key | null}}.
+function resolver(url, field, per) {
+  // id → {key, at}. A null is retried after a while: it may only mean the
+  // phone was away.
+  const known = new Map();
+  const waiting = new Map();
+  let timer = 0, busy = false;
+  function cached(id) {
+    const k = known.get(id);
+    if (!k) return undefined;
+    if (k.key == null && Date.now() - k.at > NULL_MS) { known.delete(id); return undefined; }
+    return k.key;
+  }
+  function lookup(id) {
+    if (!id) return Promise.resolve(null);
+    const c = cached(id);
+    if (c !== undefined) return Promise.resolve(c);
+    return new Promise(res => {
+      const list = waiting.get(id);
+      if (list) list.push(res); else waiting.set(id, [res]);
+      if (!timer) timer = setTimeout(flush, 40);
+    });
+  }
+  async function flush() {
+    timer = 0;
+    if (busy) { timer = setTimeout(flush, 80); return; }
+    const ids = [...waiting.keys()].slice(0, per);
+    if (!ids.length) return;
+    const cbs = ids.map(p => { const l = waiting.get(p); waiting.delete(p); return l; });
+    busy = true;
+    let covers = {};
+    try {
+      const r = await fetch(url, {method: 'POST', headers: H, body: JSON.stringify({[field]: ids})});
+      const j = await r.json();
+      covers = (j && j.covers) || {};
+    } catch (_) {}
+    busy = false;
+    const now = Date.now();
+    ids.forEach((p, i) => {
+      const key = typeof covers[p] === 'string' ? covers[p] : null;
+      known.set(p, {key, at: now});
+      for (const cb of cbs[i]) cb(key);
+    });
+    if (waiting.size && !timer) timer = setTimeout(flush, 0);
+  }
+  return {known, cached, lookup};
 }
+
+const albums = resolver('/api/covers', 'paths', 200);
+const artists = resolver('/api/artists', 'names', 20);
+const known = albums.known;
+const cached = albums.cached;
 
 /// The cover key for a track path, or null when it has none (or the phone
 /// can't say right now).
-export function coverKey(path) {
-  if (!path) return Promise.resolve(null);
-  const c = cached(path);
-  if (c !== undefined) return Promise.resolve(c);
-  return new Promise(res => {
-    const list = waiting.get(path);
-    if (list) list.push(res); else waiting.set(path, [res]);
-    if (!timer) timer = setTimeout(flush, 40);
-  });
-}
+export function coverKey(path) { return albums.lookup(path); }
 
-async function flush() {
-  timer = 0;
-  if (busy) { timer = setTimeout(flush, 80); return; }
-  const paths = [...waiting.keys()].slice(0, 200);
-  if (!paths.length) return;
-  const cbs = paths.map(p => { const l = waiting.get(p); waiting.delete(p); return l; });
-  busy = true;
-  let covers = {};
+/// The covers of [paths] were just edited: tell the Mac to ask the phone
+/// again, and swap the new cover into every tile on screen that shows one.
+export async function forgetCovers(paths) {
+  const set = new Set(paths || []);
+  if (!set.size) return;
+  for (const p of set) known.delete(p);
   try {
-    const r = await fetch('/api/covers', {method: 'POST', headers: H, body: JSON.stringify({paths})});
-    const j = await r.json();
-    covers = (j && j.covers) || {};
+    await fetch('/api/covers/forget', {method: 'POST', headers: H, body: JSON.stringify({paths: [...set]})});
   } catch (_) {}
-  busy = false;
-  const now = Date.now();
-  paths.forEach((p, i) => {
-    const key = typeof covers[p] === 'string' ? covers[p] : null;
-    known.set(p, {key, at: now});
-    for (const cb of cbs[i]) cb(key);
-  });
-  if (waiting.size && !timer) timer = setTimeout(flush, 0);
+  for (const box of document.querySelectorAll('.cover[data-cp]')) {
+    const p = box.dataset.cp;
+    if (!set.has(p)) continue;
+    coverKey(p).then(key => {
+      for (const i of box.querySelectorAll(':scope > img')) i.remove();
+      if (key) box.append(img(key));
+    });
+  }
 }
 
 function hash(s) {
@@ -102,15 +135,37 @@ function img(key, onFail) {
 
 /// A cover tile for the album [path] belongs to. [seed] names the album for
 /// the placeholder (e.g. album + artist). [size] in px, or null for CSS.
-export function coverArt(path, {seed = '', size = null, cls = '', round = null} = {}) {
+/// [lazy] false asks at once (a sheet's tile, which is always in view).
+export function coverArt(path, {seed = '', size = null, cls = '', round = null, lazy = true} = {}) {
   const box = el('div', {class: 'cover' + (cls ? ' ' + cls : '')});
   if (size) box.style.cssText = `width:${size}px;height:${size}px`;
   if (round != null) box.style.borderRadius = round + 'px';
   box.append(placeholder(seed));
+  if (path) box.dataset.cp = path;
   const show = key => { if (key) box.append(img(key)); };
   const c = cached(path);
   if (c !== undefined) show(c);
+  else if (path && !lazy) coverKey(path).then(show);
   else if (path) whenSeen(box, () => coverKey(path).then(show));
+  return box;
+}
+
+/// Artist pictures were just turned on: ask again for names that had none.
+export function forgetArtists() { artists.known.clear(); }
+
+/// An artist's picture, round, over a placeholder with their initial. The
+/// phone finds it online (by exact name) the first time it is asked. Only
+/// while "Show artist pictures" is on (off by default).
+export function artistArt(name, {size = null, cls = '', lazy = true} = {}) {
+  const box = el('div', {class: 'cover artist' + (cls ? ' ' + cls : '')});
+  if (size) box.style.cssText = `width:${size}px;height:${size}px`;
+  box.append(placeholder(name || '?', {glyph: name ? null : 'user'}));
+  if (!(app.S && app.S.artist_pictures)) return box;
+  const show = key => { if (key) box.append(img(key)); };
+  const c = name ? artists.cached(name) : null;
+  if (c !== undefined) show(c);
+  else if (!lazy) artists.lookup(name).then(show);
+  else whenSeen(box, () => artists.lookup(name).then(show));
   return box;
 }
 

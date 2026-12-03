@@ -119,6 +119,10 @@ class Settings {
   String get quality => (_data['quality'] as String?) ?? 'aac_vbr_max';
   bool get notify => _data['notify'] != false;
 
+  /// Artist pictures (4.2.0): off until turned on in Settings, since the
+  /// phone looks artists up on Deezer without the VPN.
+  bool get artistPictures => _data['artist_pictures'] == true;
+
   Object? get(String key) => _data[key];
 
   void set(String key, Object? value) {

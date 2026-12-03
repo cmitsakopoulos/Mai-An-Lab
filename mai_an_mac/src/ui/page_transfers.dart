@@ -1,4 +1,5 @@
-/// Transfers page & file upload module (`/js/pages/transfers.js`).
+/// Transfers & file upload module (`/js/pages/transfers.js`): a Devices tab
+/// since 4.2.0.
 const uiPageTransfersJs = r'''
 import {app} from '/js/state.js';
 import {
@@ -12,6 +13,8 @@ let dlSubId = null;
 let dlSubUnsub = null;
 let phoneDownloads = null;
 const AUDIO = /\.(flac|mp3|m4a|aac|alac|wav|aiff?|ogg|opus|wv|ape)$/i;
+// Drawn only while the Devices page shows its Transfers tab.
+const onTx = () => document.body.dataset.page === 'devices' && !document.querySelector('.dev-panel[data-tab="transfers"]').hidden;
 const offeredText = u => 'Offering ' + (u.target === 'engine' ? 'Soulseek engine ' : '') + u.version_name + ' (' + u.version_code + ') to the phone';
 
 async function startPhoneDownloadsSub() {
@@ -20,14 +23,14 @@ async function startPhoneDownloadsSub() {
     const res = await rpcCall('downloads.subscribe', {}, {timeoutMs: 8000});
     if (!res || !res.sub) return;
     if (res.state) phoneDownloads = res.state;
-    if (document.body.dataset.page !== 'transfers') {
+    if (!onTx()) {
       rpcCancel(res.sub).catch(() => {});
       return;
     }
     dlSubId = res.sub;
     dlSubUnsub = app.events.onRpcEvent(dlSubId, data => {
       phoneDownloads = data;
-      if (document.body.dataset.page === 'transfers') drawPhoneDownloads();
+      if (onTx()) drawPhoneDownloads();
     });
     drawPhoneDownloads();
   } catch (_) {}
@@ -181,7 +184,7 @@ export function renderTransfers(s) {
 export async function handleFiles(files) {
   files = [...files].filter(f => f.size > 0);
   const apks = files.filter(f => /\.apk$/i.test(f.name)), audio = files.filter(f => AUDIO.test(f.name));
-  if (apks.length) app.showPage('updates');
+  if (apks.length) app.showPage('devices/updates');
   for (const apk of apks.slice(0, 2)) {
     toast('Reading ' + apk.name + '…');
     const r = await fetch('/api/update/upload?name=' + encodeURIComponent(apk.name), {method: 'POST', headers: H, body: apk});
@@ -189,7 +192,7 @@ export async function handleFiles(files) {
     toast(j.update ? offeredText(j.update) : (j.error || 'Could not read the APK'));
   }
   if (!audio.length) { if (!apks.length && files.length) toast('Not audio or an APK'); return; }
-  app.showPage('transfers');
+  app.showPage('devices/transfers');
   const paths = [], drop = $('drop'), was = drop.innerHTML;
   try {
     for (let i = 0; i < audio.length; i++) {

@@ -7,13 +7,28 @@ const uiPageSearchJs = r'''
 import {app} from '/js/state.js';
 import {
   $, get, el, icon, size, mmss, nTracks, fill, badge, btn, empty, notice,
-  item, more, toast, go,
+  item, more, toast, go, extCover, showPop, closeMenu, getMenuOpen,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
+import {artistArt} from '/js/covers.js';
 import {confirmAction, openSheet} from '/js/components.js';
+
+// Where a query goes. Library is the default; the others are picked on the
+// glass each time (never restored on their own) and run on the phone, which
+// refuses Qobuz and Deezer while its VPN is off.
+const SOURCES = {
+  local: {name: 'Library', color: null, sub: 'Instant, in this Mac\'s copy of the phone\'s library'},
+  qobuz: {name: 'Qobuz', color: '#4C8DFF'},
+  deezer: {name: 'Deezer', color: '#B26BFF'},
+  soulseek: {name: 'Soulseek', color: '#3DBE7A'},
+};
+const external = src => src !== 'local';
 
 const SR = {
   source: 'local', // 'local' | 'qobuz' | 'deezer' | 'soulseek'
+  // The phone's VPN as last asked: 'on' | 'off' | 'old' (phone can't say) | null
+  vpn: null,
+  vpnAt: 0,
   q: '',
   mediaFilter: 'all', // 'all' | 'track' | 'album' | 'artist'
   quality: 'cd',
@@ -138,7 +153,7 @@ function uid(prefix) {
 // A 0-sample WAV: played inside the click so WebKit lets the real preview
 // start after the phone answers.
 const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
-const PV = {audio: null, key: null, state: 'idle', listeners: new Set()};
+const PV = {audio: null, key: null, state: 'idle', blobUrl: null, listeners: new Set()};
 
 function pvChanged() {
   if (document.body.dataset.page === 'search' && app.S) drawSearch(app.S);
@@ -154,6 +169,7 @@ function stopPreview(redraw = true) {
     a.removeAttribute('src');
     a.load();
   }
+  if (PV.blobUrl) { URL.revokeObjectURL(PV.blobUrl); PV.blobUrl = null; }
   const had = PV.key != null;
   PV.key = null;
   PV.state = 'idle';
@@ -171,13 +187,19 @@ async function togglePreview(it) {
   PV.state = 'loading';
   pvChanged();
   try {
-    const res = await rpcCall('search.preview', {source: it.source || SR.source, id: String(it.id)}, {timeoutMs: 20000});
+    // The phone fetches the preview behind its VPN and sends the bytes: this
+    // Mac never contacts Qobuz or Deezer.
+    const res = await rpcCall('search.preview_audio', {source: it.source || SR.source, id: String(it.id)}, {timeoutMs: 30000});
     if (PV.key !== key) return;
+    const raw = atob(res.data || '');
+    const buf = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) buf[i] = raw.charCodeAt(i);
+    PV.blobUrl = URL.createObjectURL(new Blob([buf], {type: res.type || 'audio/mpeg'}));
     const cap = (res && res.maxSeconds) || 30;
     a.onended = () => { if (PV.key === key) stopPreview(); };
     a.onerror = () => { if (PV.key === key) { toast('The preview could not play', {tone: 'bad'}); stopPreview(); } };
     a.ontimeupdate = () => { if (PV.key === key && a.currentTime >= cap) stopPreview(); };
-    a.src = res.url;
+    a.src = PV.blobUrl;
     await a.play();
     if (PV.key !== key) return;
     PV.state = 'playing';
@@ -190,7 +212,7 @@ async function togglePreview(it) {
 }
 
 function previewBtn(it) {
-  if (!rpcCan(app.S, 'search.preview') || !it.id) return null;
+  if (!rpcCan(app.S, 'search.preview_audio') || !it.id) return null;
   const key = pvKey(it);
   const on = PV.key === key;
   const label = on ? (PV.state === 'loading' ? 'Loading…' : 'Stop') : 'Preview';
@@ -199,7 +221,103 @@ function previewBtn(it) {
   return b;
 }
 
+/// A new release's cover, fetched by the phone. An older phone can't, and a
+/// failed fetch keeps the disc placeholder rather than a broken image.
+// Swaps an item's grey icon for the artist's picture.
+function withArtist(row, name) {
+  const t = row.querySelector(':scope > .thumb');
+  if (t && name) t.replaceWith(artistArt(name));
+  return row;
+}
+
+function relCover(r) {
+  const ph = el('span', {class: 'ph'}, icon('disc'));
+  if (!r.cover || !rpcCan(app.S, 'search.image')) return ph;
+  const im = el('img', {src: extCover(r.cover), alt: '', loading: 'lazy'});
+  im.addEventListener('error', () => im.replaceWith(ph));
+  return im;
+}
+
 // ── Page lifecycle ──
+
+// ── Source picker (the glass) and the phone's VPN ──
+
+/// Asks the phone whether its VPN is up (at most every 8 s unless [force]).
+async function checkVpn(force) {
+  if (!rpcCan(app.S, 'search.vpn')) { SR.vpn = rpcCan(app.S, 'search.online') || app.S && app.S.live && app.S.live.up ? 'old' : null; return SR.vpn; }
+  if (!force && Date.now() - SR.vpnAt < 8000) return SR.vpn;
+  SR.vpnAt = Date.now();
+  try {
+    const r = await rpcCall('search.vpn', {}, {timeoutMs: 6000});
+    SR.vpn = r && r.vpnUp ? 'on' : 'off';
+  } catch (_) {
+    SR.vpn = 'off';
+  }
+  return SR.vpn;
+}
+
+const vpnBlocks = src => (src === 'qobuz' || src === 'deezer') && SR.vpn !== 'on';
+
+function vpnLine(src) {
+  const live = app.S && app.S.live && app.S.live.up;
+  if (src === 'local') return [SOURCES.local.sub, ''];
+  if (!live) return ['The phone is not connected', 'bad'];
+  if (src === 'soulseek') return ['On the phone, only through its VPN', SR.vpn === 'on' ? 'ok' : ''];
+  if (SR.vpn === 'old') return ['Update the phone to search ' + SOURCES[src].name + ' from this Mac', 'bad'];
+  if (SR.vpn === 'off') return ['Phone VPN is off: turn it on to search', 'bad'];
+  if (SR.vpn === 'on') return ['On the phone · VPN on', 'ok'];
+  return ['On the phone · checking its VPN…', ''];
+}
+
+function paintSrc() {
+  const src = SR.source, b = $('searchSrc');
+  $('searchBox').dataset.src = src;
+  const ico = icon('chev'); ico.classList.add('caret');
+  b.replaceChildren(...[icon('search'), external(src) ? el('span', {}, SOURCES[src].name) : null, ico].filter(Boolean));
+  b.setAttribute('aria-label', 'Searching ' + SOURCES[src].name + '. Change where to search');
+  b.title = 'Searching ' + SOURCES[src].name + ': click to change';
+}
+
+function openSrcMenu(anchor) {
+  closeMenu();
+  const pop = el('div', {class: 'menu-pop src-pop', role: 'menu'});
+  const draw = () => {
+    const rows = [];
+    for (const [k, v] of Object.entries(SOURCES)) {
+      if (k === 'qobuz') rows.push(el('div', {class: 'sep'}), el('div', {class: 'note'}, 'Online: only when you pick it, through the phone'));
+      const [line, tone] = vpnLine(k);
+      rows.push(el('button', {class: 'mi' + (k === SR.source ? ' on' : ''), role: 'menuitemradio', 'aria-checked': String(k === SR.source),
+        onclick: () => { closeMenu(true); setSource(k); }},
+        v.color ? el('i', {class: 'src-dot', style: '--c:' + v.color}) : el('span', {class: 'src-glass'}, icon('search')),
+        el('span', {class: 'grow'}, el('b', {}, v.name), el('small', {class: tone}, line))));
+    }
+    pop.replaceChildren(...rows);
+  };
+  draw();
+  showPop(pop, anchor);
+  // Open under the glass, not right-aligned to it.
+  const r = anchor.getBoundingClientRect();
+  pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + 'px';
+  pop.style.transformOrigin = 'top left';
+  const first = pop.querySelector('.mi.on') || pop.querySelector('.mi'); if (first) first.focus();
+  checkVpn(true).then(() => { if (getMenuOpen() && getMenuOpen().pop === pop) { draw(); const on = pop.querySelector('.mi.on'); if (on) on.focus(); } });
+}
+
+function setSource(src) {
+  if (src === SR.source) return;
+  stopActiveSearch();
+  stopPreview(false);
+  SR.source = src;
+  SR.onlineItems = [];
+  SR.onlineError = null;
+  SR.onlineStage = '';
+  SR.selecting = false;
+  SR.picked.clear();
+  if (src === 'local') runLocalSearch(SR.q);
+  else checkVpn(true).then(() => app.S && document.body.dataset.page === 'search' && drawSearch(app.S));
+  if (app.S) renderSearch(app.S);
+  $('searchQ').focus();
+}
 
 export function renderSearch(s) {
   const canOnline = rpcCan(s, 'search.online');
@@ -208,9 +326,8 @@ export function renderSearch(s) {
   }
   SR.lastLive = canOnline;
 
-  for (const b of $('searchTabs').children) {
-    b.classList.toggle('on', b.dataset.src === SR.source);
-  }
+  paintSrc();
+  if (external(SR.source) && Date.now() - SR.vpnAt > 8000) checkVpn(false).then(() => document.body.dataset.page === 'search' && drawSearch(app.S));
 
   if (SR.source === 'soulseek' && rpcCan(s, 'downloads.subscribe') && !SR.slskSubId) {
     startSoulseekSub();
@@ -241,6 +358,16 @@ export function leaveSearch() {
   stopActiveSearch();
   stopSoulseekSub();
   stopPreview(false);
+  // External search is picked each time: leaving Search goes back to Library.
+  if (external(SR.source)) {
+    SR.source = 'local';
+    SR.onlineItems = [];
+    SR.onlineError = null;
+    SR.slskResponses = [];
+    SR.selecting = false;
+    SR.picked.clear();
+    if (SR.q.trim()) runLocalSearch(SR.q);
+  }
 }
 
 async function startSoulseekSub() {
@@ -361,7 +488,7 @@ function landingCards() {
             title: 'Search ' + onlineSrc + ' for ' + [r.artist, r.title].filter(Boolean).join(' – '),
             onclick: () => searchOnline([r.artist, r.title].filter(Boolean).join(' '), onlineSrc, r.type === 'single' ? 'track' : 'album'),
           },
-            r.cover ? el('img', {src: r.cover, alt: '', loading: 'lazy'}) : el('span', {class: 'ph'}, icon('disc')),
+            relCover(r),
             el('b', {}, r.title || 'Untitled'),
             el('small', {}, r.artist || ''),
             el('small', {class: 'faint'}, [r.dateLabel || r.date, r.type].filter(Boolean).join(' · ')),
@@ -385,8 +512,8 @@ function landingCards() {
     lists.push(el('div', {class: 'card'},
       el('div', {class: 'head'}, el('h2', {}, 'Most listened artists')),
       el('div', {class: 'list'}, L.topArtists.map((a, i) =>
-        item('', 'user', (i + 1) + '. ' + (a.name || 'Unknown'), a.plays + ' plays · ' + a.tracks + ' tracks',
-          a.name ? btn('Library', () => app.setFilter('artist', a.name), 'ghost', 'arrow') : null))),
+        withArtist(item('', 'user', (i + 1) + '. ' + (a.name || 'Unknown'), a.plays + ' plays · ' + a.tracks + ' tracks',
+          a.name ? btn('Library', () => app.setFilter('artist', a.name), 'ghost', 'arrow') : null), a.name))),
     ));
   }
   if ((L.topGenres || []).length) {
@@ -432,6 +559,12 @@ async function runLocalSearch(q) {
 async function runOnlineSearch() {
   const q = SR.q.trim();
   if (!q) return;
+  // The phone refuses too; asking first gives a clear answer at once.
+  if ((await checkVpn(true)) !== 'on') {
+    SR.onlineError = vpnLine(SR.source)[0];
+    drawSearch(app.S);
+    return;
+  }
   stopActiveSearch();
   resetResultView();
   const id = uid('srch');
@@ -839,10 +972,11 @@ function drawSearch(s) {
   $('searchMediaType').hidden = !(src === 'qobuz' || src === 'deezer');
   $('searchQuality').hidden = !(src === 'qobuz' || src === 'deezer');
   $('searchGo').hidden = src === 'local' || searching;
+  $('searchGo').disabled = vpnBlocks(src) && SR.vpn !== null;
   $('searchStop').hidden = !searching;
   $('searchQ').placeholder = src === 'local'
-    ? 'Instant search across this Mac\'s library mirror…'
-    : 'Search ' + src.charAt(0).toUpperCase() + src.slice(1) + ' on the phone…';
+    ? 'Search your library…'
+    : 'Search ' + SOURCES[src].name + ' through the phone…';
   syncRefineBar();
 
   // Local mirror search
@@ -856,7 +990,7 @@ function drawSearch(s) {
       return;
     }
     if (!SR.localRows.length) {
-      fill('searchBody', el('div', {class: 'card'}, empty('search', 'No local tracks match', 'Try Qobuz, Deezer, or Soulseek above.')));
+      fill('searchBody', el('div', {class: 'card'}, empty('search', 'Nothing in your library matches', 'To look online, pick Qobuz, Deezer or Soulseek on the glass at the left of the search box.')));
       return;
     }
     const paths = SR.localRows.map(t => t.p);
@@ -864,6 +998,7 @@ function drawSearch(s) {
       el('div', {class: 'head'},
         el('h2', {}, nTracks(SR.localRows.length) + ' in library'),
         el('div', {class: 'right'},
+          btn('Show in Library', () => app.libSearch(SR.q.trim()), 'ghost', 'list'),
           btn('Play all', () => app.playPaths(paths, 0, 'search results'), 'primary', 'play'),
         ),
       ),
@@ -895,6 +1030,7 @@ function drawOnline(s, src, searching) {
     return;
   }
   const kids = [];
+  if (vpnBlocks(src) && SR.vpn && !SR.onlineError) kids.push(notice('bad', 'lock', vpnLine(src)[0]));
   if (SR.onlineStage) {
     kids.push(el('div', {class: 'card', style: 'margin-bottom:14px'},
       el('div', {class: 'row between'},
@@ -954,7 +1090,7 @@ function drawOnline(s, src, searching) {
           ))
       : el('div', {class: 'head'},
           el('h2', {}, visible.length + ' result' + (visible.length === 1 ? '' : 's') + (hidden ? ' (' + hidden + ' hidden)' : '')),
-          el('div', {class: 'right'}, btn('View Transfers', () => go('transfers'), 'ghost', 'arrow')));
+          el('div', {class: 'right'}, btn('View Transfers', () => go('devices/transfers'), 'ghost', 'arrow')));
     kids.push(el('div', {class: 'card'}, head,
       el('div', {class: 'list'}, visible.map(it => {
         const mt = it.media_type || 'track';
@@ -967,7 +1103,8 @@ function drawOnline(s, src, searching) {
         if (!SR.selecting && (mt === 'track' || mt === 'album')) {
           acts.push(btn('Download', () => enqueueOnline([it], '“' + title + '”'), 'primary', 'down'));
         }
-        const row = item(it.is_in_library ? 'ok' : '', mt === 'album' ? 'disc' : mt === 'artist' ? 'user' : 'note', title, sub, ...acts);
+        let row = item(it.is_in_library ? 'ok' : '', mt === 'album' ? 'disc' : mt === 'artist' ? 'user' : 'note', title, sub, ...acts);
+        if (mt === 'artist') row = withArtist(row, it.name || it.title);
         if (SR.selecting) {
           const k = keyOf(it);
           row.prepend(el('input', {
@@ -1049,7 +1186,7 @@ function drawSoulseek(s, searching) {
   const r = RF.soulseek;
   const needle = fold(SR.filterText.trim());
   const peers = SR.slskResponses.filter(p => !r.freeSlot || p.hasFreeUploadSlot);
-  const transfersBtn = btn('Transfers (' + ((st.activeCount || 0) + (st.waitingCount || 0)) + ')', () => go('transfers'), 'ghost');
+  const transfersBtn = btn('Transfers (' + ((st.activeCount || 0) + (st.waitingCount || 0)) + ')', () => go('devices/transfers'), 'ghost');
   const wishBtn = SR.q.trim() && canWish ? btn('Add search to wishlist', addCurrentToWishlist, 'ghost', 'plus') : null;
 
   if (r.view === 'folders') {
@@ -1130,18 +1267,10 @@ let localTimer = null;
 let filterTimer = null;
 
 export function initSearch() {
-  $('searchTabs').addEventListener('click', e => {
-    const src = e.target.dataset && e.target.dataset.src;
-    if (!src || src === SR.source) return;
-    stopActiveSearch();
-    stopPreview(false);
-    SR.source = src;
-    SR.onlineError = null;
-    SR.onlineStage = '';
-    SR.selecting = false;
-    SR.picked.clear();
-    if (src === 'local') runLocalSearch(SR.q);
-    if (app.S) renderSearch(app.S);
+  $('searchSrc').addEventListener('click', e => {
+    e.stopPropagation();
+    const m = getMenuOpen();
+    if (m && m.anchor === e.currentTarget) closeMenu(); else openSrcMenu(e.currentTarget);
   });
   $('searchQ').addEventListener('input', e => {
     SR.q = e.target.value;

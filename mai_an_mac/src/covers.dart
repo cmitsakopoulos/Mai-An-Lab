@@ -13,8 +13,17 @@ import 'rpc.dart';
 /// seen, or whose cover was pruned. "No cover" is remembered for a day, so a
 /// track that gains art shows it by tomorrow without a phone round trip per
 /// page view.
+///
+/// Artist pictures (4.2.0) use a second index keyed by artist name, asked of
+/// `art.artists`; the phone leaves out names it had no time to look up, and
+/// those stay unknown here.
 class CoverIndex {
-  CoverIndex(this.file, {required this.hasArt, required this.ask});
+  CoverIndex(
+    this.file, {
+    required this.hasArt,
+    required this.ask,
+    this.batch = 60,
+  });
 
   final File file;
 
@@ -24,8 +33,8 @@ class CoverIndex {
   /// Sends `art.covers` to the live phone; an error leaves paths unknown.
   final Future<RpcResult> Function(List<String> paths) ask;
 
-  /// Per call to the phone, matching its own cap.
-  static const batch = 60;
+  /// Per call to the phone, within its own cap.
+  final int batch;
 
   /// Paths kept; the oldest answers go first (a large library is ~20k).
   static const maxEntries = 40000;
@@ -113,6 +122,11 @@ class CoverIndex {
         break;
       }
       for (final p in chunk) {
+        // Left out by the phone (no time to look it up): asked next time.
+        if (!covers.containsKey(p)) {
+          out[p] = null;
+          continue;
+        }
         final k = covers[p];
         final key = k is String && hasArt(k) ? k : null;
         // A key the store doesn't hold (upload lost) is asked again later.
@@ -126,6 +140,16 @@ class CoverIndex {
       _scheduleSave();
     }
     return out;
+  }
+
+  /// Drops what's known for [paths] (their cover was just edited), so the
+  /// next lookup asks the phone again.
+  void forget(Iterable<String> paths) {
+    var changed = false;
+    for (final p in paths) {
+      changed = _entries.remove(p) != null || changed;
+    }
+    if (changed) _scheduleSave();
   }
 
   void _scheduleSave() {

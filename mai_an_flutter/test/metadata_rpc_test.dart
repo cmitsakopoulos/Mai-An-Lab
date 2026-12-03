@@ -21,6 +21,9 @@ void main() {
   late List<(String, TrackMetadata, String?)> tagWrites;
   late Map<String, List<int>> blobs;
   late int reloadCalls;
+  late List<String> removedCovers;
+  late List<List<String>> coversChangedCalls;
+  late Set<String> folderCovers;
 
   Future<Map<String, Object?>> callRpc(
     String method, [
@@ -70,6 +73,9 @@ void main() {
 
     reloadCalls = 0;
     tagWrites = [];
+    removedCovers = [];
+    coversChangedCalls = [];
+    folderCovers = {};
     blobs = {'h_cover_1': [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]};
 
     final prefs = Prefs(tmp.path);
@@ -98,7 +104,16 @@ void main() {
       workbench: workbench,
       reloadLibrary: () async => reloadCalls++,
       downloadBlob: (handle) async => blobs[handle] ?? const [],
-      writeTag: (path, meta, [coverPath]) async {
+      folderCover: (path) async => folderCovers.contains(path) ? '$path.jpg' : null,
+      coversChanged: coversChangedCalls.add,
+      coverOptions: ({required album, artist = '', limit = 8}) async {
+        if (album == 'Offline') return null;
+        return [
+          {'source': 'musicbrainz', 'id': 'rg1', 'title': album, 'artist': artist},
+        ];
+      },
+      writeTag: (path, meta, [coverPath, removeCover = false]) async {
+        if (removeCover) removedCovers.add(path);
         // Verify cover temp file exists while writeTag runs if provided.
         if (coverPath != null) {
           expect(File(coverPath).existsSync(), isTrue);
@@ -258,5 +273,77 @@ void main() {
     });
     expect(provRes['ok'], isTrue);
     expect(workbench.syncProvider, 'qobuz');
+  });
+
+  test('meta.apply removes a cover and reports the paths whose cover changed', () async {
+    final pathA = '${tmp.path}/a.flac';
+    final pathB = '${tmp.path}/b.flac';
+    folderCovers.add(pathA);
+    final loaded = await callRpc('meta.track_tags', {
+      'paths': [pathA, pathB],
+    });
+    final data = loaded['data']! as Map;
+    final tracks = (data['tracks']! as List).cast<Map<String, Object?>>();
+    expect(tracks.first['folderCover'], isTrue);
+    expect(tracks.last['folderCover'], isFalse);
+
+    final applied = await callRpc('meta.apply', {
+      'baseRev': data['rev'],
+      'edits': [
+        {
+          'path': pathA,
+          'set': {'coverRemove': true},
+        },
+        {
+          'path': pathB,
+          'set': {'title': 'Music Is Math (Edit)'},
+        },
+      ],
+    });
+    expect(applied['ok'], isTrue);
+    final res = applied['data']! as Map;
+    expect(res['applied'], unorderedEquals([pathA, pathB]));
+    expect(res['covers'], [pathA]);
+    expect(removedCovers, [pathA]);
+    expect(coversChangedCalls, [
+      [pathA],
+    ]);
+  });
+
+  test('a new cover wins over a remove request in the same edit', () async {
+    final pathA = '${tmp.path}/a.flac';
+    final loaded = await callRpc('meta.track_tags', {
+      'paths': [pathA],
+    });
+    final applied = await callRpc('meta.apply', {
+      'baseRev': (loaded['data']! as Map)['rev'],
+      'edits': [
+        {
+          'path': pathA,
+          'set': {'coverBlob': 'h_cover_1', 'coverRemove': true},
+        },
+      ],
+    });
+    expect(applied['ok'], isTrue);
+    expect(removedCovers, isEmpty);
+    expect(tagWrites.single.$3, isNotNull);
+    expect((applied['data']! as Map)['covers'], [pathA]);
+  });
+
+  test('meta.cover_options lists MusicBrainz choices and reports when it is offline', () async {
+    final ok = await callRpc('meta.cover_options', {
+      'album': 'Geogaddi',
+      'artist': 'Boards of Canada',
+    });
+    expect(ok['ok'], isTrue);
+    final options = ((ok['data']! as Map)['options']! as List).cast<Map<String, Object?>>();
+    expect(options.single['id'], 'rg1');
+    expect(options.single['artist'], 'Boards of Canada');
+
+    final missing = await callRpc('meta.cover_options', {'album': '  '});
+    expect((missing['err']! as Map)['code'], RpcException.badArgs);
+
+    final offline = await callRpc('meta.cover_options', {'album': 'Offline'});
+    expect((offline['err']! as Map)['code'], RpcException.unavailable);
   });
 }

@@ -210,6 +210,42 @@ exit 1
       expect(srv.settings.get('svc_phone'), true);
     });
 
+    test(
+      'Devices refresh: the Mac re-reads, an absent phone is not asked',
+      () async {
+        final mac = await post('$uiBase/api/mac/refresh');
+        expect(mac.status, 200);
+        final phone = await post('$uiBase/api/phone/refresh');
+        expect(phone.status, 200);
+        expect(phone.json['asked'], false);
+      },
+    );
+
+    test(
+      'the page stays on this Mac: strict CSP, covers only via the phone',
+      () async {
+        final c = HttpClient();
+        try {
+          final page = await (await c.getUrl(Uri.parse('$uiBase/'))).close();
+          await page.drain<void>();
+          final csp = page.headers.value('content-security-policy') ?? '';
+          expect(csp, contains("default-src 'self'"));
+          expect(csp, contains("img-src 'self' data: blob:"));
+          expect(csp, contains("connect-src 'self'"));
+          // No phone: the cover can't be fetched, and the Mac never tries itself.
+          final cover = await (await c.getUrl(
+            Uri.parse(
+              '$uiBase/api/ext/cover?u=${Uri.encodeQueryComponent('https://e-cdns-images.dzcdn.net/images/cover/1/250x250.jpg')}',
+            ),
+          )).close();
+          await cover.drain<void>();
+          expect(cover.statusCode, 404);
+        } finally {
+          c.close(force: true);
+        }
+      },
+    );
+
     test('analysis off: the phone gets 503 with a reason', () async {
       final pair = await post(
         'http://127.0.0.1:${srv.port}/api/v1/pair',

@@ -1615,7 +1615,9 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// Pokes in a burst (several edits in a row) run once, together.
   void _poke(String what) {
-    if (!const {'transfers', 'library', 'update'}.contains(what)) return;
+    if (!const {'transfers', 'library', 'update', 'health'}.contains(what)) {
+      return;
+    }
     _pokes.add(what);
     _pokeTimer ??= Timer(const Duration(milliseconds: 150), () {
       _pokeTimer = null;
@@ -1637,7 +1639,11 @@ class CompanionSyncManager extends ChangeNotifier {
           await checkPendingTransfers(promptUser: true);
         }
       }
-      if (what.contains('library') || what.contains('update')) {
+      // 'health': the Mac's Devices page asked for a fresh report now.
+      if (what.contains('health')) _healthAt = null;
+      if (what.contains('library') ||
+          what.contains('update') ||
+          what.contains('health')) {
         final info = await c.ping(timeout: const Duration(seconds: 3));
         if (info['authorized'] != true || !identical(client, c)) return;
         // In the background only while reachable: the offer then comes
@@ -1645,7 +1651,8 @@ class CompanionSyncManager extends ChangeNotifier {
         if (what.contains('update') && (!host.inBackground || _reachable)) {
           _offer(c, info);
         }
-        if (what.contains('library') && c.linkBlocked == null) {
+        if ((what.contains('library') || what.contains('health')) &&
+            c.linkBlocked == null) {
           await _shareWithMac(c, info);
         }
       }
