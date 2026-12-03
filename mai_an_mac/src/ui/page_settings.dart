@@ -7,6 +7,7 @@
 /// their group. `#settings/<group>` and `#settings/<key>` land on a group or
 /// a single row, highlighted.
 const uiPageSettingsJs = r'''
+import {renderLibraryFiles, initLibraryFiles} from '/js/library_files.js';
 import {app} from '/js/state.js';
 import {
   $, post, el, hhmm, sw, fill, badge, btn, qrPair, viaOf, awaySince,
@@ -70,6 +71,7 @@ export function renderSettings(s) {
   wasLive = can;
   if (can && !manifest && !loading && !loadError) loadManifest();
   renderMacBlocks(s);
+  renderLibraryFiles(s);
   if (app.sub !== lastSub) { lastSub = app.sub; pendingSub = app.sub || ''; }
   draw();
 }
@@ -171,7 +173,7 @@ function draw(force = false) {
         if (!right) head.append(right = el('div', {class: 'right'}));
         right.prepend(badge(b.dataset.device === 'mac' ? 'Mac' : 'Phone', 'dev'));
       }
-      parts.push({order: {sound: 10, pair: 10, general: 10, services: 20, remote: 60, unpair: 90, rawcfg: 90}[b.dataset.block] || 70, node: b});
+      parts.push({order: {locations: 10, inbox: 20, sound: 10, pair: 10, general: 10, services: 20, remote: 60, unpair: 90, rawcfg: 90}[b.dataset.block] || 70, node: b});
       rows++;
     }
     parts.sort((a, b) => a.order - b.order);
@@ -473,6 +475,7 @@ export function initSettings() {
   $('setOpenSound').addEventListener('click', () => go('audio'));
   $('setOpenCare').addEventListener('click', () => go('devices/care'));
   $('setRawCfg').addEventListener('click', openRawConfig);
+  initLibraryFiles();
   let t = 0;
   $('setQ').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => { query = e.target.value; draw(); }, 120); });
   $('setDev').addEventListener('click', e => {

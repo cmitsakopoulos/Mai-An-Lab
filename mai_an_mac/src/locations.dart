@@ -22,8 +22,20 @@ class MacLocations {
   final MaiAnHome _home;
   Catalogue get _cat => _home.catalogue;
 
-  /// Something changed (a scan moved on or ended).
+  /// Something changed (a scan moved on or ended, a review or proposal
+  /// was settled).
   final void Function()? onChange;
+
+  /// Goes up with every change, so the page knows when to fetch again.
+  int rev = 0;
+
+  void _bump() {
+    rev++;
+    onChange?.call();
+  }
+
+  /// Whether any scan is running.
+  bool get busy => scans.values.any((s) => s['state'] == 'scanning');
 
   /// The fingerprint tool, or null when it isn't installed.
   final String? fpcalc;
@@ -61,6 +73,13 @@ class MacLocations {
           db
                   .select(
                     "SELECT COUNT(*) AS n FROM match_review WHERE state = 'open'",
+                  )
+                  .first['n']
+              as int,
+      'proposals':
+          db
+                  .select(
+                    "SELECT COUNT(*) AS n FROM proposals WHERE state = 'open'",
                   )
                   .first['n']
               as int,
@@ -134,7 +153,7 @@ class MacLocations {
       throw ArgumentError('The phone writes its own files');
     }
     _cat.setWriteTags(id, on);
-    onChange?.call();
+    _bump();
     if (on) unawaited(scan(id));
   }
 
@@ -204,7 +223,7 @@ class MacLocations {
       rethrow;
     }
     scans.remove(id);
-    onChange?.call();
+    _bump();
   }
 
   Map<String, Object?> _location(int id) {
@@ -227,7 +246,7 @@ class MacLocations {
     if (flag.existsSync()) flag.deleteSync();
     _cancel[id] = flag;
     final state = scans[id] = {'state': 'scanning', 'done': 0, 'total': 0};
-    onChange?.call();
+    _bump();
     final port = ReceivePort();
     final finished = Completer<Map<String, Object?>>();
     var lastNote = DateTime(0);
@@ -239,7 +258,7 @@ class MacLocations {
         // The page polls; a change note at most twice a second.
         if (now.difference(lastNote).inMilliseconds > 500) {
           lastNote = now;
-          onChange?.call();
+          _bump();
         }
       } else if (m is Map && !finished.isCompleted) {
         finished.complete(m.cast<String, Object?>());
@@ -276,7 +295,7 @@ class MacLocations {
       if (flag.existsSync()) flag.deleteSync();
       _cancel.remove(id);
       state['at'] = DateTime.now().millisecondsSinceEpoch;
-      onChange?.call();
+      _bump();
     }
   }
 
@@ -355,8 +374,119 @@ class MacLocations {
         f.first['song_id'] as int,
         author: 'mac',
       );
+      projectSoon();
     }
-    onChange?.call();
+    _bump();
+  }
+
+  /// The phone's tag editor (`meta.apply`) names for song fields it can
+  /// set; a proposal on the phone's song for another field can't be
+  /// accepted from here.
+  static const phoneFields = {
+    'title': 'title',
+    'artist': 'artist',
+    'album_artist': 'albumartist',
+    'album': 'album',
+    'year': 'year',
+    'genre': 'genre',
+    'track_no': 'tracknumber',
+    'disc_no': 'discnumber',
+  };
+
+  /// Open proposals: a file here (or the phone's) says something other
+  /// than its song. Each with the song's value beside it, the file that
+  /// said it, and, for a song the phone owns, the phone file to edit:
+  /// the phone holds that song's truth, so accepting goes through its tag
+  /// editor (`phone_path`, `phone_field`), then the link brings it back.
+  List<Map<String, Object?>> proposals({int limit = 300}) {
+    final out = <Map<String, Object?>>[];
+    final songs = <int, Map<String, Object?>?>{};
+    for (final p in _cat.openProposals(limit: limit)) {
+      final sid = p['song_id'] as int;
+      final s = songs.putIfAbsent(sid, () => _cat.song(sid));
+      if (s == null) continue;
+      final field = p['field'] as String;
+      Map<String, Object?>? file;
+      if (p['file_id'] != null) {
+        final f = _cat.db.select(
+          'SELECT f.path, f.codec, l.name AS location, l.kind FROM files f '
+          'JOIN locations l ON l.id = f.location_id WHERE f.id = ?',
+          [p['file_id']],
+        );
+        if (f.isNotEmpty) file = {...f.first};
+      }
+      final owner = s['owner'] as String?;
+      String? phonePath;
+      if (owner != null) {
+        final f = _cat.db.select(
+          'SELECT f.path FROM files f JOIN locations l ON l.id = f.location_id '
+          'WHERE f.song_id = ? AND l.uid = ? ORDER BY f.id LIMIT 1',
+          [sid, owner],
+        );
+        if (f.isNotEmpty) phonePath = f.first['path'] as String;
+      }
+      out.add({
+        'id': p['id'],
+        'at': p['at'],
+        'source': p['source'],
+        'field': field,
+        'value': p['value'],
+        'current': s[field],
+        'song': {
+          'id': sid,
+          'title': s['title'],
+          'artist': s['artist'],
+          'album': s['album'],
+          'owner': owner,
+        },
+        'file': ?file,
+        if (owner != null) ...{
+          'phone_path': phonePath,
+          'phone_field': phoneFields[field],
+        },
+      });
+    }
+    return out;
+  }
+
+  /// Settles proposals [ids]: [accept] applies each to its song (and so to
+  /// every file); otherwise the file that made it is rewritten from the
+  /// song (when its location takes tags). A song another device owns
+  /// can't be edited here: accepting one throws [StateError] unless
+  /// [appliedThere] (the page already set it through the phone's tag
+  /// editor; the link brings the change back), which just closes it.
+  /// Returns how many were settled.
+  int settle(List<int> ids, {required bool accept, bool appliedThere = false}) {
+    var n = 0;
+    try {
+      for (final id in ids) {
+        final p = _cat.db.select(
+          "SELECT p.*, s.owner FROM proposals p JOIN songs s ON s.id = p.song_id "
+          "WHERE p.id = ? AND p.state = 'open'",
+          [id],
+        );
+        if (p.isEmpty) continue;
+        if (!accept) {
+          _cat.rejectProposal(id);
+        } else if (p.first['owner'] == null) {
+          _cat.acceptProposal(id, author: 'mac');
+        } else if (appliedThere) {
+          _cat.closeProposal(id, 'accepted');
+        } else {
+          throw StateError(
+            "This song is the phone's: change it on the phone, or here "
+            'while the phone is connected',
+          );
+        }
+        n++;
+      }
+    } finally {
+      if (n > 0) {
+        _bump();
+        projectSoon();
+      }
+    }
+    return n;
   }
 }
 

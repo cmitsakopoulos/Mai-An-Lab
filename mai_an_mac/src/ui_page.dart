@@ -377,6 +377,12 @@ const uiHtml = r'''<!doctype html>
     </div>
     <!-- This Mac's own blocks; settings.js moves each into its group. -->
     <div hidden id="setMacBlocks">
+      <div class="card" data-block="locations" data-group="library" data-device="mac" data-keywords="folder folders drive drives disk volume location locations scan master music library files mac write tags fingerprint chromaprint">
+        <div class="head"><div><h2>Folders and drives</h2><div class="sub">Where the library's songs are. The same song in several places is one song, with a file in each.</div></div><div class="right"><button class="ghost" id="locAdd">Add a folder or drive…</button></div></div><div id="locList"></div><div id="locFoot"></div>
+      </div>
+      <div class="card" data-block="inbox" data-group="library" data-device="mac" data-keywords="review inbox proposals proposal match matches duplicate same song tags disagree conflict">
+        <div class="head"><div><h2>To review</h2><div class="sub">Matches the scan wasn't sure of, and tags a file says differently from the library.</div></div><div class="right" id="inboxRight"></div></div><div id="inboxList"></div>
+      </div>
       <div class="card" data-block="sound" data-group="playback" data-device="phone" data-keywords="equaliser equalizer eq punch acoustic index dsp preset sound">
         <div class="head"><div><h2>Equaliser, Punch and the acoustic index</h2><div class="sub">They have their own page, with the curve and a live preview.</div></div><div class="right"><button class="ghost" id="setOpenSound">Open Sound</button></div></div>
       </div>

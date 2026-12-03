@@ -256,4 +256,75 @@ void main() {
     expect(locs.reviews(), isEmpty);
     expect(() => locs.setWriteTags(1, true), throwsArgumentError); // the phone
   });
+
+  test('tags that disagree wait; the phone\'s song is changed there', () async {
+    phoneHas([('s1', 'Hyperballad', 'Post')]);
+    await file('Post/04 Hyperballad.flac', title: 'Hyperballad');
+    await file('Mine/Army of Me.flac', title: 'Army of Me');
+    final id = locs.add(music);
+    while (locs.scanning(id)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    // The Mac's own song: another program sets a genre.
+    final mine = '$music/Mine/Army of Me.flac';
+    await tagFile(
+      mine,
+      TrackMetadata(
+        id: mine,
+        title: 'Army of Me',
+        artist: 'Björk',
+        album: const AlbumMetadata(
+          id: 'a',
+          album: 'Post',
+          artist: 'Björk',
+          year: '1995',
+          tracktotal: 11,
+          disctotal: 1,
+          genres: ['Pop'],
+        ),
+        tracknumber: 4,
+        discnumber: 1,
+      ),
+      null,
+      {'genre'},
+    );
+    File(mine).setLastModifiedSync(DateTime(2031));
+    await locs.scan(id);
+    final ps = locs.proposals();
+    final pop = ps.firstWhere((p) => p['value'] == 'Pop');
+    expect(pop['field'], 'genre');
+    expect(pop['current'], 'Ambient'); // the fixture's
+    expect((pop['file'] as Map)['path'], 'Mine/Army of Me.flac');
+    expect(pop.containsKey('phone_path'), isFalse);
+    expect(locs.list()['proposals'], ps.length);
+
+    final rev0 = locs.rev;
+    expect(locs.settle([pop['id'] as int], accept: true), 1);
+    expect(locs.rev, greaterThan(rev0));
+    final army = q("SELECT * FROM songs WHERE title = 'Army of Me'").single;
+    expect(army['genre'], 'Pop');
+
+    // The phone's song: the Mac's copy says year 1995, the phone's song
+    // has none. Accepting goes through the phone.
+    final yr = locs.proposals().firstWhere(
+      (p) => (p['song'] as Map)['owner'] == 'pixel' && p['field'] == 'year',
+    );
+    expect(yr['phone_path'], '/sdcard/Hyperballad.m4a');
+    expect(yr['phone_field'], 'year');
+    expect(
+      () => locs.settle([yr['id'] as int], accept: true),
+      throwsStateError,
+    );
+    expect(locs.proposals().map((p) => p['id']), contains(yr['id']));
+    expect(locs.settle([yr['id'] as int], accept: true, appliedThere: true), 1);
+    final hb = q("SELECT * FROM songs WHERE uid = 's1'").single;
+    expect(hb['year'], isNull, reason: 'the link brings it, not this');
+    expect(locs.proposals().map((p) => p['id']), isNot(contains(yr['id'])));
+
+    // Turning one down is never an edit.
+    final rest = [for (final p in locs.proposals()) p['id'] as int];
+    expect(locs.settle(rest, accept: false), rest.length);
+    expect(locs.proposals(), isEmpty);
+    expect(q("SELECT * FROM songs WHERE uid = 's1'").single['meta_rev'], 1);
+  });
 }

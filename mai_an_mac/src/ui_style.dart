@@ -194,6 +194,16 @@ textarea{width:100%;min-height:80px;resize:vertical;font:12.5px/1.5 -apple-syste
 .item .t b{display:block;font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .item .t small{display:block;color:var(--mute);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .item .end{display:flex;align-items:center;gap:8px;flex:none}
+.item.loc .t small,.item.inbox .t small{white-space:normal}
+.item.inbox{align-items:flex-start}
+.item .t b.inline{display:inline;font-size:inherit;white-space:normal}
+.item small .bad{color:var(--bad)}
+.lf-note{font-size:12px;color:var(--mute);margin-top:10px} .lf-note:first-child{margin-top:2px}
+.lf-label{font-size:12px;color:var(--mute)}
+.loc-tags{display:flex;align-items:center;gap:6px;cursor:pointer;margin-right:4px}
+.inbox-h{font-size:11px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--mute);margin:14px 0 2px}
+.inbox-h:first-child{margin-top:2px}
+button.busy{opacity:.55;pointer-events:none}
 .thumb{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;flex:none;background:var(--card2);color:var(--mute)}
 .thumb svg{width:16px;height:16px}
 .thumb.in{color:var(--violet);background:color-mix(in srgb,var(--violet) 14%,transparent)}

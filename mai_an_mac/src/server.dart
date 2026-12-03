@@ -2233,6 +2233,7 @@ class CompanionServer {
         'app_signer': updates.appSigner,
       },
       'notify': settings.notify,
+      'catalogue': {'rev': locations.rev, 'busy': locations.busy},
       'services': {
         'phone': phoneOn,
         'listening': _http != null,

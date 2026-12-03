@@ -7,6 +7,9 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:mai_an_core/catalogue.dart';
+import 'package:mai_an_core/tagger.dart';
+
 import '../src/home.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
@@ -164,10 +167,24 @@ Future<void> main(List<String> args) async {
           'Downtempo',
         ][i % 4],
         'ad': now ~/ 1000 - (i * 37 % 60) * 86400 * 9,
+        'u': 'demo-song-$i',
       },
   ];
   await call('POST', '/api/v1/library/snapshot', {
     'rev': 'demo',
+    'loc': 'pixel-demo',
+    'songs': [
+      for (final t in cat)
+        {
+          'u': t['u'],
+          'rev': 1,
+          'd': t['d'],
+          'title': t['t'],
+          'artist': t['a'],
+          'album': t['al'],
+          'genre': t['g'],
+        },
+    ],
     'playlists': [
       {
         'id': 1,
@@ -233,6 +250,38 @@ Future<void> main(List<String> args) async {
     'error': 'StateError: Bad state: No element',
     'logs': ['12:04:00 search: no results'],
   }, device: 'Pixel 8');
+  // The Mac's own music (4.0): a folder whose scan leaves an unsure match
+  // and a tag that disagrees, for Settings → Library & Files.
+  final music = Directory('${tmp.path}/Music')..createSync();
+  Future<void> put(String rel, String title, String album, String genre) async {
+    final p = '${music.path}/$rel';
+    File(p).parent.createSync(recursive: true);
+    File(
+      '../mai_an_core/test/fixtures/tagged.${rel.split('.').last}',
+    ).copySync(p);
+    await tagFile(
+      p,
+      trackFromSong({
+        'title': title,
+        'artist': 'Björk',
+        'album': album,
+        'genre': genre,
+        'year': '1995',
+        'track_no': 4,
+      }),
+    );
+  }
+
+  await put('Post/04 Hyperballad.flac', 'Hyperballad', 'Post', 'Trip hop');
+  await put('Post/04 Hyperballad.m4a', 'Hyperballad', 'Post', 'Electronic');
+  await put(
+    'Live/Hyperballad.flac',
+    'Hyperballad',
+    'Live at Shepherds Bush',
+    'Trip hop',
+  );
+  srv.locations.add(music.path);
+
   // A live phone playing something, answering the mini-player.
   await _livePhone(base, tmp, cat);
 

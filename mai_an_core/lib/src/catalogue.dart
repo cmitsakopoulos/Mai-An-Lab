@@ -932,6 +932,14 @@ class Catalogue {
     }
   });
 
+  /// Closes proposal [id] as [state] without touching its song: it was
+  /// settled where the song's truth lives (another device's tag editor),
+  /// and that device's next mirror brings the result.
+  void closeProposal(int id, String state) => db.execute(
+    "UPDATE proposals SET state = ? WHERE id = ? AND state = 'open'",
+    [state, id],
+  );
+
   Map<String, Object?> _proposal(int id) {
     final r = db.select(
       "SELECT * FROM proposals WHERE id = ? AND state = 'open'",

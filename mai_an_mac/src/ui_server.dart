@@ -185,6 +185,13 @@ class UiServer {
               'application/json',
               jsonEncode({'reviews': server.locations.reviews()}),
             );
+          case '/api/catalogue/proposals':
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode({'proposals': server.locations.proposals()}),
+            );
           case '/api/state':
             return _send(
               req,
@@ -538,6 +545,23 @@ class UiServer {
           return _bad(req, '${e.message}');
         }
         return _ok(req);
+      case '/api/catalogue/proposal':
+        final b = await _body(req);
+        final ids = b['ids'];
+        if (ids is! List || ids.any((i) => i is! int) || b['accept'] is! bool) {
+          return _bad(req, 'Missing ids');
+        }
+        try {
+          return _ok(req, {
+            'settled': server.locations.settle(
+              ids.cast<int>(),
+              accept: b['accept'] as bool,
+              appliedThere: b['applied_there'] == true,
+            ),
+          });
+        } on StateError catch (e) {
+          return _bad(req, e.message);
+        }
       case '/api/login-item':
         final b = await _body(req);
         await setLoginItem(b['on'] == true);
