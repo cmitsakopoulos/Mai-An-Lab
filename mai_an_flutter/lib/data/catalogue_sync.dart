@@ -5,6 +5,7 @@ import 'package:mai_an_core/catalogue.dart';
 import 'package:mai_an_core/import_3x.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import '../core/db_worker.dart';
 import 'companion_log.dart';
 import 'scan_writes.dart';
 
@@ -266,3 +267,72 @@ void catalogueProjectedJob(Database db, List<Projected> done) =>
         }
       }
     });
+
+// ── What waits for the listener (4.0 step 2.8) ──
+
+/// The phone's unsure matches and proposals, for the Mac's Library & Files
+/// page: `{reviews, proposals}` (see core `reviewList`, `proposalList`).
+Map<String, Object?> catalogueInboxJob(Database db) {
+  try {
+    final cat = catalogueOf(db);
+    return {
+      'reviews': reviewList(cat),
+      'proposals': proposalList(cat, phoneLocation: phoneLocation(db)),
+    };
+  } on SqliteException {
+    return {'reviews': const [], 'proposals': const []};
+  }
+}
+
+/// Settles review [id]: [same] merges the file's song into the one it
+/// might be, else they stay apart. False when there's no such open review.
+///
+/// A merge moves plays from one song to the other, which the change log
+/// can't carry (it sends plays by history row, once): a new epoch makes the
+/// Mac fetch the whole library again, so it doesn't keep the merged-away
+/// song's plays (the gap noted in 2.5).
+DbJob<bool> catalogueReviewJob(int id, bool same) => (db) {
+  final cat = catalogueOf(db);
+  final r = db.select(
+    "SELECT * FROM match_review WHERE id = ? AND state = 'open'",
+    [id],
+  );
+  if (r.isEmpty) return false;
+  if (!same) {
+    cat.keepApart(id);
+    return true;
+  }
+  final f = db.select('SELECT song_id FROM files WHERE id = ?', [
+    r.first['file_id'],
+  ]);
+  if (f.isEmpty) return false;
+  cat.mergeSongs(
+    r.first['song_id'] as int,
+    f.first['song_id'] as int,
+    author: 'phone',
+  );
+  renewCompanionEpoch(db);
+  return true;
+};
+
+/// Settles proposals [ids]: [accept] applies each to its song (its files
+/// are rewritten after the next scan); otherwise the file that made it is
+/// rewritten from the song. Returns how many were open.
+DbJob<int> catalogueSettleJob(List<int> ids, bool accept) => (db) {
+  final cat = catalogueOf(db);
+  var n = 0;
+  for (final id in ids) {
+    final open = db.select(
+      "SELECT 1 FROM proposals WHERE id = ? AND state = 'open'",
+      [id],
+    );
+    if (open.isEmpty) continue;
+    if (accept) {
+      cat.acceptProposal(id, author: 'phone');
+    } else {
+      cat.rejectProposal(id);
+    }
+    n++;
+  }
+  return n;
+};

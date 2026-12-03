@@ -67,6 +67,7 @@ import 'sync/companion_library.dart';
 import 'sync/dsp_offload.dart';
 import 'sync/maintenance_rpc.dart';
 import 'sync/dsp_rpc.dart';
+import 'sync/catalogue_rpc.dart';
 import 'sync/metadata_rpc.dart';
 import 'sync/now_share.dart';
 import 'sync/queue_share.dart';
@@ -380,6 +381,12 @@ Future<void> main() async {
       }
       return client.downloadRpcBlob(handle);
     },
+  ).registerRpc(sync.rpc);
+  // The phone's review list on the Mac (4.0 step 2.8); a settle is followed
+  // by a quiet scan, whose projection pass rewrites the files behind.
+  RemoteCatalogueService(
+    repository: () => library.repository,
+    afterChange: () => unawaited(library.scan(quiet: true)),
   ).registerRpc(sync.rpc);
   RemoteSearchService(
     searcher: searcher,

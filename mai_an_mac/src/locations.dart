@@ -305,53 +305,8 @@ class MacLocations {
     if (f != null && !f.existsSync()) f.writeAsStringSync('');
   }
 
-  /// Matches the catalogue wasn't sure of: each a file and the song it
-  /// might belong to, with enough to decide.
-  List<Map<String, Object?>> reviews() {
-    final out = <Map<String, Object?>>[];
-    for (final r in _cat.openReviews()) {
-      final f = _cat.db.select(
-        'SELECT f.*, l.name AS location, l.root FROM files f '
-        'JOIN locations l ON l.id = f.location_id WHERE f.id = ?',
-        [r['file_id']],
-      );
-      if (f.isEmpty) continue;
-      final file = f.first;
-      final mine = _cat.song(file['song_id'] as int);
-      final other = _cat.song(r['song_id'] as int);
-      if (mine == null || other == null) continue;
-      Map<String, Object?> brief(Map<String, Object?> s) => {
-        'id': s['id'],
-        'title': s['title'],
-        'artist': s['artist'],
-        'album': s['album'],
-        'year': s['year'],
-        'duration': s['duration'],
-        'files': [
-          for (final x in _cat.files(s['id'] as int))
-            {
-              'location': x['location'],
-              'path': x['path'],
-              'codec': x['codec'],
-              'duration': x['duration'],
-            },
-        ],
-      };
-      out.add({
-        'id': r['id'],
-        'reason': r['reason'],
-        'file': {
-          'location': file['location'],
-          'path': file['path'],
-          'codec': file['codec'],
-          'duration': file['duration'],
-        },
-        'song': brief(mine),
-        'candidate': brief(other),
-      });
-    }
-    return out;
-  }
+  /// Matches the catalogue wasn't sure of (see [reviewList]).
+  List<Map<String, Object?>> reviews() => reviewList(_cat);
 
   /// Settles review [id]: [same] merges the file's song into the one it
   /// might be (that one stays, with every file and play), else they stay
@@ -379,75 +334,9 @@ class MacLocations {
     _bump();
   }
 
-  /// The phone's tag editor (`meta.apply`) names for song fields it can
-  /// set; a proposal on the phone's song for another field can't be
-  /// accepted from here.
-  static const phoneFields = {
-    'title': 'title',
-    'artist': 'artist',
-    'album_artist': 'albumartist',
-    'album': 'album',
-    'year': 'year',
-    'genre': 'genre',
-    'track_no': 'tracknumber',
-    'disc_no': 'discnumber',
-  };
-
-  /// Open proposals: a file here (or the phone's) says something other
-  /// than its song. Each with the song's value beside it, the file that
-  /// said it, and, for a song the phone owns, the phone file to edit:
-  /// the phone holds that song's truth, so accepting goes through its tag
-  /// editor (`phone_path`, `phone_field`), then the link brings it back.
-  List<Map<String, Object?>> proposals({int limit = 300}) {
-    final out = <Map<String, Object?>>[];
-    final songs = <int, Map<String, Object?>?>{};
-    for (final p in _cat.openProposals(limit: limit)) {
-      final sid = p['song_id'] as int;
-      final s = songs.putIfAbsent(sid, () => _cat.song(sid));
-      if (s == null) continue;
-      final field = p['field'] as String;
-      Map<String, Object?>? file;
-      if (p['file_id'] != null) {
-        final f = _cat.db.select(
-          'SELECT f.path, f.codec, l.name AS location, l.kind FROM files f '
-          'JOIN locations l ON l.id = f.location_id WHERE f.id = ?',
-          [p['file_id']],
-        );
-        if (f.isNotEmpty) file = {...f.first};
-      }
-      final owner = s['owner'] as String?;
-      String? phonePath;
-      if (owner != null) {
-        final f = _cat.db.select(
-          'SELECT f.path FROM files f JOIN locations l ON l.id = f.location_id '
-          'WHERE f.song_id = ? AND l.uid = ? ORDER BY f.id LIMIT 1',
-          [sid, owner],
-        );
-        if (f.isNotEmpty) phonePath = f.first['path'] as String;
-      }
-      out.add({
-        'id': p['id'],
-        'at': p['at'],
-        'source': p['source'],
-        'field': field,
-        'value': p['value'],
-        'current': s[field],
-        'song': {
-          'id': sid,
-          'title': s['title'],
-          'artist': s['artist'],
-          'album': s['album'],
-          'owner': owner,
-        },
-        'file': ?file,
-        if (owner != null) ...{
-          'phone_path': phonePath,
-          'phone_field': phoneFields[field],
-        },
-      });
-    }
-    return out;
-  }
+  /// Open proposals (see [proposalList]).
+  List<Map<String, Object?>> proposals({int limit = 300}) =>
+      proposalList(_cat, limit: limit);
 
   /// Settles proposals [ids]: [accept] applies each to its song (and so to
   /// every file); otherwise the file that made it is rewritten from the

@@ -13,12 +13,17 @@ const FIELD = {
 };
 
 let rev = -1, loading = false, data = null, reviews = [], props = [], err = null;
-const busy = new Set(); // proposal / review / location ids being settled
+// The phone's own list (catalogue.inbox), read while it's connected.
+let phoneAt = 0, phoneBusy = false;
+const busy = new Set();
+const module = {get reviews() { return reviews; }, get props() { return props; }}; // proposal / review / location ids being settled
 
 /// Called with every state: fetches again when the catalogue changed.
 export function renderLibraryFiles(s) {
   const c = s.catalogue || {rev: 0};
   if (c.rev !== rev && !loading) load(c.rev);
+  if (rpcCan(s, 'catalogue.inbox') && !phoneBusy && Date.now() - phoneAt > 30000) loadPhone();
+  if (!rpcCan(s, 'catalogue.inbox') && phoneAt) { phoneAt = 0; phoneItems = {reviews: [], proposals: []}; }
   draw();
 }
 
@@ -35,7 +40,24 @@ async function load(r) {
     draw();
   }
 }
-const reload = () => { rev = -1; renderLibraryFiles(app.S || {}); };
+let phoneItems = {reviews: [], proposals: []};
+async function loadPhone() {
+  phoneBusy = true;
+  try {
+    const r = await rpcCall('catalogue.inbox', {}, {timeoutMs: 12000});
+    phoneItems = {
+      reviews: (r.reviews || []).map(x => ({...x, onPhone: true})),
+      proposals: (r.proposals || []).map(x => ({...x, onPhone: true})),
+    };
+  } catch (_) {
+    // Offline or busy: try again with the next state.
+  } finally {
+    phoneAt = Date.now();
+    phoneBusy = false;
+    draw();
+  }
+}
+const reload = () => { rev = -1; phoneAt = 0; renderLibraryFiles(app.S || {}); };
 
 const plural = (n, w) => compact(n) + ' ' + w + (n === 1 ? '' : 's');
 const where = f => f ? (f.location || '?') + (f.codec ? ' · ' + String(f.codec).toUpperCase() : '') : '';
@@ -150,22 +172,23 @@ export async function addLocation() {
 // ── What waits for the listener ──
 
 function drawInbox() {
-  const n = reviews.length + props.length;
+  const rs = [...reviews, ...phoneItems.reviews], ps = [...props, ...phoneItems.proposals];
+  const n = rs.length + ps.length;
   fill('inboxRight', n ? badge(compact(n), 'warn') : null);
   if (!n) {
     fill('inboxList', el('div', {class: 'lf-note'}, 'Nothing waiting. When a scan isn\'t sure two files are the same song, or a file\'s tags say something other than the library, it shows here.'));
     return;
   }
   const kids = [];
-  if (reviews.length) {
+  if (rs.length) {
     kids.push(el('h3', {class: 'inbox-h'}, 'The same song?'));
-    for (const r of reviews.slice(0, 40)) kids.push(reviewRow(r));
-    if (reviews.length > 40) kids.push(el('div', {class: 'lf-note'}, (reviews.length - 40) + ' more after these.'));
+    for (const r of rs.slice(0, 40)) kids.push(reviewRow(r));
+    if (rs.length > 40) kids.push(el('div', {class: 'lf-note'}, (rs.length - 40) + ' more after these.'));
   }
-  if (props.length) {
+  if (ps.length) {
     kids.push(el('h3', {class: 'inbox-h'}, 'Tags that disagree'));
-    for (const p of props.slice(0, 60)) kids.push(propRow(p));
-    if (props.length > 60) kids.push(el('div', {class: 'lf-note'}, (props.length - 60) + ' more after these.'));
+    for (const p of ps.slice(0, 60)) kids.push(propRow(p));
+    if (ps.length > 60) kids.push(el('div', {class: 'lf-note'}, (ps.length - 60) + ' more after these.'));
   }
   fill('inboxList', ...kids);
 }
@@ -178,15 +201,20 @@ function filesLine(s) {
 }
 
 function reviewRow(r) {
-  const key = 'r' + r.id, b = busy.has(key);
+  const key = (r.onPhone ? 'pr' : 'r') + r.id, b = busy.has(key);
   const decide = async same => {
     busy.add(key); draw();
-    await post('/api/catalogue/review', {id: r.id, same});
+    try {
+      if (r.onPhone) await rpcCall('catalogue.review', {id: r.id, same}, {timeoutMs: 20000});
+      else await post('/api/catalogue/review', {id: r.id, same});
+    } catch (e) {
+      toast(e.message || 'Couldn\'t settle it', {tone: 'bad'});
+    }
     busy.delete(key); reload();
   };
   return el('div', {class: 'item inbox'},
     el('div', {class: 't'},
-      el('b', {}, songLine(r.song)),
+      el('b', {}, songLine(r.song), r.onPhone ? badge('On the phone', 'dev') : null),
       el('small', {}, where(r.file) + ' · ' + (r.file.path || '') + (r.file.duration >= 1 ? ' · ' + len(r.file.duration) : '')),
       el('small', {}, 'might be ', el('b', {class: 'inline'}, songLine(r.candidate)), ' (' + filesLine(r.candidate) + ')'),
       r.reason ? el('small', {class: 'x'}, r.reason) : null),
@@ -196,41 +224,45 @@ function reviewRow(r) {
 }
 
 function propRow(p) {
-  const key = 'p' + p.id, b = busy.has(key);
+  const key = (p.onPhone ? 'pp' : 'p') + p.id, b = busy.has(key);
   const owned = !!p.song.owner;
+  const viaEditor = owned || (p.onPhone && p.phone_field);
   const live = rpcCan(app.S, 'meta.apply');
   let why = null;
-  if (owned && !p.phone_field) why = 'The phone can\'t set this field from here; edit it on the phone.';
+  if (p.onPhone) why = null;
+  else if (owned && !p.phone_field) why = 'The phone can\'t set this field from here; edit it on the phone.';
   else if (owned && !p.phone_path) why = 'The phone\'s file for this song isn\'t known yet.';
   else if (owned && !live) why = 'This song is the phone\'s: connect the phone to accept.';
-  const accept = btn('Use it', () => settle(p, true), 'primary' + (b ? ' busy' : ''));
+  const accept = btn('Use it', () => settle(p, true, viaEditor), 'primary' + (b ? ' busy' : ''));
   if (why) { accept.disabled = true; accept.title = why; }
   const from = p.file ? where(p.file) + ' · ' + p.file.path : p.source;
   return el('div', {class: 'item inbox'},
     el('div', {class: 't'},
-      el('b', {}, songLine(p.song)),
+      el('b', {}, songLine(p.song), p.onPhone ? badge('On the phone', 'dev') : null),
       el('small', {}, (FIELD[p.field] || p.field) + ': ',
         el('s', {}, p.current == null || p.current === '' ? 'none' : String(p.current)), ' → ',
         el('b', {class: 'inline'}, String(p.value))),
       el('small', {class: 'x'}, 'From ' + from + (owned ? ' · the phone holds this song' : '')),
       why ? el('small', {class: 'x'}, why) : null),
     el('div', {class: 'end'}, accept,
-      btn('Keep the library\'s', () => settle(p, false), 'ghost')));
+      btn('Keep the library\'s', () => settle(p, false, viaEditor), 'ghost')));
 }
 
-async function settle(p, accept) {
-  const key = 'p' + p.id;
+async function settle(p, accept, viaEditor) {
+  const key = (p.onPhone ? 'pp' : 'p') + p.id;
   busy.add(key); draw();
   try {
-    if (accept && p.song.owner) {
-      // The phone holds this song's truth: change it there, the link brings
-      // it back.
+    if (accept && viaEditor) {
+      // The phone holds this song's truth: its tag editor changes the file
+      // and its library together (and closes the proposal there).
       const t = await rpcCall('meta.track_tags', {paths: [p.phone_path]}, {timeoutMs: 12000});
       const r = await rpcCall('meta.apply', {baseRev: t.rev, edits: [{path: p.phone_path, set: {[p.phone_field]: p.value}}]}, {timeoutMs: 20000});
       if (r && r.conflicts && r.conflicts.length) throw new Error(r.conflicts[0].reason || 'Changed on the phone meanwhile');
       if (r && r.errors && r.errors.length) throw new Error(r.errors[0].error || 'The phone couldn\'t write it');
-      await post('/api/catalogue/proposal', {ids: [p.id], accept: true, applied_there: true});
+      if (!p.onPhone) await post('/api/catalogue/proposal', {ids: [p.id], accept: true, applied_there: true});
       toast('Changed on the phone');
+    } else if (p.onPhone) {
+      await rpcCall('catalogue.settle', {ids: [p.id], accept}, {timeoutMs: 20000});
     } else {
       await post('/api/catalogue/proposal', {ids: [p.id], accept});
     }

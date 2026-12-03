@@ -172,6 +172,13 @@ class LibraryRepository {
       _db.run((db) => catalogueStaleJob(db, afterId, limit));
   Future<void> catalogueProjected(List<Projected> done) =>
       _write((db) => catalogueProjectedJob(db, done));
+
+  // What waits for the listener (4.0 step 2.8; catalogue_sync.dart).
+  Future<Map<String, Object?>> catalogueInbox() => _db.run(catalogueInboxJob);
+  Future<bool> catalogueReview(int id, {required bool same}) =>
+      _writeR(catalogueReviewJob(id, same));
+  Future<int> catalogueSettle(List<int> ids, {required bool accept}) =>
+      _writeR(catalogueSettleJob(ids, accept));
   Future<void> endBulkImport() => _write(endBulkImportJob);
   Future<void> pruneOrphans() => _write(pruneOrphansJob);
   Future<void> checkpoint() => _write(checkpointJob);

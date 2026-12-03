@@ -9,6 +9,7 @@ import 'package:mai_an_lab/data/library_schema.dart';
 import 'package:mai_an_lab/data/play_ledger.dart';
 import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/scan/library_scanner.dart';
+import 'package:mai_an_lab/sync/catalogue_rpc.dart';
 import 'package:mai_an_lab/sync/companion_library.dart';
 import 'package:mai_an_lab/sources/metadata_objects.dart';
 import 'package:mai_an_lab/sources/tagger.dart';
@@ -29,8 +30,14 @@ void main() {
   tearDown(() => dir.deleteSync(recursive: true));
 
   /// A real FLAC at [name] with a track artist and an album artist apart.
-  Future<String> flac(String name, {required String title}) async {
+  Future<String> flac(
+    String name, {
+    required String title,
+    String album = 'Selmasongs',
+    String genre = 'Soundtrack',
+  }) async {
     final p = '$root/$name';
+    File(p).parent.createSync(recursive: true);
     File('../mai_an_core/test/fixtures/tagged.flac').copySync(p);
     await tagFile(
       p,
@@ -38,14 +45,14 @@ void main() {
         id: p,
         title: title,
         artist: 'Björk feat. Thom Yorke',
-        album: const AlbumMetadata(
+        album: AlbumMetadata(
           id: 'a',
-          album: 'Selmasongs',
+          album: album,
           artist: 'Björk',
           year: '2000',
           tracktotal: 7,
           disctotal: 1,
-          genres: ['Soundtrack'],
+          genres: [genre],
         ),
         tracknumber: 3,
         discnumber: 1,
@@ -132,6 +139,52 @@ void main() {
     ).single;
     expect(f['written_rev'], f['meta_rev']);
     expect(f['size'], File(p).lengthSync());
+  });
+
+  test('the phone\'s review list, settled from the Mac', () async {
+    await flac('a/03.flac', title: 'Scatterheart');
+    await flac('b/03.flac', title: 'Scatterheart', album: 'Dancer in the Dark');
+    final repo = await open();
+    var scans = 0;
+    final rpc = RemoteCatalogueService(
+      repository: () => repo,
+      afterChange: () => scans++,
+    );
+    await scan(repo);
+    final third = await flac('a/zz.flac', title: 'Scatterheart', genre: 'Pop');
+    await scan(repo);
+    var box = await rpc.inbox();
+    final reviews = box['reviews']! as List;
+    expect(reviews, hasLength(1));
+    final props = (box['proposals']! as List).cast<Map<String, Object?>>();
+    final pop = props.singleWhere((p) => p['value'] == 'Pop');
+    expect(pop['phone_path'], third, reason: 'the file that said it');
+    expect(pop['phone_field'], 'genre');
+
+    // Keep the song's genre: the file is rewritten by the next scan.
+    expect(
+      await rpc.settle({
+        'ids': [pop['id']],
+        'accept': false,
+      }),
+      {'settled': 1},
+    );
+    expect(scans, 1);
+    await scan(repo);
+    expect(TinyTag.get(third).genre, 'Soundtrack');
+
+    // Same song: merged, and the Mac is told to fetch everything again.
+    final epoch = (await repo.companionLogState())['epoch'];
+    await rpc.review({'id': (reviews.single as Map)['id'], 'same': true});
+    expect((await repo.companionLogState())['epoch'], isNot(epoch));
+    expect(rows('SELECT DISTINCT song_id FROM files'), hasLength(1));
+    box = await rpc.inbox();
+    expect(box['reviews'], isEmpty);
+    await expectLater(
+      rpc.review({'id': (reviews.single as Map)['id'], 'same': true}),
+      throwsA(isA<Object>()),
+    );
+    await repo.close();
   });
 
   test('a 3.x library is imported at start, backed up, then read once', () async {

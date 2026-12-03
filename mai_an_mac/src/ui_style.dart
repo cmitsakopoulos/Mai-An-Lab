@@ -196,6 +196,7 @@ textarea{width:100%;min-height:80px;resize:vertical;font:12.5px/1.5 -apple-syste
 .item .end{display:flex;align-items:center;gap:8px;flex:none}
 .item.loc .t small,.item.inbox .t small{white-space:normal}
 .item.inbox{align-items:flex-start}
+.item.inbox .t b>.badge{display:inline-flex;width:auto;margin:0 0 0 8px;vertical-align:2px;font-size:10.5px}
 .item .t b.inline{display:inline;font-size:inherit;white-space:normal}
 .item small .bad{color:var(--bad)}
 .lf-note{font-size:12px;color:var(--mute);margin-top:10px} .lf-note:first-child{margin-top:2px}
