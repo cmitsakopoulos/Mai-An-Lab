@@ -54,6 +54,10 @@ engine, which ship together under one version. The format follows
   with a count on the tab; ⌘K finds it as "To review". Settings keeps the
   folders and drives. The phone's own list is fetched only while the tab
   is open.
+- **One set of playback controls on Home.** The Now playing card had its
+  own Previous, Play and Next above the mini player's identical ones. The
+  card now shows the song, its links and what's up next; the mini player,
+  with seek, shuffle and repeat, is the one place to control playback.
 - Settings no longer shows the phone's settings revision ("rev 12") in its
   toolbar; it says whose settings they are.
 

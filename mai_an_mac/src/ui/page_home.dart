@@ -8,7 +8,7 @@
 const uiPageHomeJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, post, get, el, sv, icon, size, agoMs, dur, fill, item, btn, go, badge,
+  $, post, get, el, icon, size, agoMs, dur, fill, item, btn, go, badge,
   qrPair, viaOf, awayInfo, linked, healthWarnings, H_, movingItems, secHead, toast, extCover,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
@@ -120,7 +120,6 @@ function nowHero(s) {
     ? el('div', {class: 'cover hero-art'}, el('img', {src: coverUrl(n.art), alt: ''}))
     : coverArt(n.path, {seed: n.album || n.title || '', cls: 'hero-art'});
   const lnk = (text, k) => text ? el('span', {class: 'lnk', title: 'Show in the Library', onclick: () => app.setFilter(k, text)}, text) : null;
-  const ctl = (ic, label, op, cls) => el('button', {class: 'ib' + (cls ? ' ' + cls : ''), title: label, 'aria-label': label, onclick: () => app.nowCmd(op)}, glyph(ic));
   const rows = next.map(r => el('div', {class: 'np-next-row', title: 'Double-click to play now', ondblclick: () => app.nowCmd('play_at', {index: r.i, path: r.path, rev: HM.queue.rev})},
     coverArt(r.path, {seed: r.title || '', size: 34, round: 7}),
     el('div', {class: 't'}, el('b', {class: 'ell'}, r.title || (r.path || '').split('/').pop()), el('small', {class: 'ell'}, r.artist || ''))));
@@ -130,28 +129,13 @@ function nowHero(s) {
       el('div', {class: 'eyebrow'}, el('span', {class: 'dot on'}), (n.playing ? 'Playing on ' : 'Paused on ') + (n.device || 'the phone')),
       el('h2', {class: 'np-title'}, n.title || 'Unknown'),
       el('div', {class: 'mute'}, lnk(n.artist, 'artist'), n.artist && n.album ? ' · ' : null, lnk(n.album, 'album')),
-      el('div', {class: 'np-ctl'},
-        ctl('prev', 'Previous', 'previous'),
-        ctl(n.playing ? 'pause' : 'play', n.playing ? 'Pause' : 'Play', 'toggle', 'big'),
-        ctl('next', 'Next', 'next'),
-        s.queue ? btn('Queue', () => app.openQueue(), 'ghost', 'list') : null)),
+      // The transport is the mini player's, always at the bottom: one set
+      // of controls, with seek, shuffle and repeat, rather than two.
+      s.queue ? el('div', {class: 'np-ctl'}, btn('Queue', () => app.openQueue(), 'ghost', 'list')) : null),
     rows.length ? el('div', {class: 'np-next'}, el('div', {class: 'eyebrow'}, 'Up next'), rows) : null));
 }
 
 const canPlay = () => app.canDo('play_paths');
-
-// Filled transport glyphs, as the mini player's.
-const GLYPH = {
-  prev: 'M6 5h2v14H6zM20 5.5v13L9.5 12z',
-  next: 'M16 5h2v14h-2zM4 5.5v13L14.5 12z',
-  play: 'M8 5.2v13.6L19 12z',
-  pause: 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z',
-};
-function glyph(k) {
-  const s = sv('svg', {viewBox: '0 0 24 24'});
-  s.append(sv('path', {d: GLYPH[k]}));
-  return s;
-}
 
 // ── Right now (transfers and edits moving) ──
 

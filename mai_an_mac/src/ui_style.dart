@@ -881,9 +881,6 @@ mark{background:color-mix(in srgb,var(--accent) 35%,transparent);color:inherit;b
 .np-hero .np-title{font-size:28px;line-height:1.15;margin:0;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .eyebrow{font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);font-weight:600;display:flex;align-items:center;gap:7px}
 .np-ctl{display:flex;align-items:center;gap:8px;margin-top:10px}
-.np-ctl .ib svg{fill:currentColor;stroke:none;width:18px;height:18px}
-.np-ctl .ib.big{width:46px;height:46px;border-radius:50%;background:var(--ink);color:var(--bg)}
-.np-ctl .ib.big svg{width:20px;height:20px}
 .np-next{display:flex;flex-direction:column;gap:8px;border-left:1px solid var(--line);padding-left:18px;min-width:0}
 .np-next-row{display:flex;gap:10px;align-items:center;min-width:0;cursor:default}
 .np-next-row .t{min-width:0;display:flex;flex-direction:column}
