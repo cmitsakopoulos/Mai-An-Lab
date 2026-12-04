@@ -76,6 +76,11 @@ engine, which ship together under one version. The format follows
   Download from Mac asks again when nothing is known to wait.
 - The Mac's hints now name the phone's buttons as the phone does (Send
   Backup to Mac, Report a Problem).
+- With Companion Sync off, its status on the phone says "Off · turn on
+  Companion Sync to reach your Mac" instead of "Offline · Inactive".
+- Stay reachable's "Turn off after" and battery limits show only once it
+  can be turned on (after pairing by QR code), not under a switch that
+  can't move.
 
 ### Fixed
 

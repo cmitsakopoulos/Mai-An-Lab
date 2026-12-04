@@ -380,12 +380,12 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     final connected = m.isConnected;
 
     Color dot = Tokens.dim;
-    var status = 'Offline · Inactive';
+    var status = 'Off · turn on Companion Sync to reach your Mac';
     var linked = false;
     if (enabled && asleep) {
       status = 'Paused after 15 min idle · tap Find Mac to resume';
     } else if (!enabled) {
-      // Offline · Inactive
+      // Off
     } else if (connected) {
       linked = true;
       dot = context.success;
@@ -860,27 +860,30 @@ class SyncHubGroupState extends State<SyncHubGroup> {
               title: '+1 hour',
               onTap: () => unawaited(r.extend()),
             ),
-          SettingsPickerTile<int>(
-            leading: const SettingsIcon(Icons.timer_outlined),
-            title: 'Turn off after',
-            value: r.timerMinutes,
-            options: [
-              for (final t in Reachability.timerChoices)
-                SettingsOption(t, Reachability.timerLabel(t)),
-            ],
-            onChanged: (t) => unawaited(r.configure(timerMinutes: t)),
-          ),
-          SettingsPickerTile<int>(
-            leading: const SettingsIcon(Icons.battery_alert_rounded),
-            title: 'Turn off when the battery is',
-            sheetTitle: 'Turn off when the battery falls',
-            value: r.batteryFloor,
-            options: [
-              for (final f in Reachability.floorChoices)
-                SettingsOption(f, Reachability.floorLabel(f)),
-            ],
-            onChanged: (f) => unawaited(r.configure(batteryFloor: f)),
-          ),
+          // Its limits only matter once it can run.
+          if (can || r.on) ...[
+            SettingsPickerTile<int>(
+              leading: const SettingsIcon(Icons.timer_outlined),
+              title: 'Turn off after',
+              value: r.timerMinutes,
+              options: [
+                for (final t in Reachability.timerChoices)
+                  SettingsOption(t, Reachability.timerLabel(t)),
+              ],
+              onChanged: (t) => unawaited(r.configure(timerMinutes: t)),
+            ),
+            SettingsPickerTile<int>(
+              leading: const SettingsIcon(Icons.battery_alert_rounded),
+              title: 'Turn off when the battery is',
+              sheetTitle: 'Turn off when the battery falls',
+              value: r.batteryFloor,
+              options: [
+                for (final f in Reachability.floorChoices)
+                  SettingsOption(f, Reachability.floorLabel(f)),
+              ],
+              onChanged: (f) => unawaited(r.configure(batteryFloor: f)),
+            ),
+          ],
         ],
       ),
     );

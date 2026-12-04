@@ -200,7 +200,10 @@ void main() {
   testWidgets('the switch: searching, then off', (tester) async {
     make(tester);
     await pumpHub(tester);
-    expect(find.text('Offline · Inactive'), findsOneWidget);
+    expect(
+      find.text('Off · turn on Companion Sync to reach your Mac'),
+      findsOneWidget,
+    );
     expect(find.text('Find Mac'), findsOneWidget);
     expect(find.text('Unpair Device'), findsNothing);
 
@@ -217,7 +220,10 @@ void main() {
     await tester.pump();
     expect(m.enabled, isFalse);
     expect(host.prefs['companion_sync_enabled'], isFalse);
-    expect(find.text('Offline · Inactive'), findsOneWidget);
+    expect(
+      find.text('Off · turn on Companion Sync to reach your Mac'),
+      findsOneWidget,
+    );
     expect(snacks.last, 'Companion Sync disconnected');
     await drain(tester);
   });
