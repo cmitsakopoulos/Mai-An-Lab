@@ -73,12 +73,33 @@ More findings (survey after stage 4):
 - U7 Transfers tab shows a "Next check" badge even while the phone is Live
   (pokes make the poll moot).
 
+- 87fadd5 Stage 5: U6 Updates tab has a `#cuNote` notice ("Companion X is
+  out", Update… → #settings/selfupdate; "Updating…" while busy). Mac card
+  Companion stat reads "v4.2.0 → 4.3.0" and links to settings/selfupdate.
+  U7 pending badge: linked(s) → "Offered on the phone". Mac 193.
+
+Phone Companion & Sync survey (lib/settings/sync_hub.dart):
+- P1 `_changed` runs `refreshPending()` (GET /pending) on EVERY manager or
+  remote notify while the screen is open: link cost, heldForHome,
+  downloadTransfers, remote path changes... Chatty, and the count still goes
+  stale after a poke (checkPendingTransfers from a poke doesn't notify).
+  Plan: SyncManager keeps `pendingFromMac` (set in checkPendingTransfers
+  after the in-flight filter, notify on change, 0 on disconnect); the screen
+  reads it, fetches only on open + live transition.
+- P2 "Check Pending" tile is redundant with that (screen open, link up and
+  pokes all refresh). Fold: Download tile, when 0 waiting, taps to check.
+  Tests: test/sync_hub_test.dart:238-288 use the texts "2 tracks ready to
+  download from Mac.", "Download (2) from Mac", "No transfers waiting from
+  Mac.", "Download from Mac".
+- P3 Mac text says "Companion & Sync → Back up to Mac" (page_transfers
+  ~line 180) but the phone tile is "Send Backup to Mac"; "Report a
+  problem" vs phone "Report a Problem". Align the Mac's text to the phone.
+- Phone headers are Title Case throughout (house style): leave casing.
+
 ## Next (in order)
 
-- Stage 5: U6 Devices → Updates shows the Companion self-update (row/card
-  linking to #settings/selfupdate or acting inline); Mac card's Companion
-  stat goes there when an update exists. U7 hide "Next check" while Live.
-- Then survey phone Companion & Sync screen (lib/settings/sync_hub.dart,
-  985 lines), remote/usb UX. F3, O1 if worthwhile.
+- Stage 6: P1 + P2 + P3 (phone + Mac). Add a manager test that a poke
+  updates pendingFromMac.
+- Then remote/usb UX survey. F3, O1 if worthwhile.
 
 ## Notes for the morning
