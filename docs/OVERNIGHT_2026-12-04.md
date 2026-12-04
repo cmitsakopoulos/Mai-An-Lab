@@ -96,10 +96,30 @@ Phone Companion & Sync survey (lib/settings/sync_hub.dart):
   problem" vs phone "Report a Problem". Align the Mac's text to the phone.
 - Phone headers are Title Case throughout (house style): leave casing.
 
+- a6ef25f Stage 6: P1 SyncManager.pendingFromMac (= _waitingIds minus
+  in-flight; set by every checkPendingTransfers, pokes included; dropped
+  on ok finish; cleared on disconnect). Sync screen reads it and asks the
+  Mac only on open + link-up transition. P2 Check Pending row removed;
+  Download from Mac always tappable when linked (with 0 known it asks,
+  snack "No pending transfers found on Mac."). P3 Mac hints say "Send
+  Backup to Mac", "Report a Problem". Phone 1262, Mac 193.
+- d7fb8bd Stage 7: found while screenshotting #settings/sync: Settings
+  deep links scrolled before the phone manifest loaded, then the phone's
+  rows pushed the target away (landed on Library & Files). resolvePending
+  now waits for the manifest (unless loadError) for every target, not just
+  phone keys. Affects the offline Connect button and the stage 5 links.
+
+Remote/USB survey (phone sync_hub.dart):
+- R1 status "Offline · Inactive" when sync is off: jargon; say "Off".
+- R3 Stay reachable: "Turn off after" + battery pickers show even when it
+  can't be turned on (not paired by QR): hide them unless can || r.on.
+- Mac's Stay reachable row is "Phone only" with a disabled switch: Android
+  needs the FGS started from the phone (foreground); leave, mention in notes.
+
 ## Next (in order)
 
-- Stage 6: P1 + P2 + P3 (phone + Mac). Add a manager test that a poke
-  updates pendingFromMac.
-- Then remote/usb UX survey. F3, O1 if worthwhile.
+- Stage 8: R1 + R3 (phone), with sync_hub_test updates.
+- Then F3 (Mac clients map per device) if cheap; then write "Notes for the
+  morning".
 
 ## Notes for the morning
