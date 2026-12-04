@@ -259,10 +259,12 @@ async function runPhoneAction(key, field) {
 function resolvePending() {
   const sub = pendingSub;
   if (!sub) return;
+  // The phone's rows are still on their way: they grow the groups above
+  // any target, so a scroll now would land on the wrong group.
+  if (loading || (!manifest && !loadError && app.S && rpcCan(app.S, 'settings.manifest'))) return;
   const t = document.getElementById('sec-' + sub) || document.getElementById('set-' + sub) || document.querySelector('[data-block="' + CSS.escape(sub) + '"]');
   if (!t) {
     // A phone key still on its way: wait, unless there's no phone to ask.
-    if (sub.includes('.') && (loading || (!manifest && app.S && rpcCan(app.S, 'settings.manifest')))) return;
     if (sub.includes('.') && (query || device)) { query = ''; device = ''; syncBar(); pendingSub = sub; draw(true); return; }
     pendingSub = '';
     return;

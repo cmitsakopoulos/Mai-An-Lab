@@ -79,6 +79,11 @@ engine, which ship together under one version. The format follows
 
 ### Fixed
 
+- **Links into Settings land on the right section.** A link such as the
+  offline phone's Connect button, or the Companion update links, scrolled
+  Settings before the phone's settings had loaded; they then pushed the
+  section away, so the page showed Library & Files instead of Sync &
+  Remote. It now scrolls once they are in.
 - **The transfer dialog no longer outlives the link.** When the Mac
   stopped answering while "Download?" was open, tapping Download said
   "Queued 0 tracks". The dialog now closes with the link, and the tracks
