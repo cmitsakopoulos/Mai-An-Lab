@@ -144,7 +144,8 @@ function renderCards(s) {
   const macStats = [];
   if (m.total) { const p = pctOf(m.total - m.free, m.total); macStats.push(stat('disk', 'Disk', size(m.free) + ' free', meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin'))); }
   macStats.push(stat('wave', 'Analysis', s.ffmpeg ? (s.services.offload ? 'Ready' : 'Off') : 'ffmpeg missing', null, 'settings/mac', 'Services on this Mac'));
-  macStats.push(stat('box', 'Companion', 'v' + s.version, null, 'settings/mac', 'Companion updates'));
+  const cu = s.companion_update, cuOut = cu && cu.available && !cu.why_not;
+  macStats.push(stat('box', 'Companion', 'v' + s.version + (cuOut ? ' → ' + cu.latest : ''), null, 'settings/selfupdate', cuOut ? 'Companion ' + cu.latest + ' is out' : 'Companion updates'));
   const mac = el('div', {class: 'card dev'},
     el('div', {class: 'dev-head'},
       el('div', {class: 'dev-ico on mac'}, icon('chip')),

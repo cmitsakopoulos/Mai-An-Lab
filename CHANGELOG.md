@@ -42,7 +42,7 @@ engine, which ship together under one version. The format follows
   the phone and Mac cards (Health, Updates, Services, Received tracks)
   repeated the tabs right below them. They are gone; click a figure on a
   card instead: battery or storage opens Phone health, the app version
-  Updates, Analysis and the Companion version This Mac's settings. A phone
+  Updates, Analysis This Mac's settings, the Companion version its updates. A phone
   that isn't connected gets a Connect (or Pair) button in its card.
 - **"N off" means something.** The Settings badge in the sidebar counted
   every switch that was off, preferences included, so a fresh install
@@ -60,6 +60,13 @@ engine, which ship together under one version. The format follows
   with seek, shuffle and repeat, is the one place to control playback.
 - Settings no longer shows the phone's settings revision ("rev 12") in its
   toolbar; it says whose settings they are.
+- **Every update in one place.** Devices → Updates covered the phone app
+  and the engine only; a new Companion was mentioned on Home alone. The
+  tab now says when one is out, with a button to its update card, and the
+  Mac card shows "v4.2.0 → 4.3.0".
+- Tracks waiting to go to a phone on the live link say "Offered on the
+  phone" instead of "Next check": the phone was asked at once, nothing
+  waits for a check.
 
 ### Fixed
 

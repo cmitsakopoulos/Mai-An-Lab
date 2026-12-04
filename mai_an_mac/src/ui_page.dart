@@ -114,6 +114,7 @@ const uiHtml = r'''<!doctype html>
     <div class="dev-panel" data-tab="updates" role="tabpanel" hidden>
     <div class="sec" id="sec-updates">
       <div class="sec-head"><div><h2>Updates</h2><p>New builds of the phone app and the Soulseek engine, offered to the phone. It asks before installing.</p></div><div class="right"></div></div>
+    <div id="cuNote"></div>
     <div class="grid g2">
       <div class="card"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/></svg></div><h2>Mai An app</h2><div class="right" id="updRight"></div></div>
         <div id="updBody"></div>

@@ -4,7 +4,7 @@ const uiPageTransfersJs = r'''
 import {app} from '/js/state.js';
 import {
   $, H, post, el, size, agoMs, qLabel, fill, badge, empty, item, btn, more,
-  copyText, movingItems, toast, progressItem, pctOf, notice,
+  copyText, movingItems, toast, progressItem, pctOf, notice, linked,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 
@@ -166,7 +166,7 @@ export function renderTransfers(s) {
     const p = s.streaming[t.id];
     if (p && !p.done) continue;
     rows.push(item('out', p && p.done ? 'check' : 'clock', t.title, [t.artist, qLabel(t.quality), size(t.size)].join(' · '),
-      p && p.done ? badge('Downloaded, confirming', 'ok') : badge(live ? 'Next check' : 'Waiting for the phone'),
+      p && p.done ? badge('Downloaded, confirming', 'ok') : badge(linked(s) ? 'Offered on the phone' : live ? 'Next check' : 'Waiting for the phone'),
       more([{label: 'Don\'t send', icon: 'x', danger: true, run: () => post('/api/remove', {id: t.id})}], 'More for ' + t.title)));
   }
   fill('moving', rows.length ? el('div', {class: 'list'}, rows) : empty('send', 'Nothing in flight', 'Drop tracks above to send them; they wait here until the phone takes them.'));

@@ -3,7 +3,7 @@ const uiPageUpdatesJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, el, icon, size, agoMs, clock, when, pctOf, sw, fill, badge, empty,
-  notice, item, btn, more, copyText, saveLater, linked, ver, toast,
+  notice, item, btn, more, copyText, saveLater, linked, ver, toast, go,
 } from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
 
@@ -71,8 +71,19 @@ export async function chooseApk() {
   else if (r.picked === undefined && !r._ok) $('apkFile').click();
 }
 
+// The Companion's own update lives in Settings (it restarts this app); the
+// Updates tab only points at it, so every update is found in one place.
+function renderCompanionNote(s) {
+  const cu = s.companion_update, busy = cu && cu.phase && cu.phase !== 'idle';
+  const show = cu && (busy || (cu.available && !cu.why_not));
+  fill('cuNote', show ? notice('acc', 'box', busy ? 'Updating the Companion to ' + cu.latest + '…' : 'Companion ' + cu.latest + ' is out. This Mac runs v' + s.version + '.',
+    btn(busy ? 'Show' : 'Update…', () => go('settings/selfupdate'), 'ghost')) : null);
+  $('cuNote').style.marginBottom = show ? '12px' : '';
+}
+
 export function renderUpdates(s) {
   const live = app.live;
+  renderCompanionNote(s);
   const u = s.update, c = u.current;
   if (['running', 'publishing', 'failed'].includes(s.build.phase) && !$('updAdv').open && !advForced) { advForced = true; $('updAdv').open = true; }
   if (!['running', 'publishing', 'failed'].includes(s.build.phase)) advForced = false;
