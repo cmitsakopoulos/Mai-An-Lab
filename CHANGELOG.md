@@ -67,6 +67,15 @@ engine, which ship together under one version. The format follows
 - Tracks waiting to go to a phone on the live link say "Offered on the
   phone" instead of "Next check": the phone was asked at once, nothing
   waits for a check.
+- **Companion & Sync on the phone asks the Mac less.** The screen asked
+  the Mac for waiting tracks on nearly every change in the connection while
+  it was open, yet its count could still be out of date right after the Mac
+  sent something. The count now comes from the sync itself, kept by every
+  check and by the Mac's own nudges, and the Mac is asked when the screen
+  opens and when the link comes up. The separate Check Pending row is gone:
+  Download from Mac asks again when nothing is known to wait.
+- The Mac's hints now name the phone's buttons as the phone does (Send
+  Backup to Mac, Report a Problem).
 
 ### Fixed
 

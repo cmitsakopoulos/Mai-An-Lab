@@ -547,6 +547,14 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Tracks the Mac has waiting that the setting holds until home.
   int heldForHome = 0;
 
+  /// Ids the Mac had waiting at the last check, pokes included.
+  Set<String> _waitingIds = const {};
+
+  /// How many tracks the Mac has waiting that this phone isn't already
+  /// downloading: the Sync screen reads it instead of asking the Mac on
+  /// every change. Kept by every check; 0 while not connected.
+  int get pendingFromMac => _waitingIds.difference(_inFlightIds).length;
+
   /// Asks the user about a heavy job on a costly path; null: go ahead.
   Future<bool> Function({
     required String title,
@@ -983,6 +991,7 @@ class CompanionSyncManager extends ChangeNotifier {
     final was = isConnected;
     isConnected = false;
     client = null;
+    _waitingIds = const {};
     _stopLive();
     // Its Download needs the link; the same tracks are offered again (or
     // fetched on their own) once it's back.
@@ -1745,6 +1754,12 @@ class CompanionSyncManager extends ChangeNotifier {
       debugPrint('Failed checking pending transfers: $e');
       return const [];
     }
+    final before = pendingFromMac;
+    _waitingIds = {
+      for (final t in transfers)
+        if (_truthy(t['id'])) '${t['id']}',
+    };
+    if (pendingFromMac != before) notifyListeners();
     bool fresh(Map<String, Object?> t) => !_inFlightIds.contains('${t['id']}');
     transfers = transfers.where(fresh).toList();
     // The path first: the check right after connecting comes before any
@@ -1853,6 +1868,7 @@ class CompanionSyncManager extends ChangeNotifier {
     touch();
     if (ok) {
       _autoFailures.remove(transferId);
+      _waitingIds = _waitingIds.difference({transferId});
       _unackedIds.add(transferId);
       unawaited(_flushAcks());
     } else {

@@ -740,6 +740,29 @@ void main() {
       });
     });
 
+    test('pendingFromMac: what waits on the Mac, less what is in flight', () {
+      fakeAsync((async) {
+        pair();
+        host.prefs[askBeforeDownloadPref] = true;
+        mac.pending = [_t('a'), _t('b')];
+        final m = make(async)..start();
+        async.flushMicrotasks();
+        expect(m.pendingFromMac, 2);
+        host.transferPrompts.single.download();
+        expect(m.pendingFromMac, 0); // both downloading
+        m.onTransferFinished('a', ok: false);
+        expect(m.pendingFromMac, 1); // offered again
+        m.onTransferFinished('b', ok: true);
+        expect(m.pendingFromMac, 1);
+        mac.up = false;
+        async.elapse(const Duration(seconds: 30));
+        expect(m.isConnected, isFalse);
+        expect(m.pendingFromMac, 0);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
     group('away from home (A5)', () {
       const relayed = LinkCost(relayed: true, metered: true);
       const home = LinkCost(relayed: false, metered: false);

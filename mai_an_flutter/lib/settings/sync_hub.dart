@@ -58,9 +58,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   String _diag = '';
   bool _diagOk = false;
 
-  String _transfersText = 'Connect to Mac to check pending transfers.';
-  int _pending = 0;
-
   // The offload card.
   String _dspText = 'Checking library acoustic features...';
   int? _missing;
@@ -112,8 +109,12 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   void _changed() {
     if (!mounted) return;
     setState(() {});
-    if (_live) unawaited(refreshPending());
-    if (_live && !_wasLive) unawaited(refreshDspStats());
+    // The count lives on the manager (pokes and every check keep it): the
+    // Mac is asked here only when the link comes up, not on every change.
+    if (_live && !_wasLive) {
+      unawaited(refreshPending());
+      unawaited(refreshDspStats());
+    }
     _wasLive = _live;
   }
 
@@ -134,24 +135,17 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     );
   }
 
-  /// `_refresh_pending_transfers`.
+  /// `_refresh_pending_transfers`: the manager keeps the count.
   Future<void> refreshPending() async {
-    if (!m.isConnected || m.client == null) {
-      setState(() {
-        _transfersText = 'Connect to Mac to check pending transfers.';
-        _pending = 0;
-      });
-      return;
-    }
-    final transfers = await m.checkPendingTransfers();
-    if (!mounted) return;
-    final n = transfers.length;
-    setState(() {
-      _pending = n;
-      _transfersText = n == 0
-          ? 'No transfers waiting from Mac.'
-          : '$n track${n != 1 ? 's' : ''} ready to download from Mac.';
-    });
+    if (m.isConnected) await m.checkPendingTransfers();
+  }
+
+  String get _transfersText {
+    if (!m.isConnected) return 'Connect to Mac to check pending transfers.';
+    final n = m.pendingFromMac;
+    return n == 0
+        ? 'No transfers waiting from Mac.'
+        : '$n track${n != 1 ? 's' : ''} ready to download from Mac.';
   }
 
   Future<void> _downloadTransfers() async {
@@ -171,10 +165,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     final n = m.downloadTransfers(transfers);
     final noun = '$n track${n != 1 ? 's' : ''}';
     _snack('Queued $noun in Download Dock', icon: SyncIcon.check);
-    setState(() {
-      _transfersText = 'Queued $noun to Download Dock.';
-      _pending = 0;
-    });
   }
 
   /// `_refresh_dsp_stats`: how many tracks lack current features.
@@ -547,21 +537,16 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             Icons.download_for_offline_rounded,
             color: context.success,
           ),
-          title: _pending > 0
-              ? 'Download ($_pending) from Mac'
+          title: m.pendingFromMac > 0
+              ? 'Download (${m.pendingFromMac}) from Mac'
               : 'Download from Mac',
           subtitle: m.heldForHome > 0
               ? '${m.heldForHome} track${m.heldForHome != 1 ? 's' : ''} '
                     'waiting for your home network or USB.'
               : _transfersText,
-          onTap: linked && (_pending > 0 || m.heldForHome > 0)
-              ? _downloadTransfers
-              : null,
-        ),
-        SettingsTile.action(
-          leading: const SettingsIcon(Icons.refresh_rounded),
-          title: 'Check Pending',
-          onTap: linked ? refreshPending : null,
+          // With nothing known to wait, a tap asks the Mac again (it used
+          // to be a separate Check Pending row).
+          onTap: linked ? _downloadTransfers : null,
         ),
         SettingsAnchor(
           id: 'companion.ask',

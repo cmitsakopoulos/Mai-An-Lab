@@ -151,7 +151,7 @@ const uiHtml = r'''<!doctype html>
     </div>
     <div class="dev-panel" data-tab="reports" role="tabpanel" hidden>
     <div class="sec" id="sec-reports">
-      <div class="sec-head"><div><h2>Problem reports</h2><p>From the phone: Companion &amp; Sync → Report a problem, and errors the app catches.</p></div><div class="right"><span id="repRight"></span></div></div>
+      <div class="sec-head"><div><h2>Problem reports</h2><p>From the phone: Companion &amp; Sync → Report a Problem, and errors the app catches.</p></div><div class="right"><span id="repRight"></span></div></div>
       <div class="card" id="repCard"><div class="list" id="reports"></div></div>
     </div>
     </div>
