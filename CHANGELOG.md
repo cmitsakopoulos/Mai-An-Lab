@@ -48,6 +48,12 @@ engine, which ship together under one version. The format follows
   every switch that was off, preferences included, so a fresh install
   always showed "1 off" while the Mac card said "4 of 4 services on". Both
   now count the same four services the phone link needs.
+- **To review is in Library.** Matches a scan wasn't sure of and tags
+  that disagree were a card in Settings → Library & Files, though they are
+  decisions about songs, not settings. They are now Library → To review,
+  with a count on the tab; ⌘K finds it as "To review". Settings keeps the
+  folders and drives. The phone's own list is fetched only while the tab
+  is open.
 - Settings no longer shows the phone's settings revision ("rev 12") in its
   toolbar; it says whose settings they are.
 

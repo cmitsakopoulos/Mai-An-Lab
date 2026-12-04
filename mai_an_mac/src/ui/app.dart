@@ -54,6 +54,7 @@ const G_CHORDS = {
 // folded pages' old links ('#transfers', '#metadata', '#listening') too.
 const ALIAS = {
   transfers: 'devices/transfers', music: 'devices/transfers', metadata: 'library/metadata', tags: 'library/metadata',
+  review: 'library/review', inbox: 'library/review',
   listening: 'home/listening', stats: 'home/listening',
   overview: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', soulseek: 'search', assistant: 'jarvis', ai: 'jarvis',
   phone: 'devices/health', health: 'devices/health', updates: 'devices/updates', app: 'devices/updates',

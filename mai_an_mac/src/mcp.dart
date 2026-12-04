@@ -18,7 +18,7 @@ import 'song_page.dart';
 /// revisions by `mcp:<client>`, so each one can be undone. One song this Mac
 /// holds is changed at once; anything else (several songs, or a song the
 /// phone holds) becomes suggestions the listener accepts or turns down in
-/// Settings → Library & Files → To review, as the plan asks ("bulk changes
+/// Library → To review, as the plan asks ("bulk changes
 /// ask for confirmation in the Companion").
 class McpTools {
   McpTools({
@@ -114,7 +114,7 @@ class McpTools {
       'suggest_changes',
       'Suggest metadata changes for one or many songs. Nothing changes '
           'until the listener accepts each one in the Mai An Companion '
-          '(Settings → Library & Files → To review). Use this for bulk '
+          '(Library → To review). Use this for bulk '
           'fixes and for songs the phone holds. $_fieldDoc Values equal to '
           'the song\'s, or already suggested, are skipped.',
       {
@@ -432,7 +432,7 @@ class McpTools {
       'note':
           'This song is held by $where, so it\'s changed there: the listener '
           'sees ${n == 1 ? 'the suggestion' : 'the $n suggestions'} in the '
-          'Companion (Settings → Library & Files → To review) and accepts '
+          'Companion (Library → To review) and accepts '
           'or turns each down.'
           '${kept.length < changes.length ? ' Clearing a field isn\'t suggested.' : ''}'
           '${_phoneCant(kept.keys)}',
@@ -498,8 +498,8 @@ class McpTools {
       if (problems.isNotEmpty) 'problems': problems,
       'note': added == 0
           ? 'Nothing new to suggest.'
-          : 'Waiting for the listener in the Companion (Settings → Library & '
-                'Files → To review).',
+          : 'Waiting for the listener in the Companion (Library → To '
+                'review).',
     };
   }
 

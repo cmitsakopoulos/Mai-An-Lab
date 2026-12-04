@@ -1,6 +1,7 @@
-/// Settings → Library & Files, this Mac's part (`/js/library_files.js`,
-/// Library 4.0 step 2.8): the folders and drives in the library, and what
-/// waits for the listener (unsure matches, tags that disagree).
+/// This Mac's part of the library (`/js/library_files.js`, Library 4.0
+/// step 2.8): the folders and drives (Settings → Library & Files), and
+/// what waits for the listener (unsure matches, tags that disagree), which
+/// since the overnight pass of 2026-12-04 is Library → To review.
 const uiLibraryFilesJs = r'''
 import {app} from '/js/state.js';
 import {$, el, icon, fill, badge, btn, post, get, toast, meter, notice, compact} from '/js/core.js';
@@ -19,10 +20,12 @@ const busy = new Set();
 const module = {get reviews() { return reviews; }, get props() { return props; }}; // proposal / review / location ids being settled
 
 /// Called with every state: fetches again when the catalogue changed.
-export function renderLibraryFiles(s) {
+/// [phone]: also keep the phone's own list fresh (only while it is shown;
+/// the tab's count otherwise uses what was last read).
+export function renderLibraryFiles(s, {phone = false} = {}) {
   const c = s.catalogue || {rev: 0};
   if (c.rev !== rev && !loading) load(c.rev);
-  if (rpcCan(s, 'catalogue.inbox') && !phoneBusy && Date.now() - phoneAt > 30000) loadPhone();
+  if (phone && rpcCan(s, 'catalogue.inbox') && !phoneBusy && Date.now() - phoneAt > 30000) loadPhone();
   if (!rpcCan(s, 'catalogue.inbox') && phoneAt) { phoneAt = 0; phoneItems = {reviews: [], proposals: []}; }
   draw();
 }
@@ -64,6 +67,7 @@ const where = f => f ? (f.location || '?') + (f.codec ? ' · ' + String(f.codec)
 const len = d => d == null ? '' : Math.floor(d / 60) + ':' + String(Math.round(d) % 60).padStart(2, '0');
 
 function draw() {
+  drawInbox();
   if (!$('locList')) return;
   if (err && !data) { fill('locList', notice('bad', 'alert', err, btn('Try again', reload, 'ghost'))); return; }
   if (!data) { fill('locList', el('div', {class: 'lf-note'}, 'Reading the library…')); return; }
@@ -71,7 +75,6 @@ function draw() {
   fill('locFoot', data.fingerprints ? null : el('div', {class: 'lf-note'},
     'The same recording in two formats is matched by its tags and length. With Chromaprint installed (',
     el('code', {}, 'brew install chromaprint'), '), it is recognised by its sound as well.'));
-  drawInbox();
 }
 
 function row(l) {
@@ -171,9 +174,27 @@ export async function addLocation() {
 
 // ── What waits for the listener ──
 
+/// How many decisions wait (this Mac's, plus the phone's as last read).
+export function inboxCount() {
+  return reviews.length + props.length + phoneItems.reviews.length + phoneItems.proposals.length;
+}
+
+// Rebuilt only when what it shows changed: draw() runs with every state.
+let inboxSig = '';
 function drawInbox() {
+  if (!$('inboxList')) return;
+  if (!data) {
+    inboxSig = '';
+    fill('inboxList', err ? notice('bad', 'alert', err, btn('Try again', reload, 'ghost')) : el('div', {class: 'lf-note'}, 'Reading the library…'));
+    return;
+  }
   const rs = [...reviews, ...phoneItems.reviews], ps = [...props, ...phoneItems.proposals];
   const n = rs.length + ps.length;
+  const tab = $('tabReview');
+  if (tab) { tab.textContent = n ? compact(n) : ''; tab.className = 'count' + (n ? ' warn' : ''); }
+  const sig = JSON.stringify([rs, ps, [...busy]]);
+  if (sig === inboxSig) return;
+  inboxSig = sig;
   fill('inboxRight', n ? badge(compact(n), 'warn') : null);
   if (!n) {
     fill('inboxList', el('div', {class: 'lf-note'}, 'Nothing waiting. When a scan isn\'t sure two files are the same song, or a file\'s tags say something other than the library, it shows here.'));

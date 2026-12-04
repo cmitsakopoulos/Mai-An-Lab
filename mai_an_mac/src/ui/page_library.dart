@@ -9,6 +9,7 @@ import {
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
 import {openSong} from '/js/song.js';
+import {renderLibraryFiles} from '/js/library_files.js';
 
 const LB = {
   view: 'tracks', q: '', sort: 'added', desc: true, artist: null, album: null, genre: null, where: null,
@@ -36,8 +37,19 @@ export function renderLibrary(s) {
   const live = app.live;
   const L = s.library;
   // `#library/recent` (from Home) or `#library/metadata` opens that tab, once.
-  if (app.sub !== libSub) { libSub = app.sub; if (['tracks', 'recent', 'metadata'].includes(libSub) && libSub !== LB.view) { LB.view = libSub; LB.rows = []; LB.sel.clear(); LB.anchor = LB.cursor = null; } }
+  if (app.sub !== libSub) { libSub = app.sub; if (['tracks', 'recent', 'metadata', 'review'].includes(libSub) && libSub !== LB.view) { LB.view = libSub; LB.rows = []; LB.sel.clear(); LB.anchor = LB.cursor = null; } }
   for (const b of $('libTabs').children) b.classList.toggle('on', b.dataset.v === LB.view);
+  // To review (in Settings before the 2026-12-04 pass): decisions waiting
+  // on this Mac and the phone. Kept fresh on every tab for its count.
+  const review = LB.view === 'review';
+  renderLibraryFiles(s, {phone: review});
+  $('libReview').hidden = !review;
+  if (review) {
+    $('libMain').hidden = $('libMeta').hidden = true;
+    fill('libEmpty');
+    drawSelbar();
+    return;
+  }
   // Metadata (its own page before 4.2.0) works on the phone, not the copy here.
   const meta = LB.view === 'metadata';
   $('libMeta').hidden = !meta;
@@ -440,7 +452,7 @@ export function initLibrary() {
   }));
   let libT;
   $('libQ').addEventListener('input', e => { clearTimeout(libT); libT = setTimeout(() => { LB.q = e.target.value; LB.sel.clear(); if (app.S) renderLibrary(app.S); }, 180); });
-  $('libTabs').addEventListener('click', e => { const v = e.target.dataset && e.target.dataset.v; if (!v || v === LB.view) return; LB.view = libSub = app.sub = v; history.replaceState(null, '', '#library/' + v); LB.rows = []; LB.sel.clear(); LB.anchor = LB.cursor = null; if (app.S) renderLibrary(app.S); });
+  $('libTabs').addEventListener('click', e => { const t = e.target.closest('[data-v]'), v = t && t.dataset.v; if (!v || v === LB.view) return; LB.view = libSub = app.sub = v; history.replaceState(null, '', '#library/' + v); LB.rows = []; LB.sel.clear(); LB.anchor = LB.cursor = null; if (app.S) renderLibrary(app.S); });
   if ($('libArtwork')) $('libArtwork').addEventListener('click', () => changeAlbumArtwork(LB.album, LB.artist));
   if ($('libClear')) {
     $('libClear').addEventListener('click', () => {
@@ -463,7 +475,7 @@ export function initLibrary() {
   if ($('selPull')) $('selPull').addEventListener('click', () => pullToMac(selPhone()));
   if ($('selDel')) $('selDel').addEventListener('click', () => deleteTracksFromPhone(selPhone()));
   document.addEventListener('keydown', e => {
-    if (document.body.dataset.page !== 'library' || LB.view === 'metadata' || getMenuOpen() || app.qdOpen || hasOpenOverlay()) return;
+    if (document.body.dataset.page !== 'library' || LB.view === 'metadata' || LB.view === 'review' || getMenuOpen() || app.qdOpen || hasOpenOverlay()) return;
     if (e.target.closest && e.target.closest('input,textarea,[contenteditable]')) return;
     if ((e.metaKey || e.ctrlKey) && e.key === 'a') { e.preventDefault(); for (const r of LB.rows) LB.sel.add(r.p); paintSel(); }
     else if (e.key === 'Escape' && LB.sel.size) { LB.sel.clear(); LB.cursor = null; paintSel(); }

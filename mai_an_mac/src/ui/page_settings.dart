@@ -80,7 +80,7 @@ export function renderSettings(s) {
   wasLive = can;
   if (can && !manifest && !loading && !loadError) loadManifest();
   renderMacBlocks(s);
-  renderLibraryFiles(s);
+  renderLibraryFiles(s); // folders and drives (To review is in Library)
   renderMcp(s);
   renderBackup(s);
   if (app.sub !== lastSub) { lastSub = app.sub; pendingSub = app.sub || ''; }
@@ -185,7 +185,7 @@ function draw(force = false) {
         if (!right) head.append(right = el('div', {class: 'right'}));
         right.prepend(badge(DEV_SAYS[b.dataset.device] || 'Phone', 'dev'));
       }
-      parts.push({order: {locations: 10, inbox: 20, sound: 10, pair: 10, general: 10, services: 20, remote: 60, unpair: 90, rawcfg: 90}[b.dataset.block] || 70, node: b});
+      parts.push({order: {locations: 10, sound: 10, pair: 10, general: 10, services: 20, remote: 60, unpair: 90, rawcfg: 90}[b.dataset.block] || 70, node: b});
       rows++;
     }
     parts.sort((a, b) => a.order - b.order);

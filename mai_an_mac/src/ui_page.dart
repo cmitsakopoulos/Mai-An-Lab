@@ -192,7 +192,7 @@ const uiHtml = r'''<!doctype html>
   <!-- ── Library: the phone's catalogue, browsed and acted on ── -->
   <section class="page" data-page="library" hidden>
     <div class="page-head"><div><h1>Library</h1><p id="libSub">Your songs, on the phone and on this Mac.</p></div>
-      <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="recent">Recently played</button><button data-v="metadata">Metadata</button></div></div></div>
+      <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="recent">Recently played</button><button data-v="metadata">Metadata</button><button data-v="review">To review<span class="count" id="tabReview"></span></button></div></div></div>
     <div id="libEmpty"></div>
     <div id="libMain">
       <div class="lib-bar toolbar">
@@ -211,6 +211,9 @@ const uiHtml = r'''<!doctype html>
     <div id="libMeta" hidden>
       <div class="lib-bar toolbar"><span class="small mute grow">Audit artist metadata, fix gaps, and run MusicBrainz, Qobuz or AI lookups on the phone.</span><div class="row" id="metaHeadRight" style="gap:8px"></div></div>
       <div id="metaBody"></div>
+    </div>
+    <div id="libReview" hidden>
+      <div class="card"><div class="head"><div><h2>To review</h2><div class="sub">Matches a scan wasn't sure of, and tags a file says differently from the library. Nothing changes until you choose.</div></div><div class="right" id="inboxRight"></div></div><div id="inboxList"></div></div>
     </div>
     <div class="selbar" id="selbar" aria-live="polite">
       <b id="selN"></b>
@@ -350,8 +353,6 @@ const uiHtml = r'''<!doctype html>
       <div class="card" data-block="locations" data-group="library" data-device="mac" data-keywords="folder folders drive drives disk volume location locations scan master music library files mac write tags fingerprint chromaprint">
         <div class="head"><div><h2>Folders and drives</h2><div class="sub">Where the library's songs are. The same song in several places is one song, with a file in each.</div></div><div class="right"><button class="ghost" id="locAdd">Add a folder or drive…</button></div></div><div id="locList"></div><div id="locFoot"></div>
       </div>
-      <div class="card" data-block="inbox" data-group="library" data-device="mac" data-keywords="review inbox proposals proposal match matches duplicate same song tags disagree conflict">
-        <div class="head"><div><h2>To review</h2><div class="sub">Matches the scan wasn't sure of, and tags a file says differently from the library.</div></div><div class="right" id="inboxRight"></div></div><div id="inboxList"></div>
       </div>
       <div class="card" data-block="backup" data-group="library" data-device="mac" data-keywords="backup back up restore snapshot schedule drive copy database catalogue safety">
         <div class="head"><div><h2>Backup</h2><div class="sub">This Mac's library in one folder, on a drive or anywhere you like, and back again.</div></div><div class="right" id="bkRight"></div></div>
@@ -359,7 +360,7 @@ const uiHtml = r'''<!doctype html>
       </div>
       <div class="card" data-block="mcp" data-group="library" data-device="mac" data-keywords="mcp claude other apps tools ai assistant model context protocol api automation">
         <div class="head"><div><h2>Other apps</h2><div class="sub">Let Claude or another MCP client on this Mac search your library and fix its details.</div></div><div class="right" id="mcpRight"></div></div>
-        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Let other apps use the library</div><div class="x">Only apps on this Mac you connect. Changes to several songs, or to the phone's, wait for you in To review.</div></div><span class="switch"><input type="checkbox" id="mcpOn"><span></span></span></label>
+        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Let other apps use the library</div><div class="x">Only apps on this Mac you connect. Changes to several songs, or to the phone's, wait for you in Library → To review.</div></div><span class="switch"><input type="checkbox" id="mcpOn"><span></span></span></label>
         <div id="mcpBody"></div>
       </div>
       <div class="card" data-block="sound" data-group="playback" data-device="phone" data-keywords="equaliser equalizer eq punch acoustic index dsp preset sound">
