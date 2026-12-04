@@ -57,11 +57,12 @@ Companion UI (demo at `dart run tool/demo.dart 8977`, shots via tool/shot.js):
   CORE_SVCS shared by sidebar + Mac card, U4 "Read from <phone>". Mac 193.
   User asked to skip the timer for stage 2 ("Move to Stage 2 immediately").
 
+- ac12dd8 Stage 3: U3 To review is Library's 4th tab (#library/review),
+  count on tab, phone inbox polled only while shown, inbox DOM rebuilt only
+  on change. Mac 193.
+
 ## Next (in order)
 
-- Stage 3: U3 move "To review" (data-block=inbox, page_library_files.dart
-  drawInbox) from Settings into Library as a tab; renderLibraryFiles is only
-  called from renderSettings today.
 - Stage 4: U1 Home hero vs mini player.
 - Then survey more: Transfers tab, Updates tab, phone Companion & Sync
   screen (lib/settings/sync_hub.dart), remote/usb UX.
