@@ -61,10 +61,24 @@ Companion UI (demo at `dart run tool/demo.dart 8977`, shots via tool/shot.js):
   count on tab, phone inbox polled only while shown, inbox DOM rebuilt only
   on change. Mac 193.
 
+- 1835e0d Stage 4: U1 Home hero drops its prev/play/next (mini player is
+  the one transport; hero keeps a Queue button). Removed GLYPH/glyph, the
+  `.np-ctl .ib` CSS. Mac 193.
+
+More findings (survey after stage 4):
+- U6 Companion self-update ("Companion X is out" on Home →
+  #settings/selfupdate) is missing from Devices → Updates, which only
+  covers the phone app + engine. The Mac card's Companion stat goes to
+  settings/mac, not to the update.
+- U7 Transfers tab shows a "Next check" badge even while the phone is Live
+  (pokes make the poll moot).
+
 ## Next (in order)
 
-- Stage 4: U1 Home hero vs mini player.
-- Then survey more: Transfers tab, Updates tab, phone Companion & Sync
-  screen (lib/settings/sync_hub.dart), remote/usb UX.
+- Stage 5: U6 Devices → Updates shows the Companion self-update (row/card
+  linking to #settings/selfupdate or acting inline); Mac card's Companion
+  stat goes there when an update exists. U7 hide "Next check" while Live.
+- Then survey phone Companion & Sync screen (lib/settings/sync_hub.dart,
+  985 lines), remote/usb UX. F3, O1 if worthwhile.
 
 ## Notes for the morning
