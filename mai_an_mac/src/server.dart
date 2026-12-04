@@ -1139,14 +1139,17 @@ class CompanionServer {
   String _deviceOf(HttpRequest req) =>
       _unquote(req.headers.value('x-device-name') ?? 'Phone');
 
+  /// One entry per phone, by its name: the same phone over Wi-Fi, the cable
+  /// and the remote link was three entries (each without the others'
+  /// versions); its address now follows the path it last used.
   void _seen(String name, String? ip, [HttpRequest? req]) {
-    final key = '${ip ?? ''}|$name';
-    var c = clients[key];
+    var c = clients[name];
     if (c == null) {
-      c = clients[key] = ClientInfo(name, ip ?? '');
+      c = clients[name] = ClientInfo(name, ip ?? '');
       _note('Phone connected: $name (${ip ?? '?'})');
     } else {
       c.lastSeen = DateTime.now();
+      c.ip = ip ?? c.ip;
     }
     if (req != null) c.link = _linkOf(req);
     final v = req?.headers.value('x-app-version');

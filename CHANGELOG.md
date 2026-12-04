@@ -81,6 +81,9 @@ engine, which ship together under one version. The format follows
 - Stay reachable's "Turn off after" and battery limits show only once it
   can be turned on (after pairing by QR code), not under a switch that
   can't move.
+- The Mac keeps one record per phone. The same phone over Wi-Fi, the
+  cable and the remote link made three, each knowing only what that path
+  had told it; the record now follows the path the phone last used.
 
 ### Fixed
 

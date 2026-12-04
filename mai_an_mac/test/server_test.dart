@@ -188,6 +188,37 @@ void main() {
       expect((await srv.snapshot())['clients'], isNotEmpty);
     });
 
+    test(
+      'one phone over two paths is one client, at its last address',
+      () async {
+        final token = await pair();
+        const name = {'x-device-name': 'Pixel%208'};
+        await call('GET', '/api/v1/ping', token: token, headers: name);
+        // A second path: this Mac's own LAN address stands in for Wi-Fi.
+        final lan = [
+          for (final i in await NetworkInterface.list(
+            type: InternetAddressType.IPv4,
+          ))
+            for (final a in i.addresses)
+              if (!a.isLoopback) a.address,
+        ];
+        if (lan.isEmpty) return markTestSkipped('no LAN address');
+        await call(
+          'GET',
+          '/api/v1/ping',
+          token: token,
+          headers: name,
+          baseUrl: 'http://${lan.first}:${srv.port}',
+        );
+        final phones = [
+          for (final c in srv.clients.values)
+            if (c.name == 'Pixel 8') c,
+        ];
+        expect(phones, hasLength(1));
+        expect(phones.single.ip, lan.first);
+      },
+    );
+
     test('wrong PIN is 403, and five of them rotate the PIN', () async {
       for (var i = 0; i < 4; i++) {
         final r = await call('POST', '/api/v1/pair', json: {'pin': '0000'});
