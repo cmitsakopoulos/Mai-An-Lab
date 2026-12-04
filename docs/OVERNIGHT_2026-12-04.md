@@ -116,10 +116,44 @@ Remote/USB survey (phone sync_hub.dart):
 - Mac's Stay reachable row is "Phone only" with a disabled switch: Android
   needs the FGS started from the phone (foreground); leave, mention in notes.
 
+- 2ead7f7 Stage 8: R1 "Off · turn on Companion Sync to reach your Mac";
+  R3 Stay reachable timer/battery pickers only when can || r.on.
+- 209748b Stage 9: F3 `clients` keyed by device name, ip follows the last
+  path. server_test +1 (ping over loopback then the LAN address). Mac 194.
+
 ## Next (in order)
 
-- Stage 8: R1 + R3 (phone), with sync_hub_test updates.
-- Then F3 (Mac clients map per device) if cheap; then write "Notes for the
-  morning".
+- Nothing queued. Candidates if the user wants more: O1 (persistent
+  HttpClient on the phone), Mac Stay reachable stays phone-only.
 
 ## Notes for the morning
+
+Branch `overnight/link-polish`, cut from 0316add (`updates/github`, 4.3
+work). Not pushed, no version bump; every user-visible change is under
+[Unreleased] in CHANGELOG.md. Tests at the end: phone 1262 (+2), Mac 194
+(+2), all green. The deletion of docs/HOME_SERVER_PLAN.md in the working
+tree is yours and is left uncommitted.
+
+What to look at, by commit (the log commits only touch this file):
+
+| Commit | What | Check on |
+|---|---|---|
+| a446d0d | Transfer dialog closes when the link drops, tracks offered again; phone link backoff resets only after the Mac's hello; Mac fails RPCs of a replaced socket at once | Pixel: pull the cable with a "Download?" dialog open |
+| f4c119c | Devices cards: link rows gone, the figures are the links; "N off" = the 4 core services; Settings says "Read from <phone>" | Companion → Devices |
+| ac12dd8 | To review is Library's 4th tab (#library/review, ⌘K "To review") with a count; phone inbox fetched only while open | Companion → Library |
+| 1835e0d | Home's Now playing card drops its own prev/play/next; the mini player is the one transport | Companion → Home |
+| 87fadd5 | Devices → Updates says when a new Companion is out; Mac card shows "v4.2.0 → 4.3.0"; live pending tracks say "Offered on the phone" | Companion → Devices |
+| a6ef25f | Phone Sync screen: waiting count kept by the sync manager (no fetch on every change); Check Pending row folded into Download from Mac; Mac hints use the phone's button names | Pixel: Settings → Companion & Sync |
+| d7fb8bd | Settings deep links (#settings/sync etc.) wait for the phone's rows before scrolling; they landed on Library & Files | Companion: offline phone's Connect button |
+| 2ead7f7 | Phone: "Off · turn on…" status; Stay reachable limits hidden until it can run | Pixel |
+| 209748b | Mac: one client record per phone across Wi-Fi/USB/remote | Companion sidebar after switching paths |
+
+Judgement calls you may want to undo:
+- Home hero without transport buttons (1835e0d): the mini player is always
+  on screen, so nothing is lost, but it is a visible change.
+- Phone Sync headers stay Title Case (house style), though Mac text and
+  newer phone rows are sentence case.
+- Stay reachable stays phone-only on the Mac (Android starts the
+  foreground service only from the phone's foreground).
+- F3 merges two phones that report the same device name.
+
