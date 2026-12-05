@@ -50,6 +50,14 @@ engine, which ship together under one version. The format follows
   file joins the song it already was, so nothing is added twice and nothing
   is analysed again. Deleting a file from the phone leaves the song in the
   catalogue as a grey row.
+- **4.5: the Mac downloads songs from the phone, into "Downloads go here".**
+  A song only the phone has can be downloaded to the Mac from the Library
+  (one song, a selection or an album; the ones the Mac already has are left
+  out). Files land in the folder marked **Downloads go here** in Library →
+  Files: your first folder unless you pick another there (with none, a
+  `MaiAn` folder in Music). That folder is part of the library, so the file
+  is scanned and joins the song it already was, whatever its tags say. It is
+  kept exactly as the phone sent it.
 
 ## [4.3.0] - 2026-12-05
 

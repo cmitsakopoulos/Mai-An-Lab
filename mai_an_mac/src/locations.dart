@@ -52,12 +52,19 @@ class MacLocations {
   final scans = <int, Map<String, Object?>>{};
   final _cancel = <int, File>{};
 
+  /// Files this Mac asked for and has just received, by location id: the
+  /// next scan of the location joins each to its song with no matching
+  /// (relative path → song uid). See [fileLanded].
+  final _hints = <int, Map<String, String>>{};
+  final _again = <int>{};
+  final _later = <int, Timer>{};
+
   String get _dbPath => '${_home.root.path}/catalogue.db';
 
   /// Every location with its counts; the Mac's own ones say whether their
   /// folder is there now, whether their files take the songs' tags, and
   /// how many are waiting for that.
-  Map<String, Object?> list() {
+  Map<String, Object?> list({String? downloads}) {
     final db = _cat.db;
     final counts = {
       for (final r in db.select(
@@ -98,6 +105,7 @@ class MacLocations {
             'name': l['name'],
             'root': l['root'],
             'master': l['is_master'] == 1,
+            'downloads': l['kind'] != 'phone' && l['root'] == downloads,
             'online': l['kind'] == 'phone'
                 ? l['online'] == 1
                 : l['root'] != null && Directory('${l['root']}').existsSync(),
@@ -119,7 +127,9 @@ class MacLocations {
   /// Its files take the songs' tags only with [writeTags]: someone's music
   /// folder is never rewritten without them saying so (**[added
   /// overnight]**, 2.7).
-  int add(String path, {bool writeTags = false}) {
+  ///
+  /// With [scanNow] false the caller scans it when it's ready ([scanSoon]).
+  int add(String path, {bool writeTags = false, bool scanNow = true}) {
     var root = Directory(path).absolute.path;
     if (root.length > 1 && root.endsWith('/')) {
       root = root.substring(0, root.length - 1);
@@ -148,8 +158,19 @@ class MacLocations {
       volume: drive ? volumeUuid(root) : null,
       writeTags: writeTags,
     );
-    unawaited(scan(id));
+    if (scanNow) unawaited(scan(id));
     return id;
+  }
+
+  /// Songs from the phone are saved in location [id]'s folder from now on
+  /// ("Downloads go here"). Returns the folder.
+  String downloadsTo(int id) {
+    final l = _location(id);
+    final root = l['root'] as String?;
+    if (l['kind'] == 'phone' || root == null) {
+      throw ArgumentError('Pick a folder of this Mac');
+    }
+    return root;
   }
 
   /// Whether location [id]'s files take their songs' tags. Turning it on
@@ -165,6 +186,77 @@ class MacLocations {
   }
 
   Timer? _soon;
+
+  /// The server is stopping: no scan or rewrite is started after this.
+  void stop() {
+    _soon?.cancel();
+    for (final t in _later.values) {
+      t.cancel();
+    }
+    _later.clear();
+  }
+
+  /// Where a download lands when the person hasn't chosen (4.5): the first
+  /// folder of this Mac (not a drive, which may be unplugged), or null when
+  /// there is none.
+  String? firstFolderRoot() {
+    for (final l in _cat.locations()) {
+      final r = l['root'] as String?;
+      if (l['kind'] == 'folder' && r != null) return r;
+    }
+    return null;
+  }
+
+  /// The folder of this Mac that holds [path], and the path inside it; null
+  /// when no folder of the library does.
+  ({int id, String rel})? placeOf(String path) {
+    for (final l in _cat.locations()) {
+      final r = l['root'] as String?;
+      if (r == null || l['kind'] == 'phone') continue;
+      final base = r.endsWith('/') ? r : '$r/';
+      if (path.startsWith(base)) {
+        return (id: l['id'] as int, rel: path.substring(base.length));
+      }
+    }
+    return null;
+  }
+
+  /// Makes [dir] part of the library when no folder of it already holds it,
+  /// so what lands there is scanned. A new one isn't scanned yet: the file
+  /// about to land there says which song it is first ([fileLanded]).
+  void ensureFolder(String dir) {
+    if (placeOf('$dir/.') != null) return;
+    try {
+      add(dir, scanNow: false);
+    } on ArgumentError {
+      // Overlaps another folder or is not there: nothing to add.
+    }
+  }
+
+  /// A file landed at [path] (sent by the phone): its folder is scanned in a
+  /// moment (a batch of files makes one scan). With [songUid], this Mac
+  /// asked for that song: the scan attaches the file to it, whatever its
+  /// tags say. Outside the library's folders nothing is done.
+  void fileLanded(String path, {String? songUid}) {
+    final at = placeOf(path);
+    if (at == null) return;
+    if (songUid != null) (_hints[at.id] ??= {})[at.rel] = songUid;
+    scanSoon(at.id);
+  }
+
+  /// Scans location [id] in a moment; one running already runs once more
+  /// when it ends.
+  void scanSoon(int id, {Duration after = const Duration(seconds: 1)}) {
+    _later[id]?.cancel();
+    _later[id] = Timer(after, () {
+      _later.remove(id);
+      if (scanning(id)) {
+        _again.add(id);
+      } else {
+        unawaited(scan(id));
+      }
+    });
+  }
 
   /// Songs changed (the phone edited some): in a few seconds, each Mac
   /// location that takes tags and has stale files is rescanned and
@@ -195,6 +287,8 @@ class MacLocations {
       throw ArgumentError('The phone is removed by unpairing it');
     }
     cancel(id);
+    _later.remove(id)?.cancel();
+    _hints.remove(id);
     final db = _cat.db;
     db.execute('BEGIN');
     try {
@@ -251,6 +345,7 @@ class MacLocations {
     if (scanning(id)) return null;
     final flag = File('${_home.tmp.path}/scan-cancel-$id');
     if (flag.existsSync()) flag.deleteSync();
+    final hints = _hints.remove(id) ?? const <String, String>{};
     _cancel[id] = flag;
     final state = scans[id] = {'state': 'scanning', 'done': 0, 'total': 0};
     _bump();
@@ -281,6 +376,7 @@ class MacLocations {
         fpcalc,
         flag.path,
         port.sendPort,
+        hints,
       ], onExit: port.sendPort);
       final m = await finished.future;
       if (m['error'] != null) throw StateError('${m['error']}');
@@ -296,6 +392,10 @@ class MacLocations {
     } catch (e) {
       state['state'] = 'failed';
       state['error'] = '$e';
+      // The hints were not used: keep them for the next scan.
+      for (final h in hints.entries) {
+        (_hints[id] ??= {}).putIfAbsent(h.key, () => h.value);
+      }
       return null;
     } finally {
       port.close();
@@ -303,6 +403,7 @@ class MacLocations {
       _cancel.remove(id);
       state['at'] = DateTime.now().millisecondsSinceEpoch;
       _bump();
+      if (_again.remove(id)) scanSoon(id, after: Duration.zero);
     }
   }
 
@@ -405,6 +506,7 @@ void _scanEntry(List<Object?> a) {
         a[1] as int,
         fingerprint: fp == null ? null : fpcalcFingerprinter(fp),
         cancelled: () => n++ % 20 == 0 && flag.existsSync(),
+        songHints: (a[5] as Map).cast<String, String>(),
         onProgress: (done, total, _) {
           if (done % 25 == 0 || done == total) send.send([done, total]);
         },

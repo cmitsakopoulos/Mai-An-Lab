@@ -63,7 +63,10 @@ const kAudioExtensions = {
 /// and files are skipped.
 ///
 /// Writes go in batches of [batch] files, each one transaction, so a
-/// large first scan doesn't hold one transaction for minutes. [cancelled]
+/// large first scan doesn't hold one transaction for minutes. [songHints]
+/// names the song of files this device knows it asked for (relative path →
+/// song uid): a file with no `MAIAN_SONG` tag of its own joins that song
+/// with no matching, the same as a tagged one. [cancelled]
 /// is checked between files: a cancelled scan keeps what it wrote and
 /// removes nothing. Must not be called inside a transaction.
 LocationScanResult scanLocation(
@@ -73,6 +76,7 @@ LocationScanResult scanLocation(
   ScanProgress? onProgress,
   bool Function()? cancelled,
   int batch = 100,
+  Map<String, String> songHints = const {},
 }) {
   final db = cat.db;
   final out = LocationScanResult();
@@ -212,7 +216,7 @@ LocationScanResult scanLocation(
         duration: facts.duration,
         fingerprint: fingerprint?.call(f.path),
       ),
-      songUidOf(tag),
+      songUidOf(tag) ?? songHints[rel],
     ));
     if (ready.length >= batch) flush();
   }

@@ -2217,6 +2217,9 @@ class CompanionSyncManager extends ChangeNotifier {
             'artist': _firstNonEmpty([t['artist_name'], t['artist']], ''),
             'album': _firstNonEmpty([t['album'], t['album_title']], ''),
             'dsp_features': await _storedFeatures(path),
+            // Where the file is on this phone: the Mac knows the song by it
+            // (it asked for the song), so the file joins that song.
+            'phone_path': path,
             'remaining': _sendQueue.length,
           };
           try {

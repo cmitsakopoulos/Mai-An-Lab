@@ -168,6 +168,40 @@ void main() {
       expect(db.select('SELECT COUNT(*) c FROM songs').first['c'], 2);
     });
 
+    test('a scan joins a file to the song it was told it is, with no tag', () {
+      final phone = cat.ensureLocation(
+        uid: 'pixel',
+        kind: 'phone',
+        name: 'Pixel',
+      );
+      final first = cat.addFile(
+        phone,
+        '/storage/Music/a.flac',
+        tags: {'title': 'Named on the phone', 'artist': 'Someone else'},
+        facts: const FileFacts(duration: 0.4),
+      );
+      // The file's own tags say another song, and it carries no song tag.
+      File('test/fixtures/tagged.flac').copySync('${tmp.path}/got.flac');
+      final uid =
+          db.select('SELECT uid FROM songs WHERE id = ?', [
+                first.songId,
+              ]).first['uid']
+              as String;
+
+      final r = scanLocation(cat, loc, songHints: {'got.flac': uid});
+      // Joined with no matching; the file's differing tags wait as proposals.
+      expect(r.outcomes['proposed'], 1);
+      expect(r.outcomes['new-song'], isNull);
+      expect(db.select('SELECT COUNT(*) c FROM songs').first['c'], 1);
+      expect(
+        db.select(
+          'SELECT COUNT(*) c FROM files WHERE song_id = ? AND location_id = ?',
+          [first.songId, loc],
+        ).first['c'],
+        1,
+      );
+    });
+
     test('a tag copied onto a recording of another length is not trusted', () {
       final first = cat.addFile(
         loc,

@@ -286,7 +286,7 @@ function drawSelbar() {
   if ($('selPull')) {
     const canPull = rpcCan(app.S, 'library.send_to_mac');
     $('selPull').disabled = !canPull;
-    $('selPull').title = canPull ? 'Copy selected tracks from phone to this Mac' : 'Connect the phone (live link) to pull tracks';
+    $('selPull').title = canPull ? 'Download the selected songs this Mac does not have from the phone' : 'Connect the phone (live link) to download songs';
   }
   if ($('selDel')) {
     const canDel = rpcCan(app.S, 'library.delete_tracks');
@@ -295,17 +295,28 @@ function drawSelbar() {
   }
 }
 
+/// Whether this Mac holds a file of the song in [row] (a copy in one of its
+/// folders or drives, not only the phone's).
+const macHas = row => (row.w || []).some(c => c.k !== 'phone') || String(row.p || '').startsWith('song:');
+
+/// The paths among [paths] whose song this Mac has no file of: what a
+/// download would add.
+const missingHere = paths => paths.filter(p => {
+  const r = LB.rows.find(x => x.p === p);
+  return !(r && macHas(r));
+});
+
 async function pullToMac(paths, label) {
   if (!paths || !paths.length) return;
   if (!rpcCan(app.S, 'library.send_to_mac')) {
-    toast('Connect the phone (live link) to pull tracks to this Mac', {tone: 'bad'});
+    toast('Connect the phone (live link) to download songs to this Mac', {tone: 'bad'});
     return;
   }
   try {
     const res = await rpcCall('library.send_to_mac', {paths}, {timeoutMs: 20000});
-    toast('Pulling ' + (label || nTracks(res.queued || paths.length)) + ' to this Mac — see Transfers', {tone: 'ok'});
+    toast('Downloading ' + (label || nTracks(res.queued || paths.length)) + ' to this Mac, from the phone — see Transfers', {tone: 'ok'});
   } catch (e) {
-    toast(e.message || 'Could not pull tracks to Mac', {tone: 'bad'});
+    toast(e.message || 'Could not download the songs from the phone', {tone: 'bad'});
   }
 }
 
@@ -313,8 +324,10 @@ async function pullAlbumToMac(album, artist) {
   if (!album) return;
   const qs = new URLSearchParams({album, artist: artist || '', limit: '200'});
   const d = await get('/api/library/tracks?' + qs).catch(() => null);
-  const paths = (d && d.rows ? d.rows : []).map(r => r.p).filter(Boolean);
-  if (!paths.length) { toast('No tracks found for that album', {tone: 'bad'}); return; }
+  const rows = (d && d.rows ? d.rows : []).filter(r => r.p);
+  if (!rows.length) { toast('No tracks found for that album', {tone: 'bad'}); return; }
+  const paths = rows.filter(r => !macHas(r)).map(r => r.p);
+  if (!paths.length) { toast('This Mac already has every song of “' + album + '”', {tone: 'ok'}); return; }
   await pullToMac(paths, 'album “' + album + '” (' + nTracks(paths.length) + ')');
 }
 
@@ -388,6 +401,7 @@ function rowMenu(b, i) {
   // Songs only this Mac holds: what needs the phone's file is off.
   const onPhone = many ? paths.filter(p => !p.startsWith('song:')) : t.mac ? [] : paths;
   const off = onPhone.length ? null : 'Only on this Mac';
+  const needHere = missingHere(onPhone);
   return [
     many ? {label: 'Play the selection', icon: 'play', disabled: !app.canDo('play_paths'), run: () => app.playPaths(paths, 0, what)} : app.playFromItem(null, i),
     ...app.queueItems(paths, null),
@@ -396,8 +410,8 @@ function rowMenu(b, i) {
     {label: 'New playlist from ' + (many ? 'these' : 'this') + '…', icon: 'plus', disabled: !!off, title: off, run: () => app.newPlaylistPop(b, onPhone)},
     {label: many ? 'Edit tags for ' + nTracks(onPhone.length) + '…' : 'Edit tags…', icon: 'file', disabled: !!off || !rpcCan(app.S, 'meta.apply'), title: off, run: () => app.openTrackTagEditor(onPhone)},
     !many && t.al && !t.mac ? {label: 'Change album artwork…', icon: 'disc', disabled: !rpcCan(app.S, 'meta.apply'), run: () => changeAlbumArtwork(t.al, '', t.p)} : null,
-    {label: many ? 'Pull ' + nTracks(onPhone.length) + ' to Mac' : 'Pull track to Mac', icon: 'down', disabled: !!off || !rpcCan(app.S, 'library.send_to_mac'), title: off, run: () => pullToMac(onPhone, what)},
-    !many && t.al && !t.mac ? {label: 'Pull album “' + t.al + '” to Mac', icon: 'folder', disabled: !rpcCan(app.S, 'library.send_to_mac'), run: () => pullAlbumToMac(t.al, t.a)} : null,
+    needHere.length ? {label: many ? 'Download ' + nTracks(needHere.length) + ' to this Mac' : 'Download to this Mac', icon: 'down', disabled: !rpcCan(app.S, 'library.send_to_mac'), title: 'Copy it from the phone; this Mac does not have a file of it', run: () => pullToMac(needHere, what)} : null,
+    !many && t.al && !t.mac ? {label: 'Download the album “' + t.al + '” to this Mac', icon: 'folder', disabled: !rpcCan(app.S, 'library.send_to_mac'), run: () => pullAlbumToMac(t.al, t.a)} : null,
     many ? null : {label: 'Redownload in Search…', icon: 'search', disabled: !rpcCan(app.S, 'search.online'), run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '), 'qobuz')},
     many || t.mac ? null : {label: 'Start Radio from this track', icon: 'spark', disabled: !rpcCan(app.S, 'player.start_radio'), run: () => app.startRadio(t.p, t.t || 'track')},
     many || t.mac ? null : {label: 'Seed walk playlist from this…', icon: 'spark', run: () => app.smartPop(b, t)},
@@ -472,7 +486,7 @@ export function initLibrary() {
   $('selLast').addEventListener('click', () => app.enqueue('queue_last', selPaths()));
   popper($('selPl'), b => app.addToPlaylist(b, selPhone()));
   if ($('selTags')) $('selTags').addEventListener('click', () => app.openTrackTagEditor(selPhone()));
-  if ($('selPull')) $('selPull').addEventListener('click', () => pullToMac(selPhone()));
+  if ($('selPull')) $('selPull').addEventListener('click', () => pullToMac(missingHere(selPhone())));
   if ($('selDel')) $('selDel').addEventListener('click', () => deleteTracksFromPhone(selPhone()));
   document.addEventListener('keydown', e => {
     if (document.body.dataset.page !== 'library' || LB.view === 'metadata' || LB.view === 'review' || getMenuOpen() || app.qdOpen || hasOpenOverlay()) return;

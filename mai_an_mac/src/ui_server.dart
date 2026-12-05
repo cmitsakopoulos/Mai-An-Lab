@@ -221,7 +221,7 @@ class UiServer {
               req,
               200,
               'application/json',
-              jsonEncode(server.locations.list()),
+              jsonEncode(server.locations.list(downloads: server.receiveDir)),
             );
           case '/api/catalogue/reviews':
             return _send(
@@ -513,7 +513,12 @@ class UiServer {
         final b = await _body(req);
         // Off (the default): nothing is asked of the phone.
         if (!server.settings.artistPictures) {
-          return _send(req, 200, 'application/json', '{"covers":{},"off":true}');
+          return _send(
+            req,
+            200,
+            'application/json',
+            '{"covers":{},"off":true}',
+          );
         }
         final raw = b['names'];
         if (raw is! List) return _bad(req, 'Missing names');
@@ -774,6 +779,18 @@ class UiServer {
             default:
               server.locations.remove(id);
           }
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}');
+        }
+        return _ok(req);
+      case '/api/locations/downloads':
+        final b = await _body(req);
+        final id = b['id'];
+        if (id is! int) return _bad(req, 'Missing id');
+        try {
+          final root = server.locations.downloadsTo(id);
+          server.settings.set('receive_dir', root);
+          server.note('Songs from the phone now go to $root');
         } on ArgumentError catch (e) {
           return _bad(req, '${e.message}');
         }

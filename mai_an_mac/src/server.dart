@@ -717,7 +717,25 @@ class CompanionServer {
     if (!changes.isClosed) changes.add(null);
   }
 
-  String get receiveDir => settings.receiveDir ?? home.defaultReceiveDir;
+  /// Where tracks from the phone land (4.5): the folder marked "Downloads
+  /// go here" (the receive-folder setting), else the first folder of this
+  /// Mac, else `~/Music/MaiAn`. It is part of the library, so what lands
+  /// there is scanned and joins its song.
+  String get receiveDir =>
+      settings.receiveDir ??
+      locations.firstFolderRoot() ??
+      home.defaultReceiveDir;
+
+  /// The song of the phone's file at [phonePath], or null.
+  String? _songOfPhonePath(String phonePath) {
+    final r = home.catalogue.db.select(
+      'SELECT s.uid FROM files f JOIN songs s ON s.id = f.song_id '
+      "JOIN locations l ON l.id = f.location_id WHERE l.kind = 'phone' "
+      'AND f.path = ? LIMIT 1',
+      [phonePath],
+    );
+    return r.isEmpty ? null : r.first['uid'] as String;
+  }
 
   // This Mac's own card on the Devices page: free space where received
   // tracks land, read at most once a minute.
@@ -855,6 +873,7 @@ class CompanionServer {
     _tick?.cancel();
     _unwatch?.cancel();
     updates.stop();
+    locations.stop();
     builder.dispose();
     await _unlisten();
     _sleepHolders = 0;
@@ -1753,6 +1772,7 @@ class CompanionServer {
             await p.body.drain<void>();
             continue;
           }
+          locations.ensureFolder(receiveDir);
           part = File('$dir/.maian_${pid}_${_seq++}.part');
           final live = incoming = {
             'name': name,
@@ -1804,6 +1824,15 @@ class CompanionServer {
       }
       final dsp = meta['dsp_features'];
       if (dsp is Map<String, Object?> && !duplicate) cache.put(dest, dsp);
+      // A song this Mac asked the phone for joins that song when the folder
+      // is scanned, with no matching; any other file joins as it does now.
+      final asked =
+          meta['song_uid'] as String? ??
+          switch (meta['phone_path']) {
+            final String p when p.isNotEmpty => _songOfPhonePath(p),
+            _ => null,
+          };
+      locations.fileLanded(dest, songUid: asked);
       final sender = _deviceOf(req);
       _seen(sender, remote, req);
       if (!duplicate) {

@@ -497,6 +497,61 @@ void main() {
       },
     );
 
+    test(
+      'a song the Mac asked the phone for joins that song, whatever its tags',
+      () async {
+        final token = await pair();
+        final cat = srv.home.catalogue;
+        // A song only the phone holds, named nothing like the file's tags.
+        final r0 = cat.addFile(
+          cat.ensureLocation(uid: 'pixel', kind: 'phone', name: 'Pixel'),
+          '/storage/Music/hb.flac',
+          tags: {'title': 'Phone name', 'artist': 'Phone artist'},
+          facts: const FileFacts(codec: 'FLAC', duration: 0.4),
+        );
+        final uid = cat.song(r0.songId)!['uid'] as String;
+        final bytes = File(
+          '../mai_an_core/test/fixtures/tagged.flac',
+        ).readAsBytesSync();
+
+        final r = await push(
+          'hb.flac',
+          {'phone_path': '/storage/Music/hb.flac', 'remaining': 0},
+          bytes,
+          token,
+        );
+        expect(r.status, 200, reason: r.text);
+        final dest = r.json['path']! as String;
+        expect(File(dest).readAsBytesSync(), bytes); // as it came
+
+        // The folder it landed in is part of the library, and its scan
+        // attaches the file to the song the Mac asked for.
+        Future<int> held() async =>
+            cat.db.select(
+                  'SELECT COUNT(*) AS n FROM files f JOIN locations l ON '
+                  "l.id = f.location_id WHERE f.song_id = ? AND l.kind <> 'phone'",
+                  [r0.songId],
+                ).first['n']!
+                as int;
+        final sw = Stopwatch()..start();
+        while (await held() == 0) {
+          if (sw.elapsed > const Duration(seconds: 20)) {
+            fail('the received file never joined its song');
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        expect(cat.db.select('SELECT COUNT(*) AS n FROM songs').first['n'], 1);
+        expect(cat.song(r0.songId)!['uid'], uid);
+        expect(
+          [
+            for (final l in cat.locations())
+              if (l['kind'] != 'phone') l['root'],
+          ],
+          ['${tmp.path}/recv'],
+        );
+      },
+    );
+
     test('refuses non-audio, and cannot climb out of the folder', () async {
       final token = await pair();
       var r = await push('evil.sh', {}, [1, 2, 3], token);

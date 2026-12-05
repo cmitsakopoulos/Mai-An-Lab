@@ -22,6 +22,9 @@ class FakeMac {
   List<Map<String, Object?>> pending = [];
   final acked = <String>[];
   final pushed = <String>[];
+
+  /// What each upload said about its file (path → meta).
+  final pushedMeta = <String, Map<String, Object?>>{};
   final pushErrors = <String, Object>{};
   final duplicates = <String>{};
   int pings = 0;
@@ -175,6 +178,7 @@ class FakeCompanionClient extends CompanionClient {
     _reach();
     if (mac.pushErrors[path] case final e?) throw e;
     mac.pushed.add('$path|${meta['remaining']}|${meta['dsp_features']}');
+    mac.pushedMeta[path] = meta;
     return {'status': 'ok', 'duplicate': mac.duplicates.contains(path)};
   }
 }

@@ -99,6 +99,9 @@ function row(l) {
   const end = [];
   if (l.master) end.push(badge('Master', 'acc'));
   if (!phone) {
+    end.push(l.downloads ? badge('Downloads go here', 'acc') :
+      btn('Use for downloads', () => act('downloads', l), 'ghost', 'down'));
+    if (!l.downloads) end[end.length - 1].title = 'Save songs you download from the phone in ' + l.name;
     end.push(el('label', {class: 'loc-tags', title: 'Keep these files\' tags in step with the library'},
       el('span', {class: 'lf-label'}, 'Write tags'),
       el('span', {class: 'switch'}, el('input', {type: 'checkbox', checked: l.write_tags, onchange: e => setTags(l, e.target)}), el('span', {}))));

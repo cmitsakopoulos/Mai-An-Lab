@@ -970,6 +970,12 @@ void main() {
           '/m/dup.flac|2|null',
           '/m/analysed.flac|0|{bpm: 120.0}',
         ]);
+        // Each upload says where the file is on this phone, so the Mac knows
+        // which of its songs it is.
+        expect(
+          mac.pushedMeta['/m/analysed.flac']!['phone_path'],
+          '/m/analysed.flac',
+        );
         expect(
           host.snacks.last,
           'Sent 2 tracks to Test Mac · 1 already there · 1 failed',
