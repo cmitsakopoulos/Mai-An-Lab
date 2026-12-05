@@ -15,6 +15,7 @@ import '../sync/sync_manager.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart';
+import 'grey_actions.dart';
 import 'library_controller.dart';
 import 'library_dialogs.dart';
 import 'playlist_actions.dart';
@@ -24,6 +25,7 @@ import 'track_query.dart';
 import 'track_row.dart';
 import '../ui/frost.dart';
 import '../ui/page_header.dart';
+import '../ui/sliding_segmented.dart';
 import '../ui/glass_search_bar.dart';
 import '../ui/toast.dart';
 
@@ -100,6 +102,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     browse: browse,
     player: widget.player,
     haptics: widget.haptics,
+    sync: widget.sync,
   );
 
   @override
@@ -247,6 +250,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     grouped: true,
                   ),
                 ),
+              if (browse.view == LibraryView.tracks && controller.greyCount > 0)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
+                  child: SlidingSegmented<LibraryScope>(
+                    segments: [
+                      for (final s in LibraryScope.values)
+                        Segment(value: s, label: s.label),
+                    ],
+                    selected: controller.scope,
+                    onSelect: controller.setScope,
+                    accent: Theme.of(context).colorScheme.primary,
+                    height: 34,
+                    grouped: true,
+                  ),
+                ),
               if (controller.scanning) _ScanBanner(controller: controller),
             ],
             child: Builder(builder: _body),
@@ -262,10 +280,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final b = browse;
     if (c.state != LoadState.ready) return null;
     if (b.view == LibraryView.tracks) {
-      final filtered = c.visible.length != c.total;
+      final filtered = c.rows.length != c.everything;
       return filtered
-          ? '${c.visible.length} of ${c.total} tracks${c.closestMatch ? ' · closest' : ''}'
-          : '${c.total} track${c.total == 1 ? '' : 's'}';
+          ? '${c.rows.length} of ${c.everything} tracks${c.closestMatch ? ' · closest' : ''}'
+          : '${c.everything} track${c.everything == 1 ? '' : 's'}';
     }
     if (b.loading && b.rows.isEmpty) return null;
     final unit = b.view.label.toLowerCase();
@@ -286,7 +304,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       LoadState.ready => Stack(
         fit: StackFit.expand,
         children: [
-          if (controller.total == 0 && !controller.scanning)
+          if (controller.everything == 0 && !controller.scanning)
             Padding(
               padding: EdgeInsets.only(
                 top: topChromeHeight,
@@ -310,6 +328,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onPlayTrack: _playInContext,
               onTrackMenu: _trackMenu,
               onAlbumMenu: _albumMenu,
+              onArtistMenu: _artistMenu,
+              onGreyTrack: _greySheet,
               onPlayGenre: _playGenre,
               selection: selection,
               playlists: playlists,
@@ -342,6 +362,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ? null
                   : companionTarget(widget.sync!),
               onSend: () => _send(selection.tracks),
+              greyCount: selection.grey.length,
+              onDownload: () {
+                final songs = selection.grey;
+                selection.exit();
+                unawaited(_downloadGrey(songs));
+              },
             ),
           ),
         if (_standalone)
@@ -379,15 +405,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
           // A fixed extent lets Flutter lay out only the visible rows and
           // jump-scroll without measuring the rest.
           itemExtent: TrackRow.height,
-          itemCount: controller.visible.length,
+          itemCount: controller.rows.length,
           itemBuilder: (context, i) {
-            final t = controller.visible[i];
+            final t = controller.rows[i];
             return TrackRow(
               track: t,
-              playing: t.path == playing,
-              selected: picking ? selection.contains(t.path) : null,
-              onTap: picking ? () => selection.toggle(t) : () => _play(t),
-              onLongPress: () => _trackMenu(t),
+              playing: t.onPhone && t.path == playing,
+              selected: picking
+                  ? selection.contains(SelectionController.keyOf(t))
+                  : null,
+              onTap: picking
+                  ? () => selection.toggle(t)
+                  : t.onPhone
+                  ? () => _play(t)
+                  : () => _greySheet(t),
+              onLongPress: t.onPhone
+                  ? () => _trackMenu(t)
+                  : () => _greySheet(t),
             );
           },
         );
@@ -454,6 +488,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final player = widget.player.value;
     final sync = widget.sync;
     final target = sync == null ? null : companionTarget(sync);
+    final grey = controller.greyOfAlbum(a.id);
     showFrostedSheet<void>(
       context: context,
       backgroundColor: Tokens.surface,
@@ -473,7 +508,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
               subtitle: Text(
-                '${a.displayArtist}  ·  ${a.trackCount ?? '?'} tracks',
+                '${a.displayArtist}  ·  ${(a.trackCount ?? 0) + grey.length} tracks'
+                '${grey.isEmpty ? '' : '  ·  ${grey.length} not on this phone'}',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: Tokens.dim, fontSize: 12),
@@ -487,11 +523,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onTap: () async {
                 Navigator.pop(sheet);
                 final tracks = await browse.albumTracks(a);
+                if (grey.isNotEmpty) {
+                  _snack('${grey.length} not on this phone, skipped.');
+                }
                 if (tracks.isNotEmpty) {
                   await player!.playTrack(tracks.first, context: tracks);
                 }
               },
             ),
+            if (grey.any((t) => t.canGet))
+              ListTile(
+                leading: const Icon(Icons.download_rounded),
+                title: Text(
+                  'Download ${downloadLabel([for (final t in grey)
+                    if (t.canGet) t])}',
+                ),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  unawaited(_downloadGrey(grey));
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.playlist_add_rounded),
               title: const Text('Add Album to Queue'),
@@ -525,6 +576,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
     );
   }
+
+  /// An artist with songs this phone lacks: Download them.
+  void _artistMenu(ArtistRow a) {
+    widget.haptics.trigger('long_press');
+    final grey = controller.greyOfArtist(a.id);
+    showGreyGroupSheet(
+      context,
+      title: a.displayName,
+      songs: grey,
+      download: () => _downloadGrey(grey),
+    );
+  }
+
+  /// A song this phone lacks: where it is, what it costs, Download.
+  void _greySheet(Track t) {
+    widget.haptics.trigger('long_press');
+    showGreySheet(
+      context,
+      t,
+      download: () => _downloadGrey([t]),
+      select: () => selection.enable(t),
+    );
+  }
+
+  Future<void> _downloadGrey(List<Track> songs) =>
+      downloadGrey(widget.sync, songs, say: _snack);
 
   void _trackMenu(Track t) {
     widget.haptics.trigger('long_press');
@@ -586,7 +663,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (player == null) return;
     final n = player.playBlock(selection.tracks, replace: replace);
     if (n > 0) widget.haptics.trigger('swipe_queue');
+    final skipped = selection.grey.length;
     selection.exit();
+    if (skipped > 0) _snack('$skipped not on this phone, skipped.');
   }
 
   /// The Add to Playlist sheet, for one track (the track menu) or the
@@ -623,6 +702,8 @@ class _SelectionBar extends StatelessWidget {
     required this.onAddToPlaylist,
     required this.canWritePlaylists,
     required this.onSend,
+    required this.greyCount,
+    required this.onDownload,
     this.sendTarget,
   });
 
@@ -632,12 +713,17 @@ class _SelectionBar extends StatelessWidget {
   final VoidCallback onAddToPlaylist;
   final bool canWritePlaylists;
   final VoidCallback onSend;
+
+  /// Songs ticked that this phone has no file of; they can only be
+  /// downloaded.
+  final int greyCount;
+  final VoidCallback onDownload;
   final CompanionTarget? sendTarget;
 
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
-    final some = selection.count > 0;
+    final some = selection.tracks.isNotEmpty;
     final hPad = Tokens.dockPad(context);
     return GlassSurface(
       radius: Tokens.radiusPill,
@@ -685,6 +771,13 @@ class _SelectionBar extends StatelessWidget {
               color: context.success,
               tooltip: target.label,
               onPressed: some ? onSend : null,
+            ),
+          if (greyCount > 0)
+            IconButton(
+              icon: const Icon(Icons.download_rounded),
+              color: accent,
+              tooltip: 'Download $greyCount not on this phone',
+              onPressed: onDownload,
             ),
         ],
       ),

@@ -58,10 +58,17 @@ class TrackRow extends StatelessWidget {
     return (t.artist.isNotEmpty && t.artist != 'Unknown') ? t.artist : '';
   }
 
+  /// A song this phone lacks: its artist and where it is held.
+  static String greySubtitle(Track t) {
+    final artist = t.artist.isNotEmpty && t.artist != 'Unknown' ? t.artist : '';
+    return [if (artist.isNotEmpty) artist, ?t.place].join('  ·  ');
+  }
+
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
-    return Material(
+    final grey = !track.onPhone;
+    final row = Material(
       color: playing ? accent.withValues(alpha: 0.1) : Colors.transparent,
       child: InkWell(
         onTap: onTap,
@@ -98,7 +105,9 @@ class TrackRow extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      subtitle(track, inAlbum: inAlbum),
+                      grey
+                          ? greySubtitle(track)
+                          : subtitle(track, inAlbum: inAlbum),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -111,7 +120,14 @@ class TrackRow extends StatelessWidget {
               ),
               if (trailing case final t?)
                 t
-              else if (track.duration > 0) ...[
+              else if (grey && track.canGet) ...[
+                const SizedBox(width: 12),
+                const Icon(
+                  Icons.cloud_download_outlined,
+                  size: 20,
+                  color: Tokens.dim,
+                ),
+              ] else if (track.duration > 0) ...[
                 const SizedBox(width: 12),
                 Text(
                   track.durationLabel,
@@ -127,5 +143,7 @@ class TrackRow extends StatelessWidget {
         ),
       ),
     );
+    // Not here: the row is there but dimmed, until the file is.
+    return grey ? Opacity(opacity: 0.55, child: row) : row;
   }
 }

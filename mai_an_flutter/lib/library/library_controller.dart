@@ -19,6 +19,17 @@ import 'track_query.dart';
 
 enum LoadState { loading, ready, error }
 
+/// Which songs the Songs tab lists (4.5): the library is the same on every
+/// device, the files are not.
+enum LibraryScope {
+  all('All'),
+  here('On this phone'),
+  away('Not on this phone');
+
+  const LibraryScope(this.label);
+  final String label;
+}
+
 /// State for the Tracks tab. In Flet the view mutated controls and called
 /// `update()`; here the controller owns the state, and widgets rebuild from it
 /// through ListenableBuilder.
@@ -133,8 +144,62 @@ class LibraryController extends ChangeNotifier
   Duration? loadTime;
 
   /// Every track, in the current sort order, with its search key alongside.
+  /// Files at this phone only; the songs it lacks are in [_everything].
   List<(Track, String)> _sorted = const [];
+
+  /// What a play, a queue or a playlist can use: the files here among
+  /// [rows].
   List<Track> visible = const [];
+
+  /// The Songs tab's rows: [visible] and the grey songs, by [scope] and the
+  /// search.
+  List<Track> rows = const [];
+
+  /// Files here and songs without one, in the current sort order.
+  List<(Track, String)> _everything = const [];
+  List<Track> _grey = const [];
+
+  LibraryScope _scope = LibraryScope.all;
+  LibraryScope get scope => _scope;
+
+  /// Songs this phone lacks (grey rows), searched or not.
+  int get greyCount => _grey.length;
+
+  /// Songs in the library, here or not.
+  int get everything => _everything.length;
+
+  /// How many [rows] are grey.
+  int get greyRows => rows.length - visible.length;
+
+  /// The grey songs of an album or an artist, as the Library lists them.
+  List<Track> greyOfAlbum(int albumId) => [
+    for (final t in _grey)
+      if (t.albumId == albumId) t,
+  ];
+  List<Track> greyOfArtist(int artistId) => [
+    for (final t in _grey)
+      if (t.artistId == artistId) t,
+  ];
+
+  /// Albums of an artist that have songs but none here: they are not in the
+  /// artist's own album count, which counts files at this phone.
+  int greyOnlyAlbums(int artistId) {
+    final here = {
+      for (final (t, _) in _sorted)
+        if (t.artistId == artistId && t.albumId != null) t.albumId,
+    };
+    return {
+      for (final t in _grey)
+        if (t.artistId == artistId && t.albumId != null) t.albumId,
+    }.difference(here).length;
+  }
+
+  void setScope(LibraryScope scope) {
+    if (scope == _scope) return;
+    _scope = scope;
+    _filter();
+    notifyListeners();
+  }
 
   LibrarySort _sort;
   LibrarySort get sort => _sort;
@@ -191,7 +256,7 @@ class LibraryController extends ChangeNotifier
     try {
       final repo = _repo = await _open();
       final tracks = await repo.allTracks();
-      _resort(tracks);
+      _resort(tracks, await _greyOf(repo));
       state = LoadState.ready;
       loadTime = sw.elapsed;
       notifyListeners();
@@ -219,7 +284,7 @@ class LibraryController extends ChangeNotifier
   void setSort(LibrarySort sort) {
     if (sort == _sort) return;
     _sort = sort;
-    _resort([for (final (t, _) in _sorted) t]);
+    _resort([for (final (t, _) in _sorted) t], _grey);
     notifyListeners();
   }
 
@@ -230,28 +295,58 @@ class LibraryController extends ChangeNotifier
     notifyListeners();
   }
 
-  void _resort(List<Track> tracks) {
+  /// The songs [repo] has no file of here; an unreadable catalogue just has
+  /// none to show.
+  Future<List<Track>> _greyOf(LibraryRepository repo) async {
+    try {
+      return await repo.greyTracks();
+    } catch (e) {
+      debugPrint('grey songs failed: $e');
+      return const [];
+    }
+  }
+
+  void _resort(List<Track> tracks, List<Track> grey) {
+    _grey = grey;
     _sorted = [for (final t in sortTracks(tracks, _sort)) (t, searchKey(t))];
+    _everything = grey.isEmpty
+        ? _sorted
+        : [
+            for (final t in sortTracks([...tracks, ...grey], _sort))
+              (t, searchKey(t)),
+          ];
     _filter();
   }
 
   void _filter() {
     final words = queryWords(_rawQuery);
     closestMatch = false;
+    final pool = switch (_scope) {
+      LibraryScope.all => _everything,
+      LibraryScope.here => _sorted,
+      LibraryScope.away => [
+        for (final e in _everything)
+          if (!e.$1.onPhone) e,
+      ],
+    };
     if (words.isEmpty) {
-      visible = [for (final (t, _) in _sorted) t];
-      return;
+      rows = [for (final (t, _) in pool) t];
+    } else {
+      rows = [
+        for (final (t, key) in pool)
+          if (words.every(key.contains)) t,
+      ];
+      if (rows.isEmpty) {
+        rows = closestMatches([for (final (t, _) in pool) t], _rawQuery.trim());
+        closestMatch = true;
+      }
     }
-    visible = [
-      for (final (t, key) in _sorted)
-        if (words.every(key.contains)) t,
-    ];
-    if (visible.isEmpty) {
-      visible = closestMatches([
-        for (final (t, _) in _sorted) t,
-      ], _rawQuery.trim());
-      closestMatch = true;
-    }
+    visible = _grey.isEmpty
+        ? rows
+        : [
+            for (final t in rows)
+              if (t.onPhone) t,
+          ];
   }
 
   // ── AutoPlayLibrary ──────────────────────────────────────────────────────
@@ -415,7 +510,7 @@ class LibraryController extends ChangeNotifier
     final repo = _repo;
     if (repo == null) return;
     try {
-      _resort(await repo.allTracks());
+      _resort(await repo.allTracks(), await _greyOf(repo));
       state = LoadState.ready;
     } catch (e) {
       debugPrint('library reload failed: $e');

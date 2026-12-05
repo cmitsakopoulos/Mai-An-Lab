@@ -243,8 +243,12 @@ void main() {
     expect(find.text('Delete Track?'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
     await settle();
+    await settle(); // the delete, then the two reads of the library
     expect(second.existsSync(), isFalse);
-    expect(find.text('Second'), findsNothing);
+    // The song stays in the library (4.5), now with no file anywhere: a
+    // grey row that says so.
+    expect(find.text('Second'), findsOneWidget);
+    expect(find.textContaining('Nowhere'), findsOneWidget);
     expect(find.text('Track deleted permanently.'), findsOneWidget);
 
     browse.dispose();

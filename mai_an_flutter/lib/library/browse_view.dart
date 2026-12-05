@@ -28,6 +28,8 @@ class BrowseList extends StatelessWidget {
     required this.onPlayTrack,
     required this.onTrackMenu,
     required this.onAlbumMenu,
+    required this.onArtistMenu,
+    required this.onGreyTrack,
     required this.onPlayGenre,
     required this.selection,
     required this.playlists,
@@ -44,6 +46,12 @@ class BrowseList extends StatelessWidget {
   final void Function(Track track, List<Track> context) onPlayTrack;
   final void Function(Track track) onTrackMenu;
   final void Function(AlbumRow album) onAlbumMenu;
+
+  /// A long press on an artist that has songs this phone lacks.
+  final void Function(ArtistRow artist) onArtistMenu;
+
+  /// A song this phone lacks, tapped: where it is, Download.
+  final void Function(Track track) onGreyTrack;
   final void Function(GenreRow genre) onPlayGenre;
   final SelectionController selection;
 
@@ -170,12 +178,16 @@ class BrowseList extends StatelessWidget {
         track: t,
         depth: n.depth,
         inAlbum: true,
-        playing: t.path == playing,
-        selected: picking ? selection.contains(t.path) : null,
+        playing: t.onPhone && t.path == playing,
+        selected: picking
+            ? selection.contains(SelectionController.keyOf(t))
+            : null,
         onTap: picking
             ? () => selection.toggle(t)
-            : () => onPlayTrack(t, n.context),
-        onLongPress: () => onTrackMenu(t),
+            : t.onPhone
+            ? () => onPlayTrack(t, n.context)
+            : () => onGreyTrack(t),
+        onLongPress: t.onPhone ? () => onTrackMenu(t) : () => onGreyTrack(t),
       ),
     );
   }
@@ -195,6 +207,11 @@ class BrowseList extends StatelessWidget {
         ArtistNode(:final artist) => _ArtistTile(
           key: ValueKey(n.key),
           artist: artist,
+          grey: controller.library.greyOfArtist(artist.id).length,
+          greyAlbums: controller.library.greyOnlyAlbums(artist.id),
+          onLongPress: controller.library.greyOfArtist(artist.id).isEmpty
+              ? null
+              : () => onArtistMenu(artist),
           depth: n.depth,
           expanded: controller.isExpanded(n),
           onTap: () => controller.toggle(n),
@@ -205,6 +222,7 @@ class BrowseList extends StatelessWidget {
         AlbumNode(:final album) => _AlbumTile(
           key: ValueKey(n.key),
           album: album,
+          grey: controller.library.greyOfAlbum(album.id).length,
           depth: n.depth,
           expanded: controller.isExpanded(n),
           onTap: () => controller.toggle(n),
@@ -315,6 +333,13 @@ class _Tile extends StatelessWidget {
   );
 }
 
+/// "… · 5 not on this phone", or "… · not on this phone" when none of it is.
+String _withGrey(String text, int grey, int here) => grey == 0
+    ? text
+    : here == 0
+    ? '$text  ·  not on this phone'
+    : '$text  ·  $grey not on this phone';
+
 class _GenreTile extends StatelessWidget {
   const _GenreTile({
     super.key,
@@ -377,9 +402,17 @@ class _ArtistTile extends StatelessWidget {
     required this.expanded,
     required this.onTap,
     this.onEdit,
+    this.onLongPress,
+    this.grey = 0,
+    this.greyAlbums = 0,
   });
 
   final ArtistRow artist;
+
+  /// Songs of the artist this phone has no file of, and the albums that are
+  /// only such songs.
+  final int grey, greyAlbums;
+  final VoidCallback? onLongPress;
   final int depth;
   final bool expanded;
   final VoidCallback onTap;
@@ -394,8 +427,12 @@ class _ArtistTile extends StatelessWidget {
       indent: depth * 16.0,
       title: artist.displayName,
       titleLines: 3,
-      subtitle:
-          '${artist.albumCount ?? 0} albums  ·  ${artist.trackCount ?? 0} tracks',
+      subtitle: _withGrey(
+        '${(artist.albumCount ?? 0) + greyAlbums} albums  ·  '
+        '${(artist.trackCount ?? 0) + grey} tracks',
+        grey,
+        artist.trackCount ?? 0,
+      ),
       expanded: expanded,
       tint: 0.07,
       trailing: [
@@ -408,6 +445,7 @@ class _ArtistTile extends StatelessWidget {
           ),
       ],
       onTap: onTap,
+      onLongPress: onLongPress,
     );
   }
 }
@@ -420,9 +458,13 @@ class _AlbumTile extends StatelessWidget {
     required this.expanded,
     required this.onTap,
     required this.onLongPress,
+    this.grey = 0,
   });
 
   final AlbumRow album;
+
+  /// Songs of the album this phone has no file of.
+  final int grey;
   final int depth;
   final bool expanded;
   final VoidCallback onTap;
@@ -437,7 +479,14 @@ class _AlbumTile extends StatelessWidget {
       indent: depth * 20.0,
       title: album.displayTitle,
       titleLines: 3,
-      subtitle: '${album.displayArtist}  ·  ${album.trackCount ?? '?'} tracks',
+      subtitle: grey == 0
+          ? '${album.displayArtist}  ·  ${album.trackCount ?? '?'} tracks'
+          : _withGrey(
+              '${album.displayArtist}  ·  '
+              '${(album.trackCount ?? 0) + grey} tracks',
+              grey,
+              album.trackCount ?? 0,
+            ),
       expanded: expanded,
       tint: 0.06,
       trailing: const [],

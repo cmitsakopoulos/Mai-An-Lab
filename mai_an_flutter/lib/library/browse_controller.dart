@@ -455,8 +455,20 @@ class BrowseController extends ChangeNotifier {
         ];
       case AlbumNode(:final album):
         final tracks = await albumTracks(album);
+        // The album's songs this phone lacks sit among its tracks, in order,
+        // grey; what plays is only the files here.
+        final shown = [...tracks, ...library.greyOfAlbum(album.id)];
+        if (shown.length > tracks.length) {
+          int no(Track t) => t.trackNum ?? 1 << 30;
+          // Stable: files here before a grey song of the same number.
+          final order = {for (var i = 0; i < shown.length; i++) shown[i]: i};
+          shown.sort((a, b) {
+            final c = no(a).compareTo(no(b));
+            return c != 0 ? c : order[a]!.compareTo(order[b]!);
+          });
+        }
         return [
-          for (final t in tracks)
+          for (final t in shown)
             TrackNode('${n.key}/t\u0001${t.id}', d, t, tracks),
         ];
       case TrackNode() || PlaylistNode():
@@ -502,6 +514,10 @@ class BrowseController extends ChangeNotifier {
   /// The playlist's tracks still in the library, in order.
   Future<List<Track>> playlistTracks(int id) async =>
       await library.repository?.tracksInPlaylist(id) ?? const [];
+
+  /// The playlist's songs held on another device but not on this phone.
+  Future<List<Track>> playlistGrey(int id) async =>
+      await library.repository?.greyInPlaylist(id) ?? const [];
 
   /// The playlist's rows whose file has left the library.
   Future<List<String>> missingPaths(int id) async =>

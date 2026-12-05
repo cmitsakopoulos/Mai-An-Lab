@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../core/haptics.dart';
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
+import '../sync/sync_manager.dart';
 import '../ui/frost.dart';
 import '../ui/toast.dart';
 import '../ui/tokens.dart';
@@ -23,11 +24,19 @@ import 'smart_playlists.dart';
 /// The Library screen makes one and registers it as [current] so the
 /// player's screens (which only hold the player) can reach it.
 class PlaylistActions {
-  PlaylistActions({required this.browse, required this.player, this.haptics});
+  PlaylistActions({
+    required this.browse,
+    required this.player,
+    this.haptics,
+    this.sync,
+  });
 
   final BrowseController browse;
   final ValueListenable<PlayerController?> player;
   final Haptics? haptics;
+
+  /// Asks the Mac for songs this phone lacks (4.5); null when not paired.
+  final CompanionSyncManager? sync;
 
   static PlaylistActions? current;
 
@@ -45,12 +54,24 @@ class PlaylistActions {
     final say = _sayer(context);
     await browse.refreshIfLive(p);
     final tracks = await browse.playlistTracks(p.id);
+    final grey = await browse.playlistGrey(p.id);
     if (tracks.isEmpty) {
-      say('${p.displayName} is empty.');
+      say(
+        grey.isEmpty
+            ? '${p.displayName} is empty.'
+            : 'None of ${p.displayName} is on this phone yet. '
+                  'Open it to download its songs.',
+      );
       return;
     }
     playTracks(say, tracks, shuffle: shuffle);
+    if (grey.isNotEmpty) say(notOnPhone(grey.length));
   }
+
+  /// "3 songs are not on this phone, so they are skipped."
+  static String notOnPhone(int n) =>
+      '$n ${n == 1 ? 'song is' : 'songs are'} not on this phone, '
+      'so ${n == 1 ? 'it is' : 'they are'} skipped.';
 
   /// [tracks] as the queue, from [from] (else the first). Library shuffle
   /// (which would play the whole library) is turned off first: this plays

@@ -16,6 +16,7 @@ import 'companion_log.dart';
 import '../sync/companion_client.dart' show FeatureRow;
 import 'feature_store.dart';
 import 'graph_build.dart';
+import 'grey_songs.dart';
 import 'landing_queries.dart';
 import 'library_schema.dart';
 import 'library_sync_jobs.dart';
@@ -52,6 +53,11 @@ class Track {
     this.albumId,
     this.artistId,
     this.bitrate,
+    this.songUid,
+    this.onPhone = true,
+    this.place,
+    this.size,
+    this.canGet = false,
   });
 
   final int id;
@@ -74,6 +80,25 @@ class Track {
 
   /// kbit/s, as tinytag reports it (the scan stores it); null when unknown.
   final num? bitrate;
+
+  /// The song's uid: what a device asks another for. Set on a song this
+  /// phone lacks; null on a row read from a file here.
+  final String? songUid;
+
+  /// False for a song the library knows but this phone has no file of (4.5):
+  /// the row is grey, `id` is the negative of the song's id and `path` is
+  /// empty. Every other row is a file here.
+  final bool onPhone;
+
+  /// Where a song that isn't here is held, as "On Mac · Music"; null when
+  /// it is here.
+  final String? place;
+
+  /// Bytes of the best copy elsewhere, when known.
+  final int? size;
+
+  /// A Mac that is reachable holds the song, so it can be downloaded.
+  final bool canGet;
 
   /// ui/widgets.py `fmt_time`: whole seconds, truncated.
   String get durationLabel {
@@ -276,6 +301,14 @@ class LibraryRepository {
   }
 
   Future<List<Track>> allTracks() => _db.run(_selectAllTracks);
+
+  /// The songs this phone has no file of and another device holds (4.5),
+  /// as grey rows (`Track.onPhone` false). See grey_songs.dart.
+  Future<List<Track>> greyTracks() => _db.run(greyTracksJob);
+
+  /// A playlist's songs this phone has no file of, in its order.
+  Future<List<Track>> greyInPlaylist(int playlistId) =>
+      _db.run(greyInPlaylistJob(playlistId));
 
   /// The stations' coordinate and artist graphs. The rows come from the DB
   /// isolate; the graph is built on a one-off isolate so a library read

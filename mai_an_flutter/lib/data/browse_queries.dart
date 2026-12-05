@@ -120,16 +120,28 @@ DbJob<List<AlbumRow>> allAlbumsJob(String sortMode) {
   ];
 }
 
-/// `get_all_artists(sort_mode=…)`.
+/// `get_all_artists(sort_mode=…)`. An artist counts once any song is
+/// credited to it, here or not (4.5: a song this phone lacks is in the
+/// library too); a library without songs (an override database) lists those
+/// with albums here, as before.
 DbJob<List<ArtistRow>> allArtistsJob(String sortMode) {
   final order = _artistOrder[sortMode] ?? 'name COLLATE NOCASE ASC';
-  return (db) => [
-    for (final r in db.select(
-      'SELECT id, name, album_count, track_count FROM artists '
-      'WHERE album_count > 0 ORDER BY $order',
-    ))
-      _artist(r),
-  ];
+  return (db) {
+    final songs = db
+        .select("SELECT 1 FROM sqlite_master WHERE name = 'songs'")
+        .isNotEmpty;
+    final any = songs
+        ? 'OR EXISTS (SELECT 1 FROM albums al JOIN songs s '
+              'ON s.album_id = al.id WHERE al.artist_id = artists.id) '
+        : '';
+    return [
+      for (final r in db.select(
+        'SELECT id, name, album_count, track_count FROM artists '
+        'WHERE album_count > 0 $any ORDER BY $order',
+      ))
+        _artist(r),
+    ];
+  };
 }
 
 /// `get_all_genres(sort_mode=…)`: the album genre strings split on commas,

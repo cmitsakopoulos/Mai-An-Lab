@@ -10,6 +10,7 @@ import '../ui/toast.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart' show playlistColor;
+import 'grey_actions.dart';
 import 'playlist_actions.dart';
 import 'playlist_cover.dart';
 import 'smart_playlists.dart';
@@ -45,6 +46,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
   late PlaylistRow? _p = widget.initial;
   List<Track> _tracks = const [];
   List<String> _missing = const [];
+
+  /// Songs of the playlist held on another device but not on this phone.
+  List<Track> _grey = const [];
   bool _loaded = false;
   int _seenRevision = -1;
 
@@ -101,14 +105,18 @@ class _PlaylistPageState extends State<PlaylistPage> {
       await browse.refreshIfLive(p);
       p = await browse.playlist(widget.playlistId) ?? p;
     }
-    final tracks = await browse.playlistTracks(widget.playlistId);
-    final missing = await browse.missingPaths(widget.playlistId);
+    final (tracks, missing, grey) = await (
+      browse.playlistTracks(widget.playlistId),
+      browse.missingPaths(widget.playlistId),
+      browse.playlistGrey(widget.playlistId),
+    ).wait;
     if (!mounted) return;
     _seenRevision = browse.playlistRevision;
     setState(() {
       _p = p;
       _tracks = tracks;
       _missing = missing;
+      _grey = grey;
       _loaded = true;
       _selected.removeWhere((s) => !tracks.any((t) => t.path == s));
     });
@@ -325,21 +333,13 @@ class _PlaylistPageState extends State<PlaylistPage> {
       accent: accent,
       editable: _editable,
       canWrite: actions.canWrite,
-      onPlay: _tracks.isEmpty
-          ? null
-          : () => actions.playTracks(PlaylistActions.sayer(context), _tracks),
-      onShuffle: _tracks.isEmpty
-          ? null
-          : () => actions.playTracks(
-              PlaylistActions.sayer(context),
-              _tracks,
-              shuffle: true,
-            ),
+      onPlay: _tracks.isEmpty ? null : () => _play(_tracks),
+      onShuffle: _tracks.isEmpty ? null : () => _play(_tracks, shuffle: true),
       onAddSongs: () => _addSongs(p),
       onExtend: () => _extend(p),
       onRebuild: () => _rebuild(p),
     );
-    if (_tracks.isEmpty && _missing.isEmpty) {
+    if (_tracks.isEmpty && _missing.isEmpty && _grey.isEmpty) {
       return ListView(
         children: [
           header,
@@ -362,15 +362,32 @@ class _PlaylistPageState extends State<PlaylistPage> {
           return ReorderableListView.builder(
             padding: const EdgeInsets.only(bottom: 24),
             header: header,
-            footer: _missing.isEmpty
+            footer: _missing.isEmpty && _grey.isEmpty
                 ? null
-                : _MissingSection(
-                    paths: _missing,
-                    onRemove: actions.canWrite
-                        ? () => _write(
-                            () => browse.removeMissing(widget.playlistId),
-                          ).then((_) => _load())
-                        : null,
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_grey.isNotEmpty)
+                        _GreySection(
+                          songs: _grey,
+                          onDownload: _downloadGrey,
+                          onSong: (t) => showGreySheet(
+                            context,
+                            t,
+                            download: () => _downloadGrey([t]),
+                            select: null,
+                          ),
+                        ),
+                      if (_missing.isNotEmpty)
+                        _MissingSection(
+                          paths: _missing,
+                          onRemove: actions.canWrite
+                              ? () => _write(
+                                  () => browse.removeMissing(widget.playlistId),
+                                ).then((_) => _load())
+                              : null,
+                        ),
+                    ],
                   ),
             buildDefaultDragHandles: false,
             itemCount: _tracks.length,
@@ -389,6 +406,20 @@ class _PlaylistPageState extends State<PlaylistPage> {
       ),
     );
   }
+
+  /// Play the songs held here; say how many of the playlist are not.
+  void _play(List<Track> tracks, {bool shuffle = false, Track? from}) {
+    final say = PlaylistActions.sayer(context);
+    actions.playTracks(say, tracks, shuffle: shuffle, from: from);
+    if (_grey.isNotEmpty) say(PlaylistActions.notOnPhone(_grey.length));
+  }
+
+  Future<void> _downloadGrey(List<Track> songs) => downloadGrey(
+    actions.sync,
+    songs,
+    say: PlaylistActions.sayer(context),
+    what: '${downloadLabel(songs)} of ${_p?.displayName ?? 'this playlist'}',
+  );
 
   Widget _row(int i, String? playing) {
     final t = _tracks[i];
@@ -410,8 +441,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     final row = TrackRow(
       track: t,
       playing: t.path == playing,
-      onTap: () =>
-          actions.playTracks(PlaylistActions.sayer(context), _tracks, from: t),
+      onTap: () => _play(_tracks, from: t),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1100,6 +1130,64 @@ class _EmptyPlaylist extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// The playlist's songs this phone has no file of: they stay on the
+/// playlist (every device has it whole) and wait here, grey, until
+/// downloaded.
+class _GreySection extends StatelessWidget {
+  const _GreySection({
+    required this.songs,
+    required this.onDownload,
+    required this.onSong,
+  });
+  final List<Track> songs;
+  final Future<void> Function(List<Track>) onDownload;
+  final void Function(Track) onSong;
+
+  @override
+  Widget build(BuildContext context) {
+    final can = [
+      for (final t in songs)
+        if (t.canGet) t,
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+            child: Text(
+              'Not on this phone (${songs.length})',
+              style: const TextStyle(
+                color: Tokens.dim,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (can.isNotEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: TextButton.icon(
+                  onPressed: () => onDownload(can),
+                  icon: const Icon(Icons.download_rounded, size: 18),
+                  label: Text('Download ${downloadLabel(can)}'),
+                ),
+              ),
+            ),
+          for (final t in songs)
+            SizedBox(
+              height: TrackRow.height,
+              child: TrackRow(track: t, onTap: () => onSong(t)),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _MissingSection extends StatelessWidget {

@@ -1,0 +1,210 @@
+import 'package:flutter/material.dart';
+
+import '../data/library_repository.dart';
+import '../sync/sync_manager.dart';
+import '../ui/frost.dart';
+import '../ui/tokens.dart';
+import 'track_menu.dart';
+
+/// Songs this phone lacks (4.5): what a tap on a grey row offers, and the
+/// download it starts. The sheet says where the song is and what it costs;
+/// the Mac says no more than the song's best file, so the size is the one
+/// the catalogue knows.
+
+/// "480 MB", "1.2 GB" or "12 kB".
+String sizeLabel(int bytes) => bytes >= 1 << 30
+    ? '${(bytes / (1 << 30)).toStringAsFixed(1)} GB'
+    : bytes >= 1 << 20
+    ? '${(bytes / (1 << 20)).toStringAsFixed(bytes >= 100 << 20 ? 0 : 1)} MB'
+    : '${(bytes / 1024).toStringAsFixed(0)} kB';
+
+/// "12 songs, 480 MB" (the size left out when the catalogue has none).
+String downloadLabel(List<Track> songs) {
+  final bytes = _bytes(songs);
+  final n = songs.length;
+  return '$n song${n == 1 ? '' : 's'}${bytes > 0 ? ', ${sizeLabel(bytes)}' : ''}';
+}
+
+int _bytes(List<Track> songs) =>
+    [for (final t in songs) t.size ?? 0].fold(0, (a, b) => a + b);
+
+/// Why a grey song can't come, in words for the person; null when it can.
+String? cannotGet(Track t) {
+  if (t.canGet) return null;
+  final place = t.place ?? '';
+  if (place == 'Nowhere') {
+    return 'No device has a file of this song, so there is nothing to download.';
+  }
+  if (place.endsWith('(not connected)')) {
+    return 'It is on a drive that is not connected. Connect it to the Mac, '
+        'then download it.';
+  }
+  return 'Only another phone has it, and a Mac can only send what it holds.';
+}
+
+/// Ask the Mac for [songs] (grey rows). Those no Mac can send are left out
+/// and said so. [say] shows the outcome.
+Future<void> downloadGrey(
+  CompanionSyncManager? sync,
+  List<Track> songs, {
+  required void Function(String) say,
+  String? what,
+}) async {
+  final grey = [
+    for (final t in songs)
+      if (!t.onPhone) t,
+  ];
+  if (grey.isEmpty) return;
+  final can = [
+    for (final t in grey)
+      if (t.canGet && t.songUid != null) t,
+  ];
+  if (can.isEmpty) {
+    say(
+      grey.length == 1
+          ? (cannotGet(grey.single) ?? 'It can not be downloaded now.')
+          : 'None of these are on a Mac that is connected.',
+    );
+    return;
+  }
+  if (sync == null) {
+    say('Pair with your Mac to download songs.');
+    return;
+  }
+  final bytes = _bytes(can);
+  final r = await sync.requestSongs(
+    [for (final t in can) t.songUid!],
+    bytes: bytes > 0 ? bytes : null,
+    what: what ?? downloadLabel(can),
+  );
+  if (r.declined) return;
+  final left = grey.length - can.length;
+  final tail = left > 0 && r.error == null
+      ? ' · $left can not be downloaded now'
+      : '';
+  say('${r.summary}$tail');
+}
+
+/// What a tap or long press on a grey row opens: where the song is, what
+/// downloading costs, Download and Select. Each action runs after the sheet
+/// has closed.
+Future<void> showGreySheet(
+  BuildContext context,
+  Track t, {
+  required VoidCallback? download,
+  required VoidCallback? select,
+}) async {
+  final accent = Theme.of(context).colorScheme.primary;
+  final why = cannotGet(t);
+  final facts = [
+    if (t.format.isNotEmpty) t.format.toUpperCase(),
+    if (t.size != null && t.size! > 0) sizeLabel(t.size!),
+  ].join(' · ');
+  final picked = await showFrostedSheet<VoidCallback>(
+    context: context,
+    backgroundColor: Tokens.surface,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheet) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TrackMenuCard(track: t),
+            const SizedBox(height: 6),
+            ListTile(
+              leading: const Icon(Icons.cloud_outlined, color: Tokens.dim),
+              title: Text(t.place ?? ''),
+              subtitle: Text(
+                why ?? 'Not on this phone yet.',
+                style: const TextStyle(color: Tokens.dim, fontSize: 12),
+              ),
+            ),
+            ListTile(
+              leading: Icon(Icons.download_rounded, color: accent),
+              title: const Text('Download'),
+              subtitle: facts.isEmpty
+                  ? null
+                  : Text(
+                      facts,
+                      style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                    ),
+              enabled: download != null && why == null,
+              onTap: download == null || why != null
+                  ? null
+                  : () => Navigator.pop(sheet, download),
+            ),
+            ListTile(
+              leading: Icon(Icons.checklist_rounded, color: accent),
+              title: const Text('Select…'),
+              subtitle: const Text(
+                'Download several songs',
+                style: TextStyle(color: Tokens.dim, fontSize: 12),
+              ),
+              enabled: select != null,
+              onTap: select == null ? null : () => Navigator.pop(sheet, select),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  picked?.call();
+}
+
+/// An album, an artist or a playlist with songs this phone lacks: how many,
+/// what downloading them costs, and Download. [songs] are the grey rows;
+/// [download] runs after the sheet has closed.
+Future<void> showGreyGroupSheet(
+  BuildContext context, {
+  required String title,
+  required List<Track> songs,
+  required VoidCallback? download,
+}) async {
+  final accent = Theme.of(context).colorScheme.primary;
+  final can = [
+    for (final t in songs)
+      if (t.canGet) t,
+  ];
+  final left = songs.length - can.length;
+  final picked = await showFrostedSheet<VoidCallback>(
+    context: context,
+    backgroundColor: Tokens.surface,
+    showDragHandle: true,
+    builder: (sheet) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            title: Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+            ),
+            subtitle: Text(
+              '${songs.length} not on this phone'
+              '${left > 0 ? ' · $left can not be downloaded now' : ''}',
+              style: const TextStyle(color: Tokens.dim, fontSize: 12),
+            ),
+          ),
+          const Divider(height: 1, color: Tokens.borderSubtle),
+          ListTile(
+            leading: Icon(Icons.download_rounded, color: accent),
+            title: Text(
+              can.isEmpty
+                  ? 'Nothing to download now'
+                  : 'Download ${downloadLabel(can)}',
+            ),
+            enabled: download != null && can.isNotEmpty,
+            onTap: download == null || can.isEmpty
+                ? null
+                : () => Navigator.pop(sheet, download),
+          ),
+        ],
+      ),
+    ),
+  );
+  picked?.call();
+}

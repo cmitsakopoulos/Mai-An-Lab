@@ -40,6 +40,16 @@ engine, which ship together under one version. The format follows
   touched. The song's analysis already came with the catalogue, so the phone
   analyses nothing. On a relay or mobile data it says what the download costs
   and asks first.
+- **4.5: songs this phone doesn't have show up grey.** The Library now lists
+  every song of your catalogue. The ones whose file is on the Mac (or a
+  drive) but not on this phone are dimmed, say where they are and how big the
+  best copy is, and can be downloaded: one song, a selection, an album, an
+  artist or a playlist's missing songs. Songs, Albums and Artists have a bar
+  to show All, On this phone or Not on this phone. Playing only ever uses
+  songs that are on the phone, and says how many it skipped. A downloaded
+  file joins the song it already was, so nothing is added twice and nothing
+  is analysed again. Deleting a file from the phone leaves the song in the
+  catalogue as a grey row.
 
 ## [4.3.0] - 2026-12-05
 

@@ -1,0 +1,106 @@
+import 'package:sqlite3/sqlite3.dart';
+
+import '../core/db_worker.dart';
+import 'library_repository.dart';
+
+/// Every song this phone has no file of (4.5), as grey rows of the Library:
+/// the catalogue is the same on every device, the files are not. Each row
+/// says where the song is held and carries the size of the best copy, so the
+/// phone can say what a download costs before it asks the Mac.
+///
+/// The best copy is what the Mac would send: on a connected device, a Mac
+/// before another phone (only a Mac can serve a file), lossless before lossy,
+/// then the higher bitrate.
+List<Track> greyTracksJob(Database db) => _grey(db);
+
+/// The grey songs of one playlist, in the playlist's order (an entry twice
+/// shows twice). Plain playlists only list what is held here, so these are
+/// what the page keeps in its own "Not on this phone" section.
+DbJob<List<Track>> greyInPlaylistJob(int playlistId) =>
+    (db) => _grey(db, playlist: playlistId);
+
+List<Track> _grey(Database db, {int? playlist}) {
+  // A library still in the old layout (or a test's) has no songs to list.
+  final has = db.select(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'songs'",
+  );
+  if (has.isEmpty) return const [];
+  final rows = db.select(
+    '''
+    WITH me AS (
+      SELECT l.id FROM locations l WHERE l.uid =
+        (SELECT value FROM catalogue_meta WHERE key = 'self_location')),
+    best AS (
+      SELECT f.song_id, f.codec, f.bitrate, f.size, f.duration AS fdur,
+             f.added, l.name AS loc, l.kind AS lkind, l.online AS online,
+             d.name AS device,
+             ROW_NUMBER() OVER (
+               PARTITION BY f.song_id
+               ORDER BY COALESCE(l.online, 1) DESC,
+                        CASE WHEN l.kind = 'phone' THEN 1 ELSE 0 END,
+                        CASE WHEN UPPER(COALESCE(f.codec, '')) IN
+                          ('FLAC', 'WAV', 'AIFF', 'AIF', 'ALAC', 'APE', 'WV')
+                          THEN 0 ELSE 1 END,
+                        COALESCE(f.bitrate, 0) DESC, f.id) AS rn
+      FROM files f
+      JOIN locations l ON l.id = f.location_id
+      LEFT JOIN devices d ON d.uid = l.device
+      WHERE f.location_id NOT IN (SELECT id FROM me))
+    SELECT s.id AS sid, s.uid, s.title, s.track_no, s.duration, s.album_id,
+           s.created, al.artist_id, ar.name AS artist, al.title AS album,
+           b.codec, b.bitrate, b.size, b.fdur, b.added, b.loc, b.lkind,
+           b.online, b.device
+    ${playlist == null ? 'FROM songs s' : 'FROM playlist_entries e JOIN songs s ON s.id = e.song_id'}
+    LEFT JOIN albums al ON al.id = s.album_id
+    LEFT JOIN artists ar ON ar.id = al.artist_id
+    LEFT JOIN best b ON b.song_id = s.id AND b.rn = 1
+    WHERE s.id NOT IN (
+      SELECT f.song_id FROM files f WHERE f.location_id IN (SELECT id FROM me))
+    ${playlist == null ? '' : 'AND e.playlist_id = ?'}
+    ORDER BY ${playlist == null ? 's.id' : 'e.position, e.id'}
+  ''',
+    [?playlist],
+  );
+  return [for (final r in rows) greyTrackFromRow(r)];
+}
+
+/// A grey row. The id is the negative of the song's, so it never meets a
+/// file's id; the path is empty because there is no file here.
+Track greyTrackFromRow(Row r) {
+  final title = (r['title'] as String?) ?? '';
+  final online = (r['online'] as int?) != 0;
+  final kind = r['lkind'] as String?;
+  final loc = r['loc'] as String?;
+  final device = (r['device'] as String?)?.trim();
+  final String place;
+  if (loc == null) {
+    place = 'Nowhere';
+  } else {
+    final who = device != null && device.isNotEmpty
+        ? device
+        : (kind == 'phone' ? 'another phone' : 'Mac');
+    place = 'On $who · $loc${online ? '' : ' (not connected)'}';
+  }
+  return Track(
+    id: -(r['sid'] as int),
+    path: '',
+    title: title.isEmpty ? 'Unknown' : title,
+    artist: _or(r['artist'] as String?, 'Unknown'),
+    album: _or(r['album'] as String?, 'Unknown'),
+    duration: ((r['fdur'] as num?) ?? (r['duration'] as num?))?.toDouble() ?? 0,
+    format: ((r['codec'] as String?) ?? '').toLowerCase(),
+    trackNum: r['track_no'] as int?,
+    addedDate: ((r['added'] as num?) ?? (r['created'] as num?))?.toDouble(),
+    albumId: r['album_id'] as int?,
+    artistId: r['artist_id'] as int?,
+    bitrate: r['bitrate'] as num?,
+    songUid: r['uid'] as String,
+    onPhone: false,
+    place: place,
+    size: r['size'] as int?,
+    canGet: loc != null && kind != 'phone' && online,
+  );
+}
+
+String _or(String? v, String fallback) =>
+    (v == null || v.isEmpty) ? fallback : v;
