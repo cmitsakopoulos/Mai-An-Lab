@@ -103,6 +103,7 @@ void main() {
     () async {
       b.configure(dir: dest);
       final e = await b.now();
+      final device = home.sync.deviceUid;
       // Then more happens: the title changes.
       home.catalogue.db.execute("UPDATE songs SET title = 'Changed'");
       expect(title(home), 'Changed');
@@ -131,6 +132,11 @@ void main() {
       final again = MaiAnHome(home.root.path);
       expect(songs(again), 1);
       expect(title(again), 'A');
+      expect(
+        again.sync.deviceUid,
+        isNot(device),
+        reason: 'a restored Mac is a new device to the phones',
+      );
       expect(
         Directory('${home.root.path}/restore_pending').existsSync(),
         false,

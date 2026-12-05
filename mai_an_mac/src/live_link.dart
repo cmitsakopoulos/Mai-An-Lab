@@ -290,8 +290,10 @@ class LiveLink {
 
   /// Tell every phone that [what] ("transfers", "library", "update") is
   /// waiting. Nothing happens without a socket: the heartbeat picks it up.
-  void poke(String what) {
+  /// [except] is the phone that caused it and already knows.
+  void poke(String what, {String? except}) {
     for (final p in _peers.values) {
+      if (p.device == except) continue;
       p.send({'t': 'poke', 'what': what});
     }
   }

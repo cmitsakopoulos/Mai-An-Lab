@@ -645,10 +645,14 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The Mac takes deltas (its ping's `library.delta`).
   bool _macDelta = false;
 
+  /// The Mac syncs the library (its ping's `sync`, protocol 3): a change
+  /// here is a reason for a round.
+  bool _macSyncs = false;
+
   /// Step 6c: something the Mac copies changed here. 300 ms after the last
   /// change in a burst, a delta goes to a Mac that takes them.
   void _libraryChanged() {
-    if (!_macDelta || !isConnected) return;
+    if (!(_macDelta || _macSyncs) || !isConnected) return;
     _changeTimer?.cancel();
     _changeTimer = Timer(const Duration(milliseconds: 300), () {
       _changeTimer = null;
@@ -1585,7 +1589,8 @@ class CompanionSyncManager extends ChangeNotifier {
   ) async {
     // Both ways at once is fine: the old copy of the library (until the
     // protocol moves to 3) and the sync work on different tables.
-    if (info['sync'] is Map && librarySync != null) {
+    _macSyncs = info['sync'] is Map && librarySync != null;
+    if (_macSyncs) {
       unawaited(librarySync!.run(c, stop: () => !identical(client, c)));
     }
     final lib = companionLibrary;

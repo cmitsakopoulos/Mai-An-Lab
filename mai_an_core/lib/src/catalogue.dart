@@ -845,10 +845,15 @@ class Catalogue {
   /// Finds the song [tags]/[facts] surely belong to, or one it might.
   /// A fingerprint matches by equality: the scanner stores a coarse hash of
   /// the Chromaprint, so one recording in two encodings agrees.
+  ///
+  /// [allow] says which songs may be the answer (for a song already held, the
+  /// others that live on another device); null is any.
   ({int? sure, int? maybe, String reason}) _match(
     Map<String, Object?> tags,
-    FileFacts facts,
-  ) {
+    FileFacts facts, {
+    bool Function(int songId)? allow,
+  }) {
+    final ok = allow ?? (_) => true;
     final fp = facts.fingerprint;
     final d = facts.duration;
     // What the audio says: the same recording as these songs' files, not
@@ -862,6 +867,7 @@ class Catalogue {
         [fp, (d ?? -1e9) - unsureSeconds, (d ?? -1e9) + unsureSeconds],
       )) {
         final id = r['song_id'] as int;
+        if (!ok(id)) continue;
         final sim = fingerprintSimilarity(fp, r['fingerprint'] as String);
         if (sim > (best[id] ?? -1)) best[id] = sim;
       }
@@ -892,7 +898,9 @@ class Catalogue {
       ]);
       final hits = [
         for (final s in r)
-          if (near(s['duration'], unsureSeconds) && !other.contains(s['id']))
+          if (near(s['duration'], unsureSeconds) &&
+              !other.contains(s['id']) &&
+              ok(s['id'] as int))
             s['id'] as int,
       ];
       if (hits.length == 1) {
@@ -918,7 +926,7 @@ class Catalogue {
     for (final c in cands) {
       // The audio says it's another recording (a live take, a remix
       // tagged the same): not even worth a review.
-      if (other.contains(c['id'])) continue;
+      if (other.contains(c['id']) || !ok(c['id'] as int)) continue;
       final sameAlbum = album.isEmpty || fold(c['album'] as String?) == album;
       if (sameAlbum &&
           d != null &&
@@ -1228,6 +1236,112 @@ class Catalogue {
       }
       entities.prune();
     }
+  }
+
+  // ── The same recording on two devices ──
+
+  /// The devices that hold a file of song [id] (a location with no device,
+  /// as the old link made them, stands for itself).
+  Set<String> _holders(int id) => {
+    for (final r in db.select(
+      'SELECT COALESCE(l.device, l.uid) AS d FROM files f '
+      'JOIN locations l ON l.id = f.location_id WHERE f.song_id = ?',
+      [id],
+    ))
+      r['d'] as String,
+  };
+
+  /// A review, in any state, already joins these two songs.
+  bool _reviewed(int a, int b) => db.select(
+    'SELECT 1 FROM match_review r JOIN files f ON f.id = r.file_id '
+    'WHERE (f.song_id = ? AND r.song_id = ?) '
+    'OR (f.song_id = ? AND r.song_id = ?) LIMIT 1',
+    [a, b, b, a],
+  ).isNotEmpty;
+
+  /// Songs that two devices made on their own (a file copied to the phone,
+  /// scanned there; the same album ripped twice) may be one recording. Each
+  /// song not yet looked at is compared with the songs held only by other
+  /// devices, by the rules a new file is matched by: a sure match is merged,
+  /// an unsure one waits in To review (as the file of the one and the song
+  /// of the other). Songs on one device are left alone (kept apart on
+  /// purpose, or never matched), and so is a pair a review already joined.
+  /// Run where the decision should be made once (the Mac); the merges and
+  /// reviews reach the others through sync.
+  ({int merged, int reviews}) matchAcrossDevices({String author = 'match'}) {
+    if (!normalised) return (merged: 0, reviews: 0);
+    db.execute(
+      'CREATE TABLE IF NOT EXISTS match_checked (uid TEXT PRIMARY KEY) '
+      'WITHOUT ROWID',
+    );
+    final todo = [
+      for (final r in db.select(
+        'SELECT id, uid FROM songs WHERE uid NOT IN '
+        '(SELECT uid FROM match_checked) ORDER BY id',
+      ))
+        (id: r['id'] as int, uid: r['uid'] as String),
+    ];
+    if (todo.isEmpty) return (merged: 0, reviews: 0);
+    var merged = 0, reviews = 0;
+    _tx(() {
+      for (final t in todo) {
+        final s = song(t.id);
+        db.execute('INSERT OR IGNORE INTO match_checked (uid) VALUES (?)', [
+          t.uid,
+        ]);
+        if (s == null) continue; // merged into another meanwhile
+        final mine = _holders(t.id);
+        if (mine.isEmpty) continue;
+        final fp = db.select(
+          'SELECT fingerprint FROM files WHERE song_id = ? '
+          "AND fingerprint IS NOT NULL AND fingerprint != '' LIMIT 1",
+          [t.id],
+        );
+        final m = _match(
+          {
+            'artist': s['artist'],
+            'title': s['title'],
+            'album': s['album'],
+            'isrc': s['isrc'],
+          },
+          FileFacts(
+            duration: (s['duration'] as num?)?.toDouble(),
+            fingerprint: fp.isEmpty ? null : fp.first['fingerprint'] as String,
+          ),
+          allow: (c) {
+            if (c == t.id) return false;
+            final h = _holders(c);
+            return h.isNotEmpty &&
+                h.intersection(mine).isEmpty &&
+                !_reviewed(t.id, c);
+          },
+        );
+        if (m.sure != null) {
+          final other = song(m.sure!)!;
+          // The one edited more keeps its words.
+          final keepOther =
+              (other['meta_rev'] as int) >= (s['meta_rev'] as int);
+          mergeSongs(
+            keepOther ? m.sure! : t.id,
+            keepOther ? t.id : m.sure!,
+            author: author,
+          );
+          merged++;
+        } else if (m.maybe != null) {
+          final f = db.select(
+            'SELECT id FROM files WHERE song_id = ? ORDER BY id LIMIT 1',
+            [t.id],
+          );
+          db.execute(
+            'INSERT INTO match_review (${_uidCol}file_id, song_id, at, reason) '
+            'VALUES ($_uidArg?, ?, ?, ?)',
+            [if (normalised) newUid(), f.first['id'], m.maybe, now(), m.reason],
+          );
+          reviews++;
+        }
+      }
+    });
+    return (merged: merged, reviews: reviews);
   }
 
   /// Not the same song after all: the review closes.

@@ -192,6 +192,37 @@ void main() {
     expect((await phone.sync()).pulled + (await phone.sync()).pushed, 0);
   });
 
+  test('the same recording on both is found once the phone sends it', () async {
+    final phone = Phone();
+    addTearDown(phone.db.close);
+    phone.add('/sdcard/three.mp3', {
+      'title': 'Three',
+      'artist': 'Bob',
+      'album': 'Y',
+    });
+    final macLoc = home.catalogue.ensureLocation(
+      uid: 'loc-mac',
+      kind: 'folder',
+      name: 'Music',
+      root: '/Users/me/Music',
+    );
+    home.catalogue.addFile(
+      macLoc,
+      'Bob/three.flac',
+      tags: {'title': 'Three', 'artist': 'Bob', 'album': 'Y'},
+      facts: const FileFacts(codec: 'flac', duration: 201),
+    );
+    await phone.sync();
+    int n(Database db, String t) =>
+        db.select('SELECT COUNT(*) n FROM $t').first['n'] as int;
+    expect(n(home.catalogue.db, 'songs'), 1, reason: 'the Mac joined them');
+    expect(n(home.catalogue.db, 'files'), 2);
+    await phone.sync(); // the join comes back to the phone
+    expect(n(phone.db, 'songs'), 1);
+    expect(n(phone.db, 'files'), 2);
+    expect((await phone.sync()).pulled, 0);
+  });
+
   test('an edit made on the Mac while the phone is away reaches it', () async {
     final phone = Phone();
     addTearDown(phone.db.close);

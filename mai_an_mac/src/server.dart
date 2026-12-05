@@ -772,6 +772,7 @@ class CompanionServer {
       for (final p in live.peers) {
         _seen(p.device, p.ip);
       }
+      _pokeOwnChanges();
       final ended = health.tick();
       if (ended || changes.hasListener) _changed();
       unawaited(backups.tick());
@@ -2082,7 +2083,7 @@ class CompanionServer {
       return _json(req, {'error': 'Not a sync request'}, 400);
     }
     if (op == 'accept' && (body['rows'] as List? ?? const []).isNotEmpty) {
-      _syncAccepted();
+      _syncAccepted(_deviceOf(req));
     }
     await _json(req, {'status': 'ok', ...out});
   }
@@ -2091,9 +2092,38 @@ class CompanionServer {
     EngineStore(home.sync, name: deviceName, kind: 'mac'),
   );
 
-  /// The phone's changes were applied to the catalogue.
-  void _syncAccepted() {
+  /// [from]'s changes were applied to the catalogue: another phone that is
+  /// live comes to get them.
+  void _syncAccepted(String from) {
+    // Songs the two devices made on their own may be one recording: sure
+    // ones are merged, unsure ones wait in To review. Decided here, once.
+    final m = home.catalogue.matchAcrossDevices();
+    if (m.merged + m.reviews > 0) {
+      _note(
+        'Library: ${m.merged} songs found on two devices and joined'
+        '${m.reviews > 0 ? ', ${m.reviews} to look at in To review' : ''}',
+      );
+    }
+    _syncSeq = _ownSeq();
+    // The phone that sent them hears of the matches too.
+    live.poke('library', except: m.merged + m.reviews > 0 ? null : from);
     _changed();
+  }
+
+  /// How far this Mac's own catalogue changes have got, as last looked at.
+  int? _syncSeq;
+
+  int _ownSeq() => home.sync.vector()[home.sync.deviceUid] ?? 0;
+
+  /// What the Mac changed itself (a scan, a merge it decided) reaches a live
+  /// phone: noticed here, not hooked, so any writer counts, the scan's own
+  /// connection too. Only once the catalogue is open (a phone has synced).
+  void _pokeOwnChanges() {
+    if (!home.catalogueOpen) return;
+    final seq = _ownSeq();
+    final before = _syncSeq;
+    _syncSeq = seq;
+    if (before != null && seq != before && live.up) live.poke('library');
   }
 
   Future<void> _librarySnapshot(HttpRequest req) async {

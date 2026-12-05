@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:mai_an_core/catalogue.dart' show renewSyncDevice;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/zip_archive.dart';
@@ -335,6 +336,9 @@ ImportResult importState({
       final db = sqlite3.open(dbPath);
       try {
         renewCompanionEpoch(db);
+        // …and the library sync (4.5) a new device: the Mac saw numbers from
+        // this phone that the saved file never made.
+        renewSyncDevice(db);
       } finally {
         db.close();
       }

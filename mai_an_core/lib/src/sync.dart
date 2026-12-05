@@ -65,6 +65,63 @@ class SyncRow {
   String toString() => '$origin#$seq $entity/$key/$field=$value @$clock';
 }
 
+/// A database that came back from a copy (a restored backup) must not go on
+/// as the device it was: the others saw numbers from it that the copy never
+/// made, so what it wrote now would reuse them and be skipped. It becomes a
+/// new device, in one transaction:
+///
+/// - what it had of its old self is kept as history (the old uid is now a
+///   device it has seen, up to the copy's last number), and the others send
+///   it what the old self said after the copy was made;
+/// - the plays it heard are the old device's (they are keyed by it everywhere
+///   else, so they must not arrive again as another device's);
+/// - the locations it held are held by the new one, and are logged again as
+///   such.
+///
+/// Returns the new uid, or null when the file does not sync (nothing to do).
+/// Call before [SyncEngine.attach].
+String? renewSyncDevice(Database db) {
+  final has = db.select(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_state'",
+  );
+  if (has.isEmpty) return null;
+  final r = db.select("SELECT v FROM sync_state WHERE k = 'device'");
+  if (r.isEmpty) return null;
+  final old = '${r.first['v']}';
+  db.execute('BEGIN');
+  try {
+    final uid =
+        db.select('SELECT lower(hex(randomblob(16))) AS u').first['u']
+            as String;
+    final own =
+        db.select("SELECT v FROM sync_state WHERE k = 'seq'").first['v'] as int;
+    if (own > 0) {
+      db.execute(
+        'INSERT INTO sync_vector (origin, seq) VALUES (?, ?) '
+        'ON CONFLICT (origin) DO UPDATE SET seq = MAX(seq, excluded.seq)',
+        [old, own],
+      );
+    }
+    db.execute("UPDATE sync_state SET v = ? WHERE k = 'device'", [uid]);
+    db.execute("UPDATE sync_state SET v = 0 WHERE k = 'seq'");
+    db.execute("UPDATE plays SET device = ? WHERE device IN ('', 'mac')", [
+      old,
+    ]);
+    db.execute(
+      "UPDATE play_orphans SET device = ? WHERE device IN ('', 'mac')",
+      [old],
+    );
+    // The triggers read the device from sync_state: this logs each as the new
+    // device's.
+    db.execute('UPDATE locations SET device = ? WHERE device = ?', [uid, old]);
+    db.execute('COMMIT');
+    return uid;
+  } catch (_) {
+    db.execute('ROLLBACK');
+    rethrow;
+  }
+}
+
 class _Cell {
   const _Cell(this.value, this.clock, this.origin);
   final Object? value;

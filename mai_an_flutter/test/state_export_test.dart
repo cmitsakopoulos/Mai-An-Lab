@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart';
 import 'package:mai_an_lab/core/zip_archive.dart';
 import 'package:mai_an_lab/data/state_export.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -350,6 +351,53 @@ void main() {
       );
       expect(_titles(dbPath), ['Song']);
     });
+
+    test(
+      'a restored library syncs as a new device, keeping its old self',
+      () async {
+        final path = '${tmp.path}/four5.db';
+        var db = sqlite3.open(path);
+        final cat = Catalogue(db);
+        final e = SyncEngine.attach(
+          cat,
+          deviceName: 'Pixel',
+          deviceKind: 'phone',
+        );
+        final loc = cat.selfLocation(kind: 'phone', name: 'This phone');
+        cat.addFile(loc, '/m/a.flac', tags: {'title': 'A', 'artist': 'X'});
+        final old = e.deviceUid;
+        final seq = e.vector()[old]!;
+        db.close();
+        final b = await exportState(
+          dbPath: path,
+          configPath: configPath,
+          outDir: bundleDir,
+        );
+        importState(
+          zipPath: b,
+          dbPath: path,
+          configPath: configPath,
+          searchHistoryPath: '${tmp.path}/recent_searches.json',
+        );
+        db = sqlite3.open(path);
+        addTearDown(db.close);
+        final now = db.select("SELECT v FROM sync_state WHERE k = 'device'");
+        expect(now.single['v'], isNot(old));
+        expect(
+          db.select('SELECT seq FROM sync_vector WHERE origin = ?', [
+            old,
+          ]).single['seq'],
+          seq,
+          reason: 'what it had of its old self is kept',
+        );
+        expect(
+          db.select('SELECT device FROM locations WHERE kind = ?', [
+            'phone',
+          ]).single['device'],
+          now.single['v'],
+        );
+      },
+    );
 
     test('only the members present are replaced', () async {
       final b = '${tmp.path}/c.zip';

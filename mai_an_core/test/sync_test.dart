@@ -1,4 +1,8 @@
+import 'dart:io';
+import 'dart:math';
+
 import 'package:mai_an_core/catalogue.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import 'sync_harness.dart';
@@ -49,6 +53,159 @@ void main() {
     expect(a.db.select("SELECT device FROM play_orphans").single['device'], '');
     pull(b, a);
     expect((dump(b)['plays'] as Map).keys.single, contains('dev-a|'));
+  });
+
+  group('the same recording made on two devices', () {
+    int songs(Dev d) =>
+        d.db.select('SELECT COUNT(*) n FROM songs').first['n'] as int;
+    int files(Dev d) =>
+        d.db.select('SELECT COUNT(*) n FROM files').first['n'] as int;
+    int open(Dev d) =>
+        d.db
+                .select(
+                  "SELECT COUNT(*) n FROM match_review WHERE state = 'open'",
+                )
+                .first['n']
+            as int;
+
+    test('a sure match is merged, on both, with its plays and files', () {
+      final p = a.addSong('/p/x.flac', {
+        'title': 'X',
+        'artist': 'Ann',
+        'album': 'Al',
+      }, seconds: 200);
+      a.cat.recordPlay(p, at: 1700000000, event: 'completed');
+      b.addSong('/m/x.flac', {
+        'title': 'X',
+        'artist': 'Ann',
+        'album': 'Al',
+      }, seconds: 201);
+      settle([a, b]);
+      expect(songs(b), 2, reason: 'two songs, one recording');
+      expect(b.cat.matchAcrossDevices(), (merged: 1, reviews: 0));
+      settle([a, b]);
+      expect(songs(a), 1);
+      expect(songs(b), 1);
+      expect(files(a), 2);
+      expect(dump(a), dump(b));
+      expect(dump(b)['plays'] as Map, hasLength(1));
+      // Nothing more to decide.
+      expect(b.cat.matchAcrossDevices(), (merged: 0, reviews: 0));
+    });
+
+    test('an unsure one waits in To review on both; kept apart, it stays', () {
+      a.addSong('/p/y.flac', {
+        'title': 'Y',
+        'artist': 'Ann',
+        'album': 'Al',
+      }, seconds: 200);
+      b.addSong('/m/y.flac', {
+        'title': 'Y',
+        'artist': 'Ann',
+        'album': 'Other',
+      }, seconds: 204);
+      settle([a, b]);
+      expect(b.cat.matchAcrossDevices(), (merged: 0, reviews: 1));
+      settle([a, b]);
+      expect(songs(a), 2);
+      expect(open(a), 1);
+      expect(open(b), 1);
+      expect(dump(a), dump(b));
+      // Decided on the phone: not the same.
+      final r = a.db.select('SELECT id FROM match_review').single['id'] as int;
+      a.cat.keepApart(r);
+      settle([a, b]);
+      expect(open(b), 0);
+      expect(b.cat.matchAcrossDevices(), (merged: 0, reviews: 0));
+      expect(songs(b), 2);
+    });
+
+    test('another length, and the other way round, are left alone', () {
+      a.addSong('/p/z.flac', {'title': 'Z', 'artist': 'Ann'}, seconds: 200);
+      b.addSong('/m/z.flac', {'title': 'Z', 'artist': 'Ann'}, seconds: 340);
+      settle([a, b]);
+      expect(b.cat.matchAcrossDevices(), (merged: 0, reviews: 0));
+      expect(songs(b), 2, reason: 'a live take is not the studio one');
+      // The phone looks too (it holds the same two): the same answer.
+      expect(a.cat.matchAcrossDevices(), (merged: 0, reviews: 0));
+    });
+  });
+
+  test('a restored copy becomes a new device and catches up, not clashes', () {
+    final dir = Directory.systemTemp.createTempSync('restore');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final one = a.addSong('/m/one.flac', {'title': 'One', 'artist': 'Ann'});
+    a.cat.recordPlay(one, at: 1700000000, event: 'completed', seconds: 100);
+    settle([a, b]);
+    // A backup of the phone.
+    final copy = '${dir.path}/backup.db';
+    a.db.execute('VACUUM INTO ?', [copy]);
+    // It carries on: more is written, and the Mac hears it.
+    a.setNow(2000);
+    final two = a.addSong('/m/two.flac', {'title': 'Two', 'artist': 'Ann'});
+    a.cat.recordPlay(two, at: 1700000100, event: 'completed', seconds: 90);
+    a.cat.editSong(one, {'genre': 'Folk'}, author: 'phone');
+    settle([a, b]);
+    final seen = b.engine.vector()[a.uid]!;
+    a.close();
+
+    // The backup is put back.
+    final db = sqlite3.open(copy);
+    addTearDown(db.close);
+    final cat = Catalogue(db, random: Random(77));
+    final uid = renewSyncDevice(db)!;
+    expect(uid, isNot(a.uid));
+    final r = Dev.wrap(db, cat, uid);
+    r.setNow(5000);
+    expect(r.engine.vector()[a.uid], lessThan(seen), reason: 'the copy is old');
+
+    // What it writes now is not mistaken for what the others had seen.
+    final back = db.select("SELECT id FROM songs WHERE title = 'One'");
+    r.cat.editSong(back.single['id'] as int, {
+      'title': 'One!',
+    }, author: 'phone');
+    r.cat.recordPlay(back.single['id'] as int, at: 1700000200, event: 'played');
+    settle([r, b]);
+    expect(
+      b.db.select("SELECT title FROM songs WHERE uid = ?", [
+        (dump(r)['songs'] as Map).entries
+            .firstWhere((e) => (e.value as Map)['title'] == 'One!')
+            .key,
+      ]),
+      hasLength(1),
+      reason: 'the Mac took the restored device\'s edit',
+    );
+    // It got back what the old self said after the copy.
+    final titles = [
+      for (final x in (dump(r)['songs'] as Map).values) (x as Map)['title'],
+    ];
+    expect(titles, unorderedEquals(['One!', 'Two']));
+    expect(
+      (dump(r)['songs'] as Map).values.map((x) => (x as Map)['genre']),
+      contains('Folk'),
+    );
+    // Both hold the same everything, and no play is there twice.
+    expect(dump(r), dump(b));
+    expect(dump(r)['plays'] as Map, hasLength(3));
+    expect(
+      r.db.select('SELECT count(*) n FROM plays').first['n'],
+      3,
+      reason: 'the plays the old self heard did not come back as new ones',
+    );
+    // Its files are its own still, and its new ones are logged as such.
+    final loc = db.select(
+      "SELECT id, device FROM locations WHERE uid = 'loc-a'",
+    );
+    expect(loc.single['device'], uid, reason: 'the new device holds it');
+    r.cat.addFile(
+      loc.single['id'] as int,
+      '/m/three.flac',
+      tags: {'title': 'Three', 'artist': 'Ann'},
+      facts: FileFacts(codec: 'flac', bitrate: 900, duration: 200),
+    );
+    settle([r, b]);
+    expect(dump(b)['files'] as Map, hasLength(3));
+    expect(dump(r), dump(b));
   });
 
   test('a song, its file and a play on one device arrive on the other', () {

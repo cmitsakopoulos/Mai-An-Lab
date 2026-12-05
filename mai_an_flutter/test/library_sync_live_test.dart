@@ -2,15 +2,49 @@
 // (../mai_an_mac) over the real HTTP endpoints. The phone's writes (a play, a
 // playlist, a rename) arrive on the Mac, a Mac edit arrives on the phone, and
 // a second round with nothing new moves nothing.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart';
+import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
+import 'package:mai_an_lab/sync/companion_library.dart';
 import 'package:mai_an_lab/sync/library_sync.dart';
+import 'package:mai_an_lab/sync/sync_manager.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+import 'sync_fakes.dart';
+
+class _Host implements SyncHost {
+  final prefs = <String, Object?>{};
+  final q = FakeTransferQueue();
+  late CompanionSyncManager manager;
+
+  @override
+  Object? pref(String key) => prefs[key];
+  @override
+  Future<void> savePref(String key, Object? value) async => prefs[key] = value;
+  @override
+  bool inBackground = false;
+  @override
+  void snack(String text, {SyncIcon? icon, bool red = false}) {}
+  @override
+  void showPinPrompt(PinPrompt prompt) {}
+  @override
+  void dismissPinPrompt(PinPrompt prompt) => manager.pinPromptClosed(prompt);
+  @override
+  void showTransferPrompt(TransferPrompt prompt) {}
+  @override
+  void dismissTransferPrompt(TransferPrompt prompt) =>
+      manager.transferPromptClosed(prompt);
+  @override
+  TransferQueue? get queue => q;
+  @override
+  Future<Map<String, Object?>?> storedFeatures(String path) async => null;
+}
 
 Future<void> _until(
   bool Function() cond, {
@@ -30,11 +64,13 @@ void main() {
   late LibraryRepository repo;
   Process? proc;
   late CompanionClient client;
+  late int port;
   late LibrarySyncer syncer;
   var changed = 0;
   final out = StringBuffer();
 
   setUp(() async {
+    NotificationBridge.instance = RecordingBridge();
     if (!canRun) return;
     dir = Directory.systemTemp.createTempSync('library_sync_live');
     repo = await LibraryRepository.open(
@@ -94,7 +130,7 @@ void main() {
         jsonDecode(await utf8.decodeStream(await req.close()))
             as Map<String, Object?>;
     http.close();
-    final port = state['port']! as int;
+    port = state['port']! as int;
     client = CompanionClient('127.0.0.1', port: port, deviceName: 'Pixel 8');
     await client.pair('4821');
     changed = 0;
@@ -191,4 +227,86 @@ void main() {
     expect(end!.pulled, 0);
     expect(end.pushed, 0);
   }, timeout: const Timeout(Duration(minutes: 3)));
+
+  test(
+    'with the link up, a change on either side reaches the other by itself',
+    () async {
+      if (!canRun) return;
+      final host = _Host()
+        ..prefs['companion_sync_enabled'] = true
+        ..prefs['companion_paired_token'] = client.authToken;
+      final m = host.manager = CompanionSyncManager(
+        host,
+        listenerFactory: (f) => FakeListener(f, []),
+        deviceName: () async => 'Pixel 8',
+        usbPort: port,
+        liveBackoff: const [Duration(milliseconds: 50)],
+      );
+      m.librarySync = syncer;
+      m.companionLibrary = RepoCompanionLibrary(
+        repository: () => repo,
+        onPlaylistsChanged: () {},
+        device: () async => {'model': 'Pixel 8'},
+      );
+      addTearDown(m.dispose);
+      await m.start();
+      await _until(() => m.isLive, reason: 'no live link:\n$out');
+
+      bool onMac(String sql) {
+        final db = macDb();
+        try {
+          return db.select(sql).isNotEmpty;
+        } finally {
+          db.close();
+        }
+      }
+
+      // Coming up is a round: the phone's song and playlist are on the Mac.
+      await _until(
+        () => onMac("SELECT 1 FROM playlists WHERE name = 'Calm'"),
+        within: const Duration(seconds: 10),
+        reason: 'the first round did not run:\n$out',
+      );
+
+      // A phone edit is noticed and sent, with nobody calling a round.
+      final calm = (await repo.allPlaylists('name')).single;
+      final sw = Stopwatch()..start();
+      await repo.updatePlaylist(calm.id, name: 'Evening');
+      await _until(
+        () => onMac("SELECT 1 FROM playlists WHERE name = 'Evening'"),
+        within: const Duration(seconds: 5),
+        reason: 'the rename did not reach the Mac:\n$out',
+      );
+      expect(sw.elapsedMilliseconds, lessThan(3000));
+
+      // A Mac edit pokes the phone, which comes for it.
+      final mac = macDb();
+      addTearDown(mac.close);
+      final id = mac
+          .select("SELECT id FROM songs WHERE title = 'Alpha'")
+          .single['id'];
+      final cat = Catalogue(mac);
+      SyncEngine.attach(cat, deviceKind: 'mac');
+      sw.reset();
+      cat.applySyncedFields(id as int, {
+        'title': 'Alpha (live)',
+      }, author: 'mac');
+      final seen = Completer<void>();
+      Timer.periodic(const Duration(milliseconds: 100), (t) async {
+        if ((await repo.allTracks()).any((x) => x.title == 'Alpha (live)')) {
+          t.cancel();
+          if (!seen.isCompleted) seen.complete();
+        }
+      });
+      await seen.future.timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => fail('the Mac\'s edit did not reach the phone:\n$out'),
+      );
+      expect(sw.elapsed, lessThan(const Duration(seconds: 12)));
+      // The old link's copy and the sync ran side by side: still one song.
+      expect(mac.select('SELECT uid FROM songs'), hasLength(1));
+      expect((await repo.allTracks()), hasLength(1));
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
 }

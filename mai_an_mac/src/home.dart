@@ -78,12 +78,17 @@ class MaiAnHome {
       final cat = Catalogue(db);
       if (first) cat.dropCopiedPlays();
       SyncEngine.attach(cat, deviceName: deviceName, deviceKind: 'mac');
+      _catalogueOpen = true;
       return cat;
     } catch (_) {
       db.close();
       rethrow;
     }
   }();
+
+  /// [catalogue] has been opened (opening it is what starts the log).
+  bool get catalogueOpen => _catalogueOpen;
+  bool _catalogueOpen = false;
 
   /// This Mac's name, as the other devices show it.
   String get deviceName => _deviceName ?? Platform.localHostname;

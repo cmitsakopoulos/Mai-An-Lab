@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:mai_an_core/catalogue.dart' show renewSyncDevice;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'home.dart';
@@ -356,6 +357,7 @@ String? applyPendingRestore(MaiAnHome home) {
       if (cur.existsSync()) cur.renameSync('${keep.path}/$n$suffix');
     }
     src.renameSync('${home.root.path}/$n');
+    if (n == 'catalogue.db') _newSyncDevice('${home.root.path}/$n');
     put.add(n);
   }
   String from = '';
@@ -365,4 +367,15 @@ String? applyPendingRestore(MaiAnHome home) {
   staged.deleteSync(recursive: true);
   return 'Restored ${put.join(' and ')} from ${from.isEmpty ? 'a backup' : from}; '
       'the previous ones are in ${keep.path}';
+}
+
+/// A catalogue put back from a copy syncs as a new device: the phones saw
+/// numbers from this Mac that the copy never made (see `renewSyncDevice`).
+void _newSyncDevice(String path) {
+  final db = sqlite3.open(path);
+  try {
+    renewSyncDevice(db);
+  } finally {
+    db.close();
+  }
 }
