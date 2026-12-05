@@ -18,6 +18,12 @@ engine, which ship together under one version. The format follows
   undone and the library stays as it was. Removing a file no longer removes
   the song, its plays or its playlist entries; they wait for the file.
 
+- **4.5: one library on every device.** Songs, their tags, artwork,
+  playlists, play history, the analysis the Mac made, and what waits in To
+  review are the same on the phone and the Mac, and a change made on either
+  reaches the other, even if the other was away when you made it. When both
+  changed the same thing, the newest edit wins. Only the audio files are per device: a song a device doesn't have
+  shows grey and can be downloaded. There is no setting for any of this.
 - **4.5: the Mac and the phone share one library.** The Mac now reads and
   writes the same catalogue the phone syncs, instead of a copy the phone
   pushed. Playlists made or changed on the Mac are edited directly there and
