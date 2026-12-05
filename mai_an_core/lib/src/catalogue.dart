@@ -1441,6 +1441,24 @@ class Catalogue {
     }
   });
 
+  /// The file at [path] lets go of its song, to be read again as another
+  /// (a download a scan read before this device knew which song it was):
+  /// its row goes, and the song too when nothing else is left of it (no file
+  /// anywhere, no play, no place in a playlist): it was only that file.
+  void releaseFile(int locationId, String path) => _tx(() {
+    final f = fileAt(locationId, path);
+    if (f == null) return;
+    removeFile(f.fileId);
+    final left = db.select(
+      'SELECT 1 FROM files WHERE song_id = ?1 UNION ALL '
+      'SELECT 1 FROM plays WHERE song_id = ?1 '
+      '${normalised ? 'UNION ALL SELECT 1 FROM playlist_entries WHERE song_id = ?1 ' : ''}'
+      'LIMIT 1',
+      [f.songId],
+    );
+    if (left.isEmpty) removeSong(f.songId);
+  });
+
   void _setForget(int v) => db.execute(
     "INSERT OR REPLACE INTO sync_state (k, v) VALUES ('forget', ?)",
     [v],

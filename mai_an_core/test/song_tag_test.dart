@@ -202,6 +202,39 @@ void main() {
       );
     });
 
+    test('a file scanned before its hint came moves to its song on the '
+        'next scan, and the song that scan made goes', () {
+      final phone = cat.ensureLocation(
+        uid: 'pixel',
+        kind: 'phone',
+        name: 'Pixel',
+      );
+      final asked = cat.addFile(
+        phone,
+        '/storage/Music/a.flac',
+        tags: {'title': 'Named on the phone', 'artist': 'Someone else'},
+        facts: const FileFacts(duration: 0.4),
+      );
+      File('test/fixtures/tagged.flac').copySync('${tmp.path}/got.flac');
+      // A scan that was already going reads it with no hint: its own song.
+      expect(scanLocation(cat, loc).outcomes['new-song'], 1);
+      final stray = cat.fileAt(loc, 'got.flac')!.songId;
+      expect(stray, isNot(asked.songId));
+      final uid =
+          db.select('SELECT uid FROM songs WHERE id = ?', [
+                asked.songId,
+              ]).first['uid']
+              as String;
+
+      final r = scanLocation(cat, loc, songHints: {'got.flac': uid});
+      expect(r.unchanged, 0);
+      expect(cat.fileAt(loc, 'got.flac')!.songId, asked.songId);
+      expect(cat.song(stray), isNull, reason: 'it was only that file');
+      expect(db.select('SELECT COUNT(*) c FROM songs').first['c'], 1);
+      // Settled: the next scan with the same hint changes nothing.
+      expect(scanLocation(cat, loc, songHints: {'got.flac': uid}).unchanged, 1);
+    });
+
     test('a tag copied onto a recording of another length is not trusted', () {
       final first = cat.addFile(
         loc,

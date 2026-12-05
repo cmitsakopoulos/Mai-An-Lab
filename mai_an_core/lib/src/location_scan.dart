@@ -70,7 +70,8 @@ const kAudioExtensions = {
 /// large first scan doesn't hold one transaction for minutes. [songHints]
 /// names the song of files this device knows it asked for (relative path →
 /// song uid): a file with no `MAIAN_SONG` tag of its own joins that song
-/// with no matching, the same as a tagged one. [cancelled]
+/// with no matching, the same as a tagged one; one already scanned as
+/// another song (by a scan that ran before the hint) is moved to it. [cancelled]
 /// is checked between files: a cancelled scan keeps what it wrote and
 /// removes nothing. Must not be called inside a transaction.
 LocationScanResult scanLocation(
@@ -137,6 +138,7 @@ LocationScanResult scanLocation(
   // one that changed or left is no longer on the list.
   final ignored = cat.ignoredAt(locationId);
   final unignore = <String>[];
+  final rehome = <String>{};
 
   final paths = disk.keys.toList()..sort();
   var done = 0;
@@ -150,6 +152,7 @@ LocationScanResult scanLocation(
     db.execute('BEGIN');
     try {
       for (final (rel, tags, facts, uid) in ready) {
+        if (rehome.remove(rel)) cat.releaseFile(locationId, rel);
         final r = cat.addFile(
           locationId,
           rel,
@@ -185,7 +188,18 @@ LocationScanResult scanLocation(
     }
     final mtime = st.modified.millisecondsSinceEpoch / 1000;
     final k = known[rel];
-    if (k != null && k.size == st.size && k.mtime == mtime) {
+    // A file this device asked for, read by a scan that ran before it knew
+    // (the hint came while that scan was going): it is let go of the song
+    // that scan gave it, and read again as the song it is.
+    final hint = songHints[rel];
+    final misplaced =
+        k != null &&
+        hint != null &&
+        cat.songIdByUid(hint) != null &&
+        cat.fileAt(locationId, rel)?.songId != cat.songIdByUid(hint);
+    if (misplaced) {
+      rehome.add(rel);
+    } else if (k != null && k.size == st.size && k.mtime == mtime) {
       out.unchanged++;
       continue;
     }
