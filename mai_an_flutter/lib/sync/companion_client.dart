@@ -430,6 +430,22 @@ class CompanionClient {
     return [for (final t in list) Map<String, Object?>.from(t as Map)];
   }
 
+  /// Ask the Mac for songs this phone lacks, by song uid (4.5): it makes a
+  /// tagged copy of its best file for each and queues them as transfers.
+  /// Returns `ids` (the transfers made), `missing` (songs it has no file
+  /// for now) and `bytes`.
+  Future<Map<String, Object?>> requestSongs(List<String> uids) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/songs/request',
+      // The Mac copies and tags each file before it answers.
+      total: Duration(seconds: 30 + uids.length * 4),
+      json: {'songs': uids},
+    );
+    _check(r, 'Song request');
+    return r.json();
+  }
+
   /// Acknowledge received transfers so the Mac drops them from its queue.
   Future<bool> ackTransfers(List<String> ids) async {
     final r = await _request(

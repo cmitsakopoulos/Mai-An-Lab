@@ -1,5 +1,5 @@
 import 'package:mai_an_core/catalogue.dart'
-    show EngineStore, SyncResponder, kSyncProtocol;
+    show EngineStore, SyncResponder, kSyncProtocol, pathAt, projectFile;
 import 'song_page.dart';
 import 'library_where.dart';
 import 'dart:async';
@@ -1050,6 +1050,8 @@ class CompanionServer {
           return await _pending(req);
         case 'POST /api/v1/transfers/queue':
           return await _queueRequest(req);
+        case 'POST /api/v1/songs/request':
+          return await _songsRequest(req);
         case 'POST /api/v1/transfers/ack':
           return await _ack(req);
         case 'GET /api/v1/app/apk':
@@ -2177,6 +2179,102 @@ class CompanionServer {
     await _json(req, {'status': 'ok', 'queued': queued.length});
   }
 
+  /// The phone asks for songs it lacks, by uid (Library 4.5): each gets a
+  /// copy of this Mac's best file, tagged with the song (and its uid, so
+  /// the phone knows which song it is), made in the outbox and queued like
+  /// anything sent to the phone. The Mac's own file is never touched.
+  Future<void> _songsRequest(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final body = await _readJson(req);
+    if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
+    final r = await sendSongs([
+      for (final u in (body['songs'] as List? ?? const [])) '$u',
+    ]);
+    await _json(req, {
+      'status': 'ok',
+      'queued': r.queued.length,
+      'ids': [for (final t in r.queued) t['id']],
+      'bytes': r.bytes,
+      'missing': r.missing,
+    });
+  }
+
+  /// Queue [uids] (songs, by uid) for the phone: [queued] are the transfers
+  /// made, [missing] the songs with no file on this Mac now.
+  Future<({List<Map<String, Object?>> queued, List<String> missing, int bytes})>
+  sendSongs(List<String> uids) async {
+    final cat = home.catalogue;
+    final ip = await lanIp();
+    final queued = <Map<String, Object?>>[];
+    final missing = <String>[];
+    var bytes = 0;
+    for (final uid in uids.toSet()) {
+      final id = cat.songIdByUid(uid);
+      final song = id == null ? null : cat.song(id);
+      final copies = id == null
+          ? const <Map<String, Object?>>[]
+          : playback.copies(id);
+      if (song == null || copies.isEmpty) {
+        missing.add(uid);
+        continue;
+      }
+      final best = copies.first;
+      final from = File(
+        pathAt(best['root']! as String, best['path']! as String),
+      );
+      // One folder to a song, so two songs' "01 Intro.flac" never meet.
+      final dir = Directory('${home.outbox.path}/$uid');
+      try {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+        dir.createSync(recursive: true);
+        final dest = File('${dir.path}/${_baseName(from.path)}');
+        await from.copy(dest.path);
+        try {
+          projectFile(dest.path, song);
+        } catch (e) {
+          // A format or tag this writer can't carry: the file goes as it
+          // is, and the phone finds the song by its tags.
+          _note('Sent ${_baseName(from.path)} untagged ($e)');
+        }
+        final streamPath =
+            '/api/v1/tracks/stream?path=${Uri.encodeQueryComponent(dest.path).replaceAll('+', '%20')}'
+            '&quality=original';
+        final size = dest.lengthSync();
+        bytes += size;
+        queued.add({
+          'id': transferId(dest.path, 'original'),
+          'title': '${song['title'] ?? _stemOf(_baseName(dest.path))}',
+          'artist': _nonEmpty(song['artist']) ?? 'Unknown',
+          'album': _nonEmpty(song['album']) ?? 'Unknown Album',
+          'path': dest.path,
+          'quality': 'original',
+          'extension': _extOf(dest.path).replaceFirst('.', ''),
+          'stream_url': 'http://$ip:$port$streamPath',
+          'stream_path': streamPath,
+          'size': size,
+          'song_uid': uid,
+          'timestamp': DateTime.now().millisecondsSinceEpoch / 1000,
+        });
+      } catch (e) {
+        _note('Could not prepare ${_baseName(from.path)}: $e');
+        missing.add(uid);
+        try {
+          if (dir.existsSync()) dir.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    }
+    if (queued.isNotEmpty) {
+      queue.addAll(queued);
+      live.poke('transfers');
+      _note(
+        'Queued ${queued.length} song${queued.length == 1 ? '' : 's'} the '
+        'phone asked for (${_size(bytes)})',
+      );
+    }
+    _changed();
+    return (queued: queued, missing: missing, bytes: bytes);
+  }
+
   Future<void> _ack(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
     final body = await _readJson(req) ?? {};
@@ -2219,6 +2317,11 @@ class CompanionServer {
       if (!p.startsWith(box) || queue.hasPath(p)) continue;
       try {
         File(p).deleteSync();
+        // A song asked for has a folder of its own in the outbox.
+        final dir = File(p).parent;
+        if (dir.path != home.outbox.path && dir.listSync().isEmpty) {
+          dir.deleteSync();
+        }
       } catch (_) {}
     }
   }

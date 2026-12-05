@@ -171,6 +171,7 @@ void catalogueScanned(Database db, List<ScannedTrack> tracks) =>
                 duration: t.duration > 0 ? t.duration : null,
               ),
           added: t.addedDate,
+          songUid: t.songUid,
         );
       }
     });

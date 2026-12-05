@@ -3,7 +3,8 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
-import 'package:mai_an_core/catalogue.dart' show fileFactsOf, songTagsOf;
+import 'package:mai_an_core/catalogue.dart'
+    show fileFactsOf, songTagsOf, songUidOf;
 
 import '../data/catalogue_sync.dart' show Projected, projectFilesBatch;
 import '../data/library_repository.dart';
@@ -110,6 +111,7 @@ List<ScannedTrack> readTagsBatch(List<(String, double)> batch) {
           bitrate: _truthy(tag.bitrate) ? tag.bitrate! : 0,
           trackNum: tag.track,
           songTags: songTagsOf(tag),
+          songUid: songUidOf(tag),
           facts: fileFactsOf(tag, codec: formatOf(path), mtime: mtime),
         ),
       );

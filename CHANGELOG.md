@@ -32,6 +32,14 @@ engine, which ship together under one version. The format follows
   the artwork stay), so a device that finds the file knows which song it is
   without matching tags or audio. A file whose length does not fit the song
   is not trusted.
+- **4.5: ask the Mac for a song this phone lacks.** The phone can ask the Mac
+  for any song by its id. The Mac copies its best file of it (lossless first,
+  then the higher bitrate) with the song's tags and id written in, and sends
+  that copy the way it sends any file: resumable, size-checked, removed from
+  the Mac's outbox once the phone has it. The Mac's own file is never
+  touched. The song's analysis already came with the catalogue, so the phone
+  analyses nothing. On a relay or mobile data it says what the download costs
+  and asks first.
 
 ## [4.3.0] - 2026-12-05
 

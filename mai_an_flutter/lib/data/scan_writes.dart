@@ -21,6 +21,7 @@ class ScannedTrack {
     this.bitrate = 0,
     this.trackNum,
     this.songTags = const {},
+    this.songUid,
     this.facts,
   });
 
@@ -43,6 +44,9 @@ class ScannedTrack {
   /// artist and album artist apart, composer, disc, ISRC. The fields above
   /// fold them the way the 3.x tables do.
   final Map<String, Object?> songTags;
+
+  /// The song the file says it is (its `MAIAN_SONG` tag), if it does.
+  final String? songUid;
 
   /// The file's technical facts, for the catalogue.
   final FileFacts? facts;

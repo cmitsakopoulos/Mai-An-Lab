@@ -245,6 +245,49 @@ class PinPrompt {
   Future<String?> submit(String pin) => _manager._pairWithPin(this, pin);
 }
 
+/// How a request for songs from the Mac went ([requestSongs]).
+class SongRequestResult {
+  const SongRequestResult({
+    this.queued = 0,
+    this.missing = 0,
+    this.bytes = 0,
+    this.declined = false,
+    this.error,
+  });
+  const SongRequestResult.failed(String this.error)
+    : queued = 0,
+      missing = 0,
+      bytes = 0,
+      declined = false;
+
+  /// Songs handed to the download queue.
+  final int queued;
+
+  /// Songs the Mac had no file for now.
+  final int missing;
+
+  /// What the Mac sends, in bytes.
+  final int bytes;
+
+  /// The person said no to the cost.
+  final bool declined;
+
+  /// Why nothing was asked, in words for the person.
+  final String? error;
+
+  /// One line for a snack bar.
+  String get summary {
+    if (error != null) return error!;
+    if (declined) return '';
+    final parts = [
+      if (queued > 0) 'Downloading ${_plural(queued, 'song')} from the Mac',
+      if (missing > 0)
+        '${_plural(missing, 'song')} no longer on the Mac, not downloaded',
+    ];
+    return parts.isEmpty ? 'Nothing to download' : parts.join(' · ');
+  }
+}
+
 /// The transfer dialog's contents and its actions.
 class TransferPrompt {
   TransferPrompt._(this._manager, this.macName, this.transfers);
@@ -1988,6 +2031,60 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     notifyListeners();
     return items.length;
+  }
+
+  /// Download songs this phone lacks from the Mac (4.5): [uids] are the
+  /// songs' uids, [bytes] what they come to (the catalogue knows the Mac's
+  /// file sizes). Over a relay or mobile data it says what it costs and asks
+  /// first. The Mac makes a tagged copy of its best file for each; they go
+  /// to the download queue and, once saved, the scan joins each file to its
+  /// song. Returns what happened.
+  Future<SongRequestResult> requestSongs(
+    List<String> uids, {
+    int? bytes,
+    String? what,
+  }) async {
+    final c = client;
+    final mac = _macName();
+    if (c == null || !isConnected) {
+      return SongRequestResult.failed('$mac isn\'t connected');
+    }
+    if (uids.isEmpty) return const SongRequestResult();
+    final label = what ?? _plural(uids.length, 'song');
+    if (!await okToMove(
+      'Download $label from $mac?',
+      () => bytes,
+      go: 'Download',
+    )) {
+      return const SongRequestResult(declined: true);
+    }
+    try {
+      final reply = await c.requestSongs(uids);
+      final ids = {for (final i in (reply['ids'] as List? ?? const [])) '$i'};
+      final missing = [
+        for (final m in (reply['missing'] as List? ?? const [])) '$m',
+      ];
+      var queued = 0;
+      if (ids.isNotEmpty) {
+        final pending = await c.getPendingTransfers();
+        queued = downloadTransfers([
+          for (final t in pending)
+            if (ids.contains('${t['id']}')) t,
+        ]);
+      }
+      return SongRequestResult(
+        queued: queued,
+        missing: missing.length,
+        bytes: (reply['bytes'] as num?)?.toInt() ?? 0,
+      );
+    } on CompanionAuthError {
+      await _savePref('companion_paired_token', '');
+      _setDisconnected('Pairing was revoked on the Mac');
+      return SongRequestResult.failed('Pairing was revoked on the Mac');
+    } catch (e) {
+      debugPrint('Song request failed: $e');
+      return SongRequestResult.failed('Could not reach $mac');
+    }
   }
 
   /// The download queue reports how a companion job ended.
