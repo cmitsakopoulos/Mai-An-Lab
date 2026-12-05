@@ -30,6 +30,12 @@ import 'package:sqlite3/sqlite3.dart';
 ///   fields, `'!'` its removal. A file's rows are written only by the device
 ///   that holds its location.
 /// - `play` (`device|song uid|ms|event`): creation only.
+/// - `playlist` (uid), `entry` (uid), `features` (song uid): see below.
+/// - `artist` (uid `a:<folded name>`) and `album` (uid): the facts about
+///   them (MusicBrainz id, country, genres, cover); the rows themselves are
+///   made from the songs on every device. `alias` (folded alias): another
+///   name for an artist, `'!'` when undone. `artwork` (hash): a cover's
+///   thumbnail and size. `device` (uid): a device's name, written by itself.
 const kSyncDefaultLimit = 500;
 
 void createSyncTables(Database db) {
@@ -112,10 +118,17 @@ String syncLogSql(
   String field,
   String value, {
   String? where,
-}) =>
-    'INSERT OR REPLACE INTO sync_log (origin, seq, entity, key, field, value, clock) '
-    "SELECT $_dev, $_seq + ${i + 1}, '$entity', $key, '$field', $value, $syncClockSql"
-    '${where == null ? '' : ' WHERE $where'};';
+}) {
+  // Delete, then insert: a re-logged change takes a new place at the end of
+  // the log (pull sends in that order), and nothing can conflict. (OR REPLACE
+  // would do the same, but a statement that fires the trigger and has an ON
+  // CONFLICT of its own overrides it, and fails.)
+  final cond = where ?? 'true';
+  return "DELETE FROM sync_log WHERE entity = '$entity' AND key = $key AND field = '$field' AND ($cond); "
+      'INSERT INTO sync_log (origin, seq, entity, key, field, value, clock) '
+      "SELECT $_dev, $_seq + ${i + 1}, '$entity', $key, '$field', $value, $syncClockSql "
+      'WHERE $cond;';
+}
 
 String _bump(int n) => "UPDATE sync_state SET v = v + $n WHERE k = 'seq';";
 
@@ -153,6 +166,18 @@ const fileSyncFields = [
 ];
 
 const locationSyncFields = ['kind', 'name', 'device'];
+
+/// What is known *about* an artist or an album, not what they are made of.
+const artistSyncFields = ['sort_name', 'mbid', 'country', 'area', 'genres'];
+const albumSyncFields = ['genre_bucket', 'mb_release', 'artwork'];
+
+/// A name that stands for an artist (`canonical` is the artist's name).
+const aliasSyncFields = ['alias', 'canonical', 'enrichment', 'created'];
+
+/// A cover: `thumb` is hex in the log.
+const artworkSyncFields = ['type', 'size', 'width', 'height', 'thumb'];
+
+const deviceSyncFields = ['name', 'kind', 'created'];
 
 const playlistSyncFields = ['name', 'color', 'smart', 'created'];
 
@@ -356,6 +381,124 @@ void installSyncTriggers(Database db) {
           '${_bump(1)}',
     );
   }
+
+  // Facts about artists and albums. The row is made from the songs on every
+  // device; what is logged is what was learned about it.
+  String anyOf(String r, Iterable<String> cols) =>
+      cols.map((c) => '$r.$c IS NOT NULL').join(' OR ');
+  String factsOnInsert(String entity, String r, List<String> cols) => [
+    for (final (i, f) in cols.indexed)
+      syncLogSql(
+        i,
+        entity,
+        '$r.uid',
+        f,
+        'json_quote($r.$f)',
+        where: '$r.$f IS NOT NULL',
+      ),
+  ].join(' ');
+  String factsOnChange(String entity, List<String> cols) => [
+    for (final (i, f) in cols.indexed)
+      syncLogSql(
+        i,
+        entity,
+        'new.uid',
+        f,
+        'json_quote(new.$f)',
+        where: 'old.$f IS NOT new.$f',
+      ),
+  ].join(' ');
+  for (final (entity, table, cols) in [
+    ('artist', 'artists', artistSyncFields),
+    ('album', 'albums', albumSyncFields),
+  ]) {
+    trigger(
+      'sx_${entity}_ai',
+      'AFTER INSERT WHEN $_idle AND (${anyOf('new', cols)})',
+      table,
+      '$syncTickSql ${factsOnInsert(entity, 'new', cols)} ${_bump(cols.length)}',
+    );
+    trigger(
+      'sx_${entity}_au',
+      'AFTER UPDATE WHEN $_idle AND (${_changed(cols)})',
+      table,
+      '$syncTickSql ${factsOnChange(entity, cols)} ${_bump(cols.length)}',
+    );
+  }
+  // An album that another artist's name took in (an alias) has a new uid: its
+  // facts are said again under it.
+  trigger(
+    'sx_album_rekey',
+    'AFTER UPDATE OF uid WHEN $_idle AND old.uid IS NOT new.uid AND (${anyOf('new', albumSyncFields)})',
+    'albums',
+    '$syncTickSql ${factsOnInsert('album', 'new', albumSyncFields)} ${_bump(albumSyncFields.length)}',
+  );
+
+  // Aliases of artist names.
+  const canonical = '(SELECT name FROM artists WHERE id = {r}.artist_id)';
+  trigger(
+    'sx_alias_ai',
+    'AFTER INSERT WHEN $_idle',
+    'artist_aliases',
+    '$syncTickSql '
+        "${syncLogSql(0, 'alias', 'new.alias_key', '', "json_object('alias', new.alias, 'canonical', ${canonical.replaceAll('{r}', 'new')}, 'enrichment', new.enrichment, 'created', new.created)")} "
+        '${_bump(1)}',
+  );
+  trigger(
+    'sx_alias_au',
+    'AFTER UPDATE WHEN $_idle AND (old.alias IS NOT new.alias OR old.artist_id IS NOT new.artist_id OR old.enrichment IS NOT new.enrichment)',
+    'artist_aliases',
+    '$syncTickSql '
+        "${syncLogSql(0, 'alias', 'new.alias_key', 'alias', 'json_quote(new.alias)', where: 'old.alias IS NOT new.alias')} "
+        "${syncLogSql(1, 'alias', 'new.alias_key', 'canonical', 'json_quote(${canonical.replaceAll('{r}', 'new')})', where: 'old.artist_id IS NOT new.artist_id')} "
+        "${syncLogSql(2, 'alias', 'new.alias_key', 'enrichment', 'json_quote(new.enrichment)', where: 'old.enrichment IS NOT new.enrichment')} "
+        '${_bump(3)}',
+  );
+  trigger(
+    'sx_alias_ad',
+    'AFTER DELETE WHEN $_idle',
+    'artist_aliases',
+    "$syncTickSql ${syncLogSql(0, 'alias', 'old.alias_key', '!', "'{}'")} ${_bump(1)}",
+  );
+
+  // Covers: content-addressed, so a row is made once; its thumbnail may come
+  // later. A placeholder (no type) is not a fact.
+  String thumb(String r) =>
+      'CASE WHEN $r.thumb IS NULL THEN NULL ELSE hex($r.thumb) END';
+  trigger(
+    'sx_artwork_ai',
+    "AFTER INSERT WHEN $_idle AND new.type != ''",
+    'artwork',
+    '$syncTickSql '
+        "${syncLogSql(0, 'artwork', 'new.hash', '', "json_object('type', new.type, 'size', new.size, 'width', new.width, 'height', new.height, 'thumb', ${thumb('new')})")} "
+        '${_bump(1)}',
+  );
+  trigger(
+    'sx_artwork_au',
+    "AFTER UPDATE WHEN $_idle AND new.type != '' AND (${_changed(artworkSyncFields)})",
+    'artwork',
+    '$syncTickSql '
+        '${[for (final (i, f) in artworkSyncFields.indexed) syncLogSql(i, 'artwork', 'new.hash', f, f == 'thumb' ? "json_quote(${thumb('new')})" : 'json_quote(new.$f)', where: 'old.$f IS NOT new.$f')].join(' ')} '
+        '${_bump(artworkSyncFields.length)}',
+  );
+
+  // A device says what it is called, and only its own.
+  trigger(
+    'sx_device_ai',
+    'AFTER INSERT WHEN $_idle AND new.uid = $_dev',
+    'devices',
+    '$syncTickSql '
+        "${syncLogSql(0, 'device', 'new.uid', '', _json(deviceSyncFields, 'new'))} "
+        '${_bump(1)}',
+  );
+  trigger(
+    'sx_device_au',
+    'AFTER UPDATE WHEN $_idle AND new.uid = $_dev AND (${_changed(deviceSyncFields)})',
+    'devices',
+    '$syncTickSql '
+        '${[for (final (i, f) in deviceSyncFields.indexed) syncLogSql(i, 'device', 'new.uid', f, 'json_quote(new.$f)', where: 'old.$f IS NOT new.$f')].join(' ')} '
+        '${_bump(deviceSyncFields.length)}',
+  );
 
   // Plays: added, never changed.
   trigger(

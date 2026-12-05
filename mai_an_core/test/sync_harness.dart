@@ -17,7 +17,12 @@ class Dev {
       name: 'Music of $name',
     );
     setNow(1000);
-    engine = SyncEngine.attach(cat, deviceUid: uid);
+    engine = SyncEngine.attach(
+      cat,
+      deviceUid: uid,
+      deviceName: 'Device $name',
+      deviceKind: name == 'b' ? 'mac' : 'phone',
+    );
   }
 
   Dev.wrap(this.db, this.cat, this.uid) : name = 'wrapped', loc = 0 {
@@ -140,16 +145,51 @@ Map<String, Object?> dump(Dev d) {
         'timbre': r['timbre'] is List ? (r['timbre'] as List).join(',') : null,
       },
   };
-  // Derived, so they must agree too.
+  // Derived, so they must agree too. An artist nothing refers to (kept for
+  // what is known about it) is a local cache, not catalogue.
+  const referenced =
+      'EXISTS (SELECT 1 FROM song_artists x WHERE x.artist_id = artists.id) '
+      'OR EXISTS (SELECT 1 FROM albums a WHERE a.artist_id = artists.id) '
+      'OR EXISTS (SELECT 1 FROM artist_aliases l WHERE l.artist_id = artists.id)';
   final artists = [
-    for (final r in db.select('SELECT fold FROM artists ORDER BY fold'))
+    for (final r in db.select(
+      'SELECT fold FROM artists WHERE $referenced ORDER BY fold',
+    ))
       r['fold'],
   ];
+  final artistFacts = {
+    for (final r in db.select('SELECT * FROM artists WHERE $referenced'))
+      r['fold'] as String: {for (final f in artistSyncFields) f: r[f]},
+  };
   final albums = {
     for (final r in db.select(
       'SELECT al.*, ar.fold AS afold FROM albums al JOIN artists ar ON ar.id = al.artist_id',
     ))
-      '${r['afold']}|${r['fold']}': {'year': r['year'], 'genre': r['genre']},
+      '${r['afold']}|${r['fold']}': {
+        'year': r['year'],
+        'genre': r['genre'],
+        for (final f in albumSyncFields) f: r[f],
+      },
+  };
+  final aliases = {
+    for (final r in db.select(
+      'SELECT a.*, ar.fold AS target FROM artist_aliases a JOIN artists ar ON ar.id = a.artist_id',
+    ))
+      r['alias_key'] as String: {
+        'target': r['target'],
+        for (final f in ['alias', 'enrichment', 'created']) f: r[f],
+      },
+  };
+  final artwork = {
+    for (final r in db.select('SELECT * FROM artwork'))
+      r['hash'] as String: {
+        for (final f in ['type', 'size', 'width', 'height']) f: r[f],
+        'thumb': r['thumb'] is List ? (r['thumb'] as List).join(',') : null,
+      },
+  };
+  final devices = {
+    for (final r in db.select('SELECT * FROM devices'))
+      r['uid'] as String: {for (final f in deviceSyncFields) f: r[f]},
   };
   return {
     'songs': songs,
@@ -160,7 +200,11 @@ Map<String, Object?> dump(Dev d) {
     'entries': entries,
     'features': features,
     'artists': artists,
+    'artistFacts': artistFacts,
     'albums': albums,
+    'aliases': aliases,
+    'artwork': artwork,
+    'devices': devices,
   };
 }
 
@@ -218,7 +262,7 @@ class Chaos {
     _t += r.nextInt(400);
     d.setNow(_t + (devs.indexOf(d) - 1) * 150);
     final songs = _songs(d);
-    final roll = r.nextInt(100);
+    final roll = r.nextInt(114);
     if (roll < 14 || songs.isEmpty) {
       _addSong(d);
     } else if (roll < 30) {
@@ -266,8 +310,88 @@ class Chaos {
       );
     } else if (roll < 72) {
       _playlist(d, songs);
-    } else {
+    } else if (roll < 100) {
       _sync();
+    } else {
+      _extra(d, songs);
+    }
+  }
+
+  static const _countries = ['UK', 'US', 'FR', null];
+
+  /// What is known about artists and albums, names for artists, covers and
+  /// the device's own name.
+  void _extra(Dev d, List<Map<String, Object?>> songs) {
+    final db = d.db;
+    switch (r.nextInt(7)) {
+      case 0:
+        final a = db.select('SELECT id FROM artists').toList();
+        if (a.isEmpty) return;
+        final id = pick(a)['id'];
+        db.execute('UPDATE artists SET country = ?, mbid = ? WHERE id = ?', [
+          pick(_countries),
+          pick(['m1', 'm2', null]),
+          id,
+        ]);
+      case 1:
+        final a = db.select('SELECT id FROM albums').toList();
+        if (a.isEmpty) return;
+        db.execute(
+          'UPDATE albums SET mb_release = ?, genre_bucket = ? WHERE id = ?',
+          [
+            pick(['r1', 'r2', null]),
+            pick(['Rock', 'Jazz', null]),
+            pick(a)['id'],
+          ],
+        );
+      case 2:
+        final x = pick(_artists), y = pick(_artists);
+        if (x != y) d.cat.entities.setAlias(x, y);
+      case 3:
+        d.cat.entities.removeAlias(pick(_artists));
+      case 4:
+        final h = 'h${r.nextInt(6)}';
+        db.execute(
+          'INSERT OR IGNORE INTO artwork (hash, type, size, width, height, thumb) '
+          'VALUES (?, ?, ?, ?, ?, ?)',
+          [
+            h,
+            'image/jpeg',
+            1000 + r.nextInt(9),
+            300,
+            300,
+            [r.nextInt(256), 7],
+          ],
+        );
+        if (songs.isNotEmpty && r.nextBool()) {
+          d.cat.editSong(pick(songs)['id'] as int, {
+            'artwork': h,
+          }, author: 'chaos');
+        } else {
+          final a = db.select('SELECT id FROM albums').toList();
+          if (a.isNotEmpty) {
+            db.execute('UPDATE albums SET artwork = ? WHERE id = ?', [
+              h,
+              pick(a)['id'],
+            ]);
+          }
+        }
+      case 5:
+        // A thumbnail made later.
+        final a = db
+            .select("SELECT hash FROM artwork WHERE type != ''")
+            .toList();
+        if (a.isNotEmpty) {
+          db.execute('UPDATE artwork SET thumb = ? WHERE hash = ?', [
+            [r.nextInt(256), r.nextInt(256)],
+            pick(a)['hash'],
+          ]);
+        }
+      case 6:
+        db.execute('UPDATE devices SET name = ? WHERE uid = ?', [
+          'Device ${d.name} ${r.nextInt(4)}',
+          d.uid,
+        ]);
     }
   }
 

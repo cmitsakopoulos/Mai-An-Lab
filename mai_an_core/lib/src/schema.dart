@@ -107,6 +107,14 @@ void _createNew(Database db) {
     db.execute('ALTER TABLE locations ADD COLUMN device TEXT');
   }
   createSyncTables(db);
+  // The devices that share this library, each as it names itself.
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS devices (
+      uid     TEXT PRIMARY KEY,
+      name    TEXT NOT NULL,
+      kind    TEXT NOT NULL,                -- phone | mac
+      created REAL NOT NULL
+    ) WITHOUT ROWID''');
   db.execute('''
     CREATE TABLE IF NOT EXISTS artists (
       id        INTEGER PRIMARY KEY AUTOINCREMENT,

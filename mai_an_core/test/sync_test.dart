@@ -353,4 +353,216 @@ void main() {
     expect(before['songs'], isEmpty);
     expect(id, isNotNull);
   });
+
+  group('what is known about things', () {
+    test('a device says what it is called, and only its own name travels', () {
+      settle([a, b]);
+      final d = dump(b)['devices'] as Map;
+      expect(d.keys, unorderedEquals(['dev-a', 'dev-b']));
+      expect((d['dev-a'] as Map)['name'], 'Device a');
+      expect((d['dev-b'] as Map)['kind'], 'mac');
+      a.db.execute(
+        "UPDATE devices SET name = 'Chris phone' WHERE uid = 'dev-a'",
+      );
+      // Another device's name is not this one's to change.
+      a.db.execute("UPDATE devices SET name = 'Hijack' WHERE uid = 'dev-b'");
+      settle([a, b]);
+      expect(
+        ((dump(b)['devices'] as Map)['dev-a'] as Map)['name'],
+        'Chris phone',
+      );
+      expect(((dump(b)['devices'] as Map)['dev-b'] as Map)['name'], 'Device b');
+    });
+
+    test('facts about an artist and an album arrive, change and clear', () {
+      a.addSong('/m/1.flac', {'title': 'T', 'artist': 'Ann', 'album': 'One'});
+      settle([a, b]);
+      a.setNow(5000);
+      a.db.execute(
+        "UPDATE artists SET country = 'UK', mbid = 'm1' WHERE uid = 'a:ann'",
+      );
+      a.db.execute(
+        "UPDATE albums SET mb_release = 'r1', genre_bucket = 'Rock' WHERE fold = 'one'",
+      );
+      settle([a, b]);
+      expect(dump(b)['artistFacts'], dump(a)['artistFacts']);
+      expect(
+        (dump(b)['artistFacts'] as Map)['ann'],
+        containsPair('country', 'UK'),
+      );
+      expect(
+        (dump(b)['albums'] as Map)['ann|one'],
+        containsPair('mb_release', 'r1'),
+      );
+      b.setNow(8000);
+      b.db.execute("UPDATE artists SET country = NULL WHERE uid = 'a:ann'");
+      settle([a, b]);
+      expect(
+        a.db.select("SELECT country FROM artists").single['country'],
+        isNull,
+      );
+      expect(dump(a), dump(b));
+    });
+
+    test('facts that come before the artist is known are there when it is', () {
+      a.addSong('/m/1.flac', {'title': 'T', 'artist': 'Ann', 'album': 'One'});
+      a.db.execute("UPDATE artists SET country = 'UK' WHERE uid = 'a:ann'");
+      // As another device would have sent them: the facts first, then the song.
+      final all = a.engine.pull({}, limit: 1000);
+      final first = [
+        for (final r in all)
+          if (r.entity == 'artist') r,
+      ];
+      final later = [
+        for (final r in all)
+          if (r.entity != 'artist') r,
+      ];
+      final sent = [
+        for (final (i, r) in [...first, ...later].indexed)
+          SyncRow(
+            origin: 'dev-z',
+            seq: i + 1,
+            entity: r.entity,
+            key: r.key,
+            field: r.field,
+            value: r.value,
+            clock: r.clock,
+          ),
+      ];
+      b.engine.apply(sent.take(first.length).toList());
+      expect(b.db.select("SELECT 1 FROM artists WHERE uid = 'a:ann'"), isEmpty);
+      b.engine.apply(sent.skip(first.length).toList());
+      expect(
+        b.db
+            .select("SELECT country FROM artists WHERE uid = 'a:ann'")
+            .single['country'],
+        'UK',
+      );
+    });
+
+    test('a cover: its thumbnail, the song that names it, in any order', () {
+      a.db.execute(
+        "INSERT INTO artwork (hash, type, size, width, height, thumb) "
+        "VALUES ('h1', 'image/jpeg', 5000, 300, 300, x'0A0B')",
+      );
+      final id = a.addSong('/m/1.flac', {'title': 'T', 'artist': 'Ann'});
+      a.cat.editSong(id, {'artwork': 'h1'}, author: 'phone');
+      // The song reaches the other device before the cover's own record.
+      final all = a.engine.pull({}, limit: 1000);
+      final first = [
+        for (final r in all)
+          if (r.entity != 'artwork') r,
+      ];
+      final later = [
+        for (final r in all)
+          if (r.entity == 'artwork') r,
+      ];
+      final sent = [
+        for (final (i, r) in [...first, ...later].indexed)
+          SyncRow(
+            origin: 'dev-z',
+            seq: i + 1,
+            entity: r.entity,
+            key: r.key,
+            field: r.field,
+            value: r.value,
+            clock: r.clock,
+          ),
+      ];
+      b.engine.apply(sent.take(first.length).toList());
+      expect(b.db.select('SELECT artwork FROM songs').single['artwork'], 'h1');
+      expect(
+        b.db
+            .select("SELECT type FROM artwork WHERE hash = 'h1'")
+            .single['type'],
+        '',
+      );
+      b.engine.apply(sent.skip(first.length).toList());
+      final art = (dump(b)['artwork'] as Map)['h1'] as Map;
+      expect(art['type'], 'image/jpeg');
+      expect(art['thumb'], '10,11');
+      expect(b.db.select('PRAGMA foreign_key_check'), isEmpty);
+    });
+  });
+
+  group('names for artists', () {
+    void songs(Dev d) {
+      d.addSong('/m/1.flac', {
+        'title': 'T1',
+        'artist': 'The Beatles',
+        'album': 'Help',
+      });
+      d.addSong('/m/2.flac', {
+        'title': 'T2',
+        'artist': 'Beatles',
+        'album': 'Help',
+      });
+    }
+
+    test(
+      'an alias regroups the songs on the other device, and undoing it splits them',
+      () {
+        songs(a);
+        settle([a, b]);
+        expect((dump(b)['artists'] as List), ['beatles', 'the beatles']);
+        a.setNow(5000);
+        a.cat.entities.setAlias('Beatles', 'The Beatles');
+        settle([a, b]);
+        expect((dump(b)['artists'] as List), ['the beatles']);
+        expect(dump(a), dump(b));
+        b.setNow(9000);
+        b.cat.entities.removeAlias('Beatles');
+        settle([a, b]);
+        expect((dump(a)['artists'] as List), ['beatles', 'the beatles']);
+        expect(dump(a), dump(b));
+      },
+    );
+
+    test(
+      'what is known about an album goes with it to the artist its name was folded into',
+      () {
+        songs(a);
+        a.db.execute(
+          "UPDATE albums SET mb_release = 'r9' WHERE uid LIKE 'b:beatles%'",
+        );
+        settle([a, b]);
+        b.setNow(5000);
+        b.cat.entities.setAlias('Beatles', 'The Beatles');
+        settle([a, b]);
+        expect(dump(a), dump(b));
+      },
+    );
+
+    test(
+      'two devices that each make the other\'s name an alias end with one',
+      () {
+        songs(a);
+        settle([a, b]);
+        a.setNow(5000);
+        a.cat.entities.setAlias('Beatles', 'The Beatles');
+        b.setNow(5100);
+        b.cat.entities.setAlias('The Beatles', 'Beatles');
+        settle([a, b]);
+        expect(dump(a), dump(b));
+        expect((dump(a)['aliases'] as Map).length, 1);
+        expect((dump(a)['artists'] as List).length, 1);
+      },
+    );
+
+    test('undoing an alias lets the one it hid take effect', () {
+      songs(a);
+      settle([a, b]);
+      a.setNow(5000);
+      a.cat.entities.setAlias('Beatles', 'The Beatles');
+      b.setNow(5100);
+      b.cat.entities.setAlias('The Beatles', 'Beatles');
+      settle([a, b]);
+      final kept = (dump(a)['aliases'] as Map).keys.single as String;
+      a.setNow(9000);
+      a.cat.entities.removeAlias(kept);
+      settle([a, b]);
+      expect(dump(a), dump(b));
+      expect((dump(a)['aliases'] as Map).length, 1);
+    });
+  });
 }

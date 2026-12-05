@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'catalogue.dart';
+import 'entities.dart';
 import 'sync_schema.dart';
 
 export 'sync_schema.dart'
@@ -13,7 +14,12 @@ export 'sync_schema.dart'
         fileSyncFields,
         locationSyncFields,
         playlistSyncFields,
-        featureSyncFields;
+        featureSyncFields,
+        artistSyncFields,
+        albumSyncFields,
+        aliasSyncFields,
+        artworkSyncFields,
+        deviceSyncFields;
 
 /// One change, as it is kept and as it travels (see sync_schema.dart).
 class SyncRow {
@@ -87,6 +93,8 @@ class SyncEngine implements SyncHooks {
   static SyncEngine attach(
     Catalogue cat, {
     String? deviceUid,
+    String? deviceName,
+    String deviceKind = 'phone',
     int? backfillFloorMs,
   }) {
     final db = cat.db;
@@ -126,6 +134,15 @@ class SyncEngine implements SyncHooks {
       }
     }
     cat.sync = e;
+    if (deviceName != null) {
+      // What this device is called, said once and again if it changes.
+      db.execute(
+        'INSERT INTO devices (uid, name, kind, created) VALUES (?, ?, ?, ?) '
+        'ON CONFLICT (uid) DO UPDATE SET name = excluded.name, '
+        'kind = excluded.kind',
+        [uid, deviceName, deviceKind, Catalogue.now()],
+      );
+    }
     return e;
   }
 
@@ -288,9 +305,19 @@ class SyncEngine implements SyncHooks {
     for (final k in dirty['location'] ?? const <String>{}) {
       _readable(() => _location(k));
     }
+    for (final k in dirty['device'] ?? const <String>{}) {
+      _readable(() => _device(k));
+    }
+    for (final k in dirty['artwork'] ?? const <String>{}) {
+      _readable(() => _artwork(k));
+    }
     for (final k in dirty['playlist'] ?? const <String>{}) {
       _readable(() => _playlist(k));
     }
+    // Names that stand for artists come before the songs, so they are linked
+    // to the right artist at once.
+    final aliased = (dirty['alias'] ?? const <String>{}).isNotEmpty;
+    if (aliased) _readable(_settleAliases);
     final comps = <String>{};
     for (final u in songs) {
       final c = merges.of(u);
@@ -309,6 +336,18 @@ class SyncEngine implements SyncHooks {
         [ref],
       )) {
         again.add((r['entity'] as String, r['key'] as String));
+      }
+    }
+    // What is known about artists and albums, now that their rows are there
+    // (all of them when aliases moved albums to other artists).
+    if (aliased) {
+      _allFacts();
+    } else {
+      for (final k in dirty['artist'] ?? const <String>{}) {
+        _readable(() => _facts('artist', k));
+      }
+      for (final k in dirty['album'] ?? const <String>{}) {
+        _readable(() => _facts('album', k));
       }
     }
     // A song set whose members were folded has its analysis again.
@@ -337,6 +376,179 @@ class SyncEngine implements SyncHooks {
       return;
     } on TypeError {
       return;
+    }
+  }
+
+  /// Runs [body] without logging what it writes (it is derived from the log).
+  void _quiet(void Function() body) {
+    final was = _int('applying');
+    _set('applying', 1);
+    try {
+      body();
+    } finally {
+      _set('applying', was);
+    }
+  }
+
+  @override
+  void entityCreated(String kind, String uid) =>
+      _quiet(() => _readable(() => _facts(kind, uid)));
+
+  /// What the log says is known about an artist or an album, put on its row
+  /// if it has one (and brought to it when it is made): exactly that, so a
+  /// row that was moved or made again never keeps what the log doesn't say.
+  void _facts(String kind, String uid) {
+    final table = kind == 'artist' ? 'artists' : 'albums';
+    final fields = kind == 'artist' ? artistSyncFields : albumSyncFields;
+    final row = db.select('SELECT * FROM $table WHERE uid = ?', [uid]);
+    if (row.isEmpty) return;
+    final c = _cells(kind, uid);
+    final sets = <String>[], args = <Object?>[];
+    for (final f in fields) {
+      final value = c[f]?.value;
+      if (row.first[f]?.toString() == value?.toString()) continue;
+      if (f == 'artwork' && value != null) _artworkStub('$value');
+      sets.add('$f = ?');
+      args.add(value);
+    }
+    if (sets.isEmpty) return;
+    db.execute('UPDATE $table SET ${sets.join(', ')} WHERE id = ?', [
+      ...args,
+      row.first['id'],
+    ]);
+  }
+
+  /// A cover a song or album names is there as a row, so the key holds; its
+  /// own record fills it in when it arrives.
+  void _artworkStub(String hash) => db.execute(
+    "INSERT OR IGNORE INTO artwork (hash, type, size) VALUES (?, '', 0)",
+    [hash],
+  );
+
+  void _artwork(String hash) {
+    final f = _fieldsOf(_cells('artwork', hash), artworkSyncFields);
+    if (f == null) return;
+    final thumb = f['thumb'] as String?;
+    db.execute(
+      'INSERT INTO artwork (hash, type, size, width, height, thumb) '
+      'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO UPDATE SET '
+      'type = excluded.type, size = excluded.size, width = excluded.width, '
+      'height = excluded.height, thumb = excluded.thumb',
+      [
+        hash,
+        f['type'],
+        f['size'],
+        f['width'],
+        f['height'],
+        thumb == null || thumb.isEmpty ? null : _unhex(thumb),
+      ],
+    );
+  }
+
+  void _device(String uid) {
+    final f = _fieldsOf(_cells('device', uid), deviceSyncFields);
+    if (f == null) return;
+    db.execute(
+      'INSERT INTO devices (uid, name, kind, created) VALUES (?, ?, ?, ?) '
+      'ON CONFLICT (uid) DO UPDATE SET name = excluded.name, '
+      'kind = excluded.kind, created = excluded.created',
+      [uid, f['name'], f['kind'], f['created']],
+    );
+  }
+
+  void _allFacts() {
+    for (final (kind, table) in [('artist', 'artists'), ('album', 'albums')]) {
+      for (final r in db.select('SELECT uid FROM $table').toList()) {
+        _readable(() => _facts(kind, r['uid'] as String));
+      }
+    }
+  }
+
+  var _settling = false;
+
+  /// An alias was made or undone here: the others are settled again.
+  @override
+  void aliasesChanged() {
+    if (_settling) return;
+    _quiet(() {
+      _readable(_settleAliases);
+      _allFacts();
+    });
+  }
+
+  void _settleAliases() {
+    _settling = true;
+    try {
+      _aliases();
+    } finally {
+      _settling = false;
+    }
+  }
+
+  /// The names that stand for artists, as the log says: the same on every
+  /// device whatever order they were made in (two devices that each make the
+  /// other's name an alias end with the one whose key comes first).
+  void _aliases() {
+    // What each alias key stands for, made the way [Entities.setAlias] does:
+    // a name follows aliases to its artist, and aliases of a name that
+    // becomes an alias go on to its artist.
+    final want = <String, String>{};
+    final text = <String, ({String alias, String canonical})>{};
+    for (final r in db.select(
+      "SELECT DISTINCT key FROM sync_log WHERE entity = 'alias' ORDER BY key",
+    )) {
+      final key = r['key'] as String;
+      final c = _cells('alias', key);
+      final create = c[''], gone = c['!'];
+      if (create == null ||
+          (gone != null && create.clock.compareTo(gone.clock) <= 0)) {
+        continue;
+      }
+      final f = _fieldsOf(c, aliasSyncFields)!;
+      final alias = f['alias'] as String, canonical = f['canonical'] as String;
+      if (Entities.keyOf(alias) != key) continue;
+      var target = Entities.keyOf(canonical);
+      while (want.containsKey(target)) {
+        target = want[target]!;
+      }
+      if (target == key) continue;
+      for (final k in want.keys.toList()) {
+        if (want[k] == key) want[k] = target;
+      }
+      want[key] = target;
+      text[key] = (alias: alias, canonical: canonical);
+    }
+    String? have(String key) {
+      final r = db.select(
+        'SELECT ar.fold FROM artist_aliases a '
+        'JOIN artists ar ON ar.id = a.artist_id WHERE a.alias_key = ?',
+        [key],
+      );
+      return r.isEmpty ? null : r.first['fold'] as String;
+    }
+
+    final entities = cat.entities;
+    for (final r
+        in db
+            .select(
+              'SELECT alias_key, alias FROM artist_aliases ORDER BY alias_key',
+            )
+            .toList()) {
+      final key = r['alias_key'] as String;
+      if (want[key] != have(key)) entities.removeAlias(r['alias'] as String);
+    }
+    for (final e in want.entries) {
+      if (have(e.key) == e.value) continue;
+      entities.setAlias(text[e.key]!.alias, text[e.key]!.canonical);
+    }
+    // Their own facts.
+    for (final key in want.keys) {
+      final f = _fieldsOf(_cells('alias', key), aliasSyncFields)!;
+      db.execute(
+        'UPDATE artist_aliases SET alias = ?, enrichment = ?, created = ? '
+        'WHERE alias_key = ?',
+        [f['alias'], f['enrichment'], f['created'], key],
+      );
     }
   }
 
@@ -421,11 +633,13 @@ class SyncEngine implements SyncHooks {
         final cell = c[f];
         if (cell == null) continue;
         final cur = fields[f];
-        if (cur == null || cell.clock.compareTo(cur.clock) > 0)
+        if (cur == null || cell.clock.compareTo(cur.clock) > 0) {
           fields[f] = cell;
+        }
       }
     }
     final meta = {for (final f in Catalogue.songFields) f: fields[f]?.value};
+    if (meta['artwork'] != null) _artworkStub('${meta['artwork']}');
     final duration = (fields['duration']?.value as num?)?.toDouble();
     final createdAt = (fields['created']?.value as num?)?.toDouble();
     if (row == null) {
@@ -807,6 +1021,48 @@ class SyncEngine implements SyncHooks {
           for (final f in locationSyncFields) f: r[f],
         }, stamp(0));
       }
+      for (final r in db.select('SELECT * FROM devices WHERE uid = ?', [dev])) {
+        put('device', dev, {
+          for (final f in deviceSyncFields) f: r[f],
+        }, stamp(r['created'] as num?));
+      }
+      for (final r in db.select("SELECT * FROM artwork WHERE type != ''")) {
+        put('artwork', r['hash'] as String, {
+          for (final f in artworkSyncFields)
+            f: f == 'thumb'
+                ? (r['thumb'] is Uint8List
+                      ? _hex(r['thumb'] as Uint8List)
+                      : null)
+                : r[f],
+        }, stamp(0));
+      }
+      for (final r in db.select(
+        'SELECT a.*, ar.name AS canonical FROM artist_aliases a '
+        'JOIN artists ar ON ar.id = a.artist_id',
+      )) {
+        put('alias', r['alias_key'] as String, {
+          for (final f in aliasSyncFields) f: r[f],
+        }, stamp(r['created'] as num?));
+      }
+      for (final (entity, table, cols) in [
+        ('artist', 'artists', artistSyncFields),
+        ('album', 'albums', albumSyncFields),
+      ]) {
+        for (final r in db.select('SELECT * FROM $table')) {
+          for (final f in cols) {
+            if (r[f] == null) continue;
+            ins.execute([
+              dev,
+              ++seq,
+              entity,
+              r['uid'],
+              f,
+              jsonEncode(r[f]),
+              stamp(0),
+            ]);
+          }
+        }
+      }
       for (final r in db.select('SELECT * FROM songs')) {
         put('song', r['uid'] as String, {
           for (final f in [...songSyncFields, 'created']) f: r[f],
@@ -895,8 +1151,9 @@ class _Merges {
       }
       for (var i = 1; i < e.length; i++) {
         final a = find(e[0]), b = find(e[i]);
-        if (a != b)
+        if (a != b) {
           _parent[a.compareTo(b) < 0 ? b : a] = a.compareTo(b) < 0 ? a : b;
+        }
       }
     }
     final by = <String, List<String>>{};

@@ -47,7 +47,9 @@ class Catalogue {
   late bool normalised;
 
   /// The artist and album rows the songs are grouped into.
-  late final Entities entities = Entities(db);
+  late final Entities entities = Entities(db)
+    ..onCreated = ((kind, uid) => sync?.entityCreated(kind, uid))
+    ..onAliasesChanged = (() => sync?.aliasesChanged());
 
   /// The catalogue's tables (their indexes are on these).
   static const tables = {
@@ -1470,4 +1472,11 @@ abstract class SyncHooks {
     required String keepUid,
     required int keepId,
   });
+
+  /// An artist or album row was made ([kind] 'artist' or 'album'): what other
+  /// devices know about it belongs on it.
+  void entityCreated(String kind, String uid);
+
+  /// An alias was made or undone here.
+  void aliasesChanged();
 }

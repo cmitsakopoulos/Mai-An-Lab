@@ -22,6 +22,14 @@ class Entities {
 
   final Database db;
 
+  /// Told when a row is made ('artist' or 'album', with its uid): sync
+  /// brings what is known about it from other devices.
+  void Function(String kind, String uid)? onCreated;
+
+  /// Told when an alias was made or undone: sync settles which names stand
+  /// for which artists (an undone alias may let another one take effect).
+  void Function()? onAliasesChanged;
+
   static const unknownArtist = 'Unknown Artist';
   static const unknownAlbum = 'Unknown Album';
 
@@ -63,7 +71,9 @@ class Entities {
       shown,
       key,
     ]);
-    return db.lastInsertRowId;
+    final id = db.lastInsertRowId;
+    onCreated?.call('artist', artistUid(key));
+    return id;
   }
 
   /// The id of the artist with exactly this name's key (aliases not
@@ -94,7 +104,9 @@ class Entities {
       'INSERT INTO albums (uid, artist_id, title, fold) VALUES (?, ?, ?, ?)',
       [albumUid(ak, key), artistId, shown, key],
     );
-    return db.lastInsertRowId;
+    final id = db.lastInsertRowId;
+    onCreated?.call('album', albumUid(ak, key));
+    return id;
   }
 
   // ── Songs ──
@@ -202,6 +214,7 @@ class Entities {
       [key, alias.trim(), target, DateTime.now().millisecondsSinceEpoch / 1000],
     );
     _moveArtist(from: artistByName(alias), to: target);
+    onAliasesChanged?.call();
     return target;
   }
 
@@ -211,6 +224,7 @@ class Entities {
       keyOf(alias),
     ]);
     linkAll();
+    onAliasesChanged?.call();
   }
 
   /// Everything of artist [from] becomes [to]'s (an alias was made).
@@ -252,16 +266,9 @@ class Entities {
       to,
       from,
     ]);
-    // Facts the alias's artist had fill what the canonical one lacks.
-    db.execute(
-      'UPDATE artists SET '
-      'mbid = COALESCE(mbid, (SELECT mbid FROM artists WHERE id = ?)), '
-      'country = COALESCE(country, (SELECT country FROM artists WHERE id = ?)), '
-      'area = COALESCE(area, (SELECT area FROM artists WHERE id = ?)), '
-      'genres = COALESCE(genres, (SELECT genres FROM artists WHERE id = ?)) '
-      'WHERE id = ?',
-      [from, from, from, from, to],
-    );
+    // What was known about the alias's artist stays with its name (and comes
+    // back if the alias is undone): facts belong to the artist they were
+    // learned about, so every device keeps the same ones.
     // Names that stood for [from] now stand for [to].
     db.execute('UPDATE artist_aliases SET artist_id = ? WHERE artist_id = ?', [
       to,
