@@ -104,7 +104,7 @@ void _createNew(Database db) {
     CREATE TABLE IF NOT EXISTS artists (
       id        INTEGER PRIMARY KEY AUTOINCREMENT,
       uid       TEXT NOT NULL UNIQUE,         -- derived from the folded name
-      name      TEXT NOT NULL,                -- as first seen
+      name      TEXT NOT NULL COLLATE NOCASE, -- as first seen
       fold      TEXT NOT NULL UNIQUE,         -- the folded name: its key
       sort_name TEXT,
       mbid      TEXT,                         -- MusicBrainz artist id

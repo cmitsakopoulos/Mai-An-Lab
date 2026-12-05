@@ -136,6 +136,11 @@ AdoptResult? adoptFletLibrary(
   final device =
       db.select('SELECT uid FROM locations WHERE id = ?', [loc]).first['uid']
           as String;
+  // This library's own location, whatever way it was named.
+  db.execute(
+    "INSERT OR IGNORE INTO catalogue_meta (key, value) VALUES ('self_location', ?)",
+    [device],
+  );
 
   int n(String sql, [List<Object?> args = const []]) =>
       db.select(sql, args).first.values.first as int;
