@@ -353,8 +353,8 @@ void _rebuildOld(Database db) {
       duration     REAL,
       match_key    TEXT,                -- folded artist + title
       meta_rev     INTEGER NOT NULL DEFAULT 1,
-      owner        TEXT,                -- location uid of the device that
-                                        -- holds its truth; null: this one
+      owner        TEXT,                -- 4.0's copy of another device's
+                                        -- song; cleared on 4.5, unused
       created      REAL NOT NULL,
       updated      REAL NOT NULL
     )''',

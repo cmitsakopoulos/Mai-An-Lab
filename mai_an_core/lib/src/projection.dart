@@ -9,12 +9,10 @@ import 'tinytag.dart';
 /// its song by the device that holds the file. The song is the only truth;
 /// the file shows it.
 
-/// The tag fields a projection of [song] owns (see [kOwnableTagFields]).
-/// Another device's song comes without its lyrics (the link leaves them
-/// out), so a file's lyrics are left alone for it.
+/// The tag fields a projection of [song] owns (see [kOwnableTagFields]):
+/// all of them, since 4.5 every song is the whole catalogue's.
 Set<String> projectedFields(Map<String, Object?> song) => {
-  for (final f in kOwnableTagFields)
-    if (f != 'lyrics' || song['owner'] == null) f,
+  ...kOwnableTagFields,
 };
 
 /// [song] as the tagger takes it. Totals (the song has none) are the file's

@@ -15,6 +15,7 @@ import '../src/home.dart';
 import '../src/self_update.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
+import '../test/seed_library.dart';
 import 'demo_rpc.dart';
 
 Future<void> main(List<String> args) async {
@@ -96,27 +97,31 @@ Future<void> main(List<String> args) async {
   )..notifier = (_, _) {};
   await srv.start();
   // A Companion update waiting (nothing is fetched: no daily check here).
-  srv.selfUpdate = SelfUpdate(
-    home: home,
-    settings: settings..set('companion_update_check', false),
-    version: '4.2.0',
-    bundle: Directory('/Applications/Mai An Companion.app'),
-    onChange: srv.changed,
-  )..latest = Release.fromJson({
-      'tag_name': 'v4.3.0',
-      'name': 'Mai An 4.3.0',
-      'body': '- Updates from GitHub, on the phone and here\n- The Soulseek engine installs from the app',
-      'html_url': 'https://github.com/cmitsakopoulos/Mai-An-Lab/releases/tag/v4.3.0',
-      'published_at': '2026-12-10T10:00:00Z',
-      'assets': [
-        {
-          'name': companionZipName('4.3.0'),
-          'size': 31457280,
-          'browser_download_url': 'https://github.com/x/y/z.zip',
-          'digest': 'sha256:${'a' * 64}',
-        },
-      ],
-    });
+  srv.selfUpdate =
+      SelfUpdate(
+          home: home,
+          settings: settings..set('companion_update_check', false),
+          version: '4.2.0',
+          bundle: Directory('/Applications/Mai An Companion.app'),
+          onChange: srv.changed,
+        )
+        ..latest = Release.fromJson({
+          'tag_name': 'v4.3.0',
+          'name': 'Mai An 4.3.0',
+          'body':
+              '- Updates from GitHub, on the phone and here\n- The Soulseek engine installs from the app',
+          'html_url':
+              'https://github.com/cmitsakopoulos/Mai-An-Lab/releases/tag/v4.3.0',
+          'published_at': '2026-12-10T10:00:00Z',
+          'assets': [
+            {
+              'name': companionZipName('4.3.0'),
+              'size': 31457280,
+              'browser_download_url': 'https://github.com/x/y/z.zip',
+              'digest': 'sha256:${'a' * 64}',
+            },
+          ],
+        });
   final ui = UiServer(srv, port: args.isEmpty ? 8960 : int.parse(args.first));
   await ui.start();
   final base = 'http://127.0.0.1:${srv.port}';
@@ -124,6 +129,7 @@ Future<void> main(List<String> args) async {
     final c = HttpClient();
     final r = await c.openUrl(m, Uri.parse('$base$p'));
     r.headers.set('x-device-name', 'Pixel%208');
+    r.headers.set('x-link-protocol', '$linkProtocol');
     r.headers.set('x-app-version', '3.0.0+5');
     r.headers.set('x-app-package', 'com.mitsakopoulos.maianlab.mai_an_lab');
     r.headers.set('x-engine-version', '1.0.0+4');
@@ -211,7 +217,9 @@ Future<void> main(List<String> args) async {
       'u': 'demo-hyperballad',
     },
   ];
-  await call('POST', '/api/v1/library/snapshot', {
+  // The phone's library as sync leaves it in the catalogue (4.5: there is no
+  // snapshot route any more).
+  seedPhone(srv.home, device: 'Pixel 8', location: 'pixel-demo', {
     'rev': 'demo',
     'loc': 'pixel-demo',
     'songs': [
@@ -350,7 +358,7 @@ Future<void> _livePhone(
 ) async {
   final ws = await WebSocket.connect(
     '${base.replaceFirst('http', 'ws')}/api/v1/live',
-    headers: {'x-device-name': 'Pixel%208'},
+    headers: {'x-device-name': 'Pixel%208', 'x-link-protocol': '$linkProtocol'},
   );
   Map<String, Object?> row(String t, String a, String al, int d, [String? p]) =>
       {

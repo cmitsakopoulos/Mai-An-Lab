@@ -343,8 +343,7 @@ class McpTools {
           if (e.value != null && e.key != 'artwork') e.key: e.value,
       },
       'duration_s': d['duration'],
-      'held_by': d['editable'] == true ? 'this Mac' : d['owner'],
-      'editable_here': d['editable'],
+      'editable_here': true,
       'files': [
         for (final f in (d['files']! as List).cast<Map<String, Object?>>())
           {
@@ -406,55 +405,17 @@ class McpTools {
         );
       }
     }
-    if (s['owner'] == null) {
-      final before = s['meta_rev'];
-      final rev = songs.edit(id, changes, author: by);
-      if (rev != before) onChange?.call();
-      return {
-        'changed': rev != before,
-        'rev': rev,
-        if (rev != before)
-          'note':
-              'Done. undo_edit with id $id and rev $rev puts it back. Files '
-              'follow where the listener lets tags be written.',
-      };
-    }
-    final kept = {
-      for (final e in changes.entries)
-        if (e.value != null && '${e.value}'.trim().isNotEmpty) e.key: e.value,
-    };
-    final n = kept.isEmpty ? 0 : cat.suggest(id, kept, source: by);
-    if (n > 0) onChange?.call();
-    final where = _ownerName(s['owner'] as String);
+    final before = s['meta_rev'];
+    final rev = songs.edit(id, changes, author: by);
+    if (rev != before) onChange?.call();
     return {
-      'changed': false,
-      'suggested': n,
-      'note':
-          'This song is held by $where, so it\'s changed there: the listener '
-          'sees ${n == 1 ? 'the suggestion' : 'the $n suggestions'} in the '
-          'Companion (Library → To review) and accepts '
-          'or turns each down.'
-          '${kept.length < changes.length ? ' Clearing a field isn\'t suggested.' : ''}'
-          '${_phoneCant(kept.keys)}',
+      'changed': rev != before,
+      'rev': rev,
+      if (rev != before)
+        'note':
+            'Done. undo_edit with id $id and rev $rev puts it back. Files '
+            'follow where the listener lets tags be written.',
     };
-  }
-
-  String _ownerName(String uid) =>
-      cat.db.select('SELECT name FROM locations WHERE uid = ?', [
-            uid,
-          ]).firstOrNull?['name']
-          as String? ??
-      'another device';
-
-  static String _phoneCant(Iterable<String> fields) {
-    final cant = [
-      for (final f in fields)
-        if (kEditorFields[f] == null) f,
-    ];
-    return cant.isEmpty
-        ? ''
-        : ' The phone\'s tag editor can\'t set ${cant.join(', ')}: those are '
-              'settled in its library when accepted there.';
   }
 
   Map<String, Object?> _suggest(Map<String, Object?> a, String by) {
@@ -506,12 +467,6 @@ class McpTools {
   Map<String, Object?> _undo(int id, int rev) {
     final s = cat.song(id);
     if (s == null) throw McpToolError('No song $id.');
-    if (s['owner'] != null) {
-      throw McpToolError(
-        'This song is held by ${_ownerName(s['owner'] as String)}; its '
-        'history lives there.',
-      );
-    }
     final r = songs.undo(id, rev);
     onChange?.call();
     return {

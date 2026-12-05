@@ -68,11 +68,10 @@ const kEditorFields = {
 /// Open proposals: a file says something other than its song. Each with
 /// the song's value beside it and the file that said it.
 ///
-/// A song the phone holds is changed through the phone's tag editor, so
-/// those come with the phone file to edit (`phone_path`) and the editor's
-/// name for the field (`phone_field`, null when it can't set it): on the
-/// Mac for songs another device owns; on the phone ([phoneLocation]) for
-/// every song, preferring the file that made the proposal.
+/// On the phone ([phoneLocation]) a song is changed through its tag editor,
+/// so each comes with the phone file to edit (`phone_path`, preferring the
+/// file that made the proposal) and the editor's name for the field
+/// (`phone_field`, null when it can't set it).
 List<Map<String, Object?>> proposalList(
   Catalogue cat, {
   int limit = 300,
@@ -94,16 +93,13 @@ List<Map<String, Object?>> proposalList(
       );
       if (f.isNotEmpty) file = {...f.first};
     }
-    final owner = s['owner'] as String?;
-    final viaPhone = owner != null || phoneLocation != null;
+    final viaPhone = phoneLocation != null;
     String? phonePath;
     if (viaPhone) {
       final f = cat.db.select(
-        'SELECT f.path FROM files f JOIN locations l ON l.id = f.location_id '
-        'WHERE f.song_id = ? AND '
-        '${phoneLocation != null ? 'l.id = ?' : 'l.uid = ?'} '
+        'SELECT f.path FROM files f WHERE f.song_id = ? AND f.location_id = ? '
         'ORDER BY f.id = ? DESC, f.id LIMIT 1',
-        [sid, phoneLocation ?? owner, p['file_id']],
+        [sid, phoneLocation, p['file_id']],
       );
       if (f.isNotEmpty) phonePath = f.first['path'] as String;
     }
@@ -119,7 +115,6 @@ List<Map<String, Object?>> proposalList(
         'title': s['title'],
         'artist': s['artist'],
         'album': s['album'],
-        'owner': owner,
       },
       'file': ?file,
       if (viaPhone) ...{

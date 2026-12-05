@@ -497,21 +497,8 @@ void main() {
   });
 
   group('mirror', () {
-    test('a device\'s songs and files are copied as it reports them', () {
-      final id = cat.mirrorSong(
-        'u1',
-        {...song, 'genre': 'Pop', 'lyrics': 'x'},
-        owner: 'p1',
-        metaRev: 4,
-        duration: 261,
-        keep: {'lyrics'},
-      );
-      var s = cat.song(id)!;
-      expect(s['uid'], 'u1');
-      expect(s['meta_rev'], 4);
-      expect(s['owner'], 'p1');
-      expect(s['lyrics'], isNull); // kept as it was: never sent
-      expect(s['match_key'], Catalogue.matchKey('Beyoncé', 'Halo'));
+    test('another device\'s files are kept as it reports them', () {
+      final id = cat.insertSyncedSong('u1', song, duration: 261);
       final f = cat.mirrorFile(
         phone,
         '/m/halo.m4a',
@@ -522,33 +509,11 @@ void main() {
       expect(cat.files(id).single['origin'], 'mirror');
       // Its files are the device's to rewrite, never stale here.
       expect(cat.staleCount(), 0);
-
-      // A later report replaces fields: one cleared, one changed.
-      expect(
-        cat.mirrorSong(
-          'u1',
-          {'title': 'Halo', 'artist': 'Beyonce', 'album': 'I Am…'},
-          owner: 'p1',
-          metaRev: 5,
-        ),
-        id,
-      );
-      s = cat.song(id)!;
-      expect(s['genre'], isNull);
-      expect(s['artist'], 'Beyonce');
-      expect(s['duration'], 261);
-      expect(cat.history(id), isEmpty); // the device keeps the history
       expect(cat.mirrorFile(phone, '/m/halo.m4a', id), f);
     });
 
-    test('a local copy matches a mirrored song', () {
-      final id = cat.mirrorSong(
-        'u1',
-        song,
-        owner: 'p1',
-        metaRev: 1,
-        duration: 261,
-      );
+    test('a local copy matches another device\'s song', () {
+      final id = cat.insertSyncedSong('u1', song, duration: 261);
       cat.mirrorFile(phone, '/m/halo.m4a', id);
       final r = cat.addFile(
         mac,
@@ -558,45 +523,6 @@ void main() {
       );
       expect(r.outcome, 'matched');
       expect(r.songId, id);
-    });
-
-    test('forgetting and pruning drop only that device\'s songs', () {
-      final a = cat.mirrorSong('a', song, owner: 'p1', metaRev: 1);
-      final b = cat.mirrorSong(
-        'b',
-        {'title': 'Sweet Dreams', 'artist': 'Beyoncé'},
-        owner: 'p1',
-        metaRev: 1,
-      );
-      final c = cat.mirrorSong(
-        'c',
-        {'title': 'If I Were a Boy', 'artist': 'Beyoncé'},
-        owner: 'p1',
-        metaRev: 1,
-      );
-      cat.mirrorFile(phone, '/m/a', a);
-      cat.mirrorFile(phone, '/m/b', b);
-      cat.mirrorFile(phone, '/m/c', c);
-      cat.recordPlay(a, at: 1, event: 'completed', device: 'p1');
-      // The Mac holds a copy of b; its own song d has no file left.
-      cat.mirrorFile(mac, '/Music/b', b);
-      final d = cat.addFile(mac, '/Music/d', tags: {'title': 'D'}).songId;
-      cat.removePath(mac, '/Music/d');
-
-      expect(cat.forgetSong('a', phone), isTrue);
-      expect(cat.song(a), isNull);
-      expect(db.select('SELECT * FROM plays'), isEmpty);
-      // Not the phone's: left alone.
-      expect(cat.forgetSong(cat.song(d)!['uid'] as String, phone), isFalse);
-      expect(cat.song(d), isNotNull);
-
-      // A full listing without b and c: c goes; b stays, now the Mac's.
-      final r = cat.pruneMirror(phone, paths: {}, uids: {});
-      expect(r, (files: 2, songs: 1));
-      expect(cat.song(c), isNull);
-      expect(cat.song(b)!['owner'], isNull);
-      expect(cat.song(d), isNotNull);
-      expect(cat.files(b).single['path'], '/Music/b');
     });
 
     test('an older database gains the owner column', () {

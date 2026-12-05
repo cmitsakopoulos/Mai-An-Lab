@@ -46,18 +46,16 @@ async function load(ref, editing = false) {
   ]);
   s.setActions(editing ? [] : [
     btn('Play', () => app.playPaths([d.ref], 0, '“' + (f.title || 'it') + '”'), 'primary', 'play'),
-    d.editable
-      ? btn('Edit', () => load(ref, true), 'ghost', 'file')
-      : d.phonePath ? Object.assign(btn('Edit on the phone…', () => { sheet.close(); app.openTrackTagEditor([d.phonePath]); }, 'ghost', 'file'), {disabled: !rpcCan(app.S, 'meta.apply'), title: rpcCan(app.S, 'meta.apply') ? '' : 'Connect the phone to edit its songs'}) : null,
+    btn('Edit', () => load(ref, true), 'ghost', 'file'),
   ]);
 }
 
 function head(d) {
-  const owner = d.editable ? 'Held by this Mac: edit it here.' : 'Held by ' + d.owner + ': edits go through it, and its history lives there.';
+  const note = 'Edit it here: the change reaches your other devices at the next sync.';
   return el('div', {class: 'song-head'},
     coverArt(d.phonePath || '', {seed: d.fields.album || d.fields.title || '', size: 96, round: 10}),
     el('div', {},
-      el('div', {class: 'small mute'}, owner),
+      el('div', {class: 'small mute'}, note),
       d.duration ? el('div', {class: 'small mute num'}, mmss(d.duration)) : null));
 }
 
@@ -140,7 +138,6 @@ function listening(p) {
 }
 
 function history(d, ref) {
-  if (!d.editable) return null;
   if (!d.history.length) return section('History', null, el('p', {class: 'small mute'}, 'No changes yet.'));
   const say = v => v == null || v === '' ? '(empty)' : String(v);
   return section('History', null, d.history.map(h => el('div', {class: 'song-rev'},
@@ -217,13 +214,12 @@ function found(d, ref, source, r) {
     const res = await post('/api/lookup/use', {id: d.id, changes, source});
     if (!res._ok) return;
     if (res.applied != null) toast('Used. Undo it from History.', {tone: 'ok'});
-    else toast(res.suggested ? 'Sent to To review for ' + (d.owner || 'the phone') : 'Already waiting in To review', {tone: 'ok'});
     load(ref);
   };
   const usable = r.facts.some(x => !x.cant);
   return el('div', {class: 'look-found'}, ...head, el('div', {class: 'look-facts'}, ...rows),
     !usable ? null : el('div', {class: 'row', style: 'gap:8px;margin-top:8px'},
-      btn(d.editable ? 'Use the ticked ones' : 'Suggest the ticked ones', use, 'primary small'),
-      el('span', {class: 'tiny mute'}, d.editable ? 'An edit you can undo.' : 'Held by ' + d.owner + ': they wait in To review.')));
+      btn('Use the ticked ones', use, 'primary small'),
+      el('span', {class: 'tiny mute'}, 'An edit you can undo.')));
 }
 ''';

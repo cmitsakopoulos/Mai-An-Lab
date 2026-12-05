@@ -314,12 +314,12 @@ class DevOldMac {
       kind: 'phone',
       name: 'Phone',
     );
-    copy = cat.mirrorSong(
-      phoneSongUid,
-      {'title': 'Old title', 'artist': 'Ann'},
-      owner: 'loc-phone-old',
-      metaRev: 1,
-    );
+    // What 4.0's link copied from the phone: the song held by it (`owner`).
+    copy = cat.insertSyncedSong(phoneSongUid, {
+      'title': 'Old title',
+      'artist': 'Ann',
+    });
+    db.execute("UPDATE songs SET owner = 'loc-phone-old' WHERE id = ?", [copy]);
     cat.mirrorFile(phoneLoc, '/phone/x.flac', copy);
     cat.recordPlay(
       copy,

@@ -112,10 +112,10 @@ void main() {
   late Lookups look;
   var busy = false;
 
-  int song(Map<String, Object?> f, {String? owner}) {
+  int song(Map<String, Object?> f) {
     cat.db.execute(
-      'INSERT INTO songs (uid, title, artist, album, duration, lyrics, owner, '
-      'created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)',
+      'INSERT INTO songs (uid, title, artist, album, duration, lyrics, '
+      'created, updated) VALUES (?, ?, ?, ?, ?, ?, 0, 0)',
       [
         'u${cat.db.select('SELECT COUNT(*) AS n FROM songs').first['n']}',
         f['title'],
@@ -123,7 +123,6 @@ void main() {
         f['album'],
         f['duration'],
         f['lyrics'],
-        owner,
       ],
     );
     return cat.db.lastInsertRowId;
@@ -278,45 +277,20 @@ void main() {
     });
     expect((await look.lyrics(b))['lyrics'], 'You are my angel');
 
-    final d = song({
-      'title': 'Angel',
-      'artist': 'Massive Attack',
-      'duration': 379.0,
-    }, owner: 'pixel');
-    final f = ((await look.lyrics(d))['facts']! as List).single as Map;
-    expect(f['cant'], isTrue);
-    expect(f['pick'], isFalse);
-
     final c = song({'title': 'Unknown', 'artist': 'Nobody'});
     expect((await look.lyrics(c))['found'], isFalse);
   });
 
-  test('used: an edit on this Mac\'s song, suggestions on the phone\'s', () {
+  test('used: one edit of the song, whoever holds its files', () {
     final mine = song({'title': 'Teardrop', 'artist': 'Massive Attack'});
     final r = look.use(mine, {'year': '1998', 'track_no': 3}, 'musicbrainz');
     expect(r['applied'], isA<int>());
     expect(cat.song(mine)!['year'], '1998');
     expect(cat.history(mine).first['author'], 'musicbrainz');
-
-    final theirs = song({
-      'title': 'Angel',
-      'artist': 'Massive Attack',
-    }, owner: 'pixel');
-    // Its tag editor has no lyrics: not offered, and refused.
+    final lyrics = look.use(mine, {'lyrics': 'Love, love'}, 'lrclib');
+    expect(lyrics['applied'], isA<int>());
     expect(
-      () => look.use(theirs, {'lyrics': 'You are my angel'}, 'lrclib'),
-      throwsA(isA<ArgumentError>()),
-    );
-    final s = look.use(theirs, {'year': '1998'}, 'musicbrainz');
-    expect(s['suggested'], 1);
-    expect(cat.song(theirs)!['year'], isNull);
-    final open = cat.db.select(
-      "SELECT source, field FROM proposals WHERE song_id = ? AND state = 'open'",
-      [theirs],
-    );
-    expect(open.single['source'], 'musicbrainz');
-    expect(
-      () => look.use(theirs, {'year': '1'}, 'somewhere'),
+      () => look.use(mine, {'year': '1'}, 'somewhere'),
       throwsA(isA<ArgumentError>()),
     );
   });

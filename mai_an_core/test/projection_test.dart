@@ -144,15 +144,6 @@ void main() {
     expect(TinyTag.get(mp3).track, isNull);
   });
 
-  test('another device\'s song never clears the file\'s lyrics', () {
-    final p = copy('covered.flac');
-    projectFile(p, {...song, 'lyrics': 'la la'});
-    projectFile(p, {...song, 'owner': 'pixel'});
-    expect(holds(File(p).readAsBytesSync(), 'la la'.codeUnits), isTrue);
-    projectFile(p, song);
-    expect(holds(File(p).readAsBytesSync(), 'la la'.codeUnits), isFalse);
-  });
-
   test('a file that can\'t be rewritten intact is left as it was', () {
     // ID3v2.2: three-letter frames this writer can't carry over.
     final p = '${tmp.path}/old.mp3';
@@ -285,29 +276,24 @@ void main() {
       expect(r.unsupported, 1);
     });
 
-    test('another device\'s song: no edits here, merges keep its revision', () {
+    test('another device\'s song is edited here; only this device\'s files '
+        'are rewritten', () {
       final phone = cat.ensureLocation(
         uid: 'pixel',
         kind: 'phone',
         name: 'Pixel',
       );
-      final s = cat.mirrorSong(
-        'u1',
-        {'title': 'Isobel', 'artist': 'Björk', 'album': 'Post'},
-        owner: 'pixel',
-        metaRev: 7,
-        duration: 1,
-      );
+      final s = cat.insertSyncedSong('u1', {
+        'title': 'Isobel',
+        'artist': 'Björk',
+        'album': 'Post',
+      }, duration: 1);
       cat.mirrorFile(phone, '/sdcard/Isobel.m4a', s);
-      expect(
-        () => cat.editSong(s, {'genre': 'Pop'}, author: 'mac'),
-        throwsStateError,
-      );
+      cat.editSong(s, {'genre': 'Pop'}, author: 'mac');
+      expect(cat.song(s)!['genre'], 'Pop');
       final mine = cat.addFile(loc, 'x.flac', tags: {'title': 'Isobel?'});
       cat.mergeSongs(s, mine.songId, author: 'mac');
-      expect(cat.song(s)!['meta_rev'], 7);
-      expect(cat.song(s)!['genre'], isNull);
-      // The moved file is the Mac's to rewrite; the phone's isn't.
+      // The moved file is this device's to rewrite; the phone's isn't.
       expect(cat.staleFiles().map((f) => f['path']), ['x.flac']);
     });
   });

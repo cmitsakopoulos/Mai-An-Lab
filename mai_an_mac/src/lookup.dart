@@ -230,7 +230,7 @@ class Lookups {
     return {
       'match': {..._brief(m), if (score != null) 'score': score},
       'others': others,
-      'facts': _forOwner(s, _facts(s, m)),
+      'facts': _facts(s, m),
     };
   }
 
@@ -335,22 +335,6 @@ class Lookups {
     return out;
   }
 
-  /// A song another device holds changes through that device's tag
-  /// editor, which has no lyrics, ISRC or MusicBrainz id: those facts are
-  /// shown, not offered (a suggestion it can't accept would only linger).
-  static List<Map<String, Object?>> _forOwner(
-    Map<String, Object?> s,
-    List<Map<String, Object?>> facts,
-  ) {
-    if (s['owner'] == null) return facts;
-    return [
-      for (final f in facts)
-        kEditorFields[f['field']] == null
-            ? {...f, 'pick': false, 'cant': true}
-            : f,
-    ];
-  }
-
   static String _titleCase(String g) => g
       .split(' ')
       .map((w) => w.isEmpty ? w : w[0].toUpperCase() + w.substring(1))
@@ -414,7 +398,7 @@ class Lookups {
       'lyrics': text,
       'synced': hit['syncedLyrics'] is String,
       if (hit['id'] != null) 'url': 'https://lrclib.net/api/get/${hit['id']}',
-      'facts': _forOwner(s, [
+      'facts': [
         if (cur?.trim() != text)
           {
             'field': 'lyrics',
@@ -422,13 +406,12 @@ class Lookups {
             'current': cur,
             'pick': cur == null || cur.trim().isEmpty,
           },
-      ]),
+      ],
     };
   }
 
-  /// Uses the facts the listener picked: an edit on a song this Mac holds,
-  /// suggestions on one another device holds. `{applied: rev}` or
-  /// `{suggested: n, owner}`.
+  /// Uses the facts the listener picked, as one edit of the song (it reaches
+  /// the other devices by sync). `{applied: rev}`.
   Map<String, Object?> use(
     int id,
     Map<String, Object?> changes,
@@ -438,21 +421,8 @@ class Lookups {
       throw ArgumentError.value(source, 'source', 'not a lookup');
     }
     if (changes.isEmpty) throw ArgumentError('Nothing was picked.');
-    final s = _song(id);
-    if (s['owner'] == null) {
-      return {'applied': cat.editSong(id, changes, author: source)};
-    }
-    final cant = [
-      for (final k in changes.keys)
-        if (kEditorFields[k] == null) k,
-    ];
-    if (cant.isNotEmpty) {
-      throw ArgumentError(
-        'The phone\'s tag editor can\'t set ${cant.join(', ')}: '
-        'change it on the phone.',
-      );
-    }
-    return {'suggested': cat.suggest(id, changes, source: source)};
+    _song(id);
+    return {'applied': cat.editSong(id, changes, author: source)};
   }
 
   void close() => _http.close(force: true);

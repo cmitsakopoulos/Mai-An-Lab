@@ -429,10 +429,13 @@ async function removeFromMac(paths, what) {
 /// on disk and stop listing them (their scans pass over them).
 async function deleteFromLibrary(paths, what) {
   const here = paths.map(p => LB.rows.find(x => x.p === p)).filter(r => r && macHas(r)).length;
+  const one = paths.length === 1;
   const ok = await confirmAction('library.delete_songs', {
     fallback: {
       title: 'Delete ' + what + ' from your library?',
-      message: 'The songs are deleted from your library on every device you have linked, with their play history and their place in playlists.' + (here ? ' The files on this Mac are deleted too.' : '') + '\n\nFiles on other devices stay on disk, but those devices stop listing them, so the songs do not come back.',
+      message: (one
+        ? 'The song is deleted from your library on every device you have linked, with its play history and its place in playlists.' + (here ? ' Its file on this Mac is deleted too.' : '') + '\n\nFiles of it on other devices stay on disk, but those devices stop listing them, so the song does not come back.'
+        : 'The songs are deleted from your library on every device you have linked, with their play history and their place in playlists.' + (here ? ' Their files on this Mac are deleted too.' : '') + '\n\nFiles of them on other devices stay on disk, but those devices stop listing them, so the songs do not come back.'),
       confirm: 'Delete',
       cancel: 'Cancel',
       danger: true,

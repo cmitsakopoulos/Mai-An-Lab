@@ -385,11 +385,10 @@ class MacLocations {
       }
       for (final s in songs) {
         if (db.select(
-              'SELECT 1 FROM files WHERE song_id = ? UNION ALL '
-              'SELECT 1 FROM plays WHERE song_id = ? LIMIT 1',
-              [s, s],
-            ).isEmpty &&
-            _cat.song(s)?['owner'] == null) {
+          'SELECT 1 FROM files WHERE song_id = ? UNION ALL '
+          'SELECT 1 FROM plays WHERE song_id = ? LIMIT 1',
+          [s, s],
+        ).isEmpty) {
           for (final t in ['song_revisions', 'proposals', 'match_review']) {
             db.execute('DELETE FROM $t WHERE song_id = ?', [s]);
           }
@@ -527,32 +526,24 @@ class MacLocations {
 
   /// Settles proposals [ids]: [accept] applies each to its song (and so to
   /// every file); otherwise the file that made it is rewritten from the
-  /// song (when its location takes tags). A song another device owns
-  /// can't be edited here: accepting one throws [StateError] unless
-  /// [appliedThere] (the page already set it through the phone's tag
-  /// editor; the link brings the change back), which just closes it.
-  /// Returns how many were settled.
+  /// song (when its location takes tags). [appliedThere] (the page already
+  /// set it through the phone's tag editor; sync brings the change back)
+  /// just closes it. Returns how many were settled.
   int settle(List<int> ids, {required bool accept, bool appliedThere = false}) {
     var n = 0;
     try {
       for (final id in ids) {
         final p = _cat.db.select(
-          "SELECT p.*, s.owner FROM proposals p JOIN songs s ON s.id = p.song_id "
-          "WHERE p.id = ? AND p.state = 'open'",
+          "SELECT 1 FROM proposals WHERE id = ? AND state = 'open'",
           [id],
         );
         if (p.isEmpty) continue;
         if (!accept) {
           _cat.rejectProposal(id);
-        } else if (p.first['owner'] == null) {
-          _cat.acceptProposal(id, author: 'mac');
         } else if (appliedThere) {
           _cat.closeProposal(id, 'accepted');
         } else {
-          throw StateError(
-            "This song is the phone's: change it on the phone, or here "
-            'while the phone is connected',
-          );
+          _cat.acceptProposal(id, author: 'mac');
         }
         n++;
       }

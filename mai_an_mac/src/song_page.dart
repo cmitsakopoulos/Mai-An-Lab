@@ -32,12 +32,6 @@ class SongPage {
     final sid = _pb.songOf(ref);
     final song = sid == null ? null : _cat.song(sid);
     if (sid == null || song == null) return null;
-    final owner = song['owner'] as String?;
-    final ownerRow = owner == null
-        ? null
-        : _cat.db.select('SELECT name, kind FROM locations WHERE uid = ?', [
-            owner,
-          ]).firstOrNull;
     final files = <Map<String, Object?>>[];
     String? phonePath;
     for (final f in _cat.db.select(
@@ -103,11 +97,9 @@ class SongPage {
       'fields': {for (final f in Catalogue.songFields) f: song[f]},
       'duration': song['duration'],
       'rev': song['meta_rev'],
-      'owner': owner == null ? null : (ownerRow?['name'] ?? 'another device'),
-      'ownerKind': ownerRow?['kind'],
-      'editable': owner == null,
+      'editable': true,
       'files': files,
-      'history': owner == null ? _cat.history(sid) : const [],
+      'history': _cat.history(sid),
       'plays': {
         'listens': listens,
         'skips': plays.length - listens,

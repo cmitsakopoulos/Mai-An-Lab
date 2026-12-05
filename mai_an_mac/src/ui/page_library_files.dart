@@ -249,16 +249,8 @@ function reviewRow(r) {
 
 function propRow(p) {
   const key = (p.onPhone ? 'pp' : 'p') + p.id, b = busy.has(key);
-  const owned = !!p.song.owner;
-  const viaEditor = owned || (p.onPhone && p.phone_field);
-  const live = rpcCan(app.S, 'meta.apply');
-  let why = null;
-  if (p.onPhone) why = null;
-  else if (owned && !p.phone_field) why = 'The phone can\'t set this field from here; edit it on the phone.';
-  else if (owned && !p.phone_path) why = 'The phone\'s file for this song isn\'t known yet.';
-  else if (owned && !live) why = 'This song is the phone\'s: connect the phone to accept.';
+  const viaEditor = p.onPhone && p.phone_field;
   const accept = btn('Use it', () => settle(p, true, viaEditor), 'primary' + (b ? ' busy' : ''));
-  if (why) { accept.disabled = true; accept.title = why; }
   // A tool's suggestion (4.1, MCP) names the tool; a file's, the file.
   const tool = !p.file && String(p.source || '').startsWith('mcp:') ? p.source.slice(4) : null;
   const looked = !p.file ? {musicbrainz: 'MusicBrainz', lrclib: 'LRCLIB'}[p.source] : null;
@@ -271,8 +263,7 @@ function propRow(p) {
       el('small', {}, (FIELD[p.field] || p.field) + ': ',
         el('s', {}, p.current == null || p.current === '' ? 'none' : short(p.current)), ' → ',
         el('b', {class: 'inline'}, short(p.value))),
-      el('small', {class: 'x'}, (tool ? 'Suggested by ' + tool + ' (Other apps)' : looked ? 'Found on ' + looked : 'From ' + from) + (owned ? ' · the phone holds this song' : '')),
-      why ? el('small', {class: 'x'}, why) : null),
+      el('small', {class: 'x'}, (tool ? 'Suggested by ' + tool + ' (Other apps)' : looked ? 'Found on ' + looked : 'From ' + from))),
     el('div', {class: 'end'}, accept,
       btn('Keep the library\'s', () => settle(p, false, viaEditor), 'ghost')));
 }

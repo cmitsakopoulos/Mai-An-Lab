@@ -976,21 +976,5 @@ void main() {
       expect(plays.keys, contains('mac-dev|$own|1650000000000|completed'));
       expect(plays.keys.where((k) => '$k'.startsWith('dev-a|')).length, 1);
     });
-
-    test('the old link dropping a copy is not the phone dropping the song', () {
-      final (:mac, :uid) = setUpOld();
-      settle([a, mac.dev]);
-      mac.cat.forgetSong(uid, mac.phoneLoc);
-      mac.cat.pruneMirror(mac.phoneLoc, paths: {}, uids: {});
-      expect(
-        mac.db.select(
-          "SELECT 1 FROM sync_log WHERE entity = 'song' AND field = '!'",
-        ),
-        isEmpty,
-      );
-      settle([a, mac.dev]);
-      expect(a.songId(uid), isNotNull);
-      expect(a.cat.song(a.songId(uid)!)!['title'], 'New title');
-    });
   });
 }

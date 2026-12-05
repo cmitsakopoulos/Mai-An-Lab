@@ -137,7 +137,7 @@ void main() {
   test('a song this Mac holds: read, edit, history, undo', () {
     final id = idOf('Jóga');
     var s = call('get_song', {'id': id});
-    expect(s['held_by'], 'this Mac');
+    expect(s['editable_here'], isTrue);
     expect((s['fields']! as Map)['album'], 'Homogenic');
     expect((s['files']! as List).single, containsPair('codec', 'M4A'));
 
