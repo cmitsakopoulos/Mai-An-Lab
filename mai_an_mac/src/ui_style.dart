@@ -392,7 +392,7 @@ body.has-mini .jarvis-shell{height:calc(100vh - 295px)}
 .mini .out-pick .chev{font-size:11px;line-height:1;opacity:.8}
 .mini.paused .art{opacity:.75}
 .has-mini .toast{bottom:108px}
-.mini .ap-chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px 0 9px;border-radius:999px;font-size:12px;font-weight:600;
+.mini .ap-chip{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:30px;height:30px;padding:0;border-radius:999px;font-size:12px;font-weight:600;
   background:none;border:1px solid var(--line2);color:var(--mute);white-space:nowrap}
 .mini .ap-chip svg{width:15px;height:15px}
 .mini .ap-chip:hover{color:var(--ink);border-color:var(--mute);filter:none}
@@ -408,7 +408,7 @@ body.has-mini .jarvis-shell{height:calc(100vh - 295px)}
   .has-mini .toast{bottom:136px}
   body.has-mini .selbar{bottom:142px}
 }
-@media (max-width:760px){.mini .ap-chip span{display:none} .mini .ap-chip{padding:0 7px}}
+.mini .ap-chip span{display:none}
 @media (max-width:860px){
   .mini{left:12px;right:12px;bottom:12px}
 }

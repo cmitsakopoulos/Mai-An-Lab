@@ -32,6 +32,8 @@ Fixes for 4.3.1.
   each song was last played, or when it was added. Songs never played go
   last. Home's History button and the omnibar open it sorted by recently
   played.
+- **Mac player: Auto-Play is a small icon.** The sparkle button in the
+  player bar no longer carries a label; hover for what it does.
 
 ## [4.3.0] - 2026-12-05
 
