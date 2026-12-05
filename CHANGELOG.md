@@ -35,6 +35,9 @@ Fixes for 4.3.1.
 - **Mac Settings: the "phone's settings show when it's connected" notice
   only appears under the Phone filter**, and only with no phone connected.
   Before, it sat above every group, whatever you were looking at.
+- **Mac Companion: a Theme setting.** Settings → This Mac → General has
+  Auto (follow macOS, as before), Light and Dark. It is kept in the
+  browser or window that shows the page, and changes the page at once.
 - **Mac player: Auto-Play is a small icon.** The sparkle button in the
   player bar no longer carries a label; hover for what it does.
 

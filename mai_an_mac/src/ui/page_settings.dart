@@ -510,7 +510,25 @@ async function setService(id, input) {
   input.blur();
 }
 
+// The page's theme: Auto (follow macOS), Light or Dark. Kept in this
+// browser, applied as soon as this module loads.
+const THEME_KEY = 'maian.theme';
+const themeNow = () => { try { const t = localStorage.getItem(THEME_KEY); return t === 'light' || t === 'dark' ? t : 'auto'; } catch (_) { return 'auto'; } };
+function applyTheme(t = themeNow()) {
+  if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t;
+  const seg = document.getElementById('themeSeg');
+  if (seg) for (const b of seg.children) { b.classList.toggle('on', b.dataset.t === t); b.setAttribute('aria-pressed', String(b.dataset.t === t)); }
+}
+applyTheme();
+
 export function initSettings() {
+  applyTheme();
+  $('themeSeg').addEventListener('click', e => {
+    const t = e.target.closest('[data-t]'), v = t && t.dataset.t;
+    if (!v) return;
+    try { if (v === 'auto') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, v); } catch (_) {}
+    applyTheme(v);
+  });
   // The rail and one section per group, built once.
   for (const [g, title, desc] of GROUPS) {
     const cards = el('div', {class: 'set-cards'});
