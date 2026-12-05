@@ -737,4 +737,66 @@ void main() {
       expect(dump(late)['reviews'], dump(d.dev)['reviews']);
     });
   });
+
+  group('what the old link copied', () {
+    // The phone has a song and has since edited it and heard it; the Mac
+    // holds an old copy of both, as the old link made them.
+    ({DevOldMac mac, String uid}) setUpOld() {
+      final id = a.addSong('/phone/x.flac', {
+        'title': 'Old title',
+        'artist': 'Ann',
+      });
+      a.cat.recordPlay(id, at: 1700000000.5, event: 'completed', seconds: 100);
+      a.setNow(5000);
+      a.cat.editSong(id, {'title': 'New title'}, author: 'phone');
+      final mac = DevOldMac(a.uidOf(id));
+      addTearDown(mac.close);
+      return (mac: mac, uid: a.uidOf(id));
+    }
+
+    test('a copy of the phone\'s song does not outvote the phone', () {
+      final (:mac, :uid) = setUpOld();
+      expect(
+        mac.db.select(
+          "SELECT 1 FROM sync_log WHERE entity = 'song' AND key = ?",
+          [uid],
+        ),
+        isEmpty,
+        reason: 'the Mac says nothing about a song it only copied',
+      );
+      mac.cat.dropCopiedPlays();
+      settle([a, mac.dev]);
+      expect(mac.cat.song(mac.copy)!['title'], 'New title');
+      expect(dump(a)['songs'], dump(mac.dev)['songs']);
+    });
+
+    test('plays: its own travel once, the copies come back from the phone', () {
+      final (:mac, uid: _) = setUpOld();
+      expect(mac.cat.dropCopiedPlays(), 1);
+      settle([a, mac.dev]);
+      final plays = dump(a)['plays'] as Map;
+      expect(plays.length, 2);
+      expect(plays, dump(mac.dev)['plays']);
+      // The Mac's own play (named `mac` in the old way) is the Mac's.
+      final own = mac.cat.song(mac.ownSong)!['uid'];
+      expect(plays.keys, contains('mac-dev|$own|1650000000000|completed'));
+      expect(plays.keys.where((k) => '$k'.startsWith('dev-a|')).length, 1);
+    });
+
+    test('the old link dropping a copy is not the phone dropping the song', () {
+      final (:mac, :uid) = setUpOld();
+      settle([a, mac.dev]);
+      mac.cat.forgetSong(uid, mac.phoneLoc);
+      mac.cat.pruneMirror(mac.phoneLoc, paths: {}, uids: {});
+      expect(
+        mac.db.select(
+          "SELECT 1 FROM sync_log WHERE entity = 'song' AND field = '!'",
+        ),
+        isEmpty,
+      );
+      settle([a, mac.dev]);
+      expect(a.songId(uid), isNotNull);
+      expect(a.cat.song(a.songId(uid)!)!['title'], 'New title');
+    });
+  });
 }

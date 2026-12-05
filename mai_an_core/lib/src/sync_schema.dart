@@ -207,8 +207,11 @@ String _json(Iterable<String> cols, String row, {Map<String, String>? as}) =>
 String _changed(Iterable<String> cols) =>
     cols.map((c) => 'old.$c IS NOT new.$c').join(' OR ');
 
-/// `plays.device` as sync names it: this device's own plays have none.
-const _playDevice = "CASE WHEN {r}.device = '' THEN $_dev ELSE {r}.device END";
+/// `plays.device` as sync names it: a play heard here has no device (or `mac`,
+/// the Mac's old name for it); any other is a copy of one another device
+/// heard, and that device says so, not this one.
+const _playDevice =
+    "CASE WHEN {r}.device IN ('', 'mac') THEN $_dev ELSE {r}.device END";
 
 String _playKey(String r) =>
     "${_playDevice.replaceAll('{r}', r)} || '|' || "
@@ -545,7 +548,7 @@ void installSyncTriggers(Database db) {
   // Plays: added, never changed.
   trigger(
     'sx_play_ai',
-    'AFTER INSERT WHEN $_idle',
+    "AFTER INSERT WHEN $_idle AND new.device IN ('', 'mac')",
     'plays',
     '$syncTickSql '
         "${syncLogSql(0, 'play', _playKey('new'), '', "json_object('seconds', new.seconds, 'source', new.source)")} "

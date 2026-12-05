@@ -406,11 +406,12 @@ class SyncEngine implements SyncHooks {
   }
 
   /// Runs [body] without logging what it writes (it is derived from the log).
-  void _quiet(void Function() body) {
+  @override
+  T quiet<T>(T Function() body) {
     final was = _int('applying');
     _set('applying', 1);
     try {
-      body();
+      return body();
     } finally {
       _set('applying', was);
     }
@@ -418,7 +419,7 @@ class SyncEngine implements SyncHooks {
 
   @override
   void entityCreated(String kind, String uid) =>
-      _quiet(() => _readable(() => _facts(kind, uid)));
+      quiet(() => _readable(() => _facts(kind, uid)));
 
   /// What the log says is known about an artist or an album, put on its row
   /// if it has one (and brought to it when it is made): exactly that, so a
@@ -496,7 +497,7 @@ class SyncEngine implements SyncHooks {
   @override
   void aliasesChanged() {
     if (_settling) return;
-    _quiet(() {
+    quiet(() {
       _readable(_settleAliases);
       _allFacts();
     });
@@ -1249,7 +1250,10 @@ class SyncEngine implements SyncHooks {
           }
         }
       }
-      for (final r in db.select('SELECT * FROM songs')) {
+      // A song another device holds (the Mac's copy of the phone's) is that
+      // device's to say: its own log has it, and a copy's stamp is the time of
+      // the copying, which would win over the edits it missed.
+      for (final r in db.select('SELECT * FROM songs WHERE owner IS NULL')) {
         put('song', r['uid'] as String, {
           for (final f in [...songSyncFields, 'created']) f: r[f],
         }, stamp(r['updated'] as num?));
@@ -1318,12 +1322,12 @@ class SyncEngine implements SyncHooks {
         }
       }
       for (final r in db.select(
-        'SELECT p.*, s.uid AS suid FROM plays p JOIN songs s ON s.id = p.song_id',
+        'SELECT p.*, s.uid AS suid FROM plays p JOIN songs s ON s.id = p.song_id '
+        "WHERE p.device IN ('', 'mac')",
       )) {
-        final d = (r['device'] as String?) ?? '';
         put(
           'play',
-          '${d.isEmpty ? dev : d}|${r['suid']}|${((r['at'] as num) * 1000).round()}|${r['event']}',
+          '$dev|${r['suid']}|${((r['at'] as num) * 1000).round()}|${r['event']}',
           {'seconds': r['seconds'], 'source': r['source']},
           stamp(r['at'] as num?),
         );

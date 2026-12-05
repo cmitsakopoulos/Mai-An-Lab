@@ -136,7 +136,7 @@ Map<String, Object?> dump(Dev d) {
   };
   final plays = {
     for (final r in db.select('SELECT * FROM plays'))
-      '${(r['device'] as String).isEmpty ? d.uid : r['device']}|${songUid(r['song_id'])}|'
+      '${const ['', 'mac'].contains(r['device']) ? d.uid : r['device']}|${songUid(r['song_id'])}|'
           '${((r['at'] as num) * 1000).round()}|${r['event']}': {
         'seconds': r['seconds'],
         'source': r['source'],
@@ -287,6 +287,52 @@ class DevLate {
   late final Catalogue cat;
   late final Dev dev;
   SyncEngine get engine => dev.engine;
+  void close() => db.close();
+}
+
+/// A Mac as the old link left it, then sync attached: its own song and play
+/// (`mac`), and the phone's song, file and play as copied from the phone.
+class DevOldMac {
+  DevOldMac(String phoneSongUid) {
+    db = sqlite3.openInMemory();
+    cat = Catalogue(db, random: Random(5));
+    final own = cat.ensureLocation(
+      uid: 'loc-mac',
+      kind: 'folder',
+      name: 'Mac music',
+    );
+    ownSong = cat
+        .addFile(
+          own,
+          '/mac/own.flac',
+          tags: {'title': 'Mac only', 'artist': 'Zed'},
+        )
+        .songId;
+    cat.recordPlay(ownSong, at: 1650000000, event: 'completed', device: 'mac');
+    phoneLoc = cat.ensureLocation(
+      uid: 'loc-phone-old',
+      kind: 'phone',
+      name: 'Phone',
+    );
+    copy = cat.mirrorSong(
+      phoneSongUid,
+      {'title': 'Old title', 'artist': 'Ann'},
+      owner: 'loc-phone-old',
+      metaRev: 1,
+    );
+    cat.mirrorFile(phoneLoc, '/phone/x.flac', copy);
+    cat.recordPlay(
+      copy,
+      at: 1700000000.5,
+      event: 'completed',
+      device: 'loc-phone-old',
+    );
+    dev = Dev.wrap(db, cat, 'mac-dev');
+  }
+  late final Database db;
+  late final Catalogue cat;
+  late final Dev dev;
+  late final int ownSong, copy, phoneLoc;
   void close() => db.close();
 }
 
