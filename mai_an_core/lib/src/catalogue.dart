@@ -658,6 +658,7 @@ class Catalogue {
         ],
       );
       final fileId = db.lastInsertRowId;
+      _heal(songId, locationId, path);
       if (outcome == 'matched' && origin == null) {
         // The new copy's tags may say more, or something else: proposals,
         // and the file is stale until it's rewritten from the song.
@@ -681,6 +682,41 @@ class Catalogue {
       }
       return (fileId: fileId, songId: songId, outcome: outcome);
     });
+  }
+
+  /// A file back at a path the phone's library once had (a playlist row and
+  /// plays kept when schema 2 replaced the Flet tables) takes them again.
+  void _heal(int songId, int locationId, String path) {
+    if (!normalised) return;
+    final k = db.select('SELECT kind FROM locations WHERE id = ?', [
+      locationId,
+    ]);
+    if (k.isEmpty || k.first['kind'] != 'phone') return;
+    for (final r in db.select(
+      'SELECT playlist_id, position FROM playlist_missing WHERE path = ?',
+      [path],
+    ).toList()) {
+      db.execute(
+        'INSERT INTO playlist_entries (uid, playlist_id, song_id, position) '
+        'VALUES (?, ?, ?, ?)',
+        [newUid(), r['playlist_id'], songId, r['position']],
+      );
+    }
+    db.execute('DELETE FROM playlist_missing WHERE path = ?', [path]);
+    for (final r in db.select(
+      'SELECT at, event, seconds, source, device FROM play_orphans WHERE path = ?',
+      [path],
+    ).toList()) {
+      recordPlay(
+        songId,
+        at: (r['at'] as num).toDouble(),
+        event: r['event'] as String,
+        seconds: (r['seconds'] as num?)?.toDouble(),
+        source: r['source'] as String?,
+        device: r['device'] as String?,
+      );
+    }
+    db.execute('DELETE FROM play_orphans WHERE path = ?', [path]);
   }
 
   /// An imported file's real tags replace what the import guessed, field by

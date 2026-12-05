@@ -51,18 +51,20 @@ bool upgradeSchema(Database db) {
     return true;
   }
   if (hasFletNames(db) || !db.autocommit) return false;
+  inTransactionWithoutKeys(db, () => applySchema2(db));
+  return true;
+}
+
+/// Runs [body] in one transaction with foreign keys set aside (they are put
+/// back as they were, and checked before the commit): the way tables are
+/// rebuilt. Must not be called inside a transaction.
+void inTransactionWithoutKeys(Database db, void Function() body) {
   final fk = db.select('PRAGMA foreign_keys').first.values.first;
   db.execute('PRAGMA foreign_keys = OFF');
   try {
     db.execute('BEGIN');
     try {
-      _createNew(db);
-      _rebuildOld(db);
-      Entities(db).linkAll();
-      db.execute(
-        "INSERT OR REPLACE INTO catalogue_meta (key, value) VALUES ('schema', ?)",
-        ['$kSchemaVersion'],
-      );
+      body();
       final bad = db.select('PRAGMA foreign_key_check');
       if (bad.isNotEmpty) {
         final r = bad.first;
@@ -79,7 +81,21 @@ bool upgradeSchema(Database db) {
   } finally {
     db.execute('PRAGMA foreign_keys = ${fk == 1 ? 'ON' : 'OFF'}');
   }
-  return true;
+}
+
+/// The steps of the upgrade, inside [inTransactionWithoutKeys]: the new
+/// tables, [afterNewTables] (the library being adopted fills what the songs
+/// are linked through: aliases), the 4.0 tables rebuilt with their keys,
+/// every song linked, and the version stamped.
+void applySchema2(Database db, {void Function(Entities)? afterNewTables}) {
+  _createNew(db);
+  afterNewTables?.call(Entities(db));
+  _rebuildOld(db);
+  Entities(db).linkAll();
+  db.execute(
+    "INSERT OR REPLACE INTO catalogue_meta (key, value) VALUES ('schema', ?)",
+    ['$kSchemaVersion'],
+  );
 }
 
 /// The tables schema 2 adds (idempotent).
@@ -184,6 +200,61 @@ void _createNew(Database db) {
   db.execute(
     'CREATE INDEX IF NOT EXISTS idx_pe_song ON playlist_entries(song_id)',
   );
+
+  // This device's own, never synced.
+  //
+  // What the stations draw on, rebuilt from the synced analysis.
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS song_pca (
+      song_id    INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE,
+      coords     BLOB,                        -- float32s
+      cluster_id INTEGER
+    )''');
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS song_neighbors (
+      song_id     INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+      neighbor_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+      weight      REAL NOT NULL,
+      edge_kind   TEXT NOT NULL,
+      PRIMARY KEY (song_id, neighbor_id, edge_kind)
+    ) WITHOUT ROWID''');
+  db.execute(
+    'CREATE INDEX IF NOT EXISTS idx_neighbors_song '
+    'ON song_neighbors(song_id, edge_kind, weight DESC)',
+  );
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS song_partitions (
+      song_id  INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+      mood     TEXT NOT NULL,
+      islet_id INTEGER,
+      PRIMARY KEY (song_id, mood)
+    ) WITHOUT ROWID''');
+  db.execute(
+    'CREATE INDEX IF NOT EXISTS idx_partitions_mood ON song_partitions(mood)',
+  );
+  // What a library kept from before it had songs for them: a playlist row
+  // and plays of a file that has left the phone. They come back to the song
+  // when a file turns up at the same path ([Catalogue.addFile]).
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS playlist_missing (
+      playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+      path        TEXT NOT NULL,
+      position    REAL NOT NULL,
+      PRIMARY KEY (playlist_id, path)
+    ) WITHOUT ROWID''');
+  db.execute(
+    'CREATE INDEX IF NOT EXISTS idx_missing_path ON playlist_missing(path)',
+  );
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS play_orphans (
+      path    TEXT NOT NULL,
+      at      REAL NOT NULL,
+      event   TEXT NOT NULL,
+      seconds REAL,
+      source  TEXT,
+      device  TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (path, at, event)
+    ) WITHOUT ROWID''');
 }
 
 /// The 4.0 tables again, with keys and checks. Rows keep their ids.
