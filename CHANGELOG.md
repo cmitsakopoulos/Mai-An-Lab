@@ -8,6 +8,8 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-05
+
 ### Added
 
 - **Updates from GitHub, no Mac needed.** Settings → Updates on the phone
@@ -100,6 +102,34 @@ engine, which ship together under one version. The format follows
   cable (or back) replaced the live link, but a Companion action sent just
   before waited 15 s for "The phone did not answer". It now fails at once,
   and the phone backs off properly if the Mac keeps closing the link.
+
+- **Stay reachable keeps the phone reachable with the screen off.** It
+  held no wake lock, so the phone fell asleep soon after the screen went
+  off: it stopped answering the Mac, and the Mac lost control at once. It
+  now keeps the phone awake while it's on, within its own limits (the
+  timer, the battery floor, Battery Saver).
+- **Pausing from the Mac no longer cuts the remote off.** In the
+  background the link was kept only while music played, so a pause, from
+  the Mac or anywhere, closed it and Play on the Mac had nothing to reach.
+  It now stays while the player holds its service (10 minutes after a
+  pause, as the notification does).
+- **A phone waking from sleep keeps its link.** Two REST pings lost to a
+  radio still waking up dropped the whole session, live link included.
+  While the live link is up it decides: the session drops after four
+  misses, or when the socket itself goes.
+- **The remote link starts faster.** A tunnel that had just started was
+  given 1.5 s to answer, which it rarely managed, so each try failed and
+  waited for the next round. It gets 6 s. Away from the saved network the
+  tunnel starts while the Wi-Fi address is still tried, not after.
+- **Home again, the phone moves off the remote link.** Connected through
+  the tunnel, it stayed there even on the Mac's own Wi-Fi. It now checks
+  once a minute whether the Mac answers on the local network (the Mac
+  names its addresses over the tunnel) and moves there.
+- **The Sync screen says what is going on.** "Searching for Mac on
+  network or USB…" showed even when nothing was looking. It now says what
+  each path answered ("No answer at 192.168.1.20 · Remote link: connecting"),
+  the path being tried before that, and nothing about searching when
+  nothing is. The Stay reachable notification says the same.
 
 ## [4.2.0] - 2026-12-03
 
@@ -569,7 +599,8 @@ Python (Flet) app.
 - A 10-band equaliser, and Punch (experimental).
 - Smart playlists, seed walks, and M3U import and export.
 
-[Unreleased]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.2.0...HEAD
+[Unreleased]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.3.0...HEAD
+[4.3.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.1.1...v4.2.0
 [4.1.1]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.0.0...v4.1.0
