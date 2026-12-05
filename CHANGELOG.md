@@ -8,6 +8,21 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+Fixes for 4.3.1.
+
+### Fixed
+
+- **Every update says where it comes from.** The update dialog, the
+  notification, the reminder card and Settings now name the version and
+  the source: "Mai An 4.3.1 is ready", then "From your Mac · 40 MB" or
+  "From GitHub · 40 MB". Before, an update from the Mac said only "App
+  update from your Mac", with no version. A new build of the version you
+  already run says "New build of Mai An 4.3.0".
+- **Pick GitHub or the Mac when both have the update.** When both offer
+  the same version, the line says "also on GitHub" and **Use GitHub**
+  switches to it (or **Use Mac** back). The Mac's build still comes first
+  by default: it's faster and needs no internet.
+
 ## [4.3.0] - 2026-12-05
 
 ### Added

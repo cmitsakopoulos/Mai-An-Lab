@@ -128,13 +128,10 @@ class AppSyncHost implements SyncHost {
   /// tapping it opens this prompt ([CompanionSyncManager.showUpdate]).
   void showAppUpdatePrompt(AppUpdater updater) {
     if (inBackground) {
-      final what = updater.isEngine ? 'The Soulseek engine' : 'Mai An';
       postAlert(
         'app_update',
-        '$what update ready',
-        updater.fromGithub
-            ? 'Version ${updater.offerLabel} is out. Tap to install it.'
-            : 'Your Mac has a new build. Tap to install it.',
+        appUpdateTitle(updater),
+        appUpdateNotificationText(updater),
         navigateTo: 'sync:update',
         action: ('Install', 'sync:update'),
         icon: 'sync',

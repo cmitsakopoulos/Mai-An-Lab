@@ -53,7 +53,9 @@ class _UpdatesGroupState extends State<UpdatesGroup> {
                     'Each check asks GitHub (github.com) for the newest '
                     'release: a few kilobytes, no account. Nothing downloads '
                     'until you tap Update now. A build from your Mac shows '
-                    'here too, and the newer of the two is offered.',
+                    'here too, and the newer of the two is offered. When '
+                    'both have the same version, the Mac\'s comes first '
+                    '(faster, no internet); Use GitHub switches.',
                 children: [
                   if (hot)
                     SettingsCustomTile(child: AppUpdatePanel(updater: app))
@@ -220,7 +222,7 @@ class UpdateReminderCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Mai An ${updater.offerLabel} is ready',
+                      appUpdateTitle(updater),
                       style: const TextStyle(
                         color: Tokens.text,
                         fontWeight: FontWeight.w700,
@@ -229,9 +231,7 @@ class UpdateReminderCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      updater.fromGithub
-                          ? 'From GitHub. Tap to update.'
-                          : 'From your Mac. Tap to update.',
+                      '${updateSourceText(updater)}. Tap to update.',
                       style: const TextStyle(color: Tokens.dim, fontSize: 12.5),
                     ),
                   ],

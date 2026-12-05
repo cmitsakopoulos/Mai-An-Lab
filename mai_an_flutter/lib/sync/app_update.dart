@@ -283,6 +283,48 @@ class AppUpdater extends ChangeNotifier {
 
   /// GitHub's offer, whether or not it is the one in use.
   Map<String, Object?>? get githubOffer => _githubOffer;
+
+  /// Where the user asked to get it when both have the same version
+  /// ('mac' or 'github'); null: the newer of the two, the Mac on a tie.
+  String? _chosen;
+
+  /// The other source's offer of the same version, when there is one to
+  /// switch to ([useOther]): a release on GitHub and on the Mac. Not for
+  /// the engine (it follows the app), nor a rebuild of what we run.
+  Map<String, Object?>? get otherOffer {
+    final o = offer;
+    if (isEngine || o == null || busy) return null;
+    final alt = fromGithub ? _macOffer : _githubOffer;
+    if (alt == null || !_sameVersion(o, alt)) return null;
+    final mine = build?.versionName;
+    if (mine != null && !isNewerVersion('${alt['version_name']}', mine)) {
+      return null;
+    }
+    final s = alt['signer'];
+    if (s is String &&
+        s.isNotEmpty &&
+        trustedSigners.isNotEmpty &&
+        !trustedSigners.contains(s)) {
+      return null;
+    }
+    return alt;
+  }
+
+  static bool _sameVersion(Map<String, Object?> a, Map<String, Object?> b) {
+    final x = SemVer.tryParse('${a['version_name']}');
+    return x != null && x == SemVer.tryParse('${b['version_name']}');
+  }
+
+  /// Get the update from the other source ([otherOffer]) instead.
+  Future<void> useOther() async {
+    final alt = otherOffer;
+    if (alt == null) return;
+    _chosen = alt['source'] == 'github' ? 'github' : 'mac';
+    // The same update, from elsewhere: no new prompt for it.
+    _promptedSha = offerIdentity(alt);
+    await reconsider();
+  }
+
   double? progress;
   String error = '';
   File? _downloaded;
@@ -438,6 +480,9 @@ class AppUpdater extends ChangeNotifier {
     if (g == null) return m;
     if (m == null) return g;
     if (isEngine) return preferGithub?.call() == true ? g : m;
+    if (_chosen != null && _sameVersion(g, m)) {
+      return _chosen == 'github' ? g : m;
+    }
     return isNewerVersion('${g['version_name']}', '${m['version_name']}')
         ? g
         : m;
@@ -479,7 +524,11 @@ class AppUpdater extends ChangeNotifier {
     if (isEngine && !busy) changed = await _refreshEngine();
     final b = build;
     if (b == null && !isEngine) return;
-    final sameOffer = !changed && offerIdentity(o) == offerIdentity(offer);
+    // The same bytes from the other source is a change too ([useOther]).
+    final sameOffer =
+        !changed &&
+        offerIdentity(o) == offerIdentity(offer) &&
+        o?['source'] == offer?['source'];
     // Sent again while an install never reported back (Android's flow was
     // dismissed without a result): that install is over.
     if (!sameOffer && o != null && state == AppUpdateState.installing) {

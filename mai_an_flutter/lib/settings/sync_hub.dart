@@ -693,7 +693,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                   header: 'App Updates',
                   info:
                       'Builds you make on your Mac (flutter build apk, or an '
-                      'APK dropped on the Companion page) install from here.',
+                      'APK dropped on the Companion page) install from here, '
+                      'and so do releases from GitHub. Each update says '
+                      'where it comes from.',
                   headerTrailing: hot
                       ? Container(
                           padding: const EdgeInsets.symmetric(
