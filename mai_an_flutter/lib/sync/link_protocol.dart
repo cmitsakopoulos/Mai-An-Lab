@@ -14,11 +14,12 @@
 /// is updated. See docs/RELEASING.md.
 library;
 
-/// What this app speaks (2: RPC on the live link).
-const kLinkProtocol = 2;
+/// What this app speaks (2: RPC on the live link; 3: the library sync, 4.5).
+const kLinkProtocol = 3;
 
-/// The oldest Mac Companion protocol this app still works with.
-const kMinMacLink = 1;
+/// The oldest Mac Companion protocol this app still works with (3: before it,
+/// the Mac copied the library with snapshots, and 4.5 no longer does).
+const kMinMacLink = 3;
 
 /// Requests that work across any mismatch: finding and pairing with the Mac,
 /// and the update path that fixes the mismatch.

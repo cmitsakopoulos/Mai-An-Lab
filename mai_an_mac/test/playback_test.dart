@@ -9,10 +9,10 @@ import 'package:test/test.dart';
 
 import '../src/ffmpeg.dart';
 import '../src/home.dart';
-import '../src/library_link.dart';
 import '../src/locations.dart';
 import '../src/playback.dart';
 import '../src/rpc.dart';
+import 'seed_library.dart';
 
 void main() {
   late Directory tmp;
@@ -24,7 +24,7 @@ void main() {
     home = MaiAnHome('${tmp.path}/home');
     music = '${tmp.path}/Music';
     Directory('$music/Post').createSync(recursive: true);
-    LibraryLink(home).ingest({
+    seedPhone(home, {
       'rev': 'r',
       'epoch': 'e',
       'seq': 1,
@@ -64,7 +64,7 @@ void main() {
           'album': 'Post',
         },
       ],
-    }, device: 'Pixel');
+    });
   });
   tearDown(() => tmp.deleteSync(recursive: true));
 

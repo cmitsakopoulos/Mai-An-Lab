@@ -12,6 +12,7 @@ import '../src/library_where.dart';
 import '../src/locations.dart';
 import '../src/playback.dart';
 import '../src/song_page.dart';
+import 'seed_library.dart';
 
 void main() {
   late Directory tmp;
@@ -25,7 +26,7 @@ void main() {
     music = '${tmp.path}/Music';
     Directory(music).createSync(recursive: true);
     link = LibraryLink(home);
-    link.ingest({
+    seedPhone(home, {
       'rev': 'r',
       'epoch': 'e',
       'seq': 1,
@@ -69,7 +70,7 @@ void main() {
           'album': 'Post',
         },
       ],
-    }, device: 'Pixel');
+    });
     Future<void> put(
       String name,
       String ext,
@@ -169,17 +170,18 @@ void main() {
     final pb = MacPlayback(home);
     final page = SongPage(home.catalogue, pb, phoneLive: () => true);
     final phone = page.describe('/sdcard/Hyperballad.m4a')!;
-    expect(phone['editable'], isFalse, reason: 'the phone holds it');
-    expect(phone['owner'], isNotNull);
+    expect(phone['editable'], isTrue, reason: 'one library: edited anywhere');
+    expect(phone['owner'], isNull);
     expect(phone['history'], isEmpty);
     final files = (phone['files']! as List).cast<Map>();
     expect(files.map((f) => f['kind']), ['phone', 'folder']);
     expect(files[1]['codec'], 'FLAC');
     expect(files[1]['lossless'], isTrue);
     expect(files[1]['tagsOff'], isTrue);
+    page.edit(phone['id']! as int, {'year': '1996'});
     expect(
-      () => page.edit(phone['id']! as int, {'year': '1996'}),
-      throwsStateError,
+      (page.describe('/sdcard/Hyperballad.m4a')!['fields']! as Map)['year'],
+      '1996',
     );
 
     final joga = page.describe(
@@ -230,7 +232,11 @@ void main() {
     final tops = (s['topTracks']! as List).cast<Map<String, Object?>>();
     expect(tops.map((t) => t['t']), containsAll(['Jóga', 'Hyperballad']));
     expect(tops.firstWhere((t) => t['t'] == 'Jóga')['p'], joga);
-    expect(link.stats(days: 7)['listens'], 0, reason: 'the phone\'s alone');
+    expect(
+      link.stats(days: 7)['listens'],
+      2,
+      reason: 'every device\'s plays count; [where] only describes the songs',
+    );
 
     final recent = (link.history(where: w)['rows']! as List)
         .cast<Map<String, Object?>>();

@@ -13,6 +13,7 @@ import 'package:mai_an_lab/sync/companion_library.dart';
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_lab/player/playback_backend.dart' show Repeat;
 import 'package:mai_an_lab/player/queue_entry.dart';
+import 'package:mai_an_lab/sync/library_sync.dart';
 import 'package:mai_an_lab/sync/live_link.dart';
 import 'package:mai_an_lab/sync/now_share.dart';
 import 'package:mai_an_lab/sync/queue_share.dart';
@@ -385,6 +386,11 @@ void main() {
           usbPort: port,
           liveBackoff: _fast,
         );
+        m.librarySync = LibrarySyncer(
+          repository: () => repo,
+          deviceName: () async => 'Pixel 8',
+          onChanged: () async {},
+        );
         m.companionLibrary = RepoCompanionLibrary(
           repository: () => repo,
           onPlaylistsChanged: () {},
@@ -421,12 +427,16 @@ void main() {
         expect(sw.elapsedMilliseconds, lessThan(1500));
         expect(host.q.items.single['title'], 'song');
 
-        // A rename on the Mac's page: applied here at once.
-        final calm = (await repo.allPlaylists('name')).single;
+        // A rename on the Mac's page: the Mac's own edit, which the poke
+        // sends over at once.
+        final macCalm =
+            (((await _state(uiPort))['library'] as Map)['playlists'] as List)
+                .cast<Map<String, Object?>>()
+                .firstWhere((p) => p['name'] == 'Calm');
         sw = Stopwatch()..start();
         await _post(uiPort, '/api/library/op', {
           'op': 'rename',
-          'playlist': calm.id,
+          'playlist': macCalm['id'],
           'name': 'Evening',
         });
         String? name;
@@ -521,6 +531,11 @@ void main() {
           usbPort: port,
           liveBackoff: _fast,
         );
+        m.librarySync = LibrarySyncer(
+          repository: () => repo,
+          deviceName: () async => 'Pixel 8',
+          onChanged: () async {},
+        );
         m.companionLibrary = RepoCompanionLibrary(
           repository: () => repo,
           onPlaylistsChanged: () {},
@@ -541,13 +556,13 @@ void main() {
           fail('the Mac never got there: ${await lib()}\n$out');
         }
 
-        // The first share is a snapshot with the change log's position.
-        await untilLib((l) => l['delta'] == true && l['tracks'] == 1);
+        // The first round brings the Mac the phone's songs.
+        await untilLib((l) => l['tracks'] == 1);
 
         // Same length as before, so the old fingerprint missed it.
         final sw = Stopwatch()..start();
         await repo.debugExecute([
-          ("UPDATE artists SET name = 'Anx' WHERE id = 1", const []),
+          ("UPDATE songs SET artist = 'Anx'", const []),
         ]);
         while (sw.elapsed < const Duration(seconds: 3)) {
           final r = await _get(uiPort, '/api/library/search?q=anx');
@@ -626,8 +641,9 @@ void main() {
         expect((later['tracks'] as List).single['t'], 'Alpha 2');
         expect((await lib())['plays'], 1);
 
-        // A wipe starts a new epoch: the Mac's copy is rebuilt from a
-        // snapshot (empty now, its plays gone with it).
+        // A wipe deletes every song, and a delete anywhere is a delete
+        // everywhere (Stage D decides what the Settings button should say
+        // about that): the Mac's copy empties too, plays with it.
         await repo.wipeDatabase();
         await untilLib((l) => l['tracks'] == 0 && l['plays'] == 0);
 

@@ -6,7 +6,6 @@ import 'package:mai_an_core/catalogue.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
-import 'companion_log.dart';
 import 'library_compat.dart';
 import 'library_schema.dart'
     show createLookupTables, migrateLibrary, recountPlays;
@@ -356,7 +355,6 @@ DbJob<bool> catalogueReviewJob(int id, bool same) => (db) {
     f.first['song_id'] as int,
     author: 'phone',
   );
-  renewCompanionEpoch(db);
   return true;
 };
 

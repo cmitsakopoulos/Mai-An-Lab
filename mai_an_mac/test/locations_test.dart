@@ -9,8 +9,8 @@ import 'package:mai_an_core/tagger.dart';
 import 'package:test/test.dart';
 
 import '../src/home.dart';
-import '../src/library_link.dart';
 import '../src/locations.dart';
+import 'seed_library.dart';
 
 void main() {
   late Directory tmp;
@@ -56,19 +56,12 @@ void main() {
     );
   }
 
-  /// The phone's songs, as the link brings them.
+  /// The phone's songs, as sync leaves them in the catalogue.
   void phoneHas(
     List<(String uid, String title, String album)> songs, {
-    String rev = 'r',
     int songRev = 1,
-    void Function()? onSongs,
   }) {
-    (LibraryLink(home)..onSongs = onSongs).ingest({
-      'rev': rev,
-      'epoch': 'e',
-      'seq': 1,
-      'loc': 'pixel',
-      'playlists': const [],
+    seedPhone(home, {
       'tracks': [
         for (final (u, t, _) in songs)
           {'p': '/sdcard/$t.m4a', 't': t, 'a': 'Björk', 'd': 0, 'u': u},
@@ -84,7 +77,7 @@ void main() {
             'album': al,
           },
       ],
-    }, device: 'Pixel');
+    });
   }
 
   List<Map<String, Object?>> q(String sql) => [
@@ -243,17 +236,11 @@ void main() {
     );
 
     // The phone renames the song: the copy follows on its own.
-    var told = 0;
-    phoneHas(
-      [('s1', 'Hyperballad (Live)', 'Post')],
-      rev: 'r2',
-      songRev: 2,
-      onSongs: () {
-        told++;
-        locs.projectSoon(after: Duration.zero);
-      },
+    home.catalogue.db.execute(
+      "UPDATE songs SET title = 'Hyperballad (Live)', meta_rev = 2 "
+      "WHERE uid = 's1'",
     );
-    expect(told, 1);
+    locs.projectSoon(after: Duration.zero);
     await Future<void>.delayed(const Duration(milliseconds: 50));
     await settle(id);
     expect(TinyTag.get(p).title, 'Hyperballad (Live)');
@@ -308,27 +295,23 @@ void main() {
     final army = q("SELECT * FROM songs WHERE title = 'Army of Me'").single;
     expect(army['genre'], 'Pop');
 
-    // The phone's song: the Mac's copy says year 1995, the phone's song
-    // has none. Accepting goes through the phone.
-    final yr = locs.proposals().firstWhere(
-      (p) => (p['song'] as Map)['owner'] == 'pixel' && p['field'] == 'year',
-    );
-    expect(yr['phone_path'], '/sdcard/Hyperballad.m4a');
-    expect(yr['phone_field'], 'year');
-    expect(
-      () => locs.settle([yr['id'] as int], accept: true),
-      throwsStateError,
-    );
-    expect(locs.proposals().map((p) => p['id']), contains(yr['id']));
-    expect(locs.settle([yr['id'] as int], accept: true, appliedThere: true), 1);
+    // The phone's song is the same song here: the Mac's copy says year 1995,
+    // the song has none. Accepting edits it (and the change travels).
+    final yr = locs.proposals().firstWhere((p) => p['field'] == 'year');
+    expect(yr.containsKey('phone_path'), isFalse);
+    expect(locs.settle([yr['id'] as int], accept: true), 1);
     final hb = q("SELECT * FROM songs WHERE uid = 's1'").single;
-    expect(hb['year'], isNull, reason: 'the link brings it, not this');
+    expect(hb['year'], '1995');
     expect(locs.proposals().map((p) => p['id']), isNot(contains(yr['id'])));
 
     // Turning one down is never an edit.
     final rest = [for (final p in locs.proposals()) p['id'] as int];
     expect(locs.settle(rest, accept: false), rest.length);
     expect(locs.proposals(), isEmpty);
-    expect(q("SELECT * FROM songs WHERE uid = 's1'").single['meta_rev'], 1);
+    expect(
+      q("SELECT * FROM songs WHERE uid = 's1'").single['meta_rev'],
+      hb['meta_rev'],
+      reason: 'turning them down changed nothing',
+    );
   });
 }

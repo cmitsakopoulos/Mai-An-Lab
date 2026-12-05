@@ -73,7 +73,11 @@ class _PhoneWs {
   static Future<_PhoneWs> connect(String token, {String name = 'Pixel%208'}) =>
       WebSocket.connect(
         '${base.replaceFirst('http', 'ws')}/api/v1/live',
-        headers: {'authorization': 'Bearer $token', 'x-device-name': name},
+        headers: {
+          'authorization': 'Bearer $token',
+          'x-device-name': name,
+          'x-link-protocol': '3',
+        },
       ).then(_PhoneWs._);
 
   Future<Map<String, Object?>> next() async {
@@ -351,6 +355,7 @@ void main() {
       try {
         // Unauthenticated phone upload is rejected.
         final unauth = await c.postUrl(Uri.parse('$base/api/v1/rpc/blob'));
+        unauth.headers.set('x-link-protocol', '3');
         unauth.add([1, 2, 3]);
         final unauthResp = await unauth.close();
         await unauthResp.drain<void>();
@@ -359,6 +364,7 @@ void main() {
         // Authenticated phone upload -> UI downloads by handle.
         final up = await c.postUrl(Uri.parse('$base/api/v1/rpc/blob'));
         up.headers.set('authorization', 'Bearer $token');
+        up.headers.set('x-link-protocol', '3');
         up.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
         final payload = utf8.encode('{"graph":[1,2,3]}');
         up.add(payload);
@@ -389,6 +395,7 @@ void main() {
           Uri.parse('$base/api/v1/rpc/blob?handle=$h2'),
         );
         phoneDl.headers.set('authorization', 'Bearer $token');
+        phoneDl.headers.set('x-link-protocol', '3');
         final phoneDlResp = await phoneDl.close();
         expect(phoneDlResp.statusCode, 200);
         final got = <int>[];

@@ -60,9 +60,9 @@ export function renderPlaylists(s) {
   const live = app.live;
   const L = s.library;
   $('plMain').hidden = !L.known; $('plNew').disabled = !L.known;
-  fill('plEmpty', L.known ? null : el('div', {class: 'card'}, empty('list', 'The phone hasn\'t shared its playlists yet',
-    live ? live.name + ' runs a Mai An that doesn\'t share playlists. Update it from the Updates page.' : 'When the phone connects it shares its playlists, and you can edit them here.')));
-  $('plSub').textContent = L.known ? L.playlists.length + ' playlists · ' + compact(L.tracks) + ' tracks on ' + (L.device || 'the phone') + ' · shared ' + agoMs(L.at) : 'The phone\'s playlists, edited from this Mac.';
+  fill('plEmpty', L.known ? null : el('div', {class: 'card'}, empty('list', 'No playlists yet',
+    'When a phone syncs with this Mac, its playlists appear here and you can edit them.')));
+  $('plSub').textContent = L.known ? L.playlists.length + ' playlists · ' + compact(L.tracks) + ' tracks · synced ' + agoMs(L.at) : 'Your playlists, edited from this Mac.';
   const banners = [];
   if (L.pending && !linked(s)) banners.push(notice('acc', 'clock', el('span', {}, el('b', {}, L.pending + ' edit' + (L.pending === 1 ? '' : 's') + ' waiting for the phone'), linked(s) ? live.name + ' is live: it applies them right away.' : live ? live.name + ' applies them on its next check, within seconds.' : 'They apply when the phone next connects. Nothing is lost if this Mac restarts.')));
   if (L.failures.length) banners.push(notice('bad', 'alert', el('span', {}, el('b', {}, 'The phone refused ' + (L.failures.length === 1 ? 'an edit' : L.failures.length + ' edits')), L.failures.map(f => f.error).join(' · ')), btn('Dismiss', () => post('/api/library/dismiss'), 'ghost')));
@@ -292,7 +292,7 @@ function addBox(p) {
 
 export async function op(body, done) {
   const r = await post('/api/library/op', body);
-  if (r._ok) toast((done ? done + ' · ' : 'Saved: ') + (app.S && linked(app.S) ? 'on the phone in a moment' : app.live ? 'the phone applies it on its next check' : 'the phone applies it when it connects'));
+  if (r._ok) toast(r.applied ? (done || 'Saved') : (done ? done + ' · ' : '') + 'Asked of the phone' + (app.S && linked(app.S) ? ': it answers in a moment' : app.live ? ': it answers on its next check' : ': it answers when it connects'));
   plKey = '';
   return r;
 }

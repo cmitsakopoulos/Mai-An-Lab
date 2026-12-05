@@ -642,17 +642,14 @@ class CompanionSyncManager extends ChangeNotifier {
   Duration? _healthAt;
   bool _sharing = false;
 
-  /// The Mac takes deltas (its ping's `library.delta`).
-  bool _macDelta = false;
-
-  /// The Mac syncs the library (its ping's `sync`, protocol 3): a change
-  /// here is a reason for a round.
+  /// The Mac syncs the library (its ping's `sync`): a change here is a
+  /// reason for a round.
   bool _macSyncs = false;
 
-  /// Step 6c: something the Mac copies changed here. 300 ms after the last
-  /// change in a burst, a delta goes to a Mac that takes them.
+  /// Something changed here. 300 ms after the last change in a burst, the
+  /// Mac is told (it pulls) and a round of our own runs.
   void _libraryChanged() {
-    if (!(_macDelta || _macSyncs) || !isConnected) return;
+    if (!_macSyncs || !isConnected) return;
     _changeTimer?.cancel();
     _changeTimer = Timer(const Duration(milliseconds: 300), () {
       _changeTimer = null;
@@ -1579,16 +1576,14 @@ class CompanionSyncManager extends ChangeNotifier {
     }
   }
 
-  /// Companion v2, when the Mac speaks it (its ping carries `library`): the
-  /// health report every `health_every` seconds, the playlist edits made on
-  /// the Mac applied here, and a fresh snapshot of the playlists whenever
-  /// the Mac's copy is out of date.
+  /// What the Mac gets from the phone: the library sync round (4.5), the
+  /// health report every `health_every` seconds, and the asks the Mac made
+  /// that only the phone can do (its ping's `library.ops`): a smart playlist
+  /// filled, a live one refilled, a walk extended.
   Future<void> _shareWithMac(
     CompanionClient c,
     Map<String, Object?> info,
   ) async {
-    // Both ways at once is fine: the old copy of the library (until the
-    // protocol moves to 3) and the sync work on different tables.
     _macSyncs = info['sync'] is Map && librarySync != null;
     if (_macSyncs) {
       unawaited(librarySync!.run(c, stop: () => !identical(client, c)));
@@ -1611,28 +1606,24 @@ class CompanionSyncManager extends ChangeNotifier {
         _healthAt = now;
         await c.postHealth(await lib.health());
       }
-      var resend = false;
       if (((mac['ops'] as num?) ?? 0) > 0) {
         final ops = await c.libraryOps();
         if (ops.isNotEmpty) {
           final results = await lib.apply(ops);
           await c.ackLibraryOps(results);
-          resend = true;
+          // What it made is the library's now: the Mac gets it by sync.
+          if (_macSyncs) {
+            unawaited(librarySync!.run(c, stop: () => !identical(client, c)));
+          }
           final ok = results.where((r) => r['ok'] == true).length;
           if (ok > 0) {
             host.snack(
               ok == 1
-                  ? 'A playlist was edited on the Mac'
-                  : '$ok playlist edits from the Mac',
+                  ? 'A playlist was made on the Mac'
+                  : '$ok playlists were made on the Mac',
               icon: SyncIcon.sync,
             );
           }
-        }
-      }
-      _macDelta = (mac['delta'] as num? ?? 0) >= 1;
-      if (!_macDelta || !await _sendChanges(c, lib, mac)) {
-        if (resend || await lib.rev() != mac['rev']) {
-          await c.postLibrarySnapshot(await lib.snapshot());
         }
       }
     } catch (e) {
@@ -1644,53 +1635,6 @@ class CompanionSyncManager extends ChangeNotifier {
         _poke('library');
       }
     }
-  }
-
-  /// Step 6c: the change log's rows the Mac lacks, a page at a time, each
-  /// acked (and pruned here) before the next. A Mac at another epoch, or
-  /// behind what was pruned, gets a full snapshot first. False when this
-  /// library keeps no log (the caller falls back to snapshots).
-  Future<bool> _sendChanges(
-    CompanionClient c,
-    CompanionLibrary lib,
-    Map<Object?, Object?> mac,
-  ) async {
-    final log = await lib.logState();
-    var epoch = log['epoch'];
-    if (epoch is! String) return false;
-    var from = mac['epoch'] == epoch ? (mac['seq'] as num? ?? 0).toInt() : -1;
-    if (from > 0) await lib.acked(epoch, from);
-    var resyncs = 0;
-    for (var page = 0; page < 1000; page++) {
-      if (from < 0) {
-        // Twice in one go means something keeps resetting: try later.
-        if (++resyncs > 2) return true;
-        final snap = await lib.snapshot(withLog: true);
-        await c.postLibrarySnapshot(snap);
-        epoch = snap['epoch'];
-        if (epoch is! String) return true;
-        from = (snap['seq'] as num? ?? 0).toInt();
-        await lib.acked(epoch, from);
-        continue;
-      }
-      final d = await lib.delta(epoch as String, from);
-      if (d['resync'] == true) {
-        from = -1;
-        continue;
-      }
-      if (d['to'] == from) return true; // nothing new
-      final r = await c.postLibraryDelta(d);
-      if (r['resync'] == true) {
-        from = -1;
-        continue;
-      }
-      final seq = (r['seq'] as num?)?.toInt() ?? from;
-      if (seq <= from) return true; // no progress: leave it to the next turn
-      await lib.acked(epoch, seq);
-      from = seq;
-      if (d['more'] != true) return true;
-    }
-    return true;
   }
 
   // ── the live link (Companion v3) ───────────────────────────────────────────

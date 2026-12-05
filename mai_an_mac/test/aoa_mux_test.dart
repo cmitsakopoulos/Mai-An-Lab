@@ -260,7 +260,7 @@ void main() {
     test('the live WebSocket runs through the tunnel', () async {
       final ws = await WebSocket.connect(
         'ws://127.0.0.1:$phonePort/api/v1/live',
-        headers: {'x-device-name': 'Pixel%208'},
+        headers: {'x-device-name': 'Pixel%208', 'x-link-protocol': '3'},
       );
       final first = await ws.first.timeout(const Duration(seconds: 3));
       expect(jsonDecode(first as String), isA<Map>());

@@ -78,6 +78,12 @@ class MaiAnHome {
       final cat = Catalogue(db);
       if (first) cat.dropCopiedPlays();
       SyncEngine.attach(cat, deviceName: deviceName, deviceKind: 'mac');
+      // Before 4.5 a song the phone held was this Mac's copy, edited only
+      // through the phone. Now every song is the same song on every device and
+      // edits are made where you are, so nothing is "held by" another device.
+      // (After the attach: the log of what this Mac holds is begun first, and
+      // `owner` is no part of what is synced, so this logs nothing.)
+      db.execute('UPDATE songs SET owner = NULL WHERE owner IS NOT NULL');
       _catalogueOpen = true;
       return cat;
     } catch (_) {

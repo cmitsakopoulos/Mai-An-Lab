@@ -8,6 +8,7 @@ import '../src/home.dart';
 import '../src/library_link.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
+import 'seed_library.dart';
 
 /// Companion v2: the phone's health reports, its playlists edited from the
 /// Mac, and the live progress of what moves between them.
@@ -55,7 +56,7 @@ Future<String> pair() async {
   return j['token']! as String;
 }
 
-const phone = {'x-device-name': 'Pixel%208'};
+const phone = {'x-device-name': 'Pixel%208', 'x-link-protocol': '3'};
 const page = {'x-maian': '1'};
 
 Map<String, Object?> snapshotBody({String rev = 'r1'}) => {
@@ -133,6 +134,7 @@ void main() {
       var (s, _) = await call(
         'POST',
         '$base/api/v1/phone/health',
+        headers: phone,
         json: {
           'battery': {'level': 80},
         },
@@ -218,72 +220,25 @@ void main() {
       return {'status': s, ...j};
     }
 
-    test(
-      'the phone shares a gzip snapshot when the revision differs',
-      () async {
-        final token = await pair();
-        var (_, ping) = await call(
-          'GET',
-          '$base/api/v1/ping',
-          token: token,
-          headers: phone,
-        );
-        expect(ping['library'], {
-          'rev': '',
-          'ops': 0,
-          'delta': 1,
-          'epoch': '',
-          'seq': 0,
-        });
-        final (s, err) = await call(
-          'POST',
-          '$base/api/v1/library/snapshot',
-          token: token,
-          headers: {...phone, 'content-encoding': 'gzip'},
-          body: gzip.encode(utf8.encode(jsonEncode(snapshotBody()))),
-        );
-        expect(s, 200, reason: '$err');
-        (_, ping) = await call(
-          'GET',
-          '$base/api/v1/ping',
-          token: token,
-          headers: phone,
-        );
-        expect(ping['library'], {
-          'rev': 'r1',
-          'ops': 0,
-          'delta': 1,
-          'epoch': '',
-          'seq': 0,
-        });
-        final lib = (await srv.snapshot())['library'] as Map;
-        expect(lib['tracks'], 3);
-        final pls = lib['playlists'] as List;
-        expect(pls.first['name'], 'Road trip');
-        expect(pls.first['color'], '#FF8800');
-        expect(pls.first['seconds'], 300);
-        // A stranger can't push one.
-        final (s2, _) = await call(
-          'POST',
-          '$base/api/v1/library/snapshot',
-          json: snapshotBody(),
-        );
-        expect(s2, 401);
-      },
-    );
+    Map<String, Object?> withSmart() => {
+      ...snapshotBody(),
+      'playlists': [
+        ...(snapshotBody()['playlists']! as List),
+        {
+          'id': 4,
+          'name': 'Hot',
+          'smart': {'kind': 'mostPlayed', 'size': 25},
+          'paths': <String>[],
+        },
+      ],
+    };
 
-    test('edits queue on the Mac, the phone pulls and acks them', () async {
-      final token = await pair();
-      await call(
-        'POST',
-        '$base/api/v1/library/snapshot',
-        token: token,
-        headers: phone,
-        json: snapshotBody(),
-      );
+    test('the page edits a playlist here, and it shows at once', () async {
+      seedPhone(srv.home, withSmart());
       expect(
         (await op({'op': 'rename', 'playlist': 1, 'name': 'calm'}))['status'],
         400,
+        reason: 'the name is taken',
       );
       expect(
         (await op({'op': 'rename', 'playlist': 9, 'name': 'X'}))['status'],
@@ -317,14 +272,6 @@ void main() {
         (await op({
           'op': 'order',
           'playlist': 1,
-          'paths': ['/m/b.flac'],
-        }))['status'],
-        200,
-      );
-      expect(
-        (await op({
-          'op': 'order',
-          'playlist': 1,
           'paths': ['/m/b.flac', '/m/a.flac'],
         }))['status'],
         200,
@@ -338,6 +285,15 @@ void main() {
         }))['status'],
         200,
       );
+      expect(
+        (await op({
+          'op': 'add',
+          'playlist': 4,
+          'paths': ['/m/b.flac'],
+        }))['status'],
+        400,
+        reason: 'a live playlist is filled by its rule',
+      );
       expect((await op({'op': 'delete', 'playlist': 2}))['status'], 200);
       expect(
         (await op({
@@ -346,33 +302,41 @@ void main() {
           'paths': ['/m/b.flac'],
         }))['status'],
         400,
+        reason: 'it is gone',
       );
 
-      // The page sees them applied, marked as waiting.
+      // Nothing waits for the phone: its copy gets the changes by sync.
       final lib = (await srv.snapshot())['library'] as Map;
-      expect(lib['pending'], 5);
+      expect(lib['pending'], 0);
       final pls = {for (final p in lib['playlists'] as List) '${p['name']}': p};
-      expect(pls.keys, containsAll(['Long drive', 'Calm', 'Fresh']));
-      expect(pls['Calm']!['deleting'], true);
-      expect(pls['Fresh']!['new'], true);
+      expect(pls.keys, unorderedEquals(['Long drive', 'Fresh', 'Hot']));
+      expect(pls['Long drive']!['seconds'], 300);
       final (_, one) = await call('GET', '$ubase/api/library/playlist?id=1');
       expect(
         [for (final t in one['tracks'] as List) t['p']],
         ['/m/b.flac', '/m/a.flac'],
       );
-      final (_, calm) = await call('GET', '$ubase/api/library/playlist?id=2');
-      expect(
-        [for (final t in calm['tracks'] as List) t['waiting']],
-        [true, true],
-      );
+    });
 
+    test('what only the phone can do is asked of it, and answered', () async {
+      seedPhone(srv.home, withSmart());
+      final token = await pair();
+      expect(
+        (await op({'op': 'refresh', 'playlist': 4, 'size': 40}))['status'],
+        200,
+      );
+      expect(
+        (await op({'op': 'refresh', 'playlist': 1}))['status'],
+        400,
+        reason: 'a plain playlist has no rule to refill',
+      );
       var (_, ping) = await call(
         'GET',
         '$base/api/v1/ping',
         token: token,
         headers: phone,
       );
-      expect((ping['library'] as Map)['ops'], 5);
+      expect((ping['library'] as Map)['ops'], 1);
       final (_, pulled) = await call(
         'GET',
         '$base/api/v1/library/ops',
@@ -380,11 +344,13 @@ void main() {
         headers: phone,
       );
       final ops = pulled['ops'] as List;
+      expect([for (final o in ops) o['op']], ['refresh']);
+      expect(ops.first['size'], 40);
       expect(
-        [for (final o in ops) o['op']],
-        ['rename', 'add', 'order', 'create', 'delete'],
+        ops.first['uid'],
+        isA<String>(),
+        reason: 'the phone knows the uid',
       );
-      expect(ops.last['name'], 'Calm');
       expect(ops.first.containsKey('at'), isFalse);
 
       await call(
@@ -394,14 +360,7 @@ void main() {
         headers: phone,
         json: {
           'results': [
-            for (final o in ops)
-              o['op'] == 'delete'
-                  ? {
-                      'id': o['id'],
-                      'ok': false,
-                      'error': 'Renamed on the phone',
-                    }
-                  : {'id': o['id'], 'ok': true},
+            {'id': ops.single['id'], 'ok': false, 'error': 'Not a live list'},
           ],
         },
       );
@@ -413,159 +372,26 @@ void main() {
       );
       expect((ping['library'] as Map)['ops'], 0);
       final after = (await srv.snapshot())['library'] as Map;
-      expect(
-        (after['failures'] as List).single['error'],
-        'Renamed on the phone',
-      );
+      expect((after['failures'] as List).single['error'], 'Not a live list');
     });
 
-    test('search finds every word; edits survive a restart', () {
+    test('search finds every word; what waits survives a restart', () {
       final home = MaiAnHome('${tmp.path}/l2');
-      final l = LibraryLink(home)..ingest(snapshotBody(), device: 'P');
+      seedPhone(home, withSmart());
+      final l = LibraryLink(home);
       expect([for (final t in l.search('ana gam')) t['t']], ['Gamma Ray']);
       expect(l.search('  '), isEmpty);
       l.enqueue({'op': 'color', 'playlist': 2, 'color': '#123456'});
+      l.enqueue({'op': 'refresh', 'playlist': 4});
       final again = LibraryLink(home);
-      expect(again.playlists, hasLength(2));
-      expect(again.pending.single['color'], '#123456');
+      expect(again.playlists, hasLength(3));
+      expect(
+        again.playlists.firstWhere((p) => p['id'] == 2)['color'],
+        '#123456',
+      );
+      expect(again.pending.single['op'], 'refresh');
       expect(again.cancel(again.pending.single['id'] as String), isTrue);
       expect(LibraryLink(home).pending, isEmpty);
-    });
-  });
-
-  group('deltas (6c)', () {
-    Map<String, Object?> delta(
-      int from,
-      int to, {
-      String epoch = 'e1',
-      List tracks = const [],
-      List playlists = const [],
-      List plays = const [],
-      List goneTracks = const [],
-      List gonePlaylists = const [],
-    }) => {
-      'epoch': epoch,
-      'from': from,
-      'to': to,
-      'upserts': {'tracks': tracks, 'playlists': playlists, 'plays': plays},
-      'deletes': {'tracks': goneTracks, 'playlists': gonePlaylists},
-    };
-
-    Future<Map<String, Object?>> post(String token, Map body) async {
-      final (s, j) = await call(
-        'POST',
-        '$base/api/v1/library/delta',
-        token: token,
-        headers: {...phone, 'content-encoding': 'gzip'},
-        body: gzip.encode(utf8.encode(jsonEncode(body))),
-      );
-      return {'status': s, ...j};
-    }
-
-    test('a snapshot sets the epoch; deltas follow from its seq', () async {
-      final token = await pair();
-      // No epoch yet: the phone must send a snapshot first.
-      expect((await post(token, delta(0, 1)))['resync'], true);
-      await call(
-        'POST',
-        '$base/api/v1/library/snapshot',
-        token: token,
-        headers: phone,
-        json: {
-          ...snapshotBody(),
-          'epoch': 'e1',
-          'seq': 10,
-          'plays': [
-            {'id': 1, 'p': '/m/a.flac', 'at': 5.5, 'e': 'completed', 's': 190},
-          ],
-        },
-      );
-      expect(srv.library.epoch, 'e1');
-      expect(srv.library.seq, 10);
-      expect(srv.library.plays, 1);
-
-      // An artist rename: only the changed rows travel.
-      var r = await post(
-        token,
-        delta(
-          10,
-          12,
-          tracks: [
-            {
-              'p': '/m/a.flac',
-              't': 'Alpha',
-              'a': 'Anna',
-              'al': 'One',
-              'd': 200,
-              'f': 'flac',
-            },
-          ],
-          playlists: [
-            {
-              'id': 3,
-              'name': 'Bright',
-              'paths': ['/m/a.flac'],
-            },
-          ],
-          plays: [
-            {'id': 2, 'p': '/m/a.flac', 'at': 9.0, 'e': 'skipped_early'},
-          ],
-          goneTracks: ['/m/b.flac'],
-          gonePlaylists: [2],
-        ),
-      );
-      expect(r, {'status': 'ok', 'seq': 12});
-      final lib = srv.library;
-      expect(lib.catalogue['/m/a.flac']!['a'], 'Anna');
-      expect(lib.catalogue.containsKey('/m/b.flac'), isFalse);
-      expect(
-        [for (final p in lib.playlists) p['name']],
-        ['Bright', 'Road trip'],
-      );
-      // The skip is history, not a play.
-      expect(lib.plays, 1);
-      expect([for (final t in lib.search('anna')) t['p']], ['/m/a.flac']);
-
-      // The same page again (a lost reply) changes nothing.
-      expect((await post(token, delta(10, 12)))['seq'], 12);
-      // A gap, or another epoch: resync.
-      expect((await post(token, delta(13, 14)))['resync'], true);
-      expect((await post(token, delta(12, 14, epoch: 'e2')))['resync'], true);
-      // Garbage is refused.
-      expect((await post(token, {'epoch': 'e1'}))['status'], 400);
-
-      // It all survives a restart.
-      final again = LibraryLink(srv.home);
-      expect(again.epoch, 'e1');
-      expect(again.seq, 12);
-      expect(again.plays, 1);
-      expect(again.catalogue['/m/a.flac']!['a'], 'Anna');
-      expect(
-        [for (final p in again.playlists) p['name']],
-        ['Bright', 'Road trip'],
-      );
-      expect(again.playlists.first['paths'], ['/m/a.flac']);
-
-      var (_, ping) = await call(
-        'GET',
-        '$base/api/v1/ping',
-        token: token,
-        headers: phone,
-      );
-      expect((ping['library'] as Map)['seq'], 12);
-
-      // A resync snapshot replaces the play history.
-      await call(
-        'POST',
-        '$base/api/v1/library/snapshot',
-        token: token,
-        headers: phone,
-        json: {...snapshotBody(), 'epoch': 'e2', 'seq': 3, 'plays': []},
-      );
-      expect(srv.library.plays, 0);
-      expect(srv.library.seq, 3);
-      r = await post(token, delta(3, 4, epoch: 'e2'));
-      expect(r['seq'], 4);
     });
   });
 
@@ -591,6 +417,7 @@ void main() {
       final c = HttpClient();
       final rq = await c.getUrl(Uri.parse('$base${t['stream_path']}'));
       rq.headers.set('authorization', 'Bearer $token');
+      rq.headers.set('x-link-protocol', '3');
       final rs = await rq.close();
       expect(await rs.fold<int>(0, (n, b) => n + b.length), 300000);
       c.close();

@@ -986,7 +986,7 @@ function drawSearch(s) {
       return;
     }
     if (!SR.q.trim()) {
-      fill('searchBody', el('div', {class: 'card'}, empty('search', 'Search your library', 'Instant search over ' + s.library.tracks.toLocaleString() + ' tracks copied from the phone.')), landingCards());
+      fill('searchBody', el('div', {class: 'card'}, empty('search', 'Search your library', 'Instant search over ' + s.library.tracks.toLocaleString() + ' tracks.')), landingCards());
       return;
     }
     if (!SR.localRows.length) {

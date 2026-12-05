@@ -7,7 +7,7 @@ import 'package:test/test.dart';
 
 import '../src/backup.dart';
 import '../src/home.dart';
-import '../src/library_link.dart';
+import 'seed_library.dart';
 
 void main() {
   late Directory tmp;
@@ -27,7 +27,7 @@ void main() {
     home = MaiAnHome('${tmp.path}/home');
     dest = '${tmp.path}/Drive';
     Directory(dest).createSync();
-    LibraryLink(home).ingest({
+    seedPhone(home, {
       'rev': 'r',
       'epoch': 'e',
       'seq': 1,
@@ -39,7 +39,8 @@ void main() {
       'songs': [
         {'u': 's1', 'rev': 1, 'title': 'A', 'artist': 'X'},
       ],
-    }, device: 'Pixel');
+    });
+    home.store.list('library_ops'); // the settings database exists
     settings = {};
     b = Backups(home, (k) => settings[k], (k, v) => settings[k] = v);
   });

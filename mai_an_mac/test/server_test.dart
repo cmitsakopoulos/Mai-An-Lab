@@ -86,6 +86,7 @@ Future<Resp> call(
   try {
     final r = await c.openUrl(method, Uri.parse('${baseUrl ?? base}$path'));
     if (token != null) r.headers.set('authorization', 'Bearer $token');
+    r.headers.set('x-link-protocol', '$linkProtocol');
     headers.forEach(r.headers.set);
     List<int>? data = body;
     if (json != null) {
@@ -182,7 +183,7 @@ void main() {
         'GET',
         '/api/v1/ping',
         token: token,
-        headers: {'x-device-name': 'Pixel%208'},
+        headers: {'x-device-name': 'Pixel%208', 'x-link-protocol': '3'},
       );
       expect(r.json['authorized'], true);
       expect((await srv.snapshot())['clients'], isNotEmpty);
@@ -192,7 +193,7 @@ void main() {
       'one phone over two paths is one client, at its last address',
       () async {
         final token = await pair();
-        const name = {'x-device-name': 'Pixel%208'};
+        const name = {'x-device-name': 'Pixel%208', 'x-link-protocol': '3'};
         await call('GET', '/api/v1/ping', token: token, headers: name);
         // A second path: this Mac's own LAN address stands in for Wi-Fi.
         final lan = [
@@ -447,7 +448,7 @@ void main() {
         token: token,
         body: mp.body,
         contentType: mp.type,
-        headers: {'x-device-name': 'Pixel%208'},
+        headers: {'x-device-name': 'Pixel%208', 'x-link-protocol': '3'},
       );
     }
 

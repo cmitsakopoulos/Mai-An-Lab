@@ -28,7 +28,7 @@ Future<(int, Map<String, Object?>)> call(
     final r = await c.openUrl(method, Uri.parse('$base$path'));
     if (auth != null) r.headers.set('authorization', 'Bearer $auth');
     r.headers.set('x-device-name', 'Pixel%209');
-    r.headers.set('x-link-protocol', '2');
+    r.headers.set('x-link-protocol', '3');
     final data = json == null ? null : utf8.encode(jsonEncode(json));
     if (data != null) {
       r.headers.contentType = ContentType.json;

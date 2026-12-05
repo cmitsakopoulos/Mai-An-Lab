@@ -63,7 +63,7 @@ export function renderLibrary(s) {
   $('libMain').hidden = !L.known;
   fill('libEmpty', L.known ? null : el('div', {class: 'card'}, empty('search', 'The phone hasn\'t shared its library yet',
     live ? live.name + ' runs a Mai An that doesn\'t share its library. Update it from the Updates page.' : 'When the phone connects it shares its library, and you can browse and play it here.')));
-  $('libSub').textContent = L.known ? [compact(L.tracks) + ' tracks on ' + (L.device || 'the phone'), L.plays ? compact(L.plays) + ' plays' : null, 'updated ' + agoMs(L.at)].filter(Boolean).join(' · ') : 'The phone\'s tracks, copied to this Mac.';
+  $('libSub').textContent = L.known ? [compact(L.tracks) + ' tracks on ' + (L.device || 'the phone'), L.plays ? compact(L.plays) + ' plays' : null, 'synced ' + agoMs(L.at)].filter(Boolean).join(' · ') : 'Your library appears here once a phone has synced with this Mac.';
   if (!L.known) return;
   $('libArtist').hidden = $('libAlbum').hidden = $('libWhere').hidden = LB.view !== 'tracks';
   if ($('libGenre')) $('libGenre').hidden = LB.view !== 'tracks';

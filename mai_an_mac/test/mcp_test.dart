@@ -19,6 +19,7 @@ import '../src/playback.dart';
 import '../src/server.dart';
 import '../src/song_page.dart';
 import '../src/ui_server.dart';
+import 'seed_library.dart';
 
 Map<String, Object?> _snapshot(List<Map<String, Object?>> songs) => {
   'rev': 'r',
@@ -56,12 +57,12 @@ void main() {
     final music = '${tmp.path}/Music';
     Directory(music).createSync(recursive: true);
     link = LibraryLink(home);
-    link.ingest(
+    seedPhone(
+      home,
       _snapshot([
         {'u': 's1', 'title': 'Hyperballad', 'artist': 'Björk', 'album': 'Post'},
         {'u': 's2', 'title': 'Isobel', 'artist': 'Björk', 'album': 'Post'},
       ]),
-      device: 'Pixel',
     );
     final p = '$music/Joga.m4a';
     File('../mai_an_core/test/fixtures/tagged.m4a').copySync(p);
@@ -183,53 +184,66 @@ void main() {
     expect(() => call('get_song', {'id': 9999}), throwsA(isA<McpToolError>()));
   });
 
-  test('a song the phone holds and bulk changes become suggestions', () {
-    final hyper = idOf('Hyperballad'), isobel = idOf('Isobel');
-    final e = call('edit_song', {
-      'id': hyper,
-      'changes': {'year': 1995, 'composer': 'Björk'},
-    });
-    expect(e['changed'], isFalse);
-    expect(e['suggested'], 2);
-    expect('${e['note']}', contains('Pixel'));
-    expect('${e['note']}', contains('composer'), reason: 'the editor can\'t');
-    expect(home.catalogue.song(hyper)!['year'], isNull, reason: 'unchanged');
-    expect(
-      () => call('undo_edit', {'id': hyper, 'rev': 1}),
-      throwsA(isA<McpToolError>()),
-    );
+  test(
+    'a song from the phone is edited here; bulk changes are suggestions',
+    () {
+      final hyper = idOf('Hyperballad'), isobel = idOf('Isobel');
+      // One library: the phone's song is the same song, edited where you are
+      // (and the change travels to the phone).
+      final e = call('edit_song', {
+        'id': hyper,
+        'changes': {'year': 1995, 'composer': 'Björk'},
+      });
+      expect(e['changed'], isTrue);
+      expect('${home.catalogue.song(hyper)!['year']}', '1995');
+      final back = call('undo_edit', {'id': hyper, 'rev': e['rev']});
+      expect(back['note'], 'Undone.');
+      expect(home.catalogue.song(hyper)!['year'], isNull);
 
-    final b = call('suggest_changes', {
-      'songs': [
-        {
-          'id': isobel,
-          'changes': {'year': 1995},
-        },
-        {
-          'id': hyper,
-          'changes': {'year': 1995}, // already suggested
-        },
-        {
-          'id': idOf('Jóga'),
-          'changes': {'artwork': 'x'},
-        },
-        {
-          'id': 9999,
-          'changes': {'year': 1},
-        },
-      ],
-    });
-    expect(b['suggested'], 1);
-    expect(b['problems'], hasLength(2));
-    final open = home.catalogue.openProposals();
-    expect(open, hasLength(3));
-    expect(open.every((p) => p['source'] == 'mcp:Claude Code'), isTrue);
-    expect(open.every((p) => p['file_id'] == null), isTrue);
-    // The listener accepts one on a Mac song… (here: none are; the phone's
-    // go through its editor, so the Mac only closes them).
-    home.catalogue.rejectProposal(open.first['id'] as int);
-    expect(home.catalogue.openProposals(), hasLength(2));
-  });
+      expect(
+        call('suggest_changes', {
+          'songs': [
+            {
+              'id': hyper,
+              'changes': {'year': 1995, 'composer': 'Björk'},
+            },
+          ],
+        })['suggested'],
+        2,
+      );
+
+      final b = call('suggest_changes', {
+        'songs': [
+          {
+            'id': isobel,
+            'changes': {'year': 1995},
+          },
+          {
+            'id': hyper,
+            'changes': {'year': 1995}, // already suggested
+          },
+          {
+            'id': idOf('Jóga'),
+            'changes': {'artwork': 'x'},
+          },
+          {
+            'id': 9999,
+            'changes': {'year': 1},
+          },
+        ],
+      });
+      expect(b['suggested'], 1);
+      expect(b['problems'], hasLength(2));
+      final open = home.catalogue.openProposals();
+      expect(open, hasLength(3));
+      expect(open.every((p) => p['source'] == 'mcp:Claude Code'), isTrue);
+      expect(open.every((p) => p['file_id'] == null), isTrue);
+      // The listener accepts one on a Mac song… (here: none are; the phone's
+      // go through its editor, so the Mac only closes them).
+      home.catalogue.rejectProposal(open.first['id'] as int);
+      expect(home.catalogue.openProposals(), hasLength(2));
+    },
+  );
 
   test('gaps and duplicates', () {
     expect(call('find_gaps', {'kind': 'not_on_phone'})['total'], 1);
@@ -244,14 +258,13 @@ void main() {
     var d = call('find_duplicates', {});
     expect((d['same_artist_and_title']! as Map)['total'], 0);
 
-    // The phone gets its own Jóga: the same recording on two songs.
-    link.ingest(
+    // The phone gets its own Jóga, on another album: it may be the same
+    // recording, so the two stay songs of their own until someone says.
+    seedPhone(
+      home,
       _snapshot([
-        {'u': 's1', 'title': 'Hyperballad', 'artist': 'Björk', 'album': 'Post'},
-        {'u': 's2', 'title': 'Isobel', 'artist': 'Björk', 'album': 'Post'},
-        {'u': 's3', 'title': 'Joga', 'artist': 'bjork', 'album': 'Homogenic'},
-      ])..['seq'] = 2,
-      device: 'Pixel',
+        {'u': 's3', 'title': 'Joga', 'artist': 'bjork', 'album': 'Live'},
+      ]),
     );
     d = call('find_duplicates', {});
     final g = d['same_artist_and_title']! as Map;

@@ -4,8 +4,9 @@ import 'package:test/test.dart';
 
 import '../src/home.dart';
 import '../src/library_link.dart';
+import 'seed_library.dart';
 
-/// Listening stats (3.3 step 1c/1d) from the mirrored plays.
+/// Listening stats (3.3 step 1c/1d), from the plays in the catalogue.
 void main() {
   late Directory tmp;
   late LibraryLink lib;
@@ -13,9 +14,8 @@ void main() {
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('maian_stats_');
-    lib = LibraryLink(MaiAnHome('${tmp.path}/home'));
-    lib.ingest({
-      'rev': 'r1',
+    final home = MaiAnHome('${tmp.path}/home');
+    seedPhone(home, {
       'tracks': [
         {
           'p': '/m/a.flac',
@@ -49,10 +49,17 @@ void main() {
           'e': 'completed',
           's': 150,
         },
-        {'id': 3, 'p': '/m/b.mp3', 'at': now - 600, 'e': 'skipped', 's': 20},
+        {
+          'id': 3,
+          'p': '/m/b.mp3',
+          'at': now - 600,
+          'e': 'skipped_early',
+          's': 20,
+        },
         {'id': 4, 'p': '/m/b.mp3', 'at': now - 86400 * 20, 'e': 'completed'},
       ],
-    }, device: 'Pixel');
+    });
+    lib = LibraryLink(home);
   });
   tearDown(() => tmp.deleteSync(recursive: true));
 

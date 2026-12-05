@@ -1,50 +1,29 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
 import 'package:maian_native/maian_native.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import '../data/companion_log.dart';
 import '../data/library_repository.dart';
-import '../library/browse_controller.dart' show PlaylistOrder;
 import '../library/smart_playlists.dart';
 import '../stations/station.dart';
 import 'companion_client.dart';
 
-/// What the phone shares with the Mac companion (companion v2, see
-/// mai_an_mac/docs/COMPANION_V2_PLAN.md): a health report, its playlists
-/// with a slim catalogue of the library, and the playlist edits made on
-/// the Mac, applied here through the app's own playlist code. The phone
-/// stays the source of truth: the Mac only ever sees what is sent.
+/// What the phone gives the Mac besides the library itself (which travels by
+/// the library sync, `library_sync.dart`, since 4.5): a health report, and
+/// the few playlist edits only this phone can make because they need its
+/// station graph: a smart playlist made on the Mac, a live one refilled, a
+/// walk extended. Plain playlist edits are made on the Mac directly and
+/// reach the phone by sync.
 abstract class CompanionLibrary {
   /// The health report (`device`, `battery`, `storage`, `library`, `app`).
   Future<Map<String, Object?>> health();
 
-  /// A cheap fingerprint of the playlists and the catalogue: the snapshot
-  /// is only sent when the Mac's copy has a different one.
-  Future<String> rev();
-
-  /// `{rev, playlists: [{id, name, color, created, paths}], tracks: [{p, t,
-  /// a, al, d, f}]}`. With [withLog], also where the change log stands
-  /// (`epoch`, `seq`) and every play (`plays`), read together, for a Mac
-  /// that takes deltas.
-  Future<Map<String, Object?>> snapshot({bool withLog = false});
-
-  /// The change log's `{epoch, seq}` (step 6b); empty without one.
-  Future<Map<String, Object?>> logState();
-
-  /// The log's rows after [from] (`companionDeltaJob`).
-  Future<Map<String, Object?>> delta(String epoch, int from);
-
-  /// The Mac holds [epoch] up to [seq]: the log can drop those rows.
-  Future<void> acked(String epoch, int seq);
-
-  /// Something the Mac copies changed here.
+  /// Something changed in this library (once per write): a reason to sync.
   Stream<void> get changes;
 
-  /// Apply the Mac's edits in order; one result per edit: `{id, ok,
-  /// error?}`.
+  /// Do what the Mac asked, in order; one result per ask: `{id, ok,
+  /// error?}`. A playlist is named by its `uid`.
   Future<List<Map<String, Object?>>> apply(List<Map<String, Object?>> ops);
 }
 
@@ -100,41 +79,6 @@ class RepoCompanionLibrary implements CompanionLibrary {
     };
   }
 
-  @override
-  Future<String> rev() async {
-    final repo = repository();
-    if (repo == null) return '';
-    return repo.read(libraryRevJob);
-  }
-
-  @override
-  Future<Map<String, Object?>> snapshot({bool withLog = false}) async {
-    final repo = _follow();
-    if (repo == null) throw StateError('The library is not open');
-    return repo.read(withLog ? librarySnapshotWithLogJob : librarySnapshotJob);
-  }
-
-  @override
-  Future<Map<String, Object?>> logState() async {
-    final repo = _follow();
-    if (repo == null || !repo.writable) return const {};
-    return repo.companionLogState();
-  }
-
-  @override
-  Future<Map<String, Object?>> delta(String epoch, int from) async {
-    final repo = _follow();
-    if (repo == null) throw StateError('The library is not open');
-    return repo.companionDelta(epoch, from);
-  }
-
-  @override
-  Future<void> acked(String epoch, int seq) async {
-    final repo = _follow();
-    if (repo == null || !repo.writable) return;
-    await repo.companionAck(epoch, seq);
-  }
-
   final _changes = StreamController<void>.broadcast();
   LibraryRepository? _followed;
   StreamSubscription<void>? _sub;
@@ -174,23 +118,12 @@ class RepoCompanionLibrary implements CompanionLibrary {
         final playlists = {
           for (final p in await repo.allPlaylists('name')) p.id: p,
         };
+        final byUid = await repo.read(playlistUidsJob);
         int target() {
-          final p = (o['playlist'] as num?)?.toInt();
+          final u = o['uid'];
+          final p = u is String ? byUid[u] : null;
           if (p == null || !playlists.containsKey(p)) {
             throw const _Refused('That playlist is no longer on the phone');
-          }
-          return p;
-        }
-
-        /// A playlist whose songs may be edited by hand: not a live smart
-        /// one (the phone refuses those edits too).
-        int editable() {
-          final p = target();
-          if (SmartRule.decode(playlists[p]!.rule)?.live ?? false) {
-            throw const _Refused(
-              'It is a smart playlist that updates itself. Make it a plain '
-              'playlist first',
-            );
           }
           return p;
         }
@@ -204,66 +137,7 @@ class RepoCompanionLibrary implements CompanionLibrary {
         Future<StationSource?> graphs() async =>
             stations == null ? null : await stations!();
 
-        Future<List<String>> known(Object? paths) async {
-          final want = [
-            for (final p in (paths as List? ?? const []))
-              if (p is String) p,
-          ];
-          if (want.isEmpty) return want;
-          final have = await repo.read(existingPathsJob(want));
-          return [
-            for (final p in want)
-              if (have.contains(p)) p,
-          ];
-        }
-
         switch (o['op']) {
-          case 'create':
-            final name = '${o['name'] ?? ''}'.trim();
-            if (name.isEmpty) throw const _Refused('The name is empty');
-            final clash = playlists.values.any(
-              (p) => (p.name ?? '').toLowerCase() == name.toLowerCase(),
-            );
-            if (clash) {
-              throw _Refused('There is already a playlist called $name');
-            }
-            final pid = await repo.createPlaylist(name);
-            if (o['color'] case final String c when c.isNotEmpty) {
-              await repo.updatePlaylist(pid, color: c);
-            }
-            final paths = await known(o['paths']);
-            if (paths.isNotEmpty) await repo.addTracksToPlaylist(pid, paths);
-          case 'rename':
-            final pid = target();
-            final name = '${o['name'] ?? ''}'.trim();
-            if (name.isEmpty) throw const _Refused('The name is empty');
-            await repo.updatePlaylist(pid, name: name);
-          case 'color':
-            await repo.updatePlaylist(target(), color: '${o['color'] ?? ''}');
-          case 'delete':
-            final pid = target();
-            // Renamed on the phone since: the Mac meant another playlist.
-            if (playlists[pid]!.name != o['name']) {
-              throw _Refused(
-                'It was renamed on the phone to '
-                '"${playlists[pid]!.displayName}"',
-              );
-            }
-            await repo.deletePlaylist(pid);
-          case 'add':
-            final pid = editable();
-            final paths = await known(o['paths']);
-            if (paths.isEmpty) {
-              throw const _Refused('Those tracks are no longer on the phone');
-            }
-            await repo.addTracksToPlaylist(pid, paths);
-          case 'remove':
-            await repo.removeTrackFromPlaylist(editable(), '${o['path']}');
-          case 'order':
-            await repo.reorderPlaylist(editable(), [
-              for (final p in (o['paths'] as List? ?? const []))
-                if (p is String) p,
-            ]);
           case 'smart':
             // {name, color?, rule: {kind, size, seed?, focused?, genre?}}
             final name = '${o['name'] ?? ''}'.trim();
@@ -327,27 +201,6 @@ class RepoCompanionLibrary implements CompanionLibrary {
               throw const _Refused('The walk has nowhere further to go');
             }
             await repo.addTracksToPlaylist(pid, more);
-          case 'plain':
-            await repo.setPlaylistRule(target(), null);
-          case 'sort':
-            final pid = editable();
-            final by = PlaylistOrder.values.asNameMap()['${o['by']}'];
-            if (by == null) throw const _Refused('Sort by what?');
-            final tracks = [...await repo.tracksInPlaylist(pid)];
-            if (by != PlaylistOrder.reverse) tracks.sort(by.compare);
-            final order = [for (final t in tracks) t.path];
-            await repo.reorderPlaylist(
-              pid,
-              by == PlaylistOrder.reverse ? order.reversed.toList() : order,
-            );
-          case 'duplicate':
-            final pid = target();
-            final name = await repo.freePlaylistName(
-              '${o['name'] ?? '${playlists[pid]!.displayName} copy'}',
-            );
-            await repo.duplicatePlaylist(pid, name);
-          case 'remove_missing':
-            await repo.removeMissingFromPlaylist(target());
           default:
             throw _Refused('This app doesn\'t know "${o['op']}" edits');
         }
@@ -430,113 +283,8 @@ Map<String, Object?> libraryStatsJob(Database db) {
   };
 }
 
-/// The fingerprint: counts, sums and the playlist names, hashed.
-String libraryRevJob(Database db) {
-  final parts = <Object?>[
-    ...db
-        .select(
-          'SELECT COUNT(*), COALESCE(MAX(id), 0), TOTAL(LENGTH(title)), '
-          'TOTAL(album_id) FROM tracks',
-        )
-        .first
-        .values,
-    ...db
-        .select(
-          "SELECT COUNT(*), COALESCE(GROUP_CONCAT(id || ':' || name || ':' || "
-          "COALESCE(color, ''), '|'), '') FROM playlists",
-        )
-        .first
-        .values,
-    ...db
-        .select(
-          'SELECT COUNT(*), COALESCE(MAX(id), 0), '
-          'TOTAL(id * (order_index + 1)) FROM playlist_tracks',
-        )
-        .first
-        .values,
-    ...db
-        .select(
-          "SELECT COALESCE(GROUP_CONCAT(id || ':' || smart, '|'), '') "
-          'FROM playlists WHERE smart IS NOT NULL',
-        )
-        .first
-        .values,
-  ];
-  return sha1.convert(utf8.encode(parts.join('\u0001'))).toString();
-}
-
-/// The playlists (only tracks still in the library, as the phone shows
-/// them) and the catalogue the Mac searches to add tracks.
-Map<String, Object?> librarySnapshotJob(Database db) {
-  final paths = <int, List<String>>{};
-  for (final r in db.select(
-    'SELECT pt.playlist_id AS id, pt.track_path AS p FROM playlist_tracks pt '
-    'JOIN tracks t ON t.path = pt.track_path '
-    'ORDER BY pt.playlist_id, pt.order_index ASC',
-  )) {
-    (paths[r['id'] as int] ??= []).add(r['p'] as String);
-  }
-  final rules = <int, String>{
-    for (final r in db.select(
-      'SELECT id, smart FROM playlists WHERE smart IS NOT NULL',
-    ))
-      r['id'] as int: r['smart'] as String,
-  };
-  final missing = <int, int>{
-    for (final r in db.select(
-      'SELECT playlist_id AS id, COUNT(*) AS n FROM playlist_missing '
-      'GROUP BY playlist_id',
-    ))
-      r['id'] as int: r['n'] as int,
-  };
-  return {
-    'rev': libraryRevJob(db),
-    'playlists': [
-      for (final r in db.select(
-        'SELECT id, name, color, created FROM playlists ORDER BY name COLLATE NOCASE',
-      ))
-        {
-          'id': r['id'],
-          'name': r['name'],
-          'color': r['color'],
-          'created': r['created'],
-          'smart': ?rules[r['id']],
-          'missing': ?missing[r['id']],
-          'paths': paths[r['id']] ?? const <String>[],
-        },
-    ],
-    'tracks': [
-      for (final r in db.select(
-        '${companionTrackSelect(db)} '
-        'ORDER BY ar.name COLLATE NOCASE, al.title COLLATE NOCASE, '
-        't.track_num, t.title',
-      ))
-        companionTrackRow(r),
-    ],
-  };
-}
-
-/// [librarySnapshotJob] plus the change log's `epoch` and `seq` and every
-/// play, in one read so they agree.
-Map<String, Object?> librarySnapshotWithLogJob(Database db) => {
-  ...librarySnapshotJob(db),
-  ...companionLogStateJob(db),
-  'plays': companionAllPlays(db),
-  'songs': companionAllSongs(db),
-};
-
-/// Which of [paths] are tracks in the library.
-Set<String> Function(Database) existingPathsJob(List<String> paths) => (db) {
-  final out = <String>{};
-  for (var i = 0; i < paths.length; i += 500) {
-    final chunk = paths.sublist(i, (i + 500).clamp(0, paths.length));
-    final marks = List.filled(chunk.length, '?').join(',');
-    for (final r in db.select(
-      'SELECT path FROM tracks WHERE path IN ($marks)',
-      chunk,
-    )) {
-      out.add(r['path'] as String);
-    }
-  }
-  return out;
+/// Each playlist's uid and row id: the Mac names a playlist by its uid.
+Map<String, int> playlistUidsJob(Database db) => {
+  for (final r in db.select('SELECT uid, id FROM playlists'))
+    if (r['uid'] is String) r['uid'] as String: r['id'] as int,
 };

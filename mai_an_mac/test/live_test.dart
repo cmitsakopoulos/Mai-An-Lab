@@ -9,6 +9,7 @@ import '../src/live_link.dart';
 import '../src/phone_away.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
+import 'seed_library.dart';
 
 /// Companion v3: the live link. The phone opens one WebSocket; the Mac pokes
 /// it the moment a transfer, a playlist edit or an update is waiting.
@@ -53,7 +54,11 @@ class Phone {
   static Future<Phone> connect(String token, {String name = 'Pixel%208'}) =>
       WebSocket.connect(
         '${base.replaceFirst('http', 'ws')}/api/v1/live',
-        headers: {'authorization': 'Bearer $token', 'x-device-name': name},
+        headers: {
+          'authorization': 'Bearer $token',
+          'x-device-name': name,
+          'x-link-protocol': '3',
+        },
       ).then(Phone._);
 
   Future<Map<String, Object?>> next() async {
@@ -132,6 +137,7 @@ void main() {
     try {
       final r = await c.getUrl(Uri.parse('$base/api/v1/live'));
       r.headers.set('authorization', 'Bearer $token');
+      r.headers.set('x-link-protocol', '3');
       final resp = await r.close();
       await resp.drain<void>();
       expect(resp.statusCode, 400);
@@ -172,15 +178,14 @@ void main() {
     expect(await p.next(), {'t': 'poke', 'what': 'transfers'});
     expect(sw.elapsedMilliseconds, lessThan(1000));
 
-    srv.library.ingest({
-      'rev': 'r1',
+    seedPhone(srv.home, {
       'playlists': [
         {'id': 1, 'name': 'Road trip', 'paths': <String>[]},
       ],
       'tracks': [
         {'p': '/m/a.flac', 't': 'Alpha'},
       ],
-    }, device: 'Pixel 8');
+    });
     srv.library.enqueue({
       'op': 'add',
       'playlist': 1,
@@ -281,7 +286,7 @@ void main() {
         'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
         'Sec-WebSocket-Version: 13\r\n'
         'Authorization: Bearer $token\r\n'
-        'X-Device-Name: Pixel%208\r\n\r\n',
+        'X-Device-Name: Pixel%208\r\nX-Link-Protocol: 3\r\n\r\n',
       );
       final got = StringBuffer();
       final sub = sock.listen((d) => got.write(latin1.decode(d)));
@@ -462,6 +467,7 @@ void main() {
         try {
           final r = await c.postUrl(Uri.parse('$base/api/v1/now/art?key=$key'));
           if (t != null) r.headers.set('authorization', 'Bearer $t');
+          r.headers.set('x-link-protocol', '3');
           r.add(bytes);
           final resp = await r.close();
           await resp.drain<void>();
@@ -673,9 +679,11 @@ void main() {
 
     test('Play next: only tracks the phone shared', () async {
       final token = await pair();
-      srv.library.catalogue = {
-        '/m/a.flac': {'p': '/m/a.flac'},
-      };
+      seedPhone(srv.home, {
+        'tracks': [
+          {'p': '/m/a.flac', 't': 'Alpha'},
+        ],
+      });
       final p = await Phone.connect(token);
       await p.next();
       final (s, j) = await page('/api/now/cmd', {

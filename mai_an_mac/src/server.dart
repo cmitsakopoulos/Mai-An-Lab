@@ -42,8 +42,12 @@ const appVersion = '4.3.0';
 /// or the live link would confuse an older phone build; raise [minPhoneLink]
 /// when this Mac can no longer serve an older phone at all. Phones before
 /// the check (3.0.0) send no X-Link-Protocol and count as 1.
-const linkProtocol = 2;
-const minPhoneLink = 1;
+///
+/// 3 (4.5): the library is one catalogue synced both ways
+/// (`/api/v1/sync/…`); the Mac no longer takes the phone's snapshots and
+/// deltas, so an older phone is asked to update.
+const linkProtocol = 3;
+const minPhoneLink = 3;
 
 /// What an outdated phone may still do: find and pair with this Mac, and
 /// fetch the update that fixes the mismatch.
@@ -171,9 +175,8 @@ class CompanionServer {
     builder = AppBuilder(settings, updates, log: _note, onChange: _changed);
     reports = ProblemReports(home, settings);
     health = PhoneHealth(home);
-    library = LibraryLink(home)
-      ..onQueued = (() => live.poke('library'))
-      ..onSongs = (() => locations.projectSoon());
+    library = LibraryLink(home, where: () => where)
+      ..onQueued = (() => live.poke('library'));
     away = PhoneAway(settings);
     live = LiveLink(onChange: _changed, log: _note, onFrame: _liveFrame)
       ..onDown = (p) {
@@ -1065,10 +1068,6 @@ class CompanionServer {
           return await _sync(req, 'pull');
         case 'POST /api/v1/sync/accept':
           return await _sync(req, 'accept');
-        case 'POST /api/v1/library/snapshot':
-          return await _librarySnapshot(req);
-        case 'POST /api/v1/library/delta':
-          return await _libraryDelta(req);
         case 'GET /api/v1/library/ops':
           return await _libraryOps(req);
         case 'POST /api/v1/library/ops/ack':
@@ -1239,19 +1238,10 @@ class CompanionServer {
       'app_update': ?offer,
       // The Soulseek engine build that goes with it (a separate APK).
       'engine_update': ?engineOffer,
-      // Companion v2: what the Mac knows of the phone's playlists (the
-      // phone sends a snapshot when its own revision differs) and how many
-      // edits made here wait for it; how often to report its health.
-      // Step 6c: `delta` says the phone may send its change log's rows
-      // instead of snapshots, from `seq` of `epoch`.
-      if (ok)
-        'library': {
-          'rev': library.rev,
-          'ops': library.pending.length,
-          'delta': 1,
-          'epoch': library.epoch,
-          'seq': library.seq,
-        },
+      // How many playlist edits only the phone can make wait for it (a new
+      // smart playlist, a refresh, an extended walk); how often to report
+      // its health.
+      if (ok) 'library': {'ops': library.pending.length},
       if (ok) 'health_every': 300,
       // Link protocol 3: this Mac keeps the library and syncs it with the
       // phone (POST /api/v1/sync/hello, pull, accept).
@@ -2095,6 +2085,10 @@ class CompanionServer {
   /// [from]'s changes were applied to the catalogue: another phone that is
   /// live comes to get them.
   void _syncAccepted(String from) {
+    library.synced();
+    // A song the phone edited may need its tags rewritten on this Mac's
+    // copies.
+    locations.projectSoon();
     // Songs the two devices made on their own may be one recording: sure
     // ones are merged, unsure ones wait in To review. Decided here, once.
     final m = home.catalogue.matchAcrossDevices();
@@ -2124,44 +2118,6 @@ class CompanionServer {
     final before = _syncSeq;
     _syncSeq = seq;
     if (before != null && seq != before && live.up) live.poke('library');
-  }
-
-  Future<void> _librarySnapshot(HttpRequest req) async {
-    if (!await _requireAuth(req)) return;
-    final who = _deviceOf(req);
-    final remote = _from(req);
-    final body = await _readBigJson(req);
-    if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
-    final first = !library.known;
-    library.ingest(body, device: who);
-    _seen(who, remote, req);
-    if (first) {
-      _note(
-        '$who shared its library: ${library.catalogue.length} tracks, '
-        '${library.playlists.length} playlists',
-      );
-    }
-    _changed();
-    await _json(req, {'status': 'ok', 'rev': library.rev});
-  }
-
-  /// Step 6c: rows from the phone's change log. Answers `{seq}`, or
-  /// `{resync: true}` when only a full snapshot will do.
-  Future<void> _libraryDelta(HttpRequest req) async {
-    if (!await _requireAuth(req)) return;
-    final who = _deviceOf(req);
-    final remote = _from(req);
-    final body = await _readBigJson(req);
-    if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
-    final Map<String, Object?> r;
-    try {
-      r = library.applyDelta(body, device: who);
-    } on FormatException catch (e) {
-      return _json(req, {'error': e.message}, 400);
-    }
-    _seen(who, remote, req);
-    if (r['resync'] != true) _changed();
-    await _json(req, {'status': 'ok', ...r});
   }
 
   Future<void> _libraryOps(HttpRequest req) async {

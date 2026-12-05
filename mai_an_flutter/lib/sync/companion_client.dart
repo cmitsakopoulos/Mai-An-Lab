@@ -553,7 +553,7 @@ class CompanionClient {
     _check(r, 'Problem report');
   }
 
-  // ── companion v2: health and playlists ──────────────────────────────────
+  // ── health, and what only the phone can do ──────────────────────────────────
 
   /// The phone's health report for the Mac's Health page.
   Future<void> postHealth(Map<String, Object?> report) async {
@@ -566,25 +566,11 @@ class CompanionClient {
     _check(r, 'Health report');
   }
 
-  /// The playlists and a slim track catalogue, gzip (about 2 MB of JSON for
-  /// 10k tracks), so the Mac can show and edit the playlists. With the
-  /// change log (step 6c) it also carries `epoch`, `seq` and `plays`.
-  Future<void> postLibrarySnapshot(Map<String, Object?> snapshot) async {
-    await _postGzip('/api/v1/library/snapshot', snapshot, 'Library snapshot');
-  }
-
-  /// Step 6c: one page of the change log. The Mac answers `{seq}` (it holds
-  /// everything up to there) or `{resync: true}`.
-  Future<Map<String, Object?>> postLibraryDelta(Map<String, Object?> delta) =>
-      _postGzip('/api/v1/library/delta', delta, 'Library changes');
-
   /// Link protocol 3 (4.5): one call of the library sync, `hello`, `pull` or
   /// `accept` (core's `sync_link.dart`); the Mac answers with the JSON of
   /// the call. Gzipped: a page of changes is a few hundred kilobytes of text.
-  Future<Map<String, Object?>> syncCall(
-    String op,
-    Map<String, Object?> body,
-  ) => _postGzip('/api/v1/sync/$op', body, 'Library sync');
+  Future<Map<String, Object?>> syncCall(String op, Map<String, Object?> body) =>
+      _postGzip('/api/v1/sync/$op', body, 'Library sync');
 
   Future<Map<String, Object?>> _postGzip(
     String path,

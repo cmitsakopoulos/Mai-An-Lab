@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../sync/link_protocol.dart';
 import 'file_names.dart';
 
 /// streamrip_api.py `download`, the `companion` branch: one track the Mac
@@ -123,6 +124,8 @@ Future<List<String>> companionDownload(
   var keep = true;
   try {
     final req = await http.getUrl(Uri.parse(url));
+    // The Mac turns away a phone that doesn't say which link it speaks.
+    req.headers.set('X-Link-Protocol', '$kLinkProtocol');
     final have = piece == null ? 0 : await File(piece.path).length();
     if (piece != null && have > 0) {
       req.headers

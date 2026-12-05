@@ -157,11 +157,9 @@ class LibraryRepository {
             d.execute(seedCountsAsListens);
           });
         }
-        final opened = await db.run((d) => openLibraryJob(d, path));
-        await db.run(installCompanionLog);
-        // Adoption moved every row without the log seeing it: the Mac
-        // fetches the library afresh.
-        if (opened.adopted != null) await db.run(renewCompanionEpoch);
+        await db.run((d) => openLibraryJob(d, path));
+        // The Mac's change log from before 4.5 is no longer read.
+        await db.run(dropCompanionLog);
       } catch (_) {
         await db.close();
         rethrow;
@@ -250,9 +248,8 @@ class LibraryRepository {
   // one job on the database isolate and carries only JSON-shaped values.
 
   /// Who this phone is to the other device, and what it has seen.
-  Future<Map<String, Object?>> syncHello(String name) => _db.run(
-    (db) => syncHelloJob(db, name),
-  );
+  Future<Map<String, Object?>> syncHello(String name) =>
+      _db.run((db) => syncHelloJob(db, name));
 
   /// A page of changes the holder of [theirs] has not seen.
   Future<Map<String, Object?>> syncPull(Map<String, int> theirs, int limit) =>
@@ -264,21 +261,9 @@ class LibraryRepository {
     Map<String, int>? seen,
   ) => _writeR((db) => syncAcceptJob(db, rows, seen));
 
-  /// The Mac companion's change log grew (companion_log.dart), or the sync
-  /// log did: something it copies changed. Once per write.
+  /// The library changed (once per write): something the Mac syncs may
+  /// have, so a sync round is due.
   Stream<void> get companionChanges => _db.changed;
-
-  /// `{epoch, seq}` of the change log.
-  Future<Map<String, Object?>> companionLogState() =>
-      _db.run(companionLogStateJob);
-
-  /// The rows after [from] (see [companionDeltaJob]).
-  Future<Map<String, Object?>> companionDelta(String epoch, int from) =>
-      _db.run(companionDeltaJob(epoch, from));
-
-  /// The Mac holds [epoch] up to [seq]: prune.
-  Future<void> companionAck(String epoch, int seq) =>
-      _write(companionAckJob(epoch, seq));
 
   Future<void> _write(void Function(Database) job) {
     if (!writable) throw StateError('library opened read-only');

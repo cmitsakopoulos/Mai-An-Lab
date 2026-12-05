@@ -11,6 +11,7 @@ import '../src/reports.dart';
 import '../src/server.dart';
 import '../src/store.dart';
 import '../src/transfers.dart';
+import 'seed_library.dart';
 
 /// Step 6a: companion.db replaces the Mac's JSON files.
 
@@ -151,44 +152,6 @@ void main() {
       write('sessions.json', [
         {'device': 'Pixel 8', 'start': 1, 'last': 9, 'end': null},
       ]);
-      write('library.json', {
-        'rev': 'r9',
-        'at': 1796129740789,
-        'device': 'Pixel 8',
-        'playlists': [
-          {
-            'id': 4,
-            'name': 'Road',
-            'color': '#FF8800',
-            'created': 17,
-            'paths': ['/m/b.m4a', '/m/a.m4a'],
-          },
-        ],
-        'tracks': [
-          {
-            'p': '/m/a.m4a',
-            't': 'Hide And Seek',
-            'a': '163Margs, Digga D',
-            'al': 'Hide And Seek',
-            'd': 125,
-            'f': 'M4A',
-          },
-          {
-            'p': '/m/b.m4a',
-            't': 'redrum',
-            'a': '21 Savage',
-            'al': 'american dream',
-            'd': 271,
-            'f': 'M4A',
-          },
-        ],
-      });
-      write('library_ops.json', {
-        'seq': 3,
-        'pending': [
-          {'id': 'e3', 'op': 'rename', 'playlist': 4, 'name': 'Trip', 'at': 1},
-        ],
-      });
       write('updates/history.json', [
         {'target': 'app', 'version_name': '1.0', 'sha256': 'x', 'at': 1},
       ]);
@@ -233,20 +196,6 @@ void main() {
       ]);
       expect(h.sessions.single['end'], 9);
 
-      final lib = srv.library;
-      expect(lib.rev, 'r9');
-      expect(lib.device, 'Pixel 8');
-      expect(lib.at, 1796129740789);
-      expect(lib.catalogue.keys, ['/m/a.m4a', '/m/b.m4a']);
-      expect(lib.playlists.single['paths'], ['/m/b.m4a', '/m/a.m4a']);
-      expect(lib.playlists.single['color'], '#FF8800');
-      expect(lib.pending.single['id'], 'e3');
-      expect(
-        lib.enqueue({'op': 'color', 'playlist': 4, 'color': '#00ff00'})['id'],
-        'e4',
-        reason: 'the op counter carried over',
-      );
-
       expect(srv.updates.history.single['version_name'], '1.0');
       expect(srv.reports.items.single['title'], 'It broke');
 
@@ -257,8 +206,6 @@ void main() {
         'health.jsonl',
         'health_latest.json',
         'sessions.json',
-        'library.json',
-        'library_ops.json',
         'updates/history.json',
       ]) {
         expect(File('$root/$f').existsSync(), false, reason: f);
@@ -290,7 +237,6 @@ void main() {
     test('a second launch reads the database, not the files', () {
       final home = MaiAnHome(root);
       Settings.load(home).set('quality', 'alac');
-      LibraryLink(home);
       // A stray legacy file appearing later is imported over the old rows,
       // never merged: the import replaces what it writes.
       File('$root/state.json').writeAsStringSync(jsonEncode({'token': 'new'}));
@@ -298,33 +244,12 @@ void main() {
       final s = Settings.load(again);
       expect(s.token, 'new');
       expect(s.get('quality'), isNull);
-      expect(LibraryLink(again).catalogue, hasLength(2));
     });
 
     test('a corrupt file imports as nothing and leaves no half rows', () {
-      File('$root/library.json').writeAsStringSync(
-        jsonEncode({
-          'rev': 'r1',
-          'at': 5,
-          'device': 'P',
-          // Tracks fine, playlists of the wrong shape: _take throws late.
-          'tracks': [
-            {'p': '/m/a.m4a', 't': 'A'},
-          ],
-          'playlists': 7,
-        }),
-      );
       File('$root/state.json').writeAsStringSync('{"token": "tok');
       final home = MaiAnHome(root);
       expect(Settings.load(home).token, isNull);
-      final lib = LibraryLink(home);
-      expect(lib.known, false);
-      expect(lib.catalogue, isEmpty);
-      expect(
-        home.store.db.select('SELECT count(*) AS n FROM tracks').first['n'],
-        0,
-      );
-      expect(File('$root/library.json.imported').existsSync(), true);
     });
   });
 
@@ -346,45 +271,10 @@ void main() {
       ],
     };
 
-    test('a snapshot persists, renames included', () {
-      final home = MaiAnHome('${tmp.path}/h');
-      LibraryLink(home).ingest(snap('r1'), device: 'P');
-      LibraryLink(home).ingest(snap('r2', artist: 'Anastasia'), device: 'P');
-      final again = LibraryLink(MaiAnHome('${tmp.path}/h'));
-      expect(again.rev, 'r2');
-      expect(again.catalogue['/m/a.flac']?['a'], 'Anastasia');
-      // By name, as the phone lists them (deltas don't carry an order).
-      expect(again.playlists.map((p) => p['name']), ['Calm', 'Road trip']);
-      expect(again.playlists.last['paths'], [
-        '/m/b.flac',
-        '/m/a.flac',
-        '/m/a.flac',
-      ]);
-      expect(again.search('anastasia').single['p'], '/m/a.flac');
-      expect(again.search('Ana'), hasLength(1), reason: 'the old name left');
-    });
-
-    test('only changed tracks are rewritten; gone ones are deleted', () {
-      final home = MaiAnHome('${tmp.path}/h');
-      final l = LibraryLink(home)..ingest(snap('r1'), device: 'P');
-      final db = home.store.db;
-      int rowid(String p) =>
-          db.select('SELECT rowid FROM tracks WHERE path = ?', [
-                p,
-              ]).first['rowid']
-              as int;
-      final b = rowid('/m/b.flac');
-      final s2 = snap('r2', artist: 'Anna');
-      (s2['tracks'] as List).removeLast();
-      l.ingest(s2, device: 'P');
-      expect(rowid('/m/b.flac'), b, reason: 'untouched row kept');
-      expect(db.select('SELECT count(*) AS n FROM tracks').first['n'], 2);
-      expect(l.search('γάμμα'), isEmpty);
-    });
-
     test('search: every word a substring, short words too, any script', () {
-      final l = LibraryLink(MaiAnHome('${tmp.path}/h'))
-        ..ingest(snap('r1'), device: 'P');
+      final home = MaiAnHome('${tmp.path}/h');
+      seedPhone(home, snap('r1'));
+      final l = LibraryLink(home);
       expect(l.search('alp one').single['p'], '/m/a.flac');
       expect(l.search('BEN two').single['p'], '/m/b.flac');
       expect(l.search('be'), hasLength(1), reason: 'under three letters');
@@ -398,22 +288,22 @@ void main() {
     });
 
     test('browsing: sorted, filtered, paged; groups; play history', () {
-      final l =
-          LibraryLink(
-            MaiAnHome('${tmp.path}/h'),
-            now: () => DateTime.fromMillisecondsSinceEpoch(1000000 * 1000),
-          )..ingest({
-            ...snap('r1'),
-            'plays': [
-              {'id': 1, 'p': '/m/a.flac', 'at': 999000, 'e': 'completed'},
-              {'id': 2, 'p': '/m/a.flac', 'at': 999500, 'e': 'completed'},
-              {'id': 3, 'p': '/m/b.flac', 'at': 999900, 'e': 'skipped', 's': 4},
-              {'id': 4, 'p': '/gone.flac', 'at': 1, 'e': 'completed'},
-              {'id': 5, 'p': '/m/b.flac', 'at': 999800, 'e': 'played'},
-            ],
-          }, device: 'P');
+      final home = MaiAnHome('${tmp.path}/h');
+      seedPhone(home, {
+        ...snap('r1'),
+        'plays': [
+          {'p': '/m/a.flac', 'at': 999000, 'e': 'completed'},
+          {'p': '/m/a.flac', 'at': 999500, 'e': 'completed'},
+          {'p': '/m/b.flac', 'at': 999900, 'e': 'skipped_early', 's': 4},
+          {'p': '/m/b.flac', 'at': 999800, 'e': 'played'},
+        ],
+      });
+      final l = LibraryLink(
+        home,
+        now: () => DateTime.fromMillisecondsSinceEpoch(1000000 * 1000),
+      );
       // Listens only: not the skip, not the assistant's pick.
-      expect(l.plays, 3);
+      expect(l.toJson()['plays'], 2);
       List<String?> titles(Map r) => [
         for (final t in r['rows'] as List) t['t'],
       ];
@@ -448,11 +338,10 @@ void main() {
       final recent = l.history()['rows'] as List;
       expect(
         [for (final r in recent) r['p']],
-        ['/m/b.flac', '/m/b.flac', '/m/a.flac', '/m/a.flac', '/gone.flac'],
+        ['/m/b.flac', '/m/b.flac', '/m/a.flac', '/m/a.flac'],
       );
       expect(recent.first['t'], 'Beta');
       expect(recent.first['at'], 999900000);
-      expect(recent.last['missing'], true);
       // Skips and picks don't count; plays older than the window neither.
       final top = l.history(top: true, days: 1)['rows'] as List;
       expect(

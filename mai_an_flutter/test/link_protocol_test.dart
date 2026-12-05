@@ -10,8 +10,8 @@ import 'package:mai_an_lab/sync/link_protocol.dart';
 
 void main() {
   group('linkMismatch', () {
-    test('a 3.0.0 Mac (no fields) is protocol 1 and works', () {
-      expect(linkMismatch({'status': 'ok'}), isNull);
+    test('a Mac that says nothing is protocol 1: too old since 4.5', () {
+      expect(linkMismatch({'status': 'ok'}), contains('too old'));
     });
 
     test('the same protocol works', () {
@@ -30,7 +30,10 @@ void main() {
     });
 
     test('a Mac that needs a newer phone asks to update the phone', () {
-      final m = linkMismatch({'min_phone_link': kLinkProtocol + 1});
+      final m = linkMismatch({
+        'link': kLinkProtocol,
+        'min_phone_link': kLinkProtocol + 1,
+      });
       expect(m, contains('This app is too old'));
     });
   });
@@ -54,7 +57,7 @@ void main() {
             ? {
                 'status': 'ok',
                 'authorized': true,
-                'link': 1,
+                'link': kLinkProtocol,
                 'min_phone_link': minPhone,
               }
             : {'transfers': <Object>[]};
@@ -90,7 +93,7 @@ void main() {
           throwsA(isA<CompanionLinkMismatch>()),
         );
         await expectLater(
-          c.postLibraryDelta({'rows': <Object>[]}),
+          c.syncCall('hello', {'device': 'x'}),
           throwsA(isA<CompanionLinkMismatch>()),
         );
         // Never sent: the Mac only saw the pings.

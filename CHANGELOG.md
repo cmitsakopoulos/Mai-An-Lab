@@ -18,6 +18,16 @@ engine, which ship together under one version. The format follows
   undone and the library stays as it was. Removing a file no longer removes
   the song, its plays or its playlist entries; they wait for the file.
 
+- **4.5: the Mac and the phone share one library.** The Mac now reads and
+  writes the same catalogue the phone syncs, instead of a copy the phone
+  pushed. Playlists made or changed on the Mac are edited directly there and
+  reach the phone at the next sync; a smart playlist, a refill or a longer
+  seed walk is still asked of the phone, because only it has the station
+  graph. The phone no longer keeps a separate change log for the Mac. The
+  link is protocol 3: an older phone or Mac is told to update.
+- The phone's own transfer downloads now say which link they speak, as every
+  other request does.
+
 ## [4.3.0] - 2026-12-05
 
 ### Added

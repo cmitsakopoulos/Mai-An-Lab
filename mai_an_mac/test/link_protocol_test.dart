@@ -74,18 +74,31 @@ void main() {
   );
 
   test(
-    'a 3.0.0 phone (no header) counts as protocol 1 and is served',
+    'a phone without the header counts as protocol 1: too old, told so',
     () async {
       final (_, p) = await call('POST', '/api/v1/pair');
       final token = p['token'] as String;
-      final (status, _) = await call(
+      final (status, j) = await call(
         'GET',
         '/api/v1/transfers/pending',
         token: token,
       );
-      expect(status, 200);
+      expect(status, 426);
+      expect(j['min_phone_link'], 3, reason: 'the library sync of 4.5');
     },
   );
+
+  test('a phone that speaks the Mac\'s protocol is served', () async {
+    final (_, p) = await call('POST', '/api/v1/pair', link: '$linkProtocol');
+    final token = p['token'] as String;
+    final (status, _) = await call(
+      'GET',
+      '/api/v1/transfers/pending',
+      token: token,
+      link: '$linkProtocol',
+    );
+    expect(status, 200);
+  });
 
   test('an outdated phone may ping, pair and update, nothing else', () async {
     final old = '${minPhoneLink - 1}';

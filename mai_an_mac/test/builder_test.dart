@@ -261,7 +261,11 @@ exit 1
             {'path': '/a.flac'},
           ],
         },
-        {'content-type': 'application/json', 'authorization': 'Bearer $token'},
+        {
+          'content-type': 'application/json',
+          'authorization': 'Bearer $token',
+          'x-link-protocol': '3',
+        },
       );
       expect(r.status, 503);
       expect(r.json['reason'], 'offload_off');
@@ -394,6 +398,7 @@ cp "$BUILT" build/app/outputs/flutter-apk/app-release.apk
         'content-type': 'application/json',
         'authorization': 'Bearer ${await pair()}',
         'x-device-name': 'Pixel',
+        'x-link-protocol': '3',
       };
       final notes = <String>[];
       srv.notifier = (t, b) => notes.add('$t: $b');

@@ -1,6 +1,7 @@
-// Companion v2: what the phone shares with the Mac (health, playlists) and
-// the playlist edits made on the Mac, applied here. The second group runs
-// the real Mac program (../mai_an_mac) against the phone's real client.
+// What the phone gives the Mac besides the library (which travels by the
+// library sync): health, and the playlist asks only this phone can do
+// (smart, refresh, extend), applied here by playlist uid. The second group
+// runs the real Mac program (../mai_an_mac) against the phone's real client.
 import 'dart:convert';
 import 'dart:io';
 
@@ -85,45 +86,12 @@ void main() {
       expect(l['analysed'], 1);
     });
 
-    test('the snapshot: playlists in order, the catalogue', () async {
-      final s = await lib.snapshot();
-      expect(s['rev'], await lib.rev());
-      final pls = s['playlists'] as List;
-      expect([for (final p in pls) p['name']], ['Calm', 'Road trip']);
-      expect(pls[1]['paths'], ['/m/a.flac', '/m/b.flac']);
-      expect(pls[1]['color'], '#FF8800');
-      final tracks = s['tracks'] as List;
-      expect(tracks, hasLength(3));
-      expect(tracks.first, {
-        'p': '/m/a.flac',
-        't': 'Alpha',
-        'a': 'Ana',
-        'al': 'One',
-        'd': 200,
-        'f': 'flac',
-        // The date it was added and its song's id: every track carries them.
-        'ad': isA<num>(),
-        'u': isA<String>(),
-      });
-    });
-
-    test('the revision follows every playlist change', () async {
-      final revs = <String>{await lib.rev()};
-      Future<void> changed() async => expect(revs.add(await lib.rev()), isTrue);
-      await repo.addTracksToPlaylist(2, ['/m/c.mp3']);
-      await changed();
-      await repo.movePlaylistTrack(1, 0, 1);
-      await changed();
-      await repo.updatePlaylist(2, name: 'Calmer');
-      await changed();
-      await repo.updatePlaylist(2, color: '#00FF00');
-      await changed();
-      await repo.removeTrackFromPlaylist(1, '/m/a.flac');
-      await changed();
-      expect(await lib.rev(), await lib.rev());
-    });
-
-    test('smart playlists, sorts and copies from the Mac', () async {
+    test('smart playlists and refreshes, by uid', () async {
+      final uids = await repo.read(playlistUidsJob);
+      final road = (await repo.allPlaylists(
+        'name',
+      )).firstWhere((p) => p.name == 'Road trip');
+      final roadUid = uids.entries.firstWhere((e) => e.value == road.id).key;
       final r = await lib.apply([
         {
           'id': 's1',
@@ -131,89 +99,48 @@ void main() {
           'name': 'Fresh',
           'rule': {'kind': 'recentlyAdded', 'size': 2},
         },
-        {'id': 's2', 'op': 'sort', 'playlist': 1, 'by': 'title'},
-        {'id': 's3', 'op': 'sort', 'playlist': 1, 'by': 'reverse'},
-        {'id': 's4', 'op': 'duplicate', 'playlist': 1},
         {
-          'id': 's5',
+          'id': 's2',
           'op': 'smart',
           'name': 'Walk',
           'rule': {'kind': 'walk', 'seed': '/m/a.flac'},
         },
-      ]);
-      expect([for (final x in r) x['ok']], [true, true, true, true, false]);
-      final byName = {
-        for (final p in await repo.allPlaylists('name')) p.displayName: p,
-      };
-      expect(byName.keys, containsAll(['Fresh', 'Road trip copy']));
-      expect(byName['Fresh']!.rule, contains('recentlyAdded'));
-      expect(
-        [for (final t in await repo.tracksInPlaylist(1)) t.path],
-        ['/m/b.flac', '/m/a.flac'], // Alpha, Beta reversed
-      );
-      // A live smart playlist refuses hand edits until made plain.
-      final fresh = byName['Fresh']!.id;
-      final r2 = await lib.apply([
         {
-          'id': 'x1',
-          'op': 'add',
-          'playlist': fresh,
-          'paths': ['/m/c.mp3'],
+          'id': 's3',
+          'op': 'smart',
+          'name': 'road trip',
+          'rule': {'kind': 'recentlyAdded', 'size': 2},
         },
-        {'id': 'x2', 'op': 'refresh', 'playlist': fresh, 'size': 3},
-        {'id': 'x3', 'op': 'plain', 'playlist': fresh},
-        {'id': 'x4', 'op': 'remove', 'playlist': fresh, 'path': '/m/a.flac'},
-      ]);
-      expect([for (final x in r2) x['ok']], [false, true, true, true]);
-      expect(r2.first['error'], contains('smart playlist'));
-      expect((await repo.tracksInPlaylist(fresh)).length, 2);
-      // The rule travels to the Mac with the playlist.
-      final snap = await lib.snapshot();
-      final wire = (snap['playlists'] as List).cast<Map<String, Object?>>();
-      expect(wire.any((p) => p.containsKey('smart')), isFalse); // made plain
-    });
-
-    test('the Mac\'s edits apply in order; bad ones are refused', () async {
-      final r = await lib.apply([
-        {'id': 'e1', 'op': 'rename', 'playlist': 2, 'name': 'Calmer'},
-        {
-          'id': 'e2',
-          'op': 'add',
-          'playlist': 2,
-          'paths': ['/m/c.mp3', '/x'],
-        },
-        {
-          'id': 'e3',
-          'op': 'order',
-          'playlist': 1,
-          'paths': ['/m/b.flac', '/gone', '/m/a.flac'],
-        },
-        {
-          'id': 'e4',
-          'op': 'create',
-          'name': 'Fresh',
-          'color': '#00FF00',
-          'paths': ['/m/b.flac'],
-        },
-        {'id': 'e5', 'op': 'create', 'name': 'fresh'},
-        {'id': 'e6', 'op': 'delete', 'playlist': 2, 'name': 'Calm'},
-        {'id': 'e7', 'op': 'color', 'playlist': 99, 'color': '#000000'},
-        {'id': 'e8', 'op': 'explode'},
-        {'id': 'e9', 'op': 'remove', 'playlist': 1, 'path': '/m/a.flac'},
+        {'id': 's4', 'op': 'refresh', 'uid': roadUid},
+        {'id': 's5', 'op': 'refresh', 'uid': 'gone'},
+        {'id': 's6', 'op': 'sort', 'uid': roadUid, 'by': 'title'},
       ]);
       expect(
         [for (final x in r) x['ok']],
-        [true, true, true, true, false, false, false, false, true],
+        [true, false, false, false, false, false],
       );
-      expect(r[5]['error'], contains('renamed on the phone'));
-      expect(reloads, 1);
-      final s = await lib.snapshot();
-      final pls = {for (final p in s['playlists'] as List) p['name']: p};
-      expect(pls.keys, ['Calmer', 'Fresh', 'Road trip']);
-      expect(pls['Calmer']!['paths'], ['/m/c.mp3']);
-      expect(pls['Fresh']!['paths'], ['/m/b.flac']);
-      expect(pls['Fresh']!['color'], '#00FF00');
-      expect(pls['Road trip']!['paths'], ['/m/b.flac']);
+      expect(r[2]['error'], contains('already a playlist'));
+      expect(r[3]['error'], contains('not a smart playlist'));
+      expect(r[4]['error'], contains('no longer on the phone'));
+      expect(r[5]['error'], contains('doesn\'t know'));
+      final byName = {
+        for (final p in await repo.allPlaylists('name')) p.displayName: p,
+      };
+      expect(byName['Fresh']!.rule, contains('recentlyAdded'));
+      expect((await repo.tracksInPlaylist(byName['Fresh']!.id)).length, 2);
+
+      // A live rule, refilled and resized by the uid the Mac names it by.
+      final freshUid = (await repo.read(
+        playlistUidsJob,
+      )).entries.firstWhere((e) => e.value == byName['Fresh']!.id).key;
+      final r2 = await lib.apply([
+        {'id': 'x1', 'op': 'refresh', 'uid': freshUid, 'size': 3},
+        {'id': 'x2', 'op': 'extend', 'uid': freshUid},
+      ]);
+      expect([for (final x in r2) x['ok']], [true, false]);
+      expect(r2[1]['error'], contains('Only a walk'));
+      expect((await repo.tracksInPlaylist(byName['Fresh']!.id)).length, 3);
+      expect(reloads, 2);
     });
   });
 
@@ -273,7 +200,7 @@ void main() {
     });
 
     test(
-      'health and playlists reach the page; an edit made there comes back',
+      'health reaches the page; a smart playlist asked for there is made here',
       () async {
         final c = CompanionClient(
           '127.0.0.1',
@@ -282,62 +209,36 @@ void main() {
         );
         await c.pair('4821');
         var ping = await c.ping();
-        // The v2 path (an old phone: snapshots by revision); the delta
-        // keys are for phones with a change log.
-        expect(ping['library'], {
-          'rev': '',
-          'ops': 0,
-          'delta': 1,
-          'epoch': '',
-          'seq': 0,
-        });
+        expect((ping['library'] as Map)['ops'], 0);
         expect(ping['health_every'], 300);
 
         await c.postHealth(await lib.health());
-        await c.postLibrarySnapshot(await lib.snapshot());
         var state = await _state(uiPort);
         final health = (state['health'] as Map)['latest'] as Map;
         expect((health['battery'] as Map)['level'], 64);
         expect(((health['library'] as Map)['formats'] as Map)['mp3'], 1);
-        var mac = state['library'] as Map;
-        expect(mac['tracks'], 3);
-        ping = await c.ping();
-        expect((ping['library'] as Map)['rev'], await lib.rev());
 
-        // On the Mac's page: rename Calm, add a track to it.
-        await _op(uiPort, {'op': 'rename', 'playlist': 2, 'name': 'Evening'});
+        // On the Mac's page: a smart playlist, which only the phone can fill.
         await _op(uiPort, {
-          'op': 'add',
-          'playlist': 2,
-          'paths': ['/m/c.mp3'],
+          'op': 'smart',
+          'name': 'Evening mix',
+          'rule': {'kind': 'recentlyAdded', 'size': 2},
         });
         ping = await c.ping();
-        expect((ping['library'] as Map)['ops'], 2);
+        expect((ping['library'] as Map)['ops'], 1);
 
-        // The phone's heartbeat: pull, apply, ack, resend.
+        // The phone's heartbeat: pull, apply, ack.
         final ops = await c.libraryOps();
         final results = await lib.apply(ops);
+        expect(results.single['ok'], isTrue, reason: '${results.single}');
         await c.ackLibraryOps(results);
-        await c.postLibrarySnapshot(await lib.snapshot());
 
         final pls = await repo.allPlaylists('name');
-        expect([for (final p in pls) p.name], ['Evening', 'Road trip']);
+        expect([for (final p in pls) p.name], contains('Evening mix'));
         state = await _state(uiPort);
-        mac = state['library'] as Map;
-        expect(mac['pending'], 0);
-        final evening = (mac['playlists'] as List).firstWhere(
-          (p) => p['name'] == 'Evening',
-        );
-        expect(evening['count'], 1);
-        expect(evening['waiting'], 0);
+        expect((state['library'] as Map)['pending'], 0);
         ping = await c.ping();
-        expect(ping['library'], {
-          'rev': await lib.rev(),
-          'ops': 0,
-          'delta': 1,
-          'epoch': '',
-          'seq': 0,
-        });
+        expect((ping['library'] as Map)['ops'], 0);
       },
       skip: canRun ? false : 'needs ../mai_an_mac',
       timeout: const Timeout(Duration(minutes: 2)),

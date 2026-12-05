@@ -6,7 +6,6 @@ import 'package:mai_an_core/catalogue.dart' show renewSyncDevice;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/zip_archive.dart';
-import 'companion_log.dart';
 
 /// utils/state_export.py: the state bundle, a ZIP of library.db (an online
 /// backup, consistent while the app writes), config.toml,
@@ -330,14 +329,12 @@ ImportResult importState({
         }
       }
     }
-    // The restored file carries the change log of when it was saved: a new
-    // epoch makes the Mac companion resync instead of trusting it.
+    // The restored file is the library of when it was saved: for the library
+    // sync (4.5) it is a new device, as the Mac saw numbers from this phone
+    // that the saved file never made.
     if (replaced.containsKey('library.db')) {
       final db = sqlite3.open(dbPath);
       try {
-        renewCompanionEpoch(db);
-        // …and the library sync (4.5) a new device: the Mac saw numbers from
-        // this phone that the saved file never made.
         renewSyncDevice(db);
       } finally {
         db.close();

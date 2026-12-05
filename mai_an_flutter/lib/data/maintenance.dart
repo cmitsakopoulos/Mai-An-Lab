@@ -1,7 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
 import 'catalogue_sync.dart' show phoneLocation;
-import 'companion_log.dart';
 
 /// Settings → Database Management's three buttons, as main.py runs them:
 /// foreign keys off, the deletes in one transaction, keys back on, then
@@ -107,11 +106,8 @@ void _maintain(
   } on SqliteException {
     // Python ignores it too.
   }
-  // VACUUM renumbers playback_history's rowids, the play keys of the Mac
-  // companion's log: it resyncs in full.
-  renewCompanionEpoch(db);
-  // …and the catalogue's import mark: it rereads the history (a play it
-  // has is ignored).
+  // VACUUM renumbers playback_history's rowids: the catalogue's import mark
+  // goes, and it rereads the history (a play it has is ignored).
   try {
     db.execute("DELETE FROM catalogue_meta WHERE key = 'history_rowid'");
   } on SqliteException {
