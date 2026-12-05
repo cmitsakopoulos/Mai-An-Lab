@@ -39,6 +39,12 @@ const _kMetadataTypes = [
   'isrc',
 ];
 
+/// The tag a file carries to say which song it is (the song's uid), so a
+/// device that finds the file knows the song without matching. Written by a
+/// projection and by a download; kept in a Vorbis comment, an ID3 `TXXX`
+/// frame or an iTunes `----` atom of that name.
+const kSongTagName = 'MAIAN_SONG';
+
 const _kZeroPadKeys = {'tracknumber', 'discnumber', 'tracktotal', 'disctotal'};
 
 /// The fields a caller can own when it projects a song onto a file
@@ -176,6 +182,7 @@ Future<void> tagFile(
   String? coverPath,
   Set<String>? owns,
   bool removeCover = false,
+  String? songUid,
 ]) async {
   final container = containerForPath(path);
   if (container == null) return;
@@ -201,6 +208,7 @@ Future<void> tagFile(
         coverBytes: coverBytes,
         owns: owns,
         removeCover: removeCover && coverBytes == null,
+        songUid: songUid,
       );
     case TagContainer.mp3:
       output = tagMp3Bytes(
@@ -209,6 +217,7 @@ Future<void> tagFile(
         coverBytes: coverBytes,
         owns: owns,
         removeCover: removeCover && coverBytes == null,
+        songUid: songUid,
       );
     case TagContainer.aac:
       output = tagMp4Bytes(
@@ -217,6 +226,7 @@ Future<void> tagFile(
         coverBytes: coverBytes,
         owns: owns,
         removeCover: removeCover && coverBytes == null,
+        songUid: songUid,
       );
   }
   if (identical(output, input)) return;
@@ -245,6 +255,7 @@ Uint8List tagFlacBytes(
   Uint8List? coverBytes,
   Set<String>? owns,
   bool removeCover = false,
+  String? songUid,
 }) {
   if (input.length < 8 ||
       input[0] != 0x66 ||
@@ -305,6 +316,7 @@ Uint8List tagFlacBytes(
           int.tryParse(v) != 0)
         (k, v),
     if (meta.album.year.isNotEmpty) ('DATE', meta.album.year),
+    if (songUid != null && songUid.isNotEmpty) (kSongTagName, songUid),
   ];
   final replacedKeys = {
     for (final (k, _) in newPairs) k.toUpperCase(),
@@ -416,6 +428,7 @@ Uint8List tagMp3Bytes(
   Uint8List? coverBytes,
   Set<String>? owns,
   bool removeCover = false,
+  String? songUid,
 }) {
   var audioStart = 0, major = 3;
   var kept = const <(String, Uint8List)>[];
@@ -475,6 +488,10 @@ Uint8List tagMp3Bytes(
   addText('TRCK', numbers(meta.tracknumber, meta.album.tracktotal));
   addText('TPOS', numbers(meta.discnumber, meta.album.disctotal));
   addText('TSRC', meta.isrc);
+  final writesUid = songUid != null && songUid.isNotEmpty;
+  if (writesUid) {
+    _writeId3Frame(frames, 'TXXX', _id3Txxx(kSongTagName, songUid), major);
+  }
 
   if (owns != null) {
     final drop = {
@@ -483,7 +500,10 @@ Uint8List tagMp3Bytes(
       if (removeCover || (coverBytes != null && coverBytes.isNotEmpty)) 'APIC',
     };
     for (final (id, raw) in kept) {
-      if (!drop.contains(id)) frames.add(raw);
+      if (drop.contains(id)) continue;
+      // The song's own tag is replaced, not doubled.
+      if (writesUid && id == 'TXXX' && _txxxIs(raw, kSongTagName)) continue;
+      frames.add(raw);
     }
   }
 
@@ -510,6 +530,56 @@ Uint8List tagMp3Bytes(
   out.add(frameBytes);
   out.add(audio);
   return out.takeBytes();
+}
+
+/// A `TXXX` frame's payload: [description] and [value], both UTF-16.
+Uint8List _id3Txxx(String description, String value) {
+  final out = BytesBuilder(copy: false)..addByte(0x01);
+  void utf16(String s, {required bool end}) {
+    out.add(const [0xFF, 0xFE]);
+    for (final u in s.codeUnits) {
+      out.addByte(u & 0xFF);
+      out.addByte((u >> 8) & 0xFF);
+    }
+    if (end) out.add(const [0x00, 0x00]);
+  }
+
+  utf16(description, end: true);
+  utf16(value, end: false);
+  return out.takeBytes();
+}
+
+/// Whether the raw frame [raw] (header included) is a `TXXX` whose
+/// description is [description], in any of the four encodings.
+bool _txxxIs(Uint8List raw, String description) {
+  if (raw.length < 12) return false;
+  final enc = raw[10];
+  final body = Uint8List.sublistView(raw, 11);
+  String text;
+  switch (enc) {
+    case 1: // UTF-16 with a BOM
+    case 2: // UTF-16BE
+      var i = 0;
+      var little = false;
+      if (enc == 1 && body.length >= 2) {
+        little = body[0] == 0xFF && body[1] == 0xFE;
+        if (little || (body[0] == 0xFE && body[1] == 0xFF)) i = 2;
+      }
+      final units = <int>[];
+      for (; i + 1 < body.length; i += 2) {
+        final u = little
+            ? body[i] | (body[i + 1] << 8)
+            : (body[i] << 8) | body[i + 1];
+        if (u == 0) break;
+        units.add(u);
+      }
+      text = String.fromCharCodes(units);
+    default: // ISO-8859-1 or UTF-8
+      final end = body.indexOf(0);
+      final d = end < 0 ? body : Uint8List.sublistView(body, 0, end);
+      text = enc == 3 ? utf8.decode(d, allowMalformed: true) : latin1.decode(d);
+  }
+  return text.toLowerCase() == description.toLowerCase();
 }
 
 Uint8List _encodeId3Utf16(String text) {
@@ -646,6 +716,7 @@ Uint8List tagMp4Bytes(
   Uint8List? coverBytes,
   Set<String>? owns,
   bool removeCover = false,
+  String? songUid,
 }) {
   final topAtoms = _parseAtoms(input, 0, input.length);
   final moovIdx = topAtoms.indexWhere((a) => a.type == 'moov');
@@ -716,6 +787,7 @@ Uint8List tagMp4Bytes(
     coverBytes: coverBytes,
     owns: owns,
     removeCover: removeCover,
+    songUid: songUid,
     keptUdta: keptUdta,
     keptMeta: keptMeta,
     keptItems: keptItems,
@@ -816,6 +888,7 @@ Uint8List _buildMp4Udta(
   Uint8List? coverBytes,
   Set<String>? owns,
   bool removeCover = false,
+  String? songUid,
   List<Uint8List> keptUdta = const [],
   List<Uint8List> keptMeta = const [],
   List<(String, String?, Uint8List)> keptItems = const [],
@@ -897,6 +970,21 @@ Uint8List _buildMp4Udta(
     ilst.add(_mp4Atom('----', [...mean, ...name, ...data]));
   }
 
+  // ----:com.apple.iTunes:MAIAN_SONG
+  final writesUid = songUid != null && songUid.isNotEmpty;
+  if (writesUid) {
+    final mean = _mp4Atom('mean', [
+      0,
+      0,
+      0,
+      0,
+      ...utf8.encode('com.apple.iTunes'),
+    ]);
+    final name = _mp4Atom('name', [0, 0, 0, 0, ...utf8.encode(kSongTagName)]);
+    final data = _mp4DataAtom(1, utf8.encode(songUid));
+    ilst.add(_mp4Atom('----', [...mean, ...name, ...data]));
+  }
+
   // covr: JPEG (13) or PNG (14)
   final newCover = coverBytes != null && coverBytes.isNotEmpty;
   if (newCover) {
@@ -914,6 +1002,9 @@ Uint8List _buildMp4Udta(
     for (final (type, name, raw) in keptItems) {
       if (drop.contains(type)) continue;
       if (type == '----' && dropIsrc && name?.toUpperCase() == 'ISRC') {
+        continue;
+      }
+      if (type == '----' && writesUid && name?.toUpperCase() == kSongTagName) {
         continue;
       }
       ilst.add(raw);

@@ -131,13 +131,19 @@ LocationScanResult scanLocation(
   // Read outside any transaction (tags, and fpcalc decoding audio, are the
   // slow part), then written [batch] at a time, so other writers to the
   // database (the phone's link) never wait long.
-  final ready = <(String, Map<String, Object?>, FileFacts)>[];
+  final ready = <(String, Map<String, Object?>, FileFacts, String?)>[];
   void flush() {
     if (ready.isEmpty) return;
     db.execute('BEGIN');
     try {
-      for (final (rel, tags, facts) in ready) {
-        final r = cat.addFile(locationId, rel, tags: tags, facts: facts);
+      for (final (rel, tags, facts, uid) in ready) {
+        final r = cat.addFile(
+          locationId,
+          rel,
+          tags: tags,
+          facts: facts,
+          songUid: uid,
+        );
         out.outcomes[r.outcome] = (out.outcomes[r.outcome] ?? 0) + 1;
       }
       db.execute('COMMIT');
@@ -206,6 +212,7 @@ LocationScanResult scanLocation(
         duration: facts.duration,
         fingerprint: fingerprint?.call(f.path),
       ),
+      songUidOf(tag),
     ));
     if (ready.length >= batch) flush();
   }

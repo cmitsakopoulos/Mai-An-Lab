@@ -666,6 +666,7 @@ class Catalogue {
     String source = 'file-tags',
     double? added,
     String? origin,
+    String? songUid,
   }) {
     return _tx(() {
       final t = now();
@@ -695,7 +696,12 @@ class Catalogue {
         );
       }
 
-      final m = _match(tags, facts);
+      // A file that says which song it is (the tag a projection or a
+      // download writes) is that song, unless its length says otherwise.
+      final named = songUid == null ? null : _songNamed(songUid, facts);
+      final m = named != null
+          ? (sure: named, maybe: null, reason: 'song tag')
+          : _match(tags, facts);
       final int songId;
       String outcome;
       if (m.sure != null) {
@@ -752,6 +758,18 @@ class Catalogue {
       }
       return (fileId: fileId, songId: songId, outcome: outcome);
     });
+  }
+
+  /// The song whose uid a file's tag carries, when the file can be it: the
+  /// song is held, and the file isn't of a clearly different length (a tag
+  /// copied onto another recording).
+  int? _songNamed(String uid, FileFacts facts) {
+    if (!normalised || uid.isEmpty) return null;
+    final r = db.select('SELECT id, duration FROM songs WHERE uid = ?', [uid]);
+    if (r.isEmpty) return null;
+    final sd = r.first['duration'] as num?, d = facts.duration;
+    if (sd != null && d != null && (sd - d).abs() > unsureSeconds) return null;
+    return r.first['id'] as int;
   }
 
   /// A file back at a path the phone's library once had (a playlist row and

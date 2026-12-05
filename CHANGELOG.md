@@ -27,6 +27,11 @@ engine, which ship together under one version. The format follows
   link is protocol 3: an older phone or Mac is told to update.
 - The phone's own transfer downloads now say which link they speak, as every
   other request does.
+- **4.5: a file knows its song.** Files the Mac rewrites from its songs now
+  carry the song's id in a tag of their own (`MAIAN_SONG`; every other tag and
+  the artwork stay), so a device that finds the file knows which song it is
+  without matching tags or audio. A file whose length does not fit the song
+  is not trusted.
 
 ## [4.3.0] - 2026-12-05
 

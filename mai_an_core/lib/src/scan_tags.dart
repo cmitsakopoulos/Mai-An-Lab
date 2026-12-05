@@ -42,3 +42,10 @@ FileFacts fileFactsOf(TinyTag t, {String? codec, double? mtime}) {
     duration: d == null || d <= 0 ? null : d,
   );
 }
+
+/// The song uid a file says it is (the `MAIAN_SONG` tag), or null.
+String? songUidOf(TinyTag t) {
+  final v = t.other['maian_song'];
+  final s = v == null || v.isEmpty ? null : v.first.trim();
+  return s == null || s.isEmpty ? null : s;
+}

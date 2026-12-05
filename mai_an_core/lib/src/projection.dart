@@ -71,10 +71,12 @@ TrackMetadata trackFromSong(
     discTotal: before?.discTotal ?? 0,
   );
   final owns = projectedFields(song);
+  // The file says which song it is, so any device finding it knows.
+  final uid = song['uid'] as String?;
   final out = switch (c) {
-    TagContainer.flac => tagFlacBytes(input, meta, owns: owns),
-    TagContainer.mp3 => tagMp3Bytes(input, meta, owns: owns),
-    TagContainer.aac => tagMp4Bytes(input, meta, owns: owns),
+    TagContainer.flac => tagFlacBytes(input, meta, owns: owns, songUid: uid),
+    TagContainer.mp3 => tagMp3Bytes(input, meta, owns: owns, songUid: uid),
+    TagContainer.aac => tagMp4Bytes(input, meta, owns: owns, songUid: uid),
   };
   if (identical(out, input)) {
     throw const FormatException('Not a file of its kind');
