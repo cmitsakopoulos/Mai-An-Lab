@@ -409,11 +409,17 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             'v$kFeaturesVersion: update both';
       }
     } else if (m.isSearching) {
+      // What was actually tried and what each path said, not a bare
+      // "Searching": the last round's findings, or the path being tried
+      // before the first round is over.
       dot = context.warning;
       final err = m.lastError;
-      status = err.isNotEmpty
-          ? '$err · searching…'
-          : 'Searching for Mac on network or USB…';
+      final now =
+          m.searchDetail ??
+          (m.trying != null ? 'Trying ${m.trying}…' : 'Looking for your Mac…');
+      status = err.isNotEmpty ? '$err · $now' : now;
+    } else {
+      status = 'Not connected · looks for your Mac when Mai An is open';
     }
 
     final findLabel = _finding

@@ -42,6 +42,9 @@ class FakeMac {
 
   /// Other addresses the same Mac answers on (the cable while on Wi-Fi).
   final also = <(String, int)>{};
+
+  /// Its LAN addresses, as its ping names them over the tunnel.
+  List<String>? lan;
   bool reachable(String h, int p) =>
       up && ((h == host && p == port) || also.contains((h, p)));
 }
@@ -69,6 +72,7 @@ class FakeCompanionClient extends CompanionClient {
       'name': mac.name,
       'features_version': 5,
       'authorized': authToken == mac.token,
+      'lan': ?mac.lan,
     };
   }
 

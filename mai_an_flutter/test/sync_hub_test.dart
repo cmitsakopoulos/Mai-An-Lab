@@ -212,7 +212,7 @@ void main() {
     await tester.pump();
     expect(m.enabled, isTrue);
     expect(host.prefs['companion_sync_enabled'], isTrue);
-    expect(find.text('Searching for Mac on network or USB…'), findsOneWidget);
+    expect(find.text('Looking for your Mac…'), findsOneWidget);
     expect(snacks, contains('Searching for Mac Companion…'));
     expect(listenerLog, ['start']);
 

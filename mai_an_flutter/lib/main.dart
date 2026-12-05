@@ -37,6 +37,7 @@ import 'onboarding/onboarding_wizard.dart';
 import 'player/audio_handler.dart';
 import 'player/autoplay.dart';
 import 'player/punch.dart';
+import 'player/playback_backend.dart' show Processing;
 import 'player/player_controller.dart';
 import 'player/queue_store.dart';
 import 'scan/library_folder.dart';
@@ -642,8 +643,12 @@ Future<void> main() async {
     unawaited(WidgetsBinding.instance.endOfFrame.then((_) => sync.start()));
   }
   final p = player.value = await _startPlayer(dataDir, library, ledger);
-  // The Mac's live link stays up in the background only while playing.
-  sync.isPlaying = () => p.playing;
+  // The Mac's live link stays up in the background while the media service
+  // holds the process: playing, or paused since (the handler keeps its
+  // foreground and wake lock until its idle release, or a stop). A pause
+  // from the Mac's remote no longer cuts the remote off.
+  var held = p.playing;
+  sync.isPlaying = () => held;
   // Now playing on the Mac, and its remote control.
   sync.nowShare = NowShare(
     PlayerRemote(
@@ -653,10 +658,10 @@ Future<void> main() async {
   );
   // The play queue on the Mac, edited from there too.
   sync.queueShare = QueueShare(PlayerQueue(p, library.tracksBrief));
-  var wasPlaying = p.playing;
   p.addListener(() {
-    if (p.playing == wasPlaying) return;
-    wasPlaying = p.playing;
+    final now = p.playing || (held && p.processing != Processing.idle);
+    if (now == held) return;
+    held = now;
     sync.playbackChanged();
   });
   // on_native_ready: listens logged while the app was closed.

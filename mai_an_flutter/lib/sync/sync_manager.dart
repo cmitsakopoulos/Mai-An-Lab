@@ -38,6 +38,22 @@ const _bgTransferPoll = Duration(seconds: 60);
 /// on Wi-Fi power-save wakeups; two in a row (~30 s) is a gone Mac.
 const _missesBeforeDrop = 2;
 
+/// The same while the live socket is up. Both ends ping it, and dart:io
+/// closes it after one unanswered ping, so it is the better witness: a
+/// phone waking from sleep loses a REST ping or two to a radio still
+/// coming up, and dropping the session for that cut the Mac's remote off.
+const _missesBeforeDropLive = 4;
+
+/// How long a ping through the remote tunnel may take. A tunnel that just
+/// started is still finding its path (relay, then hole punching): the LAN
+/// timeout failed it every time, and each failure cost a probe round.
+const _tunnelPingTimeout = Duration(seconds: 6);
+
+/// While connected over the remote link, how often the phone checks
+/// whether the Mac answers on the Wi-Fi it is on (home again): the
+/// direct path is faster, free and needs no relay.
+const _homeCheckEvery = Duration(seconds: 60);
+
 /// After a cancelled PIN prompt (or an unpair) the same Mac is not prompted
 /// for again for this long: the probe and the beacon would reopen it at once.
 const _pinSnooze = Duration(seconds: 120);
@@ -377,8 +393,9 @@ class CompanionSyncManager extends ChangeNotifier {
   Timer? _pokeTimer;
   bool _shareAgain = false;
 
-  /// Whether music is playing (the app sets it once the player exists):
-  /// the link stays up in the background only then, or while [isReachable].
+  /// Whether the player holds the media service: playing, or paused since
+  /// and not yet released (the app sets it once the player exists). The
+  /// link stays up in the background only then, or while [isReachable].
   bool Function()? isPlaying;
 
   /// Whether the user chose Stay reachable (plan step A4: the Quick
@@ -390,7 +407,11 @@ class CompanionSyncManager extends ChangeNotifier {
   Reachability? reachability;
 
   /// The live link to the Mac is up.
-  bool get isLive => _live?.up ?? false;
+  bool get isLive => debugLive ?? (_live?.up ?? false);
+
+  /// Stands in for the live socket in tests.
+  @visibleForTesting
+  bool? debugLive;
 
   /// The DSP offload; it may start on its own while the link is live.
   DspOffload? offload;
@@ -445,8 +466,21 @@ class CompanionSyncManager extends ChangeNotifier {
   BeaconListener? listener;
   Map<String, Object?>? discoveredServer;
   bool isConnected = false;
-  bool isSearching = false;
   String lastError = '';
+
+  /// Actually looking for the Mac: on, awake, not connected, and in the
+  /// foreground, playing or reachable. Otherwise nothing probes, so
+  /// nothing claims to.
+  bool get isSearching => _enabled && !isAsleep && !isConnected && _attending;
+
+  /// What the last round of looking found, path by path, for the Sync
+  /// screen: "No answer at 192.168.1.20 · remote link: connecting". Null
+  /// while connected or before a round has finished.
+  String? searchDetail;
+
+  /// The path being tried right now ("the cable", "192.168.1.20", "the
+  /// remote link"), or null between rounds.
+  String? trying;
 
   /// Idle auto-off. [enabled] (the user's preference) survives it; a
   /// sleeping manager wakes on Find Mac, the switch, or the next launch.
@@ -708,9 +742,9 @@ class CompanionSyncManager extends ChangeNotifier {
     _afterLive(() => isAsleep, () => remote?.stop());
     _gen++;
     isConnected = false;
-    isSearching = false;
     client = null;
     lastError = '';
+    searchDetail = null;
     _misses = 0;
     debugPrint('Companion Sync idle for ${idleTimeout.inMinutes} min; paused');
     notifyListeners();
@@ -724,7 +758,6 @@ class CompanionSyncManager extends ChangeNotifier {
     isAsleep = false;
     touch();
     await _savePref('companion_sync_enabled', true);
-    isSearching = !isConnected;
     lastError = '';
     notifyListeners();
     if (!isConnected) _startListener();
@@ -737,8 +770,8 @@ class CompanionSyncManager extends ChangeNotifier {
     _enabled = false;
     isAsleep = false;
     await _savePref('companion_sync_enabled', false);
-    isSearching = false;
     isConnected = false;
+    searchDetail = null;
     _stopListener();
     _stopLive('sync-off');
     _afterLive(() => !_enabled, () => remote?.stop());
@@ -812,7 +845,10 @@ class CompanionSyncManager extends ChangeNotifier {
       _pref('companion_paired_name', ''),
     ], 'your Mac');
     final c = client;
-    if (!isConnected || c == null) return 'Looking for $name…';
+    if (!isConnected || c == null) {
+      final d = searchDetail;
+      return d == null ? 'Looking for $name…' : "Can't reach $name: $d";
+    }
     final how = viaRemote(c)
         ? (remote?.pathLabel ?? 'remote')
         : _loopback.contains(c.host)
@@ -891,8 +927,9 @@ class CompanionSyncManager extends ChangeNotifier {
   void _setConnected(CompanionClient c, Map<String, Object?> info) {
     client = c;
     isConnected = true;
-    isSearching = false;
     lastError = '';
+    searchDetail = null;
+    trying = null;
     _misses = 0;
     final name = _firstNonEmpty([
       info['name'],
@@ -999,10 +1036,11 @@ class CompanionSyncManager extends ChangeNotifier {
       _forgetPrompted(t.transfers);
       host.dismissTransferPrompt(t);
     }
-    isSearching = _enabled && !isAsleep;
     lastError = reason;
+    searchDetail = null;
     _misses = 0;
-    if (isSearching) _startListener();
+    _pathLabel = null;
+    if (_enabled && !isAsleep) _startListener();
     if (was) {
       _markConnected();
       final why = reason.isEmpty ? 'disconnected' : reason;
@@ -1067,21 +1105,102 @@ class CompanionSyncManager extends ChangeNotifier {
 
   Future<void> probeOnce() async {
     if (isConnected || pinPromptOpen || !_attending) return;
+    // Away from the saved network, start the tunnel alongside: it takes
+    // seconds, and the LAN can't answer anyway.
+    await _warmRemote();
+    final missed = <String>[];
     for (final (h, p) in _candidates()) {
+      final cable = _loopback.contains(h);
+      // 127.0.0.1 with no cable plugged in is `adb reverse`: a refused
+      // connect, instant, and nothing to report.
+      final quietly = cable && _cablePort?.value != p;
+      if (!quietly) _setTrying(cable ? 'the cable' : h);
       await handleDiscoveredServer({'ip': h, 'port': p});
-      if (isConnected || pinPromptOpen || !_attending) return;
+      if (isConnected || pinPromptOpen || !_attending) {
+        _roundOver();
+        return;
+      }
+      if (!quietly) {
+        missed.add(
+          cable
+              ? "The cable is in, but the Mac didn't answer"
+              : 'No answer at $h',
+        );
+      }
     }
     // Neither the cable nor the LAN: the remote link, if enrolled.
-    final rp = await remote?.ensureRunning();
-    if (rp != null && !_attending) {
-      unawaited(remote?.stop());
+    final r = remote;
+    if (r == null || !r.enrolled) {
+      _roundOver(missed);
       return;
     }
-    if (rp != null && !isConnected && _attending) {
-      await handleDiscoveredServer({'ip': '127.0.0.1', 'port': rp});
-      // Still nothing: is it the relay? (A7, shown in Companion & Sync.)
-      if (!isConnected && _attending) unawaited(remote?.maybeCheckRelay());
+    _setTrying('the remote link');
+    final rp = await r.ensureRunning();
+    if (rp != null && !_attending) {
+      unawaited(r.stop());
+      _roundOver();
+      return;
     }
+    if (rp == null) {
+      missed.add('Remote link: ${r.lastError ?? "it didn't start"}');
+      _roundOver(missed);
+      return;
+    }
+    if (!isConnected) {
+      await handleDiscoveredServer({
+        'ip': '127.0.0.1',
+        'port': rp,
+      }, timeout: _tunnelPingTimeout);
+    }
+    if (isConnected || !_attending) {
+      _roundOver();
+      return;
+    }
+    // Still nothing: is it the relay? (A7, shown in Companion & Sync.)
+    unawaited(r.maybeCheckRelay());
+    missed.add('Remote link: ${r.trouble ?? r.pathLabel ?? 'connecting'}');
+    _roundOver(missed);
+  }
+
+  /// Shown only until the first round has a result: after that the
+  /// screen keeps the last round's findings rather than flickering
+  /// through each path every few seconds.
+  void _setTrying(String? what) {
+    if (what == trying) return;
+    trying = what;
+    if (searchDetail == null) notifyListeners();
+  }
+
+  /// A round of looking ended: what each path said, unless it connected.
+  void _roundOver([List<String> missed = const []]) {
+    final was = trying;
+    trying = null;
+    final d = isConnected || missed.isEmpty ? null : missed.join(' · ');
+    if (d != searchDetail || was != null) {
+      searchDetail = d;
+      notifyListeners();
+    }
+  }
+
+  /// Starts the remote tunnel without waiting for it when the LAN can't be
+  /// the way: no saved address, or one outside this phone's /24 (another
+  /// network, or mobile data). At home it isn't started: the LAN answers.
+  Future<void> _warmRemote() async {
+    final r = remote;
+    if (r == null || !r.enrolled || r.active || _cablePort?.value != null) {
+      return;
+    }
+    final h = _pref('companion_paired_host', '')! as String;
+    if (h.isNotEmpty) {
+      String me;
+      try {
+        me = await _localIp();
+      } catch (_) {
+        return;
+      }
+      if (_sameSlash24(me, h)) return;
+    }
+    unawaited(r.ensureRunning());
   }
 
   /// Probes the USB tunnel and the saved address every few seconds.
@@ -1108,6 +1227,8 @@ class CompanionSyncManager extends ChangeNotifier {
     Map<String, Object?> server, {
     bool interactive = false,
     bool wait = false,
+    bool prompt = true,
+    Duration? timeout,
   }) async {
     final h = server['ip'] as String?;
     final p = _toPort(server['port']);
@@ -1130,9 +1251,11 @@ class CompanionSyncManager extends ChangeNotifier {
       final Map<String, Object?> info;
       try {
         info = await c.ping(
-          timeout: interactive
-              ? const Duration(seconds: 4)
-              : const Duration(milliseconds: 1500),
+          timeout:
+              timeout ??
+              (interactive
+                  ? const Duration(seconds: 4)
+                  : const Duration(milliseconds: 1500)),
         );
       } catch (e) {
         if (interactive) rethrow;
@@ -1148,7 +1271,7 @@ class CompanionSyncManager extends ChangeNotifier {
       }
       return info;
     });
-    if (info == null) return;
+    if (info == null || !prompt) return;
 
     final name = _firstNonEmpty([
       info['name'],
@@ -1360,7 +1483,7 @@ class CompanionSyncManager extends ChangeNotifier {
       info = await c.ping(timeout: const Duration(seconds: 3));
     } catch (e) {
       _misses++;
-      if (_misses >= _missesBeforeDrop) {
+      if (_misses >= (isLive ? _missesBeforeDropLive : _missesBeforeDrop)) {
         _setDisconnected('Mac stopped responding');
       }
       return;
@@ -1397,7 +1520,51 @@ class CompanionSyncManager extends ChangeNotifier {
     if (_attending) {
       if (_cablePort?.value case final p? when !_onCable()) {
         unawaited(handleDiscoveredServer({'ip': '127.0.0.1', 'port': p}));
+      } else {
+        await _tryHomePath(info);
       }
+    }
+    // The tunnel's path settles after connecting (relayed → direct): the
+    // Sync screen and the notification show the one in use.
+    final label = viaRemote() ? remote?.pathLabel : null;
+    if (label != _pathLabel) {
+      _pathLabel = label;
+      notifyListeners();
+    }
+  }
+
+  String? _pathLabel;
+  Duration? _homeCheckedAt;
+
+  /// Over the remote link, back on the Mac's network: move to the LAN.
+  /// Tries the saved address and the Mac's own addresses (its ping's
+  /// `lan`) that share this phone's /24, at most every [_homeCheckEvery].
+  /// Never prompts: an address that answers unpaired isn't this Mac.
+  Future<void> _tryHomePath(Map<String, Object?> info) async {
+    if (!viaRemote()) return;
+    final now = _clock.elapsed;
+    final last = _homeCheckedAt;
+    if (last != null && now - last < _homeCheckEvery) return;
+    _homeCheckedAt = now;
+    String me;
+    try {
+      me = await _localIp();
+    } catch (_) {
+      return;
+    }
+    if (!isPrivateIpv4(me) || me.startsWith('127.')) return;
+    final port = _prefPort();
+    final saved = _pref('companion_paired_host', '')! as String;
+    final lan = info['lan'];
+    final hosts = <String>{
+      if (lan is List)
+        for (final h in lan)
+          if (h is String && _sameSlash24(me, h)) h,
+      if (saved.isNotEmpty && !_loopback.contains(saved)) saved,
+    }.take(3);
+    for (final h in hosts) {
+      await handleDiscoveredServer({'ip': h, 'port': port}, prompt: false);
+      if (!viaRemote()) return;
     }
   }
 
@@ -2081,6 +2248,15 @@ String _firstNonEmpty(List<Object?> values, String fallback) {
     if (_truthy(v)) return '$v';
   }
   return fallback;
+}
+
+bool _sameSlash24(String a, String b) {
+  final x = a.split('.'), y = b.split('.');
+  return x.length == 4 &&
+      y.length == 4 &&
+      x[0] == y[0] &&
+      x[1] == y[1] &&
+      x[2] == y[2];
 }
 
 int _toPort(Object? v) {

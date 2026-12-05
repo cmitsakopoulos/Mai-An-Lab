@@ -33,7 +33,7 @@ import 'backup.dart';
 import 'lookup.dart';
 import 'mcp.dart';
 
-const appVersion = '4.2.0';
+const appVersion = '4.3.0';
 
 /// The phone ↔ Mac link protocol (the phone's lib/sync/link_protocol.dart
 /// has the mirror pair). Bump [linkProtocol] when a change to the endpoints
@@ -1204,6 +1204,14 @@ class CompanionServer {
     }
     final offer = ok ? updates.offer : null;
     final engineOffer = ok ? updates.engine.offer : null;
+    // Over the tunnel: this Mac's LAN addresses, so a phone that came home
+    // moves to the direct path (the beacon is off while it's connected).
+    final lan = ok && remote.carried(req)
+        ? [
+            for (final i in await localInterfaces())
+              if (!i.vpn) i.ip,
+          ]
+        : null;
     await _json(req, {
       'status': 'ok',
       'name': deviceName,
@@ -1236,6 +1244,7 @@ class CompanionServer {
           'seq': library.seq,
         },
       if (ok) 'health_every': 300,
+      'lan': ?lan,
       // Companion v3: the phone may open the live link (GET /api/v1/live).
       if (ok) 'live': LiveLink.version,
       // Remote link: the phone may enroll its key (POST /api/v1/p2p/enroll)

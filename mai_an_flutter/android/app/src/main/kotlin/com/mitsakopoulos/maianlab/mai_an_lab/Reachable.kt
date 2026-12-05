@@ -292,8 +292,14 @@ object Reachable {
  * It keeps the app's Flutter engine running: it starts it with no screen
  * when the app isn't open, and starts it again if Android destroys it
  * (audio_service drops the engine when the last screen goes and nothing
- * plays). No wake lock: incoming packets wake the phone, and A1/A8
- * measure what that costs.
+ * plays).
+ *
+ * It holds a partial wake lock while on. Without one the phone suspended
+ * within a minute of the screen going off: the app's heartbeat, its
+ * answers to the Mac's pings and its reconnects all stopped, and the Mac
+ * lost the phone at once (2026-12-05). The cost is what a paused player
+ * already pays for its 10 minutes, and it is bounded by the timer, the
+ * battery floor and Battery Saver.
  */
 class ReachableService : Service() {
     companion object {
@@ -307,6 +313,7 @@ class ReachableService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var engine: FlutterEngine? = null
     private var receiver: BroadcastReceiver? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     private val engineListener = object : EngineLifecycleListener {
         override fun onPreEngineRestart() {}
@@ -336,6 +343,7 @@ class ReachableService : Service() {
         }
         instance = this
         listen()
+        holdAwake()
         bootEngine()
         Reachable.check(this)
         return START_NOT_STICKY
@@ -354,6 +362,25 @@ class ReachableService : Service() {
         } catch (t: Throwable) {
             Log.w(TAG, "couldn't start the app's engine: ${t.message}")
         }
+    }
+
+    private fun holdAwake() {
+        if (wakeLock?.isHeld == true) return
+        try {
+            wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MaiAnLab:reachable")
+                .apply { setReferenceCounted(false); acquire() }
+        } catch (t: Throwable) {
+            Log.w(TAG, "wake lock refused: ${t.message}")
+        }
+    }
+
+    private fun letSleep() {
+        try {
+            wakeLock?.takeIf { it.isHeld }?.release()
+        } catch (_: Throwable) {
+        }
+        wakeLock = null
     }
 
     private fun listen() {
@@ -399,6 +426,7 @@ class ReachableService : Service() {
         engine = null
         receiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
         receiver = null
+        letSleep()
         // Stopped by Android rather than by us: say so.
         if (Reachable.isOn(this)) Reachable.turnOff(this, "android")
         super.onDestroy()

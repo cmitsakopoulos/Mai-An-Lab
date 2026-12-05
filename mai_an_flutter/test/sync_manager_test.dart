@@ -434,6 +434,78 @@ void main() {
       });
     });
 
+    test('while the live socket is up, a waking radio\'s misses keep it', () {
+      fakeAsync((async) {
+        pair();
+        final m = make(async)..start();
+        async.flushMicrotasks();
+        m.debugLive = true;
+        mac.up = false;
+        async.elapse(const Duration(seconds: 45));
+        expect(m.isConnected, isTrue, reason: 'three misses, socket up');
+        async.elapse(const Duration(seconds: 15));
+        expect(m.isConnected, isFalse);
+        expect(m.lastError, 'Mac stopped responding');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('looking says what each path said; not in the background', () {
+      fakeAsync((async) {
+        pair();
+        mac.up = false;
+        final m = make(async)..start();
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 2));
+        expect(m.isConnected, isFalse);
+        expect(m.isSearching, isTrue);
+        expect(m.searchDetail, 'No answer at 192.168.1.7');
+        expect(
+          m.reachableStatus,
+          "Can't reach your Mac: No answer at 192.168.1.7",
+        );
+        host.background = true;
+        m.handleAppBackground();
+        expect(m.isSearching, isFalse, reason: 'nothing probes back there');
+        host.background = false;
+        mac.up = true;
+        m.handleAppResume();
+        async.flushMicrotasks();
+        expect(m.isConnected, isTrue);
+        expect(m.searchDetail, isNull);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('over the remote link, back home: moves to the LAN', () {
+      fakeAsync((async) {
+        final remote = _FakeRemote(45555);
+        // QR-paired away from home: no saved LAN address yet.
+        host.prefs['companion_paired_token'] = 'tok';
+        mac
+          ..host = '127.0.0.1'
+          ..port = 45555
+          ..lan = ['10.9.9.9', '192.168.1.7'];
+        final m = make(async)..remote = remote;
+        m.start();
+        async.flushMicrotasks();
+        expect(m.viaRemote(), isTrue);
+        // Home: the Mac answers on the Wi-Fi this phone is on.
+        mac.also.add(('192.168.1.7', 8945));
+        async.elapse(const Duration(seconds: 15));
+        async.flushMicrotasks();
+        expect((m.client!.host, m.client!.port), ('192.168.1.7', 8945));
+        expect(m.viaRemote(), isFalse);
+        expect(remote.running, isFalse);
+        expect(host.prefs['companion_paired_host'], '192.168.1.7');
+        expect(host.pins, isEmpty);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
     test('idle for 15 minutes: asleep, loops stopped', () {
       fakeAsync((async) {
         pair();
