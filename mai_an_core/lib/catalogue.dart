@@ -10,3 +10,4 @@ export 'src/fingerprint.dart';
 export 'src/location_scan.dart';
 export 'src/projection.dart';
 export 'src/inbox.dart';
+export 'src/sync.dart';

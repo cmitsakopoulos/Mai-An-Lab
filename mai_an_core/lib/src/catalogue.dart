@@ -38,6 +38,9 @@ class Catalogue {
   final Database db;
   final Random _rand;
 
+  /// The sync engine of this catalogue, once it is attached (sync.dart).
+  SyncHooks? sync;
+
   /// Artists and albums of the songs ([entities]); false only on a database
   /// that still holds the Flet library's tables (the phone before its 4.5
   /// migration), where songs are not linked yet.
@@ -120,6 +123,12 @@ class Catalogue {
       db.execute(
         'ALTER TABLE locations ADD COLUMN write_tags INTEGER NOT NULL DEFAULT 1',
       );
+    }
+    // 4.5: the device that holds the location (see sync.dart).
+    if (!db
+        .select('PRAGMA table_info(locations)')
+        .any((c) => c['name'] == 'device')) {
+      db.execute('ALTER TABLE locations ADD COLUMN device TEXT');
     }
     db.execute('''
       CREATE TABLE IF NOT EXISTS songs (
@@ -293,6 +302,10 @@ class Catalogue {
   // ── Locations ──
 
   /// The location with [uid], created (or renamed) as given.
+  ///
+  /// [device] is the device that holds it (and writes its file rows): by
+  /// default this one, for a folder or a drive; a phone's location is the
+  /// phone's own only when it says so.
   int ensureLocation({
     required String uid,
     required String kind,
@@ -300,22 +313,34 @@ class Catalogue {
     String? root,
     String? volume,
     bool writeTags = true,
+    String? device,
   }) {
     final r = db.select('SELECT id FROM locations WHERE uid = ?', [uid]);
     if (r.isNotEmpty) {
       final id = r.first['id'] as int;
       db.execute(
         'UPDATE locations SET kind = ?, name = ?, root = COALESCE(?, root), '
-        'volume = COALESCE(?, volume), last_seen = ? WHERE id = ?',
-        [kind, name, root, volume, now(), id],
+        'volume = COALESCE(?, volume), last_seen = ?, '
+        'device = COALESCE(device, ?) WHERE id = ?',
+        [kind, name, root, volume, now(), device, id],
       );
       return id;
     }
     final first = db.select('SELECT 1 FROM locations LIMIT 1').isEmpty;
     db.execute(
       'INSERT INTO locations (uid, kind, name, root, volume, is_master, '
-      'last_seen, write_tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [uid, kind, name, root, volume, first ? 1 : 0, now(), writeTags ? 1 : 0],
+      'last_seen, write_tags, device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        uid,
+        kind,
+        name,
+        root,
+        volume,
+        first ? 1 : 0,
+        now(),
+        writeTags ? 1 : 0,
+        device ?? (kind == 'phone' ? null : sync?.deviceUid),
+      ],
     );
     return db.lastInsertRowId;
   }
@@ -341,7 +366,12 @@ class Catalogue {
         [uid],
       );
     }
-    return ensureLocation(uid: uid, kind: kind, name: name);
+    return ensureLocation(
+      uid: uid,
+      kind: kind,
+      name: name,
+      device: sync?.deviceUid,
+    );
   }
 
   /// Paths at [locationId] imported from 3.x whose tags haven't been read.
@@ -440,6 +470,15 @@ class Catalogue {
     return id;
   }
 
+  /// A song that came from another device through sync: [uid] and [created]
+  /// are the originating device's, [fields] its song fields.
+  int insertSyncedSong(
+    String uid,
+    Map<String, Object?> fields, {
+    double? duration,
+    double? created,
+  }) => _insertSong(fields, duration, uid: uid, created: created);
+
   /// The fields whose change moves a song between albums or artists, or
   /// changes what its album shows.
   static const _linkFields = {
@@ -461,7 +500,26 @@ class Catalogue {
   /// when nothing changed. Unknown fields throw [ArgumentError].
   /// A song another device holds ([mirrorSong]) is edited on that device,
   /// never here: [StateError].
-  int editSong(int id, Map<String, Object?> changes, {required String author}) {
+  int editSong(
+    int id,
+    Map<String, Object?> changes, {
+    required String author,
+  }) => _edit(id, changes, author, force: false);
+
+  /// [editSong] for a change that comes from another device through sync: any
+  /// song may be edited this way, whoever holds it.
+  int applySyncedFields(
+    int id,
+    Map<String, Object?> changes, {
+    required String author,
+  }) => _edit(id, changes, author, force: true);
+
+  int _edit(
+    int id,
+    Map<String, Object?> changes,
+    String author, {
+    required bool force,
+  }) {
     for (final k in changes.keys) {
       if (!songFields.contains(k)) {
         throw ArgumentError.value(k, 'field', 'not a song field');
@@ -470,7 +528,7 @@ class Catalogue {
     return _tx(() {
       final s = song(id);
       if (s == null) throw StateError('No song $id');
-      if (s['owner'] != null) {
+      if (!force && s['owner'] != null) {
         throw StateError('Song $id is edited on the device that holds it');
       }
       final diff = <String, (Object?, Object?)>{};
@@ -1088,26 +1146,13 @@ class Catalogue {
           if (k[f] == null && d[f] != null) f: d[f],
     };
     if (fill.isNotEmpty) editSong(keep, fill, author: author);
-    db.execute(
-      'UPDATE files SET song_id = ?, written_rev = 0 WHERE song_id = ?',
-      [keep, drop],
+    sync?.mergeStarting(d['uid'] as String);
+    _moveInto(keep, drop);
+    sync?.mergeDone(
+      dropUid: d['uid'] as String,
+      keepUid: k['uid'] as String,
+      keepId: keep,
     );
-    db.execute('UPDATE OR IGNORE plays SET song_id = ? WHERE song_id = ?', [
-      keep,
-      drop,
-    ]);
-    db.execute('DELETE FROM plays WHERE song_id = ?', [drop]);
-    db.execute(
-      "UPDATE proposals SET state = 'superseded' WHERE song_id = ? AND state = 'open'",
-      [drop],
-    );
-    db.execute(
-      "UPDATE match_review SET state = 'merged' WHERE state = 'open' AND "
-      '((song_id = ? AND file_id IN (SELECT id FROM files WHERE song_id = ?)) OR song_id = ?)',
-      [keep, keep, drop],
-    );
-    db.execute('DELETE FROM songs WHERE id = ?', [drop]);
-    if (normalised) entities.prune();
     // Another device's song keeps that device's revision (the next mirror
     // sets it): the moved files are stale already (written_rev 0).
     if (k['owner'] != null) return;
@@ -1124,6 +1169,47 @@ class Catalogue {
       [keep, rev, t, author, d['uid']],
     );
   });
+
+  /// Song [drop] becomes song [keep]: its files, plays, playlist entries and
+  /// open proposals go to [keep], and the row goes. Fields are not touched.
+  void moveSongInto(int keep, int drop) => _tx(() => _moveInto(keep, drop));
+
+  void _moveInto(int keep, int drop) {
+    db.execute(
+      'UPDATE files SET song_id = ?, written_rev = 0 WHERE song_id = ?',
+      [keep, drop],
+    );
+    db.execute('UPDATE OR IGNORE plays SET song_id = ? WHERE song_id = ?', [
+      keep,
+      drop,
+    ]);
+    db.execute('DELETE FROM plays WHERE song_id = ?', [drop]);
+    if (normalised) {
+      db.execute('UPDATE playlist_entries SET song_id = ? WHERE song_id = ?', [
+        keep,
+        drop,
+      ]);
+      db.execute('DELETE FROM song_features WHERE song_id = ?', [drop]);
+    }
+    db.execute(
+      "UPDATE proposals SET state = 'superseded' WHERE song_id = ? AND state = 'open'",
+      [drop],
+    );
+    db.execute(
+      "UPDATE match_review SET state = 'merged' WHERE state = 'open' AND "
+      '((song_id = ? AND file_id IN (SELECT id FROM files WHERE song_id = ?)) OR song_id = ?)',
+      [keep, keep, drop],
+    );
+    final album = db.select('SELECT album_id FROM songs WHERE id = ?', [drop]);
+    db.execute('DELETE FROM songs WHERE id = ?', [drop]);
+    if (normalised) {
+      // The album shows what its songs say, and one fewer says it.
+      if (album.isNotEmpty && album.first['album_id'] != null) {
+        entities.refreshAlbum(album.first['album_id'] as int);
+      }
+      entities.prune();
+    }
+  }
 
   /// Not the same song after all: the review closes.
   void keepApart(int reviewId) => db.execute(
@@ -1295,8 +1381,14 @@ class Catalogue {
     for (final t in ['plays', 'song_revisions', 'proposals', 'match_review']) {
       db.execute('DELETE FROM $t WHERE song_id = ?', [id]);
     }
+    final album = db.select('SELECT album_id FROM songs WHERE id = ?', [id]);
     db.execute('DELETE FROM songs WHERE id = ?', [id]);
-    if (normalised) entities.prune();
+    if (normalised) {
+      if (album.isNotEmpty && album.first['album_id'] != null) {
+        entities.refreshAlbum(album.first['album_id'] as int);
+      }
+      entities.prune();
+    }
   });
 
   /// Forgets every play [device] recorded (before a full resend of them).
@@ -1361,4 +1453,21 @@ class FileFacts {
   final double? mtime;
   final double? duration;
   final String? fingerprint;
+}
+
+/// What the catalogue tells its sync engine that triggers can't see.
+abstract class SyncHooks {
+  /// This device's uid in sync.
+  String get deviceUid;
+
+  /// Song [dropUid] is about to be merged into another: its deletion is not a
+  /// deletion.
+  void mergeStarting(String dropUid);
+
+  /// Song [dropUid] was merged into song [keepUid] (row [keepId]) here.
+  void mergeDone({
+    required String dropUid,
+    required String keepUid,
+    required int keepId,
+  });
 }

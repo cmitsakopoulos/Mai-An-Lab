@@ -1,6 +1,7 @@
 import 'package:sqlite3/sqlite3.dart';
 
 import 'entities.dart';
+import 'sync_schema.dart';
 
 /// Schema 2 (4.5): one library schema on every device. The 4.0 tables get
 /// foreign keys and checks, and the library's other parts join them:
@@ -100,6 +101,12 @@ void applySchema2(Database db, {void Function(Entities)? afterNewTables}) {
 
 /// The tables schema 2 adds (idempotent).
 void _createNew(Database db) {
+  if (!db
+      .select('PRAGMA table_info(locations)')
+      .any((c) => c['name'] == 'device')) {
+    db.execute('ALTER TABLE locations ADD COLUMN device TEXT');
+  }
+  createSyncTables(db);
   db.execute('''
     CREATE TABLE IF NOT EXISTS artists (
       id        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -293,7 +300,9 @@ void _rebuildOld(Database db) {
       is_master INTEGER NOT NULL DEFAULT 0,
       online    INTEGER NOT NULL DEFAULT 1,
       last_seen REAL,
-      write_tags INTEGER NOT NULL DEFAULT 1 -- its files get the songs' tags
+      write_tags INTEGER NOT NULL DEFAULT 1, -- its files get the songs' tags
+      device    TEXT                    -- the device that holds it: the only
+                                        -- one that writes its file rows
     )''',
     'id, uid, kind, name, root, volume, is_master, online, last_seen, write_tags',
   );
