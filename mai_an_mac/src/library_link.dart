@@ -1249,6 +1249,7 @@ class LibraryLink {
     'time',
     'format',
     'quality',
+    'played',
   };
 
   /// A page of the catalogue for the Library table: tracks matching
@@ -1296,6 +1297,9 @@ class LibraryLink {
       );
     }
     final list = rows.toList();
+    // When each song was last played (ms), from the phone's and this
+    // Mac's play history: the Library's Played column and sort.
+    final last = _lastPlayed(where);
     String low(Object? v) => '${v ?? ''}'.toLowerCase();
     int byText(String k, Map a, Map b) {
       // Untagged rows sink to the end either way.
@@ -1305,7 +1309,13 @@ class LibraryLink {
     }
 
     int cmp(Map<String, Object?> a, Map<String, Object?> b) {
+      // Never played sinks to the end, whichever way it sorts.
+      if (sort == 'played') {
+        final x = last[a['p']], y = last[b['p']];
+        if ((x == null) != (y == null)) return x == null ? 1 : -1;
+      }
       final c = switch (sort) {
+        'played' => (last[a['p']] ?? 0).compareTo(last[b['p']] ?? 0),
         'title' => byText('t', a, b),
         'album' => byText('al', a, b),
         'genre' => byText('g', a, b),
@@ -1336,9 +1346,33 @@ class LibraryLink {
           from,
           (from + limit).clamp(from, list.length),
         ))
-          where == null ? t : {...t, 'w': where.column(t['p']! as String)},
+          {
+            ...t,
+            if (last[t['p']] case final at?) 'lp': at,
+            if (where != null) 'w': where.column(t['p']! as String),
+          },
       ],
     };
+  }
+
+  /// Path → when it was last played (ms since epoch), over every play the
+  /// phone or this Mac recorded.
+  Map<Object?, int> _lastPlayed(LibraryWhere? where) {
+    final out = <Object?, int>{};
+    void note(Object? path, num at) {
+      final ms = (at * 1000).round();
+      if (ms > (out[path] ?? 0)) out[path] = ms;
+    }
+
+    for (final r in _store.db.select(
+      'SELECT path, MAX(at) AS last FROM plays GROUP BY path',
+    )) {
+      note(r['path'], r['last'] as num);
+    }
+    for (final r in where?.macPlays() ?? const <Map<String, Object?>>[]) {
+      note(r['path'], r['at'] as num);
+    }
+    return out;
   }
 
   /// Artists, albums, or genres (`by`) with their track counts, for the

@@ -23,6 +23,16 @@ Fixes for 4.3.1.
   switches to it (or **Use Mac** back). The Mac's build still comes first
   by default: it's faster and needs no internet.
 
+### Changed
+
+- **Mac Library: "Recently played" is a sort, not a tab.** The Library
+  page's Tracks tab has a **Sort** menu (Recently played, Recently added,
+  Title, Artist, Album, Genre, Year, Length, Format, Where it is). Pick the
+  active one again to reverse it. The date column follows the sort: when
+  each song was last played, or when it was added. Songs never played go
+  last. Home's History button and the omnibar open it sorted by recently
+  played.
+
 ## [4.3.0] - 2026-12-05
 
 ### Added

@@ -193,7 +193,7 @@ const uiHtml = r'''<!doctype html>
   <!-- ── Library: the phone's catalogue, browsed and acted on ── -->
   <section class="page" data-page="library" hidden>
     <div class="page-head"><div><h1>Library</h1><p id="libSub">Your songs, on the phone and on this Mac.</p></div>
-      <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="recent">Recently played</button><button data-v="metadata">Metadata</button><button data-v="review">To review<span class="count" id="tabReview"></span></button></div></div></div>
+      <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="metadata">Metadata</button><button data-v="review">To review<span class="count" id="tabReview"></span></button></div></div></div>
     <div id="libEmpty"></div>
     <div id="libMain">
       <div class="lib-bar toolbar">
@@ -203,6 +203,7 @@ const uiHtml = r'''<!doctype html>
         <button class="ghost small" id="libArtwork" hidden title="Change this album’s cover on the phone">Change artwork…</button>
         <button class="pill" id="libGenre" aria-haspopup="listbox"></button>
         <button class="pill" id="libWhere" aria-haspopup="listbox"></button>
+        <button class="pill on" id="libSort" aria-haspopup="listbox" title="Sort the table"></button>
         <button class="ghost small" id="libClear" hidden>Clear filters</button>
         <span class="grow"></span>
         <span class="small mute num" id="libCount"></span>
