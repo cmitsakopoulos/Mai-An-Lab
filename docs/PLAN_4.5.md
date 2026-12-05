@@ -404,12 +404,12 @@ by the smallest, recomputed when a song leaves.
 Nothing here is done until the user says so: no version bump, tag, push or
 release. In the order of RELEASING.md's *Making a release*:
 
-1. **The version number.** The plan says 4.5.0, but RELEASING.md makes a
-   change to the database or a raised minimum link protocol a **major** bump,
-   and 4.5 does both (schema 2; protocol 3 is the minimum on both sides). So by
-   the rule it is **5.0.0**. Decide before step 2.
-2. Move `[Unreleased]` under the version, with the date; bump the app
-   (version and build number) and the Mac (`pubspec.yaml`, `appVersion`).
+1. **The version number: 4.5.0, decided by the user (2026-12-06)**, though
+   RELEASING.md's rule would make it a major. `fix/4.3.1` was merged into
+   `library/4.5` the same day (352a2f9), so its fixes ship in 4.5.0 and 4.3.1
+   is not released on its own.
+2. Done in 352a2f9: `[4.5.0] - 2026-12-06` in the CHANGELOG, app 4.5.0+14,
+   Mac 4.5.0. Built locally (APK and the Mac zip); not tagged or published.
 3. Tests: core `dart test`, Mac `dart test`, phone `flutter test` (all pass on
    `library/4.5` as of D8).
 4. Build the APK, the engine and the Mac app.
@@ -429,8 +429,7 @@ release. In the order of RELEASING.md's *Making a release*:
      (D7);
    - an older phone or Mac is told to update (protocol 3).
 6. Merge `library/4.5` to `master`, tag, push; publish with the asset names
-   RELEASING.md lists. `fix/4.3.1` is a separate patch and ships on its own
-   (before or after, but not merged into this).
+   RELEASING.md lists.
 
 ## Open at the end of the build (2026-12-05)
 
