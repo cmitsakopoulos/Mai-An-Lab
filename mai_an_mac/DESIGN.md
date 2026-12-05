@@ -83,8 +83,8 @@ Playlists, Jarvis), **Shape** (Sound, Metadata, Listening),
 - A sidebar count is a number for things waiting, `!` (red) for a problem,
   and `●` (accent) for something ready.
 - Pages take a second part where it helps another page link in:
-  `#playlists/<id>` selects a playlist, `#library/recent` and `#library/top`
-  open those tabs, `#settings/<key>` lands on a row.
+  `#playlists/<id>` selects a playlist, `#library/recent` (Tracks, last played
+  first) and `#library/top` open there, `#settings/<key>` lands on a row.
 
 ## Home
 

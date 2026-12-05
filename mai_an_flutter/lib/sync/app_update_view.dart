@@ -16,7 +16,7 @@ String appUpdateStatusText(AppUpdater u) {
   final b = u.build;
   final mine = b == null ? '' : 'This phone runs ${b.label}.';
   final gh = u.fromGithub;
-  final from = gh ? 'GitHub' : 'the Mac';
+  final from = updateSourceName(u);
   return switch (u.state) {
     AppUpdateState.none =>
       u.offer == null
@@ -29,12 +29,10 @@ String appUpdateStatusText(AppUpdater u) {
           ? 'Up to date: $mine It is the latest release.'
           : 'Up to date: the Mac offers the build you run ($mine).',
     AppUpdateState.available =>
-      gh
-          ? 'Mai An ${u.offerLabel} (${formatBytes(u.offerSize)}) is out on '
-                'GitHub. $mine${_costText(u)}'
-          : '${u.isRebuild ? 'A rebuild of' : 'Mai An'} ${u.offerLabel} '
-                '(${formatBytes(u.offerSize)}${u.offerIsDebug ? ', debug build' : ''}) '
-                'is ready on your Mac. $mine${_costText(u)}',
+      u.isRebuild
+          ? 'A new build of the version this phone runs: ${u.offerLabel}. '
+                '$mine${_costText(u)}'
+          : 'Mai An ${u.offerLabel}. $mine${_costText(u)}',
     AppUpdateState.downloading =>
       u.progress == null
           ? 'Downloading from $from…'
@@ -73,15 +71,14 @@ String _engineStatusText(AppUpdater u) {
     AppUpdateState.upToDate => 'Soulseek engine ${b?.label ?? ''}: up to date.',
     AppUpdateState.available =>
       u.fromGithub
-          ? 'Soulseek engine from Mai An ${u.offerLabel} '
-                '(${formatBytes(u.offerSize)}), from GitHub. '
+          ? 'Soulseek engine from Mai An ${u.offerLabel}. '
                 '$mine${_costText(u)}'
-          : 'Soulseek engine ${u.offerLabel} (${formatBytes(u.offerSize)}) '
-                'is ready on your Mac. $mine${_costText(u)}',
+          : 'Soulseek engine ${u.offerLabel}. $mine${_costText(u)}',
     AppUpdateState.downloading =>
       u.progress == null
-          ? 'Downloading the engine…'
-          : 'Downloading the engine… ${(u.progress! * 100).round()}%',
+          ? 'Downloading the engine from ${updateSourceName(u)}…'
+          : 'Downloading the engine from ${updateSourceName(u)}… '
+                '${(u.progress! * 100).round()}%',
     AppUpdateState.verifying => 'Checking the engine download…',
     AppUpdateState.needsPermission =>
       'Android needs your OK to let Mai An install the engine: turn on '
@@ -91,6 +88,40 @@ String _engineStatusText(AppUpdater u) {
     AppUpdateState.failed =>
       u.error.isEmpty ? 'The engine update failed.' : u.error,
   };
+}
+
+/// Where the update in use comes from, in a sentence: "GitHub" or
+/// "your Mac".
+String updateSourceName(AppUpdater u) => u.fromGithub ? 'GitHub' : 'your Mac';
+
+/// The title for an update on offer: the dialog's, the notification's,
+/// the reminder card's. Names the version; the source line says where.
+String appUpdateTitle(AppUpdater u) {
+  final v = '${u.offer?['version_name'] ?? ''}';
+  if (u.isEngine) return 'Soulseek engine update';
+  if (v.isEmpty) return 'Mai An update';
+  return u.isRebuild ? 'New build of Mai An $v' : 'Mai An $v is ready';
+}
+
+/// "From your Mac · 40.1 MB · debug build": where the update comes from,
+/// and what it moves. Says so when the other source has it too.
+String updateSourceText(AppUpdater u) {
+  final parts = [
+    'From ${updateSourceName(u)}',
+    if (u.offerSize > 0) formatBytes(u.offerSize),
+    if (u.offerIsDebug) 'debug build',
+    if (u.otherOffer != null) 'also on ${u.fromGithub ? 'your Mac' : 'GitHub'}',
+  ];
+  return parts.join(' · ');
+}
+
+/// The background notification's body for an update on offer.
+String appUpdateNotificationText(AppUpdater u) {
+  final size = u.offerSize > 0 ? ' (${formatBytes(u.offerSize)})' : '';
+  return u.isEngine
+      ? 'Soulseek engine ${u.offerLabel} from ${updateSourceName(u)}$size. '
+            'Tap to install it.'
+      : 'From ${updateSourceName(u)}$size. Tap to install it.';
 }
 
 /// The line under the app's update that says the engine comes along.
@@ -135,6 +166,10 @@ class AppUpdatePanel extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (_showsSource(u)) ...[
+              UpdateSourceRow(updater: u),
+              const SizedBox(height: 6),
+            ],
             Text(
               appUpdateStatusText(u),
               style: TextStyle(
@@ -174,6 +209,71 @@ class AppUpdatePanel extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// The source row shows while there's an update to get, or one coming.
+bool _showsSource(AppUpdater u) =>
+    u.offer != null &&
+    !u.chaining &&
+    switch (u.state) {
+      AppUpdateState.available ||
+      AppUpdateState.downloading ||
+      AppUpdateState.verifying ||
+      AppUpdateState.needsPermission ||
+      AppUpdateState.failed => true,
+      _ => false,
+    };
+
+/// Where the update comes from at a glance: the Mac or GitHub, the size,
+/// and, when both have it, a switch to the other one.
+class UpdateSourceRow extends StatelessWidget {
+  const UpdateSourceRow({super.key, required this.updater});
+  final AppUpdater updater;
+
+  @override
+  Widget build(BuildContext context) {
+    final u = updater;
+    final other = u.otherOffer;
+    final canSwitch =
+        other != null &&
+        (u.state == AppUpdateState.available ||
+            u.state == AppUpdateState.failed);
+    return Row(
+      key: const ValueKey('update-source'),
+      children: [
+        Icon(
+          u.fromGithub
+              ? Icons.cloud_download_rounded
+              : Icons.laptop_mac_rounded,
+          size: 16,
+          color: Tokens.text,
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            updateSourceText(u),
+            style: const TextStyle(
+              color: Tokens.text,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        if (canSwitch)
+          TextButton(
+            key: const ValueKey('update-source-switch'),
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: () => u.useOther(),
+            child: Text(u.fromGithub ? 'Use Mac' : 'Use GitHub'),
+          ),
+      ],
     );
   }
 }
@@ -312,13 +412,7 @@ class AppUpdateDialog extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                updater.isEngine
-                    ? updater.fromGithub
-                          ? 'Soulseek engine'
-                          : 'Soulseek engine from your Mac'
-                    : updater.fromGithub
-                    ? 'Mai An ${updater.offerLabel} is out'
-                    : 'App update from your Mac',
+                appUpdateTitle(updater),
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 16,

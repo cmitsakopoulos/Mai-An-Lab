@@ -128,10 +128,14 @@ function draw(force = false) {
   $('setMeta').textContent = manifest && can ? 'Read from ' + name : '';
   $('setMeta').title = manifest && can ? 'Settings revision ' + manifest.rev : '';
   $('setRefresh').hidden = !can;
+  // With no phone, the notice only shows under the Phone filter: that's
+  // where its settings would be. An older phone's is always said.
   fill('setState',
-    !can ? stateBox('offline', 'The phone\'s settings show when it\'s connected', app.live
-      ? app.live.name + ' needs an update to share its settings over the live link.'
-      : 'Connect the phone (or turn on Stay reachable). This Mac\'s own settings are below.') :
+    !can ? (app.live
+      ? stateBox('offline', 'The phone\'s settings show when it\'s connected', app.live.name + ' needs an update to share its settings over the live link.')
+      : device === 'phone'
+        ? stateBox('offline', 'The phone\'s settings show when it\'s connected', 'Connect the phone (or turn on Stay reachable). This Mac\'s own settings are below.')
+        : null) :
     loadError ? stateBox('error', 'Could not load the phone\'s settings', loadError, btn('Try again', () => loadManifest(), 'primary', 'refresh')) :
     !manifest ? stateBox('loading', 'Reading the phone\'s settings…', 'Fetching them over the live link.') : null);
 
@@ -506,7 +510,25 @@ async function setService(id, input) {
   input.blur();
 }
 
+// The page's theme: Auto (follow macOS), Light or Dark. Kept in this
+// browser, applied as soon as this module loads.
+const THEME_KEY = 'maian.theme';
+const themeNow = () => { try { const t = localStorage.getItem(THEME_KEY); return t === 'light' || t === 'dark' ? t : 'auto'; } catch (_) { return 'auto'; } };
+function applyTheme(t = themeNow()) {
+  if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t;
+  const seg = document.getElementById('themeSeg');
+  if (seg) for (const b of seg.children) { b.classList.toggle('on', b.dataset.t === t); b.setAttribute('aria-pressed', String(b.dataset.t === t)); }
+}
+applyTheme();
+
 export function initSettings() {
+  applyTheme();
+  $('themeSeg').addEventListener('click', e => {
+    const t = e.target.closest('[data-t]'), v = t && t.dataset.t;
+    if (!v) return;
+    try { if (v === 'auto') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, v); } catch (_) {}
+    applyTheme(v);
+  });
   // The rail and one section per group, built once.
   for (const [g, title, desc] of GROUPS) {
     const cards = el('div', {class: 'set-cards'});

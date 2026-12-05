@@ -25,6 +25,22 @@ const WHERE = [
   {v: 'stale', label: 'Tags waiting to be written', icon: 'file'},
 ];
 
+// How the table can be sorted, from the Sort menu (the column headers sort
+// too). `desc` is each one's natural direction; picking the active one
+// again reverses it.
+const SORTS = [
+  {v: 'played', label: 'Recently played', desc: true},
+  {v: 'added', label: 'Recently added', desc: true},
+  {v: 'title', label: 'Title (A–Z)', desc: false},
+  {v: 'artist', label: 'Artist (A–Z)', desc: false},
+  {v: 'album', label: 'Album (A–Z)', desc: false},
+  {v: 'genre', label: 'Genre (A–Z)', desc: false},
+  {v: 'year', label: 'Year', desc: true},
+  {v: 'time', label: 'Length', desc: true},
+  {v: 'format', label: 'Format', desc: false},
+  {v: 'quality', label: 'Where it is', desc: true},
+];
+
 function fmtBitrate(br) {
   const n = Number(br) || 0;
   if (n <= 0) return '';
@@ -36,8 +52,21 @@ let libSub = '';
 export function renderLibrary(s) {
   const live = app.live;
   const L = s.library;
-  // `#library/recent` (from Home) or `#library/metadata` opens that tab, once.
-  if (app.sub !== libSub) { libSub = app.sub; if (['tracks', 'recent', 'metadata', 'review'].includes(libSub) && libSub !== LB.view) { LB.view = libSub; LB.rows = []; LB.sel.clear(); LB.anchor = LB.cursor = null; } }
+  // `#library/metadata` opens that tab, once. `#library/recent` (Home's
+  // History, the omnibar) is Tracks, most recently played first.
+  if (app.sub !== libSub) {
+    libSub = app.sub;
+    if (libSub === 'recent') {
+      LB.view = libSub = app.sub = 'tracks';
+      LB.sort = 'played'; LB.desc = true;
+      LB.q = ''; $('libQ').value = '';
+      LB.artist = LB.album = LB.genre = LB.where = null;
+      history.replaceState(null, '', '#library/tracks');
+      LB.rows = []; LB.sel.clear(); LB.anchor = LB.cursor = null;
+    } else if (['tracks', 'metadata', 'review'].includes(libSub) && libSub !== LB.view) {
+      LB.view = libSub; LB.rows = []; LB.sel.clear(); LB.anchor = LB.cursor = null;
+    }
+  }
   for (const b of $('libTabs').children) b.classList.toggle('on', b.dataset.v === LB.view);
   // To review (in Settings before the 2026-12-04 pass): decisions waiting
   // on this Mac and the phone. Kept fresh on every tab for its count.
@@ -65,8 +94,6 @@ export function renderLibrary(s) {
     live ? live.name + ' runs a Mai An that doesn\'t share its library. Update it from the Updates page.' : 'When the phone connects it shares its library, and you can browse and play it here.')));
   $('libSub').textContent = L.known ? [compact(L.tracks) + ' tracks on ' + (L.device || 'the phone'), L.plays ? compact(L.plays) + ' plays' : null, 'synced ' + agoMs(L.at)].filter(Boolean).join(' · ') : 'Your library appears here once a phone has synced with this Mac.';
   if (!L.known) return;
-  $('libArtist').hidden = $('libAlbum').hidden = $('libWhere').hidden = LB.view !== 'tracks';
-  if ($('libGenre')) $('libGenre').hidden = LB.view !== 'tracks';
   if ($('libClear')) {
     $('libClear').hidden = !(LB.q || LB.artist || LB.album || LB.genre || LB.where);
   }
@@ -76,6 +103,7 @@ export function renderLibrary(s) {
   if ($('libGenre')) pill($('libGenre'), LB.genre, 'All genres');
   const wh = WHERE.find(w => w.v === LB.where);
   pill($('libWhere'), wh && wh.label, 'Anywhere');
+  sortPill();
   const cat = s.catalogue || {};
   const key = [LB.view, LB.q, LB.sort, LB.desc, LB.artist, LB.album, LB.genre, LB.where, L.seq, L.rev, L.at, L.plays, cat.rev, s.live && s.live.up].join('|');
   if (key !== LB.key) { LB.key = key; libLoad(false); }
@@ -87,6 +115,17 @@ function pill(b, v, none) {
   b.classList.toggle('on', !!v);
   const k = b === $('libArtist') ? 'artist' : b === $('libAlbum') ? 'album' : b === $('libWhere') ? 'where' : 'genre';
   b.replaceChildren(el('span', {class: 'ell'}, v || none), v ? el('span', {class: 'clr', title: 'Show all', onclick: e => { e.stopPropagation(); clearFilter(k); }}, icon('x')) : el('span', {class: 'chev'}));
+}
+
+function sortPill() {
+  const b = $('libSort'), s = SORTS.find(x => x.v === LB.sort);
+  b.replaceChildren(el('span', {class: 'ell'}, 'Sort: ' + (s ? s.label : LB.sort) + (s && s.desc !== LB.desc ? (LB.desc ? ' ↓' : ' ↑') : '')), el('span', {class: 'chev'}));
+}
+
+function setSort(v, desc) {
+  if (LB.sort === v) LB.desc = !LB.desc; else { LB.sort = v; LB.desc = desc; }
+  LB.sel.clear();
+  renderLibrary(app.S);
 }
 
 function clearFilter(k) { LB[k] = null; if (k === 'artist') LB.album = null; LB.sel.clear(); renderLibrary(app.S); }
@@ -108,22 +147,12 @@ export function setFilter(k, v) {
 
 async function libLoad(moreRows) {
   const n = ++libReq;
-  let d;
-  if (LB.view === 'tracks') {
-    const qs = new URLSearchParams({
-      q: LB.q, sort: LB.sort, desc: LB.desc ? '1' : '0',
-      artist: LB.artist || '', album: LB.album || '', genre: LB.genre || '', where: LB.where || '',
-      offset: moreRows ? LB.rows.length : 0, limit: moreRows ? 300 : Math.max(300, Math.min(LB.rows.length, 1000)),
-    });
-    d = await get('/api/library/tracks?' + qs).catch(() => null);
-  } else {
-    d = await get('/api/library/history').catch(() => null);
-    if (d) {
-      const words = LB.q.toLowerCase().split(/\s+/).filter(Boolean);
-      d.rows = d.rows.filter(t => { const h = [t.t, t.a, t.al, t.p].join(' ').toLowerCase(); return words.every(w => h.includes(w)); });
-      d.total = d.rows.length; d.seconds = null;
-    }
-  }
+  const qs = new URLSearchParams({
+    q: LB.q, sort: LB.sort, desc: LB.desc ? '1' : '0',
+    artist: LB.artist || '', album: LB.album || '', genre: LB.genre || '', where: LB.where || '',
+    offset: moreRows ? LB.rows.length : 0, limit: moreRows ? 300 : Math.max(300, Math.min(LB.rows.length, 1000)),
+  });
+  const d = await get('/api/library/tracks?' + qs).catch(() => null);
   if (n !== libReq || !d) return;
   LB.rows = moreRows ? LB.rows.concat(d.rows) : d.rows;
   LB.total = d.total; LB.seconds = d.seconds;
@@ -133,9 +162,12 @@ async function libLoad(moreRows) {
 }
 
 function drawLib() {
-  const v = LB.view, rows = LB.rows;
+  const rows = LB.rows;
+  // One date column, the one the sort is about: when it was last played, or
+  // when it was added.
+  const byPlayed = LB.sort === 'played';
   const th = (label, key, cls) => {
-    const sortable = v === 'tracks' && key;
+    const sortable = !!key;
     const on = sortable && LB.sort === key;
     return el('th', {
       class: (cls || '') + (sortable ? ' sort' : '') + (on ? ' on' + (LB.desc ? ' desc' : '') : ''),
@@ -143,17 +175,11 @@ function drawLib() {
       onclick: sortable ? () => { if (LB.sort === key) LB.desc = !LB.desc; else { LB.sort = key; LB.desc = key === 'quality'; } renderLibrary(app.S); } : null,
     }, label);
   };
-  const third = {tracks: th('Where', 'quality', 'wh'), recent: th('Played', null, 'w')}[v];
-  const addedCol = v === 'tracks' ? th('Added', 'added', 'w') : null;
-  const head = el('thead', {}, el('tr', {}, th('#', null, 'i'), th('Title', 'title'), th('Artist', 'artist'), th('Album', 'album'), third, addedCol, th('Time', 'time', 'd'), el('th', {class: 'x'})));
+  const head = el('thead', {}, el('tr', {}, th('#', null, 'i'), th('Title', 'title'), th('Artist', 'artist'), th('Album', 'album'), th('Where', 'quality', 'wh'), th(byPlayed ? 'Played' : 'Added', byPlayed ? 'played' : 'added', 'w'), th('Time', 'time', 'd'), el('th', {class: 'x'})));
   const tb = el('tbody');
   rows.forEach((t, i) => {
     const name = t.t || (t.p || '').split('/').pop();
     const br = fmtBitrate(t.br);
-    let extra;
-    if (v === 'tracks') {
-      extra = whereCell(t, br);
-    } else extra = el('td', {class: 'mute w'}, agoMs(t.at), /skip/.test(t.e || '') ? el('span', {class: 'fmt', style: 'margin-left:6px', title: 'Skipped'}, 'skip') : null);
     const lnk = (text, k) => text ? el('span', {class: 'lnk', title: 'Show all by ' + text, onclick: e => { e.stopPropagation(); setFilter(k, text); }}, text) : el('span', {class: 'faint'}, '—');
     // Tags can hold a dozen genres: show the first, count the rest.
     const gs = (t.g || '').split(/\s*[;,/|]\s*/).filter(Boolean);
@@ -170,15 +196,16 @@ function drawLib() {
         el('div', {}, el('b', {class: 'ell'}, name), subBits ? el('small', {class: 'ell', title: gs.length > 1 ? gs.join(', ') : null}, subBits) : null))),
       el('td', {class: 'ell'}, lnk(t.a, 'artist')),
       el('td', {class: 'ell'}, lnk(t.al, 'album')),
-      extra,
-      v === 'tracks' ? el('td', {class: 'mute w tiny'}, t.ad ? day(t.ad * 1000) : '—') : null,
+      whereCell(t, br),
+      byPlayed
+        ? el('td', {class: 'mute w tiny', title: t.lp ? new Date(t.lp).toLocaleString() : 'Never played'}, t.lp ? agoMs(t.lp) : 'Never')
+        : el('td', {class: 'mute w tiny'}, t.ad ? day(t.ad * 1000) : '—'),
       el('td', {class: 'd'}, t.d ? mmss(t.d) : ''),
       el('td', {class: 'x'}, more(b => rowMenu(b, i), 'Actions for ' + name)));
     tb.append(tr);
   });
   fill('libTable', head, tb);
-  if (!rows.length) fill('libTable', el('tbody', {}, el('tr', {}, el('td', {colspan: v === 'tracks' ? 8 : 7}, empty(v === 'tracks' ? 'search' : 'clock',
-    v === 'tracks' ? 'No tracks match' : 'No plays yet', v === 'tracks' ? 'Try fewer words, or clear filters.' : 'What the phone plays shows here.')))));
+  if (!rows.length) fill('libTable', el('tbody', {}, el('tr', {}, el('td', {colspan: 8}, empty('search', 'No tracks match', 'Try fewer words, or clear filters.')))));
   const left = LB.total - rows.length;
   fill('libMore', left > 0 ? el('div', {class: 'more-row'}, btn('Show ' + Math.min(300, left).toLocaleString() + ' more', () => libLoad(true), 'ghost'), el('span', {class: 'tiny mute'}, left.toLocaleString() + ' not shown')) : null);
   libCount();
@@ -200,8 +227,7 @@ function whereCell(t, br) {
 }
 
 function libCount() {
-  const v = LB.view;
-  $('libCount').textContent = (v === 'tracks' ? nTracks(LB.total) + (LB.seconds ? ' · ' + dur(LB.seconds) : '') : 'The last ' + nTracks(LB.total) + ' played')
+  $('libCount').textContent = nTracks(LB.total) + (LB.seconds ? ' · ' + dur(LB.seconds) : '')
     + (LB.sel.size ? ' · ' + LB.sel.size.toLocaleString() + ' selected' : '');
 }
 
@@ -522,6 +548,10 @@ export function initLibrary() {
       });
     });
   }
+  popper($('libSort'), b => openPicker(b, {
+    placeholder: 'Sort by', empty: 'No such sort',
+    items: SORTS.map(x => ({label: x.label, icon: LB.sort === x.v ? (LB.desc ? 'down' : 'up') : null, on: LB.sort === x.v, run: () => setSort(x.v, x.desc)})),
+  }));
   popper($('libWhere'), b => openPicker(b, {
     placeholder: 'Find', empty: 'Nothing by that name',
     top: [{label: 'Anywhere', icon: 'folder', on: !LB.where, run: () => clearFilter('where')}],

@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/releases.dart';
 import 'package:mai_an_lab/sync/app_update.dart';
+import 'package:mai_an_lab/sync/app_update_view.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/update_check.dart';
 
@@ -249,6 +250,66 @@ void main() {
     // Pings keep coming: GitHub's stays the one in use.
     await app.handleOffer(c, mac);
     expect(app.fromGithub, isTrue);
+  });
+
+  test('the same release on both: the source shows, and can switch', () async {
+    final c = CompanionClient('127.0.0.1', port: 1, authToken: 't');
+    final mac = {
+      'package': pkg,
+      'version_code': 5,
+      'version_name': '0.4.0',
+      'sha256': '${sha256.convert(utf8.encode('mac'))}',
+      'size': 2048,
+      'path': '/api/v1/app/apk',
+    };
+    await app.handleOffer(c, mac);
+    expect(appUpdateTitle(app), 'Mai An 0.4.0 is ready');
+    expect(updateSourceText(app), 'From your Mac · 2 kB');
+    expect(app.otherOffer, isNull, reason: 'GitHub not checked yet');
+
+    await checker.check(); // GitHub has 0.4.0 too
+    expect(app.fromGithub, isFalse);
+    expect(app.otherOffer?['source'], 'github');
+    expect(updateSourceText(app), 'From your Mac · 2 kB · also on GitHub');
+    expect(prompts, [app], reason: 'one prompt for one release');
+
+    await app.useOther();
+    expect(app.fromGithub, isTrue);
+    expect(app.state, AppUpdateState.available);
+    expect(updateSourceText(app), startsWith('From GitHub · '));
+    expect(updateSourceText(app), endsWith(' · also on your Mac'));
+    expect(appUpdateNotificationText(app), startsWith('From GitHub ('));
+    expect(prompts, [app], reason: 'switching source is no new update');
+
+    // The choice holds through pings and checks; back to the Mac on asking.
+    await app.handleOffer(c, mac);
+    await checker.check();
+    expect(app.fromGithub, isTrue);
+    await app.useOther();
+    expect(app.fromGithub, isFalse);
+
+    // A newer release on GitHub leaves nothing to switch to.
+    latestTag = 'v0.5.0';
+    await checker.check();
+    expect(app.fromGithub, isTrue);
+    expect(app.otherOffer, isNull);
+  });
+
+  test("a rebuild of what we run comes only from the Mac", () async {
+    final c = CompanionClient('127.0.0.1', port: 1, authToken: 't');
+    latestTag = 'v0.3.0';
+    await checker.check();
+    await app.handleOffer(c, {
+      'package': pkg,
+      'version_code': 4,
+      'version_name': '0.3.0',
+      'sha256': '${sha256.convert(utf8.encode('rebuild'))}',
+      'size': 3,
+      'path': '/api/v1/app/apk',
+    });
+    expect(app.isRebuild, isTrue);
+    expect(appUpdateTitle(app), 'New build of Mai An 0.3.0');
+    expect(app.otherOffer, isNull);
   });
 
   test('a download signed with another key is refused', () async {

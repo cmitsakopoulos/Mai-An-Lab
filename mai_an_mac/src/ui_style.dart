@@ -11,8 +11,10 @@ const uiCss = r'''
   --shadow:0 1px 0 rgba(255,255,255,.04) inset,0 12px 32px rgba(0,0,0,.35);
   --r:16px; --side:236px;
 }
+/* Theme: Auto follows macOS; Light and Dark (data-theme, Settings → This
+   Mac) override it. Dark is the base above. */
 @media (prefers-color-scheme:light){
-  :root{color-scheme:light;
+  :root:not([data-theme=dark]){color-scheme:light;
     --bg:#f4f4f7; --bg2:#ececf1; --card:#fff; --card2:#f4f4f7; --card3:#e8e8ee;
     --ink:#18181b; --mute:#6b6b74; --faint:#a3a3ad;
     --line:rgba(0,0,0,.07); --line2:rgba(0,0,0,.12);
@@ -21,6 +23,14 @@ const uiCss = r'''
     --series:#257de0; --series-soft:rgba(37,125,224,.13); --other:#c4c4cc;
     --shadow:0 1px 2px rgba(0,0,0,.04),0 10px 28px rgba(0,0,0,.06)}
 }
+:root[data-theme=light]{color-scheme:light;
+  --bg:#f4f4f7; --bg2:#ececf1; --card:#fff; --card2:#f4f4f7; --card3:#e8e8ee;
+  --ink:#18181b; --mute:#6b6b74; --faint:#a3a3ad;
+  --line:rgba(0,0,0,.07); --line2:rgba(0,0,0,.12);
+  --accent:#e6b800; --accent-ink:#151200; --accent-soft:rgba(230,184,0,.14);
+  --ok:#1f9d55; --warn:#c77700; --bad:#d63a2f; --blue:#0a6fd8; --violet:#8e3fc4; --teal:#0f8fa6;
+  --series:#257de0; --series-soft:rgba(37,125,224,.13); --other:#c4c4cc;
+  --shadow:0 1px 2px rgba(0,0,0,.04),0 10px 28px rgba(0,0,0,.06)}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink)}
 body{font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;min-height:100vh}
@@ -392,7 +402,7 @@ body.has-mini .jarvis-shell{height:calc(100vh - 295px)}
 .mini .out-pick .chev{font-size:11px;line-height:1;opacity:.8}
 .mini.paused .art{opacity:.75}
 .has-mini .toast{bottom:108px}
-.mini .ap-chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px 0 9px;border-radius:999px;font-size:12px;font-weight:600;
+.mini .ap-chip{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:30px;height:30px;padding:0;border-radius:999px;font-size:12px;font-weight:600;
   background:none;border:1px solid var(--line2);color:var(--mute);white-space:nowrap}
 .mini .ap-chip svg{width:15px;height:15px}
 .mini .ap-chip:hover{color:var(--ink);border-color:var(--mute);filter:none}
@@ -408,7 +418,7 @@ body.has-mini .jarvis-shell{height:calc(100vh - 295px)}
   .has-mini .toast{bottom:136px}
   body.has-mini .selbar{bottom:142px}
 }
-@media (max-width:760px){.mini .ap-chip span{display:none} .mini .ap-chip{padding:0 7px}}
+.mini .ap-chip span{display:none}
 @media (max-width:860px){
   .mini{left:12px;right:12px;bottom:12px}
 }

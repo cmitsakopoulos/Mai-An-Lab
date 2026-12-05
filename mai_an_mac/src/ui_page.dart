@@ -193,7 +193,7 @@ const uiHtml = r'''<!doctype html>
   <!-- ── Library: the phone's catalogue, browsed and acted on ── -->
   <section class="page" data-page="library" hidden>
     <div class="page-head"><div><h1>Library</h1><p id="libSub">Your songs, on the phone and on this Mac.</p></div>
-      <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="recent">Recently played</button><button data-v="metadata">Metadata</button><button data-v="review">To review<span class="count" id="tabReview"></span></button></div></div></div>
+      <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="metadata">Metadata</button><button data-v="review">To review<span class="count" id="tabReview"></span></button></div></div></div>
     <div id="libEmpty"></div>
     <div id="libMain">
       <div class="lib-bar toolbar">
@@ -203,6 +203,7 @@ const uiHtml = r'''<!doctype html>
         <button class="ghost small" id="libArtwork" hidden title="Change this album’s cover on the phone">Change artwork…</button>
         <button class="pill" id="libGenre" aria-haspopup="listbox"></button>
         <button class="pill" id="libWhere" aria-haspopup="listbox"></button>
+        <button class="pill on" id="libSort" aria-haspopup="listbox" title="Sort the table"></button>
         <button class="ghost small" id="libClear" hidden>Clear filters</button>
         <span class="grow"></span>
         <span class="small mute num" id="libCount"></span>
@@ -385,9 +386,10 @@ const uiHtml = r'''<!doctype html>
         <div id="cuBody"></div>
         <label class="opt" style="cursor:pointer"><div><div class="t">Check daily</div><div class="x">Once a day this Mac asks GitHub whether a newer Companion is out. Nothing installs until you click Update &amp; restart. The phone checks for its own updates.</div></div><span class="switch"><input type="checkbox" id="cuAuto"><span></span></span></label>
       </div>
-      <div class="card" data-block="general" data-group="mac" data-device="mac" data-keywords="notifications login startup launch">
+      <div class="card" data-block="general" data-group="mac" data-device="mac" data-keywords="theme appearance light dark mode notifications login startup launch">
         <div class="head"><h2>General</h2></div>
-        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Notifications</div><div class="x">When tracks arrive, a build finishes or the phone installs an update.</div></div><span class="switch"><input type="checkbox" id="notify"><span></span></span></label>
+        <div class="opt" style="border-top:0"><div><div class="t">Theme</div><div class="x">Auto follows macOS. This changes only the Companion page, not the phone app.</div></div><div class="seg" id="themeSeg" role="group" aria-label="Theme"><button type="button" data-t="auto">Auto</button><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button></div></div>
+        <label class="opt" style="cursor:pointer"><div><div class="t">Notifications</div><div class="x">When tracks arrive, a build finishes or the phone installs an update.</div></div><span class="switch"><input type="checkbox" id="notify"><span></span></span></label>
         <label class="opt" style="cursor:pointer"><div><div class="t">Open at login</div><div class="x">Start in the background when you log in to this Mac.</div></div><span class="switch"><input type="checkbox" id="login"><span></span></span></label>
       </div>
       <div class="card" data-block="services" data-group="mac" data-device="mac" data-keywords="services background discovery usb cable analysis offload ffmpeg awake sleep low power cores">

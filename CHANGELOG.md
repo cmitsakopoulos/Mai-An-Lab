@@ -8,6 +8,8 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-06
+
 ### Changed
 
 - **4.5 groundwork: the library is songs, not file paths.** The first time
@@ -86,6 +88,34 @@ engine, which ship together under one version. The format follows
   in the background, so the pages and the link stay responsive during a
   large first sync. A playlist row left behind by a playlist deleted long ago
   no longer stops the update from moving an old phone library.
+- **Mac Library: "Recently played" is a sort, not a tab.** The Library
+  page's Tracks tab has a **Sort** menu (Recently played, Recently added,
+  Title, Artist, Album, Genre, Year, Length, Format, Where it is). Pick the
+  active one again to reverse it. The date column follows the sort: when
+  each song was last played, or when it was added. Songs never played go
+  last. Home's History button and the omnibar open it sorted by recently
+  played.
+- **Mac Settings: the "phone's settings show when it's connected" notice
+  only appears under the Phone filter**, and only with no phone connected.
+  Before, it sat above every group, whatever you were looking at.
+- **Mac Companion: a Theme setting.** Settings → This Mac → General has
+  Auto (follow macOS, as before), Light and Dark. It is kept in the
+  browser or window that shows the page, and changes the page at once.
+- **Mac player: Auto-Play is a small icon.** The sparkle button in the
+  player bar no longer carries a label; hover for what it does.
+
+### Fixed
+
+- **Every update says where it comes from.** The update dialog, the
+  notification, the reminder card and Settings now name the version and
+  the source: "Mai An 4.5.0 is ready", then "From your Mac · 40 MB" or
+  "From GitHub · 40 MB". Before, an update from the Mac said only "App
+  update from your Mac", with no version. A new build of the version you
+  already run says "New build of Mai An 4.5.0".
+- **Pick GitHub or the Mac when both have the update.** When both offer
+  the same version, the line says "also on GitHub" and **Use GitHub**
+  switches to it (or **Use Mac** back). The Mac's build still comes first
+  by default: it's faster and needs no internet.
 
 ## [4.3.0] - 2026-12-05
 

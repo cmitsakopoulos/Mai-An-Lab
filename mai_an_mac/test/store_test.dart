@@ -314,6 +314,18 @@ void main() {
         'Γάμμα',
       ]);
       expect(l.browse()['seconds'], 301);
+      // Last played first; a song never played sinks either way.
+      expect(titles(l.browse(sort: 'played', desc: true)), [
+        'Beta',
+        'Alpha',
+        'Γάμμα',
+      ]);
+      expect(titles(l.browse(sort: 'played')), ['Alpha', 'Beta', 'Γάμμα']);
+      final byTitle = {
+        for (final t in l.browse(sort: 'title')['rows'] as List)
+          t['t']: t['lp'],
+      };
+      expect(byTitle, {'Alpha': 999500000, 'Beta': 999900000, 'Γάμμα': null});
       expect(titles(l.browse(artist: 'Ben')), ['Beta']);
       expect(titles(l.browse(query: 'one')), ['Alpha']);
       final page = l.browse(sort: 'title', offset: 1, limit: 1);

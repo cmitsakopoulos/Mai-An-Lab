@@ -383,6 +383,7 @@ class LibraryLink {
     'time',
     'format',
     'quality',
+    'played',
   };
 
   /// A page of the catalogue for the Library table: tracks matching
@@ -431,6 +432,9 @@ class LibraryLink {
       );
     }
     final list = rows.toList();
+    // When each song was last played (ms), on any device: the Library's
+    // Played column and sort.
+    final last = _lastPlayed();
     String low(Object? v) => '${v ?? ''}'.toLowerCase();
     int byText(String k, Map a, Map b) {
       // Untagged rows sink to the end either way.
@@ -440,7 +444,13 @@ class LibraryLink {
     }
 
     int cmp(Map<String, Object?> a, Map<String, Object?> b) {
+      // Never played sinks to the end, whichever way it sorts.
+      if (sort == 'played') {
+        final x = last[a['p']], y = last[b['p']];
+        if ((x == null) != (y == null)) return x == null ? 1 : -1;
+      }
       final c = switch (sort) {
+        'played' => (last[a['p']] ?? 0).compareTo(last[b['p']] ?? 0),
         'title' => byText('t', a, b),
         'album' => byText('al', a, b),
         'genre' => byText('g', a, b),
@@ -471,10 +481,23 @@ class LibraryLink {
           from,
           (from + limit).clamp(from, list.length),
         ))
-          where == null ? t : {...t, 'w': where.column(t['p']! as String)},
+          {
+            ...t,
+            if (last[t['p']] case final at?) 'lp': at,
+            if (where != null) 'w': where.column(t['p']! as String),
+          },
       ],
     };
   }
+
+  /// Row path → when its song was last played (ms since epoch), over every
+  /// device's plays in the catalogue.
+  Map<Object?, int> _lastPlayed() => {
+    for (final r in _cat.db.select(
+      'SELECT song_id, MAX(at) AS last FROM plays GROUP BY song_id',
+    ))
+      _pathOf(r['song_id'] as int): ((r['last'] as num) * 1000).round(),
+  };
 
   /// Artists, albums, or genres (`by`) with their track counts, for the
   /// Library's filter menus: `{name, count, artist?}`, by name.
