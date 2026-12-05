@@ -116,6 +116,16 @@ engine, which ship together under one version. The format follows
   the same version, the line says "also on GitHub" and **Use GitHub**
   switches to it (or **Use Mac** back). The Mac's build still comes first
   by default: it's faster and needs no internet.
+- **A song with no file on the phone can be deleted from the library.**
+  Tap a grey song: **Delete from library** is under Download. Before, only
+  a song with a file on the phone could be deleted there.
+- **Moving between the cable, Wi-Fi and the remote link no longer looks
+  like a lost phone.** The phone opens the new link before it closes the
+  old one, so the Mac's pages keep working instead of showing "Could not
+  load… Try again" until you tap it.
+- **Closing the app no longer stops transfers.** A download from the Mac, a
+  send to it, an offload or a backup upload keeps the link up with Mai An
+  swiped away, as music playing does, and lets it go when done.
 
 ## [4.3.0] - 2026-12-05
 

@@ -115,6 +115,13 @@ class PhoneAway {
           'The phone unpaired from this Mac',
           'Pair it again from the phone.',
         );
+      case 'moving':
+        return (
+          'lost',
+          'The phone is changing how it connects',
+          'It was moving between the cable, Wi-Fi and the remote link, and '
+              'the new way didn\'t come up. It tries again on its own.',
+        );
       case 'lost':
         return (
           'lost',

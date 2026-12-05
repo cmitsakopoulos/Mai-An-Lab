@@ -196,11 +196,13 @@ void main() {
   });
 
   test('a second socket from the same phone replaces the first', () async {
+    srv.live.handoff = const Duration(milliseconds: 200);
     final token = await pair();
     final a = await Phone.connect(token);
     await a.next();
     final b = await Phone.connect(token);
     await b.next();
+    // The old one closes once the handoff is over.
     expect(await a.closed.future.timeout(const Duration(seconds: 2)), 4000);
     expect(srv.live.peers.length, 1);
     // The replaced socket closing doesn't take the new one down.
@@ -211,7 +213,43 @@ void main() {
     await b.ws.close();
   });
 
-  test('a call sent over a replaced socket fails at once', () async {
+  test('a phone moving to another path: a call asked over the old socket '
+      'is still answered there, and the page never sees it leave', () async {
+    final token = await pair();
+    final a = await Phone.connect(token);
+    await a.next();
+    a.send({
+      't': 'hello',
+      'v': 2,
+      'can': {'x.y': 1},
+    });
+    await until(() => srv.live.supports('Pixel 8', 'x.y'));
+    final call = srv.live.call(
+      'Pixel 8',
+      'x.y',
+      const {},
+      const Duration(seconds: 10),
+    );
+    final asked = await a.next();
+    expect(asked['t'], 'call');
+    final b = await Phone.connect(token);
+    await b.next();
+    // What the phone offers carries over before the new hello.
+    expect(srv.live.supports('Pixel 8', 'x.y'), isTrue);
+    a.send({'t': 'result', 'id': asked['id'], 'ok': true, 'data': 7});
+    final r = await call.timeout(const Duration(seconds: 1));
+    expect(r.ok, isTrue);
+    expect(r.data, 7);
+    // The phone closes the old one itself: nobody is told it left.
+    await a.ws.close(1000, 'moving');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(srv.live.up, isTrue);
+    expect(srv.away.last, isNull);
+    await b.ws.close();
+  });
+
+  test('a call left on a replaced socket fails when it closes', () async {
+    srv.live.handoff = const Duration(milliseconds: 200);
     final token = await pair();
     final a = await Phone.connect(token);
     await a.next();
@@ -224,7 +262,7 @@ void main() {
     expect((await a.next())['t'], 'call');
     final b = await Phone.connect(token);
     await b.next();
-    final r = await call.timeout(const Duration(seconds: 1));
+    final r = await call.timeout(const Duration(seconds: 2));
     expect(r.ok, isFalse);
     expect(r.code, 'offline');
     await b.ws.close();

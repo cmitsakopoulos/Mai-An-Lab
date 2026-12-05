@@ -95,7 +95,9 @@ async function loadManifest(silent = false) {
   try {
     manifest = await rpcCall('settings.manifest', {}, {timeoutMs: 8000});
   } catch (e) {
-    loadError = e.message || 'Could not load settings from the phone';
+    // The phone left or changed how it connects mid-read: no error, it's
+    // read again once it's back.
+    if (e.code !== 'offline') loadError = e.message || 'Could not load settings from the phone';
   } finally {
     loading = false;
     draw(true);

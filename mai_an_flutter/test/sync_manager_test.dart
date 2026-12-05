@@ -340,6 +340,59 @@ void main() {
       },
     );
 
+    test('a download from the Mac keeps the remote link with the app '
+        'closed; it goes once the download ends', () {
+      fakeAsync((async) {
+        final remote = _FakeRemote(45555);
+        host.prefs['companion_paired_token'] = 'tok';
+        mac
+          ..host = '127.0.0.1'
+          ..port = 45555;
+        final m = make(async)..remote = remote;
+        m.start();
+        async.flushMicrotasks();
+        expect(m.viaRemote(), isTrue);
+        expect(m.downloadTransfers([_t('a')]), 1);
+        // Swiped away mid-download.
+        host.background = true;
+        m.handleAppBackground();
+        async.elapse(const Duration(seconds: 30));
+        expect(remote.running, isTrue);
+        expect(m.isConnected, isTrue);
+        m.onTransferFinished('a', ok: true);
+        async.flushMicrotasks();
+        expect(mac.acked, contains('a'), reason: 'acked before letting go');
+        expect(remote.running, isFalse);
+        expect(m.isConnected, isFalse);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('a send to the Mac keeps the link with the app closed', () {
+      fakeAsync((async) {
+        final remote = _FakeRemote(45555);
+        host.prefs['companion_paired_token'] = 'tok';
+        mac
+          ..host = '127.0.0.1'
+          ..port = 45555;
+        final m = make(async)..remote = remote;
+        m.start();
+        async.flushMicrotasks();
+        final gate = Completer<void>();
+        unawaited(m.activity(() => gate.future));
+        host.background = true;
+        m.handleAppBackground();
+        async.elapse(const Duration(seconds: 30));
+        expect(remote.running, isTrue);
+        gate.complete();
+        async.flushMicrotasks();
+        expect(remote.running, isFalse);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
     test('plugging the cable in wakes a sync gone idle', () {
       fakeAsync((async) {
         final cable = ValueNotifier<int?>(null);

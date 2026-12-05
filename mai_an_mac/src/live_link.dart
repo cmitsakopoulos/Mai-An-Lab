@@ -26,6 +26,7 @@ class LiveLink {
     this.onFrame,
     this.log,
     this.pingInterval = const Duration(seconds: 20),
+    this.handoff = const Duration(seconds: 5),
   });
 
   static const version = 2;
@@ -40,6 +41,12 @@ class LiveLink {
   /// WebSocket pings: a phone that stops answering is dropped after one
   /// missed interval (dart:io closes the socket).
   final Duration pingInterval;
+
+  /// How long a replaced socket stays open for the answers to what was
+  /// asked over it. A phone moving to another path (the cable, Wi-Fi, the
+  /// relay) opens the new socket first and closes the old one itself once
+  /// the new one is up; this bounds a socket the phone has lost track of.
+  Duration handoff;
 
   final _peers = <String, LivePeer>{};
 
@@ -61,9 +68,10 @@ class LiveLink {
   bool get up => _peers.isNotEmpty;
 
   /// Upgrade [req] (already authorized) to the link for [device]. A second
-  /// socket from the same phone replaces the first. [via] says where it
-  /// came from as the page shows it (`remote` for the tunnel); the
-  /// socket's address by default.
+  /// socket from the same phone replaces the first: new calls go over it,
+  /// and the first stays for [handoff] so calls already asked over it are
+  /// still answered. [via] says where it came from as the page shows it
+  /// (`remote` for the tunnel); the socket's address by default.
   Future<void> accept(HttpRequest req, String device, {String? via}) async {
     final ip = via ?? req.connectionInfo?.remoteAddress.address ?? '';
     final ws = await WebSocketTransformer.upgrade(req);
@@ -72,10 +80,14 @@ class LiveLink {
     final old = _peers[device];
     _peers[device] = peer;
     if (old != null) {
-      // What was asked over the old socket can't be answered over the new
-      // one: fail it now rather than at its timeout.
-      _failPendingFor(device, only: old);
-      unawaited(old._ws.close(4000, 'Replaced by a newer connection'));
+      // The same phone: what it offers carries over until its hello says.
+      peer
+        ..version = old.version
+        ..can = old.can;
+      old._retire = Timer(handoff, () {
+        _failPendingFor(device, only: old);
+        unawaited(old._ws.close(4000, 'Replaced by a newer connection'));
+      });
     } else {
       log?.call('Live link up with $device');
     }
@@ -166,7 +178,12 @@ class LiveLink {
   }
 
   void _gone(LivePeer peer) {
-    if (!identical(_peers[peer.device], peer)) return; // replaced
+    peer._retire?.cancel();
+    if (!identical(_peers[peer.device], peer)) {
+      // Replaced: what still waited on it has no other way back.
+      _failPendingFor(peer.device, only: peer);
+      return;
+    }
     _peers.remove(peer.device);
     _failPendingFor(peer.device);
     final why = peer.closeCode == 1000 ? peer.closeReason ?? '' : 'lost';
@@ -344,6 +361,9 @@ class LivePeer {
   final String device, ip;
   final WebSocket _ws;
   final DateTime since;
+
+  /// Closes this socket once a newer one has replaced it.
+  Timer? _retire;
   DateTime? lastFrame;
   int version = 0;
 

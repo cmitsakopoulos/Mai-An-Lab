@@ -215,6 +215,9 @@ class LibraryRepository {
   Future<void> deleteSongOfPath(String path) =>
       _write(deleteSongOfPathJob(path));
 
+  /// Delete from library: a song this phone has no file of, by its uid.
+  Future<void> deleteSongByUid(String uid) => _write(deleteSongByUidJob(uid));
+
   /// The other places the song of the phone's file at [path] is held.
   Future<List<String>> otherCopies(String path) =>
       _db.run(otherCopiesJob(path));

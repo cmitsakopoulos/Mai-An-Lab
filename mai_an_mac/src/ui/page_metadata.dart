@@ -535,7 +535,9 @@ async function loadWorkbench({refresh = false, silent = false} = {}) {
     const visibleNames = new Set((MB.data.artists || []).map(a => a.artist_name));
     for (const n of [...MB.sel]) if (!visibleNames.has(n)) MB.sel.delete(n);
   } catch (e) {
-    MB.error = e.message || 'Could not load Metadata Workbench';
+    // The phone left or changed how it connects mid-read: no error, it's
+    // read again once it's back.
+    if (e.code !== 'offline') MB.error = e.message || 'Could not load Metadata Workbench';
   } finally {
     MB.loading = false;
     if (onMeta()) drawWorkbench();

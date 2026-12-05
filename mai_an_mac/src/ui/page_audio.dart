@@ -123,7 +123,9 @@ async function loadDsp(silent = false) {
     soundFromPhone(dsp);
     eqType = dsp.eq && dsp.eq.presetType === 'custom' ? 'custom' : 'system';
   } catch (e) {
-    loadError = e.message || 'Could not load DSP state from the phone';
+    // The phone left or changed how it connects mid-read: no error, it's
+    // read again once it's back.
+    if (e.code !== 'offline') loadError = e.message || 'Could not load DSP state from the phone';
   } finally {
     loading = false;
     if (document.body.dataset.page === 'audio') {

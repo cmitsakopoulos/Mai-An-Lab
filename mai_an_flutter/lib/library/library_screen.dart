@@ -597,7 +597,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
       t,
       download: () => _downloadGrey([t]),
       select: () => selection.enable(t),
+      delete: controller.canWrite && t.songUid != null
+          ? () => _deleteGrey(t)
+          : null,
     );
+  }
+
+  /// Delete from library for a song this phone has no file of.
+  Future<void> _deleteGrey(Track t) async {
+    final nowhere = (t.place ?? 'Nowhere') == 'Nowhere';
+    final ok = await confirmDelete(
+      context,
+      title: 'Delete from library?',
+      message:
+          "'${t.title}' is deleted from your library on every device you "
+          'have linked, with its play history and its place in playlists.'
+          '${nowhere ? '' : '\n\nFiles of it on other devices stay on disk, '
+                    'but those devices stop listing them, so the song does '
+                    'not come back.'}',
+    );
+    if (!ok || !mounted) return;
+    _snack(await controller.deleteGreyFromLibrary(t.songUid!));
   }
 
   Future<void> _downloadGrey(List<Track> songs) =>

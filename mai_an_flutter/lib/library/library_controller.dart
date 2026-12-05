@@ -561,6 +561,22 @@ class LibraryController extends ChangeNotifier
     return 'Deleted from your library.';
   }
 
+  /// Delete from library (4.5) for a song this phone has no file of (a grey
+  /// row): the song goes on every linked device, with its plays and
+  /// playlist entries; other devices' files stay on disk, unlisted.
+  /// Returns the snackbar text.
+  Future<String> deleteGreyFromLibrary(String uid) async {
+    final repo = _repo;
+    if (repo == null || !repo.writable) return 'The library is read-only.';
+    try {
+      await repo.deleteSongByUid(uid);
+    } catch (e) {
+      return 'Could not delete it: ${e is DbWorkerException ? e.message : e}';
+    }
+    await reload();
+    return 'Deleted from your library.';
+  }
+
   /// `load_library` after a change on disk: the rows again, then the
   /// station graphs.
   Future<void> reload() async {

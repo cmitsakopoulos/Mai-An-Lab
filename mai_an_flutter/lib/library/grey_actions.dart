@@ -86,15 +86,17 @@ Future<void> downloadGrey(
 }
 
 /// What a tap or long press on a grey row opens: where the song is, what
-/// downloading costs, Download and Select. Each action runs after the sheet
-/// has closed.
+/// downloading costs, Download, Select and (when [delete] is given) Delete
+/// from library. Each action runs after the sheet has closed.
 Future<void> showGreySheet(
   BuildContext context,
   Track t, {
   required VoidCallback? download,
   required VoidCallback? select,
+  VoidCallback? delete,
 }) async {
   final accent = Theme.of(context).colorScheme.primary;
+  final danger = context.status(const Color(0xFFFF4444));
   final why = cannotGet(t);
   final facts = [
     if (t.format.isNotEmpty) t.format.toUpperCase(),
@@ -145,6 +147,19 @@ Future<void> showGreySheet(
               enabled: select != null,
               onTap: select == null ? null : () => Navigator.pop(sheet, select),
             ),
+            if (delete != null)
+              ListTile(
+                leading: Icon(Icons.delete_outline_rounded, color: danger),
+                title: Text(
+                  'Delete from library',
+                  style: TextStyle(color: danger),
+                ),
+                subtitle: const Text(
+                  'Removes the song on every device',
+                  style: TextStyle(color: Tokens.dim, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(sheet, delete),
+              ),
           ],
         ),
       ),

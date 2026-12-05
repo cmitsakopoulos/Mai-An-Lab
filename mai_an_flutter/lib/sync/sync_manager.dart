@@ -431,6 +431,16 @@ class CompanionSyncManager extends ChangeNotifier {
   /// when something waits, so nothing sits until the next heartbeat.
   LiveLink? _live;
   String? _liveKey;
+
+  /// While the phone moves to another path (the cable, Wi-Fi, the relay):
+  /// the link over the old one, kept until the new one is up, so the Mac
+  /// never sees the phone leave and its pages don't fail in between.
+  LiveLink? _handoff;
+  Timer? _handoffTimer;
+  Completer<void>? _handoffDone;
+
+  /// How long the old path's link waits for the new one at most.
+  static const _handoffWait = Duration(seconds: 10);
   bool _macLive = false;
   final List<Duration>? _liveBackoff;
   final _pokes = <String>{};
@@ -451,7 +461,8 @@ class CompanionSyncManager extends ChangeNotifier {
   Reachability? reachability;
 
   /// The live link to the Mac is up.
-  bool get isLive => debugLive ?? (_live?.up ?? false);
+  bool get isLive =>
+      debugLive ?? ((_live?.up ?? false) || (_handoff?.up ?? false));
 
   /// Stands in for the live socket in tests.
   @visibleForTesting
@@ -757,7 +768,9 @@ class CompanionSyncManager extends ChangeNotifier {
   /// probes don't count, or the link could never idle out.
   void touch() => _lastActivity = _clock.elapsed;
 
-  /// Hold the link awake for a long job (offload, backup upload).
+  /// Hold the link awake for a long job (offload, backup upload). Like a
+  /// download from the Mac, it also keeps the link with the app closed
+  /// ([_transferring]).
   Future<T> activity<T>(Future<T> Function() job) async {
     _busy++;
     touch();
@@ -766,7 +779,26 @@ class CompanionSyncManager extends ChangeNotifier {
     } finally {
       _busy--;
       touch();
+      _transfersChanged();
     }
+  }
+
+  /// Something is moving between this phone and the Mac: a download from
+  /// it, a send to it, an offload or a backup upload. Like music playing,
+  /// that keeps the link (and the remote tunnel) with the app in the
+  /// background or swiped away, until it ends: each shows a progress
+  /// notification, whose foreground service keeps the process.
+  bool get _transferring =>
+      _busy > 0 ||
+      (_inFlightIds.isNotEmpty &&
+          _clock.elapsed - _lastActivity < _inFlightGrace);
+
+  /// A transfer ended: with nothing else moving, the background lets the
+  /// link go as it would have.
+  void _transfersChanged() {
+    if (_transferring || !host.inBackground) return;
+    _syncLive(why: 'background');
+    _syncRemote();
   }
 
   bool _idleExpired() {
@@ -876,9 +908,9 @@ class CompanionSyncManager extends ChangeNotifier {
 
   bool get _reachable => isReachable?.call() ?? false;
 
-  /// Playing or reachable: a foreground service keeps the process, and the
-  /// link is kept in the background.
-  bool get _keepUp => _playing || _reachable;
+  /// Playing, reachable or transferring: a foreground service keeps the
+  /// process, and the link is kept in the background.
+  bool get _keepUp => _playing || _reachable || _transferring;
 
   /// In the foreground, playing, or reachable: the Mac is looked for and
   /// kept, not just polled.
@@ -1705,23 +1737,66 @@ class CompanionSyncManager extends ChangeNotifier {
     final url = 'ws://${c.host}:${c.port}/api/v1/live';
     final key = '$url ${headers['Authorization'] ?? ''}';
     if (_live != null && _liveKey == key) return;
-    _stopLive();
+    final moving = _live;
+    if (moving != null && moving.up) {
+      // Make before break: the old link stays until this one is up.
+      _endHandoff();
+      _handoff = moving;
+      _live = null;
+      final done = _handoffDone = Completer<void>();
+      _liveClosing = done.future;
+      _handoffTimer = Timer(_handoffWait, _endHandoff);
+    } else {
+      _stopLive();
+    }
     _liveKey = key;
-    _live = LiveLink(
+    late final LiveLink link;
+    link = LiveLink(
       url: url,
       headers: headers,
       device: c.deviceName,
       capabilities: () => rpc.can,
-      onFrame: _onLiveFrame,
-      onState: _onLiveState,
+      onFrame: (f) => _onLiveFrame(f, link),
+      onState: (up, {required reconnected}) =>
+          _onLinkState(link, up, reconnected: reconnected),
       backoff: _liveBackoff ?? LiveLink.defaultBackoff,
-    )..start();
+    );
+    _live = link..start();
+  }
+
+  /// The old path's link goes (the new one is up, it waited too long, or
+  /// the link is let go), telling the Mac the phone is moving.
+  void _endHandoff([String why = 'moving']) {
+    final h = _handoff, done = _handoffDone;
+    _handoff = null;
+    _handoffDone = null;
+    _handoffTimer?.cancel();
+    _handoffTimer = null;
+    if (h == null) {
+      done?.complete();
+      return;
+    }
+    final closing = h.stop(why).catchError((_) {});
+    if (done != null) unawaited(closing.whenComplete(done.complete));
+  }
+
+  /// [link]'s state: the current link's goes to [_onLiveState]; the old
+  /// path's, during a move, only ends the move when it drops (no retry:
+  /// the new path is the one wanted).
+  void _onLinkState(LiveLink link, bool up, {required bool reconnected}) {
+    if (!identical(link, _live)) {
+      if (!up && identical(link, _handoff)) _endHandoff();
+      return;
+    }
+    if (up) _endHandoff();
+    _onLiveState(up, reconnected: reconnected);
   }
 
   /// The last live link's close, until it has gone out.
   Future<void> _liveClosing = Future.value();
 
   void _stopLive([String why = 'Bye']) {
+    _endHandoff(why);
     final l = _live;
     _live = null;
     _liveKey = null;
@@ -1753,18 +1828,19 @@ class CompanionSyncManager extends ChangeNotifier {
     }
   }
 
-  void _onLiveFrame(Map<String, Object?> f) {
+  /// A frame from the Mac over [from]. Answers go back over the link the
+  /// question came on while it is up (during a move the Mac still waits
+  /// there), else over the current one.
+  void _onLiveFrame(Map<String, Object?> f, [LiveLink? from]) {
+    void reply(Map<String, Object?> frame) =>
+        (from != null && from.up ? from : _live)?.send(frame);
     switch (f['t']) {
       case 'call':
         touch();
         final mac = _macName('');
-        rpc.handleCall(
-          f,
-          (frame) => _live?.send(frame),
-          device: mac.isEmpty ? null : mac,
-        );
+        rpc.handleCall(f, reply, device: mac.isEmpty ? null : mac);
       case 'cancel':
-        rpc.handleCancel(f, (frame) => _live?.send(frame));
+        rpc.handleCancel(f, reply);
       case 'poke':
         touch();
         _poke('${f['what']}');
@@ -1790,19 +1866,19 @@ class CompanionSyncManager extends ChangeNotifier {
         touch();
         final q = _queueShare;
         if (q == null) {
-          _live?.send({
+          reply({
             't': 'ack',
             'id': f['id'],
             'ok': false,
             'error': 'The player is not ready',
           });
         } else {
-          unawaited(q.handle(f).then((a) => _live?.send(a)));
+          unawaited(q.handle(f).then(reply));
         }
       case 'cmd':
         touch();
         final share = _nowShare;
-        _live?.send(
+        reply(
           share != null
               ? share.handle(f)
               : {
@@ -2095,11 +2171,13 @@ class CompanionSyncManager extends ChangeNotifier {
       _autoFailures.remove(transferId);
       _waitingIds = _waitingIds.difference({transferId});
       _unackedIds.add(transferId);
-      unawaited(_flushAcks());
+      // The ack goes out before a closed app lets the link go.
+      unawaited(_flushAcks().whenComplete(_transfersChanged));
     } else {
       // Offered again on the next poll (asking, once auto-accept gave up).
       _autoFailures[transferId] = (_autoFailures[transferId] ?? 0) + 1;
       _promptedTransferIds.remove(transferId);
+      _transfersChanged();
     }
     notifyListeners();
   }

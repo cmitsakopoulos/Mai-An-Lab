@@ -513,6 +513,57 @@ void main() {
     );
 
     test(
+      'moving to another path: the new link comes up before the old one '
+      'goes, so the Mac never sees the phone leave',
+      () async {
+        final token = await CompanionClient(
+          '127.0.0.1',
+          port: port,
+          deviceName: 'Pixel 8',
+        ).pair('4821');
+        final host = _Host()
+          ..prefs['companion_sync_enabled'] = true
+          ..prefs['companion_paired_token'] = token;
+        final m = host.manager = CompanionSyncManager(
+          host,
+          listenerFactory: (f) => FakeListener(f, []),
+          deviceName: () async => 'Pixel 8',
+          usbPort: port,
+          liveBackoff: _fast,
+        );
+        await m.start();
+        await _until(() => m.isLive, reason: 'no live link:\n$out');
+        final first = m.liveLink!;
+        // Another way to the same Mac (as the cable, Wi-Fi or the relay
+        // would be): the session moves.
+        var sampling = true, downs = 0;
+        final watch = () async {
+          while (sampling) {
+            final live = (await _state(uiPort))['live'] as Map;
+            if (live['up'] != true) downs++;
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+        }();
+        await m.handleDiscoveredServer({
+          'ip': 'localhost',
+          'port': port,
+        }, wait: true);
+        expect(m.client!.host, 'localhost');
+        await _until(() => !first.running && m.isLive);
+        expect(identical(m.liveLink, first), isFalse);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        sampling = false;
+        await watch;
+        expect(downs, 0, reason: 'the Mac saw no live link');
+        expect(out.toString(), isNot(contains('Live link down')));
+        await m.stop();
+        m.dispose();
+      },
+      skip: canRun ? false : 'needs ../mai_an_mac',
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    test(
       '6c: an artist rename on the phone reaches the Mac in under a second; '
       'a Mac that was down catches up; a wipe resyncs',
       () async {

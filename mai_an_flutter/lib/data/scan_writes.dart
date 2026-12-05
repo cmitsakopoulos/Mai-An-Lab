@@ -218,6 +218,11 @@ void Function(Database) deleteTracksByPathsJob(List<String> paths) => (db) {
 void Function(Database) deleteSongOfPathJob(String path) =>
     (db) => _transaction(db, () => catalogueSongDeleted(db, path));
 
+/// Delete from library (4.5) for a song this phone has no file of (a grey
+/// row): the song with uid [uid], on every device.
+void Function(Database) deleteSongByUidJob(String uid) =>
+    (db) => _transaction(db, () => catalogueSongUidDeleted(db, uid));
+
 /// `prune_orphans`: albums and artists nothing is left in.
 void pruneOrphansJob(Database db) =>
     _transaction(db, () => catalogueOf(db).entities.prune());

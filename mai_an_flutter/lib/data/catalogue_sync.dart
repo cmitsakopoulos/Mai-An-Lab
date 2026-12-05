@@ -242,6 +242,15 @@ void catalogueSongDeleted(Database db, String path) =>
       if (f != null) cat.removeSong(f.songId, forget: true);
     });
 
+/// Delete from library (4.5) for a song this phone has no file of: by its
+/// uid. Other devices pass over their files of it from then on (D6).
+void catalogueSongUidDeleted(Database db, String uid) =>
+    _guard('delete song', () {
+      final cat = catalogueOf(db);
+      final id = cat.songIdByUid(uid);
+      if (id != null) cat.removeSong(id, forget: true);
+    });
+
 /// The app wrote these tags into the files itself (the metadata editor):
 /// an edit of each song, and those files are current with it.
 void catalogueEdited(Database db, List<TrackMetadataPatch> patches) =>

@@ -245,6 +245,63 @@ void main() {
     );
   });
 
+  testWidgets('a grey song can be deleted from the library', (tester) async {
+    tester.view.physicalSize = const Size(360 * 3, 760 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    final lib = LibraryController(() async => repo);
+    final browse = BrowseController(lib, views: const [LibraryView.tracks]);
+    final player = ValueNotifier<PlayerController?>(null);
+    await tester.runAsync(lib.load);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: LibraryScreen(
+          controller: lib,
+          browse: browse,
+          player: player,
+          haptics: Haptics(const HapticsConfig(enabled: false)),
+        ),
+      ),
+    );
+    await tester.pump();
+    Future<void> settle() async {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.text('On the Mac'));
+    await settle();
+    await tester.tap(find.text('Delete from library'));
+    await settle();
+    expect(find.text('Delete from library?'), findsOneWidget);
+    expect(find.textContaining('Files of it on other devices'), findsOneWidget);
+    await tester.tap(find.text('Delete'));
+    for (
+      var i = 0;
+      i < 20 && find.text('On the Mac').evaluate().isNotEmpty;
+      i++
+    ) {
+      await settle();
+    }
+    expect(find.text('On the Mac'), findsNothing);
+    expect(find.text('Deleted from your library.'), findsOneWidget);
+    expect(find.text('3 tracks'), findsOneWidget);
+    final left = await tester.runAsync(
+      () => repo.debugSelect("SELECT 1 FROM songs WHERE uid = 'u-flac'"),
+    );
+    expect(left, isEmpty);
+
+    browse.dispose();
+    lib.dispose();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+  });
+
   test('the scope starts as it was left, and each change is told', () async {
     final told = <LibraryScope>[];
     final lib = LibraryController(
