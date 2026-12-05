@@ -14,6 +14,18 @@ void main() {
     b.close();
   });
 
+  test('attaching again leaves the schema and the log as they are', () {
+    a.addSong('/m/one.flac', {'title': 'One', 'artist': 'Ann'});
+    int cookie() =>
+        a.db.select('PRAGMA schema_version').first['schema_version'] as int;
+    final before = cookie();
+    final logged = a.db.select('SELECT COUNT(*) n FROM sync_log').first['n'];
+    // A second connection (a scan in its own isolate) attaches as well.
+    SyncEngine.attach(Catalogue(a.db), deviceUid: a.uid);
+    expect(cookie(), before, reason: 'no trigger was made again');
+    expect(a.db.select('SELECT COUNT(*) n FROM sync_log').first['n'], logged);
+  });
+
   test('a song, its file and a play on one device arrive on the other', () {
     final id = a.addSong('/m/one.flac', {'title': 'One', 'artist': 'Ann'});
     a.cat.recordPlay(id, at: 1700000000.5, event: 'completed', seconds: 190);

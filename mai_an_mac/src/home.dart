@@ -20,7 +20,9 @@ import 'store.dart';
 ///   updates/          the phone app build on offer (current.apk + .json)
 ///   cache/            AAC transcodes, scratch audio
 class MaiAnHome {
-  MaiAnHome(String root) : root = Directory(root) {
+  MaiAnHome(String root, {String? deviceName})
+    : root = Directory(root),
+      _deviceName = deviceName {
     for (final d in [this.root, backups, outbox, cache, tmp]) {
       d.createSync(recursive: true);
     }
@@ -49,20 +51,62 @@ class MaiAnHome {
     snapshots: Directory('${root.path}/db_snapshots'),
   );
 
-  /// `catalogue.db`, opened on first use. Its own file: its `plays` table
-  /// is song-keyed, unlike companion.db's.
+  /// `catalogue.db`, opened on first use, with sync attached: it is **the
+  /// library** (4.5), holding every device's songs, plays and playlists.
+  ///
+  /// The first time it is opened by 4.5 both databases are copied into
+  /// `db_snapshots/` first (a bad migration can be undone by hand), the plays
+  /// the old link copied from the phone are forgotten (the phone sends them
+  /// again under its own name), and the log of what this Mac holds is begun.
   late final Catalogue catalogue = () {
-    final db = sqlite3.open('${root.path}/catalogue.db');
+    final path = '${root.path}/catalogue.db';
+    final existed = File(path).existsSync();
+    final db = sqlite3.open(path);
     try {
       db.execute('PRAGMA journal_mode = WAL');
       db.execute('PRAGMA synchronous = NORMAL');
       db.execute('PRAGMA busy_timeout = 5000');
-      return Catalogue(db);
+      // Sync has begun here once it has a device name for this catalogue.
+      final has = db.select(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+        "AND name = 'sync_state'",
+      );
+      final first =
+          has.isEmpty ||
+          db.select("SELECT 1 FROM sync_state WHERE k = 'device'").isEmpty;
+      if (first && existed) _snapshotBefore45(db);
+      final cat = Catalogue(db);
+      if (first) cat.dropCopiedPlays();
+      SyncEngine.attach(cat, deviceName: deviceName, deviceKind: 'mac');
+      return cat;
     } catch (_) {
       db.close();
       rethrow;
     }
   }();
+
+  /// This Mac's name, as the other devices show it.
+  String get deviceName => _deviceName ?? Platform.localHostname;
+  final String? _deviceName;
+
+  /// The sync engine of [catalogue].
+  SyncEngine get sync => catalogue.sync! as SyncEngine;
+
+  void _snapshotBefore45(Database db) {
+    final dir = Directory('${root.path}/db_snapshots')
+      ..createSync(recursive: true);
+    // Its own folder: the store prunes the files beside it to the newest
+    // five, and this copy is the way back from 4.5.
+    final own = Directory('${dir.path}/catalogue')..createSync();
+    final t = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final ts =
+        '${t.year}${two(t.month)}${two(t.day)}_${two(t.hour)}${two(t.minute)}'
+        '${two(t.second)}';
+    final f = File('${own.path}/catalogue_before_4.5_$ts.db');
+    if (!f.existsSync()) db.execute('VACUUM INTO ?', [f.path]);
+    store.snapshotTo(dir, 'before_4.5');
+  }
 
   Directory get backups => Directory('${root.path}/state_backups');
   Directory get outbox => Directory('${root.path}/outbox');

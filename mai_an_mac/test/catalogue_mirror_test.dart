@@ -80,20 +80,19 @@ void main() {
     expect(f['codec'], 'FLAC');
     expect(f['bitrate'], 900);
     expect(f['origin'], 'mirror');
-    final p = q('SELECT * FROM plays').single;
-    expect(p['source'], 'jarvis');
-    expect(p['device'], 'pixel');
+    // Its plays are not copied (4.5): it sends them itself, by sync.
+    expect(q('SELECT * FROM plays'), isEmpty);
     // The old tables are as before.
     expect(lib.catalogue.keys, ['/m/a.flac', '/m/b.flac']);
 
-    // A second snapshot replaces it: b and its song gone, plays not doubled.
+    // A second snapshot replaces it: b and its song gone.
     final again = snapshot()
       ..['tracks'] = [track('/m/a.flac', 'sa')]
       ..['songs'] = [song('sa', 'Cvalda')];
     lib.ingest(again, device: 'Pixel 9');
     expect(q('SELECT uid FROM songs').map((r) => r['uid']), ['sa']);
     expect(q('SELECT * FROM files'), hasLength(1));
-    expect(q('SELECT * FROM plays'), hasLength(1));
+    expect(q('SELECT * FROM plays'), isEmpty);
   });
 
   test('a delta edits, moves and drops songs, and adds plays', () {
@@ -133,10 +132,7 @@ void main() {
       '/m/a.flac',
       '/m/c.flac',
     ]);
-    expect(q('SELECT source FROM plays ORDER BY at').map((r) => r['source']), [
-      'jarvis',
-      'autoplay',
-    ]);
+    expect(q('SELECT * FROM plays'), isEmpty);
   });
 
   test('a delta from a phone the mirror lacks asks for a snapshot', () {
@@ -165,8 +161,8 @@ void main() {
   });
 
   test('a broken mirror never fails the link', () {
-    // The catalogue's plays table is gone: every mirror write fails.
-    home.catalogue.db.execute('DROP TABLE plays');
+    // The catalogue's files table is gone: every mirror write fails.
+    home.catalogue.db.execute('DROP TABLE files');
     lib.ingest(snapshot(), device: 'Pixel 9');
     expect(lib.catalogue, hasLength(2));
     expect(lib.loc, '');

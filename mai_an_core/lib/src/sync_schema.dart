@@ -225,14 +225,24 @@ String _fileKey(String r, [String? path]) =>
 String _ownFile(String r) =>
     '(SELECT device FROM locations WHERE id = $r.location_id) = $_dev';
 
-/// (Re)creates the capture triggers. Idempotent.
+/// Creates the capture triggers (or makes them as they should be).
+/// Idempotent, and a no-op for those already right.
 void installSyncTriggers(Database db) {
   // [when] is the event, ' WHEN ' and the condition.
   void trigger(String name, String when, String on, String body) {
     final i = when.indexOf(' WHEN ');
     final event = when.substring(0, i), cond = when.substring(i + 6);
+    final sql = 'CREATE TRIGGER $name $event ON $on WHEN $cond BEGIN $body END';
+    // The same trigger already there is left alone: every connection that
+    // attaches comes through here, and a rewritten schema makes the others
+    // prepare their statements again.
+    final have = db.select(
+      "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+      [name],
+    );
+    if (have.isNotEmpty && have.first['sql'] == sql) return;
     db.execute('DROP TRIGGER IF EXISTS $name');
-    db.execute('CREATE TRIGGER $name $event ON $on WHEN $cond BEGIN $body END');
+    db.execute(sql);
   }
 
   // Songs.

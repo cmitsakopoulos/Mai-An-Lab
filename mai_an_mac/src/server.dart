@@ -1,3 +1,5 @@
+import 'package:mai_an_core/catalogue.dart'
+    show EngineStore, SyncResponder, kSyncProtocol;
 import 'song_page.dart';
 import 'library_where.dart';
 import 'dart:async';
@@ -1056,6 +1058,12 @@ class CompanionServer {
           return await _report(req);
         case 'POST /api/v1/phone/health':
           return await _health(req);
+        case 'POST /api/v1/sync/hello':
+          return await _sync(req, 'hello');
+        case 'POST /api/v1/sync/pull':
+          return await _sync(req, 'pull');
+        case 'POST /api/v1/sync/accept':
+          return await _sync(req, 'accept');
         case 'POST /api/v1/library/snapshot':
           return await _librarySnapshot(req);
         case 'POST /api/v1/library/delta':
@@ -1244,6 +1252,10 @@ class CompanionServer {
           'seq': library.seq,
         },
       if (ok) 'health_every': 300,
+      // Link protocol 3: this Mac keeps the library and syncs it with the
+      // phone (POST /api/v1/sync/hello, pull, accept).
+      if (ok)
+        'sync': {'protocol': kSyncProtocol, 'device': home.sync.deviceUid},
       'lan': ?lan,
       // Companion v3: the phone may open the live link (GET /api/v1/live).
       if (ok) 'live': LiveLink.version,
@@ -2049,6 +2061,39 @@ class CompanionServer {
     health.record(body, who);
     _changed();
     await _json(req, {'status': 'ok'});
+  }
+
+  /// Link protocol 3: the phone syncs its catalogue with this one (core's
+  /// `sync_link.dart`): `hello`, `pull` (what the phone lacks) and `accept`
+  /// (what this Mac lacks), each one page.
+  Future<void> _sync(HttpRequest req, String op) async {
+    if (!await _requireAuth(req)) return;
+    final who = _deviceOf(req);
+    final remote = _from(req);
+    final body = await _readBigJson(req);
+    if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
+    _seen(who, remote, req);
+    final Map<String, Object?> out;
+    try {
+      out = await _syncAnswer.handle(op, body);
+    } on FormatException catch (e) {
+      return _json(req, {'error': e.message}, 400);
+    } on TypeError {
+      return _json(req, {'error': 'Not a sync request'}, 400);
+    }
+    if (op == 'accept' && (body['rows'] as List? ?? const []).isNotEmpty) {
+      _syncAccepted();
+    }
+    await _json(req, {'status': 'ok', ...out});
+  }
+
+  late final _syncAnswer = SyncResponder(
+    EngineStore(home.sync, name: deviceName, kind: 'mac'),
+  );
+
+  /// The phone's changes were applied to the catalogue.
+  void _syncAccepted() {
+    _changed();
   }
 
   Future<void> _librarySnapshot(HttpRequest req) async {

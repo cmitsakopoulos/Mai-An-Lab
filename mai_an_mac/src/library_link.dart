@@ -392,23 +392,9 @@ class LibraryLink {
       }
       if (full) {
         cat.pruneMirror(at, paths: paths, uids: uids);
-        cat.clearPlaysOf(l);
       }
-      for (final r in list(up['plays'])) {
-        if (r is! Map || r['u'] is! String) continue;
-        final t = r['at'], e = r['e'];
-        if (t is! num || e is! String) continue;
-        final song = cat.songIdByUid(r['u'] as String);
-        if (song == null) continue;
-        cat.recordPlay(
-          song,
-          at: t.toDouble(),
-          event: e,
-          seconds: (r['s'] as num?)?.toDouble(),
-          source: r['src'] is String ? r['src'] as String : null,
-          device: l,
-        );
-      }
+      // The phone's plays are not copied here any more (4.5): it sends them
+      // itself, under its own name, with the rest of what it has heard.
       cat.db.execute('COMMIT');
     } catch (e) {
       try {

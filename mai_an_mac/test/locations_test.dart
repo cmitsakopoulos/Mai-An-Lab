@@ -151,7 +151,11 @@ void main() {
 
     // The listener says it's the same song: the phone's song keeps it.
     locs.decide(reviews.single['id'] as int, same: true);
-    final isobel = q("SELECT * FROM songs WHERE uid = 's2'").single;
+    // One song now (the smaller of the two uids names it), with both files.
+    final isobel = q(
+      'SELECT s.* FROM songs s JOIN files f ON f.song_id = s.id '
+      "WHERE f.path = 'Live/Isobel.flac'",
+    ).single;
     expect(isobel['album'], 'Post'); // the phone's truth, not filled in
     expect(
       q('SELECT * FROM files WHERE song_id = ${isobel['id']}'),
