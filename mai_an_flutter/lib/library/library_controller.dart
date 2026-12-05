@@ -471,12 +471,9 @@ class LibraryController extends ChangeNotifier
     );
   }
 
-  /// main.py `_delete_track`, after the player has let go of [path]: the
-  /// file, then its rows (playlist entries, track, emptied album and
-  /// artist), then every view reloads. Returns the snackbar text.
-  Future<String> deleteTrack(String path) async {
-    final repo = _repo;
-    if (repo == null || !repo.writable) return 'The library is read-only.';
+  /// Deletes the file at [path]: null when it's gone (or was), else what to
+  /// tell the person.
+  Future<String?> _deleteFile(String path) async {
     try {
       final f = File(path);
       if (await f.exists()) {
@@ -485,6 +482,7 @@ class LibraryController extends ChangeNotifier
         // Gone from disk already: the rows still go.
         debugPrint('delete: file not found on disk: $path');
       }
+      return null;
     } on FileSystemException catch (e) {
       final code = e.osError?.errorCode;
       if (code == 1 || code == 13) {
@@ -494,6 +492,32 @@ class LibraryController extends ChangeNotifier
       }
       return 'Could not delete: ${e.osError?.message ?? e.message}';
     }
+  }
+
+  /// The other places the song of the file at [path] is held, by name; empty
+  /// when this phone has the only copy anywhere.
+  Future<List<String>> otherCopies(String path) async {
+    final repo = _repo;
+    if (repo == null) return const [];
+    try {
+      return await repo.otherCopies(path);
+    } catch (e) {
+      debugPrint('copies of $path failed: $e');
+      return const [];
+    }
+  }
+
+  /// What [removeFromDevice] says when it worked.
+  static const removedFromPhone = 'Removed from this phone.';
+
+  /// Remove from this device (4.5), after the player has let go of [path]:
+  /// the file goes and the song stays in the library, grey here when another
+  /// device has it. Returns the snackbar text.
+  Future<String> removeFromDevice(String path) async {
+    final repo = _repo;
+    if (repo == null || !repo.writable) return 'The library is read-only.';
+    final failed = await _deleteFile(path);
+    if (failed != null) return failed;
     try {
       await repo.deleteTracksByPaths([path]);
     } catch (e) {
@@ -501,7 +525,26 @@ class LibraryController extends ChangeNotifier
           '${e is DbWorkerException ? e.message : e}';
     }
     await reload();
-    return 'Track deleted permanently.';
+    return removedFromPhone;
+  }
+
+  /// Delete from library (4.5), after the player has let go of [path]: the
+  /// file goes, and the song with its plays and playlist entries on every
+  /// linked device. Other devices' files are never touched. Returns the
+  /// snackbar text.
+  Future<String> deleteFromLibrary(String path) async {
+    final repo = _repo;
+    if (repo == null || !repo.writable) return 'The library is read-only.';
+    final failed = await _deleteFile(path);
+    if (failed != null) return failed;
+    try {
+      await repo.deleteSongOfPath(path);
+    } catch (e) {
+      return 'File deleted but database update failed: '
+          '${e is DbWorkerException ? e.message : e}';
+    }
+    await reload();
+    return 'Deleted from your library.';
   }
 
   /// `load_library` after a change on disk: the rows again, then the

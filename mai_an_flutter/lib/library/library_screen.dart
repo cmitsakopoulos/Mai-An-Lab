@@ -631,7 +631,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 widget.haptics.trigger('swipe_queue');
               },
         addToPlaylist: writable ? () => _addToPlaylist([t]) : null,
-        delete: writable && t.path.isNotEmpty ? () => _deleteTrack(t) : null,
+        removeFromDevice: writable && t.path.isNotEmpty
+            ? () => _removeTrack(t)
+            : null,
+        deleteFromLibrary: writable && t.path.isNotEmpty
+            ? () => _deleteTrack(t)
+            : null,
       ),
       redownload: widget.onRedownloadTrack == null
           ? null
@@ -678,16 +683,46 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (t.path.isNotEmpty) t.path,
   ], onDone: fromSelection ? selection.exit : null);
 
-  /// main.py `confirm_delete_track` + `_delete_track`.
-  Future<void> _deleteTrack(Track t) async {
+  /// Remove from this device: the file goes, the song stays. On the last
+  /// copy anywhere it says so first.
+  Future<void> _removeTrack(Track t) async {
+    final elsewhere = await controller.otherCopies(t.path);
+    if (!mounted) return;
     final ok = await confirmDelete(
       context,
-      title: 'Delete Track?',
-      message: "Permanently delete '${t.title}' from your device?",
+      title: 'Remove from this device?',
+      message: elsewhere.isEmpty
+          ? "This phone has the only copy of '${t.title}' anywhere. The song "
+                'stays in your library with no file, and you can’t play it '
+                'until a file comes back.'
+          : "The file of '${t.title}' is deleted from this phone to free "
+                'space. The song stays in your library; you can download it '
+                'again from ${elsewhere.join(' or ')}.',
+      confirmLabel: 'Remove',
     );
-    if (!ok) return;
+    if (!ok || !mounted) return;
     widget.player.value?.removePath(t.path);
-    _snack(await controller.deleteTrack(t.path));
+    _snack(await controller.removeFromDevice(t.path));
+  }
+
+  /// Delete from library: the song goes on every linked device, the file on
+  /// this phone with it.
+  Future<void> _deleteTrack(Track t) async {
+    final elsewhere = await controller.otherCopies(t.path);
+    if (!mounted) return;
+    final ok = await confirmDelete(
+      context,
+      title: 'Delete from library?',
+      message:
+          "'${t.title}' is deleted from your library on every device you "
+          'have linked, with its play history and its place in playlists. '
+          'The file on this phone is deleted too.'
+          '${elsewhere.isEmpty ? '' : '\n\nThe files on ${elsewhere.join(' and ')} '
+                    'are not touched.'}',
+    );
+    if (!ok || !mounted) return;
+    widget.player.value?.removePath(t.path);
+    _snack(await controller.deleteFromLibrary(t.path));
   }
 }
 

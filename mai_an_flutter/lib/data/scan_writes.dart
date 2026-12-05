@@ -201,6 +201,11 @@ void Function(Database) deleteTracksByPathsJob(List<String> paths) => (db) {
   _transaction(db, () => catalogueRemoved(db, paths));
 };
 
+/// Delete from library (4.5): the song of the file at [path], on every
+/// device. The file itself is the caller's to delete.
+void Function(Database) deleteSongOfPathJob(String path) =>
+    (db) => _transaction(db, () => catalogueSongDeleted(db, path));
+
 /// `prune_orphans`: albums and artists nothing is left in.
 void pruneOrphansJob(Database db) =>
     _transaction(db, () => catalogueOf(db).entities.prune());

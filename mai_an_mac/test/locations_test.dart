@@ -314,4 +314,80 @@ void main() {
       reason: 'turning them down changed nothing',
     );
   });
+
+  Future<int> scanned() async {
+    final id = locs.add(music);
+    while (locs.scanning(id)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    return id;
+  }
+
+  int songs() =>
+      home.catalogue.db.select('SELECT COUNT(*) AS n FROM songs').first['n']!
+          as int;
+
+  test('Remove from this Mac deletes the file and keeps the song', () async {
+    await file('Post/04 Hyperballad.flac');
+    await file('Post/05 Isobel.m4a', title: 'Isobel');
+    await scanned();
+    final cat = home.catalogue;
+    final hb =
+        cat.db
+                .select("SELECT id FROM songs WHERE title = 'Hyperballad'")
+                .first['id']!
+            as int;
+    expect(locs.filesOf(hb).single.path, '$music/Post/04 Hyperballad.flac');
+
+    final r = locs.removeFiles([hb]);
+    expect(r.files, 1);
+    expect(r.failed, isEmpty);
+    expect(File('$music/Post/04 Hyperballad.flac').existsSync(), isFalse);
+    expect(File('$music/Post/05 Isobel.m4a').existsSync(), isTrue);
+    expect(songs(), 2, reason: 'the song stays in the library');
+    expect(locs.filesOf(hb), isEmpty);
+  });
+
+  test('Delete from library takes the song, its file, and tells every '
+      'device', () async {
+    await file('Post/04 Hyperballad.flac');
+    await file('Post/05 Isobel.m4a', title: 'Isobel');
+    await scanned();
+    final cat = home.catalogue;
+    final hb =
+        cat.db
+                .select("SELECT id FROM songs WHERE title = 'Hyperballad'")
+                .first['id']!
+            as int;
+
+    final r = locs.deleteSongs([hb]);
+    expect(r.songs, 1);
+    expect(r.files, 1);
+    expect(File('$music/Post/04 Hyperballad.flac').existsSync(), isFalse);
+    expect(songs(), 1);
+    expect(
+      cat.db
+          .select(
+            "SELECT COUNT(*) AS n FROM sync_log WHERE entity = 'song' "
+            "AND field = '!'",
+          )
+          .first['n'],
+      1,
+    );
+  });
+
+  test('a file that can\'t be deleted keeps its song', () async {
+    await file('Post/04 Hyperballad.flac');
+    await scanned();
+    final cat = home.catalogue;
+    final hb = cat.db.select('SELECT id FROM songs').first['id']! as int;
+    // Where the folder isn't there (a drive that isn't plugged in), the
+    // file can't be said to be gone.
+    Directory(music).renameSync('${tmp.path}/Music-away');
+    final r = locs.deleteSongs([hb]);
+    expect(r.songs, 0);
+    expect(r.failed.single, contains('Hyperballad'));
+    expect(songs(), 1);
+    expect(locs.filesOf(hb), hasLength(1), reason: 'its row stays');
+  });
 }

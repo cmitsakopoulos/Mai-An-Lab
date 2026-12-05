@@ -169,7 +169,8 @@ void main() {
       'Add to Queue',
       'Start Radio',
       'Add to Playlist',
-      'Delete Track',
+      'Remove from this device',
+      'Delete from library',
     ]) {
       expect(find.text(item), findsOneWidget, reason: item);
     }
@@ -233,15 +234,17 @@ void main() {
     await tester.tap(find.byTooltip('Back'));
     await settle();
 
-    // Delete Track removes the file and the row.
+    // Remove from this device deletes the file and keeps the song, and on
+    // the last copy anywhere says so first.
     await tester.tap(find.byTooltip('Tracks'));
     await settle();
     await tester.longPress(find.text('Second'));
     await settle();
-    await tester.tap(find.text('Delete Track'));
+    await tester.tap(find.text('Remove from this device'));
     await settle();
-    expect(find.text('Delete Track?'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    expect(find.text('Remove from this device?'), findsOneWidget);
+    expect(find.textContaining('only copy'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
     await settle();
     await settle(); // the delete, then the two reads of the library
     expect(second.existsSync(), isFalse);
@@ -249,7 +252,21 @@ void main() {
     // grey row that says so.
     expect(find.text('Second'), findsOneWidget);
     expect(find.textContaining('Nowhere'), findsOneWidget);
-    expect(find.text('Track deleted permanently.'), findsOneWidget);
+    expect(find.text(LibraryController.removedFromPhone), findsOneWidget);
+
+    // Delete from library takes the song away, on every device.
+    await tester.longPress(find.text('First'));
+    await settle();
+    await tester.tap(find.text('Delete from library'));
+    await settle();
+    expect(find.text('Delete from library?'), findsOneWidget);
+    expect(find.textContaining('every device'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await settle();
+    await settle();
+    expect(first.existsSync(), isFalse);
+    expect(find.text('First'), findsNothing);
+    expect(find.text('Deleted from your library.'), findsOneWidget);
 
     browse.dispose();
     lib.dispose();

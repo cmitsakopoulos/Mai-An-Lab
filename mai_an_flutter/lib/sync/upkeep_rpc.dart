@@ -322,7 +322,9 @@ class RemoteUpkeepService {
     };
   }
 
-  /// Permanently delete selected tracks (files + DB rows) via [LibraryController.deleteTrack].
+  /// Delete the selected tracks' files from the phone (the songs stay in the
+  /// library, grey here when another device has them), via
+  /// [LibraryController.removeFromDevice].
   Future<Map<String, Object?>> deleteTracks(Map<String, Object?> params) async {
     if (!library.canWrite) {
       throw const RpcException(
@@ -339,8 +341,8 @@ class RemoteUpkeepService {
     final errors = <Map<String, Object?>>[];
     for (final raw in rawPaths.take(200)) {
       if (raw is! String || !known.contains(raw)) continue;
-      final msg = await library.deleteTrack(raw);
-      if (msg.contains('deleted permanently')) {
+      final msg = await library.removeFromDevice(raw);
+      if (msg == LibraryController.removedFromPhone) {
         deleted.add(raw);
       } else {
         errors.add({'path': raw, 'error': msg});

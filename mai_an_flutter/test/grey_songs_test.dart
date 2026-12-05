@@ -143,4 +143,50 @@ void main() {
     expect(mine.every((t) => t.onPhone), isTrue);
     expect(mine, hasLength(2));
   });
+
+  test('the copies elsewhere of a phone file, and Delete from library', () async {
+    await repo.debugExecute([
+      (
+        "INSERT INTO devices (uid, name, kind, created) VALUES "
+            "('mac1', 'Studio Mac', 'mac', 1)",
+        const [],
+      ),
+      (
+        'INSERT INTO locations (uid, kind, name, root, online, device) '
+            "VALUES ('l-music', 'folder', 'Music', '/Users/x/Music', 1, 'mac1')",
+        const [],
+      ),
+    ]);
+    // The only copy anywhere: nothing elsewhere.
+    expect(await repo.otherCopies('/m/here.flac'), isEmpty);
+    expect(await repo.otherCopies('/m/unknown.flac'), isEmpty);
+
+    // The Mac has it too.
+    await repo.debugExecute([
+      (
+        'INSERT INTO files (song_id, location_id, path, codec, size, duration, '
+            "origin, added) SELECT f.song_id, l.id, 'Here.flac', 'FLAC', 9, 200, "
+            "'mirror', 2000 FROM files f, locations l "
+            "WHERE f.path = '/m/here.flac' AND l.uid = 'l-music'",
+        const [],
+      ),
+    ]);
+    expect(await repo.otherCopies('/m/here.flac'), ['Music']);
+
+    // Delete from library: the song, its files and its plays go, and every
+    // device is told.
+    await repo.deleteSongOfPath('/m/here.flac');
+    Future<Object?> count(String sql) async =>
+        (await repo.debugSelect(sql)).first.first;
+    expect(await count('SELECT COUNT(*) FROM songs'), 0);
+    expect(await count('SELECT COUNT(*) FROM files'), 0);
+    expect(
+      await count(
+        "SELECT COUNT(*) FROM sync_log WHERE entity = 'song' AND field = '!'",
+      ),
+      1,
+    );
+    // A path nothing knows does nothing.
+    await repo.deleteSongOfPath('/m/unknown.flac');
+  });
 }

@@ -230,6 +230,17 @@ void catalogueRemoved(Database db, List<String> paths) => _guard('remove', () {
   }
 });
 
+/// The song whose file is at [path] is deleted from the library (4.5):
+/// every device drops it, with its plays and its places in playlists. A
+/// path the catalogue doesn't know does nothing. Files on disk are never
+/// touched.
+void catalogueSongDeleted(Database db, String path) =>
+    _guard('delete song', () {
+      final cat = catalogueOf(db);
+      final f = cat.fileAt(phoneLocation(db), path);
+      if (f != null) cat.removeSong(f.songId);
+    });
+
 /// The app wrote these tags into the files itself (the metadata editor):
 /// an edit of each song, and those files are current with it.
 void catalogueEdited(Database db, List<TrackMetadataPatch> patches) =>

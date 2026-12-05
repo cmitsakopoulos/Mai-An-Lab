@@ -58,6 +58,16 @@ engine, which ship together under one version. The format follows
   `MaiAn` folder in Music). That folder is part of the library, so the file
   is scanned and joins the song it already was, whatever its tags say. It is
   kept exactly as the phone sent it.
+- **4.5: Remove from this device, and Delete from library.** A song's menu
+  on the phone now has two actions instead of one. **Remove from this
+  device** deletes the file to free space and the song stays in your library
+  (grey here, with where it is); on the last copy anywhere it says so first.
+  **Delete from library** removes the song on every linked device, with its
+  plays and its place in playlists, and deletes the file on this phone;
+  files on other devices are never touched. The Mac's Library has the same
+  two (**Remove from this Mac…**, **Delete from library…**), with the same
+  confirmations. Clear Library Index and Wipe DB now say they reach your
+  other devices too, because the library is shared.
 
 ## [4.3.0] - 2026-12-05
 

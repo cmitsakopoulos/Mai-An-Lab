@@ -4,7 +4,7 @@ import {coverArt} from '/js/covers.js';
 import {app} from '/js/state.js';
 import {
   $, get, el, icon, compact, agoMs, dur, mmss, day, nTracks, fill, empty, btn, go,
-  openPicker, openMenu, more, popper, getMenuOpen, toast,
+  openPicker, openMenu, more, popper, getMenuOpen, toast, post,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
@@ -368,7 +368,7 @@ async function deleteTracksFromPhone(paths) {
     vars: {count: String(paths.length)},
     fallback: {
       title: 'Delete ' + nTracks(paths.length) + ' from phone?',
-      message: 'Permanently deletes the selected audio file(s) from the phone and removes them from the library.',
+      message: 'Permanently deletes the selected audio file(s) from the phone. The songs stay in your library, greyed out on the phone.',
       confirm: 'Delete',
       cancel: 'Cancel',
       danger: true,
@@ -385,6 +385,63 @@ async function deleteTracksFromPhone(paths) {
   } catch (e) {
     toast(e.message || 'Could not delete tracks', {tone: 'bad'});
   }
+}
+
+/// Refreshes the page after songs went.
+function libraryChanged() {
+  LB.sel.clear();
+  LB.key = '';
+  if (app.S) renderLibrary(app.S);
+}
+
+/// Whether the phone holds a file of the song in [row].
+const phoneHas = row => (row.w || []).some(c => c.k === 'phone');
+
+/// Remove from this Mac (4.5): the audio files this Mac holds are deleted
+/// and the songs stay in the library. Songs no other device has a file of
+/// are named first. The phone's own version of this is Remove from this
+/// device.
+async function removeFromMac(paths, what) {
+  const rows = paths.map(p => LB.rows.find(x => x.p === p)).filter(r => r && macHas(r));
+  if (!rows.length) { toast('This Mac has no file of ' + what, {tone: 'bad'}); return; }
+  const only = rows.filter(r => !phoneHas(r)).length;
+  const lastCopy = only === 1
+    ? 'This Mac has the only copy of ' + (rows.length === 1 ? 'it' : 'one of them') + ' anywhere: that song stays in your library with no file, and you can’t play it until a file comes back.'
+    : 'This Mac has the only copy of ' + only + ' of them anywhere: they stay in your library with no file, and you can’t play them until a file comes back.';
+  const ok = await confirmAction('library.remove_here', {
+    fallback: {
+      title: 'Remove ' + what + ' from this Mac?',
+      message: 'The audio file(s) are deleted from this Mac to free space. The songs stay in your library' + (only ? '.\n\n' + lastCopy : '; you can download them again from the phone.'),
+      confirm: 'Remove',
+      cancel: 'Cancel',
+      danger: true,
+    },
+  });
+  if (!ok) return;
+  const r = await post('/api/library/remove_here', {paths});
+  if (!r._ok) return;
+  toast('Removed ' + (r.files === 1 ? '1 file' : r.files + ' files') + ' from this Mac' + (r.failed.length ? ' — ' + r.failed[0] : ''), {tone: r.failed.length ? 'bad' : 'ok'});
+  libraryChanged();
+}
+
+/// Delete from library (4.5): the songs go on every linked device, and the
+/// files this Mac holds of them are deleted. Other devices keep their files.
+async function deleteFromLibrary(paths, what) {
+  const here = paths.map(p => LB.rows.find(x => x.p === p)).filter(r => r && macHas(r)).length;
+  const ok = await confirmAction('library.delete_songs', {
+    fallback: {
+      title: 'Delete ' + what + ' from your library?',
+      message: 'The songs are deleted from your library on every device you have linked, with their play history and their place in playlists.' + (here ? ' The files on this Mac are deleted too.' : '') + '\n\nFiles on other devices are not touched.',
+      confirm: 'Delete',
+      cancel: 'Cancel',
+      danger: true,
+    },
+  });
+  if (!ok) return;
+  const r = await post('/api/library/delete_songs', {paths});
+  if (!r._ok) return;
+  toast('Deleted ' + nTracks(r.songs) + ' from your library' + (r.failed.length ? ' — ' + r.failed[0] : ''), {tone: r.failed.length ? 'bad' : 'ok'});
+  libraryChanged();
 }
 
 export function libPlayFrom(i) {
@@ -420,7 +477,9 @@ function rowMenu(b, i) {
     !many && t.al ? {label: 'The album ' + t.al, icon: 'disc', run: () => setFilter('album', t.al)} : null,
     !many && t.g ? {label: 'Genre: ' + t.g.split(/[,;/]/)[0].trim(), icon: 'spark', run: () => setFilter('genre', t.g.split(/[,;/]/)[0].trim())} : null,
     '-',
-    off ? null : {label: many ? 'Delete ' + nTracks(onPhone.length) + ' from phone…' : 'Delete from phone…', icon: 'trash', danger: true, disabled: !rpcCan(app.S, 'library.delete_tracks'), run: () => deleteTracksFromPhone(onPhone)},
+    paths.some(p => macHas(LB.rows.find(x => x.p === p) || {})) ? {label: 'Remove from this Mac…', icon: 'trash', title: 'Delete the file from this Mac; the song stays in your library', run: () => removeFromMac(paths, what)} : null,
+    off ? null : {label: many ? 'Delete ' + nTracks(onPhone.length) + ' from phone…' : 'Delete from phone…', icon: 'trash', danger: true, disabled: !rpcCan(app.S, 'library.delete_tracks'), title: 'Delete the file from the phone; the song stays in your library', run: () => deleteTracksFromPhone(onPhone)},
+    {label: 'Delete from library…', icon: 'trash', danger: true, title: 'Remove the song on every linked device', run: () => deleteFromLibrary(paths, what)},
   ];
 }
 

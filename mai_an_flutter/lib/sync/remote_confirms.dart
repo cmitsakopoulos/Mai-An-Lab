@@ -100,7 +100,7 @@ const Map<String, Map<String, Object?>> kRemoteConfirms = {
   'library.delete_tracks': {
     'title': 'Delete {count} track(s) from phone?',
     'message':
-        'Permanently deletes the selected audio file(s) from the phone and removes them from the library.',
+        'Permanently deletes the selected audio file(s) from the phone. The songs stay in your library, greyed out on the phone.',
     'confirm': 'Delete',
     'cancel': 'Cancel',
     'danger': true,
@@ -109,7 +109,7 @@ const Map<String, Map<String, Object?>> kRemoteConfirms = {
   'maintenance.library_index': {
     'title': 'Clear Library Index?',
     'message':
-        'This will clear all indexed music, playlists, and metadata from the local database, leaving configuration, history, and play counts intact.\n\nYour actual music files will NOT be touched.',
+        'This will clear the index of the music files on this phone and delete every playlist, leaving configuration, history, and play counts intact.\n\nYour library is shared, so the playlists are deleted on every linked device too. The songs stay, and a scan finds the files again. Your actual music files will NOT be touched.',
     'confirm': 'Clear Index',
     'cancel': 'Cancel',
     'danger': true,
@@ -125,7 +125,7 @@ const Map<String, Map<String, Object?>> kRemoteConfirms = {
   'maintenance.wipe_db': {
     'title': 'Wipe Library Database?',
     'message':
-        'This will clear the search index and all metadata from the database. \n\nIMPORTANT: Your local music files will NOT be touched or deleted.',
+        'This will clear the search index and all metadata from the database. Your library is shared, so every song, playlist and play is deleted on every linked device too.\n\nIMPORTANT: Your music files will NOT be touched or deleted, on any device.',
     'confirm': 'Wipe Database',
     'cancel': 'Cancel',
     'danger': true,

@@ -628,6 +628,29 @@ class UiServer {
         } on FormatException catch (e) {
           return _bad(req, e.message);
         }
+      case '/api/library/remove_here':
+      case '/api/library/delete_songs':
+        // Remove from this Mac (the files go, the songs stay) and Delete
+        // from library (the songs go on every device): the Library rows
+        // are named by their paths.
+        final b = await _body(req);
+        final ids = <int>{
+          for (final p in (b['paths'] as List? ?? const []))
+            if (server.where.songIdOfRow('$p') case final int id) id,
+        };
+        if (ids.isEmpty) return _bad(req, 'Pick at least one song');
+        if (req.uri.path == '/api/library/remove_here') {
+          final r = server.locations.removeFiles(ids);
+          server.changed();
+          return _ok(req, {'files': r.files, 'failed': r.failed});
+        }
+        final r = server.locations.deleteSongs(ids);
+        server.changed();
+        return _ok(req, {
+          'songs': r.songs,
+          'files': r.files,
+          'failed': r.failed,
+        });
       // ── now playing (v3): remote control of the phone ──
       case '/api/now/cmd':
         final b = await _body(req);

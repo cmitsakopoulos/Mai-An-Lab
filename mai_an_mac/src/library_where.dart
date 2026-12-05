@@ -136,6 +136,14 @@ class LibraryWhere {
     return _macOnly;
   }
 
+  /// The song a Library row stands for: `song:<id>` (a song only this Mac
+  /// holds), or the phone's path of it; null when none.
+  int? songIdOfRow(String p) {
+    if (p.startsWith('song:')) return int.tryParse(p.substring(5));
+    _refresh();
+    return _songOfPath[p];
+  }
+
   /// The Library row for `song:<id>` path [p] (a song only this Mac
   /// holds), or null.
   Map<String, Object?>? rowFor(String p) {

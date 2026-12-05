@@ -16,12 +16,14 @@ typedef TrackMenuActions = ({
   VoidCallback? addToQueue,
   VoidCallback? startRadio,
   VoidCallback? addToPlaylist,
-  VoidCallback? delete,
+  VoidCallback? removeFromDevice,
+  VoidCallback? deleteFromLibrary,
 });
 
 /// library.py `_open_track_context_menu`: the track card, then Select…,
 /// Play Next, Add to Queue, Start Radio, Add to Playlist, Redownload
-/// (Different Quality), Send to the Mac and Delete Track. Each action runs
+/// (Different Quality), Send to the Mac, Remove from this device and Delete
+/// from library. Each action runs
 /// after the sheet has closed.
 Future<void> showTrackMenu(
   BuildContext context,
@@ -105,9 +107,17 @@ Future<void> showTrackMenu(
                   iconColor: context.success,
                 ),
               item(
+                Icons.phonelink_erase_rounded,
+                'Remove from this device',
+                a.removeFromDevice,
+                subtitle: 'Frees space. The song stays in your library',
+                iconColor: Tokens.dim,
+              ),
+              item(
                 Icons.delete_outline_rounded,
-                'Delete Track',
-                a.delete,
+                'Delete from library',
+                a.deleteFromLibrary,
+                subtitle: 'Removes the song on every device',
                 iconColor: context.status(const Color(0xFFFF4444)),
                 titleColor: context.status(const Color(0xFFFF4444)),
               ),

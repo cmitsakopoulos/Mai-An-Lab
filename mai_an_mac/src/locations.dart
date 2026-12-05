@@ -244,6 +244,85 @@ class MacLocations {
     scanSoon(at.id);
   }
 
+  /// This Mac's own files of song [songId], with where each is on disk:
+  /// the ones in its folders and drives (the phone's and other devices' are
+  /// theirs to delete).
+  List<({int fileId, String path, String where})> filesOf(int songId) => [
+    for (final r in _cat.db.select(
+      'SELECT f.id, f.path, l.root, l.name FROM files f '
+      'JOIN locations l ON l.id = f.location_id '
+      "WHERE f.song_id = ? AND l.kind <> 'phone' AND l.root IS NOT NULL",
+      [songId],
+    ))
+      (
+        fileId: r['id'] as int,
+        path:
+            '${(r['root'] as String).replaceFirst(RegExp(r'/$'), '')}'
+            '/${r['path']}',
+        where: r['name'] as String,
+      ),
+  ];
+
+  /// Remove from this Mac (4.5): the files this Mac holds of [songIds] are
+  /// deleted from disk and their rows dropped; the songs stay in the
+  /// library. A file that can't be deleted (a drive that isn't plugged in,
+  /// no permission) stays, and is said in `failed`.
+  ({int files, List<String> failed}) removeFiles(Iterable<int> songIds) {
+    var n = 0;
+    final failed = <String>[];
+    for (final id in songIds) {
+      for (final f in filesOf(id)) {
+        final why = _deleteFile(f.path);
+        if (why != null) {
+          failed.add('${f.path.split('/').last}: $why');
+          continue;
+        }
+        _cat.removeFile(f.fileId);
+        n++;
+      }
+    }
+    _bump();
+    return (files: n, failed: failed);
+  }
+
+  /// Delete from library (4.5): the files this Mac holds of [songIds] are
+  /// deleted from disk, then each song goes on every device (a song with a
+  /// file that couldn't be deleted stays). Other devices' files are never
+  /// touched.
+  ({int songs, int files, List<String> failed}) deleteSongs(
+    Iterable<int> songIds,
+  ) {
+    var songs = 0, files = 0;
+    final failed = <String>[];
+    for (final id in songIds) {
+      final r = removeFiles([id]);
+      files += r.files;
+      failed.addAll(r.failed);
+      if (r.failed.isNotEmpty) continue;
+      _cat.removeSong(id);
+      songs++;
+    }
+    _bump();
+    return (songs: songs, files: files, failed: failed);
+  }
+
+  /// Deletes the file at [path]; null when it's gone (or was), else why not.
+  static String? _deleteFile(String path) {
+    try {
+      final f = File(path);
+      if (f.existsSync()) {
+        f.deleteSync();
+      } else if (!Directory(f.parent.path).existsSync()) {
+        // A folder that isn't there (a drive not plugged in) says nothing
+        // about the file: leave the row.
+        return 'its folder is not there';
+      }
+      return null;
+    } on FileSystemException catch (e) {
+      return e.osError?.message ?? e.message;
+    }
+  }
+
   /// Scans location [id] in a moment; one running already runs once more
   /// when it ends.
   void scanSoon(int id, {Duration after = const Duration(seconds: 1)}) {

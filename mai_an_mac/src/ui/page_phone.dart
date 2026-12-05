@@ -243,9 +243,9 @@ function drawCare() {
 }
 
 const CARE_FALLBACK = {
-  library_index: {title: 'Clear Library Index?', message: 'This will clear all indexed music, playlists, and metadata from the local database, leaving configuration, history, and play counts intact.\n\nYour actual music files will NOT be touched.', confirm: 'Clear Index', cancel: 'Cancel', danger: true},
+  library_index: {title: 'Clear Library Index?', message: 'This will clear the index of the music files on this phone and delete every playlist, leaving configuration, history, and play counts intact.\n\nYour library is shared, so the playlists are deleted on every linked device too. The songs stay, and a scan finds the files again. Your actual music files will NOT be touched.', confirm: 'Clear Index', cancel: 'Cancel', danger: true},
   dsp_features: {title: 'Clear DSP Features?', message: 'This will purge all extracted acoustic DSP features and PCA space definitions, forcing a full recalculation/re-scan on your next sweep.\n\nYour library index will remain intact.', confirm: 'Clear DSP', cancel: 'Cancel', danger: true},
-  wipe_db: {title: 'Wipe Library Database?', message: 'This will clear the search index and all metadata from the database. \n\nIMPORTANT: Your local music files will NOT be touched or deleted.', confirm: 'Wipe Database', cancel: 'Cancel', danger: true},
+  wipe_db: {title: 'Wipe Library Database?', message: 'This will clear the search index and all metadata from the database. Your library is shared, so every song, playlist and play is deleted on every linked device too.\n\nIMPORTANT: Your music files will NOT be touched or deleted, on any device.', confirm: 'Wipe Database', cancel: 'Cancel', danger: true},
 };
 
 async function runCareJob(kind) {

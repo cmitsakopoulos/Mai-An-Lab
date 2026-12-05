@@ -205,6 +205,15 @@ class LibraryRepository {
   Future<Map<String, String>> artistAliases() => _db.run(artistAliasesJob);
   Future<void> deleteTracksByPaths(List<String> paths) =>
       _write(deleteTracksByPathsJob(paths));
+
+  /// Delete from library: the song of the file at [path], on every device.
+  Future<void> deleteSongOfPath(String path) =>
+      _write(deleteSongOfPathJob(path));
+
+  /// The other places the song of the phone's file at [path] is held.
+  Future<List<String>> otherCopies(String path) =>
+      _db.run(otherCopiesJob(path));
+
   Future<void> insertTracksBatch(
     List<ScannedTrack> tracks,
     Map<String, String> aliases,

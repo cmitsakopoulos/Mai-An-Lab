@@ -1,6 +1,7 @@
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
+import 'catalogue_sync.dart' show phoneLocation;
 import 'library_repository.dart';
 
 /// Every song this phone has no file of (4.5), as grey rows of the Library:
@@ -104,3 +105,27 @@ Track greyTrackFromRow(Row r) {
 
 String _or(String? v, String fallback) =>
     (v == null || v.isEmpty) ? fallback : v;
+
+/// The other places the song of the file at [path] is held (4.5): the name
+/// of each location but this phone's that has a file of it, connected or
+/// not. Empty when this phone has the only copy anywhere.
+DbJob<List<String>> otherCopiesJob(String path) => (db) {
+  final has = db.select(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'songs'",
+  );
+  if (has.isEmpty) return const [];
+  final me = phoneLocation(db);
+  return [
+    for (final r in db.select(
+      '''
+      SELECT DISTINCT l.name FROM files g
+      JOIN files f ON f.song_id = g.song_id AND f.location_id <> g.location_id
+      JOIN locations l ON l.id = f.location_id
+      WHERE g.location_id = ? AND g.path = ?
+      ORDER BY l.name
+      ''',
+      [me, path],
+    ))
+      r['name'] as String,
+  ];
+};
