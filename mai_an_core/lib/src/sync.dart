@@ -327,6 +327,7 @@ class SyncEngine implements SyncHooks {
     final arrived = <String>{
       ...?dirty['location'],
       ...?dirty['playlist'],
+      ...?dirty['file'],
       for (final u in songs) ...merges.of(u),
     };
     final again = <(String, String)>{};
@@ -354,10 +355,35 @@ class SyncEngine implements SyncHooks {
     for (final c in comps) {
       _features(merges.of(c).first, merges);
     }
-    for (final e in ['file', 'play', 'entry', 'features']) {
+    // A merge took the song rows some proposals and reviews hung on (the
+    // rows went with them): they are made again on the row that stays.
+    final merged = <String>{
+      for (final c in comps)
+        if (merges.of(c).length > 1) ...merges.of(c),
+    };
+    final onMerged = <(String, String)>{
+      if (merged.isNotEmpty)
+        for (final r in db.select(
+          "SELECT entity, key FROM sync_log WHERE entity IN ('proposal', 'review') "
+          "AND field = '' AND json_extract(value, '\$.song') IN "
+          '(${List.filled(merged.length, '?').join(',')})',
+          merged.toList(),
+        ))
+          (r['entity'] as String, r['key'] as String),
+    };
+    for (final e in [
+      'file',
+      'play',
+      'entry',
+      'features',
+      'proposal',
+      'review',
+    ]) {
       for (final k in {
         ...?dirty[e],
         for (final (en, k) in again)
+          if (en == e) k,
+        for (final (en, k) in onMerged)
           if (en == e) k,
       }) {
         _readable(() => _dependent(e, k, merges));
@@ -613,7 +639,7 @@ class SyncEngine implements SyncHooks {
       db.execute('UPDATE songs SET uid = ? WHERE id = ?', [target, row]);
     }
     for (final r in localRows) {
-      if (r.id != row) cat.moveSongInto(row!, r.id);
+      if (r.id != row) cat.moveSongInto(row!, r.id, close: false);
     }
     // Each field: the newest of the song's creation and edits, over all the
     // songs that are one.
@@ -715,6 +741,10 @@ class SyncEngine implements SyncHooks {
         _entry(key, merges);
       case 'features':
         _features(key, merges);
+      case 'proposal':
+        _proposal(key, merges);
+      case 'review':
+        _review(key, merges);
     }
   }
 
@@ -849,6 +879,155 @@ class SyncEngine implements SyncHooks {
     );
   }
 
+  /// The local row of the file [key] (`location uid|path`), if this device
+  /// has it.
+  int? _fileId(String key) {
+    final cut = key.indexOf('|');
+    final r = db.select(
+      'SELECT f.id FROM files f JOIN locations l ON l.id = f.location_id '
+      'WHERE l.uid = ? AND f.path = ?',
+      [key.substring(0, cut), key.substring(cut + 1)],
+    );
+    return r.isEmpty ? null : r.first['id'] as int;
+  }
+
+  /// Whether file [key] is gone for good: removed after it was made, or
+  /// the song it belongs to was deleted. Such a file never arrives.
+  bool _fileDead(String key, _Merges merges) {
+    final c = _cells('file', key);
+    final create = c[''], gone = c['!'];
+    if (gone != null &&
+        (create == null || gone.clock.compareTo(create.clock) >= 0)) {
+      return true;
+    }
+    if (create == null) return false;
+    var song = (create.value as Map)['song'] as String?;
+    final edited = c['song'];
+    if (edited != null && edited.clock.compareTo(create.clock) > 0) {
+      song = edited.value as String?;
+    }
+    return song != null && _localSong(song, merges).dead;
+  }
+
+  /// A proposal, as the log says. It is made on every device that has its
+  /// song, and stays open until its state says otherwise (a closed one that
+  /// was never here is not made). The file it came from is linked if this
+  /// device has it; a device that wrote the file and hears the proposal was
+  /// turned down writes the file again from its song.
+  void _proposal(String uid, _Merges merges) {
+    final c = _cells('proposal', uid);
+    final create = c[''];
+    if (create == null) return;
+    final v = create.value as Map;
+    final state = (c['state']?.value as String?) ?? 'open';
+    final have = db.select('SELECT id, state FROM proposals WHERE uid = ?', [
+      uid,
+    ]);
+    if (state != 'open' && have.isEmpty) return;
+    final songUid = v['song'] as String;
+    final s = _localSong(songUid, merges);
+    if (s.dead) {
+      if (have.isNotEmpty) {
+        db.execute('DELETE FROM proposals WHERE id = ?', [have.first['id']]);
+      }
+      return;
+    }
+    if (s.id == null) {
+      _wait('proposal', uid, songUid);
+      return;
+    }
+    final fileKey = v['file'] as String?;
+    int? fileId;
+    if (fileKey != null) {
+      fileId = _fileId(fileKey);
+      if (fileId == null && !_fileDead(fileKey, merges)) {
+        _wait('proposal', uid, fileKey);
+      }
+    }
+    if (have.isEmpty) {
+      db.execute(
+        'INSERT INTO proposals (uid, song_id, file_id, at, source, field, value, state) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          uid,
+          s.id,
+          fileId,
+          v['at'],
+          v['source'],
+          v['field'],
+          v['value'],
+          state,
+        ],
+      );
+      return;
+    }
+    db.execute(
+      'UPDATE proposals SET song_id = ?, file_id = ?, state = ? WHERE id = ?',
+      [s.id, fileId, state, have.first['id']],
+    );
+    if (state == 'rejected' &&
+        have.first['state'] != 'rejected' &&
+        fileId != null &&
+        db.select(
+          'SELECT 1 FROM files f JOIN locations l ON l.id = f.location_id '
+          'WHERE f.id = ? AND l.device = ?',
+          [fileId, deviceUid],
+        ).isNotEmpty) {
+      db.execute('UPDATE files SET written_rev = 0 WHERE id = ?', [fileId]);
+    }
+  }
+
+  /// A match to look at (this file may be that song), as the log says. It
+  /// needs both its song and its file here; it is gone with either.
+  void _review(String uid, _Merges merges) {
+    final c = _cells('review', uid);
+    final create = c[''];
+    if (create == null) return;
+    final v = create.value as Map;
+    final state = (c['state']?.value as String?) ?? 'open';
+    final have = db.select('SELECT id FROM match_review WHERE uid = ?', [uid]);
+    void drop() {
+      if (have.isNotEmpty) {
+        db.execute('DELETE FROM match_review WHERE id = ?', [have.first['id']]);
+      }
+    }
+
+    if (state != 'open') {
+      if (have.isNotEmpty) {
+        db.execute('UPDATE match_review SET state = ? WHERE id = ?', [
+          state,
+          have.first['id'],
+        ]);
+      }
+      return;
+    }
+    final songUid = v['song'] as String, fileKey = v['file'] as String?;
+    if (fileKey == null || _fileDead(fileKey, merges)) return drop();
+    final s = _localSong(songUid, merges);
+    if (s.dead) return drop();
+    if (s.id == null) {
+      _wait('review', uid, songUid);
+      return;
+    }
+    final fileId = _fileId(fileKey);
+    if (fileId == null) {
+      _wait('review', uid, fileKey);
+      return;
+    }
+    if (have.isEmpty) {
+      db.execute(
+        'INSERT INTO match_review (uid, file_id, song_id, at, reason) '
+        'VALUES (?, ?, ?, ?, ?)',
+        [uid, fileId, s.id, v['at'], v['reason']],
+      );
+    } else {
+      db.execute(
+        'UPDATE match_review SET file_id = ?, song_id = ? WHERE id = ?',
+        [fileId, s.id, have.first['id']],
+      );
+    }
+  }
+
   void _file(String key, _Merges merges) {
     final cut = key.indexOf('|');
     final locUid = key.substring(0, cut), path = key.substring(cut + 1);
@@ -906,6 +1085,13 @@ class SyncEngine implements SyncHooks {
       ),
       added: (base['added'] as num?)?.toDouble(),
     );
+    // Proposals and reviews that waited for this file.
+    for (final r in db.select(
+      'SELECT entity, key FROM sync_pending WHERE ref = ?',
+      [key],
+    ).toList()) {
+      _dependent(r['entity'] as String, r['key'] as String, merges);
+    }
   }
 
   void _play(String key, _Merges merges) {
@@ -1113,6 +1299,23 @@ class SyncEngine implements SyncHooks {
           }),
           stamp(r['analysed'] as num?),
         ]);
+      }
+      for (final (entity, table, extra) in [
+        ('proposal', 'proposals', ['source', 'field', 'value']),
+        ('review', 'match_review', ['reason']),
+      ]) {
+        for (final r in db.select(
+          'SELECT x.*, s.uid AS suid, (SELECT l.uid || \'|\' || f.path FROM files f '
+          'JOIN locations l ON l.id = f.location_id WHERE f.id = x.file_id) AS fkey '
+          "FROM $table x JOIN songs s ON s.id = x.song_id WHERE x.state = 'open'",
+        )) {
+          put(entity, r['uid'] as String, {
+            'song': r['suid'],
+            'file': r['fkey'],
+            'at': r['at'],
+            for (final f in extra) f: r[f],
+          }, stamp(r['at'] as num?));
+        }
       }
       for (final r in db.select(
         'SELECT p.*, s.uid AS suid FROM plays p JOIN songs s ON s.id = p.song_id',

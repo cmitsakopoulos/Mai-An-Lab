@@ -36,6 +36,10 @@ import 'package:sqlite3/sqlite3.dart';
 ///   made from the songs on every device. `alias` (folded alias): another
 ///   name for an artist, `'!'` when undone. `artwork` (hash): a cover's
 ///   thumbnail and size. `device` (uid): a device's name, written by itself.
+/// - `proposal` and `review` (uid): To review. Only open ones are logged:
+///   `''` is what it says (JSON), then `state` when it closes. Nothing closes
+///   one except a change of its state, so devices that saw different things
+///   end with the same open ones.
 const kSyncDefaultLimit = 500;
 
 void createSyncTables(Database db) {
@@ -499,6 +503,44 @@ void installSyncTriggers(Database db) {
         '${[for (final (i, f) in deviceSyncFields.indexed) syncLogSql(i, 'device', 'new.uid', f, 'json_quote(new.$f)', where: 'old.$f IS NOT new.$f')].join(' ')} '
         '${_bump(deviceSyncFields.length)}',
   );
+
+  // To review: a proposal (a field of a song a file or a tool says otherwise
+  // about) and a match to look at (a file that may be a song it isn't yet).
+  // Closed ones are history and not logged when made; a change of state is
+  // logged for one that was.
+  String fileOf(String r) =>
+      "(SELECT ${_fileKey('f')} FROM files f WHERE f.id = $r.file_id)";
+  const songOf = '(SELECT uid FROM songs WHERE id = new.song_id)';
+  trigger(
+    'sx_proposal_ai',
+    "AFTER INSERT WHEN $_idle AND new.state = 'open'",
+    'proposals',
+    '$syncTickSql '
+        "${syncLogSql(0, 'proposal', 'new.uid', '', "json_object('song', $songOf, 'file', ${fileOf('new')}, 'at', new.at, 'source', new.source, 'field', new.field, 'value', new.value)")} "
+        '${_bump(1)}',
+  );
+  trigger(
+    'sx_review_ai',
+    "AFTER INSERT WHEN $_idle AND new.state = 'open'",
+    'match_review',
+    '$syncTickSql '
+        "${syncLogSql(0, 'review', 'new.uid', '', "json_object('song', $songOf, 'file', ${fileOf('new')}, 'at', new.at, 'reason', new.reason)")} "
+        '${_bump(1)}',
+  );
+  for (final (entity, table) in [
+    ('proposal', 'proposals'),
+    ('review', 'match_review'),
+  ]) {
+    trigger(
+      'sx_${entity}_au',
+      'AFTER UPDATE OF state WHEN $_idle AND old.state IS NOT new.state AND '
+          "EXISTS (SELECT 1 FROM sync_log WHERE entity = '$entity' AND key = new.uid AND field = '')",
+      table,
+      '$syncTickSql '
+          "${syncLogSql(0, entity, 'new.uid', 'state', 'json_quote(new.state)')} "
+          '${_bump(1)}',
+    );
+  }
 
   // Plays: added, never changed.
   trigger(

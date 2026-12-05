@@ -565,4 +565,176 @@ void main() {
       expect((dump(a)['aliases'] as Map).length, 1);
     });
   });
+
+  group('to review', () {
+    List<Map<String, Object?>> open(Dev d) => d.cat.openProposals();
+
+    /// A song on [d] and a copy of it tagged otherwise: a proposal from the
+    /// copy's file.
+    int withProposal(Dev d, {String genre = 'Jazz'}) {
+      final id = d.addSong('/m/1.flac', {
+        'title': 'T',
+        'artist': 'Ann',
+        'genre': 'Rock',
+      });
+      d.addSong('/m/copy.flac', {
+        'title': 'T',
+        'artist': 'Ann',
+        'genre': genre,
+      });
+      expect(open(d).single['field'], 'genre');
+      return id;
+    }
+
+    test('a proposal arrives, and deciding it there decides it everywhere', () {
+      final id = withProposal(a);
+      settle([a, b]);
+      expect(open(b).single['value'], 'Jazz');
+      b.cat.acceptProposal(open(b).single['id'] as int);
+      settle([a, b]);
+      expect(open(a), isEmpty);
+      expect(a.cat.song(id)!['genre'], 'Jazz');
+      expect(dump(a), dump(b));
+    });
+
+    test('turned down elsewhere, the file that said it is written again', () {
+      withProposal(a);
+      settle([a, b]);
+      a.db.execute(
+        "UPDATE files SET written_rev = 5 WHERE path = '/m/copy.flac'",
+      );
+      b.cat.rejectProposal(open(b).single['id'] as int);
+      settle([a, b]);
+      expect(open(a), isEmpty);
+      final w = a.db.select(
+        "SELECT written_rev FROM files WHERE path = '/m/copy.flac'",
+      );
+      expect(w.single['written_rev'], 0);
+    });
+
+    test('a proposal waits for its song, then links the file it came from', () {
+      withProposal(a);
+      final (first, later) = split(a, (r) => r.entity == 'proposal');
+      b.engine.apply(first);
+      expect(b.db.select('SELECT 1 FROM proposals'), isEmpty);
+      expect(b.db.select('SELECT 1 FROM sync_pending'), isNotEmpty);
+      b.engine.apply(later);
+      expect(open(b).single['value'], 'Jazz');
+      expect(open(b).single['file_id'], isNotNull);
+      expect(b.db.select('SELECT 1 FROM sync_pending'), isEmpty);
+    });
+
+    test('one closed before another device met it is not open there', () {
+      final id = a.addSong('/m/1.flac', {'title': 'T', 'artist': 'Ann'});
+      a.cat.suggest(id, {'genre': 'Jazz'}, source: 'mcp:x');
+      a.cat.acceptProposal(open(a).single['id'] as int);
+      settle([a, b]);
+      expect(open(b), isEmpty);
+      expect(b.cat.song(b.songId(a.uidOf(id))!)!['genre'], 'Jazz');
+    });
+
+    test(
+      'an edit made without seeing a proposal leaves it; one made after closes it',
+      () {
+        final id = a.addSong('/m/1.flac', {'title': 'T', 'artist': 'Ann'});
+        settle([a, b]);
+        final uid = a.uidOf(id);
+        b.cat.suggest(b.songId(uid)!, {'genre': 'Jazz'}, source: 'mcp:x');
+        a.cat.editSong(id, {'genre': 'Folk'}, author: 'phone');
+        settle([a, b]);
+        expect(open(a).length, 1);
+        expect(open(b).length, 1);
+        expect(dump(a), dump(b));
+        a.cat.editSong(id, {'genre': 'Rock'}, author: 'phone');
+        settle([a, b]);
+        expect(open(a), isEmpty);
+        expect(open(b), isEmpty);
+        expect(dump(a), dump(b));
+      },
+    );
+
+    test(
+      'merging closes the proposals of the song that goes, not one made apart',
+      () {
+        final x = a.addSong('/m/x.flac', {'title': 'X', 'artist': 'Ann'});
+        final y = a.addSong('/m/y.flac', {'title': 'Y', 'artist': 'Ann'});
+        a.cat.suggest(y, {'genre': 'Jazz'}, source: 'mcp:a');
+        settle([a, b]);
+        expect(open(b).length, 1);
+        b.cat.suggest(b.songId(a.uidOf(y))!, {'year': '2001'}, source: 'mcp:b');
+        a.cat.mergeSongs(x, y, author: 'phone');
+        settle([a, b]);
+        expect(dump(a), dump(b));
+        expect((dump(b)['songs'] as Map).length, 1);
+        expect([for (final p in open(a)) p['field']], ['year']);
+        expect([for (final p in open(b)) p['field']], ['year']);
+        expect(
+          b.cat.song(open(b).single['song_id'] as int),
+          isNotNull,
+          reason: 'it hangs on the one song left',
+        );
+      },
+    );
+
+    group('matches', () {
+      int fileOf(Dev d, String path) =>
+          d.db.select('SELECT id FROM files WHERE path = ?', [path]).first['id']
+              as int;
+
+      void maybe(Dev d, int file, int song) => d.db.execute(
+        'INSERT INTO match_review (uid, file_id, song_id, at, reason) '
+        'VALUES (?, ?, ?, ?, ?)',
+        [d.cat.newUid(), file, song, 1700000000, 'maybe'],
+      );
+
+      test('one arrives, and closing it anywhere closes it everywhere', () {
+        final x = a.addSong('/m/x.flac', {'title': 'X', 'artist': 'Ann'});
+        a.addSong('/m/y.flac', {'title': 'Y', 'artist': 'Bob'});
+        maybe(a, fileOf(a, '/m/y.flac'), x);
+        settle([a, b]);
+        expect(b.cat.openReviews().length, 1);
+        expect(dump(a), dump(b));
+        b.cat.keepApart(b.cat.openReviews().single['id'] as int);
+        settle([a, b]);
+        expect(a.cat.openReviews(), isEmpty);
+        expect(dump(a), dump(b));
+      });
+
+      test('the file it is about going closes it', () {
+        final x = a.addSong('/m/x.flac', {'title': 'X', 'artist': 'Ann'});
+        a.addSong('/m/y.flac', {'title': 'Y', 'artist': 'Bob'});
+        maybe(a, fileOf(a, '/m/y.flac'), x);
+        settle([a, b]);
+        a.cat.removePath(a.loc, '/m/y.flac');
+        settle([a, b]);
+        expect(a.cat.openReviews(), isEmpty);
+        expect(b.cat.openReviews(), isEmpty);
+        expect(b.db.select('SELECT 1 FROM sync_pending'), isEmpty);
+      });
+
+      test('it waits for its file and for its song', () {
+        final x = a.addSong('/m/x.flac', {'title': 'X', 'artist': 'Ann'});
+        a.addSong('/m/y.flac', {'title': 'Y', 'artist': 'Bob'});
+        maybe(a, fileOf(a, '/m/y.flac'), x);
+        final (first, later) = split(a, (r) => r.entity == 'review');
+        b.engine.apply(first);
+        expect(b.cat.openReviews(), isEmpty);
+        b.engine.apply(later);
+        expect(b.cat.openReviews().length, 1);
+        expect(b.db.select('SELECT 1 FROM sync_pending'), isEmpty);
+      });
+    });
+
+    test('what was open before sync began is there for the others', () {
+      final d = DevLate();
+      addTearDown(d.close);
+      final late = Dev('late', seed: 4);
+      addTearDown(late.close);
+      pull(late, d.dev);
+      expect(open(late).single['value'], 'Pop');
+      expect(late.cat.openReviews().length, 1);
+      expect(dump(late)['proposals'], dump(d.dev)['proposals']);
+      expect(dump(late)['reviews'], dump(d.dev)['reviews']);
+    });
+  });
 }

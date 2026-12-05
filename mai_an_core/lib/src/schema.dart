@@ -404,6 +404,7 @@ void _rebuildOld(Database db) {
     '''
     CREATE TABLE proposals (
       id      INTEGER PRIMARY KEY AUTOINCREMENT,
+      uid     TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
       song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
       file_id INTEGER REFERENCES files(id) ON DELETE SET NULL,
       at      REAL NOT NULL,
@@ -430,6 +431,7 @@ void _rebuildOld(Database db) {
     '''
     CREATE TABLE match_review (
       id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      uid       TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
       file_id   INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
       song_id   INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
       at        REAL NOT NULL,

@@ -77,6 +77,28 @@ int pull(Dev to, Dev from, {int page = 7, bool twice = false}) {
   return n;
 }
 
+/// What [from] has to say, as two batches that arrive one after the other
+/// (as one device's, numbered again): the rows [first] picks, then the rest.
+/// For a test that wants something to come before what it depends on.
+(List<SyncRow>, List<SyncRow>) split(Dev from, bool Function(SyncRow r) first) {
+  final all = from.engine.pull({}, limit: 10000);
+  final sorted = [...all.where(first), ...all.where((r) => !first(r))];
+  final sent = [
+    for (final (i, r) in sorted.indexed)
+      SyncRow(
+        origin: 'dev-z',
+        seq: i + 1,
+        entity: r.entity,
+        key: r.key,
+        field: r.field,
+        value: r.value,
+        clock: r.clock,
+      ),
+  ];
+  final n = all.where(first).length;
+  return (sent.take(n).toList(), sent.skip(n).toList());
+}
+
 /// Everyone learns everything, until nothing more moves.
 void settle(List<Dev> devs, {int page = 7}) {
   for (var round = 0; round < 20; round++) {
@@ -191,6 +213,29 @@ Map<String, Object?> dump(Dev d) {
     for (final r in db.select('SELECT * FROM devices'))
       r['uid'] as String: {for (final f in deviceSyncFields) f: r[f]},
   };
+  // To review: the open ones (a closed one is a local record). Which file a
+  // proposal came from is a link only the device that has it can make.
+  final proposals = {
+    for (final r in db.select("SELECT * FROM proposals WHERE state = 'open'"))
+      r['uid'] as String: {
+        'song': songUid(r['song_id']),
+        for (final f in ['at', 'source', 'field', 'value']) f: r[f],
+      },
+  };
+  final reviews = {
+    for (final r in db.select(
+      "SELECT * FROM match_review WHERE state = 'open'",
+    ))
+      r['uid'] as String: {
+        'song': songUid(r['song_id']),
+        'file': db.select(
+          'SELECT l.uid || \'|\' || f.path AS k FROM files f '
+          'JOIN locations l ON l.id = f.location_id WHERE f.id = ?',
+          [r['file_id']],
+        ).first['k'],
+        for (final f in ['at', 'reason']) f: r[f],
+      },
+  };
   return {
     'songs': songs,
     'files': files,
@@ -205,6 +250,8 @@ Map<String, Object?> dump(Dev d) {
     'aliases': aliases,
     'artwork': artwork,
     'devices': devices,
+    'proposals': proposals,
+    'reviews': reviews,
   };
 }
 
@@ -225,6 +272,15 @@ class DevLate {
         .songId;
     cat.addFile(loc, '/old/2.flac', tags: {'title': 'Old two'});
     cat.recordPlay(s1, at: 1600000000, event: 'completed');
+    cat.suggest(s1, {'genre': 'Pop'}, source: 'mcp:old');
+    final f2 = db.select('SELECT id FROM files WHERE path = ?', [
+      '/old/2.flac',
+    ]);
+    db.execute(
+      'INSERT INTO match_review (uid, file_id, song_id, at, reason) '
+      'VALUES (?, ?, ?, ?, ?)',
+      [cat.newUid(), f2.first['id'], s1, 1600000001, 'maybe'],
+    );
     dev = Dev.wrap(db, cat, 'late-dev');
   }
   late final Database db;
@@ -262,7 +318,7 @@ class Chaos {
     _t += r.nextInt(400);
     d.setNow(_t + (devs.indexOf(d) - 1) * 150);
     final songs = _songs(d);
-    final roll = r.nextInt(114);
+    final roll = r.nextInt(128);
     if (roll < 14 || songs.isEmpty) {
       _addSong(d);
     } else if (roll < 30) {
@@ -312,8 +368,70 @@ class Chaos {
       _playlist(d, songs);
     } else if (roll < 100) {
       _sync();
-    } else {
+    } else if (roll < 114) {
       _extra(d, songs);
+    } else {
+      _review(d, songs);
+    }
+  }
+
+  static const _fields = ['title', 'genre', 'year', 'composer'];
+  static const _values = ['Alpha', 'Rock', '1999', 'Zed', 'Jazz'];
+
+  /// To review: tools suggest, files disagree, someone decides.
+  void _review(Dev d, List<Map<String, Object?>> songs) {
+    final db = d.db;
+    switch (r.nextInt(7)) {
+      case 0: // a tool suggests something for any song
+        d.cat.suggest(pick(songs)['id'] as int, {
+          pick(_fields): pick(_values),
+        }, source: 'mcp:chaos');
+      case 1: // a copy of a song here, with other tags: proposals from a file
+        final s = db.select(
+          'SELECT s.title, s.artist FROM songs s WHERE s.title IS NOT NULL '
+          'AND s.artist IS NOT NULL ORDER BY s.id',
+        );
+        if (s.isEmpty) return;
+        final x = pick(s.toList());
+        d.addSong('/${d.name}/copy-${_n++}.flac', {
+          'title': x['title'],
+          'artist': x['artist'],
+          'genre': pick(_genres),
+          'year': pick(['1999', '2001', null]),
+        });
+      case 2:
+        final p = d.cat.openProposals();
+        if (p.isNotEmpty) d.cat.acceptProposal(pick(p)['id'] as int);
+      case 3:
+        final p = d.cat.openProposals();
+        if (p.isNotEmpty) d.cat.rejectProposal(pick(p)['id'] as int);
+      case 4: // a file that may be another song
+        final f = db.select('SELECT id, song_id FROM files').toList();
+        if (f.isEmpty || songs.length < 2) return;
+        final file = pick(f);
+        final other = songs.where((x) => x['id'] != file['song_id']).toList();
+        if (other.isEmpty) return;
+        db.execute(
+          'INSERT INTO match_review (uid, file_id, song_id, at, reason) '
+          'VALUES (?, ?, ?, ?, ?)',
+          [d.cat.newUid(), file['id'], pick(other)['id'], _t / 1000, 'maybe'],
+        );
+      case 5:
+        final p = d.cat.openReviews();
+        if (p.isNotEmpty) d.cat.keepApart(pick(p)['id'] as int);
+      case 6: // the review says: one song
+        final p = d.cat.openReviews();
+        if (p.isEmpty) return;
+        final x = pick(p);
+        final fs = db.select('SELECT song_id FROM files WHERE id = ?', [
+          x['file_id'],
+        ]);
+        if (fs.isEmpty || fs.first['song_id'] == x['song_id']) return;
+        d.cat.mergeSongs(
+          x['song_id'] as int,
+          fs.first['song_id'] as int,
+          author: 'chaos',
+        );
     }
   }
 

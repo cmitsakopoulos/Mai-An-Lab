@@ -253,6 +253,10 @@ class Catalogue {
 
   static double now() => DateTime.now().millisecondsSinceEpoch / 1000;
 
+  // Proposals and reviews have a uid from schema 2 on (4.0 tables have none).
+  String get _uidCol => normalised ? 'uid, ' : '';
+  String get _uidArg => normalised ? '?, ' : '';
+
   String newUid() {
     final b = List<int>.generate(16, (_) => _rand.nextInt(256));
     return b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
@@ -568,12 +572,17 @@ class Catalogue {
       } finally {
         ins.close();
       }
-      // An open proposal the edit settles is no longer open.
-      db.execute(
-        "UPDATE proposals SET state = 'superseded' WHERE song_id = ? "
-        "AND state = 'open' AND field IN (${List.filled(diff.length, '?').join(', ')})",
-        [id, ...diff.keys],
-      );
+      // An open proposal the edit settles is no longer open. (An edit that
+      // came from another device leaves that to the proposal's own state,
+      // which the device that made the edit sent: devices that saw different
+      // things must still end with the same open proposals.)
+      if (!force) {
+        db.execute(
+          "UPDATE proposals SET state = 'superseded' WHERE song_id = ? "
+          "AND state = 'open' AND field IN (${List.filled(diff.length, '?').join(', ')})",
+          [id, ...diff.keys],
+        );
+      }
       if (diff.keys.any(_linkFields.contains)) _link(id);
       return next;
     });
@@ -735,8 +744,9 @@ class Catalogue {
         }
       } else if (m.maybe != null) {
         db.execute(
-          'INSERT INTO match_review (file_id, song_id, at, reason) VALUES (?, ?, ?, ?)',
-          [fileId, m.maybe, t, m.reason],
+          'INSERT INTO match_review (${_uidCol}file_id, song_id, at, reason) '
+          'VALUES ($_uidArg?, ?, ?, ?)',
+          [if (normalised) newUid(), fileId, m.maybe, t, m.reason],
         );
         outcome = 'review';
       }
@@ -961,9 +971,9 @@ class Catalogue {
       );
       if (open.isEmpty) {
         db.execute(
-          'INSERT INTO proposals (song_id, file_id, at, source, field, value) '
-          'VALUES (?, ?, ?, ?, ?, ?)',
-          [songId, fileId, t, source, f, '$v'],
+          'INSERT INTO proposals (${_uidCol}song_id, file_id, at, source, field, value) '
+          'VALUES ($_uidArg?, ?, ?, ?, ?, ?)',
+          [if (normalised) newUid(), songId, fileId, t, source, f, '$v'],
         );
       }
       n++;
@@ -1020,11 +1030,12 @@ class Catalogue {
       );
 
   void removeFile(int fileId) => _tx(() {
-    db.execute('DELETE FROM files WHERE id = ?', [fileId]);
+    // Closed first: deleting the file takes its reviews with it.
     db.execute(
       "UPDATE match_review SET state = 'gone' WHERE file_id = ? AND state = 'open'",
       [fileId],
     );
+    db.execute('DELETE FROM files WHERE id = ?', [fileId]);
   });
 
   List<Map<String, Object?>> files(int songId) => [
@@ -1076,9 +1087,9 @@ class Catalogue {
         );
         if (open.isNotEmpty) continue;
         db.execute(
-          'INSERT INTO proposals (song_id, file_id, at, source, field, value) '
-          'VALUES (?, NULL, ?, ?, ?, ?)',
-          [id, t, source, e.key, '$v'],
+          'INSERT INTO proposals (${_uidCol}song_id, file_id, at, source, field, value) '
+          'VALUES ($_uidArg?, NULL, ?, ?, ?, ?)',
+          [if (normalised) newUid(), id, t, source, e.key, '$v'],
         );
         n++;
       }
@@ -1172,11 +1183,15 @@ class Catalogue {
     );
   });
 
-  /// Song [drop] becomes song [keep]: its files, plays, playlist entries and
-  /// open proposals go to [keep], and the row goes. Fields are not touched.
-  void moveSongInto(int keep, int drop) => _tx(() => _moveInto(keep, drop));
+  /// Song [drop] becomes song [keep]: its files, plays and playlist entries
+  /// go to [keep], and the row goes. Fields are not touched. Its open
+  /// proposals and the reviews that merge settles are closed, unless the
+  /// merge came from another device ([close] false): that device sent what
+  /// it closed.
+  void moveSongInto(int keep, int drop, {bool close = true}) =>
+      _tx(() => _moveInto(keep, drop, close: close));
 
-  void _moveInto(int keep, int drop) {
+  void _moveInto(int keep, int drop, {bool close = true}) {
     db.execute(
       'UPDATE files SET song_id = ?, written_rev = 0 WHERE song_id = ?',
       [keep, drop],
@@ -1193,15 +1208,17 @@ class Catalogue {
       ]);
       db.execute('DELETE FROM song_features WHERE song_id = ?', [drop]);
     }
-    db.execute(
-      "UPDATE proposals SET state = 'superseded' WHERE song_id = ? AND state = 'open'",
-      [drop],
-    );
-    db.execute(
-      "UPDATE match_review SET state = 'merged' WHERE state = 'open' AND "
-      '((song_id = ? AND file_id IN (SELECT id FROM files WHERE song_id = ?)) OR song_id = ?)',
-      [keep, keep, drop],
-    );
+    if (close) {
+      db.execute(
+        "UPDATE proposals SET state = 'superseded' WHERE song_id = ? AND state = 'open'",
+        [drop],
+      );
+      db.execute(
+        "UPDATE match_review SET state = 'merged' WHERE state = 'open' AND "
+        '((song_id = ? AND file_id IN (SELECT id FROM files WHERE song_id = ?)) OR song_id = ?)',
+        [keep, keep, drop],
+      );
+    }
     final album = db.select('SELECT album_id FROM songs WHERE id = ?', [drop]);
     db.execute('DELETE FROM songs WHERE id = ?', [drop]);
     if (normalised) {
