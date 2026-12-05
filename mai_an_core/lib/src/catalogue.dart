@@ -1534,12 +1534,35 @@ class Catalogue {
   /// Song [id] is gone from the library, with its files' rows, plays,
   /// history, proposals and what it stood in (playlists, analysis). Files on
   /// disk are never touched. Artists and albums nothing is left in go too.
-  void removeSong(int id) => _tx(() {
+  ///
+  /// [forget] is *Delete from library*: this device's files of the song that
+  /// are still listed go on the ignored list (so a scan does not bring the
+  /// song back), and the deletion says so to the other devices, which do the
+  /// same with theirs. Without it (clearing the library) files are scanned in
+  /// again.
+  void removeSong(int id, {bool forget = false}) => _tx(() {
     for (final t in ['plays', 'song_revisions', 'proposals', 'match_review']) {
       db.execute('DELETE FROM $t WHERE song_id = ?', [id]);
     }
     final album = db.select('SELECT album_id FROM songs WHERE id = ?', [id]);
-    db.execute('DELETE FROM songs WHERE id = ?', [id]);
+    if (forget && normalised) {
+      db.execute(
+        'INSERT OR REPLACE INTO ignored_files '
+        '(location_id, path, size, mtime, song_uid, at) '
+        'SELECT f.location_id, f.path, f.size, COALESCE(f.mtime, f.added), s.uid, ? '
+        'FROM files f JOIN songs s ON s.id = f.song_id '
+        "WHERE f.song_id = ? AND f.origin IS NOT 'mirror'",
+        [now(), id],
+      );
+      _setForget(1);
+      try {
+        db.execute('DELETE FROM songs WHERE id = ?', [id]);
+      } finally {
+        _setForget(0);
+      }
+    } else {
+      db.execute('DELETE FROM songs WHERE id = ?', [id]);
+    }
     if (normalised) {
       if (album.isNotEmpty && album.first['album_id'] != null) {
         entities.refreshAlbum(album.first['album_id'] as int);
@@ -1547,6 +1570,57 @@ class Catalogue {
       entities.prune();
     }
   });
+
+  void _setForget(int v) => db.execute(
+    "INSERT OR REPLACE INTO sync_state (k, v) VALUES ('forget', ?)",
+    [v],
+  );
+
+  /// The files at [locationId] a scan passes over (their song was deleted
+  /// from the library), by path, with the size and time they had.
+  Map<String, ({int? size, double? mtime})> ignoredAt(int locationId) => {
+    if (normalised)
+      for (final r in db.select(
+        'SELECT path, size, mtime FROM ignored_files WHERE location_id = ?',
+        [locationId],
+      ))
+        r['path'] as String: (
+          size: r['size'] as int?,
+          mtime: (r['mtime'] as num?)?.toDouble(),
+        ),
+  };
+
+  /// [paths] at [locationId] are no longer passed over (the file changed or
+  /// left).
+  void unignore(int locationId, Iterable<String> paths) {
+    if (!normalised) return;
+    _tx(() {
+      for (final p in paths) {
+        db.execute(
+          'DELETE FROM ignored_files WHERE location_id = ? AND path = ?',
+          [locationId, p],
+        );
+      }
+    });
+  }
+
+  /// Nothing is passed over any more (the library was wiped: every file is
+  /// scanned in again).
+  void clearIgnored() {
+    if (normalised) db.execute('DELETE FROM ignored_files');
+  }
+
+  /// Whether a file found with [size] and [mtime] is still the one [was]
+  /// recorded: same time (within a second, the phone's scanner's grain) and,
+  /// when both are known, the same size.
+  static bool sameIgnored(
+    ({int? size, double? mtime}) was, {
+    int? size,
+    required double mtime,
+  }) =>
+      was.mtime != null &&
+      (was.mtime! - mtime).abs() <= 1.0 &&
+      (was.size == null || size == null || was.size == size);
 
   /// Forgets every play [device] recorded (before a full resend of them).
   void clearPlaysOf(String device) => _quietly(

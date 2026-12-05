@@ -288,7 +288,7 @@ class MacLocations {
   /// Delete from library (4.5): the files this Mac holds of [songIds] are
   /// deleted from disk, then each song goes on every device (a song with a
   /// file that couldn't be deleted stays). Other devices' files are never
-  /// touched.
+  /// touched on disk; each device passes over its own from then on.
   ({int songs, int files, List<String> failed}) deleteSongs(
     Iterable<int> songIds,
   ) {
@@ -299,7 +299,7 @@ class MacLocations {
       files += r.files;
       failed.addAll(r.failed);
       if (r.failed.isNotEmpty) continue;
-      _cat.removeSong(id);
+      _cat.removeSong(id, forget: true);
       songs++;
     }
     _bump();

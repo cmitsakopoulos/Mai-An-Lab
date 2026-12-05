@@ -183,6 +183,18 @@ Map<String, double?> pathMtimeMapJob(Database db) => {
     r['path'] as String: (r['added'] as num?)?.toDouble(),
 };
 
+/// The phone's files whose song was deleted from the library (here or on
+/// another device): path → the time it had. The scanner passes over them
+/// while unchanged.
+Map<String, double?> ignoredFilesJob(Database db) => {
+  for (final e in catalogueOf(db).ignoredAt(phoneLocation(db)).entries)
+    e.key: e.value.mtime,
+};
+
+/// These paths are no longer passed over (the file changed or left).
+void Function(Database) unignoreFilesJob(List<String> paths) =>
+    (db) => catalogueOf(db).unignore(phoneLocation(db), paths);
+
 /// `_load_aliases`: casefolded alias → canonical artist.
 Map<String, String> artistAliasesJob(Database db) => {
   for (final r in db.select(

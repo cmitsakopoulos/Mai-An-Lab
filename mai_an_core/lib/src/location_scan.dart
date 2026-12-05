@@ -16,6 +16,9 @@ class LocationScanResult {
   /// Files gone from the location since the last scan.
   int removed = 0;
 
+  /// Files passed over because their song was deleted from the library.
+  int ignored = 0;
+
   /// The location's folder wasn't there (an unplugged drive): nothing was
   /// changed.
   bool offline = false;
@@ -26,6 +29,7 @@ class LocationScanResult {
     'read': read,
     'unchanged': unchanged,
     'removed': removed,
+    'ignored': ignored,
     'offline': offline,
     'outcomes': outcomes,
   };
@@ -129,6 +133,11 @@ LocationScanResult scanLocation(
       ),
   };
 
+  // Files of songs deleted from the library: passed over while unchanged;
+  // one that changed or left is no longer on the list.
+  final ignored = cat.ignoredAt(locationId);
+  final unignore = <String>[];
+
   final paths = disk.keys.toList()..sort();
   var done = 0;
   var stopped = false;
@@ -180,6 +189,14 @@ LocationScanResult scanLocation(
       out.unchanged++;
       continue;
     }
+    final gone = ignored[rel];
+    if (k == null && gone != null) {
+      if (Catalogue.sameIgnored(gone, size: st.size, mtime: mtime)) {
+        out.ignored++;
+        continue;
+      }
+      unignore.add(rel);
+    }
     final codec = rel.substring(rel.lastIndexOf('.') + 1).toUpperCase();
     final TinyTag tag;
     try {
@@ -221,6 +238,12 @@ LocationScanResult scanLocation(
     if (ready.length >= batch) flush();
   }
   flush();
+  if (!stopped) {
+    for (final p in ignored.keys) {
+      if (!disk.containsKey(p)) unignore.add(p);
+    }
+  }
+  if (unignore.isNotEmpty) cat.unignore(locationId, unignore);
   if (!stopped) {
     db.execute('BEGIN');
     try {

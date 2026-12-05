@@ -174,9 +174,25 @@ class LibraryScanner {
     ];
     if (deleted.isNotEmpty) await repo.deleteTracksByPaths(deleted);
 
+    // Files of songs deleted from the library are passed over while they
+    // are unchanged; one that changed or left is no longer on the list.
+    final ignored = await repo.ignoredFiles();
+    final unignore = [
+      for (final e in ignored.entries)
+        if (!disk.containsKey(e.key) ||
+            e.value == null ||
+            (e.value! - disk[e.key]!).abs() > 1.0)
+          e.key,
+    ];
+    if (unignore.isNotEmpty) await repo.unignoreFiles(unignore);
+    for (final p in unignore) {
+      ignored.remove(p);
+    }
+
     final toProcess = <(String, double)>[];
     disk.forEach((path, mtime) {
       final known = dbState[path];
+      if (!dbState.containsKey(path) && ignored.containsKey(path)) return;
       if (!dbState.containsKey(path) ||
           known == null ||
           (known - mtime).abs() > 1.0) {

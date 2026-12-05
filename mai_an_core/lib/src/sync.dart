@@ -675,8 +675,14 @@ class SyncEngine implements SyncHooks {
         (id: r['id'] as int, uid: r['uid'] as String),
     ];
     if (cells.values.any((c) => c.containsKey('!'))) {
+      // Delete from library (not a cleared library): this device's own
+      // files of the song are passed over by its scans from now on.
+      final forget = cells.values.any((c) {
+        final v = c['!']?.value;
+        return v is Map && v['forget'] == 1;
+      });
       for (final r in localRows) {
-        cat.removeSong(r.id);
+        cat.removeSong(r.id, forget: forget);
       }
       return;
     }

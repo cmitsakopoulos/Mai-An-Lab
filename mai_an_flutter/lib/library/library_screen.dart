@@ -718,7 +718,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
           'have linked, with its play history and its place in playlists. '
           'The file on this phone is deleted too.'
           '${elsewhere.isEmpty ? '' : '\n\nThe files on ${elsewhere.join(' and ')} '
-                    'are not touched.'}',
+                    'stay on disk, but those devices stop listing them, so '
+                    'the song does not come back.'}',
     );
     if (!ok || !mounted) return;
     widget.player.value?.removePath(t.path);

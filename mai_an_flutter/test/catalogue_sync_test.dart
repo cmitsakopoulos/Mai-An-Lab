@@ -285,6 +285,46 @@ void main() {
     await repo.close();
   });
 
+  test('a song deleted from the library does not come back on a scan; '
+      'a changed file or a wipe brings it in again', () async {
+    final p1 = await flac('a/03.flac', title: 'Scatterheart');
+    final p2 = await flac('b/03.flac', title: 'Scatterheart');
+    final repo = await open();
+    await scan(repo);
+    expect(await repo.debugSelect('SELECT * FROM songs'), hasLength(1));
+    expect(await repo.debugSelect('SELECT * FROM files'), hasLength(2));
+    // As the Library's Delete from library does: the file, then the song.
+    File(p1).deleteSync();
+    await repo.deleteSongOfPath(p1);
+    expect(await repo.debugSelect('SELECT * FROM songs'), isEmpty);
+    // Its other copy on this phone is passed over, scan after scan.
+    await scan(repo);
+    await scan(repo);
+    expect(await repo.debugSelect('SELECT * FROM songs'), isEmpty);
+    expect(await repo.ignoredFiles(), {p2: isNotNull});
+    // The log tells the other devices to pass over theirs too.
+    expect(
+      (await repo.debugSelect(
+        "SELECT value FROM sync_log WHERE entity = 'song' AND field = '!'",
+      )).single.single,
+      '{"forget":1}',
+    );
+    // A wipe starts over from what is on disk.
+    await repo.wipeDatabase();
+    expect(await repo.ignoredFiles(), isEmpty);
+    await scan(repo);
+    expect(await repo.debugSelect('SELECT * FROM songs'), hasLength(1));
+    // Deleted again; then the file changes: a new song.
+    await repo.deleteSongOfPath(p2);
+    await scan(repo);
+    expect(await repo.debugSelect('SELECT * FROM songs'), isEmpty);
+    File(p2).setLastModifiedSync(DateTime.now().add(const Duration(hours: 1)));
+    await scan(repo);
+    expect(await repo.debugSelect('SELECT * FROM songs'), hasLength(1));
+    expect(await repo.ignoredFiles(), isEmpty);
+    await repo.close();
+  });
+
   test('a listen becomes a play of the song, with who chose it', () async {
     final p = await flac('03.flac', title: 'In the Musicals');
     final repo = await open();

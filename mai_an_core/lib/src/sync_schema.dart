@@ -218,6 +218,14 @@ String _playKey(String r) =>
     "(SELECT uid FROM songs WHERE id = $r.song_id) || '|' || "
     "CAST(ROUND($r.at * 1000) AS INTEGER) || '|' || $r.event";
 
+/// A song's deletion: `{"forget":1}` when it was *Delete from library*
+/// (every device then passes over its own files of the song), `{}` when the
+/// library was cleared (Wipe DB, Clear Library Index: files are scanned in
+/// again).
+const _songGone =
+    "CASE WHEN (SELECT v FROM sync_state WHERE k = 'forget') = 1 "
+    "THEN json_object('forget', 1) ELSE '{}' END";
+
 String _fileKey(String r, [String? path]) =>
     "(SELECT uid FROM locations WHERE id = $r.location_id) || '|' || "
     '${path ?? '$r.path'}';
@@ -266,7 +274,7 @@ void installSyncTriggers(Database db) {
     'sx_song_ad',
     'AFTER DELETE WHEN $_idle AND NOT EXISTS (SELECT 1 FROM sync_hint WHERE uid = old.uid)',
     'songs',
-    "$syncTickSql ${syncLogSql(0, 'song', 'old.uid', '!', "'{}'")} ${_bump(1)}",
+    "$syncTickSql ${syncLogSql(0, 'song', 'old.uid', '!', _songGone)} ${_bump(1)}",
   );
 
   // Locations: a device writes its own.

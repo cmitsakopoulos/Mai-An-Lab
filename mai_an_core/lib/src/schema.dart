@@ -247,6 +247,20 @@ void _createNew(Database db) {
   db.execute(
     'CREATE INDEX IF NOT EXISTS idx_partitions_mood ON song_partitions(mood)',
   );
+  // Files of this device whose song was deleted from the library (Delete
+  // from library, here or on another device): the scanners pass over them
+  // while they are unchanged, so a deleted song does not come back as a new
+  // one. A file that changes, or leaves, is forgotten here.
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS ignored_files (
+      location_id INTEGER NOT NULL REFERENCES locations(id) ON DELETE CASCADE,
+      path        TEXT NOT NULL,
+      size        INTEGER,
+      mtime       REAL,
+      song_uid    TEXT,
+      at          REAL NOT NULL,
+      PRIMARY KEY (location_id, path)
+    ) WITHOUT ROWID''');
   // What a library kept from before it had songs for them: a playlist row
   // and plays of a file that has left the phone. They come back to the song
   // when a file turns up at the same path ([Catalogue.addFile]).

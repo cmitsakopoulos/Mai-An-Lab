@@ -368,11 +368,12 @@ void main() {
     expect(
       cat.db
           .select(
-            "SELECT COUNT(*) AS n FROM sync_log WHERE entity = 'song' "
+            "SELECT value FROM sync_log WHERE entity = 'song' "
             "AND field = '!'",
           )
-          .first['n'],
-      1,
+          .single['value'],
+      '{"forget":1}',
+      reason: 'the other devices pass over their files of it',
     );
   });
 

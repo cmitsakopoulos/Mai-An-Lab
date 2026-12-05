@@ -203,6 +203,11 @@ class LibraryRepository {
   // The library scan's reads and writes (scan_writes.dart).
   Future<Map<String, double?>> pathMtimeMap() => _db.run(pathMtimeMapJob);
   Future<Map<String, String>> artistAliases() => _db.run(artistAliasesJob);
+
+  /// Files of deleted songs the scanner passes over: path → time it had.
+  Future<Map<String, double?>> ignoredFiles() => _db.run(ignoredFilesJob);
+  Future<void> unignoreFiles(List<String> paths) =>
+      _write(unignoreFilesJob(paths));
   Future<void> deleteTracksByPaths(List<String> paths) =>
       _write(deleteTracksByPathsJob(paths));
 
