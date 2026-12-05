@@ -339,8 +339,11 @@ class DevOldMac {
 /// Random edits, plays, merges, deletions, playlist moves and exchanges
 /// across devices, to see whether they all end up with the same catalogue.
 class Chaos {
-  Chaos(this.devs, int seed) : r = Random(seed);
+  /// [link], when given, is how two devices exchange (instead of calling the
+  /// engine directly): the whole link of sync_link.dart, say.
+  Chaos(this.devs, int seed, {this.link}) : r = Random(seed);
   final List<Dev> devs;
+  final void Function(Dev a, Dev b, Random r)? link;
   final Random r;
   var _n = 0;
   var _t = 1000;
@@ -628,6 +631,10 @@ class Chaos {
   void _sync() {
     final a = pick(devs), b = pick(devs);
     if (a == b) return;
+    if (link != null) {
+      link!(a, b, r);
+      return;
+    }
     switch (r.nextInt(5)) {
       case 0:
         // Cut off: one page only, and its vector not trusted.
