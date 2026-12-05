@@ -3,7 +3,6 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_lab/data/companion_log.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/data/library_schema.dart';
 import 'package:mai_an_lab/data/play_ledger.dart';
@@ -216,7 +215,7 @@ void main() {
     ).single;
     expect(s, {'artist': 'Björk', 'album_artist': null, 'origin': '3x'});
     expect(rows('SELECT seconds FROM plays').single['seconds'], 60);
-    expect(File('$dbPath.before-4.0').existsSync(), isTrue);
+    expect(File('$dbPath.before-4.5').existsSync(), isTrue);
 
     // Nothing changed on disk, so the scan reads no file for the old
     // tables, but it reads the imported ones once.
@@ -235,10 +234,10 @@ void main() {
     await repo.close();
 
     // A second start imports nothing more and doesn't back up again.
-    File('$dbPath.before-4.0').deleteSync();
+    File('$dbPath.before-4.5').deleteSync();
     final again = await open();
     await again.close();
-    expect(File('$dbPath.before-4.0').existsSync(), isFalse);
+    expect(File('$dbPath.before-4.5').existsSync(), isFalse);
     expect(rows('SELECT * FROM songs'), hasLength(1));
     expect(rows('SELECT * FROM plays'), hasLength(1));
   });
@@ -366,7 +365,20 @@ void main() {
       final p = await flac('03.flac', title: 'Scatterheart');
       final old = sqlite3.open(dbPath);
       migrateLibrary(old);
-      installCompanionLog(old);
+      // A log from before 4.5: its epoch, and a key it had logged.
+      old.execute(
+        'CREATE TABLE companion_meta (key TEXT PRIMARY KEY, value TEXT)',
+      );
+      old.execute(
+        'CREATE TABLE companion_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, '
+        'kind TEXT NOT NULL, key TEXT NOT NULL, UNIQUE (kind, key))',
+      );
+      old.execute(
+        "INSERT INTO companion_meta VALUES ('epoch', 'oldoldoldold0001')",
+      );
+      old.execute(
+        "INSERT INTO companion_changes (kind, key) VALUES ('track', '/x')",
+      );
       old.execute("INSERT INTO artists (id, name) VALUES (1, 'Björk')");
       old.execute(
         "INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'Selmasongs')",
@@ -375,7 +387,7 @@ void main() {
         "INSERT INTO tracks (album_id, title, path, format) VALUES (1, 'S', ?, 'FLAC')",
         [p],
       );
-      final before = companionLogStateJob(old)['epoch'];
+      const before = 'oldoldoldold0001';
       old.close();
       final repo = await open();
       final s = await repo.companionLogState();

@@ -64,21 +64,24 @@ void main() {
     });
 
     Future<LibraryRepository> createDb() async {
-      final repo = await LibraryRepository.open(dbPath, writable: true);
-      await repo.debugExecute([
-        (
-          "INSERT INTO artists (id, name, album_count, track_count) VALUES (1, 'Ride', 1, 0)",
-          const [],
-        ),
-        (
-          "INSERT INTO albums (id, artist_id, title, year, genre, track_count) VALUES (1, 1, 'Nowhere', 1990, 'Shoegaze', 0)",
-          const [],
-        ),
-        (
-          "INSERT INTO tracks (id, album_id, title, path, duration, format, track_num, added_date) VALUES (1, 1, 'Vapour Trail', '/m/vapour.flac', 258.0, 'FLAC', 1, 1.0)",
-          const [],
-        ),
-      ]);
+      final repo = await LibraryRepository.open(
+        dbPath,
+        writable: true,
+        fletSeed: [
+          (
+            "INSERT INTO artists (id, name, album_count, track_count) VALUES (1, 'Ride', 1, 0)",
+            const [],
+          ),
+          (
+            "INSERT INTO albums (id, artist_id, title, year, genre, track_count) VALUES (1, 1, 'Nowhere', 1990, 'Shoegaze', 0)",
+            const [],
+          ),
+          (
+            "INSERT INTO tracks (id, album_id, title, path, duration, format, track_num, added_date) VALUES (1, 1, 'Vapour Trail', '/m/vapour.flac', 258.0, 'FLAC', 1, 1.0)",
+            const [],
+          ),
+        ],
+      );
       return repo;
     }
 

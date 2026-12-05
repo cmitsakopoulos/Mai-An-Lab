@@ -421,7 +421,7 @@ Map<String, Object?> libraryStatsJob(Database db) {
   return {
     'tracks': one('SELECT COUNT(*) FROM tracks'),
     'albums': one('SELECT COUNT(*) FROM albums'),
-    'artists': one('SELECT COUNT(*) FROM artists'),
+    'artists': one('SELECT COUNT(*) FROM artists WHERE album_count > 0'),
     'playlists': one('SELECT COUNT(*) FROM playlists'),
     'seconds': secs,
     'formats': formats,
@@ -454,14 +454,13 @@ String libraryRevJob(Database db) {
         )
         .first
         .values,
-    if (_hasRules(db))
-      ...db
-          .select(
-            "SELECT COALESCE(GROUP_CONCAT(playlist_id || ':' || rule, '|'), '') "
-            'FROM playlist_rules',
-          )
-          .first
-          .values,
+    ...db
+        .select(
+          "SELECT COALESCE(GROUP_CONCAT(id || ':' || smart, '|'), '') "
+          'FROM playlists WHERE smart IS NOT NULL',
+        )
+        .first
+        .values,
   ];
   return sha1.convert(utf8.encode(parts.join('\u0001'))).toString();
 }
@@ -478,14 +477,15 @@ Map<String, Object?> librarySnapshotJob(Database db) {
     (paths[r['id'] as int] ??= []).add(r['p'] as String);
   }
   final rules = <int, String>{
-    if (_hasRules(db))
-      for (final r in db.select('SELECT playlist_id, rule FROM playlist_rules'))
-        r['playlist_id'] as int: r['rule'] as String,
+    for (final r in db.select(
+      'SELECT id, smart FROM playlists WHERE smart IS NOT NULL',
+    ))
+      r['id'] as int: r['smart'] as String,
   };
   final missing = <int, int>{
     for (final r in db.select(
-      'SELECT playlist_id AS id, COUNT(*) AS n FROM playlist_tracks '
-      'WHERE track_path NOT IN (SELECT path FROM tracks) GROUP BY playlist_id',
+      'SELECT playlist_id AS id, COUNT(*) AS n FROM playlist_missing '
+      'GROUP BY playlist_id',
     ))
       r['id'] as int: r['n'] as int,
   };
@@ -524,13 +524,6 @@ Map<String, Object?> librarySnapshotWithLogJob(Database db) => {
   'plays': companionAllPlays(db),
   'songs': companionAllSongs(db),
 };
-
-bool _hasRules(Database db) => db
-    .select(
-      "SELECT 1 FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'playlist_rules'",
-    )
-    .isNotEmpty;
 
 /// Which of [paths] are tracks in the library.
 Set<String> Function(Database) existingPathsJob(List<String> paths) => (db) {

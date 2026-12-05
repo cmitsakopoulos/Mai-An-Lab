@@ -125,7 +125,8 @@ DbJob<List<ArtistRow>> allArtistsJob(String sortMode) {
   final order = _artistOrder[sortMode] ?? 'name COLLATE NOCASE ASC';
   return (db) => [
     for (final r in db.select(
-      'SELECT id, name, album_count, track_count FROM artists ORDER BY $order',
+      'SELECT id, name, album_count, track_count FROM artists '
+      'WHERE album_count > 0 ORDER BY $order',
     ))
       _artist(r),
   ];

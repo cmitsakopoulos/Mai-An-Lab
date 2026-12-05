@@ -42,42 +42,48 @@ final _views = <String, String>{
            f.path AS path,
            f.codec AS format,
            f.added AS added_date,
-           COALESCE(f.bitrate, 0) AS bitrate,
-           COALESCE(sf.bpm, 0) AS bpm,
-           COALESCE(sf.energy, 0) AS energy,
-           COALESCE(sf.brightness, 0) AS brightness,
+           f.bitrate AS bitrate,
+           COALESCE(sf.bpm, 0.0) AS bpm,
+           COALESCE(sf.energy, 0.0) AS energy,
+           COALESCE(sf.brightness, 0.0) AS brightness,
            CASE WHEN s.artist IS NOT NULL AND TRIM(s.artist) <> ''
-                AND s.artist COLLATE NOCASE <> ar.name THEN s.artist END
-             AS artist_tag
+                AND EXISTS (SELECT 1 FROM artist_aliases l
+                            WHERE l.alias = TRIM(s.artist) COLLATE NOCASE)
+                THEN s.artist END AS artist_tag
     FROM files f
     JOIN songs s ON s.id = f.song_id
     LEFT JOIN albums al ON al.id = s.album_id
     LEFT JOIN artists ar ON ar.id = al.artist_id
     LEFT JOIN song_features sf ON sf.song_id = s.id
     WHERE f.location_id = $_loc''',
-  'play_counts': '''
+  'play_counts':
+      '''
     CREATE VIEW play_counts AS
     SELECT f.path AS track_path,
            (SELECT COUNT(*) FROM plays p
              WHERE p.song_id = f.song_id AND p.event = 'completed') AS count,
            (SELECT CAST(MAX(p.at) AS INTEGER) FROM plays p
-             WHERE p.song_id = f.song_id) AS last_played,
-           COALESCE(sf.bpm, 0) AS bpm,
-           COALESCE(sf.energy, 0) AS energy,
-           COALESCE(sf.brightness, 0) AS brightness,
+             WHERE p.song_id = f.song_id AND p.event = 'completed') AS last_played,
+           CASE WHEN sf.song_id IS NULL THEN 0.0 ELSE sf.bpm END AS bpm,
+           CASE WHEN sf.song_id IS NULL THEN 0.0 ELSE sf.energy END AS energy,
+           CASE WHEN sf.song_id IS NULL THEN 0.0 ELSE sf.brightness END AS brightness,
            pca.coords AS pca_coords,
            sf.timbre AS timbre,
            COALESCE(sf.version, 0) AS features_version,
-           COALESCE(sf.rolloff, 0) AS rolloff,
-           COALESCE(sf.beat_strength, 0) AS beat_strength,
-           COALESCE(sf.spectral_flatness, 0) AS spectral_flatness,
-           COALESCE(sf.spectral_contrast, 0) AS spectral_contrast,
-           COALESCE(sf.key_index, 0) AS key_index,
+           CASE WHEN sf.song_id IS NULL THEN 0.0 ELSE sf.rolloff END AS rolloff,
+           CASE WHEN sf.song_id IS NULL THEN 0.0 ELSE sf.beat_strength END AS beat_strength,
+           CASE WHEN sf.song_id IS NULL THEN 0.0 ELSE sf.spectral_flatness END AS spectral_flatness,
+           CASE WHEN sf.song_id IS NULL THEN 0.0 ELSE sf.spectral_contrast END AS spectral_contrast,
+           CASE WHEN sf.song_id IS NULL THEN 0 ELSE sf.key_index END AS key_index,
            pca.cluster_id AS cluster_id
     FROM files f
     LEFT JOIN song_features sf ON sf.song_id = f.song_id
     LEFT JOIN song_pca pca ON pca.song_id = f.song_id
-    WHERE f.location_id = $_loc''',
+    WHERE f.location_id = $_loc
+      -- a row, as 3.x had one, once the track was listened to or analysed
+      AND (COALESCE(sf.version, 0) > 0 OR pca.song_id IS NOT NULL
+           OR EXISTS (SELECT 1 FROM plays p WHERE p.song_id = f.song_id
+                      AND p.event = 'completed'))''',
   'playback_history':
       '''
     CREATE VIEW playback_history AS
@@ -259,8 +265,14 @@ bool _hasColumn(Database db, String table, String column) =>
 /// Whether the library is at schema 2 and has its song tables (the Flet
 /// tables are not in the way): the only libraries this can serve.
 bool libraryIsSchema2(Database db) {
-  final r = db.select("SELECT value FROM catalogue_meta WHERE key = 'schema'");
-  return r.isNotEmpty && (int.tryParse('${r.first['value']}') ?? 0) >= 2;
+  try {
+    final r = db.select(
+      "SELECT value FROM catalogue_meta WHERE key = 'schema'",
+    );
+    return r.isNotEmpty && (int.tryParse('${r.first['value']}') ?? 0) >= 2;
+  } on SqliteException {
+    return false; // no catalogue yet
+  }
 }
 
 /// Installs the compatibility layer, replacing what an earlier open
@@ -287,6 +299,14 @@ void installLibraryCompat(Database db) {
   for (final name in _triggers.keys) {
     db.execute('DROP TRIGGER IF EXISTS $name');
     db.execute(_triggers[name]!);
+  }
+}
+
+/// Takes the triggers away for a bulk write ([installLibraryCompat] and
+/// [rebuildLibraryCompat] put back and recount what they kept).
+void suspendLibraryCompatTriggers(Database db) {
+  for (final name in _triggers.keys) {
+    db.execute('DROP TRIGGER IF EXISTS $name');
   }
 }
 

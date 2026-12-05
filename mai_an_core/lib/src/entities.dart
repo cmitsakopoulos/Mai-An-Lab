@@ -25,11 +25,13 @@ class Entities {
   static const unknownArtist = 'Unknown Artist';
   static const unknownAlbum = 'Unknown Album';
 
-  /// What two names must share to be one artist, or one album title: case,
-  /// accents and the amount of white space don't count. Punctuation does
-  /// ("AC/DC" is not "AC DC"), so distinct names are never merged by guess.
+  /// What two names must share to be one artist, or one album title: case
+  /// and the amount of white space don't count. Accents and punctuation do
+  /// ("Beyoncé" is not "Beyonce", "AC/DC" is not "AC DC"): the names the
+  /// 3.x tables told apart stay apart, and folding two artists into one is
+  /// the listener's decision (an alias, which can be undone), never a guess.
   static String keyOf(String s) =>
-      nfkdCasefoldStrip(s).trim().replaceAll(RegExp(r'\s+'), ' ');
+      pyCasefold(s).trim().replaceAll(RegExp(r'\s+'), ' ');
 
   static String artistUid(String key) => 'a:$key';
 
@@ -227,8 +229,15 @@ class Entities {
         [to, a['fold']],
       );
       if (same.isEmpty) {
-        db.execute('UPDATE albums SET artist_id = ? WHERE id = ?', [
+        // The album takes the id its new artist would give it.
+        final toKey =
+            db.select('SELECT fold FROM artists WHERE id = ?', [
+                  to,
+                ]).first['fold']
+                as String;
+        db.execute('UPDATE albums SET artist_id = ?, uid = ? WHERE id = ?', [
           to,
+          albumUid(toKey, a['fold'] as String),
           a['id'],
         ]);
       } else {
@@ -253,6 +262,11 @@ class Entities {
       'WHERE id = ?',
       [from, from, from, from, to],
     );
+    // Names that stood for [from] now stand for [to].
+    db.execute('UPDATE artist_aliases SET artist_id = ? WHERE artist_id = ?', [
+      to,
+      from,
+    ]);
     db.execute('DELETE FROM artists WHERE id = ?', [from]);
     linkAll();
   }

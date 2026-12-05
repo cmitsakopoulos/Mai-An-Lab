@@ -615,8 +615,11 @@ void main() {
     setUp(() async {
       dir = Directory.systemTemp.createTempSync('mai_an_search6c');
       dbPath = '${dir.path}/library.db';
-      final repo = await LibraryRepository.open(dbPath, writable: true);
-      await repo.debugExecute([for (final s in _setup) (s, const [])]);
+      final repo = await LibraryRepository.open(
+        dbPath,
+        writable: true,
+        fletSeed: [for (final s in _setup) (s, const [])],
+      );
       await repo.close();
     });
 

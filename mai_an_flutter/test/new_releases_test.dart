@@ -18,30 +18,30 @@ Future<LibraryRepository> _makeLibrary(Directory dir) async {
   final repo = await LibraryRepository.open(
     '${dir.path}/library.db',
     writable: true,
+    fletSeed: [
+      (
+        "INSERT INTO artists (id, name) VALUES "
+            "(1, 'Burial'), (2, 'Mad Clip'), "
+            "(3, 'Billy Sio, Mad Clip'), (4, 'Various Artists')",
+        const [],
+      ),
+      (
+        "INSERT INTO albums (id, artist_id, title) VALUES "
+            "(1, 1, 'Untrue'), (2, 2, 'Ksexwrista'), "
+            "(3, 3, 'Duet'), (4, 4, 'Hits')",
+        const [],
+      ),
+      (
+        "INSERT INTO tracks (album_id, title, path) VALUES "
+            "(1, 'Song 1', '/m/1.flac'), "
+            "(1, 'Song 2', '/m/2.flac'), "
+            "(2, 'Song 3', '/m/3.flac'), "
+            "(3, 'Song 4', '/m/4.flac'), "
+            "(4, 'Song 5', '/m/5.flac')",
+        const [],
+      ),
+    ],
   );
-  await repo.debugExecute([
-    (
-      "INSERT INTO artists (id, name) VALUES "
-          "(1, 'Burial'), (2, 'Mad Clip'), "
-          "(3, 'Billy Sio, Mad Clip'), (4, 'Various Artists')",
-      const [],
-    ),
-    (
-      "INSERT INTO albums (id, artist_id, title) VALUES "
-          "(1, 1, 'Untrue'), (2, 2, 'Ksexwrista'), "
-          "(3, 3, 'Duet'), (4, 4, 'Hits')",
-      const [],
-    ),
-    (
-      "INSERT INTO tracks (album_id, title, path) VALUES "
-          "(1, 'Song 1', '/m/1.flac'), "
-          "(1, 'Song 2', '/m/2.flac'), "
-          "(2, 'Song 3', '/m/3.flac'), "
-          "(3, 'Song 4', '/m/4.flac'), "
-          "(4, 'Song 5', '/m/5.flac')",
-      const [],
-    ),
-  ]);
   return repo;
 }
 
@@ -431,21 +431,17 @@ void main() {
     test(
       'network errors are not cached and abort after 3 consecutive errors',
       () async {
-        await repo.debugExecute([
-          (
-            "INSERT INTO artists (id, name) VALUES (5, 'A1'), (6, 'A2'), (7, 'A3')",
-            const [],
-          ),
-          (
-            "INSERT INTO albums (id, artist_id, title) VALUES (5, 5, 'X'), (6, 6, 'Y'), (7, 7, 'Z')",
-            const [],
-          ),
-          (
-            "INSERT INTO tracks (album_id, title, path) VALUES "
-                "(5, 'T5', '/m/5a.flac'), (6, 'T6', '/m/6a.flac'), (7, 'T7', '/m/7a.flac')",
-            const [],
-          ),
-        ]);
+        await repo.insertTracksBatch([
+          for (final (n, a) in [(5, 'A1'), (6, 'A2'), (7, 'A3')])
+            ScannedTrack(
+              title: 'T$n',
+              artist: a,
+              album: ['X', 'Y', 'Z'][n - 5],
+              path: '/m/${n}a.flac',
+              format: 'FLAC',
+              addedDate: 1,
+            ),
+        ], const {});
         var attempts = 0;
         final fetcher = _StubFetcher(
           onDeezer: (_, _, _) async {

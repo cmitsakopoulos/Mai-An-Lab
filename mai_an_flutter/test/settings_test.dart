@@ -29,41 +29,44 @@ void main() {
   setUp(() async {
     dir = Directory.systemTemp.createTempSync('mai_an_settings');
     dbPath = '${dir.path}/library.db';
-    final repo = await LibraryRepository.open(dbPath, writable: true);
-    await repo.debugExecute([
-      (
-        "INSERT INTO artists (id, name, album_count, track_count) "
-            "VALUES (1, 'A', 1, 2)",
-        const [],
-      ),
-      (
-        "INSERT INTO albums (id, artist_id, title, track_count) "
-            "VALUES (1, 1, 'Al', 2)",
-        const [],
-      ),
-      (
-        "INSERT INTO tracks (id, album_id, title, path, added_date) VALUES "
-            "(1, 1, 'One', '/m/1.flac', 1), (2, 1, 'Two', '/m/2.flac', 2)",
-        const [],
-      ),
-      (
-        "INSERT INTO play_counts (track_path, count, timbre, "
-            "features_version, pca_coords) VALUES "
-            "('/m/1.flac', 1, x'00', 5, x'00')",
-        const [],
-      ),
-      ("INSERT INTO playlists (id, name) VALUES (1, 'P')", const []),
-      (
-        'INSERT INTO playlist_tracks (playlist_id, track_path, order_index) '
-            "VALUES (1, '/m/1.flac', 0)",
-        const [],
-      ),
-      (
-        'INSERT INTO playback_history (track_path, played_at, event) '
-            "VALUES ('/m/1.flac', 1, 'completed')",
-        const [],
-      ),
-    ]);
+    final repo = await LibraryRepository.open(
+      dbPath,
+      writable: true,
+      fletSeed: [
+        (
+          "INSERT INTO artists (id, name, album_count, track_count) "
+              "VALUES (1, 'A', 1, 2)",
+          const [],
+        ),
+        (
+          "INSERT INTO albums (id, artist_id, title, track_count) "
+              "VALUES (1, 1, 'Al', 2)",
+          const [],
+        ),
+        (
+          "INSERT INTO tracks (id, album_id, title, path, added_date) VALUES "
+              "(1, 1, 'One', '/m/1.flac', 1), (2, 1, 'Two', '/m/2.flac', 2)",
+          const [],
+        ),
+        (
+          "INSERT INTO play_counts (track_path, count, timbre, "
+              "features_version, pca_coords) VALUES "
+              "('/m/1.flac', 1, x'00', 5, x'00')",
+          const [],
+        ),
+        ("INSERT INTO playlists (id, name) VALUES (1, 'P')", const []),
+        (
+          'INSERT INTO playlist_tracks (playlist_id, track_path, order_index) '
+              "VALUES (1, '/m/1.flac', 0)",
+          const [],
+        ),
+        (
+          'INSERT INTO playback_history (track_path, played_at, event) '
+              "VALUES ('/m/1.flac', 1, 'completed')",
+          const [],
+        ),
+      ],
+    );
     await repo.close();
   });
 
@@ -89,15 +92,23 @@ void main() {
       await repo.close();
     }
 
-    test('clear_library_index keeps play counts and history', () async {
-      await run((r) => r.clearLibraryIndex());
-      for (final t in ['tracks', 'albums', 'artists', 'playlists']) {
-        expect(count(t), 0, reason: t);
-      }
-      expect(count('playlist_tracks'), 0);
-      expect(count('play_counts'), 1);
-      expect(count('playback_history'), 1);
-    });
+    test(
+      'clear_library_index keeps the songs, play counts and history',
+      () async {
+        await run((r) => r.clearLibraryIndex());
+        // This phone's files and the playlists go ...
+        for (final t in ['tracks', 'files', 'playlists', 'playlist_entries']) {
+          expect(count(t), 0, reason: t);
+        }
+        // ... the songs (with their albums and artists) and their plays stay:
+        // the rest of the library lives on in them, and a rescan reattaches
+        // the files.
+        expect(count('songs'), 2);
+        expect(count('albums'), 1);
+        expect(count('artists'), 1);
+        expect(count('plays'), 1);
+      },
+    );
 
     test('clear_dsp_features keeps the index', () async {
       await run((r) => r.clearDspFeatures());
@@ -474,7 +485,7 @@ void main() {
       );
       expect(find.text('Library index cleared successfully.'), findsOneWidget);
       expect(library.total, 0);
-      expect(count('play_counts'), 1);
+      expect(count('plays'), 1); // the history stays with the songs
     });
 
     testWidgets('Advanced shows the file and saves it as typed', (

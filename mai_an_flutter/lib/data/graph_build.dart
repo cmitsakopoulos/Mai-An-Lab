@@ -9,6 +9,8 @@ import '../core/py_text.dart';
 import '../stations/acoustic_geometry.dart';
 import '../stations/genre_npmi.dart';
 import '../sync/companion_client.dart' show FeatureRow;
+import 'catalogue_sync.dart' show phoneLocation;
+import 'feature_store.dart' show storeFeatures;
 
 /// The similarity graph's builders and their bookkeeping, as db_manager and
 /// track_graph.py run them: `build_acoustic_edges` (the coordinates, then
@@ -16,8 +18,9 @@ import '../sync/companion_client.dart' show FeatureRow;
 /// readiness check's count, `get_tracks_missing_features` and
 /// `update_tracks_features_batch` (the DSP offload's work list and writes).
 
-/// `get_tracks_with_features`' SQL, word for word (the joins shape SQLite's
-/// plan, so the rows come in Python's order).
+/// `get_tracks_with_features`' SQL (rows in the order the tracks came, which
+/// is the order Python's plan gave them: the geometry depends on it bit for
+/// bit, so it is fixed here rather than left to the plan).
 List<FeatureInput> tracksWithFeatures(Database db, int featuresVersion) => [
   for (final r in db.select(
     '''
@@ -40,6 +43,7 @@ List<FeatureInput> tracksWithFeatures(Database db, int featuresVersion) => [
             LEFT JOIN artists ar ON ar.id   = al.artist_id
             WHERE pc.timbre IS NOT NULL
               AND COALESCE(pc.features_version, 0) >= ?
+            ORDER BY t.id
         ''',
     [featuresVersion],
   ))
@@ -86,14 +90,18 @@ DbJob<AcousticBuildResult> buildAcousticEdgesJob({
   try {
     db.execute('BEGIN IMMEDIATE');
     try {
+      final loc = phoneLocation(db);
       final update = db.prepare(
-        'UPDATE play_counts SET pca_coords = ? WHERE track_path = ?',
+        'INSERT INTO song_pca (song_id, coords) '
+        'SELECT song_id, ? FROM files WHERE location_id = ? AND path = ? '
+        'ON CONFLICT(song_id) DO UPDATE SET coords = excluded.coords',
       );
       try {
         for (var i = 0; i < g.paths.length; i++) {
           final row = g.row(i);
           update.execute([
             Uint8List.sublistView(Float32List.fromList(row)),
+            loc,
             g.paths[i],
           ]);
         }
@@ -231,42 +239,21 @@ DbJob<void> storeFeatureRowsJob(List<FeatureRow> rows) => (db) {
   if (rows.isEmpty) return;
   db.execute('BEGIN IMMEDIATE');
   try {
-    final insert = db.prepare('''
-                INSERT INTO play_counts
-                    (track_path, count, last_played, bpm, energy, brightness,
-                     rolloff, beat_strength, spectral_flatness,
-                     spectral_contrast, key_index, timbre, features_version)
-                VALUES (?, 0, strftime('%s','now'), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(track_path) DO UPDATE SET
-                    bpm = EXCLUDED.bpm,
-                    energy = EXCLUDED.energy,
-                    brightness = EXCLUDED.brightness,
-                    rolloff = EXCLUDED.rolloff,
-                    beat_strength = EXCLUDED.beat_strength,
-                    spectral_flatness = EXCLUDED.spectral_flatness,
-                    spectral_contrast = EXCLUDED.spectral_contrast,
-                    key_index = EXCLUDED.key_index,
-                    timbre = EXCLUDED.timbre,
-                    features_version = EXCLUDED.features_version
-                ''');
-    try {
-      for (final r in rows) {
-        insert.execute([
-          r.path,
-          r.bpm,
-          r.energy,
-          r.brightness,
-          r.rolloff,
-          r.beatStrength,
-          r.spectralFlatness,
-          r.spectralContrast,
-          r.keyIndex,
-          r.timbre,
-          r.featuresVersion,
-        ]);
-      }
-    } finally {
-      insert.close();
+    for (final r in rows) {
+      storeFeatures(
+        db,
+        r.path,
+        bpm: r.bpm,
+        energy: r.energy,
+        brightness: r.brightness,
+        rolloff: r.rolloff,
+        beatStrength: r.beatStrength,
+        spectralFlatness: r.spectralFlatness,
+        spectralContrast: r.spectralContrast,
+        keyIndex: r.keyIndex,
+        timbre: r.timbre,
+        version: r.featuresVersion,
+      );
     }
     db.execute('COMMIT');
   } catch (_) {

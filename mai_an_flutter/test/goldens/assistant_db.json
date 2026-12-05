@@ -1008,11 +1008,11 @@
   "plain": [
    "/m/paranoid.flac",
    "/m/svefn.flac",
-   "/m/money_pf.flac"
+   "/m/time_pf.flac"
   ],
   "avoid": [
    "/m/svefn.flac",
-   "/m/money_pf.flac"
+   "/m/time_pf.flac"
   ]
  }
 }

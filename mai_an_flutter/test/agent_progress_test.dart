@@ -112,25 +112,25 @@ void main() {
       repo = await LibraryRepository.open(
         '${dir.path}/library.db',
         writable: true,
+        fletSeed: [
+          (
+            "INSERT INTO artists (id, name, album_count, track_count) VALUES "
+                "(1, 'Slowdive', 1, 0)",
+            const [],
+          ),
+          (
+            "INSERT INTO albums (id, artist_id, title, year, genre, track_count) "
+                "VALUES (1, 1, 'Souvlaki', 1993, 'Shoegaze', 0)",
+            const [],
+          ),
+          (
+            "INSERT INTO tracks (id, album_id, title, path, duration, format, "
+                "track_num, added_date) VALUES "
+                "(1, 1, 'Alison', '/m/alison.flac', 231.0, 'FLAC', 1, 1.0)",
+            const [],
+          ),
+        ],
       );
-      await repo.debugExecute([
-        (
-          "INSERT INTO artists (id, name, album_count, track_count) VALUES "
-              "(1, 'Slowdive', 1, 0)",
-          const [],
-        ),
-        (
-          "INSERT INTO albums (id, artist_id, title, year, genre, track_count) "
-              "VALUES (1, 1, 'Souvlaki', 1993, 'Shoegaze', 0)",
-          const [],
-        ),
-        (
-          "INSERT INTO tracks (id, album_id, title, path, duration, format, "
-              "track_num, added_date) VALUES "
-              "(1, 1, 'Alison', '/m/alison.flac', 231.0, 'FLAC', 1, 1.0)",
-          const [],
-        ),
-      ]);
 
       replies.clear();
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

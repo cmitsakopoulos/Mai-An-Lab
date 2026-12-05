@@ -28,7 +28,6 @@ Uint8List _blob(double x, double y) {
 /// Two artists, three analysed tracks each, one unanalysed track.
 Future<String> _library(Directory dir, {bool coords = true}) async {
   final path = '${dir.path}/library.db';
-  final repo = await LibraryRepository.open(path, writable: true);
   final rows = <(String, List<Object?>)>[
     ("INSERT INTO artists (id, name) VALUES (1, 'Ana'), (2, 'Bo')", const []),
     (
@@ -58,11 +57,15 @@ Future<String> _library(Directory dir, {bool coords = true}) async {
     ));
   }
   rows.add((
-    'INSERT INTO tracks (album_id, title, track_num, duration, path) '
-        "VALUES (2, 'Raw', 9, 100, '/m/raw.flac')",
+    'INSERT INTO tracks (album_id, title, track_num, duration, path, '
+        "added_date) VALUES (2, 'Raw', 9, 100, '/m/raw.flac', 1600000000)",
     const [],
   ));
-  await repo.debugExecute(rows);
+  final repo = await LibraryRepository.open(
+    path,
+    writable: true,
+    fletSeed: rows,
+  );
   await repo.buildMetadataEdges();
   await repo.close();
   return path;

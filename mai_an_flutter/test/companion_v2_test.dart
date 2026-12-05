@@ -10,28 +10,34 @@ import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/companion_library.dart';
 
 Future<LibraryRepository> _seeded(String path) async {
-  final repo = await LibraryRepository.open(path, writable: true);
-  await repo.debugExecute([
-    ("INSERT INTO artists (id, name) VALUES (1, 'Ana'), (2, 'Ben')", const []),
-    (
-      "INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'One'), "
-          "(2, 2, 'Two')",
-      const [],
-    ),
-    (
-      'INSERT INTO tracks (id, album_id, title, track_num, path, duration, '
-          'format) VALUES '
-          "(1, 1, 'Alpha', 1, '/m/a.flac', 200.4, 'flac'), "
-          "(2, 2, 'Beta', 1, '/m/b.flac', 100, 'FLAC'), "
-          "(3, 1, 'Gamma', 2, '/m/c.mp3', 300, 'mp3')",
-      const [],
-    ),
-    (
-      'INSERT INTO play_counts (track_path, features_version) VALUES '
-          "('/m/a.flac', 5)",
-      const [],
-    ),
-  ]);
+  final repo = await LibraryRepository.open(
+    path,
+    writable: true,
+    fletSeed: [
+      (
+        "INSERT INTO artists (id, name) VALUES (1, 'Ana'), (2, 'Ben')",
+        const [],
+      ),
+      (
+        "INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'One'), "
+            "(2, 2, 'Two')",
+        const [],
+      ),
+      (
+        'INSERT INTO tracks (id, album_id, title, track_num, path, duration, '
+            'format) VALUES '
+            "(1, 1, 'Alpha', 1, '/m/a.flac', 200.4, 'flac'), "
+            "(2, 2, 'Beta', 1, '/m/b.flac', 100, 'FLAC'), "
+            "(3, 1, 'Gamma', 2, '/m/c.mp3', 300, 'mp3')",
+        const [],
+      ),
+      (
+        'INSERT INTO play_counts (track_path, features_version) VALUES '
+            "('/m/a.flac', 5)",
+        const [],
+      ),
+    ],
+  );
   final road = await repo.createPlaylist('Road trip');
   await repo.updatePlaylist(road, color: '#FF8800');
   await repo.addTracksToPlaylist(road, ['/m/a.flac', '/m/b.flac']);
@@ -95,6 +101,9 @@ void main() {
         'al': 'One',
         'd': 200,
         'f': 'flac',
+        // The date it was added and its song's id: every track carries them.
+        'ad': isA<num>(),
+        'u': isA<String>(),
       });
     });
 

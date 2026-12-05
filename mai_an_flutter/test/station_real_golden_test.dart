@@ -48,25 +48,32 @@ void main() {
     expect(src.length, golden['paths']);
     expect(g.hasTags, golden['has_tags']);
     expect(g.tags, golden['tags']);
+    // Python's units come in the order of its rows (the rowid order of
+    // play_counts), which schema 2 does not keep: the units are compared by
+    // name.
     final units = golden['units'] as List;
-    expect(g.units, [for (final u in units) u['name']]);
-    for (var u = 0; u < units.length; u++) {
-      final want = units[u] as Map;
-      expect(g.culture[u], want['culture'], reason: g.units[u]);
-      expect(g.inferred[u], want['inferred'], reason: g.units[u]);
-      expect(g.namesake[u], want['namesake'], reason: g.units[u]);
-      expect(g.tracksOf[u].length, want['tracks'], reason: g.units[u]);
-    }
-    (golden['rows'] as Map).forEach((u, row) {
-      final got = g.row(int.parse(u as String));
-      for (var v = 0; v < got.length; v++) {
+    expect(g.units.toSet(), {for (final u in units) u['name'] as String});
+    expect(g.units.length, units.length);
+    final mine = {for (final (i, n) in g.units.indexed) n: i};
+    for (final (gu, w) in units.indexed) {
+      final want = w as Map;
+      final name = want['name'] as String;
+      final u = mine[name]!;
+      expect(g.culture[u], want['culture'], reason: name);
+      expect(g.inferred[u], want['inferred'], reason: name);
+      expect(g.namesake[u], want['namesake'], reason: name);
+      expect(g.tracksOf[u].length, want['tracks'], reason: name);
+      final row = (golden['rows'] as Map)['$gu'] as List?;
+      if (row == null) continue;
+      final got = g.row(u);
+      for (final (gv, v) in [for (final x in units) mine[x['name']]!].indexed) {
         expect(
           got[v],
-          closeTo((row as List)[v] as num, 1e-5),
-          reason: '${g.units[int.parse(u)]} ~ ${g.units[v]}',
+          closeTo(row[gv] as num, 1e-5),
+          reason: '$name ~ ${g.units[v]}',
         );
       }
-    });
+    }
   });
 
   for (final c in golden['cases'] as List) {

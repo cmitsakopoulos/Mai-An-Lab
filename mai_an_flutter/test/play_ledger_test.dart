@@ -4,15 +4,47 @@
 //
 //   ~/miniconda3/bin/python tool/export_db_goldens.py
 //   flutter test test/play_ledger_test.dart
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/py_num.dart';
+import 'package:mai_an_lab/data/catalogue_sync.dart';
 import 'package:mai_an_lab/data/library_schema.dart';
 import 'package:mai_an_lab/data/play_ledger.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'db_golden_support.dart';
+
+/// A library of the catalogue, with one song at `/a.flac` and one at
+/// `/m/a.flac`.
+Database ledgerLibrary() {
+  final db = sqlite3.open(':memory:');
+  migrateLibrary(db);
+  db.execute("INSERT INTO artists (id, name) VALUES (1, 'Artist')");
+  db.execute(
+    'INSERT INTO albums (id, artist_id, title) VALUES (1, 1, \'Album\')',
+  );
+  for (final (i, p) in ['/a.flac', '/m/a.flac'].indexed) {
+    db.execute(
+      'INSERT INTO tracks (album_id, title, track_num, duration, path, '
+      "format, added_date) VALUES (1, ?, ?, 61.4, ?, 'flac', 1)",
+      ['T$i', i + 1, p],
+    );
+  }
+  openLibraryJob(db, '');
+  return db;
+}
+
+/// A play is a song, a time and an event: the history the Flet app kept
+/// could hold the same one twice, and the catalogue keeps it once.
+List<List<Object?>> oncePerPlay(List<Object?> rows) {
+  final seen = <String>{};
+  return [
+    for (final r in rows.cast<List<Object?>>())
+      if (seen.add(jsonEncode([r[0], r[1], r[2]]))) r,
+  ];
+}
 
 void main() {
   final golden = loadDbGolden()['ledger'] as Map<String, dynamic>;
@@ -66,6 +98,9 @@ void main() {
     }
     migrateLibrary(db);
     db.execute(golden['setup_update'] as String);
+    // The library as the 4.5 app holds it: plays are the catalogue's, and
+    // the Flet names are views over it.
+    openLibraryJob(db, '');
 
     final drain = LedgerDrain(
       dir.path,
@@ -93,15 +128,35 @@ void main() {
         isEmpty,
         reason: reason,
       );
+      // The catalogue holds the plays of files it knows; those of a path
+      // with no file are kept aside, to come back with the file.
+      final inLibrary = {
+        for (final r in db.select('SELECT path FROM files')) r['path'],
+      };
+      final history = oncePerPlay(step['playback_history'] as List);
+      bool known(List<Object?> row) => inLibrary.contains(row[0]);
       expect(
         dbRows(
           db.select(
             'SELECT track_path, played_at, event, listened_s, seed_path '
-            'FROM playback_history ORDER BY rowid',
+            'FROM playback_history ORDER BY id',
           ),
         ),
-        goldenRows(step['playback_history'] as List),
+        goldenRows(history.where(known).toList()),
         reason: '$reason: playback_history',
+      );
+      expect(
+        dbRows(
+          db.select(
+            'SELECT path, at, event, seconds, NULL FROM play_orphans '
+            'ORDER BY at',
+          ),
+        ),
+        goldenRows([
+          for (final r in history)
+            if (!known(r)) [r[0], r[1], r[2], r[3], null],
+        ]),
+        reason: '$reason: play_orphans',
       );
       expect(
         dbRows(
@@ -110,7 +165,19 @@ void main() {
             'FROM play_counts ORDER BY track_path',
           ),
         ),
-        goldenRows(step['play_counts'] as List),
+        goldenRows([
+          for (final r in (step['play_counts'] as List).cast<List<Object?>>())
+            // The 3.x count was bumped on every track change; here it is
+            // the completed plays, as adoption recounts it.
+            if (known(r))
+              [
+                r[0],
+                history
+                    .where((h) => h[0] == r[0] && h[2] == 'completed')
+                    .length,
+                ...r.skip(2),
+              ],
+        ]),
         reason: '$reason: play_counts',
       );
     }
@@ -125,69 +192,83 @@ void main() {
       'INSERT INTO play_counts (track_path, count, last_played) VALUES '
       "('/a.flac', 44, 1), ('/b.flac', 3, 1), ('/c.flac', 0, 1)",
     );
-    recordListens(db, [
-      (
-        path: '/a.flac',
-        listenedS: 200,
-        durationS: 240,
-        endedAt: 10,
-        source: null,
-      ),
-      (
-        path: '/a.flac',
-        listenedS: 4,
-        durationS: 240,
-        endedAt: 20,
-        source: null,
-      ),
-      (
-        path: '/a.flac',
-        listenedS: 31,
-        durationS: 240,
-        endedAt: 30,
-        source: null,
-      ),
-      (path: '/c.flac', listenedS: 60, durationS: 0, endedAt: 40, source: null),
-    ]);
     db.execute(
-      'INSERT INTO playback_history (track_path, played_at, event) '
-      "VALUES ('/b.flac', 50, 'played')",
+      'INSERT INTO playback_history (track_path, played_at, event) VALUES '
+      "('/a.flac', 10, 'completed'), ('/a.flac', 20, 'skipped_early'), "
+      "('/a.flac', 30, 'completed'), ('/c.flac', 40, 'completed'), "
+      "('/b.flac', 50, 'played')",
     );
     int count(String p) =>
         db.select('SELECT count FROM play_counts WHERE track_path = ?', [
               p,
             ]).first['count']
             as int;
-    expect(recountPlays(db), 2);
+    expect(recountPlays(db), 3);
     expect([count('/a.flac'), count('/b.flac'), count('/c.flac')], [2, 0, 1]);
-    // Already in step: nothing to write, and the next listen adds one.
-    expect(recountPlays(db), 0);
-    recordListens(db, [
-      (
-        path: '/b.flac',
-        listenedS: 90,
-        durationS: 180,
-        endedAt: 60,
-        source: null,
-      ),
-    ]);
-    expect(count('/b.flac'), 1);
+    // Already in step: nothing to write.
     expect(recountPlays(db), 0);
   });
 
+  test('in the catalogue a count is its completed plays', () {
+    final db = ledgerLibrary();
+    expect(
+      recordListens(db, [
+        (
+          path: '/a.flac',
+          listenedS: 200,
+          durationS: 240,
+          endedAt: 10,
+          source: null,
+        ),
+        (
+          path: '/a.flac',
+          listenedS: 4,
+          durationS: 240,
+          endedAt: 20,
+          source: null,
+        ),
+        (
+          path: '/a.flac',
+          listenedS: 31,
+          durationS: 240,
+          endedAt: 30,
+          source: null,
+        ),
+        // A file the library has none of: kept until it has.
+        (
+          path: '/gone.flac',
+          listenedS: 60,
+          durationS: 0,
+          endedAt: 40,
+          source: null,
+        ),
+      ]),
+      3, // the listens that counted: a skip is kept but not counted
+    );
+    int count(String p) =>
+        db.select('SELECT count FROM play_counts WHERE track_path = ?', [
+              p,
+            ]).first['count']
+            as int;
+    expect(count('/a.flac'), 2);
+    expect(db.select('SELECT COUNT(*) AS n FROM plays').first['n'], 3);
+    expect(
+      db.select('SELECT path FROM play_orphans').single['path'],
+      '/gone.flac',
+    );
+  });
+
   test('a line without an end time is stamped now', () {
-    final db = sqlite3.open(':memory:');
-    addTearDown(db.close);
-    migrateLibrary(db);
+    final db = ledgerLibrary();
     final entries = parseLedgerLines([
       '{"id": "file:///m/a.flac", "ms": 40000, "dur": 0, "end": 0}',
     ]);
     expect(entries.single.endedAt, isNull);
     expect(recordListens(db, entries, now: 1234), 1);
-    expect(
-      db.select('SELECT played_at, event FROM playback_history').single.values,
-      [1234.0, 'completed'],
-    );
+    expect(db.select('SELECT at, event FROM plays').single.values, [
+      1234.0,
+      'completed',
+    ]);
   });
 
   test('a failed write keeps the file for the next drain', () async {

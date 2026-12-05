@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:mai_an_lab/data/library_schema.dart' show migrateLibrary;
 import 'package:sqlite3/sqlite3.dart';
 
 /// float32 little-endian blob, the layout numpy writes for pca_coords.
@@ -33,4 +34,13 @@ void createLibrarySchema(Database db) {
       spectral_contrast REAL DEFAULT 0, cluster_id INTEGER);
     PRAGMA user_version = 2;
   ''');
+}
+
+/// A library file as the 3.x app left it (the Flet tables, current), open
+/// for seeding with Flet SQL. Opening it with `LibraryRepository` afterwards
+/// adopts it into the catalogue.
+Database fletDb(String path) {
+  final db = sqlite3.open(path);
+  migrateLibrary(db);
+  return db;
 }

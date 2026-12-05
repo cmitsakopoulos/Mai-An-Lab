@@ -163,7 +163,8 @@ void main() {
       await repo.persistFeatures(c.allTracks[1].path, wire);
       await repo.persistFeatures(c.allTracks[2].path, wire);
       File('${dir.path}/music/b/three.flac').deleteSync();
-      put('b/four.flac', 'tagged.flac');
+      // (A file of a song the library has is not new to the analysis.)
+      put('b/four.m4a', 'tagged.m4a');
       await c.scan(quiet: true);
       // Only the new file is unanalysed now.
       expect(

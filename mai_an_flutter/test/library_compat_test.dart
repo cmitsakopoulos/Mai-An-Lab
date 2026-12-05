@@ -4,10 +4,7 @@ import 'package:mai_an_core/adopt.dart';
 import 'package:mai_an_core/catalogue.dart';
 import 'package:mai_an_lab/data/library_compat.dart';
 import 'package:mai_an_lab/data/library_schema.dart';
-import 'package:mai_an_lab/data/playlists.dart';
 import 'package:sqlite3/sqlite3.dart';
-
-import 'fixtures.dart';
 
 /// What the app's readers ask of the library, as rows, in a fixed order.
 const _reads = <String, String>{
@@ -64,7 +61,7 @@ void _seed(Database db) {
                         added_date, bitrate, artist_tag) VALUES
       (1, 'Jynweythek', 1, 141.0, '/m/drukqs/01.flac', 'flac', 1000, 900, 'AFX'),
       (1, 'Vordhosbn', 2, 271.0, '/m/drukqs/02.flac', 'flac', 1000, 950, NULL),
-      (2, 'voice memo', NULL, 30.0, '/m/memo.m4a', 'm4a', 2000, 0, NULL),
+      (2, 'voice memo', NULL, 30.0, '/m/memo.m4a', 'm4a', 2000, NULL, NULL),
       (3, 'Halo', 3, 261.0, '/m/halo.m4a', 'm4a', 3000, 256, NULL),
       (4, 'Song A', 1, 200.0, '/m/hits/a.mp3', 'mp3', 4000, 192, NULL),
       (4, 'Song B', 2, 210.0, '/m/hits/b.mp3', 'mp3', 4000, 192, NULL),
@@ -77,7 +74,7 @@ void _seed(Database db) {
       ('/m/gone.mp3', 50, 'completed', NULL, 200);
     INSERT INTO play_counts (track_path, count, last_played, bpm, energy,
         brightness, pca_coords, timbre, features_version, key_index, cluster_id)
-      VALUES ('/m/drukqs/01.flac', 1, 200, 128.5, 0.7, 0.4, x'0000803F', x'01', 5, 3, 2),
+      VALUES ('/m/drukqs/01.flac', 1, 100, 128.5, 0.7, 0.4, x'0000803F', x'01', 5, 3, 2),
              ('/m/halo.m4a', 2, 400, 95, 0.5, 0.3, x'0000803F', x'02', 5, 7, 1);
     INSERT INTO track_neighbors VALUES
       ('/m/drukqs/01.flac', '/m/halo.m4a', 0.9, 'sound'),
@@ -100,7 +97,14 @@ void main() {
     db = sqlite3.openInMemory();
     migrateLibrary(db);
     migrateLibrary(db); // the second start, as on a phone: adds cluster_id
-    installPlaylistRules(db);
+    // The 3.x table a smart playlist's rule lived in.
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS playlist_rules (
+        playlist_id INTEGER PRIMARY KEY
+                    REFERENCES playlists(id) ON DELETE CASCADE,
+        rule        TEXT NOT NULL,
+        refreshed   INTEGER
+      )''');
     _seed(db);
     recountPlays(db);
     before = {for (final e in _reads.entries) e.key: _rows(db, e.value)};

@@ -23,10 +23,6 @@ void main() {
 
   Future<LibraryRepository> buildFixtureRepo(Directory dir) async {
     final path = '${dir.path}/library.db';
-    var repo = await LibraryRepository.open(path, writable: true);
-    await repo.close();
-    // Second open adds play_counts.cluster_id (as in Python).
-    repo = await LibraryRepository.open(path, writable: true);
     final fx = golden['fixture']! as Map<String, Object?>;
     final stmts = <(String, List<Object?>)>[];
     for (final a in (fx['artists']! as List<Object?>).cast<List<Object?>>()) {
@@ -82,8 +78,7 @@ void main() {
         [h[0], nowS - (h[1]! as int), h[2], h[3]],
       ));
     }
-    await repo.debugExecute(stmts);
-    return repo;
+    return LibraryRepository.open(path, writable: true, fletSeed: stmts);
   }
 
   group('RepoAssistantLibrary parity against Python DatabaseManager', () {

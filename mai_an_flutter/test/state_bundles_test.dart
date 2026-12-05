@@ -24,17 +24,23 @@ import 'package:mai_an_lab/ui/tokens.dart';
 final _template = File('assets/config_template.toml').readAsStringSync();
 
 Future<void> _makeDb(String path, List<String> titles) async {
-  final repo = await LibraryRepository.open(path, writable: true);
-  await repo.debugExecute([
-    ("INSERT INTO artists (id, name) VALUES (1, 'A')", const []),
-    ("INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'Al')", const []),
-    for (final (i, t) in titles.indexed)
+  final repo = await LibraryRepository.open(
+    path,
+    writable: true,
+    fletSeed: [
+      ("INSERT INTO artists (id, name) VALUES (1, 'A')", const []),
       (
-        'INSERT INTO tracks (album_id, title, path, added_date) '
-            'VALUES (1, ?, ?, ?)',
-        [t, '/m/$i.flac', i],
+        "INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'Al')",
+        const [],
       ),
-  ]);
+      for (final (i, t) in titles.indexed)
+        (
+          'INSERT INTO tracks (album_id, title, path, added_date) '
+              'VALUES (1, ?, ?, ?)',
+          [t, '/m/$i.flac', i],
+        ),
+    ],
+  );
   await repo.close();
 }
 

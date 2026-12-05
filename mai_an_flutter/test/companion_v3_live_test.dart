@@ -304,20 +304,20 @@ void main() {
       repo = await LibraryRepository.open(
         '${dir.path}/library.db',
         writable: true,
+        fletSeed: [
+          ("INSERT INTO artists (id, name) VALUES (1, 'Ana')", const []),
+          (
+            "INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'One')",
+            const [],
+          ),
+          (
+            'INSERT INTO tracks (id, album_id, title, track_num, path, '
+                "duration, format) VALUES (1, 1, 'Alpha', 1, '/m/a.flac', 200, "
+                "'flac')",
+            const [],
+          ),
+        ],
       );
-      await repo.debugExecute([
-        ("INSERT INTO artists (id, name) VALUES (1, 'Ana')", const []),
-        (
-          "INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'One')",
-          const [],
-        ),
-        (
-          'INSERT INTO tracks (id, album_id, title, track_num, path, '
-              "duration, format) VALUES (1, 1, 'Alpha', 1, '/m/a.flac', 200, "
-              "'flac')",
-          const [],
-        ),
-      ]);
       await repo.createPlaylist('Calm');
       out.clear();
       proc = await Process.start('dart', [
@@ -565,8 +565,8 @@ void main() {
         // A play is copied too.
         await repo.debugExecute([
           (
-            'INSERT INTO playback_history (track_path, played_at, event) '
-                "VALUES ('/m/a.flac', 1000, 'completed')",
+            'INSERT INTO plays (song_id, at, event) SELECT song_id, 1000, '
+                "'completed' FROM files WHERE path = '/m/a.flac'",
             const [],
           ),
         ]);
@@ -580,7 +580,11 @@ void main() {
         final pid = await repo.createPlaylist('Later');
         await repo.addTracksToPlaylist(pid, ['/m/a.flac']);
         await repo.debugExecute([
-          ("UPDATE tracks SET title = 'Alpha 2' WHERE id = 1", const []),
+          (
+            "UPDATE songs SET title = 'Alpha 2' WHERE id = "
+                '(SELECT song_id FROM files WHERE id = 1)',
+            const [],
+          ),
         ]);
         out.clear();
         proc = await Process.start('dart', [

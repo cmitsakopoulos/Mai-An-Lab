@@ -6,6 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 import '../core/db_worker.dart';
 import '../core/py_re.dart';
 import '../core/py_text.dart';
+import 'catalogue_sync.dart' show phoneLocation;
 
 /// Database queries for `AssistantRunner` and `llm_tools.execute_tool`
 /// (phase 5, stages c2 and d):
@@ -272,11 +273,30 @@ void Function(Database) recordPlaybackJob(
   String? seedPath,
 }) => (db) {
   if (path.isEmpty) return;
-  db.execute(
-    "INSERT INTO playback_history (track_path, played_at, event, seed_path) "
-    "VALUES (?, strftime('%s','now'), ?, ?)",
-    [path, event, seedPath],
+  // A play of the file's song; a path the library has no file for is kept
+  // aside until it does.
+  final loc = phoneLocation(db);
+  final device =
+      db.select('SELECT uid FROM locations WHERE id = ?', [loc]).first['uid']
+          as String;
+  final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  final f = db.select(
+    'SELECT song_id FROM files WHERE location_id = ? AND path = ?',
+    [loc, path],
   );
+  if (f.isEmpty) {
+    db.execute(
+      'INSERT OR IGNORE INTO play_orphans (path, at, event, device) '
+      'VALUES (?, ?, ?, ?)',
+      [path, now, event, device],
+    );
+  } else {
+    db.execute(
+      'INSERT OR IGNORE INTO plays (song_id, at, event, device) '
+      'VALUES (?, ?, ?, ?)',
+      [f.first['song_id'], now, event, device],
+    );
+  }
 };
 
 /// `db_manager._safe_fts`.
@@ -307,7 +327,9 @@ double _pyKmerSimilarity(String query, String target) {
 DbJob<List<Map<String, Object?>>> allArtistsRawJob([String query = '']) =>
     (db) {
       const order = 'name COLLATE NOCASE ASC';
-      const base = 'SELECT id, name, album_count, track_count FROM artists';
+      const base =
+          'SELECT id, name, album_count, track_count FROM artists '
+          'WHERE album_count > 0';
       if (query.isEmpty) {
         return [for (final r in db.select('$base ORDER BY $order')) _rowMap(r)];
       }
@@ -333,7 +355,7 @@ DbJob<List<Map<String, Object?>>> allArtistsRawJob([String query = '']) =>
         } catch (_) {}
       }
       final rows = db.select(
-        '$base WHERE name LIKE ? $ftsSubq ORDER BY $order',
+        '$base AND (name LIKE ? $ftsSubq) ORDER BY $order',
         params,
       );
       if (rows.isNotEmpty) {
@@ -532,6 +554,7 @@ DbJob<String?> firstTrackPathByArtistJob(String name) => (db) {
     JOIN albums al ON al.id = t.album_id
     JOIN artists ar ON ar.id = al.artist_id
     WHERE ar.name = ? COLLATE NOCASE
+    ORDER BY t.id
     LIMIT 1
     ''',
     [name],
@@ -733,7 +756,9 @@ DbJob<Map<String, Object?>> metadataCoverageJob([
   final tracksCritical = scalar(
     'SELECT COUNT(*) ${base}WHERE NOT ($hasG) AND NOT ($hasC)',
   );
-  final totalArtists = scalar('SELECT COUNT(*) FROM artists');
+  final totalArtists = scalar(
+    'SELECT COUNT(*) FROM artists WHERE album_count > 0',
+  );
   final gapList = gaps ?? metadataGapArtistsJob(1000000)(db);
   var blocking = 0, suggested = 0, thin = 0;
   for (final g in gapList) {

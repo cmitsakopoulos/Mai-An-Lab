@@ -474,19 +474,22 @@ void main() {
     late ConfigController config;
     late LibraryController lib;
     await tester.runAsync(() async {
-      final repo = await LibraryRepository.open(dbPath, writable: true);
-      await repo.debugExecute([
-        ("INSERT INTO artists (id, name) VALUES (1, 'An Artist')", const []),
-        (
-          "INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'An Album')",
-          const [],
-        ),
-        (
-          'INSERT INTO tracks (album_id, title, track_num, path, duration) '
-              "VALUES (1, 'A Song', 1, '/music/a.flac', 200)",
-          const [],
-        ),
-      ]);
+      final repo = await LibraryRepository.open(
+        dbPath,
+        writable: true,
+        fletSeed: [
+          ("INSERT INTO artists (id, name) VALUES (1, 'An Artist')", const []),
+          (
+            "INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'An Album')",
+            const [],
+          ),
+          (
+            'INSERT INTO tracks (album_id, title, track_num, path, duration) '
+                "VALUES (1, 'A Song', 1, '/music/a.flac', 200)",
+            const [],
+          ),
+        ],
+      );
       await repo.close();
       config = await ConfigController.load(
         ConfigStore(

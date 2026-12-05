@@ -56,6 +56,32 @@ void migrateLibrary(Database db) {
   }
 }
 
+/// The lookup caches beside the catalogue (artist facts fetched from the
+/// web, releases, AI research, dismissed audit rules, rejected merges): what
+/// [migrateLibrary] makes of them, for a library that is at schema 2 and so
+/// is not given the rest of the Flet tables. Idempotent.
+void createLookupTables(Database db) {
+  _migrateEnrichment(db);
+  db.execute(_aiResearch);
+  db.execute('''
+            CREATE TABLE IF NOT EXISTS artist_alias_rejections (
+                a TEXT NOT NULL, b TEXT NOT NULL,   -- casefolded, a < b
+                PRIMARY KEY (a, b)
+            )
+        ''');
+  db.execute('''
+            CREATE TABLE IF NOT EXISTS metadata_audit_dismissed (
+                artist_name TEXT NOT NULL COLLATE NOCASE,
+                rule        TEXT NOT NULL,
+                value       TEXT,   -- the country the user said was right
+                PRIMARY KEY (artist_name, rule)
+            )
+        ''');
+  db.execute(_artistReleases);
+  db.execute(_releaseSyncLog);
+  db.execute(_releaseSyncLogIndex);
+}
+
 /// Python's `try: execute(...) except: pass` around an ALTER that fails when
 /// the column exists or the table doesn't yet.
 void _tryExec(Database db, String sql) {

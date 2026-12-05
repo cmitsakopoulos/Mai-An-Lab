@@ -1,21 +1,24 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/adopt.dart';
 import 'package:mai_an_core/catalogue.dart';
-import 'package:mai_an_core/import_3x.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
 import 'companion_log.dart';
+import 'library_compat.dart';
+import 'library_schema.dart'
+    show createLookupTables, migrateLibrary, recountPlays;
 import 'scan_writes.dart';
 
-/// Keeps the 4.0 song catalogue (mai_an_core) in step with the phone's
-/// path-keyed library, in the same `library.db`. Every job here runs on the
-/// database isolate, inside or beside the scanner's own writes.
+/// The phone's writes to the song catalogue (mai_an_core), in the phone's
+/// `library.db`. Every job here runs on the database isolate, inside or
+/// beside the scanner's own writes.
 ///
-/// The catalogue is new and the old tables still drive the app, so a
-/// catalogue failure is logged and never fails the scan or edit it rides
-/// on: the old tables stay right, and the next start's import catches up.
+/// Since 4.5 the catalogue is the library: scans, edits and removals write
+/// songs and files here, and the Flet names the app still reads
+/// (library_compat.dart) are views over them.
 
 /// The phone's location name until the link names it (2.5).
 const kPhoneLocationName = 'This phone';
@@ -29,53 +32,98 @@ int phoneLocation(Database db) => _locs[db] ??= catalogueOf(
   db,
 ).selfLocation(kind: 'phone', name: kPhoneLocationName);
 
+/// The catalogue is the library now (4.5): a failure is logged and goes on
+/// to fail the scan or edit it rides on, so the two never disagree.
 void _guard(String what, void Function() body) {
   try {
     body();
   } catch (e, st) {
     debugPrint('Catalogue: $what failed: $e\n$st');
+    rethrow;
   }
 }
 
-/// At start-up, before the companion log is installed (so it logs the
-/// catalogue's changes too): the catalogue's tables.
-void ensureCatalogueJob(Database db) => _guard('schema', () => catalogueOf(db));
+/// What a start-up did to the library file.
+typedef LibraryOpened = ({AdoptResult? adopted});
 
-/// At start-up: the catalogue's tables, then anything in the old tables it
-/// doesn't have yet (all of it, the first time: a 3.x library). The first
-/// import copies the database to `<db>.before-4.0` first.
-ImportResult? openCatalogueJob(Database db, String dbPath) {
-  ImportResult? out;
-  _guard('import', () {
-    final backup = '$dbPath.before-4.0';
-    final cat = catalogueOf(db);
-    final first = db
-        .select("SELECT 1 FROM catalogue_meta WHERE key = 'imported_3x'")
-        .isEmpty;
-    out = importPhoneLibrary(
-      cat,
+/// At start-up, before the companion log is installed (so it logs the
+/// catalogue's changes too): the library at schema 2, with the Flet names
+/// the app still reads over it (library_compat.dart).
+///
+/// - A library already at schema 2 only gets its views and triggers made
+///   again.
+/// - A new one is made at schema 2 directly.
+/// - A Flet library (3.x, or 4.x with its catalogue beside it) is adopted:
+///   copied to `<db>.before-4.5` first, then moved into schema 2 in one
+///   transaction, checked, and rolled back if anything is off, in which case
+///   this throws and the file is as it was.
+LibraryOpened openLibraryJob(Database db, String dbPath) {
+  try {
+    db.execute('PRAGMA journal_mode = WAL');
+    db.execute('PRAGMA synchronous = NORMAL');
+  } on SqliteException {
+    db.execute('PRAGMA journal_mode = DELETE');
+  }
+  db.execute('PRAGMA foreign_keys = ON');
+  db.execute('PRAGMA cache_size = -65536'); // 64 MB page cache
+
+  AdoptResult? adopted;
+  final schema2 = libraryIsSchema2(db);
+  if (!schema2 &&
+      db
+          .select(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'tracks'",
+          )
+          .isNotEmpty) {
+    // The Flet schema, current, and its play counts right, as adoption reads
+    // them.
+    migrateLibrary(db);
+    recountPlays(db);
+    final backup = '$dbPath.before-4.5';
+    adopted = adoptFletLibrary(
+      db,
       name: kPhoneLocationName,
       // Only when there is a library worth keeping, and never over a copy.
       backupTo:
-          first &&
-              dbPath.isNotEmpty &&
+          dbPath.isNotEmpty &&
               dbPath != ':memory:' &&
               !File(backup).existsSync() &&
               db.select('SELECT 1 FROM tracks LIMIT 1').isNotEmpty
           ? backup
           : null,
     );
-    // The first import logged every song and file: rather than make the
-    // Mac page through that, it resyncs once, with the songs.
-    if (first && out!.files > 0) renewCompanionEpoch(db);
-    if (out!.files > 0 || out!.plays > 0) {
+    if (adopted != null) {
       debugPrint(
-        'Catalogue: imported ${out!.files} files (${out!.songs} songs), '
-        '${out!.plays} plays; ${out!.orphanPlays} plays of tracks no '
-        'longer here stay in the history only',
+        'Library: adopted ${adopted.files} files (${adopted.songs} songs), '
+        '${adopted.plays} plays, ${adopted.entries} playlist entries',
       );
     }
-  });
+  }
+  catalogueOf(db); // schema 2 for a library that has none yet
+  createLookupTables(db);
+  final hadCompat = db
+      .select(
+        "SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'tracks'",
+      )
+      .isNotEmpty;
+  installLibraryCompat(db);
+  if (adopted != null || !hadCompat) rebuildLibraryCompat(db);
+  return (adopted: adopted);
+}
+
+/// The tags of a track whose reader gave no catalogue fields (a test's, or
+/// an older scanner's): what its columns say.
+Map<String, Object?> _guessedTags(ScannedTrack t) {
+  final out = <String, Object?>{
+    'title': t.title,
+    'artist': t.artist,
+    'album': t.album,
+    'year': t.year,
+    'genre': t.genre,
+    'track_no': t.trackNum,
+  };
+  out.removeWhere((_, v) => v == null || (v is String && v.trim().isEmpty));
   return out;
 }
 
@@ -85,12 +133,19 @@ void catalogueScanned(Database db, List<ScannedTrack> tracks) =>
       final cat = catalogueOf(db);
       final loc = phoneLocation(db);
       for (final t in tracks) {
+        // A file with no title tag is named for its file, as the scanner
+        // names it ([ScannedTrack.title]).
+        final tags = t.songTags.isNotEmpty
+            ? {
+                ...t.songTags,
+                if ('${t.songTags['title'] ?? ''}'.trim().isEmpty)
+                  'title': t.title,
+              }
+            : _guessedTags(t);
         cat.addFile(
           loc,
           t.path,
-          tags: t.songTags.isNotEmpty
-              ? t.songTags
-              : {'title': t.title, 'album': t.album, 'year': t.year},
+          tags: tags,
           facts:
               t.facts ??
               FileFacts(
@@ -146,34 +201,6 @@ void catalogueReadImportsJob(
     db.execute('ROLLBACK');
     rethrow;
   }
-});
-
-/// A listen the ledger recorded, as a play of the file's song. Same time
-/// and event as its `playback_history` row, so the start-up import's rerun
-/// of the history finds it already there.
-void cataloguePlayed(
-  Database db,
-  String path,
-  int at,
-  String event,
-  double seconds,
-  String? source,
-) => _guard('play', () {
-  final cat = catalogueOf(db);
-  final loc = phoneLocation(db);
-  final f = cat.fileAt(loc, path);
-  if (f == null) return;
-  final uid =
-      db.select('SELECT uid FROM locations WHERE id = ?', [loc]).first['uid']
-          as String;
-  cat.recordPlay(
-    f.songId,
-    at: at.toDouble(),
-    event: event,
-    seconds: seconds,
-    source: source,
-    device: uid,
-  );
 });
 
 /// These files are gone from the phone.

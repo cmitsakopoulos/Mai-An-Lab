@@ -130,18 +130,22 @@ void main() {
       );
     });
 
-    test('case, accents and spacing make one artist; punctuation does not', () {
-      song({'title': 'a', 'artist': 'Björk'});
-      song({'title': 'b', 'artist': 'BJORK'});
-      song({'title': 'c', 'artist': ' bjork  '});
-      song({'title': 'd', 'artist': 'AC/DC'});
-      song({'title': 'e', 'artist': 'AC DC'});
-      final names = [
-        for (final r in db.select('SELECT name FROM artists ORDER BY id'))
-          r['name'],
-      ];
-      expect(names, ['Björk', 'AC/DC', 'AC DC']);
-    });
+    test(
+      'case and spacing make one artist; accents and punctuation do not',
+      () {
+        song({'title': 'a', 'artist': 'Björk'});
+        song({'title': 'b', 'artist': 'BJÖRK'});
+        song({'title': 'c', 'artist': ' björk  '});
+        song({'title': 'd', 'artist': 'AC/DC'});
+        song({'title': 'e', 'artist': 'AC DC'});
+        song({'title': 'f', 'artist': 'Bjork'});
+        final names = [
+          for (final r in db.select('SELECT name FROM artists ORDER BY id'))
+            r['name'],
+        ];
+        expect(names, ['Björk', 'AC/DC', 'AC DC', 'Bjork']);
+      },
+    );
 
     test('ids come from the names, so another device makes the same ones', () {
       final other = Catalogue(sqlite3.openInMemory(), random: Random(99));
@@ -289,6 +293,25 @@ void main() {
       expect(count('artists'), 2);
       expect(count('albums'), 2);
     });
+
+    test('an album an alias brings along can be given back', () {
+      song({'title': 'A', 'artist': 'The Beatles', 'album': 'Abbey Road'});
+      song({'title': 'B', 'artist': 'Beatles', 'album': 'Revolver'});
+      cat.entities.setAlias('Beatles', 'The Beatles');
+      expect(count('artists'), 1);
+      expect(count('albums'), 2);
+      // Revolver moved to the artist the alias stands for, and has its id.
+      expect(
+        row("SELECT uid FROM albums WHERE title = 'Revolver'")['uid'],
+        Entities.albumUid('the beatles', 'revolver'),
+      );
+      cat.entities.removeAlias('Beatles');
+      expect(count('artists'), 2);
+      expect(
+        row("SELECT uid FROM albums WHERE title = 'Revolver'")['uid'],
+        Entities.albumUid('beatles', 'revolver'),
+      );
+    });
   });
 
   group('keys and checks', () {
@@ -385,7 +408,7 @@ void main() {
       );
       for (final (i, a, al) in [
         (1, 'Beyoncé', 'I Am'),
-        (2, 'BEYONCE', 'I AM'),
+        (2, 'BEYONCÉ', 'I AM'),
         (3, null, null),
       ]) {
         old.execute(
@@ -444,7 +467,7 @@ void main() {
         ],
         ['1:u1', '2:u2', '3:u3'],
       );
-      // Beyoncé and BEYONCE are one artist now; the placeholder is another.
+      // Beyoncé and BEYONCÉ are one artist now; the placeholder is another.
       expect(old.select('SELECT COUNT(*) AS n FROM artists').first['n'], 2);
       expect(old.select('SELECT COUNT(*) AS n FROM albums').first['n'], 2);
       expect(

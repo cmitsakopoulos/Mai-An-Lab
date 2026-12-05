@@ -22,10 +22,6 @@ void main() {
 
   Future<LibraryRepository> buildFixtureRepo(Directory dir) async {
     final path = '${dir.path}/library.db';
-    var repo = await LibraryRepository.open(path, writable: true);
-    await repo.close();
-    // Second open adds play_counts.cluster_id (as in Python).
-    repo = await LibraryRepository.open(path, writable: true);
     final stmts = <(String, List<Object?>)>[];
     for (final a
         in (fixture['artists']! as List<Object?>).cast<List<Object?>>()) {
@@ -112,8 +108,7 @@ void main() {
         r,
       ));
     }
-    await repo.debugExecute(stmts);
-    return repo;
+    return LibraryRepository.open(path, writable: true, fletSeed: stmts);
   }
 
   group('executeTool parity against Python llm_tools.execute_tool', () {

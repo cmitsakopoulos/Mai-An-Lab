@@ -62,7 +62,22 @@ void main() {
       ))
         [r.columnAt(0), r.columnAt(1)],
     ];
-    expect(got, want['rows']);
+    // A neighbour is a song in schema 2: a second file of a song (the same
+    // recording copied to another folder) has no edges of its own, where
+    // Python gave it, and everything pointing at it, an edge each.
+    final second = {
+      for (final r in db.select(
+        'SELECT f.path FROM files f WHERE EXISTS (SELECT 1 FROM files o '
+        'WHERE o.song_id = f.song_id AND o.location_id = f.location_id '
+        'AND o.id < f.id)',
+      ))
+        r['path'] as String,
+    };
+    expect(second, isNotEmpty, reason: 'the real library has such a copy');
+    expect(got, [
+      for (final r in (want['rows'] as List).cast<List<dynamic>>())
+        if (!second.contains(r[0]) && !second.contains(r[1])) r,
+    ]);
   });
 
   group('the view on fixed seeds', () {

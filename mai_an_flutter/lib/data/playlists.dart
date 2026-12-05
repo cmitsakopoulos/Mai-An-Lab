@@ -2,6 +2,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
 import '../core/py_text.dart';
+import 'catalogue_sync.dart';
 import 'library_repository.dart';
 
 /// db_manager's playlist methods (`get_all_playlists`,
@@ -59,12 +60,13 @@ DbJob<List<PlaylistRow>> allPlaylistsJob(String sortMode) => (db) {
   final order = sortMode == 'name'
       ? 'p.name COLLATE NOCASE ASC'
       : 'p.created DESC';
-  final rules = _hasRules(db);
   return [
     for (final r in db.select('''
-            SELECT p.id, p.name, p.created, p.color, COUNT(pt.track_path) AS track_count,
+            SELECT p.id, p.name, p.created, p.color, p.smart AS rule,
+                   COUNT(pt.track_path) AS track_count,
                    COUNT(t.path) AS present, TOTAL(t.duration) AS seconds,
-                   ${rules ? '(SELECT rule FROM playlist_rules r WHERE r.playlist_id = p.id)' : 'NULL'} AS rule
+                   (SELECT COUNT(*) FROM playlist_missing m
+                     WHERE m.playlist_id = p.id) AS gone
             FROM playlists p
             LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
             LEFT JOIN tracks t ON t.path = pt.track_path
@@ -76,20 +78,13 @@ DbJob<List<PlaylistRow>> allPlaylistsJob(String sortMode) => (db) {
         name: r['name'] as String?,
         created: r['created'] as int?,
         color: r['color'] as String?,
-        trackCount: r['track_count'] as int,
+        trackCount: (r['track_count'] as int) + (r['gone'] as int),
         present: r['present'] as int,
         seconds: (r['seconds'] as num).toDouble(),
         rule: r['rule'] as String?,
       ),
   ];
 };
-
-bool _hasRules(Database db) => db
-    .select(
-      "SELECT 1 FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'playlist_rules'",
-    )
-    .isNotEmpty;
 
 /// `get_tracks_in_playlist`: INNER joins, so a row whose track is gone
 /// doesn't show.
@@ -112,71 +107,159 @@ DbJob<List<Track>> tracksInPlaylistJob(int playlistId) =>
         trackFromRow(r),
     ];
 
-/// `create_playlist`: the name stripped. Throws on a name clash (NOCASE
-/// UNIQUE), with SQLite's message, as Python's IntegrityError has.
-DbJob<int> createPlaylistJob(String name) => (db) {
-  db.execute('INSERT INTO playlists (name) VALUES (?)', [pyStrip(name)]);
+/// The name is taken by another playlist (NOCASE): the same refusal the
+/// Flet table's UNIQUE gave, with the same words, which the screens show.
+class PlaylistNameTaken implements Exception {
+  const PlaylistNameTaken();
+  @override
+  String toString() => 'UNIQUE constraint failed: playlists.name';
+}
+
+void _checkName(Database db, String name, {int? except}) {
+  final r = db.select(
+    'SELECT 1 FROM playlists WHERE name = ? COLLATE NOCASE '
+    'AND (? IS NULL OR id != ?)',
+    [name, except, except],
+  );
+  if (r.isNotEmpty) throw const PlaylistNameTaken();
+}
+
+/// The song of the file at this phone with [path], or null.
+int? _songAt(Database db, String path) {
+  final r = db.select(
+    'SELECT song_id FROM files WHERE location_id = ? AND path = ?',
+    [phoneLocation(db), path],
+  );
+  return r.isEmpty ? null : r.first['song_id'] as int;
+}
+
+int _newPlaylist(Database db, String name, String? color, String? smart) {
+  db.execute(
+    'INSERT INTO playlists (uid, name, color, smart, created) '
+    "VALUES (?, ?, ?, ?, CAST(strftime('%s','now') AS INTEGER))",
+    [catalogueOf(db).newUid(), name, color, smart],
+  );
   return db.lastInsertRowId;
+}
+
+/// The entries of [playlistId], in order.
+List<({int id, int song, double position})> _entries(
+  Database db,
+  int playlistId,
+) => [
+  for (final r in db.select(
+    'SELECT id, song_id, position FROM playlist_entries '
+    'WHERE playlist_id = ? ORDER BY position, id',
+    [playlistId],
+  ))
+    (
+      id: r['id'] as int,
+      song: r['song_id'] as int,
+      position: (r['position'] as num).toDouble(),
+    ),
+];
+
+void _addEntry(Database db, int playlistId, int song, double position) {
+  db.execute(
+    'INSERT INTO playlist_entries (uid, playlist_id, song_id, position) '
+    'VALUES (?, ?, ?, ?)',
+    [catalogueOf(db).newUid(), playlistId, song, position],
+  );
+}
+
+/// `create_playlist`: the name stripped. Throws on a name clash (NOCASE),
+/// with the Flet table's message.
+DbJob<int> createPlaylistJob(String name) => (db) {
+  final n = pyStrip(name);
+  _checkName(db, n);
+  return _newPlaylist(db, n, null, null);
 };
 
 /// `add_track_to_playlist` for each path in turn (Flet's loop), in one
-/// transaction: each goes at the next order_index; one already there is
-/// ignored.
+/// transaction: each song goes after the last; one already there is
+/// ignored. A path the library has no file for is kept aside
+/// (`playlist_missing`) and comes back to its song when a file turns up.
 DbJob<void> addTracksToPlaylistJob(int playlistId, List<String> paths) =>
     (db) => _transaction(db, () {
       for (final p in paths) {
-        final next =
-            db.select(
-                  'SELECT COALESCE(MAX(order_index), -1) + 1 AS next_idx '
-                  'FROM playlist_tracks WHERE playlist_id = ?',
-                  [playlistId],
-                ).first['next_idx']
-                as int;
-        db.execute(
-          'INSERT OR IGNORE INTO playlist_tracks '
-          '(playlist_id, track_path, order_index) VALUES (?, ?, ?)',
-          [playlistId, p, next],
-        );
+        final song = _songAt(db, p);
+        final there = song == null
+            ? db.select(
+                'SELECT 1 FROM playlist_missing WHERE playlist_id = ? '
+                'AND path = ?',
+                [playlistId, p],
+              )
+            : db.select(
+                'SELECT 1 FROM playlist_entries WHERE playlist_id = ? '
+                'AND song_id = ?',
+                [playlistId, song],
+              );
+        if (there.isNotEmpty) continue;
+        final last = db.select(
+          'SELECT MAX(position) AS p FROM ('
+          'SELECT position FROM playlist_entries WHERE playlist_id = ?1 '
+          'UNION ALL SELECT position FROM playlist_missing '
+          'WHERE playlist_id = ?1)',
+          [playlistId],
+        ).first['p'];
+        final at = last == null ? 0.0 : (last as num) + 1.0;
+        if (song == null) {
+          db.execute(
+            'INSERT INTO playlist_missing (playlist_id, path, position) '
+            'VALUES (?, ?, ?)',
+            [playlistId, p, at],
+          );
+        } else {
+          _addEntry(db, playlistId, song, at);
+        }
       }
     });
 
 DbJob<void> removeTrackFromPlaylistJob(int playlistId, String path) =>
     (db) => db.execute(
-      'DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_path = ?',
-      [playlistId, path],
+      'DELETE FROM playlist_entries WHERE playlist_id = ? AND song_id = '
+      '(SELECT song_id FROM files WHERE location_id = ? AND path = ?)',
+      [playlistId, phoneLocation(db), path],
     );
 
 /// `move_playlist_track`: [from] and [to] are positions in the playlist as
-/// shown. Rows whose track is gone are dropped first, then the indices are
-/// clamped and every row renumbered.
+/// shown. The moved entry takes a position between its new neighbours, so a
+/// move is one entry's change; the others keep theirs.
 DbJob<void> movePlaylistTrackJob(int playlistId, int from, int to) =>
     (db) => _transaction(db, () {
-      db.execute(
-        'DELETE FROM playlist_tracks '
-        'WHERE playlist_id = ? '
-        'AND track_path NOT IN (SELECT path FROM tracks)',
-        [playlistId],
-      );
-      final paths = [
+      // As shown: the entries whose song has a file here.
+      final shown = [
         for (final r in db.select(
-          'SELECT track_path FROM playlist_tracks '
-          'WHERE playlist_id = ? ORDER BY order_index ASC',
-          [playlistId],
+          'SELECT e.id, e.position FROM playlist_entries e '
+          'WHERE e.playlist_id = ? AND EXISTS (SELECT 1 FROM files f '
+          'WHERE f.song_id = e.song_id AND f.location_id = ?) '
+          'ORDER BY e.position, e.id',
+          [playlistId, phoneLocation(db)],
         ))
-          r['track_path'] as String,
+          (id: r['id'] as int, position: (r['position'] as num).toDouble()),
       ];
-      if (paths.isEmpty) return;
-      final f = from.clamp(0, paths.length - 1);
-      final t = to.clamp(0, paths.length);
-      final item = paths.removeAt(f);
-      paths.insert(t > paths.length ? paths.length : t, item);
-      for (var i = 0; i < paths.length; i++) {
-        db.execute(
-          'UPDATE playlist_tracks SET order_index = ? '
-          'WHERE playlist_id = ? AND track_path = ?',
-          [i, playlistId, paths[i]],
-        );
+      if (shown.isEmpty) return;
+      final f = from.clamp(0, shown.length - 1);
+      final t = to.clamp(0, shown.length);
+      final item = shown.removeAt(f);
+      final at = t > shown.length ? shown.length : t;
+      final before = at > 0 ? shown[at - 1].position : null;
+      final after = at < shown.length ? shown[at].position : null;
+      final double position;
+      if (before != null && after != null) {
+        position = (before + after) / 2;
+      } else if (before != null) {
+        position = before + 1;
+      } else if (after != null) {
+        position = after - 1;
+      } else {
+        return;
       }
+      if (position == item.position) return;
+      db.execute('UPDATE playlist_entries SET position = ? WHERE id = ?', [
+        position,
+        item.id,
+      ]);
     });
 
 /// `update_playlist`: an empty or null [name] or [color] is left as it is.
@@ -184,6 +267,7 @@ DbJob<void> movePlaylistTrackJob(int playlistId, int from, int to) =>
 DbJob<void> updatePlaylistJob(int playlistId, {String? name, String? color}) =>
     (db) => _transaction(db, () {
       if (name != null && name.isNotEmpty) {
+        _checkName(db, name, except: playlistId);
         db.execute('UPDATE playlists SET name = ? WHERE id = ?', [
           name,
           playlistId,
@@ -197,37 +281,32 @@ DbJob<void> updatePlaylistJob(int playlistId, {String? name, String? color}) =>
       }
     });
 
-/// `delete_playlist`: its playlist_tracks rows go by ON DELETE CASCADE
-/// (the connection has foreign keys on, as Python's does).
+/// `delete_playlist`: its entries go by ON DELETE CASCADE (the connection
+/// has foreign keys on, as Python's does).
 DbJob<void> deletePlaylistJob(int playlistId) =>
     (db) => db.execute('DELETE FROM playlists WHERE id = ?', [playlistId]);
 
 /// The Mac companion's reorder: [paths] first (those still in the
-/// playlist), then the rest in their order; every row renumbered.
+/// playlist), then the rest in their order. Only entries whose place
+/// changed are written.
 DbJob<void> reorderPlaylistJob(int playlistId, List<String> paths) =>
     (db) => _transaction(db, () {
-      final have = [
-        for (final r in db.select(
-          'SELECT track_path FROM playlist_tracks '
-          'WHERE playlist_id = ? ORDER BY order_index ASC',
-          [playlistId],
-        ))
-          r['track_path'] as String,
-      ];
-      final there = have.toSet();
-      final seen = <String>{};
+      final have = _entries(db, playlistId);
+      final bySong = {for (final e in have) e.song: e};
+      final seen = <int>{};
       final order = [
         for (final p in paths)
-          if (there.contains(p) && seen.add(p)) p,
-        for (final p in have)
-          if (!seen.contains(p)) p,
+          if (_songAt(db, p) case final song?)
+            if (bySong.containsKey(song) && seen.add(song)) bySong[song]!,
+        for (final e in have)
+          if (!seen.contains(e.song)) e,
       ];
       for (var i = 0; i < order.length; i++) {
-        db.execute(
-          'UPDATE playlist_tracks SET order_index = ? '
-          'WHERE playlist_id = ? AND track_path = ?',
-          [i, playlistId, order[i]],
-        );
+        if (order[i].position == i.toDouble()) continue;
+        db.execute('UPDATE playlist_entries SET position = ? WHERE id = ?', [
+          i.toDouble(),
+          order[i].id,
+        ]);
       }
     });
 
@@ -245,41 +324,17 @@ void _transaction(Database db, void Function() body) {
 // ── the port's own playlist features (not in db_manager) ───────────────────
 
 /// Smart playlists' rules: one JSON rule per playlist (see
-/// library/smart_playlists.dart). The port's own table, outside the Python
-/// schema the golden tests compare, so it is created after
-/// `migrateLibrary`, like the companion log. A playlist with a rule still
-/// keeps its tracks in `playlist_tracks`: the rule only says how to refill
-/// them, so everything that reads playlists (the Mac, the assistant) works
-/// unchanged.
-void installPlaylistRules(Database db) {
-  db.execute('''
-    CREATE TABLE IF NOT EXISTS playlist_rules (
-      playlist_id INTEGER PRIMARY KEY
-                  REFERENCES playlists(id) ON DELETE CASCADE,
-      rule        TEXT NOT NULL,
-      refreshed   INTEGER
-    )
-  ''');
-}
-
-/// The rule for [playlistId], or null (also on a library without the
-/// table). [rule] null makes it a plain playlist again.
-DbJob<void> setPlaylistRuleJob(int playlistId, String? rule) => (db) {
-  if (rule == null) {
-    if (_hasRules(db)) {
-      db.execute('DELETE FROM playlist_rules WHERE playlist_id = ?', [
-        playlistId,
-      ]);
-    }
-    return;
-  }
-  db.execute(
-    'INSERT INTO playlist_rules (playlist_id, rule, refreshed) '
-    "VALUES (?, ?, CAST(strftime('%s','now') AS INTEGER)) "
-    'ON CONFLICT(playlist_id) DO UPDATE SET rule = excluded.rule',
-    [playlistId, rule],
-  );
-};
+/// library/smart_playlists.dart), kept in `playlists.smart`. A playlist with
+/// a rule still keeps its songs as entries: the rule only says how to
+/// refill them, so everything that reads playlists (the Mac, the assistant)
+/// works unchanged.
+///
+/// [rule] null makes it a plain playlist again.
+DbJob<void> setPlaylistRuleJob(int playlistId, String? rule) =>
+    (db) => db.execute('UPDATE playlists SET smart = ? WHERE id = ?', [
+      rule,
+      playlistId,
+    ]);
 
 /// One playlist row (as [allPlaylistsJob] lists it), or null when gone.
 DbJob<PlaylistRow?> playlistJob(int playlistId) => (db) {
@@ -289,39 +344,33 @@ DbJob<PlaylistRow?> playlistJob(int playlistId) => (db) {
   return null;
 };
 
-/// The playlist's rows whose track has left the library, in order.
+/// The playlist's rows kept from before the library knew songs, whose file
+/// has left the phone, in order (a path the playlist waits for).
 DbJob<List<String>> missingPlaylistPathsJob(int playlistId) =>
     (db) => [
       for (final r in db.select(
-        'SELECT track_path FROM playlist_tracks '
-        'WHERE playlist_id = ? '
-        'AND track_path NOT IN (SELECT path FROM tracks) '
-        'ORDER BY order_index ASC',
+        'SELECT path FROM playlist_missing WHERE playlist_id = ? '
+        'ORDER BY position, path',
         [playlistId],
       ))
-        r['track_path'] as String,
+        r['path'] as String,
     ];
 
-/// Drop the rows whose track has left the library.
+/// Drop those rows.
 DbJob<void> removeMissingFromPlaylistJob(int playlistId) =>
-    (db) => db.execute(
-      'DELETE FROM playlist_tracks WHERE playlist_id = ? '
-      'AND track_path NOT IN (SELECT path FROM tracks)',
-      [playlistId],
-    );
+    (db) => db.execute('DELETE FROM playlist_missing WHERE playlist_id = ?', [
+      playlistId,
+    ]);
 
 /// Remove several rows at once.
 DbJob<void> removeTracksFromPlaylistJob(int playlistId, List<String> paths) =>
     (db) => _transaction(db, () {
-      final stmt = db.prepare(
-        'DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_path = ?',
-      );
-      try {
-        for (final p in paths) {
-          stmt.execute([playlistId, p]);
-        }
-      } finally {
-        stmt.close();
+      for (final p in paths) {
+        db.execute(
+          'DELETE FROM playlist_entries WHERE playlist_id = ? AND song_id = '
+          '(SELECT song_id FROM files WHERE location_id = ? AND path = ?)',
+          [playlistId, phoneLocation(db), p],
+        );
       }
     });
 
@@ -330,67 +379,45 @@ DbJob<void> removeTracksFromPlaylistJob(int playlistId, List<String> paths) =>
 /// log only moves on a real change. Returns whether anything changed.
 DbJob<bool> replacePlaylistTracksJob(int playlistId, List<String> paths) =>
     (db) {
-      final have = [
-        for (final r in db.select(
-          'SELECT track_path FROM playlist_tracks '
-          'WHERE playlist_id = ? ORDER BY order_index ASC',
-          [playlistId],
-        ))
-          r['track_path'] as String,
-      ];
-      final seen = <String>{};
+      final seen = <int>{};
       final want = [
         for (final p in paths)
-          if (seen.add(p)) p,
+          if (_songAt(db, p) case final song?)
+            if (seen.add(song)) song,
       ];
-      var changed = false;
+      final have = [for (final e in _entries(db, playlistId)) e.song];
+      if (_sameList(have, want)) return false;
       _transaction(db, () {
-        if (_hasRules(db)) {
-          db.execute(
-            'UPDATE playlist_rules '
-            "SET refreshed = CAST(strftime('%s','now') AS INTEGER) "
-            'WHERE playlist_id = ?',
-            [playlistId],
-          );
-        }
-        if (_listEquals(have, want)) return;
-        changed = true;
-        db.execute('DELETE FROM playlist_tracks WHERE playlist_id = ?', [
+        db.execute('DELETE FROM playlist_entries WHERE playlist_id = ?', [
           playlistId,
         ]);
-        final stmt = db.prepare(
-          'INSERT INTO playlist_tracks (playlist_id, track_path, order_index) '
-          'VALUES (?, ?, ?)',
-        );
-        try {
-          for (var i = 0; i < want.length; i++) {
-            stmt.execute([playlistId, want[i], i]);
-          }
-        } finally {
-          stmt.close();
+        for (var i = 0; i < want.length; i++) {
+          _addEntry(db, playlistId, want[i], i.toDouble());
         }
       });
-      return changed;
+      return true;
     };
 
-/// A copy of [playlistId] called [name]: its colour and every row, in
+/// A copy of [playlistId] called [name]: its colour and every entry, in
 /// order (the rule is not copied, so a copy of a smart playlist is a plain
 /// one you can edit). Returns the new id; throws on a name clash.
 DbJob<int> duplicatePlaylistJob(int playlistId, String name) => (db) {
   late int id;
   _transaction(db, () {
-    db.execute(
-      'INSERT INTO playlists (name, color) '
-      'SELECT ?, color FROM playlists WHERE id = ?',
-      [pyStrip(name), playlistId],
+    final n = pyStrip(name);
+    _checkName(db, n);
+    final color = db.select('SELECT color FROM playlists WHERE id = ?', [
+      playlistId,
+    ]);
+    id = _newPlaylist(
+      db,
+      n,
+      color.isEmpty ? null : color.first['color'] as String?,
+      null,
     );
-    id = db.lastInsertRowId;
-    db.execute(
-      'INSERT INTO playlist_tracks (playlist_id, track_path, order_index) '
-      'SELECT ?, track_path, order_index FROM playlist_tracks '
-      'WHERE playlist_id = ?',
-      [id, playlistId],
-    );
+    for (final e in _entries(db, playlistId)) {
+      _addEntry(db, id, e.song, e.position);
+    }
   });
   return id;
 };
@@ -487,7 +514,7 @@ DbJob<List<String>> recentlyPlayedPathsJob(int limit) =>
         r['p'] as String,
     ];
 
-bool _listEquals(List<String> a, List<String> b) {
+bool _sameList(List<int> a, List<int> b) {
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
     if (a[i] != b[i]) return false;

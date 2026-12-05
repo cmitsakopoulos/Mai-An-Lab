@@ -166,9 +166,6 @@ void main() {
 
     Future<LibraryRepository> buildFixtureRepo(Directory dir) async {
       final path = '${dir.path}/library.db';
-      var repo = await LibraryRepository.open(path, writable: true);
-      await repo.close();
-      repo = await LibraryRepository.open(path, writable: true);
       final stmts = <(String, List<Object?>)>[
         (
           'INSERT INTO artists (id, name, album_count, track_count) VALUES (?, ?, ?, ?)',
@@ -246,8 +243,7 @@ void main() {
           ],
         ),
       ];
-      await repo.debugExecute(stmts);
-      return repo;
+      return LibraryRepository.open(path, writable: true, fletSeed: stmts);
     }
 
     for (final sc

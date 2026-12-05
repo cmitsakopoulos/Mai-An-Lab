@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
+import 'catalogue_sync.dart' show phoneLocation;
 
 /// The Acoustic Network view's queries: db_manager's `has_pca_coords`,
 /// `get_neighbors`, `get_tracks_pca_coords_for_paths`, library.py's "any
@@ -101,7 +102,7 @@ DbJob<List<NeighborRow>> neighborsJob(String path, int k, {String? edgeKind}) =>
                 LEFT JOIN albums  al ON al.id      = t.album_id
                 LEFT JOIN artists ar ON ar.id      = al.artist_id
                 WHERE n.track_path = ? AND n.edge_kind = ?
-                ORDER BY n.weight DESC
+                ORDER BY n.weight DESC, t.added_date DESC, t.id DESC
                 LIMIT ?
             '''
           : '''
@@ -112,7 +113,7 @@ DbJob<List<NeighborRow>> neighborsJob(String path, int k, {String? edgeKind}) =>
                 LEFT JOIN albums  al ON al.id      = t.album_id
                 LEFT JOIN artists ar ON ar.id      = al.artist_id
                 WHERE n.track_path = ?
-                ORDER BY n.weight DESC
+                ORDER BY n.weight DESC, t.added_date DESC, t.id DESC
                 LIMIT ?
             ''';
       final args = hasKind ? [path, edgeKind, k] : [path, k];
@@ -235,18 +236,21 @@ DbJob<int> buildMetadataEdgesJob([int k = kMetadataEdgesPerTrack]) => (db) {
   }
   db.execute('BEGIN IMMEDIATE');
   try {
-    db.execute('DELETE FROM track_neighbors WHERE edge_kind = ?', [
+    db.execute('DELETE FROM song_neighbors WHERE edge_kind = ?', [
       kEdgeKindArtist,
     ]);
+    final loc = phoneLocation(db);
     final insert = db.prepare(
-      'INSERT OR REPLACE INTO track_neighbors '
-      '(track_path, neighbor_path, weight, edge_kind) '
-      'VALUES (?, ?, ?, ?)',
+      'INSERT OR REPLACE INTO song_neighbors '
+      '(song_id, neighbor_id, weight, edge_kind) '
+      'SELECT a.song_id, b.song_id, ?, ? FROM files a, files b '
+      'WHERE a.location_id = ? AND a.path = ? '
+      'AND b.location_id = ? AND b.path = ? AND a.song_id != b.song_id',
     );
     try {
       for (final (src, dst) in edges) {
         // Self-loops are dropped (never produced here: dst != src).
-        insert.execute([src, dst, 1.0, kEdgeKindArtist]);
+        insert.execute([1.0, kEdgeKindArtist, loc, src, loc, dst]);
       }
     } finally {
       insert.close();

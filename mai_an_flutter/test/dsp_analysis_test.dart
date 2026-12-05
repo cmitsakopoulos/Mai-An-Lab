@@ -14,6 +14,8 @@ import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'fixtures.dart';
+
 AudioFeatures _features(double seed) => AudioFeatures(
   bpm: 100 + seed,
   energy: .5,
@@ -100,8 +102,7 @@ void main() {
   setUp(() async {
     dir = Directory.systemTemp.createTempSync('mai_an_dsp');
     dbPath = '${dir.path}/library.db';
-    repo = await LibraryRepository.open(dbPath, writable: true);
-    final db = sqlite3.open(dbPath);
+    final db = fletDb(dbPath);
     db.execute('''
       INSERT INTO artists (id, name) VALUES (1, 'Ana');
       INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'First');
@@ -111,6 +112,12 @@ void main() {
       INSERT INTO play_counts (track_path, count) VALUES ('/m/b.flac', 7);
     ''');
     db.close();
+    // (An empty seed: the library is adopted with the play count as listens.)
+    repo = await LibraryRepository.open(
+      dbPath,
+      writable: true,
+      fletSeed: const [],
+    );
   });
 
   tearDown(() async {

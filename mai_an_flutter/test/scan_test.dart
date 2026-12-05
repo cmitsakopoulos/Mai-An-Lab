@@ -12,8 +12,98 @@ import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/scan/library_scanner.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'db_golden_support.dart';
 import 'scan_support.dart';
+
+/// What the app's readers ask of a scanned library (the Flet names over the
+/// catalogue): each file's tags with its album and artist, then the albums
+/// and the artists with their counts. Python's tables hold one row per file;
+/// the catalogue's songs, ids and stored counts differ by design, so ids and
+/// rowids are not compared, and a bit rate (kbit/s) only to the whole number.
+Map<String, Object?> readers(Database db) {
+  List<Object?> row(Row r) => [
+    for (final v in r.values)
+      if (v is double) double.parse(v.toStringAsFixed(3)) else v,
+  ];
+  List<List<Object?>> q(String sql) => [for (final r in db.select(sql)) row(r)];
+  return {
+    'tracks': q(
+      'SELECT t.path, t.title, t.track_num, t.format, t.added_date, '
+      'CAST(ROUND(t.bitrate) AS INTEGER), al.title, ar.name, al.year, '
+      'al.genre, t.artist_tag FROM tracks t '
+      'JOIN albums al ON al.id = t.album_id '
+      'JOIN artists ar ON ar.id = al.artist_id ORDER BY t.path',
+    ),
+    'albums': q(
+      'SELECT ar.name, al.title, al.year, al.genre, al.track_count '
+      'FROM albums al JOIN artists ar ON ar.id = al.artist_id '
+      // (An album whose files have left stays, grey, with its songs.)
+      'WHERE al.track_count > 0 ORDER BY ar.name, al.title',
+    ),
+    'artists': q(
+      // (Artists with no album are performers on someone else's.)
+      'SELECT name, album_count, track_count FROM artists '
+      'WHERE album_count > 0 ORDER BY name',
+    ),
+  };
+}
+
+/// [readers]' rows from the golden's tables.
+Map<String, Object?> readersOfGolden(Map<String, dynamic> g) {
+  final tables = g['tables'] as Map<String, dynamic>;
+  Object? v(Object? x) => x is Map
+      ? double.parse(double.parse(x['real'] as String).toStringAsFixed(3))
+      : x;
+  List<Map<String, Object?>> rows(String name) {
+    final t = tables[name] as Map<String, dynamic>;
+    final cols = (t['columns'] as List).cast<String>();
+    return [
+      for (final r in (t['rows'] as List).cast<List<dynamic>>())
+        {for (final (i, c) in cols.indexed) c: v(r[i])},
+    ];
+  }
+
+  final artists = {for (final a in rows('artists')) a['id']: a};
+  final albums = {for (final a in rows('albums')) a['id']: a};
+  int cmp(List<Object?> a, List<Object?> b) =>
+      '${a[0]}|${a[1]}'.compareTo('${b[0]}|${b[1]}');
+  Map<String, Object?> sorted(
+    String k,
+    List<List<Object?>> l, [
+    int Function(List<Object?>, List<Object?>)? c,
+  ]) => {k: l..sort(c ?? cmp)};
+  return {
+    ...sorted('tracks', [
+      for (final t in rows('tracks'))
+        [
+          t['path'],
+          t['title'],
+          t['track_num'],
+          t['format'],
+          t['added_date'],
+          (t['bitrate'] as num?)?.round(),
+          albums[t['album_id']]!['title'],
+          artists[albums[t['album_id']]!['artist_id']]!['name'],
+          albums[t['album_id']]!['year'],
+          albums[t['album_id']]!['genre'],
+          t['artist_tag'],
+        ],
+    ], (a, b) => (a[0] as String).compareTo(b[0] as String)),
+    ...sorted('albums', [
+      for (final a in albums.values)
+        [
+          artists[a['artist_id']]!['name'],
+          a['title'],
+          a['year'],
+          a['genre'],
+          a['track_count'],
+        ],
+    ]),
+    ...sorted('artists', [
+      for (final a in artists.values)
+        [a['name'], a['album_count'], a['track_count']],
+    ], (a, b) => (a[0] as String).compareTo(b[0] as String)),
+  };
+}
 
 void main() {
   final golden =
@@ -36,16 +126,22 @@ void main() {
       final results = (c['results'] as List).cast<Map<String, dynamic>>();
       for (var i = 0; i < steps.length; i++) {
         applyLayout(root, steps[i], extra);
-        final repo = await LibraryRepository.open(db, writable: true);
-        if (i == 0) {
-          await repo.debugExecute([
-            for (final a in (c["aliases"] as List).cast<List<Object?>>())
-              (
-                'INSERT OR IGNORE INTO artist_aliases (alias, canonical, created_at) VALUES (?, ?, 0)',
-                [a[0], a[1]],
-              ),
-          ]);
-        }
+        final repo = await LibraryRepository.open(
+          db,
+          writable: true,
+          // The aliases are in the library before the first scan, as the
+          // 3.x app kept them.
+          fletSeed: i == 0
+              ? [
+                  for (final a in (c["aliases"] as List).cast<List<Object?>>())
+                    (
+                      'INSERT OR IGNORE INTO artist_aliases '
+                          '(alias, canonical, created_at) VALUES (?, ?, 0)',
+                      [a[0], a[1]],
+                    ),
+                ]
+              : null,
+        );
         final count = await LibraryScanner(
           targetFolder: '$root/${c['target']}',
           repo: repo,
@@ -54,10 +150,13 @@ void main() {
         expect(count, results[i]['count'], reason: 'step $i count');
         final conn = sqlite3.open(db, mode: OpenMode.readOnly);
         try {
-          expectSameDump(
-            relocate(dumpDb(conn), root) as Map<String, Object?>,
-            goldenDump(results[i]['db'] as Map<String, dynamic>),
+          final want = readersOfGolden(
+            results[i]['db'] as Map<String, dynamic>,
           );
+          final got = relocate(readers(conn), root) as Map<String, Object?>;
+          for (final k in want.keys) {
+            expect(got[k], want[k], reason: 'step $i: $k');
+          }
         } finally {
           conn.close();
         }

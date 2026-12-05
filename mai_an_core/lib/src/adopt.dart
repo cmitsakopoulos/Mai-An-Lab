@@ -322,19 +322,44 @@ AdoptResult? adoptFletLibrary(
       final pc = cols('legacy_play_counts');
       String col(String c) => pc.contains(c) ? 'pc.$c' : 'NULL';
       if (pc.contains('features_version')) {
+        // The scalars the track row also carries (older libraries wrote them
+        // there): the play count row's, unless it has none.
+        final tc = cols('legacy_tracks');
+        String scalar(String c) => !tc.contains(c)
+            ? col(c)
+            : !pc.contains(c)
+            ? 't.$c'
+            : 'CASE WHEN COALESCE(pc.$c, 0) > 0 THEN pc.$c ELSE t.$c END';
         db.execute(
           'INSERT OR IGNORE INTO song_features (song_id, version, bpm, energy, '
           'brightness, rolloff, beat_strength, spectral_flatness, '
           'spectral_contrast, key_index, timbre) '
-          'SELECT f.song_id, pc.features_version, ${col('bpm')}, ${col('energy')}, '
-          '${col('brightness')}, ${col('rolloff')}, ${col('beat_strength')}, '
-          '${col('spectral_flatness')}, ${col('spectral_contrast')}, '
-          '${col('key_index')}, ${col('timbre')} '
+          'SELECT f.song_id, pc.features_version, ${scalar('bpm')}, '
+          '${scalar('energy')}, ${scalar('brightness')}, ${col('rolloff')}, '
+          '${col('beat_strength')}, ${col('spectral_flatness')}, '
+          '${col('spectral_contrast')}, ${col('key_index')}, ${col('timbre')} '
           'FROM legacy_play_counts pc JOIN files f ON f.location_id = ? '
-          'AND f.path = pc.track_path WHERE COALESCE(pc.features_version, 0) > 0',
+          'AND f.path = pc.track_path '
+          'LEFT JOIN legacy_tracks t ON t.path = pc.track_path '
+          'WHERE COALESCE(pc.features_version, 0) > 0',
           [loc],
         );
         features = n('SELECT COUNT(*) FROM song_features');
+      }
+      if (cols('legacy_tracks').contains('bpm')) {
+        // Scalars only (version 0: not an analysis, so the song still waits
+        // for one).
+        db.execute(
+          'INSERT OR IGNORE INTO song_features (song_id, version, bpm, energy, '
+          'brightness) SELECT f.song_id, 0, t.bpm, '
+          '${cols('legacy_tracks').contains('energy') ? 't.energy' : 'NULL'}, '
+          '${cols('legacy_tracks').contains('brightness') ? 't.brightness' : 'NULL'} '
+          'FROM legacy_tracks t JOIN files f ON f.location_id = ? '
+          'AND f.path = t.path WHERE COALESCE(t.bpm, 0) > 0 '
+          'OR ${cols('legacy_tracks').contains('energy') ? 'COALESCE(t.energy, 0) > 0' : '0'} '
+          'OR ${cols('legacy_tracks').contains('brightness') ? 'COALESCE(t.brightness, 0) > 0' : '0'}',
+          [loc],
+        );
       }
       if (pc.contains('pca_coords')) {
         db.execute(

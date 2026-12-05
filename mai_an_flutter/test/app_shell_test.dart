@@ -24,8 +24,15 @@ const _setup = [
       "VALUES (1, 'Hyperballad', 1, '/m/1.flac', 100, 200), "
       "(1, 'Isobel', 2, '/m/2.flac', 200, 200), "
       "(2, 'Xtal', 1, '/m/3.flac', 300, 200)",
+  // A count is the completed plays: twelve of one song, three of another.
+  "INSERT INTO playback_history (track_path, played_at, event) "
+      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n "
+      "WHERE i < 12) SELECT '/m/1.flac', i, 'completed' FROM n",
+  "INSERT INTO playback_history (track_path, played_at, event) VALUES "
+      "('/m/3.flac', 21, 'completed'), ('/m/3.flac', 22, 'completed'), "
+      "('/m/3.flac', 23, 'completed')",
   "INSERT INTO play_counts (track_path, count, last_played) VALUES "
-      "('/m/1.flac', 12, 5), ('/m/3.flac', 3, 6)",
+      "('/m/1.flac', 12, 12), ('/m/3.flac', 3, 23)",
 ];
 
 void main() {
@@ -35,8 +42,11 @@ void main() {
   setUp(() async {
     dir = Directory.systemTemp.createTempSync('mai_an_shell');
     path = '${dir.path}/library.db';
-    final repo = await LibraryRepository.open(path, writable: true);
-    await repo.debugExecute([for (final s in _setup) (s, const [])]);
+    final repo = await LibraryRepository.open(
+      path,
+      writable: true,
+      fletSeed: [for (final s in _setup) (s, const [])],
+    );
     await repo.close();
   });
   tearDown(() => dir.deleteSync(recursive: true));

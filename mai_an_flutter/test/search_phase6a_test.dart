@@ -140,8 +140,8 @@ void main() {
       repo = await LibraryRepository.open(
         '${dir.path}/library.db',
         writable: true,
+        fletSeed: [for (final s in _setup) (s, const [])],
       );
-      await repo.debugExecute([for (final s in _setup) (s, const [])]);
     });
 
     tearDown(() async {
@@ -232,8 +232,11 @@ void main() {
     setUp(() async {
       dir = Directory.systemTemp.createTempSync('mai_an_search_ui');
       dbPath = '${dir.path}/library.db';
-      final repo = await LibraryRepository.open(dbPath, writable: true);
-      await repo.debugExecute([for (final s in _setup) (s, const [])]);
+      final repo = await LibraryRepository.open(
+        dbPath,
+        writable: true,
+        fletSeed: [for (final s in _setup) (s, const [])],
+      );
       final today = DateTime.now();
       await repo.saveArtistReleases('Burial', 'deezer', '1', [
         for (var i = 1; i <= 2; i++)

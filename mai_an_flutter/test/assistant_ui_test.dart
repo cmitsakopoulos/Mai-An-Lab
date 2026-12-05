@@ -38,30 +38,32 @@ void main() {
   });
 
   Future<LibraryRepository> createDb({bool withTracks = true}) async {
-    final repo = await LibraryRepository.open(dbPath, writable: true);
-    if (withTracks) {
-      await repo.debugExecute([
-        (
-          "INSERT INTO artists (id, name, album_count, track_count) VALUES "
-              "(1, 'Slowdive', 1, 0), (2, 'Ride', 1, 0)",
-          const [],
-        ),
-        (
-          "INSERT INTO albums (id, artist_id, title, year, genre, track_count) VALUES "
-              "(1, 1, 'Souvlaki', 1993, 'Shoegaze', 0), "
-              "(2, 2, 'Nowhere', 1990, 'Shoegaze', 0)",
-          const [],
-        ),
-        (
-          "INSERT INTO tracks (id, album_id, title, path, duration, format, track_num, added_date) VALUES "
-              "(1, 1, 'Alison', '/m/alison.flac', 231.0, 'FLAC', 1, 1.0), "
-              "(2, 2, 'Alison (Cover)', '/m/alison_cover.flac', 200.0, 'FLAC', 2, 2.0), "
-              "(3, 2, 'Vapour Trail', '/m/vapour.flac', 258.0, 'FLAC', 1, 3.0)",
-          const [],
-        ),
-      ]);
-    }
-    return repo;
+    return LibraryRepository.open(
+      dbPath,
+      writable: true,
+      fletSeed: !withTracks
+          ? null
+          : [
+              (
+                "INSERT INTO artists (id, name, album_count, track_count) VALUES "
+                    "(1, 'Slowdive', 1, 0), (2, 'Ride', 1, 0)",
+                const [],
+              ),
+              (
+                "INSERT INTO albums (id, artist_id, title, year, genre, track_count) VALUES "
+                    "(1, 1, 'Souvlaki', 1993, 'Shoegaze', 0), "
+                    "(2, 2, 'Nowhere', 1990, 'Shoegaze', 0)",
+                const [],
+              ),
+              (
+                "INSERT INTO tracks (id, album_id, title, path, duration, format, track_num, added_date) VALUES "
+                    "(1, 1, 'Alison', '/m/alison.flac', 231.0, 'FLAC', 1, 1.0), "
+                    "(2, 2, 'Alison (Cover)', '/m/alison_cover.flac', 200.0, 'FLAC', 2, 2.0), "
+                    "(3, 2, 'Vapour Trail', '/m/vapour.flac', 258.0, 'FLAC', 1, 3.0)",
+                const [],
+              ),
+            ],
+    );
   }
 
   group('AssistantController', () {

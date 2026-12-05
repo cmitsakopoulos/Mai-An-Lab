@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:mai_an_core/catalogue.dart' show Entities;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
@@ -9,6 +10,7 @@ import '../core/py_values.dart';
 import '../stations/genre_taxonomy.dart';
 import 'assistant_queries.dart'
     show aiResearchJob, artistEnrichmentJob, cleanSourceTags;
+import 'catalogue_sync.dart' show catalogueOf;
 
 /// Phase 7a: the artist-metadata writes and reads of `db_manager.py` behind
 /// the enrichment pass, the AI research cache, the metadata audit, artist
@@ -44,8 +46,6 @@ void _transaction(Database db, void Function() body) {
     rethrow;
   }
 }
-
-double _now() => DateTime.now().microsecondsSinceEpoch / 1e6;
 
 // ── artist_enrichment writes ────────────────────────────────────────────────
 
@@ -359,7 +359,7 @@ DbJob<List<(String, int)>> artistsNeedingEnrichmentJob({
   var sql =
       'SELECT a.name, COALESCE(e.attempts, 0) FROM artists a '
       'LEFT JOIN artist_enrichment e ON e.artist_name = a.name '
-      'WHERE (${clauses.join(' OR ')}) '
+      'WHERE a.album_count > 0 AND (${clauses.join(' OR ')}) '
       "  AND (e.source IS NULL OR e.source <> 'manual') "
       'ORDER BY a.track_count DESC';
   if (limit != null) sql += ' LIMIT $limit';
@@ -472,7 +472,9 @@ DbJob<Map<String, Object?>?> artistWorkbenchItemJob(String name) => (db) {
 DbJob<List<String>> artistAliasesForJob(String canonical) =>
     (db) => [
       for (final r in db.select(
-        'SELECT alias FROM artist_aliases WHERE canonical = ? ORDER BY alias',
+        'SELECT l.alias FROM artist_aliases l '
+        'JOIN artists a ON a.id = l.artist_id WHERE a.name = ? '
+        'ORDER BY l.alias',
         [canonical],
       ))
         r.columnAt(0) as String,
@@ -617,32 +619,9 @@ DbJob<void> mergeArtistsJob(String alias0, String canonical0) => (db) {
     final (aId, alias) = ids[alias0]!;
     final (cId, canonical) = ids[canonical0]!;
 
-    db.execute(
-      'UPDATE tracks SET artist_tag = ? WHERE artist_tag IS NULL AND album_id IN '
-      '(SELECT id FROM albums WHERE artist_id = ?)',
-      [alias, aId],
-    );
-    final albums = db.select(
-      'SELECT id, title FROM albums WHERE artist_id = ?',
-      [aId],
-    );
-    for (final al in albums) {
-      final alId = al.columnAt(0) as int;
-      final same = db.select(
-        'SELECT id FROM albums WHERE artist_id = ? AND title = ?',
-        [cId, al.columnAt(1)],
-      );
-      if (same.isNotEmpty) {
-        db.execute('UPDATE tracks SET album_id = ? WHERE album_id = ?', [
-          same.first.columnAt(0),
-          alId,
-        ]);
-        db.execute('DELETE FROM albums WHERE id = ?', [alId]);
-      } else {
-        db.execute('UPDATE albums SET artist_id = ? WHERE id = ?', [cId, alId]);
-      }
-    }
-    db.execute('DELETE FROM artists WHERE id = ?', [aId]);
+    // Its songs and albums move to the canonical artist; the songs keep
+    // the artist their own tags say, which is how a merge is undone.
+    catalogueOf(db).entities.setAlias(alias, canonical);
 
     final aRows = db.select(
       'SELECT * FROM artist_enrichment WHERE artist_name = ?',
@@ -701,20 +680,10 @@ DbJob<void> mergeArtistsJob(String alias0, String canonical0) => (db) {
     ]) {
       db.execute('DELETE FROM $table WHERE artist_name = ?', [alias]);
     }
-    db.execute('UPDATE artist_aliases SET canonical = ? WHERE canonical = ?', [
-      canonical,
-      alias,
+    db.execute('UPDATE artist_aliases SET enrichment = ? WHERE alias_key = ?', [
+      snapshot == null ? null : pyJsonDumps(snapshot),
+      Entities.keyOf(alias),
     ]);
-    db.execute(
-      'INSERT OR REPLACE INTO artist_aliases (alias, canonical, enrichment, created_at) '
-      'VALUES (?, ?, ?, ?)',
-      [
-        alias,
-        canonical,
-        snapshot == null ? null : pyJsonDumps(snapshot),
-        _now(),
-      ],
-    );
   });
 };
 
@@ -723,7 +692,8 @@ DbJob<void> mergeArtistsJob(String alias0, String canonical0) => (db) {
 /// suggested again.
 DbJob<void> separateArtistJob(String alias0) => (db) {
   final rows = db.select(
-    'SELECT alias, canonical, enrichment FROM artist_aliases WHERE alias = ?',
+    'SELECT l.alias, a.name AS canonical, l.enrichment FROM artist_aliases l '
+    'JOIN artists a ON a.id = l.artist_id WHERE l.alias = ?',
     [alias0],
   );
   if (rows.isEmpty) {
@@ -733,55 +703,9 @@ DbJob<void> separateArtistJob(String alias0) => (db) {
   final canonical = rows.first.columnAt(1) as String;
   final snapshot = rows.first.columnAt(2) as String?;
   _transaction(db, () {
-    db.execute('DELETE FROM artist_aliases WHERE alias = ?', [alias]);
-    final aliasFold = pyCasefold(alias);
-    final tracks = [
-      for (final r in db.select(
-        'SELECT t.id, t.artist_tag, al.title, al.year, al.genre FROM tracks t '
-        'JOIN albums al ON al.id = t.album_id JOIN artists ar ON ar.id = al.artist_id '
-        'WHERE ar.name = ? AND t.artist_tag IS NOT NULL',
-        [canonical],
-      ))
-        if (pyCasefold((r.columnAt(1) as String?) ?? '') == aliasFold) r,
-    ];
-    // _get_or_create_artist, with the alias no longer redirecting (aliases
-    // still standing could, as in Python).
-    final aliases = {
-      for (final r in db.select('SELECT alias, canonical FROM artist_aliases'))
-        pyCasefold(r.columnAt(0) as String): r.columnAt(1) as String,
-    };
-    var artistName = pyStrip(alias);
-    artistName = aliases[pyCasefold(artistName)] ?? artistName;
-    db.execute('INSERT OR IGNORE INTO artists (name) VALUES (?)', [artistName]);
-    final aId =
-        db
-                .select('SELECT id FROM artists WHERE name = ?', [artistName])
-                .first
-                .columnAt(0)
-            as int;
-    for (final t in tracks) {
-      final rawTitle = t.columnAt(2) as String?;
-      final title = rawTitle == null || rawTitle.isEmpty
-          ? 'Unknown Album'
-          : pyStrip(rawTitle);
-      db.execute(
-        'INSERT OR IGNORE INTO albums (artist_id, title, year, genre) VALUES (?, ?, ?, ?)',
-        [aId, title, t.columnAt(3), t.columnAt(4)],
-      );
-      final alId = db
-          .select('SELECT id FROM albums WHERE artist_id = ? AND title = ?', [
-            aId,
-            title,
-          ])
-          .first
-          .columnAt(0);
-      db.execute(
-        'UPDATE tracks SET album_id = ?, artist_tag = NULL WHERE id = ?',
-        [alId, t.columnAt(0)],
-      );
-    }
-    db.execute('DELETE FROM albums WHERE track_count <= 0');
-    db.execute('DELETE FROM artists WHERE album_count <= 0');
+    // The alias is its own artist again: the songs whose tags name it are
+    // linked afresh, and an artist of that name is made for them.
+    catalogueOf(db).entities.removeAlias(alias);
 
     final snap = pyTruthy(snapshot) ? jsonDecode(snapshot!) : null;
     if (snap is Map && snap.isNotEmpty) {

@@ -111,10 +111,11 @@ int? _pyInt(Object? v) => switch (v) {
 };
 
 /// `DatabaseManager.record_listens`: every entry in ONE transaction. A
-/// listen that passes the scrobble rule is a 'completed' event and bumps
-/// play_counts (with the track's features copied across, as
-/// `increment_play_count` does); a shorter one is 'skipped_early'. Replays
-/// hit `idx_history_listen_uniq` and are ignored. Returns how many counted.
+/// listen that passes the scrobble rule is a 'completed' play and one that
+/// doesn't is 'skipped_early'; each is a play of the file's song (the counts
+/// are read from the plays). A replay is ignored, and a listen of a file the
+/// library doesn't have is kept aside (`play_orphans`) until it does. Returns
+/// how many counted.
 /// [now] stands in for `time.time()` when a line has no end time.
 DbJob<int> recordListensJob(List<LedgerEntry> entries, {int? now}) =>
     (db) => recordListens(db, entries, now: now);
@@ -123,24 +124,23 @@ int recordListens(Database db, List<LedgerEntry> entries, {int? now}) {
   if (entries.isEmpty) return 0;
   final fallbackEnd = now ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
   var counted = 0;
+  final loc = phoneLocation(db);
+  final device =
+      db.select('SELECT uid FROM locations WHERE id = ?', [loc]).first['uid']
+          as String;
   db.execute('BEGIN IMMEDIATE');
   try {
-    final history = db.prepare(
-      'INSERT OR IGNORE INTO playback_history '
-      '(track_path, played_at, event, listened_s) VALUES (?, ?, ?, ?)',
+    final find = db.prepare(
+      'SELECT song_id FROM files WHERE location_id = ? AND path = ?',
     );
-    final counts = db.prepare('''
-                        INSERT INTO play_counts (track_path, count, last_played, bpm, energy, brightness)
-                        SELECT ?, 1, ?, COALESCE(t.bpm, 0), COALESCE(t.energy, 0), COALESCE(t.brightness, 0)
-                        FROM (SELECT 1) LEFT JOIN tracks t ON t.path = ?
-                        WHERE true
-                        ON CONFLICT(track_path) DO UPDATE SET
-                            count = count + 1,
-                            last_played = MAX(COALESCE(last_played, 0), EXCLUDED.last_played),
-                            bpm = EXCLUDED.bpm,
-                            energy = EXCLUDED.energy,
-                            brightness = EXCLUDED.brightness
-                        ''');
+    final play = db.prepare(
+      'INSERT OR IGNORE INTO plays (song_id, at, event, seconds, source, device) '
+      'VALUES (?, ?, ?, ?, ?, ?)',
+    );
+    final orphan = db.prepare(
+      'INSERT OR IGNORE INTO play_orphans (path, at, event, seconds, source, device) '
+      'VALUES (?, ?, ?, ?, ?, ?)',
+    );
     try {
       for (final e in entries) {
         if (e.path.isEmpty) continue;
@@ -152,18 +152,27 @@ int recordListens(Database db, List<LedgerEntry> entries, {int? now}) {
         );
         final event = listen ? 'completed' : 'skipped_early';
         final seconds = pyRound1(e.listenedS);
-        history.execute([e.path, endedAt, event, seconds]);
-        final fresh = db.updatedRows == 1;
-        if (fresh) {
-          cataloguePlayed(db, e.path, endedAt, event, seconds, e.source);
+        final hit = find.select([loc, e.path]);
+        if (hit.isEmpty) {
+          orphan.execute([e.path, endedAt, event, seconds, e.source, device]);
+        } else {
+          play.execute([
+            hit.first['song_id'],
+            endedAt,
+            event,
+            seconds,
+            e.source,
+            device,
+          ]);
         }
+        final fresh = db.updatedRows == 1;
         if (!listen || !fresh) continue;
-        counts.execute([e.path, endedAt, e.path]);
         counted++;
       }
     } finally {
-      history.close();
-      counts.close();
+      find.close();
+      play.close();
+      orphan.close();
     }
     db.execute('COMMIT');
   } catch (_) {

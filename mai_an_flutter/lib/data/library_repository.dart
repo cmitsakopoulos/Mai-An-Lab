@@ -94,6 +94,29 @@ class Track {
   }
 }
 
+/// For a test library seeded with Flet `play_counts` rows: the completed
+/// listens each count stands for, which the catalogue's plays then hold. The
+/// newest is ten years before the row's `last_played` (so it keeps its rank
+/// among the others, and sits behind any history a test seeds); the rest a
+/// millisecond apart before it. Counts the history already explains are left
+/// alone.
+@visibleForTesting
+const seedCountsAsListens = '''
+  INSERT OR IGNORE INTO playback_history (track_path, played_at, event)
+  WITH RECURSIVE n(i) AS (
+    SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 100000)
+  SELECT pc.track_path,
+         COALESCE(CASE WHEN typeof(pc.last_played) = 'text'
+                       THEN CAST(strftime('%s', pc.last_played) AS REAL)
+                       ELSE pc.last_played END, 1000000000)
+           - 315360000 - n.i * 0.001,
+         'completed'
+  FROM play_counts pc
+  JOIN n ON n.i < pc.count - (
+    SELECT COUNT(*) FROM playback_history h
+    WHERE h.track_path = pc.track_path AND h.event = 'completed')
+''';
+
 /// The library database (`library.db`, the schema of
 /// `utils/db_manager.py`).
 ///
@@ -107,9 +130,15 @@ class LibraryRepository {
   final DbWorker _db;
   final bool writable;
 
+  /// [fletSeed] is for tests: statements run against the Flet tables (as
+  /// the 3.x app left them) before the library is opened, so that opening
+  /// adopts them. The file must not be at schema 2 yet. A play count a seed
+  /// sets stands for that many listens ([seedCountsAsListens]): in the
+  /// catalogue a count is its plays.
   static Future<LibraryRepository> open(
     String path, {
     bool writable = false,
+    @visibleForTesting List<(String, List<Object?>)>? fletSeed,
   }) async {
     final db = await DbWorker.open(
       path,
@@ -118,12 +147,20 @@ class LibraryRepository {
     );
     if (writable) {
       try {
-        await db.run(migrateLibrary);
-        await db.run(recountPlays);
-        await db.run(installPlaylistRules);
-        await db.run(ensureCatalogueJob);
+        if (fletSeed != null) {
+          await db.run((d) {
+            migrateLibrary(d);
+            for (final (sql, args) in fletSeed) {
+              d.execute(sql, args);
+            }
+            d.execute(seedCountsAsListens);
+          });
+        }
+        final opened = await db.run((d) => openLibraryJob(d, path));
         await db.run(installCompanionLog);
-        await db.run((d) => openCatalogueJob(d, path));
+        // Adoption moved every row without the log seeing it: the Mac
+        // fetches the library afresh.
+        if (opened.adopted != null) await db.run(renewCompanionEpoch);
       } catch (_) {
         await db.close();
         rethrow;
@@ -697,6 +734,7 @@ List<Track> _selectAllTracks(Database db) => [
     FROM tracks t
     JOIN albums  al ON t.album_id = al.id
     JOIN artists ar ON al.artist_id = ar.id
+    ORDER BY t.id
   '''))
     trackFromRow(r),
 ];
@@ -750,6 +788,7 @@ StationData _selectStationData(Database db) {
             LEFT JOIN albums  al ON al.id   = t.album_id
             LEFT JOIN artists ar ON ar.id   = al.artist_id
             WHERE pc.pca_coords IS NOT NULL
+            ORDER BY t.id
         ''');
   final stationRows = [
     for (final r in rows)
@@ -775,6 +814,7 @@ StationData _selectStationData(Database db) {
       JOIN albums al ON al.id = t.album_id
       JOIN artists ar ON ar.id = al.artist_id
       LEFT JOIN artist_enrichment e ON e.artist_name = ar.name
+      ORDER BY t.id
     ''')) {
       final toks = <String>{};
       final raw = r['genres'] as String?;

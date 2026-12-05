@@ -8,6 +8,16 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **4.5 groundwork: the library is songs, not file paths.** The first time
+  the app opens after the update it moves the library into a new layout:
+  every song once, with its files, plays and playlist entries attached to
+  the song. A copy of your library is kept next to it as `library.db.before-4.5`,
+  the move happens all at once, and if any count comes out different it is
+  undone and the library stays as it was. Removing a file no longer removes
+  the song, its plays or its playlist entries; they wait for the file.
+
 ## [4.3.0] - 2026-12-05
 
 ### Added

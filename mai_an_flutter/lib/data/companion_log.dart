@@ -9,21 +9,27 @@ import 'package:sqlite3/sqlite3.dart';
 /// the current state of each key (see [companionDeltaJob]).
 ///
 /// Kinds and keys:
-/// - `track`: the path. Album and artist edits log every track they touch,
-///   because the Mac's rows carry the album and artist names.
+/// - `track`: the path of a file at this phone. Song, album and artist edits
+///   log every file they touch, because the Mac's rows carry the album and
+///   artist names.
 /// - `playlist`: the id. The whole playlist is resent, with its order.
-/// - `play`: a `playback_history` rowid (append-only).
-/// - `song`: a 4.0 catalogue song's `uid` (mai_an_core `Catalogue`). A
-///   file joining another song logs its path as `track`, since the track
-///   row carries the song's uid (`u`).
+/// - `play`: a play's id (append-only).
+/// - `song`: a catalogue song's `uid` (mai_an_core `Catalogue`). A file
+///   joining another song logs its path as `track`, since the track row
+///   carries the song's uid (`u`).
+///
+/// Since 4.5 the triggers sit on the catalogue's own tables (files, songs,
+/// albums, artists, playlists, playlist_entries, plays), and the rows are
+/// read through the Flet-named views (library_compat.dart). The wire is
+/// unchanged: this is the "old link" that keeps working until the new one
+/// replaces it.
 ///
 /// A re-edit moves the key to a new `seq`, so the log stays as small as
 /// what changed. `companion_meta` holds the `epoch` (a random id; a new one
 /// forces the Mac to resync) and `pruned` (the highest `seq` deleted after
 /// a Mac acked it).
 ///
-/// These objects are the port's own, outside the Python schema the golden
-/// tests compare, so [installCompanionLog] runs after `migrateLibrary`.
+/// [installCompanionLog] runs after the library is at schema 2.
 
 /// Past this many rows the log is dropped and a new epoch starts.
 const kCompanionLogCap = 50000;
@@ -48,25 +54,11 @@ void installCompanionLog(Database db) {
         UNIQUE (kind, key)
       )
     ''');
-    // The track triggers look up the playlists holding a path.
-    db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_cc_pt_path ON playlist_tracks(track_path)',
-    );
     for (final t in _triggerNames) {
       db.execute('DROP TRIGGER IF EXISTS $t');
     }
     for (final sql in _triggers) {
       db.execute(sql);
-    }
-    if (_hasRuleTable(db)) {
-      for (final sql in _ruleTriggers) {
-        db.execute(sql);
-      }
-    }
-    if (hasCatalogue(db)) {
-      for (final sql in _catalogueTriggers) {
-        db.execute(sql);
-      }
     }
     if (_meta(db, 'epoch') == null) {
       _newEpoch(db);
@@ -257,21 +249,14 @@ Map<String, Object?> Function(Database) companionDeltaJob(
 
 /// Every play, oldest first, for a full resync.
 List<Map<String, Object?>> companionAllPlays(Database db) => [
-  for (final r in db.select('${_playSelect(db)} ORDER BY h.rowid')) _play(r),
+  for (final r in db.select('${_playSelect(db)} ORDER BY h.id')) _play(r),
 ];
 
-/// History rows, with the song and who chose it from the 4.0 catalogue's
-/// play of the same time and event, where there is one.
-String _playSelect(Database db) => hasCatalogue(db)
-    ? 'SELECT h.rowid AS id, h.track_path, h.played_at, h.event, '
-          'h.listened_s, s.uid AS u, p.source AS src FROM playback_history h '
-          'LEFT JOIN files f ON f.location_id = $_selfLocationId '
-          'AND f.path = h.track_path '
-          'LEFT JOIN songs s ON s.id = f.song_id '
-          'LEFT JOIN plays p ON p.song_id = f.song_id '
-          'AND p.at = h.played_at AND p.event = h.event'
-    : 'SELECT h.rowid AS id, h.track_path, h.played_at, h.event, '
-          'h.listened_s FROM playback_history h';
+/// History rows, with the song and who chose it.
+String _playSelect(Database db) =>
+    'SELECT h.id AS id, h.track_path, h.played_at, h.event, h.listened_s, '
+    's.uid AS u, p.source AS src FROM playback_history h '
+    'JOIN plays p ON p.id = h.id JOIN songs s ON s.id = p.song_id';
 
 /// A track as the Mac's catalogue holds it: `{p, t, a, al, d, f, g?, y?,
 /// ad?, br?, u?}`; `u` is its 4.0 song's uid.
@@ -289,24 +274,17 @@ Map<String, Object?> companionTrackRow(Row r) => {
   'u': ?r['u'],
 };
 
-/// The tracks query [companionTrackRow] reads, with the song uid where
-/// the database has the 4.0 catalogue.
-String companionTrackSelect(Database db) => hasCatalogue(db)
-    ? 'SELECT t.path AS p, t.title AS t, ar.name AS a, al.title AS al, '
-          't.duration AS d, t.format AS f, '
-          'al.genre AS g, al.year AS y, t.added_date AS ad, t.bitrate AS br, '
-          's.uid AS u FROM tracks t '
-          'JOIN albums al ON al.id = t.album_id '
-          'JOIN artists ar ON ar.id = al.artist_id '
-          'LEFT JOIN files f ON f.location_id = $_selfLocationId '
-          'AND f.path = t.path '
-          'LEFT JOIN songs s ON s.id = f.song_id'
-    : 'SELECT t.path AS p, t.title AS t, ar.name AS a, al.title AS al, '
-          't.duration AS d, t.format AS f, '
-          'al.genre AS g, al.year AS y, t.added_date AS ad, t.bitrate AS br '
-          'FROM tracks t '
-          'JOIN albums al ON al.id = t.album_id '
-          'JOIN artists ar ON ar.id = al.artist_id';
+/// The tracks query [companionTrackRow] reads, with the song uid.
+String companionTrackSelect(Database db) =>
+    'SELECT t.path AS p, t.title AS t, ar.name AS a, al.title AS al, '
+    't.duration AS d, t.format AS f, '
+    'al.genre AS g, al.year AS y, t.added_date AS ad, t.bitrate AS br, '
+    's.uid AS u FROM tracks t '
+    'JOIN albums al ON al.id = t.album_id '
+    'JOIN artists ar ON ar.id = al.artist_id '
+    'LEFT JOIN files f ON f.location_id = $_selfLocationId '
+    'AND f.path = t.path '
+    'LEFT JOIN songs s ON s.id = f.song_id';
 
 /// The song fields that travel: all of the catalogue's but lyrics (long,
 /// and only the player's song page wants them; it can ask) and artwork
@@ -415,7 +393,7 @@ List<Map<String, Object?>> _plays(Database db, List<int> ids) {
   for (final chunk in _chunks(ids)) {
     final marks = List.filled(chunk.length, '?').join(',');
     for (final r in db.select(
-      '${_playSelect(db)} WHERE h.rowid IN ($marks) ORDER BY h.rowid',
+      '${_playSelect(db)} WHERE h.id IN ($marks) ORDER BY h.id',
       chunk,
     )) {
       out.add(_play(r));
@@ -458,34 +436,28 @@ String _logAll(String kind, String select) =>
     "(SELECT k FROM ($select)); "
     "INSERT INTO companion_changes (kind, key) SELECT '$kind', k FROM ($select);";
 
-/// The playlists holding [path] (a track came or went: their visible rows
-/// changed).
-String _playlistsOf(String path) => _logAll(
+/// The playlists holding song [song] (an SQL expression): a file came or
+/// went, so their visible rows changed.
+String _playlistsOf(String song) => _logAll(
   'playlist',
-  'SELECT DISTINCT CAST(playlist_id AS TEXT) AS k FROM playlist_tracks '
-      'WHERE track_path = $path',
+  'SELECT DISTINCT CAST(playlist_id AS TEXT) AS k FROM playlist_entries '
+      'WHERE song_id = $song',
 );
-
-const _trackCols = [
-  'title',
-  'track_num',
-  'duration',
-  'path',
-  'format',
-  'album_id',
-  'added_date',
-  'bitrate',
-  'artist_tag',
-];
 
 String _differs(List<String> cols) =>
     cols.map((c) => 'OLD.$c IS NOT NEW.$c').join(' OR ');
 
+/// The paths of the files at this phone of the songs [songs] (a SELECT of
+/// song ids) selects.
+String _pathsOf(String songs) =>
+    'SELECT f.path AS k FROM files f WHERE f.location_id = $_selfLocationId '
+    'AND f.song_id IN ($songs)';
+
 const _triggerNames = [
-  'trg_cc_tracks_insert',
-  'trg_cc_tracks_delete',
-  'trg_cc_tracks_update',
-  'trg_cc_tracks_path',
+  'trg_cc_files_insert',
+  'trg_cc_files_delete',
+  'trg_cc_files_update',
+  'trg_cc_songs_tracks',
   'trg_cc_albums_update',
   'trg_cc_artists_update',
   'trg_cc_playlists_insert',
@@ -495,49 +467,62 @@ const _triggerNames = [
   'trg_cc_pt_delete',
   'trg_cc_pt_update',
   'trg_cc_history_insert',
-  'trg_cc_rules_insert',
-  'trg_cc_rules_delete',
-  'trg_cc_rules_update',
   'trg_cc_songs_insert',
   'trg_cc_songs_delete',
   'trg_cc_songs_update',
-  'trg_cc_files_update',
+  // Earlier installs'; dropped if still there.
+  'trg_cc_tracks_insert',
+  'trg_cc_tracks_delete',
+  'trg_cc_tracks_update',
+  'trg_cc_tracks_path',
+  'trg_cc_rules_insert',
+  'trg_cc_rules_delete',
+  'trg_cc_rules_update',
 ];
 
 final _triggers = [
+  // ── a file at this phone: a track ──
   '''
-  CREATE TRIGGER trg_cc_tracks_insert AFTER INSERT ON tracks
-  BEGIN ${_log('track', 'NEW.path')} ${_playlistsOf('NEW.path')} END
+  CREATE TRIGGER trg_cc_files_insert AFTER INSERT ON files
+  WHEN NEW.location_id = $_selfLocationId
+  BEGIN ${_log('track', 'NEW.path')} ${_playlistsOf('NEW.song_id')} END
   ''',
   '''
-  CREATE TRIGGER trg_cc_tracks_delete AFTER DELETE ON tracks
-  BEGIN ${_log('track', 'OLD.path')} ${_playlistsOf('OLD.path')} END
+  CREATE TRIGGER trg_cc_files_delete AFTER DELETE ON files
+  WHEN OLD.location_id = $_selfLocationId
+  BEGIN ${_log('track', 'OLD.path')} ${_playlistsOf('OLD.song_id')} END
   ''',
+  // A file moving to another song (a merge), or to another path, or its
+  // facts changing: its track row differs.
   '''
-  CREATE TRIGGER trg_cc_tracks_update
-  AFTER UPDATE OF ${_trackCols.join(', ')} ON tracks
-  WHEN ${_differs(_trackCols)}
-  BEGIN ${_log('track', 'NEW.path')} END
-  ''',
-  '''
-  CREATE TRIGGER trg_cc_tracks_path AFTER UPDATE OF path ON tracks
-  WHEN OLD.path IS NOT NEW.path
+  CREATE TRIGGER trg_cc_files_update
+  AFTER UPDATE OF song_id, path, codec, bitrate, duration, added ON files
+  WHEN NEW.location_id = $_selfLocationId
+  AND ${_differs(['song_id', 'path', 'codec', 'bitrate', 'duration', 'added'])}
   BEGIN
-    ${_log('track', 'OLD.path')}
-    ${_playlistsOf('OLD.path')} ${_playlistsOf('NEW.path')}
+    ${_log('track', 'OLD.path')} ${_log('track', 'NEW.path')}
+    ${_playlistsOf('OLD.song_id')} ${_playlistsOf('NEW.song_id')}
   END
+  ''',
+  // ── what a track row shows of its song, album and artist ──
+  '''
+  CREATE TRIGGER trg_cc_songs_tracks
+  AFTER UPDATE OF title, track_no, duration, album_id ON songs
+  WHEN ${_differs(['title', 'track_no', 'duration', 'album_id'])}
+  BEGIN ${_logAll('track', _pathsOf('NEW.id'))} END
   ''',
   '''
   CREATE TRIGGER trg_cc_albums_update
   AFTER UPDATE OF title, artist_id, year, genre ON albums
   WHEN ${_differs(['title', 'artist_id', 'year', 'genre'])}
-  BEGIN ${_logAll('track', 'SELECT path AS k FROM tracks WHERE album_id = NEW.id')} END
+  BEGIN ${_logAll('track', _pathsOf('SELECT id FROM songs WHERE album_id = NEW.id'))} END
   ''',
   '''
   CREATE TRIGGER trg_cc_artists_update AFTER UPDATE OF name ON artists
   WHEN OLD.name IS NOT NEW.name
-  BEGIN ${_logAll('track', 'SELECT t.path AS k FROM tracks t JOIN albums al ON al.id = t.album_id WHERE al.artist_id = NEW.id')} END
+  BEGIN ${_logAll('track', _pathsOf('SELECT s.id FROM songs s JOIN albums al ON al.id = s.album_id WHERE al.artist_id = NEW.id'))} END
   ''',
+  // ── playlists (a smart rule travels with its playlist) ──
   '''
   CREATE TRIGGER trg_cc_playlists_insert AFTER INSERT ON playlists
   BEGIN ${_log('playlist', 'CAST(NEW.id AS TEXT)')} END
@@ -547,57 +532,33 @@ final _triggers = [
   BEGIN ${_log('playlist', 'CAST(OLD.id AS TEXT)')} END
   ''',
   '''
-  CREATE TRIGGER trg_cc_playlists_update AFTER UPDATE OF name, color ON playlists
-  WHEN ${_differs(['name', 'color'])}
+  CREATE TRIGGER trg_cc_playlists_update AFTER UPDATE OF name, color, smart ON playlists
+  WHEN ${_differs(['name', 'color', 'smart'])}
   BEGIN ${_log('playlist', 'CAST(NEW.id AS TEXT)')} END
   ''',
   '''
-  CREATE TRIGGER trg_cc_pt_insert AFTER INSERT ON playlist_tracks
+  CREATE TRIGGER trg_cc_pt_insert AFTER INSERT ON playlist_entries
   BEGIN ${_log('playlist', 'CAST(NEW.playlist_id AS TEXT)')} END
   ''',
   '''
-  CREATE TRIGGER trg_cc_pt_delete AFTER DELETE ON playlist_tracks
+  CREATE TRIGGER trg_cc_pt_delete AFTER DELETE ON playlist_entries
   BEGIN ${_log('playlist', 'CAST(OLD.playlist_id AS TEXT)')} END
   ''',
   '''
   CREATE TRIGGER trg_cc_pt_update
-  AFTER UPDATE OF playlist_id, track_path, order_index ON playlist_tracks
-  WHEN ${_differs(['playlist_id', 'track_path', 'order_index'])}
+  AFTER UPDATE OF playlist_id, song_id, position ON playlist_entries
+  WHEN ${_differs(['playlist_id', 'song_id', 'position'])}
   BEGIN
     ${_log('playlist', 'CAST(OLD.playlist_id AS TEXT)')}
     ${_log('playlist', 'CAST(NEW.playlist_id AS TEXT)')}
   END
   ''',
+  // ── plays ──
   '''
-  CREATE TRIGGER trg_cc_history_insert AFTER INSERT ON playback_history
-  BEGIN ${_log('play', 'CAST(NEW.rowid AS TEXT)')} END
+  CREATE TRIGGER trg_cc_history_insert AFTER INSERT ON plays
+  BEGIN ${_log('play', 'CAST(NEW.id AS TEXT)')} END
   ''',
-];
-
-/// Smart playlists' rules travel with their playlist (playlists.dart
-/// `installPlaylistRules`); only where that table exists.
-final _ruleTriggers = [
-  '''
-  CREATE TRIGGER trg_cc_rules_insert AFTER INSERT ON playlist_rules
-  BEGIN ${_log('playlist', 'CAST(NEW.playlist_id AS TEXT)')} END
-  ''',
-  '''
-  CREATE TRIGGER trg_cc_rules_delete AFTER DELETE ON playlist_rules
-  BEGIN ${_log('playlist', 'CAST(OLD.playlist_id AS TEXT)')} END
-  ''',
-  '''
-  CREATE TRIGGER trg_cc_rules_update AFTER UPDATE OF rule ON playlist_rules
-  WHEN OLD.rule IS NOT NEW.rule
-  BEGIN ${_log('playlist', 'CAST(NEW.playlist_id AS TEXT)')} END
-  ''',
-];
-
-/// The 4.0 catalogue (mai_an_core): a song's fields, and a phone file
-/// moving to another song (a merge: its track row's `u` changed). A file
-/// coming or going needs nothing of its own: its track row comes or goes
-/// in the same transaction, and the delta reads `u` as it is then. Only
-/// where the tables exist; other locations' files don't log.
-final _catalogueTriggers = [
+  // ── songs, for the Mac's mirror of the catalogue ──
   '''
   CREATE TRIGGER trg_cc_songs_insert AFTER INSERT ON songs
   BEGIN ${_log('song', 'NEW.uid')} END
@@ -611,27 +572,14 @@ final _catalogueTriggers = [
   WHEN ${_differs(['meta_rev', 'duration', ...companionSongFields])}
   BEGIN ${_log('song', 'NEW.uid')} END
   ''',
-  '''
-  CREATE TRIGGER trg_cc_files_update AFTER UPDATE OF song_id, path ON files
-  WHEN NEW.location_id = $_selfLocationId
-  AND (OLD.song_id IS NOT NEW.song_id OR OLD.path IS NOT NEW.path)
-  BEGIN ${_log('track', 'OLD.path')} ${_log('track', 'NEW.path')} END
-  ''',
 ];
 
-bool _hasRuleTable(Database db) => db
-    .select(
-      "SELECT 1 FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'playlist_rules'",
-    )
-    .isNotEmpty;
-
-/// How many of the playlist's rows have left the library, or null for none.
+/// How many of the playlist's rows have left the library, or null for none
+/// (rows kept from before the library knew songs).
 int? _missingOf(Database db, int id) {
   final n =
       db.select(
-            'SELECT COUNT(*) AS n FROM playlist_tracks WHERE playlist_id = ? '
-            'AND track_path NOT IN (SELECT path FROM tracks)',
+            'SELECT COUNT(*) AS n FROM playlist_missing WHERE playlist_id = ?',
             [id],
           ).first['n']
           as int;
@@ -640,9 +588,6 @@ int? _missingOf(Database db, int id) {
 
 /// The rule column of the wire playlist (`smart`), or null.
 String? _ruleOf(Database db, int id) {
-  if (!_hasRuleTable(db)) return null;
-  final r = db.select('SELECT rule FROM playlist_rules WHERE playlist_id = ?', [
-    id,
-  ]);
-  return r.isEmpty ? null : r.first['rule'] as String?;
+  final r = db.select('SELECT smart FROM playlists WHERE id = ?', [id]);
+  return r.isEmpty ? null : r.first['smart'] as String?;
 }

@@ -233,10 +233,17 @@ void main() {
       expect(await b.restoreToPlaylist(id, ['/m/4', '/m/2'], before), isNull);
       expect(await paths(), before);
 
-      // A track that left the library: counted as missing, listed apart,
-      // kept by reorders, removed on request.
+      // A row from before the library knew songs, for a file that is gone
+      // (adoption keeps these apart): counted as missing, listed apart, kept
+      // by reorders, removed on request.
       final repo = lib.repository!;
-      await repo.addTracksToPlaylist(id, ['/gone/x.flac']);
+      await repo.debugExecute([
+        (
+          "INSERT INTO playlist_missing (playlist_id, path, position) "
+              "VALUES (?, '/gone/x.flac', 99)",
+          [id],
+        ),
+      ]);
       expect(await b.missingPaths(id), ['/gone/x.flac']);
       expect(await b.reorderPlaylist(id, ['/m/2', '/m/1', '/m/4']), isNull);
       expect(await b.missingPaths(id), ['/gone/x.flac']);
@@ -301,13 +308,16 @@ void main() {
     expect(SmartRule.decode(p.rule)?.kind, SmartKind.recentlyAdded);
 
     // A newer track arrives: the next refresh picks it up.
-    await lib.repository!.debugExecute([
-      (
-        "INSERT INTO tracks (id, album_id, title, path, added_date) "
-            "VALUES (5, 1, 'Hyperballad', '/m/5', 400)",
-        const [],
+    await lib.repository!.insertTracksBatch([
+      const ScannedTrack(
+        title: 'Hyperballad',
+        artist: 'Björk',
+        album: 'Post',
+        path: '/m/5',
+        format: 'FLAC',
+        addedDate: 400,
       ),
-    ]);
+    ], const {});
     await b.refreshIfLive(p);
     expect(await paths(), ['/m/5', '/m/2']);
 

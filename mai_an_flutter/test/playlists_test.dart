@@ -30,10 +30,13 @@ void main() {
 
   test('every playlist step leaves what Python leaves', () async {
     final path = '${dir.path}/library.db';
-    final repo = await LibraryRepository.open(path, writable: true);
-    await repo.debugExecute([
-      for (final s in (golden['setup'] as List).cast<String>()) (s, const []),
-    ]);
+    final repo = await LibraryRepository.open(
+      path,
+      writable: true,
+      fletSeed: [
+        for (final s in (golden['setup'] as List).cast<String>()) (s, const []),
+      ],
+    );
     final peek = sqlite3.open(path, mode: OpenMode.readOnly);
     var i = 0;
     for (final step in (golden['steps'] as List).cast<Map<String, dynamic>>()) {
@@ -65,6 +68,9 @@ void main() {
             color: args[2] as String?,
           ),
           'delete_playlist' => repo.deletePlaylist(args[0] as int),
+          // (A track row deleted under the library: here the file goes.)
+          'sql' when (args[0] as String).startsWith('DELETE FROM tracks') =>
+            repo.deleteTracksByPaths([(args[1] as List).first as String]),
           'sql' => repo.debugExecute([
             (args[0] as String, (args[1] as List).cast<Object?>()),
           ]),
@@ -90,14 +96,42 @@ void main() {
         goldenRows(step['playlists'] as List),
         reason: reason,
       );
-      expect(
-        dbRows(
-          peek.select(
-            'SELECT id, playlist_id, track_path, order_index '
-            'FROM playlist_tracks ORDER BY id',
-          ),
+      // An entry's id is the library's own (Python's skipped numbers its
+      // ignored rows had taken), so entries are compared by playlist and
+      // place. Two differences are on purpose: a row for a path with no file
+      // here is not a track row (Python's `playlist_tracks` kept one for a
+      // track deleted under it, and dropped the kept-aside kind when it
+      // moved or reordered; the catalogue keeps the song's place, grey, or
+      // keeps the row aside), so such rows are left out of the comparison.
+      final here = {
+        for (final r in peek.select('SELECT path FROM files')) r['path'],
+      };
+      final raw = goldenRows([
+        for (final r in (step['playlist_tracks'] as List).cast<List<dynamic>>())
+          r.sublist(1),
+      ]);
+      final got = dbRows(
+        peek.select(
+          'SELECT playlist_id, track_path, order_index, k FROM ('
+          'SELECT 0 AS k, id, playlist_id, track_path, order_index '
+          'FROM playlist_tracks UNION ALL '
+          'SELECT 1, position, playlist_id, path, CAST(position AS INTEGER) '
+          'FROM playlist_missing) ORDER BY k, id',
         ),
-        goldenRows(step['playlist_tracks'] as List),
+      );
+      bool kept(List<Object?> r) =>
+          got.any((g) => g[3] == 1 && g[0] == r[0] && g[1] == r[1]);
+      final want = [
+        for (final r in raw)
+          if (here.contains(r[1]) || kept(r)) r,
+      ];
+      expect(
+        [
+          for (final r in got)
+            if (r[3] == 0 || raw.any((w) => w[0] == r[0] && w[1] == r[1]))
+              r.sublist(0, 3),
+        ],
+        want,
         reason: reason,
       );
       final listing = step['listing'] as Map<String, dynamic>;
@@ -110,10 +144,24 @@ void main() {
                 'name': p.name,
                 'created': p.created,
                 'color': p.color,
-                'track_count': p.trackCount,
+                // (less the kept-aside rows Python no longer has)
+                'track_count':
+                    p.trackCount -
+                    got
+                        .where(
+                          (g) =>
+                              g[3] == 1 &&
+                              g[0] == p.id &&
+                              !raw.any((w) => w[0] == g[0] && w[1] == g[1]),
+                        )
+                        .length,
               },
           ],
-          listing[sort],
+          [
+            for (final l
+                in (listing[sort] as List).cast<Map<dynamic, dynamic>>())
+              {...l, 'track_count': want.where((w) => w[0] == l['id']).length},
+          ],
           reason: '$reason, sorted by $sort',
         );
       }

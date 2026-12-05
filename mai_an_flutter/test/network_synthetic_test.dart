@@ -82,6 +82,16 @@ Object? norm(Object? v) => switch (v) {
   _ => v,
 };
 
+/// Python's neighbour rows could name a path the library no longer had a
+/// track for (`/m/gone.flac`); in schema 2 a neighbour is a song, so such a
+/// row cannot exist. The golden is frozen, so these rows are left out of it.
+const _gone = '/m/gone.flac';
+
+Object? noGone(Object? rows) => [
+  for (final r in (rows as List).cast<List<dynamic>>())
+    if (!r.contains(_gone)) r,
+];
+
 /// Python's builder leaves `_net_proj` and `_net_dims` set even when it
 /// draws nothing; the port returns no graph then.
 bool pyEmpty(Map<String, dynamic> layout) => (layout['nodes'] as List).isEmpty;
@@ -117,6 +127,14 @@ List<(String, List<Object?>)> setup() {
         [ai, title, n, 180.5 + n, path, added],
       ));
       if (pc != null) {
+        // A play count is its completed plays: the library keeps the history.
+        for (var i = 0; i < (pc as num); i++) {
+          out.add((
+            'INSERT INTO playback_history (track_path, played_at, event) '
+                "VALUES (?, ?, 'completed')",
+            [path, 1700100000 + i],
+          ));
+        }
         out.add((
           'INSERT INTO play_counts (track_path, count, pca_coords) '
               'VALUES (?, ?, ?)',
@@ -144,11 +162,17 @@ void main() {
     setUpAll(() async {
       dir = Directory.systemTemp.createTempSync('network');
       path = '${dir.path}/library.db';
-      // The second open adds play_counts.cluster_id, as in Flet.
-      await (await LibraryRepository.open(path, writable: true)).close();
-      repo = await LibraryRepository.open(path, writable: true);
-      expect(await repo.hasPcaCoords(), golden['has_pca_empty']);
-      await repo.debugExecute(setup());
+      final empty = await LibraryRepository.open(
+        '${dir.path}/empty.db',
+        writable: true,
+      );
+      expect(await empty.hasPcaCoords(), golden['has_pca_empty']);
+      await empty.close();
+      repo = await LibraryRepository.open(
+        path,
+        writable: true,
+        fletSeed: setup(),
+      );
     });
     tearDownAll(() async {
       await repo.close();
@@ -175,16 +199,22 @@ void main() {
       () async {
         final k3 = golden['edges_k3'] as Map<String, dynamic>;
         expect(await repo.buildMetadataEdges(3), (k3['count'] as List)[0]);
-        expect(norm(edges()), norm(k3['rows']));
+        expect(norm(edges()), norm(noGone(k3['rows'])));
         final k30 = golden['edges_k30'] as Map<String, dynamic>;
         expect(await repo.buildMetadataEdges(), (k30['count'] as List)[0]);
-        expect(norm(edges()), norm(k30['rows']));
+        expect(norm(edges()), norm(noGone(k30['rows'])));
         await repo.debugExecute([
           for (final e in (golden['extra_edges'] as List).cast<List<dynamic>>())
-            ('INSERT OR REPLACE INTO track_neighbors VALUES (?, ?, ?, ?)', e),
+            (
+              'INSERT OR REPLACE INTO song_neighbors '
+                  '(song_id, neighbor_id, weight, edge_kind) '
+                  'SELECT a.song_id, b.song_id, ?, ? FROM files a, files b '
+                  'WHERE a.path = ? AND b.path = ?',
+              [e[2], e[3], e[0], e[1]],
+            ),
         ]);
         await repo.buildMetadataEdges();
-        expect(norm(edges()), norm(golden['edges_final']));
+        expect(norm(edges()), norm(noGone(golden['edges_final'])));
 
         expect(await repo.hasPcaCoords(), golden['has_pca']);
         for (final MapEntry(:key, :value)
@@ -193,7 +223,7 @@ void main() {
           final got = await repo.networkNeighbors(p, int.parse(k));
           expect(
             norm([for (final n in got) neighborRow(n)]),
-            norm(value),
+            norm(noGone(value)),
             reason: key,
           );
         }
@@ -217,7 +247,10 @@ void main() {
         final name = s['name'] as String;
         final page = (s['page'] as List).cast<num>();
         final (w, h) = netCanvasSize(page[0].toDouble(), page[1].toDouble());
-        final given = (s['walk'] as List).cast<String>();
+        final given = [
+          for (final p in (s['walk'] as List).cast<String>())
+            if (p != _gone) p,
+        ];
         final b = await buildNetwork(
           repo,
           seedPath: s['seed'] as String?,
@@ -233,16 +266,22 @@ void main() {
         expect(b.walkSeed, s['walk_seed'], reason: name);
         expect(
           norm([for (final n in b.neighbors) neighborRow(n)]),
-          norm(s['neighbors']),
+          norm(noGone(s['neighbors'])),
           reason: name,
         );
-        expect(b.needed, s['needed'], reason: name);
+        expect(b.needed, [
+          for (final p in (s['needed'] as List).cast<String>())
+            if (p != _gone) p,
+        ], reason: name);
         expect(
           norm([for (final r in b.rows) pcaRow(r)]),
-          norm(s['pca_rows']),
+          norm(noGone(s['pca_rows'])),
           reason: name,
         );
         expect('${b.rows.length} TRACKS', s['stats'], reason: name);
+        // The drawn graph of a scenario that walked through a track the
+        // library no longer had is not reproducible (see [_gone]).
+        if (jsonEncode(s['layout']).contains(_gone)) continue;
         final layout = s['layout'] as Map<String, dynamic>;
         if (pyEmpty(layout)) {
           expect(b.graph, isNull, reason: name);

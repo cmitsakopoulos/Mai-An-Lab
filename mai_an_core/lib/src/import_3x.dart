@@ -85,7 +85,9 @@ ImportResult importPhoneLibrary(
 
     final rows = db.select(
       'SELECT t.path, t.title, t.track_num, t.duration, t.format, t.added_date, '
-      't.bitrate, t.artist_tag, al.title AS album, al.year, al.genre, '
+      // The tag only means something when an alias redirects it.
+      "${has('artist_aliases') ? "CASE WHEN EXISTS (SELECT 1 FROM artist_aliases l WHERE l.alias = t.artist_tag COLLATE NOCASE) THEN t.artist_tag END" : 't.artist_tag'} AS artist_tag, "
+      't.bitrate, al.title AS album, al.year, al.genre, '
       'ar.name AS artist FROM tracks t '
       'JOIN albums al ON al.id = t.album_id JOIN artists ar ON ar.id = al.artist_id '
       'LEFT JOIN files f ON f.location_id = ? AND f.path = t.path '

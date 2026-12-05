@@ -20,6 +20,8 @@ import 'package:mai_an_lab/stations/genre_npmi.dart';
 import 'package:mai_an_lab/sync/companion_client.dart' show FeatureRow;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'fixtures.dart';
+
 final golden =
     jsonDecode(File('test/goldens/acoustic_synthetic.json').readAsStringSync())
         as Map<String, dynamic>;
@@ -53,13 +55,14 @@ Uint8List f32Bytes(Float64List z) =>
 Future<(Database, Directory)> openScenario(List<dynamic> setup) async {
   final dir = Directory.systemTemp.createTempSync('acoustic');
   final path = '${dir.path}/library.db';
-  await (await LibraryRepository.open(path, writable: true)).close();
-  await (await LibraryRepository.open(path, writable: true)).close();
-  final db = sqlite3.open(path);
+  final seed = fletDb(path);
   for (final s in setup.cast<List<dynamic>>()) {
-    db.execute(s[0] as String, [for (final a in s[1] as List) _arg(a)]);
+    seed.execute(s[0] as String, [for (final a in s[1] as List) _arg(a)]);
   }
-  return (db, dir);
+  seed.close();
+  // Opened as the app opens it: the Flet rows are adopted into the catalogue.
+  await (await LibraryRepository.open(path, writable: true)).close();
+  return (sqlite3.open(path), dir);
 }
 
 Map<String, List<double>> storedCoords(Database db) => {
@@ -143,15 +146,25 @@ double expectCoords(
 }
 
 /// Runs one exported scenario through the port and checks it.
+///
+/// [order]: the paths in the order Python read them. The Z matrix (and its
+/// hash) depends on row order, and Python's was the rowid order of the Flet
+/// `play_counts` table, which schema 2 does not keep; the library reads its
+/// rows by song instead.
 Future<void> checkScenario(
   Map<String, dynamic> want,
   Database db, {
   double cosTol = 1e-5,
+  List<String>? order,
 }) async {
   final kwargs = want['kwargs'] as Map<String, dynamic>;
   final zScore = kwargs['z_score'] as bool? ?? true;
   final weight = (kwargs['scalar_weight'] as num?)?.toDouble() ?? 1.5;
-  final rows = tracksWithFeatures(db, kFeaturesVersion);
+  var rows = tracksWithFeatures(db, kFeaturesVersion);
+  if (order != null) {
+    final at = {for (final (i, p) in order.indexed) p: i};
+    rows = [...rows]..sort((a, b) => at[a.path]!.compareTo(at[b.path]!));
+  }
   expect(
     redundantRawFeatures(rows).toList()..sort(),
     want['redundant'],
@@ -259,7 +272,7 @@ void main() {
       expect(await s0.c.ensureGraphBuilt(delay: Duration.zero), isFalse);
       await s0.close();
       final db = sqlite3.open(path);
-      db.execute('UPDATE play_counts SET pca_coords = NULL');
+      db.execute('DELETE FROM song_pca');
       db.close();
 
       final s = await loaded(path);
@@ -294,8 +307,8 @@ void main() {
         // Two of the three analysed tracks lose their features.
         final db = sqlite3.open(path);
         db.execute(
-          'UPDATE play_counts SET features_version = 4 WHERE rowid IN '
-          '(SELECT rowid FROM play_counts LIMIT 2)',
+          'UPDATE song_features SET version = 4 WHERE song_id IN '
+          '(SELECT song_id FROM song_features LIMIT 2)',
         );
         db.close();
         final s = await loaded(path);

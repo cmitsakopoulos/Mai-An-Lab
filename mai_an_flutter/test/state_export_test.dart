@@ -6,18 +6,16 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/zip_archive.dart';
-import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/data/state_export.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+import 'fixtures.dart';
 
 late Directory tmp;
 late String dbPath, configPath, bundleDir;
 
 Future<void> _makeDb(String path, {String title = 'Song'}) async {
-  final repo = await LibraryRepository.open(path, writable: true);
-  await repo.close();
-  final db = sqlite3.open(path);
-  db.execute('PRAGMA journal_mode=WAL');
+  final db = fletDb(path);
   db.execute("INSERT INTO artists(name) VALUES ('Artist')");
   db.execute("INSERT INTO albums(title, artist_id) VALUES ('Album', 1)");
   db.execute(

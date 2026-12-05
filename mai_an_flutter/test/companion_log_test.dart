@@ -12,13 +12,15 @@ void main() {
   late Directory dir;
   late LibraryRepository repo;
 
+  // Each file its own song by default: files of one title, artist and length
+  // are one song, so the title follows the path.
   ScannedTrack track(
     String path, {
-    String title = 'T',
+    String? title,
     String artist = 'Artist',
     String album = 'Album',
   }) => ScannedTrack(
-    title: title,
+    title: title ?? 'T $path',
     artist: artist,
     album: album,
     path: path,
@@ -151,13 +153,23 @@ void main() {
       ], const {});
       final seq = (await state())['seq'];
       await repo.debugExecute([
-        ("UPDATE tracks SET title = title WHERE path = '/m/a.flac'", []),
+        (
+          'UPDATE songs SET title = title WHERE id = '
+              "(SELECT song_id FROM files WHERE path = '/m/a.flac')",
+          [],
+        ),
       ]);
       expect((await state())['seq'], seq);
-      // The scanner re-reads a.flac: INSERT OR REPLACE, under an outer
-      // INSERT OR IGNORE for its artist and album.
-      await repo.insertTracksBatch([
-        track('/m/a.flac', title: 'New'),
+      // An edit of a.flac (a re-read only proposes: the song's own tags
+      // are the catalogue's to change).
+      await repo.updateTracksMetadata([
+        const TrackMetadataPatch(
+          path: '/m/a.flac',
+          title: 'New',
+          artist: 'Artist',
+          album: 'Album',
+          songChanges: {'title': 'New'},
+        ),
       ], const {});
       final rows = await repo.debugSelect(
         "SELECT key FROM companion_changes WHERE kind = 'track' ORDER BY seq",
@@ -201,16 +213,24 @@ void main() {
   });
 
   test('plays are logged as they happen', () async {
+    await repo.insertTracksBatch([track('/m/a.flac')], const {});
     await repo.debugExecute([
       (
-        'INSERT INTO playback_history (track_path, played_at, event, listened_s) '
-            'VALUES (?, ?, ?, ?)',
-        ['/m/a.flac', 1000.5, 'completed', 200.0],
+        'INSERT INTO plays (song_id, at, event, seconds) '
+            'SELECT song_id, ?, ?, ? FROM files WHERE path = ?',
+        [1000.5, 'completed', 200.0, '/m/a.flac'],
       ),
     ]);
     final plays = upserted(await delta(0), 'plays');
     expect(plays, [
-      {'id': 1, 'p': '/m/a.flac', 'at': 1000.5, 'e': 'completed', 's': 200.0},
+      {
+        'id': 1,
+        'p': '/m/a.flac',
+        'at': 1000.5,
+        'e': 'completed',
+        's': 200.0,
+        'u': isA<String>(),
+      },
     ]);
   });
 
@@ -284,7 +304,11 @@ void main() {
     await pumpEventQueue();
     expect(n, 1);
     await repo.debugExecute([
-      ("UPDATE tracks SET bpm = 120 WHERE path = '/m/a.flac'", []),
+      (
+        'INSERT INTO song_features (song_id, version, bpm) '
+            "SELECT song_id, 5, 120 FROM files WHERE path = '/m/a.flac'",
+        [],
+      ),
     ]);
     await pumpEventQueue();
     expect(n, 1, reason: 'analysis columns are not copied');

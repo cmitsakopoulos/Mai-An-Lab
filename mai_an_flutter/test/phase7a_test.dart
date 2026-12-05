@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show Entities;
 import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/metadata/metadata_ai.dart';
@@ -215,9 +216,6 @@ MetadataResearcher goldenResearcher(
 
 Future<LibraryRepository> fixtureRepo(Directory dir, String name) async {
   final path = '${dir.path}/$name.db';
-  var repo = await LibraryRepository.open(path, writable: true);
-  await repo.close();
-  repo = await LibraryRepository.open(path, writable: true);
   final fx = _m(g['fixture']);
   final stmts = <(String, List<Object?>)>[
     for (final a in _l(fx['artists']).cast<List<Object?>>())
@@ -264,8 +262,7 @@ Future<LibraryRepository> fixtureRepo(Directory dir, String name) async {
     for (final r in _l(fx['rejections']).cast<List<Object?>>())
       ('INSERT INTO artist_alias_rejections (a, b) VALUES (?, ?)', r),
   ];
-  await repo.debugExecute(stmts);
-  return repo;
+  return LibraryRepository.open(path, writable: true, fletSeed: stmts);
 }
 
 Future<Map<String, Object?>> dump(LibraryRepository repo) async {
@@ -288,7 +285,8 @@ Future<Map<String, Object?>> dump(LibraryRepository repo) async {
     ),
     (
       'aliases',
-      'SELECT alias, canonical, enrichment FROM artist_aliases ORDER BY alias',
+      'SELECT l.alias, a.name AS canonical, l.enrichment FROM artist_aliases l '
+          'JOIN artists a ON a.id = l.artist_id ORDER BY l.alias',
     ),
     ('rejections', 'SELECT a, b FROM artist_alias_rejections ORDER BY a, b'),
     (
@@ -314,13 +312,77 @@ Future<Map<String, Object?>> dump(LibraryRepository repo) async {
   return out;
 }
 
+/// The library's artists, albums and tracks without their ids and stored
+/// counts: since 4.5 those are derived from the songs, so two libraries
+/// agree when they hold the same artists, albums and tags, not the same
+/// numbers. [artists] and [albums] are the dump's rows.
+Map<String, Object?> _byName(
+  List<Object?> artists,
+  List<Object?> albums,
+  List<Object?> tracks, {
+  Map<String, String> genreOf = const {},
+}) {
+  // Artists that differ by case or accents are one artist now.
+  final artistName = {
+    for (final a in artists.cast<List<Object?>>())
+      a[0]: Entities.keyOf('${a[1]}'),
+  };
+  final albumKey = {
+    for (final a in albums.cast<List<Object?>>())
+      a[0]: '${artistName[a[1]]} / ${a[2]}',
+  };
+  String blank(Object? v) => v == null ? '' : '$v';
+  return {
+    'artists': {
+      for (final a in artists.cast<List<Object?>>()) artistName[a[0]],
+    }.toList()..sort((a, b) => '$a'.compareTo('$b')),
+    'albums': {
+      for (final a in albums.cast<List<Object?>>())
+        '${albumKey[a[0]]} | ${blank(a[3])} | ${genreOf[albumKey[a[0]]] ?? blank(a[4])} | ${blank(a[5])}',
+    }.toList()..sort(),
+    'tracks': [
+      for (final t in tracks.cast<List<Object?>>())
+        '${albumKey[t[1]]} | ${t[2]}',
+    ]..sort(),
+  };
+}
+
 /// The stored JSON text columns parse to the same values as Python's
-/// (`json.dumps` byte-for-byte is checked separately where it matters).
-void expectState(Map<String, Object?> actual, Object? expected) {
+/// (`json.dumps` byte-for-byte is checked separately where it matters);
+/// artists, albums and tracks compare [_byName].
+///
+/// [albumGenre]: albums that two artists' albums became by a merge; their
+/// genre is what most songs say (the earliest on a tie), where Python kept
+/// the genre of whichever row it kept. Maps the album's key to that genre
+/// in the expected state.
+void expectState(
+  Map<String, Object?> actual,
+  Object? expected, {
+  Map<String, String> albumGenre = const {},
+}) {
   final e = _m(expected);
   for (final k in actual.keys) {
+    if (k == 'artists' || k == 'albums' || k == 'tracks') continue;
     expect(_j(actual[k]), e[k], reason: 'table $k');
   }
+  expect(
+    _j(
+      _byName(
+        actual['artists']! as List<Object?>,
+        actual['albums']! as List<Object?>,
+        actual['tracks']! as List<Object?>,
+      ),
+    ),
+    _j(
+      _byName(
+        e['artists']! as List<Object?>,
+        e['albums']! as List<Object?>,
+        e['tracks']! as List<Object?>,
+        genreOf: albumGenre,
+      ),
+    ),
+    reason: 'artists, albums and tracks by name',
+  );
 }
 
 Map<String, Object?> _noTime(Map<String, Object?> m) =>
@@ -584,7 +646,12 @@ void main() {
     final f = _m(g['fix']);
     final first = await repo.refreshWalkModels();
     expect(_j(first['genre_fix']), f['summary']);
-    expect(_j((await dump(repo))['albums']), f['after']);
+    // An album's year is NULL where Python left an empty string: the
+    // catalogue keeps no empty year.
+    expect(_j((await dump(repo))['albums']), [
+      for (final r in (f['after'] as List).cast<List<dynamic>>())
+        [...r.take(3), if (r[3] == '') null else r[3], ...r.skip(4)],
+    ]);
     expect(_j((await repo.refreshWalkModels())['genre_fix']), f['second']);
     await repo.close();
   });
@@ -711,7 +778,11 @@ void main() {
     await repo.mergeArtists('Χάρις Αλεξίου', 'Haris Alexiou');
     await repo.mergeArtists('Weeknd', 'The Weeknd');
     final merged = await dump(repo);
-    expectState(merged, m['merged']);
+    expectState(
+      merged,
+      m['merged'],
+      albumGenre: {'${Entities.keyOf('Χάρις Αλεξίου')} / Best Of': 'Entechno'},
+    );
     expect(
       await repo.aliasesOf('Haris Alexiou'),
       _m(m['merged'])['aliases_of'],
@@ -731,7 +802,11 @@ void main() {
     }
     expect(errors, m['errors']);
     await repo.separateArtist('Χάρις Αλεξίου');
-    expectState(await dump(repo), m['separated']);
+    expectState(
+      await dump(repo),
+      m['separated'],
+      albumGenre: {'${Entities.keyOf('Χάρις Αλεξίου')} / Best Of': 'Entechno'},
+    );
     await expectLater(repo.separateArtist('Moose'), throwsA(anything));
     await repo.close();
   });
