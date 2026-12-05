@@ -3,6 +3,8 @@
 library;
 
 export 'src/catalogue.dart';
+export 'src/entities.dart';
+export 'src/schema.dart';
 export 'src/scan_tags.dart';
 export 'src/fingerprint.dart';
 export 'src/location_scan.dart';

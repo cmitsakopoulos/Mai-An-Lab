@@ -2,8 +2,10 @@ import 'dart:math';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import 'entities.dart';
 import 'fingerprint.dart';
 import 'py_text.dart';
+import 'schema.dart';
 
 /// The song catalogue (4.0): the song is the unit, files are its children.
 ///
@@ -27,11 +29,22 @@ import 'py_text.dart';
 ///   song plus a **match review** row; merging is the person's call.
 class Catalogue {
   Catalogue(this.db, {Random? random}) : _rand = random ?? Random.secure() {
+    // Keys are enforced from here on: the tables declare them (schema 2).
+    db.execute('PRAGMA foreign_keys = ON');
     ensureSchema(db);
+    normalised = schemaVersionOf(db) >= kSchemaVersion;
   }
 
   final Database db;
   final Random _rand;
+
+  /// Artists and albums of the songs ([entities]); false only on a database
+  /// that still holds the Flet library's tables (the phone before its 4.5
+  /// migration), where songs are not linked yet.
+  late bool normalised;
+
+  /// The artist and album rows the songs are grouped into.
+  late final Entities entities = Entities(db);
 
   /// The catalogue's tables (their indexes are on these).
   static const tables = {
@@ -43,10 +56,17 @@ class Catalogue {
     'proposals',
     'match_review',
     'plays',
+    // Schema 2's own: `artists`, `albums`, `artist_aliases` and `playlists`
+    // share their names with the Flet library's tables, so they aren't here.
+    'song_artists',
+    'artwork',
+    'song_features',
+    'playlist_entries',
   };
 
-  /// Catalogue schema version, in `catalogue_meta`.
-  static const schemaVersion = 1;
+  /// The version of the tables [ensureSchema] makes first; [upgradeSchema]
+  /// takes them to [kSchemaVersion].
+  static const _firstSchema = 1;
 
   /// The song's metadata fields: the only metadata there is.
   static const songFields = [
@@ -213,8 +233,9 @@ class Catalogue {
     db.execute('CREATE INDEX IF NOT EXISTS idx_plays_at ON plays(at DESC)');
     db.execute(
       'INSERT OR IGNORE INTO catalogue_meta (key, value) '
-      "VALUES ('schema', '$schemaVersion')",
+      "VALUES ('schema', '$_firstSchema')",
     );
+    upgradeSchema(db);
   }
 
   // ── Helpers ──
@@ -414,7 +435,25 @@ class Catalogue {
       'VALUES (${List.filled(cols.length, '?').join(', ')})',
       vals,
     );
-    return db.lastInsertRowId;
+    final id = db.lastInsertRowId;
+    _link(id);
+    return id;
+  }
+
+  /// The fields whose change moves a song between albums or artists, or
+  /// changes what its album shows.
+  static const _linkFields = {
+    'artist',
+    'album_artist',
+    'album',
+    'year',
+    'genre',
+  };
+
+  /// Groups song [id] under its album and artist again (schema 2), after one
+  /// of the [_linkFields] changed.
+  void _link(int id) {
+    if (normalised) entities.link(id);
   }
 
   /// Applies [changes] (field → value; null clears) to song [id] as one
@@ -475,6 +514,7 @@ class Catalogue {
         "AND state = 'open' AND field IN (${List.filled(diff.length, '?').join(', ')})",
         [id, ...diff.keys],
       );
+      if (diff.keys.any(_linkFields.contains)) _link(id);
       return next;
     });
   }
@@ -669,6 +709,7 @@ class Catalogue {
         'match_key = ? WHERE id = ?',
         [...sets.values, matchKey(_text(artist), _text(title)), songId],
       );
+      if (sets.keys.any(_linkFields.contains)) _link(songId);
     }
     db.execute('UPDATE files SET origin = NULL WHERE id = ?', [fileId]);
   }
@@ -1030,6 +1071,7 @@ class Catalogue {
       [keep, keep, drop],
     );
     db.execute('DELETE FROM songs WHERE id = ?', [drop]);
+    if (normalised) entities.prune();
     // Another device's song keeps that device's revision (the next mirror
     // sets it): the moved files are stale already (written_rev 0).
     if (k['owner'] != null) return;
@@ -1100,6 +1142,7 @@ class Catalogue {
         id,
       ],
     );
+    _link(id);
     return id;
   });
 
@@ -1207,13 +1250,18 @@ class Catalogue {
     return (files: files, songs: songs);
   });
 
-  void _dropSong(int id) {
-    for (final t in ['plays', 'song_revisions', 'proposals']) {
+  void _dropSong(int id) => removeSong(id);
+
+  /// Song [id] is gone from the library, with its files' rows, plays,
+  /// history, proposals and what it stood in (playlists, analysis). Files on
+  /// disk are never touched. Artists and albums nothing is left in go too.
+  void removeSong(int id) => _tx(() {
+    for (final t in ['plays', 'song_revisions', 'proposals', 'match_review']) {
       db.execute('DELETE FROM $t WHERE song_id = ?', [id]);
     }
-    db.execute('DELETE FROM match_review WHERE song_id = ?', [id]);
     db.execute('DELETE FROM songs WHERE id = ?', [id]);
-  }
+    if (normalised) entities.prune();
+  });
 
   /// Forgets every play [device] recorded (before a full resend of them).
   void clearPlaysOf(String device) =>
@@ -1232,7 +1280,7 @@ class Catalogue {
   }) => db.execute(
     'INSERT OR IGNORE INTO plays (song_id, at, event, seconds, source, device) '
     'VALUES (?, ?, ?, ?, ?, ?)',
-    [songId, at, event, seconds, source, device],
+    [songId, at, event, seconds, source, device ?? ''],
   );
 
   // ── Summary ──

@@ -247,6 +247,42 @@ Each stage leaves both apps working. Nothing ships until the end.
 | D | **Grey songs and downloads**, both ways, with the `MAIAN_SONG` tag, transfers, cost notice, Remove from this device, Delete from library | A Mac-only FLAC is downloaded to the phone and plays with Auto-Play, with no analysis on the phone |
 | E | **Clean-up and release:** old tables and code gone, docs, CHANGELOG, 4.5.0 | Release checklist (RELEASING.md) |
 
+## Stage A breakdown
+
+What the code already gives us, which shapes the cut:
+
+- On the phone the 4.0 catalogue (`songs`, `files`, `plays`) is **already the
+  truth** for songs, files and plays. The Flet tables (`tracks`, `albums`,
+  `artists`, `play_counts`, `playback_history`, `playlist_tracks`) are a
+  projection of it, kept in step by `catalogue_sync.dart`. So the migration
+  mostly moves what only the old tables hold: artist and album facts, aliases,
+  playlists, DSP features, neighbours.
+- The new `artists`, `albums` and `playlists` have the same names as Flet
+  tables of another shape. The 4.5 migration therefore renames the Flet
+  tables to `legacy_*` and builds the new ones in one transaction.
+- A song's `artist`, `album_artist` and `album` stay **text fields on the
+  song**: they are what the tags say, what an edit changes and what sync
+  merges field by field. `artists`, `albums`, `song_artists` and `songs.album_id`
+  are the grouping built from them, with ids derived from the folded names, so
+  two devices converge on the same rows. Entities carry the facts (MusicBrainz
+  id, country, genres, artwork).
+- While the app's readers move over, **compatibility views** with the Flet
+  names and shapes (`tracks`, `play_counts`, `playback_history`,
+  `playlist_tracks`) serve them, so the 12 files can be converted in steps.
+  `album_count` and `track_count` stay as stored columns, kept by triggers,
+  until their readers compute them. The views and the triggers go in A9.
+
+| # | Step | Status | Commit | What was done |
+|---|---|---|---|---|
+| A1 | **Core schema 2.** Keys and checks on the 4.0 tables; new `artists`, `artist_aliases`, `albums`, `song_artists`, `artwork`, `song_features`, `playlists`, `playlist_entries`; `Catalogue` links each song to its artists and album on every write. Gated on a database with no Flet tables, so the phone is untouched until A3 | done | (next commit) | `schema.dart` (`upgradeSchema`: rebuilds `locations`, `songs`, `files`, `song_revisions`, `proposals`, `match_review`, `plays` with `ON DELETE CASCADE` keys and `CHECK`s for kinds, events, roles and states, in one transaction with the keys set aside, then `foreign_key_check`; ids are kept) and `entities.dart` (`Entities`: artists and albums keyed by folded name, `link(song)` on insert, edit, absorb and mirror, `prune`, aliases that fold one artist into another). `Catalogue.normalised` is false while Flet tables hold the names (the phone until A3); it turns foreign keys on. Choices: a song's `artist`, `album_artist` and `album` stay text fields and the rows are the grouping built from them; names match by case, accents and spacing but **not** punctuation ("AC/DC" is not "AC DC"); an album's year and genre are what most of its songs say, so they match on every device without syncing; plays are unique per device (`UNIQUE (song_id, at, event, device)`, no device is `''`); playlists are no longer unique by name and entries have no unique (playlist, song), so a song added on two devices can't clash; no stored counts: A3's compatibility views compute them. 4.0 data that doesn't fit is mapped, not dropped: an unknown play event becomes `played` (not a listen). 19 new core tests (`schema_test.dart`), including an upgrade of a 4.0-shaped database and a refusal that leaves schema 1 as it was; a copy of the real Mac `catalogue.db` (1229 songs, 2206 plays) upgrades with every count equal, 359 artists, 646 albums, no key errors. Core 103, Mac 194, phone 1265 pass |
+| A2 | **Core: adopt a legacy library.** One function takes a Flet + 4.0 database to schema 2: back up, one transaction, verify songs, files, plays, playlist entries and features before and after, roll back on any difference | todo | | |
+| A3 | **Phone adopts schema 2.** Open sequence runs A2 (backup `library.db.before-4.5`, and says so if it rolls back); compatibility views; writers moved to song ids (scan, metadata edits, play ledger, features, graph and neighbours, playlists, maintenance, assistant); search index and counts triggers on the new tables; the old link's change log fed by triggers on the new tables; test fixtures | todo | | |
+| A4 | **Phone readers move to songs.** `Track` carries the song id; queries read `songs`, `files` and `albums` instead of the views, file by file (browse, landing, playlists, network and stations, assistant, metadata, releases); `track_path` leaves the schema | todo | | |
+| A5 | **Mac: features, playlists and plays into `catalogue.db`**, from the old link's rows; `companion.db`'s copies stop being written | todo | | |
+| A6 | **Mac pages read `catalogue.db`**: Library (browse, search, groups, played sort), song page, playlists, Listening, Where; `mirrorSong`, `pruneMirror` and `songs.owner` go | todo | | |
+| A7 | **Real-data check**: the migration on a copy of the newest state bundle, plus a synthetic library with playlists; every play, playlist entry and feature kept | todo | | |
+| A9 | **Compatibility views and Flet-parity goldens removed**; `companion.db` drops `tracks`, `playlists`, `plays`, `features` | todo | | |
+
 Branch `library/4.5` from master. The 4.3.1 fixes stay on `fix/4.3.1` and
 ship on their own.
 
