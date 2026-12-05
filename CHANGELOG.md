@@ -77,6 +77,15 @@ engine, which ship together under one version. The format follows
   two (**Remove from this Mac…**, **Delete from library…**), with the same
   confirmations. Clear Library Index and Wipe DB now say they reach your
   other devices too, because the library is shared.
+- **4.5: smaller fixes to the shared library.** The Songs, Albums and
+  Artists bar remembers whether it shows All, On this phone or Not on this
+  phone. Searching Albums or Artists also finds the ones whose songs are only
+  on another device. A song the Mac downloaded while it was already scanning
+  that folder joins its song on the next scan, instead of staying a second
+  song. On the Mac, comparing the songs two devices found on their own runs
+  in the background, so the pages and the link stay responsive during a
+  large first sync. A playlist row left behind by a playlist deleted long ago
+  no longer stops the update from moving an old phone library.
 
 ## [4.3.0] - 2026-12-05
 

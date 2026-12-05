@@ -258,7 +258,12 @@ AdoptResult? adoptFletLibrary(
         playlists++;
       }
       if (has('legacy_playlist_tracks')) {
-        legacyRows = n('SELECT COUNT(*) FROM legacy_playlist_tracks');
+        // A row of a playlist that is no longer there (Flet deleted with
+        // foreign keys off) belongs to nothing: it is left behind.
+        legacyRows = n(
+          'SELECT COUNT(*) FROM legacy_playlist_tracks '
+          'WHERE playlist_id IN (SELECT id FROM legacy_playlists)',
+        );
         final find = db.prepare(
           'SELECT song_id FROM files WHERE location_id = ? AND path = ?',
         );
@@ -267,7 +272,9 @@ AdoptResult? adoptFletLibrary(
           var rank = 0;
           for (final r in db.select(
             'SELECT playlist_id, track_path, order_index '
-            'FROM legacy_playlist_tracks ORDER BY playlist_id, order_index, id',
+            'FROM legacy_playlist_tracks '
+            'WHERE playlist_id IN (SELECT id FROM legacy_playlists) '
+            'ORDER BY playlist_id, order_index, id',
           )) {
             final pid = r['playlist_id'] as int;
             if (pid != lastPlaylist) {

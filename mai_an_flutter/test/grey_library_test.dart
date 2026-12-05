@@ -245,6 +245,35 @@ void main() {
     );
   });
 
+  test('the scope starts as it was left, and each change is told', () async {
+    final told = <LibraryScope>[];
+    final lib = LibraryController(
+      () async => repo,
+      scope: LibraryScope.parse('away\n'),
+      onScope: told.add,
+    );
+    await lib.load();
+    expect(lib.scope, LibraryScope.away);
+    expect(lib.rows.map((t) => t.title), isNot(contains('Here')));
+    expect(lib.rows, hasLength(3));
+    lib.setScope(LibraryScope.here);
+    lib.setScope(LibraryScope.here);
+    expect(told, [LibraryScope.here]);
+    expect(lib.rows.map((t) => t.title), ['Here']);
+    expect(LibraryScope.parse('nonsense'), LibraryScope.all);
+    expect(LibraryScope.parse(null), LibraryScope.all);
+
+    // An album and an artist only on the Mac are found by their songs.
+    final two = (await repo.debugSelect(
+      "SELECT id, artist_id FROM albums WHERE uid = 'al-two'",
+    )).single;
+    expect(lib.idsWithMatchingTracks(['only', 'mac']), {two[0]});
+    expect(lib.idsWithMatchingTracks(['only', 'mac'], byArtist: true), {
+      two[1],
+    });
+    lib.dispose();
+  });
+
   testWidgets('albums and artists count the songs that are not here, list '
       'them grey, and download them', (tester) async {
     tester.view.physicalSize = const Size(360 * 3, 760 * 3);

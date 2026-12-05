@@ -369,18 +369,32 @@ void main() {
     still.close();
   });
 
-  test('anything that does not fit undoes everything', () {
-    // A playlist row of a playlist that isn't there: it can't be carried.
+  test('a playlist row of a playlist that is gone is left behind', () {
     db.execute("PRAGMA foreign_keys = OFF");
     db.execute(
       "INSERT INTO playlist_tracks (playlist_id, track_path, order_index) VALUES (99, '/m/halo.m4a', 0)",
+    );
+    final r = adopt();
+    expect(r.playlists, 2);
+    expect(r.entries + r.missingEntries, 4);
+    expect(
+      n('SELECT COUNT(*) FROM playlist_entries WHERE playlist_id = 99'),
+      0,
+    );
+  });
+
+  test('anything that does not fit undoes everything', () {
+    // A track of an album that isn't there: it can't be carried.
+    db.execute("PRAGMA foreign_keys = OFF");
+    db.execute(
+      "INSERT INTO tracks (album_id, title, path) VALUES (99, 'Lost', '/m/lost-album.flac')",
     );
     expect(() => adopt(), throwsA(anything));
     expect(tables(), contains('tracks'));
     expect(tables(), contains('playlist_tracks'));
     expect(tables(), isNot(contains('legacy_tracks')));
     expect(tables(), isNot(contains('song_features')));
-    expect(n('SELECT COUNT(*) FROM tracks'), 4);
+    expect(n('SELECT COUNT(*) FROM tracks'), 5);
     expect(n('SELECT COUNT(*) FROM playback_history'), 7);
     expect(
       n(
@@ -390,7 +404,7 @@ void main() {
       reason: 'the triggers are back',
     );
     // Fix it, and it goes through.
-    db.execute('DELETE FROM playlist_tracks WHERE playlist_id = 99');
+    db.execute("DELETE FROM tracks WHERE path = '/m/lost-album.flac'");
     expect(adopt().songs, 4);
   });
 

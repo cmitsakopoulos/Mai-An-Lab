@@ -33,6 +33,7 @@ import 'updates.dart';
 import 'usb_link.dart';
 import 'backup.dart';
 import 'lookup.dart';
+import 'matching.dart';
 import 'mcp.dart';
 
 const appVersion = '4.3.0';
@@ -2104,10 +2105,14 @@ class CompanionServer {
       return _json(req, {'error': 'Not a sync request'}, 400);
     }
     if (op == 'accept' && (body['rows'] as List? ?? const []).isNotEmpty) {
-      _syncAccepted(_deviceOf(req));
+      // Answered once the matching is done, so the phone's next pull has
+      // the joins; the matching itself runs off this isolate.
+      await _syncAccepted(_deviceOf(req));
     }
     await _json(req, {'status': 'ok', ...out});
   }
+
+  late final _matcher = Matcher('${home.root.path}/catalogue.db');
 
   late final _syncAnswer = SyncResponder(
     EngineStore(home.sync, name: deviceName, kind: 'mac'),
@@ -2115,14 +2120,21 @@ class CompanionServer {
 
   /// [from]'s changes were applied to the catalogue: another phone that is
   /// live comes to get them.
-  void _syncAccepted(String from) {
+  Future<void> _syncAccepted(String from) async {
     library.synced();
     // A song the phone edited may need its tags rewritten on this Mac's
     // copies.
     locations.projectSoon();
     // Songs the two devices made on their own may be one recording: sure
     // ones are merged, unsure ones wait in To review. Decided here, once.
-    final m = home.catalogue.matchAcrossDevices();
+    ({int merged, int reviews}) m;
+    try {
+      m = await _matcher.run();
+    } catch (e) {
+      _note('Library: songs on two devices could not be compared ($e)');
+      m = (merged: 0, reviews: 0);
+    }
+    if (m.merged > 0) library.synced();
     if (m.merged + m.reviews > 0) {
       _note(
         'Library: ${m.merged} songs found on two devices and joined'

@@ -462,6 +462,7 @@ class MacLocations {
       final res = LocationScanResult()
         ..unchanged = r['unchanged'] as int
         ..removed = r['removed'] as int
+        ..ignored = r['ignored'] as int? ?? 0
         ..offline = r['offline'] as bool;
       res.outcomes.addAll((r['outcomes'] as Map).cast<String, int>());
       state['state'] = flag.existsSync() ? 'cancelled' : 'done';

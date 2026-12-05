@@ -28,6 +28,12 @@ enum LibraryScope {
 
   const LibraryScope(this.label);
   final String label;
+
+  /// The scope saved as [name], or All.
+  static LibraryScope parse(String? name) => values.firstWhere(
+    (s) => s.name == name?.trim(),
+    orElse: () => LibraryScope.all,
+  );
 }
 
 /// State for the Tracks tab. In Flet the view mutated controls and called
@@ -43,9 +49,12 @@ class LibraryController extends ChangeNotifier
   LibraryController(
     this._open, {
     LibrarySort sort = LibrarySort.date,
+    LibraryScope scope = LibraryScope.all,
+    this.onScope,
     Future<String> Function()? libraryFolder,
     Future<PcmDecoder?> Function()? pcmDecoder,
   }) : _sort = sort,
+       _scope = scope,
        _libraryFolder = libraryFolder,
        _pcmDecoder = pcmDecoder;
 
@@ -159,8 +168,11 @@ class LibraryController extends ChangeNotifier
   List<(Track, String)> _everything = const [];
   List<Track> _grey = const [];
 
-  LibraryScope _scope = LibraryScope.all;
+  LibraryScope _scope;
   LibraryScope get scope => _scope;
+
+  /// Told when the scope changes, so the choice outlives the app.
+  final void Function(LibraryScope)? onScope;
 
   /// Songs this phone lacks (grey rows), searched or not.
   int get greyCount => _grey.length;
@@ -197,6 +209,7 @@ class LibraryController extends ChangeNotifier
   void setScope(LibraryScope scope) {
     if (scope == _scope) return;
     _scope = scope;
+    onScope?.call(scope);
     _filter();
     notifyListeners();
   }
@@ -239,10 +252,11 @@ class LibraryController extends ChangeNotifier
 
   /// Albums (or, with [byArtist], artists) with a track matching every word:
   /// the Flet album and artist searches also match through their tracks
-  /// (`fts_search`).
+  /// (`fts_search`). The songs this phone lacks count too, so an album
+  /// that is only elsewhere is found by its songs' titles.
   Set<int> idsWithMatchingTracks(List<String> words, {bool byArtist = false}) {
     final out = <int>{};
-    for (final (t, key) in _sorted) {
+    for (final (t, key) in _everything) {
       final id = byArtist ? t.artistId : t.albumId;
       if (id != null && !out.contains(id) && words.every(key.contains)) {
         out.add(id);
