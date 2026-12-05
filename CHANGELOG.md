@@ -32,6 +32,9 @@ Fixes for 4.3.1.
   each song was last played, or when it was added. Songs never played go
   last. Home's History button and the omnibar open it sorted by recently
   played.
+- **Mac Settings: the "phone's settings show when it's connected" notice
+  only appears under the Phone filter**, and only with no phone connected.
+  Before, it sat above every group, whatever you were looking at.
 - **Mac player: Auto-Play is a small icon.** The sparkle button in the
   player bar no longer carries a label; hover for what it does.
 

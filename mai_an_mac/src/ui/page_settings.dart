@@ -128,10 +128,14 @@ function draw(force = false) {
   $('setMeta').textContent = manifest && can ? 'Read from ' + name : '';
   $('setMeta').title = manifest && can ? 'Settings revision ' + manifest.rev : '';
   $('setRefresh').hidden = !can;
+  // With no phone, the notice only shows under the Phone filter: that's
+  // where its settings would be. An older phone's is always said.
   fill('setState',
-    !can ? stateBox('offline', 'The phone\'s settings show when it\'s connected', app.live
-      ? app.live.name + ' needs an update to share its settings over the live link.'
-      : 'Connect the phone (or turn on Stay reachable). This Mac\'s own settings are below.') :
+    !can ? (app.live
+      ? stateBox('offline', 'The phone\'s settings show when it\'s connected', app.live.name + ' needs an update to share its settings over the live link.')
+      : device === 'phone'
+        ? stateBox('offline', 'The phone\'s settings show when it\'s connected', 'Connect the phone (or turn on Stay reachable). This Mac\'s own settings are below.')
+        : null) :
     loadError ? stateBox('error', 'Could not load the phone\'s settings', loadError, btn('Try again', () => loadManifest(), 'primary', 'refresh')) :
     !manifest ? stateBox('loading', 'Reading the phone\'s settings…', 'Fetching them over the live link.') : null);
 
