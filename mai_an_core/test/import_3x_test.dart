@@ -128,7 +128,7 @@ void main() {
     expect(p[1]['event'], 'skipped_early');
     expect(p[2]['source'], 'jarvis');
     expect(p[0]['source'], isNull);
-    expect(p[0]['device'], 'pixel');
+    expect(p[0]['device'], '', reason: 'its own plays carry no device');
   });
 
   test('nothing is stale or proposed after import', () {

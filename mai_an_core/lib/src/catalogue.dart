@@ -1434,6 +1434,37 @@ class Catalogue {
 
   // ── Plays ──
 
+  /// Plays this device heard are stored with no device (`''`; sync reads that
+  /// as "mine"). An earlier 4.5 build stamped them with the location's
+  /// uid, which sync takes for a copy of another device's. This re-stamps
+  /// those as its own (each is deleted and recorded again, so the capture
+  /// triggers log it). Returns how many it moved; a no-op once there are none.
+  int claimPlays(String stamp) {
+    if (stamp.isEmpty) return 0;
+    return _tx(() {
+      db.execute("UPDATE play_orphans SET device = '' WHERE device = ?", [
+        stamp,
+      ]);
+      final rows = db.select(
+        'SELECT song_id, at, event, seconds, source FROM plays '
+        'WHERE device = ?',
+        [stamp],
+      ).toList();
+      if (rows.isEmpty) return 0;
+      db.execute('DELETE FROM plays WHERE device = ?', [stamp]);
+      for (final r in rows) {
+        recordPlay(
+          r['song_id'] as int,
+          at: (r['at'] as num).toDouble(),
+          event: r['event'] as String,
+          seconds: (r['seconds'] as num?)?.toDouble(),
+          source: r['source'] as String?,
+        );
+      }
+      return rows.length;
+    });
+  }
+
   /// Records a play; a repeat of the same (song, time, event) is ignored.
   void recordPlay(
     int songId, {

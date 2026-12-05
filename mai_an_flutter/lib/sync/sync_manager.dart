@@ -8,6 +8,7 @@ import 'app_update.dart';
 import 'update_check.dart';
 import 'companion_client.dart';
 import 'companion_library.dart';
+import 'library_sync.dart';
 import 'problem_reports.dart';
 import 'discovery.dart';
 import 'link_cost.dart';
@@ -622,6 +623,12 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// What this phone shares with a v2 Mac (health, playlists) and the
   /// playlist edits it applies from there. Null in tests that don't need it.
+  /// The library sync with the Mac (link protocol 3, 4.5): once the Mac says
+  /// it syncs (its ping's `sync`), every share of the library, which happens
+  /// when the link comes up, when something changed here and when the Mac
+  /// pokes, is a round of it.
+  LibrarySyncer? librarySync;
+
   CompanionLibrary? get companionLibrary => _companionLibrary;
   CompanionLibrary? _companionLibrary;
   set companionLibrary(CompanionLibrary? lib) {
@@ -1576,6 +1583,11 @@ class CompanionSyncManager extends ChangeNotifier {
     CompanionClient c,
     Map<String, Object?> info,
   ) async {
+    // Both ways at once is fine: the old copy of the library (until the
+    // protocol moves to 3) and the sync work on different tables.
+    if (info['sync'] is Map && librarySync != null) {
+      unawaited(librarySync!.run(c, stop: () => !identical(client, c)));
+    }
     final lib = companionLibrary;
     final mac = info['library'];
     if (lib == null || mac is! Map) return;

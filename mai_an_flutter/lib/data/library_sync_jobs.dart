@@ -1,0 +1,61 @@
+import 'package:mai_an_core/catalogue.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+import 'catalogue_sync.dart';
+
+/// This phone's side of link protocol 3 (4.5), as jobs on the database
+/// isolate: they take and return JSON-shaped values only, so they cross to
+/// the UI isolate and back. The engine is core's (`sync.dart`); the driver
+/// that calls these is `lib/sync/library_sync.dart`.
+
+/// Who this phone is to the other device, and what it has seen. [name] is
+/// what the other device shows for it (said again if it changed).
+Map<String, Object?> syncHelloJob(Database db, String name) {
+  var e = syncEngineOf(db);
+  if (name.isNotEmpty) {
+    final known = db.select('SELECT name FROM devices WHERE uid = ?', [
+      e.deviceUid,
+    ]);
+    if (known.isEmpty || known.first['name'] != name) {
+      e = SyncEngine.attach(
+        catalogueOf(db),
+        deviceName: name,
+        deviceKind: 'phone',
+      );
+    }
+  }
+  return SyncHello(
+    device: e.deviceUid,
+    name: name,
+    kind: 'phone',
+    vector: e.vector(),
+  ).toJson();
+}
+
+/// A page of what the holder of [theirs] has not seen, with what this phone
+/// had seen at that moment.
+Map<String, Object?> syncPullJob(
+  Database db,
+  Map<String, int> theirs,
+  int limit,
+) {
+  final e = syncEngineOf(db);
+  final n = limit.clamp(1, kSyncMaxPage);
+  final rows = e.pull(theirs, limit: n);
+  return SyncPage(rows, e.vector(), more: rows.length >= n).toJson();
+}
+
+/// A page of the other device's changes, in one transaction; [seen] (the
+/// last page of an answer) says what that device had seen. Returns what this
+/// phone has seen now.
+Map<String, int> syncAcceptJob(
+  Database db,
+  List<Map<String, Object?>> rows,
+  Map<String, int>? seen,
+) {
+  final e = syncEngineOf(db);
+  final parsed = [for (final r in rows) SyncRow.fromJson(r)];
+  if (parsed.isNotEmpty) e.apply(parsed);
+  if (seen != null) e.mergeVector(seen);
+  return e.vector();
+}

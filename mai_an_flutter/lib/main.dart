@@ -68,6 +68,7 @@ import 'sync/remote_link.dart';
 import 'sync/problem_reports.dart';
 import 'sync/state_bundles.dart';
 import 'sync/companion_library.dart';
+import 'sync/library_sync.dart';
 import 'sync/dsp_offload.dart';
 import 'sync/maintenance_rpc.dart';
 import 'sync/play_rpc.dart';
@@ -507,6 +508,14 @@ Future<void> main() async {
       await c.postNowArt(key, bytes);
     },
   ).registerRpc(sync.rpc);
+  sync.librarySync = LibrarySyncer(
+    repository: () => library.repository,
+    deviceName: deviceName,
+    onChanged: () async {
+      await library.reload();
+      library.playlistsChangedElsewhere();
+    },
+  );
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,
     onPlaylistsChanged: library.playlistsChangedElsewhere,

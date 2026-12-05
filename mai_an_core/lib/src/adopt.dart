@@ -308,10 +308,10 @@ AdoptResult? adoptFletLibrary(
         '(path, at, event, seconds, source, device) '
         'SELECT h.track_path, h.played_at, h.event, '
         '${hc.contains('listened_s') ? 'h.listened_s' : 'NULL'}, '
-        "CASE WHEN h.seed_path IS NOT NULL THEN 'jarvis' END, ? "
+        "CASE WHEN h.seed_path IS NOT NULL THEN 'jarvis' END, '' "
         'FROM legacy_playback_history h WHERE NOT EXISTS '
         '(SELECT 1 FROM files f WHERE f.location_id = ? AND f.path = h.track_path)',
-        [device, loc],
+        [loc],
       );
       orphans = n('SELECT COUNT(*) FROM play_orphans');
     }

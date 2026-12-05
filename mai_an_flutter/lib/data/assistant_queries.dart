@@ -276,9 +276,6 @@ void Function(Database) recordPlaybackJob(
   // A play of the file's song; a path the library has no file for is kept
   // aside until it does.
   final loc = phoneLocation(db);
-  final device =
-      db.select('SELECT uid FROM locations WHERE id = ?', [loc]).first['uid']
-          as String;
   final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   final f = db.select(
     'SELECT song_id FROM files WHERE location_id = ? AND path = ?',
@@ -287,14 +284,14 @@ void Function(Database) recordPlaybackJob(
   if (f.isEmpty) {
     db.execute(
       'INSERT OR IGNORE INTO play_orphans (path, at, event, device) '
-      'VALUES (?, ?, ?, ?)',
-      [path, now, event, device],
+      "VALUES (?, ?, ?, '')",
+      [path, now, event],
     );
   } else {
     db.execute(
       'INSERT OR IGNORE INTO plays (song_id, at, event, device) '
-      'VALUES (?, ?, ?, ?)',
-      [f.first['song_id'], now, event, device],
+      "VALUES (?, ?, ?, '')",
+      [f.first['song_id'], now, event],
     );
   }
 };

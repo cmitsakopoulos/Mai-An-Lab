@@ -67,9 +67,6 @@ ImportResult importPhoneLibrary(
     final loc = locationUid == null
         ? cat.selfLocation(kind: 'phone', name: name)
         : cat.ensureLocation(uid: locationUid, kind: 'phone', name: name);
-    final device =
-        db.select('SELECT uid FROM locations WHERE id = ?', [loc]).first['uid']
-            as String;
     final songsBefore =
         db.select('SELECT COUNT(*) AS n FROM songs').first['n'] as int;
 
@@ -153,7 +150,6 @@ ImportResult importPhoneLibrary(
           event: h['event'] as String,
           seconds: (h['listened_s'] as num?)?.toDouble(),
           source: h['seed_path'] == null ? null : 'jarvis',
-          device: device,
         );
         plays += db.updatedRows; // 0 when it was already there
       }

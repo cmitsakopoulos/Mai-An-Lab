@@ -125,9 +125,6 @@ int recordListens(Database db, List<LedgerEntry> entries, {int? now}) {
   final fallbackEnd = now ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
   var counted = 0;
   final loc = phoneLocation(db);
-  final device =
-      db.select('SELECT uid FROM locations WHERE id = ?', [loc]).first['uid']
-          as String;
   db.execute('BEGIN IMMEDIATE');
   try {
     final find = db.prepare(
@@ -154,7 +151,7 @@ int recordListens(Database db, List<LedgerEntry> entries, {int? now}) {
         final seconds = pyRound1(e.listenedS);
         final hit = find.select([loc, e.path]);
         if (hit.isEmpty) {
-          orphan.execute([e.path, endedAt, event, seconds, e.source, device]);
+          orphan.execute([e.path, endedAt, event, seconds, e.source, '']);
         } else {
           play.execute([
             hit.first['song_id'],
@@ -162,7 +159,7 @@ int recordListens(Database db, List<LedgerEntry> entries, {int? now}) {
             event,
             seconds,
             e.source,
-            device,
+            '',
           ]);
         }
         final fresh = db.updatedRows == 1;

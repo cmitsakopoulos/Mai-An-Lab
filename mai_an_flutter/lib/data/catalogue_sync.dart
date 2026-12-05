@@ -26,7 +26,25 @@ const kPhoneLocationName = 'This phone';
 final _cats = Expando<Catalogue>('catalogue');
 final _locs = Expando<int>('phone location');
 
-Catalogue catalogueOf(Database db) => _cats[db] ??= Catalogue(db);
+/// The catalogue of [db] with sync attached (4.5): its triggers log what this
+/// phone writes, and the first time they log what is already there.
+Catalogue catalogueOf(Database db) => _cats[db] ??= _attached(db);
+
+Catalogue _attached(Database db) {
+  final cat = Catalogue(db);
+  SyncEngine.attach(cat, deviceKind: 'phone');
+  // An earlier 4.5 build stamped this phone's plays with its location uid;
+  // sync only takes plays with no device as its own.
+  final loc = cat.selfLocation(kind: 'phone', name: kPhoneLocationName);
+  cat.claimPlays(
+    db.select('SELECT uid FROM locations WHERE id = ?', [loc]).first['uid']
+        as String,
+  );
+  return cat;
+}
+
+/// The sync engine of [db]'s catalogue.
+SyncEngine syncEngineOf(Database db) => catalogueOf(db).sync! as SyncEngine;
 
 int phoneLocation(Database db) => _locs[db] ??= catalogueOf(
   db,

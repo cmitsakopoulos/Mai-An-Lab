@@ -36,8 +36,8 @@ class DbWorker {
   final Completer<void> _exited = Completer();
   final _changed = StreamController<void>.broadcast(sync: false);
 
-  /// A job wrote to a table whose name starts with [open]'s `watch` (once
-  /// per job).
+  /// A job wrote to a table whose name starts with [open]'s `watch` (one
+  /// prefix, or several split by commas; once per job).
   Stream<void> get changed => _changed.stream;
   int _nextId = 0;
   bool _closed = false;
@@ -127,8 +127,9 @@ class DbWorker {
     final commands = ReceivePort();
     var dirty = false;
     if (watch != null) {
+      final prefixes = watch.split(',');
       db.updatesSync.listen((u) {
-        if (u.tableName.startsWith(watch)) dirty = true;
+        if (prefixes.any(u.tableName.startsWith)) dirty = true;
       });
     }
     init.send(commands.sendPort);

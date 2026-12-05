@@ -311,6 +311,15 @@ void main() {
       ),
     ]);
     await pumpEventQueue();
-    expect(n, 1, reason: 'analysis columns are not copied');
+    // The old link's log does not copy analysis columns, but 4.5 syncs them,
+    // so the write is announced once (for the sync, not for the old log).
+    expect(n, 2, reason: 'analysis is synced now');
+    expect(
+      (await repo.companionDelta(
+        (await state())['epoch'] as String,
+        (await state())['seq'] as int,
+      ))['resync'],
+      isNull,
+    );
   });
 }

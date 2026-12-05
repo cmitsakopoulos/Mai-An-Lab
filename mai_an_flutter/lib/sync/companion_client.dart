@@ -578,6 +578,14 @@ class CompanionClient {
   Future<Map<String, Object?>> postLibraryDelta(Map<String, Object?> delta) =>
       _postGzip('/api/v1/library/delta', delta, 'Library changes');
 
+  /// Link protocol 3 (4.5): one call of the library sync, `hello`, `pull` or
+  /// `accept` (core's `sync_link.dart`); the Mac answers with the JSON of
+  /// the call. Gzipped: a page of changes is a few hundred kilobytes of text.
+  Future<Map<String, Object?>> syncCall(
+    String op,
+    Map<String, Object?> body,
+  ) => _postGzip('/api/v1/sync/$op', body, 'Library sync');
+
   Future<Map<String, Object?>> _postGzip(
     String path,
     Map<String, Object?> json,

@@ -26,6 +26,31 @@ void main() {
     expect(a.db.select('SELECT COUNT(*) n FROM sync_log').first['n'], logged);
   });
 
+  test('plays stamped with a location uid are re-stamped as the own', () {
+    final id = a.addSong('/m/one.flac', {'title': 'One', 'artist': 'Ann'});
+    // What an earlier build wrote: not captured, since sync took it for a copy.
+    a.db.execute(
+      'INSERT INTO plays (song_id, at, event, seconds, device) '
+      "VALUES (?, 100, 'completed', 190, 'loc-a')",
+      [id],
+    );
+    a.db.execute(
+      'INSERT INTO play_orphans (path, at, event, device) '
+      "VALUES ('/gone.flac', 5, 'played', 'loc-a')",
+    );
+    pull(b, a);
+    expect(dump(b)['plays'], isEmpty, reason: 'it was not logged');
+    expect(a.cat.claimPlays('loc-a'), 1);
+    expect(a.cat.claimPlays('loc-a'), 0, reason: 'nothing left to move');
+    expect(
+      a.db.select("SELECT count(*) n FROM plays WHERE device = ''").first['n'],
+      1,
+    );
+    expect(a.db.select("SELECT device FROM play_orphans").single['device'], '');
+    pull(b, a);
+    expect((dump(b)['plays'] as Map).keys.single, contains('dev-a|'));
+  });
+
   test('a song, its file and a play on one device arrive on the other', () {
     final id = a.addSong('/m/one.flac', {'title': 'One', 'artist': 'Ann'});
     a.cat.recordPlay(id, at: 1700000000.5, event: 'completed', seconds: 190);

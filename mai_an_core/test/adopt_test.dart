@@ -188,11 +188,11 @@ void main() {
           '${r['title']}/${r['at']}/${r['event']}/${r['seconds']}/${r['source']}/${r['device']}',
       ],
       [
-        'Jynweythek/100.0/completed/141.0/null/pixel',
-        'Jynweythek/200.0/skipped_early/5.0/null/pixel',
-        'Halo/300.0/completed/200.0/jarvis/pixel',
-        'Halo/400.0/completed/200.0/null/pixel',
-        'Halo/500.0/played/null/null/pixel',
+        'Jynweythek/100.0/completed/141.0/null/',
+        'Jynweythek/200.0/skipped_early/5.0/null/',
+        'Halo/300.0/completed/200.0/jarvis/',
+        'Halo/400.0/completed/200.0/null/',
+        'Halo/500.0/played/null/null/',
       ],
     );
     // Plays of the file that is gone: apart, with what they said.

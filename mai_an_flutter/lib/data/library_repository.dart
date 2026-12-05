@@ -18,6 +18,7 @@ import 'feature_store.dart';
 import 'graph_build.dart';
 import 'landing_queries.dart';
 import 'library_schema.dart';
+import 'library_sync_jobs.dart';
 import 'play_ledger.dart';
 import 'playlists.dart';
 import 'maintenance.dart';
@@ -143,7 +144,7 @@ class LibraryRepository {
     final db = await DbWorker.open(
       path,
       readOnly: !writable,
-      watch: writable ? 'companion_' : null,
+      watch: writable ? 'companion_,sync_log' : null,
     );
     if (writable) {
       try {
@@ -245,8 +246,26 @@ class LibraryRepository {
     ],
   );
 
-  /// The Mac companion's change log grew (companion_log.dart): something
-  /// it copies changed. Once per write.
+  // Link protocol 3 (4.5): this phone's side of a sync with the Mac. Each is
+  // one job on the database isolate and carries only JSON-shaped values.
+
+  /// Who this phone is to the other device, and what it has seen.
+  Future<Map<String, Object?>> syncHello(String name) => _db.run(
+    (db) => syncHelloJob(db, name),
+  );
+
+  /// A page of changes the holder of [theirs] has not seen.
+  Future<Map<String, Object?>> syncPull(Map<String, int> theirs, int limit) =>
+      _db.run((db) => syncPullJob(db, theirs, limit));
+
+  /// A page of the other device's changes, applied in one transaction.
+  Future<Map<String, int>> syncAccept(
+    List<Map<String, Object?>> rows,
+    Map<String, int>? seen,
+  ) => _writeR((db) => syncAcceptJob(db, rows, seen));
+
+  /// The Mac companion's change log grew (companion_log.dart), or the sync
+  /// log did: something it copies changed. Once per write.
   Stream<void> get companionChanges => _db.changed;
 
   /// `{epoch, seq}` of the change log.

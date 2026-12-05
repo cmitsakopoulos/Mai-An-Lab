@@ -1,0 +1,116 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/catalogue.dart';
+
+import '../data/library_repository.dart';
+import 'companion_client.dart';
+
+/// This phone's half of the library sync with the Mac (link protocol 3, 4.5).
+///
+/// The phone asks, over whatever link is up (LAN, USB cable or the remote
+/// tunnel): core's [syncWith] pulls what the Mac has that this phone has not
+/// seen and pushes what the Mac lacks, a page at a time, each page one
+/// transaction. What it needs from here is the phone's database
+/// ([_PhoneStore], over the library isolate) and the Mac's endpoint
+/// ([CompanionClient.syncCall]).
+class LibrarySyncer {
+  LibrarySyncer({
+    required this.repository,
+    required this.deviceName,
+    this.onChanged,
+    this.page = kSyncDefaultLimit,
+  });
+
+  /// The library that is open now (a restore swaps it).
+  final LibraryRepository? Function() repository;
+
+  /// What this phone is called on the Mac.
+  final Future<String> Function() deviceName;
+
+  /// Something arrived from the Mac: the screens read the library again.
+  final Future<void> Function()? onChanged;
+
+  final int page;
+
+  bool _running = false;
+  bool _again = false;
+
+  /// The last round that finished, and how the one running now stands.
+  SyncReport? last;
+  Object? lastError;
+
+  /// Whether a round is on.
+  bool get running => _running;
+
+  /// One round with the Mac behind [c]. A request that comes while one is on
+  /// makes it go once more when it ends (what changed meanwhile). Null when
+  /// there is nothing to sync with (no library open, or a Mac that does not
+  /// sync) or the round failed (see [lastError]).
+  Future<SyncReport?> run(CompanionClient c, {bool Function()? stop}) async {
+    if (_running) {
+      _again = true;
+      return null;
+    }
+    _running = true;
+    SyncReport? report;
+    try {
+      do {
+        _again = false;
+        final repo = repository();
+        if (repo == null || !repo.writable) break;
+        final name = await deviceName();
+        report = await syncWith(
+          _PhoneStore(repo, name),
+          RemoteStore((op, body) => c.syncCall(op, body)),
+          page: page,
+          stop: stop,
+        );
+        last = report;
+        lastError = null;
+        if (report.changedHere) {
+          try {
+            await onChanged?.call();
+          } catch (e) {
+            debugPrint('library sync: refreshing the screens failed: $e');
+          }
+        }
+      } while (_again && (report.complete));
+    } catch (e) {
+      lastError = e;
+      debugPrint('library sync failed: $e');
+      report = null;
+    } finally {
+      _running = false;
+    }
+    return report;
+  }
+}
+
+/// The phone's database as one side of a sync.
+class _PhoneStore implements SyncStore {
+  _PhoneStore(this.repo, this.name);
+
+  final LibraryRepository repo;
+  final String name;
+
+  static Map<String, int> _vec(Object? v) => {
+    if (v is Map)
+      for (final e in v.entries) '${e.key}': (e.value as num).toInt(),
+  };
+
+  @override
+  Future<SyncHello> hello() async =>
+      SyncHello.fromJson(await repo.syncHello(name));
+
+  @override
+  Future<SyncPage> pull(Map<String, int> theirs, int limit) async =>
+      SyncPage.fromJson(await repo.syncPull(theirs, limit));
+
+  @override
+  Future<Map<String, int>> accept(
+    List<SyncRow> rows, {
+    Map<String, int>? seen,
+  }) async =>
+      _vec(await repo.syncAccept([for (final r in rows) r.toJson()], seen));
+}
