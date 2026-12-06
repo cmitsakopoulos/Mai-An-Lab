@@ -1,6 +1,7 @@
 # 4.6: a faster remote link, Search on the Mac, search on the host
 
-Draft, 2026-12-06. Nothing built yet. Work starts after 4.5 ships (its
+Draft, 2026-12-06. Nothing built yet. **2026-12-07: proposed to fold into
+PLAN_5.0.md as its stages E and F (no 4.6 release); see its Q4.** Work starts after 4.5 ships (its
 Pixel checks come first). Steps are on one branch, logged here as in
 PLAN_4.5.md.
 
