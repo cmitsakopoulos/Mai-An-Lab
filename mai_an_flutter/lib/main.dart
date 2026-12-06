@@ -153,8 +153,7 @@ Future<void> main() async {
   // missing (ensure_config_exists).
   final settings = await ConfigController.load(ConfigStore(dataDir));
   final config = settings.config;
-  // The Songs tab's scope (All / On this phone / Not on this phone), as it
-  // was left.
+  // Whether the Songs tab lists songs not on this phone, as it was left.
   final scopeFile = File('$dataDir${Platform.pathSeparator}library_scope');
   final library = LibraryController(
     () => LibraryRepository.open(dbPath, writable: writable),

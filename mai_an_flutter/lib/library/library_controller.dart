@@ -20,14 +20,11 @@ import 'track_query.dart';
 enum LoadState { loading, ready, error }
 
 /// Which songs the Songs tab lists (4.5): the library is the same on every
-/// device, the files are not.
+/// device, the files are not. A tick in the Sort menu, kept whatever the
+/// sort. (A saved 'away', from the old three-way bar, reads as All.)
 enum LibraryScope {
-  all('All'),
-  here('On this phone'),
-  away('Not on this phone');
-
-  const LibraryScope(this.label);
-  final String label;
+  all,
+  here;
 
   /// The scope saved as [name], or All.
   static LibraryScope parse(String? name) => values.firstWhere(
@@ -206,6 +203,11 @@ class LibraryController extends ChangeNotifier
     }.difference(here).length;
   }
 
+  /// Whether the Songs tab lists the songs this phone has no file for.
+  bool get showAll => _scope == LibraryScope.all;
+  void setShowAll(bool all) =>
+      setScope(all ? LibraryScope.all : LibraryScope.here);
+
   void setScope(LibraryScope scope) {
     if (scope == _scope) return;
     _scope = scope;
@@ -338,10 +340,6 @@ class LibraryController extends ChangeNotifier
     final pool = switch (_scope) {
       LibraryScope.all => _everything,
       LibraryScope.here => _sorted,
-      LibraryScope.away => [
-        for (final e in _everything)
-          if (!e.$1.onPhone) e,
-      ],
     };
     if (words.isEmpty) {
       rows = [for (final (t, _) in pool) t];

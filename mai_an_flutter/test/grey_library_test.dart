@@ -11,6 +11,7 @@ import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/library/library_screen.dart';
 import 'package:mai_an_lab/library/playlist_actions.dart';
 import 'package:mai_an_lab/library/playlist_page.dart';
+import 'package:mai_an_lab/library/track_query.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
@@ -186,17 +187,40 @@ void main() {
     // What a play can use is only what is here.
     expect(lib.visible.map((t) => t.title), ['Here']);
 
-    // The scope bar.
-    await tester.tap(find.text('On this phone'));
-    await settle();
+    // The tick in the Sort menu: off lists only what is here, and it stays
+    // off whatever the sort.
+    Future<void> tick() async {
+      await tester.tap(find.byTooltip('Sort'));
+      await settle();
+      await tester.tap(
+        find.widgetWithText(
+          CheckedPopupMenuItem<Object>,
+          'Show tracks not on this phone',
+        ),
+      );
+      await settle();
+    }
+
+    await tick();
+    expect(lib.showAll, isFalse);
     expect(find.text('Here'), findsOneWidget);
     expect(find.text('On the Mac'), findsNothing);
     expect(find.text('1 of 4 tracks'), findsOneWidget);
-    await tester.tap(find.text('Not on this phone'));
+    await tester.tap(find.byTooltip('Sort'));
     await settle();
-    expect(find.text('Here'), findsNothing);
+    await tester.tap(
+      find.widgetWithText(
+        CheckedPopupMenuItem<Object>,
+        LibrarySort.values.last.label,
+      ),
+    );
+    await settle();
+    expect(lib.showAll, isFalse);
+    expect(find.text('1 of 4 tracks'), findsOneWidget);
+    await tick();
+    expect(lib.showAll, isTrue);
     expect(find.text('On the Mac'), findsOneWidget);
-    expect(find.text('3 of 4 tracks'), findsOneWidget);
+    expect(find.text('4 tracks'), findsOneWidget);
 
     // A tap on a grey row: where it is, what it costs, Download.
     await tester.tap(find.text('On the Mac'));
@@ -306,17 +330,19 @@ void main() {
     final told = <LibraryScope>[];
     final lib = LibraryController(
       () async => repo,
-      scope: LibraryScope.parse('away\n'),
+      scope: LibraryScope.parse('here\n'),
       onScope: told.add,
     );
     await lib.load();
-    expect(lib.scope, LibraryScope.away);
-    expect(lib.rows.map((t) => t.title), isNot(contains('Here')));
-    expect(lib.rows, hasLength(3));
-    lib.setScope(LibraryScope.here);
-    lib.setScope(LibraryScope.here);
-    expect(told, [LibraryScope.here]);
+    expect(lib.scope, LibraryScope.here);
+    expect(lib.showAll, isFalse);
     expect(lib.rows.map((t) => t.title), ['Here']);
+    lib.setShowAll(true);
+    lib.setShowAll(true);
+    expect(told, [LibraryScope.all]);
+    expect(lib.rows, hasLength(4));
+    // The old three-way bar's 'away' reads as All.
+    expect(LibraryScope.parse('away'), LibraryScope.all);
     expect(LibraryScope.parse('nonsense'), LibraryScope.all);
     expect(LibraryScope.parse(null), LibraryScope.all);
 

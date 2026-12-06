@@ -52,8 +52,9 @@ engine, which ship together under one version. The format follows
   every song of your catalogue. The ones whose file is on the Mac (or a
   drive) but not on this phone are dimmed, say where they are and how big the
   best copy is, and can be downloaded: one song, a selection, an album, an
-  artist or a playlist's missing songs. Songs, Albums and Artists have a bar
-  to show All, On this phone or Not on this phone. Playing only ever uses
+  artist or a playlist's missing songs. To list only the songs on this
+  phone, untick Show tracks not on this phone in the Songs tab's Sort menu;
+  the choice is kept whatever the sort. Playing only ever uses
   songs that are on the phone, and says how many it skipped. A downloaded
   file joins the song it already was, so nothing is added twice and nothing
   is analysed again. Deleting a file from the phone leaves the song in the
@@ -79,9 +80,8 @@ engine, which ship together under one version. The format follows
   two (**Remove from this Mac…**, **Delete from library…**), with the same
   confirmations. Clear Library Index and Wipe DB now say they reach your
   other devices too, because the library is shared.
-- **4.5: smaller fixes to the shared library.** The Songs, Albums and
-  Artists bar remembers whether it shows All, On this phone or Not on this
-  phone. Searching Albums or Artists also finds the ones whose songs are only
+- **4.5: smaller fixes to the shared library.** The Songs tab remembers
+  whether it shows the songs not on this phone. Searching Albums or Artists also finds the ones whose songs are only
   on another device. A song the Mac downloaded while it was already scanning
   that folder joins its song on the next scan, instead of staying a second
   song. On the Mac, comparing the songs two devices found on their own runs

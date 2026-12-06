@@ -25,7 +25,6 @@ import 'track_query.dart';
 import 'track_row.dart';
 import '../ui/frost.dart';
 import '../ui/page_header.dart';
-import '../ui/sliding_segmented.dart';
 import '../ui/glass_search_bar.dart';
 import '../ui/toast.dart';
 
@@ -250,21 +249,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     grouped: true,
                   ),
                 ),
-              if (browse.view == LibraryView.tracks && controller.greyCount > 0)
-                Padding(
-                  padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
-                  child: SlidingSegmented<LibraryScope>(
-                    segments: [
-                      for (final s in LibraryScope.values)
-                        Segment(value: s, label: s.label),
-                    ],
-                    selected: controller.scope,
-                    onSelect: controller.setScope,
-                    accent: Theme.of(context).colorScheme.primary,
-                    height: 34,
-                    grouped: true,
-                  ),
-                ),
               if (controller.scanning) _ScanBanner(controller: controller),
             ],
             child: Builder(builder: _body),
@@ -430,31 +414,51 @@ class _LibraryScreenState extends State<LibraryScreen> {
   );
 
   /// library.py `_open_sort_menu`: the options depend on the view. Tracks
-  /// and Albums share one sort, as in Flet.
+  /// and Albums share one sort, as in Flet. Tracks also has the tick for
+  /// songs not on this phone (4.5), kept whatever the sort.
+  static const _showAllItem = #showAll;
+
   Widget _sortMenu() {
-    Widget menu<T>(
+    Widget menu<T extends Object>(
       List<T> values,
       T current,
       String Function(T) label,
-      ValueChanged<T> onSelected,
-    ) => PopupMenuButton<T>(
+      ValueChanged<T> onSelected, {
+      bool showAllTick = false,
+    }) => PopupMenuButton<Object>(
       icon: const Icon(Icons.sort_rounded, size: HeaderAction.iconSize),
       iconColor: Tokens.dim,
       style: HeaderAction.style,
       tooltip: 'Sort',
       initialValue: current,
-      onSelected: onSelected,
+      onSelected: (v) =>
+          v is T ? onSelected(v) : controller.setShowAll(!controller.showAll),
       itemBuilder: (context) => [
         for (final v in values)
-          CheckedPopupMenuItem(
+          CheckedPopupMenuItem<Object>(
             value: v,
             checked: v == current,
             child: Text(label(v)),
           ),
+        if (showAllTick) ...[
+          const PopupMenuDivider(),
+          CheckedPopupMenuItem<Object>(
+            value: _showAllItem,
+            checked: controller.showAll,
+            child: const Text('Show tracks not on this phone'),
+          ),
+        ],
       ],
     );
     return switch (browse.view) {
-      LibraryView.tracks || LibraryView.albums => menu(
+      LibraryView.tracks => menu(
+        LibrarySort.values,
+        controller.sort,
+        (s) => s.label,
+        controller.setSort,
+        showAllTick: controller.greyCount > 0 || !controller.showAll,
+      ),
+      LibraryView.albums => menu(
         LibrarySort.values,
         controller.sort,
         (s) => s.label,
