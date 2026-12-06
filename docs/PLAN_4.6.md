@@ -62,14 +62,24 @@ Soulseek on the host is **not** in this plan (Q1).
 - **Q2. Accounts on the host.** Its own Qobuz/Deezer login, or copied from
   the phone at pairing? One account used from two addresses at once may
   clash (not checked).
-- **Q3. How tightly the apps are bound.** Peers that share one core and one
-  catalogue, or a phone remote-controlled by the Mac (today's Search), or a
-  hub (the host) that the phone goes through?
+- **Q3. How tightly the apps are bound. Decided 2026-12-07: peers.** Every
+  device runs the same core and holds the whole catalogue; the newest change
+  wins (4.5's clock and log), whatever the connection did. No device is a hub
+  the others need. Remote control is kept only for what one device alone can
+  do (its speaker, its VPN). An always-on server is one more peer, never the
+  master.
 - **Q4. "Operation mode".** An always-on host that stores songs, keeps the
   catalogue, takes offloaded work, and (most ambitious) runs a phone's
   Soulseek search, downloads, analyses and sends the result ready. A
   setting on the Mac app, or a headless `maian` that the Mac app is one
   window onto?
+  *Direction (2026-12-07, not yet decided):* a headless `maian` that is
+  always on, holds most of the files, and takes **jobs** from the other
+  devices (search, download, analyse behind its VPN). A job is a synced
+  entry, not a live call: the phone posts it, may go away, and finds the
+  result (a grey song, ready to download) at the next sync. Live search
+  results still need a live link. Open: which machine runs it (this Mac, or
+  a separate Linux box, which needs the postponed Linux port).
 - **Q5. One phone ↔ one Mac (D5).** A home server for others likely means
   more than one phone per host. Lift D5, and when?
 - **Q6. Smaller copies through a relay** (L3) against "downloads keep the
