@@ -1,9 +1,25 @@
 #!/bin/bash
-# Installs (or updates) Mai An Companion from the latest GitHub release.
+# Installs (or updates) Mai An Companion from the latest GitHub release,
+# on a Mac or on Linux.
 #
 #   curl -fsSL https://raw.githubusercontent.com/cmitsakopoulos/Mai-An-Lab/master/mai_an_mac/install.sh | bash
 #
-# What it does, in order (read it first; it's short):
+# On Linux (x86-64 or arm64, with systemd), in order:
+#   1. Downloads Mai-An-Companion-<version>-linux-<arch>.tar.gz and its
+#      .sha256 from the latest release, and refuses to go on unless they
+#      match.
+#   2. Stops a running companion, puts it in ~/.local/share/mai-an-companion
+#      and links ~/.local/bin/maian to it (your data in
+#      ~/.local/share/maian is kept).
+#   3. Checks for ffmpeg and libusb, and offers to install what's missing
+#      with apt or dnf (sudo asks for your password).
+#   4. Offers to add the udev rule that lets it open a phone on a USB
+#      cable (sudo again), and adds you to the plugdev group.
+#   5. Starts it as a systemd user service, and asks systemd to keep it
+#      running when you're not logged in ("lingering").
+# Nothing else runs as root, and only when you say yes.
+#
+# On a Mac, in order (read it first; it's short):
 #   1. Checks this is an Apple-silicon Mac on macOS 11 or later.
 #   2. Finds the latest release on GitHub and downloads
 #      Mai-An-Companion-<version>-macOS-arm64.zip and its .sha256.
@@ -25,13 +41,170 @@
 set -euo pipefail
 
 REPO="cmitsakopoulos/Mai-An-Lab"
+say() { printf '\033[1m%s\033[0m\n' "$*"; }
+fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+# ── Linux ───────────────────────────────────────────────────────────────────
+# Asks yes or no on the terminal; no terminal (a script), no.
+ask() {
+  [[ -r /dev/tty ]] || return 1
+  local a
+  read -r -p "$1 [Y/n] " a </dev/tty || return 1
+  [[ ${a:-y} == [yY]* ]]
+}
+
+# The distribution's package for each tool, and how to install it.
+pkg_install() {
+  if command -v apt-get >/dev/null; then
+    sudo apt-get install -y "$@"
+  elif command -v dnf >/dev/null; then
+    sudo dnf install -y "$@"
+  else
+    return 1
+  fi
+}
+
+linux_main() {
+  local data="${XDG_DATA_HOME:-$HOME/.local/share}"
+  local dest="$data/mai-an-companion" bin="$HOME/.local/bin"
+  local home_dir="${MAIAN_HOME:-$data/maian}" unit=maian.service
+  local has_systemd=0
+  systemctl --user show-environment >/dev/null 2>&1 && has_systemd=1
+
+  stop_linux() {
+    if ((has_systemd)) && systemctl --user is-active --quiet $unit; then
+      say "Stopping the running companion…"
+      systemctl --user stop $unit || true
+    fi
+    local port
+    port=$(cat "$home_dir/ui.port" 2>/dev/null || echo 8946)
+    if curl -fsS -o /dev/null --max-time 1 "http://127.0.0.1:$port/" 2>/dev/null; then
+      curl -fsS -o /dev/null --max-time 3 -X POST -H 'x-maian: 1' \
+        "http://127.0.0.1:$port/api/quit" 2>/dev/null || true
+      sleep 1
+    fi
+  }
+
+  if [[ ${1:-} == --uninstall ]]; then
+    [[ -x $dest/bin/maian ]] && "$dest/bin/maian" service off >/dev/null 2>&1 || true
+    stop_linux
+    rm -rf "$dest"
+    [[ -L $bin/maian ]] && rm -f "$bin/maian"
+    say "Removed $dest. Your data is still in $home_dir."
+    [[ -f /etc/udev/rules.d/70-maian-phone.rules ]] &&
+      echo "The USB rule stays; remove it with: sudo rm /etc/udev/rules.d/70-maian-phone.rules"
+    return 0
+  fi
+
+  # ── 1. download and check ──
+  local arch
+  case $(uname -m) in
+    x86_64 | amd64) arch=x64 ;;
+    aarch64 | arm64) arch=arm64 ;;
+    *) fail "No Linux build for $(uname -m) yet (x86-64 and arm64 only)." ;;
+  esac
+  command -v curl >/dev/null || fail "curl is needed."
+  say "Finding the latest release…"
+  local json url tag
+  json=$(curl -fsSL -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$REPO/releases/latest") ||
+    fail "Couldn't reach GitHub."
+  url=$(printf '%s' "$json" |
+    grep -oE "\"browser_download_url\": *\"[^\"]*-linux-$arch\\.tar\\.gz\"" | head -1 |
+    sed -E 's/.*"(https[^"]+)"$/\1/')
+  [[ -n $url ]] || fail "The latest release has no Linux $arch build."
+  tag=$(printf '%s' "$json" | grep -oE '"tag_name": *"[^"]+"' | head -1 |
+    sed -E 's/.*"([^"]+)"$/\1/')
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  say "Downloading Mai An Companion ${tag}…"
+  curl -fL --progress-bar -o "$tmp/c.tar.gz" "$url" || fail "Download failed."
+  local want got
+  want=$(curl -fsSL "$url.sha256" | awk '{print $1}') ||
+    fail "The release has no checksum; not installing."
+  got=$(sha256sum "$tmp/c.tar.gz" | awk '{print $1}')
+  [[ -n $want && $want == "$got" ]] || fail "Checksum mismatch; not installing."
+  echo "Checksum OK."
+
+  # ── 2. install ──
+  mkdir -p "$tmp/x"
+  tar -xzf "$tmp/c.tar.gz" -C "$tmp/x"
+  [[ -x $tmp/x/mai-an-companion/bin/maian ]] || fail "The archive has no bin/maian."
+  stop_linux
+  mkdir -p "$data" "$bin"
+  rm -rf "$dest.old"
+  [[ -d $dest ]] && mv "$dest" "$dest.old"
+  mv "$tmp/x/mai-an-companion" "$dest"
+  rm -rf "$dest.old"
+  ln -sfn "$dest/bin/maian" "$bin/maian"
+  say "Installed $dest"
+  case ":$PATH:" in *":$bin:"*) ;; *) echo "($bin isn't on your PATH: run it as $bin/maian)" ;; esac
+
+  # ── 3. ffmpeg and libusb ──
+  local need=() names=()
+  command -v ffmpeg >/dev/null || { need+=(ffmpeg); names+=("ffmpeg (audio analysis, AAC)"); }
+  if ! { ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null; } | grep -q 'libusb-1\.0\.so\.0'; then
+    if command -v apt-get >/dev/null; then need+=(libusb-1.0-0); else need+=(libusb1); fi
+    names+=("libusb (the phone on a USB cable)")
+  fi
+  if ((${#need[@]})); then
+    echo
+    echo "Missing: ${names[*]}. Everything else works without them."
+    if ask "Install ${need[*]} now (with sudo)?"; then
+      pkg_install "${need[@]}" || echo "Couldn't install them; install ${need[*]} with your package manager." >&2
+    else
+      echo "Install later with your package manager: ${need[*]}"
+    fi
+  fi
+
+  # ── 4. USB ──
+  local rule=/etc/udev/rules.d/70-maian-phone.rules
+  if ! cmp -s "$dest/share/70-maian-phone.rules" "$rule" 2>/dev/null; then
+    echo
+    echo "To use the phone on a USB cable, Mai An needs a udev rule that lets you"
+    echo "open phones (it lists phone makers only), and you in the plugdev group."
+    if ask "Add them now (with sudo)?"; then
+      sudo install -m 644 "$dest/share/70-maian-phone.rules" "$rule" &&
+        { getent group plugdev >/dev/null || sudo groupadd -r plugdev; } &&
+        sudo usermod -aG plugdev "$USER" &&
+        { sudo udevadm control --reload-rules; sudo udevadm trigger --subsystem-match=usb; } ||
+        echo "That didn't work; Wi-Fi and the remote link still do." >&2
+    fi
+  fi
+
+  # ── 5. run ──
+  echo
+  if ((has_systemd)); then
+    "$dest/bin/maian" service on >/dev/null
+    systemctl --user restart $unit
+    if [[ $(loginctl show-user "$USER" -p Linger --value 2>/dev/null) != yes ]]; then
+      loginctl enable-linger "$USER" 2>/dev/null ||
+        { ask "Keep it running when you're logged out (with sudo)?" &&
+          sudo loginctl enable-linger "$USER"; } ||
+        echo "It runs while you're logged in. To keep it running: sudo loginctl enable-linger $USER"
+    fi
+    say "Mai An Companion is running (systemctl --user status maian)."
+    echo "Its log: journalctl --user -u maian -f"
+  else
+    say "No systemd user session here: start it with  $dest/bin/maian serve --headless"
+  fi
+  local port
+  port=$(cat "$home_dir/ui.port" 2>/dev/null || echo 8946)
+  echo
+  echo "Its page: http://localhost:$port on this computer. From another computer:"
+  echo "  ssh -L $port:127.0.0.1:$port $USER@$(hostname)    then open http://localhost:$port"
+  echo "On the phone: Settings → Companion & Sync."
+}
+
+if [[ $(uname -s) == Linux ]]; then
+  linux_main "$@"
+  exit 0
+fi
+
 NAME="Mai An Companion"
 APPS="$HOME/Applications"
 DEST="$APPS/$NAME.app"
 HOME_DIR="${MAIAN_HOME:-$HOME/Library/Application Support/MaiAn}"
-
-say() { printf '\033[1m%s\033[0m\n' "$*"; }
-fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 # Ask the running companion to quit, so the old binary isn't left serving.
 stop_running() {
@@ -59,7 +232,7 @@ if [[ ${1:-} == --uninstall ]]; then
 fi
 
 # ── 1. this Mac ─────────────────────────────────────────────────────────────
-[[ $(uname -s) == Darwin ]] || fail "Mai An Companion runs on macOS."
+[[ $(uname -s) == Darwin ]] || fail "Mai An Companion runs on macOS and Linux."
 [[ $(uname -m) == arm64 ]] || fail "This build is for Apple-silicon Macs (M1 or later)."
 major=$(sw_vers -productVersion | cut -d. -f1)
 ((major >= 11)) || fail "Needs macOS 11 or later."
