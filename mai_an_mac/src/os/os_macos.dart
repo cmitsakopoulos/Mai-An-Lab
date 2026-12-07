@@ -117,6 +117,9 @@ class MacOs extends HostOs {
 
   // ── drives ──
 
+  @override
+  bool isDrivePath(String path) => path.startsWith('/Volumes/');
+
   /// The volume UUID (`diskutil`).
   @override
   String? volumeId(String path) {

@@ -140,6 +140,13 @@ class LinuxOs extends HostOs {
 
   // ── drives ──
 
+  /// Where desktops (udisks) and people mount drives.
+  @override
+  bool isDrivePath(String path) =>
+      path.startsWith('/media/') ||
+      path.startsWith('/run/media/') ||
+      path.startsWith('/mnt/');
+
   /// The filesystem UUID of the mount holding [path] (`findmnt`).
   @override
   String? volumeId(String path) {

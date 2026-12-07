@@ -5,6 +5,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'catalogue.dart';
 import 'entities.dart';
+import 'safe_path.dart';
 import 'sync_schema.dart';
 
 export 'sync_schema.dart'
@@ -1103,6 +1104,11 @@ class SyncEngine implements SyncHooks {
       return;
     }
     final locId = loc.first['id'] as int;
+    // A path with a `..` part is never stored: on the device holding the
+    // location it would name a file outside it, to be read, tagged or sent.
+    // (Whether a path is relative is checked where it meets the disk:
+    // [safePathAt].)
+    if (hasUnsafeParts(path)) return;
     final live =
         create != null &&
         (gone == null || create.clock.compareTo(gone.clock) > 0);

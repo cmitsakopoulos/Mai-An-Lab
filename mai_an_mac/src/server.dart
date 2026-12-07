@@ -1,5 +1,12 @@
 import 'package:mai_an_core/catalogue.dart'
-    show EngineStore, SyncResponder, kSyncProtocol, pathAt, projectFile;
+    show
+        EngineStore,
+        SyncResponder,
+        isInside,
+        isPlainName,
+        kSyncProtocol,
+        projectFile,
+        safePathAt;
 import 'song_page.dart';
 import 'library_where.dart';
 import 'dart:async';
@@ -1804,6 +1811,10 @@ class CompanionServer {
       if (size == 0) return _json(req, {'error': 'Empty file'}, 400);
 
       var dest = normalizeNfc('$dir/$name');
+      // Built from plain names only, so it is inside; checked all the same.
+      if (!isInside(receiveDir, dest)) {
+        return _json(req, {'error': 'Bad file name'}, 400);
+      }
       var duplicate = false;
       if (File(dest).existsSync() && File(dest).lengthSync() == size) {
         duplicate = true; // sent before
@@ -2248,6 +2259,11 @@ class CompanionServer {
     final missing = <String>[];
     var bytes = 0;
     for (final uid in uids.toSet()) {
+      // The uid names a folder in the outbox: one plain name, nothing more.
+      if (!isPlainName(uid)) {
+        missing.add(uid);
+        continue;
+      }
       final id = cat.songIdByUid(uid);
       final song = id == null ? null : cat.song(id);
       final copies = id == null
@@ -2258,9 +2274,12 @@ class CompanionServer {
         continue;
       }
       final best = copies.first;
-      final from = File(
-        pathAt(best['root']! as String, best['path']! as String),
-      );
+      final at = safePathAt(best['root']! as String, best['path']! as String);
+      if (at == null) {
+        missing.add(uid);
+        continue;
+      }
+      final from = File(at);
       // One folder to a song, so two songs' "01 Intro.flac" never meet.
       final dir = Directory('${home.outbox.path}/$uid');
       try {
@@ -2350,10 +2369,10 @@ class CompanionServer {
   }
 
   void _cleanOutbox(Iterable<String> paths) {
-    final box = '${home.outbox.path}/';
+    final box = home.outbox.path;
     for (final p in paths) {
       // Only our own copies: a file sent by path belongs to the user.
-      if (!p.startsWith(box) || queue.hasPath(p)) continue;
+      if (!isInside(box, p) || queue.hasPath(p)) continue;
       try {
         File(p).deleteSync();
         // A song asked for has a folder of its own in the outbox.
@@ -2688,7 +2707,7 @@ String? _nonEmpty(Object? v) {
 /// `..` (which would climb out of the receive folder).
 String _safeName(String s) {
   final c = cleanFilename(s);
-  return (c == '.' || c == '..') ? '' : c;
+  return isPlainName(c) ? c : '';
 }
 
 int _fileSize(String path) {

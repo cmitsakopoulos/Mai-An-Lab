@@ -92,6 +92,9 @@ abstract class HostOs {
 
   // ── drives ──
 
+  /// Whether [path] is on a drive that comes and goes (not the system's).
+  bool isDrivePath(String path) => false;
+
   /// A stable id of the drive (volume) holding [path], or null.
   String? volumeId(String path) => null;
 
