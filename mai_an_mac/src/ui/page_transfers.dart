@@ -7,6 +7,9 @@ import {
   copyText, movingItems, toast, progressItem, pctOf, notice, linked,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
+import {choosePath} from '/js/components.js';
+
+const SENDABLE = ['flac', 'mp3', 'm4a', 'aac', 'wav', 'aif', 'aiff', 'ogg', 'opus', 'wv', 'ape'];  // as the server's sendableAudio, and AUDIO below
 
 let histTab = 'sent';
 let dlSubId = null;
@@ -210,11 +213,15 @@ export function initTransfers() {
   $('histTabs').addEventListener('click', e => { const h = e.target.dataset && e.target.dataset.h; if (h) { histTab = h; if (app.S) renderTransfers(app.S); } });
   $('quality').addEventListener('click', e => { const q = e.target.dataset && e.target.dataset.q; if (q) { post('/api/quality', {quality: q}); for (const b of $('quality').children) b.classList.toggle('on', b === e.target); } });
   $('openFolder').addEventListener('click', () => post('/api/open-folder'));
-  $('changeDir').addEventListener('click', () => post('/api/choose-receive-dir'));
+  $('changeDir').addEventListener('click', async () => {
+    const path = await choosePath({title: 'Save tracks from the phone in', start: app.S && app.S.receive_dir, memo: 'receive'});
+    if (path) await post('/api/choose-receive-dir', {path});
+  });
   $('drop').addEventListener('click', async () => {
-    const r = await post('/api/choose-send', {quality: app.S ? app.S.quality : null, dsp: $('dsp').checked});
+    const paths = await choosePath({title: 'Send to the phone', files: true, multiple: true, ext: SENDABLE, confirm: 'Send', memo: 'send'});
+    if (!paths) return;
+    const r = await post('/api/choose-send', {paths, quality: app.S ? app.S.quality : null, dsp: $('dsp').checked});
     if (r.queued) toast('Preparing ' + r.queued + ' track' + (r.queued === 1 ? '' : 's'));
-    else if (r.native === false) $('file').click();
   });
   $('file').addEventListener('change', e => { handleFiles(e.target.files); e.target.value = ''; });
 }

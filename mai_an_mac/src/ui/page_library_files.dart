@@ -6,7 +6,7 @@ const uiLibraryFilesJs = r'''
 import {app} from '/js/state.js';
 import {$, el, icon, fill, badge, btn, post, get, toast, meter, notice, compact} from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
-import {confirmPrompt} from '/js/components.js';
+import {confirmPrompt, choosePath} from '/js/components.js';
 
 const FIELD = {
   title: 'Title', artist: 'Artist', album_artist: 'Album artist', album: 'Album', year: 'Year',
@@ -160,7 +160,9 @@ async function removeLoc(l) {
 }
 
 export async function addLocation() {
-  const r = await post('/api/locations/add', {});
+  const path = await choosePath({title: 'Add a music folder or drive', confirm: 'Add this folder', memo: 'location'});
+  if (!path) return;
+  const r = await post('/api/locations/add', {path});
   if (!r._ok || r.id == null) return;
   await load(-2);
   const l = data && data.locations.find(x => x.id === r.id);

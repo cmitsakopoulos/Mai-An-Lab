@@ -5,7 +5,7 @@ import {
   $, post, el, icon, size, agoMs, clock, when, pctOf, sw, fill, badge, empty,
   notice, item, btn, more, copyText, saveLater, linked, ver, toast, go,
 } from '/js/core.js';
-import {confirmPrompt} from '/js/components.js';
+import {confirmPrompt, choosePath} from '/js/components.js';
 
 const advKey = 'maian.updates.advanced';
 let advForced = false;
@@ -66,9 +66,15 @@ async function startBuild() {
 }
 
 export async function chooseApk() {
-  const r = await post('/api/update/choose');
+  const picked = await choosePath({title: 'The Mai An (or Soulseek engine) APK to offer', files: true, ext: ['apk'], memo: 'apk'});
+  if (!picked) return;
+  const r = await post('/api/update/choose', {path: picked[0]});
   if (r.update) toast(offeredText(r.update));
-  else if (r.picked === undefined && !r._ok) $('apkFile').click();
+}
+
+async function chooseInto(url, title, memo) {
+  const path = await choosePath({title, memo});
+  if (path) await post(url, {path});
 }
 
 // The Companion's own update lives in Settings (it restarts this app); the
@@ -211,9 +217,9 @@ export function initUpdates() {
     draftDirty = true; saveDraft(d.value);
   });
   $('auto').addEventListener('change', e => post('/api/update/auto', {on: e.target.checked}));
-  $('watchPick').addEventListener('click', () => post('/api/update/watch-dir'));
-  $('engWatchPick').addEventListener('click', () => post('/api/update/engine-watch-dir'));
-  $('buildPick').addEventListener('click', () => post('/api/build/project'));
+  $('watchPick').addEventListener('click', () => chooseInto('/api/update/watch-dir', 'Folder with app-release.apk (flutter build apk)', 'watch'));
+  $('engWatchPick').addEventListener('click', () => chooseInto('/api/update/engine-watch-dir', 'Soulseek engine project (its signed APK is found inside)', 'engine'));
+  $('buildPick').addEventListener('click', () => chooseInto('/api/build/project', 'The Mai An Flutter project (the folder with pubspec.yaml)', 'build'));
   $('optArm').addEventListener('change', e => post('/api/build/option', {name: 'arm64', on: e.target.checked}));
   $('optBump').addEventListener('change', e => post('/api/build/option', {name: 'bump', on: e.target.checked}));
   $('buildGo').addEventListener('click', async () => { $('buildGo').disabled = true; $('buildOut').open = false; await post('/api/build/start'); });

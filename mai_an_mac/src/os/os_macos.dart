@@ -153,62 +153,10 @@ class MacOs extends HostOs {
     ]).then((p) => p.exitCode, onError: (_) => 0);
   }
 
+  /// What is mounted under `/Volumes`, but the startup disk (a link to
+  /// `/` there).
   @override
-  bool get hasNativePickers => true;
-
-  /// Finder's "choose file" dialog. [extensions] limits the choice.
-  @override
-  Future<List<String>> chooseFiles({
-    String prompt = 'Choose files',
-    List<String> extensions = const [],
-    bool multiple = true,
-  }) async {
-    final types = extensions.isEmpty
-        ? ''
-        : ' of type {${extensions.map(_q).join(', ')}}';
-    final script = [
-      'set picked to choose file with prompt ${_q(prompt)}$types'
-          '${multiple ? ' with multiple selections allowed' : ''}',
-      if (multiple) ...[
-        'set out to ""',
-        'repeat with f in picked',
-        'set out to out & POSIX path of f & linefeed',
-        'end repeat',
-        'return out',
-      ] else
-        'return POSIX path of picked',
-    ];
-    return nonEmptyLines(await _osascript(script));
-  }
-
-  /// Finder's "choose folder" dialog.
-  @override
-  Future<String?> chooseFolder({String prompt = 'Choose a folder'}) async {
-    final out = nonEmptyLines(
-      await _osascript([
-        'return POSIX path of (choose folder with prompt ${_q(prompt)})',
-      ]),
-    );
-    if (out.isEmpty) return null;
-    final p = out.first;
-    return p.length > 1 && p.endsWith('/') ? p.substring(0, p.length - 1) : p;
-  }
-
-  /// `activate` (osascript itself, so no Automation permission prompt)
-  /// brings the dialog in front of the browser.
-  static Future<String> _osascript(List<String> lines) async {
-    final args = <String>[
-      '-e',
-      'activate',
-      for (final l in lines) ...['-e', l],
-    ];
-    try {
-      final r = await Process.run('/usr/bin/osascript', args);
-      return r.exitCode == 0 ? '${r.stdout}' : '';
-    } catch (_) {
-      return '';
-    }
-  }
+  List<({String name, String path})> drives() => mountsIn('/Volumes');
 
   static String _q(String s) =>
       '"${s.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"';

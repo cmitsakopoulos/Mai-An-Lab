@@ -950,6 +950,95 @@ void main() {
     });
 
     test(
+      'the folder chooser lists names, hides dotfiles, filters files',
+      () async {
+        final h = {'x-maian': '1'};
+        final d = Directory('${tmp.path}/browse')..createSync();
+        Directory('${d.path}/Albums').createSync();
+        Directory('${d.path}/.hidden').createSync();
+        File('${d.path}/a.flac').writeAsStringSync('x');
+        File('${d.path}/notes.txt').writeAsStringSync('x');
+        File('${d.path}/.secret.flac').writeAsStringSync('x');
+        var r = await call(
+          'POST',
+          '/api/fs/list',
+          baseUrl: ubase(),
+          headers: h,
+          json: {'path': d.path},
+        );
+        expect(r.json['dirs'], ['Albums']);
+        expect(r.json['files'], isEmpty, reason: 'folders only by default');
+        r = await call(
+          'POST',
+          '/api/fs/list',
+          baseUrl: ubase(),
+          headers: h,
+          json: {
+            'path': '${d.path}/Albums/gone',
+            'files': true,
+            'ext': ['flac'],
+          },
+        );
+        // A missing folder opens the nearest one above it.
+        expect(r.json['path'], '${d.path}/Albums');
+        r = await call(
+          'POST',
+          '/api/fs/list',
+          baseUrl: ubase(),
+          headers: h,
+          json: {
+            'path': d.path,
+            'files': true,
+            'ext': ['flac'],
+          },
+        );
+        expect(
+          [for (final f in r.json['files'] as List) f['name']],
+          ['a.flac'],
+        );
+        // Without the header nothing is listed.
+        r = await call(
+          'POST',
+          '/api/fs/list',
+          baseUrl: ubase(),
+          json: {'path': d.path},
+        );
+        expect(r.status, 403);
+      },
+    );
+
+    test('chosen paths must exist; sending takes audio only', () async {
+      final h = {'x-maian': '1'};
+      var r = await call(
+        'POST',
+        '/api/locations/add',
+        baseUrl: ubase(),
+        headers: h,
+        json: {},
+      );
+      expect(r.status, 400);
+      r = await call(
+        'POST',
+        '/api/choose-receive-dir',
+        baseUrl: ubase(),
+        headers: h,
+        json: {'path': '${tmp.path}/not-there'},
+      );
+      expect(r.status, 400);
+      File('${tmp.path}/doc.txt').writeAsStringSync('x');
+      r = await call(
+        'POST',
+        '/api/choose-send',
+        baseUrl: ubase(),
+        headers: h,
+        json: {
+          'paths': ['${tmp.path}/doc.txt', '${tmp.path}/none.flac', 'rel.flac'],
+        },
+      );
+      expect(r.json['queued'], 0);
+    });
+
+    test(
       'a dropped file is kept in the outbox, queued, and removed once fetched',
       () async {
         final h = {'x-maian': '1'};

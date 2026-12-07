@@ -147,6 +147,24 @@ class LinuxOs extends HostOs {
       path.startsWith('/run/media/') ||
       path.startsWith('/mnt/');
 
+  /// What desktops mount for the user (`/media/<user>`, `/run/media/<user>`)
+  /// and what people mount by hand (`/mnt`, `/media`).
+  @override
+  List<({String name, String path})> drives() {
+    final user = Platform.environment['USER'] ?? '';
+    final seen = <String>{};
+    return [
+      for (final root in [
+        if (user.isNotEmpty) '/media/$user',
+        if (user.isNotEmpty) '/run/media/$user',
+        '/media',
+        '/mnt',
+      ])
+        for (final d in mountsIn(root))
+          if (d.path != '/media/$user' && seen.add(d.path)) d,
+    ];
+  }
+
   /// The filesystem UUID of the mount holding [path] (`findmnt`).
   @override
   String? volumeId(String path) {

@@ -121,19 +121,23 @@ abstract class HostOs {
   /// A desktop notification. Fire and forget.
   void notify(String title, String body) {}
 
-  /// The native "choose files" dialog; empty when cancelled or unavailable.
-  Future<List<String>> chooseFiles({
-    String prompt = 'Choose files',
-    List<String> extensions = const [],
-    bool multiple = true,
-  }) async => const [];
+  /// Where the page's folder chooser offers to start: home and its usual
+  /// folders, the drives plugged in, and the whole computer.
+  List<({String name, String path})> places(String home) => [
+    (name: 'Home', path: home),
+    for (final (name, sub) in const [
+      ('Music', 'Music'),
+      ('Downloads', 'Downloads'),
+      ('Desktop', 'Desktop'),
+    ])
+      if (Directory('$home/$sub').existsSync())
+        (name: name, path: '$home/$sub'),
+    ...drives(),
+    (name: 'This computer', path: '/'),
+  ];
 
-  /// The native "choose folder" dialog; null when cancelled or unavailable.
-  Future<String?> chooseFolder({String prompt = 'Choose a folder'}) async =>
-      null;
-
-  /// Whether [chooseFiles] and [chooseFolder] show anything.
-  bool get hasNativePickers => false;
+  /// The drives plugged in now, by name.
+  List<({String name, String path})> drives() => const [];
 
   // ── processes and files ──
 
@@ -187,8 +191,18 @@ class OtherOs extends HostOs {
   return (free: avail * 1024, total: total * 1024);
 }
 
-/// Lines of [s], trimmed, without the empty ones.
-List<String> nonEmptyLines(String s) => [
-  for (final l in s.split('\n'))
-    if (l.trim().isNotEmpty) l.trim(),
-];
+/// The folders in [root] (not links, not hidden), by name: where drives
+/// are mounted.
+List<({String name, String path})> mountsIn(String root) {
+  try {
+    final out = [
+      for (final e in Directory(root).listSync(followLinks: false))
+        if (e is Directory && !e.path.split('/').last.startsWith('.'))
+          (name: e.path.split('/').last, path: e.path),
+    ];
+    out.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return out;
+  } catch (_) {
+    return const [];
+  }
+}

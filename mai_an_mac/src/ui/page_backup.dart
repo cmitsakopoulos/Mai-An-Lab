@@ -3,7 +3,7 @@
 /// putting one back.
 const uiBackupJs = r'''
 import {el, fill, badge, btn, post, get, toast, agoMs, size, notice} from '/js/core.js';
-import {confirmPrompt} from '/js/components.js';
+import {confirmPrompt, choosePath} from '/js/components.js';
 
 let rev = null, info = null, loading = false, busy = false;
 const EVERY = [['off', 'Off'], ['daily', 'Daily'], ['weekly', 'Weekly']];
@@ -52,7 +52,7 @@ function draw() {
       el('div', {}, el('div', {class: 't'}, 'Where'),
         el('div', {class: 'x mono'}, i.dir || 'Not chosen yet'),
         i.dir && !i.dirThere ? el('div', {class: 'x', style: 'color:var(--warn)'}, 'Not there now (a drive not plugged in?). Backups wait until it is.') : null),
-      btn(i.dir ? 'Change…' : 'Choose…', () => set({choose: true}), 'ghost')),
+      btn(i.dir ? 'Change…' : 'Choose…', chooseDir, 'ghost')),
     el('div', {class: 'opt'},
       el('div', {}, el('div', {class: 't'}, 'Back up on its own'),
         el('div', {class: 'x'}, 'While Mai An runs. The newest ' + i.keep + ' are kept.')),
@@ -74,8 +74,13 @@ async function set(body) {
   if (r._ok) { info = r; draw(); }
 }
 
+async function chooseDir() {
+  const dir = await choosePath({title: 'Keep library backups in', start: info.dir, memo: 'backup'});
+  if (dir) await set({dir});
+}
+
 async function now() {
-  if (!info.dir) { await set({choose: true}); if (!info.dir) return; }
+  if (!info.dir) { await chooseDir(); if (!info.dir) return; }
   busy = true; draw();
   try {
     const r = await post('/api/backup/now', {});

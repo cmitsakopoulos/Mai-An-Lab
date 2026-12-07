@@ -2,7 +2,7 @@
 /// confirm dialog (phone-sourced via RPC), slide-over sheet, data table,
 /// manifest-driven form renderer, and toast.
 const uiComponentsJs = r'''
-import {el, icon, btn, badge, empty, more, closeMenu, toast, hl} from '/js/core.js';
+import {el, icon, btn, badge, empty, more, closeMenu, toast, hl, post, size, notice} from '/js/core.js';
 import {getConfirmSpec, formatConfirm} from '/js/rpc.js';
 
 export {toast};
@@ -111,6 +111,81 @@ export function openSheet({title = '', subtitle = '', body = null, actions = [],
     setTitle: t => { titleEl.textContent = t; panel.setAttribute('aria-label', t || 'Details'); },
     setSubtitle: t => { subEl.textContent = t || ''; },
   };
+}
+
+// ── Folder and file chooser (5.0 A5) ──
+/// The page's own chooser, in place of the system's dialogs: it browses
+/// this computer's disk through `/api/fs/list`, so it works on any OS and
+/// from another device. Resolves the chosen folder's path (`files` false),
+/// a list of file paths (`files` true), or null when cancelled. `memo`
+/// remembers where it was left, per use.
+export function choosePath({title = 'Choose a folder', files = false, multiple = false, ext = [], confirm = null, start = null, memo = null} = {}) {
+  return new Promise(resolve => {
+    const key = memo ? 'mai.choose.' + memo : null;
+    let here = null, picked = new Set(), done = false, seq = 0;
+    const finish = v => { if (done) return; done = true; sh.close(); resolve(v); };
+    const okBtn = btn(confirm || (files ? 'Choose' : 'Choose this folder'), () => {
+      if (files) { if (picked.size) finish([...picked]); }
+      else if (here) finish(here.path);
+    }, 'primary');
+    const sh = openSheet({title, subtitle: '', width: '560px',
+      actions: [btn('Cancel', () => finish(null), 'ghost'), okBtn],
+      onClose: () => { if (!done) { done = true; resolve(null); } }});
+    const go = async path => {
+      const mine = ++seq;
+      const r = await post('/api/fs/list', {path, files, ext});
+      if (mine !== seq || done || !r._ok) return;
+      here = r;
+      if (files) picked = new Set([...picked].filter(p => p.startsWith(r.path + '/')));
+      if (key) localStorage.setItem(key, r.path);
+      draw();
+    };
+    const join = name => (here.path === '/' ? '' : here.path) + '/' + name;
+    const crumbs = () => {
+      const parts = here.path.split('/').filter(Boolean);
+      const out = [el('button', {class: 'fb-crumb', type: 'button', onclick: () => go('/')}, '/')];
+      parts.forEach((part, i) => {
+        if (i) out.push(el('span', {class: 'fb-sep', 'aria-hidden': 'true'}, '/'));
+        const to = '/' + parts.slice(0, i + 1).join('/');
+        out.push(el('button', {class: 'fb-crumb' + (i === parts.length - 1 ? ' on' : ''), type: 'button', onclick: () => go(to)}, part));
+      });
+      return el('nav', {class: 'fb-crumbs', 'aria-label': 'Folder'}, ...out);
+    };
+    const draw = () => {
+      const typed = el('input', {class: 'fb-go mono', type: 'text', value: here.path, spellcheck: 'false', 'aria-label': 'Go to a folder',
+        onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); go(e.target.value); } }});
+      const rows = [];
+      if (here.parent) rows.push(el('button', {class: 'fb-row up', type: 'button', onclick: () => go(here.parent)}, icon('undo'), el('span', {class: 'n'}, 'Up one folder')));
+      for (const d of here.dirs) {
+        rows.push(el('button', {class: 'fb-row', type: 'button', onclick: () => go(join(d))}, icon('folder'), el('span', {class: 'n'}, d), icon('chev')));
+      }
+      for (const f of here.files || []) {
+        const path = join(f.name), on = picked.has(path);
+        rows.push(el('button', {class: 'fb-row file' + (on ? ' on' : ''), type: 'button', 'aria-pressed': on ? 'true' : 'false',
+          onclick: () => {
+            if (!multiple) picked.clear();
+            if (on) picked.delete(path); else picked.add(path);
+            if (!multiple && picked.size) { finish([path]); return; }
+            draw();
+          }}, icon(on ? 'check' : 'file'), el('span', {class: 'n'}, f.name), el('span', {class: 's'}, size(f.size))));
+      }
+      const nothing = !here.dirs.length && !(here.files || []).length;
+      sh.setSubtitle(files ? (picked.size ? picked.size + ' chosen' : (multiple ? 'Choose one or more' : 'Choose one')) : '');
+      okBtn.disabled = files ? !picked.size : false;
+      okBtn.hidden = files && !multiple;
+      if (files) okBtn.textContent = (confirm || 'Choose') + (picked.size > 1 ? ' ' + picked.size : '');
+      sh.setBody([
+        el('div', {class: 'fb-places'}, ...here.places.map(p => el('button', {class: 'chip' + (p.path === here.path ? ' on' : ''), type: 'button', onclick: () => go(p.path)}, icon(p.path === '/' ? 'disk' : 'folder'), p.name))),
+        crumbs(),
+        typed,
+        here.error ? notice('warn', 'alert', here.error) : null,
+        el('div', {class: 'fb-list', role: 'list'}, ...rows,
+          nothing && !here.error ? el('div', {class: 'fb-none small mute'}, files ? 'No folders or ' + (ext.length ? ext.join(', ') + ' ' : '') + 'files here.' : 'No folders inside.') : null,
+          here.more ? el('div', {class: 'fb-none small mute'}, here.more + ' more not shown. Type a path above to go straight there.') : null),
+      ]);
+    };
+    go(start || (key && localStorage.getItem(key)) || '');
+  });
 }
 
 // ── Reusable data table ──
