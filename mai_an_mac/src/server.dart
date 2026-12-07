@@ -1329,25 +1329,18 @@ class CompanionServer {
     _artDir.createSync(recursive: true);
     final out = File('${_artDir.path}/$key.jpg');
     final tmp = File('${out.path}.${_seq++}.tmp')..writeAsBytesSync(data);
-    if (Platform.isMacOS) {
-      try {
-        // 320 px is plenty for a 48 px tile on a retina screen and the
-        // large view; PNGs become JPEGs here.
-        final r = await Process.run('/usr/bin/sips', [
-          '-Z',
-          '320',
-          '-s',
-          'format',
-          'jpeg',
-          tmp.path,
-          '--out',
-          tmp.path,
-        ]);
-        if (r.exitCode != 0 && png) {
-          tmp.deleteSync();
-          return _json(req, {'error': 'Unreadable image'}, 415);
-        }
-      } catch (_) {}
+    // 320 px is plenty for a 48 px tile on a retina screen and the large
+    // view; PNGs become JPEGs here. Without ffmpeg the image is kept as it
+    // came (the page shows either).
+    final ff = ffmpeg;
+    if (ff != null) {
+      final small = '${tmp.path}.jpg';
+      if (await ff.coverJpeg(tmp.path, small)) {
+        File(small).renameSync(tmp.path);
+      } else if (png) {
+        tmp.deleteSync();
+        return _json(req, {'error': 'Unreadable image'}, 415);
+      }
     }
     tmp.renameSync(out.path);
     // Listing the folder per cover is wasteful when a page's worth arrives.

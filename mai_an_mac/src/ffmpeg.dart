@@ -111,6 +111,20 @@ class Ffmpeg {
     }
   }
 
+  /// A JPEG of the image [src] at most [max] px on its longer side (never
+  /// enlarged), written to [out]. False when ffmpeg can't read it.
+  Future<bool> coverJpeg(String src, String out, {int max = 320}) async {
+    try {
+      final r = await Process.run(path, coverJpegArgs(src, out, max: max));
+      final f = File(out);
+      if (r.exitCode == 0 && f.existsSync() && f.lengthSync() > 0) return true;
+    } catch (_) {}
+    try {
+      File(out).deleteSync();
+    } catch (_) {}
+    return false;
+  }
+
   Future<int> _sampleRate(String src) async {
     final fp = probe;
     if (fp == null) return 44100;
@@ -219,3 +233,25 @@ class Ffmpeg {
     }
   }
 }
+
+/// ffmpeg's arguments for [Ffmpeg.coverJpeg]: fit inside [max]×[max]
+/// keeping the aspect, never larger than the original, one frame, a good
+/// JPEG (`-q:v 3`); a PNG's transparency goes on black, as `sips` did.
+List<String> coverJpegArgs(String src, String out, {int max = 320}) => [
+  '-hide_banner',
+  '-loglevel',
+  'error',
+  '-y',
+  '-i',
+  src,
+  '-vf',
+  "scale='min($max,iw)':'min($max,ih)':force_original_aspect_ratio=decrease,"
+      'format=yuvj420p',
+  '-frames:v',
+  '1',
+  '-q:v',
+  '3',
+  '-f',
+  'mjpeg',
+  out,
+];
