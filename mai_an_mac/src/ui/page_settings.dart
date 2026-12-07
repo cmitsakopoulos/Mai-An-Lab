@@ -10,6 +10,7 @@ const uiPageSettingsJs = r'''
 import {renderLibraryFiles, initLibraryFiles} from '/js/library_files.js';
 import {renderMcp, initMcp} from '/js/mcp.js';
 import {renderPageAccess, initPageAccess} from '/js/page_access.js';
+import {renderHousehold} from '/js/household.js';
 import {renderBackup} from '/js/backup.js';
 import {forgetArtists} from '/js/covers.js';
 import {app} from '/js/state.js';
@@ -84,6 +85,7 @@ export function renderSettings(s) {
   renderLibraryFiles(s); // folders and drives (To review is in Library)
   renderMcp(s);
   renderPageAccess(s);
+  renderHousehold(s);
   renderBackup(s);
   if (app.sub !== lastSub) { lastSub = app.sub; pendingSub = app.sub || ''; }
   draw();

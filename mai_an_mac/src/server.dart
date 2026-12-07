@@ -25,6 +25,7 @@ import 'health.dart';
 import 'device_keys.dart';
 import 'home.dart';
 import 'page_access.dart';
+import 'peers.dart';
 import 'self_update.dart';
 import 'library_link.dart';
 import 'live_link.dart';
@@ -817,6 +818,7 @@ class CompanionServer {
         _seen(p.device, p.ip);
       }
       _pokeOwnChanges();
+      _peersWatch();
       final ended = health.tick();
       if (ended || changes.hasListener) _changed();
       unawaited(backups.tick());
@@ -1006,11 +1008,56 @@ class CompanionServer {
   /// One key per paired device (5.0 C.1).
   late final keys = DeviceKeys(settings);
 
+  /// The other computers in the household (5.0 C.2–C.3).
+  late final Peers peers = Peers(
+    settings: settings,
+    keys: keys,
+    engine: () => home.sync,
+    myName: () => deviceName,
+    myPort: () => port,
+    linkProtocol: linkProtocol,
+    onPulled: (uid) => _syncAccepted(peers.byUid(uid)?.name ?? '', peer: uid),
+    onChange: _changed,
+    log: _note,
+  );
+
+  /// The device a request's key belongs to (5.0 C.1), if it has its own.
+  Map<String, Object?>? _keyOf(HttpRequest req) {
+    final auth = req.headers.value('authorization') ?? '';
+    final k = auth.startsWith('Bearer ') ? auth.substring(7).trim() : '';
+    return k.isEmpty ? null : keys.check(k);
+  }
+
+  /// The other computer's half of pairing (5.0 C.2): it gives its key and
+  /// port; it is reached where this request came from.
+  Future<void> _peerAdd(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final me = _keyOf(req);
+    if (me == null || me['kind'] != 'computer') {
+      return _json(req, {'error': 'Only a computer pairs as one'}, 403);
+    }
+    final body = await _readJson(req);
+    final key = body?['key'], uid = body?['device'];
+    if (key is! String || uid is! String || uid != me['uid']) {
+      return _json(req, {'error': 'Not a pairing'}, 400);
+    }
+    peers.accept(
+      uid: uid,
+      name: '${body!['name'] ?? me['name']}',
+      host: req.connectionInfo?.remoteAddress.address ?? '',
+      port: (body['port'] as num?)?.toInt() ?? defaultPort,
+      key: key,
+    );
+    _notify('Computer paired', '${me['name']}');
+    await _json(req, {'status': 'ok'});
+  }
+
   /// Revoke every paired device: new shared token, no device keys, new PIN.
   void resetPairing() {
     token = _newToken();
     settings.set('token', token);
     keys.removeAll();
+    peers.removeAll();
     settings.set('last_client', null);
     away.back();
     clients.clear();
@@ -1135,6 +1182,8 @@ class CompanionServer {
           return await _sync(req, 'pull');
         case 'POST /api/v1/sync/accept':
           return await _sync(req, 'accept');
+        case 'POST /api/v1/peer/add':
+          return await _peerAdd(req);
         case 'POST /api/v1/page/code':
           return await _pageCode(req);
         case 'GET /api/v1/library/ops':
@@ -2158,7 +2207,14 @@ class CompanionServer {
     final remote = _from(req);
     final body = await _readBigJson(req);
     if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
-    _seen(who, remote, req);
+    // Another computer (5.0 C.3) is not a phone on the page.
+    final key = _keyOf(req);
+    final peer = key?['kind'] == 'computer' ? key!['uid'] as String? : null;
+    if (peer != null) {
+      peers.seenAt(peer, req.connectionInfo?.remoteAddress.address ?? '');
+    } else {
+      _seen(who, remote, req);
+    }
     final Map<String, Object?> out;
     try {
       out = await _syncAnswer.handle(op, body);
@@ -2170,7 +2226,7 @@ class CompanionServer {
     if (op == 'accept' && (body['rows'] as List? ?? const []).isNotEmpty) {
       // Answered once the matching is done, so the phone's next pull has
       // the joins; the matching itself runs off this isolate.
-      await _syncAccepted(_deviceOf(req));
+      await _syncAccepted(_deviceOf(req), peer: peer);
     }
     await _json(req, {'status': 'ok', ...out});
   }
@@ -2182,17 +2238,23 @@ class CompanionServer {
   );
 
   /// [from]'s changes were applied to the catalogue: another phone that is
-  /// live comes to get them.
-  Future<void> _syncAccepted(String from) async {
+  /// live comes to get them, and the other computers ([peer]: the one they
+  /// came from, when a computer).
+  Future<void> _syncAccepted(String from, {String? peer}) async {
+    peers.changed();
     library.synced();
     // A song the phone edited may need its tags rewritten on this Mac's
     // copies.
     locations.projectSoon();
     // Songs the two devices made on their own may be one recording: sure
-    // ones are merged, unsure ones wait in To review. Decided here, once.
+    // ones are merged, unsure ones wait in To review. Decided here, once:
+    // by the computer a phone synced with, and between two computers by
+    // the one whose id sorts first, so two never merge the same songs.
     ({int merged, int reviews}) m;
     try {
-      m = await _matcher.run();
+      m = peer != null && home.sync.deviceUid.compareTo(peer) > 0
+          ? (merged: 0, reviews: 0)
+          : await _matcher.run();
     } catch (e) {
       _note('Library: songs on two devices could not be compared ($e)');
       m = (merged: 0, reviews: 0);
@@ -2214,6 +2276,23 @@ class CompanionServer {
   int? _syncSeq;
 
   int _ownSeq() => home.sync.vector()[home.sync.deviceUid] ?? 0;
+
+  /// What the catalogue had seen at the last look, for the other computers.
+  String? _peersSeen;
+
+  /// Any change in the catalogue (this computer's own, or a phone's that
+  /// arrived) goes on to the other computers; and a round every few
+  /// minutes regardless.
+  void _peersWatch() {
+    if (peers.all.isEmpty) return;
+    peers.tick();
+    if (!home.catalogueOpen) return;
+    final v = home.sync.vector();
+    final now = (v.keys.toList()..sort()).map((k) => '$k=${v[k]}').join(',');
+    final before = _peersSeen;
+    _peersSeen = now;
+    if (before != null && before != now) peers.changed();
+  }
 
   /// What the Mac changed itself (a scan, a merge it decided) reaches a live
   /// phone: noticed here, not hooked, so any writer counts, the scan's own
@@ -2630,7 +2709,10 @@ class CompanionServer {
       'catalogue': {'rev': locations.rev, 'busy': locations.busy},
       'mcp': {'on': mcpKey.on, 'rev': mcp.usedRev},
       'page': {'on': pageHandler != null, 'rev': pageAccess.rev},
-      'household': {'rev': keys.rev},
+      'household': {
+        'rev': keys.rev + peers.rev,
+        'busy': peers.all.any((p) => p.running),
+      },
       'backup': {'rev': this.backups.rev, 'running': this.backups.running},
       'services': {
         'phone': phoneOn,

@@ -13,6 +13,7 @@ import 'library_where.dart';
 import 'lookup.dart';
 import 'os/os.dart';
 import 'page_access.dart';
+import 'peers.dart';
 import 'multipart.dart';
 import 'playback.dart';
 import 'server.dart';
@@ -204,7 +205,7 @@ class UiServer {
               req,
               200,
               'application/json',
-              jsonEncode({'devices': server.keys.list()}),
+              jsonEncode(await _household()),
             );
           case '/api/page':
             return _send(
@@ -501,6 +502,21 @@ class UiServer {
     r.add(bytes);
     await r.close();
   }
+
+  /// What Settings → Household shows (5.0 C): this computer, the other
+  /// computers it syncs with, and every paired device.
+  Future<Map<String, Object?>> _household() async => {
+    'me': {
+      'name': server.deviceName,
+      'uid': server.home.catalogueOpen ? server.home.sync.deviceUid : null,
+      'addresses': [
+        for (final u in await pageUrls(server.port)) u.substring(7),
+      ],
+      'pin': server.pin,
+    },
+    'computers': [for (final p in server.peers.all) p.toPage()],
+    'devices': server.keys.list(),
+  };
 
   /// What Settings → Other devices shows: `urls` are this computer's
   /// addresses on its networks (not VPNs), `mine` the asking browser's
@@ -924,10 +940,23 @@ class UiServer {
       case '/api/household/remove':
         final b = await _body(req);
         final id = b['id'];
+        // A computer with no key here any more: forget it all the same.
+        final uid = b['uid'];
+        if (id is! String && uid is String && server.peers.remove(uid)) {
+          return _send(
+            req,
+            200,
+            'application/json',
+            jsonEncode(await _household()),
+          );
+        }
         if (id is! String) return _bad(req, 'Which device?');
         final gone = server.keys.list().where((d) => d['id'] == id).firstOrNull;
         if (gone == null || !server.keys.remove(id)) {
           return _bad(req, 'No such device', 404);
+        }
+        if (gone['kind'] == 'computer' && gone['uid'] is String) {
+          server.peers.remove(gone['uid'] as String);
         }
         await server.live.closeDevice('${gone['name']}', 'Removed');
         server.changed();
@@ -935,7 +964,29 @@ class UiServer {
           req,
           200,
           'application/json',
-          jsonEncode({'devices': server.keys.list()}),
+          jsonEncode(await _household()),
+        );
+      // Pair with another computer by its address and PIN (5.0 C.2).
+      case '/api/household/add':
+        final b = await _body(req);
+        try {
+          await server.peers.add('${b['address'] ?? ''}', '${b['pin'] ?? ''}');
+        } on PeerError catch (e) {
+          return _bad(req, e.message);
+        }
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode(await _household()),
+        );
+      case '/api/household/sync':
+        await server.peers.syncAll();
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode(await _household()),
         );
       case '/api/quit':
         await _ok(req);

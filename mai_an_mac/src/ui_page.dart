@@ -371,6 +371,9 @@ const uiHtml = r'''<!doctype html>
       <div class="card" data-block="pair" data-group="sync" data-device="both" data-keywords="pin qr pair pairing address ip connect">
         <div class="head"><div><h2>Phone connection</h2><div class="sub">How a new phone pairs with this computer.</div></div><div class="right" id="pairRight"></div></div><div id="pairCard"></div>
       </div>
+      <div class="card" data-block="household" data-group="sync" data-device="mac" data-keywords="household computers computer server nas peer peers pair sync devices keys remove other mac linux">
+        <div class="head"><div><h2>Household</h2><div class="sub">Other computers share one library with this one. Each device paired here has its own key.</div></div><div class="right" id="hhRight"></div></div><div id="hhBody"></div>
+      </div>
       <div class="card" data-block="remote" data-group="sync" data-device="both" data-keywords="remote relay iroh away internet p2p">
         <div class="head"><div><h2>Remote access</h2><div class="sub">How the phone reaches this computer away from home.</div></div><div class="right" id="remoteRight"></div></div><div id="remoteCard"></div>
       </div>

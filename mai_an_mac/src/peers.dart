@@ -1,0 +1,376 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:mai_an_core/catalogue.dart';
+
+import 'device_keys.dart';
+import 'home.dart';
+
+/// Another computer in the household (5.0 C.2): its catalogue id, name,
+/// where it was last reached, and the key it gave this one.
+class Peer {
+  Peer({
+    required this.uid,
+    required this.name,
+    required this.host,
+    required this.port,
+    required this.key,
+  });
+
+  factory Peer.fromJson(Map<String, Object?> j) => Peer(
+    uid: '${j['uid']}',
+    name: '${j['name'] ?? 'Computer'}',
+    host: '${j['host']}',
+    port: (j['port'] as num?)?.toInt() ?? 8945,
+    key: '${j['key']}',
+  );
+
+  final String uid;
+  String name, host;
+  int port;
+  final String key;
+
+  /// How the last round went (not saved).
+  DateTime? lastSync;
+  String? lastError;
+  SyncReport? last;
+  bool running = false;
+
+  Map<String, Object?> toJson() => {
+    'uid': uid,
+    'name': name,
+    'host': host,
+    'port': port,
+    'key': key,
+  };
+
+  /// What the page shows: never the key.
+  Map<String, Object?> toPage() => {
+    'uid': uid,
+    'name': name,
+    'address': '$host:$port',
+    'synced': lastSync?.millisecondsSinceEpoch,
+    'error': lastError,
+    'running': running,
+    if (last != null) 'in': last!.pulled,
+    if (last != null) 'out': last!.pushed,
+  };
+}
+
+/// The other computers this one syncs its catalogue with (5.0 C.2–C.3).
+///
+/// Pairing is both ways: this computer pairs with the other's PIN and
+/// gets a key; it then gives the other a key of its own (one of its
+/// [DeviceKeys]) and its port, so either can start a round. A round is
+/// [syncWith] over the other's `/api/v1/sync/*`, the phone's own endpoints:
+/// it pulls, then pushes. [onPulled] runs after a round that brought
+/// something, with the peer's id.
+class Peers {
+  Peers({
+    required this.settings,
+    required this.keys,
+    required this.engine,
+    required this.myName,
+    required this.myPort,
+    required this.linkProtocol,
+    this.onPulled,
+    this.onChange,
+    this.log,
+  });
+
+  final Settings settings;
+  final DeviceKeys keys;
+  final SyncEngine Function() engine;
+  final String Function() myName;
+  final int Function() myPort;
+  final int linkProtocol;
+  final Future<void> Function(String uid)? onPulled;
+  final void Function()? onChange;
+  final void Function(String)? log;
+
+  static const _key = 'peers';
+
+  /// Rounds also run this often with nothing new here, to pick up the
+  /// other's changes if its own round to here failed.
+  static const every = Duration(minutes: 5);
+
+  late final List<Peer> _all = [
+    for (final p in (settings.get(_key) as List?) ?? const [])
+      if (p is Map) Peer.fromJson(p.cast<String, Object?>()),
+  ];
+
+  List<Peer> get all => List.unmodifiable(_all);
+
+  /// Goes up when one is added or removed.
+  int rev = 0;
+
+  void _save() {
+    settings.set(_key, [for (final p in _all) p.toJson()]);
+    rev++;
+    onChange?.call();
+  }
+
+  Peer? byUid(String uid) {
+    for (final p in _all) {
+      if (p.uid == uid) return p;
+    }
+    return null;
+  }
+
+  // ── pairing ──
+
+  /// Pairs with the computer at [address] (`host` or `host:port`) using
+  /// its PIN. Throws with a message for the page when it can't.
+  Future<Peer> add(String address, String pin) async {
+    final (host, port) = parseAddress(address);
+    final me = engine().deviceUid;
+    final paired = await _post(host, port, '/api/v1/pair', null, {
+      'pin': pin.trim(),
+      'device_name': myName(),
+      'kind': 'computer',
+      'device': me,
+    });
+    final status = paired.$1;
+    if (status == 403) throw const PeerError('Wrong PIN');
+    if (status == 404) {
+      throw const PeerError('That address is not a Mai An Companion');
+    }
+    if (status != 200) throw PeerError('Pairing failed (HTTP $status)');
+    final theirKey = paired.$2['token'];
+    final uid = paired.$2['device'];
+    if (theirKey is! String || uid is! String || uid.isEmpty) {
+      throw const PeerError(
+        'That computer is too old to pair with: update its Companion to 5.0',
+      );
+    }
+    if (uid == me) throw const PeerError('That is this computer');
+    final name = '${paired.$2['server_name'] ?? 'Computer'}';
+    // Our key for them, and how to reach us: they may start rounds too.
+    final ours = keys.issue(name: name, kind: 'computer', uid: uid);
+    final back = await _post(host, port, '/api/v1/peer/add', theirKey, {
+      'key': ours,
+      'port': myPort(),
+      'name': myName(),
+      'device': me,
+    });
+    if (back.$1 != 200) {
+      keys.removeUid(uid);
+      throw PeerError(
+        'The other computer did not take this one (HTTP ${back.$1})',
+      );
+    }
+    final p = _put(uid: uid, name: name, host: host, port: port, key: theirKey);
+    log?.call('Household: paired with $name');
+    unawaited(syncOne(p));
+    return p;
+  }
+
+  /// The other half of [add], on the computer that was paired with:
+  /// [host] is where the request came from.
+  Peer accept({
+    required String uid,
+    required String name,
+    required String host,
+    required int port,
+    required String key,
+  }) {
+    final p = _put(uid: uid, name: name, host: host, port: port, key: key);
+    log?.call('Household: $name paired with this computer');
+    return p;
+  }
+
+  Peer _put({
+    required String uid,
+    required String name,
+    required String host,
+    required int port,
+    required String key,
+  }) {
+    _all.removeWhere((p) => p.uid == uid);
+    final p = Peer(uid: uid, name: name, host: host, port: port, key: key);
+    _all.add(p);
+    _save();
+    return p;
+  }
+
+  /// Forgets [uid] and ends its key here; whether it was a peer.
+  bool remove(String uid) {
+    final n = _all.length;
+    _all.removeWhere((p) => p.uid == uid);
+    keys.removeUid(uid);
+    if (_all.length == n) return false;
+    _save();
+    return true;
+  }
+
+  void removeAll() {
+    if (_all.isEmpty) return;
+    _all.clear();
+    _save();
+  }
+
+  /// A peer reached us from [host]: that is where it is now.
+  void seenAt(String uid, String host) {
+    final p = byUid(uid);
+    if (p == null || p.host == host || host.isEmpty) return;
+    if (InternetAddress.tryParse(host)?.isLoopback ?? false) return;
+    p.host = host;
+    _save();
+  }
+
+  // ── rounds ──
+
+  Timer? _soon;
+  DateTime _lastAll = DateTime(0);
+
+  /// Something changed here: a round with every peer in a moment (changes
+  /// often come in bursts).
+  void changed() {
+    if (_all.isEmpty) return;
+    _soon?.cancel();
+    _soon = Timer(const Duration(seconds: 2), () => unawaited(syncAll()));
+  }
+
+  /// Called every few seconds: a round when [every] has passed.
+  void tick() {
+    if (_all.isEmpty) return;
+    if (DateTime.now().difference(_lastAll) >= every) unawaited(syncAll());
+  }
+
+  Future<void> syncAll() async {
+    _lastAll = DateTime.now();
+    await Future.wait([for (final p in List.of(_all)) syncOne(p)]);
+  }
+
+  /// One round with [p]; null when one was already running or it failed
+  /// (see [Peer.lastError]).
+  Future<SyncReport?> syncOne(Peer p) async {
+    if (p.running) return null;
+    p.running = true;
+    onChange?.call();
+    try {
+      final e = engine();
+      final r = await syncWith(
+        EngineStore(e, name: myName(), kind: 'computer'),
+        RemoteStore((op, body) => _syncCall(p, op, body)),
+      );
+      p
+        ..last = r
+        ..lastSync = DateTime.now()
+        ..lastError = null;
+      if (r.pulled > 0) await onPulled?.call(p.uid);
+      return r;
+    } catch (e) {
+      final was = p.lastError;
+      p.lastError = e is PeerError ? e.message : '$e';
+      if (was != p.lastError) log?.call('Household: ${p.name}: ${p.lastError}');
+      return null;
+    } finally {
+      p.running = false;
+      onChange?.call();
+    }
+  }
+
+  Future<Map<String, Object?>> _syncCall(
+    Peer p,
+    String op,
+    Map<String, Object?> body,
+  ) async {
+    final (status, json) = await _post(
+      p.host,
+      p.port,
+      '/api/v1/sync/$op',
+      p.key,
+      body,
+      gzipped: true,
+    );
+    if (status == 401) {
+      throw const PeerError('Not paired any more: pair again');
+    }
+    if (status != 200) {
+      throw PeerError('${json['error'] ?? 'HTTP $status'}');
+    }
+    return json;
+  }
+
+  Future<(int, Map<String, Object?>)> _post(
+    String host,
+    int port,
+    String path,
+    String? key,
+    Map<String, Object?> body, {
+    bool gzipped = false,
+  }) async {
+    final c = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 5)
+      ..idleTimeout = const Duration(seconds: 5);
+    try {
+      final req = await c
+          .postUrl(Uri(scheme: 'http', host: host, port: port, path: path))
+          .timeout(const Duration(seconds: 8));
+      req.headers
+        ..set('x-link-protocol', '$linkProtocol')
+        ..set('x-device-name', Uri.encodeComponent(myName()))
+        ..set('x-device-kind', 'computer')
+        ..contentType = ContentType.json;
+      if (key != null) req.headers.set('authorization', 'Bearer $key');
+      List<int> bytes = utf8.encode(jsonEncode(body));
+      if (gzipped) {
+        bytes = gzip.encode(bytes);
+        req.headers.set('content-encoding', 'gzip');
+      }
+      req.contentLength = bytes.length;
+      req.add(bytes);
+      final resp = await req.close().timeout(const Duration(minutes: 2));
+      final text = await utf8.decodeStream(resp);
+      Map<String, Object?> json;
+      try {
+        final v = jsonDecode(text);
+        json = v is Map ? v.cast<String, Object?>() : {};
+      } catch (_) {
+        json = {};
+      }
+      return (resp.statusCode, json);
+    } on SocketException {
+      throw PeerError('Not reachable at $host:$port');
+    } on TimeoutException {
+      throw PeerError('No answer from $host:$port');
+    } finally {
+      c.close(force: true);
+    }
+  }
+}
+
+/// `host`, `host:port` or `[v6]:port` → (host, port); 8945 by default.
+(String, int) parseAddress(String address) {
+  var a = address.trim();
+  if (a.startsWith('http://')) a = a.substring(7);
+  if (a.endsWith('/')) a = a.substring(0, a.length - 1);
+  if (a.isEmpty) throw const PeerError('Which address?');
+  if (a.startsWith('[')) {
+    final end = a.indexOf(']');
+    if (end < 0) throw const PeerError('That address is not complete');
+    final host = a.substring(1, end);
+    final rest = a.substring(end + 1);
+    final port = rest.startsWith(':') ? int.tryParse(rest.substring(1)) : 8945;
+    if (port == null) throw const PeerError('That port is not a number');
+    return (host, port);
+  }
+  final i = a.lastIndexOf(':');
+  if (i > 0 && a.indexOf(':') == i) {
+    final port = int.tryParse(a.substring(i + 1));
+    if (port == null || port <= 0 || port > 65535) {
+      throw const PeerError('That port is not a number');
+    }
+    return (a.substring(0, i), port);
+  }
+  return (a, 8945);
+}
+
+class PeerError implements Exception {
+  const PeerError(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
