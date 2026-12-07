@@ -1,13 +1,16 @@
-/// Devices page module (`/js/pages/devices.js`): one card per device (the
-/// phone, this Mac; drives join in 4.0) and what needs a look, then one tab
+/// Network page module (`/js/pages/devices.js`; Devices before 5.0 C2): the
+/// household as a picture (this computer wired to each phone and computer,
+/// with how it is reached and its delay), one card per device and what
+/// needs a look, then one tab
 /// at a time: Phone health, Maintenance (phone.js), Updates (updates.js),
 /// Problem reports, Transfers (transfers.js, its own page before 4.2.0) and
 /// Activity.
 const uiPageDevicesJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, post, el, icon, size, ago, agoMs, fill, badge, item, btn, go, meter, pctOf,
+  $, post, get, el, icon, size, ago, agoMs, fill, badge, item, btn, go, meter, pctOf,
   viaOf, linked, healthWarnings, H_, ver, copyText, more, empty, toast,
+  openMenu, compact,
 } from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
 import {revealItem, installHint} from '/js/core.js';
@@ -49,6 +52,7 @@ function showTab(t) {
 
 export function renderDevices(s) {
   paintTabs(s);
+  renderNet(s);
   renderCards(s);
   renderAttention(s);
   renderPhone(s);
@@ -66,6 +70,101 @@ export function updateState(s) {
   if (live && live.link_ok === false) return {label: 'Needs the update', tone: 'bad'};
   if (u && live && live.app_version && live.app_version !== u.version_name + '+' + u.version_code && st !== 'installed') return {label: 'Update ready', tone: 'warn'};
   return null;
+}
+
+// ── The household picture (5.0 C2.2) ──
+
+const ms = v => v == null ? '' : v < 1 ? '<1 ms' : Math.round(v) + ' ms';
+const seenAgo = iso => { const t = Date.parse(iso); return isNaN(t) ? 'not seen yet' : 'seen ' + agoMs(t); };
+
+/// The phones: those seen this run (with how they came) and those paired
+/// with a key of their own, by name.
+function phonesOf(s) {
+  const out = new Map();
+  for (const c of s.clients || []) out.set(c.name, {name: c.name, live: c.ago < 90, client: c});
+  for (const p of (s.household && s.household.phones) || []) {
+    const was = out.get(p.name);
+    if (was) was.key = p; else out.set(p.name, {name: p.name, live: false, key: p});
+  }
+  return [...out.values()].sort((a, b) => (b.live - a.live) || a.name.localeCompare(b.name));
+}
+
+function node(ic, cls, title, sub, onclick) {
+  return el('button', {class: 'net-node', type: 'button', onclick, title: title + (sub ? ' · ' + sub : '')},
+    el('div', {class: 'dev-ico ' + cls}, icon(ic)),
+    el('div', {class: 'grow', style: 'min-width:0'}, el('b', {class: 'ell'}, title), el('small', {class: 'ell'}, sub)));
+}
+
+function spoke(state, label, n) {
+  return el('div', {class: 'net-spoke' + (state ? ' ' + state : '')}, el('div', {class: 'net-wire'}, el('span', {}, label)), n);
+}
+
+function phoneSpoke(s, p) {
+  const c = p.client, h = H_();
+  const parts = [];
+  if (p.live && h && h.storage && h.storage.free != null && app.live && app.live.name === p.name) parts.push(size(h.storage.free) + ' free');
+  if (c && c.app_version) parts.push('Mai An ' + ver(c.app_version));
+  const sub = p.live ? (parts.join(' · ') || 'Online') : c ? 'Last seen ' + ago(c.ago) : p.key ? seenAgo(p.key.seen) : '';
+  const wire = p.live ? [viaOf(c), ms(c.rtt)].filter(Boolean).join(' · ') : 'offline';
+  return spoke(p.live ? '' : 'off', wire, node('phone', p.live ? 'on' : '', p.name, sub, e => phoneMenu(e.currentTarget, p)));
+}
+
+function computerSpoke(c) {
+  const on = !c.error && c.synced && Date.now() - c.synced < 11 * 60e3;
+  const parts = [];
+  if (c.songs != null) parts.push(compact(c.songs) + ' songs');
+  if (c.free != null) parts.push(size(c.free) + ' free');
+  const sub = c.running ? 'Syncing…' : c.error ? c.error : parts.join(' · ') || (c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet');
+  const wire = c.error ? 'not reached' : [c.address, ms(c.rtt)].filter(Boolean).join(' · ');
+  return spoke(c.error ? 'bad' : on ? '' : 'off', wire, node('chip', on ? 'mac' : '', c.name, sub, e => computerMenu(e.currentTarget, c)));
+}
+
+export function renderNet(s) {
+  const m = s.mac || {};
+  const me = [s.songs != null ? compact(s.songs) + ' songs' : null, m.free != null ? size(m.free) + ' free' : null].filter(Boolean).join(' · ');
+  const hub = node('chip', 'mac', s.name, 'This computer' + (me ? ' · ' + me : ''), e => openMenu(e.currentTarget, [
+    {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/household')},
+    {label: 'Services on this computer', icon: 'wrench', run: () => go('settings/mac')},
+    {label: 'Other devices in a browser', icon: 'external', run: () => go('settings/page')},
+  ]));
+  const phones = phonesOf(s), computers = (s.household && s.household.computers) || [];
+  const spokes = [...phones.map(p => phoneSpoke(s, p)), ...computers.map(computerSpoke)];
+  fill('netMap',
+    el('div', {class: 'net-hub'}, hub),
+    el('div', {class: 'net-spokes'}, spokes.length ? spokes : el('div', {class: 'net-empty'}, 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.')));
+}
+
+function phoneMenu(anchor, p) {
+  const live = p.live && app.live && app.live.name === p.name;
+  openMenu(anchor, [
+    live ? {label: 'Health', icon: 'battery', run: () => go('devices/health')} : null,
+    {label: 'Updates', icon: 'up', run: () => go('devices/updates')},
+    {label: 'Transfers', icon: 'arrow', run: () => go('devices/transfers')},
+    p.key ? '-' : null,
+    p.key ? {label: 'Remove from the household', icon: 'trash', danger: true, run: () => removeDevice(p.key.id, p.name)} : null,
+    !p.key ? {note: 'Paired before 5.0: it has no key of its own until it pairs again.'} : null,
+  ]);
+}
+
+function computerMenu(anchor, c) {
+  openMenu(anchor, [
+    {label: c.running ? 'Syncing…' : 'Sync now', icon: 'refresh', disabled: c.running, run: () => post('/api/household/sync')},
+    c.error ? {note: c.error} : null,
+    '-',
+    {label: 'Remove from the household', icon: 'trash', danger: true, run: () => removeDevice(null, c.name, c.uid)},
+  ]);
+}
+
+async function removeDevice(id, name, uid) {
+  const ok = await confirmPrompt({title: 'Remove ' + name + '?', message: 'Its key stops working here, and it stops sharing the library with this computer. What it holds stays. Pairing again needs the PIN.', confirm: 'Remove', danger: true});
+  if (!ok) return;
+  if (!id && uid) {
+    const all = await get('/api/household');
+    const d = (all.devices || []).find(x => x.uid === uid);
+    id = d && d.id;
+  }
+  const r = await post('/api/household/remove', id ? {id} : {uid});
+  if (r._ok) toast(name + ' is removed');
 }
 
 // A stat that leads somewhere ([to], a route) is a button: the cards carry

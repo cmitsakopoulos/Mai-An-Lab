@@ -84,7 +84,7 @@ function pairHero(s) {
       el('div', {class: 'grow'},
         el('h2', {}, s.last_client + ' isn’t connected'),
         why || el('div', {class: 'lede'}, 'Open Mai An on the phone with Companion Sync on: it finds this computer by itself. Until then, Home shows what this computer last saw.')),
-      el('div', {class: 'btns'}, btn('Devices', () => go('devices'), 'ghost', 'phone'))));
+      el('div', {class: 'btns'}, btn('Network', () => go('devices'), 'ghost', 'phone'))));
     return;
   }
   if (!changed('hero', 'pair|' + s.pin + '|' + s.ips.join(','))) return;

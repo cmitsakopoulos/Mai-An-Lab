@@ -19,6 +19,7 @@ const PLACES = [
   ['Metadata', 'library/metadata', 'file', 'tags tagging edit covers artwork musicbrainz'],
   ['To review', 'library/review', 'check', 'review inbox proposals duplicates same song tags disagree conflicts matches'],
   ['Listening', 'home/listening', 'wave', 'stats statistics most played top charts'],
+  ['Network', 'devices', 'phone', 'devices household computers phones server online delay'],
   ['Phone health', 'devices/health', 'phone', 'battery storage device'],
   ['Maintenance', 'devices/care', 'wrench', 'backup database upkeep analysis'],
   ['Updates', 'devices/updates', 'up', 'update apk rebuild version install'],

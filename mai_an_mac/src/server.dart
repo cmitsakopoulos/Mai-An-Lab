@@ -2703,6 +2703,7 @@ class CompanionServer {
       'cached_tracks': cache.length,
       'receive_dir': receiveDir,
       'mac': await _macInfo(),
+      'songs': home.catalogueOpen ? _songCount() : null,
       'quality': settings.quality,
       'last_client': settings.lastClient,
       'away': away.explain(),
@@ -2744,6 +2745,14 @@ class CompanionServer {
       'household': {
         'rev': keys.rev + peers.rev,
         'busy': peers.all.any((p) => p.running),
+        // For the Network page (5.0 C2.2): the other computers, and the
+        // phones paired with a key of their own.
+        'computers': [for (final p in peers.all) p.toPage()],
+        'phones': [
+          for (final d in keys.list())
+            if (d['kind'] != 'computer')
+              {'id': d['id'], 'name': d['name'], 'seen': d['seen']},
+        ],
       },
       'backup': {'rev': this.backups.rev, 'running': this.backups.running},
       'services': {

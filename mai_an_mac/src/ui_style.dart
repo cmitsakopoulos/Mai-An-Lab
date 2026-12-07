@@ -819,6 +819,25 @@ nav.menu.pinned+.foot{margin-top:0}
 @media (max-width:860px){nav.menu.pinned{margin-top:0;border-top:0;padding-top:0}}
 button.badge{cursor:pointer;font:inherit;font-size:11px;font-weight:650}
 
+/* Network (5.0 C2): this computer, wired to every other device */
+.net{display:grid;grid-template-columns:minmax(180px,240px) 1fr;align-items:center;gap:0;margin-bottom:16px}
+.net-spokes{display:flex;flex-direction:column;gap:8px;border-left:2px solid var(--line2);padding:4px 0}
+.net-spoke{display:flex;align-items:center;min-width:0}
+.net-wire{flex:1;min-width:60px;position:relative;border-top:2px solid color-mix(in srgb,var(--ok) 55%,transparent);margin:0 10px 0 0}
+.net-wire span{position:absolute;left:50%;bottom:3px;transform:translateX(-50%);font-size:11px;color:var(--mute);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.net-spoke.off .net-wire{border-top-style:dashed;border-top-color:var(--line2)}
+.net-spoke.bad .net-wire{border-top-color:color-mix(in srgb,var(--warn) 60%,transparent)}
+.net-node{display:flex;align-items:center;gap:10px;min-width:0;width:min(300px,100%);flex:none;padding:8px 10px;border-radius:12px;background:var(--card2);border:1px solid var(--line);color:inherit;font:inherit;text-align:left;cursor:pointer}
+.net-node:hover{border-color:var(--line2)}
+.net-node .dev-ico{width:34px;height:34px;border-radius:10px}
+.net-node .dev-ico svg{width:17px;height:17px}
+.net-node b{display:block;font-size:13.5px;font-weight:600}
+.net-node small{display:block;font-size:11.5px;color:var(--mute)}
+.net-hub{margin-right:-1px}
+.net-hub .net-node{width:100%;border-color:color-mix(in srgb,var(--blue) 40%,transparent)}
+.net-empty{font-size:12.5px;color:var(--mute);padding:8px 12px}
+@media (max-width:700px){.net{grid-template-columns:1fr}.net-hub{margin:0 0 8px}.net-spokes{margin-left:18px}}
+
 /* Devices: one card per device */
 .dev{display:flex;flex-direction:column;gap:14px}
 .dev-head{display:flex;align-items:center;gap:12px}

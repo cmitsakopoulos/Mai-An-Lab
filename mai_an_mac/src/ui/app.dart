@@ -47,7 +47,7 @@ const PAGE_KEYS = {
 };
 const G_CHORDS = {
   h: 'home', l: 'library', s: 'search', p: 'playlists', j: 'jarvis',
-  a: 'audio', m: 'library/metadata', y: 'home/listening', d: 'devices', f: 'devices', u: 'devices/updates', t: 'devices/transfers', ',': 'settings',
+  a: 'audio', m: 'library/metadata', y: 'home/listening', d: 'devices', n: 'devices', f: 'devices', u: 'devices/updates', t: 'devices/transfers', ',': 'settings',
 };
 
 // Old and friendly names: '#updates' still lands on its section, and the
@@ -58,7 +58,7 @@ const ALIAS = {
   listening: 'home/listening', stats: 'home/listening',
   overview: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', soulseek: 'search', assistant: 'jarvis', ai: 'jarvis',
   phone: 'devices/health', health: 'devices/health', updates: 'devices/updates', app: 'devices/updates',
-  reports: 'devices/reports',
+  reports: 'devices/reports', network: 'devices', household: 'devices',
 };
 
 let wasLiveUp = false;

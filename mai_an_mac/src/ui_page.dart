@@ -32,8 +32,8 @@ const uiHtml = r'''<!doctype html>
       <a href="#jarvis" data-page="jarvis" title="Jarvis (5 or g j)" aria-label="Jarvis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M5 19h4M17 17l1 2.5L20.5 20.5 18 21.5 17 24"/></svg><span class="l">Jarvis</span><span class="count" id="cJarvis"></span></a>
       <div class="nav-group">Shape</div>
       <a href="#audio" data-page="audio" title="Sound (6 or g a)" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Sound</span><span class="count" id="cAudio"></span></a>
-      <div class="nav-group">Devices</div>
-      <a href="#devices" data-page="devices" title="Devices (9 or g d)" aria-label="Devices"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/></svg><span class="l">Devices</span><span class="count" id="cDevices"></span></a>
+      <div class="nav-group">Network</div>
+      <a href="#devices" data-page="devices" title="Network (9 or g n)" aria-label="Network"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="5" rx="1.5"/><rect x="2.5" y="16.5" width="6" height="5" rx="1.5"/><rect x="15.5" y="16.5" width="6" height="5" rx="1.5"/><path d="M12 7.5v4.5M5.5 16.5V14a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2.5"/></svg><span class="l">Network</span><span class="count" id="cDevices"></span></a>
     </nav>
     <nav class="menu pinned" aria-label="Settings">
       <a href="#settings" data-page="settings" title="Settings (, or g ,)" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="l">Settings</span><span class="count" id="cSettings"></span></a>
@@ -61,15 +61,16 @@ const uiHtml = r'''<!doctype html>
   </section>
 
 
-  <!-- ── Devices: the phone, this Mac, updates and problems ── -->
+  <!-- ── Network (5.0 C2, was Devices): the household, then the phone's health, updates and problems ── -->
   <section class="page" data-page="devices" hidden>
-    <div class="page-head"><div><h1>Devices</h1><p>Your phone and this computer: how they are, what they run, and anything that needs a look.</p></div></div>
+    <div class="page-head"><div><h1>Network</h1><p>Every device that shares your library: how it is reached, how it is, and anything that needs a look.</p></div></div>
+    <div class="card net" id="netMap" aria-label="The household"></div>
     <div class="grid g2 dev-cards" id="devCards"></div>
     <div class="sec" id="sec-attention" hidden>
       <div class="sec-head"><div><h2>Worth a look</h2><p>Warnings from the phone and this computer.</p></div><div class="right"></div></div>
       <div class="card"><div class="list" id="attention"></div></div>
     </div>
-    <div class="dev-tabs toolbar" id="devTabs" role="tablist" aria-label="Devices">
+    <div class="dev-tabs toolbar" id="devTabs" role="tablist" aria-label="Network">
       <button role="tab" data-tab="health" aria-selected="false">Phone health</button>
       <button role="tab" data-tab="care" aria-selected="false">Maintenance</button>
       <button role="tab" data-tab="updates" aria-selected="false">Updates<span class="count" id="tabUpd"></span></button>
@@ -404,7 +405,7 @@ const uiHtml = r'''<!doctype html>
         <div class="head"><div><h2>Background services</h2><div class="sub">Turn off what you don't need. Switches are remembered.</div></div><div class="right" id="svcRight"></div></div><div class="svcs" id="svcs"></div>
       </div>
       <div class="card" data-block="care" data-group="advanced" data-device="phone" data-keywords="database wipe clear index dsp features pca recompute cache artwork preview backup restore maintenance">
-        <div class="head"><div><h2>Database, caches and backup</h2><div class="sub">Clear the phone's library index, DSP features or caches, wipe its database, or back it up to this computer. Your music files are never touched.</div></div><div class="right"><button class="ghost" id="setOpenCare">Open on Devices</button></div></div>
+        <div class="head"><div><h2>Database, caches and backup</h2><div class="sub">Clear the phone's library index, DSP features or caches, wipe its database, or back it up to this computer. Your music files are never touched.</div></div><div class="right"><button class="ghost" id="setOpenCare">Open on Network</button></div></div>
       </div>
       <div class="card" data-block="rawcfg" data-group="advanced" data-device="phone" data-keywords="raw configuration config.toml toml file advanced" data-needs="config.raw_read">
         <div class="head"><div><h2>Raw configuration</h2><div class="sub">Edits the phone's config.toml directly; saved exactly as typed.</div></div><div class="right"><button class="ghost" id="setRawCfg">Edit config.toml…</button></div></div>
