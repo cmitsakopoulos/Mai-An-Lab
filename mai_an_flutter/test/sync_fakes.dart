@@ -81,7 +81,7 @@ class FakeCompanionClient extends CompanionClient {
   }
 
   @override
-  Future<String?> pair(String pin, {String? deviceName}) async {
+  Future<String?> pair(String pin, {String? deviceName, String? device}) async {
     _reach();
     if (pin != mac.pin) throw const CompanionAuthError('Incorrect PIN');
     return authToken = mac.token;

@@ -1,0 +1,118 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
+
+import 'home.dart';
+
+/// One key per paired device (5.0 C.1), so one can be removed without
+/// pairing every other again.
+///
+/// Pairing gives the device a random key; only its SHA-256 is kept, in
+/// the settings (`device_keys`), with who it is: a name, a kind (`phone`
+/// or `computer`), its catalogue id when it said, and when it was paired
+/// and last seen. The one shared key from before 5.0 still works for the
+/// phones that hold it, until pairing is reset.
+class DeviceKeys {
+  DeviceKeys(this.settings, {DateTime Function()? clock, Random? random})
+    : _clock = clock ?? DateTime.now,
+      _random = random ?? Random.secure();
+
+  final Settings settings;
+  final DateTime Function() _clock;
+  final Random _random;
+
+  static const _key = 'device_keys';
+
+  /// Goes up when a device is paired or removed.
+  int rev = 0;
+
+  Map<String, Map<String, Object?>> get _all {
+    final v = settings.get(_key);
+    return {
+      if (v is Map)
+        for (final e in v.entries)
+          if (e.value is Map)
+            '${e.key}': Map<String, Object?>.from(e.value as Map),
+    };
+  }
+
+  void _save(Map<String, Map<String, Object?>> all) {
+    settings.set(_key, all);
+    rev++;
+  }
+
+  /// A new key for a device called [name]. A device that says its
+  /// catalogue id ([uid]) and pairs again replaces its old key.
+  String issue({required String name, String kind = 'phone', String? uid}) {
+    final key = base64Url
+        .encode(List.generate(32, (_) => _random.nextInt(256)))
+        .replaceAll('=', '');
+    final now = _clock().toUtc().toIso8601String();
+    final all = _all;
+    if (uid != null && uid.isNotEmpty) {
+      all.removeWhere((_, d) => d['uid'] == uid);
+    }
+    all[_hash(key)] = {
+      'name': name,
+      'kind': kind,
+      'uid': ?(uid == null || uid.isEmpty ? null : uid),
+      'paired': now,
+      'seen': now,
+    };
+    _save(all);
+    return key;
+  }
+
+  /// The device holding [key], if it is paired here; marks it seen (at
+  /// most once a minute: every request asks).
+  Map<String, Object?>? check(String key) {
+    if (key.isEmpty) return null;
+    final h = _hash(key);
+    final all = _all;
+    final d = all[h];
+    if (d == null) return null;
+    final now = _clock();
+    final seen = DateTime.tryParse('${d['seen']}') ?? DateTime(0);
+    if (now.difference(seen) > const Duration(minutes: 1)) {
+      d['seen'] = now.toUtc().toIso8601String();
+      settings.set(_key, all);
+    }
+    return {'id': h.substring(0, 12), ...d};
+  }
+
+  /// The paired devices, last seen first. `id` names one for [remove].
+  List<Map<String, Object?>> list() {
+    final out = [
+      for (final e in _all.entries) {'id': e.key.substring(0, 12), ...e.value},
+    ];
+    out.sort((a, b) => '${b['seen']}'.compareTo('${a['seen']}'));
+    return out;
+  }
+
+  /// Removes the device [id] names (from [list]); whether one was there.
+  bool remove(String id) {
+    if (id.length < 12) return false;
+    final all = _all;
+    final n = all.length;
+    all.removeWhere((h, _) => h.startsWith(id));
+    if (all.length == n) return false;
+    _save(all);
+    return true;
+  }
+
+  /// Removes the device with catalogue id [uid]; whether one was there.
+  bool removeUid(String uid) {
+    final all = _all;
+    final n = all.length;
+    all.removeWhere((_, d) => d['uid'] == uid);
+    if (all.length == n) return false;
+    _save(all);
+    return true;
+  }
+
+  void removeAll() => _save({});
+
+  static String _hash(String key) =>
+      sha256.convert(utf8.encode(key)).toString();
+}

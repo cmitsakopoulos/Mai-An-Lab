@@ -22,6 +22,7 @@ import 'features.dart';
 import 'ffmpeg.dart';
 import 'playback.dart';
 import 'health.dart';
+import 'device_keys.dart';
 import 'home.dart';
 import 'page_access.dart';
 import 'self_update.dart';
@@ -653,7 +654,7 @@ class CompanionServer {
     onChange: _changed,
     onPaired: (name) {
       _notify('Phone paired', '$name (by QR code)');
-      return {'token': token, 'server_name': deviceName};
+      return {'token': keys.issue(name: name), 'server_name': deviceName};
     },
     onRelayChanging: (relay) {
       for (final p in live.peers) {
@@ -1002,10 +1003,14 @@ class CompanionServer {
     _note(what);
   }
 
-  /// Revoke every paired phone: new token, new PIN.
+  /// One key per paired device (5.0 C.1).
+  late final keys = DeviceKeys(settings);
+
+  /// Revoke every paired device: new shared token, no device keys, new PIN.
   void resetPairing() {
     token = _newToken();
     settings.set('token', token);
+    keys.removeAll();
     settings.set('last_client', null);
     away.back();
     clients.clear();
@@ -1188,7 +1193,10 @@ class CompanionServer {
     // Download URLs carry the token as a query parameter: the phone's
     // download pipeline issues plain GETs with no custom headers.
     if (presented.isEmpty) presented = req.uri.queryParameters['token'] ?? '';
-    if (presented.isNotEmpty) return _constEq(presented, token);
+    if (presented.isNotEmpty) {
+      // The shared key from before 5.0, or this device's own (C.1).
+      return _constEq(presented, token) || keys.check(presented) != null;
+    }
     // USB: `adb reverse` lands phone traffic on loopback. Physical access to
     // the cable is the trust anchor there, so no PIN is needed. The remote
     // link also lands on loopback, but on its own listener, and is never
@@ -1484,15 +1492,20 @@ class CompanionServer {
     if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
     final attempt = '${body['pin'] ?? ''}'.trim();
     final name = '${body['device_name'] ?? 'Android Client'}';
+    // 5.0 C: a computer pairs too; a device may say its catalogue id, so
+    // pairing again replaces its key instead of adding one.
+    final kind = body['kind'] == 'computer' ? 'computer' : 'phone';
+    final uid = body['device'] is String ? body['device'] as String : null;
     if (_constEq(attempt, pin)) {
       _pinFailures = 0;
       _note('Paired with $name');
-      _seen(name, _from(req), req);
-      _notify('Phone paired', name);
+      if (kind == 'phone') _seen(name, _from(req), req);
+      _notify(kind == 'phone' ? 'Phone paired' : 'Computer paired', name);
       return _json(req, {
         'status': 'paired',
-        'token': token,
+        'token': keys.issue(name: name, kind: kind, uid: uid),
         'server_name': deviceName,
+        'device': home.sync.deviceUid,
       });
     }
     _note('Wrong PIN from ${_from(req)}');
@@ -2617,6 +2630,7 @@ class CompanionServer {
       'catalogue': {'rev': locations.rev, 'busy': locations.busy},
       'mcp': {'on': mcpKey.on, 'rev': mcp.usedRev},
       'page': {'on': pageHandler != null, 'rev': pageAccess.rev},
+      'household': {'rev': keys.rev},
       'backup': {'rev': this.backups.rev, 'running': this.backups.running},
       'services': {
         'phone': phoneOn,

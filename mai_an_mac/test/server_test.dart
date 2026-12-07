@@ -8,6 +8,7 @@ import 'package:mai_an_core/tinytag.dart';
 import 'package:test/test.dart';
 
 import '../src/ffmpeg.dart';
+import '../src/device_keys.dart';
 import '../src/home.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
@@ -251,10 +252,72 @@ void main() {
       );
     });
 
-    test('the token survives a restart, so phones stay paired', () async {
+    test('each device its own key; one can be removed (5.0 C.1)', () async {
+      Future<String> pairAs(String name, {String? uid, String? kind}) async {
+        final r = await call(
+          'POST',
+          '/api/v1/pair',
+          json: {
+            'pin': srv.pin,
+            'device_name': name,
+            'device': ?uid,
+            'kind': ?kind,
+          },
+        );
+        expect(r.status, 200);
+        expect(r.json['device'], srv.home.sync.deviceUid);
+        return r.json['token']! as String;
+      }
+
+      Future<bool> works(String t) async =>
+          (await call('GET', '/api/v1/transfers/pending', token: t)).status ==
+          200;
+
+      final pixel = await pairAs('Pixel 8', uid: 'p1');
+      final tab = await pairAs('Tablet', uid: 't1');
+      final box = await pairAs('Server', uid: 's1', kind: 'computer');
+      expect(pixel, isNot(tab));
+      expect(await works(pixel), isTrue);
+      expect(await works(tab), isTrue);
+      // The shared key from before 5.0 still works.
+      expect(await works(srv.token), isTrue);
+
+      final list = srv.keys.list();
+      expect(list.map((d) => d['name']), containsAll(['Pixel 8', 'Server']));
+      expect(list.firstWhere((d) => d['name'] == 'Server')['kind'], 'computer');
+
+      // Pairing again with the same id replaces the old key.
+      final pixel2 = await pairAs('Pixel 8', uid: 'p1');
+      expect(await works(pixel), isFalse);
+      expect(await works(pixel2), isTrue);
+      expect(srv.keys.list().where((d) => d['uid'] == 'p1'), hasLength(1));
+
+      // Removed from the page: only that one stops.
+      final id = srv.keys.list().firstWhere((d) => d['uid'] == 't1')['id'];
+      final rm = await call(
+        'POST',
+        '/api/household/remove',
+        json: {'id': id},
+        headers: {'x-maian': '1'},
+        baseUrl: 'http://127.0.0.1:${ui.port}',
+      );
+      expect(rm.status, 200, reason: rm.text);
+      expect(await works(tab), isFalse);
+      expect(await works(pixel2), isTrue);
+      expect(await works(box), isTrue);
+
+      srv.resetPairing();
+      expect(await works(pixel2), isFalse);
+      expect(await works(box), isFalse);
+      expect(srv.keys.list(), isEmpty);
+    });
+
+    test('the key survives a restart, so phones stay paired', () async {
       final token = await pair();
       final again = Settings.load(MaiAnHome('${tmp.path}/home'));
-      expect(again.token, token);
+      // Each device its own key since 5.0 (C.1); kept as a hash.
+      expect(DeviceKeys(again).check(token), isNotNull);
+      expect(jsonEncode(again.get('device_keys')), isNot(contains(token)));
     });
 
     test('loopback (adb reverse) needs no PIN when trusted', () async {

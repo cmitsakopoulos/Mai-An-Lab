@@ -199,6 +199,13 @@ class UiServer {
               'text/html; charset=utf-8',
               remote ? remotePageHtml : uiHtml,
             );
+          case '/api/household':
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode({'devices': server.keys.list()}),
+            );
           case '/api/page':
             return _send(
               req,
@@ -913,6 +920,23 @@ class UiServer {
         server.library.dismissFailures();
         server.changed();
         return _ok(req);
+      // Remove one paired device (5.0 C.1): its key stops working here.
+      case '/api/household/remove':
+        final b = await _body(req);
+        final id = b['id'];
+        if (id is! String) return _bad(req, 'Which device?');
+        final gone = server.keys.list().where((d) => d['id'] == id).firstOrNull;
+        if (gone == null || !server.keys.remove(id)) {
+          return _bad(req, 'No such device', 404);
+        }
+        await server.live.closeDevice('${gone['name']}', 'Removed');
+        server.changed();
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({'devices': server.keys.list()}),
+        );
       case '/api/quit':
         await _ok(req);
         onQuit?.call();

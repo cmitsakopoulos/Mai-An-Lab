@@ -326,6 +326,15 @@ class LiveLink {
     if (all.isNotEmpty) onChange?.call();
   }
 
+  /// Drop [device]'s socket (it was removed from the household).
+  Future<void> closeDevice(String device, [String reason = 'Removed']) async {
+    final p = _peers.remove(device);
+    if (p == null) return;
+    _failPendingFor(device);
+    await p._ws.close(1000, reason);
+    onChange?.call();
+  }
+
   Map<String, Object?> toJson() {
     final first = _peers.values.fold<LivePeer?>(
       null,

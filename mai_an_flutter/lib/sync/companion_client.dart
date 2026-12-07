@@ -231,12 +231,19 @@ class CompanionClient {
   }
 
   /// Pair with the Mac's 4-digit PIN for a persistent token.
-  Future<String?> pair(String pin, {String? deviceName}) async {
+  /// [device]: this phone's catalogue id (5.0 C.1), so pairing again
+  /// replaces its key on the computer instead of adding one.
+  Future<String?> pair(String pin, {String? deviceName, String? device}) async {
     final r = await _request(
       'POST',
       '/api/v1/pair',
       total: const Duration(seconds: 5),
-      json: {'pin': pin, 'device_name': deviceName ?? this.deviceName},
+      json: {
+        'pin': pin,
+        'device_name': deviceName ?? this.deviceName,
+        'kind': 'phone',
+        'device': ?device,
+      },
       auth: false,
     );
     if (r.status == 200) {

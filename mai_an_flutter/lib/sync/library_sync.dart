@@ -36,6 +36,18 @@ class LibrarySyncer {
   bool _running = false;
   bool _again = false;
 
+  /// This phone's id in the catalogue, said when pairing (5.0 C.1) so a
+  /// computer replaces its key when it pairs again. Null without a library.
+  Future<String?> deviceUid() async {
+    final repo = repository();
+    if (repo == null) return null;
+    try {
+      return (await repo.syncHello(''))['device'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// The last round that finished, and how the one running now stands.
   SyncReport? last;
   Object? lastError;

@@ -1493,7 +1493,7 @@ class CompanionSyncManager extends ChangeNotifier {
     }
     final c = _newClient(p.host, p.port, null, await _deviceNameOf());
     try {
-      final token = await c.pair(pin);
+      final token = await c.pair(pin, device: await librarySync?.deviceUid());
       await _savePref('companion_paired_token', token);
       final info = await c.ping(timeout: const Duration(seconds: 3));
       p.paired = true;
