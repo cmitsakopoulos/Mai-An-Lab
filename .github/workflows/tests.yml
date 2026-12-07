@@ -1,0 +1,54 @@
+# The shared core and the Companion, tested on Linux and macOS (5.0 A7).
+# The phone app is not built here: it needs the Android toolchain and is
+# tested on the developer's Mac before each release.
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.package }} on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        package: [mai_an_core, mai_an_mac]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      # ffmpeg for the cover, offload and conversion tests (they skip
+      # without it); the Companion uses the system's SQLite, so Linux needs
+      # libsqlite3.so. Node, for the page's syntax check, is on both runners.
+      - name: Install ffmpeg and SQLite (Linux)
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg libsqlite3-dev
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        working-directory: .
+        run: brew install ffmpeg
+
+      - run: dart pub get
+      - run: dart analyze --fatal-infos
+      - run: dart test --reporter expanded
