@@ -85,7 +85,7 @@ void main() {
     await repo.debugExecute([
       (
         "INSERT INTO devices (uid, name, kind, created) VALUES "
-            "('mac1', 'Studio Mac', 'mac', 1)",
+            "('mac1', 'Studio computer', 'mac', 1)",
         const [],
       ),
       (
@@ -95,7 +95,7 @@ void main() {
         const [],
       ),
       for (final (uid, title) in [
-        ('u-flac', 'On the Mac'),
+        ('u-flac', 'On the computer'),
         ('u-arch', 'Drive'),
       ])
         (
@@ -139,135 +139,144 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  testWidgets('grey songs: listed, filtered, and downloaded from the Mac', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(360 * 3, 760 * 3);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
+  testWidgets(
+    'grey songs: listed, filtered, and downloaded from the computer',
+    (tester) async {
+      tester.view.physicalSize = const Size(360 * 3, 760 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
 
-    final lib = LibraryController(() async => repo);
-    final browse = BrowseController(lib, views: const [LibraryView.tracks]);
-    final spy = _Spy();
-    addTearDown(spy.dispose);
-    final player = ValueNotifier<PlayerController?>(null);
-    await tester.runAsync(lib.load);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: Tokens.theme(),
-        home: LibraryScreen(
-          controller: lib,
-          browse: browse,
-          player: player,
-          sync: spy,
-          haptics: Haptics(const HapticsConfig(enabled: false)),
+      final lib = LibraryController(() async => repo);
+      final browse = BrowseController(lib, views: const [LibraryView.tracks]);
+      final spy = _Spy();
+      addTearDown(spy.dispose);
+      final player = ValueNotifier<PlayerController?>(null);
+      await tester.runAsync(lib.load);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Tokens.theme(),
+          home: LibraryScreen(
+            controller: lib,
+            browse: browse,
+            player: player,
+            sync: spy,
+            haptics: Haptics(const HapticsConfig(enabled: false)),
+          ),
         ),
-      ),
-    );
-    await tester.pump();
-
-    Future<void> settle() async {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
-      await tester.pumpAndSettle();
-    }
+      await tester.pump();
 
-    // Every song of the library, here or not.
-    expect(find.text('Here'), findsOneWidget);
-    expect(find.text('On the Mac'), findsOneWidget);
-    expect(find.text('Drive'), findsOneWidget);
-    expect(find.text('Only Mac'), findsOneWidget);
-    expect(find.text('4 tracks'), findsOneWidget);
-    expect(find.textContaining('On Studio Mac · Music'), findsNWidgets(2));
-    expect(
-      find.textContaining('On Studio Mac · Archive drive (not connected)'),
-      findsOneWidget,
-    );
-    // What a play can use is only what is here.
-    expect(lib.visible.map((t) => t.title), ['Here']);
+      Future<void> settle() async {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pumpAndSettle();
+      }
 
-    // The tick in the Sort menu: off lists only what is here, and it stays
-    // off whatever the sort.
-    Future<void> tick() async {
+      // Every song of the library, here or not.
+      expect(find.text('Here'), findsOneWidget);
+      expect(find.text('On the computer'), findsOneWidget);
+      expect(find.text('Drive'), findsOneWidget);
+      expect(find.text('Only Mac'), findsOneWidget);
+      expect(find.text('4 tracks'), findsOneWidget);
+      expect(
+        find.textContaining('On Studio computer · Music'),
+        findsNWidgets(2),
+      );
+      expect(
+        find.textContaining(
+          'On Studio computer · Archive drive (not connected)',
+        ),
+        findsOneWidget,
+      );
+      // What a play can use is only what is here.
+      expect(lib.visible.map((t) => t.title), ['Here']);
+
+      // The tick in the Sort menu: off lists only what is here, and it stays
+      // off whatever the sort.
+      Future<void> tick() async {
+        await tester.tap(find.byTooltip('Sort'));
+        await settle();
+        await tester.tap(
+          find.widgetWithText(
+            CheckedPopupMenuItem<Object>,
+            'Show tracks not on this phone',
+          ),
+        );
+        await settle();
+      }
+
+      await tick();
+      expect(lib.showAll, isFalse);
+      expect(find.text('Here'), findsOneWidget);
+      expect(find.text('On the computer'), findsNothing);
+      expect(find.text('1 of 4 tracks'), findsOneWidget);
       await tester.tap(find.byTooltip('Sort'));
       await settle();
       await tester.tap(
         find.widgetWithText(
           CheckedPopupMenuItem<Object>,
-          'Show tracks not on this phone',
+          LibrarySort.values.last.label,
         ),
       );
       await settle();
-    }
+      expect(lib.showAll, isFalse);
+      expect(find.text('1 of 4 tracks'), findsOneWidget);
+      await tick();
+      expect(lib.showAll, isTrue);
+      expect(find.text('On the computer'), findsOneWidget);
+      expect(find.text('4 tracks'), findsOneWidget);
 
-    await tick();
-    expect(lib.showAll, isFalse);
-    expect(find.text('Here'), findsOneWidget);
-    expect(find.text('On the Mac'), findsNothing);
-    expect(find.text('1 of 4 tracks'), findsOneWidget);
-    await tester.tap(find.byTooltip('Sort'));
-    await settle();
-    await tester.tap(
-      find.widgetWithText(
-        CheckedPopupMenuItem<Object>,
-        LibrarySort.values.last.label,
-      ),
-    );
-    await settle();
-    expect(lib.showAll, isFalse);
-    expect(find.text('1 of 4 tracks'), findsOneWidget);
-    await tick();
-    expect(lib.showAll, isTrue);
-    expect(find.text('On the Mac'), findsOneWidget);
-    expect(find.text('4 tracks'), findsOneWidget);
+      // A tap on a grey row: where it is, what it costs, Download.
+      await tester.tap(find.text('On the computer'));
+      await settle();
+      expect(find.text('On Studio computer · Music'), findsOneWidget);
+      expect(find.textContaining('FLAC · 29.6 MB'), findsOneWidget);
+      await tester.tap(find.text('Download'));
+      await settle();
+      expect(spy.asked, hasLength(1));
+      expect(spy.asked.single.uids, ['u-flac']);
+      expect(spy.asked.single.bytes, 31000000);
+      expect(spy.asked.single.what, '1 song, 29.6 MB');
+      expect(find.textContaining('Downloading 1 song'), findsOneWidget);
 
-    // A tap on a grey row: where it is, what it costs, Download.
-    await tester.tap(find.text('On the Mac'));
-    await settle();
-    expect(find.text('On Studio Mac · Music'), findsOneWidget);
-    expect(find.textContaining('FLAC · 29.6 MB'), findsOneWidget);
-    await tester.tap(find.text('Download'));
-    await settle();
-    expect(spy.asked, hasLength(1));
-    expect(spy.asked.single.uids, ['u-flac']);
-    expect(spy.asked.single.bytes, 31000000);
-    expect(spy.asked.single.what, '1 song, 29.6 MB');
-    expect(find.textContaining('Downloading 1 song'), findsOneWidget);
+      // A song on a drive that is not connected says why, and can't be asked.
+      await tester.tap(find.text('Drive'));
+      await settle();
+      expect(find.textContaining('not connected'), findsWidgets);
+      expect(find.textContaining('Connect it to the computer'), findsOneWidget);
+      await tester.tap(find.text('Download'), warnIfMissed: false);
+      await settle();
+      expect(spy.asked, hasLength(1));
+      await tester.tapAt(const Offset(10, 20)); // out of the sheet
+      await settle();
 
-    // A song on a drive that is not connected says why, and can't be asked.
-    await tester.tap(find.text('Drive'));
-    await settle();
-    expect(find.textContaining('not connected'), findsWidgets);
-    expect(find.textContaining('Connect it to the Mac'), findsOneWidget);
-    await tester.tap(find.text('Download'), warnIfMissed: false);
-    await settle();
-    expect(spy.asked, hasLength(1));
-    await tester.tapAt(const Offset(10, 20)); // out of the sheet
-    await settle();
+      // Select, then download the ticked ones.
+      await tester.longPress(find.text('On the computer'));
+      await settle();
+      await tester.tap(find.text('Select…'));
+      await settle();
+      expect(find.text('1 selected'), findsOneWidget);
+      await tester.tap(find.text('Drive'));
+      await tester.pump();
+      expect(find.text('2 selected'), findsOneWidget);
+      await tester.tap(find.byTooltip('Download 2 not on this phone'));
+      await settle();
+      expect(spy.asked, hasLength(2));
+      // The drive is offline: only the song the Mac can send is asked for.
+      expect(spy.asked.last.uids, ['u-flac']);
+      expect(
+        find.textContaining('1 can not be downloaded now'),
+        findsOneWidget,
+      );
 
-    // Select, then download the ticked ones.
-    await tester.longPress(find.text('On the Mac'));
-    await settle();
-    await tester.tap(find.text('Select…'));
-    await settle();
-    expect(find.text('1 selected'), findsOneWidget);
-    await tester.tap(find.text('Drive'));
-    await tester.pump();
-    expect(find.text('2 selected'), findsOneWidget);
-    await tester.tap(find.byTooltip('Download 2 not on this phone'));
-    await settle();
-    expect(spy.asked, hasLength(2));
-    // The drive is offline: only the song the Mac can send is asked for.
-    expect(spy.asked.last.uids, ['u-flac']);
-    expect(find.textContaining('1 can not be downloaded now'), findsOneWidget);
-
-    browse.dispose();
-    lib.dispose();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
-  });
+      browse.dispose();
+      lib.dispose();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+    },
+  );
 
   testWidgets('a grey song can be deleted from the library', (tester) async {
     tester.view.physicalSize = const Size(360 * 3, 760 * 3);
@@ -297,7 +306,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tester.tap(find.text('On the Mac'));
+    await tester.tap(find.text('On the computer'));
     await settle();
     await tester.tap(find.text('Delete from library'));
     await settle();
@@ -306,12 +315,12 @@ void main() {
     await tester.tap(find.text('Delete'));
     for (
       var i = 0;
-      i < 20 && find.text('On the Mac').evaluate().isNotEmpty;
+      i < 20 && find.text('On the computer').evaluate().isNotEmpty;
       i++
     ) {
       await settle();
     }
-    expect(find.text('On the Mac'), findsNothing);
+    expect(find.text('On the computer'), findsNothing);
     expect(find.text('Deleted from your library.'), findsOneWidget);
     expect(find.text('3 tracks'), findsOneWidget);
     final left = await tester.runAsync(
@@ -403,10 +412,10 @@ void main() {
     await tester.tap(find.text('One'));
     await settle();
     expect(find.text('Here'), findsOneWidget);
-    expect(find.text('On the Mac'), findsOneWidget);
-    await tester.tap(find.text('On the Mac'));
+    expect(find.text('On the computer'), findsOneWidget);
+    await tester.tap(find.text('On the computer'));
     await settle();
-    expect(find.text('On Studio Mac · Music'), findsOneWidget);
+    expect(find.text('On Studio computer · Music'), findsOneWidget);
     await tester.tapAt(const Offset(10, 20));
     await settle();
 
@@ -458,7 +467,7 @@ void main() {
         for (final (i, title) in [
           'Here',
           'Drive',
-          'On the Mac',
+          'On the computer',
           'Only Mac',
         ].indexed)
           (
@@ -503,7 +512,7 @@ void main() {
     // The song here is the list; the others wait below it, grey.
     expect(find.text('Here'), findsOneWidget);
     expect(find.text('Not on this phone (3)'), findsOneWidget);
-    expect(find.text('On the Mac'), findsOneWidget);
+    expect(find.text('On the computer'), findsOneWidget);
     expect(find.text('Only Mac'), findsOneWidget);
     expect(find.text('Drive'), findsOneWidget);
 
@@ -519,7 +528,7 @@ void main() {
     await tester.ensureVisible(find.text('Only Mac'));
     await tester.tap(find.text('Only Mac'));
     await settle();
-    expect(find.text('On Studio Mac · Music'), findsWidgets);
+    expect(find.text('On Studio computer · Music'), findsWidgets);
     expect(find.text('Download'), findsOneWidget);
 
     browse.dispose();

@@ -390,7 +390,7 @@ Future<void> main() async {
       if (client == null) {
         throw const RpcException(
           RpcException.unavailable,
-          'Phone is not connected to the Mac',
+          'Phone is not connected to the computer',
         );
       }
       return client.downloadRpcBlob(handle);
@@ -508,7 +508,7 @@ Future<void> main() async {
       if (c == null || !sync.isConnected) {
         throw const RpcException(
           RpcException.unavailable,
-          'Phone is not connected to the Mac',
+          'Phone is not connected to the computer',
         );
       }
       await c.postNowArt(key, bytes);

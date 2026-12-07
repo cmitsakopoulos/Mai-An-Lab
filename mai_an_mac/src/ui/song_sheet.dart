@@ -126,14 +126,14 @@ function listening(p) {
     p.first ? 'first ' + day(p.first * 1000) : null,
     p.last ? 'last ' + agoMs(p.last * 1000) : null,
   ].filter(Boolean).join(' · ');
-  const split = (m, names) => Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, n]) => (names ? names[k] || k : k === 'mac' ? 'This Mac' : k) + ' ' + n).join(' · ');
+  const split = (m, names) => Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, n]) => (names ? names[k] || k : k === 'mac' ? 'This computer' : k) + ' ' + n).join(' · ');
   return section('Listening', null, [
     el('p', {class: 'small'}, sum),
     Object.keys(p.byDevice).length ? el('p', {class: 'small mute'}, 'Where: ' + split(p.byDevice)) : null,
     Object.keys(p.bySource).length ? el('p', {class: 'small mute'}, 'Why: ' + split(p.bySource, SOURCES)) : null,
     el('div', {class: 'song-plays'}, ...p.recent.slice(0, 8).map(r => el('div', {class: 'tiny mute row', style: 'gap:8px'},
       el('span', {class: 'num'}, agoMs(r.at * 1000)), el('span', {}, r.event === 'skipped_early' ? 'skipped' : 'listened'),
-      el('span', {}, r.device === 'mac' ? 'This Mac' : r.device || ''), el('span', {}, SOURCES[r.source] || '')))),
+      el('span', {}, r.device === 'mac' ? 'This computer' : r.device || ''), el('span', {}, SOURCES[r.source] || '')))),
   ]);
 }
 

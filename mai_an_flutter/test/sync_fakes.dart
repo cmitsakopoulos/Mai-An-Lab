@@ -73,6 +73,7 @@ class FakeCompanionClient extends CompanionClient {
     return {
       'status': 'ok',
       'name': mac.name,
+      'device': 'macOS',
       'features_version': 5,
       'authorized': authToken == mac.token,
       'lan': ?mac.lan,

@@ -120,8 +120,8 @@ class RemoteLink extends ChangeNotifier {
     await _savePref('companion_p2p_relay', next ?? '');
     debugPrint(
       next == null
-          ? "Remote link: the Mac is on n0's relays"
-          : 'Remote link: the Mac uses the relay at $next',
+          ? "Remote link: the computer is on n0's relays"
+          : 'Remote link: the computer uses the relay at $next',
     );
     if (restart) await stop();
     notifyListeners();
@@ -324,13 +324,13 @@ class RemoteLink extends ChangeNotifier {
     if (s['connected'] == true) return null;
     final err = '${s['last_error'] ?? ''}';
     if (err.contains('not paired')) {
-      return "The Mac doesn't know this phone any more. Connect at home or "
+      return "The computer doesn't know this phone any more. Connect at home or "
           'over the cable, or scan its QR code, to pair again.';
     }
     final c = relayCheck;
     if (c != null && c['ok'] == false) return '${c['error']}';
     if (err.isEmpty) return null;
-    return "The Mac doesn't answer. It may be asleep or offline, or Mai An "
+    return "The computer doesn't answer. It may be asleep or offline, or Mai An "
         "Companion isn't running on it.";
   }
 
@@ -376,7 +376,7 @@ class RemoteLink extends ChangeNotifier {
           'ok': false,
           'url': url,
           'error':
-              "The relay at $url doesn't answer, so the Mac can't be reached "
+              "The relay at $url doesn't answer, so the computer can't be reached "
               'from away. Wi-Fi at home and the cable still work.',
         };
         debugPrint('Remote link: relay check failed: $e');

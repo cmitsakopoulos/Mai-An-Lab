@@ -333,9 +333,9 @@ export function awayInfo(s) {
   const a = s.away, rt = relayTrouble(s), w = waitingFor(s);
   if (!a && !rt && !w.length) return null;
   return [
-    a ? el('div', {class: 'lede'}, el('b', {}, a.title + '.'), a.detail ? ' ' + a.detail : '') : el('div', {class: 'lede'}, 'Open Mai An on the phone with Companion Sync on: it finds this Mac by itself.'),
+    a ? el('div', {class: 'lede'}, el('b', {}, a.title + '.'), a.detail ? ' ' + a.detail : '') : el('div', {class: 'lede'}, 'Open Mai An on the phone with Companion Sync on: it finds this computer by itself.'),
     a ? el('div', {class: 'small mute'}, awaySince(a)) : null,
-    rt ? notice('warn', 'alert', rt.url ? 'The relay at ' + rt.url + ' doesn\'t answer, so the phone can\'t reach this Mac from away. Wi-Fi at home and the cable still work.' : rt.error) : null,
+    rt ? notice('warn', 'alert', rt.url ? 'The relay at ' + rt.url + ' doesn\'t answer, so the phone can\'t reach this computer from away. Wi-Fi at home and the cable still work.' : rt.error) : null,
     w.length ? el('div', {class: 'small', style: 'margin-top:8px'}, el('b', {}, 'Waiting for the phone: '), w.join(' · ')) : null,
   ];
 }
@@ -392,12 +392,12 @@ export function usbStatus(s) {
 }
 
 export const SVCS = [
-  ['phone', 'Phone connection', 'Lets the phone pair, sync, offload and fetch updates.', s => s.services.listening ? ['on', 'Listening on port ' + s.port] : ['', 'Off: the phone can\'t reach this Mac']],
-  ['beacon', 'Discovery', 'Announces this Mac on the network every 2 s so the phone finds it.', s => !s.services.phone ? ['', 'Needs the phone connection'] : s.services.beacon_live ? ['on', 'Announcing'] : ['', 'Off: a phone that paired before still connects']],
-  ['usb', 'USB cable', 'Connects a phone plugged into this Mac: no Wi-Fi, no pairing, no USB debugging (Android accessory mode, as wired Android Auto).', usbStatus],
+  ['phone', 'Phone connection', 'Lets the phone pair, sync, offload and fetch updates.', s => s.services.listening ? ['on', 'Listening on port ' + s.port] : ['', 'Off: the phone can\'t reach this computer']],
+  ['beacon', 'Discovery', 'Announces this computer on the network every 2 s so the phone finds it.', s => !s.services.phone ? ['', 'Needs the phone connection'] : s.services.beacon_live ? ['on', 'Announcing'] : ['', 'Off: a phone that paired before still connects']],
+  ['usb', 'USB cable', 'Connects a phone plugged into this computer: no Wi-Fi, no pairing, no USB debugging (Android accessory mode, as wired Android Auto).', usbStatus],
   ['offload', 'Analysis for the phone', 'Analyses tracks the phone offloads (ffmpeg).', s => s.services.offload ? (s.offload.active ? ['busy', 'Analysing now'] : ['on', 'Ready']) : ['', 'Off: the phone analyses on its own']],
   ['gentle', 'Low-power analysis', 'One track at a time instead of one per core: slower, cooler, quieter.', s => [s.services.gentle ? 'on' : '', 'Uses ' + s.services.workers + (s.services.workers === 1 ? ' core' : ' cores')]],
-  ['awake', 'Keep the Mac awake during jobs', 'Stops sleep while tracks are analysed or sent.', s => s.services.awake_now ? ['busy', 'Holding the Mac awake now'] : [s.services.awake ? 'on' : '', s.services.awake ? 'Only while a job runs' : 'Off: the Mac may sleep mid-job']],
+  ['awake', 'Keep the computer awake during jobs', 'Stops sleep while tracks are analysed or sent.', s => s.services.awake_now ? ['busy', 'Holding the computer awake now'] : [s.services.awake ? 'on' : '', s.services.awake ? 'Only while a job runs' : 'Off: the computer may sleep mid-job']],
   ['watch', 'Watch for new builds', 'Checks the build folders every 4 s and offers each new APK.', s => !s.update.watch_dir ? ['', 'No folder chosen'] : [s.services.watch ? 'on' : '', s.services.watch ? 'Watching' : 'Off']],
   ['stop_gradle', 'Stop Gradle after builds', 'Frees 1–2 GB of memory after each build; the next one starts a little slower.', s => [s.services.stop_gradle ? 'on' : '', s.services.stop_gradle ? 'Stops after each build' : 'Gradle stays running']],
 ];

@@ -470,7 +470,7 @@ function renderConflicts(box, conflicts, errors, onReload, bannerText) {
   }
   for (const c of conflicts) {
     const fieldLines = (c.fields || []).map(f =>
-      el('div', {class: 'tiny'}, el('b', {}, f.field + ': '), 'Mac saw “' + (f.expected ?? '') + '”, phone now has “' + (f.actual ?? '') + '”'));
+      el('div', {class: 'tiny'}, el('b', {}, f.field + ': '), 'The computer saw “' + (f.expected ?? '') + '”, phone now has “' + (f.actual ?? '') + '”'));
     kids.push(notice('warn', 'alert', el('div', {},
       el('b', {}, c.title || c.path),
       el('div', {class: 'tiny mute'}, c.reason || 'Conflict — not overwritten'),

@@ -201,10 +201,10 @@ void main() {
     make(tester);
     await pumpHub(tester);
     expect(
-      find.text('Off · turn on Companion Sync to reach your Mac'),
+      find.text('Off · turn on Companion Sync to reach your computer'),
       findsOneWidget,
     );
-    expect(find.text('Find Mac'), findsOneWidget);
+    expect(find.text('Find computer'), findsOneWidget);
     expect(find.text('Unpair Device'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('sync-switch')));
@@ -212,8 +212,8 @@ void main() {
     await tester.pump();
     expect(m.enabled, isTrue);
     expect(host.prefs['companion_sync_enabled'], isTrue);
-    expect(find.text('Looking for your Mac…'), findsOneWidget);
-    expect(snacks, contains('Searching for Mac Companion…'));
+    expect(find.text('Looking for your computer…'), findsOneWidget);
+    expect(snacks, contains('Searching for Mai An Companion…'));
     expect(listenerLog, ['start']);
 
     await tester.tap(find.byKey(const ValueKey('sync-switch')));
@@ -221,7 +221,7 @@ void main() {
     expect(m.enabled, isFalse);
     expect(host.prefs['companion_sync_enabled'], isFalse);
     expect(
-      find.text('Off · turn on Companion Sync to reach your Mac'),
+      find.text('Off · turn on Companion Sync to reach your computer'),
       findsOneWidget,
     );
     expect(snacks.last, 'Companion Sync disconnected');
@@ -238,10 +238,13 @@ void main() {
     await pumpHub(tester);
     await connect(tester);
 
-    expect(find.text('Connected · Test Mac (192.168.1.7)'), findsOneWidget);
+    expect(find.text('Connected · Test Mac, macOS (192.168.1.7)'), findsOneWidget);
     expect(find.text('Test Connection'), findsOneWidget);
     expect(find.text('Unpair Device'), findsOneWidget);
-    expect(find.text('2 tracks ready to download from Mac.'), findsOneWidget);
+    expect(
+      find.text('2 tracks ready to download from the computer.'),
+      findsOneWidget,
+    );
 
     // Ask first: the transfer dialog, once for this set.
     expect(find.text('Transfers from Test Mac'), findsOneWidget);
@@ -256,13 +259,16 @@ void main() {
     expect(find.text('Transfers from Test Mac'), findsNothing);
     expect(m.transferPromptOpen, isFalse);
 
-    await tester.tap(find.text('Download (2) from Mac'));
+    await tester.tap(find.text('Download (2) from the computer'));
     await tester.pumpAndSettle();
     expect([for (final i in queue.items) i['id']], ['1', '2']);
     expect(snacks.last, 'Queued 2 tracks in Download Dock');
     // The queue change re-polls (as in Flet): in flight, so none left.
-    expect(find.text('No transfers waiting from Mac.'), findsOneWidget);
-    expect(find.text('Download from Mac'), findsOneWidget);
+    expect(
+      find.text('No transfers waiting from the computer.'),
+      findsOneWidget,
+    );
+    expect(find.text('Download from the computer'), findsOneWidget);
   });
 
   testWidgets('the dialog\'s Download hands the set to the queue', (
@@ -291,7 +297,10 @@ void main() {
     expect(find.text('Transfers from Test Mac'), findsNothing);
     expect([for (final i in queue.items) i['id']], ['1']);
     expect(snacks, contains('Receiving 1 track from Test Mac'));
-    expect(find.text('No transfers waiting from Mac.'), findsOneWidget);
+    expect(
+      find.text('No transfers waiting from the computer.'),
+      findsOneWidget,
+    );
 
     await tester.tap(find.byKey(const ValueKey('ask-switch')));
     await tester.pumpAndSettle();
@@ -306,7 +315,7 @@ void main() {
     expect(
       find.text(
         'Found Test Mac (192.168.1.7). Enter the 4-digit PIN shown in '
-        'Settings → Companion & Sync on your Mac.',
+        'Settings → Companion & Sync on your computer.',
       ),
       findsOneWidget,
     );
@@ -325,7 +334,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'Incorrect PIN. Check the code on your Mac (it changes after 5 '
+        'Incorrect PIN. Check the code on your computer (it changes after 5 '
         'wrong tries).',
       ),
       findsOneWidget,
@@ -339,10 +348,10 @@ void main() {
     expect(m.pinPromptOpen, isFalse);
     expect(host.prefs['companion_paired_token'], 'tok');
     expect(snacks, contains('Connected to Test Mac'));
-    expect(find.text('Connected · Test Mac (192.168.1.7)'), findsOneWidget);
+    expect(find.text('Connected · Test Mac, macOS (192.168.1.7)'), findsOneWidget);
   });
 
-  testWidgets('Not now snoozes that Mac; stop closes an open prompt', (
+  testWidgets('Not now snoozes that computer; stop closes an open prompt', (
     tester,
   ) async {
     make(tester);
@@ -363,19 +372,19 @@ void main() {
     expect(m.pinPromptOpen, isFalse);
   });
 
-  testWidgets('Find Mac: nothing answers, the diagnosis and Manual IP', (
+  testWidgets('Find computer: nothing answers, the diagnosis and Manual IP', (
     tester,
   ) async {
     make(tester);
     mac.up = false;
     await pumpHub(tester);
     expect(find.byKey(const ValueKey('manual-ip')), findsNothing);
-    await tester.tap(find.text('Find Mac'));
+    await tester.tap(find.text('Find computer'));
     await tester.pump();
     expect(find.text('Searching…'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
     await tester.pump();
-    expect(find.textContaining('No Mac answered.'), findsOneWidget);
+    expect(find.textContaining('No computer answered.'), findsOneWidget);
     expect(find.byKey(const ValueKey('manual-ip')), findsOneWidget);
     expect(find.text('Hide Manual IP'), findsOneWidget);
 
@@ -396,7 +405,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'Found Test Mac (192.168.1.7). Enter the PIN shown on the Mac.',
+        'Found Test Mac (192.168.1.7). Enter the PIN shown on the computer.',
         findRichText: true,
       ),
       findsOneWidget,
@@ -404,12 +413,12 @@ void main() {
     await drain(tester);
   });
 
-  group('Send to Mac', () {
+  group('Send to computer', () {
     testWidgets('not paired: says what to do', (tester) async {
       make(tester);
       await pumpHub(tester);
       expect(await sendTracks(m, [_track]), 0);
-      expect(snacks.last, startsWith('RED Not paired with a Mac yet.'));
+      expect(snacks.last, startsWith('RED Not paired with a computer yet.'));
     });
 
     testWidgets('paired but unreachable: wakes the link, then explains', (
@@ -428,7 +437,7 @@ void main() {
       await drain(tester);
     });
 
-    testWidgets('from the track menu, named for the Mac', (tester) async {
+    testWidgets('from the track menu, named for the computer', (tester) async {
       make(tester, enabled: true);
       pair();
       await pumpHub(tester);
@@ -561,7 +570,7 @@ void main() {
       await pumpHub(tester, bundles: _Bundles(dir.path));
       expect(find.text('LIBRARY STATE BACKUP'), findsOneWidget);
       final row = tester.widget<SettingsTile>(
-        find.widgetWithText(SettingsTile, 'Send Backup to Mac'),
+        find.widgetWithText(SettingsTile, 'Send Backup to computer'),
       );
       expect(row.onTap, isNull);
     });
@@ -572,44 +581,47 @@ void main() {
       expect(find.text('LIBRARY STATE BACKUP'), findsNothing);
     });
 
-    testWidgets('connected: the bundle goes to the Mac and is deleted here, '
-        'the sync notification says where it went', (tester) async {
-      make(tester, enabled: true);
-      pair();
-      final bundles = _Bundles(dir.path);
-      final bridge = NotificationBridge.instance as RecordingBridge;
-      await pumpHub(tester, bundles: bundles);
-      await connect(tester);
-      await tester.scrollUntilVisible(
-        find.text('Send Backup to Mac'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      // The connection's snackbar leaves first (it covers the card).
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Send Backup to Mac'));
-      await tester.pumpAndSettle();
-      expect(mac.uploads, bundles.exported);
-      expect(File(bundles.exported.single).existsSync(), isFalse);
-      expect(
-        find.text('Backup saved on Mac: mai_an_lab_state_0.zip'),
-        findsOneWidget,
-      );
-      final sync = [
-        for (final c in bridge.calls)
-          if (c['job'] == 'sync') '${c['done']} ${c['content']}',
-      ];
-      expect(sync, [
-        'false Creating snapshot bundle…',
-        'false Transmitting bundle to Mac…',
-        'true Backup saved on Mac: mai_an_lab_state_0.zip',
-      ]);
-      expect(bridge.calls.map((c) => c['title']).toSet(), {
-        'State Backup Upload',
-      });
-      await drain(tester);
-    });
+    testWidgets(
+      'connected: the bundle goes to the computer and is deleted here, '
+      'the sync notification says where it went',
+      (tester) async {
+        make(tester, enabled: true);
+        pair();
+        final bundles = _Bundles(dir.path);
+        final bridge = NotificationBridge.instance as RecordingBridge;
+        await pumpHub(tester, bundles: bundles);
+        await connect(tester);
+        await tester.scrollUntilVisible(
+          find.text('Send Backup to computer'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        // The connection's snackbar leaves first (it covers the card).
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Send Backup to computer'));
+        await tester.pumpAndSettle();
+        expect(mac.uploads, bundles.exported);
+        expect(File(bundles.exported.single).existsSync(), isFalse);
+        expect(
+          find.text('Backup saved on the computer: mai_an_lab_state_0.zip'),
+          findsOneWidget,
+        );
+        final sync = [
+          for (final c in bridge.calls)
+            if (c['job'] == 'sync') '${c['done']} ${c['content']}',
+        ];
+        expect(sync, [
+          'false Creating snapshot bundle…',
+          'false Transmitting bundle to the computer…',
+          'true Backup saved on the computer: mai_an_lab_state_0.zip',
+        ]);
+        expect(bridge.calls.map((c) => c['title']).toSet(), {
+          'State Backup Upload',
+        });
+        await drain(tester);
+      },
+    );
 
     testWidgets('a failed upload says why and keeps the bundle', (
       tester,
@@ -621,14 +633,14 @@ void main() {
       await pumpHub(tester, bundles: bundles);
       await connect(tester);
       await tester.scrollUntilVisible(
-        find.text('Send Backup to Mac'),
+        find.text('Send Backup to computer'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       // The connection's snackbar leaves first (it covers the card).
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Send Backup to Mac'));
+      await tester.tap(find.text('Send Backup to computer'));
       await tester.pumpAndSettle();
       expect(find.text('Backup failed: ${mac.uploadError}'), findsOneWidget);
       expect(File(bundles.exported.single).existsSync(), isTrue);
@@ -645,7 +657,7 @@ void main() {
 
     Future<void> showCard(WidgetTester tester) async {
       await tester.scrollUntilVisible(
-        find.text('Offload to Mac'),
+        find.text('Offload to computer'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
@@ -687,7 +699,7 @@ void main() {
       expect(find.text('3 tracks require acoustic analysis.'), findsOneWidget);
       expect(offloadButton(tester).onTap, isNotNull);
 
-      await tester.tap(find.text('Offload to Mac'));
+      await tester.tap(find.text('Offload to computer'));
       await tester.pump();
       expect(find.text('Initiating offload...'), findsOneWidget);
       expect(find.text('Cancel'), findsOneWidget);
@@ -717,7 +729,7 @@ void main() {
       // About one update a second (the notifier's own clock): the first
       // track lands right after the stage line, the last always shows.
       expect(syncNotes(), [
-        'false Sending 3 tracks to Mac…',
+        'false Sending 3 tracks to the computer…',
         'false 3/3 tracks (1.2 t/s) · 3.flac',
         'false Rebuilding similarity graph…',
         'true Offload complete: 3 tracks analysed.',
@@ -743,7 +755,7 @@ void main() {
       await pumpHub(tester, library: lib);
       await connect(tester);
       await showCard(tester);
-      await tester.tap(find.text('Offload to Mac'));
+      await tester.tap(find.text('Offload to computer'));
       await tester.pump(const Duration(milliseconds: 1500));
       await tester.tap(find.text('Cancel'));
       await tester.pump();
@@ -758,7 +770,9 @@ void main() {
       await drain(tester);
     });
 
-    testWidgets('the Mac refuses the token: unpaired, said so', (tester) async {
+    testWidgets('the computer refuses the token: unpaired, said so', (
+      tester,
+    ) async {
       make(tester, enabled: true);
       pair();
       mac.offloadError = const CompanionAuthError('Offload: not paired');
@@ -766,10 +780,10 @@ void main() {
       await pumpHub(tester, library: lib);
       await connect(tester);
       await showCard(tester);
-      await tester.tap(find.text('Offload to Mac'));
+      await tester.tap(find.text('Offload to computer'));
       await tester.pumpAndSettle();
       const text =
-          'DSP offload stopped: the Mac no longer accepts this phone. '
+          'DSP offload stopped: the computer no longer accepts this phone. '
           'Pair again.';
       expect(find.text(text), findsOneWidget);
       expect(host.pref('companion_paired_token'), isEmpty);
@@ -783,17 +797,17 @@ void main() {
       make(tester, enabled: true);
       pair();
       mac
-        ..offloadError = const SocketException('Lost connection to Mac')
+        ..offloadError = const SocketException('Lost connection to computer')
         ..offloadErrorAt = 1;
       final lib = _OffloadLib(['/m/1.flac', '/m/2.flac']);
       await pumpHub(tester, library: lib);
       await connect(tester);
       await showCard(tester);
-      await tester.tap(find.text('Offload to Mac'));
+      await tester.tap(find.text('Offload to computer'));
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       const text =
-          'DSP offload stopped: lost connection to the Mac. Progress so far '
+          'DSP offload stopped: lost connection to the computer. Progress so far '
           'was saved.';
       expect(find.text(text), findsOneWidget);
       expect(lib.stored, [

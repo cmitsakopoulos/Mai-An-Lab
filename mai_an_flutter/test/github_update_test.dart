@@ -229,7 +229,7 @@ void main() {
     expect(prompts, isEmpty);
   });
 
-  test("the Mac's build wins unless GitHub's is newer", () async {
+  test("the computer's build wins unless GitHub's is newer", () async {
     final c = CompanionClient('127.0.0.1', port: 1, authToken: 't');
     final mac = {
       'package': pkg,
@@ -264,20 +264,20 @@ void main() {
     };
     await app.handleOffer(c, mac);
     expect(appUpdateTitle(app), 'Mai An 0.4.0 is ready');
-    expect(updateSourceText(app), 'From your Mac · 2 kB');
+    expect(updateSourceText(app), 'From your computer · 2 kB');
     expect(app.otherOffer, isNull, reason: 'GitHub not checked yet');
 
     await checker.check(); // GitHub has 0.4.0 too
     expect(app.fromGithub, isFalse);
     expect(app.otherOffer?['source'], 'github');
-    expect(updateSourceText(app), 'From your Mac · 2 kB · also on GitHub');
+    expect(updateSourceText(app), 'From your computer · 2 kB · also on GitHub');
     expect(prompts, [app], reason: 'one prompt for one release');
 
     await app.useOther();
     expect(app.fromGithub, isTrue);
     expect(app.state, AppUpdateState.available);
     expect(updateSourceText(app), startsWith('From GitHub · '));
-    expect(updateSourceText(app), endsWith(' · also on your Mac'));
+    expect(updateSourceText(app), endsWith(' · also on your computer'));
     expect(appUpdateNotificationText(app), startsWith('From GitHub ('));
     expect(prompts, [app], reason: 'switching source is no new update');
 
@@ -295,7 +295,7 @@ void main() {
     expect(app.otherOffer, isNull);
   });
 
-  test("a rebuild of what we run comes only from the Mac", () async {
+  test("a rebuild of what we run comes only from the computer", () async {
     final c = CompanionClient('127.0.0.1', port: 1, authToken: 't');
     latestTag = 'v0.3.0';
     await checker.check();
@@ -438,7 +438,7 @@ void main() {
     expect(platform.installs.last.$2, isNull);
   });
 
-  test('an engine installed after the release (a newer, Mac-built one) '
+  test('an engine installed after the release (a newer, computer-built one) '
       'is left alone', () async {
     final eFile = File('${tmp.path}/engine.apk')..writeAsBytesSync([1, 2, 3]);
     platform.engine = build(

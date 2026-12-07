@@ -79,7 +79,7 @@ Track greyTrackFromRow(Row r) {
   } else {
     final who = device != null && device.isNotEmpty
         ? device
-        : (kind == 'phone' ? 'another phone' : 'Mac');
+        : (kind == 'phone' ? 'another phone' : 'a computer');
     place = 'On $who · $loc${online ? '' : ' (not connected)'}';
   }
   return Track(

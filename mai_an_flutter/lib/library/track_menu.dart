@@ -101,8 +101,8 @@ Future<void> showTrackMenu(
                 ),
               if (send != null)
                 item(
-                  Icons.laptop_mac_rounded,
-                  sendLabel ?? 'Send to Mac',
+                  Icons.computer_rounded,
+                  sendLabel ?? 'Send to computer',
                   send,
                   iconColor: context.success,
                 ),

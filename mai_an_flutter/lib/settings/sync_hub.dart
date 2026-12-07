@@ -130,7 +130,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     final sent = await reporter.report(text);
     if (!mounted) return;
     _snack(
-      sent ? 'Sent to your Mac' : 'Saved: it goes to your Mac when it connects',
+      sent
+          ? 'Sent to your computer'
+          : 'Saved: it goes to your computer when it connects',
       icon: sent ? SyncIcon.check : SyncIcon.upload,
     );
   }
@@ -141,11 +143,13 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   }
 
   String get _transfersText {
-    if (!m.isConnected) return 'Connect to Mac to check pending transfers.';
+    if (!m.isConnected) {
+      return 'Connect to the computer to check pending transfers.';
+    }
     final n = m.pendingFromMac;
     return n == 0
-        ? 'No transfers waiting from Mac.'
-        : '$n track${n != 1 ? 's' : ''} ready to download from Mac.';
+        ? 'No transfers waiting from the computer.'
+        : '$n track${n != 1 ? 's' : ''} ready to download from the computer.';
   }
 
   Future<void> _downloadTransfers() async {
@@ -153,7 +157,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     final transfers = await m.checkPendingTransfers();
     if (!mounted) return;
     if (transfers.isEmpty) {
-      _snack('No pending transfers found on Mac.');
+      _snack('No pending transfers found on the computer.');
       return;
     }
     // Over a relay or mobile data: the dialog says what they'd move.
@@ -201,7 +205,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     if (m.client == null || !m.isConnected) {
       showSnackOn(
         messenger,
-        'Connect and pair with your Mac first',
+        'Connect and pair with your computer first',
         color: context.warning,
       );
       return;
@@ -282,7 +286,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       );
       showSnackOn(
         messenger,
-        'Backup saved on Mac: $saved',
+        'Backup saved on the computer: $saved',
         icon: Icons.check_circle,
       );
     } on BackupRefused catch (e) {
@@ -324,7 +328,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   Future<void> _scanQr(P2pLib lib) async {
     final code = await QrScanPage.open(context, lib);
     if (code == null || !mounted) return;
-    final mac = code.name ?? 'your Mac';
+    final mac = code.name ?? 'your computer';
     setState(() => _finding = true);
     _showDiagnosis('Pairing with $mac over the internet…');
     final err = await m.pairByCode(code);
@@ -342,7 +346,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   Future<void> _toggle(bool on) async {
     if (on) {
       await m.start();
-      _snack('Searching for Mac Companion…', icon: SyncIcon.radar);
+      _snack('Searching for Mai An Companion…', icon: SyncIcon.radar);
     } else {
       await m.stop();
       _snack('Companion Sync disconnected', icon: SyncIcon.stop);
@@ -380,24 +384,25 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     final connected = m.isConnected;
 
     Color dot = Tokens.dim;
-    var status = 'Off · turn on Companion Sync to reach your Mac';
+    var status = 'Off · turn on Companion Sync to reach your computer';
     var linked = false;
     if (enabled && asleep) {
-      status = 'Paused after 15 min idle · tap Find Mac to resume';
+      status = 'Paused after 15 min idle · tap Find computer to resume';
     } else if (!enabled) {
       // Off
     } else if (connected) {
       linked = true;
       dot = context.success;
       final s = m.discoveredServer;
-      final name = '${s?['name'] ?? 'Mac Companion'}';
+      final name = '${s?['name'] ?? 'Mai An Companion'}';
       final ip = '${s?['ip'] ?? ''}';
       final via = m.viaRemote()
           ? 'remote, ${m.remote?.pathLabel ?? 'connecting'}'
           : (ip == '127.0.0.1' || ip == '::1')
           ? 'USB'
           : ip;
-      status = 'Connected · $name ($via)';
+      final os = m.computerOs;
+      status = 'Connected · $name${os == null ? '' : ', $os'} ($via)';
       if (m.linkProblem case final p?) {
         dot = context.warning;
         status = 'Paired with $name, not syncing: $p';
@@ -405,7 +410,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       final macFv = s?['features_version'];
       if (macFv != null && macFv != 0 && macFv != kFeaturesVersion) {
         status +=
-            ' · Mac app is on analysis v$macFv, this phone '
+            ' · Companion is on analysis v$macFv, this phone '
             'v$kFeaturesVersion: update both';
       }
     } else if (m.isSearching) {
@@ -416,15 +421,17 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       final err = m.lastError;
       final now =
           m.searchDetail ??
-          (m.trying != null ? 'Trying ${m.trying}…' : 'Looking for your Mac…');
+          (m.trying != null
+              ? 'Trying ${m.trying}…'
+              : 'Looking for your computer…');
       status = err.isNotEmpty ? '$err · $now' : now;
     } else {
-      status = 'Not connected · looks for your Mac when Mai An is open';
+      status = 'Not connected · looks for your computer when Mai An is open';
     }
 
     final findLabel = _finding
         ? 'Searching…'
-        : (connected ? 'Test Connection' : 'Find Mac');
+        : (connected ? 'Test Connection' : 'Find computer');
     final spinner = SizedBox(
       width: 18,
       height: 18,
@@ -434,7 +441,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     final connection = SettingsSection(
       header: 'Connection',
       info:
-          'Automatically discovers your Mac Companion over Wi-Fi, hotspot, '
+          'Automatically discovers your Mai An Companion over Wi-Fi, hotspot, '
           'or USB to sync tracks and offload acoustic analysis. Pauses after '
           '15 minutes without use to save battery.',
       children: [
@@ -473,7 +480,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           SettingsTile(
             leading: const SettingsIcon(Icons.qr_code_scanner_rounded),
             title: 'Scan QR code',
-            subtitle: "Pair with the code on your Mac's page, from anywhere",
+            subtitle:
+                "Pair with the code on your computer's page, from anywhere",
             titleColor: accent,
             onTap: _finding ? null : () => _scanQr(lib),
           ),
@@ -509,7 +517,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           SettingsCustomTile(
             child: ModernTextField(
               fieldKey: const ValueKey('manual-ip'),
-              label: 'Manual Mac IP',
+              label: "Computer's IP address",
               controller: _ip,
               hint: 'e.g. 192.168.1.50 or 192.168.1.50:8946',
             ),
@@ -533,10 +541,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     );
 
     final transfers = SettingsSection(
-      header: 'Transfers from Mac',
+      header: 'Transfers from the computer',
       info:
           'To send the other way, long-press a track or album and choose '
-          'Send to your Mac.',
+          'Send to your computer.',
       children: [
         SettingsTile.action(
           leading: SettingsIcon(
@@ -544,8 +552,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             color: context.success,
           ),
           title: m.pendingFromMac > 0
-              ? 'Download (${m.pendingFromMac}) from Mac'
-              : 'Download from Mac',
+              ? 'Download (${m.pendingFromMac}) from the computer'
+              : 'Download from the computer',
           subtitle: m.heldForHome > 0
               ? '${m.heldForHome} track${m.heldForHome != 1 ? 's' : ''} '
                     'waiting for your home network or USB.'
@@ -559,7 +567,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           child: SettingsTile.toggle(
             switchKey: const ValueKey('ask-switch'),
             title: 'Ask before downloading',
-            subtitle: 'Off: tracks sent from the Mac download on their own',
+            subtitle:
+                'Off: tracks sent from the computer download on their own',
             value: m.askBeforeDownload,
             onChanged: (v) => unawaited(m.setAskBeforeDownload(v)),
           ),
@@ -572,11 +581,11 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             info:
                 'Away from home the remote link may run through a relay '
                 '(slower) or over mobile data. Tracks, app updates, Send to '
-                'Mac and analysis on the Mac move a lot of data.\n\n'
+                'the computer and analysis on the computer move a lot of data.\n\n'
                 'Ask each time: they say how much and wait for your OK. '
-                'Tracks the Mac sends are offered instead of downloaded.\n\n'
+                'Tracks the computer sends are offered instead of downloaded.\n\n'
                 'Always: they go ahead.\n\n'
-                'Only on home network or USB: tracks the Mac sends and '
+                'Only on home network or USB: tracks the computer sends and '
                 'automatic analysis wait until the phone is home. What you '
                 'start yourself still asks.\n\n'
                 'At home, over USB, or on a direct path over Wi-Fi, nothing '
@@ -597,12 +606,12 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         header: 'DSP Acoustic Offload',
         info:
             'Offload acoustic feature extraction (BPM, timbre, key) to your '
-            'Mac for high-speed batch processing.',
+            'computer for high-speed batch processing.',
         children: [
           SettingsTile.action(
             key: const ValueKey('offload'),
             leading: SettingsIcon(Icons.bolt_rounded, color: context.warning),
-            title: 'Offload to Mac',
+            title: 'Offload to computer',
             subtitle: _dspText,
             // Never while one runs (a second would race it), nor once the
             // count says every track is analysed.
@@ -615,9 +624,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
               id: 'companion.auto_offload',
               child: SettingsTile.toggle(
                 switchKey: const ValueKey('auto-offload-switch'),
-                title: 'Analyse on the Mac automatically',
+                title: 'Analyse on the computer automatically',
                 subtitle:
-                    'While charging, with Mai An open or playing and the Mac '
+                    'While charging, with Mai An open or playing and the computer '
                     'connected',
                 value: o.autoEnabled,
                 onChanged: (v) => unawaited(o.setAuto(v)),
@@ -658,11 +667,11 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         header: 'Library State Backup',
         info:
             'Back up your library database, playback history, and similarity '
-            'graph to your Mac.',
+            'graph to your computer.',
         children: [
           SettingsTile.action(
             leading: const SettingsIcon(Icons.cloud_upload_rounded),
-            title: 'Send Backup to Mac',
+            title: 'Send Backup to computer',
             onTap: linked ? uploadBundle : null,
           ),
         ],
@@ -692,7 +701,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                 child: SettingsSection(
                   header: 'App Updates',
                   info:
-                      'Builds you make on your Mac (flutter build apk, or an '
+                      'Builds you make on your computer (flutter build apk, or an '
                       'APK dropped on the Companion page) install from here, '
                       'and so do releases from GitHub. Each update says '
                       'where it comes from.',
@@ -756,7 +765,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                 header: 'Support',
                 footer:
                     'Describe what went wrong; the app\'s recent log goes '
-                    'with it to the Companion page on your Mac. Errors the '
+                    'with it to the Companion page on your computer. Errors the '
                     'app catches are sent there on their own.',
                 children: [
                   SettingsAnchor(
@@ -798,7 +807,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       ?m.remoteTrouble,
       if (m.lastConnectedAt case final t?) 'Last connected ${_when(t)}',
       if (m.reporter?.pending.length case final n? when n > 0)
-        'Waiting for the Mac: $n problem ${n == 1 ? 'report' : 'reports'}',
+        'Waiting for the computer: $n problem ${n == 1 ? 'report' : 'reports'}',
     ];
     if (lines.isEmpty) return null;
     return SettingsCustomTile(
@@ -827,7 +836,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     final String sub;
     if (!can) {
       sub =
-          'Pair by QR code first: the Mac reaches this phone over the '
+          'Pair by QR code first: the computer reaches this phone over the '
           'remote link';
     } else if (r.on) {
       sub = until == null
@@ -836,14 +845,14 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     } else {
       sub =
           r.offReasonText ??
-          'Your Mac reaches this phone only while Mai An is open or playing';
+          'Your computer reaches this phone only while Mai An is open or playing';
     }
     return SettingsAnchor(
       id: 'companion.reachable',
       child: SettingsSection(
         header: 'Stay reachable',
         info:
-            'While on, your Mac can reach this phone from anywhere with Mai An '
+            'While on, your computer can reach this phone from anywhere with Mai An '
             'closed: playlist edits, tracks and updates arrive at once. A '
             'notification shows while it runs.\n\n'
             'The quickest switch is the "Mai An Remote" tile in Quick '
@@ -913,8 +922,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       context,
       title: 'Unpair this phone?',
       message:
-          'The Mac forgets this phone. Pairing again needs the PIN shown on '
-          'the Mac.',
+          'The computer forgets this phone. Pairing again needs the PIN shown on '
+          'the computer.',
       confirmLabel: 'Unpair',
     );
     if (ok && mounted) unawaited(m.unpair());

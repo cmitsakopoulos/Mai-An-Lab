@@ -458,7 +458,7 @@ class P2pHost {
           'url': null,
           'at': t.millisecondsSinceEpoch,
           'error':
-              "This Mac isn't connected to any of n0's relays. Is it "
+              "This computer isn't connected to any of n0's relays. Is it "
               'online?',
         };
       }

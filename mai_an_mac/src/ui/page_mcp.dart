@@ -51,7 +51,7 @@ async function toggle(e) {
   if (on) {
     const ok = await confirmPrompt({
       title: 'Let other apps use your library?',
-      message: 'Apps on this Mac that you connect (Claude Desktop, Claude Code, any MCP client) can search your songs, read their files, plays and history, and fix their details. A song this Mac holds is changed one at a time and can be undone; anything else waits for you in Library → To review. Nothing reaches the internet through this.',
+      message: 'Apps on this computer that you connect (Claude Desktop, Claude Code, any MCP client) can search your songs, read their files, plays and history, and fix their details. A song this computer holds is changed one at a time and can be undone; anything else waits for you in Library → To review. Nothing reaches the internet through this.',
       confirm: 'Turn on',
     });
     if (!ok) { e.target.checked = false; return; }

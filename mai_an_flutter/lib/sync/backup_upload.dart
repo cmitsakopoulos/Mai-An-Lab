@@ -38,7 +38,7 @@ class BackupUpload {
       throw const BackupRefused('A backup is already running', busy: true);
     }
     if (client == null || !manager.isConnected) {
-      throw const BackupRefused('Connect to Mac first');
+      throw const BackupRefused('Connect to the computer first');
     }
     running = true;
     final notifier = ProgressNotifier('sync', 'State Backup Upload')
@@ -49,13 +49,13 @@ class BackupUpload {
       return await manager.activity(() async {
         try {
           final path = await bundles.export();
-          notifier.stage('Transmitting bundle to Mac…');
-          stage?.call('Transmitting bundle to Mac...');
+          notifier.stage('Transmitting bundle to the computer…');
+          stage?.call('Transmitting bundle to the computer...');
           final res = await client.uploadStateBundle(path);
           final saved = '${res['saved_path'] ?? 'mai_an_lab_state.zip'}'
               .split('/')
               .last;
-          summary = 'Backup saved on Mac: $saved';
+          summary = 'Backup saved on the computer: $saved';
           try {
             File(path).deleteSync();
           } on FileSystemException {

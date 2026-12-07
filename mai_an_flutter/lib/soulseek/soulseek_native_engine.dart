@@ -91,7 +91,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
       await _unbind();
       throw SoulseekEngineException(
         'The Soulseek engine speaks version $v; this Mai-An needs '
-        '$apiVersion. Update both from your Mac.',
+        '$apiVersion. Update both from your computer.',
       );
     }
     try {

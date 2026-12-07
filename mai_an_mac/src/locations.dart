@@ -169,7 +169,7 @@ class MacLocations {
     final l = _location(id);
     final root = l['root'] as String?;
     if (l['kind'] == 'phone' || root == null) {
-      throw ArgumentError('Pick a folder of this Mac');
+      throw ArgumentError('Pick a folder of this computer');
     }
     return root;
   }

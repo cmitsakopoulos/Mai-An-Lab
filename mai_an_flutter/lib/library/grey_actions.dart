@@ -36,10 +36,10 @@ String? cannotGet(Track t) {
     return 'No device has a file of this song, so there is nothing to download.';
   }
   if (place.endsWith('(not connected)')) {
-    return 'It is on a drive that is not connected. Connect it to the Mac, '
+    return 'It is on a drive that is not connected. Connect it to the computer, '
         'then download it.';
   }
-  return 'Only another phone has it, and a Mac can only send what it holds.';
+  return 'Only another phone has it, and a computer can only send what it holds.';
 }
 
 /// Ask the Mac for [songs] (grey rows). Those no Mac can send are left out
@@ -63,12 +63,12 @@ Future<void> downloadGrey(
     say(
       grey.length == 1
           ? (cannotGet(grey.single) ?? 'It can not be downloaded now.')
-          : 'None of these are on a Mac that is connected.',
+          : 'None of these are on a computer that is connected.',
     );
     return;
   }
   if (sync == null) {
-    say('Pair with your Mac to download songs.');
+    say('Pair with your computer to download songs.');
     return;
   }
   final bytes = _bytes(can);

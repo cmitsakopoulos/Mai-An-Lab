@@ -53,7 +53,7 @@ class RemotePlayService {
     if (up == null) {
       throw const RpcException(
         RpcException.unavailable,
-        'The phone isn\'t connected to the Mac',
+        'The phone isn\'t connected to the computer',
       );
     }
     if (!await hasTrack(path)) {

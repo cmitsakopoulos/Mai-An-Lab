@@ -27,8 +27,8 @@ const GROUPS = [
   ['discovery', 'Discovery & Metadata', 'What Search shows first and how artist details are filled in.'],
   ['jarvis', 'Jarvis', 'The assistant: provider, model and personality.'],
   ['look', 'Look & feel', 'The phone app\'s glass, accent and category colours.'],
-  ['sync', 'Sync & Remote', 'Pairing, transfers, and reaching this Mac away from home.'],
-  ['mac', 'This Mac', 'Notifications, login, and what runs in the background.'],
+  ['sync', 'Sync & Remote', 'Pairing, transfers, and reaching this computer away from home.'],
+  ['mac', 'This computer', 'Notifications, login, and what runs in the background.'],
   ['system', 'Phone system', 'Android-only: haptics and permissions.'],
   ['advanced', 'Advanced', 'The phone\'s database, caches and config.toml.'],
 ];
@@ -56,7 +56,7 @@ const familyOf = (f, sec) => (FAMILIES.find(([re]) => re.test(f.key)) || [0, sec
 // together (pairing, reaching the Mac, transfers). Phone, Mac and Both
 // filter as sets: Phone and Mac each include what's shared; Both is only
 // what's shared.
-const DEV_SAYS = {phone: 'Phone', mac: 'Mac', both: 'Phone & Mac'};
+const DEV_SAYS = {phone: 'Phone', mac: 'Computer', both: 'Phone & computer'};
 const showsDev = d => !device || d === 'both' || d === device;
 const deviceOf = (f, sec) => f.device || (groupOf(f, sec) === 'sync' ? 'both' : 'phone');
 const groupOf = (f, sec) => f.group || (f.key === 'storage.library_folder' ? 'library' : SECTION_GROUP[sec.id]) || 'advanced';
@@ -136,7 +136,7 @@ function draw(force = false) {
     !can ? (app.live
       ? stateBox('offline', 'The phone\'s settings show when it\'s connected', app.live.name + ' needs an update to share its settings over the live link.')
       : device === 'phone'
-        ? stateBox('offline', 'The phone\'s settings show when it\'s connected', 'Connect the phone (or turn on Stay reachable). This Mac\'s own settings are below.')
+        ? stateBox('offline', 'The phone\'s settings show when it\'s connected', 'Connect the phone (or turn on Stay reachable). This computer\'s own settings are below.')
         : null) :
     loadError ? stateBox('error', 'Could not load the phone\'s settings', loadError, btn('Try again', () => loadManifest(), 'primary', 'refresh')) :
     !manifest ? stateBox('loading', 'Reading the phone\'s settings…', 'Fetching them over the live link.') : null);
@@ -323,7 +323,7 @@ function renderCompanionUpdate(s) {
   const pct = Math.round((u.progress || 0) * 100);
   fill('cuBody',
     el('dl', {class: 'kv', style: 'margin:0 0 10px'},
-      el('dt', {}, 'This Mac'), el('dd', {}, 'v' + u.version),
+      el('dt', {}, 'This computer'), el('dd', {}, 'v' + u.version),
       el('dt', {}, 'Latest'), el('dd', {}, u.latest ? 'v' + u.latest : '—'),
       el('dt', {}, 'Checked'), el('dd', {}, checked)),
     u.error ? notice('warn', 'alert', u.error) : null,
@@ -372,17 +372,17 @@ function renderMacBlocks(s) {
   renderCompanionUpdate(s);
   const addr = s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network';
   fill('pairRight', !s.services.phone ? badge('Off', 'warn') : linked(s) ? badge('Live', 'ok') : live ? badge('Connected', 'ok') : null);
-  fill('pairCard', el('div', {class: 'small mute'}, 'A new phone pairs with this PIN (Settings → Companion & Sync → Find Mac):'),
+  fill('pairCard', el('div', {class: 'small mute'}, 'A new phone pairs with this PIN (Settings → Companion & Sync → Find computer):'),
     el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
     el('dl', {class: 'kv', style: 'margin:10px 0 14px'}, el('dt', {}, 'Address'), el('dd', {class: 'mono'}, addr), el('dt', {}, 'Phone'), el('dd', {}, live ? live.name + ' · ' + viaOf(live) : s.last_client ? s.last_client + (s.away ? ' · ' + s.away.title.toLowerCase() : ' (last seen)') : '—')),
     el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), '', 'undo')), qrPair(s));
   renderRemote(s);
   if (!$('dangerCard').childElementCount) fill('dangerCard', el('div', {class: 'opt', style: 'border-top:0;padding-top:0'},
-    el('div', {}, el('div', {class: 't'}, 'Unpair every phone'), el('div', {class: 'x'}, 'Each phone forgets this Mac and needs the PIN again. Transfers waiting for it are kept.')),
+    el('div', {}, el('div', {class: 't'}, 'Unpair every phone'), el('div', {class: 'x'}, 'Each phone forgets this computer and needs the PIN again. Transfers waiting for it are kept.')),
     btn('Unpair…', async () => {
       const ok = await confirmPrompt({
         title: 'Unpair every phone?',
-        message: 'Each phone forgets this Mac and needs a new PIN or QR code to reconnect.',
+        message: 'Each phone forgets this computer and needs a new PIN or QR code to reconnect.',
         confirm: 'Unpair',
         cancel: 'Cancel',
         danger: true,
@@ -456,10 +456,10 @@ function renderRemote(s) {
     const back = btn('Back to n0\'s relays', () => setRelay(''), 'ghost');
     input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } });
     const root = el('div', {},
-      el('div', {class: 'small mute'}, 'When the phone and this Mac can\'t reach each other directly, the link goes through a relay. The link is end-to-end encrypted: the relay\'s operator sees which two devices talk and when, never what they say. n0\'s public relays are the default; run your own iroh-relay to keep even that to yourself.'),
+      el('div', {class: 'small mute'}, 'When the phone and this computer can\'t reach each other directly, the link goes through a relay. The link is end-to-end encrypted: the relay\'s operator sees which two devices talk and when, never what they say. n0\'s public relays are the default; run your own iroh-relay to keep even that to yourself.'),
       el('dl', {class: 'kv', style: 'margin:12px 0'}, el('dt', {}, 'Phone'), phone, el('dt', {}, 'Relay'), using, el('dt', {}, 'Connected to'), home, checkT, check),
       el('div', {class: 'btns', style: 'flex-wrap:wrap'}, input, save, back),
-      el('div', {class: 'small mute', style: 'margin-top:8px'}, 'A phone connected now is told before the Mac moves. A phone that\'s away and not connected learns the new relay only at its next connection at home or over the cable, or from a new QR code.'));
+      el('div', {class: 'small mute', style: 'margin-top:8px'}, 'A phone connected now is told before the computer moves. A phone that\'s away and not connected learns the new relay only at its next connection at home or over the cable, or from a new QR code.'));
     relayUi = {root, using, home, phone, check, checkT, input, save, back};
     card.replaceChildren(root);
   }
@@ -482,7 +482,7 @@ async function setRelay(url) {
   if (r.phone && !r.connected) {
     const ok = await confirmPrompt({
       title: 'Change relay while phone is away?',
-      message: 'The phone isn\'t connected now, so it can\'t be told. If it\'s away, it won\'t reach this Mac until it connects at home or over the cable, or scans a new QR code.',
+      message: 'The phone isn\'t connected now, so it can\'t be told. If it\'s away, it won\'t reach this computer until it connects at home or over the cable, or scans a new QR code.',
       confirm: 'Change relay',
       cancel: 'Cancel',
     });

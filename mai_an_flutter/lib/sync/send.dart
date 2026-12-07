@@ -18,12 +18,12 @@ class CompanionTarget {
   final bool paired;
 
   String get label => 'Send to $name';
-  IconData get icon => Icons.laptop_mac_rounded;
+  IconData get icon => Icons.computer_rounded;
 }
 
 /// send.py `companion_target`: named as well as we know it, paired or not.
 CompanionTarget companionTarget(CompanionSyncManager m) =>
-    CompanionTarget(m.macName('Mac'), paired: m.isPaired);
+    CompanionTarget(m.macName('computer'), paired: m.isPaired);
 
 /// send.py `_reach_mac`: the phone isn't linked, so wake the link and try
 /// the USB tunnel and the saved address once. A failure says what to do;
@@ -31,7 +31,7 @@ CompanionTarget companionTarget(CompanionSyncManager m) =>
 Future<bool> _reachMac(CompanionSyncManager m, CompanionTarget target) async {
   if (!target.paired) {
     m.host.snack(
-      'Not paired with a Mac yet. Turn on Companion Server on the Mac, then '
+      'Not paired with a computer yet. Turn on Companion Server on the computer, then '
       'pair in Settings → Companion & Sync.',
       icon: SyncIcon.linkOff,
       red: true,

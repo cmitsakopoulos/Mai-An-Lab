@@ -23,11 +23,11 @@ String appUpdateStatusText(AppUpdater u) {
           ? 'No update found. $mine'
           : gh
           ? 'No newer release. $mine'
-          : 'No update from the Mac. $mine',
+          : 'No update from the computer. $mine',
     AppUpdateState.upToDate =>
       gh
           ? 'Up to date: $mine It is the latest release.'
-          : 'Up to date: the Mac offers the build you run ($mine).',
+          : 'Up to date: the computer offers the build you run ($mine).',
     AppUpdateState.available =>
       u.isRebuild
           ? 'A new build of the version this phone runs: ${u.offerLabel}. '
@@ -67,7 +67,7 @@ String _engineStatusText(AppUpdater u) {
     AppUpdateState.none =>
       b == null
           ? 'The Soulseek engine isn\'t installed.'
-          : 'Soulseek engine ${b.label}. No update${u.fromGithub || u.offer == null ? '' : ' from the Mac'}.',
+          : 'Soulseek engine ${b.label}. No update${u.fromGithub || u.offer == null ? '' : ' from the computer'}.',
     AppUpdateState.upToDate => 'Soulseek engine ${b?.label ?? ''}: up to date.',
     AppUpdateState.available =>
       u.fromGithub
@@ -92,7 +92,8 @@ String _engineStatusText(AppUpdater u) {
 
 /// Where the update in use comes from, in a sentence: "GitHub" or
 /// "your Mac".
-String updateSourceName(AppUpdater u) => u.fromGithub ? 'GitHub' : 'your Mac';
+String updateSourceName(AppUpdater u) =>
+    u.fromGithub ? 'GitHub' : 'your computer';
 
 /// The title for an update on offer: the dialog's, the notification's,
 /// the reminder card's. Names the version; the source line says where.
@@ -110,7 +111,8 @@ String updateSourceText(AppUpdater u) {
     'From ${updateSourceName(u)}',
     if (u.offerSize > 0) formatBytes(u.offerSize),
     if (u.offerIsDebug) 'debug build',
-    if (u.otherOffer != null) 'also on ${u.fromGithub ? 'your Mac' : 'GitHub'}',
+    if (u.otherOffer != null)
+      'also on ${u.fromGithub ? 'your computer' : 'GitHub'}',
   ];
   return parts.join(' · ');
 }
@@ -244,9 +246,7 @@ class UpdateSourceRow extends StatelessWidget {
       key: const ValueKey('update-source'),
       children: [
         Icon(
-          u.fromGithub
-              ? Icons.cloud_download_rounded
-              : Icons.laptop_mac_rounded,
+          u.fromGithub ? Icons.cloud_download_rounded : Icons.computer_rounded,
           size: 16,
           color: Tokens.text,
         ),
@@ -271,7 +271,7 @@ class UpdateSourceRow extends StatelessWidget {
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             onPressed: () => u.useOther(),
-            child: Text(u.fromGithub ? 'Use Mac' : 'Use GitHub'),
+            child: Text(u.fromGithub ? 'Use computer' : 'Use GitHub'),
           ),
       ],
     );

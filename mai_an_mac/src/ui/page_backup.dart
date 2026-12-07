@@ -59,7 +59,7 @@ function draw() {
       seg),
     el('div', {class: 'opt'},
       el('div', {}, el('div', {class: 't'}, lastLine),
-        el('div', {class: 'x'}, 'The library database (songs, files, edits and their history, plays, suggestions), this Mac\'s settings and pairing, and the phone\'s newest backup on this Mac. Music files aren\'t copied: they stay where they are.')),
+        el('div', {class: 'x'}, 'The library database (songs, files, edits and their history, plays, suggestions), this computer\'s settings and pairing, and the phone\'s newest backup on this computer. Music files aren\'t copied: they stay where they are.')),
       btn('Back up now', now, 'primary' + (i.running || busy ? ' busy' : ''))),
     i.backups.length ? el('div', {class: 'bk-list'},
       el('b', {class: 'small'}, 'In this folder'),
@@ -91,7 +91,7 @@ async function now() {
 async function restore(b) {
   const ok = await confirmPrompt({
     title: 'Put back the backup from ' + when(b.at) + '?',
-    message: 'At the next start, this Mac\'s library database and settings are replaced by the backup\'s: edits, plays and suggestions made since are lost, and the phone\'s songs sync again. What\'s replaced is kept in Mai An\'s state_backups folder. The phone\'s own library isn\'t touched.',
+    message: 'At the next start, this computer\'s library database and settings are replaced by the backup\'s: edits, plays and suggestions made since are lost, and the phone\'s songs sync again. What\'s replaced is kept in Mai An\'s state_backups folder. The phone\'s own library isn\'t touched.',
     confirm: 'Restore at next start',
     danger: true,
   });

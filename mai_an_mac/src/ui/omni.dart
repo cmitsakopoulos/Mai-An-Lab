@@ -135,7 +135,7 @@ export function openOmni(text = '') {
   const panel = el('div', {class: 'omni', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Go anywhere'},
     el('div', {class: 'omni-in'}, icon('search'), input, el('kbd', {}, 'esc')),
     list,
-    el('div', {class: 'omni-foot'}, el('span', {}, el('kbd', {}, '↑'), el('kbd', {}, '↓'), ' move'), el('span', {}, el('kbd', {}, '↵'), ' open'), el('span', {class: 'grow'}), el('span', {}, 'Only this Mac and the phone: nothing goes online')));
+    el('div', {class: 'omni-foot'}, el('span', {}, el('kbd', {}, '↑'), el('kbd', {}, '↓'), ' move'), el('span', {}, el('kbd', {}, '↵'), ' open'), el('span', {class: 'grow'}), el('span', {}, 'Only this computer and the phone: nothing goes online')));
   box = el('div', {class: 'omni-scrim', onclick: e => { if (e.target === box) closeOmni(); }}, panel);
   document.body.append(box);
   input.value = text;

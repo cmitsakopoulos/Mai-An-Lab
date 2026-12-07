@@ -54,7 +54,7 @@ async function load(key) {
 function draw() {
   const st = LS.data, body = $('lsBody');
   const S = app.S || {}, who = (S.library && S.library.device) || S.last_client || (app.live && app.live.name) || 'your phone';
-  $('lsSub').textContent = 'What you’ve played on ' + who + '. Kept on this Mac, so it’s here while the phone is away.';
+  $('lsSub').textContent = 'What you’ve played on ' + who + '. Kept on this computer, so it’s here while the phone is away.';
   if (LS.err && !st) {
     body.replaceChildren(stateBox('error', 'Couldn’t read the play history', String(LS.err.message || LS.err),
       btn('Try again', () => { LS.key = ''; renderListening(app.S); })));
@@ -65,7 +65,7 @@ function draw() {
   const lib = st.library || {};
   if (!lib.tracks && !st.plays) {
     body.replaceChildren(stateBox('empty', 'Nothing here yet',
-      'Once your phone has synced its library with this Mac, what you listen to shows up here.'));
+      'Once your phone has synced its library with this computer, what you listen to shows up here.'));
     return;
   }
   if (!st.plays) {

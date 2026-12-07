@@ -1466,7 +1466,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
             header: 'Backup & Migration',
             info:
                 'On every startup the app writes a snapshot ($kSnapshotName) '
-                'to your library folder, so the Mac companion picks up your '
+                'to your library folder, so the Companion picks up your '
                 'state on its own. Export or import here for a point-in-time '
                 'backup.',
             children: [

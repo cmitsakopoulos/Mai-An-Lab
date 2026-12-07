@@ -231,9 +231,9 @@ class RemoteSettingsService {
             {
               'key': 'companion.ask_before_download',
               'type': 'bool',
-              'label': 'Ask before downloading tracks from Mac',
+              'label': 'Ask before downloading tracks from the computer',
               'help':
-                  'When off, tracks sent from this Mac start downloading right away.',
+                  'When off, tracks sent from this computer start downloading right away.',
               'value': s.askBeforeDownload,
             },
             {
@@ -580,7 +580,8 @@ class RemoteSettingsService {
             'key': 'soulseek.password',
             'type': 'secret',
             'label': 'Soulseek password',
-            'help': 'Stored on the phone only; never sent back to the Mac.',
+            'help':
+                'Stored on the phone only; never sent back to the computer.',
             'isSet': sk.password.isNotEmpty,
           },
           {
@@ -652,7 +653,8 @@ class RemoteSettingsService {
             'key': 'assistant.gemini_api_key',
             'type': 'secret',
             'label': 'Gemini API key',
-            'help': 'Write-only from Mac; stored on the phone in config.toml.',
+            'help':
+                'Write-only from the computer; stored on the phone in config.toml.',
             'isSet': asst.geminiApiKey.trim().isNotEmpty,
           },
           {

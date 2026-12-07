@@ -55,7 +55,7 @@ function showBuilder() {
 async function startBuild() {
   const ok = await confirmPrompt({
     title: 'Build a new version?',
-    message: 'Builds the phone app from ' + (app.S.build.project || 'the project').split('/').pop() + ' on this Mac and offers it to the phone, which asks before installing.' + (app.S.build.last_ms ? ' Usually takes about ' + clock(app.S.build.last_ms) + '.' : ''),
+    message: 'Builds the phone app from ' + (app.S.build.project || 'the project').split('/').pop() + ' on this computer and offers it to the phone, which asks before installing.' + (app.S.build.last_ms ? ' Usually takes about ' + clock(app.S.build.last_ms) + '.' : ''),
     confirm: 'Build',
     cancel: 'Cancel',
   });
@@ -82,7 +82,7 @@ async function chooseInto(url, title, memo) {
 function renderCompanionNote(s) {
   const cu = s.companion_update, busy = cu && cu.phase && cu.phase !== 'idle';
   const show = cu && (busy || (cu.available && !cu.why_not));
-  fill('cuNote', show ? notice('acc', 'box', busy ? 'Updating the Companion to ' + cu.latest + '…' : 'Companion ' + cu.latest + ' is out. This Mac runs v' + s.version + '.',
+  fill('cuNote', show ? notice('acc', 'box', busy ? 'Updating the Companion to ' + cu.latest + '…' : 'Companion ' + cu.latest + ' is out. This computer runs v' + s.version + '.',
     btn(busy ? 'Show' : 'Update…', () => go('settings/selfupdate'), 'ghost')) : null);
   $('cuNote').style.marginBottom = show ? '12px' : '';
 }

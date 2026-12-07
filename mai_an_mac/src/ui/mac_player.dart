@@ -56,7 +56,7 @@ async function resolve(refs) {
   const out = [];
   for (let k = 0; k < refs.length; k += 1000) {
     const r = await post('/api/play/resolve', {refs: refs.slice(k, k + 1000), can: canPlay()});
-    if (!r._ok) throw new Error(r.error || 'The Mac couldn\'t find these');
+    if (!r._ok) throw new Error(r.error || 'The computer couldn\'t find these');
     out.push(...r.items);
   }
   return out;
@@ -286,7 +286,7 @@ function playable(items, what) {
 function skipped(items) {
   const bad = items.filter(x => !x.url && !x.stream);
   if (!bad.length) return '';
-  const why = bad[0].why || 'Not on this Mac';
+  const why = bad[0].why || 'Not on this computer';
   return bad.length === items.length ? why : nTracks(bad.length) + ' skipped: ' + why.charAt(0).toLowerCase() + why.slice(1);
 }
 
@@ -304,7 +304,7 @@ export async function macPlay(refs, start = 0, what = null, opts = {}) {
   MP.base = MP.q.slice();
   MP.shuffle = false;
   load(before.length, opts.paused !== true, opts.at ?? null);
-  if (!opts.quiet || skip) toast((opts.quiet ? '' : 'Playing ' + (what || (rest.length === 1 ? '“' + (rest[0].title || 'it') + '”' : nTracks(rest.length))) + ' on this Mac. ') + (skip ? skip + '.' : ''));
+  if (!opts.quiet || skip) toast((opts.quiet ? '' : 'Playing ' + (what || (rest.length === 1 ? '“' + (rest[0].title || 'it') + '”' : nTracks(rest.length))) + ' on this computer. ') + (skip ? skip + '.' : ''));
   return true;
 }
 
@@ -320,7 +320,7 @@ export async function macEnqueue(op, refs, what) {
   MP.base.push(...items);
   changed();
   const n = what || (items.length === 1 ? 'It' : nTracks(items.length));
-  toast((op === 'queue_next' ? n + ' plays next on this Mac.' : n + ' is in the queue on this Mac.') + (skip ? ' ' + skip + '.' : ''));
+  toast((op === 'queue_next' ? n + ' plays next on this computer.' : n + ' is in the queue on this computer.') + (skip ? ' ' + skip + '.' : ''));
 }
 
 export function macCmd(op, x = {}) {
@@ -395,7 +395,7 @@ export function macNow() {
   return {
     path: it.ref, title: it.title, artist: it.artist, album: it.album, art: MP.art,
     pos: audio ? audio.currentTime * 1000 : 0, age: 0, dur: d,
-    playing: !!(audio && !audio.paused), loading: !!MP.loading, device: 'This Mac',
+    playing: !!(audio && !audio.paused), loading: !!MP.loading, device: 'This computer',
     shuffle: MP.shuffle, repeat: MP.repeat, autoplay: false, mac: true,
     from: it.from, format: it.format, location: it.location, lossless: it.lossless,
   };
@@ -404,7 +404,7 @@ export function macNow() {
 /// The queue, as `/api/now/queue` answers.
 export function macQueue() {
   return {
-    rev: 'mac' + MP.rev, device: 'This Mac', shuffle: MP.shuffle, total: Math.max(0, MP.q.length - MP.i),
+    rev: 'mac' + MP.rev, device: 'This computer', shuffle: MP.shuffle, total: Math.max(0, MP.q.length - MP.i),
     rows: MP.q.slice(MP.i).map((x, k) => ({i: MP.i + k, path: x.ref, title: x.title, artist: x.artist, dur: x.dur, q: x.source === 'you'})),
   };
 }

@@ -114,7 +114,7 @@ class RemoteMaintenanceService {
     if (o == null) {
       throw const RpcException(
         RpcException.unavailable,
-        'Analysis on the Mac is not available on this phone',
+        'Analysis on the computer is not available on this phone',
       );
     }
     return o;
@@ -191,13 +191,13 @@ class RemoteMaintenanceService {
     if (o.running) {
       throw const RpcException(
         RpcException.conflict,
-        'Analysis on the Mac is already running',
+        'Analysis on the computer is already running',
       );
     }
     if (sync.client == null || !sync.isConnected) {
       throw const RpcException(
         RpcException.unavailable,
-        'Connect and pair with your Mac first',
+        'Connect and pair with your computer first',
       );
     }
     final missing = await o.library.tracksMissingFeatures() ?? const [];
@@ -212,7 +212,7 @@ class RemoteMaintenanceService {
         return {
           'started': false,
           'needsConfirm': true,
-          'title': 'Analyse ${missing.length} tracks on the Mac?',
+          'title': 'Analyse ${missing.length} tracks on the computer?',
           'message': cost.notice(offloadSizeOf(missing)),
           'confirm': 'Start',
           'cancel': 'Not now',

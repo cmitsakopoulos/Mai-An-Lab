@@ -575,11 +575,11 @@ class AppUpdater extends ChangeNotifier {
       ? 'The GitHub release is signed with Mai An\'s release key, and this '
             'phone runs a build signed with another (a development build), '
             'so Android won\'t install it over this one. Update it from the '
-            'Mac that built it.'
+            'computer that built it.'
       : isEngine
-      ? "The Mac's Soulseek engine isn't signed with Mai An's key, so Mai An "
+      ? "The computer's Soulseek engine isn't signed with Mai An's key, so Mai An "
             "wouldn't trust it. Rebuild it with Mai An's signing key."
-      : "The Mac's build is signed with a different key than this app, so "
+      : "The computer's build is signed with a different key than this app, so "
             "Android won't install it over this one.";
 
   Future<AppUpdateState> _judge(AppBuild? b, Map<String, Object?>? o) async {
@@ -963,14 +963,14 @@ class AppUpdater extends ChangeNotifier {
     if (e is _Refused) return e.message;
     if (e is ReleaseError) return e.message;
     if (e is CompanionAuthError) {
-      return 'The Mac no longer accepts this phone. Pair again.';
+      return 'The computer no longer accepts this phone. Pair again.';
     }
     if (e is CompanionHttpError) return e.message;
     if (isNetworkError(e) || e is TimeoutException) {
       return fromGithub
           ? 'Lost the connection to GitHub during the download. Try again: '
                 'it carries on where it stopped.'
-          : 'Lost the connection to the Mac during the download.';
+          : 'Lost the connection to the computer during the download.';
     }
     if (e is PlatformException) return e.message ?? e.code;
     return '$e';

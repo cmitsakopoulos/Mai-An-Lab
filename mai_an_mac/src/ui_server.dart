@@ -928,7 +928,7 @@ class UiServer {
         } on LookupError catch (e) {
           return _bad(req, '$who is $e');
         } on SocketException {
-          return _bad(req, 'Couldn\'t reach $who: is this Mac online?');
+          return _bad(req, 'Couldn\'t reach $who: is this computer online?');
         } on TimeoutException {
           return _bad(req, '$who didn\'t answer in time.');
         } on HandshakeException {

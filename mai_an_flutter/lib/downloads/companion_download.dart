@@ -107,7 +107,7 @@ Future<List<String>> companionDownload(
 
   final filename = companionFileName(url);
   var destPath = normalizeNfc('${_withSlash(downloadDir)}$filename');
-  progress?.call('Transferring', 0, 'Receiving $filename from Mac...');
+  progress?.call('Transferring', 0, 'Receiving $filename from the computer...');
 
   final dir = _withSlash(downloadDir);
   _prunePieces(dir);
@@ -137,14 +137,14 @@ Future<List<String>> companionDownload(
       await resp.drain<void>().catchError((_) {});
       throw const DownloadError(
         'PermissionError',
-        'Mac rejected the transfer (not paired)',
+        'The computer rejected the transfer (not paired)',
       );
     }
     if (resp.statusCode == 404) {
       await resp.drain<void>().catchError((_) {});
       throw const DownloadError(
         'FileNotFoundError',
-        'Track is no longer queued on the Mac',
+        'Track is no longer queued on the computer',
       );
     }
     if (resp.statusCode == 416) {
@@ -237,7 +237,7 @@ Future<List<String>> companionDownload(
     }
     if (downloaded == 0) {
       keep = false;
-      throw const DownloadError('OSError', 'Mac sent an empty file');
+      throw const DownloadError('OSError', 'The computer sent an empty file');
     }
     await File(piece.path).rename(destPath);
     piece = null;

@@ -17,7 +17,7 @@ import {confirmAction, openSheet} from '/js/components.js';
 // glass each time (never restored on their own) and run on the phone, which
 // refuses Qobuz and Deezer while its VPN is off.
 const SOURCES = {
-  local: {name: 'Library', color: null, sub: 'Instant, in this Mac\'s copy of the phone\'s library'},
+  local: {name: 'Library', color: null, sub: 'Instant, in this computer\'s copy of the phone\'s library'},
   qobuz: {name: 'Qobuz', color: '#4C8DFF'},
   deezer: {name: 'Deezer', color: '#B26BFF'},
   soulseek: {name: 'Soulseek', color: '#3DBE7A'},
@@ -217,7 +217,7 @@ function previewBtn(it) {
   const on = PV.key === key;
   const label = on ? (PV.state === 'loading' ? 'Loading…' : 'Stop') : 'Preview';
   const b = btn(label, () => togglePreview(it), on ? 'ghost acc' : 'ghost', on && PV.state === 'playing' ? 'x' : 'play');
-  b.title = on ? 'Stop the preview' : 'Play 30 seconds on this Mac';
+  b.title = on ? 'Stop the preview' : 'Play 30 seconds on this computer';
   return b;
 }
 
@@ -263,7 +263,7 @@ function vpnLine(src) {
   if (src === 'local') return [SOURCES.local.sub, ''];
   if (!live) return ['The phone is not connected', 'bad'];
   if (src === 'soulseek') return ['On the phone, only through its VPN', SR.vpn === 'on' ? 'ok' : ''];
-  if (SR.vpn === 'old') return ['Update the phone to search ' + SOURCES[src].name + ' from this Mac', 'bad'];
+  if (SR.vpn === 'old') return ['Update the phone to search ' + SOURCES[src].name + ' from this computer', 'bad'];
   if (SR.vpn === 'off') return ['Phone VPN is off: turn it on to search', 'bad'];
   if (SR.vpn === 'on') return ['On the phone · VPN on', 'ok'];
   return ['On the phone · checking its VPN…', ''];
@@ -982,7 +982,7 @@ function drawSearch(s) {
   // Local mirror search
   if (src === 'local') {
     if (!s || !s.library || !s.library.known) {
-      fill('searchBody', el('div', {class: 'card'}, empty('search', 'Library mirror is empty', 'Connect the phone once so this Mac copies its catalogue.')), landingCards());
+      fill('searchBody', el('div', {class: 'card'}, empty('search', 'Library mirror is empty', 'Connect the phone once so this computer copies its catalogue.')), landingCards());
       return;
     }
     if (!SR.q.trim()) {

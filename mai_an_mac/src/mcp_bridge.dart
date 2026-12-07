@@ -51,7 +51,10 @@ Future<int> mcpBridge(
       try {
         p = int.parse(home.uiPortFile.readAsStringSync().trim());
       } catch (_) {
-        return fail(id, 'Mai An isn\'t running on this Mac: open it first.');
+        return fail(
+          id,
+          'Mai An isn\'t running on this computer: open it first.',
+        );
       }
     }
     String key;
@@ -91,7 +94,7 @@ Future<int> mcpBridge(
       // One line per message, however the server spaced it.
       answer(jsonDecode(text));
     } on SocketException {
-      fail(id, 'Mai An isn\'t running on this Mac: open it first.');
+      fail(id, 'Mai An isn\'t running on this computer: open it first.');
     } on TimeoutException {
       fail(id, 'Mai An didn\'t answer in time.');
     } catch (e) {

@@ -65,7 +65,7 @@ class _QrScanPageState extends State<QrScanPage> {
       if (!mounted) return;
       setState(
         () => _error = e.code.contains('Denied') || e.code.contains('ermission')
-            ? 'Mai An needs the camera to read the code on your Mac. '
+            ? 'Mai An needs the camera to read the code on your computer. '
                   'Allow it in Android settings, then try again.'
             : "The camera didn't start: ${e.description ?? e.code}",
       );
@@ -156,7 +156,7 @@ class _QrScanPageState extends State<QrScanPage> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: const Text("Scan your Mac's code"),
+        title: const Text("Scan your computer's code"),
       ),
       body: Column(
         children: [
@@ -165,9 +165,9 @@ class _QrScanPageState extends State<QrScanPage> {
             padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
             child: Text(
               _hint ??
-                  'On the Mac, open Mai An Companion and choose "Pair with '
+                  'On the computer, open Mai An Companion and choose "Pair with '
                       'QR code". This works from anywhere: the phone and the '
-                      "Mac don't need the same Wi-Fi.",
+                      "computer don't need the same Wi-Fi.",
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: _hint != null ? Colors.amberAccent : Colors.white70,

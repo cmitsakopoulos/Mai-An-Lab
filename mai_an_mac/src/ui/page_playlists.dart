@@ -61,10 +61,10 @@ export function renderPlaylists(s) {
   const L = s.library;
   $('plMain').hidden = !L.known; $('plNew').disabled = !L.known;
   fill('plEmpty', L.known ? null : el('div', {class: 'card'}, empty('list', 'No playlists yet',
-    'When a phone syncs with this Mac, its playlists appear here and you can edit them.')));
-  $('plSub').textContent = L.known ? L.playlists.length + ' playlists · ' + compact(L.tracks) + ' tracks · synced ' + agoMs(L.at) : 'Your playlists, edited from this Mac.';
+    'When a phone syncs with this computer, its playlists appear here and you can edit them.')));
+  $('plSub').textContent = L.known ? L.playlists.length + ' playlists · ' + compact(L.tracks) + ' tracks · synced ' + agoMs(L.at) : 'Your playlists, edited from this computer.';
   const banners = [];
-  if (L.pending && !linked(s)) banners.push(notice('acc', 'clock', el('span', {}, el('b', {}, L.pending + ' edit' + (L.pending === 1 ? '' : 's') + ' waiting for the phone'), linked(s) ? live.name + ' is live: it applies them right away.' : live ? live.name + ' applies them on its next check, within seconds.' : 'They apply when the phone next connects. Nothing is lost if this Mac restarts.')));
+  if (L.pending && !linked(s)) banners.push(notice('acc', 'clock', el('span', {}, el('b', {}, L.pending + ' edit' + (L.pending === 1 ? '' : 's') + ' waiting for the phone'), linked(s) ? live.name + ' is live: it applies them right away.' : live ? live.name + ' applies them on its next check, within seconds.' : 'They apply when the phone next connects. Nothing is lost if this computer restarts.')));
   if (L.failures.length) banners.push(notice('bad', 'alert', el('span', {}, el('b', {}, 'The phone refused ' + (L.failures.length === 1 ? 'an edit' : L.failures.length + ' edits')), L.failures.map(f => f.error).join(' · ')), btn('Dismiss', () => post('/api/library/dismiss'), 'ghost')));
   fill('plBanners', banners);
   if (!L.known) return;

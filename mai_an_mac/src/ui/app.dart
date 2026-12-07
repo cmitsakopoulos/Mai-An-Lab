@@ -72,6 +72,7 @@ function renderSide(s) {
   $('who').title = linked(s) ? 'Live: what you send reaches the phone at once' : 'The phone';
   $('whoSub').textContent = live ? (linked(s) ? 'Live · ' : '') + viaOf(live) + bat : (s.away ? s.away.title : s.last_client ? 'Last seen: ' + s.last_client : 'Waiting to pair');
   $('ver').textContent = 'v' + s.version;
+  $('brandSub').textContent = 'Companion for ' + ((s.mac && s.mac.os_name) || 'macOS');
   app.restarting = !!(s.companion_update && s.companion_update.phase === 'restarting');
   const set = (id, text, cls) => { const e = $(id); e.textContent = text || ''; e.className = 'count' + (cls ? ' ' + cls : ''); };
   const moving = s.pending.length + (s.prep ? s.prep.total - s.prep.done : 0) + (s.incoming ? 1 : 0);

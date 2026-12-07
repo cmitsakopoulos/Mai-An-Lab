@@ -248,7 +248,7 @@ class SoulseekSession extends ChangeNotifier {
       id.installed,
       SoulseekBlock.engineMissing,
       "The Soulseek engine isn't installed. Install it from Settings → "
-      'Updates (or from your Mac).',
+      'Updates (or from your computer).',
     );
     _block(
       id.trusted,

@@ -39,12 +39,12 @@ String? linkMismatch(Map<String, Object?> ping) {
   final minPhone = _int(ping['min_phone_link']) ?? 1;
   if (mac < kMinMacLink) {
     final v = ping['companion_version'];
-    return 'The Mac Companion${v is String && v.isNotEmpty ? ' ($v)' : ''} '
-        'is too old for this app. Update it on the Mac';
+    return 'The Mai An Companion${v is String && v.isNotEmpty ? ' ($v)' : ''} '
+        'is too old for this app. Update it on the computer';
   }
   if (kLinkProtocol < minPhone) {
-    return 'This app is too old for the Mac Companion. '
-        'Install the update the Mac offers';
+    return 'This app is too old for the Mai An Companion. '
+        'Install the update the computer offers';
   }
   return null;
 }

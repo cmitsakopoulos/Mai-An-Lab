@@ -155,17 +155,17 @@ function renderOffload(s) {
   const o = s.offload, out = [];
   const ctl = offloadControls(s);
   if (ctl) out.push(ctl);
-  if (!o.total) out.push(el('div', {class: 'small mute'}, ctl ? 'Idle. The phone sends the tracks it hasn\'t analysed and the analysis runs here, using every core.' : 'Idle. Start “Offload to Mac” on the phone and the analysis runs here, using every core.'));
+  if (!o.total) out.push(el('div', {class: 'small mute'}, ctl ? 'Idle. The phone sends the tracks it hasn\'t analysed and the analysis runs here, using every core.' : 'Idle. Start “Offload to computer” on the phone and the analysis runs here, using every core.'));
   else {
     const pct = Math.min(100, Math.round(o.done / o.total * 100)), done = o.done >= o.total;
     out.push(el('div', {class: 'row between'}, el('span', {class: 'strong', style: 'font-size:20px'}, pct + '%'), el('span', {class: 'small mute'}, o.done + ' of ' + o.total + ' tracks' + (o.active && o.rate ? ' · ' + o.rate.toFixed(1) + '/s' : ''))));
     const b = el('div', {class: 'bar' + (done ? ' ok' : ''), style: 'margin:8px 0'}, el('i', {})); b.firstChild.style.width = pct + '%'; out.push(b);
     if (o.active && o.current) out.push(el('div', {class: 'tiny mono mute ell'}, o.current));
     out.push(el('div', {class: 'grid g3', style: 'gap:8px;margin-top:10px'},
-      [['from the Mac\'s cache', o.cached], ['analysed now', o.extracted], ['failed', o.failed]].map(([l, n]) => el('div', {class: 'tile', style: 'background:var(--card2);border:0;padding:9px 12px'}, el('div', {class: 'v', style: 'font-size:18px;margin:0' + (l === 'failed' && n ? ';color:var(--bad)' : '')}, String(n)), el('div', {class: 'd'}, l)))));
+      [['from the computer\'s cache', o.cached], ['analysed now', o.extracted], ['failed', o.failed]].map(([l, n]) => el('div', {class: 'tile', style: 'background:var(--card2);border:0;padding:9px 12px'}, el('div', {class: 'v', style: 'font-size:18px;margin:0' + (l === 'failed' && n ? ';color:var(--bad)' : '')}, String(n)), el('div', {class: 'd'}, l)))));
   }
   if (!s.ffmpeg) out.push(notice('warn', 'alert', 'ffmpeg is missing: analysis and AAC conversion are off. Install it with: brew install ffmpeg'));
-  out.push(el('div', {class: 'tiny mute', style: 'margin-top:10px'}, s.cached_tracks.toLocaleString() + ' tracks analysed on this Mac so far.'));
+  out.push(el('div', {class: 'tiny mute', style: 'margin-top:10px'}, s.cached_tracks.toLocaleString() + ' tracks analysed on this computer so far.'));
   fill('offBody', out);
   fill('offRight', o.total ? badge(o.active ? 'Analysing' : o.done >= o.total ? 'Finished' : 'Paused', o.active ? 'acc' : o.done >= o.total ? 'ok' : '') : null);
 }
@@ -225,7 +225,7 @@ function drawCare() {
   if (b.available && rpcCan(app.S, 'phone.backup_to_mac')) {
     const go = btn(backingUp ? 'Backing up…' : 'Back up now', backupNow, 'primary', 'up');
     go.disabled = !!careBusy || b.running;
-    rows.push(careRow('up', 'Back up phone to this Mac', backingUp && backupStage ? backupStage : 'Library database, play history, similarity graph and settings, as one bundle saved on this Mac.', go));
+    rows.push(careRow('up', 'Back up phone to this computer', backingUp && backupStage ? backupStage : 'Library database, play history, similarity graph and settings, as one bundle saved on this computer.', go));
   }
   if (db.available && rpcCan(app.S, 'maintenance.run')) {
     const off = !!careBusy || !db.writable || db.busy;
@@ -277,7 +277,7 @@ async function backupNow() {
   drawCare();
   try {
     const r = await rpcCall('phone.backup_to_mac', {}, {timeoutMs: 600000, id});
-    toast('Backup saved on Mac: ' + (r.saved || 'done'), {tone: 'ok'});
+    toast('Backup saved on the computer: ' + (r.saved || 'done'), {tone: 'ok'});
   } catch (e) {
     toast(e.code === 'conflict' ? 'A backup is already running on the phone' : 'Backup failed: ' + (e.message || e), {tone: 'bad'});
   } finally {
@@ -302,7 +302,7 @@ function offloadControls(s) {
     btns.push(c);
   } else {
     const n = po.missing;
-    const go = btn(n ? 'Analyse ' + nTracks(n) + ' here' : 'Analyse on this Mac', startOffload, 'primary', 'bolt');
+    const go = btn(n ? 'Analyse ' + nTracks(n) + ' here' : 'Analyse on this computer', startOffload, 'primary', 'bolt');
     go.disabled = !!careBusy || n === 0 || s.offload.active;
     btns.push(go);
   }
@@ -312,7 +312,7 @@ function offloadControls(s) {
       el('div', {class: 'small mute'}, running ? (po.automatic ? 'Started on its own while charging. ' : '') + (po.detail || 'Sending tracks…') : po.missing === 0 ? 'Every track on the phone is analysed.' : po.missing != null ? nTracks(po.missing) + ' on the phone need acoustic analysis.' : ''),
       el('div', {class: 'btns'}, btns)),
     el('label', {class: 'opt', style: 'border-top:0;padding:10px 0 0;cursor:pointer'},
-      el('div', {}, el('div', {class: 't'}, 'Analyse on the Mac automatically'), el('div', {class: 'x'}, 'While charging, with Mai An open or playing and the Mac connected')),
+      el('div', {}, el('div', {class: 't'}, 'Analyse on the computer automatically'), el('div', {class: 'x'}, 'While charging, with Mai An open or playing and the computer connected')),
       el('span', {class: 'switch'}, auto, el('span', {}))));
 }
 
@@ -328,7 +328,7 @@ async function startOffload() {
       if (!ok) return;
       r = await rpcCall('phone.offload_start', {confirmed: true}, {timeoutMs: 30000});
     }
-    toast(r.started ? 'Sending ' + nTracks(r.total) + ' to this Mac for analysis' : (r.message || 'Nothing to analyse'), {tone: 'ok'});
+    toast(r.started ? 'Sending ' + nTracks(r.total) + ' to this computer for analysis' : (r.message || 'Nothing to analyse'), {tone: 'ok'});
   } catch (e) {
     toast(e.message || 'Could not start the offload', {tone: 'bad'});
   } finally {

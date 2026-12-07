@@ -83,7 +83,7 @@ function pairHero(s) {
       el('div', {class: 'phone off'}, icon('phone')),
       el('div', {class: 'grow'},
         el('h2', {}, s.last_client + ' isn’t connected'),
-        why || el('div', {class: 'lede'}, 'Open Mai An on the phone with Companion Sync on: it finds this Mac by itself. Until then, Home shows what this Mac last saw.')),
+        why || el('div', {class: 'lede'}, 'Open Mai An on the phone with Companion Sync on: it finds this computer by itself. Until then, Home shows what this computer last saw.')),
       el('div', {class: 'btns'}, btn('Devices', () => go('devices'), 'ghost', 'phone'))));
     return;
   }
@@ -93,7 +93,7 @@ function pairHero(s) {
     el('div', {class: 'phone off'}, icon('phone')),
     el('div', {class: 'grow'},
       el('h2', {}, 'Pair your phone'),
-      el('div', {class: 'lede'}, 'On the phone: Settings → Companion & Sync → Find Mac, then enter'),
+      el('div', {class: 'lede'}, 'On the phone: Settings → Companion & Sync → Find computer, then enter'),
       el('div', {class: 'pinbox'}, String(s.pin).split('').map(d => el('span', {}, d))),
       el('div', {class: 'small mute'}, 'Or by hand: ', el('span', {class: 'mono'}, s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network')),
       qrPair(s)),

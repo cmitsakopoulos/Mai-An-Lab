@@ -48,7 +48,7 @@ abstract final class UsbHost {
 /// accessory_filter.xml matches manufacturer, model and version.
 const aoaManufacturer = 'Mai An';
 const aoaModel = 'Companion';
-const aoaDescription = 'Mai An Companion for the Mac';
+const aoaDescription = 'Mai An Companion';
 const aoaVersion = '1';
 const aoaUri = 'https://github.com/cmitsakopoulos/Mai-An-Lab';
 const aoaSerial = 'maian-companion';

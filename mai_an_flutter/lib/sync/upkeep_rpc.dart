@@ -131,7 +131,7 @@ class RemoteUpkeepService {
     if (cb == null) {
       throw const RpcException(
         RpcException.unavailable,
-        'Sending tracks to Mac is not configured',
+        'Sending tracks to the computer is not configured',
       );
     }
     final raw = params['paths'];
@@ -149,7 +149,7 @@ class RemoteUpkeepService {
     if (count == 0) {
       throw const RpcException(
         'busy',
-        'Already sending tracks to this Mac, or none of those files exist on the phone.',
+        'Already sending tracks to this computer, or none of those files exist on the phone.',
       );
     }
     return {'ok': true, 'queued': count};

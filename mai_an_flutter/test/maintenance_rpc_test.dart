@@ -205,43 +205,49 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
-  test('state, auto toggle, and starting the offload from the Mac', () async {
-    final s = await ok('phone.maintenance_state');
-    final o = s['offload']! as Map;
-    expect(o['available'], isTrue);
-    expect(o['running'], isFalse);
-    expect(o['autoEnabled'], isFalse);
-    expect(o['missing'], 2);
-    expect((s['backup']! as Map)['available'], isTrue);
-    expect((s['database']! as Map)['writable'], isTrue);
+  test(
+    'state, auto toggle, and starting the offload from the computer',
+    () async {
+      final s = await ok('phone.maintenance_state');
+      final o = s['offload']! as Map;
+      expect(o['available'], isTrue);
+      expect(o['running'], isFalse);
+      expect(o['autoEnabled'], isFalse);
+      expect(o['missing'], 2);
+      expect((s['backup']! as Map)['available'], isTrue);
+      expect((s['database']! as Map)['writable'], isTrue);
 
-    expect(await errCode('phone.offload_auto', {'on': 'yes'}), 'bad_args');
-    expect((await ok('phone.offload_auto', {'on': true}))['autoEnabled'], true);
-    expect(host.prefs[DspOffload.autoPref], isTrue);
-    // setAuto looks at once; not charging, so nothing ran.
-    await ok('phone.offload_auto', {'on': false});
+      expect(await errCode('phone.offload_auto', {'on': 'yes'}), 'bad_args');
+      expect(
+        (await ok('phone.offload_auto', {'on': true}))['autoEnabled'],
+        true,
+      );
+      expect(host.prefs[DspOffload.autoPref], isTrue);
+      // setAuto looks at once; not charging, so nothing ran.
+      await ok('phone.offload_auto', {'on': false});
 
-    expect((await ok('phone.offload_cancel'))['cancelled'], isFalse);
+      expect((await ok('phone.offload_cancel'))['cancelled'], isFalse);
 
-    final started = await ok('phone.offload_start');
-    expect(started['started'], isTrue);
-    expect(started['total'], 2);
-    for (var i = 0; i < 100 && offload.running; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    expect(mac.offloaded, ['/m/1.flac', '/m/2.flac']);
+      final started = await ok('phone.offload_start');
+      expect(started['started'], isTrue);
+      expect(started['total'], 2);
+      for (var i = 0; i < 100 && offload.running; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(mac.offloaded, ['/m/1.flac', '/m/2.flac']);
 
-    final again = await ok('phone.offload_start');
-    expect(again['started'], isFalse);
-    expect(again['message'], 'All tracks already analysed!');
-  });
+      final again = await ok('phone.offload_start');
+      expect(again['started'], isFalse);
+      expect(again['message'], 'All tracks already analysed!');
+    },
+  );
 
-  test('away on a relay: the cost question goes to the Mac', () async {
+  test('away on a relay: the cost question goes to the computer', () async {
     m.debugLinkCost = const LinkCost(relayed: true, metered: false);
     final ask = await ok('phone.offload_start');
     expect(ask['started'], isFalse);
     expect(ask['needsConfirm'], isTrue);
-    expect(ask['title'], 'Analyse 2 tracks on the Mac?');
+    expect(ask['title'], 'Analyse 2 tracks on the computer?');
     expect(ask['message'], isA<String>());
     expect(mac.offloaded, isEmpty);
 
@@ -253,14 +259,14 @@ void main() {
     expect(mac.offloaded, hasLength(2));
   });
 
-  test('backup goes to the Mac with its stages streamed', () async {
+  test('backup goes to the computer with its stages streamed', () async {
     final (r, events) = await call('phone.backup_to_mac');
     expect(r['ok'], isTrue, reason: '${r['err']}');
     expect(mac.uploads, hasLength(1));
     expect((r['data']! as Map)['saved'], endsWith('.zip'));
     expect(events.map((e) => e['stage']), [
       'Creating snapshot bundle...',
-      'Transmitting bundle to Mac...',
+      'Transmitting bundle to the computer...',
     ]);
     // Sent, then deleted here.
     expect(File(mac.uploads.single).existsSync(), isFalse);

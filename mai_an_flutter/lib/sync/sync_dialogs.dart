@@ -82,7 +82,7 @@ class _PinDialogState extends State<PinDialog> {
           children: [
             Text(
               'Found ${p.name} (${p.via}). Enter the 4-digit PIN shown in '
-              'Settings → Companion & Sync on your Mac.',
+              'Settings → Companion & Sync on your computer.',
               style: const TextStyle(color: Tokens.dim, fontSize: 13),
             ),
             const SizedBox(height: 12),

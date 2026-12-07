@@ -112,7 +112,7 @@ class PhoneAway {
       case 'unpaired':
         return (
           'unpaired',
-          'The phone unpaired from this Mac',
+          'The phone unpaired from this computer',
           'Pair it again from the phone.',
         );
       case 'moving':

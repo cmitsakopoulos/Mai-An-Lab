@@ -143,15 +143,15 @@ function renderCards(s) {
   const on = CORE_SVCS.filter(k => s.services[k] === true).length;
   const macStats = [];
   if (m.total) { const p = pctOf(m.total - m.free, m.total); macStats.push(stat('disk', 'Disk', size(m.free) + ' free', meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin'))); }
-  macStats.push(stat('wave', 'Analysis', s.ffmpeg ? (s.services.offload ? 'Ready' : 'Off') : 'ffmpeg missing', null, 'settings/mac', 'Services on this Mac'));
+  macStats.push(stat('wave', 'Analysis', s.ffmpeg ? (s.services.offload ? 'Ready' : 'Off') : 'ffmpeg missing', null, 'settings/mac', 'Services on this computer'));
   const cu = s.companion_update, cuOut = cu && cu.available && !cu.why_not;
   macStats.push(stat('box', 'Companion', 'v' + s.version + (cuOut ? ' → ' + cu.latest : ''), null, 'settings/selfupdate', cuOut ? 'Companion ' + cu.latest + ' is out' : 'Companion updates'));
   const mac = el('div', {class: 'card dev'},
     el('div', {class: 'dev-head'},
       el('div', {class: 'dev-ico on mac'}, icon('chip')),
       el('div', {class: 'grow'}, el('h2', {class: 'ell'}, s.name),
-        el('div', {class: 'small mute ell'}, ['This Mac', m.os ? (m.os_name || 'macOS') + ' ' + m.os : null, s.ips.length ? s.ips[0] + ':' + s.port : 'no network'].filter(Boolean).join(' · '))),
-      refreshBtn('Check this Mac again', macAsk, refreshMac),
+        el('div', {class: 'small mute ell'}, ['This computer', m.os ? (m.os_name || 'macOS') + ' ' + m.os : null, s.ips.length ? s.ips[0] + ':' + s.port : 'no network'].filter(Boolean).join(' · '))),
+      refreshBtn('Check this computer again', macAsk, refreshMac),
       el('button', {class: 'badge ' + (on === CORE_SVCS.length ? 'ok' : 'warn'), onclick: () => go('settings/mac')}, on + ' of ' + CORE_SVCS.length + ' services on')),
     el('div', {class: 'dev-stats'}, macStats));
   fill('devCards', phone, mac);
@@ -167,7 +167,7 @@ export function renderAttention(s) {
   if (live && live.link_ok === false) out.push(item('bad', 'phone', live.name + ' is too old for this Companion', 'It runs ' + ver(live.app_version || '?') + ' and stays paired, but nothing syncs until it installs the update offered here.', btn('Updates', () => go('devices/updates'), 'ghost')));
   if (s.library.failures.length) out.push(item('bad', 'list', 'The phone refused a playlist edit', s.library.failures[s.library.failures.length - 1].error, btn('Playlists', () => go('playlists'), 'ghost')));
   if (!s.ffmpeg) out.push(item('warn', 'wrench', 'ffmpeg is missing', 'Analysis and AAC conversion are off. Install it with: brew install ffmpeg'));
-  if (!s.services.phone) out.push(item('warn', 'phone', 'The phone connection is off', 'The phone can\'t reach this Mac', btn('Settings', () => go('settings/mac.phone'), 'ghost')));
+  if (!s.services.phone) out.push(item('warn', 'phone', 'The phone connection is off', 'The phone can\'t reach this computer', btn('Settings', () => go('settings/mac.phone'), 'ghost')));
   if (s.build.phase === 'failed') out.push(item('bad', 'wrench', 'The last build failed', s.build.error || '', btn('Updates', () => go('devices/updates'), 'ghost')));
   fill('attention', out);
   $('sec-attention').hidden = !out.length;
@@ -208,7 +208,7 @@ export function renderReports(s) {
   fill('repRight', R.items.length ? btn('Clear all', async () => {
     const ok = await confirmPrompt({
       title: 'Delete all reports?',
-      message: 'Delete all ' + R.total + ' problem reports stored on this Mac?',
+      message: 'Delete all ' + R.total + ' problem reports stored on this computer?',
       confirm: 'Delete all',
       cancel: 'Cancel',
       danger: true,

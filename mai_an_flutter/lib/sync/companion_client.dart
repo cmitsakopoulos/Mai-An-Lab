@@ -158,7 +158,7 @@ class CompanionClient {
   /// whole run rather than failing every track.
   static void _stopIfOffloadOff(_Reply r) {
     if (r.status != 503) return;
-    var msg = 'Analysis is turned off on the Mac';
+    var msg = 'Analysis is turned off on the computer';
     try {
       final j = r.json();
       if (j['error'] case final String e) msg = e;
@@ -172,7 +172,7 @@ class CompanionClient {
     }
     if (r.status == 426) {
       // The Mac refuses this app's link protocol (link_protocol.dart).
-      var msg = 'This app is too old for the Mac Companion';
+      var msg = 'This app is too old for the Mai An Companion';
       try {
         if (r.json()['error'] case final String e) msg = e;
       } catch (_) {}
@@ -301,7 +301,7 @@ class CompanionClient {
         ];
         await persist(batch);
         analysed += batch.length;
-        notify('Loaded from Mac cache');
+        notify("Loaded from the computer's cache");
       }
     } on CompanionAuthError {
       rethrow;
@@ -353,7 +353,7 @@ class CompanionClient {
           failed++;
           debugPrint('Error offloading $path: $e');
           if (isNetworkError(e) && ++netFailures >= maxConsecutiveNetFailures) {
-            throw const SocketException('Lost connection to Mac');
+            throw const SocketException('Lost connection to the computer');
           }
         }
         if (chunk.length >= 10) {
@@ -413,7 +413,7 @@ class CompanionClient {
         FilePart('file', File(path), filename: _basename(path)),
       ]),
     );
-    _check(r, 'Send to Mac');
+    _check(r, 'Send to computer');
     return r.json();
   }
 

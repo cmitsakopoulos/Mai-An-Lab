@@ -10,7 +10,7 @@ import 'package:mai_an_lab/sync/link_protocol.dart';
 
 void main() {
   group('linkMismatch', () {
-    test('a Mac that says nothing is protocol 1: too old since 4.5', () {
+    test('a computer that says nothing is protocol 1: too old since 4.5', () {
       expect(linkMismatch({'status': 'ok'}), contains('too old'));
     });
 
@@ -21,15 +21,18 @@ void main() {
       );
     });
 
-    test('a Mac older than this app supports asks to update the Mac', () {
-      final m = linkMismatch({
-        'link': kMinMacLink - 1,
-        'companion_version': '2.9.0',
-      });
-      expect(m, contains('Mac Companion (2.9.0) is too old'));
-    });
+    test(
+      'a computer older than this app supports asks to update the computer',
+      () {
+        final m = linkMismatch({
+          'link': kMinMacLink - 1,
+          'companion_version': '2.9.0',
+        });
+        expect(m, contains('Mai An Companion (2.9.0) is too old'));
+      },
+    );
 
-    test('a Mac that needs a newer phone asks to update the phone', () {
+    test('a computer that needs a newer phone asks to update the phone', () {
       final m = linkMismatch({
         'link': kLinkProtocol,
         'min_phone_link': kLinkProtocol + 1,

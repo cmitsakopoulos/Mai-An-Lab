@@ -187,7 +187,7 @@ class DspOffload extends ChangeNotifier {
     if (!automatic &&
         !costConfirmed &&
         !await manager.okToMove(
-          'Analyse ${missing.length} tracks on the Mac?',
+          'Analyse ${missing.length} tracks on the computer?',
           () => offloadSizeOf(missing),
           go: 'Start',
         )) {
@@ -200,7 +200,7 @@ class DspOffload extends ChangeNotifier {
     notifyListeners();
     final notifier = ProgressNotifier(
       'sync',
-      automatic ? 'Analysing on the Mac' : 'DSP Offload to Mac',
+      automatic ? 'Analysing on the computer' : 'DSP Offload to computer',
       onCancel: () {
         _cancel = true;
         debugPrint('DSP offload cancelled via system notification');
@@ -220,7 +220,7 @@ class DspOffload extends ChangeNotifier {
       await manager.activity(() async {
         var summary = '';
         try {
-          notifier.stage('Sending ${missing.length} tracks to Mac…');
+          notifier.stage('Sending ${missing.length} tracks to the computer…');
           final res = await client.offloadDsp(
             missing,
             persist: library.storeFeatureRows,
@@ -257,18 +257,19 @@ class DspOffload extends ChangeNotifier {
           }
         } on CompanionAuthError {
           summary =
-              'DSP offload stopped: the Mac no longer accepts this phone. '
+              'DSP offload stopped: the computer no longer accepts this phone. '
               'Pair again.';
           result = out(OffloadEnd.authLost, summary);
           _finish(result);
           await manager.unpair();
         } catch (e) {
           if (e is CompanionHttpError && e.status == 503) {
-            summary = 'Analysis is turned off in Mai An Companion on the Mac.';
+            summary =
+                'Analysis is turned off in Mai An Companion on the computer.';
             result = out(OffloadEnd.macOff, summary);
           } else if (isNetworkError(e)) {
             summary =
-                'DSP offload stopped: lost connection to the Mac. Progress '
+                'DSP offload stopped: lost connection to the computer. Progress '
                 'so far was saved.';
             result = out(OffloadEnd.netLost, summary);
           } else {

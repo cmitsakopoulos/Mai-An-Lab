@@ -20,7 +20,7 @@ const uiHtml = r'''<!doctype html>
   <aside class="side">
     <div class="brand">
       <div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="#111"><rect x="3" y="9.5" width="3" height="5" rx="1.5"/><rect x="8" y="6" width="3" height="12" rx="1.5"/><rect x="13" y="3" width="3" height="18" rx="1.5"/><rect x="18" y="7.5" width="3" height="9" rx="1.5"/></svg></div>
-      <div><b>Mai An</b><span>Companion for Mac</span></div>
+      <div><b>Mai An</b><span id="brandSub">Companion</span></div>
     </div>
     <div class="who" id="who" title="The phone"><span class="dot" id="whoDot"></span><div class="ell"><div class="t ell" id="whoName">Connecting…</div><div class="s ell" id="whoSub"></div></div></div>
     <nav class="menu" id="menu" aria-label="Main navigation">
@@ -45,7 +45,7 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Overview ── -->
   <section class="page" data-page="home">
-    <div class="page-head"><div><h1 id="greet">Home</h1><p id="homeSub">Your phone and this Mac, at a glance.</p></div></div>
+    <div class="page-head"><div><h1 id="greet">Home</h1><p id="homeSub">Your phone and this computer, at a glance.</p></div></div>
     <button class="omni-field" id="homeOmni" type="button" aria-label="Search your library, or jump to a page or setting (Command K)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="grow">Search your library, or jump to a page or setting…</span><kbd>⌘K</kbd></button>
     <div class="hero" id="hero" hidden></div>
     <div id="homeNow"></div>
@@ -63,10 +63,10 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Devices: the phone, this Mac, updates and problems ── -->
   <section class="page" data-page="devices" hidden>
-    <div class="page-head"><div><h1>Devices</h1><p>Your phone and this Mac: how they are, what they run, and anything that needs a look.</p></div></div>
+    <div class="page-head"><div><h1>Devices</h1><p>Your phone and this computer: how they are, what they run, and anything that needs a look.</p></div></div>
     <div class="grid g2 dev-cards" id="devCards"></div>
     <div class="sec" id="sec-attention" hidden>
-      <div class="sec-head"><div><h2>Worth a look</h2><p>Warnings from the phone and this Mac.</p></div><div class="right"></div></div>
+      <div class="sec-head"><div><h2>Worth a look</h2><p>Warnings from the phone and this computer.</p></div><div class="right"></div></div>
       <div class="card"><div class="list" id="attention"></div></div>
     </div>
     <div class="dev-tabs toolbar" id="devTabs" role="tablist" aria-label="Devices">
@@ -99,16 +99,16 @@ const uiHtml = r'''<!doctype html>
     </div>
     <div class="dev-panel" data-tab="care" role="tabpanel" hidden>
     <div class="sec" id="sec-maint">
-      <div class="sec-head"><div><h2>Maintenance</h2><p>Keep the phone's library in shape, back it up to this Mac, and run its analysis here.</p></div><div class="right"></div></div>
+      <div class="sec-head"><div><h2>Maintenance</h2><p>Keep the phone's library in shape, back it up to this computer, and run its analysis here.</p></div><div class="right"></div></div>
     <div class="card" id="upkeepCard" style="margin-top:16px">
       <div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9"/><path d="M17.6 6.4 20 4l-2-2-2.4 2.4"/><path d="m11 7 6 6 3-3-6-6z"/></svg></div><div><h2>Library upkeep</h2><div class="sub">Rescan folders, clean missing files, review duplicates, and run acoustic analysis on the phone.</div></div><div class="right" id="upkeepRight"></div></div>
       <div id="upkeepBody"></div>
     </div>
     <div class="card" id="sec-care" style="margin-top:16px">
-      <div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div><div><h2>Backup &amp; database</h2><div class="sub">Back up the phone to this Mac, and clear its database tables and caches.</div></div><div class="right" id="careRight"></div></div>
+      <div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div><div><h2>Backup &amp; database</h2><div class="sub">Back up the phone to this computer, and clear its database tables and caches.</div></div><div class="right" id="careRight"></div></div>
       <div id="careBody"></div>
     </div>
-      <div class="card" style="margin-top:16px"><div class="head"><div class="ico warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Analysis on this Mac</h2><div class="right" id="offRight"></div></div><div id="offBody"></div></div>
+      <div class="card" style="margin-top:16px"><div class="head"><div class="ico warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Analysis on this computer</h2><div class="right" id="offRight"></div></div><div id="offBody"></div></div>
     </div>
     </div>
     <div class="dev-panel" data-tab="updates" role="tabpanel" hidden>
@@ -157,14 +157,14 @@ const uiHtml = r'''<!doctype html>
     </div>
     <div class="dev-panel" data-tab="activity" role="tabpanel" hidden>
     <div class="sec" id="sec-activity">
-      <div class="sec-head"><div><h2>Activity</h2><p>What this Mac and the phone did, as it happened.</p></div><div class="right"></div></div>
+      <div class="sec-head"><div><h2>Activity</h2><p>What this computer and the phone did, as it happened.</p></div><div class="right"></div></div>
       <div class="card"><div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div><h2>Connections</h2><div class="right"><span class="sub" id="connWeek"></span></div></div><div id="sessions"></div></div>
       <div class="card" style="margin-top:16px"><div class="head"><h2>Log</h2><div class="right"><button class="ghost" id="logClear">Clear</button></div></div><div class="log" id="log"></div></div>
     </div>
     </div>
     <div class="dev-panel" data-tab="transfers" role="tabpanel" hidden>
     <div class="sec" id="sec-transfers">
-      <div class="sec-head"><div><h2>Transfers</h2><p>Music between this Mac and the phone. Drop tracks anywhere on this page to send them.</p></div><div class="right"></div></div>
+      <div class="sec-head"><div><h2>Transfers</h2><p>Music between this computer and the phone. Drop tracks anywhere on this page to send them.</p></div><div class="right"></div></div>
     <div class="grid g2">
       <div class="card">
         <div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg></div><h2>Send to the phone</h2></div>
@@ -180,7 +180,7 @@ const uiHtml = r'''<!doctype html>
           <div class="right"><button class="ghost" id="changeDir">Change…</button><button id="openFolder">Open folder</button></div></div>
         <div class="small mute">Tracks the phone sends land in</div>
         <div class="mono ell" id="recvDir" style="margin:4px 0 12px"></div>
-        <div class="notice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><div class="grow">On the phone, long-press a track or album → <b style="display:inline">Send to Mac</b>. Artist and album folders are made for you.</div></div>
+        <div class="notice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><div class="grow">On the phone, long-press a track or album → <b style="display:inline">Send to the computer</b>. Artist and album folders are made for you.</div></div>
       </div>
     </div>
     <div class="card" style="margin-top:16px"><div class="head"><h2>In progress</h2><div class="right" id="queueRight"></div></div><div id="moving"></div></div>
@@ -192,7 +192,7 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Library: the phone's catalogue, browsed and acted on ── -->
   <section class="page" data-page="library" hidden>
-    <div class="page-head"><div><h1>Library</h1><p id="libSub">Your songs, on the phone and on this Mac.</p></div>
+    <div class="page-head"><div><h1>Library</h1><p id="libSub">Your songs, on the phone and on this computer.</p></div>
       <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="metadata">Metadata</button><button data-v="review">To review<span class="count" id="tabReview"></span></button></div></div></div>
     <div id="libEmpty"></div>
     <div id="libMain">
@@ -224,7 +224,7 @@ const uiHtml = r'''<!doctype html>
       <button id="selLast">Add to queue</button>
       <button id="selPl" aria-haspopup="listbox">Add to playlist…</button>
       <button id="selTags" title="Edit tags on the phone">Edit tags…</button>
-      <button id="selPull" title="Download the selected songs this Mac does not have from the phone">Download to Mac</button>
+      <button id="selPull" title="Download the selected songs this computer does not have from the phone">Download to the computer</button>
       <button class="danger" id="selDel" title="Delete selected tracks from the phone">Delete…</button>
       <button class="ghost icon" id="selX" title="Clear the selection (Esc)" aria-label="Clear the selection"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
@@ -337,7 +337,7 @@ const uiHtml = r'''<!doctype html>
     </div>
     <div class="lib-bar toolbar" id="setBar">
       <input type="search" id="setQ" placeholder="Search settings" aria-label="Search settings">
-      <div class="seg" id="setDev" role="group" aria-label="Device"><button data-d="phone" aria-pressed="false" title="What the phone does, and what it shares with this Mac. Click again to see everything">Phone</button><button data-d="mac" aria-pressed="false" title="What this Mac does, and what it shares with the phone. Click again to see everything">Mac</button><button data-d="both" aria-pressed="false" title="Only what the phone and this Mac do together: pairing, reaching the Mac, transfers. Click again to see everything">Both</button></div>
+      <div class="seg" id="setDev" role="group" aria-label="Device"><button data-d="phone" aria-pressed="false" title="What the phone does, and what it shares with this computer. Click again to see everything">Phone</button><button data-d="mac" aria-pressed="false" title="What this computer does, and what it shares with the phone. Click again to see everything">Computer</button><button data-d="both" aria-pressed="false" title="Only what the phone and this computer do together: pairing, reaching the computer, transfers. Click again to see everything">Both</button></div>
       <span class="grow"></span>
       <span class="tiny mute num" id="setMeta"></span>
       <button class="ghost" id="setRefresh" title="Read the phone's settings again">Refresh</button>
@@ -357,22 +357,22 @@ const uiHtml = r'''<!doctype html>
       </div>
       </div>
       <div class="card" data-block="backup" data-group="library" data-device="mac" data-keywords="backup back up restore snapshot schedule drive copy database catalogue safety">
-        <div class="head"><div><h2>Backup</h2><div class="sub">This Mac's library in one folder, on a drive or anywhere you like, and back again.</div></div><div class="right" id="bkRight"></div></div>
+        <div class="head"><div><h2>Backup</h2><div class="sub">This computer's library in one folder, on a drive or anywhere you like, and back again.</div></div><div class="right" id="bkRight"></div></div>
         <div id="bkBody"></div>
       </div>
       <div class="card" data-block="mcp" data-group="library" data-device="mac" data-keywords="mcp claude other apps tools ai assistant model context protocol api automation">
-        <div class="head"><div><h2>Other apps</h2><div class="sub">Let Claude or another MCP client on this Mac search your library and fix its details.</div></div><div class="right" id="mcpRight"></div></div>
-        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Let other apps use the library</div><div class="x">Only apps on this Mac you connect. Changes to several songs, or to the phone's, wait for you in Library → To review.</div></div><span class="switch"><input type="checkbox" id="mcpOn"><span></span></span></label>
+        <div class="head"><div><h2>Other apps</h2><div class="sub">Let Claude or another MCP client on this computer search your library and fix its details.</div></div><div class="right" id="mcpRight"></div></div>
+        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Let other apps use the library</div><div class="x">Only apps on this computer you connect. Changes to several songs, or to the phone's, wait for you in Library → To review.</div></div><span class="switch"><input type="checkbox" id="mcpOn"><span></span></span></label>
         <div id="mcpBody"></div>
       </div>
       <div class="card" data-block="sound" data-group="playback" data-device="phone" data-keywords="equaliser equalizer eq punch acoustic index dsp preset sound">
         <div class="head"><div><h2>Equaliser, Punch and the acoustic index</h2><div class="sub">They have their own page, with the curve and a live preview.</div></div><div class="right"><button class="ghost" id="setOpenSound">Open Sound</button></div></div>
       </div>
       <div class="card" data-block="pair" data-group="sync" data-device="both" data-keywords="pin qr pair pairing address ip connect">
-        <div class="head"><div><h2>Phone connection</h2><div class="sub">How a new phone pairs with this Mac.</div></div><div class="right" id="pairRight"></div></div><div id="pairCard"></div>
+        <div class="head"><div><h2>Phone connection</h2><div class="sub">How a new phone pairs with this computer.</div></div><div class="right" id="pairRight"></div></div><div id="pairCard"></div>
       </div>
       <div class="card" data-block="remote" data-group="sync" data-device="both" data-keywords="remote relay iroh away internet p2p">
-        <div class="head"><div><h2>Remote access</h2><div class="sub">How the phone reaches this Mac away from home.</div></div><div class="right" id="remoteRight"></div></div><div id="remoteCard"></div>
+        <div class="head"><div><h2>Remote access</h2><div class="sub">How the phone reaches this computer away from home.</div></div><div class="right" id="remoteRight"></div></div><div id="remoteCard"></div>
       </div>
       <div class="card danger-zone" data-block="unpair" data-group="sync" data-device="both" data-keywords="unpair forget reset danger">
         <div class="head"><h2>Unpair</h2></div><div id="dangerCard"></div>
@@ -384,19 +384,19 @@ const uiHtml = r'''<!doctype html>
       <div class="card" data-block="selfupdate" data-group="mac" data-device="mac" data-keywords="update updates upgrade version github release new companion restart">
         <div class="head"><div><h2>Companion updates</h2><div class="sub">New versions of this app, from its GitHub releases.</div></div><div class="right" id="cuRight"></div></div>
         <div id="cuBody"></div>
-        <label class="opt" style="cursor:pointer"><div><div class="t">Check daily</div><div class="x">Once a day this Mac asks GitHub whether a newer Companion is out. Nothing installs until you click Update &amp; restart. The phone checks for its own updates.</div></div><span class="switch"><input type="checkbox" id="cuAuto"><span></span></span></label>
+        <label class="opt" style="cursor:pointer"><div><div class="t">Check daily</div><div class="x">Once a day this computer asks GitHub whether a newer Companion is out. Nothing installs until you click Update &amp; restart. The phone checks for its own updates.</div></div><span class="switch"><input type="checkbox" id="cuAuto"><span></span></span></label>
       </div>
       <div class="card" data-block="general" data-group="mac" data-device="mac" data-keywords="theme appearance light dark mode notifications login startup launch">
         <div class="head"><h2>General</h2></div>
         <div class="opt" style="border-top:0"><div><div class="t">Theme</div><div class="x">Auto follows macOS. This changes only the Companion page, not the phone app.</div></div><div class="seg" id="themeSeg" role="group" aria-label="Theme"><button type="button" data-t="auto">Auto</button><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button></div></div>
         <label class="opt" style="cursor:pointer"><div><div class="t">Notifications</div><div class="x">When tracks arrive, a build finishes or the phone installs an update.</div></div><span class="switch"><input type="checkbox" id="notify"><span></span></span></label>
-        <label class="opt" style="cursor:pointer"><div><div class="t">Open at login</div><div class="x">Start in the background when you log in to this Mac.</div></div><span class="switch"><input type="checkbox" id="login"><span></span></span></label>
+        <label class="opt" style="cursor:pointer"><div><div class="t">Open at login</div><div class="x">Start in the background when you log in to this computer.</div></div><span class="switch"><input type="checkbox" id="login"><span></span></span></label>
       </div>
       <div class="card" data-block="services" data-group="mac" data-device="mac" data-keywords="services background discovery usb cable analysis offload ffmpeg awake sleep low power cores">
         <div class="head"><div><h2>Background services</h2><div class="sub">Turn off what you don't need. Switches are remembered.</div></div><div class="right" id="svcRight"></div></div><div class="svcs" id="svcs"></div>
       </div>
       <div class="card" data-block="care" data-group="advanced" data-device="phone" data-keywords="database wipe clear index dsp features pca recompute cache artwork preview backup restore maintenance">
-        <div class="head"><div><h2>Database, caches and backup</h2><div class="sub">Clear the phone's library index, DSP features or caches, wipe its database, or back it up to this Mac. Your music files are never touched.</div></div><div class="right"><button class="ghost" id="setOpenCare">Open on Devices</button></div></div>
+        <div class="head"><div><h2>Database, caches and backup</h2><div class="sub">Clear the phone's library index, DSP features or caches, wipe its database, or back it up to this computer. Your music files are never touched.</div></div><div class="right"><button class="ghost" id="setOpenCare">Open on Devices</button></div></div>
       </div>
       <div class="card" data-block="rawcfg" data-group="advanced" data-device="phone" data-keywords="raw configuration config.toml toml file advanced" data-needs="config.raw_read">
         <div class="head"><div><h2>Raw configuration</h2><div class="sub">Edits the phone's config.toml directly; saved exactly as typed.</div></div><div class="right"><button class="ghost" id="setRawCfg">Edit config.toml…</button></div></div>

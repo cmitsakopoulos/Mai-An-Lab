@@ -52,9 +52,9 @@ class _UpdatesGroupState extends State<UpdatesGroup> {
                 info:
                     'Each check asks GitHub (github.com) for the newest '
                     'release: a few kilobytes, no account. Nothing downloads '
-                    'until you tap Update now. A build from your Mac shows '
+                    'until you tap Update now. A build from your computer shows '
                     'here too, and the newer of the two is offered. When '
-                    'both have the same version, the Mac\'s comes first '
+                    'both have the same version, the computer\'s comes first '
                     '(faster, no internet); Use GitHub switches.',
                 children: [
                   if (hot)

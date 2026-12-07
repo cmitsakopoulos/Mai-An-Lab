@@ -61,7 +61,7 @@ class McpTools {
   List<Map<String, Object?>> get definitions => [
     _tool(
       'search_songs',
-      'Search the Mai An music library (the phone\'s songs and this Mac\'s '
+      'Search the Mai An music library (the phone\'s songs and this computer\'s '
           'folders and drives). Every word must match the title, artist, '
           'album, album artist or genre; case and accents don\'t matter. '
           'An empty query lists songs. Each result has the song id the '
@@ -72,7 +72,7 @@ class McpTools {
           'type': 'string',
           'enum': [...LibraryWhere.filters],
           'description':
-              'Only songs only on this Mac, only on the phone, with a '
+              'Only songs only on this computer, only on the phone, with a '
               'lossless copy, or with tags waiting to be written.',
         },
         'limit': {'type': 'integer', 'minimum': 1, 'maximum': 200},
@@ -84,7 +84,7 @@ class McpTools {
       'Everything about one song: every field (lyrics included), every '
           'copy with its technical facts (codec, bit depth, sample rate, '
           'bitrate, size, path), how it has been listened to, and, for '
-          'songs this Mac holds, its edit history (each change\'s rev, for '
+          'songs this computer holds, its edit history (each change\'s rev, for '
           'undo_edit).',
       {
         'id': {'type': 'integer', 'description': 'The song id.'},
@@ -93,7 +93,7 @@ class McpTools {
     ),
     _tool(
       'edit_song',
-      'Change one song\'s metadata. $_fieldDoc A song this Mac holds is '
+      'Change one song\'s metadata. $_fieldDoc A song this computer holds is '
           'changed now, as one revision that undo_edit can undo, and its '
           'files follow where the listener lets tags be written. A song the '
           'phone holds can\'t be changed from here: the changes become '
@@ -141,7 +141,7 @@ class McpTools {
     ),
     _tool(
       'undo_edit',
-      'Undo one change to a song this Mac holds (a rev from get_song\'s '
+      'Undo one change to a song this computer holds (a rev from get_song\'s '
           'history). Puts back what it replaced; fields changed again since '
           'stay as they are and are named in the answer.',
       {
@@ -163,7 +163,7 @@ class McpTools {
     _tool(
       'find_gaps',
       'Songs with something missing: a field (missing_year, missing_genre, '
-          '…), no copy on the phone (not_on_phone), no copy on this Mac '
+          '…), no copy on the phone (not_on_phone), no copy on this computer '
           '(only_on_phone), tags waiting to be written (tags_waiting), or '
           'only lossy copies under 192 kbps (low_bitrate). Answers the '
           'total and the first songs.',
@@ -179,7 +179,7 @@ class McpTools {
     _tool(
       'listening',
       'What the listener has heard over the last days (0 = all time), on '
-          'the phone and this Mac: time listened, listens, skips, and the '
+          'the phone and this computer: time listened, listens, skips, and the '
           'top artists, albums, songs and genres.',
       {
         'days': {'type': 'integer', 'minimum': 0, 'maximum': 3650},
@@ -685,10 +685,10 @@ class McpEndpoint {
             'capabilities': {'tools': {}},
             'serverInfo': {'name': 'mai-an', 'version': version},
             'instructions':
-                'The Mai An music library on this Mac: the phone\'s songs '
-                'and this Mac\'s folders and drives, one song with a file in '
+                'The Mai An music library on this computer: the phone\'s songs '
+                'and this computer\'s folders and drives, one song with a file in '
                 'each place. Find songs with search_songs, read one with '
-                'get_song. Edits to a song this Mac holds apply at once and '
+                'get_song. Edits to a song this computer holds apply at once and '
                 'can be undone; everything else is a suggestion the '
                 'listener accepts in the Companion.',
           }),

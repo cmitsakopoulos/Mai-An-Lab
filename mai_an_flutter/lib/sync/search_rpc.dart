@@ -52,7 +52,7 @@ class FetchedBytes {
 
 /// What the Mac is told when it asks for Qobuz or Deezer without a VPN.
 const kVpnRequiredMessage =
-    'Turn on the VPN on the phone to search Qobuz or Deezer from the Mac.';
+    'Turn on the VPN on the phone to search Qobuz or Deezer from the computer.';
 
 /// Hosts that serve new-release covers (Deezer's free API, Cover Art
 /// Archive). These need no VPN: the user ruled them within the services'

@@ -92,7 +92,7 @@ export function renderLibrary(s) {
   $('libMain').hidden = !L.known;
   fill('libEmpty', L.known ? null : el('div', {class: 'card'}, empty('search', 'The phone hasn\'t shared its library yet',
     live ? live.name + ' runs a Mai An that doesn\'t share its library. Update it from the Updates page.' : 'When the phone connects it shares its library, and you can browse and play it here.')));
-  $('libSub').textContent = L.known ? [compact(L.tracks) + ' tracks on ' + (L.device || 'the phone'), L.plays ? compact(L.plays) + ' plays' : null, 'synced ' + agoMs(L.at)].filter(Boolean).join(' · ') : 'Your library appears here once a phone has synced with this Mac.';
+  $('libSub').textContent = L.known ? [compact(L.tracks) + ' tracks on ' + (L.device || 'the phone'), L.plays ? compact(L.plays) + ' plays' : null, 'synced ' + agoMs(L.at)].filter(Boolean).join(' · ') : 'Your library appears here once a phone has synced with this computer.';
   if (!L.known) return;
   if ($('libClear')) {
     $('libClear').hidden = !(LB.q || LB.artist || LB.album || LB.genre || LB.where);
@@ -312,7 +312,7 @@ function drawSelbar() {
   if ($('selPull')) {
     const canPull = rpcCan(app.S, 'library.send_to_mac');
     $('selPull').disabled = !canPull;
-    $('selPull').title = canPull ? 'Download the selected songs this Mac does not have from the phone' : 'Connect the phone (live link) to download songs';
+    $('selPull').title = canPull ? 'Download the selected songs this computer does not have from the phone' : 'Connect the phone (live link) to download songs';
   }
   if ($('selDel')) {
     const canDel = rpcCan(app.S, 'library.delete_tracks');
@@ -335,12 +335,12 @@ const missingHere = paths => paths.filter(p => {
 async function pullToMac(paths, label) {
   if (!paths || !paths.length) return;
   if (!rpcCan(app.S, 'library.send_to_mac')) {
-    toast('Connect the phone (live link) to download songs to this Mac', {tone: 'bad'});
+    toast('Connect the phone (live link) to download songs to this computer', {tone: 'bad'});
     return;
   }
   try {
     const res = await rpcCall('library.send_to_mac', {paths}, {timeoutMs: 20000});
-    toast('Downloading ' + (label || nTracks(res.queued || paths.length)) + ' to this Mac, from the phone — see Transfers', {tone: 'ok'});
+    toast('Downloading ' + (label || nTracks(res.queued || paths.length)) + ' to this computer, from the phone — see Transfers', {tone: 'ok'});
   } catch (e) {
     toast(e.message || 'Could not download the songs from the phone', {tone: 'bad'});
   }
@@ -353,7 +353,7 @@ async function pullAlbumToMac(album, artist) {
   const rows = (d && d.rows ? d.rows : []).filter(r => r.p);
   if (!rows.length) { toast('No tracks found for that album', {tone: 'bad'}); return; }
   const paths = rows.filter(r => !macHas(r)).map(r => r.p);
-  if (!paths.length) { toast('This Mac already has every song of “' + album + '”', {tone: 'ok'}); return; }
+  if (!paths.length) { toast('This computer already has every song of “' + album + '”', {tone: 'ok'}); return; }
   await pullToMac(paths, 'album “' + album + '” (' + nTracks(paths.length) + ')');
 }
 
@@ -429,15 +429,15 @@ const phoneHas = row => (row.w || []).some(c => c.k === 'phone');
 /// device.
 async function removeFromMac(paths, what) {
   const rows = paths.map(p => LB.rows.find(x => x.p === p)).filter(r => r && macHas(r));
-  if (!rows.length) { toast('This Mac has no file of ' + what, {tone: 'bad'}); return; }
+  if (!rows.length) { toast('This computer has no file of ' + what, {tone: 'bad'}); return; }
   const only = rows.filter(r => !phoneHas(r)).length;
   const lastCopy = only === 1
-    ? 'This Mac has the only copy of ' + (rows.length === 1 ? 'it' : 'one of them') + ' anywhere: that song stays in your library with no file, and you can’t play it until a file comes back.'
-    : 'This Mac has the only copy of ' + only + ' of them anywhere: they stay in your library with no file, and you can’t play them until a file comes back.';
+    ? 'This computer has the only copy of ' + (rows.length === 1 ? 'it' : 'one of them') + ' anywhere: that song stays in your library with no file, and you can’t play it until a file comes back.'
+    : 'This computer has the only copy of ' + only + ' of them anywhere: they stay in your library with no file, and you can’t play them until a file comes back.';
   const ok = await confirmAction('library.remove_here', {
     fallback: {
-      title: 'Remove ' + what + ' from this Mac?',
-      message: 'The audio file(s) are deleted from this Mac to free space. The songs stay in your library' + (only ? '.\n\n' + lastCopy : '; you can download them again from the phone.'),
+      title: 'Remove ' + what + ' from this computer?',
+      message: 'The audio file(s) are deleted from this computer to free space. The songs stay in your library' + (only ? '.\n\n' + lastCopy : '; you can download them again from the phone.'),
       confirm: 'Remove',
       cancel: 'Cancel',
       danger: true,
@@ -446,7 +446,7 @@ async function removeFromMac(paths, what) {
   if (!ok) return;
   const r = await post('/api/library/remove_here', {paths});
   if (!r._ok) return;
-  toast('Removed ' + (r.files === 1 ? '1 file' : r.files + ' files') + ' from this Mac' + (r.failed.length ? ' — ' + r.failed[0] : ''), {tone: r.failed.length ? 'bad' : 'ok'});
+  toast('Removed ' + (r.files === 1 ? '1 file' : r.files + ' files') + ' from this computer' + (r.failed.length ? ' — ' + r.failed[0] : ''), {tone: r.failed.length ? 'bad' : 'ok'});
   libraryChanged();
 }
 
@@ -460,8 +460,8 @@ async function deleteFromLibrary(paths, what) {
     fallback: {
       title: 'Delete ' + what + ' from your library?',
       message: (one
-        ? 'The song is deleted from your library on every device you have linked, with its play history and its place in playlists.' + (here ? ' Its file on this Mac is deleted too.' : '') + '\n\nFiles of it on other devices stay on disk, but those devices stop listing them, so the song does not come back.'
-        : 'The songs are deleted from your library on every device you have linked, with their play history and their place in playlists.' + (here ? ' Their files on this Mac are deleted too.' : '') + '\n\nFiles of them on other devices stay on disk, but those devices stop listing them, so the songs do not come back.'),
+        ? 'The song is deleted from your library on every device you have linked, with its play history and its place in playlists.' + (here ? ' Its file on this computer is deleted too.' : '') + '\n\nFiles of it on other devices stay on disk, but those devices stop listing them, so the song does not come back.'
+        : 'The songs are deleted from your library on every device you have linked, with their play history and their place in playlists.' + (here ? ' Their files on this computer are deleted too.' : '') + '\n\nFiles of them on other devices stay on disk, but those devices stop listing them, so the songs do not come back.'),
       confirm: 'Delete',
       cancel: 'Cancel',
       danger: true,
@@ -487,7 +487,7 @@ function rowMenu(b, i) {
   const paths = many ? selPaths() : [t.p], what = many ? nTracks(paths.length) : '“' + (t.t || 'It') + '”';
   // Songs only this Mac holds: what needs the phone's file is off.
   const onPhone = many ? paths.filter(p => !p.startsWith('song:')) : t.mac ? [] : paths;
-  const off = onPhone.length ? null : 'Only on this Mac';
+  const off = onPhone.length ? null : 'Only on this computer';
   const needHere = missingHere(onPhone);
   return [
     many ? {label: 'Play the selection', icon: 'play', disabled: !app.canDo('play_paths'), run: () => app.playPaths(paths, 0, what)} : app.playFromItem(null, i),
@@ -497,8 +497,8 @@ function rowMenu(b, i) {
     {label: 'New playlist from ' + (many ? 'these' : 'this') + '…', icon: 'plus', disabled: !!off, title: off, run: () => app.newPlaylistPop(b, onPhone)},
     {label: many ? 'Edit tags for ' + nTracks(onPhone.length) + '…' : 'Edit tags…', icon: 'file', disabled: !!off || !rpcCan(app.S, 'meta.apply'), title: off, run: () => app.openTrackTagEditor(onPhone)},
     !many && t.al && !t.mac ? {label: 'Change album artwork…', icon: 'disc', disabled: !rpcCan(app.S, 'meta.apply'), run: () => changeAlbumArtwork(t.al, '', t.p)} : null,
-    needHere.length ? {label: many ? 'Download ' + nTracks(needHere.length) + ' to this Mac' : 'Download to this Mac', icon: 'down', disabled: !rpcCan(app.S, 'library.send_to_mac'), title: 'Copy it from the phone; this Mac does not have a file of it', run: () => pullToMac(needHere, what)} : null,
-    !many && t.al && !t.mac ? {label: 'Download the album “' + t.al + '” to this Mac', icon: 'folder', disabled: !rpcCan(app.S, 'library.send_to_mac'), run: () => pullAlbumToMac(t.al, t.a)} : null,
+    needHere.length ? {label: many ? 'Download ' + nTracks(needHere.length) + ' to this computer' : 'Download to this computer', icon: 'down', disabled: !rpcCan(app.S, 'library.send_to_mac'), title: 'Copy it from the phone; this computer does not have a file of it', run: () => pullToMac(needHere, what)} : null,
+    !many && t.al && !t.mac ? {label: 'Download the album “' + t.al + '” to this computer', icon: 'folder', disabled: !rpcCan(app.S, 'library.send_to_mac'), run: () => pullAlbumToMac(t.al, t.a)} : null,
     many ? null : {label: 'Redownload in Search…', icon: 'search', disabled: !rpcCan(app.S, 'search.online'), run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '), 'qobuz')},
     many || t.mac ? null : {label: 'Start Radio from this track', icon: 'spark', disabled: !rpcCan(app.S, 'player.start_radio'), run: () => app.startRadio(t.p, t.t || 'track')},
     many || t.mac ? null : {label: 'Seed walk playlist from this…', icon: 'spark', run: () => app.smartPop(b, t)},
@@ -507,7 +507,7 @@ function rowMenu(b, i) {
     !many && t.al ? {label: 'The album ' + t.al, icon: 'disc', run: () => setFilter('album', t.al)} : null,
     !many && t.g ? {label: 'Genre: ' + t.g.split(/[,;/]/)[0].trim(), icon: 'spark', run: () => setFilter('genre', t.g.split(/[,;/]/)[0].trim())} : null,
     '-',
-    paths.some(p => macHas(LB.rows.find(x => x.p === p) || {})) ? {label: 'Remove from this Mac…', icon: 'trash', title: 'Delete the file from this Mac; the song stays in your library', run: () => removeFromMac(paths, what)} : null,
+    paths.some(p => macHas(LB.rows.find(x => x.p === p) || {})) ? {label: 'Remove from this computer…', icon: 'trash', title: 'Delete the file from this computer; the song stays in your library', run: () => removeFromMac(paths, what)} : null,
     off ? null : {label: many ? 'Delete ' + nTracks(onPhone.length) + ' from phone…' : 'Delete from phone…', icon: 'trash', danger: true, disabled: !rpcCan(app.S, 'library.delete_tracks'), title: 'Delete the file from the phone; the song stays in your library', run: () => deleteTracksFromPhone(onPhone)},
     {label: 'Delete from library…', icon: 'trash', danger: true, title: 'Remove the song on every linked device', run: () => deleteFromLibrary(paths, what)},
   ];

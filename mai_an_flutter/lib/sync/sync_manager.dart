@@ -116,10 +116,10 @@ String explainConnectError(Object ex, String host, int port) {
   final code = ex is SocketException ? ex.osError?.errorCode : null;
   if (code != null && _refused.contains(code)) {
     return '$host is reachable, but nothing answers on port $port. Turn on '
-        'Companion Server on the Mac, or check the port it shows.';
+        'Companion Server on the computer, or check the port it shows.';
   }
   if (ex is TimeoutException || (code != null && _unreachable.contains(code))) {
-    return 'No answer from $host. Either the Mac is asleep or on another '
+    return 'No answer from $host. Either the computer is asleep or on another '
         'network, or this network keeps devices apart (office, campus, hotel '
         'and guest Wi-Fi often do). Then only your phone\'s hotspot or a USB '
         'cable will work.';
@@ -280,9 +280,10 @@ class SongRequestResult {
     if (error != null) return error!;
     if (declined) return '';
     final parts = [
-      if (queued > 0) 'Downloading ${_plural(queued, 'song')} from the Mac',
+      if (queued > 0)
+        'Downloading ${_plural(queued, 'song')} from the computer',
       if (missing > 0)
-        '${_plural(missing, 'song')} no longer on the Mac, not downloaded',
+        '${_plural(missing, 'song')} no longer on the computer, not downloaded',
     ];
     return parts.isEmpty ? 'Nothing to download' : parts.join(' · ');
   }
@@ -926,7 +927,7 @@ class CompanionSyncManager extends ChangeNotifier {
     final name = _firstNonEmpty([
       discoveredServer?['name'],
       _pref('companion_paired_name', ''),
-    ], 'your Mac');
+    ], 'your computer');
     final c = client;
     if (!isConnected || c == null) {
       final d = searchDetail;
@@ -1002,7 +1003,7 @@ class CompanionSyncManager extends ChangeNotifier {
     if (r != null) _afterLive(() => true, r.forget);
     discoveredServer = null;
     notifyListeners();
-    host.snack('Unpaired from Mac Companion.', icon: SyncIcon.linkOff);
+    host.snack('Unpaired from Mai An Companion.', icon: SyncIcon.linkOff);
   }
 
   // ── connection state ───────────────────────────────────────────────────────
@@ -1017,12 +1018,14 @@ class CompanionSyncManager extends ChangeNotifier {
     final name = _firstNonEmpty([
       info['name'],
       _pref('companion_paired_name', ''),
-    ], 'Mac Companion');
+    ], 'Mai An Companion');
     discoveredServer = {
       'name': name,
       'ip': c.host,
       'port': c.port,
       'features_version': info['features_version'],
+      // The computer's OS, from the ping's "device" ("macOS", "Linux").
+      'os': info['device'],
     };
     // A USB session's 127.0.0.1 is useless for reconnecting over Wi-Fi
     // later; keep the last LAN address.
@@ -1101,7 +1104,7 @@ class CompanionSyncManager extends ChangeNotifier {
     if (isConnected || !_enabled || isAsleep || !isPaired) return null;
     if (r == null || !r.available) return null;
     if (!r.enrolled) {
-      return 'Away from home this phone reaches the Mac once it has '
+      return 'Away from home this phone reaches the computer once it has '
           'connected at home or over the cable, or scanned its QR code.';
     }
     return r.trouble;
@@ -1206,7 +1209,7 @@ class CompanionSyncManager extends ChangeNotifier {
       if (!quietly) {
         missed.add(
           cable
-              ? "The cable is in, but the Mac didn't answer"
+              ? "The cable is in, but the computer didn't answer"
               : 'No answer at $h',
         );
       }
@@ -1359,7 +1362,7 @@ class CompanionSyncManager extends ChangeNotifier {
     final name = _firstNonEmpty([
       info['name'],
       server['name'],
-    ], 'Mac Companion');
+    ], 'Mai An Companion');
     if (!interactive &&
         _clock.elapsed < (_pinSnoozedUntil[h] ?? Duration.zero)) {
       return;
@@ -1379,7 +1382,7 @@ class CompanionSyncManager extends ChangeNotifier {
     if (isConnected) return 'Connected to ${s['name']} (${s['ip']})$how.';
     if (pinPromptOpen) {
       return 'Found ${s['name']} (${s['ip']})$how. Enter the PIN shown on '
-          'the Mac.';
+          'the computer.';
     }
     return null;
   }
@@ -1402,7 +1405,7 @@ class CompanionSyncManager extends ChangeNotifier {
         return '${o.substring(0, o.length - 1)} · answered in '
             '${ms.round()} ms.';
       } catch (e) {
-        _setDisconnected('Mac stopped responding');
+        _setDisconnected('The computer stopped responding');
         debugPrint('test ping failed: $e');
       }
     }
@@ -1444,10 +1447,10 @@ class CompanionSyncManager extends ChangeNotifier {
     final onLan = isPrivateIpv4(myIp) && !myIp.startsWith('127.');
     if (!onLan) {
       return "This phone isn't on a local network (its address is $myIp). "
-          "Join the Mac's Wi-Fi, or use your phone's hotspot or a USB cable.";
+          "Join the computer's Wi-Fi, or use your phone's hotspot or a USB cable.";
     }
-    return 'No Mac answered. This phone is $myIp. Check Companion Server is '
-        'on; if the address the Mac shows starts differently, the two '
+    return 'No computer answered. This phone is $myIp. Check Companion Server is '
+        'on; if the address the computer shows starts differently, the two '
         "aren't on the same network. If it matches, type it under Manual IP: "
         'when that fails too, this network keeps devices apart, and only '
         "your phone's hotspot or a USB cable will work.";
@@ -1501,7 +1504,7 @@ class CompanionSyncManager extends ChangeNotifier {
       host.snack('Connected to ${p.name}', icon: SyncIcon.check);
       return null;
     } on CompanionAuthError {
-      return 'Incorrect PIN. Check the code on your Mac '
+      return 'Incorrect PIN. Check the code on your computer '
           '(it changes after 5 wrong tries).';
     } catch (e) {
       return 'Connection failed: $e';
@@ -1528,7 +1531,7 @@ class CompanionSyncManager extends ChangeNotifier {
       return 'Pairing failed: $e';
     }
     await _savePref('companion_paired_token', res['token']);
-    final name = '${res['server_name'] ?? code.name ?? 'Mac Companion'}';
+    final name = '${res['server_name'] ?? code.name ?? 'Mai An Companion'}';
     await _savePref('companion_paired_name', name);
     if (!sameMac) {
       // Another Mac's address would answer "not authorized" and ask for
@@ -1567,7 +1570,7 @@ class CompanionSyncManager extends ChangeNotifier {
     } catch (e) {
       _misses++;
       if (_misses >= (isLive ? _missesBeforeDropLive : _missesBeforeDrop)) {
-        _setDisconnected('Mac stopped responding');
+        _setDisconnected('The computer stopped responding');
       }
       return;
     }
@@ -1575,7 +1578,7 @@ class CompanionSyncManager extends ChangeNotifier {
     if (info['authorized'] != true) {
       // The Mac reset pairing (or lost its token): ours is dead.
       await _savePref('companion_paired_token', '');
-      _setDisconnected('Pairing was revoked on the Mac');
+      _setDisconnected('Pairing was revoked on the computer');
       return;
     }
     _offer(c, info);
@@ -1694,8 +1697,8 @@ class CompanionSyncManager extends ChangeNotifier {
           if (ok > 0) {
             host.snack(
               ok == 1
-                  ? 'A playlist was made on the Mac'
-                  : '$ok playlists were made on the Mac',
+                  ? 'A playlist was made on the computer'
+                  : '$ok playlists were made on the computer',
               icon: SyncIcon.sync,
             );
           }
@@ -1857,7 +1860,7 @@ class CompanionSyncManager extends ChangeNotifier {
           unawaited(
             r.useRelay(f['relay'], restart: true).then((_) {
               if (carried && !viaRemote() && isConnected) {
-                _setDisconnected('The Mac changed its relay');
+                _setDisconnected('The computer changed its relay');
               }
             }),
           );
@@ -1995,7 +1998,7 @@ class CompanionSyncManager extends ChangeNotifier {
       transfers = await c.getPendingTransfers();
     } on CompanionAuthError {
       await _savePref('companion_paired_token', '');
-      _setDisconnected('Pairing was revoked on the Mac');
+      _setDisconnected('Pairing was revoked on the computer');
       return const [];
     } catch (e) {
       debugPrint('Failed checking pending transfers: $e');
@@ -2068,7 +2071,7 @@ class CompanionSyncManager extends ChangeNotifier {
     _notifiedTransferIds.addAll(fresh);
     postAlert(
       'transfers',
-      '${_macName('Your Mac')} has ${_plural(ids.length, 'track')} for you',
+      '${_macName('Your computer')} has ${_plural(ids.length, 'track')} for you',
       'Tap to review and download them.',
       navigateTo: 'sync:transfers',
       urgent: true,
@@ -2155,8 +2158,8 @@ class CompanionSyncManager extends ChangeNotifier {
       );
     } on CompanionAuthError {
       await _savePref('companion_paired_token', '');
-      _setDisconnected('Pairing was revoked on the Mac');
-      return SongRequestResult.failed('Pairing was revoked on the Mac');
+      _setDisconnected('Pairing was revoked on the computer');
+      return SongRequestResult.failed('Pairing was revoked on the computer');
     } catch (e) {
       debugPrint('Song request failed: $e');
       return SongRequestResult.failed('Could not reach $mac');
@@ -2191,13 +2194,19 @@ class CompanionSyncManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  String _macName([String fallback = 'your Mac']) => _firstNonEmpty([
+  String _macName([String fallback = 'your computer']) => _firstNonEmpty([
     discoveredServer?['name'],
     _pref('companion_paired_name', ''),
   ], fallback);
 
   /// The name the menus use (send.py `companion_target`).
-  String macName([String fallback = 'Mac']) => _macName(fallback);
+  String macName([String fallback = 'computer']) => _macName(fallback);
+
+  /// The connected computer's OS ("macOS", "Linux"), or null.
+  String? get computerOs {
+    final os = discoveredServer?['os'];
+    return os is String && os.trim().isNotEmpty ? os.trim() : null;
+  }
 
   /// send.py `companion_target(...).paired`: a pairing token is saved.
   bool get isPaired => _truthy(_pref('companion_paired_token', ''));
@@ -2226,7 +2235,7 @@ class CompanionSyncManager extends ChangeNotifier {
     cancelAlert('transfers');
     final p = _transferPrompt = TransferPrompt._(
       this,
-      _pyStr(discoveredServer?['name'], 'Mac Companion'),
+      _pyStr(discoveredServer?['name'], 'Mai An Companion'),
       transfers,
     );
     host.showTransferPrompt(p);
@@ -2310,9 +2319,9 @@ class CompanionSyncManager extends ChangeNotifier {
             netFailures = 0;
           } on CompanionAuthError {
             await _savePref('companion_paired_token', '');
-            _setDisconnected('Pairing was revoked on the Mac');
+            _setDisconnected('Pairing was revoked on the computer');
             failed++;
-            error = 'Pairing was revoked on the Mac';
+            error = 'Pairing was revoked on the computer';
             break;
           } catch (e) {
             failed++;

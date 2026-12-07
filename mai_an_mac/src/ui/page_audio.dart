@@ -83,7 +83,7 @@ export function renderAudio(s) {
     stopMeter();
     $('audioHeadRight').replaceChildren();
     const why = app.live
-      ? app.live.name + ' needs an update to control EQ, Dynamism, and Punch from this Mac.'
+      ? app.live.name + ' needs an update to control EQ, Dynamism, and Punch from this computer.'
       : 'Connect the phone (or turn on Stay reachable) to tune its EQ, Dynamism, and Punch live.';
     fill('audioBody', el('div', {class: 'card'}, empty('sliders', 'Audio & DSP is offline', why)));
     return;

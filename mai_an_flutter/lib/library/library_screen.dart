@@ -856,7 +856,7 @@ class _ErrorView extends StatelessWidget {
         padding: const EdgeInsets.all(24),
         child: Text(
           'Could not open the library.\n\n$message\n\n'
-          'Android: run tool/push_db.sh from the Mac, then restart.\n'
+          'Android: run tool/push_db.sh from the computer, then restart.\n'
           'Desktop: --dart-define=LIBRARY_DB=/path/to/library.db',
           textAlign: TextAlign.center,
           style: const TextStyle(color: Tokens.dim),

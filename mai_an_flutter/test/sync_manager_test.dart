@@ -169,6 +169,7 @@ void main() {
           'ip': mac.host,
           'port': 8945,
           'features_version': 5,
+          'os': 'macOS',
         });
         expect(host.prefs['companion_paired_name'], 'Test Mac');
         // Listening stopped once connected.
@@ -340,7 +341,7 @@ void main() {
       },
     );
 
-    test('a download from the Mac keeps the remote link with the app '
+    test('a download from the computer keeps the remote link with the app '
         'closed; it goes once the download ends', () {
       fakeAsync((async) {
         final remote = _FakeRemote(45555);
@@ -369,7 +370,7 @@ void main() {
       });
     });
 
-    test('a send to the Mac keeps the link with the app closed', () {
+    test('a send to the computer keeps the link with the app closed', () {
       fakeAsync((async) {
         final remote = _FakeRemote(45555);
         host.prefs['companion_paired_token'] = 'tok';
@@ -448,7 +449,10 @@ void main() {
         expect(err, 'Please enter the 4-digit PIN.');
         p.submit('1111').then((e) => err = e);
         async.flushMicrotasks();
-        expect(err, startsWith('Incorrect PIN. Check the code on your Mac'));
+        expect(
+          err,
+          startsWith('Incorrect PIN. Check the code on your computer'),
+        );
         p.submit(' 4321 ').then((e) => err = e);
         async.flushMicrotasks();
         expect(err, isNull);
@@ -471,7 +475,7 @@ void main() {
         expect(m.isConnected, isTrue); // one miss is Wi-Fi power save
         async.elapse(const Duration(seconds: 15));
         expect(m.isConnected, isFalse);
-        expect(m.lastError, 'Mac stopped responding');
+        expect(m.lastError, 'The computer stopped responding');
         expect(m.isSearching, isTrue);
 
         mac.up = true;
@@ -480,7 +484,7 @@ void main() {
         mac.token = 'rotated';
         async.elapse(const Duration(seconds: 15));
         expect(m.isConnected, isFalse);
-        expect(m.lastError, 'Pairing was revoked on the Mac');
+        expect(m.lastError, 'Pairing was revoked on the computer');
         expect(host.prefs['companion_paired_token'], '');
         m.stop();
         async.flushTimers();
@@ -498,7 +502,7 @@ void main() {
         expect(m.isConnected, isTrue, reason: 'three misses, socket up');
         async.elapse(const Duration(seconds: 15));
         expect(m.isConnected, isFalse);
-        expect(m.lastError, 'Mac stopped responding');
+        expect(m.lastError, 'The computer stopped responding');
         m.stop();
         async.flushTimers();
       });
@@ -516,7 +520,7 @@ void main() {
         expect(m.searchDetail, 'No answer at 192.168.1.7');
         expect(
           m.reachableStatus,
-          "Can't reach your Mac: No answer at 192.168.1.7",
+          "Can't reach your computer: No answer at 192.168.1.7",
         );
         host.background = true;
         m.handleAppBackground();
@@ -577,7 +581,7 @@ void main() {
       });
     });
 
-    test('playing never goes idle; the Mac as remote control', () {
+    test('playing never goes idle; the computer as remote control', () {
       fakeAsync((async) {
         pair();
         var playing = true;
@@ -604,32 +608,35 @@ void main() {
       });
     });
 
-    test('playing in the background: a Mac that restarts is found again', () {
-      fakeAsync((async) {
-        pair();
-        var playing = true;
-        final m = make(async)..isPlaying = () => playing;
-        m.start();
-        async.flushMicrotasks();
-        host.background = true;
-        mac.up = false;
-        async.elapse(const Duration(minutes: 1));
-        expect(m.isConnected, isFalse, reason: 'missed heartbeats drop it');
-        mac.up = true;
-        async.elapse(const Duration(seconds: 10));
-        expect(m.isConnected, isTrue);
-        // Not playing: the background stays quiet, as before.
-        playing = false;
-        mac.up = false;
-        async.elapse(const Duration(minutes: 3));
-        mac.up = true;
-        final pings = mac.pings;
-        async.elapse(const Duration(seconds: 30));
-        expect(mac.pings, pings);
-        m.stop();
-        async.flushTimers();
-      });
-    });
+    test(
+      'playing in the background: a computer that restarts is found again',
+      () {
+        fakeAsync((async) {
+          pair();
+          var playing = true;
+          final m = make(async)..isPlaying = () => playing;
+          m.start();
+          async.flushMicrotasks();
+          host.background = true;
+          mac.up = false;
+          async.elapse(const Duration(minutes: 1));
+          expect(m.isConnected, isFalse, reason: 'missed heartbeats drop it');
+          mac.up = true;
+          async.elapse(const Duration(seconds: 10));
+          expect(m.isConnected, isTrue);
+          // Not playing: the background stays quiet, as before.
+          playing = false;
+          mac.up = false;
+          async.elapse(const Duration(minutes: 3));
+          mac.up = true;
+          final pings = mac.pings;
+          async.elapse(const Duration(seconds: 30));
+          expect(mac.pings, pings);
+          m.stop();
+          async.flushTimers();
+        });
+      },
+    );
 
     test('stay reachable: the background keeps the link, never idles', () {
       fakeAsync((async) {
@@ -668,7 +675,7 @@ void main() {
       });
     });
 
-    test('unpair forgets the Mac and snoozes it', () {
+    test('unpair forgets the computer and snoozes it', () {
       fakeAsync((async) {
         pair();
         final m = make(async)..start();
@@ -679,14 +686,14 @@ void main() {
         expect(host.prefs['companion_paired_token'], '');
         expect(host.prefs['companion_paired_host'], '');
         expect(host.prefs['companion_paired_port'], 8945);
-        expect(host.snacks.last, 'Unpaired from Mac Companion.');
+        expect(host.snacks.last, 'Unpaired from Mai An Companion.');
         m.stop();
         async.flushTimers();
       });
     });
   });
 
-  group('Find Mac and manual connect', () {
+  group('Find computer and manual connect', () {
     test('connected: the round trip', () {
       fakeAsync((async) {
         pair();
@@ -729,7 +736,10 @@ void main() {
         String? out;
         m.findMac().then((s) => out = s);
         async.elapse(const Duration(seconds: 4));
-        expect(out, startsWith('No Mac answered. This phone is 192.168.1.20.'));
+        expect(
+          out,
+          startsWith('No computer answered. This phone is 192.168.1.20.'),
+        );
         m.stop();
         async.flushTimers();
       });
@@ -749,7 +759,7 @@ void main() {
         async.flushMicrotasks();
         expect(
           out,
-          'Found Test Mac (${mac.host}). Enter the PIN shown on the Mac.',
+          'Found Test Mac (${mac.host}). Enter the PIN shown on the computer.',
         );
         m.stop();
         async.flushTimers();
@@ -865,28 +875,31 @@ void main() {
       });
     });
 
-    test('pendingFromMac: what waits on the Mac, less what is in flight', () {
-      fakeAsync((async) {
-        pair();
-        host.prefs[askBeforeDownloadPref] = true;
-        mac.pending = [_t('a'), _t('b')];
-        final m = make(async)..start();
-        async.flushMicrotasks();
-        expect(m.pendingFromMac, 2);
-        host.transferPrompts.single.download();
-        expect(m.pendingFromMac, 0); // both downloading
-        m.onTransferFinished('a', ok: false);
-        expect(m.pendingFromMac, 1); // offered again
-        m.onTransferFinished('b', ok: true);
-        expect(m.pendingFromMac, 1);
-        mac.up = false;
-        async.elapse(const Duration(seconds: 30));
-        expect(m.isConnected, isFalse);
-        expect(m.pendingFromMac, 0);
-        m.stop();
-        async.flushTimers();
-      });
-    });
+    test(
+      'pendingFromMac: what waits on the computer, less what is in flight',
+      () {
+        fakeAsync((async) {
+          pair();
+          host.prefs[askBeforeDownloadPref] = true;
+          mac.pending = [_t('a'), _t('b')];
+          final m = make(async)..start();
+          async.flushMicrotasks();
+          expect(m.pendingFromMac, 2);
+          host.transferPrompts.single.download();
+          expect(m.pendingFromMac, 0); // both downloading
+          m.onTransferFinished('a', ok: false);
+          expect(m.pendingFromMac, 1); // offered again
+          m.onTransferFinished('b', ok: true);
+          expect(m.pendingFromMac, 1);
+          mac.up = false;
+          async.elapse(const Duration(seconds: 30));
+          expect(m.isConnected, isFalse);
+          expect(m.pendingFromMac, 0);
+          m.stop();
+          async.flushTimers();
+        });
+      },
+    );
 
     group('away from home (A5)', () {
       const relayed = LinkCost(relayed: true, metered: true);
@@ -993,7 +1006,7 @@ void main() {
     });
   });
 
-  group('Send to Mac', () {
+  group('Send to computer', () {
     test('sent, duplicate and failed; features sent along', () {
       fakeAsync((async) {
         pair();

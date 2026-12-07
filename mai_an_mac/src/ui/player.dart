@@ -113,7 +113,7 @@ function miniMenu() {
 
 function fromSays(n) {
   if (n.from === 'phone') return (n.loading ? 'Fetching from ' : 'Streamed from ') + ((app.live && app.live.name) || 'the phone');
-  return 'From ' + (n.location || 'this Mac') + (n.format ? ' · ' + String(n.format).toUpperCase() : '');
+  return 'From ' + (n.location || 'this computer') + (n.format ? ' · ' + String(n.format).toUpperCase() : '');
 }
 
 // ── Where it plays: this Mac or the phone, the queue handed over ──
@@ -121,7 +121,7 @@ function outputItems() {
   const phone = (app.live && app.live.name) || (app.S && app.S.queue && app.S.queue.device) || 'the phone';
   const mac = isMac(), can = phoneCan('play_paths');
   return [
-    {label: 'This Mac', icon: mac ? 'check' : 'mac', run: () => switchOutput('mac')},
+    {label: 'This computer', icon: mac ? 'check' : 'mac', run: () => switchOutput('mac')},
     {label: phone, icon: mac ? 'phone' : 'check', disabled: !can, run: () => switchOutput('phone')},
     can ? null : {note: queueWhyPhone() || 'Update Mai An on the phone to play from here.'},
     '-',
@@ -141,9 +141,9 @@ export async function switchOutput(to) {
       const refs = d && d.rows && d.rows.length ? d.rows.map(r => r.path) : [n.path];
       if (playing) await post('/api/now/cmd', {op: 'pause'});
       const ok = await macPlay(refs, 0, null, {at, paused: !playing, quiet: true, source: 'you'});
-      toast(ok ? 'Moved to this Mac' : 'Nothing of it can play on this Mac', {tone: ok ? 'ok' : 'bad'});
+      toast(ok ? 'Moved to this computer' : 'Nothing of it can play on this computer', {tone: ok ? 'ok' : 'bad'});
       if (!ok) setOutput('phone');
-    } else toast('Songs play on this Mac now');
+    } else toast('Songs play on this computer now');
   } else {
     const h = macTakeOver();
     setOutput('phone');
@@ -598,13 +598,13 @@ export async function playPaths(paths, start, what) {
   if (!isMac() && !phoneCan('play_paths') && chosenOutput() === 'phone') {
     // The phone was chosen but can't take them: this Mac can.
     setOutput('mac');
-    toast((queueWhyPhone() || 'The phone can\'t play from here.') + ' Playing on this Mac.');
+    toast((queueWhyPhone() || 'The phone can\'t play from here.') + ' Playing on this computer.');
   }
   // Songs only this Mac holds (`song:<id>`) can't play on the phone yet.
   if (!isMac() && paths.some(macOnly)) {
     if (macOnly(paths[start])) {
       setOutput('mac');
-      toast('That song is only on this Mac, so it plays here.');
+      toast('That song is only on this computer, so it plays here.');
     } else {
       const keep = paths.filter(p => !macOnly(p));
       start = keep.indexOf(paths[start]);
@@ -612,7 +612,7 @@ export async function playPaths(paths, start, what) {
     }
   }
   if (isMac()) { await macPlay(paths, start, what); return; }
-  if (!canDo('play_paths')) { toast(queueWhy() || 'Update Mai An on the phone to play from this Mac'); return; }
+  if (!canDo('play_paths')) { toast(queueWhy() || 'Update Mai An on the phone to play from this computer'); return; }
   if (!paths.length) return;
   const from = paths.length > 500 ? Math.max(0, Math.min(start - 100, paths.length - 500)) : 0;
   const cut = paths.slice(from, from + 500);
@@ -624,7 +624,7 @@ export async function enqueue(op, paths, what) {
   if (isMac()) return macEnqueue(op, paths, what);
   if (paths.some(macOnly)) {
     paths = paths.filter(p => !macOnly(p));
-    if (!paths.length) { toast('Only on this Mac: choose This Mac to play it'); return; }
+    if (!paths.length) { toast('Only on this computer: choose This computer to play it'); return; }
   }
   const cut = paths.slice(0, 500);
   const r = await post('/api/now/cmd', {op, paths: cut});
@@ -685,7 +685,7 @@ function drawQueue() {
   const phoneName = (app.live && app.live.name) || 'the phone';
   fill('qdMore', more(b => [
     mac ? {label: 'Move to ' + phoneName, icon: 'phone', disabled: !phoneCan('play_paths'), run: () => switchOutput('phone')}
-      : {label: 'Move to this Mac', icon: 'mac', run: () => switchOutput('mac')},
+      : {label: 'Move to this computer', icon: 'mac', run: () => switchOutput('mac')},
     '-',
     {label: 'Save up next as a playlist…', icon: 'addpl', disabled: !rows.length, run: () => app.newPlaylistPop(b, rows.map(x => x.path))},
     {label: 'Clear up next', icon: 'trash', danger: true, disabled: !rest.length, run: clearUpcoming},

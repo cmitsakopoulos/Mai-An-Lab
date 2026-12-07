@@ -942,7 +942,7 @@ class CompanionServer {
         on ? await _listen() : await _unlisten();
         what = on
             ? 'Phone connection on (port $port)'
-            : 'Phone connection off: the phone can\'t reach this Mac';
+            : 'Phone connection off: the phone can\'t reach this computer';
       case 'beacon':
         settings.set('svc_beacon', on);
         if (!on) {
@@ -953,7 +953,7 @@ class CompanionServer {
         }
         what = on
             ? 'Discovery on'
-            : 'Discovery off: a phone that knows this Mac still connects';
+            : 'Discovery off: a phone that knows this computer still connects';
       case 'usb':
         settings.set('svc_usb', on);
         if (!on) {
@@ -962,7 +962,7 @@ class CompanionServer {
           await _startUsb();
         }
         what = on
-            ? 'USB cable on: a phone plugged into this Mac connects'
+            ? 'USB cable on: a phone plugged into this computer connects'
             : 'USB cable off: the phone is handed back as it was';
       case 'offload':
         settings.set('svc_offload', on);
@@ -980,8 +980,8 @@ class CompanionServer {
           _caffeinate = null;
         }
         what = on
-            ? 'The Mac stays awake during jobs'
-            : 'The Mac may sleep during jobs';
+            ? 'The computer stays awake during jobs'
+            : 'The computer may sleep during jobs';
       case 'watch':
         updates.setAuto(on);
         what = on ? 'Watching for new builds' : 'Not watching for new builds';
@@ -1047,8 +1047,8 @@ class CompanionServer {
         } catch (_) {}
         return await _json(req, {
           'error':
-              'This app is too old for the Mac Companion. '
-              'Install the update the Mac offers',
+              'This app is too old for the Mai An Companion. '
+              'Install the update the computer offers',
           'min_phone_link': minPhoneLink,
         }, 426);
       }
@@ -1258,7 +1258,8 @@ class CompanionServer {
     await _json(req, {
       'status': 'ok',
       'name': deviceName,
-      'device': 'macOS',
+      // The computer's OS ("macOS", "Linux"); every Companion sends it.
+      'device': HostOs.current.name,
       'features_version': featuresVersion,
       'total_tracks': 0,
       'requires_pairing': true,
@@ -1469,7 +1470,7 @@ class CompanionServer {
     // Unread upload bodies would keep the phone sending: drop them.
     await req.drain<void>().catchError((_) {});
     return _json(req, {
-      'error': 'Analysis is turned off in Mai An Companion on the Mac',
+      'error': 'Analysis is turned off in Mai An Companion on the computer',
       'reason': 'offload_off',
     }, 503);
   }
@@ -1515,7 +1516,7 @@ class CompanionServer {
     final ff = ffmpeg;
     if (ff == null) {
       return _json(req, {
-        'error': 'ffmpeg not found on the Mac (brew install ffmpeg)',
+        'error': 'ffmpeg not found on the computer (brew install ffmpeg)',
       }, 500);
     }
     await awake(() async {
@@ -2192,7 +2193,7 @@ class CompanionServer {
     final failed = library.failures.length - failedBefore;
     if (ok > 0) {
       _note(
-        '$who applied $ok playlist edit${ok == 1 ? '' : 's'} from this Mac',
+        '$who applied $ok playlist edit${ok == 1 ? '' : 's'} from this computer',
       );
     }
     if (failed > 0) {

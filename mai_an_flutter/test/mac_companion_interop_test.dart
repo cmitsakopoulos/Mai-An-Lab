@@ -234,7 +234,7 @@ void main() {
   );
 
   test(
-    'discovery: a phone query is answered with the Mac\'s address',
+    'discovery: a phone query is answered with the computer\'s address',
     skip: skip,
     () async {
       final l = BeaconListener(
@@ -258,7 +258,7 @@ void main() {
   );
 
   test(
-    'offload switched off on the Mac: the run stops with its message',
+    'offload switched off on the computer: the run stops with its message',
     skip: skip,
     () async {
       Future<void> setOffload(bool on) async {
@@ -400,7 +400,7 @@ void main() {
   );
 
   test(
-    'offload: analyse on the Mac, then answered from its cache',
+    'offload: analyse on the computer, then answered from its cache',
     skip: skip,
     () async {
       final c = CompanionClient('127.0.0.1', port: mac.port);
@@ -440,14 +440,14 @@ void main() {
         progress: (d, t, cur, rate) => progress2.add(cur),
       );
       expect(r2.analysed, 2);
-      expect(progress2, contains('Loaded from Mac cache'));
+      expect(progress2, contains("Loaded from the computer's cache"));
       expect(again.map((x) => x.bpm), rows.map((x) => x.bpm));
       expect(again[0].timbre, rows[0].timbre);
     },
   );
 
   test(
-    'send to Mac files the track under Artist/Album and a state bundle is kept',
+    'send to the computer files the track under Artist/Album and a state bundle is kept',
     skip: skip,
     () async {
       final c = CompanionClient(
@@ -486,7 +486,7 @@ void main() {
   );
 
   test(
-    'Mac to phone: `maian send`, pending list, the phone\'s own downloader, ack',
+    'The computer to phone: `maian send`, pending list, the phone\'s own downloader, ack',
     skip: skip,
     () async {
       final c = CompanionClient('127.0.0.1', port: mac.port);

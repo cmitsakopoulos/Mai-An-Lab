@@ -345,19 +345,23 @@ Future<Map<String, Object?>> p2pPair(
     }
     final line = utf8.decode(bytes, allowMalformed: true).split('\n').first;
     if (line.trim().isEmpty) {
-      throw P2pError("The Mac didn't answer. Is its pairing code still open?");
+      throw P2pError(
+        "The computer didn't answer. Is its pairing code still open?",
+      );
     }
     final r = jsonDecode(line);
-    if (r is! Map<String, Object?>) throw P2pError('Bad reply from the Mac');
+    if (r is! Map<String, Object?>) {
+      throw P2pError('Bad reply from the computer');
+    }
     if (r['error'] case final e?) throw P2pError('$e');
     if (r['status'] != 'paired' || r['token'] is! String) {
-      throw P2pError('Bad reply from the Mac');
+      throw P2pError('Bad reply from the computer');
     }
     return r;
   } on TimeoutException {
-    throw P2pError("The Mac didn't answer in time.");
+    throw P2pError("The computer didn't answer in time.");
   } on SocketException catch (e) {
-    throw P2pError("Couldn't reach the Mac: ${e.message}");
+    throw P2pError("Couldn't reach the computer: ${e.message}");
   } finally {
     sock.destroy();
   }

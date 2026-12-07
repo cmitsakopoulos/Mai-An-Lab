@@ -78,7 +78,7 @@ class RemoteArtService {
     } catch (e) {
       throw RpcException(
         RpcException.unavailable,
-        'Could not send pictures to the Mac: $e',
+        'Could not send pictures to the computer: $e',
       );
     }
   }
@@ -156,7 +156,7 @@ class RemoteArtService {
         } catch (e) {
           throw RpcException(
             RpcException.unavailable,
-            'Could not send covers to the Mac: $e',
+            'Could not send covers to the computer: $e',
           );
         }
         sent.add(key);
