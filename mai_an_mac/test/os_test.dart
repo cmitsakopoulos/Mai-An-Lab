@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:test/test.dart';
 
 import '../src/os/os.dart';
 import '../src/os/os_linux.dart';
 import '../src/os/os_macos.dart';
+import '../src/usb_host.dart';
 
 void main() {
   group('macOS', () {
@@ -152,5 +155,27 @@ destination: default
     expect(const MacOs().fileManager, 'Finder');
     expect(const LinuxOs().fileManager, isNull);
     expect(const MacOs().hasDesktop, isTrue);
+  });
+
+  test('native libraries by system', () {
+    expect(const MacOs().sharedLib('maian_p2p'), 'libmaian_p2p.dylib');
+    expect(const LinuxOs().sharedLib('maian_p2p'), 'libmaian_p2p.so');
+    final linux = const LinuxOs().libusbPaths('/opt/maian');
+    // The bundle's own copy first, the loader's search last.
+    expect(linux.first, '/opt/maian/lib/libusb-1.0.so.0');
+    expect(linux.last, 'libusb-1.0.so.0');
+    expect(const MacOs().libusbPaths('/A').first, '/A/libusb-1.0.0.dylib');
+  });
+
+  test('the udev rule lets in every vendor the Companion probes', () {
+    final rules = File('tool/linux/70-maian-phone.rules').readAsStringSync();
+    final listed = {
+      for (final m in RegExp(
+        r'^SUBSYSTEM=="usb", ATTR\{idVendor\}=="([0-9a-f]{4})"',
+        multiLine: true,
+      ).allMatches(rules))
+        int.parse(m[1]!, radix: 16),
+    };
+    expect(listed, androidVendorIds);
   });
 }

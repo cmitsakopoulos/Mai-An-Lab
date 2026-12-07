@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../src/home.dart';
+import '../src/os/os.dart';
 import '../src/p2p_host.dart';
 import '../src/server.dart';
 import '../src/shared.dart';
@@ -17,7 +18,7 @@ import '../src/shared.dart';
 
 final lib =
     '${Directory.current.parent.path}/maian_p2p/target/release/'
-    '${P2pLib.macName}';
+    '${HostOs.current.sharedLib('maian_p2p')}';
 
 Future<({int status, Map<String, Object?> json})> call(
   String method,

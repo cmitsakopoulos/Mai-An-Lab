@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'os/os.dart';
+
 /// The Mac's half of the Android Open Accessory (AOA) handshake and the
 /// bulk pipe after it, on libusb through dart:ffi.
 ///
@@ -24,16 +26,19 @@ import 'package:ffi/ffi.dart';
 /// The main isolate sends the device isolate 'stop' or 'reenumerate'
 /// (switch the phone again: its app opens the accessory afresh).
 abstract final class UsbHost {
-  /// libusb: bundled next to the binary (the .app), else Homebrew's.
-  static String? findLibrary() {
+  /// libusb: the bundle's own copy, else the system's ([HostOs.libusbPaths]).
+  static String? findLibrary({HostOs? os}) {
     final exeDir = File(Platform.resolvedExecutable).parent.path;
-    for (final p in [
-      '$exeDir/libusb-1.0.0.dylib',
-      '/opt/homebrew/lib/libusb-1.0.0.dylib',
-      '/usr/local/lib/libusb-1.0.0.dylib',
-      '/opt/local/lib/libusb-1.0.0.dylib',
-    ]) {
-      if (File(p).existsSync()) return p;
+    for (final p in (os ?? HostOs.current).libusbPaths(exeDir)) {
+      if (p.contains('/')) {
+        if (File(p).existsSync()) return p;
+        continue;
+      }
+      // A bare name: only if the loader finds it.
+      try {
+        DynamicLibrary.open(p);
+        return p;
+      } catch (_) {}
     }
     return null;
   }
@@ -55,6 +60,10 @@ const aoaSerial = 'maian-companion';
 
 const _googleVid = 0x18d1;
 const _accessoryPids = {0x2d00, 0x2d01};
+
+/// The vendors the Linux udev rule lets the Companion open (B.2); a test
+/// keeps tool/linux/70-maian-phone.rules in step with this list.
+Set<int> get androidVendorIds => {..._androidVendors, _googleVid};
 
 /// Phone makers' USB vendor IDs: only these (and devices showing an ADB
 /// interface) get the AOA probe, so keyboards, docks and drives are left

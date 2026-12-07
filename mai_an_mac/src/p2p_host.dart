@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'home.dart';
+import 'os/os.dart';
 import 'shared.dart';
 
 /// The Mac's end of the remote link (plan step A1/A3): the phone reaches the
@@ -53,7 +54,7 @@ class P2pHost {
   /// the Mac moves.
   static const relayHeadsUp = Duration(milliseconds: 1500);
 
-  /// Where to look for libmaian_p2p.dylib (tests); by default next to the
+  /// Where to look for libmaian_p2p (.dylib, .so) (tests); by default next to the
   /// binary (the .app) and in the repo's maian_p2p/target/release.
   final List<String>? libraryCandidates;
 
@@ -116,9 +117,12 @@ class P2pHost {
   static List<String> defaultCandidates() {
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     final script = Platform.script.toFilePath();
-    const rel = 'maian_p2p/target/release/${P2pLib.macName}';
+    final name = HostOs.current.sharedLib('maian_p2p');
+    final rel = 'maian_p2p/target/release/$name';
     return [
-      '$exeDir/${P2pLib.macName}',
+      '$exeDir/$name',
+      // The Linux bundle keeps its libraries in lib/.
+      '$exeDir/lib/$name',
       // mai_an_mac/build/maian (a dev build).
       '$exeDir/../../$rel',
       // dart run mai_an_mac/bin/maian.dart.
@@ -130,7 +134,7 @@ class P2pHost {
     _lib ??= P2pLib.open(libraryCandidates ?? defaultCandidates());
     final lib = _lib;
     if (lib == null) {
-      _error = 'libmaian_p2p.dylib not found';
+      _error = '${HostOs.current.sharedLib('maian_p2p')} not found';
       return;
     }
     if (settings.get('p2p_secret') == null || id == null) {

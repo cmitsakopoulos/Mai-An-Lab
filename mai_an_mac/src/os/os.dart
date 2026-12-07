@@ -133,6 +133,14 @@ abstract class HostOs {
   /// here, for the page's hints.
   String installHint(String tool) => 'install $tool';
 
+  /// The file name of the shared library [base] ("maian_p2p" →
+  /// "libmaian_p2p.so", or ".dylib" on a Mac).
+  String sharedLib(String base) => 'lib$base.so';
+
+  /// Where libusb may be, in order, for a binary in [exeDir]: the bundle's
+  /// own copy first, then the system's. A bare name is left to the loader.
+  List<String> libusbPaths(String exeDir) => const [];
+
   /// Where the page's folder chooser offers to start: home and its usual
   /// folders, the drives plugged in, and the whole computer.
   List<({String name, String path})> places(String home) => [

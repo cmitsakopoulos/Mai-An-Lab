@@ -68,6 +68,19 @@ class MacOs extends HostOs {
   String installHint(String tool) => 'brew install $tool';
 
   @override
+  String sharedLib(String base) => 'lib$base.dylib';
+
+  /// Bundled in the .app, else Homebrew's (Apple silicon, Intel) or
+  /// MacPorts'.
+  @override
+  List<String> libusbPaths(String exeDir) => [
+    '$exeDir/libusb-1.0.0.dylib',
+    '/opt/homebrew/lib/libusb-1.0.0.dylib',
+    '/usr/local/lib/libusb-1.0.0.dylib',
+    '/opt/local/lib/libusb-1.0.0.dylib',
+  ];
+
+  @override
   bool loginItemEnabled() => _agentFile().existsSync();
 
   /// Through the app bundle when there is one, so macOS attributes network
