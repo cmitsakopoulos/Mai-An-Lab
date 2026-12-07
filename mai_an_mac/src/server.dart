@@ -165,6 +165,7 @@ class CompanionServer {
     this.dspJobs,
     this.usb = false,
     this.p2p = false,
+    this.headless = false,
     this.p2pLibraries,
     this.log,
   }) : deviceName = deviceName ?? Platform.localHostname,
@@ -638,6 +639,10 @@ class CompanionServer {
   /// that don't exercise it stay off the network).
   final bool p2p;
 
+  /// Run as a server: nobody at this computer's screen, so no desktop
+  /// notifications and no buttons that would open a window here.
+  final bool headless;
+
   /// Where to find libmaian_p2p.dylib (tests); see [P2pHost].
   final List<String>? p2pLibraries;
   late final P2pHost remote = P2pHost(
@@ -698,7 +703,7 @@ class CompanionServer {
   void notify(String title, String body) => _notify(title, body);
 
   void _notify(String title, String body) {
-    if (!settings.notify) return;
+    if (!settings.notify || (headless && notifier == null)) return;
     (notifier ?? HostOs.current.notify)(title, body);
   }
 
@@ -1516,7 +1521,9 @@ class CompanionServer {
     final ff = ffmpeg;
     if (ff == null) {
       return _json(req, {
-        'error': 'ffmpeg not found on the computer (brew install ffmpeg)',
+        'error':
+            'ffmpeg not found on the computer '
+            '(${HostOs.current.installHint('ffmpeg')})',
       }, 500);
     }
     await awake(() async {
@@ -2602,6 +2609,12 @@ class CompanionServer {
       },
       'login_item': HostOs.current.loginItemEnabled(),
       'in_app': HostOs.current.inApp,
+      'headless': headless,
+      'file_manager': HostOs.current.fileManager,
+      'install': {
+        for (final t in const ['ffmpeg', 'libusb', 'chromaprint'])
+          t: HostOs.current.installHint(t),
+      },
       'log': logLines.length > 120
           ? logLines.sublist(logLines.length - 120)
           : logLines,

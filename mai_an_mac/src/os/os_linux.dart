@@ -217,6 +217,14 @@ class LinuxOs extends HostOs {
     ]).then((p) => p.exitCode, onError: (_) => 0);
   }
 
+  @override
+  bool get hasDesktop => _hasDesktop;
+
+  /// Debian and Ubuntu's package names (the commonest server systems).
+  @override
+  String installHint(String tool) =>
+      'sudo apt install ${const {'libusb': 'libusb-1.0-0', 'chromaprint': 'libchromaprint-tools'}[tool] ?? tool}';
+
   static bool get _hasDesktop {
     final env = Platform.environment;
     return (env['DISPLAY'] ?? '').isNotEmpty ||

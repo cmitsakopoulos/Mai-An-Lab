@@ -36,10 +36,12 @@ serve options
   --receive-dir D   Where tracks sent from the phone are saved
   --home D          Where maian keeps its files
   --no-open         Don't open the browser
+  --headless        Run as a server: no browser, no desktop notifications,
+                    no file-manager buttons (on by default without a desktop)
   --no-announce     Don't broadcast to the network (still answers queries)
-  --no-notify       No macOS notifications this run
+  --no-notify       No desktop notifications this run
   --no-usb          Leave USB alone (no phone over the cable)
-  --no-remote       No remote link: the phone reaches this Mac only on Wi-Fi or USB
+  --no-remote       No remote link: the phone reaches this computer only on Wi-Fi or USB
   --udp-port N      Discovery port to listen on (default 54545)
   --watch-apk D     Offer each new D/app-release.apk to the phone
   --default-watch-apk D
@@ -127,6 +129,7 @@ class _Args {
     'no-remote',
     'no-trust-loopback',
     'no-notify',
+    'headless',
   };
   final opts = <String, String>{};
   final flags = <String>{};
@@ -140,7 +143,10 @@ String _stamp() {
   return '${two(t.hour)}:${two(t.minute)}:${two(t.second)}';
 }
 
-void _log(String m) => stdout.writeln('[${_stamp()}] $m');
+/// Under systemd (it sets INVOCATION_ID) the journal stamps each line itself.
+final _underSystemd = Platform.environment.containsKey('INVOCATION_ID');
+
+void _log(String m) => stdout.writeln(_underSystemd ? m : '[${_stamp()}] $m');
 
 Future<int> _serve(_Args a) async {
   final home = MaiAnHome.resolve(a.opts['home']);
@@ -152,7 +158,10 @@ Future<int> _serve(_Args a) async {
     settings.set('receive_dir', d);
   }
   final ffmpeg = await Ffmpeg.find();
+  // A server with no screen (or --headless): nothing to open or notify on.
+  final headless = a.flags.contains('headless') || !HostOs.current.hasDesktop;
   final server = CompanionServer(
+    headless: headless,
     home: home,
     settings: settings,
     ffmpeg: ffmpeg,
@@ -161,9 +170,9 @@ Future<int> _serve(_Args a) async {
     deviceName: await HostOs.current.computerName(),
     // Hidden, for tests: pairing by PIN even over loopback.
     trustLoopback: !a.flags.contains('no-trust-loopback'),
-    // The phone over a USB cable; --no-usb leaves the Mac's USB bus alone.
+    // The phone over a USB cable; --no-usb leaves the computer's USB bus alone.
     usb: !a.flags.contains('no-usb'),
-    // The remote link (iroh); --no-remote keeps the Mac LAN/USB-only.
+    // The remote link (iroh); --no-remote keeps the computer LAN/USB-only.
     p2p: !a.flags.contains('no-remote'),
     beaconUdpPort: a.intOpt('udp-port') ?? udpPort,
     beaconTargets: a.flags.contains('no-announce') ? const [] : null,
@@ -242,18 +251,30 @@ Future<int> _serve(_Args a) async {
   Control page    ${ui.url}
   Received into   ${server.receiveDir}
   Files kept in   ${home.root.path}
-  ffmpeg          ${ffmpeg?.path ?? 'NOT FOUND (brew install ffmpeg): offload and AAC need it'}
+  ffmpeg          ${ffmpeg?.path ?? 'NOT FOUND (${HostOs.current.installHint('ffmpeg')}): offload and AAC need it'}
   Discovery       UDP ${server.beaconPort}
   Phone app from  ${server.builder.project ?? 'no Flutter project chosen'}
   App updates     ${server.updates.watchDir == null ? 'drop an APK on the control page' : 'watching ${server.updates.watchDir}'}
   Soulseek engine ${server.updates.engineWatchDir == null ? 'drop its APK on the control page' : 'watching ${server.updates.engineWatchDir}'}
 ''');
+  if (headless) {
+    // Until the page can be opened from another device (stage B2), it is
+    // reached through an SSH tunnel.
+    stdout.writeln(
+      '''  Running as a server. To open the control page from another computer:
+    ssh -L ${ui.port}:127.0.0.1:${ui.port} you@this-computer
+  then open http://localhost:${ui.port}
+''',
+    );
+  }
   final wanted = a.intOpt('port') ?? defaultPort;
   if (wanted != 0 && port != wanted) {
     _log('Port $wanted was busy: the phone needs $port');
   }
   _log('Waiting for the phone. Ctrl-C to stop.');
-  if (!a.flags.contains('no-open')) unawaited(openBrowser(ui.url));
+  if (!headless && !a.flags.contains('no-open')) {
+    unawaited(openBrowser(ui.url));
+  }
 
   final done = Completer<void>();
   Future<void> shutdown() async {

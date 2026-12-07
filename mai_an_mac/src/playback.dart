@@ -5,6 +5,7 @@ import 'package:mai_an_core/catalogue.dart';
 
 import 'ffmpeg.dart';
 import 'home.dart';
+import 'os/os.dart';
 import 'rpc.dart';
 import 'transfers.dart' show pathDigest;
 
@@ -150,7 +151,8 @@ class MacPlayback {
           if (!direct && ffmpeg == null)
             'why':
                 'This browser can\'t play ${fmt.toUpperCase()}, '
-                'and converting it needs ffmpeg (brew install ffmpeg)',
+                'and converting it needs ffmpeg '
+                '(${HostOs.current.installHint('ffmpeg')})',
         });
         if (item['why'] != null) item.remove('url');
       } else if (!ref.startsWith('song:')) {

@@ -59,6 +59,15 @@ class MacOs extends HostOs {
   bool get inApp => appBundlePath() != null;
 
   @override
+  bool get hasDesktop => true;
+
+  @override
+  String? get fileManager => 'Finder';
+
+  @override
+  String installHint(String tool) => 'brew install $tool';
+
+  @override
   bool loginItemEnabled() => _agentFile().existsSync();
 
   /// Through the app bundle when there is one, so macOS attributes network

@@ -8,6 +8,7 @@ import {
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {choosePath} from '/js/components.js';
+import {revealItem} from '/js/core.js';
 
 const SENDABLE = ['flac', 'mp3', 'm4a', 'aac', 'wav', 'aif', 'aiff', 'ogg', 'opus', 'wv', 'ape'];  // as the server's sendableAudio, and AUDIO below
 
@@ -164,6 +165,7 @@ export function renderTransfers(s) {
   const live = app.live;
   for (const b of $('quality').children) b.classList.toggle('on', b.dataset.q === s.quality);
   $('recvDir').textContent = s.receive_dir;
+  $('openFolder').hidden = !!s.headless;
   const rows = movingItems(s).filter(Boolean);
   for (const t of s.pending) {
     const p = s.streaming[t.id];
@@ -177,7 +179,7 @@ export function renderTransfers(s) {
   for (const b of $('histTabs').children) b.classList.toggle('on', b.dataset.h === histTab);
   let list = [];
   if (histTab === 'sent') list = s.sent.map(r => item('ok', 'up', r.title || 'Track', [r.artist, qLabel(r.quality), size(r.size), 'to ' + r.to, agoMs(r.at)].filter(Boolean).join(' · ')));
-  const fileMenu = (path, name) => more([{label: 'Show in Finder', icon: 'folder', run: () => post('/api/reveal', {path})}, {label: 'Copy path', icon: 'list', run: () => copyText(path, 'Path copied')}], 'More for ' + name);
+  const fileMenu = (path, name) => more([revealItem(() => post('/api/reveal', {path})), {label: 'Copy path', icon: 'list', run: () => copyText(path, 'Path copied')}], 'More for ' + name);
   if (histTab === 'received') list = s.received.map(r => item('in', 'down', r.name, [r.from, size(r.size), agoMs(r.at)].join(' · '), fileMenu(r.path, r.name)));
   if (histTab === 'backups') list = s.backups.map(b => item('', 'box', 'Library backup', [b.name, size(b.size), agoMs(b.at)].join(' · '), fileMenu(b.path, b.name)));
   const none = {sent: ['Nothing sent yet', 'Tracks the phone confirms show here.'], received: ['Nothing received yet', 'On the phone, long-press a track → Send to the computer.'], backups: ['No backups', 'The phone uploads them from Companion & Sync → Send Backup to the computer.']}[histTab];

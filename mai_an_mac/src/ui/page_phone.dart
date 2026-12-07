@@ -5,6 +5,7 @@ import {
   $, get, el, sv, icon, size, compact, agoMs, dur, when, day, pctOf, fill, meter,
   badge, empty, notice, item, ver, btn, toast, nTracks,
 } from '/js/core.js';
+import {installHint} from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {confirmAction, confirmPrompt, openSheet} from '/js/components.js';
 
@@ -164,7 +165,7 @@ function renderOffload(s) {
     out.push(el('div', {class: 'grid g3', style: 'gap:8px;margin-top:10px'},
       [['from the computer\'s cache', o.cached], ['analysed now', o.extracted], ['failed', o.failed]].map(([l, n]) => el('div', {class: 'tile', style: 'background:var(--card2);border:0;padding:9px 12px'}, el('div', {class: 'v', style: 'font-size:18px;margin:0' + (l === 'failed' && n ? ';color:var(--bad)' : '')}, String(n)), el('div', {class: 'd'}, l)))));
   }
-  if (!s.ffmpeg) out.push(notice('warn', 'alert', 'ffmpeg is missing: analysis and AAC conversion are off. Install it with: brew install ffmpeg'));
+  if (!s.ffmpeg) out.push(notice('warn', 'alert', 'ffmpeg is missing: analysis and AAC conversion are off. Install it with: ' + installHint('ffmpeg')));
   out.push(el('div', {class: 'tiny mute', style: 'margin-top:10px'}, s.cached_tracks.toLocaleString() + ' tracks analysed on this computer so far.'));
   fill('offBody', out);
   fill('offRight', o.total ? badge(o.active ? 'Analysing' : o.done >= o.total ? 'Finished' : 'Paused', o.active ? 'acc' : o.done >= o.total ? 'ok' : '') : null);

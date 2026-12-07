@@ -368,6 +368,11 @@ function renderMacBlocks(s) {
     tile.classList.toggle('dis', ((id === 'beacon' || id === 'usb') && !s.services.phone) || (id === 'gentle' && !s.services.offload));
   });
   fill('svcRight', badge(on + ' of ' + SVCS.length + ' on'));
+  // A server: nobody sees notifications there, and "login" means the
+  // service that starts with the computer.
+  $('notifyRow').hidden = !!s.headless;
+  $('loginT').textContent = s.headless ? 'Start with the computer' : 'Open at login';
+  $('loginX').textContent = s.headless ? 'Runs as a service, so the phone finds it after a restart without anyone logging in.' : 'Start in the background when you log in to this computer.';
   sw('notify', s.notify); sw('login', s.login_item); sw('artistPics', !!s.artist_pictures);
   renderCompanionUpdate(s);
   const addr = s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network';

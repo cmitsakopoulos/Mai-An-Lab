@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'aoa_mux.dart';
+import 'os/os.dart';
 import 'usb_host.dart';
 
 /// The phone over a USB cable, with no USB debugging: [UsbHost] switches
@@ -74,7 +75,10 @@ class UsbLink {
     if (_iso != null) return;
     final lib = UsbHost.findLibrary();
     if (lib == null) {
-      _set('nolib', 'Install libusb (brew install libusb) for USB');
+      _set(
+        'nolib',
+        'Install libusb (${HostOs.current.installHint('libusb')}) for USB',
+      );
       return;
     }
     _set('idle');

@@ -10,6 +10,7 @@ import {
   viaOf, linked, healthWarnings, H_, ver, copyText, more, empty, toast,
 } from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
+import {revealItem, installHint} from '/js/core.js';
 import {renderPhone} from '/js/pages/phone.js';
 import {renderUpdates} from '/js/pages/updates.js';
 import {renderTransfers, leaveTransfers} from '/js/pages/transfers.js';
@@ -166,7 +167,7 @@ export function renderAttention(s) {
   else if (u && live && live.app_version && live.app_version !== u.version_name + '+' + u.version_code && st !== 'installed') out.push(item('warn', 'down', 'Mai An ' + u.version_name + ' (' + u.version_code + ') is waiting on the phone', 'The phone runs ' + ver(live.app_version) + '. It asks before installing.', btn('Updates', () => go('devices/updates'), 'ghost')));
   if (live && live.link_ok === false) out.push(item('bad', 'phone', live.name + ' is too old for this Companion', 'It runs ' + ver(live.app_version || '?') + ' and stays paired, but nothing syncs until it installs the update offered here.', btn('Updates', () => go('devices/updates'), 'ghost')));
   if (s.library.failures.length) out.push(item('bad', 'list', 'The phone refused a playlist edit', s.library.failures[s.library.failures.length - 1].error, btn('Playlists', () => go('playlists'), 'ghost')));
-  if (!s.ffmpeg) out.push(item('warn', 'wrench', 'ffmpeg is missing', 'Analysis and AAC conversion are off. Install it with: brew install ffmpeg'));
+  if (!s.ffmpeg) out.push(item('warn', 'wrench', 'ffmpeg is missing', 'Analysis and AAC conversion are off. Install it with: ' + installHint('ffmpeg')));
   if (!s.services.phone) out.push(item('warn', 'phone', 'The phone connection is off', 'The phone can\'t reach this computer', btn('Settings', () => go('settings/mac.phone'), 'ghost')));
   if (s.build.phase === 'failed') out.push(item('bad', 'wrench', 'The last build failed', s.build.error || '', btn('Updates', () => go('devices/updates'), 'ghost')));
   fill('attention', out);
@@ -228,7 +229,7 @@ export function renderReports(s) {
     if (!open) return row;
     return el('div', {}, row, el('pre', {class: 'reptext'}, repText[r.id] || 'Loading…'),
       el('div', {class: 'btns', style: 'margin-bottom:10px'}, btn('Copy report', () => copyReport(r.id), 'primary'),
-        more([{label: 'Show in Finder', icon: 'folder', run: () => post('/api/report/reveal', {id: r.id})}, '-',
+        more([revealItem(() => post('/api/report/reveal', {id: r.id})), '-',
           {label: 'Delete report', icon: 'trash', danger: true, run: () => { repOpen = null; post('/api/report/delete', {id: r.id}); }}], 'More for this report')));
   }));
 }

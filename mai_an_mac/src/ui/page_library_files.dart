@@ -4,7 +4,7 @@
 /// since the overnight pass of 2026-12-04 is Library → To review.
 const uiLibraryFilesJs = r'''
 import {app} from '/js/state.js';
-import {$, el, icon, fill, badge, btn, post, get, toast, meter, notice, compact} from '/js/core.js';
+import {$, el, icon, fill, badge, btn, post, get, toast, meter, notice, compact, installHint} from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmPrompt, choosePath} from '/js/components.js';
 
@@ -74,7 +74,7 @@ function draw() {
   fill('locList', ...data.locations.map(row));
   fill('locFoot', data.fingerprints ? null : el('div', {class: 'lf-note'},
     'The same recording in two formats is matched by its tags and length. With Chromaprint installed (',
-    el('code', {}, 'brew install chromaprint'), '), it is recognised by its sound as well.'));
+    el('code', {}, installHint('chromaprint')), '), it is recognised by its sound as well.'));
 }
 
 function row(l) {

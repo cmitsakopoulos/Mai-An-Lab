@@ -276,6 +276,28 @@ void main() {
       await s.stop();
     });
 
+    test('headless: no notifications, and the page is told', () async {
+      final home = MaiAnHome('${tmp.path}/home3');
+      final s = CompanionServer(
+        home: home,
+        settings: Settings.load(home),
+        port: 0,
+        beaconUdpPort: 0,
+        beaconTargets: const [],
+        headless: true,
+      );
+      // Without a notifier a server would call the desktop's; with one
+      // (tests, --no-notify) that one decides.
+      s.notify('x', 'y');
+      final shown = <String>[];
+      s.notifier = (t, _) => shown.add(t);
+      s.notify('Phone paired', 'Pixel');
+      expect(shown, ['Phone paired']);
+      final st = await s.snapshot();
+      expect(st['headless'], true);
+      expect((st['install'] as Map)['ffmpeg'], contains('ffmpeg'));
+    });
+
     test('unpair revokes the old token', () async {
       final token = await pair();
       srv.resetPairing();

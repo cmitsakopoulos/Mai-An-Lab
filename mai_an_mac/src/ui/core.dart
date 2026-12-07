@@ -273,6 +273,18 @@ export function openPicker(anchor, opts) {
   const on = list.querySelector('.mi.on'); if (on) on.scrollIntoView({block: 'nearest'});
 }
 
+/// "Show in Finder" ("Show in folder" off a Mac) for a ⋯ menu; null on a
+/// server, where no window would open on anyone's screen.
+export function revealItem(run) {
+  const s = app.S;
+  return !s || s.headless ? null : {label: 'Show in ' + (s.file_manager || 'folder'), icon: 'folder', run};
+}
+
+/// The command that installs [tool] on this computer ("brew install ffmpeg").
+export function installHint(tool) {
+  return (app.S && app.S.install && app.S.install[tool]) || 'install ' + tool;
+}
+
 export function more(items, label) {
   const b = el('button', {class: 'ghost icon more', type: 'button', title: label || 'More', 'aria-label': label || 'More', 'aria-haspopup': 'menu', 'aria-expanded': 'false'}, icon('more'));
   b.addEventListener('click', e => { e.stopPropagation(); if (menuOpen && menuOpen.anchor === b) closeMenu(); else openMenu(b, items); });

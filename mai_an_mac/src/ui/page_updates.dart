@@ -6,6 +6,7 @@ import {
   notice, item, btn, more, copyText, saveLater, linked, ver, toast, go,
 } from '/js/core.js';
 import {confirmPrompt, choosePath} from '/js/components.js';
+import {revealItem} from '/js/core.js';
 
 const advKey = 'maian.updates.advanced';
 let advForced = false;
@@ -113,7 +114,7 @@ export function renderUpdates(s) {
       stepsFor(st), servedBar(u.served),
       el('div', {class: 'small ' + (st === 'failed' ? '' : 'mute'), style: st === 'failed' ? 'color:var(--bad)' : ''}, note),
       el('dl', {class: 'kv', style: 'margin-top:12px'}, el('dt', {}, 'Package'), el('dd', {class: 'mono'}, c.package), el('dt', {}, 'From'), el('dd', {}, (c.file_name || 'APK') + ' · ' + c.source), el('dt', {}, 'SHA-256'), el('dd', {class: 'mono', title: c.sha256}, c.sha256.slice(0, 20) + '…')));
-    fill('updRight', buildButton(s), st !== 'installed' ? btn('Send again', () => post('/api/update/resend'), 'ghost', 'down') : null, more([{label: 'Show in Finder', icon: 'folder', run: () => post('/api/update/reveal')}, {label: 'Replace with another APK…', icon: 'box', run: chooseApk}, '-',
+    fill('updRight', buildButton(s), st !== 'installed' ? btn('Send again', () => post('/api/update/resend'), 'ghost', 'down') : null, more([revealItem(() => post('/api/update/reveal')), {label: 'Replace with another APK…', icon: 'box', run: chooseApk}, '-',
       {label: 'Withdraw the offer', icon: 'undo', danger: true, run: () => post('/api/update/withdraw')}], 'More for the app build'));
   }
   renderNotes(s);
@@ -133,7 +134,7 @@ export function renderUpdates(s) {
       stepsFor(installed ? 'installed' : est), servedBar(e.served),
       keyOk ? el('div', {class: 'small mute'}, note) : notice('bad', 'alert', 'Signed with a different key than the app: the phone will refuse it. Rebuild the engine with ~/.android/debug.keystore.'),
       el('dl', {class: 'kv', style: 'margin-top:12px'}, el('dt', {}, 'From'), el('dd', {}, (ec.file_name || 'APK') + ' · ' + ec.source), el('dt', {}, 'Signing key'), el('dd', {class: 'mono', title: ec.signer || ''}, ec.signer ? ec.signer.slice(0, 20) + '…' : 'unsigned')));
-    fill('engRight', !installed ? btn('Send again', () => post('/api/update/resend', {target: 'engine'}), 'ghost', 'down') : null, more([{label: 'Show in Finder', icon: 'folder', run: () => post('/api/update/reveal', {target: 'engine'})}, '-',
+    fill('engRight', !installed ? btn('Send again', () => post('/api/update/resend', {target: 'engine'}), 'ghost', 'down') : null, more([revealItem(() => post('/api/update/reveal', {target: 'engine'})), '-',
       {label: 'Withdraw the offer', icon: 'undo', danger: true, run: () => post('/api/update/withdraw', {target: 'engine'})}], 'More for the engine build'));
   }
   renderBuild(s);

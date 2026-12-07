@@ -137,4 +137,20 @@ destination: default
     expect(os.name, isNotEmpty);
     expect(os.defaultDataFolder({'HOME': '/h'}), startsWith('/h/'));
   });
+
+  test('install hints name each system\'s package', () {
+    expect(const MacOs().installHint('ffmpeg'), 'brew install ffmpeg');
+    expect(const LinuxOs().installHint('ffmpeg'), 'sudo apt install ffmpeg');
+    expect(
+      const LinuxOs().installHint('libusb'),
+      'sudo apt install libusb-1.0-0',
+    );
+    expect(
+      const LinuxOs().installHint('chromaprint'),
+      'sudo apt install libchromaprint-tools',
+    );
+    expect(const MacOs().fileManager, 'Finder');
+    expect(const LinuxOs().fileManager, isNull);
+    expect(const MacOs().hasDesktop, isTrue);
+  });
 }

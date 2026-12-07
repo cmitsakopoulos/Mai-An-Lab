@@ -121,6 +121,18 @@ abstract class HostOs {
   /// A desktop notification. Fire and forget.
   void notify(String title, String body) {}
 
+  /// Whether this computer has a desktop session: a screen to open the page
+  /// on, notifications someone sees, a file manager. False on a server.
+  bool get hasDesktop => false;
+
+  /// The file manager's name, for "Show in Finder"; null for "Show in
+  /// folder".
+  String? get fileManager => null;
+
+  /// The command that installs [tool] (`ffmpeg`, `libusb`, `chromaprint`)
+  /// here, for the page's hints.
+  String installHint(String tool) => 'install $tool';
+
   /// Where the page's folder chooser offers to start: home and its usual
   /// folders, the drives plugged in, and the whole computer.
   List<({String name, String path})> places(String home) => [
