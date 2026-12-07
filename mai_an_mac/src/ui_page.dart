@@ -375,6 +375,9 @@ const uiHtml = r'''<!doctype html>
       <div class="card" data-block="household" data-group="sync" data-device="mac" data-keywords="household computers computer server nas peer peers pair sync devices keys remove other mac linux">
         <div class="head"><div><h2>Household</h2><div class="sub">Other computers share one library with this one. Each device paired here has its own key.</div></div><div class="right" id="hhRight"></div></div><div id="hhBody"></div>
       </div>
+      <div class="card" data-block="layout" data-group="sync" data-device="mac" data-keywords="layout keep everything server where music lives library files copies storage space mark pin">
+        <div class="head"><div><h2>How your library works</h2><div class="sub">Every device sees every song. This is which files this computer keeps.</div></div><div class="right" id="layRight"></div></div><div id="layBody"></div>
+      </div>
       <div class="card" data-block="remote" data-group="sync" data-device="both" data-keywords="remote relay iroh away internet p2p">
         <div class="head"><div><h2>Remote access</h2><div class="sub">How the phone reaches this computer away from home.</div></div><div class="right" id="remoteRight"></div></div><div id="remoteCard"></div>
       </div>

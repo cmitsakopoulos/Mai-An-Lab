@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:mai_an_core/catalogue.dart' show KeepMode;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/library_repository.dart' show kFeaturesVersion;
@@ -956,9 +957,65 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         ?reachable,
         ?appUpdate,
         transfers,
+        ?_keepSection(),
         if (widget.library != null) offload,
         if (widget.bundles != null) backup,
         ?problems,
+      ],
+    );
+  }
+
+  /// How your library works (5.0 D.3): what this phone keeps of it.
+  Widget? _keepSection() {
+    if (m.known.all.isEmpty && !m.isConnected) return null;
+    final mode = m.keepHere.mode;
+    final kept = m.keepHere.keep.length;
+    Widget choice(KeepMode k, IconData icon, String title, String line) =>
+        SettingsTile(
+          leading: SettingsIcon(
+            k == mode ? Icons.radio_button_checked : Icons.radio_button_off,
+            color: k == mode ? null : Tokens.dim,
+          ),
+          title: title,
+          subtitle: line,
+          onTap: k == mode
+              ? null
+              : () async {
+                  await m.keepHere.setMode(k);
+                  if (mounted) setState(() {});
+                  unawaited(m.fillKeep());
+                },
+        );
+    return SettingsSection(
+      header: 'How your library works',
+      info:
+          'Every device sees every song; this is which files this phone '
+          'keeps. Songs come from the computer, on Wi-Fi or the cable only, '
+          'never over mobile data or the remote link. Each device chooses '
+          'for itself: for a server that holds everything, choose Everything '
+          "on the server's page and What I mark here.",
+      children: [
+        choice(
+          KeepMode.own,
+          Icons.phone_android_rounded,
+          'What I put here',
+          'Nothing comes on its own. Download grey songs when you want them.',
+        ),
+        choice(
+          KeepMode.picked,
+          Icons.push_pin_rounded,
+          'What I mark',
+          kept == 0
+              ? 'Songs you mark Keep on this phone come on their own. None yet.'
+              : '$kept song${kept == 1 ? '' : 's'} marked: they come on '
+                    'their own.',
+        ),
+        choice(
+          KeepMode.all,
+          Icons.library_music_rounded,
+          'Everything',
+          'Every song in the library comes to this phone.',
+        ),
       ],
     );
   }

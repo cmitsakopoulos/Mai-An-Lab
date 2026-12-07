@@ -94,6 +94,8 @@ Future<void> showGreySheet(
   required VoidCallback? download,
   required VoidCallback? select,
   VoidCallback? delete,
+  bool kept = false,
+  VoidCallback? keep,
 }) async {
   final accent = Theme.of(context).colorScheme.primary;
   final danger = context.status(const Color(0xFFFF4444));
@@ -137,6 +139,24 @@ Future<void> showGreySheet(
                   ? null
                   : () => Navigator.pop(sheet, download),
             ),
+            if (keep != null)
+              ListTile(
+                leading: Icon(
+                  kept ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+                  color: accent,
+                ),
+                title: Text(
+                  kept ? 'Stop keeping on this phone' : 'Keep on this phone',
+                ),
+                subtitle: Text(
+                  kept
+                      ? 'It no longer comes on its own'
+                      : 'It comes on its own over Wi-Fi when you choose What '
+                            'I mark under How your library works',
+                  style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(sheet, keep),
+              ),
             ListTile(
               leading: Icon(Icons.checklist_rounded, color: accent),
               title: const Text('Select…'),

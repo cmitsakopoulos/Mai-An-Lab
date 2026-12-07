@@ -32,6 +32,8 @@ Future<void> showTrackMenu(
   VoidCallback? redownload,
   String? sendLabel,
   VoidCallback? send,
+  bool kept = false,
+  VoidCallback? keep,
 }) async {
   final accent = Theme.of(context).colorScheme.primary;
   final picked = await showFrostedSheet<VoidCallback>(
@@ -105,6 +107,16 @@ Future<void> showTrackMenu(
                   sendLabel ?? 'Send to computer',
                   send,
                   iconColor: context.success,
+                ),
+              if (keep != null)
+                item(
+                  kept ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+                  kept ? 'Stop keeping on this phone' : 'Keep on this phone',
+                  keep,
+                  subtitle: kept
+                      ? 'Free up space may remove it then'
+                      : 'It stays here, and comes back if it goes',
+                  iconColor: Tokens.dim,
                 ),
               item(
                 Icons.phonelink_erase_rounded,

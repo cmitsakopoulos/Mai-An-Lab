@@ -9,12 +9,16 @@ import 'playback.dart';
 /// column, its filters and its quality sort. Rebuilt from `catalogue.db`
 /// whenever it changed (this connection's writes or a scan's).
 class LibraryWhere {
-  LibraryWhere(this._cat, {this.phoneLive, this.peers});
+  LibraryWhere(this._cat, {this.phoneLive, this.peers, this.kept});
   final Catalogue _cat;
 
   /// The other computers in the household by catalogue id: the name they
   /// go by here, and whether they answered their last round (5.0 D.2).
   final Map<String, ({String name, bool on})> Function()? peers;
+
+  /// The songs marked "Keep on this computer", by uid (5.0 D.3).
+  final Set<String> Function()? kept;
+  final _uidOf = <int, String>{};
 
   /// Whether the phone is connected now (its copies show greyed when not).
   final bool Function()? phoneLive;
@@ -50,13 +54,14 @@ class LibraryWhere {
     _key = key;
     _songOfPath.clear();
     _phonePathOf.clear();
+    _uidOf.clear();
     _macRow.clear();
     _copies.clear();
     _macOnly.clear();
     for (final r in db.select(
       'SELECT f.song_id, f.path, f.codec, f.bit_depth, f.bitrate, '
       'f.sample_rate, f.added, f.duration, l.device, l.id AS lid, l.kind, l.name, l.root, '
-      'd.name AS dname, '
+      'd.name AS dname, s.uid AS suid, '
       // Only where tags are written: elsewhere nothing is waiting.
       '(l.write_tags = 1 AND ${Catalogue.staleWhere}) AS stale '
       'FROM files f JOIN locations l ON l.id = f.location_id '
@@ -67,6 +72,7 @@ class LibraryWhere {
       final away = r['kind'] != 'phone' && r['root'] == null;
       final kind = away ? 'computer' : r['kind'] as String;
       final sid = r['song_id'] as int;
+      _uidOf[sid] = r['suid'] as String;
       if (kind == 'phone') {
         _songOfPath[r['path'] as String] = sid;
         _phonePathOf[sid] ??= r['path'] as String;
@@ -192,6 +198,24 @@ class LibraryWhere {
         ? int.tryParse(p.substring(5))
         : _songOfPath[p];
     return sid == null ? const [] : (_copies[sid] ?? const []);
+  }
+
+  /// Whether the song of row path [p] is marked to keep here (5.0 D.3).
+  bool isKept(String p) {
+    final k = kept?.call();
+    if (k == null || k.isEmpty) return false;
+    final sid = songIdOfRow(p);
+    return sid != null && k.contains(_uidOf[sid]);
+  }
+
+  /// The phone's path of each of these songs (uids) that it holds.
+  Map<String, String> phonePathsOf(Iterable<String> uids) {
+    _refresh();
+    final want = uids.toSet();
+    return {
+      for (final e in _phonePathOf.entries)
+        if (_uidOf[e.key] case final u? when want.contains(u)) u: e.value,
+    };
   }
 
   /// Whether row path [p] passes [filter] (one of [filters]).

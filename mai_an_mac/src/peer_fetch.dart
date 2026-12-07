@@ -33,6 +33,10 @@ class PeerFetch {
   final failed = <Map<String, Object?>>[];
   bool _running = false;
 
+  /// Songs got this session whose file may not be scanned in yet: not
+  /// fetched again meanwhile.
+  final _got = <String>{};
+
   /// The other computers that hold a file of song [songUid], those reached
   /// on their last round first.
   List<Peer> holders(String songUid) {
@@ -71,7 +75,7 @@ class PeerFetch {
     var n = 0;
     for (final u in songUids) {
       if (u == _current || _queue.contains(u)) continue;
-      if (hasHere(u) || holders(u).isEmpty) continue;
+      if (_got.contains(u) || hasHere(u) || holders(u).isEmpty) continue;
       _queue.add(u);
       n++;
     }
@@ -129,6 +133,7 @@ class PeerFetch {
     for (final p in holders(uid)) {
       try {
         final f = await peers.fetchSong(p, uid, destFor(song));
+        _got.add(uid);
         landed(f.path, uid);
         done++;
         log?.call('Got ${_title(uid)} from ${p.name}');

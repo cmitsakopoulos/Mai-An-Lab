@@ -59,3 +59,18 @@ Map<String, int> syncAcceptJob(
   if (seen != null) e.mergeVector(seen);
   return e.vector();
 }
+
+/// Songs this phone should hold under [mode] (5.0 D.3) and has no file of,
+/// that another device holds: uids.
+List<String> wantedHereJob(
+  Database db,
+  String mode,
+  List<String> keep,
+  int limit,
+) => wantedHere(
+  catalogueOf(db),
+  device: syncEngineOf(db).deviceUid,
+  mode: KeepMode.parse(mode),
+  keep: keep.toSet(),
+  limit: limit,
+);

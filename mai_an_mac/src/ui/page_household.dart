@@ -10,6 +10,7 @@ let rev = null, info = null, loading = false, adding = false, open = false;
 /// Called with every state: fetches again when the household changed or
 /// a round started or ended.
 export function renderHousehold(s) {
+  renderLayout(s);
   const h = s.household || {rev: 0, busy: false};
   const key = h.rev + ':' + h.busy;
   if (key !== rev && !loading) load(key);
@@ -98,5 +99,41 @@ async function removeDevice(d) {
   if (!ok) return;
   const r = await post('/api/household/remove', {id: d.id});
   if (r._ok) { info = r; draw(); toast((d.name || 'The device') + ' is removed'); }
+}
+
+// ── What this computer keeps (5.0 D.3) ──
+
+const MODES = [
+  ['own', 'What I put here', 'Nothing comes on its own. Songs on other devices show grey; get them when you want them.'],
+  ['picked', 'What I mark', 'Songs you mark “Keep on this computer” come here on their own, from whichever device has them.'],
+  ['all', 'Everything', 'Every song in the library comes here, from the other computers and from the phone while it is connected. Right for a server.'],
+];
+let layoutKey = null;
+
+function renderLayout(s) {
+  const L = s.layout;
+  if (!L || !$('layBody')) return;
+  const key = [L.mode, L.kept, L.missing, (s.fetch || {}).left].join('|');
+  if (key === layoutKey) return;
+  layoutKey = key;
+  const cur = MODES.find(m => m[0] === L.mode) || MODES[0];
+  const seg = el('div', {class: 'seg', role: 'group', 'aria-label': 'What this computer keeps'},
+    ...MODES.map(([k, label]) => el('button', {class: L.mode === k ? 'on' : '', 'aria-pressed': String(L.mode === k), onclick: () => setMode(k)}, label)));
+  const left = (s.fetch || {}).left || 0;
+  fill('layRight', L.mode === 'own' ? null : badge(L.missing ? L.missing + ' to come' : 'All here', L.missing ? '' : 'ok'));
+  fill('layBody',
+    el('div', {class: 'opt', style: 'border-top:0'},
+      el('div', {}, el('div', {class: 't'}, 'This computer keeps'), el('div', {class: 'x'}, cur[2])),
+      seg),
+    L.mode === 'picked' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
+      (L.kept ? L.kept + ' song' + (L.kept === 1 ? '' : 's') + ' marked' : 'No song is marked yet') + '. Mark songs in the Library: their ⋯ menu, Keep on this computer.') : null,
+    L.mode !== 'own' && L.missing ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
+      left ? 'Getting them now.' : 'They come when a device that has them is reachable.') : null,
+    el('div', {class: 'tiny mute', style: 'padding-top:6px'}, 'Each device chooses for itself. For the same music everywhere, choose Everything on each; for a server that holds it all, choose Everything there and What I mark on the others.'));
+}
+
+async function setMode(k) {
+  const r = await post('/api/layout', {mode: k});
+  if (r._ok) { layoutKey = null; toast(k === 'own' ? 'Only what you put here stays here' : k === 'picked' ? 'Marked songs come here on their own' : 'Every song comes here'); }
 }
 ''';

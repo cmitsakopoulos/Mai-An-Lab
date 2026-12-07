@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show KeepMode;
 import 'package:mai_an_lab/app_shell.dart';
 import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/core/config_file.dart';
@@ -26,6 +27,7 @@ import 'package:mai_an_lab/settings/sync_hub.dart';
 import 'package:mai_an_lab/sync/app_sync_host.dart';
 import 'package:mai_an_lab/sync/companion_client.dart'
     show CompanionAuthError, CompanionHttpError, FeatureRow;
+import 'package:mai_an_lab/sync/keep_here.dart';
 import 'package:mai_an_lab/sync/offload_library.dart';
 import 'package:mai_an_lab/sync/send.dart';
 import 'package:mai_an_lab/sync/state_bundles.dart';
@@ -238,7 +240,10 @@ void main() {
     await pumpHub(tester);
     await connect(tester);
 
-    expect(find.text('Connected · Test Mac, macOS (192.168.1.7)'), findsOneWidget);
+    expect(
+      find.text('Connected · Test Mac, macOS (192.168.1.7)'),
+      findsOneWidget,
+    );
     expect(find.text('Test Connection'), findsOneWidget);
     expect(find.text('Unpair Device'), findsOneWidget);
     expect(
@@ -307,6 +312,48 @@ void main() {
     expect(host.prefs[askBeforeDownloadPref], isTrue);
   });
 
+  testWidgets('How your library works: the three choices (5.0 D.3)', (
+    tester,
+  ) async {
+    make(tester, enabled: true);
+    pair();
+    await pumpHub(tester);
+    await connect(tester);
+    await tester.scrollUntilVisible(
+      find.text('Everything'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    // The connection's snackbar leaves first (it may cover the section).
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('HOW YOUR LIBRARY WORKS'), findsOneWidget);
+    expect(m.keepHere.mode, KeepMode.own);
+    expect(
+      find.text(
+        'Songs you mark Keep on this phone come on their own. None yet.',
+      ),
+      findsOneWidget,
+    );
+    await m.keepHere.mark(['u1', 'u2'], on: true);
+    final everything = find.text('Everything');
+    await tester.ensureVisible(everything);
+    await tester.tap(everything);
+    await tester.pumpAndSettle();
+    expect(m.keepHere.mode, KeepMode.all);
+    expect(host.prefs[KeepHere.modePref], 'all');
+    final mark = find.text('What I mark');
+    await tester.ensureVisible(mark);
+    await tester.tap(mark);
+    await tester.pumpAndSettle();
+    expect(m.keepHere.mode, KeepMode.picked);
+    expect(
+      find.text('2 songs marked: they come on their own.'),
+      findsOneWidget,
+    );
+    await drain(tester);
+  });
+
   testWidgets('PIN: bad input, a wrong PIN, the right one', (tester) async {
     make(tester, enabled: true);
     await pumpHub(tester);
@@ -348,7 +395,10 @@ void main() {
     expect(m.pinPromptOpen, isFalse);
     expect(host.prefs['companion_paired_token'], 'tok');
     expect(snacks, contains('Connected to Test Mac'));
-    expect(find.text('Connected · Test Mac, macOS (192.168.1.7)'), findsOneWidget);
+    expect(
+      find.text('Connected · Test Mac, macOS (192.168.1.7)'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Not now snoozes that computer; stop closes an open prompt', (

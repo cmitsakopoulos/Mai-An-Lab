@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show KeepMode;
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/downloads/companion_download.dart';
 import 'package:mai_an_lab/scan/library_scanner.dart' show readTagsBatch;
@@ -204,13 +205,28 @@ void main() {
         1,
       );
 
+      // 5.0 D.3: what this phone keeps. Its own (the default) and What I
+      // mark with nothing marked ask for nothing; a mark brings it on its
+      // own, once.
+      expect(await m.fillKeep(), 0);
+      await m.keepHere.setMode(KeepMode.picked);
+      expect(await m.fillKeep(), 0);
+      expect(await m.keepHere.mark([uid], on: true), 1);
+      expect(await m.fillKeep(), 1, reason: '$out');
+      expect(await m.fillKeep(), 0, reason: 'asked once');
+      final auto = host.q.items.single;
+      expect(auto['source'], 'companion');
+      // Put back as it was for the request below.
+      m.onTransferFinished('${auto['id']}', ok: false);
+      await m.keepHere.setMode(KeepMode.own);
+
       // Ask for it.
       final got = await m.requestSongs([uid]);
       expect(got.error, isNull, reason: '$out');
       expect(got.queued, 1);
       expect(got.missing, 0);
       expect(got.bytes, greaterThan(0));
-      final item = host.q.items.single;
+      final item = host.q.items.last;
       final phoneDir = Directory('${dir.path}/phone_music');
       final saved = await companionDownload(
         item['url']! as String,

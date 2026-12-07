@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/catalogue.dart' show KeepMode;
 
 import '../core/progress_notify.dart';
 import 'app_update.dart';
 import 'update_check.dart';
 import 'companion_client.dart';
 import 'companion_library.dart';
+import 'keep_here.dart';
 import 'known_computers.dart';
 import 'library_sync.dart';
 import 'problem_reports.dart';
@@ -596,6 +598,49 @@ class CompanionSyncManager extends ChangeNotifier {
     () => _pref(KnownComputers.pref),
     (v) => _savePref(KnownComputers.pref, v),
   );
+
+  /// What this phone keeps of the library (5.0 D.3).
+  late final KeepHere keepHere = KeepHere(_pref, _savePref);
+
+  /// Songs asked of the computer on their own this session ([fillKeep]):
+  /// each is asked once.
+  final _keepAsked = <String>{};
+
+  /// Brings what [keepHere] wants and this phone lacks from the computer in
+  /// use: only over a free path (Wi-Fi, the cable), without asking, 50 at a
+  /// time. Returns how many were queued.
+  Future<int> fillKeep() async {
+    if (keepHere.mode == KeepMode.own) return 0;
+    final c = client;
+    final repo = librarySync?.repository();
+    if (c == null || !isConnected || repo == null) return 0;
+    await refreshLinkCost();
+    if (heavy(automatic: true) != HeavyVerdict.go) return 0;
+    final want = await repo.wantedHere(
+      keepHere.mode.name,
+      keepHere.keep.toList(),
+    );
+    final ask = [
+      for (final u in want)
+        if (_keepAsked.add(u)) u,
+    ].take(50).toList();
+    if (ask.isEmpty) return 0;
+    try {
+      final reply = await c.requestSongs(ask);
+      final ids = {for (final i in (reply['ids'] as List? ?? const [])) '$i'};
+      if (ids.isEmpty) return 0;
+      final pending = await c.getPendingTransfers();
+      return downloadTransfers([
+        for (final t in pending)
+          if (ids.contains('${t['id']}')) t,
+      ]);
+    } catch (e) {
+      // Asked again next session (or once the computer is back).
+      _keepAsked.removeAll(ask);
+      debugPrint('Keep on this phone: $e');
+      return 0;
+    }
+  }
 
   String get _token => (_pref('companion_paired_token', '') as String?) ?? '';
 
@@ -1800,7 +1845,11 @@ class CompanionSyncManager extends ChangeNotifier {
   ) async {
     _macSyncs = info['sync'] is Map && librarySync != null;
     if (_macSyncs) {
-      unawaited(librarySync!.run(c, stop: () => !identical(client, c)));
+      unawaited(
+        librarySync!
+            .run(c, stop: () => !identical(client, c))
+            .then((_) => fillKeep()),
+      );
     }
     final lib = companionLibrary;
     final mac = info['library'];

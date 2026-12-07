@@ -250,6 +250,61 @@ void main() {
     );
   });
 
+  test('what a computer keeps comes on its own (5.0 D.3)', () async {
+    final mac = await computer('mac');
+    final box = await computer('box');
+    final music = Directory('${tmp.path}/box-music')..createSync();
+    final cat = box.home.catalogue;
+    final loc = cat.ensureLocation(
+      uid: 'box-music',
+      kind: 'folder',
+      name: 'Music',
+      root: music.path,
+    );
+    for (final t in ['One', 'Two']) {
+      File('${music.path}/$t.flac').writeAsStringSync('bytes of $t');
+      cat.addFile(loc, '$t.flac', tags: {'title': t, 'artist': 'Ann'});
+    }
+    final p = await mac.peers.add('127.0.0.1:${box.port}', box.pin);
+    while (p.running || p.lastSync == null) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    String uidOf(String title) =>
+        mac.home.catalogue.db.select('SELECT uid FROM songs WHERE title = ?', [
+              title,
+            ]).single['uid']
+            as String;
+    Future<void> settled() async {
+      while (mac.fetches.toPage()['left'] != 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+
+    // Own (the default): nothing comes.
+    expect(mac.layout.mode, KeepMode.own);
+    expect(await mac.layout.fill(), 0);
+
+    // What I mark: Two is marked, Two comes.
+    expect(mac.layout.mark([uidOf('Two')], on: true), 1);
+    mac.layout.mode = KeepMode.picked;
+    await mac.layout.fill();
+    await settled();
+    expect(mac.fetches.done, 1);
+    expect(File('${tmp.path}/mac-in/Two.flac').existsSync(), isTrue);
+    expect(File('${tmp.path}/mac-in/One.flac').existsSync(), isFalse);
+    expect(mac.layout.toPage(), containsPair('kept', 1));
+
+    // Everything: One comes too. Two is not fetched twice, though its
+    // scan may not have joined it yet.
+    mac.layout.mode = KeepMode.all;
+    await mac.layout.fill();
+    await settled();
+    expect(File('${tmp.path}/mac-in/One.flac').existsSync(), isTrue);
+    expect(mac.settings.get('layout'), 'all');
+    expect(File('${tmp.path}/mac-in/Two (2).flac').existsSync(), isFalse);
+    expect(mac.fetches.done, 2);
+  });
+
   test('a computer key cannot add itself as a peer of another', () async {
     final mac = await computer('mac');
     final box = await computer('box');

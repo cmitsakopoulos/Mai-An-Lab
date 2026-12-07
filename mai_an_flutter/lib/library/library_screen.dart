@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:mai_an_core/catalogue.dart' show KeepMode;
 import 'package:flutter/services.dart';
 
 import '../core/haptics.dart';
@@ -604,7 +605,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
       delete: controller.canWrite && t.songUid != null
           ? () => _deleteGrey(t)
           : null,
+      kept: widget.sync?.keepHere.isKept(t.songUid) ?? false,
+      keep: _keepAction(t),
     );
+  }
+
+  /// "Keep on this phone" (5.0 D.3): marks the song, or unmarks it; a
+  /// marked song comes on its own when this phone keeps what is marked.
+  VoidCallback? _keepAction(Track t) {
+    final sync = widget.sync, uid = t.songUid;
+    if (sync == null || uid == null) return null;
+    final on = !sync.keepHere.isKept(uid);
+    return () async {
+      await sync.keepHere.mark([uid], on: on);
+      final mode = sync.keepHere.mode;
+      _snack(
+        !on
+            ? 'No longer kept on this phone'
+            : t.onPhone || mode == KeepMode.picked || mode == KeepMode.all
+            ? 'Kept on this phone'
+            : 'Marked. Choose What I mark under Companion & Sync, How your '
+                  'library works, for it to come on its own',
+      );
+      if (on) unawaited(sync.fillKeep());
+    };
   }
 
   /// Delete from library for a song this phone has no file of.
@@ -669,6 +693,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ? null
           : companionTarget(widget.sync!).label,
       send: widget.sync == null ? null : () => _send([t]),
+      kept: widget.sync?.keepHere.isKept(t.songUid) ?? false,
+      keep: _keepAction(t),
     );
   }
 

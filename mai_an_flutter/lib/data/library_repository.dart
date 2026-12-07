@@ -289,6 +289,13 @@ class LibraryRepository {
   // Link protocol 3 (4.5): this phone's side of a sync with the Mac. Each is
   // one job on the database isolate and carries only JSON-shaped values.
 
+  /// Songs this phone should hold and lacks (5.0 D.3): uids.
+  Future<List<String>> wantedHere(
+    String mode,
+    List<String> keep, {
+    int limit = 200,
+  }) => _db.run((db) => wantedHereJob(db, mode, keep, limit));
+
   /// Who this phone is to the other device, and what it has seen.
   Future<Map<String, Object?>> syncHello(String name) =>
       _db.run((db) => syncHelloJob(db, name));

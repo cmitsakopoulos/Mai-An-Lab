@@ -485,6 +485,7 @@ class LibraryLink {
             ...t,
             if (last[t['p']] case final at?) 'lp': at,
             if (where != null) 'w': where.column(t['p']! as String),
+            if (where != null && where.isKept(t['p']! as String)) 'kp': true,
           },
       ],
     };

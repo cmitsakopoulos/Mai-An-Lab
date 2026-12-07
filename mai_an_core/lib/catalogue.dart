@@ -14,3 +14,4 @@ export 'src/safe_path.dart';
 export 'src/inbox.dart';
 export 'src/sync.dart';
 export 'src/sync_link.dart';
+export 'src/layout.dart';

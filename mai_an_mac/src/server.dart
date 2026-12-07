@@ -23,6 +23,7 @@ import 'ffmpeg.dart';
 import 'playback.dart';
 import 'hasher.dart';
 import 'health.dart';
+import 'layout_here.dart';
 import 'device_keys.dart';
 import 'home.dart';
 import 'page_access.dart';
@@ -571,6 +572,19 @@ class CompanionServer {
   /// The Mac's own folders and drives in the 4.0 catalogue (step 2.6).
   late final MacLocations locations = MacLocations(home, onChange: _changed);
 
+  /// 5.0 D.3: what this computer keeps of the library.
+  late final LibraryLayout layout = LibraryLayout(
+    settings: settings,
+    cat: home.catalogue,
+    device: () => home.sync.deviceUid,
+    fetches: fetches,
+    phonePaths: (uids) => live.up ? where.phonePathsOf(uids) : const {},
+    askPhone: (paths) async => (await rpcCall('library.send_to_mac', {
+      'paths': paths,
+    }, const Duration(seconds: 20))).ok,
+    onChange: _changed,
+  );
+
   /// 5.0 D.2: songs being fetched from the other computers.
   late final PeerFetch fetches = PeerFetch(
     cat: home.catalogue,
@@ -617,6 +631,7 @@ class CompanionServer {
       for (final p in peers.all)
         p.uid: (name: p.name, on: p.lastSync != null && p.lastError == null),
     },
+    kept: () => layout.keep,
   );
 
   /// Backup in one step (4.1, step 3.2).
@@ -878,6 +893,7 @@ class CompanionServer {
       if (ended || changes.hasListener) _changed();
       unawaited(backups.tick());
       unawaited(hasher.tick().catchError((_) => false));
+      layout.tick();
     });
     return port;
   }
@@ -2437,6 +2453,8 @@ class CompanionServer {
     // The phone that sent them hears of the matches too.
     live.poke('library', except: m.merged + m.reviews > 0 ? null : from);
     _changed();
+    // New songs may be ones this computer keeps (5.0 D.3).
+    unawaited(layout.fill());
   }
 
   /// How far this Mac's own catalogue changes have got, as last looked at.
@@ -2892,6 +2910,8 @@ class CompanionServer {
       },
       // Songs being fetched from the other computers (5.0 D.2).
       'fetch': fetches.toPage(),
+      // What this computer keeps (5.0 D.3).
+      'layout': layout.toPage(),
       'backup': {'rev': this.backups.rev, 'running': this.backups.running},
       'services': {
         'phone': phoneOn,

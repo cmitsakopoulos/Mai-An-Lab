@@ -329,6 +329,22 @@ const macHas = row => (row.w || []).some(c => c.k !== 'phone' && c.k !== 'comput
 const awayHas = row => (row.w || []).some(c => c.k === 'computer');
 const awayNames = rows => [...new Set(rows.flatMap(r => (r.w || []).filter(c => c.k === 'computer').map(c => c.n)))];
 
+/// "Keep on this computer" (5.0 D.3): marked songs come here on their own
+/// when this computer keeps what is marked.
+function keepItem(paths, many) {
+  const rows = paths.map(p => LB.rows.find(x => x.p === p)).filter(Boolean);
+  const on = rows.length && rows.every(r => r.kp);
+  const L = (app.S && app.S.layout) || {};
+  return {label: on ? 'Stop keeping on this computer' : many ? 'Keep ' + nTracks(rows.length) + ' on this computer' : 'Keep on this computer', icon: on ? 'undo' : 'pin',
+    title: L.mode === 'picked' ? 'Marked songs come here on their own' : 'Marked songs come here on their own once Settings → How your library works says What I mark',
+    run: async () => {
+      const r = await post('/api/library/keep', {paths, on: !on});
+      if (!r._ok) return;
+      toast(on ? 'No longer kept here' : L.mode === 'picked' ? 'Kept here: ' + (r.missing ? 'it comes when a device that has it is reachable' : 'it is here') : 'Marked. Choose What I mark in Settings → How your library works for marked songs to come on their own');
+      libraryChanged();
+    }};
+}
+
 /// Gets songs here from the other computers that hold them (5.0 D.2).
 async function getHere(paths, label) {
   const r = await post('/api/library/get_here', {paths});
@@ -536,6 +552,7 @@ function rowMenu(b, i) {
     !many && t.al ? {label: 'The album ' + t.al, icon: 'disc', run: () => setFilter('album', t.al)} : null,
     !many && t.g ? {label: 'Genre: ' + t.g.split(/[,;/]/)[0].trim(), icon: 'spark', run: () => setFilter('genre', t.g.split(/[,;/]/)[0].trim())} : null,
     '-',
+    keepItem(paths, many),
     paths.some(p => macHas(LB.rows.find(x => x.p === p) || {})) ? {label: 'Remove from this computer…', icon: 'trash', title: 'Delete the file from this computer; the song stays in your library', run: () => removeFromMac(paths, what)} : null,
     off ? null : {label: many ? 'Delete ' + nTracks(onPhone.length) + ' from phone…' : 'Delete from phone…', icon: 'trash', danger: true, disabled: !rpcCan(app.S, 'library.delete_tracks'), title: 'Delete the file from the phone; the song stays in your library', run: () => deleteTracksFromPhone(onPhone)},
     {label: 'Delete from library…', icon: 'trash', danger: true, title: 'Remove the song on every linked device', run: () => deleteFromLibrary(paths, what)},

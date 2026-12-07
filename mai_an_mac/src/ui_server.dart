@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:mai_an_core/catalogue.dart' show isInside, isPlainName;
+import 'package:mai_an_core/catalogue.dart'
+    show KeepMode, isInside, isPlainName;
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'home.dart';
@@ -839,6 +840,25 @@ class UiServer {
         if (uids.isEmpty) return _bad(req, 'Pick at least one song');
         final n = server.fetches.add(uids);
         return _ok(req, {'queued': n, 'asked': uids.length});
+      // What this computer keeps (5.0 D.3).
+      case '/api/layout':
+        final b = await _body(req);
+        final m = b['mode'];
+        if (m is! String || !KeepMode.values.any((k) => k.name == m)) {
+          return _bad(req, 'Pick how the library works here');
+        }
+        server.layout.mode = KeepMode.parse(m);
+        return _ok(req, server.layout.toPage());
+      case '/api/library/keep':
+        final b = await _body(req);
+        final uids = <String>[
+          for (final p in (b['paths'] as List? ?? const []))
+            if (server.where.songIdOfRow('$p') case final int id)
+              if (server.home.catalogue.song(id)?['uid'] case final String u) u,
+        ];
+        if (uids.isEmpty) return _bad(req, 'Pick at least one song');
+        final n = server.layout.mark(uids, on: b['on'] != false);
+        return _ok(req, {'changed': n, ...server.layout.toPage()});
       case '/api/library/get_here/cancel':
         server.fetches.cancel();
         return _ok(req);
