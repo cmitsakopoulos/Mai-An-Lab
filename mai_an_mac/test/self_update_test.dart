@@ -51,6 +51,13 @@ void main() {
                 'digest':
                     'sha256:${sha256.convert(utf8.encode('pretend zip'))}',
               },
+              {
+                'name': companionLinuxName(v, 'x64'),
+                'size': zipBytes.length,
+                'browser_download_url': '$base/dl/zip',
+                'digest':
+                    'sha256:${sha256.convert(utf8.encode('pretend zip'))}',
+              },
             ],
           }),
         );
@@ -75,7 +82,13 @@ void main() {
     List<List<String>>? spawned,
     void Function()? quit,
     DateTime Function()? clock,
+    bool linux = false,
+    String? arch = 'x64',
+    Map<String, String> env = const {},
   }) => SelfUpdate(
+    linux: linux,
+    arch: arch,
+    environment: env,
     home: home,
     settings: settings,
     version: '4.2.0',
@@ -91,7 +104,9 @@ void main() {
     clock: clock,
     spawn: (script, args) async => spawned?.add([script, ...args]),
     unzip: (zip, to) async => Directory(
-      '${to.path}/${SelfUpdate.appName}.app/Contents',
+      linux
+          ? '${to.path}/${SelfUpdate.linuxFolder}/bin'
+          : '${to.path}/${SelfUpdate.appName}.app/Contents',
     ).createSync(recursive: true),
     bundleVersion: (_) async => unpackedVersion,
   );
@@ -199,5 +214,119 @@ void main() {
     final f = File('${tmp.path}/swap.sh')..writeAsStringSync(swapScript);
     final r = await Process.run('/bin/bash', ['-n', f.path]);
     expect(r.exitCode, 0, reason: '${r.stderr}');
+  });
+
+  group('Linux', () {
+    final installed = '/home/u/.local/share/mai-an-companion';
+
+    test('bundleOf finds the installed folder around bin/maian', () {
+      expect(SelfUpdate.bundleOf('$installed/bin/maian')?.path, installed);
+      expect(SelfUpdate.bundleOf('/usr/bin/maian'), isNull);
+    });
+
+    test('the bundle for this processor is offered; none for others', () async {
+      final u = make(linux: true, bundle: Directory(installed));
+      await u.check();
+      expect(u.available, isTrue);
+      final other = make(
+        linux: true,
+        arch: 'arm64',
+        bundle: Directory(installed),
+      );
+      await other.check();
+      expect(other.available, isFalse, reason: 'the release has x64 only');
+      final none = make(linux: true, arch: null, bundle: Directory(installed));
+      expect(none.whyNot, contains('processor'));
+    });
+
+    test('install under systemd: hands the unit to the swap script', () async {
+      final spawned = <List<String>>[];
+      var quits = 0;
+      final u = make(
+        linux: true,
+        bundle: Directory(installed),
+        spawned: spawned,
+        quit: () => quits++,
+        env: const {'INVOCATION_ID': 'abc'},
+      );
+      await u.check();
+      await u.install();
+      expect(u.error, isNull);
+      expect(quits, 1);
+      final [script, p, folder, dest, log, unit] = spawned.single;
+      expect(File(script).readAsStringSync(), linuxSwapScript);
+      expect(p, '$pid');
+      expect(folder, endsWith('updates/companion/staged/mai-an-companion'));
+      expect(dest, installed);
+      expect(log, endsWith('swap.log'));
+      expect(unit, 'maian.service');
+    });
+
+    test('started by hand: no unit, the script starts it itself', () async {
+      final spawned = <List<String>>[];
+      final u = make(
+        linux: true,
+        bundle: Directory(installed),
+        spawned: spawned,
+      );
+      await u.check();
+      await u.install();
+      expect(spawned.single.last, '');
+    });
+
+    test('the Linux swap script parses', () async {
+      final f = File('${tmp.path}/swap.sh')..writeAsStringSync(linuxSwapScript);
+      final r = await Process.run('/bin/bash', ['-n', f.path]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+    });
+
+    test(
+      'the swap itself: folder replaced, old one kept aside, started',
+      () async {
+        final dest = Directory('${tmp.path}/share/mai-an-companion')
+          ..createSync(recursive: true);
+        File('${dest.path}/VERSION').writeAsStringSync('4.2.0');
+        final fresh = Directory('${tmp.path}/staged/mai-an-companion/bin')
+          ..createSync(recursive: true);
+        File('${fresh.parent.path}/VERSION').writeAsStringSync('4.3.0');
+        // A stand-in maian that records it was started.
+        File('${fresh.path}/maian')..writeAsStringSync(
+          '#!/bin/bash\necho "\$@" > "\$(dirname "\$0")/../started"\n',
+        );
+        await Process.run('chmod', ['+x', '${fresh.path}/maian']);
+        final f = File('${tmp.path}/swap.sh')
+          ..writeAsStringSync(linuxSwapScript);
+        final dead = await Process.start('true', []);
+        await dead.exitCode;
+        final r = await Process.run('/bin/bash', [
+          f.path,
+          '${dead.pid}',
+          fresh.parent.path,
+          dest.path,
+          '${tmp.path}/swap.log',
+          '',
+        ]);
+        expect(
+          r.exitCode,
+          0,
+          reason: File('${tmp.path}/swap.log').readAsStringSync(),
+        );
+        expect(File('${dest.path}/VERSION').readAsStringSync(), '4.3.0');
+        expect(File('${dest.path}.old/VERSION').readAsStringSync(), '4.2.0');
+        final started = File('${dest.path}/started');
+        for (var i = 0; i < 50 && !started.existsSync(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        expect(started.readAsStringSync().trim(), 'serve --headless');
+      },
+    );
+
+    test('the set-aside folder goes when the new one starts', () {
+      final b = Directory('${tmp.path}/x/mai-an-companion')
+        ..createSync(recursive: true);
+      final old = Directory('${b.path}.old')..createSync();
+      make(linux: true, bundle: b).start(firstAfter: const Duration(hours: 1));
+      expect(old.existsSync(), isFalse);
+    });
   });
 }

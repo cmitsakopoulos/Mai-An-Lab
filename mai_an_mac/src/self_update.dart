@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -19,8 +20,16 @@ import 'home.dart';
 ///    swap fails), and opens it again with `--no-open`; the page reloads
 ///    once the new version answers.
 ///
+/// On Linux (5.0 B.5) the same, with `Mai-An-Companion-<v>-linux-<arch>.tar.gz`:
+/// unpacked with `tar`, its `VERSION` checked, and the installed
+/// `mai-an-companion` folder swapped by [linuxSwapScript]. Under systemd the
+/// script runs in its own transient unit (`systemd-run`), since stopping the
+/// service would take every process of the service with it, and it starts
+/// the service again once the folder is swapped.
+///
 /// A developer build (one that watches a checkout) or a `maian` not
-/// running from an `.app` checks but never installs: [whyNot] says so.
+/// running from an installed Companion checks but never installs: [whyNot]
+/// says so.
 class SelfUpdate {
   SelfUpdate({
     required this.home,
@@ -33,11 +42,22 @@ class SelfUpdate {
     this.onChange,
     this.quit,
     DateTime Function()? clock,
-    this.spawn = _spawn,
-    this.unzip = _ditto,
-    this.bundleVersion = _plistVersion,
+    bool? linux,
+    String? arch,
+    Map<String, String>? environment,
+    Future<void> Function(String script, List<String> args)? spawn,
+    Future<void> Function(File archive, Directory to)? unzip,
+    Future<String?> Function(Directory bundle)? bundleVersion,
   }) : github = github ?? GithubReleases(),
-       _clock = clock ?? DateTime.now;
+       _clock = clock ?? DateTime.now,
+       linux = linux ?? Platform.isLinux,
+       arch = arch ?? _abiArch(),
+       _env = environment ?? Platform.environment,
+       spawn = spawn ?? _spawn,
+       unzip = unzip ?? ((linux ?? Platform.isLinux) ? _untar : _ditto),
+       bundleVersion =
+           bundleVersion ??
+           ((linux ?? Platform.isLinux) ? _versionFile : _plistVersion);
 
   final MaiAnHome home;
   final Settings settings;
@@ -45,8 +65,16 @@ class SelfUpdate {
   /// This Companion's version (`appVersion`).
   final String version;
 
-  /// The `.app` this process runs from; null when it doesn't (`dart run`).
+  /// The `.app` (or, on Linux, the `mai-an-companion` folder) this process
+  /// runs from; null when it doesn't (`dart run`).
   final Directory? bundle;
+
+  /// Updating the Linux bundle rather than the Mac app.
+  final bool linux;
+
+  /// The Linux bundle's processor (`x64`, `arm64`); null for one not built.
+  final String? arch;
+  final Map<String, String> _env;
 
   /// Started with `--default-watch-apk` (make_app.sh without --release).
   final bool devBuild;
@@ -60,17 +88,28 @@ class SelfUpdate {
 
   /// Starts the swap script, detached. Swappable for tests.
   final Future<void> Function(String script, List<String> args) spawn;
-  final Future<void> Function(File zip, Directory to) unzip;
-  final Future<String?> Function(Directory app) bundleVersion;
+  final Future<void> Function(File archive, Directory to) unzip;
+  final Future<String?> Function(Directory bundle) bundleVersion;
 
   static const appName = 'Mai An Companion';
+
+  /// The Linux bundle's folder (tool/make_linux.sh, install.sh).
+  static const linuxFolder = 'mai-an-companion';
+
+  /// The systemd user unit `maian service on` writes.
+  static const linuxUnit = 'maian.service';
   static const _autoKey = 'companion_update_check';
   static const _atKey = 'companion_update_checked_at';
   static const interval = Duration(hours: 23);
 
-  /// The `.app` around [executable] (`…/X.app/Contents/Resources/maian`).
+  /// The `.app` around [executable] (`…/X.app/Contents/Resources/maian`),
+  /// or the Linux bundle (`…/mai-an-companion/bin/maian`).
   static Directory? bundleOf(String executable) {
     final parts = executable.split('/');
+    final n = parts.length;
+    if (n >= 3 && parts[n - 2] == 'bin' && parts[n - 3] == linuxFolder) {
+      return Directory(parts.sublist(0, n - 2).join('/'));
+    }
     final i = parts.length - 4;
     if (i < 0 ||
         !parts[i].endsWith('.app') ||
@@ -102,12 +141,22 @@ class SelfUpdate {
 
   Directory get dir => Directory('${home.root.path}/updates/companion');
 
-  /// A newer release with a Mac app this Companion can check.
+  /// This system's download in [r]: the Mac app, or the Linux bundle for
+  /// this processor.
+  ReleaseAsset? _asset(Release? r) => r == null
+      ? null
+      : !linux
+      ? r.companionZip
+      : arch == null
+      ? null
+      : r.companionLinux(arch!);
+
+  /// A newer release with a build for this system that can be checked.
   bool get available {
     final r = latest;
     return r != null &&
         isNewerVersion(r.versionName, version) &&
-        r.companionZip?.sha256 != null;
+        _asset(r)?.sha256 != null;
   }
 
   /// Why "Update & restart" isn't offered here; null when it is.
@@ -117,14 +166,27 @@ class SelfUpdate {
           '(tool/make_app.sh --install), not from GitHub.';
     }
     if (bundle == null) {
-      return "This Companion isn't running from Mai An Companion.app, so "
-          'it can\'t replace itself. Install the app with install.sh.';
+      return linux
+          ? "This Companion isn't running from an installed copy, so it "
+                "can't replace itself. Install it with install.sh."
+          : "This Companion isn't running from Mai An Companion.app, so "
+                'it can\'t replace itself. Install the app with install.sh.';
+    }
+    if (linux && arch == null) {
+      return 'There is no Linux build for this processor yet.';
     }
     return null;
   }
 
   void start({Duration firstAfter = const Duration(seconds: 30)}) {
     _timer?.cancel();
+    // The folder a Linux swap set aside, once the new one runs.
+    final old = bundle == null ? null : Directory('${bundle!.path}.old');
+    if (linux && old != null && old.existsSync()) {
+      try {
+        old.deleteSync(recursive: true);
+      } catch (_) {}
+    }
     _timer = Timer(firstAfter, () {
       unawaited(checkIfDue());
       _timer = Timer.periodic(
@@ -171,7 +233,7 @@ class SelfUpdate {
   /// script is started and [quit] called; throws nothing (see [error]).
   Future<void> install() async {
     final r = latest;
-    final zip = r?.companionZip;
+    final zip = _asset(r);
     if (r == null || zip == null || !available || phase != 'idle') return;
     if (whyNot != null) {
       error = whyNot;
@@ -219,9 +281,10 @@ class SelfUpdate {
       final staged = Directory('${dir.path}/staged');
       if (staged.existsSync()) staged.deleteSync(recursive: true);
       await unzip(f, staged);
-      final app = Directory('${staged.path}/$appName.app');
+      final inside = linux ? linuxFolder : '$appName.app';
+      final app = Directory('${staged.path}/$inside');
       if (!app.existsSync()) {
-        throw const ReleaseError("The download has no $appName.app.");
+        throw ReleaseError('The download has no $inside.');
       }
       final v = await bundleVersion(app);
       if (v != r.versionName) {
@@ -230,7 +293,8 @@ class SelfUpdate {
           '${r.versionName}.',
         );
       }
-      final script = File('${dir.path}/swap.sh')..writeAsStringSync(swapScript);
+      final script = File('${dir.path}/swap.sh')
+        ..writeAsStringSync(linux ? linuxSwapScript : swapScript);
       phase = 'restarting';
       onChange?.call();
       log?.call('Updating to ${r.versionName}; restarting');
@@ -239,6 +303,8 @@ class SelfUpdate {
         app.path,
         bundle!.path,
         '${dir.path}/swap.log',
+        // systemd sets INVOCATION_ID for a service's processes.
+        if (linux) _env.containsKey('INVOCATION_ID') ? linuxUnit : '',
       ]);
       // Let the page hear "restarting" before the server goes.
       await Future<void>.delayed(const Duration(milliseconds: 600));
@@ -259,7 +325,7 @@ class SelfUpdate {
       'available': available,
       'notes': available ? plainReleaseNotes(r!.notes) : '',
       'url': r?.htmlUrl,
-      'size': r?.companionZip?.size,
+      'size': _asset(r)?.size,
       'checked_at': lastCheck?.toUtc().toIso8601String(),
       'checking': checking,
       'auto': auto,
@@ -281,11 +347,50 @@ class SelfUpdate {
     return '$e';
   }
 
-  static Future<void> _spawn(String script, List<String> args) => Process.start(
-    '/bin/bash',
-    [script, ...args],
-    mode: ProcessStartMode.detached,
-  );
+  /// The script, detached; under systemd (the last argument names the
+  /// unit) in a transient unit of its own, so stopping the service doesn't
+  /// stop it too.
+  static Future<void> _spawn(String script, List<String> args) =>
+      args.length > 4 && args.last.isNotEmpty
+      ? Process.run('systemd-run', [
+          '--user',
+          '--collect',
+          '--quiet',
+          '--unit=maian-update-$pid',
+          '/bin/bash',
+          script,
+          ...args,
+        ]).then((r) {
+          if (r.exitCode != 0) {
+            throw ReleaseError("Couldn't start the update: ${r.stderr}".trim());
+          }
+        })
+      : Process.start('/bin/bash', [
+          script,
+          ...args,
+        ], mode: ProcessStartMode.detached);
+
+  static String? _abiArch() => switch (Abi.current()) {
+    Abi.linuxX64 => 'x64',
+    Abi.linuxArm64 => 'arm64',
+    _ => null,
+  };
+
+  static Future<void> _untar(File archive, Directory to) async {
+    to.createSync(recursive: true);
+    final r = await Process.run('tar', ['-xzf', archive.path, '-C', to.path]);
+    if (r.exitCode != 0) {
+      throw ReleaseError("Couldn't unpack the download: ${r.stderr}".trim());
+    }
+  }
+
+  static Future<String?> _versionFile(Directory bundle) async {
+    try {
+      return File('${bundle.path}/VERSION').readAsStringSync().trim();
+    } catch (_) {
+      return null;
+    }
+  }
 
   static Future<void> _ditto(File zip, Directory to) async {
     final r = await Process.run('/usr/bin/ditto', [
@@ -330,5 +435,39 @@ else
 fi
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST" >/dev/null 2>&1 || true
 open "$DEST" --args --no-open
+echo "$(date): done"
+''';
+
+/// The Linux swap: waits for the old Companion to end, swaps the
+/// `mai-an-companion` folder (the old one set aside as `.old`, put back if
+/// the swap fails), then starts it again: the systemd unit when one is
+/// named, else `maian serve --headless` in the background.
+/// Arguments: pid, new folder, installed folder, log file, unit or ''.
+const linuxSwapScript = r'''#!/bin/bash
+PID="$1"; NEW="$2"; DEST="$3"; LOG="$4"; UNIT="$5"
+exec >>"$LOG" 2>&1
+echo "$(date): updating $DEST"
+start() {
+  if [[ -n $UNIT ]]; then
+    systemctl --user start "$UNIT"
+  else
+    # setsid where there is one (Linux), so it outlives this script's group.
+    $(command -v setsid || true) nohup "$DEST/bin/maian" serve --headless >/dev/null 2>&1 </dev/null &
+  fi
+}
+for _ in $(seq 1 150); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
+if kill -0 "$PID" 2>/dev/null; then
+  echo "the old companion is still running; not updating"
+  exit 1
+fi
+rm -rf "$DEST.old"
+mv "$DEST" "$DEST.old" || { echo "couldn't move the old folder aside"; start; exit 1; }
+if mv "$NEW" "$DEST"; then
+  echo "swapped; the old folder goes once the new one starts"
+else
+  echo "couldn't put the new folder in place; keeping the old one"
+  mv "$DEST.old" "$DEST"
+fi
+start
 echo "$(date): done"
 ''';
