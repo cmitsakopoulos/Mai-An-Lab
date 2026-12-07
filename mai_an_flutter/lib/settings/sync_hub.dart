@@ -10,6 +10,7 @@ import '../sync/app_update_view.dart';
 import '../sync/backup_upload.dart';
 import '../sync/companion_client.dart' show defaultCompanionPort;
 import '../sync/dsp_offload.dart';
+import '../sync/known_computers.dart';
 import '../sync/link_cost.dart';
 import '../sync/offload_library.dart';
 import '../sync/p2p_link.dart' show P2pLib;
@@ -828,6 +829,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       spacing: 26,
       children: [
         connection,
+        ?_computersSection(),
         ?reachable,
         ?appUpdate,
         transfers,
@@ -836,6 +838,70 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         ?problems,
       ],
     );
+  }
+
+  /// The computers this phone is paired with (5.0 C.4), when there are
+  /// several: which is in use, moving to another, forgetting one.
+  Widget? _computersSection() {
+    final all = m.known.all;
+    if (all.length < 2) return null;
+    final current = m.currentComputer?.token;
+    return SettingsSection(
+      header: 'Computers',
+      info:
+          'Every computer this phone is paired with. They share one library, '
+          'so any of them will do: the phone uses the one it reaches, the '
+          'last used first. Pair another with Manual IP or Scan QR code.',
+      children: [
+        for (final k in all)
+          SettingsTile(
+            leading: SettingsIcon(
+              k.token == current
+                  ? Icons.check_circle_rounded
+                  : Icons.computer_rounded,
+            ),
+            title: k.name.isEmpty ? 'Mai An Companion' : k.name,
+            subtitle: _computerLine(k, k.token == current),
+            trailing: IconButton(
+              icon: const Icon(Icons.delete_outline_rounded, size: 20),
+              color: context.danger,
+              tooltip: 'Forget this computer',
+              onPressed: () => _confirmForget(k),
+            ),
+            onTap: k.token == current && m.isConnected
+                ? null
+                : () => unawaited(m.useComputer(k)),
+          ),
+      ],
+    );
+  }
+
+  String _computerLine(KnownComputer k, bool inUse) {
+    final where = k.host.isEmpty ? '' : ' · ${k.host}';
+    if (inUse) {
+      return (m.isConnected ? 'In use' : 'Chosen, not reached yet') + where;
+    }
+    if (k.last == 0) return 'Tap to use it$where';
+    final d = DateTime.fromMillisecondsSinceEpoch(k.last);
+    final days = DateTime.now().difference(d).inDays;
+    final when = days == 0
+        ? 'today'
+        : days == 1
+        ? 'yesterday'
+        : '$days days ago';
+    return 'Last used $when · tap to use it$where';
+  }
+
+  Future<void> _confirmForget(KnownComputer k) async {
+    final ok = await confirmDelete(
+      context,
+      title: 'Forget ${k.name.isEmpty ? 'this computer' : k.name}?',
+      message:
+          'This phone stops using it. Pairing again needs the PIN shown on '
+          'that computer. The others stay paired.',
+      confirmLabel: 'Forget',
+    );
+    if (ok && mounted) unawaited(m.forgetComputer(k));
   }
 
   /// While the Mac can't be reached (A7): why, when it last was, and what

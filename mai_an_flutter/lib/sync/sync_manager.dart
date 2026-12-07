@@ -8,6 +8,7 @@ import 'app_update.dart';
 import 'update_check.dart';
 import 'companion_client.dart';
 import 'companion_library.dart';
+import 'known_computers.dart';
 import 'library_sync.dart';
 import 'problem_reports.dart';
 import 'discovery.dart';
@@ -589,6 +590,116 @@ class CompanionSyncManager extends ChangeNotifier {
   /// The Mac from anywhere (iroh); null where the library isn't packaged.
   RemoteLink? remote;
 
+  /// Every computer this phone is paired with (5.0 C.4); the one in use is
+  /// in the `companion_paired_*` prefs as before.
+  late final KnownComputers known = KnownComputers(
+    () => _pref(KnownComputers.pref),
+    (v) => _savePref(KnownComputers.pref, v),
+  );
+
+  String get _token => (_pref('companion_paired_token', '') as String?) ?? '';
+
+  /// The computer in use, as the list keeps it.
+  KnownComputer? get currentComputer =>
+      _token.isEmpty ? null : known.byToken(_token);
+
+  /// Remembers the computer in use from its prefs, if it isn't yet (a phone
+  /// paired before 5.0, about to pair with another).
+  Future<void> _rememberCurrent() async {
+    final t = _token;
+    if (t.isEmpty || known.byToken(t) != null) return;
+    final h = _pref('companion_paired_host', '')! as String;
+    await known.remember(
+      KnownComputer(
+        token: t,
+        name: _pref('companion_paired_name', '')! as String,
+        host: _loopback.contains(h) ? '' : h,
+        port: _prefPort(),
+        p2pMac: remote?.macId ?? '',
+        p2pRelay: remote?.relay ?? '',
+      ),
+    );
+  }
+
+  /// Connected to [c]: remember it, and when.
+  Future<void> _rememberConnected(
+    CompanionClient c,
+    Map<String, Object?> info,
+    String name,
+  ) async {
+    final t = _token;
+    if (t.isEmpty) return;
+    final p2p = info['p2p'];
+    final mac = p2p is Map && p2p['id'] is String ? p2p['id'] as String : '';
+    final r = remote;
+    await known.remember(
+      KnownComputer(
+        token: t,
+        name: name,
+        uid: info['uid'] is String ? info['uid'] as String : '',
+        host: _loopback.contains(c.host) ? '' : c.host,
+        port: _loopback.contains(c.host) ? _prefPort() : c.port,
+        p2pMac: mac,
+        p2pRelay: mac.isNotEmpty && r != null && r.macId == mac
+            ? (r.relay ?? '')
+            : '',
+        last: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+    notifyListeners();
+  }
+
+  /// [k] becomes the computer in use (its prefs), without connecting.
+  Future<void> _adopt(KnownComputer k) async {
+    await _savePref('companion_paired_token', k.token);
+    await _savePref('companion_paired_host', k.host);
+    await _savePref('companion_paired_port', k.port);
+    await _savePref('companion_paired_name', k.name);
+    final r = remote;
+    if (r != null && r.macId != (k.p2pMac.isEmpty ? null : k.p2pMac)) {
+      await r.stop();
+      await _savePref('companion_p2p_mac', k.p2pMac);
+      await _savePref('companion_p2p_relay', k.p2pRelay);
+    }
+  }
+
+  /// The computer in use was unpaired or its key stopped working: it goes
+  /// from the list too.
+  Future<void> _dropCurrent() async {
+    final t = _token;
+    if (t.isNotEmpty) await known.forget(t);
+    await _savePref('companion_paired_token', '');
+  }
+
+  /// The user picked [k] from the list: move to it now.
+  Future<void> useComputer(KnownComputer k) async {
+    if (k.token == _token && isConnected) return;
+    touch();
+    if (isConnected) _setDisconnected('Moving to ${k.name}');
+    await _adopt(k);
+    notifyListeners();
+    if (!_enabled || isAsleep) await start();
+    if (k.host.isNotEmpty) {
+      try {
+        await handleDiscoveredServer({
+          'ip': k.host,
+          'port': k.port,
+          'name': k.name,
+        }, interactive: true);
+      } catch (_) {
+        // Not at that address: the probe and the remote link go on.
+      }
+    }
+    if (!isConnected) unawaited(_warmRemote());
+  }
+
+  /// Forget [k]; the one in use is unpaired as before.
+  Future<void> forgetComputer(KnownComputer k) async {
+    if (k.token == _token) return unpair();
+    await known.forget(k.token);
+    notifyListeners();
+  }
+
   /// Whether the phone's own network is metered (mobile data). Null: never.
   Future<bool> Function()? meteredProbe;
 
@@ -991,7 +1102,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Unpair: forget the saved credentials and resume searching.
   Future<void> unpair() async {
     final h = client?.host ?? _pref('companion_paired_host', '')! as String;
-    await _savePref('companion_paired_token', '');
+    await _dropCurrent();
     await _savePref('companion_paired_host', '');
     await _savePref('companion_paired_port', defaultCompanionPort);
     await _savePref('companion_paired_name', '');
@@ -1034,6 +1145,7 @@ class CompanionSyncManager extends ChangeNotifier {
       unawaited(_savePref('companion_paired_port', c.port));
     }
     unawaited(_savePref('companion_paired_name', name));
+    unawaited(_rememberConnected(c, info, name));
     _markConnected();
     _stopListener();
     debugPrint('Connected to $name at ${c.host}:${c.port}');
@@ -1153,6 +1265,12 @@ class CompanionSyncManager extends ChangeNotifier {
     if (h.isNotEmpty) {
       final p = _prefPort();
       if (!out.contains((h, p))) out.add((h, p));
+    }
+    // The other computers it is paired with, last used first (5.0 C.4).
+    for (final k in known.others(_token).take(3)) {
+      if (k.host.isNotEmpty && !out.contains((k.host, k.port))) {
+        out.add((k.host, k.port));
+      }
     }
     return out;
   }
@@ -1355,6 +1473,20 @@ class CompanionSyncManager extends ChangeNotifier {
         _setConnected(c, info);
         return null;
       }
+      // Another computer this phone is paired with (5.0 C.4)? Its key
+      // says, and it becomes the one in use.
+      for (final k in known.others(token)) {
+        final c2 = _newClient(h, p, k.token, c.deviceName);
+        try {
+          final i2 = await c2.ping(timeout: const Duration(seconds: 2));
+          if (i2['authorized'] != true) continue;
+          await _adopt(k);
+          _setConnected(c2, i2);
+          return null;
+        } catch (_) {
+          continue;
+        }
+      }
       return info;
     });
     if (info == null || !prompt) return;
@@ -1492,6 +1624,7 @@ class CompanionSyncManager extends ChangeNotifier {
       return 'Please enter the 4-digit PIN.';
     }
     final c = _newClient(p.host, p.port, null, await _deviceNameOf());
+    await _rememberCurrent();
     try {
       final token = await c.pair(pin, device: await librarySync?.deviceUid());
       await _savePref('companion_paired_token', token);
@@ -1521,6 +1654,7 @@ class CompanionSyncManager extends ChangeNotifier {
       return "This phone can't use the remote link.";
     }
     final sameMac = r.macId == code.id;
+    await _rememberCurrent();
     if (isConnected) _setDisconnected('Pairing by QR code');
     final Map<String, Object?> res;
     try {
@@ -1577,7 +1711,7 @@ class CompanionSyncManager extends ChangeNotifier {
     _misses = 0;
     if (info['authorized'] != true) {
       // The Mac reset pairing (or lost its token): ours is dead.
-      await _savePref('companion_paired_token', '');
+      await _dropCurrent();
       _setDisconnected('Pairing was revoked on the computer');
       return;
     }
@@ -1997,7 +2131,7 @@ class CompanionSyncManager extends ChangeNotifier {
     try {
       transfers = await c.getPendingTransfers();
     } on CompanionAuthError {
-      await _savePref('companion_paired_token', '');
+      await _dropCurrent();
       _setDisconnected('Pairing was revoked on the computer');
       return const [];
     } catch (e) {
@@ -2157,7 +2291,7 @@ class CompanionSyncManager extends ChangeNotifier {
         bytes: (reply['bytes'] as num?)?.toInt() ?? 0,
       );
     } on CompanionAuthError {
-      await _savePref('companion_paired_token', '');
+      await _dropCurrent();
       _setDisconnected('Pairing was revoked on the computer');
       return SongRequestResult.failed('Pairing was revoked on the computer');
     } catch (e) {
@@ -2318,7 +2452,7 @@ class CompanionSyncManager extends ChangeNotifier {
             }
             netFailures = 0;
           } on CompanionAuthError {
-            await _savePref('companion_paired_token', '');
+            await _dropCurrent();
             _setDisconnected('Pairing was revoked on the computer');
             failed++;
             error = 'Pairing was revoked on the computer';

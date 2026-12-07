@@ -131,10 +131,16 @@ void main() {
     FakeAsync async, {
     List<String>? sweepFinds,
     ValueListenable<int?>? cable,
+    FakeMac? other,
   }) {
     final m = CompanionSyncManager(
       host,
-      clientFactory: (h, p, t, n) => FakeCompanionClient(mac, h, p, t),
+      clientFactory: (h, p, t, n) => FakeCompanionClient(
+        other != null && other.host == h ? other : mac,
+        h,
+        p,
+        t,
+      ),
       listenerFactory: (f) => FakeListener(f, listenerLog),
       localIp: () async => '192.168.1.20',
       sweep: (ip, port) async {
@@ -687,6 +693,67 @@ void main() {
         expect(host.prefs['companion_paired_host'], '');
         expect(host.prefs['companion_paired_port'], 8945);
         expect(host.snacks.last, 'Unpaired from Mai An Companion.');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+  });
+
+  group('several computers (5.0 C.4)', () {
+    test('pair another, fall back to the one reached, pick, forget', () {
+      fakeAsync((async) {
+        pair();
+        final box = FakeMac()
+          ..name = 'Box'
+          ..host = '192.168.1.8'
+          ..token = 'tok2'
+          ..pin = '5555';
+        final m = make(async, other: box)..start();
+        async.flushMicrotasks();
+        expect(m.isConnected, isTrue);
+        expect([for (final k in m.known.all) k.name], ['Test Mac']);
+
+        // Another computer, by its address and PIN: both are kept.
+        m.connectManual(box.host, 8945);
+        async.flushMicrotasks();
+        String? err = 'x';
+        host.pins.single.submit('5555').then((e) => err = e);
+        async.flushMicrotasks();
+        expect(err, isNull);
+        expect(m.client!.host, box.host);
+        expect(host.prefs['companion_paired_token'], 'tok2');
+        expect(m.currentComputer!.name, 'Box');
+        expect([for (final k in m.known.all) k.token]..sort(), ['tok', 'tok2']);
+
+        // Box goes away: the phone moves to the one it reaches, with its
+        // own key, and asks for no PIN.
+        box.up = false;
+        async.elapse(const Duration(seconds: 40));
+        expect(m.isConnected, isTrue);
+        expect(m.client!.host, mac.host);
+        expect(host.prefs['companion_paired_token'], 'tok');
+        expect(host.prefs['companion_paired_name'], 'Test Mac');
+        expect(host.pins, hasLength(1));
+
+        // Picked from the list: Box again.
+        box.up = true;
+        final k = m.known.byToken('tok2')!;
+        m.useComputer(k);
+        async.flushMicrotasks();
+        expect(m.client!.host, box.host);
+        expect(m.currentComputer!.token, 'tok2');
+
+        // Forget the other: Box stays in use, one is left.
+        m.forgetComputer(m.known.byToken('tok')!);
+        async.flushMicrotasks();
+        expect([for (final k in m.known.all) k.name], ['Box']);
+        expect(m.isConnected, isTrue);
+
+        // A key that stopped working goes from the list.
+        box.token = 'rotated';
+        async.elapse(const Duration(seconds: 15));
+        expect(m.isConnected, isFalse);
+        expect(m.known.all, isEmpty);
         m.stop();
         async.flushTimers();
       });

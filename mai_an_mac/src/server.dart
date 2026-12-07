@@ -1373,6 +1373,9 @@ class CompanionServer {
       // its health.
       if (ok) 'library': {'ops': library.pending.length},
       if (ok) 'health_every': 300,
+      // Its catalogue id (5.0 C.4): a phone with several computers tells
+      // them apart by it.
+      if (ok && home.catalogueOpen) 'uid': home.sync.deviceUid,
       // Link protocol 3: this Mac keeps the library and syncs it with the
       // phone (POST /api/v1/sync/hello, pull, accept).
       if (ok)
