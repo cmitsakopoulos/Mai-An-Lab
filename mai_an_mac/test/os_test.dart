@@ -1,0 +1,140 @@
+import 'package:test/test.dart';
+
+import '../src/os/os.dart';
+import '../src/os/os_linux.dart';
+import '../src/os/os_macos.dart';
+
+void main() {
+  group('macOS', () {
+    test('ifconfig: real prefix and broadcast, tunnels marked', () {
+      const out = '''lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384
+	inet 127.0.0.1 netmask 0xff000000
+en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+	ether 11:22:33:44:55:66
+	inet 192.168.1.20 netmask 0xfffffe00 broadcast 192.168.1.255
+utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1380
+	inet 10.2.0.2 --> 10.2.0.2 netmask 0xffffffff
+en5: flags=8863<UP> mtu 1500
+	inet 169.254.3.4 netmask 0xffff0000 broadcast 169.254.255.255
+''';
+      final l = parseIfconfig(out);
+      expect(l.map((i) => i.name), ['en0', 'utun4']);
+      expect(l[0].ip, '192.168.1.20');
+      expect(l[0].prefix, 23);
+      expect(l[0].broadcast, '192.168.1.255');
+      expect(l[0].vpn, isFalse);
+      expect(l[1].vpn, isTrue);
+      expect(l[1].prefix, 32);
+    });
+
+    test('route -n get default', () {
+      const out = '''   route to: default
+destination: default
+       mask: default
+    gateway: 192.168.1.1
+  interface: en0
+''';
+      final r = parseRouteGet(out);
+      expect(r.iface, 'en0');
+      expect(r.gateway, '192.168.1.1');
+    });
+
+    test('the LaunchAgent escapes its arguments', () {
+      final p = launchAgentPlist('lab.x', ['/a b/M&A.app', '--no-open']);
+      expect(p, contains('<string>/a b/M&amp;A.app</string>'));
+      expect(p, contains('<key>RunAtLoad</key><true/>'));
+    });
+
+    test('data folder', () {
+      expect(
+        const MacOs().defaultDataFolder({'HOME': '/Users/x'}),
+        '/Users/x/Library/Application Support/MaiAn',
+      );
+    });
+  });
+
+  group('Linux', () {
+    test('ip -j addr: real prefix and broadcast, tunnels marked', () {
+      const json = '''[
+ {"ifindex":1,"ifname":"lo","addr_info":[{"family":"inet","local":"127.0.0.1","prefixlen":8}]},
+ {"ifindex":2,"ifname":"eth0","addr_info":[{"family":"inet","local":"10.0.0.7","prefixlen":22,"broadcast":"10.0.3.255"}]},
+ {"ifindex":3,"ifname":"wg0","addr_info":[{"family":"inet","local":"10.8.0.2","prefixlen":32}]},
+ {"ifindex":4,"ifname":"tailscale0","addr_info":[{"family":"inet","local":"100.64.1.2","prefixlen":32}]}
+]''';
+      final l = parseIpAddr(json);
+      expect(l.map((i) => i.name), ['eth0', 'wg0', 'tailscale0']);
+      expect(l[0].prefix, 22);
+      expect(l[0].broadcast, '10.0.3.255');
+      expect(l[0].vpn, isFalse);
+      expect(l[1].vpn, isTrue);
+      expect(l[2].vpn, isTrue);
+    });
+
+    test('ip -j addr: garbage gives nothing', () {
+      expect(parseIpAddr('not json'), isEmpty);
+      expect(parseIpAddr('{}'), isEmpty);
+    });
+
+    test('ip -j route show default', () {
+      final r = parseIpRoute(
+        '[{"dst":"default","gateway":"192.168.0.1","dev":"wlan0",'
+        '"protocol":"dhcp","flags":[]}]',
+      );
+      expect(r.iface, 'wlan0');
+      expect(r.gateway, '192.168.0.1');
+      expect(parseIpRoute('[]').iface, isNull);
+    });
+
+    test('os-release', () {
+      expect(
+        parseOsRelease('NAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\n'),
+        'Ubuntu 24.04',
+      );
+      expect(
+        parseOsRelease('PRETTY_NAME="Debian GNU/Linux trixie/sid"\n'),
+        'Debian GNU/Linux trixie/sid',
+      );
+      expect(parseOsRelease(''), isNull);
+    });
+
+    test('data folder follows XDG', () {
+      expect(
+        linuxDataFolder({'HOME': '/home/x'}),
+        '/home/x/.local/share/maian',
+      );
+      expect(
+        linuxDataFolder({'HOME': '/home/x', 'XDG_DATA_HOME': '/data'}),
+        '/data/maian',
+      );
+      // A relative XDG path is invalid by the spec and ignored.
+      expect(
+        linuxDataFolder({'HOME': '/home/x', 'XDG_DATA_HOME': 'rel'}),
+        '/home/x/.local/share/maian',
+      );
+    });
+
+    test('the systemd unit quotes its command', () {
+      final u = systemdUserUnit(['/opt/Mai An/maian', 'serve', '--no-open']);
+      expect(u, contains('ExecStart="/opt/Mai An/maian" "serve" "--no-open"'));
+      expect(u, contains('WantedBy=default.target'));
+      expect(u, contains('Restart=on-failure'));
+    });
+  });
+
+  test('df -kP', () {
+    const out =
+        '''Filesystem     1024-blocks      Used Available Capacity Mounted on
+/dev/disk3s5     971350180 500000000 400000000      56% /System/Volumes/Data
+''';
+    final d = parseDf(out)!;
+    expect(d.total, 971350180 * 1024);
+    expect(d.free, 400000000 * 1024);
+    expect(parseDf('nothing'), isNull);
+  });
+
+  test('this machine has a layer', () {
+    final os = HostOs.current;
+    expect(os.name, isNotEmpty);
+    expect(os.defaultDataFolder({'HOME': '/h'}), startsWith('/h/'));
+  });
+}

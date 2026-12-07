@@ -1,0 +1,191 @@
+import 'dart:io';
+
+import 'os_linux.dart';
+import 'os_macos.dart';
+
+/// One IPv4 interface of this computer.
+class Iface {
+  const Iface(this.name, this.ip, this.prefix, this.broadcast, this.vpn);
+  final String name;
+  final String ip;
+  final int prefix;
+  final String? broadcast;
+  final bool vpn;
+}
+
+/// Interface names of tunnels: a phone can't reach us through them.
+const vpnPrefixes = [
+  'utun',
+  'ipsec',
+  'ppp',
+  'tun',
+  'tap',
+  'wg',
+  'gpd',
+  'tailscale',
+  'nordlynx',
+  'proton',
+];
+
+bool isVpnName(String name) => vpnPrefixes.any(name.startsWith);
+
+/// Everything the Companion asks of the operating system, in one place.
+///
+/// The rest of `maian` never checks `Platform.is…`: it asks [HostOs.current].
+/// Each method answers with "nothing" (null, empty, false, a no-op) where the
+/// OS has no such thing, so a missing tool never crashes the program.
+abstract class HostOs {
+  const HostOs();
+
+  /// The OS `maian` runs on. Tests may replace it.
+  static HostOs current = detect();
+
+  /// The layer for this machine's OS.
+  static HostOs detect() {
+    if (Platform.isMacOS) return const MacOs();
+    if (Platform.isLinux) return const LinuxOs();
+    return const OtherOs();
+  }
+
+  /// `macos`, `linux`, … (as `Platform.operatingSystem`).
+  String get id;
+
+  /// The OS's name for people: "macOS", "Linux".
+  String get name;
+
+  /// The OS's version ("15.6", "Ubuntu 24.04"), or null.
+  String? version();
+
+  /// The data folder when `$MAIAN_HOME` is not set.
+  String defaultDataFolder(Map<String, String> env);
+
+  /// The name people gave this computer.
+  Future<String> computerName() async => Platform.localHostname;
+
+  // ── start at login ──
+
+  bool loginItemEnabled() => false;
+
+  /// Start `maian` at login, quietly (no browser tab).
+  Future<void> setLoginItem(bool on) async {}
+
+  /// Whether this binary runs from inside an installed app (the Mac's
+  /// `.app`), as opposed to a bare build.
+  bool get inApp => false;
+
+  // ── stay awake ──
+
+  /// Starts whatever keeps the computer from sleeping while this process
+  /// lives; kill the returned process to let it sleep. Null when the OS has
+  /// no way (or the tool is missing).
+  Future<Process?> stayAwake() async => null;
+
+  // ── network ──
+
+  /// The default route's interface and gateway.
+  Future<({String? iface, String? gateway})> defaultRoute() async =>
+      (iface: null, gateway: null);
+
+  /// The IPv4 interfaces with their real prefix and broadcast, or null to
+  /// fall back to dart:io's list (which knows neither).
+  Future<List<Iface>?> interfaces() async => null;
+
+  // ── drives ──
+
+  /// A stable id of the drive (volume) holding [path], or null.
+  String? volumeId(String path) => null;
+
+  /// Free and total bytes on the volume holding [path], or null.
+  Future<({int free, int total})?> diskSpace(String path) async {
+    try {
+      final r = await Process.run('df', ['-kP', path]);
+      if (r.exitCode != 0) return null;
+      return parseDf('${r.stdout}');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ── the desktop ──
+
+  /// Open [target] (a folder, a file or a URL) the way the desktop would.
+  Future<void> open(String target) async {}
+
+  /// Show [path] selected in the file manager (its folder where the file
+  /// manager can't select).
+  Future<void> reveal(String path) async {}
+
+  /// A desktop notification. Fire and forget.
+  void notify(String title, String body) {}
+
+  /// The native "choose files" dialog; empty when cancelled or unavailable.
+  Future<List<String>> chooseFiles({
+    String prompt = 'Choose files',
+    List<String> extensions = const [],
+    bool multiple = true,
+  }) async => const [];
+
+  /// The native "choose folder" dialog; null when cancelled or unavailable.
+  Future<String?> chooseFolder({String prompt = 'Choose a folder'}) async =>
+      null;
+
+  /// Whether [chooseFiles] and [chooseFolder] show anything.
+  bool get hasNativePickers => false;
+
+  // ── processes and files ──
+
+  /// Whether SIGTERM can be watched (every POSIX OS).
+  bool get watchesSigterm => true;
+
+  /// Make [file] readable by its owner only.
+  void restrictToOwner(File file) {
+    try {
+      Process.runSync('chmod', ['600', file.path]);
+    } catch (_) {}
+  }
+}
+
+/// An OS with no layer of its own: dart:io only.
+class OtherOs extends HostOs {
+  const OtherOs();
+
+  @override
+  String get id => Platform.operatingSystem;
+
+  @override
+  String get name => Platform.operatingSystem;
+
+  @override
+  String? version() => null;
+
+  @override
+  String defaultDataFolder(Map<String, String> env) {
+    final home = env['HOME'] ?? env['USERPROFILE'] ?? Directory.systemTemp.path;
+    return '$home/.maian';
+  }
+
+  @override
+  bool get watchesSigterm => !Platform.isWindows;
+
+  @override
+  void restrictToOwner(File file) {
+    if (!Platform.isWindows) super.restrictToOwner(file);
+  }
+}
+
+/// `df -kP` output → free and total bytes, or null.
+({int free, int total})? parseDf(String out) {
+  final lines = out.trim().split('\n');
+  if (lines.length < 2) return null;
+  final f = lines.last.trim().split(RegExp(r'\s+'));
+  if (f.length < 4) return null;
+  final total = int.tryParse(f[1]), avail = int.tryParse(f[3]);
+  if (total == null || avail == null) return null;
+  return (free: avail * 1024, total: total * 1024);
+}
+
+/// Lines of [s], trimmed, without the empty ones.
+List<String> nonEmptyLines(String s) => [
+  for (final l in s.split('\n'))
+    if (l.trim().isNotEmpty) l.trim(),
+];

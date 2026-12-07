@@ -1,17 +1,8 @@
 import 'dart:io';
 
-/// One IPv4 interface of this Mac.
-class Iface {
-  const Iface(this.name, this.ip, this.prefix, this.broadcast, this.vpn);
-  final String name;
-  final String ip;
-  final int prefix;
-  final String? broadcast;
-  final bool vpn;
-}
+import 'os/os.dart';
 
-/// Interface names of tunnels: a phone can't reach us through them.
-const _vpnPrefixes = ['utun', 'ipsec', 'ppp', 'tun', 'tap', 'wg', 'gpd'];
+export 'os/os.dart' show Iface;
 
 /// The slash-24 broadcast address of [ip], or null for loopback/unspecified.
 String? slash24Broadcast(String ip) {
@@ -22,66 +13,22 @@ String? slash24Broadcast(String ip) {
   return null;
 }
 
-/// The default route's interface and gateway, from `route -n get default`.
-/// On a phone's hotspot the gateway IS the phone.
-Future<({String? iface, String? gateway})> defaultRoute() async {
-  if (!Platform.isMacOS) return (iface: null, gateway: null);
-  try {
-    final r = await Process.run('/sbin/route', ['-n', 'get', 'default']);
-    String? iface, gw;
-    for (final line in '${r.stdout}'.split('\n')) {
-      final t = line.trim();
-      if (t.startsWith('interface:')) iface = t.substring(10).trim();
-      if (t.startsWith('gateway:')) gw = t.substring(8).trim();
-    }
-    return (iface: iface, gateway: gw);
-  } catch (_) {
-    return (iface: null, gateway: null);
-  }
-}
+/// The default route's interface and gateway. On a phone's hotspot the
+/// gateway IS the phone.
+Future<({String? iface, String? gateway})> defaultRoute() =>
+    HostOs.current.defaultRoute();
 
 DateTime _cacheAt = DateTime.fromMillisecondsSinceEpoch(0);
 List<Iface> _cache = const [];
 
-/// This Mac's IPv4 interfaces, the default-route one first. macOS: parsed
-/// from ifconfig (the only place the real netmask and broadcast live);
-/// elsewhere: dart:io's list with an assumed /24. Cached for 10 s.
+/// This computer's IPv4 interfaces, the default-route one first, as the OS
+/// layer reads them (with the real netmask and broadcast); else dart:io's
+/// list with an assumed /24. Cached for 10 s.
 Future<List<Iface>> localInterfaces({bool fresh = false}) async {
   if (!fresh && DateTime.now().difference(_cacheAt).inSeconds < 10) {
     return _cache;
   }
-  final out = <Iface>[];
-  if (Platform.isMacOS) {
-    try {
-      final r = await Process.run('/sbin/ifconfig', const []);
-      var name = '';
-      for (final line in '${r.stdout}'.split('\n')) {
-        if (line.isNotEmpty && line[0] != ' ' && line[0] != '\t') {
-          name = line.split(':').first;
-          continue;
-        }
-        final parts = line.trim().split(RegExp(r'\s+'));
-        if (parts.length < 2 || parts[0] != 'inet') continue;
-        final ip = parts[1];
-        if (ip.startsWith('127.') || ip.startsWith('169.254.')) continue;
-        var prefix = 24;
-        String? bcast;
-        final ni = parts.indexOf('netmask');
-        if (ni >= 0 && ni + 1 < parts.length) {
-          final m = int.tryParse(
-            parts[ni + 1].replaceFirst('0x', ''),
-            radix: 16,
-          );
-          if (m != null) prefix = m.toRadixString(2).replaceAll('0', '').length;
-        }
-        final bi = parts.indexOf('broadcast');
-        if (bi >= 0 && bi + 1 < parts.length) bcast = parts[bi + 1];
-        out.add(
-          Iface(name, ip, prefix, bcast, _vpnPrefixes.any(name.startsWith)),
-        );
-      }
-    } catch (_) {}
-  }
+  final out = <Iface>[...?await HostOs.current.interfaces()];
   if (out.isEmpty) {
     try {
       for (final i in await NetworkInterface.list(
@@ -95,7 +42,7 @@ Future<List<Iface>> localInterfaces({bool fresh = false}) async {
               a.address,
               24,
               slash24Broadcast(a.address),
-              _vpnPrefixes.any(i.name.startsWith),
+              isVpnName(i.name),
             ),
           );
         }

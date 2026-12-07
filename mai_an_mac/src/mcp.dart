@@ -6,6 +6,7 @@ import 'package:mai_an_core/catalogue.dart';
 
 import 'library_link.dart';
 import 'library_where.dart';
+import 'os/os.dart';
 import 'playback.dart';
 import 'song_page.dart';
 
@@ -787,7 +788,7 @@ class McpKey {
     file.parent.createSync(recursive: true);
     // Made private before the key goes in.
     file.writeAsStringSync('');
-    if (!Platform.isWindows) Process.runSync('chmod', ['600', file.path]);
+    HostOs.current.restrictToOwner(file);
     file.writeAsStringSync(key);
   }
 

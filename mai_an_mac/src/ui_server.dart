@@ -9,7 +9,7 @@ import 'home.dart';
 import 'library_link.dart';
 import 'library_where.dart';
 import 'lookup.dart';
-import 'mac.dart';
+import 'os/os.dart';
 import 'multipart.dart';
 import 'playback.dart';
 import 'server.dart';
@@ -585,7 +585,7 @@ class UiServer {
         return _ok(req);
       case '/api/open-folder':
         final d = Directory(server.receiveDir)..createSync(recursive: true);
-        await _open([d.path]);
+        await HostOs.current.open(d.path);
         return _ok(req);
       case '/api/reveal':
         final b = await _body(req);
@@ -602,7 +602,7 @@ class UiServer {
             '{"error":"Unknown file"}',
           );
         }
-        await _open(['-R', p]);
+        await HostOs.current.reveal(p);
         return _ok(req);
       case '/api/upload':
         return await _upload(req);
@@ -775,7 +775,9 @@ class UiServer {
         final b = await _body(req);
         final path = b['path'] is String
             ? b['path'] as String
-            : await chooseFolder(prompt: 'Add a music folder or drive');
+            : await HostOs.current.chooseFolder(
+                prompt: 'Add a music folder or drive',
+              );
         if (path == null) return _ok(req, {'id': null});
         try {
           return _ok(req, {
@@ -861,7 +863,9 @@ class UiServer {
         final b = await _body(req);
         String? dir;
         if (b['choose'] == true) {
-          dir = await chooseFolder(prompt: 'Keep library backups in');
+          dir = await HostOs.current.chooseFolder(
+            prompt: 'Keep library backups in',
+          );
           if (dir == null) {
             return _send(
               req,
@@ -1042,20 +1046,22 @@ class UiServer {
         }
       case '/api/login-item':
         final b = await _body(req);
-        await setLoginItem(b['on'] == true);
+        await HostOs.current.setLoginItem(b['on'] == true);
         server.note(
           b['on'] == true ? 'Will start at login' : 'Won\'t start at login',
         );
         return _ok(req);
       case '/api/choose-receive-dir':
-        final d = await chooseFolder(prompt: 'Save tracks from the phone in');
+        final d = await HostOs.current.chooseFolder(
+          prompt: 'Save tracks from the phone in',
+        );
         if (d != null) {
           server.settings.set('receive_dir', d);
           server.note('Tracks from the phone now go to $d');
         }
         return _ok(req, {'path': d});
       case '/api/choose-send':
-        final picked = await chooseFiles(
+        final picked = await HostOs.current.chooseFiles(
           prompt: 'Send to the phone',
           extensions: const [
             'flac',
@@ -1081,10 +1087,13 @@ class UiServer {
             ),
           );
         }
-        return _ok(req, {'queued': picked.length, 'native': Platform.isMacOS});
+        return _ok(req, {
+          'queued': picked.length,
+          'native': HostOs.current.hasNativePickers,
+        });
       // ── phone app updates ──
       case '/api/update/choose':
-        final picked = await chooseFiles(
+        final picked = await HostOs.current.chooseFiles(
           prompt: 'Choose the Mai An (or Soulseek engine) APK to offer',
           extensions: const ['apk'],
           multiple: false,
@@ -1146,7 +1155,7 @@ class UiServer {
           server.updates.setWatchDir(null);
           return _ok(req);
         }
-        final d = await chooseFolder(
+        final d = await HostOs.current.chooseFolder(
           prompt: 'Folder with app-release.apk (flutter build apk)',
         );
         if (d != null) server.updates.setWatchDir(d);
@@ -1157,7 +1166,7 @@ class UiServer {
           server.updates.setEngineWatchDir(null);
           return _ok(req);
         }
-        final d = await chooseFolder(
+        final d = await HostOs.current.chooseFolder(
           prompt: 'Soulseek engine project (its signed APK is found inside)',
         );
         if (d != null) server.updates.setEngineWatchDir(d);
@@ -1191,7 +1200,7 @@ class UiServer {
         final b = await _body(req);
         final p = server.reports.pathOf('${b['id']}');
         if (p == null) return _bad(req, 'Unknown report', 404);
-        await _open(['-R', p]);
+        await HostOs.current.reveal(p);
         return _ok(req);
       case '/api/report/delete':
         final b = await _body(req);
@@ -1259,7 +1268,7 @@ class UiServer {
         }
         return _ok(req);
       case '/api/build/project':
-        final d = await chooseFolder(
+        final d = await HostOs.current.chooseFolder(
           prompt: 'The Mai An Flutter project (the folder with pubspec.yaml)',
         );
         if (d == null) return _ok(req, {'path': null});
@@ -1278,7 +1287,7 @@ class UiServer {
         final b = await _body(req);
         final slot = server.updates.slot('${b['target'] ?? 'app'}');
         if (slot.current == null) return _ok(req);
-        await _open(['-R', slot.apk.path]);
+        await HostOs.current.reveal(slot.apk.path);
         return _ok(req);
       case '/api/send':
         final b = await _body(req);
@@ -1468,12 +1477,5 @@ void abortResponse(HttpRequest req) {
   } catch (_) {}
 }
 
-/// `open` is macOS's own; elsewhere the UI's "show" buttons simply do nothing.
-Future<void> _open(List<String> args) async {
-  try {
-    if (Platform.isMacOS) await Process.run('open', args);
-  } catch (_) {}
-}
-
 /// Open [url] in the default browser.
-Future<void> openBrowser(String url) => _open([url]);
+Future<void> openBrowser(String url) => HostOs.current.open(url);

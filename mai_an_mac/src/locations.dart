@@ -6,6 +6,7 @@ import 'package:mai_an_core/catalogue.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'home.dart';
+import 'os/os.dart';
 
 /// The Mac's own music: folders and drives in the catalogue (Library 4.0
 /// step 2.6), beside the phone's songs the link mirrors in.
@@ -607,17 +608,6 @@ void _scanEntry(List<Object?> a) {
   }
 }
 
-/// The volume UUID of the drive holding [path] (`diskutil`), or null.
-String? volumeUuid(String path) {
-  if (!Platform.isMacOS) return null;
-  try {
-    final r = Process.runSync('/usr/sbin/diskutil', ['info', '-plist', path]);
-    if (r.exitCode != 0) return null;
-    final m = RegExp(
-      r'<key>VolumeUUID</key>\s*<string>([^<]+)</string>',
-    ).firstMatch('${r.stdout}');
-    return m?.group(1);
-  } catch (_) {
-    return null;
-  }
-}
+/// A stable id of the drive holding [path] (macOS: the volume UUID), or
+/// null.
+String? volumeUuid(String path) => HostOs.current.volumeId(path);

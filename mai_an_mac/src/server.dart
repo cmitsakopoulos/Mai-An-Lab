@@ -19,7 +19,7 @@ import 'self_update.dart';
 import 'library_link.dart';
 import 'live_link.dart';
 import 'locations.dart';
-import 'mac.dart';
+import 'os/os.dart';
 import 'p2p_host.dart';
 import 'phone_away.dart';
 import 'multipart.dart';
@@ -684,14 +684,14 @@ class CompanionServer {
     _changed();
   }
 
-  /// A macOS notification ([notifier] in tests); off with the "notify"
+  /// A desktop notification ([notifier] in tests); off with the "notify"
   /// setting.
   void Function(String title, String body)? notifier;
   void notify(String title, String body) => _notify(title, body);
 
   void _notify(String title, String body) {
     if (!settings.notify) return;
-    (notifier ?? macNotify)(title, body);
+    (notifier ?? HostOs.current.notify)(title, body);
   }
 
   final clients = <String, ClientInfo>{};
@@ -747,9 +747,16 @@ class CompanionServer {
     if (now.difference(_diskAt) > const Duration(minutes: 1)) {
       _diskAt = now;
       final dir = Directory(receiveDir);
-      _disk = await diskSpace(dir.existsSync() ? dir.path : home.root.path);
+      _disk = await HostOs.current.diskSpace(
+        dir.existsSync() ? dir.path : home.root.path,
+      );
     }
-    return {'os': macOsVersion(), 'free': _disk?.free, 'total': _disk?.total};
+    return {
+      'os': HostOs.current.version(),
+      'os_name': HostOs.current.name,
+      'free': _disk?.free,
+      'total': _disk?.total,
+    };
   }
 
   /// The Devices page's refresh on this Mac's card: read the disk again now.
@@ -1006,10 +1013,8 @@ class CompanionServer {
   /// to finish must not let the Mac sleep under the others.
   Future<T> awake<T>(Future<T> Function() job) async {
     _sleepHolders++;
-    if (awakeOn && Platform.isMacOS && _caffeinate == null) {
-      try {
-        _caffeinate = await Process.start('caffeinate', ['-i', '-w', '$pid']);
-      } catch (_) {}
+    if (awakeOn && _caffeinate == null) {
+      _caffeinate = await HostOs.current.stayAwake();
     }
     try {
       return await job();
@@ -2581,8 +2586,8 @@ class CompanionServer {
         'unseen': reports.unseen,
         'seen_at': reports.seenAt,
       },
-      'login_item': loginItemEnabled(),
-      'in_app': appBundlePath() != null,
+      'login_item': HostOs.current.loginItemEnabled(),
+      'in_app': HostOs.current.inApp,
       'log': logLines.length > 120
           ? logLines.sublist(logLines.length - 120)
           : logLines,
@@ -2639,18 +2644,6 @@ class CompanionServer {
       ],
     };
   }
-}
-
-/// A Notification Center banner, through AppleScript (no entitlement, no
-/// helper app). Fire and forget.
-void macNotify(String title, String body) {
-  if (!Platform.isMacOS) return;
-  String q(String s) =>
-      '"${s.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"';
-  Process.start('/usr/bin/osascript', [
-    '-e',
-    'display notification ${q(body)} with title ${q('Mai An Companion')} subtitle ${q(title)}',
-  ]).then((p) => p.exitCode, onError: (_) => 0);
 }
 
 class _Cancel {

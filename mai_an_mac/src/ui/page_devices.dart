@@ -150,7 +150,7 @@ function renderCards(s) {
     el('div', {class: 'dev-head'},
       el('div', {class: 'dev-ico on mac'}, icon('chip')),
       el('div', {class: 'grow'}, el('h2', {class: 'ell'}, s.name),
-        el('div', {class: 'small mute ell'}, ['This Mac', m.os ? 'macOS ' + m.os : null, s.ips.length ? s.ips[0] + ':' + s.port : 'no network'].filter(Boolean).join(' · '))),
+        el('div', {class: 'small mute ell'}, ['This Mac', m.os ? (m.os_name || 'macOS') + ' ' + m.os : null, s.ips.length ? s.ips[0] + ':' + s.port : 'no network'].filter(Boolean).join(' · '))),
       refreshBtn('Check this Mac again', macAsk, refreshMac),
       el('button', {class: 'badge ' + (on === CORE_SVCS.length ? 'ok' : 'warn'), onclick: () => go('settings/mac')}, on + ' of ' + CORE_SVCS.length + ' services on')),
     el('div', {class: 'dev-stats'}, macStats));

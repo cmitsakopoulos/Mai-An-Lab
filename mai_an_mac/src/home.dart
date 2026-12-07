@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:mai_an_core/catalogue.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'os/os.dart';
 import 'store.dart';
 
 /// Where the Mac side keeps its files: one folder, nothing else on disk.
@@ -28,19 +29,15 @@ class MaiAnHome {
     }
   }
 
-  /// `$MAIAN_HOME`, else `~/Library/Application Support/MaiAn` on macOS and
-  /// `~/.maian` elsewhere.
+  /// `$MAIAN_HOME`, else the OS's own place: `~/Library/Application
+  /// Support/MaiAn` on macOS, `~/.local/share/maian` on Linux.
   factory MaiAnHome.resolve([String? override]) =>
       MaiAnHome(override ?? defaultPath());
 
   /// Where [MaiAnHome.resolve] looks without an override.
   static String defaultPath() {
     final env = Platform.environment;
-    final home = env['HOME'] ?? env['USERPROFILE'] ?? Directory.systemTemp.path;
-    return env['MAIAN_HOME'] ??
-        (Platform.isMacOS
-            ? '$home/Library/Application Support/MaiAn'
-            : '$home/.maian');
+    return env['MAIAN_HOME'] ?? HostOs.current.defaultDataFolder(env);
   }
 
   final Directory root;

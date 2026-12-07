@@ -9,6 +9,7 @@ import '../src/ffmpeg.dart';
 import '../src/home.dart';
 import '../src/mcp_bridge.dart';
 import '../src/net.dart';
+import '../src/os/os.dart';
 import '../src/self_update.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
@@ -141,17 +142,6 @@ String _stamp() {
 
 void _log(String m) => stdout.writeln('[${_stamp()}] $m');
 
-Future<String> _computerName() async {
-  if (Platform.isMacOS) {
-    try {
-      final r = await Process.run('scutil', ['--get', 'ComputerName']);
-      final n = '${r.stdout}'.trim();
-      if (r.exitCode == 0 && n.isNotEmpty) return n;
-    } catch (_) {}
-  }
-  return Platform.localHostname;
-}
-
 Future<int> _serve(_Args a) async {
   final home = MaiAnHome.resolve(a.opts['home']);
   // A restore chosen on the page is put back before anything opens.
@@ -168,7 +158,7 @@ Future<int> _serve(_Args a) async {
     ffmpeg: ffmpeg,
     port: a.intOpt('port') ?? defaultPort,
     pin: a.opts['pin'],
-    deviceName: await _computerName(),
+    deviceName: await HostOs.current.computerName(),
     // Hidden, for tests: pairing by PIN even over loopback.
     trustLoopback: !a.flags.contains('no-trust-loopback'),
     // The phone over a USB cable; --no-usb leaves the Mac's USB bus alone.
@@ -279,7 +269,7 @@ Future<int> _serve(_Args a) async {
 
   unawaited(quit.future.then((_) => shutdown()));
   ProcessSignal.sigint.watch().listen((_) => shutdown());
-  if (!Platform.isWindows) {
+  if (HostOs.current.watchesSigterm) {
     ProcessSignal.sigterm.watch().listen((_) => shutdown());
   }
   await done.future;
