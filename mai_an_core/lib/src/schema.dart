@@ -106,6 +106,11 @@ void _createNew(Database db) {
       .any((c) => c['name'] == 'device')) {
     db.execute('ALTER TABLE locations ADD COLUMN device TEXT');
   }
+  if (!db
+      .select('PRAGMA table_info(files)')
+      .any((c) => c['name'] == 'sha256')) {
+    db.execute('ALTER TABLE files ADD COLUMN sha256 TEXT');
+  }
   createSyncTables(db);
   // The devices that share this library, each as it names itself.
   db.execute('''
@@ -387,6 +392,8 @@ void _rebuildOld(Database db) {
       origin      TEXT,                 -- '3x': imported, tags not yet read;
                                         -- 'mirror': another device's file
       added       REAL NOT NULL,
+      sha256      TEXT,                 -- the file's bytes, hashed by the
+                                        -- device holding it (5.0 D.1)
       UNIQUE (location_id, path)
     )''',
     'id, song_id, location_id, path, codec, bitrate, sample_rate, '

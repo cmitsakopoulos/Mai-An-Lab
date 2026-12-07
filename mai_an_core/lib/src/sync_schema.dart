@@ -167,6 +167,7 @@ const fileSyncFields = [
   'duration',
   'fingerprint',
   'added',
+  'sha256',
 ];
 
 const locationSyncFields = ['kind', 'name', 'device'];

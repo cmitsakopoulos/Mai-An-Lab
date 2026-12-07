@@ -21,6 +21,7 @@ import 'covers.dart';
 import 'features.dart';
 import 'ffmpeg.dart';
 import 'playback.dart';
+import 'hasher.dart';
 import 'health.dart';
 import 'device_keys.dart';
 import 'home.dart';
@@ -569,6 +570,12 @@ class CompanionServer {
   /// The Mac's own folders and drives in the 4.0 catalogue (step 2.6).
   late final MacLocations locations = MacLocations(home, onChange: _changed);
 
+  /// 5.0 D.1: hashes this computer's own files in the background.
+  late final FileHasher hasher = FileHasher(
+    home.catalogue,
+    paused: () => locations.busy,
+  );
+
   /// A song's page (2.10b).
   late final SongPage songPage = SongPage(
     home.catalogue,
@@ -840,6 +847,7 @@ class CompanionServer {
       final ended = health.tick();
       if (ended || changes.hasListener) _changed();
       unawaited(backups.tick());
+      unawaited(hasher.tick().catchError((_) => false));
     });
     return port;
   }

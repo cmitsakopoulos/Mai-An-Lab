@@ -188,6 +188,12 @@ class Catalogue {
         added       REAL NOT NULL,
         UNIQUE (location_id, path)
       )''');
+    // 5.0 D.1: the file's bytes, hashed by the device that holds it.
+    if (!db
+        .select('PRAGMA table_info(files)')
+        .any((c) => c['name'] == 'sha256')) {
+      db.execute('ALTER TABLE files ADD COLUMN sha256 TEXT');
+    }
     db.execute('CREATE INDEX IF NOT EXISTS idx_files_song ON files(song_id)');
     db.execute('CREATE INDEX IF NOT EXISTS idx_files_fp ON files(fingerprint)');
     db.execute('CREATE INDEX IF NOT EXISTS idx_files_dur ON files(duration)');
@@ -834,6 +840,12 @@ class Catalogue {
   }
 
   void _updateFacts(int fileId, FileFacts f) {
+    // Other bytes: the hash no longer says anything (5.0 D.1).
+    db.execute(
+      'UPDATE files SET sha256 = NULL WHERE id = ? AND sha256 IS NOT NULL '
+      'AND ((? IS NOT NULL AND ? IS NOT size) OR (? IS NOT NULL AND ? IS NOT mtime))',
+      [fileId, f.size, f.size, f.mtime, f.mtime],
+    );
     db.execute(
       'UPDATE files SET codec = COALESCE(?, codec), bitrate = COALESCE(?, bitrate), '
       'sample_rate = COALESCE(?, sample_rate), bit_depth = COALESCE(?, bit_depth), '
@@ -1358,6 +1370,53 @@ class Catalogue {
     [reviewId],
   );
 
+  // ── Content hashes (5.0 D.1) ──
+
+  /// This device's file [fileId] hashes to [sha256] (lower-case hex), or
+  /// its hash is unknown again (null). Synced: the other devices learn that
+  /// this one holds these exact bytes.
+  void setFileHash(int fileId, String? sha256) => db.execute(
+    'UPDATE files SET sha256 = ? WHERE id = ? AND sha256 IS NOT ?',
+    [sha256, fileId, sha256],
+  );
+
+  /// Up to [limit] of this device's files with no hash yet, in [locations]
+  /// (ids), by id from just past [after]: `(fileId, locationId, path,
+  /// size)`.
+  List<({int fileId, int locationId, String path, int? size})> filesToHash(
+    Iterable<int> locations, {
+    int limit = 50,
+    int after = 0,
+  }) {
+    final ids = locations.toList();
+    if (ids.isEmpty) return const [];
+    return [
+      for (final r in db.select(
+        'SELECT id, location_id, path, size FROM files WHERE sha256 IS NULL '
+        "AND (origin IS NULL OR origin != 'mirror') "
+        'AND location_id IN (${List.filled(ids.length, '?').join(',')}) '
+        'AND id > ? ORDER BY id LIMIT ?',
+        [...ids, after, limit],
+      ))
+        (
+          fileId: r['id'] as int,
+          locationId: r['location_id'] as int,
+          path: r['path'] as String,
+          size: r['size'] as int?,
+        ),
+    ];
+  }
+
+  /// Whether a device other than [exceptDevice] holds a file of song
+  /// [songId] with these exact bytes ([sha256]): the copy here may go.
+  bool heldElsewhere(int songId, String sha256, String exceptDevice) =>
+      db.select(
+        'SELECT 1 FROM files f JOIN locations l ON l.id = f.location_id '
+        'WHERE f.song_id = ? AND f.sha256 = ? '
+        'AND COALESCE(l.device, l.uid) != ? LIMIT 1',
+        [songId, sha256, exceptDevice],
+      ).isNotEmpty;
+
   // ── Mirrors ──
   //
   // Another device's files, as sync brings them: origin `mirror`, so they
@@ -1371,17 +1430,18 @@ class Catalogue {
     int songId, {
     FileFacts facts = const FileFacts(),
     double? added,
+    String? sha256,
   }) {
     db.execute(
       'INSERT INTO files (song_id, location_id, path, codec, bitrate, sample_rate, '
       'bit_depth, channels, size, mtime, duration, fingerprint, written_rev, added, '
-      "origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'mirror') "
+      "origin, sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'mirror', ?) "
       'ON CONFLICT (location_id, path) DO UPDATE SET song_id = excluded.song_id, '
       'codec = excluded.codec, bitrate = excluded.bitrate, '
       'sample_rate = excluded.sample_rate, bit_depth = excluded.bit_depth, '
       'channels = excluded.channels, size = excluded.size, mtime = excluded.mtime, '
       'duration = excluded.duration, fingerprint = excluded.fingerprint, '
-      "added = excluded.added, origin = 'mirror'",
+      "added = excluded.added, origin = 'mirror', sha256 = excluded.sha256",
       [
         songId,
         locationId,
@@ -1396,6 +1456,7 @@ class Catalogue {
         facts.duration,
         facts.fingerprint,
         added ?? now(),
+        sha256,
       ],
     );
     return fileAt(locationId, path)!.fileId;

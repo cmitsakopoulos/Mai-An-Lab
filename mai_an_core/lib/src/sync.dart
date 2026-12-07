@@ -1154,6 +1154,7 @@ class SyncEngine implements SyncHooks {
         fingerprint: base['fingerprint'] as String?,
       ),
       added: (base['added'] as num?)?.toDouble(),
+      sha256: base['sha256'] as String?,
     );
     // Proposals and reviews that waited for this file.
     for (final r in db.select(
