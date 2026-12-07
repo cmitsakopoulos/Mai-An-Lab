@@ -95,17 +95,28 @@ two places that mirror each other:
    - app: `flutter build apk --release --target-platform android-arm64` (signed with the release key, see
      the [app README](../mai_an_flutter/README.md));
    - engine: `./build.sh --release` in `soulseek_engine`;
-   - Mac: `./make_app.sh --release` in `mai_an_mac`.
+   - Mac: `./make_app.sh --release` in `mai_an_mac`;
+   - Linux (since 5.0): built by CI, not here. Each push runs the
+     `linux-bundle` workflow, which runs `tool/make_linux.sh` on an x64
+     and an arm64 runner, starts the bundle headless as a smoke test, and
+     keeps the archives as artifacts for 14 days. Take them from the run
+     on the commit being released (Actions → linux-bundle → the run →
+     Artifacts, or `gh run download <run> -n Mai-An-Companion-linux-x64
+     -n Mai-An-Companion-linux-arm64`); a run on another commit isn't
+     this release.
 5. **Check it on the Pixel and the Mac:** install over the previous
    release, and check that pairing, sync, the USB cable and the update
    offer still work.
 6. **Merge to `master`, tag, push:** `git tag -a vX.Y.Z -m "Mai An X.Y.Z"`,
    then push `master` and the tag.
 7. **Publish the GitHub release** with these assets (the installer looks
-   for the Mac names):
+   for the Mac and Linux names):
    - `Mai-An-X.Y.Z-android-arm64.apk`
    - `Mai-An-Soulseek-Engine-X.Y.Z-android-arm64.apk`
    - `Mai-An-Companion-X.Y.Z-macOS-arm64.zip` and its `.sha256`
+   - `Mai-An-Companion-X.Y.Z-linux-x64.tar.gz` and
+     `Mai-An-Companion-X.Y.Z-linux-arm64.tar.gz`, each with its `.sha256`
+     (install.sh on Linux and the Linux self-update look for these)
    - `SHA256SUMS.txt` covering all of them
 
    Use the changelog entry as the release notes: the phone and the Mac

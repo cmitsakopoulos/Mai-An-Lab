@@ -1,0 +1,78 @@
+# The Companion for Linux (5.0 B.6): mai_an_mac/tool/make_linux.sh on one
+# runner per processor, the archives kept as artifacts for 14 days. A
+# release takes them from a run on the commit being released (see
+# docs/RELEASING.md); nothing here publishes anything.
+name: linux-bundle
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-bundle-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 22.04 (glibc 2.35), so the bundle also runs on Debian 12,
+          # Ubuntu 22.04 and anything newer.
+          - arch: x64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      # The runners have rustup; the stable toolchain builds maian_p2p.
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            maian_p2p/target
+          key: p2p-${{ matrix.runner }}-${{ hashFiles('maian_p2p/Cargo.lock') }}
+
+      - name: Build the bundle
+        working-directory: mai_an_mac
+        run: tool/make_linux.sh
+
+      # It starts headless, answers its page, and stops.
+      - name: Smoke test
+        working-directory: mai_an_mac/build/linux/mai-an-companion
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libusb-1.0-0
+          export MAIAN_HOME="$RUNNER_TEMP/maian-home"
+          bin/maian serve --headless --no-usb --port 0 --ui-port 18946 --udp-port 0 --no-announce > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -fsS -H 'x-maian: 1' http://127.0.0.1:18946/api/state -o "$RUNNER_TEMP/state.json" && break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/serve.log"
+          grep -q '"headless":true' "$RUNNER_TEMP/state.json"
+          bin/maian quit --ui-port 18946 || kill %1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mai-An-Companion-linux-${{ matrix.arch }}
+          path: |
+            mai_an_mac/build/Mai-An-Companion-*-linux-${{ matrix.arch }}.tar.gz
+            mai_an_mac/build/Mai-An-Companion-*-linux-${{ matrix.arch }}.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14
