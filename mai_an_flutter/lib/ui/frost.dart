@@ -113,7 +113,14 @@ class GlassSurface extends StatelessWidget {
           width: Tokens.edgeWidth,
         ),
       ),
-      child: padding != null ? Padding(padding: padding!, child: child) : child,
+      // Its own see-through Material: list tiles and ink splashes inside
+      // paint on it, above the tint (Flutter 3.44 checks for this).
+      child: Material(
+        type: MaterialType.transparency,
+        child: padding != null
+            ? Padding(padding: padding!, child: child)
+            : child,
+      ),
     );
 
     final Widget body;
