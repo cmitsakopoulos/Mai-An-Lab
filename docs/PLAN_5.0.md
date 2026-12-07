@@ -119,6 +119,24 @@ found again at `9f930f5`.
 | A6 | **"Mac" → "computer"** in the UI, on the Companion and the phone; the phone learns the computer's OS | done | f4486ce | Every user-facing "Mac" now says "computer": on the Companion page "this computer" (HTML, page scripts, server messages, the MCP tool descriptions), on the phone "your computer" / "the computer" (~150 strings: Settings → Companion & Sync, errors, snackbars, notifications, the RPC settings and offload texts). "Mac Companion" became "Mai An Companion"; the Mac laptop icons became a plain computer icon. Done by a script over string literals only, then read line by line and corrected by hand where a sentence was split across literals. The sidebar reads "Companion for macOS" (or Linux) from the state's `os_name`. **The phone learns the OS** from the ping it already makes: `device` was a fixed "macOS"; it is now the OS layer's name ("macOS", "Linux"). No new field and no protocol bump; a Companion that predates this sends "macOS", which is right. The phone keeps it as `discoveredServer['os']` (`SyncManager.computerOs`) and shows it: "Connected · Studio, Linux (192.168.1.7)". **Decided:** one plain word, "computer", everywhere, rather than "Mac" on a Mac and "computer" elsewhere: it reads the same for every user and keeps the strings constant. Code names (`macName`, `send_to_mac`, `mac_player`, the `mac` state key) and comments stay; the USB accessory description is now "Mai An Companion". Left for stage C (Linux packaging): the ffmpeg hint still says `brew install ffmpeg`. Checked: `dart analyze` and `flutter analyze` clean; Mac 223, phone 1289 (+6 skipped; the tests that matched the old words now match the new; the fake Companion's ping sends `device` as a real one does); the Devices page in the demo. Not checked on the Pixel. |
 | A7 | **CI**: `mai_an_core` and `mai_an_mac` tests on Linux and macOS | done | (this commit) | `.github/workflows/tests.yml`, the repository's first workflow: on every push, pull request, or by hand, four jobs (core and Companion × `ubuntu-latest` and `macos-latest`), each `dart pub get`, `dart analyze --fatal-infos`, `dart test`. ffmpeg is installed on both (apt, brew) so the cover, offload and conversion tests run instead of skipping; Linux also gets `libsqlite3-dev`, since the Companion opens the system's SQLite (`source: system`). Node, for the page's syntax check, is already on both runners. The remote-link test stays skipped (it needs the Rust library and `MAIAN_P2P_TEST=1`). Read-only token, one run per branch at a time, 20-minute cap. **Decided:** the phone app is not built in CI (it needs the Android toolchain and is tested here before each release); Windows is out. Checked: the YAML parses; `dart analyze --fatal-infos` clean for both packages; core 265 and Mac 223 pass on this Mac; the tests' Mac-looking paths are plain strings, not files. **Not checked: it has never run** — nothing is pushed. The first push of `server/5.0` runs it, and the Linux jobs are the first time this code meets Linux (SQLite through the system library is the likeliest surprise). |
 
+## Stage B breakdown
+
+Steps are numbered B.1… so they don't clash with stage B2 (the page from
+another device). Nothing here can be built or run on this Mac: `dart build
+cli` has no target-OS option and there is no Docker or Linux linker for Rust,
+so the Linux bundle is built by CI on Linux runners and every step says what
+was and wasn't run.
+
+| Step | What | Status | Commit | Checked / decided |
+|---|---|---|---|---|
+| B.1 | **Headless serve**: `--headless` (and on its own on Linux with no display): no browser, no desktop notifications, no login-item switch on the page; the start-up text says how to open the page (an SSH tunnel until B2); logs fit journald | | | |
+| B.2 | **Native libraries by OS**: `libmaian_p2p.so` and the distro's `libusb-1.0.so.0`, looked for next to the binary and in the bundle's `lib/`; `maian_p2p/build.sh --linux`; a udev rule for the phone's USB IDs | | | |
+| B.3 | **The Linux bundle**: `tool/make_linux.sh` → `Mai-An-Companion-<v>-linux-<arch>.tar.gz` (+ `.sha256`): the binary, the p2p library, the unit, the udev rule, licences | | | |
+| B.4 | **`install.sh` on Linux**: download, check the SHA-256, install for this user, a systemd user unit, lingering so it runs without a login, the udev rule (asks for sudo), ffmpeg check | | | |
+| B.5 | **Self-update on Linux**: the page's Update swaps the installed bundle and systemd starts the new one | | | |
+| B.6 | **CI builds the Linux bundles** (x64, arm64) on every push, as artifacts; RELEASING.md says how they join a release | | | |
+| B.7 | **Docker image**: a Dockerfile from the bundle, ffmpeg and SQLite in, `/data` and `/music` volumes, host networking for discovery; a compose example | | | |
+
 ## Open questions
 
 - **Q1. Test machines.** The Linux server (what hardware?), plus a Linux VM or
