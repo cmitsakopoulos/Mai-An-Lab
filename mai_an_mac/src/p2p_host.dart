@@ -121,8 +121,8 @@ class P2pHost {
     final rel = 'maian_p2p/target/release/$name';
     return [
       '$exeDir/$name',
-      // The Linux bundle keeps its libraries in lib/.
-      '$exeDir/lib/$name',
+      // The Linux bundle: bin/maian, lib/libmaian_p2p.so.
+      '$exeDir/../lib/$name',
       // mai_an_mac/build/maian (a dev build).
       '$exeDir/../../$rel',
       // dart run mai_an_mac/bin/maian.dart.

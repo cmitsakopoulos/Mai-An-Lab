@@ -16,7 +16,7 @@ import '../src/ui_server.dart';
 import '../src/updates.dart' show guessEngineDir;
 
 const _usage = '''
-maian: Mai An Companion for the Mac
+maian: Mai An Companion
 
   maian [serve]            Pair the phone, offload analysis, move files.
                            Opens the control page in your browser.
@@ -25,6 +25,9 @@ maian: Mai An Companion for the Mac
   maian publish APP.apk    Offer this build of the phone app (or its Soulseek
                            engine) to the phone.
   maian quit               Stop a running serve.
+  maian service on|off     Start serve with the computer (a systemd user
+                           service on Linux, a login item on a Mac), or not.
+  maian version            Which Companion this is.
   maian mcp                Let an MCP client (Claude Desktop, Claude Code…)
                            use your library, through the running serve. Turn
                            it on first in Settings → Other apps.
@@ -66,6 +69,11 @@ Future<void> main(List<String> args) async {
     stdout.write(_usage);
     return;
   }
+  if (args.length == 1 &&
+      (args.first == '--version' || args.first == 'version')) {
+    stdout.writeln('maian $appVersion');
+    return;
+  }
   final cmd = args.isNotEmpty && !args.first.startsWith('-')
       ? args.first
       : 'serve';
@@ -91,6 +99,8 @@ Future<void> main(List<String> args) async {
           port: a.intOpt('ui-port'),
         ),
       );
+    case 'service':
+      exit(await _service(rest));
     case 'help':
       stdout.write(_usage);
     default:
@@ -444,4 +454,29 @@ Future<int> _status(_Args a) async {
     stderr.writeln(e.message);
     return 1;
   }
+}
+
+/// `maian service on|off|status`: what the page's "Open at login" (on a
+/// server, "Start with the computer") switch does, for install.sh and for a
+/// computer with no browser at hand.
+Future<int> _service(List<String> rest) async {
+  final os = HostOs.current;
+  switch (rest.firstOrNull) {
+    case 'on':
+      await os.setLoginItem(true);
+    case 'off':
+      await os.setLoginItem(false);
+    case 'status' || null:
+      break;
+    default:
+      stderr.writeln('maian service on | off | status');
+      return 64;
+  }
+  final on = os.loginItemEnabled();
+  stdout.writeln(
+    on
+        ? 'Mai An Companion starts with this computer.'
+        : 'Mai An Companion does not start on its own.',
+  );
+  return rest.firstOrNull == 'on' && !on ? 1 : 0;
 }

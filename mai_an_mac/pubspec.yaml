@@ -13,14 +13,19 @@ dependencies:
   ffi: ^2.1.4
   mime: ^2.0.0
   path: ^1.9.0
-  sqlite3: ^3.5.2
+  sqlite3: ^3.9.0
 
 # companion.db uses macOS's own SQLite (/usr/lib/libsqlite3.dylib, with
-# FTS5): nothing is downloaded or bundled.
+# FTS5): nothing is downloaded or bundled. On Linux the package's own build
+# goes in the bundle's lib/ (5.0 B.3): the distributions name theirs
+# libsqlite3.so.0, and the plain libsqlite3.so the loader would ask for
+# comes only with the -dev package.
 hooks:
   user_defines:
     sqlite3:
-      source: system
+      source:
+        macos: system
+        default: sqlite3
 
 dev_dependencies:
   test: ^1.25.0

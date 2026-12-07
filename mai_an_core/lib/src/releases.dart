@@ -14,6 +14,18 @@ String engineApkName(String version) =>
     'Mai-An-Soulseek-Engine-$version-android-arm64.apk';
 String companionZipName(String version) =>
     'Mai-An-Companion-$version-macOS-arm64.zip';
+
+/// The Companion for Linux (5.0 B.3), one per processor: [arch] is `x64`
+/// or `arm64` ([linuxArch] turns `uname -m` into one).
+String companionLinuxName(String version, String arch) =>
+    'Mai-An-Companion-$version-linux-$arch.tar.gz';
+
+/// `uname -m` → the Linux bundle's arch, or null for one not built.
+String? linuxArch(String machine) => switch (machine) {
+  'x86_64' || 'amd64' => 'x64',
+  'aarch64' || 'arm64' => 'arm64',
+  _ => null,
+};
 const sha256SumsName = 'SHA256SUMS.txt';
 
 /// SHA-256 of the certificate that signs the released APKs (the app and
@@ -191,6 +203,8 @@ class Release {
   ReleaseAsset? get phoneApk => asset(phoneApkName(versionName));
   ReleaseAsset? get engineApk => asset(engineApkName(versionName));
   ReleaseAsset? get companionZip => asset(companionZipName(versionName));
+  ReleaseAsset? companionLinux(String arch) =>
+      asset(companionLinuxName(versionName, arch));
   ReleaseAsset? get sums => asset(sha256SumsName);
 
   /// A tag that isn't a version, or a draft: null.

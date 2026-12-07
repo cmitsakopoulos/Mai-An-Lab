@@ -162,7 +162,7 @@ destination: default
     expect(const LinuxOs().sharedLib('maian_p2p'), 'libmaian_p2p.so');
     final linux = const LinuxOs().libusbPaths('/opt/maian');
     // The bundle's own copy first, the loader's search last.
-    expect(linux.first, '/opt/maian/lib/libusb-1.0.so.0');
+    expect(linux.first, '/opt/maian/../lib/libusb-1.0.so.0');
     expect(linux.last, 'libusb-1.0.so.0');
     expect(const MacOs().libusbPaths('/A').first, '/A/libusb-1.0.0.dylib');
   });

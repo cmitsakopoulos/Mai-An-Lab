@@ -70,6 +70,20 @@ void main() {
       expect(r.phoneApk!.createdAt, DateTime.utc(2026, 12, 10, 9));
     });
 
+    test('the Linux bundles: one name per processor', () {
+      expect(
+        companionLinuxName('5.0.0', 'x64'),
+        'Mai-An-Companion-5.0.0-linux-x64.tar.gz',
+      );
+      expect(linuxArch('x86_64'), 'x64');
+      expect(linuxArch('aarch64'), 'arm64');
+      expect(linuxArch('armv7l'), isNull);
+      expect(
+        Release.fromJson(releaseJson('https://x'))!.companionLinux('x64'),
+        isNull,
+      );
+    });
+
     test('drafts and non-version tags are not releases', () {
       expect(Release.fromJson(releaseJson('https://x', draft: true)), isNull);
       expect(

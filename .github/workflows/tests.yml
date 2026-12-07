@@ -36,14 +36,15 @@ jobs:
           sdk: stable
 
       # ffmpeg for the cover, offload and conversion tests (they skip
-      # without it); the Companion uses the system's SQLite, so Linux needs
-      # libsqlite3.so. Node, for the page's syntax check, is on both runners.
-      - name: Install ffmpeg and SQLite (Linux)
+      # without it). SQLite: macOS's own; on Linux the sqlite3 package's
+      # build hook downloads its own. Node, for the page's syntax check, is
+      # on both runners.
+      - name: Install ffmpeg (Linux)
         if: runner.os == 'Linux'
         working-directory: .
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg libsqlite3-dev
+          sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Install ffmpeg (macOS)
         if: runner.os == 'macOS'
         working-directory: .

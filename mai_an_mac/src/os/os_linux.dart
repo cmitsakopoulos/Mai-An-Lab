@@ -225,12 +225,12 @@ class LinuxOs extends HostOs {
   String installHint(String tool) =>
       'sudo apt install ${const {'libusb': 'libusb-1.0-0', 'chromaprint': 'libchromaprint-tools'}[tool] ?? tool}';
 
-  /// The bundle's lib/ first, then the distribution's (Debian and Ubuntu
+  /// The bundle's lib/ (beside bin/) first, then the distribution's (Debian and Ubuntu
   /// keep it under the architecture's triplet, Fedora under lib64), then
   /// whatever the loader finds.
   @override
   List<String> libusbPaths(String exeDir) => [
-    '$exeDir/lib/libusb-1.0.so.0',
+    '$exeDir/../lib/libusb-1.0.so.0',
     '$exeDir/libusb-1.0.so.0',
     '/usr/lib/x86_64-linux-gnu/libusb-1.0.so.0',
     '/usr/lib/aarch64-linux-gnu/libusb-1.0.so.0',
