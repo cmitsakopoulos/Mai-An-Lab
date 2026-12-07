@@ -19,6 +19,7 @@ import '../sync/qr_scan_page.dart';
 import '../sync/reachability.dart';
 import '../sync/state_bundles.dart';
 import '../sync/sync_manager.dart';
+import '../library/grey_actions.dart' show sizeLabel;
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../ui/tokens.dart';
 import 'settings_kit.dart';
@@ -124,6 +125,127 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       m.host.snack(text, icon: icon, red: red);
 
   bool _openingPage = false;
+
+  /// The household as the connected computer sees it (5.0 C2.3), for the
+  /// client it came from; fetched when the screen shows a new connection.
+  Map<String, Object?>? _net;
+  Object? _netFor;
+  bool _netLoading = false;
+
+  Future<void> _loadNet() async {
+    final c = m.client;
+    if (c == null || !m.isConnected || _netLoading) return;
+    _netFor = c;
+    setState(() => _netLoading = true);
+    try {
+      final n = await c.network();
+      if (mounted && identical(m.client, c)) setState(() => _net = n);
+    } catch (e) {
+      debugPrint('network: $e');
+    } finally {
+      if (mounted) setState(() => _netLoading = false);
+    }
+  }
+
+  static String _ms(Object? v) => v is num ? ' · ${v.round()} ms' : '';
+
+  static String _amounts(Map<Object?, Object?> d) => [
+    if (d['songs'] is num) '${d['songs']} songs',
+    if (d['free'] is num) '${sizeLabel((d['free'] as num).toInt())} free',
+  ].join(' · ');
+
+  /// Every device sharing the library (5.0 C2.3): the computer this phone
+  /// is connected to, the others, and the phones.
+  Widget? _networkSection() {
+    if (!m.isConnected) {
+      _net = null;
+      _netFor = null;
+      return null;
+    }
+    if (!identical(_netFor, m.client)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadNet());
+    }
+    final n = _net;
+    if (n == null) return null;
+    final me = (n['me'] as Map?) ?? const {};
+    final computers = [
+      for (final c in (n['computers'] as List?) ?? const [])
+        if (c is Map) c,
+    ];
+    final phones = [
+      for (final p in (n['phones'] as List?) ?? const [])
+        if (p is Map) p,
+    ];
+    final self = m.client?.deviceName;
+    String phoneLine(Map<Object?, Object?> p) {
+      if (p['online'] == true) {
+        final via = switch (p['via']) {
+          'cable' => 'USB cable',
+          'remote' => 'remote',
+          _ => 'Wi-Fi',
+        };
+        return 'Online · $via${_ms(p['rtt'])}';
+      }
+      final seen = DateTime.tryParse('${p['seen'] ?? ''}');
+      if (seen == null) return 'Offline';
+      final days = DateTime.now().difference(seen).inDays;
+      return 'Offline · seen ${days == 0
+          ? 'today'
+          : days == 1
+          ? 'yesterday'
+          : '$days days ago'}';
+    }
+
+    Widget dotIcon(IconData i, bool on) =>
+        SettingsIcon(i, color: on ? context.success : Tokens.dim);
+    return SettingsSection(
+      header: 'Network',
+      info:
+          'Every device that shares your library, as the computer this phone '
+          'is connected to sees it. The delay is the time for one round trip. '
+          "Remove a device on the computer's page, Network.",
+      children: [
+        SettingsTile(
+          leading: dotIcon(Icons.computer_rounded, true),
+          title: '${me['name'] ?? 'This computer'}',
+          subtitle: [
+            'Connected',
+            if (_amounts(me).isNotEmpty) _amounts(me),
+          ].join(' · '),
+          trailing: _netLoading
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : IconButton(
+                  icon: const Icon(Icons.refresh_rounded, size: 20),
+                  tooltip: 'Look again',
+                  onPressed: _loadNet,
+                ),
+        ),
+        for (final c in computers)
+          SettingsTile(
+            leading: dotIcon(Icons.computer_rounded, c['online'] == true),
+            title: '${c['name'] ?? 'Computer'}',
+            subtitle: c['error'] is String
+                ? 'Not reached: ${c['error']}'
+                : [
+                        c['online'] == true ? 'Online' : 'Not synced lately',
+                        if (_amounts(c).isNotEmpty) _amounts(c),
+                      ].join(' · ') +
+                      _ms(c['rtt']),
+          ),
+        for (final p in phones)
+          SettingsTile(
+            leading: dotIcon(Icons.smartphone_rounded, p['online'] == true),
+            title:
+                '${p['name'] ?? 'Phone'}${p['name'] == self ? ' (this phone)' : ''}',
+            subtitle: phoneLine(p),
+          ),
+      ],
+    );
+  }
 
   /// The computer's control page in the browser (5.0 B2.3), signed in with
   /// a one-time code the computer gives a paired phone.
@@ -829,6 +951,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       spacing: 26,
       children: [
         connection,
+        ?_networkSection(),
         ?_computersSection(),
         ?reachable,
         ?appUpdate,

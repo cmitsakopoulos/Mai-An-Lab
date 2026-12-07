@@ -1046,6 +1046,60 @@ class CompanionServer {
     return k.isEmpty ? null : keys.check(k);
   }
 
+  /// The household as this computer sees it, for a paired phone's Network
+  /// screen (5.0 C2.3): itself, the other computers, and the phones.
+  Future<void> _network(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final now = DateTime.now();
+    final mac = await _macInfo();
+    final phones = <String, Map<String, Object?>>{};
+    for (final c in clients.values) {
+      final ago = now.difference(c.lastSeen).inSeconds;
+      phones[c.name] = {
+        'name': c.name,
+        'online': ago < 90,
+        'ago': ago,
+        'via': c.ip == 'remote'
+            ? 'remote'
+            : (c.ip == '127.0.0.1' || c.ip == '::1')
+            ? 'cable'
+            : 'wifi',
+        'rtt': c.rtt,
+        'app_version': c.appVersion,
+      };
+    }
+    for (final d in keys.list()) {
+      if (d['kind'] == 'computer') continue;
+      final name = '${d['name']}';
+      phones.putIfAbsent(name, () => {'name': name, 'online': false});
+      phones[name]!['seen'] = d['seen'];
+    }
+    await _json(req, {
+      'me': {
+        'name': deviceName,
+        'os': HostOs.current.name,
+        'songs': home.catalogueOpen ? _songCount() : null,
+        'free': mac['free'],
+      },
+      'computers': [
+        for (final p in peers.all)
+          {
+            'name': p.name,
+            'online':
+                p.lastError == null &&
+                p.lastSync != null &&
+                now.difference(p.lastSync!) < const Duration(minutes: 11),
+            'error': p.lastError,
+            'rtt': p.rtt,
+            'songs': p.songs,
+            'free': p.free,
+            'os': p.os,
+          },
+      ],
+      'phones': phones.values.toList(),
+    });
+  }
+
   /// The other computer's half of pairing (5.0 C.2): it gives its key and
   /// port; it is reached where this request came from.
   Future<void> _peerAdd(HttpRequest req) async {
@@ -1200,6 +1254,8 @@ class CompanionServer {
           return await _sync(req, 'pull');
         case 'POST /api/v1/sync/accept':
           return await _sync(req, 'accept');
+        case 'GET /api/v1/network':
+          return await _network(req);
         case 'POST /api/v1/peer/add':
           return await _peerAdd(req);
         case 'POST /api/v1/page/code':

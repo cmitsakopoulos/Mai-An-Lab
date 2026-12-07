@@ -649,4 +649,31 @@ void main() {
       expect(await open(), 401, reason: 'used');
     },
   );
+
+  test(
+    'the household for the Network screen: this computer and the phone',
+    skip: skip,
+    () async {
+      final c = CompanionClient(
+        '127.0.0.1',
+        port: mac.port,
+        deviceName: 'Pixel 9',
+      );
+      c.authToken = await c.pair('4821');
+      c.rttMs = 7;
+      await c.ping();
+      final n = (await c.network())!;
+      expect((n['me'] as Map)['name'], isA<String>());
+      final me = (n['phones'] as List).cast<Map<String, Object?>>().firstWhere(
+        (p) => p['name'] == 'Pixel 9',
+      );
+      expect(me['online'], isTrue);
+      expect(me['rtt'], 7);
+      expect(n['computers'], isEmpty);
+      await expectLater(
+        CompanionClient('127.0.0.1', port: mac.port).network(),
+        throwsA(isA<CompanionAuthError>()),
+      );
+    },
+  );
 }

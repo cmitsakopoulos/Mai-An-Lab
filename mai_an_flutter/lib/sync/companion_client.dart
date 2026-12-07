@@ -680,6 +680,19 @@ class CompanionClient {
   }
 
   /// Playlist edits made on the Mac, waiting for this phone.
+  /// The household as the computer sees it (5.0 C2.3): `me`, `computers`,
+  /// `phones`. A computer before 5.0 has none: null.
+  Future<Map<String, Object?>?> network() async {
+    final r = await _request(
+      'GET',
+      '/api/v1/network',
+      total: const Duration(seconds: 6),
+    );
+    if (r.status == 404) return null;
+    _check(r, 'The household');
+    return r.json();
+  }
+
   Future<List<Map<String, Object?>>> libraryOps() async {
     final r = await _request(
       'GET',

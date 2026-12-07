@@ -1,5 +1,6 @@
 // Computers in one household (5.0 C.2–C.3): two `maian serve`s pair with
 // each other's PIN and keep one catalogue between them.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:mai_an_core/catalogue.dart';
@@ -46,6 +47,31 @@ void main() {
       tags: {'title': title, 'artist': 'Björk'},
       facts: const FileFacts(codec: 'flac', duration: 200),
     );
+  }
+
+  /// A phone's key, issued as pairing would.
+  String phoneKey(CompanionServer s) => s.keys.issue(name: 'Pixel');
+
+  Future<Map<String, Object?>> http(
+    CompanionServer s,
+    String method,
+    String path, {
+    String? token,
+  }) async {
+    final c = HttpClient();
+    try {
+      final req = await c.openUrl(
+        method,
+        Uri.parse('http://127.0.0.1:${s.port}$path'),
+      );
+      req.headers.set('x-link-protocol', '$linkProtocol');
+      if (token != null) req.headers.set('authorization', 'Bearer $token');
+      final resp = await req.close();
+      return (jsonDecode(await utf8.decodeStream(resp)) as Map)
+          .cast<String, Object?>();
+    } finally {
+      c.close(force: true);
+    }
   }
 
   List<String> titles(CompanionServer s) => [
@@ -101,6 +127,14 @@ void main() {
     expect(p.toPage(), isNot(contains('key')));
     expect(titles(mac), ['Hyperballad', 'Jóga']);
     expect(titles(box), ['Hyperballad', 'Jóga']);
+
+    // The household a phone of mac's sees (5.0 C2.3): box, online.
+    final net = await http(mac, 'GET', '/api/v1/network', token: phoneKey(mac));
+    expect((net['me'] as Map)['name'], 'mac');
+    final other = (net['computers'] as List).single as Map;
+    expect(other['name'], 'box');
+    expect(other['online'], isTrue);
+    expect(other['songs'], 1);
 
     // A change on the other side, started from there.
     addSong(box, 'Isobel');
