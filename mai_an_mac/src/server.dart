@@ -2610,6 +2610,7 @@ class CompanionServer {
       'login_item': HostOs.current.loginItemEnabled(),
       'in_app': HostOs.current.inApp,
       'headless': headless,
+      'container': Platform.environment.containsKey('MAIAN_CONTAINER'),
       'file_manager': HostOs.current.fileManager,
       'install': {
         for (final t in const ['ffmpeg', 'libusb', 'chromaprint'])

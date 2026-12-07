@@ -68,6 +68,22 @@ jobs:
           grep -q '"headless":true' "$RUNNER_TEMP/state.json"
           bin/maian quit --ui-port 18946 || kill %1
 
+      # The Docker image builds from the bundle and starts (5.0 B.7); not
+      # pushed anywhere.
+      - name: Docker image
+        working-directory: mai_an_mac/build/linux
+        run: |
+          mkdir -p docker && cp ../../docker/Dockerfile docker/
+          docker build -t mai-an-companion:ci -f docker/Dockerfile .
+          docker run -d --name maian --network host mai-an-companion:ci
+          for _ in $(seq 1 60); do
+            curl -fsS -H 'x-maian: 1' http://127.0.0.1:8946/api/state -o state.json && break
+            sleep 1
+          done
+          docker logs maian
+          grep -q '"container":true' state.json
+          docker rm -f maian
+
       - uses: actions/upload-artifact@v4
         with:
           name: Mai-An-Companion-linux-${{ matrix.arch }}

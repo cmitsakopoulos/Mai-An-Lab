@@ -371,6 +371,8 @@ function renderMacBlocks(s) {
   // A server: nobody sees notifications there, and "login" means the
   // service that starts with the computer.
   $('notifyRow').hidden = !!s.headless;
+  // A container starts with its host's Docker, not on its own.
+  $('loginRow').hidden = !!s.container;
   $('loginT').textContent = s.headless ? 'Start with the computer' : 'Open at login';
   $('loginX').textContent = s.headless ? 'Runs as a service, so the phone finds it after a restart without anyone logging in.' : 'Start in the background when you log in to this computer.';
   sw('notify', s.notify); sw('login', s.login_item); sw('artistPics', !!s.artist_pictures);

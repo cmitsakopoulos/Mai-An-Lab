@@ -321,6 +321,20 @@ void main() {
       },
     );
 
+    test('in a container: checks, never installs', () async {
+      final spawned = <List<String>>[];
+      final u = make(
+        linux: true,
+        bundle: Directory(installed),
+        spawned: spawned,
+        env: const {'MAIAN_CONTAINER': '1'},
+      );
+      await u.check();
+      expect(u.whyNot, contains('container'));
+      await u.install();
+      expect(spawned, isEmpty);
+    });
+
     test('the set-aside folder goes when the new one starts', () {
       final b = Directory('${tmp.path}/x/mai-an-companion')
         ..createSync(recursive: true);

@@ -165,6 +165,10 @@ class SelfUpdate {
       return 'This is a developer build: it updates from its checkout '
           '(tool/make_app.sh --install), not from GitHub.';
     }
+    if (_env.containsKey('MAIAN_CONTAINER')) {
+      return 'This Companion runs in a container: update it by rebuilding '
+          'the image from the new release.';
+    }
     if (bundle == null) {
       return linux
           ? "This Companion isn't running from an installed copy, so it "

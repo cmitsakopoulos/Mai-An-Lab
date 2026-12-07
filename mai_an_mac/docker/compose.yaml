@@ -1,0 +1,20 @@
+# Mai An Companion with Docker Compose (5.0 B.7). Put this next to the
+# unpacked mai-an-companion/ folder, with docker/Dockerfile beside it, then:
+#   docker compose up -d --build
+services:
+  mai-an:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: mai-an-companion
+    restart: unless-stopped
+    # Host networking: the phone finds it by its broadcasts on the LAN,
+    # which a bridged network doesn't pass, and the page stays on this
+    # host's 127.0.0.1:8946.
+    network_mode: host
+    volumes:
+      - ./data:/data
+      - /srv/music:/music
+    # The phone on a USB cable (optional): pass the USB bus in.
+    # devices:
+    #   - /dev/bus/usb:/dev/bus/usb
