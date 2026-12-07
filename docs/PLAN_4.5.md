@@ -439,6 +439,11 @@ release. In the order of RELEASING.md's *Making a release*:
 6. Merge `library/4.5` to `master`, tag, push; publish with the asset names
    RELEASING.md lists.
 
+**2026-12-07:** the user reported the 4.5 features tested and asked to
+publish. The changelog date moved to 2026-12-07; tests run again, APK, engine
+and Mac zip rebuilt from this branch, then merged, tagged `v4.5.0` and
+published.
+
 ## Open at the end of the build (2026-12-05)
 
 Stages B, C and D are done; Stage A is done except A4 and A9; Stage E is

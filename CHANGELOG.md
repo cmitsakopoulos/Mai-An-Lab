@@ -8,7 +8,7 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
-## [4.5.0] - 2026-12-06
+## [4.5.0] - 2026-12-07
 
 ### Changed
 
