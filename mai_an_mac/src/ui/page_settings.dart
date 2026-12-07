@@ -9,6 +9,7 @@
 const uiPageSettingsJs = r'''
 import {renderLibraryFiles, initLibraryFiles} from '/js/library_files.js';
 import {renderMcp, initMcp} from '/js/mcp.js';
+import {renderPageAccess, initPageAccess} from '/js/page_access.js';
 import {renderBackup} from '/js/backup.js';
 import {forgetArtists} from '/js/covers.js';
 import {app} from '/js/state.js';
@@ -82,6 +83,7 @@ export function renderSettings(s) {
   renderMacBlocks(s);
   renderLibraryFiles(s); // folders and drives (To review is in Library)
   renderMcp(s);
+  renderPageAccess(s);
   renderBackup(s);
   if (app.sub !== lastSub) { lastSub = app.sub; pendingSub = app.sub || ''; }
   draw();
@@ -569,6 +571,7 @@ export function initSettings() {
   $('setRawCfg').addEventListener('click', openRawConfig);
   initLibraryFiles();
   initMcp();
+  initPageAccess();
   let t = 0;
   $('setQ').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => { query = e.target.value; draw(); }, 120); });
   $('setDev').addEventListener('click', e => {

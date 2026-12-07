@@ -4,6 +4,12 @@ import {app} from '/js/state.js';
 
 export const $ = id => document.getElementById(id);
 export const H = {'x-maian': '1'};
+/// Opened from another device (5.0 B2), signed in: what only works at the
+/// computer itself (Quit, Show in Finder) is left out.
+export const remote = !!document.querySelector('meta[name="maian-remote"]');
+
+/// Signed out from elsewhere, or the session ran out: back to the sign-in.
+function signedOut(r) { if (remote && r.status === 401) location.replace('/'); }
 /// A new-release cover through this Companion, which has the phone fetch it:
 /// the page never loads images from Deezer or Cover Art Archive itself.
 export const extCover = url => '/api/ext/cover?u=' + encodeURIComponent(url);
@@ -20,6 +26,7 @@ export function toast(t, {tone = '', duration = 2800} = {}) {
 
 export async function post(p, body) {
   const r = await fetch(p, {method: 'POST', headers: {...H, 'content-type': 'application/json'}, body: JSON.stringify(body || {})});
+  signedOut(r);
   const j = await r.json().catch(() => ({}));
   if (!r.ok && j.error) toast(j.error, {tone: 'bad'});
   return {...j, _ok: r.ok};
@@ -27,6 +34,7 @@ export async function post(p, body) {
 
 export async function get(p) {
   const r = await fetch(p);
+  signedOut(r);
   return r.json();
 }
 
@@ -277,7 +285,7 @@ export function openPicker(anchor, opts) {
 /// server, where no window would open on anyone's screen.
 export function revealItem(run) {
   const s = app.S;
-  return !s || s.headless ? null : {label: 'Show in ' + (s.file_manager || 'folder'), icon: 'folder', run};
+  return !s || s.headless || remote ? null : {label: 'Show in ' + (s.file_manager || 'folder'), icon: 'folder', run};
 }
 
 /// The command that installs [tool] on this computer ("brew install ffmpeg").

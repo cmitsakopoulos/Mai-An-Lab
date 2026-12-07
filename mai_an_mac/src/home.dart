@@ -136,6 +136,10 @@ class MaiAnHome {
   /// only while that's on; readable by this user only.
   File get mcpKeyFile => File('${root.path}/mcp.key');
 
+  /// The browsers signed in to the page from other devices (5.0 B2): the
+  /// SHA-256 of each session's token, never the token; this user only.
+  File get pageSessionsFile => File('${root.path}/page_sessions.json');
+
   /// `~/Music/MaiAn`: where tracks sent from the phone land.
   String get defaultReceiveDir {
     final env = Platform.environment;

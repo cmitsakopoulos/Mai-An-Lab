@@ -3,7 +3,7 @@ const uiAppJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, go, closeMenu, toast, getMenuOpen, liveClient, viaOf, linked,
-  healthWarnings, H_,
+  healthWarnings, H_, remote,
 } from '/js/core.js';
 import {createEventStream, clearConfirmCache} from '/js/rpc.js';
 import {confirmPrompt, hasOpenOverlay} from '/js/components.js';
@@ -219,6 +219,7 @@ $('homeOmni').addEventListener('keydown', e => {
   if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); openOmni(e.key); }
   else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openOmni(); }
 });
+$('quit').hidden = remote;
 $('quit').addEventListener('click', async () => {
   const ok = await confirmPrompt({
     title: 'Stop Mai An Companion?',

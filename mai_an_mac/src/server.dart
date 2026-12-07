@@ -23,6 +23,7 @@ import 'ffmpeg.dart';
 import 'playback.dart';
 import 'health.dart';
 import 'home.dart';
+import 'page_access.dart';
 import 'self_update.dart';
 import 'library_link.dart';
 import 'live_link.dart';
@@ -1042,7 +1043,28 @@ class CompanionServer {
 
   // ── request plumbing ─────────────────────────────────────────────────────
 
+  /// The control page for other devices (5.0 B2), set by the page server
+  /// while that is on: everything on this port outside `/api/v1/` goes to
+  /// it, behind its own sign-in.
+  Future<void> Function(HttpRequest)? pageHandler;
+
+  /// Who may open the page from another device (5.0 B2).
+  late final pageAccess = PageAccess(home.pageSessionsFile);
+
   Future<void> _dispatch(HttpRequest req) async {
+    if (!req.uri.path.startsWith('/api/v1/')) {
+      final page = pageHandler;
+      if (page != null) return page(req);
+      // A browser here while the page is closed: say so plainly.
+      final r = req.response
+        ..statusCode = 404
+        ..headers.contentType = ContentType.text;
+      r.write(
+        'The Mai An Companion page is not open to other devices. '
+        'Switch it on in Settings → Other devices on the computer.',
+      );
+      return r.close();
+    }
     try {
       final key = '${req.method} ${req.uri.path}';
       if (!_linkAlwaysOpen.contains(req.uri.path) &&
@@ -1108,6 +1130,8 @@ class CompanionServer {
           return await _sync(req, 'pull');
         case 'POST /api/v1/sync/accept':
           return await _sync(req, 'accept');
+        case 'POST /api/v1/page/code':
+          return await _pageCode(req);
         case 'GET /api/v1/library/ops':
           return await _libraryOps(req);
         case 'POST /api/v1/library/ops/ack':
@@ -1120,6 +1144,14 @@ class CompanionServer {
       _note('Request ${req.method} ${req.uri.path} failed: $e');
       await _fail(req, 500, '$e');
     }
+  }
+
+  /// A sign-in code for the page, for a paired phone (5.0 B2.3): `on` says
+  /// whether the page is open to other devices at all.
+  Future<void> _pageCode(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    if (pageHandler == null) return _json(req, {'on': false});
+    await _json(req, {'on': true, 'code': pageAccess.newCode()});
   }
 
   Future<void> _fail(HttpRequest req, int status, String message) async {
@@ -2584,6 +2616,7 @@ class CompanionServer {
       'companion_update': ?selfUpdate?.toJson(),
       'catalogue': {'rev': locations.rev, 'busy': locations.busy},
       'mcp': {'on': mcpKey.on, 'rev': mcp.usedRev},
+      'page': {'on': pageHandler != null, 'rev': pageAccess.rev},
       'backup': {'rev': this.backups.rev, 'running': this.backups.running},
       'services': {
         'phone': phoneOn,

@@ -392,6 +392,11 @@ const uiHtml = r'''<!doctype html>
         <label class="opt" id="notifyRow" style="cursor:pointer"><div><div class="t">Notifications</div><div class="x">When tracks arrive, a build finishes or the phone installs an update.</div></div><span class="switch"><input type="checkbox" id="notify"><span></span></span></label>
         <label class="opt" id="loginRow" style="cursor:pointer"><div><div class="t" id="loginT">Open at login</div><div class="x" id="loginX">Start in the background when you log in to this computer.</div></div><span class="switch"><input type="checkbox" id="login"><span></span></span></label>
       </div>
+      <div class="card" data-block="page" data-group="mac" data-device="mac" data-keywords="other devices browser remote page sign in code tablet laptop server web access signed in sessions">
+        <div class="head"><div><h2>Other devices</h2><div class="sub">Open this page in a browser on another computer, tablet or phone.</div></div><div class="right" id="pageRight"></div></div>
+        <label class="opt" style="cursor:pointer;border-top:0"><div><div class="t">Open this page to other devices</div><div class="x">Each browser signs in once with a code from here, from the phone, or from <span class="mono">maian page-link</span>.</div></div><span class="switch"><input type="checkbox" id="pageOn"><span></span></span></label>
+        <div id="pageBody"></div>
+      </div>
       <div class="card" data-block="services" data-group="mac" data-device="mac" data-keywords="services background discovery usb cable analysis offload ffmpeg awake sleep low power cores">
         <div class="head"><div><h2>Background services</h2><div class="sub">Turn off what you don't need. Switches are remembered.</div></div><div class="right" id="svcRight"></div></div><div class="svcs" id="svcs"></div>
       </div>
@@ -457,3 +462,62 @@ const uiHtml = r'''<!doctype html>
 </body>
 </html>
 ''';
+
+/// The page as another device gets it (5.0 B2): marked, so its script
+/// leaves out what only works at this computer.
+final remotePageHtml = uiHtml.replaceFirst(
+  '<meta charset="utf-8">',
+  '<meta charset="utf-8">\n<meta name="maian-remote" content="1">',
+);
+
+/// The sign-in screen's own rules: no script at all, and its form posts
+/// only back here.
+const signInCsp =
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+    "form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+
+/// What another device sees before it has signed in. [wrong]: the code
+/// it sent didn't work.
+String signInHtml({bool wrong = false}) =>
+    """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Sign in · Mai An Companion</title>
+<style>
+:root{--bg:#0b0b0d;--card:#17171a;--ink:#f5f5f7;--mute:#9a9aa3;--line:#2a2a2f;--accent:#ffd60a;--bad:#ff6b5e}
+@media (prefers-color-scheme: light){:root{--bg:#f4f4f7;--card:#fff;--ink:#18181b;--mute:#6b6b74;--line:#e0e0e6;--accent:#e6b800;--bad:#c9372c}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:20px}
+main{width:100%;max-width:380px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:28px}
+h1{font-size:20px;margin:0 0 6px}
+p{color:var(--mute);margin:0 0 18px}
+label{display:block;font-weight:600;margin-bottom:6px}
+input{width:100%;font:600 22px/1 ui-monospace,Menlo,monospace;letter-spacing:.18em;text-transform:uppercase;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+input:focus{outline:2px solid var(--accent);outline-offset:1px}
+button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:10px;background:var(--accent);color:#151200;font:600 15px system-ui,sans-serif;cursor:pointer}
+.bad{color:var(--bad);margin:10px 0 0}
+ol{color:var(--mute);padding-left:20px;margin:18px 0 0;font-size:13px}
+</style>
+</head>
+<body>
+<main>
+<h1>Mai An Companion</h1>
+<p>This browser needs a sign-in code from the computer.</p>
+<form method="post" action="/signin">
+<label for="code">Sign-in code</label>
+<input id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="12" required autofocus>
+${wrong ? '<div class="bad" role="alert">That code didn\'t work. Codes last five minutes and work once.</div>' : ''}
+<button type="submit">Sign in</button>
+</form>
+<ol>
+<li>On the phone: Mai An → Companion → Open the computer's page.</li>
+<li>Or on the computer's page: Settings → Other devices → New code.</li>
+<li>Or in a terminal on the computer: <code>maian page-link</code>.</li>
+</ol>
+</main>
+</body>
+</html>
+""";

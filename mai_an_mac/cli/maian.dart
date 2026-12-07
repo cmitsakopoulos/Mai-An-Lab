@@ -27,6 +27,8 @@ maian: Mai An Companion
   maian quit               Stop a running serve.
   maian service on|off     Start serve with the computer (a systemd user
                            service on Linux, a login item on a Mac), or not.
+  maian page-link          A sign-in link for opening the control page in a
+                           browser on another device (works once, 5 minutes).
   maian version            Which Companion this is.
   maian mcp                Let an MCP client (Claude Desktop, Claude Code…)
                            use your library, through the running serve. Turn
@@ -101,6 +103,8 @@ Future<void> main(List<String> args) async {
       );
     case 'service':
       exit(await _service(rest));
+    case 'page-link':
+      exit(await _pageLink(_Args(rest)));
     case 'help':
       stdout.write(_usage);
     default:
@@ -449,6 +453,39 @@ Future<int> _status(_Args a) async {
     stdout.writeln(
       'Received: ${(s['received'] as List).length} recent tracks in ${s['receive_dir']}',
     );
+    return 0;
+  } on StateError catch (e) {
+    stderr.writeln(e.message);
+    return 1;
+  }
+}
+
+/// `maian page-link`: a sign-in link for a browser on another device
+/// (5.0 B2), for a computer reached over SSH. The code in it works once,
+/// for five minutes.
+Future<int> _pageLink(_Args a) async {
+  try {
+    final info = await _call(a, 'GET', '/api/page');
+    if (info['on'] != true) {
+      stderr.writeln(
+        'The page is closed to other devices. Open it in Settings → Other '
+        'devices on this computer\'s page first.',
+      );
+      return 1;
+    }
+    final r = await _call(a, 'POST', '/api/page/code');
+    final code = '${r['code']}';
+    final urls = (info['urls'] as List? ?? const []).cast<String>();
+    stdout.writeln(
+      'Sign-in code: ${code.substring(0, 4)} ${code.substring(4)}',
+    );
+    stdout.writeln(
+      'It works once, within ${r['minutes']} minutes. On the other device, open:',
+    );
+    for (final u in urls) {
+      stdout.writeln('  $u/signin?code=$code');
+    }
+    if (urls.isEmpty) stdout.writeln('  (no network address found)');
     return 0;
   } on StateError catch (e) {
     stderr.writeln(e.message);

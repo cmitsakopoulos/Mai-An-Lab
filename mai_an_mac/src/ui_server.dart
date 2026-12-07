@@ -12,6 +12,7 @@ import 'library_link.dart';
 import 'library_where.dart';
 import 'lookup.dart';
 import 'os/os.dart';
+import 'page_access.dart';
 import 'multipart.dart';
 import 'playback.dart';
 import 'server.dart';
@@ -62,7 +63,98 @@ class UiServer {
     _http = s;
     port = s.port;
     s.listen(_dispatch);
+    applyRemote();
     return port;
+  }
+
+  // ── the page from other devices (5.0 B2) ──
+
+  /// Whether the page is open to other devices, through the phone port:
+  /// on by itself on a computer with no screen, off elsewhere until
+  /// switched on.
+  bool get remoteOn =>
+      (server.settings.get('page_remote') as bool?) ?? server.headless;
+
+  void applyRemote() => server.pageHandler = remoteOn ? remote : null;
+
+  /// Asked through the phone port from another device. Nothing but the
+  /// sign-in answers without a session; with one, the page works as here,
+  /// except what only makes sense on this computer.
+  Future<void> remote(HttpRequest req) async {
+    try {
+      final path = req.uri.path;
+      final access = server.pageAccess;
+      if (path == '/signin') return await _signIn(req);
+      if (!access.check(PageAccess.tokenIn(req.cookies))) {
+        if (req.method == 'GET' && (path == '/' || path == '/index.html')) {
+          return await _signInPage(req);
+        }
+        await _drain(req);
+        return await _send(req, 401, 'text/plain', 'Sign in first');
+      }
+      if (path == '/mcp' || path == '/api/quit') {
+        await _drain(req);
+        return await _send(
+          req,
+          403,
+          'text/plain',
+          'Only on the computer itself',
+        );
+      }
+      await _dispatch(req, remote: true);
+    } catch (e) {
+      log?.call('Page request ${req.uri.path} failed: $e');
+      abortResponse(req);
+    }
+  }
+
+  static Future<void> _drain(HttpRequest req) async {
+    try {
+      await req.drain<void>().timeout(const Duration(seconds: 5));
+    } catch (_) {}
+  }
+
+  /// `GET /signin?code=…` (a link from the phone or `maian page-link`) or
+  /// the sign-in form's POST: a good code sets the session cookie.
+  Future<void> _signIn(HttpRequest req) async {
+    var code = req.uri.queryParameters['code'];
+    if (req.method == 'POST') {
+      final body = await utf8
+          .decodeStream(req)
+          .timeout(const Duration(seconds: 10));
+      if (body.length > 1000) return _signInPage(req, wrong: true);
+      code = Uri.splitQueryString(body)['code'];
+    } else if (req.method != 'GET') {
+      return _send(req, 405, 'text/plain', 'No');
+    }
+    final token = code == null
+        ? null
+        : server.pageAccess.redeem(code, name: req.headers.value('user-agent'));
+    if (token == null) return _signInPage(req, wrong: code != null);
+    log?.call('A browser signed in to the page from another device');
+    server.changed();
+    final r = req.response
+      ..statusCode = 303
+      ..headers.set('location', '/')
+      ..headers.set('cache-control', 'no-store')
+      ..headers.set(
+        'set-cookie',
+        '${PageAccess.cookieName}=$token; Path=/; HttpOnly; '
+            'SameSite=Strict; Max-Age=${PageAccess.idle.inSeconds}',
+      );
+    await r.close();
+  }
+
+  Future<void> _signInPage(HttpRequest req, {bool wrong = false}) {
+    req.response.headers
+      ..set('content-security-policy', signInCsp)
+      ..set('x-frame-options', 'DENY');
+    return _send(
+      req,
+      wrong ? 401 : 200,
+      'text/html; charset=utf-8',
+      signInHtml(wrong: wrong),
+    );
   }
 
   Future<void> stop() async {
@@ -82,9 +174,14 @@ class UiServer {
     return h == 'localhost:$port' || h == '127.0.0.1:$port';
   }
 
-  Future<void> _dispatch(HttpRequest req) async {
+  /// [remote]: from another device through the phone port, signed in
+  /// (see [remote]); its Host is whatever address it used, and its POSTs
+  /// must come from the page at that address.
+  Future<void> _dispatch(HttpRequest req, {bool remote = false}) async {
     try {
-      if (!_hostOk(req)) return _send(req, 403, 'text/plain', 'Forbidden');
+      if (!remote && !_hostOk(req)) {
+        return _send(req, 403, 'text/plain', 'Forbidden');
+      }
       final path = req.uri.path;
       if (path == '/mcp') return _mcp(req);
       if (req.method == 'GET') {
@@ -93,8 +190,22 @@ class UiServer {
             // The page never contacts an outside server itself (4.2.0):
             // covers and previews come from the phone, behind its VPN where
             // the service needs one. Links still open in the browser.
-            req.response.headers.set('content-security-policy', pageCsp);
-            return _send(req, 200, 'text/html; charset=utf-8', uiHtml);
+            req.response.headers
+              ..set('content-security-policy', pageCsp)
+              ..set('x-frame-options', 'DENY');
+            return _send(
+              req,
+              200,
+              'text/html; charset=utf-8',
+              remote ? remotePageHtml : uiHtml,
+            );
+          case '/api/page':
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(await _pageInfo(req, remote)),
+            );
           case '/api/ext/cover':
             final c = await server.releaseCover(
               req.uri.queryParameters['u'] ?? '',
@@ -339,11 +450,19 @@ class UiServer {
         return _send(req, 403, 'text/plain', 'Forbidden');
       }
       final origin = req.headers.value('origin');
-      if (origin != null &&
+      if (remote) {
+        // Browsers send Origin on every fetch POST: it must be the page
+        // itself, at the address this request came to.
+        final host = req.headers.value('host');
+        if (origin == null || host == null || origin != 'http://$host') {
+          return _send(req, 403, 'text/plain', 'Forbidden');
+        }
+      } else if (origin != null &&
           origin != 'http://localhost:$port' &&
           origin != 'http://127.0.0.1:$port') {
         return _send(req, 403, 'text/plain', 'Forbidden');
       }
+      if (path.startsWith('/api/page/')) return _pagePost(req, path, remote);
       await _post(req, path);
     } catch (e) {
       log?.call('UI request ${req.uri.path} failed: $e');
@@ -374,6 +493,62 @@ class UiServer {
       ..contentLength = bytes.length;
     r.add(bytes);
     await r.close();
+  }
+
+  /// What Settings → Other devices shows: `urls` are this computer's
+  /// addresses on its networks (not VPNs), `mine` the asking browser's
+  /// session.
+  Future<Map<String, Object?>> _pageInfo(
+    HttpRequest req,
+    bool remote,
+  ) async => {
+    'on': remoteOn,
+    'here': !remote,
+    'urls': await pageUrls(server.port),
+    'mine': remote ? PageAccess.idOf(PageAccess.tokenIn(req.cookies)) : null,
+    'sessions': server.pageAccess.sessions(),
+  };
+
+  Future<void> _pagePost(HttpRequest req, String path, bool remote) async {
+    final b = await _body(req);
+    switch (path) {
+      // A code for another browser: from this computer's page, or a
+      // signed-in one (it could do anything the code gives anyway).
+      case '/api/page/code':
+        if (!remoteOn) return _bad(req, 'Open the page to other devices first');
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({
+            'code': server.pageAccess.newCode(),
+            'minutes': PageAccess.codeLife.inMinutes,
+          }),
+        );
+      case '/api/page/remote':
+        if (b['on'] is! bool) return _bad(req, 'On or off?');
+        server.settings.set('page_remote', b['on']);
+        applyRemote();
+        server.changed();
+      case '/api/page/signout':
+        final id = b['id'];
+        if (b['all'] == true) {
+          server.pageAccess.signOutAll();
+        } else if (id is String) {
+          server.pageAccess.signOut(id);
+        } else {
+          return _bad(req, 'Which browser?');
+        }
+        server.changed();
+      default:
+        return _send(req, 404, 'text/plain', 'Not found');
+    }
+    return _send(
+      req,
+      200,
+      'application/json',
+      jsonEncode(await _pageInfo(req, remote)),
+    );
   }
 
   /// What Settings → Other apps shows: on or off, how to connect a
@@ -1459,3 +1634,10 @@ void abortResponse(HttpRequest req) {
 
 /// Open [url] in the default browser.
 Future<void> openBrowser(String url) => HostOs.current.open(url);
+
+/// `http://<address>:<port>` on each network this computer is on, VPNs
+/// left out: where another device opens the page.
+Future<List<String>> pageUrls(int port) async => [
+  for (final i in await HostOs.current.interfaces() ?? const <Iface>[])
+    if (!i.vpn) 'http://${i.ip}:$port',
+];

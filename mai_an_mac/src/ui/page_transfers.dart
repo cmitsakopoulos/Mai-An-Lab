@@ -8,7 +8,7 @@ import {
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {choosePath} from '/js/components.js';
-import {revealItem} from '/js/core.js';
+import {revealItem, remote} from '/js/core.js';
 
 const SENDABLE = ['flac', 'mp3', 'm4a', 'aac', 'wav', 'aif', 'aiff', 'ogg', 'opus', 'wv', 'ape'];  // as the server's sendableAudio, and AUDIO below
 
@@ -165,7 +165,7 @@ export function renderTransfers(s) {
   const live = app.live;
   for (const b of $('quality').children) b.classList.toggle('on', b.dataset.q === s.quality);
   $('recvDir').textContent = s.receive_dir;
-  $('openFolder').hidden = !!s.headless;
+  $('openFolder').hidden = !!s.headless || remote;
   const rows = movingItems(s).filter(Boolean);
   for (const t of s.pending) {
     const p = s.streaming[t.id];
