@@ -9,9 +9,17 @@ PLAN_4.5.md.
 - **Peers, one truth** (2026-12-07, PLAN_4.6 Q3). Every device runs the same
   core and holds the whole catalogue; the newest change wins (4.5's clock and
   log). No device is a hub the others need.
-- **The server is a separate machine**, running Linux or Windows. It is always
-  on, holds most of the music, and does work for the other devices.
-- **No release until 5.0 is fully tested.**
+- **The server is a separate machine running Linux** (or macOS: the same
+  program already runs there). **Windows is out for now.** The Android app
+  pairs with it.
+- **Credentials are shared**: one Qobuz/Deezer login for the household,
+  entered once, the same on every device.
+- **No release until 5.0 is fully tested.** 4.5 is released on its own first.
+- **The library's layout is a choice in Settings**: the same files
+  everywhere, or different files in different places.
+- **A song not on this device can be streamed** from one that has it.
+- **Devices becomes Network**: a picture of the household, with transfer
+  history and the rest as options.
 
 ## What 4.5 already gives
 
@@ -24,68 +32,84 @@ already run several simulated devices. What limits it to two is **pairing
 ## The shape
 
 - **One program, `maian`, on every computer.** On the Mac it has its window;
-  on the server it runs headless and its page is opened from a browser on
-  another device. No separate server app.
+  on the server it runs headless and its page is opened from a browser or
+  from the Mac app.
 - **A household:** the devices that share one catalogue. A new device joins
   by pairing with any member; any member can remove one. Each pair of devices
   that can reach each other syncs; the server is simply the one that is
   always reachable.
-- **Files have a home.** Each song's files live on one or more devices.
-  You choose where (keep on this phone, keep on the server, both). **A device
-  never removes the last copy of a song**: the phone lets go of a file only
-  after another device has confirmed it holds it intact (same hash).
+- **Files have homes.** Each song's files live on one or more devices, by the
+  rules chosen in Settings. **A device never removes the last copy of a
+  song**: it lets go of a file only after another device has confirmed it
+  holds it intact (same hash).
+- **Streaming.** A grey song plays from a device that has it: it plays as it
+  arrives, the original file (lossless stays lossless), and is kept in a
+  cache of a size you choose, so a second play is local. "Keep on this
+  device" turns a cached copy into a real one.
 - **Work is sent as jobs, not remote calls.** A job (download this, analyse
   these) is a synced entry. The phone posts it and may go away; the server
   does it and the result arrives as a grey song at the next sync. Live search
   results are the exception: they need a live link to the server, and they
   are small.
+- **Credentials sync, but not as catalogue data.** They go only to paired
+  devices, are stored encrypted (the Android Keystore on the phone, the
+  login keychain on a Mac, a key file readable only by `maian` on Linux),
+  and are never in backups, state bundles or exports.
+
+## Settings: how your library works
+
+One page, a few plain choices, each with an ⓘ:
+
+- **Where your music lives** (a preset, then per-device fine-tuning):
+  - *Everywhere*: every device keeps every song.
+  - *On the server, and what I pick here*: the server keeps everything; this
+    device keeps what you mark, plus recent plays if you want.
+  - *Each device its own*: every device keeps what it downloaded or was given.
+- **Stream songs not on this device**: off, on Wi-Fi only, always. Quality
+  is always the original file; on mobile data the page says roughly what an
+  hour costs.
+- **Cache for streamed songs**: a size, and Clear.
+- **Free up space**: removes songs that are safe elsewhere, oldest played
+  first, down to a size you choose.
+
+## Network (replaces Devices)
+
+- **A picture of the household**: each device as a node, with whether it is
+  online, how it is reached (same Wi-Fi, cable, direct over the internet,
+  through a relay) and the delay, how much music it holds and how much space
+  is left.
+- Tapping a device opens its options: rename, remove from household,
+  what it keeps, its transfer history, its jobs.
+- **Activity**: transfers and jobs, running and recent, in one list.
+- The same page on the phone and on the computers.
 
 ## Stages
 
 | Stage | What | Notes |
 |---|---|---|
-| A | **Groundwork on the Mac, no visible change**: an OS layer (data folder, start at login, stay awake, network, drive identity, open/reveal), a folder browser inside the page (no native pickers), ffmpeg for covers instead of `sips`, `package:path` with an audit of every containment check, Windows file-name rules in `cleanFilename`, retries on rename/delete, "Mac" → "computer" in the UI, tests on Linux/Windows/macOS in CI | CROSS_PLATFORM_PLAN Phase 0. The path audit is security work: received files must stay inside their folder on every OS. |
-| B | **Headless `maian` on Linux**: systemd unit, `libmaian_p2p.so` (x64, arm64), tarball + `install.sh`, then a Docker image | Phase 1. The page today is served to localhost only; from another device it needs a login tied to pairing (B2). |
-| B2 | **The page from another device**: signed in by pairing, over the LAN and the remote link | Without it a headless server has no settings screen. |
-| C | **Households**: lift D5; pair three or more devices; each syncs with whichever members it reaches | Engine unchanged; pairing, the device list, removal, and the link's choice of peer change. The link protocol bumps. |
-| D | **Where files live**: a per-song home, moving music between devices, the last-copy rule, "free up space on this phone" | Builds on 4.5's grey songs and downloads. |
-| E | **The server searches and downloads**: Qobuz/Deezer clients into `mai_an_core`, a fail-closed VPN gate on the server, jobs from the phone | PLAN_4.6 H1–H3. Q2 (accounts) applies. |
-| F | **The remote link and Search page** | PLAN_4.6 L1–L2 and S1–S4. L1 first: measure before changing. |
-| G | **Windows** | Phase 2, see "Windows as a server" below. |
-| H | **Soulseek on the server**, only if Q1 is reopened | One login per account, so the phone would search through the server. |
+| A | **Groundwork on the Mac, no visible change**: an OS layer (data folder, start at login, stay awake, network, drive identity, open/reveal), a folder browser inside the page (no native pickers), ffmpeg for covers instead of `sips`, `package:path` with an audit of every containment check, retries on rename/delete, "Mac" → "computer" in the UI, tests on Linux and macOS in CI | CROSS_PLATFORM_PLAN Phase 0, without the Windows parts. The path audit is security work: received files must stay inside their folder. |
+| B | **Headless `maian` on Linux**: systemd unit, `libmaian_p2p.so` (x64, arm64), tarball + `install.sh`, then a Docker image | Phase 1. |
+| B2 | **The page from another device**: signed in by pairing, over the LAN and the remote link | The page today is served to localhost only. Without this a headless server has no settings screen. |
+| C | **Households**: lift D5; pair three or more devices; each syncs with whichever members it reaches | Engine unchanged; pairing, the device list, removal and the link's choice of peer change. The link protocol bumps. |
+| C2 | **Network page** on the phone and the computers | Replaces Devices. Needs PLAN_4.6 L1 (the path and its delay). |
+| D | **Where files live**: the Settings page above, per-song homes, moving music, the last-copy rule, Free up space | Builds on 4.5's grey songs and downloads. |
+| D2 | **Streaming** a grey song, with its cache | Over the LAN first; over the internet it wants a direct path (stage F). |
+| E | **The server searches and downloads**: Qobuz/Deezer clients into `mai_an_core`, shared credentials, a fail-closed VPN gate on the server, jobs from the phone | PLAN_4.6 H1–H3. On Linux the gate is a network namespace that only has the VPN. |
+| F | **The remote link and the Search page** | PLAN_4.6 L1–L2 and S1–S4. L1 first: measure before changing. |
+| G | **Soulseek on the server**, only if Q2 is reopened | One login per account, so the phone would search through the server. |
 
-Order: A, then B and B2, then C and D (the core of 5.0), then E, F, G. H last
-or never.
-
-## Windows as a server
-
-Windows is the harder server:
-
-- **Running unattended.** A task at logon needs a signed-in user. A service
-  runs without one (no user Music folder, no mapped drives), which is right
-  for a headless server if its folders are set explicitly; wrong for a
-  desktop companion. So: a service for the server, a logon task for a
-  desktop.
-- **Windows Update restarts the machine.** The service must start on boot and
-  resume its jobs.
-- **Firewall:** a network marked Public blocks the beacon and the page. The
-  remote link needs no inbound port and is the fallback.
-- **Docker under WSL2** sits behind its own NAT, so the beacon can't reach it.
-  Run natively.
-- **VPN gate:** Linux can put the server's outside traffic in a network
-  namespace that only has the VPN. Windows has no equivalent; it needs route
-  checks and sockets bound to the VPN interface, re-checked on every change.
-- **Code signing:** unsigned, SmartScreen warns; Azure signing is US/Canada
-  only for individuals (CROSS_PLATFORM_PLAN §D).
+Order: A, B, B2, C, C2, D, D2, E, F. G last or never. F's L1 can come early,
+since C2 shows its numbers.
 
 ## Open questions
 
-- **Q1. Release 4.5 first, or hold it for 5.0?** 4.5 is tested.
-- **Q2. Accounts on the server** (Qobuz/Deezer): its own login, or copied from
-  the phone at pairing?
-- **Q3. Test machines.** A Linux box or VM, and a Windows PC or a Windows 11
-  ARM VM on the Mac.
-- **Q4. PLAN_4.6** becomes stages E and F here, with no 4.6 release.
-- **Q5. Soulseek on the server** (stage H): still phone-only unless reopened.
-- **Q6. Smaller copies through a relay** against "downloads keep the original
-  file" (PLAN_4.6 Q6).
+- **Q1. Test machines.** The Linux server (what hardware?), plus a Linux VM or
+  container on the Mac until it arrives.
+- **Q2. Soulseek on the server** (stage G): still phone-only unless reopened.
+- **Q3. Smaller copies through a relay** against "downloads keep the original
+  file" (PLAN_4.6 Q6). Streaming makes this sharper: lossless through a
+  throttled relay may stutter.
+- **Q4. One account from two places.** Qobuz or Deezer may sign out one
+  device, or flag the account, when the server and the phone use the same
+  login at once (not checked).
+- **Q5. PLAN_4.6** becomes stages E and F here, with no 4.6 release.
