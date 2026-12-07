@@ -114,6 +114,18 @@ void main() {
     expect(() => locs.add('$music/Post'), throwsArgumentError);
     expect(() => locs.add(tmp.path), throwsArgumentError);
     expect(() => locs.add('${tmp.path}/nowhere'), throwsArgumentError);
+    // The same folder spelt with dots or a trailing slash is the same folder.
+    expect(() => locs.add('$music/Post/..'), throwsArgumentError);
+    expect(() => locs.add('$music/./'), throwsArgumentError);
+    // A sibling whose name starts the same is not inside.
+    Directory('${music}2').createSync();
+    expect(locs.add('${music}2/.'), isPositive);
+    final roots = [
+      for (final l in (locs.list()['locations'] as List).cast<Map>()) l['root'],
+    ];
+    expect(roots, contains('${music}2'));
+    expect(locs.placeOf('${music}2/a/../b.flac')?.rel, 'b.flac');
+    expect(locs.placeOf('$music/../outside.flac'), isNull);
   });
 
   test('a Mac copy of a phone song joins it; an unsure one waits', () async {

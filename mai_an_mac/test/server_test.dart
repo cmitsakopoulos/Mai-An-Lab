@@ -693,18 +693,27 @@ void main() {
           tags: {'title': 'Phone only', 'artist': 'Someone'},
         );
         final phoneOnly = cat.song(noFile.songId)!['uid'] as String;
+        // A file row that reaches outside its folder (as a peer could send)
+        // is never read, and a uid is never a path.
+        File('${music.path}/../outside.flac').writeAsBytesSync(before);
+        final out = cat.addFile(
+          loc,
+          '../outside.flac',
+          tags: {'title': 'Outside', 'artist': 'Nobody'},
+        );
+        final outside = cat.song(out.songId)!['uid'] as String;
 
         final q = await call(
           'POST',
           '/api/v1/songs/request',
           token: token,
           json: {
-            'songs': [uid, phoneOnly, 'nonesuch'],
+            'songs': [uid, phoneOnly, 'nonesuch', outside, '../..'],
           },
         );
         expect(q.status, 200);
         expect(q.json['queued'], 1);
-        expect(q.json['missing'], [phoneOnly, 'nonesuch']);
+        expect(q.json['missing'], [phoneOnly, 'nonesuch', outside, '../..']);
         final t = srv.queue.items.single;
         expect(t['song_uid'], uid);
         expect(t['title'], 'Hyperballad');
@@ -998,6 +1007,15 @@ void main() {
         json: {'path': '/etc/hosts'},
       );
       expect(r.status, 404);
+      // Not by climbing out of the backups folder either.
+      final climb = await call(
+        'POST',
+        '/api/reveal',
+        baseUrl: ubase(),
+        headers: {'x-maian': '1'},
+        json: {'path': '${srv.home.backups.path}/../../../../../../etc/hosts'},
+      );
+      expect(climb.status, 404);
     });
 
     test('event stream pushes state when something changes', () async {

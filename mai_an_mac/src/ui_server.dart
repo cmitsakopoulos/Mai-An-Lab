@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:mai_an_core/catalogue.dart' show isInside, isPlainName;
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'home.dart';
@@ -593,7 +594,7 @@ class UiServer {
         // Only files we handed out: this is not a general file opener.
         final known =
             server.received.any((r) => r['path'] == p) ||
-            p.startsWith('${server.home.backups.path}/');
+            isInside(server.home.backups.path, p);
         if (!known || !File(p).existsSync()) {
           return _send(
             req,
@@ -1374,7 +1375,7 @@ class UiServer {
   String _cleanName(String s) {
     final base = s.split('/').last;
     final c = cleanFilename(base);
-    return (c == '.' || c == '..') ? '' : c;
+    return isPlainName(c) ? c : '';
   }
 
   /// The event stream's keep-alive (comments the page ignores).

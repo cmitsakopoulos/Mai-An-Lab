@@ -109,10 +109,10 @@ class MacPlayback {
       ))
         {...r},
     ];
-    rows.retainWhere(
-      (r) =>
-          File(pathAt(r['root'] as String, r['path'] as String)).existsSync(),
-    );
+    rows.retainWhere((r) {
+      final p = safePathAt(r['root'] as String, r['path'] as String);
+      return p != null && File(p).existsSync();
+    });
     rows.sort((a, b) => qualityRank(b).compareTo(qualityRank(a)));
     return rows;
   }
@@ -341,8 +341,8 @@ class MacPlayback {
     final sid = songOf(ref);
     if (sid != null) {
       for (final f in copies(sid)) {
-        final file = File(pathAt(f['root']! as String, f['path']! as String));
-        if (file.existsSync()) return file;
+        final p = safePathAt(f['root']! as String, f['path']! as String);
+        if (p != null && File(p).existsSync()) return File(p);
       }
     }
     if (ref.startsWith('song:')) return null;
@@ -359,9 +359,9 @@ class MacPlayback {
     if (r.isEmpty || r.first['kind'] == 'phone' || r.first['root'] == null) {
       return null;
     }
-    final src = File(
-      pathAt(r.first['root'] as String, r.first['path'] as String),
-    );
+    final at = safePathAt(r.first['root'] as String, r.first['path'] as String);
+    if (at == null) return null;
+    final src = File(at);
     if (!src.existsSync()) return null;
     if (!asFlac) return src;
     final st = src.statSync();

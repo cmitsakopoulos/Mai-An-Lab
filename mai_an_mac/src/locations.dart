@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:mai_an_core/catalogue.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'home.dart';
@@ -130,20 +131,19 @@ class MacLocations {
   ///
   /// With [scanNow] false the caller scans it when it's ready ([scanSoon]).
   int add(String path, {bool writeTags = false, bool scanNow = true}) {
-    var root = Directory(path).absolute.path;
-    if (root.length > 1 && root.endsWith('/')) {
-      root = root.substring(0, root.length - 1);
-    }
+    // Normalised (no `.`, `..` or trailing slash), so the overlap checks
+    // below compare like with like.
+    final root = p.normalize(p.absolute(path));
     if (!Directory(root).existsSync()) {
       throw ArgumentError('There is no folder at $root');
     }
     for (final l in _cat.locations()) {
       final r = l['root'] as String?;
       if (r == null || l['kind'] == 'phone') continue;
-      if (r == root || root.startsWith('$r/')) {
+      if (isInside(r, root, orSame: true)) {
         throw ArgumentError('That folder is already in "${l['name']}"');
       }
-      if (r.startsWith('$root/')) {
+      if (isInside(root, r)) {
         throw ArgumentError(
           'That folder holds "${l['name']}", already added: remove it first',
         );
@@ -213,9 +213,11 @@ class MacLocations {
     for (final l in _cat.locations()) {
       final r = l['root'] as String?;
       if (r == null || l['kind'] == 'phone') continue;
-      final base = r.endsWith('/') ? r : '$r/';
-      if (path.startsWith(base)) {
-        return (id: l['id'] as int, rel: path.substring(base.length));
+      if (isInside(r, path, orSame: true)) {
+        return (
+          id: l['id'] as int,
+          rel: p.relative(p.normalize(path), from: p.normalize(r)),
+        );
       }
     }
     return null;
@@ -593,7 +595,8 @@ void _scanEntry(List<Object?> a) {
         final p = projectStale(
           Catalogue(db),
           a[1] as int,
-          fullPath: (rel) => pathAt(root, rel),
+          // An unsafe path gives '', which no writer can tag.
+          fullPath: (rel) => safePathAt(root, rel) ?? '',
           cancelled: () => flag.existsSync(),
         );
         if (!p.disabled) out['tags'] = p.toJson();

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'catalogue.dart';
 import 'fingerprint.dart';
+import 'safe_path.dart';
 import 'scan_tags.dart';
 import 'tinytag.dart';
 
@@ -278,6 +279,8 @@ LocationScanResult scanLocation(
 }
 
 /// The file's full path on disk at a location with [root] (paths at Mac
-/// locations are relative to it).
+/// locations are relative to it). Throws when [rel] would reach outside
+/// [root]; for a path that came from elsewhere use [safePathAt].
 String pathAt(String root, String rel) =>
-    root.endsWith('/') ? '$root$rel' : '$root/$rel';
+    safePathAt(root, rel) ??
+    (throw ArgumentError.value(rel, 'rel', 'outside $root'));

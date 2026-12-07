@@ -8,6 +8,21 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+## [4.5.1] - 2026-12-07
+
+### Security
+
+- **Files from the other device stay inside their folders.** A song's file
+  path received through sync could point outside the Mac's music folder
+  (`../…`), and the Mac would read it, send it to the phone, or write tags
+  into it. A song id from the phone could name a folder outside the
+  Mac's outbox, which the Mac then deleted. Both are refused now: such a
+  path counts as a missing file, and such an id sends nothing. The Mac's
+  "Show in Finder" and outbox clean-up check folders properly, and adding
+  a folder no longer slips past the overlap check with `..` or a trailing
+  `/.`. Only a paired device could send these, so nothing outside your own
+  devices could use them.
+
 ## [4.5.0] - 2026-12-07
 
 ### Changed
@@ -718,7 +733,9 @@ Python (Flet) app.
 - A 10-band equaliser, and Punch (experimental).
 - Smart playlists, seed walks, and M3U import and export.
 
-[Unreleased]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.3.0...HEAD
+[Unreleased]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.5.1...HEAD
+[4.5.1]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.5.0...v4.5.1
+[4.5.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.3.0...v4.5.0
 [4.3.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.1.1...v4.2.0
 [4.1.1]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.1.0...v4.1.1

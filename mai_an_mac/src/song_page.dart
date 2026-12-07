@@ -45,7 +45,7 @@ class SongPage {
       final root = f['root'] as String?;
       final full = kind == 'phone' || root == null
           ? f['path'] as String
-          : pathAt(root, f['path'] as String);
+          : safePathAt(root, f['path'] as String) ?? '';
       if (kind == 'phone') phonePath ??= full;
       files.add({
         'id': f['id'],
