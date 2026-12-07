@@ -191,5 +191,5 @@ class Settings {
 void atomicWrite(File f, String text) {
   final tmp = File('${f.path}.tmp');
   tmp.writeAsStringSync(text);
-  tmp.renameSync(f.path);
+  renameFileRetrying(tmp, f.path);
 }

@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:mai_an_core/catalogue.dart' show renewSyncDevice;
+import 'package:mai_an_core/catalogue.dart'
+    show renameDirRetrying, renameFileRetrying, renewSyncDevice;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'home.dart';
@@ -108,7 +109,7 @@ class Backups {
         }),
       );
       // Complete or not at all: only a finished backup gets its name.
-      part.renameSync(out.path);
+      renameDirRetrying(part, out.path);
       _prune(to);
       final entry = _describe(out)!;
       _set('backup_last', {
@@ -354,9 +355,9 @@ String? applyPendingRestore(MaiAnHome home) {
     if (!src.existsSync()) continue;
     for (final suffix in const ['', '-wal', '-shm']) {
       final cur = File('${home.root.path}/$n$suffix');
-      if (cur.existsSync()) cur.renameSync('${keep.path}/$n$suffix');
+      if (cur.existsSync()) renameFileRetrying(cur, '${keep.path}/$n$suffix');
     }
-    src.renameSync('${home.root.path}/$n');
+    renameFileRetrying(src, '${home.root.path}/$n');
     if (n == 'catalogue.db') _newSyncDevice('${home.root.path}/$n');
     put.add(n);
   }

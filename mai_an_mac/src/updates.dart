@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:mai_an_core/catalogue.dart' show renameFileRetrying;
 
 import 'apk.dart';
 import 'home.dart';
@@ -216,7 +217,7 @@ class AppUpdates {
     );
     await File(path).copy(tmp.path);
     final digest = await sha256.bind(tmp.openRead()).first;
-    tmp.renameSync(s.apk.path);
+    renameFileRetrying(tmp, s.apk.path);
     final meta = <String, Object?>{
       'package': info.package,
       'version_code': info.versionCode,

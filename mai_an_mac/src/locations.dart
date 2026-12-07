@@ -314,7 +314,7 @@ class MacLocations {
     try {
       final f = File(path);
       if (f.existsSync()) {
-        f.deleteSync();
+        deleteRetrying(f);
       } else if (!Directory(f.parent.path).existsSync()) {
         // A folder that isn't there (a drive not plugged in) says nothing
         // about the file: leave the row.

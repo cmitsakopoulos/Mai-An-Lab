@@ -6,6 +6,7 @@ import 'package:mai_an_core/catalogue.dart'
         isPlainName,
         kSyncProtocol,
         projectFile,
+        renameFileRetrying,
         safePathAt;
 import 'song_page.dart';
 import 'library_where.dart';
@@ -1349,7 +1350,7 @@ class CompanionServer {
         return _json(req, {'error': 'Unreadable image'}, 415);
       }
     }
-    tmp.renameSync(out.path);
+    renameFileRetrying(tmp, out.path);
     // Listing the folder per cover is wasteful when a page's worth arrives.
     if (++_artUploads % 25 == 1) _pruneArt();
     // Library covers arrive in bursts; only the playing one changes the page.
@@ -1829,7 +1830,7 @@ class CompanionServer {
           }
           dest = '$stem ($n)$ext';
         }
-        part.renameSync(dest);
+        renameFileRetrying(part, dest);
         part = null;
       }
       final dsp = meta['dsp_features'];

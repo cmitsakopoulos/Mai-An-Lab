@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'fs_retry.dart';
 import 'metadata_objects.dart';
 
 /// Clean-room pure-Dart audio tagger matching `StreamripApp/utils/tagger.py`:
@@ -233,7 +234,7 @@ Future<void> tagFile(
 
   final tmp = File('$path.tagtmp');
   await tmp.writeAsBytes(output, flush: true);
-  await tmp.rename(path);
+  await retryFs(() => tmp.rename(path));
 }
 
 bool _isPng(Uint8List data) =>

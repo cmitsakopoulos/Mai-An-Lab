@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'catalogue.dart';
+import 'fs_retry.dart';
 import 'metadata_objects.dart';
 import 'tagger.dart';
 import 'tinytag.dart';
@@ -99,7 +100,7 @@ TrackMetadata trackFromSong(
   );
   try {
     tmp.writeAsBytesSync(out, flush: true);
-    tmp.renameSync(path);
+    renameFileRetrying(tmp, path);
   } catch (_) {
     if (tmp.existsSync()) tmp.deleteSync();
     rethrow;
