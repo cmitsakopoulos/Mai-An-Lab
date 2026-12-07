@@ -1,0 +1,150 @@
+import 'dart:async';
+
+import 'package:mai_an_core/catalogue.dart';
+
+import 'peers.dart';
+
+/// Songs this computer is getting from the other computers (5.0 D.2), one
+/// at a time: each from a computer that holds a file of it and was
+/// reached last round, into the folder [destFor] says; [landed] then has
+/// the scan join it to its song.
+class PeerFetch {
+  PeerFetch({
+    required this.cat,
+    required this.peers,
+    required this.destFor,
+    required this.landed,
+    this.onChange,
+    this.log,
+  });
+
+  final Catalogue cat;
+  final Peers peers;
+  final String Function(Map<String, Object?> song) destFor;
+  final void Function(String path, String songUid) landed;
+  final void Function()? onChange;
+  final void Function(String)? log;
+
+  final _queue = <String>[];
+  String? _current;
+  int done = 0;
+
+  /// The latest that could not be fetched: `{title, error}`.
+  final failed = <Map<String, Object?>>[];
+  bool _running = false;
+
+  /// The other computers that hold a file of song [songUid], those reached
+  /// on their last round first.
+  List<Peer> holders(String songUid) {
+    final uids = {
+      for (final r in cat.db.select(
+        'SELECT DISTINCT COALESCE(l.device, l.uid) AS d FROM files f '
+        'JOIN locations l ON l.id = f.location_id '
+        'JOIN songs s ON s.id = f.song_id '
+        "WHERE s.uid = ? AND l.kind != 'phone' AND l.root IS NULL",
+        [songUid],
+      ))
+        r['d'] as String,
+    };
+    final out = [
+      for (final p in peers.all)
+        if (uids.contains(p.uid)) p,
+    ];
+    out.sort(
+      (a, b) => (a.lastError == null ? 0 : 1) - (b.lastError == null ? 0 : 1),
+    );
+    return out;
+  }
+
+  /// Whether this computer has a file of song [songUid] in its own
+  /// folders and drives.
+  bool hasHere(String songUid) => cat.db.select(
+    'SELECT 1 FROM files f JOIN locations l ON l.id = f.location_id '
+    'JOIN songs s ON s.id = f.song_id '
+    "WHERE s.uid = ? AND l.kind != 'phone' AND l.root IS NOT NULL LIMIT 1",
+    [songUid],
+  ).isNotEmpty;
+
+  /// Queues [songUids]; returns how many were added (those another
+  /// computer holds, not here yet, not queued already).
+  int add(Iterable<String> songUids) {
+    var n = 0;
+    for (final u in songUids) {
+      if (u == _current || _queue.contains(u)) continue;
+      if (hasHere(u) || holders(u).isEmpty) continue;
+      _queue.add(u);
+      n++;
+    }
+    if (n > 0) {
+      onChange?.call();
+      unawaited(_run());
+    }
+    return n;
+  }
+
+  void cancel() {
+    _queue.clear();
+    onChange?.call();
+  }
+
+  Map<String, Object?> toPage() => {
+    'left': _queue.length + (_current == null ? 0 : 1),
+    'current': _current == null ? null : _title(_current!),
+    'done': done,
+    'failed': failed,
+  };
+
+  String _title(String uid) {
+    final r = cat.db.select('SELECT title, artist FROM songs WHERE uid = ?', [
+      uid,
+    ]);
+    if (r.isEmpty) return 'A song';
+    final t = r.first['title'] as String?, a = r.first['artist'] as String?;
+    return [t ?? 'Untitled', if (a != null && a.isNotEmpty) a].join(' · ');
+  }
+
+  /// Runs the queue to its end; a finished one waits for [add].
+  Future<void> _run() async {
+    if (_running) return;
+    _running = true;
+    try {
+      while (_queue.isNotEmpty) {
+        final uid = _current = _queue.removeAt(0);
+        onChange?.call();
+        await _one(uid);
+        _current = null;
+      }
+    } finally {
+      _running = false;
+      _current = null;
+      onChange?.call();
+    }
+  }
+
+  Future<void> _one(String uid) async {
+    final id = cat.songIdByUid(uid);
+    final song = id == null ? null : cat.song(id);
+    if (song == null || hasHere(uid)) return;
+    Object? last;
+    for (final p in holders(uid)) {
+      try {
+        final f = await peers.fetchSong(p, uid, destFor(song));
+        landed(f.path, uid);
+        done++;
+        log?.call('Got ${_title(uid)} from ${p.name}');
+        return;
+      } catch (e) {
+        last = e;
+      }
+    }
+    failed.insert(0, {
+      'title': _title(uid),
+      'error': last is PeerError
+          ? last.message
+          : last == null
+          ? 'No computer holds it now'
+          : '$last',
+    });
+    if (failed.length > 20) failed.removeRange(20, failed.length);
+  }
+}

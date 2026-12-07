@@ -4,7 +4,7 @@ import {coverArt} from '/js/covers.js';
 import {app} from '/js/state.js';
 import {
   $, get, el, icon, compact, agoMs, dur, mmss, day, nTracks, fill, empty, btn, go,
-  openPicker, openMenu, more, popper, getMenuOpen, toast, post,
+  openPicker, openMenu, more, popper, getMenuOpen, toast, post, notice,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
@@ -105,7 +105,8 @@ export function renderLibrary(s) {
   pill($('libWhere'), wh && wh.label, 'Anywhere');
   sortPill();
   const cat = s.catalogue || {};
-  const key = [LB.view, LB.q, LB.sort, LB.desc, LB.artist, LB.album, LB.genre, LB.where, L.seq, L.rev, L.at, L.plays, cat.rev, s.live && s.live.up].join('|');
+  drawFetch(s);
+  const key = [(s.fetch || {}).done, (s.household || {}).busy, LB.view, LB.q, LB.sort, LB.desc, LB.artist, LB.album, LB.genre, LB.where, L.seq, L.rev, L.at, L.plays, cat.rev, s.live && s.live.up].join('|');
   if (key !== LB.key) { LB.key = key; libLoad(false); }
   else paintNowRow();
   drawSelbar();
@@ -217,7 +218,7 @@ function drawLib() {
 function whereCell(t, br) {
   const w = t.w || (t.f ? [{k: 'phone', n: '', f: t.f, on: true}] : []);
   const say = c => [c.n, c.f].filter(Boolean).join(' · ') || '?';
-  const tip = w.map(c => say(c) + (c.on ? '' : c.k === 'phone' ? ' (not connected)' : ' (not here now)') + (c.stale ? ', tags waiting to be written' : '')).join('\n')
+  const tip = w.map(c => say(c) + (c.k === 'computer' ? ', on another computer' : '') + (c.on ? '' : c.k === 'phone' ? ' (not connected)' : c.k === 'computer' ? ' (not reachable now)' : ' (not here now)') + (c.stale ? ', tags waiting to be written' : '')).join('\n')
     + (br ? '\n' + br : '') + ([t.g, t.y].filter(Boolean).length ? '\n' + [t.g, t.y].filter(Boolean).join(' · ') : '');
   const shown = w.slice(0, 2);
   return el('td', {class: 'wh', title: tip},
@@ -323,7 +324,31 @@ function drawSelbar() {
 
 /// Whether this Mac holds a file of the song in [row] (a copy in one of its
 /// folders or drives, not only the phone's).
-const macHas = row => (row.w || []).some(c => c.k !== 'phone') || String(row.p || '').startsWith('song:');
+const macHas = row => (row.w || []).some(c => c.k !== 'phone' && c.k !== 'computer');
+/// Whether another computer in the household holds a file of it (5.0 D.2).
+const awayHas = row => (row.w || []).some(c => c.k === 'computer');
+const awayNames = rows => [...new Set(rows.flatMap(r => (r.w || []).filter(c => c.k === 'computer').map(c => c.n)))];
+
+/// Gets songs here from the other computers that hold them (5.0 D.2).
+async function getHere(paths, label) {
+  const r = await post('/api/library/get_here', {paths});
+  if (!r._ok) return;
+  if (!r.queued) { toast('Nothing to get: ' + (r.asked === 1 ? 'it is here already, or no computer holds it' : 'they are here already, or no computer holds them'), {tone: 'bad'}); return; }
+  toast('Getting ' + (label || nTracks(r.queued)) + ' from ' + (r.queued === 1 ? 'another computer' : 'the other computers'));
+}
+
+/// The line under the filters while songs come from other computers.
+function drawFetch(s) {
+  const f = s.fetch || {};
+  const failed = (f.failed || [])[0];
+  fill('libFetch', f.left ? notice('acc', 'down', 'Getting ' + nTracks(f.left) + ' from the other computers' + (f.current ? ': ' + f.current : '') + '…',
+      btn('Stop', () => post('/api/library/get_here/cancel'), 'ghost small'))
+    : null);
+  if (failed && failed !== LB.lastFailed) {
+    if (LB.lastFailed !== undefined) toast('Could not get ' + failed.title + ': ' + failed.error, {tone: 'bad'});
+    LB.lastFailed = failed;
+  } else if (!failed && LB.lastFailed === undefined) LB.lastFailed = null;
+}
 
 /// The paths among [paths] whose song this Mac has no file of: what a
 /// download would add.
@@ -487,8 +512,11 @@ function rowMenu(b, i) {
   const paths = many ? selPaths() : [t.p], what = many ? nTracks(paths.length) : '“' + (t.t || 'It') + '”';
   // Songs only this Mac holds: what needs the phone's file is off.
   const onPhone = many ? paths.filter(p => !p.startsWith('song:')) : t.mac ? [] : paths;
-  const off = onPhone.length ? null : 'Only on this computer';
+  const off = onPhone.length ? null : 'Not on the phone';
   const needHere = missingHere(onPhone);
+  const rowsOf = ps => ps.map(p => LB.rows.find(x => x.p === p)).filter(Boolean);
+  const away = rowsOf(paths).filter(r => !macHas(r) && awayHas(r));
+  const names = awayNames(away);
   return [
     many ? {label: 'Play the selection', icon: 'play', disabled: !app.canDo('play_paths'), run: () => app.playPaths(paths, 0, what)} : app.playFromItem(null, i),
     ...app.queueItems(paths, null),
@@ -497,6 +525,7 @@ function rowMenu(b, i) {
     {label: 'New playlist from ' + (many ? 'these' : 'this') + '…', icon: 'plus', disabled: !!off, title: off, run: () => app.newPlaylistPop(b, onPhone)},
     {label: many ? 'Edit tags for ' + nTracks(onPhone.length) + '…' : 'Edit tags…', icon: 'file', disabled: !!off || !rpcCan(app.S, 'meta.apply'), title: off, run: () => app.openTrackTagEditor(onPhone)},
     !many && t.al && !t.mac ? {label: 'Change album artwork…', icon: 'disc', disabled: !rpcCan(app.S, 'meta.apply'), run: () => changeAlbumArtwork(t.al, '', t.p)} : null,
+    away.length ? {label: (many ? 'Get ' + nTracks(away.length) + ' here' : 'Get it here') + (names.length === 1 ? ' from ' + names[0] : ''), icon: 'down', title: 'Copy it from another computer in the household; this one does not have a file of it', run: () => getHere(away.map(r => r.p), many ? null : what)} : null,
     needHere.length ? {label: many ? 'Download ' + nTracks(needHere.length) + ' to this computer' : 'Download to this computer', icon: 'down', disabled: !rpcCan(app.S, 'library.send_to_mac'), title: 'Copy it from the phone; this computer does not have a file of it', run: () => pullToMac(needHere, what)} : null,
     !many && t.al && !t.mac ? {label: 'Download the album “' + t.al + '” to this computer', icon: 'folder', disabled: !rpcCan(app.S, 'library.send_to_mac'), run: () => pullAlbumToMac(t.al, t.a)} : null,
     many ? null : {label: 'Redownload in Search…', icon: 'search', disabled: !rpcCan(app.S, 'search.online'), run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '), 'qobuz')},

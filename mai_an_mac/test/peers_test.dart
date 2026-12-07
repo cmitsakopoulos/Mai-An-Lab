@@ -152,6 +152,104 @@ void main() {
     expect(p.lastError, 'Not paired any more: pair again');
   });
 
+  test('a song only another computer holds is got here, checked', () async {
+    final mac = await computer('mac');
+    final box = await computer('box');
+    // A real file in a folder of box.
+    final music = Directory('${tmp.path}/box-music')..createSync();
+    File('${music.path}/Joga.flac').writeAsStringSync('the bytes of Jóga');
+    final cat = box.home.catalogue;
+    final loc = cat.ensureLocation(
+      uid: 'box-music',
+      kind: 'folder',
+      name: 'Music',
+      root: music.path,
+    );
+    cat.addFile(
+      loc,
+      'Joga.flac',
+      tags: {'title': 'Jóga', 'artist': 'Björk', 'album': 'Homogenic'},
+      facts: const FileFacts(codec: 'flac', duration: 200, size: 18),
+    );
+    expect(await box.hasher.tick(), isTrue);
+    final p = await mac.peers.add('127.0.0.1:${box.port}', box.pin);
+    while (p.running || p.lastSync == null) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    final id =
+        mac.home.catalogue.db
+                .select("SELECT id FROM songs WHERE title = 'Jóga'")
+                .single['id']
+            as int;
+    final uid = mac.home.catalogue.song(id)!['uid'] as String;
+
+    // The Library says where it is: on box, reachable.
+    expect(
+      mac.where.column('song:$id').single,
+      allOf(
+        containsPair('k', 'computer'),
+        containsPair('n', 'box'),
+        containsPair('on', true),
+      ),
+    );
+    expect(mac.fetches.holders(uid).single.uid, p.uid);
+
+    // Only a paired device may read it.
+    final anon = await HttpClient()
+        .getUrl(
+          Uri.parse('http://127.0.0.1:${box.port}/api/v1/song/file?uid=$uid'),
+        )
+        .then((r) {
+          r.headers.set('x-link-protocol', '$linkProtocol');
+          return r.close();
+        });
+    expect(anon.statusCode, 401);
+    await anon.drain<void>();
+
+    final f = await mac.peers.fetchSong(p, uid, '${tmp.path}/got');
+    expect(f.readAsStringSync(), 'the bytes of Jóga');
+    expect(f.path, endsWith('/Joga.flac'));
+    // A second lands beside it, never over it.
+    final g = await mac.peers.fetchSong(p, uid, '${tmp.path}/got');
+    expect(g.path, endsWith('/Joga (2).flac'));
+
+    // Bytes that are not what box said are refused, and nothing stays.
+    cat.setFileHash(
+      cat.db.select('SELECT id FROM files').single['id'] as int,
+      '00' * 32,
+    );
+    await expectLater(
+      mac.peers.fetchSong(p, uid, '${tmp.path}/bad'),
+      throwsA(isA<PeerError>()),
+    );
+    expect(Directory('${tmp.path}/bad').listSync(), isEmpty);
+
+    // A song nobody has: 404, said plainly.
+    await expectLater(
+      mac.peers.fetchSong(p, 'no-such-song', '${tmp.path}/bad'),
+      throwsA(
+        isA<PeerError>().having((e) => e.message, 'm', contains('no file')),
+      ),
+    );
+
+    // The queue: lands in the receive folder, under artist and album.
+    cat.setFileHash(
+      cat.db.select('SELECT id FROM files').single['id'] as int,
+      null,
+    );
+    expect(mac.fetches.add([uid]), 1);
+    expect(mac.fetches.add([uid]), 0, reason: 'queued already');
+    while (mac.fetches.toPage()['left'] != 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(mac.fetches.done, 1);
+    expect(mac.fetches.failed, isEmpty);
+    expect(
+      File('${tmp.path}/mac-in/Björk/Homogenic/Joga.flac').existsSync(),
+      isTrue,
+    );
+  });
+
   test('a computer key cannot add itself as a peer of another', () async {
     final mac = await computer('mac');
     final box = await computer('box');

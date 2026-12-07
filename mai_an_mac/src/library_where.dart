@@ -9,8 +9,12 @@ import 'playback.dart';
 /// column, its filters and its quality sort. Rebuilt from `catalogue.db`
 /// whenever it changed (this connection's writes or a scan's).
 class LibraryWhere {
-  LibraryWhere(this._cat, {this.phoneLive});
+  LibraryWhere(this._cat, {this.phoneLive, this.peers});
   final Catalogue _cat;
+
+  /// The other computers in the household by catalogue id: the name they
+  /// go by here, and whether they answered their last round (5.0 D.2).
+  final Map<String, ({String name, bool on})> Function()? peers;
 
   /// Whether the phone is connected now (its copies show greyed when not).
   final bool Function()? phoneLive;
@@ -36,7 +40,9 @@ class LibraryWhere {
             ? live
             : l['root'] != null && Directory(l['root'] as String).existsSync(),
     };
+    final peers = this.peers?.call() ?? const {};
     final key =
+        '${[for (final e in peers.entries) '${e.key}=${e.value.name}:${e.value.on}'].join(',')}-'
         '${db.select('SELECT total_changes() AS n').first['n']}-'
         '${db.select('PRAGMA data_version').first.values.first}-'
         '${online.entries.where((e) => e.value).map((e) => e.key).join(',')}';
@@ -49,22 +55,30 @@ class LibraryWhere {
     _macOnly.clear();
     for (final r in db.select(
       'SELECT f.song_id, f.path, f.codec, f.bit_depth, f.bitrate, '
-      'f.sample_rate, f.added, f.duration, l.id AS lid, l.kind, l.name, l.root, '
+      'f.sample_rate, f.added, f.duration, l.device, l.id AS lid, l.kind, l.name, l.root, '
+      'd.name AS dname, '
       // Only where tags are written: elsewhere nothing is waiting.
       '(l.write_tags = 1 AND ${Catalogue.staleWhere}) AS stale '
       'FROM files f JOIN locations l ON l.id = f.location_id '
-      'JOIN songs s ON s.id = f.song_id',
+      'JOIN songs s ON s.id = f.song_id '
+      'LEFT JOIN devices d ON d.uid = l.device',
     )) {
-      final kind = r['kind'] as String;
+      // Another computer's folder (5.0 D.2): mirrored here with no root.
+      final away = r['kind'] != 'phone' && r['root'] == null;
+      final kind = away ? 'computer' : r['kind'] as String;
       final sid = r['song_id'] as int;
       if (kind == 'phone') {
         _songOfPath[r['path'] as String] = sid;
         _phonePathOf[sid] ??= r['path'] as String;
       }
-      final on = online[r['lid']] ?? false;
+      final on = away
+          ? peers[r['device']]?.on ?? false
+          : online[r['lid']] ?? false;
       (_copies[sid] ??= []).add({
         'k': kind,
-        'n': r['name'],
+        'n': away
+            ? peers[r['device']]?.name ?? r['dname'] ?? 'Another computer'
+            : r['name'],
         'f': r['codec'],
         'codec': r['codec'],
         'bit_depth': r['bit_depth'],

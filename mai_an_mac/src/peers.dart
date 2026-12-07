@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:mai_an_core/catalogue.dart';
 
 import 'device_keys.dart';
 import 'home.dart';
+import 'shared.dart' show cleanFilename;
 
 /// Another computer in the household (5.0 C.2): its catalogue id, name,
 /// where it was last reached, and the key it gave this one.
@@ -331,6 +333,99 @@ class Peers {
     return json;
   }
 
+  // ── files (5.0 D.2) ──
+
+  /// Fetches [p]'s best copy of song [songUid] into folder [dir], under the
+  /// name it gives (made unique here), checking the bytes against the hash
+  /// it sends. Returns the file; throws [PeerError] when it has none, can't
+  /// be reached, or the bytes are not what it said.
+  Future<File> fetchSong(Peer p, String songUid, String dir) async {
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    File? part;
+    try {
+      final req = await c
+          .getUrl(
+            Uri(
+              scheme: 'http',
+              host: p.host,
+              port: p.port,
+              path: '/api/v1/song/file',
+              queryParameters: {'uid': songUid},
+            ),
+          )
+          .timeout(const Duration(seconds: 8));
+      req.headers
+        ..set('x-link-protocol', '$linkProtocol')
+        ..set('x-device-name', Uri.encodeComponent(myName()))
+        ..set('x-device-kind', 'computer')
+        ..set('authorization', 'Bearer ${p.key}');
+      final resp = await req.close().timeout(const Duration(seconds: 30));
+      if (resp.statusCode == 401) {
+        await resp.drain<void>();
+        throw const PeerError('Not paired any more: pair again');
+      }
+      if (resp.statusCode == 404) {
+        await resp.drain<void>();
+        throw PeerError('${p.name} has no file of it now');
+      }
+      if (resp.statusCode != 200) {
+        await resp.drain<void>();
+        throw PeerError('${p.name} answered HTTP ${resp.statusCode}');
+      }
+      final want = resp.headers.value('x-sha256')?.toLowerCase();
+      var name = cleanFilename(
+        Uri.decodeComponent(resp.headers.value('x-file-name') ?? ''),
+      );
+      if (!isPlainName(name)) name = '$songUid.audio';
+      Directory(dir).createSync(recursive: true);
+      part = File(
+        '$dir/.maian_fetch_${DateTime.now().microsecondsSinceEpoch}.part',
+      );
+      final sink = part.openWrite();
+      final digest = _DigestSink();
+      final hasher = sha256.startChunkedConversion(digest);
+      var n = 0;
+      try {
+        await for (final chunk in resp.timeout(const Duration(minutes: 1))) {
+          hasher.add(chunk);
+          sink.add(chunk);
+          n += chunk.length;
+        }
+      } finally {
+        await sink.close();
+      }
+      hasher.close();
+      final got = digest.value.toString();
+      if (resp.contentLength >= 0 && n != resp.contentLength) {
+        throw PeerError('The copy from ${p.name} was cut short');
+      }
+      if (want != null && want.isNotEmpty && want != got) {
+        throw PeerError('The copy from ${p.name} was not what it said');
+      }
+      final dot = name.lastIndexOf('.');
+      final stem = dot > 0 ? name.substring(0, dot) : name;
+      final ext = dot > 0 ? name.substring(dot) : '';
+      var dest = '$dir/$name';
+      for (var i = 2; File(dest).existsSync(); i++) {
+        dest = '$dir/$stem ($i)$ext';
+      }
+      renameFileRetrying(part, dest);
+      part = null;
+      return File(dest);
+    } on SocketException {
+      throw PeerError('${p.name} is not reachable at ${p.host}:${p.port}');
+    } on TimeoutException {
+      throw PeerError('No answer from ${p.name}');
+    } finally {
+      c.close(force: true);
+      if (part != null && part.existsSync()) {
+        try {
+          part.deleteSync();
+        } catch (_) {}
+      }
+    }
+  }
+
   Future<(int, Map<String, Object?>)> _post(
     String host,
     int port,
@@ -392,6 +487,14 @@ class Peers {
       c.close(force: true);
     }
   }
+}
+
+class _DigestSink implements Sink<Digest> {
+  late Digest value;
+  @override
+  void add(Digest d) => value = d;
+  @override
+  void close() {}
 }
 
 /// `host`, `host:port` or `[v6]:port` → (host, port); 8945 by default.

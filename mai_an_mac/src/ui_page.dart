@@ -196,7 +196,7 @@ const uiHtml = r'''<!doctype html>
     <div class="page-head"><div><h1>Library</h1><p id="libSub">Your songs, on the phone and on this computer.</p></div>
       <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="metadata">Metadata</button><button data-v="review">To review<span class="count" id="tabReview"></span></button></div></div></div>
     <div id="libEmpty"></div>
-    <div id="libMain">
+    <div id="libMain"><div id="libFetch"></div>
       <div class="lib-bar toolbar">
         <input type="search" id="libQ" placeholder="Search title, artist, album or file">
         <button class="pill" id="libArtist" aria-haspopup="listbox"></button>

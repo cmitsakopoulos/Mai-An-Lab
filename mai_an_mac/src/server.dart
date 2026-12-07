@@ -26,6 +26,7 @@ import 'health.dart';
 import 'device_keys.dart';
 import 'home.dart';
 import 'page_access.dart';
+import 'peer_fetch.dart';
 import 'peers.dart';
 import 'self_update.dart';
 import 'library_link.dart';
@@ -570,6 +571,31 @@ class CompanionServer {
   /// The Mac's own folders and drives in the 4.0 catalogue (step 2.6).
   late final MacLocations locations = MacLocations(home, onChange: _changed);
 
+  /// 5.0 D.2: songs being fetched from the other computers.
+  late final PeerFetch fetches = PeerFetch(
+    cat: home.catalogue,
+    peers: peers,
+    destFor: _fetchDir,
+    landed: (path, uid) => locations.fileLanded(path, songUid: uid),
+    onChange: _changed,
+    log: _note,
+  );
+
+  /// Where a song fetched from another computer lands: the receive folder,
+  /// in its artist's and album's folders, as a song from the phone does.
+  String _fetchDir(Map<String, Object?> song) {
+    final root = receiveDir;
+    Directory(root).createSync(recursive: true);
+    locations.ensureFolder(root);
+    final artist = _safeName(
+      '${_nonEmpty(song['album_artist']) ?? _nonEmpty(song['artist']) ?? ''}',
+    );
+    final album = _safeName('${song['album'] ?? ''}');
+    return artist.isNotEmpty && album.isNotEmpty && artist != 'Unknown'
+        ? '$root/$artist/$album'
+        : root;
+  }
+
   /// 5.0 D.1: hashes this computer's own files in the background.
   late final FileHasher hasher = FileHasher(
     home.catalogue,
@@ -587,6 +613,10 @@ class CompanionServer {
   late final LibraryWhere where = LibraryWhere(
     home.catalogue,
     phoneLive: () => live.up,
+    peers: () => {
+      for (final p in peers.all)
+        p.uid: (name: p.name, on: p.lastSync != null && p.lastError == null),
+    },
   );
 
   /// Backup in one step (4.1, step 3.2).
@@ -1054,6 +1084,46 @@ class CompanionServer {
     return k.isEmpty ? null : keys.check(k);
   }
 
+  /// This computer's best copy of a song, as it is on disk, for another
+  /// computer getting it (5.0 D.2): `x-sha256` says the bytes when they are
+  /// hashed, `x-file-name` its name.
+  Future<void> _songFile(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final uid = req.uri.queryParameters['uid'] ?? '';
+    final id = home.catalogue.songIdByUid(uid);
+    final best = id == null ? null : playback.copies(id).firstOrNull;
+    final path = best == null
+        ? null
+        : safePathAt(best['root']! as String, best['path']! as String);
+    if (path == null) {
+      return _json(req, {'error': 'No file of that song here'}, 404);
+    }
+    final f = File(path);
+    final int size;
+    try {
+      size = f.lengthSync();
+    } on FileSystemException {
+      return _json(req, {'error': 'No file of that song here'}, 404);
+    }
+    final r = req.response
+      ..statusCode = 200
+      ..headers.contentType = _audioType(path)
+      ..headers.contentLength = size
+      ..headers.set('x-file-name', Uri.encodeComponent(_baseName(path)));
+    final sha = best!['sha256'];
+    // The hash is of the file as the last scan saw it: only said when the
+    // size still agrees (the fetching side checks the bytes all the same).
+    if (sha is String && best['size'] == size) {
+      r.headers.set('x-sha256', sha);
+    }
+    try {
+      await r.addStream(f.openRead());
+    } catch (_) {
+      // The other side went away.
+    }
+    await r.close();
+  }
+
   /// The household as this computer sees it, for a paired phone's Network
   /// screen (5.0 C2.3): itself, the other computers, and the phones.
   Future<void> _network(HttpRequest req) async {
@@ -1264,6 +1334,8 @@ class CompanionServer {
           return await _sync(req, 'accept');
         case 'GET /api/v1/network':
           return await _network(req);
+        case 'GET /api/v1/song/file':
+          return await _songFile(req);
         case 'POST /api/v1/peer/add':
           return await _peerAdd(req);
         case 'POST /api/v1/page/code':
@@ -2818,6 +2890,8 @@ class CompanionServer {
               {'id': d['id'], 'name': d['name'], 'seen': d['seen']},
         ],
       },
+      // Songs being fetched from the other computers (5.0 D.2).
+      'fetch': fetches.toPage(),
       'backup': {'rev': this.backups.rev, 'running': this.backups.running},
       'services': {
         'phone': phoneOn,

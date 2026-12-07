@@ -828,6 +828,20 @@ class UiServer {
         } on FormatException catch (e) {
           return _bad(req, e.message);
         }
+      // Get songs here from the other computers (5.0 D.2).
+      case '/api/library/get_here':
+        final b = await _body(req);
+        final uids = <String>[
+          for (final p in (b['paths'] as List? ?? const []))
+            if (server.where.songIdOfRow('$p') case final int id)
+              if (server.home.catalogue.song(id)?['uid'] case final String u) u,
+        ];
+        if (uids.isEmpty) return _bad(req, 'Pick at least one song');
+        final n = server.fetches.add(uids);
+        return _ok(req, {'queued': n, 'asked': uids.length});
+      case '/api/library/get_here/cancel':
+        server.fetches.cancel();
+        return _ok(req);
       case '/api/library/remove_here':
       case '/api/library/delete_songs':
         // Remove from this Mac (the files go, the songs stay) and Delete
