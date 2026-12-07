@@ -101,6 +101,24 @@ One page, a few plain choices, each with an ⓘ:
 Order: A, B, B2, C, C2, D, D2, E, F. G last or never. F's L1 can come early,
 since C2 shows its numbers.
 
+## Stage A breakdown
+
+Groundwork on the Mac with no visible change, so `maian` can run on Linux
+in stage B. The inventory is CROSS_PLATFORM_PLAN's "What is tied to macOS
+today" and Phase 0, without the Windows parts (reserved file names, trailing
+dots, `\r\n`, the firewall). Its line numbers were stale; the places were
+found again at `9f930f5`.
+
+| # | Step | Status | Commit | What was done |
+|---|---|---|---|---|
+| A1 | **An OS layer** (`src/os/`): data folder, start at login, stay awake, default route and interfaces, drive identity, open/reveal, notification, computer name, disk space. Every `Platform.is…` check of the Companion moves there. | | | |
+| A2 | **ffmpeg for covers** instead of `sips` | | | |
+| A3 | **`package:path`** for joins, and an audit of every containment check (received files stay inside their folder), with tests for `..`, absolute paths and mixed separators | | | |
+| A4 | **Retries** on rename and delete | | | |
+| A5 | **A folder browser in the page** instead of the native pickers | | | |
+| A6 | **"Mac" → "computer"** in the UI, on the Companion and the phone; the phone learns the computer's OS | | | |
+| A7 | **CI**: `mai_an_core` and `mai_an_mac` tests on Linux and macOS | | | |
+
 ## Open questions
 
 - **Q1. Test machines.** The Linux server (what hardware?), plus a Linux VM or
