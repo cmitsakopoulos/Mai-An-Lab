@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../data/library_repository.dart' show kFeaturesVersion;
 import '../sync/app_update.dart';
@@ -120,6 +121,35 @@ class SyncHubGroupState extends State<SyncHubGroup> {
 
   void _snack(String text, {SyncIcon? icon, bool red = false}) =>
       m.host.snack(text, icon: icon, red: red);
+
+  bool _openingPage = false;
+
+  /// The computer's control page in the browser (5.0 B2.3), signed in with
+  /// a one-time code the computer gives a paired phone.
+  Future<void> _openPage() async {
+    final c = m.client;
+    if (c == null || !m.isConnected) return;
+    setState(() => _openingPage = true);
+    try {
+      final uri = await c.pageLink();
+      if (!mounted) return;
+      if (uri == null) {
+        _snack(
+          "The computer's page is closed to other devices. Open it in "
+          'Settings → Other devices on the computer',
+          red: true,
+        );
+        return;
+      }
+      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        _snack('No browser to open it in', red: true);
+      }
+    } catch (e) {
+      if (mounted) _snack('$e', red: true);
+    } finally {
+      if (mounted) setState(() => _openingPage = false);
+    }
+  }
 
   Future<void> _reportProblem(ProblemReporter reporter) async {
     final text = await showDialog<String>(
@@ -484,6 +514,15 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                 "Pair with the code on your computer's page, from anywhere",
             titleColor: accent,
             onTap: _finding ? null : () => _scanQr(lib),
+          ),
+        if (linked)
+          SettingsTile(
+            leading: const SettingsIcon(Icons.open_in_browser_rounded),
+            title: "Open the computer's page",
+            subtitle: 'In this phone\'s browser, signed in',
+            titleColor: accent,
+            trailing: _openingPage ? spinner : null,
+            onTap: _openingPage ? null : _openPage,
           ),
         if (linked)
           SettingsTile.action(

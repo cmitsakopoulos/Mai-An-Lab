@@ -609,4 +609,44 @@ void main() {
       );
     },
   );
+
+  test(
+    "the computer's page: closed, then a sign-in link that works once",
+    skip: skip,
+    () async {
+      final c = CompanionClient(
+        '127.0.0.1',
+        port: mac.port,
+        deviceName: 'Pixel 8',
+      );
+      c.authToken = await c.pair('4821');
+      expect(await c.pageLink(), isNull, reason: 'closed off a server');
+      final http = HttpClient();
+      addTearDown(() => http.close(force: true));
+      final on = await http.postUrl(
+        Uri.parse('http://127.0.0.1:${mac.uiPort}/api/page/remote'),
+      );
+      on.headers
+        ..set('x-maian', '1')
+        ..contentType = ContentType.json;
+      on.write(jsonEncode({'on': true}));
+      expect((await on.close()).statusCode, 200);
+
+      final uri = (await c.pageLink())!;
+      expect(
+        uri.toString(),
+        startsWith('http://127.0.0.1:${mac.port}/signin?code='),
+      );
+      Future<int> open() async {
+        final r = await http.getUrl(uri);
+        r.followRedirects = false;
+        final resp = await r.close();
+        await resp.drain<void>();
+        return resp.statusCode;
+      }
+
+      expect(await open(), 303);
+      expect(await open(), 401, reason: 'used');
+    },
+  );
 }

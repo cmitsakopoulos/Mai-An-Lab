@@ -558,6 +558,33 @@ class CompanionClient {
     }
   }
 
+  /// A link that signs this phone's browser in to the computer's page
+  /// (5.0 B2.3): its code works once, for five minutes. Addressed the way
+  /// this phone reaches the computer, so it also works over the remote
+  /// link while the app keeps it up. Null when the computer keeps its page
+  /// closed to other devices; a computer from before 5.0 answers 404.
+  Future<Uri?> pageLink() async {
+    final r = await _request(
+      'POST',
+      '/api/v1/page/code',
+      total: const Duration(seconds: 6),
+      json: const {},
+    );
+    if (r.status == 404) {
+      throw const CompanionHttpError(
+        'Update the Mai An Companion on the computer first',
+        status: 404,
+      );
+    }
+    _check(r, "The computer's page");
+    final j = r.json();
+    final code = j['code'];
+    if (j['on'] != true || code is! String) return null;
+    return Uri.parse(
+      '$baseUrl/signin',
+    ).replace(queryParameters: {'code': code});
+  }
+
   /// A problem report (the user's, or a caught error) for the Mac's page.
   Future<void> postReport(Map<String, Object?> report) async {
     final r = await _request(
