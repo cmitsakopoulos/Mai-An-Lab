@@ -116,6 +116,9 @@ class ClientInfo {
 
   /// The phone's link protocol (X-Link-Protocol; 1 when it doesn't say).
   int link = 1;
+
+  /// How long its last heartbeat took, as it timed it (X-Link-Rtt, ms).
+  int? rtt;
 }
 
 /// What the current (or last) offload from a phone looks like from here.
@@ -775,6 +778,21 @@ class CompanionServer {
     };
   }
 
+  /// Songs in the catalogue, counted at most once a minute.
+  int _songCount() {
+    final now = DateTime.now();
+    if (now.difference(_songsAt) > const Duration(minutes: 1)) {
+      _songsAt = now;
+      _songs =
+          home.catalogue.db.select('SELECT COUNT(*) AS n FROM songs').first['n']
+              as int;
+    }
+    return _songs;
+  }
+
+  DateTime _songsAt = DateTime(0);
+  int _songs = 0;
+
   /// The Devices page's refresh on this Mac's card: read the disk again now.
   void refreshMac() {
     _diskAt = DateTime(0);
@@ -1289,6 +1307,8 @@ class CompanionServer {
       c.ip = ip ?? c.ip;
     }
     if (req != null) c.link = _linkOf(req);
+    final rtt = int.tryParse(req?.headers.value('x-link-rtt') ?? '');
+    if (rtt != null && rtt >= 0) c.rtt = rtt;
     final v = req?.headers.value('x-app-version');
     if (v != null && v.isNotEmpty && v != c.appVersion) {
       final was = c.appVersion;
@@ -1336,7 +1356,12 @@ class CompanionServer {
 
   Future<void> _ping(HttpRequest req) async {
     final ok = _authorized(req);
-    if (ok) {
+    final key = ok ? _keyOf(req) : null;
+    final peer = key?['kind'] == 'computer' ? key!['uid'] as String? : null;
+    if (peer != null) {
+      // Another computer timing its link here (5.0 C2.1): not a phone.
+      peers.seenAt(peer, req.connectionInfo?.remoteAddress.address ?? '');
+    } else if (ok) {
       _seen(_deviceOf(req), _from(req), req);
     }
     final offer = ok ? updates.offer : null;
@@ -1376,6 +1401,9 @@ class CompanionServer {
       // Its catalogue id (5.0 C.4): a phone with several computers tells
       // them apart by it.
       if (ok && home.catalogueOpen) 'uid': home.sync.deviceUid,
+      // For the Network page (5.0 C2): how much music, how much room.
+      if (ok && home.catalogueOpen) 'songs': _songCount(),
+      if (ok) 'free': (await _macInfo())['free'],
       // Link protocol 3: this Mac keeps the library and syncs it with the
       // phone (POST /api/v1/sync/hello, pull, accept).
       if (ok)
@@ -2689,6 +2717,7 @@ class CompanionServer {
             'engine_version': c.engineVersion,
             'link': c.link,
             'link_ok': c.link >= minPhoneLink,
+            'rtt': c.rtt,
           },
       ],
       'update': {

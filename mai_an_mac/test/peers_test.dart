@@ -94,6 +94,11 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     expect(p.lastError, isNull);
+    // Its ping, timed (5.0 C2.1): how much music, how much room.
+    expect(p.rtt, isNotNull);
+    expect(p.songs, 1); // pinged before the round
+    expect(p.free, isNotNull);
+    expect(p.toPage(), isNot(contains('key')));
     expect(titles(mac), ['Hyperballad', 'Jóga']);
     expect(titles(box), ['Hyperballad', 'Jóga']);
 

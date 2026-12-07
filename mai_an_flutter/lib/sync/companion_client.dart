@@ -147,9 +147,14 @@ class CompanionClient {
     }
   }
 
+  /// How long the last heartbeat took (ms): the computer shows it as this
+  /// link's delay (5.0 C2.1).
+  int? rttMs;
+
   Map<String, String> headers() => {
     'X-Device-Name': pyQuote(deviceName),
     'X-Link-Protocol': '$kLinkProtocol',
+    if (rttMs case final r?) 'X-Link-Rtt': '$r',
     ...appHeaders,
     if (authToken case final t? when t.isNotEmpty) 'Authorization': 'Bearer $t',
   };

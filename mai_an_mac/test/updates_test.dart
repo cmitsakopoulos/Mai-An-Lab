@@ -451,6 +451,7 @@ void main() {
             'x-device-name': 'Pixel 8',
             'x-app-version': v,
             'x-app-package': 'lab.maian.test',
+            'x-link-rtt': '42',
           },
         );
         await ping('0.8.0+8');
@@ -459,6 +460,8 @@ void main() {
         expect(srv.updates.phoneStatus?['state'], 'installed');
         final c = ((await srv.snapshot())['clients'] as List).first as Map;
         expect(c['app_version'], '0.9.0+9');
+        // The delay the phone timed (5.0 C2.1).
+        expect(c['rtt'], 42);
       },
     );
 

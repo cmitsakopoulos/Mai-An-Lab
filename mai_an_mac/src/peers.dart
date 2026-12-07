@@ -31,6 +31,11 @@ class Peer {
   int port;
   final String key;
 
+  /// What its last ping said (not saved): the delay, and its music and
+  /// room.
+  int? rtt, songs, free;
+  String? os;
+
   /// How the last round went (not saved).
   DateTime? lastSync;
   String? lastError;
@@ -53,6 +58,10 @@ class Peer {
     'synced': lastSync?.millisecondsSinceEpoch,
     'error': lastError,
     'running': running,
+    'rtt': rtt,
+    'songs': songs,
+    'free': free,
+    'os': os,
     if (last != null) 'in': last!.pulled,
     if (last != null) 'out': last!.pushed,
   };
@@ -250,6 +259,7 @@ class Peers {
     p.running = true;
     onChange?.call();
     try {
+      await _ping(p);
       final e = engine();
       final r = await syncWith(
         EngineStore(e, name: myName(), kind: 'computer'),
@@ -269,6 +279,33 @@ class Peers {
     } finally {
       p.running = false;
       onChange?.call();
+    }
+  }
+
+  /// Times a ping to [p] and keeps what it says (5.0 C2.1).
+  Future<void> _ping(Peer p) async {
+    final t = Stopwatch()..start();
+    final (status, json) = await _send(
+      'GET',
+      p.host,
+      p.port,
+      '/api/v1/ping',
+      p.key,
+      null,
+    );
+    if (status != 200) throw PeerError('HTTP $status');
+    if (json['authorized'] != true) {
+      throw const PeerError('Not paired any more: pair again');
+    }
+    p
+      ..rtt = t.elapsedMilliseconds
+      ..songs = (json['songs'] as num?)?.toInt()
+      ..free = (json['free'] as num?)?.toInt()
+      ..os = json['device'] as String?;
+    final name = json['name'];
+    if (name is String && name.isNotEmpty && name != p.name) {
+      p.name = name;
+      _save();
     }
   }
 
@@ -301,13 +338,26 @@ class Peers {
     String? key,
     Map<String, Object?> body, {
     bool gzipped = false,
+  }) => _send('POST', host, port, path, key, body, gzipped: gzipped);
+
+  Future<(int, Map<String, Object?>)> _send(
+    String method,
+    String host,
+    int port,
+    String path,
+    String? key,
+    Map<String, Object?>? body, {
+    bool gzipped = false,
   }) async {
     final c = HttpClient()
       ..connectionTimeout = const Duration(seconds: 5)
       ..idleTimeout = const Duration(seconds: 5);
     try {
       final req = await c
-          .postUrl(Uri(scheme: 'http', host: host, port: port, path: path))
+          .openUrl(
+            method,
+            Uri(scheme: 'http', host: host, port: port, path: path),
+          )
           .timeout(const Duration(seconds: 8));
       req.headers
         ..set('x-link-protocol', '$linkProtocol')
@@ -315,13 +365,15 @@ class Peers {
         ..set('x-device-kind', 'computer')
         ..contentType = ContentType.json;
       if (key != null) req.headers.set('authorization', 'Bearer $key');
-      List<int> bytes = utf8.encode(jsonEncode(body));
-      if (gzipped) {
-        bytes = gzip.encode(bytes);
-        req.headers.set('content-encoding', 'gzip');
+      if (body != null) {
+        List<int> bytes = utf8.encode(jsonEncode(body));
+        if (gzipped) {
+          bytes = gzip.encode(bytes);
+          req.headers.set('content-encoding', 'gzip');
+        }
+        req.contentLength = bytes.length;
+        req.add(bytes);
       }
-      req.contentLength = bytes.length;
-      req.add(bytes);
       final resp = await req.close().timeout(const Duration(minutes: 2));
       final text = await utf8.decodeStream(resp);
       Map<String, Object?> json;

@@ -1699,8 +1699,10 @@ class CompanionSyncManager extends ChangeNotifier {
     final c = client;
     if (!isConnected || c == null) return;
     final Map<String, Object?> info;
+    final t0 = _clock.elapsed;
     try {
       info = await c.ping(timeout: const Duration(seconds: 3));
+      c.rttMs = (_clock.elapsed - t0).inMilliseconds;
     } catch (e) {
       _misses++;
       if (_misses >= (isLive ? _missesBeforeDropLive : _missesBeforeDrop)) {
