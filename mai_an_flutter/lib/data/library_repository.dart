@@ -302,6 +302,10 @@ class LibraryRepository {
   Future<Map<String, Object?>?> lastCopy(String path, String? sha) =>
       _writeR((db) => lastCopyJob(db, path, sha));
 
+  /// Free up space (5.0 D.5): the phone's files that could go, in order.
+  Future<List<String>> freeUpOrder(Set<String> keep) =>
+      _db.run((db) => freeUpOrderJob(db, keep.toList()));
+
   /// Keep [hashes] (by path) of the phone's files; returns its device id.
   Future<String> keepFileHashes(Map<String, String> hashes) =>
       _writeR((db) => keepFileHashesJob(db, hashes));

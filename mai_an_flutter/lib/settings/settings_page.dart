@@ -168,6 +168,8 @@ class SettingsScreenState extends State<SettingsScreen> {
           manager: m,
           bundles: d.bundles,
           library: d.library,
+          freeUp: d.library,
+          releasePath: (p) => d.player.value?.removePath(p),
         ),
         null => const Center(child: Dim('Companion & Sync is not running.')),
       },

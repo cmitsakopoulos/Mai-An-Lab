@@ -3,6 +3,7 @@
 // matches reviewed.
 import 'dart:io';
 
+import 'package:mai_an_core/catalogue.dart' show Catalogue;
 import 'package:mai_an_core/metadata_objects.dart';
 import 'package:mai_an_core/tinytag.dart';
 import 'package:mai_an_core/tagger.dart';
@@ -422,6 +423,65 @@ void main() {
     expect(r.kept, isEmpty);
     expect(File(path).existsSync(), isFalse);
     expect(songs(), 1, reason: 'the song stays in the library');
+  });
+
+  test('Free up space: longest unplayed first, only what is safe, down to '
+      'the amount', () async {
+    await file('Post/04 Hyperballad.flac');
+    await file('Post/05 Isobel.m4a', title: 'Isobel');
+    await file('Post/06 Possibly Maybe.flac', title: 'Possibly Maybe');
+    await scanned();
+    final cat = home.catalogue;
+    final me = home.sync.deviceUid;
+    int idOf(String t) =>
+        cat.db.select('SELECT id FROM songs WHERE title = ?', [t]).first['id']!
+            as int;
+    final hb = idOf('Hyperballad'), isobel = idOf('Isobel');
+    final maybe = idOf('Possibly Maybe');
+    final box = cat.ensureLocation(
+      uid: 'box-loc',
+      kind: 'folder',
+      name: 'Music',
+      device: 'dev-box',
+    );
+    Future<void> boxHolds(int song, String path, {bool same = true}) async {
+      final sha = same
+          ? await hashFile(File(locs.filesOf(song).single.path))
+          : 'beef';
+      cat.db.execute(
+        'INSERT INTO files (song_id, location_id, path, added, sha256) '
+        'VALUES (?, ?, ?, 0, ?)',
+        [song, box, path, sha],
+      );
+    }
+
+    await boxHolds(hb, '/box/hb.flac');
+    await boxHolds(isobel, '/box/isobel.m4a', same: false);
+    await boxHolds(maybe, '/box/maybe.flac');
+    // Hyperballad was played just now: it goes last.
+    cat.recordPlay(hb, at: Catalogue.now() + 60, event: 'completed');
+
+    final r = await locs.freeUp(1, device: me);
+    expect(r.files, 1, reason: 'one file is enough for one byte');
+    expect(r.kept, 1, reason: 'Isobel is other bytes on the box');
+    expect(r.bytes, greaterThan(0));
+    expect(locs.filesOf(maybe), isEmpty);
+    expect(locs.filesOf(isobel), hasLength(1));
+    expect(locs.filesOf(hb), hasLength(1));
+
+    // Marked to keep here: passed over; nothing else may go.
+    final r2 = await locs.freeUp(
+      1 << 40,
+      device: me,
+      keep: {cat.song(hb)!['uid'] as String},
+    );
+    expect(r2.files, 0);
+    expect(locs.filesOf(hb), hasLength(1));
+
+    final r3 = await locs.freeUp(1 << 40, device: me);
+    expect(r3.files, 1);
+    expect(locs.filesOf(hb), isEmpty);
+    expect(songs(), 3, reason: 'the songs stay in the library');
   });
 
   test('Delete from library takes the song, its file, and tells every '

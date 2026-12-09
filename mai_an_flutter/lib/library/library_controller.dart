@@ -19,6 +19,7 @@ import '../scan/library_scanner.dart';
 import '../stations/station.dart';
 import '../sync/companion_client.dart' show FeatureRow;
 import '../sync/offload_library.dart';
+import 'free_up.dart';
 import 'track_query.dart';
 
 enum LoadState { loading, ready, error }
@@ -46,7 +47,7 @@ enum LibraryScope {
 /// fallback to a "closest match" list. Search runs in memory on every
 /// keystroke, so the Flet 300 ms debounce isn't needed.
 class LibraryController extends ChangeNotifier
-    implements AutoPlayLibrary, OffloadLibrary, AnalysisHost {
+    implements AutoPlayLibrary, OffloadLibrary, AnalysisHost, FreeUpLibrary {
   LibraryController(
     this._open, {
     LibrarySort sort = LibrarySort.date,
@@ -579,6 +580,93 @@ class LibraryController extends ChangeNotifier
             'a file of it that hasn’t been checked yet: try again while '
             '${c.unchecked.length == 1 ? 'it is' : 'they are'} connected.',
     ].join(' ');
+  }
+
+  /// Free up space (5.0 D.5): how much music this phone holds (`here`
+  /// bytes in `files`), and how much of it is of songs another device also
+  /// has (`could` bytes in `couldFiles`), measured on disk. Songs in [keep]
+  /// are passed over. Null when the library can't be changed.
+  @override
+  Future<({int here, int files, int could, int couldFiles})?> freeUpCheck(
+    Set<String> keep,
+  ) async {
+    final repo = _repo;
+    if (repo == null || !repo.writable) return null;
+    final order = await repo.freeUpOrder(keep);
+    final all = [
+      for (final t in allTracks)
+        if (t.onPhone && t.path.isNotEmpty) t.path,
+    ];
+    final (here, could) = await Isolate.run(
+      () => (_bytesOf(all), _bytesOf(order)),
+    );
+    return (
+      here: here,
+      files: all.length,
+      could: could,
+      couldFiles: order.length,
+    );
+  }
+
+  static int _bytesOf(List<String> paths) {
+    var n = 0;
+    for (final p in paths) {
+      try {
+        n += File(p).lengthSync();
+      } on FileSystemException {
+        // Not there: nothing to free.
+      }
+    }
+    return n;
+  }
+
+  /// Free up space (5.0 D.5): this phone's files go, the song played
+  /// longest ago first (songs in [keep] passed over), each only when
+  /// another device holds the very same bytes (the last-copy rule), until
+  /// [bytes] are freed. [release] is told each path before it goes, so the
+  /// player lets go of it. `kept` counts the files passed over; `failed`
+  /// is the first file that couldn't be deleted, and why.
+  @override
+  Future<({int bytes, int files, int kept, String? failed})> freeUp(
+    int bytes, {
+    Set<String> keep = const {},
+    void Function(String path)? release,
+  }) async {
+    final repo = _repo;
+    if (repo == null || !repo.writable) {
+      return (bytes: 0, files: 0, kept: 0, failed: 'The library is read-only.');
+    }
+    var freed = 0, kept = 0;
+    String? failed;
+    final gone = <String>[];
+    for (final path in await repo.freeUpOrder(keep)) {
+      if (freed >= bytes) break;
+      final c = await lastCopy(path);
+      if (c == null || !c.safe) {
+        kept++;
+        continue;
+      }
+      final size = _bytesOf([path]);
+      release?.call(path);
+      final why = await _deleteFile(path);
+      if (why != null) {
+        failed ??= '${path.split('/').last}: $why';
+        continue;
+      }
+      gone.add(path);
+      freed += size;
+    }
+    if (gone.isNotEmpty) {
+      try {
+        await repo.deleteTracksByPaths(gone);
+      } catch (e) {
+        failed ??=
+            'Files deleted but database update failed: '
+            '${e is DbWorkerException ? e.message : e}';
+      }
+      await reload();
+    }
+    return (bytes: freed, files: gone.length, kept: kept, failed: failed);
   }
 
   /// Remove from this device (4.5), after the player has let go of [path]:

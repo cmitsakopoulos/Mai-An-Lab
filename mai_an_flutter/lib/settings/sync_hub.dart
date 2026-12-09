@@ -20,6 +20,7 @@ import '../sync/qr_scan_page.dart';
 import '../sync/reachability.dart';
 import '../sync/state_bundles.dart';
 import '../sync/sync_manager.dart';
+import '../library/free_up.dart';
 import '../library/grey_actions.dart' show sizeLabel;
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../ui/tokens.dart';
@@ -36,6 +37,8 @@ class SyncHubGroup extends StatefulWidget {
     required this.manager,
     this.bundles,
     this.library,
+    this.freeUp,
+    this.releasePath,
   });
   final CompanionSyncManager manager;
 
@@ -44,6 +47,12 @@ class SyncHubGroup extends StatefulWidget {
 
   /// The backup card's bundle; null leaves the card out (tests).
   final StateBundles? bundles;
+
+  /// Free up space (5.0 D.5); null leaves it out.
+  final FreeUpLibrary? freeUp;
+
+  /// Lets the player go of a file before Free up space deletes it.
+  final void Function(String path)? releasePath;
 
   @override
   State<SyncHubGroup> createState() => SyncHubGroupState();
@@ -1016,6 +1025,24 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           'Everything',
           'Every song in the library comes to this phone.',
         ),
+        if (widget.freeUp case final lib?)
+          SettingsTile(
+            leading: const SettingsIcon(Icons.cleaning_services_rounded),
+            title: 'Free up space',
+            subtitle: mode == KeepMode.all
+                ? 'Not while this phone keeps everything: what went would '
+                      'come back.'
+                : 'Removes music another device holds the very same file '
+                      'of, the longest unplayed first.',
+            onTap: mode == KeepMode.all
+                ? null
+                : () => freeUpSpace(
+                    context,
+                    lib,
+                    keep: m.keepHere.keep,
+                    release: widget.releasePath,
+                  ),
+          ),
       ],
     );
   }

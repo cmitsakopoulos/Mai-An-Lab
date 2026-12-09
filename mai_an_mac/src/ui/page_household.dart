@@ -2,8 +2,8 @@
 /// computers this one shares its library with, pairing with one more by
 /// its address and PIN, and every device paired here, each removable.
 const uiHouseholdJs = r'''
-import {$, el, fill, badge, btn, post, get, toast, agoMs} from '/js/core.js';
-import {confirmPrompt} from '/js/components.js';
+import {$, el, fill, badge, btn, post, get, toast, agoMs, size} from '/js/core.js';
+import {confirmPrompt, openSheet} from '/js/components.js';
 
 let rev = null, info = null, loading = false, adding = false, open = false;
 
@@ -129,11 +129,57 @@ function renderLayout(s) {
       (L.kept ? L.kept + ' song' + (L.kept === 1 ? '' : 's') + ' marked' : 'No song is marked yet') + '. Mark songs in the Library: their ⋯ menu, Keep on this computer.') : null,
     L.mode !== 'own' && L.missing ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
       left ? 'Getting them now.' : 'They come when a device that has them is reachable.') : null,
+    el('div', {class: 'opt'},
+      el('div', {}, el('div', {class: 't'}, 'Free up space'), el('div', {class: 'x'}, L.mode === 'all'
+        ? 'Not while this computer keeps everything: what went would come back.'
+        : 'Removes music from this computer that another device holds the very same file of, the longest unplayed first. The songs stay in your library.')),
+      L.mode === 'all' ? null : btn('Free up space…', freeUpSheet, '', 'trash')),
     el('div', {class: 'tiny mute', style: 'padding-top:6px'}, 'Each device chooses for itself. For the same music everywhere, choose Everything on each; for a server that holds it all, choose Everything there and What I mark on the others.'));
 }
 
 async function setMode(k) {
   const r = await post('/api/layout', {mode: k});
   if (r._ok) { layoutKey = null; toast(k === 'own' ? 'Only what you put here stays here' : k === 'picked' ? 'Marked songs come here on their own' : 'Every song comes here'); }
+}
+
+// ── Free up space (5.0 D.5) ──
+
+const AMOUNTS = [1e9, 5e9, 10e9, 25e9, 50e9, 100e9];
+
+async function freeUpSheet() {
+  const c = await post('/api/library/free_up', {check: true});
+  if (!c._ok) return;
+  if (!c.couldFiles) {
+    toast('Nothing can go: no other device holds music this computer has', {tone: 'bad', duration: 5000});
+    return;
+  }
+  const choices = AMOUNTS.filter(a => a < c.could);
+  let pick = choices.length ? choices[Math.min(1, choices.length - 1)] : c.could;
+  const seg = el('div', {class: 'seg', role: 'group', 'aria-label': 'How much to free'});
+  const draw = () => seg.replaceChildren(
+    ...choices.map(a => el('button', {class: pick === a ? 'on' : '', 'aria-pressed': String(pick === a), onclick: () => { pick = a; draw(); }}, size(a))),
+    el('button', {class: pick === c.could ? 'on' : '', 'aria-pressed': String(pick === c.could), onclick: () => { pick = c.could; draw(); }}, 'All that can go'));
+  draw();
+  const sh = openSheet({
+    title: 'Free up space',
+    subtitle: 'Music on this computer: ' + size(c.here) + ' in ' + c.files + ' files',
+    width: '520px',
+    body: [
+      el('div', {class: 'small'}, 'Up to ' + size(c.could) + ' (' + c.couldFiles + ' files) is of songs another device also has. Each file goes only if another device holds the very same one; the rest stay.'),
+      el('div', {style: 'padding:12px 0'}, seg),
+      el('div', {class: 'tiny mute'}, 'The longest unplayed go first. Songs you marked “Keep on this computer” stay. The songs stay in your library, grey here, and can come back from a device that has them.'),
+    ],
+    actions: [
+      btn('Cancel', () => sh.close(), 'ghost'),
+      btn('Free up space', async () => {
+        sh.setActions([btn('Freeing…', null, 'ghost')]);
+        const r = await post('/api/library/free_up', {bytes: pick});
+        sh.close();
+        if (!r._ok) return;
+        const why = r.failed.length ? ' — ' + r.failed[0] : r.kept ? ' — ' + r.kept + ' kept: no other device is known to hold the same file' : '';
+        toast('Freed ' + size(r.bytes) + ' (' + r.files + (r.files === 1 ? ' file' : ' files') + ')' + why, {tone: r.failed.length ? 'bad' : 'ok', duration: why ? 8000 : 3500});
+      }, 'danger', 'trash'),
+    ],
+  });
 }
 ''';

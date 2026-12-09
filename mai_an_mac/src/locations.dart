@@ -341,6 +341,69 @@ class MacLocations {
     return (files: n, failed: failed, kept: kept);
   }
 
+  /// Free up space (5.0 D.5): this computer's files go in [freeUpOrder]
+  /// (the song played longest ago first; songs in [keep] passed over),
+  /// each under the last-copy rule, until [bytes] are freed. [learn] gives
+  /// hashes learnt just now for a batch of songs (the phone's, asked over
+  /// the link). `bytes` is what was freed; `kept` counts the files passed
+  /// over because no other device is known to hold the same bytes.
+  Future<({int bytes, int files, int kept, List<String> failed})> freeUp(
+    int bytes, {
+    required String device,
+    Set<String> keep = const {},
+    Future<Map<int, Map<String, Set<String>>>> Function(Set<int> songs)? learn,
+  }) async {
+    var freed = 0, n = 0, kept = 0;
+    final failed = <String>[];
+    final order = freeUpOrder(_cat, device: device, keep: keep, limit: 100000);
+    for (var i = 0; i < order.length && freed < bytes; i += 50) {
+      final batch = order.sublist(i, (i + 50).clamp(0, order.length));
+      final known = learn == null
+          ? const <int, Map<String, Set<String>>>{}
+          : await learn({for (final f in batch) f.songId});
+      for (final f in batch) {
+        if (freed >= bytes) break;
+        // Kept relative to its folder: where it is on disk now.
+        final path = [
+          for (final h in filesOf(f.songId))
+            if (h.fileId == f.fileId) h.path,
+        ].firstOrNull;
+        if (path == null) continue;
+        final sha = await _hashFor(f.fileId, path);
+        final c = copiesElsewhere(
+          _cat,
+          f.songId,
+          sha,
+          device: device,
+          known: known[f.songId] ?? const {},
+        );
+        if (!c.safe) {
+          kept++;
+          continue;
+        }
+        final size = _sizeOf(path) ?? f.size;
+        final why = _deleteFile(path);
+        if (why != null) {
+          failed.add('${p.basename(path)}: $why');
+          continue;
+        }
+        _cat.removeFile(f.fileId);
+        freed += size;
+        n++;
+      }
+    }
+    if (n > 0) _bump();
+    return (bytes: freed, files: n, kept: kept, failed: failed);
+  }
+
+  static int? _sizeOf(String path) {
+    try {
+      return File(path).lengthSync();
+    } on FileSystemException {
+      return null;
+    }
+  }
+
   /// The hash of this computer's file [fileId] at [path]: the one kept
   /// when the size on disk is still the scanned one, else worked out now
   /// (and kept, so it syncs). Null when the file can't be read.

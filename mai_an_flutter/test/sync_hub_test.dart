@@ -23,6 +23,7 @@ import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/settings/settings_page.dart';
 import 'package:mai_an_lab/settings/settings_kit.dart';
+import 'package:mai_an_lab/library/free_up.dart';
 import 'package:mai_an_lab/settings/sync_hub.dart';
 import 'package:mai_an_lab/sync/app_sync_host.dart';
 import 'package:mai_an_lab/sync/companion_client.dart'
@@ -172,6 +173,7 @@ void main() {
     WidgetTester tester, {
     StateBundles? bundles,
     OffloadLibrary? library,
+    FreeUpLibrary? freeUp,
   }) async {
     tester.view.physicalSize = const Size(390 * 3, 844 * 3);
     tester.view.devicePixelRatio = 3;
@@ -181,7 +183,12 @@ void main() {
         navigatorKey: nav,
         theme: Tokens.theme(),
         home: Scaffold(
-          body: SyncHubGroup(manager: m, bundles: bundles, library: library),
+          body: SyncHubGroup(
+            manager: m,
+            bundles: bundles,
+            library: library,
+            freeUp: freeUp,
+          ),
         ),
       ),
     );
@@ -317,7 +324,8 @@ void main() {
   ) async {
     make(tester, enabled: true);
     pair();
-    await pumpHub(tester);
+    final free = _FreeUp();
+    await pumpHub(tester, freeUp: free);
     await connect(tester);
     await tester.scrollUntilVisible(
       find.text('Everything'),
@@ -351,6 +359,20 @@ void main() {
       find.text('2 songs marked: they come on their own.'),
       findsOneWidget,
     );
+
+    // Free up space (5.0 D.5): how much, then the run, marks kept.
+    final tile = find.text('Free up space');
+    await tester.ensureVisible(tile);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(find.text('All that can go'), findsOneWidget);
+    await tester.tap(find.text('All that can go'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Free up space'));
+    await tester.pumpAndSettle();
+    expect(free.asked, [3 << 30]);
+    expect(free.keep, {'u1', 'u2'});
+    expect(find.textContaining('Freed 3.0 GB (2 files)'), findsOneWidget);
     await drain(tester);
   });
 
@@ -884,4 +906,25 @@ void main() {
       await drain(tester);
     });
   });
+}
+
+class _FreeUp implements FreeUpLibrary {
+  final asked = <int>[];
+  Set<String>? keep;
+
+  @override
+  Future<({int here, int files, int could, int couldFiles})?> freeUpCheck(
+    Set<String> keep,
+  ) async => (here: 10 << 30, files: 100, could: 3 << 30, couldFiles: 30);
+
+  @override
+  Future<({int bytes, int files, int kept, String? failed})> freeUp(
+    int bytes, {
+    Set<String> keep = const {},
+    void Function(String path)? release,
+  }) async {
+    asked.add(bytes);
+    this.keep = keep;
+    return (bytes: 3 << 30, files: 2, kept: 0, failed: null);
+  }
 }

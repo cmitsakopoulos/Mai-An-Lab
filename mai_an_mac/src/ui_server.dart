@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart'
-    show KeepMode, isInside, isPlainName;
+    show KeepMode, freeUpOrder, isInside, isPlainName, musicHere;
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'home.dart';
@@ -44,6 +44,9 @@ class UiServer {
   final CompanionServer server;
   int port;
   final void Function(String)? log;
+
+  /// A Free up space run is going (5.0 D.5).
+  bool _freeing = false;
 
   /// "Quit" on the page: stop the whole program.
   final void Function()? onQuit;
@@ -862,6 +865,58 @@ class UiServer {
       case '/api/library/get_here/cancel':
         server.fetches.cancel();
         return _ok(req);
+      // Free up space (5.0 D.5): `check` says how much music is here and
+      // how much could go; otherwise files go, longest unplayed first,
+      // until `bytes` are freed, each under the last-copy rule.
+      case '/api/library/free_up':
+        final b = await _body(req);
+        if (server.layout.mode == KeepMode.all) {
+          return _bad(
+            req,
+            'This computer keeps everything, so what goes would come back. '
+            'Choose another way under “This computer keeps” first.',
+          );
+        }
+        final me = server.home.sync.deviceUid;
+        final keep = server.layout.keep;
+        if (b['check'] == true) {
+          final here = musicHere(server.home.catalogue, device: me);
+          final could = freeUpOrder(
+            server.home.catalogue,
+            device: me,
+            keep: keep,
+            limit: 100000,
+          );
+          return _ok(req, {
+            'here': here.bytes,
+            'files': here.files,
+            'could': could.fold<int>(0, (t, f) => t + f.size),
+            'couldFiles': could.length,
+          });
+        }
+        final want = b['bytes'];
+        if (want is! num || want <= 0) {
+          return _bad(req, 'Choose how much space to free');
+        }
+        if (_freeing) return _bad(req, 'Already freeing up space');
+        _freeing = true;
+        try {
+          final r = await server.locations.freeUp(
+            want.toInt(),
+            device: me,
+            keep: keep,
+            learn: server.phoneHashesFor,
+          );
+          if (r.files > 0) server.changed();
+          return _ok(req, {
+            'bytes': r.bytes,
+            'files': r.files,
+            'kept': r.kept,
+            'failed': r.failed,
+          });
+        } finally {
+          _freeing = false;
+        }
       case '/api/library/remove_here':
       case '/api/library/delete_songs':
         // Remove from this Mac (the files go, the songs stay) and Delete

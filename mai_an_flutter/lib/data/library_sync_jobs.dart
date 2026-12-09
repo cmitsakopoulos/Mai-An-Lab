@@ -103,3 +103,16 @@ String keepFileHashesJob(Database db, Map<String, String> hashes) {
   }
   return syncEngineOf(db).deviceUid;
 }
+
+/// Free up space (5.0 D.5): this phone's files of songs another device also
+/// holds, the song played longest ago first, songs in [keep] passed over:
+/// paths. Each must still pass the last-copy rule when it goes.
+List<String> freeUpOrderJob(Database db, List<String> keep) => [
+  for (final f in freeUpOrder(
+    catalogueOf(db),
+    device: syncEngineOf(db).deviceUid,
+    keep: keep.toSet(),
+    limit: 100000,
+  ))
+    f.path,
+];

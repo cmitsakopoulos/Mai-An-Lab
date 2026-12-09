@@ -159,3 +159,58 @@ CopiesElsewhere copiesElsewhere(
   }
   return CopiesElsewhere(same: same, unchecked: unchecked, other: other);
 }
+
+/// One of this device's files, as Free up space (5.0 D.5) would take it.
+typedef FreeUpFile = ({
+  int songId,
+  String uid,
+  int fileId,
+  String path,
+  int size,
+});
+
+/// Free up space (5.0 D.5): this device's files of songs another device
+/// also holds, in the order they would go: the song played longest ago
+/// first (a play on any device counts; a song never played goes by when
+/// its file came here). Songs in [keep] (marked "Keep on this device") are
+/// passed over. Whether a file may really go is the last-copy rule's
+/// ([copiesElsewhere]), asked file by file when it is removed. [device] is
+/// this device's catalogue id; at most [limit] files.
+List<FreeUpFile> freeUpOrder(
+  Catalogue cat, {
+  required String device,
+  Set<String> keep = const {},
+  int limit = 2000,
+}) => [
+  for (final r in cat.db.select(
+    'SELECT f.id, f.song_id, f.path, COALESCE(f.size, 0) AS size, s.uid, '
+    'COALESCE((SELECT MAX(p.at) FROM plays p WHERE p.song_id = f.song_id), '
+    'f.added) AS last '
+    'FROM files f JOIN locations l ON l.id = f.location_id '
+    'JOIN songs s ON s.id = f.song_id '
+    'WHERE COALESCE(l.device, l.uid) = ? AND EXISTS ('
+    'SELECT 1 FROM files g JOIN locations m ON m.id = g.location_id '
+    'WHERE g.song_id = f.song_id AND COALESCE(m.device, m.uid) != ?) '
+    'ORDER BY last, f.id LIMIT ?',
+    [device, device, limit + keep.length],
+  ))
+    if (!keep.contains(r['uid']))
+      (
+        songId: r['song_id'] as int,
+        uid: r['uid'] as String,
+        fileId: r['id'] as int,
+        path: r['path'] as String,
+        size: r['size'] as int,
+      ),
+].take(limit).toList();
+
+/// How much music this device holds (bytes, files), for Free up space.
+({int bytes, int files}) musicHere(Catalogue cat, {required String device}) {
+  final r = cat.db.select(
+    'SELECT COALESCE(SUM(f.size), 0) AS b, COUNT(*) AS n FROM files f '
+    'JOIN locations l ON l.id = f.location_id '
+    'WHERE COALESCE(l.device, l.uid) = ?',
+    [device],
+  ).first;
+  return (bytes: r['b'] as int, files: r['n'] as int);
+}
