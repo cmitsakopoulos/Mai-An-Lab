@@ -6,6 +6,7 @@ import 'package:mai_an_core/catalogue.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'hasher.dart';
 import 'home.dart';
 import 'os/os.dart';
 
@@ -286,6 +287,75 @@ class MacLocations {
     }
     _bump();
     return (files: n, failed: failed);
+  }
+
+  /// Remove from this computer under the last-copy rule (5.0 D.4): a file
+  /// here goes only when another device holds the same bytes (the same
+  /// hash). A file with no hash, or one whose size on disk is no longer
+  /// the scanned one, is hashed first. [device] is this computer's
+  /// catalogue id; [known] adds hashes learnt just now, per song, by
+  /// device id (the phone's, asked over the link). With [dryRun] nothing
+  /// is deleted: what would go and what would stay is said.
+  ///
+  /// `kept` names each song with a file that stays, and why (the first
+  /// such file's [CopiesElsewhere]); `files` counts the files deleted (or
+  /// that would be).
+  Future<({int files, List<String> failed, Map<int, CopiesElsewhere> kept})>
+  removeHere(
+    Iterable<int> songIds, {
+    required String device,
+    Map<int, Map<String, Set<String>>> known = const {},
+    bool dryRun = false,
+  }) async {
+    var n = 0;
+    final failed = <String>[];
+    final kept = <int, CopiesElsewhere>{};
+    for (final id in songIds) {
+      for (final f in filesOf(id)) {
+        final sha = await _hashFor(f.fileId, f.path);
+        final c = copiesElsewhere(
+          _cat,
+          id,
+          sha,
+          device: device,
+          known: known[id] ?? const {},
+        );
+        if (!c.safe) {
+          kept.putIfAbsent(id, () => c);
+          continue;
+        }
+        if (dryRun) {
+          n++;
+          continue;
+        }
+        final why = _deleteFile(f.path);
+        if (why != null) {
+          failed.add('${f.path.split('/').last}: $why');
+          continue;
+        }
+        _cat.removeFile(f.fileId);
+        n++;
+      }
+    }
+    if (!dryRun) _bump();
+    return (files: n, failed: failed, kept: kept);
+  }
+
+  /// The hash of this computer's file [fileId] at [path]: the one kept
+  /// when the size on disk is still the scanned one, else worked out now
+  /// (and kept, so it syncs). Null when the file can't be read.
+  Future<String?> _hashFor(int fileId, String path) async {
+    final r = _cat.db.select('SELECT sha256, size FROM files WHERE id = ?', [
+      fileId,
+    ]);
+    if (r.isEmpty) return null;
+    final st = File(path).statSync();
+    if (st.type != FileSystemEntityType.file) return null;
+    final had = r.first['sha256'] as String?;
+    if (had != null && r.first['size'] == st.size) return had;
+    final sha = await Isolate.run(() => hashFile(File(path)));
+    if (sha != null) _cat.setFileHash(fileId, sha);
+    return sha;
   }
 
   /// Delete from library (4.5): the files this Mac holds of [songIds] are

@@ -516,7 +516,7 @@ async function openDuplicatesSheet() {
       if (!ok) return;
       delBtn.disabled = true;
       try {
-        const r = await rpcCall('library.delete_tracks', {paths: [...sel]}, {timeoutMs: 30000});
+        const r = await rpcCall('library.delete_tracks', {paths: [...sel], duplicates: true}, {timeoutMs: 30000});
         const n = (r.deleted || []).length;
         const errs = (r.errors || []).length;
         toast('Deleted ' + nTracks(n) + (errs ? ' · ' + errs + ' failed' : ''), {tone: errs ? 'bad' : 'ok'});

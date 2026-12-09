@@ -68,3 +68,94 @@ List<String> wantedHere(
   }
   return out;
 }
+
+/// The last-copy rule (5.0 D.4): what the other devices hold of a song,
+/// beside a file here, by device name. A file here may go only when
+/// [same] is not empty: another device holds these exact bytes.
+class CopiesElsewhere {
+  const CopiesElsewhere({
+    this.same = const [],
+    this.unchecked = const [],
+    this.other = const [],
+  });
+
+  /// Devices holding a file with the same hash.
+  final List<String> same;
+
+  /// Devices holding a file not hashed yet (none of theirs matches).
+  final List<String> unchecked;
+
+  /// Devices holding only other bytes: another version, or tags written
+  /// there.
+  final List<String> other;
+
+  /// The file here may go.
+  bool get safe => same.isNotEmpty;
+
+  /// No other device holds any file of the song.
+  bool get only => same.isEmpty && unchecked.isEmpty && other.isEmpty;
+
+  factory CopiesElsewhere.fromJson(Map<String, Object?> j) {
+    List<String> names(Object? v) => [
+      if (v is List)
+        for (final n in v)
+          if (n is String) n,
+    ];
+    return CopiesElsewhere(
+      same: names(j['same']),
+      unchecked: names(j['unchecked']),
+      other: names(j['other']),
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'safe': safe,
+    'only': only,
+    'same': same,
+    'unchecked': unchecked,
+    'other': other,
+  };
+}
+
+/// The other devices' files of song [songId], weighed against the bytes of
+/// the file here ([sha256]; null when it couldn't be read, so nothing is
+/// the same). [device] is this device's catalogue id. [known] adds hashes
+/// learnt just now, by device id, for files whose hash hasn't come by sync
+/// yet (a phone asked over the link).
+CopiesElsewhere copiesElsewhere(
+  Catalogue cat,
+  int songId,
+  String? sha256, {
+  required String device,
+  Map<String, Set<String>> known = const {},
+}) {
+  final byDevice = <String, ({String name, List<String?> shas})>{};
+  for (final r in cat.db.select(
+    'SELECT COALESCE(l.device, l.uid) AS dev, '
+    'COALESCE(d.name, l.name) AS name, f.sha256 AS sha '
+    'FROM files f JOIN locations l ON l.id = f.location_id '
+    'LEFT JOIN devices d ON d.uid = l.device '
+    'WHERE f.song_id = ? AND COALESCE(l.device, l.uid) != ? '
+    'ORDER BY name, dev',
+    [songId, device],
+  )) {
+    final dev = r['dev'] as String;
+    byDevice
+        .putIfAbsent(dev, () => (name: r['name'] as String, shas: []))
+        .shas
+        .add(r['sha'] as String?);
+  }
+  final same = <String>[], unchecked = <String>[], other = <String>[];
+  for (final MapEntry(key: dev, value: v) in byDevice.entries) {
+    final learnt = known[dev] ?? const <String>{};
+    if (sha256 != null &&
+        (v.shas.contains(sha256) || learnt.contains(sha256))) {
+      same.add(v.name);
+    } else if (v.shas.contains(null) && learnt.isEmpty) {
+      unchecked.add(v.name);
+    } else {
+      other.add(v.name);
+    }
+  }
+  return CopiesElsewhere(same: same, unchecked: unchecked, other: other);
+}

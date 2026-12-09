@@ -2,6 +2,10 @@ import 'package:flutter/foundation.dart';
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
+
+import 'package:crypto/crypto.dart';
+import 'package:mai_an_core/catalogue.dart' show CopiesElsewhere;
 
 import '../analysis/dsp_analyser.dart' show PcmDecoder;
 import '../analysis/library_analysis.dart';
@@ -522,12 +526,79 @@ class LibraryController extends ChangeNotifier
   /// What [removeFromDevice] says when it worked.
   static const removedFromPhone = 'Removed from this phone.';
 
+  /// The last-copy rule (5.0 D.4) for this phone's file at [path]: its
+  /// bytes are hashed now (and the hash kept, so it syncs), then weighed
+  /// against what the other devices hold of the song. Null when it can't
+  /// be told (a read-only library, or a file the catalogue doesn't list).
+  Future<CopiesElsewhere?> lastCopy(String path) async {
+    final repo = _repo;
+    if (repo == null || !repo.writable) return null;
+    try {
+      final j = await repo.lastCopy(path, await hashOf(path));
+      return j == null ? null : CopiesElsewhere.fromJson(j);
+    } catch (e) {
+      debugPrint('last-copy check of $path failed: $e');
+      return null;
+    }
+  }
+
+  /// Keep [hashes] (by path) of this phone's files, worked out for another
+  /// device; this phone's catalogue id, or null when the library is
+  /// read-only.
+  Future<String?> keepFileHashes(Map<String, String> hashes) async {
+    final repo = _repo;
+    if (repo == null || !repo.writable) return null;
+    return repo.keepFileHashes(hashes);
+  }
+
+  /// The SHA-256 of the file at [path] as lower-case hex, off the UI
+  /// isolate; null when it can't be read. The same as the computers'.
+  static Future<String?> hashOf(String path) => Isolate.run(() async {
+    try {
+      return (await sha256.bind(File(path).openRead()).first).toString();
+    } on FileSystemException {
+      return null;
+    }
+  });
+
+  /// Why a file stays on this phone under the last-copy rule ([c] not
+  /// safe), in a sentence or two.
+  static String whyKept(CopiesElsewhere c) {
+    String names(List<String> l) => l.length > 2
+        ? '${l.sublist(0, l.length - 1).join(', ')} and ${l.last}'
+        : l.join(' and ');
+    if (c.only) return 'This phone has the only copy of it anywhere.';
+    return [
+      'No other device is known to hold this exact file.',
+      if (c.other.isNotEmpty)
+        '${names(c.other)} ${c.other.length == 1 ? 'has' : 'have'} a file '
+            'of it, but not the same one (another version, or its tags were '
+            'changed there).',
+      if (c.unchecked.isNotEmpty)
+        '${names(c.unchecked)} ${c.unchecked.length == 1 ? 'has' : 'have'} '
+            'a file of it that hasn’t been checked yet: try again while '
+            '${c.unchecked.length == 1 ? 'it is' : 'they are'} connected.',
+    ].join(' ');
+  }
+
   /// Remove from this device (4.5), after the player has let go of [path]:
-  /// the file goes and the song stays in the library, grey here when another
-  /// device has it. Returns the snackbar text.
-  Future<String> removeFromDevice(String path) async {
+  /// the file goes and the song stays in the library, grey here. Under the
+  /// last-copy rule (5.0 D.4) it goes only when another device holds the
+  /// very same bytes; otherwise it stays and the text says why. With
+  /// [anyway] the rule is passed over: the Mac's Duplicates tool, where
+  /// the person picked which version of the song to keep. Returns the
+  /// snackbar text.
+  Future<String> removeFromDevice(String path, {bool anyway = false}) async {
     final repo = _repo;
     if (repo == null || !repo.writable) return 'The library is read-only.';
+    if (!anyway) {
+      final c = await lastCopy(path);
+      if (c == null) {
+        return 'Couldn’t check whether another device holds this file, so '
+            'it stays.';
+      }
+      if (!c.safe) return 'Kept on this phone. ${whyKept(c)}';
+    }
     final failed = await _deleteFile(path);
     if (failed != null) return failed;
     try {

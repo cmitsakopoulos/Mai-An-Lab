@@ -585,6 +585,50 @@ class CompanionServer {
     onChange: _changed,
   );
 
+  /// The last-copy rule (5.0 D.4): the phone hashes its files only when a
+  /// hash is needed, so before this computer lets go of songs, the live
+  /// phone is asked for the hashes of its files of them that have none yet
+  /// (`library.hash`). By song id, then the phone's catalogue id; empty
+  /// when no phone is live, it is before 5.0, or it doesn't answer.
+  Future<Map<int, Map<String, Set<String>>>> phoneHashesFor(
+    Set<int> songIds,
+  ) async {
+    if (!live.up || songIds.isEmpty) return const {};
+    final cat = home.catalogue;
+    final uidOf = <String, int>{};
+    final ids = songIds.toList();
+    for (var i = 0; i < ids.length; i += 500) {
+      final part = ids.sublist(i, (i + 500).clamp(0, ids.length));
+      for (final r in cat.db.select(
+        'SELECT DISTINCT s.id, s.uid FROM songs s '
+        'JOIN files f ON f.song_id = s.id '
+        'JOIN locations l ON l.id = f.location_id '
+        "WHERE l.kind = 'phone' AND f.sha256 IS NULL "
+        'AND s.id IN (${List.filled(part.length, '?').join(',')})',
+        part,
+      )) {
+        uidOf[r['uid'] as String] = r['id'] as int;
+      }
+    }
+    final paths = where.phonePathsOf(uidOf.keys);
+    if (paths.isEmpty) return const {};
+    final r = await rpcCall('library.hash', {
+      'paths': paths.values.toList(),
+    }, Duration(seconds: 20 + paths.length));
+    final d = r.data;
+    if (!r.ok || d is! Map || d['device'] is! String) return const {};
+    final hashes = d['hashes'];
+    if (hashes is! Map) return const {};
+    final dev = d['device'] as String;
+    return {
+      for (final MapEntry(key: uid, value: path) in paths.entries)
+        if (hashes[path] case final String sha)
+          uidOf[uid]!: {
+            dev: {sha},
+          },
+    };
+  }
+
   /// 5.0 D.2: songs being fetched from the other computers.
   late final PeerFetch fetches = PeerFetch(
     cat: home.catalogue,

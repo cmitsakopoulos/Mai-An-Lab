@@ -234,24 +234,55 @@ void main() {
     await tester.tap(find.byTooltip('Back'));
     await settle();
 
-    // Remove from this device deletes the file and keeps the song, and on
-    // the last copy anywhere says so first.
+    // Remove from this device, under the last-copy rule (5.0 D.4): the
+    // only copy anywhere stays, and Delete from library is offered.
     await tester.tap(find.byTooltip('Tracks'));
     await settle();
     await tester.longPress(find.text('Second'));
     await settle();
     await tester.tap(find.text('Remove from this device'));
     await settle();
-    expect(find.text('Remove from this device?'), findsOneWidget);
+    expect(find.text('It can’t be removed from this phone'), findsOneWidget);
     expect(find.textContaining('only copy'), findsOneWidget);
+    expect(find.text('Delete from library…'), findsOneWidget);
+    await tester.tap(find.text('Keep'));
+    await settle();
+    expect(second.existsSync(), isTrue);
+
+    // Another device holds the very same bytes: now it may go, and the
+    // song stays in the library, grey here.
+    await tester.runAsync(() async {
+      final db = sqlite3.open(path);
+      final song =
+          db.select('SELECT song_id FROM files WHERE path = ?', [
+                second.path,
+              ]).single['song_id']
+              as int;
+      db.execute(
+        "INSERT INTO locations (uid, kind, name, device) "
+        "VALUES ('box-loc', 'folder', 'The Box', 'dev-box')",
+      );
+      db.execute(
+        'INSERT INTO files (song_id, location_id, path, added, sha256) '
+        "VALUES (?, last_insert_rowid(), '/box/2.mp3', 0, ?)",
+        [song, (await LibraryController.hashOf(second.path))!],
+      );
+      db.close();
+    });
+    await tester.longPress(find.text('Second'));
+    await settle();
+    await tester.tap(find.text('Remove from this device'));
+    await settle();
+    expect(find.text('Remove from this device?'), findsOneWidget);
+    expect(
+      find.textContaining('The Box holds the very same file'),
+      findsOneWidget,
+    );
     await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
     await settle();
     await settle(); // the delete, then the two reads of the library
     expect(second.existsSync(), isFalse);
-    // The song stays in the library (4.5), now with no file anywhere: a
-    // grey row that says so.
     expect(find.text('Second'), findsOneWidget);
-    expect(find.textContaining('Nowhere'), findsOneWidget);
     expect(find.text(LibraryController.removedFromPhone), findsOneWidget);
 
     // Delete from library takes the song away, on every device.

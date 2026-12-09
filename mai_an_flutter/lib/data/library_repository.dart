@@ -296,6 +296,16 @@ class LibraryRepository {
     int limit = 200,
   }) => _db.run((db) => wantedHereJob(db, mode, keep, limit));
 
+  /// The last-copy rule (5.0 D.4) for the phone's file at [path] with
+  /// hash [sha]: what the other devices hold of it (as
+  /// `CopiesElsewhere.toJson`), or null when it isn't listed.
+  Future<Map<String, Object?>?> lastCopy(String path, String? sha) =>
+      _writeR((db) => lastCopyJob(db, path, sha));
+
+  /// Keep [hashes] (by path) of the phone's files; returns its device id.
+  Future<String> keepFileHashes(Map<String, String> hashes) =>
+      _writeR((db) => keepFileHashesJob(db, hashes));
+
   /// Who this phone is to the other device, and what it has seen.
   Future<Map<String, Object?>> syncHello(String name) =>
       _db.run((db) => syncHelloJob(db, name));

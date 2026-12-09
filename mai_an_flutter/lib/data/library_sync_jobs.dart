@@ -74,3 +74,32 @@ List<String> wantedHereJob(
   keep: keep.toSet(),
   limit: limit,
 );
+
+/// The last-copy rule (5.0 D.4) for this phone's file at [path], whose
+/// bytes hash to [sha] (null when it couldn't be read): the hash is kept
+/// (it syncs), then what the other devices hold of the song is weighed
+/// against it. Null when the file isn't in the catalogue.
+Map<String, Object?>? lastCopyJob(Database db, String path, String? sha) {
+  final cat = catalogueOf(db);
+  final f = cat.fileAt(phoneLocation(db), path);
+  if (f == null) return null;
+  if (sha != null) cat.setFileHash(f.fileId, sha);
+  return copiesElsewhere(
+    cat,
+    f.songId,
+    sha,
+    device: syncEngineOf(db).deviceUid,
+  ).toJson();
+}
+
+/// Hashes of this phone's files, by path, worked out for another device
+/// (5.0 D.4): each is kept on its file. Returns this phone's catalogue id.
+String keepFileHashesJob(Database db, Map<String, String> hashes) {
+  final cat = catalogueOf(db);
+  final loc = phoneLocation(db);
+  for (final MapEntry(key: path, value: sha) in hashes.entries) {
+    final f = cat.fileAt(loc, path);
+    if (f != null) cat.setFileHash(f.fileId, sha);
+  }
+  return syncEngineOf(db).deviceUid;
+}

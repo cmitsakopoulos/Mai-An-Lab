@@ -733,21 +733,40 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (t.path.isNotEmpty) t.path,
   ], onDone: fromSelection ? selection.exit : null);
 
-  /// Remove from this device: the file goes, the song stays. On the last
-  /// copy anywhere it says so first.
+  /// Remove from this device: the file goes, the song stays. Under the
+  /// last-copy rule (5.0 D.4) only when another device holds the very same
+  /// file; otherwise it says why, and offers Delete from library instead.
   Future<void> _removeTrack(Track t) async {
-    final elsewhere = await controller.otherCopies(t.path);
+    final c = await controller.lastCopy(t.path);
     if (!mounted) return;
+    if (c == null) {
+      _snack(
+        'Couldn’t check whether another device holds this file, so it '
+        'stays.',
+      );
+      return;
+    }
+    if (!c.safe) {
+      final del = await confirmDelete(
+        context,
+        title: 'It can’t be removed from this phone',
+        message:
+            "${LibraryController.whyKept(c)}\n\nRemoving '${t.title}' here "
+            'would lose it. To be rid of it, delete it from your library.',
+        confirmLabel: 'Delete from library…',
+        cancelLabel: 'Keep',
+      );
+      if (del && mounted) await _deleteTrack(t);
+      return;
+    }
     final ok = await confirmDelete(
       context,
       title: 'Remove from this device?',
-      message: elsewhere.isEmpty
-          ? "This phone has the only copy of '${t.title}' anywhere. The song "
-                'stays in your library with no file, and you can’t play it '
-                'until a file comes back.'
-          : "The file of '${t.title}' is deleted from this phone to free "
-                'space. The song stays in your library; you can download it '
-                'again from ${elsewhere.join(' or ')}.',
+      message:
+          "The file of '${t.title}' is deleted from this phone to free "
+          'space; ${c.same.join(' and ')} '
+          '${c.same.length == 1 ? 'holds' : 'hold'} the very same file. The '
+          'song stays in your library, and you can download it again.',
       confirmLabel: 'Remove',
     );
     if (!ok || !mounted) return;

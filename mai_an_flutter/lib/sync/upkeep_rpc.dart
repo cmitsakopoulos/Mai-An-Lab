@@ -35,6 +35,7 @@ class RemoteUpkeepService {
     'library.remove_missing',
     'library.duplicates',
     'library.delete_tracks',
+    'library.hash',
     'library.analyse',
     'library.rebuild_graph',
     'library.send_to_mac',
@@ -99,6 +100,12 @@ class RemoteUpkeepService {
         summarize: (p) =>
             'paths=${p['paths'] is List ? (p['paths']! as List).length : 0}',
         handler: (p, _) => deleteTracks(p),
+      ),
+      RpcMethod(
+        name: 'library.hash',
+        version: 1,
+        mutates: false,
+        handler: (p, _) => hashTracks(p),
       ),
       RpcMethod(
         name: 'library.analyse',
@@ -336,12 +343,15 @@ class RemoteUpkeepService {
     if (rawPaths is! List || rawPaths.isEmpty) {
       throw const RpcException(RpcException.badArgs, 'Missing paths list');
     }
+    // The Duplicates tool: the person picked which version to keep, so the
+    // last-copy rule (5.0 D.4) is passed over.
+    final duplicates = params['duplicates'] == true;
     final known = {for (final t in library.allTracks) t.path};
     final deleted = <String>[];
     final errors = <Map<String, Object?>>[];
     for (final raw in rawPaths.take(200)) {
       if (raw is! String || !known.contains(raw)) continue;
-      final msg = await library.removeFromDevice(raw);
+      final msg = await library.removeFromDevice(raw, anyway: duplicates);
       if (msg == LibraryController.removedFromPhone) {
         deleted.add(raw);
       } else {
@@ -350,6 +360,32 @@ class RemoteUpkeepService {
     }
     await library.refreshDspCoverage();
     return {'deleted': deleted, 'errors': errors, 'totalTracks': library.total};
+  }
+
+  /// The hashes of this phone's files at `paths` (5.0 D.4), for a computer
+  /// weighing the last-copy rule: each is worked out now and kept, so it
+  /// syncs. `{device, hashes: {path: sha256}}`; a file that can't be read,
+  /// or isn't in the library, is left out.
+  Future<Map<String, Object?>> hashTracks(Map<String, Object?> params) async {
+    final rawPaths = params['paths'];
+    if (rawPaths is! List) {
+      throw const RpcException(RpcException.badArgs, 'Missing paths list');
+    }
+    final known = {for (final t in library.allTracks) t.path};
+    final hashes = <String, String>{};
+    for (final raw in rawPaths.take(500)) {
+      if (raw is! String || !known.contains(raw)) continue;
+      final sha = await LibraryController.hashOf(raw);
+      if (sha != null) hashes[raw] = sha;
+    }
+    final device = await library.keepFileHashes(hashes);
+    if (device == null) {
+      throw const RpcException(
+        RpcException.unavailable,
+        'Library is not writable on the phone',
+      );
+    }
+    return {'device': device, 'hashes': hashes};
   }
 
   /// Run on-phone acoustic analysis (`missing` or `rebuild_all`), streaming

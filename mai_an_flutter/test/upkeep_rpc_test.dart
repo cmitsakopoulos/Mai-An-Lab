@@ -147,8 +147,22 @@ void main() {
       expect((tracks[1] as Map)['recommendedKeep'], isFalse);
 
       final mp3Path = (tracks[1] as Map)['path']! as String;
+      // Under the last-copy rule (5.0 D.4) it stays: no other device holds
+      // these bytes.
+      final kept = await callRpc('library.delete_tracks', {
+        'paths': [mp3Path],
+      });
+      expect((kept['data']! as Map)['deleted'], isEmpty);
+      expect(
+        (((kept['data']! as Map)['errors']! as List).single as Map)['error'],
+        contains('only copy'),
+      );
+      expect(File(mp3Path).existsSync(), isTrue);
+
+      // The Duplicates tool picked the version to keep: it goes.
       final del = await callRpc('library.delete_tracks', {
         'paths': [mp3Path],
+        'duplicates': true,
       });
       expect(del['ok'], isTrue);
       expect((del['data']! as Map)['deleted'], [mp3Path]);
@@ -158,6 +172,27 @@ void main() {
       expect((dupsAfter['data']! as Map)['groupCount'], 0);
     },
   );
+
+  test('library.hash hashes the phone\'s files and keeps the hashes', () async {
+    final path = library.allTracks
+        .firstWhere((t) => File(t.path).existsSync())
+        .path;
+    final r = await callRpc('library.hash', {
+      'paths': [path, '/not/in/the/library.mp3'],
+    });
+    expect(r['ok'], isTrue);
+    final d = r['data']! as Map;
+    expect(d['device'], isA<String>());
+    final sha = await LibraryController.hashOf(path);
+    expect(d['hashes'], {path: sha});
+    expect(
+      await repo.debugSelect('SELECT sha256 FROM files WHERE path = ?', [path]),
+      [
+        [sha],
+      ],
+      reason: 'kept on its file, so it syncs',
+    );
+  });
 
   test(
     'library.send_to_mac invokes sendToMac callback and validates paths',

@@ -874,9 +874,28 @@ class UiServer {
         };
         if (ids.isEmpty) return _bad(req, 'Pick at least one song');
         if (req.uri.path == '/api/library/remove_here') {
-          final r = server.locations.removeFiles(ids);
-          server.changed();
-          return _ok(req, {'files': r.files, 'failed': r.failed});
+          // The last-copy rule (5.0 D.4): a file goes only when another
+          // device holds the same bytes; `check` says what would go.
+          final check = b['check'] == true;
+          final r = await server.locations.removeHere(
+            ids,
+            device: server.home.sync.deviceUid,
+            known: await server.phoneHashesFor(ids),
+            dryRun: check,
+          );
+          if (!check) server.changed();
+          final rowOf = <int, String>{
+            for (final p in (b['paths'] as List))
+              if (server.where.songIdOfRow('$p') case final int id) id: '$p',
+          };
+          return _ok(req, {
+            'files': r.files,
+            'failed': r.failed,
+            'kept': [
+              for (final MapEntry(key: id, value: c) in r.kept.entries)
+                {'p': rowOf[id], ...c.toJson()},
+            ],
+          });
         }
         final r = server.locations.deleteSongs(ids);
         server.changed();

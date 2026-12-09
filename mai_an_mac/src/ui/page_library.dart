@@ -7,7 +7,7 @@ import {
   openPicker, openMenu, more, popper, getMenuOpen, toast, post, notice,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
-import {confirmAction, hasOpenOverlay} from '/js/components.js';
+import {confirmAction, confirmPrompt, hasOpenOverlay} from '/js/components.js';
 import {openSong} from '/js/song.js';
 import {renderLibraryFiles} from '/js/library_files.js';
 
@@ -435,7 +435,7 @@ async function deleteTracksFromPhone(paths) {
     vars: {count: String(paths.length)},
     fallback: {
       title: 'Delete ' + nTracks(paths.length) + ' from phone?',
-      message: 'Permanently deletes the selected audio file(s) from the phone. The songs stay in your library, greyed out on the phone.',
+      message: 'Deletes the selected file(s) from the phone where another device holds the very same file; the rest stay. The songs stay in your library, greyed out on the phone.',
       confirm: 'Delete',
       cancel: 'Cancel',
       danger: true,
@@ -444,8 +444,11 @@ async function deleteTracksFromPhone(paths) {
   if (!ok) return;
   try {
     const res = await rpcCall('library.delete_tracks', {paths}, {timeoutMs: 30000});
-    const n = res.deleted ?? paths.length;
-    toast('Deleted ' + nTracks(n) + ' from phone', {tone: 'ok'});
+    const n = (res.deleted || []).length;
+    const errs = res.errors || [];
+    toast('Deleted ' + nTracks(n) + ' from phone'
+      + (errs.length ? ' — ' + nTracks(errs.length) + ' kept: ' + errs[0].error : ''),
+      {tone: errs.length ? 'bad' : 'ok', duration: errs.length ? 9000 : 2800});
     LB.sel.clear();
     LB.key = '';
     if (app.S) renderLibrary(app.S);
@@ -461,33 +464,71 @@ function libraryChanged() {
   if (app.S) renderLibrary(app.S);
 }
 
-/// Whether the phone holds a file of the song in [row].
-const phoneHas = row => (row.w || []).some(c => c.k === 'phone');
+/// Why songs this computer can’t let go of stay (5.0 D.4), from the
+/// `kept` of `/api/library/remove_here`: each says which devices have what.
+function whyKept(kept) {
+  const names = l => l.length > 2 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : l.join(' and ');
+  if (kept.length === 1) {
+    const k = kept[0];
+    if (k.only) return 'This computer has the only copy of it anywhere.';
+    const parts = [];
+    if (k.other.length) parts.push(names(k.other) + (k.other.length === 1 ? ' has' : ' have') + ' a file of it, but not the same one (another version, or its tags were changed there).');
+    if (k.unchecked.length) parts.push(names(k.unchecked) + (k.unchecked.length === 1 ? ' has' : ' have') + ' a file of it that hasn’t been checked yet: try again while ' + (k.unchecked.length === 1 ? 'it is' : 'they are') + ' connected.');
+    return 'No other device is known to hold this exact file. ' + parts.join(' ');
+  }
+  const only = kept.filter(k => k.only).length;
+  const unchecked = kept.filter(k => !k.only && k.unchecked.length).length;
+  const other = kept.length - only - unchecked;
+  return [
+    only ? (only === 1 ? 'One' : only) + ' of them: this computer has the only copy anywhere.' : '',
+    other ? (other === 1 ? 'One' : other) + ': the other devices have a different file (another version, or tags changed there).' : '',
+    unchecked ? (unchecked === 1 ? 'One' : unchecked) + ': another device’s file hasn’t been checked yet; try again while it is connected.' : '',
+  ].filter(Boolean).join('\n');
+}
 
-/// Remove from this Mac (4.5): the audio files this Mac holds are deleted
-/// and the songs stay in the library. Songs no other device has a file of
-/// are named first. The phone's own version of this is Remove from this
+/// Remove from this computer, under the last-copy rule (5.0 D.4): a file
+/// goes only when another device holds the very same bytes. What can go is
+/// asked first; a song that can’t is said, with Delete from library
+/// offered instead. The phone's own version of this is Remove from this
 /// device.
 async function removeFromMac(paths, what) {
   const rows = paths.map(p => LB.rows.find(x => x.p === p)).filter(r => r && macHas(r));
   if (!rows.length) { toast('This computer has no file of ' + what, {tone: 'bad'}); return; }
-  const only = rows.filter(r => !phoneHas(r)).length;
-  const lastCopy = only === 1
-    ? 'This computer has the only copy of ' + (rows.length === 1 ? 'it' : 'one of them') + ' anywhere: that song stays in your library with no file, and you can’t play it until a file comes back.'
-    : 'This computer has the only copy of ' + only + ' of them anywhere: they stay in your library with no file, and you can’t play them until a file comes back.';
-  const ok = await confirmAction('library.remove_here', {
-    fallback: {
-      title: 'Remove ' + what + ' from this computer?',
-      message: 'The audio file(s) are deleted from this computer to free space. The songs stay in your library' + (only ? '.\n\n' + lastCopy : '; you can download them again from the phone.'),
-      confirm: 'Remove',
-      cancel: 'Cancel',
+  const mine = rows.map(r => r.p);
+  const c = await post('/api/library/remove_here', {paths: mine, check: true});
+  if (!c._ok) return;
+  const kept = c.kept || [];
+  const stay = new Set(kept.map(k => k.p));
+  const go = mine.filter(p => !stay.has(p));
+  const one = mine.length === 1, it = one ? 'it' : 'them';
+  if (!go.length) {
+    const del = await confirmPrompt({
+      title: (one ? what : 'They') + ' can’t be removed from this computer',
+      message: whyKept(kept) + '\n\nRemoving ' + it + ' here would lose ' + it + '. To be rid of ' + it + ', delete ' + it + ' from your library.',
+      confirm: 'Delete from library…',
+      cancel: 'Keep',
       danger: true,
-    },
+    });
+    if (del) deleteFromLibrary(mine, what);
+    return;
+  }
+  const ok = await confirmPrompt({
+    title: 'Remove ' + (kept.length ? nTracks(go.length) : what) + ' from this computer?',
+    message: (go.length === 1
+      ? 'The file is deleted from this computer to free space; another device holds the very same file, and the song stays in your library.'
+      : 'The files are deleted from this computer to free space; another device holds the very same file of each, and the songs stay in your library.')
+      + (kept.length ? '\n\n' + nTracks(kept.length) + (kept.length === 1 ? ' stays' : ' stay') + ' here. ' + whyKept(kept) + '\nTo be rid of ' + (kept.length === 1 ? 'it' : 'those') + ', delete ' + (kept.length === 1 ? 'it' : 'them') + ' from your library.' : ''),
+    confirm: 'Remove',
+    cancel: 'Cancel',
+    danger: true,
   });
   if (!ok) return;
-  const r = await post('/api/library/remove_here', {paths});
+  const r = await post('/api/library/remove_here', {paths: go});
   if (!r._ok) return;
-  toast('Removed ' + (r.files === 1 ? '1 file' : r.files + ' files') + ' from this computer' + (r.failed.length ? ' — ' + r.failed[0] : ''), {tone: r.failed.length ? 'bad' : 'ok'});
+  const late = (r.kept || []).length;
+  toast('Removed ' + (r.files === 1 ? '1 file' : r.files + ' files') + ' from this computer'
+    + (r.failed.length ? ' — ' + r.failed[0] : late ? ' — ' + nTracks(late) + ' kept: no other device holds the same file now' : ''),
+    {tone: r.failed.length || late ? 'bad' : 'ok'});
   libraryChanged();
 }
 

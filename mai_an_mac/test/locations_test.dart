@@ -8,6 +8,7 @@ import 'package:mai_an_core/tinytag.dart';
 import 'package:mai_an_core/tagger.dart';
 import 'package:test/test.dart';
 
+import '../src/hasher.dart';
 import '../src/home.dart';
 import '../src/locations.dart';
 import 'seed_library.dart';
@@ -358,6 +359,69 @@ void main() {
     expect(File('$music/Post/05 Isobel.m4a').existsSync(), isTrue);
     expect(songs(), 2, reason: 'the song stays in the library');
     expect(locs.filesOf(hb), isEmpty);
+  });
+
+  test('the last-copy rule: a file goes only when another device holds '
+      'the same bytes', () async {
+    await file('Post/04 Hyperballad.flac');
+    await scanned();
+    final cat = home.catalogue;
+    final hb = cat.db.select('SELECT id FROM songs').first['id']! as int;
+    final path = '$music/Post/04 Hyperballad.flac';
+    final me = home.sync.deviceUid;
+
+    var r = await locs.removeHere([hb], device: me);
+    expect(r.files, 0);
+    expect(r.kept[hb]!.only, isTrue);
+    expect(File(path).existsSync(), isTrue);
+    expect(
+      cat.db.select('SELECT sha256 FROM files').single['sha256'],
+      isNotNull,
+      reason: 'the file was hashed to decide, and the hash kept',
+    );
+
+    final box = cat.ensureLocation(
+      uid: 'box-loc',
+      kind: 'folder',
+      name: 'Music',
+      device: 'dev-box',
+    );
+    cat.db.execute(
+      'INSERT INTO files (song_id, location_id, path, added, sha256) '
+      'VALUES (?, ?, ?, 0, NULL)',
+      [hb, box, '/box/Hyperballad.flac'],
+    );
+    r = await locs.removeHere([hb], device: me);
+    expect(r.kept[hb]!.unchecked, hasLength(1));
+
+    final real = (await hashFile(File(path)))!;
+    r = await locs.removeHere(
+      [hb],
+      device: me,
+      dryRun: true,
+      known: {
+        hb: {
+          'dev-box': {real},
+        },
+      },
+    );
+    expect(r.files, 1, reason: 'a hash learnt just now counts');
+    expect(File(path).existsSync(), isTrue, reason: 'a dry run');
+
+    cat.db.execute("UPDATE files SET sha256 = 'beef' WHERE path LIKE '/box/%'");
+    r = await locs.removeHere([hb], device: me);
+    expect(r.kept[hb]!.other, hasLength(1));
+    expect(File(path).existsSync(), isTrue);
+
+    cat.db.execute('UPDATE files SET sha256 = ? WHERE path LIKE ?', [
+      real,
+      '/box/%',
+    ]);
+    r = await locs.removeHere([hb], device: me);
+    expect(r.files, 1);
+    expect(r.kept, isEmpty);
+    expect(File(path).existsSync(), isFalse);
+    expect(songs(), 1, reason: 'the song stays in the library');
   });
 
   test('Delete from library takes the song, its file, and tells every '

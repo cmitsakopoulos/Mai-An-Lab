@@ -272,6 +272,7 @@ Future<bool> confirmDelete(
   required String title,
   required String message,
   String confirmLabel = 'Delete',
+  String cancelLabel = 'Cancel',
 }) async =>
     await showDialog<bool>(
       context: context,
@@ -285,7 +286,7 @@ Future<bool> confirmDelete(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Cancel'),
+            child: Text(cancelLabel),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
