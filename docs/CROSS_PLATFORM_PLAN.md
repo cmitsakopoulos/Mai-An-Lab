@@ -14,8 +14,8 @@ The Companion (`mai_an_mac`) is ~16k lines of pure Dart. The phone link
 to macOS sit in about ten places. Most of them already do nothing off macOS
 instead of crashing (`if (!Platform.isMacOS) return …`).
 
-- **Linux:** a straightforward port. It also overlaps heavily with Stage 4 in
-  [HOME_SERVER_PLAN.md](HOME_SERVER_PLAN.md): headless `maian` and Docker for
+- **Linux:** a straightforward port. It also overlaps heavily with the home server in
+  [PLAN_5.0.md](PLAN_5.0.md): headless `maian` and Docker for
   a NAS or Raspberry Pi.
 - **Windows:** feasible. The difficult parts are outside the code:
   - the USB cable link (Android Open Accessory, "AOA") under Windows' driver

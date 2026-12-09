@@ -14,9 +14,8 @@ first, then the files in **Read next**, in that order.
   here, one step per commit, logged in `docs/PLAN_5.0.md`.
 - **Nothing of 5.0 is built.** The plan is a draft with decisions recorded
   and open questions listed.
-- The working tree shows ` D docs/HOME_SERVER_PLAN.md`. That deletion is the
-  user's and is left alone: **never stage it**. The old plan can still be
-  read with `git show HEAD:docs/HOME_SERVER_PLAN.md`.
+- `docs/HOME_SERVER_PLAN.md` was removed (the user's call); PLAN_5.0.md
+  replaces it. The old plan is in git history before the D.4 docs commit.
 
 ## What 5.0 is
 
