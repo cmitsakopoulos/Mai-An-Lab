@@ -6,8 +6,13 @@
 include: package:flutter_lints/flutter.yaml
 
 analyzer:
-  # Vendored upstream code (see packages/just_audio/MAI_AN_PATCH.md).
+  # The application lint rules apply to our code. These are upstream plugins.
   exclude:
+    - packages/audio_service/**
+    - packages/audio_session/**
+    - packages/camera_avfoundation/**
+    - packages/flutter_tts/**
+    - packages/permission_handler_apple/**
     - packages/just_audio/**
   language:
     strict-casts: true
