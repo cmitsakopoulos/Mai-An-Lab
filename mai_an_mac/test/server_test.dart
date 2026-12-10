@@ -178,7 +178,7 @@ void main() {
       var r = await call('GET', '/api/v1/ping');
       expect(r.status, 200);
       expect(r.json['status'], 'ok');
-      expect(r.json['device'], 'macOS');
+      expect(r.json['device'], Platform.isLinux ? 'Linux' : 'macOS');
       expect(r.json['name'], 'Chris’s Mac Ω');
       expect(r.json['features_version'], 5);
       expect(r.json['authorized'], false);
