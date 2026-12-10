@@ -376,6 +376,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
                             t,
                             download: () => _downloadGrey([t]),
                             select: null,
+                            play: _streamAction(t),
+                            playNext: _streamAction(t, next: true),
                           ),
                         ),
                       if (_missing.isNotEmpty)
@@ -420,6 +422,18 @@ class _PlaylistPageState extends State<PlaylistPage> {
     say: PlaylistActions.sayer(context),
     what: '${downloadLabel(songs)} of ${_p?.displayName ?? 'this playlist'}',
   );
+
+  /// Play or Play next on a grey song: it streams (5.0 D2.5).
+  VoidCallback? _streamAction(Track t, {bool next = false}) {
+    if (actions.sync?.streamer == null || t.songUid == null) return null;
+    return () => streamGrey(
+      actions.sync,
+      actions.player.value,
+      t,
+      next: next,
+      say: PlaylistActions.sayer(context),
+    );
+  }
 
   Widget _row(int i, String? playing) {
     final t = _tracks[i];

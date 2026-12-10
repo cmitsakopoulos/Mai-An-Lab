@@ -10,6 +10,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart';
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/stream/song_stream.dart';
+import 'package:mai_an_lab/stream/stream_cache.dart';
+import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/companion_library.dart';
 import 'package:mai_an_lab/sync/library_sync.dart';
@@ -318,6 +321,139 @@ void main() {
       // The old link's copy and the sync ran side by side: still one song.
       expect(mac.select('SELECT uid FROM songs'), hasLength(1));
       expect((await repo.allTracks()), hasLength(1));
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
+  // 5.0 D2.5: a song only the computer holds streams to the phone, part by
+  // part, through the real `GET /api/v1/file`, and is kept whole.
+  test(
+    'a song only the computer has streams to the phone and is kept',
+    () async {
+      if (!canRun) return;
+      final macUid = '${(await client.ping())['uid']}';
+      expect(macUid, isNotEmpty);
+      // Its receive folder is one of its library's folders.
+      final uiPort = int.parse(
+        File('${dir.path}/mac/ui.port').readAsStringSync(),
+      );
+      Directory('${dir.path}/recv').createSync(recursive: true);
+      final http = HttpClient();
+      final add = await http.postUrl(
+        Uri.parse('http://127.0.0.1:$uiPort/api/locations/add'),
+      );
+      add.headers.contentType = ContentType.json;
+      add.headers.set('x-maian', '1');
+      add.write(jsonEncode({'path': '${dir.path}/recv'}));
+      final added = await add.close();
+      expect(added.statusCode, 200, reason: await utf8.decodeStream(added));
+      http.close();
+      // A real FLAC, so the computer's scan takes it.
+      final bytes = File(
+        '../mai_an_core/test/fixtures/tagged.flac',
+      ).readAsBytesSync();
+      final f = File('${dir.path}/Far Away.flac')..writeAsBytesSync(bytes);
+      await client.pushTrack(f.path, {
+        'artist': 'Ana',
+        'album': 'Two',
+        'title': 'Far Away',
+        'remaining': 0,
+      });
+      // The computer files it into its library at its next scan.
+      await _until(
+        () {
+          final db = macDb();
+          try {
+            return db
+                .select(
+                  'SELECT 1 FROM files f JOIN locations l ON l.id = f.location_id '
+                  "WHERE l.kind <> 'phone'",
+                )
+                .isNotEmpty;
+          } finally {
+            db.close();
+          }
+        },
+        within: const Duration(seconds: 30),
+        reason: 'not indexed:\n$out',
+      );
+      final r = await syncer.run(client);
+      expect(r, isNotNull, reason: '${syncer.lastError}\n$out');
+
+      final phone = sqlite3.open('${dir.path}/library.db');
+      addTearDown(phone.close);
+      final rows = phone.select(
+        'SELECT DISTINCT s.uid FROM songs s JOIN files f ON f.song_id = s.id '
+        "JOIN locations l ON l.id = f.location_id WHERE l.kind <> 'phone'",
+      );
+      expect(
+        rows,
+        hasLength(1),
+        reason:
+            'the computer\'s song reached the '
+            'phone\'s catalogue:\n$out',
+      );
+      final uid = rows.single['uid'] as String;
+      final copies = await repo.songCopies(uid);
+      expect(copies.single.here, isFalse);
+      expect(copies.single.device, macUid);
+
+      // By its location and path, as the catalogue names it.
+      final c = copies.single;
+      final part = await client.fileRange(
+        loc: c.locationUid,
+        path: c.path,
+        start: 100,
+        length: 50,
+      );
+      expect(part.total, bytes.length);
+      expect(part.bytes, bytes.sublist(100, 150));
+      await expectLater(
+        client.fileRange(loc: c.locationUid, path: '../x', start: 0, length: 9),
+        throwsA(isA<CompanionHttpError>()),
+      );
+
+      final cache = StreamCache(Directory('${dir.path}/stream'));
+      final plan = planStream(
+        copies,
+        devices: [
+          StreamDevice(
+            uid: macUid,
+            name: 'Mac',
+            connected: true,
+            fetch: (c, s, n) => client.fileRange(
+              sha: c.sha,
+              loc: c.locationUid,
+              path: c.path,
+              start: s,
+              length: n,
+            ),
+          ),
+        ],
+        metered: false,
+      );
+      final s = await SongStream.open(
+        cache,
+        plan.key,
+        sources: plan.sources,
+        sha: plan.copy!.sha,
+        chunk: 1 + bytes.length ~/ 3,
+      );
+      final got = [for (final b in await s.read(0, s.total).toList()) ...b];
+      expect(got, bytes);
+      expect(s.done, isTrue);
+      expect(await (await cache.finished(plan.key))!.readAsBytes(), bytes);
+
+      // Its play is the song's, though no file of it is here.
+      await repo.recordPlayback('song:$uid', 'played');
+      expect(
+        phone.select(
+          'SELECT 1 FROM plays p JOIN songs s ON s.id = p.song_id '
+          'WHERE s.uid = ?',
+          [uid],
+        ),
+        hasLength(1),
+      );
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/catalogue.dart' show SongCopy;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../analysis/audio_features.dart' show AudioFeatures;
@@ -316,6 +317,10 @@ class LibraryRepository {
     String? loc,
     String? path,
   }) => _db.run((db) => ownFileJob(db, sha, loc, path));
+
+  /// Every copy of the song [uid], best first (5.0 D2.5).
+  Future<List<SongCopy>> songCopies(String uid) =>
+      _db.run((db) => songCopiesJob(db, uid));
 
   /// Who this phone is to the other device, and what it has seen.
   Future<Map<String, Object?>> syncHello(String name) =>

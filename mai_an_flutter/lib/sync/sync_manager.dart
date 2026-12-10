@@ -3,9 +3,10 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRecord, DeviceRole, KeepMode;
+    show DeviceRecord, DeviceRole, KeepMode, SongCopy;
 
 import '../core/progress_notify.dart';
+import '../stream/streamer.dart' show SongStreamer, StreamDevice;
 import 'app_update.dart';
 import 'update_check.dart';
 import 'companion_client.dart';
@@ -861,6 +862,54 @@ class CompanionSyncManager extends ChangeNotifier {
 
   /// Whether the phone's own network is metered (mobile data). Null: never.
   Future<bool> Function()? meteredProbe;
+
+  /// Streaming (5.0 D2.5), set by the app; the grey sheet and the Sync
+  /// screen read it. Null where nothing streams (tests).
+  SongStreamer? streamer;
+
+  /// The devices a streamed song can come from: the computer in use
+  /// (connected) first, then the other paired computers at their last
+  /// address, tried only when it stops answering.
+  List<StreamDevice> streamDevices() {
+    Future<({Uint8List bytes, int total})> Function(SongCopy, int, int) via(
+      CompanionClient c,
+    ) =>
+        (copy, start, length) => c.fileRange(
+          sha: copy.sha,
+          loc: copy.locationUid,
+          path: copy.path,
+          start: start,
+          length: length,
+        );
+    final out = <StreamDevice>[];
+    final c = client, cur = currentComputer;
+    final curUid = cur != null && cur.uid.isNotEmpty
+        ? cur.uid
+        : '${discoveredServer?['uid'] ?? ''}';
+    if (c != null && isConnected && curUid.isNotEmpty) {
+      out.add(
+        StreamDevice(
+          uid: curUid,
+          name: cur?.name ?? 'The computer',
+          connected: true,
+          fetch: via(c),
+        ),
+      );
+    }
+    for (final k in known.all) {
+      if (k.uid.isEmpty || k.uid == curUid || k.host.isEmpty) continue;
+      out.add(
+        StreamDevice(
+          uid: k.uid,
+          name: k.name,
+          fetch: via(
+            _newClient(k.host, k.port, k.token, _deviceName ?? 'Android Phone'),
+          ),
+        ),
+      );
+    }
+    return out;
+  }
 
   LinkCost? _cost;
 

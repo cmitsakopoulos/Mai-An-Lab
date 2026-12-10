@@ -19,6 +19,7 @@ import '../sync/problem_reports.dart';
 import '../sync/qr_scan_page.dart';
 import '../sync/reachability.dart';
 import '../sync/state_bundles.dart';
+import '../stream/streamer.dart';
 import '../sync/sync_manager.dart';
 import '../library/free_up.dart';
 import '../library/grey_actions.dart' show sizeLabel;
@@ -1026,6 +1027,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         ?appUpdate,
         transfers,
         ?_keepSection(),
+        ?_streamSection(),
         if (widget.library != null) offload,
         if (widget.bundles != null) backup,
         ?problems,
@@ -1103,6 +1105,76 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                   ),
           ),
       ],
+    );
+  }
+
+  /// Streaming (5.0 D2.5): whether songs this phone hasn't got play from
+  /// the device that has them, and the cache of what streamed.
+  Widget? _streamSection() {
+    final st = m.streamer;
+    if (st == null || (m.known.all.isEmpty && !m.isConnected)) return null;
+    return ListenableBuilder(
+      listenable: st,
+      builder: (context, _) => SettingsSection(
+        header: 'Streaming',
+        info:
+            'A song this phone hasn\'t got can play from the computer that '
+            'has it: tap a grey song, then Play. It plays as it arrives, the '
+            'best copy on Wi-Fi and the smallest on mobile data, and is kept '
+            'here so the next play needs no network. Over the remote link it '
+            'says what it costs first, as other heavy jobs do. A song kept '
+            'whole plays even when streaming is off.',
+        children: [
+          SettingsPickerTile<StreamMode>(
+            leading: const SettingsIcon(Icons.podcasts_rounded),
+            title: 'Stream songs',
+            subtitle: st.mode.line,
+            value: st.mode,
+            options: [
+              for (final x in StreamMode.values)
+                SettingsOption(x, x.label, subtitle: x.line),
+            ],
+            onChanged: (x) => unawaited(st.setMode(x)),
+          ),
+          SettingsPickerTile<int>(
+            leading: const SettingsIcon(Icons.sd_storage_rounded),
+            title: 'Keep at most',
+            subtitle: 'What played longest ago goes first',
+            value: st.limit,
+            options: [
+              for (final b in streamCacheLimits)
+                SettingsOption(b, sizeLabel(b)),
+            ],
+            onChanged: (b) => unawaited(st.setLimit(b)),
+          ),
+          FutureBuilder<int>(
+            future: st.usage(),
+            builder: (context, snap) {
+              final used = snap.data ?? 0;
+              return SettingsTile(
+                leading: const SettingsIcon(Icons.delete_sweep_rounded),
+                title: 'Clear streamed songs',
+                subtitle: used == 0
+                    ? 'Nothing kept'
+                    : '${sizeLabel(used)} kept on this phone',
+                onTap: used == 0
+                    ? null
+                    : () async {
+                        final ok = await confirmDelete(
+                          context,
+                          title: 'Clear streamed songs?',
+                          message:
+                              'They play from the computer again next time. '
+                              'Your library is not touched.',
+                          confirmLabel: 'Clear',
+                        );
+                        if (ok) await st.clear();
+                      },
+              );
+            },
+          ),
+        ],
+      ),
     );
   }
 

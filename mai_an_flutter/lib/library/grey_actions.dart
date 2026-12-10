@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../data/library_repository.dart';
+import '../player/player_controller.dart';
+import '../stream/song_stream.dart' show StreamFailed;
+import '../stream/streamer.dart' show StreamPlan;
 import '../sync/sync_manager.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
@@ -85,6 +88,42 @@ Future<void> downloadGrey(
   say('${r.summary}$tail');
 }
 
+/// Plays the grey song [t] from the device that has it (5.0 D2.5), now or
+/// next ([next]). Says why when it can't: streaming off, mobile data on
+/// Wi-Fi only, no device that has it reachable. Over the remote link on a
+/// costly path it says what it costs and asks first.
+Future<void> streamGrey(
+  CompanionSyncManager? sync,
+  PlayerController? player,
+  Track t, {
+  bool next = false,
+  required void Function(String) say,
+}) async {
+  final streamer = sync?.streamer, uid = t.songUid;
+  if (sync == null || streamer == null || player == null || uid == null) {
+    say('Pair with your computer to play songs this phone hasn\'t got.');
+    return;
+  }
+  final StreamPlan plan;
+  final bool cached;
+  try {
+    (:plan, :cached) = await streamer.prepare(uid);
+  } on StreamFailed catch (e) {
+    say(e.message);
+    return;
+  }
+  if (plan.localPath == null && !cached) {
+    final ok = await sync.okToMove(
+      'Stream ${t.title}?',
+      () => plan.copy?.size,
+      go: 'Stream',
+    );
+    if (!ok) return;
+  }
+  player.playStreamed(t, next: next);
+  if (next) say('Plays next');
+}
+
 /// What a tap or long press on a grey row opens: where the song is, what
 /// downloading costs, Download, Select and (when [delete] is given) Delete
 /// from library. Each action runs after the sheet has closed.
@@ -96,6 +135,8 @@ Future<void> showGreySheet(
   VoidCallback? delete,
   bool kept = false,
   VoidCallback? keep,
+  VoidCallback? play,
+  VoidCallback? playNext,
 }) async {
   final accent = Theme.of(context).colorScheme.primary;
   final danger = context.status(const Color(0xFFFF4444));
@@ -125,6 +166,22 @@ Future<void> showGreySheet(
                 style: const TextStyle(color: Tokens.dim, fontSize: 12),
               ),
             ),
+            if (play != null)
+              ListTile(
+                leading: Icon(Icons.play_arrow_rounded, color: accent),
+                title: const Text('Play'),
+                subtitle: Text(
+                  'Streams it${(t.place ?? '').isEmpty ? '' : ' from ${t.place}'}',
+                  style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(sheet, play),
+              ),
+            if (playNext != null)
+              ListTile(
+                leading: Icon(Icons.queue_play_next_rounded, color: accent),
+                title: const Text('Play next'),
+                onTap: () => Navigator.pop(sheet, playNext),
+              ),
             ListTile(
               leading: Icon(Icons.download_rounded, color: accent),
               title: const Text('Download'),

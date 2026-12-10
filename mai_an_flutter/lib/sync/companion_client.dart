@@ -808,6 +808,68 @@ class CompanionClient {
     }
   }
 
+  /// A part of one of the computer's own files (5.0 D2.4's
+  /// `GET /api/v1/file`), named by hash [sha] or by location id [loc] and
+  /// [path]: `[start, start + length)`, cut at the end of the file, with
+  /// the file's size. Throws [CompanionHttpError] (404: it has no such
+  /// file).
+  Future<({Uint8List bytes, int total})> fileRange({
+    String? sha,
+    String? loc,
+    String? path,
+    required int start,
+    required int length,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    const at = '/api/v1/file';
+    _gate(at);
+    final q = {
+      if (sha != null && sha.isNotEmpty)
+        'sha': sha
+      else ...{
+        'loc': ?loc,
+        'path': ?path,
+      },
+    };
+    final http = HttpClient()..connectionTimeout = _transferConnect;
+    try {
+      Future<({Uint8List bytes, int total})> run() async {
+        final req = await http.getUrl(
+          Uri.parse('$baseUrl$at').replace(queryParameters: q),
+        );
+        headers().forEach(req.headers.set);
+        req.headers.set(
+          HttpHeaders.rangeHeader,
+          'bytes=$start-${start + length - 1}',
+        );
+        final resp = await req.close();
+        final r = await _Reply.read(resp, null);
+        if (r.status == 206 || r.status == 200) {
+          final range = resp.headers.value(HttpHeaders.contentRangeHeader);
+          final total = range == null
+              ? r.body.length
+              : int.tryParse(range.split('/').last) ?? r.body.length;
+          var bytes = Uint8List.fromList(r.body);
+          if (r.status == 200 && start > 0) {
+            // A server that ignored Range sent the whole file.
+            bytes = Uint8List.sublistView(
+              bytes,
+              start.clamp(0, bytes.length),
+              (start + length).clamp(0, bytes.length),
+            );
+          }
+          return (bytes: bytes, total: total);
+        }
+        _check(r, 'File part');
+        throw CompanionHttpError('File part: HTTP ${r.status}');
+      }
+
+      return await run().timeout(timeout);
+    } finally {
+      http.close(force: true);
+    }
+  }
+
   // ── transport ─────────────────────────────────────────────────────────────
 
   /// A JSON (or empty) request. [total] bounds the whole exchange, as an

@@ -6,6 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 import '../core/db_worker.dart';
 import '../core/py_re.dart';
 import '../core/py_text.dart';
+import '../stream/stream_path.dart';
 import 'catalogue_sync.dart' show phoneLocation;
 
 /// Database queries for `AssistantRunner` and `llm_tools.execute_tool`
@@ -275,8 +276,22 @@ void Function(Database) recordPlaybackJob(
   if (path.isEmpty) return;
   // A play of the file's song; a path the library has no file for is kept
   // aside until it does.
-  final loc = phoneLocation(db);
   final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  // A streamed song (5.0 D2.5) is named by its id: no file of it here.
+  if (path.startsWith(streamPathPrefix)) {
+    final s = db.select('SELECT id FROM songs WHERE uid = ?', [
+      path.substring(streamPathPrefix.length),
+    ]);
+    if (s.isNotEmpty) {
+      db.execute(
+        'INSERT OR IGNORE INTO plays (song_id, at, event, device) '
+        "VALUES (?, ?, ?, '')",
+        [s.first['id'], now, event],
+      );
+    }
+    return;
+  }
+  final loc = phoneLocation(db);
   final f = db.select(
     'SELECT song_id FROM files WHERE location_id = ? AND path = ?',
     [loc, path],

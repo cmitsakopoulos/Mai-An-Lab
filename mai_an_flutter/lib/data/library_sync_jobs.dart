@@ -127,6 +127,19 @@ Map<String, Object?>? ownFileJob(
   return {'path': c.path, 'sha': c.sha, 'size': c.size};
 }
 
+/// Every copy of the song [uid] on every device, best first, as this phone
+/// sees them (5.0 D2.5: what streaming chooses from). Empty when the
+/// catalogue has no such song.
+List<SongCopy> songCopiesJob(Database db, String uid) {
+  final r = db.select('SELECT id FROM songs WHERE uid = ?', [uid]);
+  if (r.isEmpty) return const [];
+  return copiesOf(
+    catalogueOf(db),
+    r.first['id'] as int,
+    here: syncEngineOf(db).deviceUid,
+  );
+}
+
 /// Hashes of this phone's files, by path, worked out for another device
 /// (5.0 D.4): each is kept on its file. Returns this phone's catalogue id.
 String keepFileHashesJob(Database db, Map<String, String> hashes) {

@@ -376,6 +376,64 @@ void main() {
     expect(c.nowPlaying!.path, '/music/song8.mp3');
   });
 
+  // 5.0 D2.5: a grey song streams, named song:<id> in the queue.
+  test('a streamed song plays after the playing row, or comes next; one '
+      'without an id is refused', () async {
+    await c.playTrack(library[0], context: library);
+    await c.settled;
+    const grey = Track(
+      id: -40,
+      path: '',
+      title: 'Far Away',
+      artist: 'Ana',
+      album: 'One',
+      duration: 200,
+      format: 'flac',
+      songUid: 'u40',
+      onPhone: false,
+    );
+    expect(c.playStreamed(grey), isTrue);
+    await expectInStep();
+    expect(qPaths().sublist(0, 3), [
+      '/music/song1.mp3',
+      'song:u40',
+      '/music/song2.mp3',
+    ]);
+    expect(c.nowPlaying!.path, 'song:u40');
+    expect(c.nowPlaying!.title, 'Far Away');
+    expect(c.playStreamed(grey, next: true), isTrue);
+    await expectInStep();
+    expect(qPaths()[2], 'song:u40');
+    expect(c.playStreamed(track(5)), isFalse);
+  });
+
+  test('a streamed song playing when the app closed is loaded again at '
+      'start (no file to look for)', () async {
+    const grey = Track(
+      id: -41,
+      path: '',
+      title: 'Far',
+      artist: 'Ana',
+      album: 'One',
+      duration: 200,
+      format: 'flac',
+      songUid: 'u41',
+      onPhone: false,
+    );
+    c.playStreamed(grey);
+    await c.settled;
+    await c.saveQueue();
+    await c.flush();
+    c.dispose();
+    backend = FakeBackend();
+    c = make();
+    await c.init();
+    await c.restore();
+    await c.settled;
+    expect(c.nowPlaying!.path, 'song:u41');
+    expect(nativePaths(), ['song:u41'], reason: 'pushed, not held back');
+  });
+
   test('selection Play turns shuffle order off, keeping the queue', () async {
     await c.playTrack(library[0], context: library);
     await c.toggleShuffle();

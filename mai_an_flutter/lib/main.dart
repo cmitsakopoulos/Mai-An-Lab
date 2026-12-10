@@ -38,6 +38,9 @@ import 'player/audio_handler.dart';
 import 'player/autoplay.dart';
 import 'player/punch.dart';
 import 'player/playback_backend.dart' show Processing;
+import 'stream/song_audio_source.dart';
+import 'stream/stream_cache.dart';
+import 'stream/streamer.dart';
 import 'player/player_controller.dart';
 import 'player/queue_store.dart';
 import 'scan/library_folder.dart';
@@ -441,6 +444,18 @@ Future<void> main() async {
       return (bytes) async => '${(await c.uploadRpcBlob(bytes))['handle']}';
     },
   ).registerRpc(sync.rpc);
+  // Songs this phone hasn't got, played from the device that has them
+  // (5.0 D2.5), through a cache of what was streamed.
+  final support = await getApplicationSupportDirectory();
+  final streamer = sync.streamer = SongStreamer(
+    cache: StreamCache(Directory('${support.path}/stream_cache')),
+    copies: (uid) async =>
+        await library.repository?.songCopies(uid) ?? const [],
+    devices: sync.streamDevices,
+    metered: () async => await sync.meteredProbe?.call() ?? false,
+    pref: syncHost.pref,
+    savePref: syncHost.savePref,
+  );
   RemoteSearchService(
     searcher: searcher,
     downloads: downloads,
@@ -670,6 +685,10 @@ Future<void> main() async {
     unawaited(WidgetsBinding.instance.endOfFrame.then((_) => sync.start()));
   }
   final p = player.value = await _startPlayer(dataDir, library, ledger);
+  if (p.backend case final AudioPlayerHandler h) {
+    h.streamSource = (uid, item) => SongAudioSource(streamer, uid, tag: item);
+    h.streamAhead = (uid) => unawaited(streamer.prefetch(uid));
+  }
   // The Mac's live link stays up in the background while the media service
   // holds the process: playing, or paused since (the handler keeps its
   // foreground and wake lock until its idle release, or a stop). A pause

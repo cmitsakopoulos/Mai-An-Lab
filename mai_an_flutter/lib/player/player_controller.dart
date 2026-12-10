@@ -8,6 +8,7 @@ import 'autoplay.dart';
 import 'dsp.dart';
 import 'play_queue.dart';
 import 'playback_backend.dart';
+import '../stream/stream_path.dart';
 import 'queue_entry.dart';
 import 'queue_store.dart';
 
@@ -161,7 +162,8 @@ class PlayerController extends ChangeNotifier {
     stopped = false;
     // A missing file isn't preloaded (its load would only fail); the first
     // play pushes instead. Flet skipped the push and then couldn't play.
-    if (await File(queue.current!.path).exists()) {
+    final at0 = queue.current!.path;
+    if (streamedSong(at0) != null || await File(at0).exists()) {
       _push(queue.currentIndex, autoplay: false, seekTo: position.value);
     } else {
       _needsPush = true;
@@ -398,6 +400,42 @@ class PlayerController extends ChangeNotifier {
       _apply(queue.queueLastMany(rows));
     }
     return rows.length;
+  }
+
+  /// A song this phone hasn't got, streamed from the device that has it
+  /// (5.0 D2.5): played now, right after the playing row, or queued next
+  /// when [next]. False when it has no song id.
+  bool playStreamed(Track t, {bool next = false}) {
+    final uid = t.songUid;
+    if (uid == null || uid.isEmpty) return false;
+    final row = QueueEntry({
+      'path': streamPath(uid),
+      'track_title': t.title,
+      'artist_name': t.artist,
+      'album_title': t.album,
+      if (t.duration > 0) 'duration': t.duration,
+    });
+    if (next) {
+      _apply(queue.queueNext(row));
+      return true;
+    }
+    if (queue.shuffle) disableShuffleOrder();
+    if (queue.isEmpty) {
+      _setQueue([row], 0);
+    } else {
+      final start = queue.currentIndex + 1;
+      insertAfter([row]);
+      if (_needsPush || stopped) {
+        _completedTerminal = false;
+        queue.currentIndex = start;
+        _syncForCurrent();
+        _push(start, autoplay: true);
+        notifyListeners();
+      } else {
+        playTrackAt(start);
+      }
+    }
+    return true;
   }
 
   /// main.py `_delete_track`'s queue half: stop if [path] is playing, then

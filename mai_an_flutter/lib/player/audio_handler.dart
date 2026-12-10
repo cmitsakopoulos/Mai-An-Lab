@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:maian_native/maian_native.dart';
 
+import '../stream/stream_path.dart';
 import 'dsp.dart';
 import 'play_queue.dart';
 import 'playback_backend.dart';
@@ -116,7 +117,13 @@ class AudioPlayerHandler extends BaseAudioHandler
         final seq = _player.sequence;
         if (next != null && next < seq.length) {
           final nextTag = seq[next].tag;
-          if (nextTag is MediaItem) _ensureArt(nextTag);
+          if (nextTag is MediaItem) {
+            _ensureArt(nextTag);
+            // The next song, when it streams, is fetched ahead (D2.5).
+            if (streamedSong(nextTag.id) case final uid?) {
+              streamAhead?.call(uid);
+            }
+          }
         }
       }
       _changed();
@@ -894,7 +901,18 @@ class AudioPlayerHandler extends BaseAudioHandler
     await _player.setLoopMode(loopMode);
   }
 
+  /// Makes the source of a song streamed from another device (5.0 D2.5);
+  /// null when this phone doesn't stream.
+  AudioSource Function(String uid, MediaItem item)? streamSource;
+
+  /// Fetches a streamed song ahead of its turn.
+  void Function(String uid)? streamAhead;
+
   AudioSource _buildAudioSource(String src, MediaItem item) {
+    if (streamedSong(src) case final uid?) {
+      final make = streamSource;
+      if (make != null) return make(uid, item);
+    }
     // A bare filesystem path is a local file; AudioSource.uri would treat it
     // as a schemeless network URI and fail to load.
     if (src.startsWith('/')) return AudioSource.file(src, tag: item);
