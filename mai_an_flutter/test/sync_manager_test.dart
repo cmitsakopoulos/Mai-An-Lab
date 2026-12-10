@@ -619,6 +619,65 @@ void main() {
       });
     });
 
+    test('5.1 N1: Wi-Fi lost is checked at once, not two heartbeats on', () {
+      fakeAsync((async) {
+        pair();
+        final m = make(async)..start();
+        async.flushMicrotasks();
+        // On the phone's hotspot the computer still answers: kept.
+        m.networkChanged({'transport': 'cell'});
+        async.elapse(const Duration(seconds: 1));
+        expect(m.isConnected, isTrue);
+        // Gone with the Wi-Fi: dropped within a second, and looked for.
+        mac.up = false;
+        m.networkChanged({'transport': 'none'});
+        async.elapse(const Duration(seconds: 1));
+        expect(m.isConnected, isFalse);
+        expect(m.lastError, contains('network: none'));
+        mac.up = true;
+        m.networkChanged({'transport': 'wifi', 'iface': 'wlan0'});
+        async.elapse(const Duration(seconds: 1));
+        expect(m.isConnected, isTrue, reason: 'Wi-Fi back: looked at once');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('5.1 N1: away, Wi-Fi joined or a direct LAN path: home at once', () {
+      for (final how in ['wifi', 'path']) {
+        fakeAsync((async) {
+          final remote = _FakeRemote(45555);
+          host.prefs['companion_paired_token'] = 'tok';
+          mac
+            ..host = '127.0.0.1'
+            ..port = 45555
+            ..lan = ['10.9.9.9', '192.168.1.7']
+            ..also.clear();
+          final m = make(async)..remote = remote;
+          m.networkChanged({'transport': 'cell'});
+          m.start();
+          async.elapse(const Duration(seconds: 1));
+          expect(m.viaRemote(), isTrue);
+          mac.also.add(('192.168.1.7', 8945));
+          if (how == 'wifi') {
+            m.networkChanged({'transport': 'wifi', 'iface': 'wlan0'});
+          } else {
+            m.tunnelEvent({
+              'kind': 'path.selected',
+              'path': 'direct',
+              'addr': '192.168.1.7:51820',
+              'rtt_ms': 4.0,
+            });
+          }
+          async.elapse(const Duration(seconds: 1));
+          expect(m.viaRemote(), isFalse, reason: how);
+          expect((m.client!.host, m.client!.port), ('192.168.1.7', 8945));
+          m.stop();
+          async.flushTimers();
+        });
+      }
+    });
+
     test('idle for 15 minutes: asleep, loops stopped', () {
       fakeAsync((async) {
         pair();

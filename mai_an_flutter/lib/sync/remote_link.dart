@@ -75,6 +75,14 @@ class RemoteLink extends ChangeNotifier {
   final Future<void> Function(String, Object?) _savePref;
 
   P2pTunnel? _tunnel;
+  StreamSubscription<Map<String, Object?>>? _events;
+
+  /// The tunnel's path events as they happen (5.1 N1; see
+  /// [P2pTunnel.events]).
+  void Function(Map<String, Object?> event)? onEvent;
+
+  /// The OS says the network changed: iroh re-checks its paths now.
+  Future<void> networkChanged() async => _tunnel?.networkChanged();
   Future<P2pTunnel?>? _starting;
   int _gen = 0;
   String? lastError;
@@ -326,6 +334,11 @@ class RemoteLink extends ChangeNotifier {
         return null;
       }
       _tunnel = t;
+      _events = t.events().listen((e) {
+        if (!identical(_tunnel, t)) return;
+        onEvent?.call(e);
+        if (e['kind'] != 'path.open') notifyListeners();
+      });
       _since = _now();
       relayCheck = null;
       lastError = null;
@@ -435,6 +448,8 @@ class RemoteLink extends ChangeNotifier {
     _tunnel = null;
     _since = null;
     relayCheck = null;
+    unawaited(_events?.cancel());
+    _events = null;
     if (t == null) return;
     await t.stop();
     notifyListeners();

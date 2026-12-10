@@ -34,6 +34,10 @@ class PhoneJournal {
 
   static const _ch = MethodChannel('mai_an/link_watch');
 
+  /// Android's own events as they arrive (5.1 N1: `net` reaches the sync
+  /// manager's [SyncPaths.networkChanged]).
+  void Function(String kind, Map<String, Object?> data)? onPlatform;
+
   /// Listen to Android's watcher, and note this start with the phone's
   /// state ([reason]: how the app was started).
   Future<void> attachPlatform({String reason = ''}) async {
@@ -42,6 +46,9 @@ class PhoneJournal {
       final a = call.arguments;
       if (a is! Map) return;
       final d = a['data'];
+      if (d is Map) {
+        onPlatform?.call('${a['kind']}', d.map((k, v) => MapEntry('$k', v)));
+      }
       record('${a['kind']}', {
         if (d is Map) ...d.map((k, v) => MapEntry('$k', v)),
         // When Android saw it, if Dart heard much later (a held-up engine).

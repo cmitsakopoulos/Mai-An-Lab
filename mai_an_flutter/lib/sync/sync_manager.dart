@@ -27,6 +27,8 @@ import 'queue_share.dart';
 import 'live_link.dart';
 import 'rpc.dart';
 
+part 'sync_paths.dart';
+
 /// utils/sync/manager.py: the phone's Companion & Sync coordinator.
 /// Discovery (beacons, the USB tunnel and the saved address), PIN pairing,
 /// the heartbeat, the idle auto-off, transfers offered by the Mac and the
@@ -480,10 +482,11 @@ class CompanionSyncManager extends ChangeNotifier {
       onLinkEvent?.call(kind, data);
 
   /// How [c] is reached, in the journal's words.
-  String _viaKind(CompanionClient c) => _loopback.contains(c.host)
-      ? 'cable'
-      : viaRemote(c)
+  // The tunnel is on loopback too: ask about it first.
+  String _viaKind(CompanionClient c) => viaRemote(c)
       ? 'remote'
+      : _loopback.contains(c.host)
+      ? 'cable'
       : 'wifi';
 
   /// Stay reachable's switch and settings (Android; null elsewhere).
@@ -1103,6 +1106,9 @@ class CompanionSyncManager extends ChangeNotifier {
     }
   }
 
+  /// For the part files (sync_paths.dart), which can't call it directly.
+  void _changed() => notifyListeners();
+
   bool get enabled => _enabled;
   bool get pinPromptOpen => _pinPrompt != null;
   bool get transferPromptOpen => _transferPrompt != null;
@@ -1412,6 +1418,7 @@ class CompanionSyncManager extends ChangeNotifier {
     notifyListeners();
     _macLive = (info['live'] as num? ?? 0) >= 1;
     _healthAt = null;
+    _notePing(info);
     // Mismatched link protocols: stay paired so updates still arrive, and
     // exchange nothing else (the hub shows [linkProblem]).
     if (c.linkBlocked != null) {
@@ -1991,6 +1998,7 @@ class CompanionSyncManager extends ChangeNotifier {
       return;
     }
     _misses = 0;
+    _notePing(info);
     if (info['authorized'] != true) {
       // The Mac reset pairing (or lost its token): ours is dead.
       await _dropCurrent();

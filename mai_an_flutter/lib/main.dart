@@ -379,6 +379,11 @@ Future<void> main() async {
   if (Platform.isAndroid) {
     final journal = PhoneJournal.open(dataDir);
     sync.onLinkEvent = journal.record;
+    // 5.1 N1: the link reacts to network changes and tunnel paths at once.
+    journal.onPlatform = (kind, data) {
+      if (kind == 'net') sync.networkChanged(data);
+    };
+    sync.remote?.onEvent = sync.tunnelEvent;
     unawaited(
       journal.attachPlatform(
         reason: reach != null && !reach.startedWithScreen ? 'reachable' : 'app',
