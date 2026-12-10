@@ -393,6 +393,33 @@ branch is merged in before each stage.
 | N5 | **The graph on the Companion's page**: SVG, lenses, node and edge menus, the slimmed cards | |
 | N6 | **The graph on the phone**: replaces Sync → Network | |
 
+**N1 as built (2026-12-10, `network/5.1`):**
+
+- N1.1 `maian_p2p/src/paths.rs`: a per-tunnel event log (conn.up/down,
+  path.open/closed/selected with kind, address and RTT, net.change), read
+  by `maian_p2p_events(handle, since, wait_ms)`, which blocks until
+  something happens: a helper isolate waits on it, so nothing polls and no
+  callback can reach a dead isolate. `maian_p2p_network_change` tells iroh
+  the OS saw a change. Both looked up optionally (an older library still
+  loads). Locally: relay → direct in ~50 ms after connecting.
+- N1.2 `lib/sync/sync_paths.dart` (a part of the sync manager): Android's
+  network callback (N0's LinkWatch) and the tunnel's events act at once:
+  a Wi-Fi link is checked with one ping (not after two 15 s heartbeats),
+  a phone back on Wi-Fi looks now, one on the remote link tries home, and
+  a direct path to a private address moves the session to the LAN.
+- N1.3: looking backs off (4 s for a minute, 15 s to 5 min, then 60 s),
+  cut short by any event; with the live socket up (its own 20 s ping is
+  the witness) REST pings once a minute instead of every 15 s, and a
+  dropped socket checks at once.
+- N1.4: the Companion journals the serve tunnel's events instead of
+  reading its status every 2 s.
+
+Not done in N1, and why: Wi-Fi does not move into iroh (measured 2.7×
+slower); the QUIC keep-alive tiers stay iroh's defaults (5 s, path idle
+15 s) until N3 measures Stay reachable's battery, since iroh sets them
+per endpoint at start; the session as one object per device with all
+its paths is the graph's model and lands with N4.
+
 Order: N0, N1, N2, N3 for the link; N4 can start beside N1, since the model
 is mostly what N1 emits; N5 and N6 last. One release, 5.1.0, when all of it
 has been checked on the Pixel and a Companion (one as Companion, one as
