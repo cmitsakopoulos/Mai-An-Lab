@@ -472,6 +472,20 @@ class CompanionSyncManager extends ChangeNotifier {
   /// and never idles out.
   bool Function()? isReachable;
 
+  /// The link journal (5.1 N0): each link event as it happens, for
+  /// lib/network/phone_journal.dart. Watching only.
+  void Function(String kind, Map<String, Object?> data)? onLinkEvent;
+
+  void _journal(String kind, [Map<String, Object?> data = const {}]) =>
+      onLinkEvent?.call(kind, data);
+
+  /// How [c] is reached, in the journal's words.
+  String _viaKind(CompanionClient c) => _loopback.contains(c.host)
+      ? 'cable'
+      : viaRemote(c)
+      ? 'remote'
+      : 'wifi';
+
   /// Stay reachable's switch and settings (Android; null elsewhere).
   Reachability? reachability;
 
@@ -1178,6 +1192,7 @@ class CompanionSyncManager extends ChangeNotifier {
     searchDetail = null;
     _misses = 0;
     debugPrint('Companion Sync idle for ${idleTimeout.inMinutes} min; paused');
+    _journal('sleep.idle', {'minutes': idleTimeout.inMinutes});
     notifyListeners();
   }
 
@@ -1293,6 +1308,10 @@ class CompanionSyncManager extends ChangeNotifier {
   /// auto-off). On wakes the link and looks for the Mac at once; off in
   /// the background lets it go, unless music plays.
   void reachableChanged() {
+    _journal('reach', {
+      'on': _reachable,
+      if (!_reachable) 'why': reachability?.offReason ?? '',
+    });
     if (_reachable) {
       if (!_enabled || isAsleep) {
         unawaited(start());
@@ -1388,6 +1407,7 @@ class CompanionSyncManager extends ChangeNotifier {
     _markConnected();
     _stopListener();
     debugPrint('Connected to $name at ${c.host}:${c.port}');
+    _journal('link.up', {'peer': name, 'via': _viaKind(c), 'addr': c.host});
     _offer(c, info);
     notifyListeners();
     _macLive = (info['live'] as num? ?? 0) >= 1;
@@ -1482,6 +1502,7 @@ class CompanionSyncManager extends ChangeNotifier {
       _markConnected();
       final why = reason.isEmpty ? 'disconnected' : reason;
       debugPrint('Companion link down: $why');
+      _journal('link.down', {'reason': why});
     }
     notifyListeners();
   }
@@ -1958,6 +1979,12 @@ class CompanionSyncManager extends ChangeNotifier {
       c.rttMs = (_clock.elapsed - t0).inMilliseconds;
     } catch (e) {
       _misses++;
+      _journal('keepalive.miss', {
+        'n': _misses,
+        'live': isLive,
+        'background': background,
+        'error': '$e'.split('\n').first,
+      });
       if (_misses >= (isLive ? _missesBeforeDropLive : _missesBeforeDrop)) {
         _setDisconnected('The computer stopped responding');
       }
@@ -2004,6 +2031,7 @@ class CompanionSyncManager extends ChangeNotifier {
     // Sync screen and the notification show the one in use.
     final label = viaRemote() ? remote?.pathLabel : null;
     if (label != _pathLabel) {
+      _journal('path', {'link': 'remote', 'label': label, 'was': _pathLabel});
       _pathLabel = label;
       notifyListeners();
     }
@@ -2209,6 +2237,7 @@ class CompanionSyncManager extends ChangeNotifier {
 
   void _onLiveState(bool up, {required bool reconnected}) {
     debugPrint('Companion live link ${up ? 'up' : 'down'}');
+    _journal(up ? 'live.up' : 'live.down', {'reconnected': reconnected});
     if (up) {
       _nowShare?.attach((f) => _live?.send(f));
       _queueShare?.attach((f) => _live?.send(f));

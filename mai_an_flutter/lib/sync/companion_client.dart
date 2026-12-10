@@ -616,6 +616,20 @@ class CompanionClient {
     _check(r, 'Problem report');
   }
 
+  /// Link journal events (5.1 N0) for the computer's page; the reply's
+  /// cursor is the last one it kept.
+  Future<int> postLinkJournal(List<Map<String, Object?>> events) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/link/journal',
+      total: const Duration(seconds: 15),
+      json: {'events': events},
+    );
+    _check(r, 'Link journal');
+    final c = r.json()['cursor'];
+    return c is int ? c : 0;
+  }
+
   // ── health, and what only the phone can do ──────────────────────────────────
 
   /// The phone's health report for the Mac's Health page.

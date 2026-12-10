@@ -85,6 +85,7 @@ import 'sync/metadata_rpc.dart';
 import 'sync/now_share.dart';
 import 'sync/queue_share.dart';
 import 'sync/reachability.dart';
+import 'network/phone_journal.dart';
 import 'sync/rpc.dart';
 import 'sync/search_rpc.dart';
 import 'sync/settings_rpc.dart';
@@ -373,6 +374,23 @@ Future<void> main() async {
     report();
   }
   sync.reachability = reach;
+  // The link journal (5.1 N0): the link's events and the phone's state,
+  // sent to the computer's page. Watching only.
+  if (Platform.isAndroid) {
+    final journal = PhoneJournal.open(dataDir);
+    sync.onLinkEvent = journal.record;
+    unawaited(
+      journal.attachPlatform(
+        reason: reach != null && !reach.startedWithScreen ? 'reachable' : 'app',
+      ),
+    );
+    journal.attachSender(
+      computer: () => sync.isConnected
+          ? '${sync.discoveredServer?['name'] ?? 'computer'}'
+          : null,
+      send: () => sync.client?.postLinkJournal,
+    );
+  }
   RemoteSettingsService(
     config: settings,
     sync: sync,
