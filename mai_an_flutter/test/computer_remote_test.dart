@@ -91,6 +91,18 @@ void main() {
     late PlayerController p;
     late FakeComputer mac;
     late ComputerRemote remote;
+    late Prefs prefs;
+    var clock = DateTime(2026, 12, 10);
+    var linkUp = true;
+
+    ComputerRemote newRemote() => ComputerRemote(
+      p,
+      link: () => linkUp ? mac.link() : null,
+      phoneName: 'Pixel',
+      every: const Duration(hours: 1),
+      prefs: prefs,
+      clock: () => clock,
+    );
 
     setUp(() async {
       dir = Directory.systemTemp.createTempSync('mai_an_cr');
@@ -107,16 +119,15 @@ void main() {
       p.seek(const Duration(seconds: 30));
       await p.settled;
       mac = FakeComputer();
-      remote = ComputerRemote(
-        p,
-        link: mac.link,
-        phoneName: 'Pixel',
-        every: const Duration(hours: 1),
-      );
+      prefs = Prefs(dir.path);
+      clock = DateTime(2026, 12, 10);
+      linkUp = true;
+      remote = newRemote();
     });
 
     tearDown(() async {
       remote.dispose();
+      await prefs.flush();
       await p.flush();
       p.dispose();
       dir.deleteSync(recursive: true);
@@ -170,8 +181,69 @@ void main() {
       expect(await remote.handOver(), isNull);
       mac.open = false;
       await remote.cmd('toggle');
+      expect(remote.on, 'Studio Mac', reason: 'a page may be reconnecting');
+      clock = clock.add(const Duration(seconds: 21));
+      await remote.cmd('toggle');
       expect(remote.on, isNull, reason: 'the page closed');
       expect(remote.open, false);
+      expect(prefs[ComputerRemote.key], isNull, reason: 'forgotten');
+    });
+
+    test('5.1: a link that drops for a moment keeps the handover', () async {
+      expect(await remote.handOver(), isNull);
+      linkUp = false;
+      clock = clock.add(const Duration(seconds: 5));
+      await remote.cmd('toggle');
+      clock = clock.add(const Duration(seconds: 10));
+      await remote.refresh();
+      expect(remote.active, true);
+      linkUp = true;
+      mac.now = {'title': 'Song 1', 'pos': 40000, 'playing': true, 'i': 0};
+      await remote.cmd('next');
+      expect(mac.sent.last, {'op': 'next'});
+      // Back, so the clock starts over: another 15 s away is not the end.
+      linkUp = false;
+      clock = clock.add(const Duration(seconds: 15));
+      await remote.cmd('toggle');
+      expect(remote.active, true);
+      clock = clock.add(const Duration(seconds: 21));
+      await remote.cmd('toggle');
+      expect(remote.active, false, reason: 'gone past the grace');
+      expect(
+        prefs[ComputerRemote.key],
+        isNotNull,
+        reason: 'kept for when the link is back',
+      );
+    });
+
+    test('5.1: after a restart the phone takes it back in hand', () async {
+      expect(await remote.handOver(), isNull);
+      await prefs.flush();
+      remote.dispose();
+      // The app restarts: a new remote, the same prefs on disk.
+      prefs = Prefs(dir.path);
+      await prefs.load();
+      remote = newRemote();
+      mac.now = {'title': 'Song 2', 'pos': 5000, 'playing': true, 'i': 1};
+      await remote.resume();
+      expect(remote.on, 'Studio Mac');
+      await remote.cmd('toggle');
+      expect(mac.sent.last, {'op': 'toggle'});
+      await remote.bringBack();
+      await p.settled;
+      expect(p.queue.currentIndex, 2, reason: 'started from song 1, then 1 on');
+      expect(prefs[ComputerRemote.key], isNull);
+    });
+
+    test('5.1: one the computer no longer plays is forgotten', () async {
+      expect(await remote.handOver(), isNull);
+      remote.dispose();
+      remote = newRemote();
+      // It plays something else there now.
+      mac.now = {'title': 'Other', 'pos': 0, 'playing': true, 'i': null};
+      await remote.resume();
+      expect(remote.active, false);
+      expect(prefs[ComputerRemote.key], isNull);
     });
   });
 

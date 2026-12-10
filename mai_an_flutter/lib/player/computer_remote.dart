@@ -5,6 +5,7 @@ import 'package:mai_an_core/catalogue.dart' show DeviceRecord, DeviceRole;
 
 import '../sync/companion_client.dart' show ComputerPlayerRefused;
 import 'player_controller.dart';
+import 'queue_store.dart' show Prefs;
 
 /// The connected computer's player, as the phone reaches it (5.0 D2.9):
 /// `GET /api/v1/player` and `POST /api/v1/player`.
@@ -54,13 +55,21 @@ List<PlayPlace> playPlacesFor(
 /// playing song on, to the computer's page, pauses here, and works the
 /// computer's player until it takes it back, at the song and second the
 /// computer reached.
+///
+/// A handover rides through (5.1): a link that drops for a moment, or a
+/// page that reconnects, doesn't end it before [grace]; and it is kept in
+/// [prefs], so a phone that restarts (an update, a crash) takes the
+/// computer's player back in hand if it still plays what was handed over.
 class ComputerRemote extends ChangeNotifier {
   ComputerRemote(
     this.player, {
     required this.link,
     this.phoneName = 'the phone',
     this.every = const Duration(seconds: 1),
-  });
+    this.grace = const Duration(seconds: 20),
+    this.prefs,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   final PlayerController player;
 
@@ -72,6 +81,20 @@ class ComputerRemote extends ChangeNotifier {
 
   /// How often the computer is asked what it plays.
   final Duration every;
+
+  /// How long the computer may go unheard, or its page closed, before the
+  /// handover ends here.
+  final Duration grace;
+
+  /// Where the handover is kept across restarts ([key]).
+  final Prefs? prefs;
+  static const key = 'computer_handover';
+
+  final DateTime Function() _clock;
+
+  /// Since when the computer has been unheard or its page closed.
+  DateTime? _lostSince;
+  bool _resuming = false;
 
   /// The most songs handed over at once.
   static const most = 500;
@@ -108,6 +131,40 @@ class ComputerRemote extends ChangeNotifier {
     } catch (_) {
       open = null;
     }
+    if (!active) await resume();
+  }
+
+  /// After a restart or a reconnect: the handover this phone made, if the
+  /// computer still plays it, is worked from here again. One the computer
+  /// no longer plays is forgotten.
+  Future<void> resume() async {
+    final h = prefs?[key];
+    if (active || _resuming || h is! Map) return;
+    final l = link();
+    if (l == null || l.name != h['on']) return;
+    _resuming = true;
+    try {
+      final s = await l.state();
+      final n = _now(s);
+      if (active) return;
+      if (s['open'] == true && n != null && n['i'] is int) {
+        on = l.name;
+        _start = (h['start'] as num?)?.toInt() ?? 0;
+        open = true;
+        now = n;
+        _lostSince = null;
+        _poll?.cancel();
+        _poll = Timer.periodic(every, (_) => unawaited(_tick()));
+        debugPrint('Plays on ${l.name} again, as handed over');
+        notifyListeners();
+      } else {
+        unawaited(prefs?.set(key, null));
+      }
+    } catch (_) {
+      // Not heard: tried again at the next reconnect.
+    } finally {
+      _resuming = false;
+    }
   }
 
   static Map<String, Object?>? _now(Map<String, Object?> s) =>
@@ -143,6 +200,8 @@ class ComputerRemote extends ChangeNotifier {
     _start = i;
     on = l.name;
     open = true;
+    _lostSince = null;
+    unawaited(prefs?.set(key, {'on': l.name, 'start': i}));
     now = {
       'title': q.current?.data['track_title'],
       'artist': q.current?.data['artist_name'],
@@ -163,34 +222,48 @@ class ComputerRemote extends ChangeNotifier {
   Future<void> _tick() async {
     final l = link();
     if (!active || _asking) return;
-    if (l == null) return _ended();
+    if (l == null) return _lost(closed: false);
     _asking = true;
     try {
       final s = await l.state();
-      if (s['open'] != true) return _ended();
+      if (s['open'] != true) return _lost(closed: true);
+      _lostSince = null;
       now = _now(s);
       notifyListeners();
     } catch (_) {
       // A missed answer: asked again next time.
+      _lost(closed: false);
     } finally {
       _asking = false;
     }
   }
 
+  /// Unheard, or the page closed: ends it once that has lasted [grace]. A
+  /// closed page forgets the handover; a lost link keeps it, for [resume].
+  void _lost({required bool closed}) {
+    final t = _clock();
+    final since = _lostSince ??= t;
+    if (t.difference(since) >= grace) _ended(forget: closed);
+  }
+
   /// The computer's page closed or the link went: the phone stays paused
   /// where it was.
-  void _ended() {
+  void _ended({bool forget = true}) {
     _poll?.cancel();
     _poll = null;
+    _lostSince = null;
     on = null;
     open = false;
+    if (forget) unawaited(prefs?.set(key, null));
     notifyListeners();
   }
 
   /// Works the computer's player: toggle, next, previous, seek (`ms`).
   Future<void> cmd(String op, [Map<String, Object?> extra = const {}]) async {
     final l = link();
-    if (!active || l == null) return;
+    if (!active) return;
+    // Not linked right now: nothing to send; counts toward [grace].
+    if (l == null) return _tick();
     // Shown at once; the next answer corrects it.
     final n = now;
     if (n != null && op == 'toggle') {
@@ -212,6 +285,8 @@ class ComputerRemote extends ChangeNotifier {
     _poll?.cancel();
     _poll = null;
     on = null;
+    _lostSince = null;
+    unawaited(prefs?.set(key, null));
     notifyListeners();
     if (l != null) {
       try {

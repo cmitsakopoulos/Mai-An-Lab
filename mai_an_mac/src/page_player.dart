@@ -1,7 +1,9 @@
 /// The page's player as the phone sees it (5.0 D2.9): a Companion plays in
 /// a browser tab of its page, so the phone can hand its queue over only
 /// while one is open. Commands go to the tab opened last, over its event
-/// stream; the tab says what it plays now and then.
+/// stream; the tab says what it plays now and then. Once a tab took a
+/// handover, the phone's commands go to that tab while it stays open, even
+/// if another tab opens (or reconnects its stream) later.
 class PagePlayer {
   PagePlayer({DateTime Function()? now}) : _now = now ?? DateTime.now;
 
@@ -9,6 +11,9 @@ class PagePlayer {
 
   /// The open tabs, oldest first: each takes commands.
   final _tabs = <void Function(Map<String, Object?>)>[];
+
+  /// The tab that took the last handover (`play_paths`), while it is open.
+  void Function(Map<String, Object?>)? _holder;
 
   /// What the page's player said last, and when.
   Map<String, Object?>? _said;
@@ -22,6 +27,7 @@ class PagePlayer {
     _tabs.add(send);
     return () {
       _tabs.remove(send);
+      if (identical(_holder, send)) _holder = null;
       if (_tabs.isEmpty) {
         _said = null;
         _at = null;
@@ -41,7 +47,8 @@ class PagePlayer {
     'stop',
   };
 
-  /// Sends [cmd] to the tab opened last. Throws [FormatException] for an
+  /// Sends [cmd]: a handover to the tab opened last (which then holds it),
+  /// anything else to the holder, or the tab opened last. Throws [FormatException] for an
   /// op it doesn't know or one without what it needs; [StateError] when no
   /// tab is open.
   void send(Map<String, Object?> cmd) {
@@ -59,7 +66,9 @@ class PagePlayer {
       throw const FormatException('Seek where?');
     }
     if (_tabs.isEmpty) throw StateError('No page is open');
-    _tabs.last({
+    final to = op == 'play_paths' ? _tabs.last : (_holder ?? _tabs.last);
+    if (op == 'play_paths') _holder = to;
+    to({
       'op': op,
       if (cmd['paths'] case final List p) 'paths': [for (final r in p) '$r'],
       if (cmd['start'] case final num s) 'start': s.toInt(),

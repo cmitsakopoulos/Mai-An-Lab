@@ -751,12 +751,21 @@ Future<void> main() async {
   final computer = ComputerRemote(
     p,
     phoneName: await deviceName(),
+    prefs: p.prefs,
     link: () {
       final c = sync.client;
       if (c == null || connectedUid() == null) return null;
       return (name: sync.macName(), state: c.getPlayer, send: c.sendPlayer);
     },
   );
+  // A handover made before a restart or a dropped link: taken back in hand
+  // each time the link comes up (5.1).
+  var linkWasUp = false;
+  sync.addListener(() {
+    final up = sync.isConnected;
+    if (up && !linkWasUp) unawaited(computer.resume());
+    linkWasUp = up;
+  });
   p
     ..computer = computer
     ..refreshPlaces = computer.refresh
