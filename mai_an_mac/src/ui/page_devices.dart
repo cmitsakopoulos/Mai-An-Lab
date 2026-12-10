@@ -62,7 +62,7 @@ export function renderDevices(s) {
   renderReports(s);
   // Only the open Transfers tab follows the phone's downloads live.
   if (devTab === 'transfers') renderTransfers(s); else leaveTransfers();
-  if (devTab === 'activity') renderStreaming(s);
+  if (devTab === 'activity') { renderStreaming(s); pullJournal(true); }
   renderLog(s);
 }
 
@@ -349,6 +349,81 @@ export function renderLog(s) {
   if (stick) L.scrollTop = L.scrollHeight;
 }
 
+// ── Link journal (5.1 N0) ── Both sides of each drop on one time line,
+// pulled while the Activity tab is open.
+let jrn = [], jrnLast = 0, jrnBusy = false, jrnSig = '';
+const HERE = 'This computer';
+
+// [now]: drawing the tab (even in a window not shown yet); the timer
+// pulls only while it can be seen.
+async function pullJournal(now) {
+  if (jrnBusy || devTab !== 'activity' || (!now && document.hidden) || document.body.dataset.page !== 'devices') return;
+  jrnBusy = true;
+  try {
+    const r = await get('/api/link/journal' + (jrnLast ? '?since=' + jrnLast : ''));
+    if (r && Array.isArray(r.events)) {
+      if (r.last < jrnLast) jrn = [];
+      jrn = jrn.concat(r.events).slice(-2000);
+      jrnLast = r.last;
+      renderJournal();
+    }
+  } catch (_) {
+  } finally { jrnBusy = false; }
+}
+
+const onOff = v => v ? 'on' : 'off';
+/// One event in words.
+export function journalText(e) {
+  const d = e.data || {}, mine = !e.dev;
+  switch (e.kind) {
+    case 'link.up': return mine ? d.peer + ' connected over ' + d.via + (d.replaced ? ' (took over its older link)' : '') : 'Connected to ' + d.peer + ' over ' + d.via;
+    case 'link.down':
+      if (mine) return d.peer + '\'s link ended' + (d.code === 1000 ? ': ' + (d.reason || 'closed') : ' (lost' + (d.code ? ', code ' + d.code : '') + ')');
+      return 'Disconnected: ' + (d.reason || '?');
+    case 'live.up': return 'Live link up' + (d.reconnected ? ' (again)' : '');
+    case 'live.down': return 'Live link down';
+    case 'path': return 'Remote path: ' + (d.kind || d.label || 'none') + (d.rtt_ms != null ? ' · ' + Math.round(d.rtt_ms) + ' ms' : '') + (d.was ? ' (was ' + d.was + ')' : '');
+    case 'net':
+      if (d.ifaces) return 'Network: ' + (d.ifaces.join(', ') || 'none');
+      if (d.error) return 'Network watch failed: ' + d.error;
+      return 'Network: ' + d.transport + (d.under ? ' over ' + d.under : '') + (d.transport !== 'none' && d.validated === false ? ' (no internet)' : '') + (d.metered ? ' · metered' : '') + (d.iface ? ' · ' + d.iface : '');
+    case 'screen': return 'Screen ' + onOff(d.on);
+    case 'idle': return d.doze != null ? 'Doze ' + onOff(d.doze) : 'Light Doze ' + onOff(d.light);
+    case 'power': return d.saver != null ? 'Battery Saver ' + onOff(d.saver) : (d.charging ? 'Charger in' : 'Charger out') + (d.battery != null ? ' · ' + d.battery + '%' : '');
+    case 'keepalive.miss': return 'Ping missed (' + d.n + (d.live ? ', live' : '') + (d.background ? ', background' : '') + '): ' + (d.error || '');
+    case 'sleep': return 'This computer slept or froze for ' + Math.round(d.gap_ms / 1000) + ' s';
+    case 'sleep.idle': return 'Sync paused after ' + d.minutes + ' min idle';
+    case 'reach': return 'Stay reachable ' + onOff(d.on) + (d.why ? ' (' + d.why + ')' : '');
+    case 'app.start': return 'App started' + (d.reason ? ' (' + d.reason + ')' : '') + (d.bucket ? ' · standby ' + d.bucket : '') + (d.exempt != null ? ' · battery exempt ' + (d.exempt ? 'yes' : 'no') : '') + (d.os ? ' · ' + d.os : '');
+  }
+  const rest = Object.entries(d).filter(([k]) => k !== 'rseq').map(([k, v]) => k + '=' + (typeof v === 'object' ? JSON.stringify(v) : v)).join(' ');
+  return e.kind + (rest ? ' ' + rest : '');
+}
+
+function renderJournal() {
+  const pick = $('jrnDev'), devs = [...new Set(jrn.map(e => e.dev || HERE))];
+  const have = [...pick.options].map(o => o.value);
+  for (const d of devs) if (!have.includes(d)) pick.append(el('option', {value: d}, d));
+  const want = pick.value, list = jrn.filter(e => want === 'all' || (e.dev || HERE) === want);
+  const sig = want + '|' + list.length + '|' + (list.length ? list[list.length - 1].seq : 0);
+  if (sig === jrnSig) return;
+  jrnSig = sig;
+  const L = $('jrn'), stick = L.scrollTop + L.clientHeight >= L.scrollHeight - 8;
+  const fmt = t => new Date(t).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'});
+  const shown = list.slice(-500).sort((a, b) => a.at - b.at || a.seq - b.seq);
+  L.replaceChildren(...shown.map(e => el('div', {class: /down|miss|lost|sleep/.test(e.kind) ? 'bad' : ''},
+    el('time', {}, fmt(e.at)), el('b', {style: 'flex:none'}, e.dev || HERE), journalText(e))));
+  if (!shown.length) L.append(el('div', {class: 'faint'}, 'Nothing yet. Events appear as devices connect, change paths and sleep.'));
+  if (stick) L.scrollTop = L.scrollHeight;
+}
+
+function copyJournal() {
+  const want = $('jrnDev').value;
+  const lines = jrn.filter(e => want === 'all' || (e.dev || HERE) === want).sort((a, b) => a.at - b.at)
+    .map(e => new Date(e.at).toISOString() + '\t' + (e.dev || HERE) + '\t' + e.kind + '\t' + JSON.stringify(e.data || {}));
+  copyText(lines.join('\n'), lines.length + ' journal lines copied');
+}
+
 // ── Problem reports ──
 let repOpen = null, repBase = null, repMarking = false, repInView = false;
 const repText = {};
@@ -423,5 +498,8 @@ export function initDevices() {
     if (repInView && app.S) renderReportsSeen(app.S);
   }, {threshold: 0.25}).observe($('repCard'));
   setInterval(() => app.S && renderLog(app.S), 30000);
+  $('jrnDev').addEventListener('change', () => { jrnSig = ''; renderJournal(); });
+  $('jrnCopy').addEventListener('click', copyJournal);
+  setInterval(() => pullJournal(false), 3000);
 }
 ''';

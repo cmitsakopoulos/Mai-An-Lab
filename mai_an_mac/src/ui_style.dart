@@ -242,6 +242,7 @@ button.busy{opacity:.55;pointer-events:none}
 .log{max-height:300px;overflow:auto;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
 .log div{display:flex;gap:12px;white-space:pre-wrap;word-break:break-word;padding:1px 0}
 .log time{color:var(--faint);flex:none}
+.log div.bad{color:var(--bad)}
 pre.reptext{margin:8px 0;max-height:340px;overflow:auto;background:var(--card2);border-radius:10px;padding:10px 12px;
   font:11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word}
 
