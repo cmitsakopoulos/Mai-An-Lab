@@ -33,7 +33,34 @@ export const MAC_OPS = new Set(['play', 'pause', 'toggle', 'next', 'previous', '
   'play_paths', 'queue_next', 'queue_last', 'play_at', 'remove', 'move', 'clear_upcoming']);
 
 export function onMacChange(fn) { onChange = fn; }
-const changed = () => { MP.rev++; onChange(); };
+const changed = () => { MP.rev++; onChange(); tell(); };
+
+// ── The phone's Plays on (5.0 D2.9) ──
+// The phone hands its queue here, or works the songs it handed over; the
+// computer tells it what plays, so it can show it and take it back.
+let tellTimer = null;
+function tell() {
+  if (tellTimer || onServer()) return;
+  tellTimer = setTimeout(() => { tellTimer = null; post('/api/play/now', {now: macNow()}).catch(() => {}); }, 300);
+}
+// Started by the first handover, not on load.
+let telling = null;
+
+/// A command from the phone, as the computer's event stream brings it.
+export async function fromPhone(cmd) {
+  if (onServer() || !cmd || !cmd.op) return;
+  if (cmd.op === 'play_paths') {
+    setOutput('mac');
+    telling ??= setInterval(() => { if (MP.handed && macActive()) tell(); }, 2000);
+    const ok = await macPlay(cmd.paths || [], cmd.start || 0, null, {at: cmd.at ?? null, paused: cmd.paused === true, source: 'phone', quiet: true});
+    if (ok) toast('Playing here from ' + (cmd.from || 'the phone') + '.');
+  } else if (cmd.op === 'stop') {
+    stopMac();
+  } else if (MAC_OPS.has(cmd.op)) {
+    macCmd(cmd.op, cmd);
+  }
+  tell();
+}
 
 // ── Output: where the next song plays ──
 // 5.0 D2.1: nothing plays on the server; its page only reaches the phone.
@@ -304,6 +331,9 @@ export async function macPlay(refs, start = 0, what = null, opts = {}) {
   unlock();
   let items;
   try { items = await resolve(refs); } catch (e) { toast(e.message, {tone: 'bad'}); return false; }
+  // Each keeps its place in [refs], so the phone can follow (D2.9).
+  items.forEach((x, k) => { x.n = k; });
+  MP.handed = opts.source === 'phone';
   const before = playable(items.slice(0, start), opts.source);
   const rest = playable(items.slice(start), opts.source);
   const skip = skipped(items);
@@ -390,7 +420,7 @@ export function stopMac() {
   audio.pause();
   audio.removeAttribute('src');
   audio.load();
-  MP.q = []; MP.base = []; MP.i = -1;
+  MP.q = []; MP.base = []; MP.i = -1; MP.handed = false;
   changed();
 }
 
@@ -441,6 +471,7 @@ export function macNow() {
     shuffle: MP.shuffle, repeat: MP.repeat, autoplay: false, mac: true,
     from: it.from, holder: it.device, format: it.format, location: it.location, lossless: it.lossless,
     copy: it.loc != null ? {loc: it.loc, path: it.path} : null, label: it.label,
+    i: MP.handed ? it.n : null,
   };
 }
 

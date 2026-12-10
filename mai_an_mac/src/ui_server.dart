@@ -1411,6 +1411,14 @@ class UiServer {
         } on StateError catch (e) {
           return _bad(req, e.message);
         }
+      case '/api/play/now':
+        // What the page's player plays, for the phone (D2.9).
+        final b = await _body(req);
+        final now = b['now'];
+        server.pagePlayer.report(
+          now is Map ? now.cast<String, Object?>() : null,
+        );
+        return _send(req, 200, 'application/json', '{"ok":true}');
       case '/api/play/played':
         final b = await _body(req);
         final ref = b['ref'], secs = b['seconds'], dur = b['dur'];
@@ -1869,8 +1877,18 @@ class UiServer {
       (_) => send(() async => ': ping\n\n'),
     );
     server.pageOpened();
+    // The phone's Plays on reaches the page's player through here (D2.9);
+    // a server plays nothing, so its pages take no commands.
+    final leave = server.role == DeviceRole.server
+        ? null
+        : server.pagePlayer.attach(
+            (cmd) => unawaited(
+              send(() async => 'event: player\ndata: ${jsonEncode(cmd)}\n\n'),
+            ),
+          );
     unawaited(push());
     await gone.future;
+    leave?.call();
     server.pageClosed();
     keepAlive.cancel();
     debounce?.cancel();

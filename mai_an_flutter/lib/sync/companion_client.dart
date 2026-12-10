@@ -693,6 +693,38 @@ class CompanionClient {
     return r.json();
   }
 
+  /// The computer's player (5.0 D2.9): `open` (its page is, so it can
+  /// play), `now` (what it plays), `role`, `name`.
+  Future<Map<String, Object?>> getPlayer() async {
+    final r = await _request(
+      'GET',
+      '/api/v1/player',
+      total: const Duration(seconds: 5),
+    );
+    _check(r, 'The computer\'s player');
+    return r.json();
+  }
+
+  /// Plays on the computer, or works what plays there (5.0 D2.9).
+  /// Throws [ComputerPlayerRefused] with the computer's words when it
+  /// can't (its page is closed, it's the server).
+  Future<void> sendPlayer(Map<String, Object?> cmd) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/player',
+      total: const Duration(seconds: 8),
+      json: cmd,
+    );
+    if (r.status == 400 || r.status == 409) {
+      var why = 'The computer can\'t play that';
+      try {
+        if (r.json()['error'] case final String e) why = e;
+      } catch (_) {}
+      throw ComputerPlayerRefused(why);
+    }
+    _check(r, 'The computer\'s player');
+  }
+
   Future<List<Map<String, Object?>>> libraryOps() async {
     final r = await _request(
       'GET',
@@ -948,4 +980,13 @@ class _Reply {
 String _basename(String path) {
   final i = path.lastIndexOf('/');
   return i < 0 ? path : path.substring(i + 1);
+}
+
+/// The computer said no to a player command (5.0 D2.9), in its words.
+class ComputerPlayerRefused implements Exception {
+  const ComputerPlayerRefused(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
 }

@@ -11,6 +11,7 @@ import '../../ui/choice_menu.dart';
 import '../../ui/frost.dart';
 import '../../ui/tokens.dart';
 import '../autoplay.dart';
+import '../computer_remote.dart';
 import '../playback_backend.dart';
 import '../player_controller.dart';
 import 'artwork.dart';
@@ -297,6 +298,19 @@ class _NowPlayingState extends State<NowPlaying> {
                                   ],
                                 ),
                               ),
+                              if (p.computer case final c?)
+                                Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    hPad,
+                                    compactH ? 6 : 10,
+                                    hPad,
+                                    0,
+                                  ),
+                                  child: ComputerCard(
+                                    remote: c,
+                                    accent: accent,
+                                  ),
+                                ),
                               SizedBox(height: compactH ? 10 : 16),
                               Padding(
                                 padding: EdgeInsets.symmetric(horizontal: hPad),
@@ -719,44 +733,160 @@ class _PlaysOnButton extends StatelessWidget {
   final PlayerController player;
   final Color accent;
 
-  @override
-  Widget build(BuildContext context) {
-    final places =
-        player.playPlaces?.call() ??
-        const <PlayPlace>[
-          (name: 'This phone', detail: 'Plays here', here: true, why: null),
-        ];
-    final others = places.where((x) => !x.here).length;
-    final color = others > 0 ? accent : Tokens.dim;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _ControlLabel('PHONE', color: color),
-        IconButton(
-          icon: const Icon(Icons.speaker_group_outlined),
-          iconSize: 20,
-          color: color,
-          tooltip: 'Plays on',
-          onPressed: () => showChoiceMenu(
-            context,
-            title: 'Plays on',
-            entries: [
-              for (final x in places)
-                ChoiceEntry(
-                  title: x.name,
-                  detail: x.detail,
-                  icon: x.here
-                      ? Icons.smartphone_rounded
-                      : Icons.computer_rounded,
-                  chosen: x.here,
-                  why: x.here ? null : x.why,
-                ),
-            ],
+  List<PlayPlace> get _places =>
+      player.playPlaces?.call() ??
+      const <PlayPlace>[
+        (name: 'This phone', detail: 'Plays here', here: true, why: null),
+      ];
+
+  Future<void> _open(BuildContext context) async {
+    await player.refreshPlaces?.call();
+    if (!context.mounted) return;
+    final on = player.computer?.on;
+    await showChoiceMenu(
+      context,
+      title: 'Plays on',
+      entries: [
+        for (final x in _places)
+          ChoiceEntry(
+            title: x.name,
+            detail: x.detail,
+            icon: x.here ? Icons.smartphone_rounded : Icons.computer_rounded,
+            chosen: on == null ? x.here : !x.here && x.name == on,
+            why: x.why,
+            onChoose: player.playOn == null
+                ? null
+                : () async {
+                    final err = await player.playOn!(x);
+                    if (err != null) player.say(err);
+                  },
           ),
-        ),
       ],
     );
   }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: player.computer ?? const _Never(),
+    builder: (context, _) {
+      final on = player.computer?.on;
+      final others = _places.where((x) => !x.here).length;
+      final color = on != null || others > 0 ? accent : Tokens.dim;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _ControlLabel(on == null ? 'PHONE' : 'COMPUTER', color: color),
+          IconButton(
+            icon: Icon(
+              on == null
+                  ? Icons.speaker_group_outlined
+                  : Icons.computer_rounded,
+            ),
+            iconSize: 20,
+            color: color,
+            tooltip: on == null ? 'Plays on' : 'Plays on $on',
+            onPressed: () => _open(context),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+/// A listenable that never changes, for a player with no computer.
+class _Never implements Listenable {
+  const _Never();
+  @override
+  void addListener(VoidCallback listener) {}
+  @override
+  void removeListener(VoidCallback listener) {}
+}
+
+/// Playing on a Companion (5.0 D2.9): what plays there, its controls, and
+/// back to this phone.
+class ComputerCard extends StatelessWidget {
+  const ComputerCard({super.key, required this.remote, required this.accent});
+  final ComputerRemote remote;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: remote,
+    builder: (context, _) {
+      final on = remote.on;
+      if (on == null) return const SizedBox.shrink();
+      final n = remote.now;
+      final playing = n?['playing'] == true;
+      final title = '${n?['title'] ?? ''}';
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: Tokens.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: accent.withValues(alpha: 0.5)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+          child: Row(
+            children: [
+              Icon(Icons.computer_rounded, size: 18, color: accent),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Playing on $on',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (title.isNotEmpty)
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                      ),
+                  ],
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.skip_previous_rounded),
+                color: Tokens.text,
+                tooltip: 'Previous on $on',
+                onPressed: () => remote.cmd('previous'),
+              ),
+              IconButton(
+                icon: Icon(
+                  playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                ),
+                color: Tokens.text,
+                tooltip: playing ? 'Pause on $on' : 'Play on $on',
+                onPressed: () => remote.cmd('toggle'),
+              ),
+              IconButton(
+                icon: const Icon(Icons.skip_next_rounded),
+                color: Tokens.text,
+                tooltip: 'Next on $on',
+                onPressed: () => remote.cmd('next'),
+              ),
+              IconButton(
+                icon: const Icon(Icons.smartphone_rounded),
+                color: accent,
+                tooltip: 'Back to this phone',
+                onPressed: remote.bringBack,
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
 /// The chain: on/off toggle for auto-play with a subtle amber dot whenever some

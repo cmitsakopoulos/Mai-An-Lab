@@ -1,0 +1,96 @@
+/// The page's player as the phone sees it (5.0 D2.9): a Companion plays in
+/// a browser tab of its page, so the phone can hand its queue over only
+/// while one is open. Commands go to the tab opened last, over its event
+/// stream; the tab says what it plays now and then.
+class PagePlayer {
+  PagePlayer({DateTime Function()? now}) : _now = now ?? DateTime.now;
+
+  final DateTime Function() _now;
+
+  /// The open tabs, oldest first: each takes commands.
+  final _tabs = <void Function(Map<String, Object?>)>[];
+
+  /// What the page's player said last, and when.
+  Map<String, Object?>? _said;
+  DateTime? _at;
+
+  /// Whether a tab of the page is open.
+  bool get open => _tabs.isNotEmpty;
+
+  /// A tab opened: [send] carries a command to it. Returns its leaving.
+  void Function() attach(void Function(Map<String, Object?>) send) {
+    _tabs.add(send);
+    return () {
+      _tabs.remove(send);
+      if (_tabs.isEmpty) {
+        _said = null;
+        _at = null;
+      }
+    };
+  }
+
+  /// The ops the phone may send.
+  static const ops = {
+    'play_paths',
+    'toggle',
+    'play',
+    'pause',
+    'next',
+    'previous',
+    'seek',
+    'stop',
+  };
+
+  /// Sends [cmd] to the tab opened last. Throws [FormatException] for an
+  /// op it doesn't know or one without what it needs; [StateError] when no
+  /// tab is open.
+  void send(Map<String, Object?> cmd) {
+    final op = cmd['op'];
+    if (op is! String || !ops.contains(op)) {
+      throw const FormatException('Unknown op');
+    }
+    if (op == 'play_paths') {
+      final refs = cmd['paths'];
+      if (refs is! List || refs.isEmpty || refs.any((r) => r is! String)) {
+        throw const FormatException('Which songs?');
+      }
+    }
+    if (op == 'seek' && cmd['ms'] is! num) {
+      throw const FormatException('Seek where?');
+    }
+    if (_tabs.isEmpty) throw StateError('No page is open');
+    _tabs.last({
+      'op': op,
+      if (cmd['paths'] case final List p) 'paths': [for (final r in p) '$r'],
+      if (cmd['start'] case final num s) 'start': s.toInt(),
+      if (cmd['at'] case final num a) 'at': a.toDouble(),
+      if (cmd['ms'] case final num m) 'ms': m.toInt(),
+      if (cmd['paused'] == true) 'paused': true,
+      if (cmd['from'] case final String f) 'from': f,
+    });
+  }
+
+  /// The page's player says what it plays (null: nothing): its song, where
+  /// it is (`pos`, `dur` in ms), whether it plays, and `i`, its place in
+  /// the songs the phone handed over (null when it plays something else).
+  void report(Map<String, Object?>? now) {
+    _said = now;
+    _at = _now();
+  }
+
+  /// For the phone: whether a tab is open, and what it plays, its position
+  /// moved on by the time since it said so.
+  Map<String, Object?> toJson() {
+    final s = _said, at = _at;
+    Map<String, Object?>? now;
+    if (s != null && at != null) {
+      final pos = (s['pos'] as num?)?.toDouble() ?? 0;
+      final age = _now().difference(at).inMilliseconds;
+      final dur = (s['dur'] as num?)?.toDouble() ?? 0;
+      var p = s['playing'] == true ? pos + age : pos;
+      if (dur > 0 && p > dur) p = dur;
+      now = {...s, 'pos': p.round()};
+    }
+    return {'open': open, 'now': now};
+  }
+}

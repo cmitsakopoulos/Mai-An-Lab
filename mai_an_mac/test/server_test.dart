@@ -1264,5 +1264,101 @@ void main() {
       await it.cancel();
       c.close(force: true);
     });
+
+    test('the phone plays here through the open page (D2.9)', () async {
+      final token = await pair();
+      var r = await call('GET', '/api/v1/player', token: token);
+      expect(r.json['open'], false);
+      expect(r.json['role'], 'companion');
+      r = await call(
+        'POST',
+        '/api/v1/player',
+        token: token,
+        json: {'op': 'toggle'},
+      );
+      expect(r.status, 409);
+      expect(r.json['error'], 'Open Mai An on Chris’s Mac Ω to play there');
+      expect(
+        (await call('POST', '/api/v1/player', json: {'op': 'toggle'})).status,
+        401,
+      );
+
+      final c = HttpClient();
+      final req = await c.getUrl(Uri.parse('${ubase()}/api/events'));
+      final resp = await req.close();
+      final it = StreamIterator(
+        resp.transform(utf8.decoder).transform(const LineSplitter()),
+      );
+      // The first snapshot says the page is open.
+      while (await it.moveNext().timeout(const Duration(seconds: 3))) {
+        if (it.current.startsWith('data: ')) break;
+      }
+      expect(srv.pagePlayer.open, true);
+      r = await call(
+        'POST',
+        '/api/v1/player',
+        token: token,
+        json: {
+          'op': 'play_paths',
+          'paths': ['song:u1'],
+          'at': 4,
+        },
+      );
+      expect(r.status, 200);
+      while (await it.moveNext().timeout(const Duration(seconds: 3))) {
+        if (it.current == 'event: player') break;
+      }
+      expect(await it.moveNext(), true);
+      expect(jsonDecode(it.current.substring(6)), {
+        'op': 'play_paths',
+        'paths': ['song:u1'],
+        'at': 4.0,
+      });
+      expect(
+        (await call(
+          'POST',
+          '/api/v1/player',
+          token: token,
+          json: {'op': 'seek'},
+        )).status,
+        400,
+      );
+
+      // The page says what plays; the phone reads it.
+      r = await call(
+        'POST',
+        '/api/play/now',
+        baseUrl: ubase(),
+        headers: {'x-maian': '1'},
+        json: {
+          'now': {'title': 'Jóga', 'pos': 4000, 'playing': false, 'i': 0},
+        },
+      );
+      expect(r.status, 200);
+      r = await call('GET', '/api/v1/player', token: token);
+      expect(r.json['open'], true);
+      expect((r.json['now']! as Map)['title'], 'Jóga');
+
+      // The page closes: nothing to play on.
+      await it.cancel();
+      c.close(force: true);
+      for (var k = 0; k < 50 && srv.pagePlayer.open; k++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      r = await call('GET', '/api/v1/player', token: token);
+      expect(r.json, containsPair('open', false));
+      expect(r.json['now'], isNull);
+
+      // A server takes no commands.
+      srv.role = DeviceRole.server;
+      r = await call(
+        'POST',
+        '/api/v1/player',
+        token: token,
+        json: {'op': 'toggle'},
+      );
+      expect(r.status, 409);
+      expect(r.json['error'], CompanionServer.serverNoPlay);
+    });
   });
 }

@@ -43,6 +43,7 @@ import 'live_link.dart';
 import 'locations.dart';
 import 'os/os.dart';
 import 'p2p_host.dart';
+import 'page_player.dart';
 import 'phone_away.dart';
 import 'multipart.dart';
 import 'net.dart';
@@ -551,6 +552,9 @@ class CompanionServer {
   /// A Companion page opened its event stream ([pageClosed] when it ends).
   /// The phone is told whether any page is open; closing waits a few
   /// seconds, so a reload doesn't flap.
+  /// The page's player, for the phone's Plays on (5.0 D2.9).
+  final PagePlayer pagePlayer = PagePlayer();
+
   void pageOpened() {
     _pages++;
     _unwatch?.cancel();
@@ -1409,6 +1413,28 @@ class CompanionServer {
     await _json(req, {'role': role.name});
   }
 
+  /// The phone plays on this computer, or controls what plays here (5.0
+  /// D2.9): its command goes to the page's player in the tab opened last.
+  Future<void> _playerCmd(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    if (role == DeviceRole.server) {
+      return _json(req, {'error': serverNoPlay}, 409);
+    }
+    final body = await _readJson(req);
+    if (body == null) return _json(req, {'error': 'Nothing asked'}, 400);
+    try {
+      pagePlayer.send(body);
+    } on FormatException catch (e) {
+      return _json(req, {'error': e.message}, 400);
+    } on StateError {
+      return _json(req, {
+        'error': 'Open Mai An on $deviceName to play there',
+      }, 409);
+    }
+    if (body['op'] == 'play_paths') _note('Playing here from the phone');
+    await _json(req, {'ok': true});
+  }
+
   /// The other computer's half of pairing (5.0 C.2): it gives its key and
   /// port; it is reached where this request came from.
   Future<void> _peerAdd(HttpRequest req) async {
@@ -1573,6 +1599,15 @@ class CompanionServer {
           return await _peerAdd(req);
         case 'POST /api/v1/role':
           return await _setRoleFromPeer(req);
+        case 'GET /api/v1/player':
+          if (!await _requireAuth(req)) return;
+          return await _json(req, {
+            ...pagePlayer.toJson(),
+            'role': role.name,
+            'name': deviceName,
+          });
+        case 'POST /api/v1/player':
+          return await _playerCmd(req);
         case 'POST /api/v1/page/code':
           return await _pageCode(req);
         case 'GET /api/v1/library/ops':

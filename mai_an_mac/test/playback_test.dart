@@ -105,6 +105,16 @@ void main() {
     final pb = MacPlayback(home, phoneName: () => 'Pixel');
     final sid = pb.songOf('/sdcard/Hyperballad.m4a');
     expect(sid, isNotNull);
+    // The phone's streamed rows say `song:<uid>` (5.0 D2.9).
+    final uid =
+        home.catalogue.db.select('SELECT uid FROM songs WHERE id = ?', [
+              sid,
+            ]).first['uid']
+            as String;
+    expect(pb.songOf('song:$uid'), sid);
+    expect(pb.songOf('song:$sid'), sid);
+    expect(pb.songOf('song:'), isNull);
+    expect(pb.songOf('song:nobody'), isNull);
     final copies = pb.copies(sid!);
     expect(copies, hasLength(2));
     expect(copies.first.codec, 'FLAC', reason: 'lossless first');

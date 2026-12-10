@@ -7,6 +7,7 @@ import 'package:mai_an_core/catalogue.dart' show CopyChoice;
 import '../data/library_repository.dart';
 import 'autoplay.dart';
 import 'dsp.dart';
+import 'computer_remote.dart';
 import 'play_queue.dart';
 import 'playback_backend.dart';
 import '../stream/stream_path.dart';
@@ -83,6 +84,17 @@ class PlayerController extends ChangeNotifier {
 
   /// Where songs may play: this phone first, then each Companion.
   List<PlayPlace> Function()? playPlaces;
+
+  /// Asks again where songs may play, as the plays-on menu opens (5.0
+  /// D2.9: whether the computer's page is open).
+  Future<void> Function()? refreshPlaces;
+
+  /// Plays on [place] (5.0 D2.9): hands over to a Companion, or brings it
+  /// back here. What went wrong, or null.
+  Future<String?> Function(PlayPlace place)? playOn;
+
+  /// The computer songs play on, while they do (5.0 D2.9).
+  ComputerRemote? computer;
 
   /// The playing row is now another song (a quality choice ends).
   void Function(String path)? onTrackChange;

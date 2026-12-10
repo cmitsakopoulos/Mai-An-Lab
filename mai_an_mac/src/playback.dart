@@ -106,8 +106,11 @@ class MacPlayback {
   /// The song behind a page reference, or null.
   int? songOf(String ref) {
     if (ref.startsWith('song:')) {
-      final id = int.tryParse(ref.substring(5));
-      return id != null && _cat.song(id) != null ? id : null;
+      final key = ref.substring(5);
+      final id = int.tryParse(key);
+      // The phone's streamed songs are `song:<uid>` (D2.9 hands them here).
+      if (id == null) return key.isEmpty ? null : _cat.songIdByUid(key);
+      return _cat.song(id) != null ? id : null;
     }
     final r = _cat.db.select(
       'SELECT f.song_id FROM files f JOIN locations l ON l.id = f.location_id '

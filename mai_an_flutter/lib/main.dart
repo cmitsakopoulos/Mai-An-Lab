@@ -39,9 +39,10 @@ import 'player/autoplay.dart';
 import 'player/punch.dart';
 import 'player/playback_backend.dart' show Processing;
 import 'stream/song_audio_source.dart';
-import 'package:mai_an_core/catalogue.dart' show DeviceRole, StreamCache;
+import 'package:mai_an_core/catalogue.dart' show StreamCache;
 import 'library/grey_actions.dart' show playCopy, songOfRow;
 import 'stream/streamer.dart';
+import 'player/computer_remote.dart';
 import 'player/player_controller.dart';
 import 'player/queue_store.dart';
 import 'scan/library_folder.dart';
@@ -712,18 +713,39 @@ Future<void> main() async {
     if (uid != null) await playCopy(sync, p, uid, c, say: p.say);
   };
   p.onTrackChange = (_) => streamer.unpin();
-  p.playPlaces = () => [
-    (name: 'This phone', detail: 'Plays here', here: true, why: null),
-    // Servers never: nothing plays there.
-    for (final d in sync.household)
-      if (d.role == DeviceRole.companion)
-        (
-          name: d.name,
-          detail: 'Companion',
-          here: false,
-          why: 'Handing over to a computer isn\'t ready yet',
-        ),
-  ];
+  // Plays on a Companion: its page's player (5.0 D2.9).
+  String? connectedUid() {
+    if (!sync.isConnected || sync.client == null) return null;
+    final cur = sync.currentComputer;
+    final uid = cur != null && cur.uid.isNotEmpty
+        ? cur.uid
+        : '${sync.discoveredServer?['uid'] ?? ''}';
+    return uid.isEmpty ? null : uid;
+  }
+
+  final computer = ComputerRemote(
+    p,
+    phoneName: await deviceName(),
+    link: () {
+      final c = sync.client;
+      if (c == null || connectedUid() == null) return null;
+      return (name: sync.macName(), state: c.getPlayer, send: c.sendPlayer);
+    },
+  );
+  p
+    ..computer = computer
+    ..refreshPlaces = computer.refresh
+    ..playPlaces = (() => playPlacesFor(
+      sync.household,
+      connected: connectedUid(),
+      connectedName: sync.macName(),
+      open: computer.open,
+    ))
+    ..playOn = (x) async {
+      if (!x.here) return computer.handOver();
+      await computer.bringBack();
+      return null;
+    };
   // The Mac's live link stays up in the background while the media service
   // holds the process: playing, or paused since (the handler keeps its
   // foreground and wake lock until its idle release, or a stop). A pause

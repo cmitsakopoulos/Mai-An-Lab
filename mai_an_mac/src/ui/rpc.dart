@@ -75,7 +75,7 @@ export async function uploadRpcBlob(body, contentType = 'application/octet-strea
 
 /// Multiplexed SSE event stream (`/api/events`): carries state snapshots on
 /// `message` and streamed RPC `event {sub, data}` frames on `event: rpc`.
-export function createEventStream({onState, onDisconnect, reconnectMs = 2000} = {}) {
+export function createEventStream({onState, onDisconnect, onPlayer, reconnectMs = 2000} = {}) {
   let es = null;
   let stopped = false;
   let retryTimer = null;
@@ -106,6 +106,12 @@ export function createEventStream({onState, onDisconnect, reconnectMs = 2000} = 
       } catch (_) {}
     };
     es.addEventListener('rpc', dispatchRpc);
+    // The phone's commands for this computer's player (5.0 D2.9).
+    es.addEventListener('player', e => {
+      let cmd;
+      try { cmd = JSON.parse(e.data); } catch (_) { return; }
+      if (onPlayer) Promise.resolve(onPlayer(cmd)).catch(() => {});
+    });
     es.onerror = () => {
       if (es) { es.close(); es = null; }
       if (onDisconnect) onDisconnect();

@@ -6,6 +6,7 @@ import {
   healthWarnings, H_, remote,
 } from '/js/core.js';
 import {createEventStream, clearConfirmCache} from '/js/rpc.js';
+import {fromPhone} from '/js/macplayer.js';
 import {confirmPrompt, hasOpenOverlay} from '/js/components.js';
 import {openOmni, omniOpen} from '/js/omni.js';
 import {renderHome, initHome} from '/js/pages/home.js';
@@ -244,6 +245,6 @@ window.addEventListener('drop', e => { if (!fileDrag(e)) return; e.preventDefaul
 route();
 
 fetch('/api/state').then(r => r.json()).then(render, stopped);
-app.events = createEventStream({onState: render, onDisconnect: stopped});
+app.events = createEventStream({onState: render, onDisconnect: stopped, onPlayer: fromPhone});
 app.events.start();
 ''';
