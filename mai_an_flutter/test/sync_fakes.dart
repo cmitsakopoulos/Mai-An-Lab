@@ -30,6 +30,7 @@ class FakeMac {
   final pushedMeta = <String, Map<String, Object?>>{};
   final pushErrors = <String, Object>{};
   final duplicates = <String>{};
+  Map<String, Object?>? networkInfo;
   int pings = 0;
 
   /// Bundles received ("Send Backup to Mac"), and an error to answer with.
@@ -59,6 +60,9 @@ class FakeCompanionClient extends CompanionClient {
   FakeCompanionClient(this.mac, super.host, int port, String? token)
     : super(port: port, authToken: token, deviceName: 'Pixel');
   final FakeMac mac;
+
+  @override
+  Future<Map<String, Object?>?> network() async => mac.networkInfo;
 
   void _reach() {
     if (!mac.reachable(host, port)) {

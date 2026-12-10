@@ -1,33 +1,19 @@
-// The port's migrations on a real library, against db_manager's: both open
-// a copy of the same library.db and every table must come out the same.
-// Personal data, so the Python copy sits beside the gitignored bundles:
-//
-//   ~/miniconda3/bin/python tool/export_station_goldens.py   # copies library.db
-//   ~/miniconda3/bin/python tool/export_db_goldens.py        # library_migrated.db
-//   flutter test test/db_schema_real_test.dart
-//
-// Skipped when there is none.
+// Run Dart and Flet migrations on separate copies of the same original
+// legacy database and compare every table and schema object.
+// Prepared by tool/prepare_flet_reference.py.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/data/library_schema.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-Directory? _bundle() {
-  final dir = Directory('../tools/state_backups/goldens');
-  if (!dir.existsSync()) return null;
-  final found = [
-    for (final d in dir.listSync().whereType<Directory>())
-      if (File('${d.path}/library_migrated.db').existsSync()) d,
-  ]..sort((a, b) => b.path.compareTo(a.path));
-  return found.firstOrNull;
-}
+import 'support/flet_reference.dart';
 
 String _collapse(String? s) =>
     s == null ? '' : s.replaceAll(RegExp(r'\s+'), ' ').trim();
 
 void main() {
-  final bundle = _bundle();
+  final migrated = fletGolden('library_migrated.db');
 
   test(
     'migrating a real library matches db_manager',
@@ -36,17 +22,17 @@ void main() {
       addTearDown(() => tmp.deleteSync(recursive: true));
       // A consistent copy, as the export takes it (folds in any WAL).
       final src = sqlite3.open(
-        '${bundle!.path}/library.db',
+        preparedFletPath('source') ?? '${migrated!.parent.path}/library.db',
         mode: OpenMode.readOnly,
       );
       final path = '${tmp.path}/library.db';
-      src.execute("VACUUM INTO '$path'");
+      src.execute('VACUUM INTO ?', [path]);
       src.close();
 
       final db = sqlite3.open(path);
       addTearDown(db.close);
       migrateLibrary(db);
-      db.execute("ATTACH DATABASE '${bundle.path}/library_migrated.db' AS py");
+      db.execute('ATTACH DATABASE ? AS py', [migrated!.path]);
 
       List<List<Object?>> master(String schema) => [
         for (final r in db.select(
@@ -88,6 +74,6 @@ void main() {
         }
       }
     },
-    skip: bundle == null ? 'no library_migrated.db (see header)' : false,
+    skip: migrated == null ? 'no library_migrated.db (see header)' : false,
   );
 }

@@ -94,6 +94,8 @@ void main() {
       final mac = FakeHolder(file);
       final streamer = SongStreamer(
         cache: cache,
+        myName: () => 'Pixel',
+        songInfo: (_) async => (title: 'Isobel', artist: 'Björk'),
         copies: (uid) async => [
           copy(file: 1, device: 'mac', size: 3000, sha: shaOf(file)),
         ],
@@ -119,8 +121,48 @@ void main() {
       final whole = await src.request();
       expect(await collect(whole.stream), file);
       expect(cache.busy, contains(shaOf(file)));
+      final activity = streamer.activity.active().single;
+      expect(
+        [activity.song, activity.artist, activity.from, activity.to],
+        ['Isobel', 'Björk', 'Studio Mac', 'Pixel'],
+      );
+      expect(activity.bytes, 3000, reason: 'cache reads do not count twice');
+      expect(await streamer.usage(), 3000);
     });
   });
+
+  test(
+    'fetching ahead appears in Activity and cached playback adds no bytes',
+    () async {
+      final data = bytesOf(600000);
+      final sha = shaOf(data);
+      final mac = FakeHolder(data);
+      final streamer = SongStreamer(
+        cache: cache,
+        copies: (_) async => [copy(file: 1, device: 'mac', sha: sha)],
+        devices: () => [
+          StreamDevice(
+            uid: 'mac',
+            name: 'Studio Mac',
+            connected: true,
+            fetch: (_, start, length) => mac.fetch(start, length),
+          ),
+        ],
+        myName: () => 'Pixel',
+        metered: () async => false,
+        pref: (_) => null,
+        savePref: (_, _) async {},
+      );
+      await streamer.prefetch('song');
+      final before = streamer.activity.active().single;
+      expect(before.song, 'a.flac');
+      expect(before.id, '$sha:Pixel');
+      expect(before.bytes, data.length);
+      final (_, stream) = await streamer.open('song');
+      expect(await collect(stream!.read(0, data.length)), data);
+      expect(streamer.activity.active().single.bytes, before.bytes);
+    },
+  );
 
   group('choosing what streams', () {
     final mac = StreamDevice(

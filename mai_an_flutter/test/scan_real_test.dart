@@ -1,13 +1,6 @@
-// The tag reader and the scan on a real music folder against Python
-// (PORT_MAP §0 rule 3). Personal data, so the goldens are gitignored:
-//
-//   ~/miniconda3/bin/python tool/export_scan_goldens.py [--music DIR]
-//   MAIAN_REAL_SCAN=1 flutter test test/scan_real_test.dart
-//
-// Off unless MAIAN_REAL_SCAN=1: the folder changes whenever music is added,
-// so the counts drift away from the export and a normal run would fail for
-// reasons that have nothing to do with the code. Re-export first, then run
-// it on purpose. Also skipped when there is no export or the folder is gone.
+// Compare the tag reader and library scanner with Flet on isolated recordings.
+// MAIAN_REAL_SCAN=1 also permits older exports that point to live music folders.
+// Prepared by tool/prepare_flet_reference.py.
 import 'dart:convert';
 import 'dart:io';
 
@@ -16,25 +9,64 @@ import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/scan/library_scanner.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'db_golden_support.dart';
+import 'support/flet_reference.dart';
 import 'tinytag_test.dart' show expectSameTags, tagResult;
 
-const _dir = '../tools/state_backups/goldens/mac_music';
+// The two schemas assign ids independently. Join by those ids inside each
+// database, then compare every displayed field and the FTS documents.
+Database _pythonScan(Map<String, dynamic> dump) {
+  final db = sqlite3.openInMemory();
+  final tables = dump['tables'] as Map<String, dynamic>;
+  for (final name in ['artists', 'albums', 'tracks', 'fts_search']) {
+    final table = tables[name] as Map<String, dynamic>;
+    final columns = (table['columns'] as List).cast<String>().skip(1).toList();
+    final names = columns
+        .map((col) => '"${col.replaceAll('"', '""')}"')
+        .join(',');
+    db.execute('CREATE TABLE $name ($names)');
+    final insert = db.prepare(
+      'INSERT INTO $name VALUES (${List.filled(columns.length, '?').join(',')})',
+    );
+    try {
+      for (final row in (table['rows'] as List).cast<List<dynamic>>()) {
+        // The Flet exporter labels FTS rows with rowid but selects only
+        // its three declared columns. Other rows include the leading id.
+        final values = row.length == columns.length ? row : row.sublist(1);
+        // Schema 2 trims display tags when it creates a catalogue entity.
+        const display = {'title', 'album', 'artist', 'name', 'year', 'genre'};
+        insert.execute([
+          for (final (i, v) in values.indexed)
+            if (v case {'real': final String x})
+              double.parse(x)
+            else if (v is String && display.contains(columns[i]))
+              v.trim()
+            else
+              v,
+        ]);
+      }
+    } finally {
+      insert.close();
+    }
+  }
+  return db;
+}
 
 void main() {
-  if (Platform.environment['MAIAN_REAL_SCAN'] != '1') {
+  final prepared = preparedFletPath('scan');
+  if (prepared == null && Platform.environment['MAIAN_REAL_SCAN'] != '1') {
     test('real scan goldens', () {}, skip: 'set MAIAN_REAL_SCAN=1 to run');
     return;
   }
-  final tagsFile = File('$_dir/tags.json');
-  final scanFile = File('$_dir/scan.json');
-  if (!tagsFile.existsSync() || !scanFile.existsSync()) {
+  final dir = prepared ?? '../tools/state_backups/goldens/mac_music';
+  final tagsFile = File('$dir/tags.json');
+  final scanFile = File('$dir/scan.json');
+  if (prepared == null && (!tagsFile.existsSync() || !scanFile.existsSync())) {
     test('real scan goldens', () {}, skip: 'no exported goldens');
     return;
   }
   final tags = jsonDecode(tagsFile.readAsStringSync()) as Map<String, dynamic>;
   final music = tags['music'] as String;
-  if (!Directory(music).existsSync()) {
+  if (prepared == null && !Directory(music).existsSync()) {
     test('real scan goldens', () {}, skip: '$music is gone');
     return;
   }
@@ -66,29 +98,43 @@ void main() {
         '${tmp.path}/library.db',
         mode: OpenMode.readOnly,
       );
-      final got = dumpDb(db)['tables'] as Map;
-      db.close();
-      final want =
-          goldenDump(golden['db'] as Map<String, dynamic>)['tables'] as Map;
-      for (final name in want.keys) {
-        final w = want[name] as Map, g = got[name] as Map;
-        expect(g['columns'], w['columns'], reason: '$name columns');
-        final cols = (w['columns'] as List).cast<String>();
-        final added = cols.indexOf('added_date');
-        final wr = w['rows'] as List, gr = g['rows'] as List;
-        expect(gr.length, wr.length, reason: '$name rows');
-        for (var i = 0; i < wr.length; i++) {
-          final a = [...gr[i] as List], b = [...wr[i] as List];
-          if (added >= 0) {
-            // Python's st_mtime has nanoseconds; dart:io's FileStat only
-            // milliseconds (PORT_MAP §7). Far inside the 1 s the scanner
-            // allows before it rereads a file.
-            final x = (a[added] as Map)['real'] as double;
-            final y = (b[added] as Map)['real'] as double;
-            expect((x - y).abs(), lessThan(1e-3), reason: '$name row $i mtime');
-            a[added] = b[added] = null;
+      addTearDown(db.close);
+      final python = _pythonScan(golden['db'] as Map<String, dynamic>);
+      addTearDown(python.close);
+      const queries = {
+        'tracks':
+            'SELECT t.path, t.title, t.track_num, t.format, t.duration, '
+            'CAST(ROUND(t.bitrate) AS INTEGER), t.bpm, t.energy, t.brightness, '
+            't.artist_tag, al.title, ar.name, t.added_date FROM tracks t '
+            'JOIN albums al ON al.id = t.album_id JOIN artists ar ON ar.id = al.artist_id '
+            'ORDER BY t.path',
+        'albums':
+            'SELECT ar.name, al.title, al.year, al.genre, al.genre_bucket, al.track_count '
+            'FROM albums al JOIN artists ar ON ar.id = al.artist_id '
+            'WHERE al.track_count > 0 ORDER BY ar.name COLLATE BINARY, al.title COLLATE BINARY',
+        'artists':
+            'SELECT name, album_count, track_count FROM artists '
+            'WHERE album_count > 0 ORDER BY name COLLATE BINARY',
+        'fts_search':
+            'SELECT title, album, artist FROM fts_search '
+            'ORDER BY title COLLATE BINARY, album COLLATE BINARY, artist COLLATE BINARY',
+      };
+      for (final entry in queries.entries) {
+        final rows = db.select(entry.value), ref = python.select(entry.value);
+        expect(rows.length, ref.length, reason: entry.key);
+        for (var i = 0; i < ref.length; i++) {
+          final got = rows[i].values.toList(), want = ref[i].values.toList();
+          if (entry.key == 'tracks') {
+            // FileStat exposes milliseconds; Python sees nanoseconds.
+            final mtime = got.removeLast() as num,
+                original = want.removeLast() as num;
+            expect(
+              (mtime - original).abs(),
+              lessThan(0.001),
+              reason: 'track $i mtime',
+            );
           }
-          expect(a, b, reason: '$name row $i');
+          expect(got, want, reason: '${entry.key} row $i');
         }
       }
     } finally {

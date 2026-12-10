@@ -12,17 +12,35 @@ import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/p2p_link.dart';
 import 'package:mai_an_lab/sync/remote_link.dart';
 
-const _lib = '../maian_p2p/target/release/libmaian_p2p.dylib';
+import 'support/p2p_test_library.dart';
 
-/// POST to the Mac page's API, as the page itself does.
-Future<Map<String, Object?>> _page(String home, String path) async {
+RemoteLink _phone() {
+  final prefs = <String, Object?>{};
+  return RemoteLink(
+    lib: P2pLib.open([p2pTestLibrary]),
+    pref: (k) => prefs[k],
+    savePref: (k, v) async => prefs[k] = v,
+  );
+}
+
+/// Call the Mac control page's API.
+Future<Map<String, Object?>> _page(
+  String home,
+  String method,
+  String path,
+) async {
   final uiPort = int.parse(File('$home/ui.port').readAsStringSync());
   final http = HttpClient();
   try {
-    final req = await http.postUrl(Uri.parse('http://127.0.0.1:$uiPort$path'));
-    req.headers.set('x-maian', '1');
-    req.headers.contentType = ContentType.json;
-    req.write('{}');
+    final req = await http.openUrl(
+      method,
+      Uri.parse('http://127.0.0.1:$uiPort$path'),
+    );
+    if (method == 'POST') {
+      req.headers.set('x-maian', '1');
+      req.headers.contentType = ContentType.json;
+      req.write('{}');
+    }
     final r = await req.close();
     return jsonDecode(await utf8.decodeStream(r)) as Map<String, Object?>;
   } finally {
@@ -58,36 +76,19 @@ Future<(Process, int, StringBuffer)> _serve(String home) async {
     if (out.toString().contains('Waiting for the phone')) break;
     await Future<void>.delayed(const Duration(milliseconds: 200));
   }
-  final uiPort = int.parse(File('$home/ui.port').readAsStringSync());
-  final http = HttpClient();
-  final req = await http.getUrl(
-    Uri.parse('http://127.0.0.1:$uiPort/api/state'),
-  );
-  final state =
-      jsonDecode(await utf8.decodeStream(await req.close()))
-          as Map<String, Object?>;
-  http.close();
+  final state = await _page(home, 'GET', '/api/state');
   return (proc, state['port']! as int, out);
 }
 
 void main() {
-  final skip = Platform.environment['MAIAN_P2P_TEST'] != '1'
-      ? 'set MAIAN_P2P_TEST=1 (needs the internet)'
-      : !File(_lib).existsSync()
-      ? 'build maian_p2p first (maian_p2p/build.sh --mac)'
-      : null;
+  final skip = p2pTestSkip(needsInternet: true);
 
   test(
     'enroll at home, then reach the Mac through the tunnel',
     () async {
       final tmp = Directory.systemTemp.createTempSync('maian_remote_phone_');
       final (proc, port, out) = await _serve('${tmp.path}/home');
-      final prefs = <String, Object?>{};
-      final remote = RemoteLink(
-        lib: P2pLib.open([_lib]),
-        pref: (k) => prefs[k],
-        savePref: (k, v) async => prefs[k] = v,
-      );
+      final remote = _phone();
       try {
         // "At home": pair with the PIN, as the phone does on the LAN.
         final lan = CompanionClient(
@@ -151,14 +152,9 @@ void main() {
       final tmp = Directory.systemTemp.createTempSync('maian_qr_phone_');
       final home = '${tmp.path}/home';
       final (proc, port, out) = await _serve(home);
-      final prefs = <String, Object?>{};
-      final remote = RemoteLink(
-        lib: P2pLib.open([_lib]),
-        pref: (k) => prefs[k],
-        savePref: (k, v) async => prefs[k] = v,
-      );
+      final remote = _phone();
       try {
-        final shown = await _page(home, '/api/remote/pair');
+        final shown = await _page(home, 'POST', '/api/remote/pair');
         expect(shown['svg'], startsWith('<svg'));
         final code = P2pPairCode.parse(shown['text']! as String)!;
 
@@ -177,16 +173,16 @@ void main() {
         expect(info['authorized'], isTrue);
         expect((info['p2p']! as Map)['phone'], remote.myId);
         // Used: a second phone with the same code gets nowhere.
-        final other = RemoteLink(
-          lib: P2pLib.open([_lib]),
-          pref: (k) => null,
-          savePref: (k, v) async {},
-        );
+        final other = _phone();
+        addTearDown(other.stop);
         await expectLater(
           other.pair(code, deviceName: 'Thief'),
           throwsA(isA<P2pError>()),
         );
-        await other.stop();
+        final state = await _page(home, 'GET', '/api/state');
+        final host = state['remote']! as Map;
+        expect(host['error'], contains('refused unpaired key'));
+        expect(host['phone'], remote.myId);
       } catch (e) {
         // ignore: avoid_print
         print(out);
@@ -213,7 +209,7 @@ void main() {
     () async {
       final prefs = <String, Object?>{};
       var now = DateTime.now();
-      final lib = P2pLib.open([_lib])!;
+      final lib = P2pLib.open([p2pTestLibrary])!;
       final mac = lib.keygen();
       final remote = RemoteLink(
         lib: lib,

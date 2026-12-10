@@ -1,9 +1,6 @@
-// The acoustic build on a real library against Python's (PORT_MAP §0 rule
-// 3). Needs the gitignored goldens:
-//
-//   ~/miniconda3/bin/python tool/export_station_goldens.py   (the library copy)
-//   ~/miniconda3/bin/python tool/export_acoustic_goldens.py
-//   flutter test test/acoustic_real_golden_test.dart
+// Rebuild the graph on a copy of the real library and compare the matrix,
+// eigenvalues and coordinates with the original Python exporter.
+// Prepared by tool/prepare_flet_reference.py.
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,22 +9,10 @@ import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'acoustic_build_test.dart' show checkScenario;
-
-File? _golden() {
-  final env = Platform.environment['ACOUSTIC_GOLDEN'];
-  if (env != null) return File(env);
-  final dir = Directory('../tools/state_backups/goldens');
-  if (!dir.existsSync()) return null;
-  final found = [
-    for (final d in dir.listSync().whereType<Directory>())
-      if (File('${d.path}/acoustic.json').existsSync())
-        File('${d.path}/acoustic.json'),
-  ]..sort((a, b) => b.path.compareTo(a.path));
-  return found.firstOrNull;
-}
+import 'support/flet_reference.dart';
 
 void main() {
-  final file = _golden();
+  final file = fletGolden('acoustic.json', override: 'ACOUSTIC_GOLDEN');
   if (file == null) {
     test('acoustic goldens', () {}, skip: 'no exported goldens');
     return;
@@ -55,6 +40,13 @@ void main() {
       for (final r in src.select('SELECT path FROM tracks'))
         r['path'] as String,
     };
+    final orphaned = {
+      for (final r in src.select(
+        'SELECT track_path FROM play_counts WHERE pca_coords IS NOT NULL '
+        'AND track_path NOT IN (SELECT path FROM tracks)',
+      ))
+        r['track_path'] as String,
+    };
     src.close();
     final coords = want['coords'] as Map<String, dynamic>;
     final kept = {
@@ -64,7 +56,7 @@ void main() {
           if (known.contains(e.key)) e.key: e.value,
       },
     };
-    expect(coords.length - (kept['coords'] as Map).length, 6);
+    expect(coords.keys.toSet().difference(known), orphaned);
     // Migrated as the app opens it (Python's build ran after initialize).
     await (await LibraryRepository.open(copy, writable: true)).close();
     final db = sqlite3.open(copy);

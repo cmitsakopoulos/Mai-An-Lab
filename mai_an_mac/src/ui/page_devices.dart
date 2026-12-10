@@ -14,6 +14,7 @@ import {
 } from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
 import {revealItem, installHint} from '/js/core.js';
+import {clearCacheButton, cacheSize} from '/js/household.js';
 import {renderPhone} from '/js/pages/phone.js';
 import {renderUpdates} from '/js/pages/updates.js';
 import {renderTransfers, leaveTransfers} from '/js/pages/transfers.js';
@@ -35,6 +36,7 @@ function paintTabs(s) {
   for (const p of document.querySelectorAll('.dev-panel')) p.hidden = p.dataset.tab !== devTab;
   const up = updateState(s), R = s.reports;
   const count = (id, text, cls) => { const e = $(id); e.textContent = text || ''; e.className = 'count' + (cls ? ' ' + cls : ''); };
+  count('tabAct', (s.streams || []).length, 'acc');
   count('tabUpd', up ? '●' : '', up && up.tone === 'bad' ? 'bad' : 'acc');
   count('tabRep', R.unseen || R.total || '', R.unseen ? 'bad' : '');
 }
@@ -60,6 +62,7 @@ export function renderDevices(s) {
   renderReports(s);
   // Only the open Transfers tab follows the phone's downloads live.
   if (devTab === 'transfers') renderTransfers(s); else leaveTransfers();
+  if (devTab === 'activity') renderStreaming(s);
   renderLog(s);
 }
 
@@ -103,6 +106,7 @@ function phoneSpoke(s, p) {
   const c = p.client, h = H_();
   const parts = [];
   if (p.live && h && h.storage && h.storage.free != null && app.live && app.live.name === p.name) parts.push(size(h.storage.free) + ' free');
+  if (c?.cache > 0) parts.push(cacheSize(c.cache) + ' cached');
   if (c && c.app_version) parts.push('Mai An ' + ver(c.app_version));
   const sub = p.live ? (parts.join(' · ') || 'Online') : c ? 'Last seen ' + ago(c.ago) : p.key ? seenAgo(p.key.seen) : '';
   const wire = p.live ? [viaOf(c), ms(c.rtt)].filter(Boolean).join(' · ') : 'offline';
@@ -116,6 +120,7 @@ function computerSpoke(c) {
   const on = !c.error && c.synced && Date.now() - c.synced < 11 * 60e3;
   const parts = [];
   if (c.songs != null) parts.push(compact(c.songs) + ' songs');
+  if (c.cache > 0) parts.push(cacheSize(c.cache) + ' cached');
   if (c.free != null) parts.push(size(c.free) + ' free');
   const sub = roleOf(c.role) + ' · ' + (c.running ? 'Syncing…' : c.error ? c.error : parts.join(' · ') || (c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet'));
   const wire = c.error ? 'not reached' : [c.address, ms(c.rtt)].filter(Boolean).join(' · ');
@@ -124,7 +129,7 @@ function computerSpoke(c) {
 
 export function renderNet(s) {
   const m = s.mac || {};
-  const me = [s.songs != null ? compact(s.songs) + ' songs' : null, m.free != null ? size(m.free) + ' free' : null].filter(Boolean).join(' · ');
+  const me = [s.stream_cache?.used > 0 ? cacheSize(s.stream_cache.used) + ' cached' : null, s.songs != null ? compact(s.songs) + ' songs' : null, m.free != null ? size(m.free) + ' free' : null].filter(Boolean).join(' · ');
   const hub = node('chip', 'mac', s.name, 'This computer · ' + roleOf(s.role) + (me ? ' · ' + me : ''), e => openMenu(e.currentTarget, [
     roleItem(null, s.name, s.role),
     '-',
@@ -137,6 +142,20 @@ export function renderNet(s) {
   fill('netMap',
     el('div', {class: 'net-hub'}, hub),
     el('div', {class: 'net-spokes'}, spokes.length ? spokes : el('div', {class: 'net-empty'}, 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.')));
+}
+
+function renderStreaming(s) {
+  const streams = s.streams || [];
+  fill('streamsList', streams.length ? streams.map(r => {
+    const detail = [r.artist, r.from + ' → ' + r.to, r.format, cacheSize(r.rate) + '/s'].filter(Boolean).join(' · ');
+    return el('div', {}, item('blue', 'wave', r.song, detail),
+      r.total > 0 ? meter([[pctOf(r.bytes, r.total), '']], 'thin') : null);
+  }) : el('div', {class: 'small mute'}, 'Nothing is streaming.'));
+  const cache = s.stream_cache;
+  const row = (ic, name, used, action) => item('', ic, name, used == null ? 'Usage unavailable' : cacheSize(used) + ' cached', action);
+  fill('cacheList', row('chip', s.name + ' (this computer)', cache?.used, cache && clearCacheButton(cache.used)),
+    ...(s.household?.computers || []).map(c => row('chip', c.name, c.cache)),
+    ...phonesOf(s).map(p => row('phone', p.name, p.client?.cache)));
 }
 
 function phoneMenu(anchor, p) {

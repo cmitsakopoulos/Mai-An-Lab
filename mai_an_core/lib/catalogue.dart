@@ -19,4 +19,5 @@ export 'src/roles.dart';
 export 'src/household.dart';
 export 'src/copies.dart';
 export 'src/stream_cache.dart';
+export 'src/stream_activity.dart';
 export 'src/song_stream.dart';

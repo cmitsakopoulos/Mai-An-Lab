@@ -2,14 +2,12 @@
 // Keystore on the phone), migrated from the plain pref of earlier builds,
 // and replaced by a new identity when the sealed one no longer opens.
 // Needs the built library (maian_p2p/build.sh --mac); no network.
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/p2p_link.dart';
 import 'package:mai_an_lab/sync/remote_link.dart';
 
-const _lib = '../maian_p2p/target/release/libmaian_p2p.dylib';
+import 'support/p2p_test_library.dart';
 
 /// Reversible and device-bound, like Keystore: [lost] is a new device.
 class FakeVault implements SecretVault {
@@ -29,13 +27,11 @@ class FakeVault implements SecretVault {
 }
 
 void main() {
-  final skip = File(_lib).existsSync()
-      ? null
-      : 'build maian_p2p first (maian_p2p/build.sh --mac)';
+  final skip = p2pTestSkip();
   late Map<String, Object?> prefs;
   late FakeVault vault;
   RemoteLink link() => RemoteLink(
-    lib: P2pLib.open([_lib]),
+    lib: P2pLib.open([p2pTestLibrary]),
     pref: (k) => prefs[k],
     savePref: (k, v) async => prefs[k] = v,
     vault: vault,
@@ -65,7 +61,7 @@ void main() {
   }, skip: skip);
 
   test('a plain key from before is sealed and wiped; same identity', () async {
-    final k = P2pLib.open([_lib])!.keygen();
+    final k = P2pLib.open([p2pTestLibrary])!.keygen();
     prefs['companion_p2p_secret'] = k['secret'];
     prefs['companion_p2p_id'] = k['id'];
     await touch(link());

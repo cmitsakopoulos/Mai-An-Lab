@@ -1,34 +1,14 @@
-// The Albums, Artists and Genres tabs against the Python app's output
-// (PORT_MAP §0 rule 3): db_manager's list and expansion queries on a real
-// library. Personal data, so the goldens sit beside the gitignored bundles:
-//
-//   ~/miniconda3/bin/python tool/export_station_goldens.py   # copies library.db
-//   ~/miniconda3/bin/python tool/export_library_goldens.py   # writes the goldens
-//   flutter test test/library_views_golden_test.dart
-//
-// LIBRARY_GOLDEN=/path/to/library_views.json picks a specific export. Skipped
-// when there is none.
+// Compare real album, artist, genre and search queries with Flet.
+// LIBRARY_GOLDEN selects an existing independent export.
+// Prepared by tool/prepare_flet_reference.py.
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/data/browse_queries.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 
 import 'landing_queries_test.dart' show landingRows;
-
-File? _golden() {
-  final env = Platform.environment['LIBRARY_GOLDEN'];
-  if (env != null) return File(env);
-  final dir = Directory('../tools/state_backups/goldens');
-  if (!dir.existsSync()) return null;
-  final found = [
-    for (final d in dir.listSync().whereType<Directory>())
-      if (File('${d.path}/library_views.json').existsSync())
-        File('${d.path}/library_views.json'),
-  ]..sort((a, b) => b.path.compareTo(a.path));
-  return found.firstOrNull;
-}
+import 'support/flet_reference.dart';
 
 List<Object?> _album(AlbumRow a) => [a.id, a.title, a.artist, a.trackCount];
 List<Object?> _artist(ArtistRow a) => [
@@ -39,7 +19,7 @@ List<Object?> _artist(ArtistRow a) => [
 ];
 
 void main() {
-  final file = _golden();
+  final file = fletGolden('library_views.json', override: 'LIBRARY_GOLDEN');
   if (file == null) {
     test('library view goldens', () {}, skip: 'no exported goldens');
     return;

@@ -1,14 +1,6 @@
-// The Acoustic Network view on a real library against Python's output
-// (PORT_MAP §0 rule 3): build_metadata_edges, and for fixed seeds at each
-// density the neighbours, the walk, library.py's layout and a re-walk.
-// Personal data, so the goldens sit beside the gitignored bundles:
-//
-//   ~/miniconda3/bin/python tool/export_station_goldens.py   # copies library.db
-//   ~/miniconda3/bin/python tool/export_network_goldens.py   # writes network.json
-//   flutter test test/network_real_golden_test.dart
-//
-// NETWORK_GOLDEN=/path/to/network.json picks a specific export. Skipped
-// when there is none.
+// Compare real metadata edges, neighbourhoods, walks and layouts with Flet.
+// NETWORK_GOLDEN selects an existing independent export.
+// Prepared by tool/prepare_flet_reference.py.
 import 'dart:convert';
 import 'dart:io';
 
@@ -21,22 +13,10 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'network_synthetic_test.dart'
     show layoutState, neighborRow, norm, pcaRow;
-
-File? _golden() {
-  final env = Platform.environment['NETWORK_GOLDEN'];
-  if (env != null) return File(env);
-  final dir = Directory('../tools/state_backups/goldens');
-  if (!dir.existsSync()) return null;
-  final found = [
-    for (final d in dir.listSync().whereType<Directory>())
-      if (File('${d.path}/network.json').existsSync())
-        File('${d.path}/network.json'),
-  ]..sort((a, b) => b.path.compareTo(a.path));
-  return found.firstOrNull;
-}
+import 'support/flet_reference.dart';
 
 void main() {
-  final file = _golden();
+  final file = fletGolden('network.json', override: 'NETWORK_GOLDEN');
   if (file == null) {
     test('network goldens', () {}, skip: 'no exported goldens');
     return;

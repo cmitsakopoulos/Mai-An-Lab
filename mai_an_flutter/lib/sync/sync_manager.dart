@@ -872,6 +872,15 @@ class CompanionSyncManager extends ChangeNotifier {
   /// screen read it. Null where nothing streams (tests).
   SongStreamer? streamer;
 
+  Future<void> refreshStreamCache(CompanionClient c) async {
+    try {
+      c.streamCacheBytes = await streamer?.usage();
+    } on FileSystemException catch (e) {
+      c.streamCacheBytes = null;
+      debugPrint('Reading the stream cache: $e');
+    }
+  }
+
   /// The devices a streamed song can come from: the computer in use
   /// (connected) first, then the other paired computers at their last
   /// address, tried only when it stops answering.
@@ -1925,6 +1934,7 @@ class CompanionSyncManager extends ChangeNotifier {
     final c = client;
     if (!isConnected || c == null) return;
     final Map<String, Object?> info;
+    c.streamCacheBytes = streamer?.cache.knownUsage;
     final t0 = _clock.elapsed;
     try {
       info = await c.ping(timeout: const Duration(seconds: 3));

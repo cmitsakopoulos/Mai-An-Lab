@@ -2,8 +2,9 @@
 // BeaconListener) against the Mac program in mai_an_mac, running as the real
 // `maian serve` process: the contract between the two halves.
 //
-// Needs `dart` (always there for flutter test) and ffmpeg; skipped without
-// ffmpeg or the mai_an_mac folder.
+// Needs `dart` and the mai_an_mac folder. The media tests also need ffmpeg.
+// For updates, MAIAN_TEST_APK or a local Flutter release build takes
+// precedence over building a temporary, signed test fixture.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -18,13 +19,11 @@ import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/discovery.dart';
 import 'package:mai_an_lab/sync/problem_reports.dart';
 
-bool get _canRun =>
-    Directory('../mai_an_mac').existsSync() &&
-    [
-      '/opt/homebrew/bin/ffmpeg',
-      '/usr/local/bin/ffmpeg',
-      '/usr/bin/ffmpeg',
-    ].any((p) => File(p).existsSync());
+bool get _hasFfmpeg => [
+  '/opt/homebrew/bin/ffmpeg',
+  '/usr/local/bin/ffmpeg',
+  '/usr/bin/ffmpeg',
+].any((p) => File(p).existsSync());
 
 /// A mono 22.05 kHz WAV: a tone with a click every half second.
 Uint8List _wav(int secs, {double hz = 220}) {
@@ -157,7 +156,18 @@ class _Mac {
   }
 }
 
-/// Android's half of an app update, minus Android: installs are recorded.
+Future<AppBuild> _apkBuild(String path) async {
+  final r = await Process.run('dart', [
+    'test/read_apk_build.dart',
+    path,
+  ], workingDirectory: '../mai_an_mac');
+  if (r.exitCode != 0) throw StateError('Cannot read APK: ${r.stderr}');
+  return AppBuild.fromMap(
+    jsonDecode(r.stdout as String) as Map<String, Object?>,
+  )!;
+}
+
+/// Read the archive and record the installer handoff without a device.
 class _Platform implements AppUpdatePlatform {
   _Platform(this.dir, this.mine);
   final Directory dir;
@@ -170,7 +180,7 @@ class _Platform implements AppUpdatePlatform {
   @override
   Future<AppBuild?> packageInfo(String package) async => null;
   @override
-  Future<AppBuild?> archiveInfo(String path) async => null;
+  Future<AppBuild?> archiveInfo(String path) => _apkBuild(path);
   @override
   Future<String> sha256Of(String path) async =>
       '${await sha256.bind(File(path).openRead()).first}';
@@ -186,20 +196,37 @@ class _Platform implements AppUpdatePlatform {
       Directory('${dir.path}/apk_dl')..createSync(recursive: true);
 }
 
-const _releaseApk = 'build/app/outputs/flutter-apk/app-release.apk';
+File _updateApk(Directory tmp) {
+  final supplied = Platform.environment['MAIAN_TEST_APK'];
+  if (supplied != null) return File(supplied).absolute;
+  final build = File('build/app/outputs/flutter-apk/app-release.apk');
+  if (build.existsSync()) return build.absolute;
+
+  final fixture = File('${tmp.path}/interop-fixture.apk');
+  final result = Process.runSync('sh', [
+    'test/fixtures/build_update_apk.sh',
+    fixture.path,
+  ]);
+  if (result.exitCode != 0) {
+    throw StateError('Building the signed test fixture: ${result.stderr}');
+  }
+  return fixture;
+}
 
 void main() {
   late Directory tmp;
   late _Mac mac;
+  late final apk = _updateApk(tmp);
+  final hasMac = Directory('../mai_an_mac').existsSync();
 
   setUpAll(() async {
-    if (!_canRun) return;
+    if (!hasMac) return;
     tmp = Directory.systemTemp.createTempSync('maian_interop_');
     mac = await _Mac.start(tmp.path);
   });
 
   tearDownAll(() async {
-    if (!_canRun) return;
+    if (!hasMac) return;
     await mac.stop();
     if (Platform.environment['MAIAN_DEBUG'] != null) {
       // ignore: avoid_print
@@ -208,7 +235,17 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
-  final skip = _canRun ? null : 'needs ../mai_an_mac and ffmpeg';
+  final skipMac = hasMac ? null : 'needs ../mai_an_mac';
+  final skip = skipMac ?? (_hasFfmpeg ? null : 'needs ffmpeg');
+  final sdk = Platform.environment['ANDROID_HOME'];
+  final hasApk =
+      Platform.environment.containsKey('MAIAN_TEST_APK') ||
+      File('build/app/outputs/flutter-apk/app-release.apk').existsSync();
+  final skipUpdate =
+      skipMac ??
+      (!hasApk && sdk == null
+          ? 'supply MAIAN_TEST_APK or set ANDROID_HOME for the signed fixture'
+          : null);
 
   test(
     'pairing: wrong PIN, right PIN, then the token works',
@@ -368,25 +405,29 @@ void main() {
 
   test(
     'release notes: in the offer, and edits reach the phone',
-    skip: skip ?? (File(_releaseApk).existsSync() ? null : 'no release APK'),
+    skip: skipUpdate,
     () async {
+      addTearDown(() => uiPost('/api/update/withdraw'));
       final c = CompanionClient('127.0.0.1', port: mac.port);
       await c.pair('4821');
       await uiPost('/api/update/draft-notes', {'text': '- Faster scans'});
-      final apk = File(_releaseApk);
-      await uiPost('/api/update/notes', {
-        'text': 'x',
-      }); // nothing offered yet: refused
+      final refused = await uiPost('/api/update/notes', {'text': 'x'});
+      expect(refused['error'], 'No app update on offer');
       final h = HttpClient();
+      addTearDown(() => h.close(force: true));
       final r = await h.postUrl(
         Uri.parse(
           'http://127.0.0.1:${mac.uiPort}/api/update/upload?name=notes.apk',
         ),
       );
       r.headers.set('x-maian', '1');
-      r.add(apk.readAsBytesSync());
-      expect((await r.close()).statusCode, 200);
-      h.close(force: true);
+      await r.addStream(apk.openRead());
+      final uploaded = await r.close();
+      expect(
+        uploaded.statusCode,
+        200,
+        reason: await utf8.decodeStream(uploaded),
+      );
 
       var offer = (await c.ping())['app_update'] as Map;
       expect(offer['notes'], '- Faster scans');
@@ -395,7 +436,6 @@ void main() {
       });
       offer = (await c.ping())['app_update'] as Map;
       expect(offer['notes'], '- Faster scans\n- Fixed the queue');
-      await uiPost('/api/update/withdraw');
     },
   );
 
@@ -516,9 +556,16 @@ void main() {
 
   test(
     'app update: maian publish, then the phone downloads, verifies, installs',
-    skip: skip ?? (File(_releaseApk).existsSync() ? null : 'no release APK'),
+    skip: skipUpdate,
     () async {
-      final apk = File(_releaseApk).absolute;
+      addTearDown(() => uiPost('/api/update/withdraw'));
+      final src = await _apkBuild(apk.path);
+      expect(src.package, 'com.mitsakopoulos.maianlab.mai_an_lab');
+      expect(src.versionCode, greaterThan(0));
+      expect(src.versionName, isNotEmpty);
+      expect(src.signers.single, matches(RegExp(r'^[0-9a-f]{64}$')));
+      final sha = '${await sha256.bind(apk.openRead()).first}';
+      final size = apk.lengthSync();
       final pub = await Process.run('dart', [
         'run',
         'cli/maian.dart',
@@ -537,16 +584,24 @@ void main() {
       );
       await c.pair('4821');
       final offer = (await c.ping())['app_update']! as Map<String, Object?>;
-      final code = (offer['version_code']! as num).toInt();
+      final code = src.versionCode;
+      expect(offer['package'], src.package);
+      expect(offer['version_code'], code);
+      expect(offer['version_name'], src.versionName);
+      expect(offer['debuggable'], false);
+      expect(offer['signer'], src.signers.single);
+      expect(offer['sha256'], sha);
+      expect(offer['size'], size);
 
       // A phone one build behind, on the same package.
       final platform = _Platform(
         tmp,
         AppBuild(
-          package: '${offer['package']}',
+          package: src.package,
           versionCode: code - 1,
           versionName: 'old',
           apkPath: '/nonexistent',
+          signers: src.signers,
         ),
       );
       final u = AppUpdater(
@@ -554,44 +609,54 @@ void main() {
         savePref: (_, _) async {},
         platform: platform,
       );
-      await u.init();
+      addTearDown(u.dispose);
       addTearDown(() => CompanionClient.appHeaders = const {});
+      await u.init();
       await u.handleOffer(c, offer);
       expect(u.state, AppUpdateState.available);
       // A download that dropped at 1 MB last time: only the rest comes (A5).
-      final sha = '${offer['sha256']}';
+      const resumeAt = 1 << 20;
+      expect(size, greaterThan(resumeAt));
       final dl = await platform.downloadDir();
-      File(
+      final part = File(
         '${dl.path}/mai_an_${code}_${sha.substring(0, 8)}.apk.part',
-      ).writeAsBytesSync(apk.readAsBytesSync().sublist(0, 1 << 20));
-      var first = -1;
+      );
+      await apk.openRead(0, resumeAt).pipe(part.openWrite());
+      final initialProgress = <int>[];
       u.addListener(() {
         final p = u.progress;
-        if (first < 0 && p != null && p > 0) {
-          first = (p * apk.lengthSync()).round();
+        if (u.state == AppUpdateState.downloading &&
+            p != null &&
+            initialProgress.length < 2) {
+          initialProgress.add((p * size).round());
         }
       });
       await u.update();
       expect(u.state, AppUpdateState.installing, reason: u.error);
-      expect(first, 1 << 20, reason: 'resumed at 1 MB, not from zero');
+      expect(initialProgress, [
+        0,
+        resumeAt,
+      ], reason: 'resumed at the saved 1 MiB offset');
       expect(dl.listSync().where((f) => f.path.endsWith('.part')), isEmpty);
-      expect(
-        '${sha256.convert(File(platform.installs.single).readAsBytesSync())}',
-        '${sha256.convert(apk.readAsBytesSync())}',
-      );
+      expect(await platform.sha256Of(platform.installs.single), sha);
 
       // The Mac's page saw it all: who, which version, how far.
-      await Future<void>.delayed(const Duration(milliseconds: 300));
       final http = HttpClient();
-      final req = await http.getUrl(
-        Uri.parse('http://127.0.0.1:${mac.uiPort}/api/state'),
-      );
-      final st =
-          jsonDecode(await utf8.decodeStream(await req.close()))
-              as Map<String, Object?>;
-      http.close();
-      final up = st['update']! as Map<String, Object?>;
-      expect((up['phone']! as Map)['state'], 'installing');
+      addTearDown(() => http.close(force: true));
+      final uri = Uri.parse('http://127.0.0.1:${mac.uiPort}/api/state');
+      late Map<String, Object?> st;
+      late Map<String, Object?> up;
+      final wait = Stopwatch()..start();
+      do {
+        final req = await http.getUrl(uri);
+        st =
+            jsonDecode(await utf8.decodeStream(await req.close()))
+                as Map<String, Object?>;
+        up = st['update']! as Map<String, Object?>;
+        if ((up['phone'] as Map?)?['state'] == 'installing') break;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      } while (wait.elapsed < const Duration(seconds: 5));
+      expect((up['phone'] as Map?)?['state'], 'installing');
       expect(up['downloads'], 1);
       final clients = (st['clients']! as List).cast<Map<String, Object?>>();
       expect(clients.map((c) => c['app_version']), contains('old+${code - 1}'));
@@ -661,6 +726,7 @@ void main() {
       );
       c.authToken = await c.pair('4821');
       c.rttMs = 7;
+      c.streamCacheBytes = 8192;
       // A computer with a screen is a Companion (5.0 D2.1).
       expect((await c.ping())['role'], 'companion');
       final n = (await c.network())!;
@@ -671,6 +737,7 @@ void main() {
       );
       expect(me['online'], isTrue);
       expect(me['rtt'], 7);
+      expect(me['cache'], 8192);
       expect(n['computers'], isEmpty);
       await expectLater(
         CompanionClient('127.0.0.1', port: mac.port).network(),

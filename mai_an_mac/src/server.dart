@@ -2,6 +2,8 @@ import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
         SongCopy,
+        StreamActivity,
+        streamKey,
         StreamDevice,
         ownFile,
         EngineStore,
@@ -131,6 +133,9 @@ class ClientInfo {
 
   /// How long its last heartbeat took, as it timed it (X-Link-Rtt, ms).
   int? rtt;
+
+  /// Bytes held in the phone's stream cache (X-Stream-Cache, 5.0 D2.10).
+  int? streamCache;
 }
 
 /// What the current (or last) offload from a phone looks like from here.
@@ -718,6 +723,39 @@ class CompanionServer {
     version: appVersion,
   );
 
+  /// Live streams touching this computer (5.0 D2.10): inbound to this
+  /// computer's player and outbound from `/api/v1/file`.
+  final StreamActivity streamActivity = StreamActivity();
+
+  /// This computer's stream cache limit in bytes (5.0 D2.10).
+  int get streamCacheLimit =>
+      (settings.get('stream_cache_limit') as num?)?.toInt() ?? (5 << 30);
+
+  Future<int> setStreamCacheLimit(int bytes) async {
+    settings.set('stream_cache_limit', bytes);
+    playback.streamLimit = bytes;
+    final freed = await playback.streamCache.trim(bytes);
+    _changed();
+    return freed;
+  }
+
+  Future<int> clearStreamCache() async {
+    final freed = await playback.clearStreams();
+    _changed();
+    return freed;
+  }
+
+  DateTime? _lastStreamPush;
+
+  void _streamChanged() {
+    final now = DateTime.now();
+    if (_lastStreamPush == null ||
+        now.difference(_lastStreamPush!) >= const Duration(milliseconds: 500)) {
+      _lastStreamPush = now;
+      _changed();
+    }
+  }
+
   /// Playing songs on this Mac (step 2.9): which file, and serving it.
   late final MacPlayback playback = MacPlayback(
     home,
@@ -755,7 +793,10 @@ class CompanionServer {
           },
         ),
     ],
-  );
+    myName: () => deviceName,
+    activity: streamActivity,
+    onStreamChange: _streamChanged,
+  )..streamLimit = streamCacheLimit;
 
   /// Tracks the phone is downloading from us right now, by transfer id:
   /// `{sent, total, at}`; `done` once the whole file went out.
@@ -1330,13 +1371,50 @@ class CompanionServer {
     if (c!.sha != null && c.size == size) {
       req.response.headers.set('x-sha256', c.sha!);
     }
-    await MacPlayback.serve(req, f);
+    if (req.method == 'HEAD') {
+      await MacPlayback.serve(req, f);
+      return;
+    }
+    final key = _keyOf(req);
+    final to = key?['kind'] == 'computer'
+        ? '${key!['name'] ?? 'Computer'}'
+        : _deviceOf(req);
+    final songRow = home.catalogueOpen ? home.catalogue.song(c.songId) : null;
+    final rawTitle = (songRow?['title'] as String?)?.trim();
+    final title = (rawTitle != null && rawTitle.isNotEmpty)
+        ? rawTitle
+        : _baseName(path);
+    final artist = songRow?['artist'] as String?;
+    final id = StreamActivity.idFor(streamKey(c), to);
+    await MacPlayback.serve(
+      req,
+      f,
+      onChunk: (bytes, durMs) {
+        streamActivity.record(
+          id: id,
+          song: title,
+          artist: artist,
+          from: deviceName,
+          to: to,
+          format: c.label,
+          bytes: bytes,
+          total: size,
+          durationMs: durMs,
+        );
+        _streamChanged();
+      },
+    );
   }
 
   /// The household as this computer sees it, for a paired phone's Network
   /// screen (5.0 C2.3): itself, the other computers, and the phones.
   Future<void> _network(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
+    if (req.headers.value('x-stream-cache') != null &&
+        req.headers.value('x-device-name') != null &&
+        _keyOf(req)?['kind'] != 'computer') {
+      _seen(_deviceOf(req), _from(req), req);
+    }
     final now = DateTime.now();
     final mac = await _macInfo();
     final phones = <String, Map<String, Object?>>{};
@@ -1352,6 +1430,7 @@ class CompanionServer {
             ? 'cable'
             : 'wifi',
         'rtt': c.rtt,
+        'cache': c.streamCache,
         'app_version': c.appVersion,
       };
     }
@@ -1361,6 +1440,7 @@ class CompanionServer {
       phones.putIfAbsent(name, () => {'name': name, 'online': false});
       phones[name]!['seen'] = d['seen'];
     }
+    final myCache = await playback.streamUsage();
     await _json(req, {
       'me': {
         'name': deviceName,
@@ -1369,6 +1449,8 @@ class CompanionServer {
         'role': role.name,
         'songs': home.catalogueOpen ? _songCount() : null,
         'free': mac['free'],
+        'cache': myCache,
+        'cache_limit': playback.streamLimit,
       },
       'computers': [
         for (final p in peers.all)
@@ -1384,10 +1466,12 @@ class CompanionServer {
             'rtt': p.rtt,
             'songs': p.songs,
             'free': p.free,
+            'cache': p.cache,
             'os': p.os,
           },
       ],
       'phones': phones.values.toList(),
+      'streams': [for (final s in streamActivity.active()) s.toJson()],
       // Every device's record (5.0 D2.2): what the catalogue knows of the
       // household, keys never among it.
       if (home.catalogueOpen)
@@ -1715,6 +1799,8 @@ class CompanionServer {
     if (req != null) c.link = _linkOf(req);
     final rtt = int.tryParse(req?.headers.value('x-link-rtt') ?? '');
     if (rtt != null && rtt >= 0) c.rtt = rtt;
+    final sc = int.tryParse(req?.headers.value('x-stream-cache') ?? '');
+    if (sc != null && sc >= 0) c.streamCache = sc;
     final v = req?.headers.value('x-app-version');
     if (v != null && v.isNotEmpty && v != c.appVersion) {
       final was = c.appVersion;
@@ -1809,9 +1895,11 @@ class CompanionServer {
       // Its catalogue id (5.0 C.4): a phone with several computers tells
       // them apart by it.
       if (ok && home.catalogueOpen) 'uid': home.sync.deviceUid,
-      // For the Network page (5.0 C2): how much music, how much room.
+      // For the Network page (5.0 C2, D2.10): how much music, how much room,
+      // and stream cache use.
       if (ok && home.catalogueOpen) 'songs': _songCount(),
       if (ok) 'free': (await _macInfo())['free'],
+      if (ok) 'stream_cache': ?playback.streamCache.knownUsage,
       // Link protocol 3: this Mac keeps the library and syncs it with the
       // phone (POST /api/v1/sync/hello, pull, accept).
       if (ok)
@@ -3121,6 +3209,7 @@ class CompanionServer {
             'link': c.link,
             'link_ok': c.link >= minPhoneLink,
             'rtt': c.rtt,
+            'cache': c.streamCache,
           },
       ],
       'update': {
@@ -3221,6 +3310,11 @@ class CompanionServer {
       'received': received.take(30).toList(),
       'incoming': incoming,
       'streaming': streaming,
+      'streams': [for (final s in streamActivity.active()) s.toJson()],
+      'stream_cache': {
+        'used': await playback.streamUsage(),
+        'limit': playback.streamLimit,
+      },
       'sent': sent.take(30).toList(),
       'sent_total': sent.length,
       'health': health.toJson(),

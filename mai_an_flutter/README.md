@@ -99,15 +99,32 @@ decisions, golden tests) is in [docs/PORT_MAP.md](docs/PORT_MAP.md) and
 ## Tests
 
 ```sh
-flutter test                                       # everything
+flutter test                                       # local suite
 flutter test test/mac_companion_interop_test.dart  # the phone's client against a real `maian serve`
 ```
 
-- `test/goldens/*.json` hold outputs recorded from the Python app, so the
-  port is checked against them.
-- `*_real_test.dart` files use a real library and real audio when one is
-  present, and skip otherwise.
-- The analyzer runs in strict mode (`analysis_options.yaml`).
+The update and resume checks use the APK at `MAIAN_TEST_APK` or the local
+Flutter release APK. With neither present, set `ANDROID_HOME` to an SDK with
+Platform 35 and Build Tools 35.0.0, and put JDK 17 on `PATH`. The tests build
+a small signed APK in a temporary directory. The installer handoff is simulated.
+
+To run all phone checks on macOS, use the commands below from `mai_an_flutter`.
+The Flet comparisons need `uv`, `ffmpeg`, the repository's Git history, an
+analysed pre-4.5 library database and a folder of recordings. A state ZIP
+can be supplied with `--bundle` in place of `--library`.
+
+```sh
+uv run tool/prepare_flet_reference.py --library /path/to/library.db --music /path/to/recordings
+../maian_p2p/build.sh --mac
+MAIAN_P2P_TEST=1 flutter test
+```
+
+The preparer saves a database copy, up to 24 recordings, and the original
+Python app's expected results under the ignored `.dart_tool/flet_reference/`
+directory. A successful rerun replaces the previous generated set. Removing
+this directory removes the prepared copies. Building the native link needs
+current stable Rust. The relay interop tests use the internet when
+`MAIAN_P2P_TEST=1`.
 
 ## Data on the phone
 

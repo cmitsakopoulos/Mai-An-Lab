@@ -6,25 +6,28 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/analysis/audio_features.dart';
 
 import 'audio_features_test.dart' show expectFeatures;
+import 'support/flet_reference.dart';
 
-/// Phase 6d parity on real music: `tool/export_dsp_goldens.py --real N`
-/// decodes tracks with dsp.py's own ffmpeg command into tool/.dsp_cache/
-/// (gitignored) with Python's features alongside. Skipped when absent.
+/// Compare Flet's own ffmpeg decode and Python features on real recordings.
 void main() {
-  final manifest = File('tool/.dsp_cache/manifest.json');
-  if (!manifest.existsSync()) {
+  final cache = preparedFletPath('dsp') ?? 'tool/.dsp_cache';
+  final manifest = File('$cache/manifest.json');
+  if (preparedFletPath('dsp') == null && !manifest.existsSync()) {
     test(
       'real-audio DSP parity',
       () {},
-      skip: 'run tool/export_dsp_goldens.py --real N first',
+      skip: 'run tool/prepare_flet_reference.py first',
     );
     return;
   }
   final entries = (jsonDecode(manifest.readAsStringSync()) as List)
       .cast<Map<String, Object?>>();
-  for (final e in entries) {
-    final pcm = File('tool/.dsp_cache/${e['pcm']}');
-    test('${e['source']}', () {
+  if (entries.isEmpty) {
+    throw StateError('The DSP export contains no recordings');
+  }
+  for (final (i, e) in entries.indexed) {
+    final pcm = File('$cache/${e['pcm']}');
+    test('real recording ${i + 1}', () {
       final sw = Stopwatch()..start();
       final f = extractFeaturesFromPcmBytes(
         pcm.readAsBytesSync(),
@@ -60,10 +63,10 @@ void main() {
       }
       // ignore: avoid_print
       print(
-        '${e['source']}: ${sw.elapsedMilliseconds} ms, worst rel Δ '
+        'Recording ${i + 1}: ${sw.elapsedMilliseconds} ms, worst rel Δ '
         '${worst.toStringAsExponential(2)}',
       );
-      expectFeatures('${e['source']}', f, want);
+      expectFeatures('recording ${i + 1}', f, want);
     }, timeout: const Timeout(Duration(minutes: 2)));
   }
 }

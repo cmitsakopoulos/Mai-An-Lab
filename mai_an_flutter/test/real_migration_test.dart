@@ -1,19 +1,20 @@
-// The 4.5 migration on a real library: the newest state bundle, opened as the
-// app opens it, must keep every play, every playlist entry and every
-// analysis, leave a copy at `library.db.before-4.5`, pass the foreign-key
-// check, and do nothing the second time. The bundle has no playlists, so
-// some are made in the old tables first. Personal data: skipped when this
-// machine has no bundle.
+// Adopt a genuine pre-4.5 phone library on a temporary copy. Its data and
+// the extra plays and playlist fixtures must survive two application opens.
+// Prepared by tool/prepare_flet_reference.py.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'support/flet_reference.dart';
+
 /// The newest dated bundle of each place this machine keeps them.
 List<File> _bundles() {
   final home = Platform.environment['HOME'] ?? '';
   final out = <File>[];
+  final prepared = preparedFletPath('source');
+  if (prepared != null) out.add(File(prepared));
   for (final d in [
     '$home/Library/Application Support/MaiAn/state_backups',
     '../tools/state_backups',
@@ -35,9 +36,7 @@ void main() {
   if (bundles.isEmpty) {
     test(
       'a real library keeps every play, playlist entry and analysis',
-      () {
-        markTestSkipped('no state bundle on this machine');
-      },
+      () {},
       skip: 'no state bundle on this machine',
     );
   }
@@ -51,16 +50,19 @@ void _check(File bundle) {
       '${bundle.uri.pathSegments.last}', () async {
     final tmp = Directory.systemTemp.createTempSync('real_migration');
     addTearDown(() => tmp.deleteSync(recursive: true));
-    final unzip = Process.runSync('unzip', [
-      '-o',
-      '-q',
-      bundle.path,
-      'library.db',
-      '-d',
-      tmp.path,
-    ]);
-    expect(unzip.exitCode, 0, reason: '${unzip.stderr}');
     final path = '${tmp.path}/library.db';
+    if (bundle.path.endsWith('.db')) {
+      bundle.copySync(path);
+    } else {
+      final unzip = Process.runSync('unzip', [
+        '-q',
+        bundle.path,
+        'library.db',
+        '-d',
+        tmp.path,
+      ]);
+      expect(unzip.exitCode, 0, reason: '${unzip.stderr}');
+    }
 
     // Playlists, in the tables the app had before 4.5.
     final old = sqlite3.open(path);
@@ -68,27 +70,50 @@ void _check(File bundle) {
       for (final r in old.select('SELECT path FROM tracks ORDER BY id'))
         r['path'] as String,
     ];
-    old.execute(
-      "INSERT INTO playlists (name, color) VALUES ('Road', '#FF8800')",
-    );
-    old.execute("INSERT INTO playlists (name) VALUES ('Calm')");
-    old.execute("INSERT INTO playlists (name) VALUES ('Empty')");
-    void put(int playlist, List<String> ps) {
-      for (var i = 0; i < ps.length; i++) {
+    expect(paths.length, greaterThan(1));
+    final existingEntries = _n(old, 'SELECT COUNT(*) FROM playlist_tracks');
+    int playlist(String label, [String? color]) {
+      old.execute('INSERT INTO playlists (name, color) VALUES (?, ?)', [
+        '${tmp.path}/$label',
+        color,
+      ]);
+      return old.lastInsertRowId;
+    }
+
+    void put(int id, List<String> ps) {
+      for (final (i, p) in ps.indexed) {
         old.execute(
-          'INSERT INTO playlist_tracks (playlist_id, track_path, order_index) '
-          'VALUES (?, ?, ?)',
-          [playlist, ps[i], i],
+          'INSERT INTO playlist_tracks (playlist_id, track_path, order_index) VALUES (?, ?, ?)',
+          [id, p, i],
         );
       }
     }
 
-    int id(String name) =>
-        _n(old, "SELECT id FROM playlists WHERE name = '$name'");
-    put(id('Road'), paths.take(40).toList());
-    put(id('Calm'), paths.skip(100).take(25).toList());
-    // A path the library no longer has: the entry waits for the file.
-    put(id('Calm'), ['/storage/emulated/0/Music/gone.flac']);
+    final missing = '${tmp.path}/missing.flac';
+    final road = paths.take(40).toList();
+    final calm = [...paths.reversed.take(25), missing];
+    put(playlist('Road', '#FF8800'), road);
+    put(playlist('Calm'), calm);
+    playlist('Empty');
+
+    // Some historical exports have no history yet. Exercise the completed,
+    // skipped and missing-file paths in the same migration as their real rows.
+    final next =
+        _n(
+          old,
+          'SELECT CAST(COALESCE(MAX(played_at), 0) AS INTEGER) FROM playback_history',
+        ) +
+        1;
+    for (final (i, play) in [
+      (paths.first, 'completed'),
+      (paths.last, 'skipped_early'),
+      (missing, 'completed'),
+    ].indexed) {
+      old.execute(
+        'INSERT INTO playback_history(track_path, played_at, event) VALUES (?, ?, ?)',
+        [play.$1, next + i, play.$2],
+      );
+    }
     final before = (
       tracks: _n(old, 'SELECT COUNT(*) FROM tracks'),
       history: _n(old, 'SELECT COUNT(*) FROM playback_history'),
@@ -105,7 +130,8 @@ void _check(File bundle) {
       ),
     );
     old.close();
-    expect(before.entries, 66);
+    expect(before.entries, existingEntries + road.length + calm.length);
+    expect(before.analysed, greaterThan(0));
 
     final repo = await LibraryRepository.open(path, writable: true);
     await repo.close();
@@ -128,6 +154,10 @@ void _check(File bundle) {
       _n(db, "SELECT COUNT(*) FROM plays WHERE event = 'completed'") +
           _n(db, "SELECT COUNT(*) FROM play_orphans WHERE event = 'completed'"),
       before.completed,
+    );
+    expect(
+      _n(db, "SELECT COUNT(*) FROM play_orphans WHERE event = 'completed'"),
+      greaterThanOrEqualTo(1),
     );
     expect(_n(db, 'SELECT COUNT(*) FROM playlists'), before.playlists);
     expect(

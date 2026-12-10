@@ -150,6 +150,13 @@ String? songUidAtJob(Database db, String path) {
   return r.isEmpty ? null : r.first['uid'] as String?;
 }
 
+({String title, String? artist})? streamSongInfoJob(Database db, int songId) {
+  final song = catalogueOf(db).song(songId);
+  return song == null
+      ? null
+      : (title: '${song['title'] ?? ''}', artist: song['artist'] as String?);
+}
+
 /// The artist and album a song kept here goes under (5.0 D2.8), or null.
 ({String artist, String album})? songFoldersJob(Database db, String uid) {
   final cat = catalogueOf(db);

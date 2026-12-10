@@ -38,6 +38,10 @@ class StreamFailed implements Exception {
   String toString() => message;
 }
 
+/// Called whenever a range is fetched over the network from [from].
+typedef RangeFetched =
+    void Function(int bytes, int durationMs, RangeSource from, int total);
+
 /// One file streamed from other devices (5.0 D2.5, D2.6: the phone and
 /// the computer alike): the parts the player
 /// asks for come from the cache when they are there, else from the first
@@ -50,8 +54,9 @@ class SongStream {
     this.sources,
     this.chunk,
     this._duration,
-    this._aheadSeconds,
-  );
+    this._aheadSeconds, {
+    this.onFetched,
+  });
 
   /// Opens [key] in [cache]. When the cache doesn't know the file yet the
   /// first part is fetched to learn its size. When [durationSeconds] is
@@ -68,6 +73,7 @@ class SongStream {
     int readAheadSeconds = const int.fromEnvironment(
       'MAIAN_READ_AHEAD_SECONDS',
     ),
+    RangeFetched? onFetched,
   }) async {
     final known = await cache.find(key);
     if (known != null && (known.sha == sha || known.done)) {
@@ -77,6 +83,7 @@ class SongStream {
         chunk,
         durationSeconds,
         readAheadSeconds,
+        onFetched: onFetched,
       ).._touch();
     }
     final s = SongStream._(
@@ -85,6 +92,7 @@ class SongStream {
       chunk,
       durationSeconds,
       readAheadSeconds,
+      onFetched: onFetched,
     );
     final first = await s._fetch(0, chunk);
     s.entry = await cache.open(key, total: first.total, sha: sha, ext: ext);
@@ -96,6 +104,7 @@ class SongStream {
   CacheEntry? entry;
   final List<RangeSource> sources;
   final int chunk;
+  RangeFetched? onFetched;
   int _at = 0;
   final double? _duration;
   final int _aheadSeconds;
@@ -293,12 +302,20 @@ class SongStream {
     while (_at < sources.length) {
       final s = sources[_at];
       try {
+        final sw = Stopwatch()..start();
         final r = await s.fetch(start, length);
+        sw.stop();
         if (entry != null && r.total != total) {
           throw StreamFailed('${s.name} has a different file');
         }
         if (r.bytes.isEmpty) throw StreamFailed('${s.name} sent nothing');
         fetched += r.bytes.length;
+        onFetched?.call(
+          r.bytes.length,
+          sw.elapsedMilliseconds,
+          s,
+          entry?.total ?? r.total,
+        );
         return r;
       } catch (e) {
         if (speculative) rethrow;

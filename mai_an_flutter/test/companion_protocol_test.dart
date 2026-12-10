@@ -1,11 +1,6 @@
-// The Companion protocol against Flet's own CompanionServer and Python
-// client (PORT_MAP §0 rule 3; §4, phase 4). tool/companion_test_server.py
-// runs utils/sync/server.py hermetically; each test talks to it with the
-// Dart client and, where Python has the same call, compares with what
-// utils/sync/client.py does against the same server.
-//
-// Needs ~/miniconda3/bin/python with aiohttp and numpy (the Flet dev env);
-// skipped without it.
+// Compare the phone client with Flet's own CompanionServer and Python client
+// on loopback. The original harness keeps the server state in a scratch directory.
+// Prepared by tool/prepare_flet_reference.py.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -15,9 +10,15 @@ import 'package:mai_an_lab/core/py_text.dart';
 import 'package:mai_an_lab/downloads/companion_download.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/discovery.dart';
+import 'package:mai_an_lab/sync/link_protocol.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 
-final _python = '${Platform.environment['HOME']}/miniconda3/bin/python';
+import 'support/flet_reference.dart';
+
+final _python =
+    preparedFletPath('python') ??
+    '${Platform.environment['HOME']}/miniconda3/bin/python';
+final _harness = preparedFletPath('server') ?? 'tool/companion_test_server.py';
 
 class _Server {
   _Server(this.proc, this.info, this._lines);
@@ -32,16 +33,13 @@ class _Server {
   String get scratch => info['scratch']! as String;
 
   static Future<_Server> start(String scratch) async {
-    final proc = await Process.start(_python, [
-      'tool/companion_test_server.py',
-      scratch,
-    ]);
-    proc.stderr.transform(utf8.decoder).listen((_) {});
+    final proc = await Process.start(_python, [_harness, scratch]);
+    final errors = proc.stderr.transform(utf8.decoder).join();
     final lines = StreamIterator(
       proc.stdout.transform(utf8.decoder).transform(const LineSplitter()),
     );
     if (!await lines.moveNext().timeout(const Duration(seconds: 30))) {
-      throw StateError('test server did not start');
+      throw StateError('test server did not start: ${await errors}');
     }
     final info = jsonDecode(lines.current) as Map<String, Object?>;
     return _Server(proc, info, lines);
@@ -126,11 +124,12 @@ List<Object?> _wire(FeatureRow r) => [
 ];
 
 void main() {
-  final ok =
+  final legacyCheckout =
       File(_python).existsSync() &&
+      File(_harness).existsSync() &&
       File('../StreamripApp/utils/sync/server.py').existsSync() &&
       Process.runSync(_python, ['-c', 'import aiohttp, numpy']).exitCode == 0;
-  if (!ok) {
+  if (preparedFletPath('server') == null && !legacyCheckout) {
     test('companion protocol', () {}, skip: 'no Flet Python environment');
     return;
   }
@@ -141,12 +140,10 @@ void main() {
 
   setUpAll(() async {
     scratch = await Directory.systemTemp.createTemp('companion_');
+    addTearDown(() => scratch.delete(recursive: true));
     server = await _Server.start('${scratch.path}/server');
+    addTearDown(server.stop);
     phone = Directory('${scratch.path}/phone')..createSync();
-  });
-  tearDownAll(() async {
-    await server.stop();
-    await scratch.delete(recursive: true);
   });
 
   CompanionClient client({String? token, String name = 'Pixel 9 Pro'}) =>
@@ -439,8 +436,7 @@ void main() {
     expect(await sweepSubnet('not an ip', server.port), isEmpty);
   });
 
-  test('the manager against the Mac: PIN, transfers, ack, Send', () async {
-    // Last: it takes the transfer the earlier tests left pending.
+  test('the manager pairs with Flet and gates its legacy link', () async {
     final host = _ManagerHost();
     final usb = await ServerSocket.bind('127.0.0.1', 0); // not the real 8945
     final usbPort = usb.port;
@@ -457,8 +453,15 @@ void main() {
       deviceName: () async => 'Pixel 9 Pro',
       usbPort: usbPort,
     );
+    addTearDown(() async {
+      await m.stop();
+      m.dispose();
+    });
     final out = await m.connectManual('127.0.0.1', server.port);
-    expect(out, 'Found Test Mac (127.0.0.1). Enter the PIN shown on the Mac.');
+    expect(
+      out,
+      'Found Test Mac (127.0.0.1). Enter the PIN shown on the computer.',
+    );
     final pin = host.pins.single;
     expect(pin.via, 'USB');
     expect(await pin.submit('0000'), startsWith('Incorrect PIN.'));
@@ -467,46 +470,28 @@ void main() {
     expect(host.prefs['companion_paired_token'], server.token);
     expect(host.prefs.containsKey('companion_paired_host'), isFalse);
 
-    // Auto-accepted on connect.
-    for (var i = 0; i < 50 && host.queued.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    final item = host.queued.single;
-    final pending = (await server.cmd({'cmd': 'state'}))['pending']! as List;
-    expect(item['id'], pending.single);
-    // The URL serves the file.
-    final http = HttpClient();
-    final resp = await (await http.getUrl(
-      Uri.parse(item['url']! as String),
-    )).close();
-    await resp.drain<void>();
-    http.close();
-    expect(resp.statusCode, 200);
-
-    m.onTransferFinished(item['id']! as String, ok: true);
-    for (var i = 0; i < 50; i++) {
-      final st = await server.cmd({'cmd': 'state'});
-      if ((st['pending']! as List).isEmpty) break;
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    expect((await server.cmd({'cmd': 'state'}))['pending'], isEmpty);
-
-    final f = File('${phone.path}/Δέλτα.flac')
-      ..writeAsBytesSync(List.filled(77, 3));
-    expect(
-      m.sendTracks([
-        {'path': f.path, 'title': 'Δέλτα', 'artist': 'Β', 'album': 'Γ'},
-      ]),
-      1,
+    // Flet predates link negotiation. Pairing and ping still work, while
+    // protocol 3 requires the computer to be updated before exchanging files.
+    final paired = m.client!;
+    expect((await paired.ping())['authorized'], isTrue);
+    expect(m.linkProblem, contains('too old for this app'));
+    final pending = (await server.cmd({'cmd': 'state'}))['pending'] as List;
+    expect(pending, hasLength(1));
+    await expectLater(
+      paired.getPendingTransfers(),
+      throwsA(isA<CompanionLinkMismatch>()),
     );
-    for (var i = 0; i < 100 && m.isSending; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    expect(host.snacks.last, 'Sent 1 track to Test Mac');
-    final st = await server.cmd({'cmd': 'state'});
-    expect(st['recv_files'], contains('Β/Γ/Δέλτα.flac'));
-    await m.stop();
-    m.dispose();
+    await expectLater(
+      paired.ackTransfers(pending.cast<String>()),
+      throwsA(isA<CompanionLinkMismatch>()),
+    );
+    final f = File('${phone.path}/gate-check.flac')..writeAsBytesSync([1]);
+    await expectLater(
+      paired.pushTrack(f.path, {}),
+      throwsA(isA<CompanionLinkMismatch>()),
+    );
+    expect(host.queued, isEmpty);
+    expect((await server.cmd({'cmd': 'state'}))['pending'], pending);
   });
 
   test('broadcast targets', () {
@@ -558,12 +543,20 @@ void main() {
       } on DownloadError catch (e) {
         mine = [e.pyType, e.message];
       }
+      // The app also supports Linux companions and uses platform-neutral copy.
+      String phoneWording(String text) => text
+          .replaceFirst(' from Mac...', ' from the computer...')
+          .replaceFirst(
+            'Mac rejected the transfer',
+            'The computer rejected the transfer',
+          )
+          .replaceFirst('queued on the Mac', 'queued on the computer');
       final want = py['paths'] != null
           ? [
               for (final p in (py['paths']! as List).cast<String>())
                 p.substring(pyDir.path.length),
             ]
-          : [py['exc_type'], py['exc']];
+          : [py['exc_type'], phoneWording(py['exc']! as String)];
       expect(mine, want, reason: reason);
       Map<String, List<int>> files(Directory d) => {
         for (final f in d.listSync().whereType<File>())
@@ -573,7 +566,7 @@ void main() {
       // The first and last progress reports agree (chunking may differ).
       final pyEvents = [
         for (final e in (py['events']! as List).cast<Map<String, Object?>>())
-          [e['status'], e['percent'], e['message']],
+          [e['status'], e['percent'], phoneWording(e['message']! as String)],
       ];
       if (pyEvents.isNotEmpty) {
         expect(events.first, pyEvents.first, reason: reason);

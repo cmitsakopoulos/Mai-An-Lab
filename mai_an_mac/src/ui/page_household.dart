@@ -110,10 +110,34 @@ const MODES = [
 ];
 let layoutKey = null;
 
+export const cacheSize = bytes => bytes < 1024 ? bytes + ' B' : size(bytes);
+
+export function clearCacheButton(used) {
+  const button = btn('Clear', async () => {
+    if (await confirmPrompt({title: 'Clear streamed songs on this computer?', message: 'Temporary copies will be removed. Files in use stay available for playback.', confirm: 'Clear'})) {
+      await post('/api/stream-cache/clear');
+    }
+  }, 'ghost');
+  button.disabled = !used;
+  return button;
+}
+
+function cacheSetting(cache) {
+  const choices = [[500 * 2**20, '500 MB'], ...[1, 2, 5, 10].map(n => [n * 2**30, n + ' GB'])];
+  if (!choices.some(([n]) => n === cache.limit)) choices.push([cache.limit, cacheSize(cache.limit)]);
+  const picker = el('select', {'aria-label': 'Cache limit', onchange: async () => {
+    const r = await post('/api/stream-cache/limit', {bytes: Number(picker.value)});
+    if (!r._ok) picker.value = String(cache.limit);
+  }}, ...choices.map(([n, label]) => el('option', {value: n, selected: n === cache.limit}, label)));
+  return el('div', {class: 'opt'}, el('div', {}, el('div', {class: 't'}, 'Cache for streamed songs'),
+    el('div', {class: 'x'}, cache.used == null ? 'Usage unavailable' : cacheSize(cache.used) + ' used on this computer')),
+    el('div', {class: 'row'}, picker, clearCacheButton(cache.used)));
+}
+
 function renderLayout(s) {
   const L = s.layout;
   if (!L || !$('layBody')) return;
-  const key = [s.role, L.mode, L.kept, L.missing, (s.fetch || {}).left].join('|');
+  const key = [s.stream_cache?.used, s.stream_cache?.limit, s.role, L.mode, L.kept, L.missing, (s.fetch || {}).left].join('|');
   if (key === layoutKey) return;
   layoutKey = key;
   const cur = MODES.find(m => m[0] === L.mode) || MODES[0];
@@ -131,6 +155,7 @@ function renderLayout(s) {
     el('div', {class: 'opt'},
       el('div', {}, el('div', {class: 't'}, 'This computer keeps'), el('div', {class: 'x'}, cur[2])),
       seg),
+    s.stream_cache ? cacheSetting(s.stream_cache) : null,
     server && L.mode !== 'all' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'}, 'A server usually keeps Everything, so the other devices can stream any song from it.') : null,
     L.mode === 'picked' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
       (L.kept ? L.kept + ' song' + (L.kept === 1 ? '' : 's') + ' marked' : 'No song is marked yet') + '. Mark songs in the Library: their ⋯ menu, Keep on this computer.') : null,

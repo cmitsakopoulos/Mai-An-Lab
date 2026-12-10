@@ -6,7 +6,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_core/catalogue.dart' show DeviceRole, KeepMode;
+import 'package:mai_an_core/catalogue.dart'
+    show DeviceRole, KeepMode, StreamCache;
 import 'package:mai_an_lab/app_shell.dart';
 import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/core/config_file.dart';
@@ -25,6 +26,7 @@ import 'package:mai_an_lab/settings/settings_page.dart';
 import 'package:mai_an_lab/settings/settings_kit.dart';
 import 'package:mai_an_lab/library/free_up.dart';
 import 'package:mai_an_lab/settings/sync_hub.dart';
+import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/app_sync_host.dart';
 import 'package:mai_an_lab/sync/companion_client.dart'
     show CompanionAuthError, CompanionHttpError, FeatureRow;
@@ -36,6 +38,16 @@ import 'package:mai_an_lab/sync/sync_manager.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
 import 'sync_fakes.dart';
+
+class _NetworkCache extends StreamCache {
+  _NetworkCache(super.dir);
+  bool readable = true;
+  @override
+  Future<int> usage() async {
+    if (!readable) throw const FileSystemException('Cache unavailable');
+    return 345;
+  }
+}
 
 /// The manager's clock: the test binding's fake time.
 class _BindingClock extends Stopwatch {
@@ -281,6 +293,81 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Download from the computer'), findsOneWidget);
+  });
+
+  testWidgets('Network shows active streams, cache use and refreshes', (
+    tester,
+  ) async {
+    make(tester, enabled: true);
+    pair();
+    final cache = _NetworkCache(dir);
+    final streamer = SongStreamer(
+      cache: cache,
+      copies: (_) async => [],
+      devices: () => [],
+      metered: () async => false,
+      pref: (_) => null,
+      savePref: (_, _) async {},
+    );
+    m.streamer = streamer;
+    streamer.activity.record(
+      id: 'hash:Pixel',
+      song: 'Isobel',
+      from: 'Studio Mac',
+      to: 'Pixel',
+      format: 'FLAC',
+      bytes: 8192,
+      durationMs: 1000,
+    );
+    mac.networkInfo = {
+      'me': {'name': 'Studio Mac', 'cache': 2 << 20},
+      'phones': [
+        {'name': 'Pixel', 'online': true, 'cache': 500},
+      ],
+      'streams': [
+        {
+          'id': 'hash:Pixel',
+          'song': 'Isobel',
+          'artist': 'Björk',
+          'from': 'Studio Mac',
+          'to': 'Pixel',
+          'format': 'FLAC',
+          'rate': 8192,
+        },
+      ],
+    };
+    await pumpHub(tester);
+    await connect(tester);
+    expect(find.textContaining('2.0 MB cached'), findsOneWidget);
+    expect(find.textContaining('345 B cached'), findsOneWidget);
+    expect(m.client!.headers()['X-Stream-Cache'], '345');
+    expect(find.text('Isobel'), findsOneWidget);
+    expect(find.textContaining('Studio Mac → Pixel · FLAC · '), findsOneWidget);
+    cache.readable = false;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(find.textContaining('500 B cached'), findsNothing);
+    expect(m.client!.headers(), isNot(contains('X-Stream-Cache')));
+    expect(find.text('Isobel'), findsOneWidget);
+    final scroll = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('Clear streamed songs'),
+      200,
+      scrollable: scroll,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Usage unavailable'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Isobel'),
+      -200,
+      scrollable: scroll,
+    );
+    mac.networkInfo!['streams'] = [];
+    m.streamer = null;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(find.text('Isobel'), findsNothing);
+    await drain(tester);
   });
 
   testWidgets('a server says so; nothing plays on it (5.0 D2.1)', (

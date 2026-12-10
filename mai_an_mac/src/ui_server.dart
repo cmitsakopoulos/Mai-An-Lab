@@ -925,6 +925,26 @@ class UiServer {
         }
         server.layout.mode = KeepMode.parse(m);
         return _ok(req, server.layout.toPage());
+      // This computer's stream cache limit and Clear (5.0 D2.10).
+      case '/api/stream-cache/limit':
+        final b = await _body(req);
+        final bytes = b['bytes'];
+        if (bytes is! int || bytes < (100 << 20) || bytes > (500 << 30)) {
+          return _bad(req, 'Pick a cache size between 100 MB and 500 GB');
+        }
+        final freed = await server.setStreamCacheLimit(bytes);
+        return _ok(req, {
+          'freed': freed,
+          'used': await server.playback.streamUsage(),
+          'limit': server.playback.streamLimit,
+        });
+      case '/api/stream-cache/clear':
+        final freed = await server.clearStreamCache();
+        return _ok(req, {
+          'freed': freed,
+          'used': await server.playback.streamUsage(),
+          'limit': server.playback.streamLimit,
+        });
       case '/api/library/keep':
         final b = await _body(req);
         final uids = <String>[

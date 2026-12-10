@@ -330,11 +330,13 @@ void main() {
       expect(() => ApkInfo.read(z.path), throwsFormatException);
     });
 
+    final supplied = Platform.environment['MAIAN_TEST_APK'];
     final real =
-        '${Directory.current.path}/../mai_an_flutter/build/app/outputs/flutter-apk/app-release.apk';
+        supplied ??
+        '../mai_an_flutter/build/app/outputs/flutter-apk/app-release.apk';
     test(
       'reads the real Flutter build',
-      skip: File(real).existsSync() ? null : 'no build',
+      skip: supplied == null && !File(real).existsSync() ? 'no build' : null,
       () {
         final i = ApkInfo.read(real);
         expect(i.package, startsWith('com.mitsakopoulos.maianlab'));

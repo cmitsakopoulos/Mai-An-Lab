@@ -76,7 +76,7 @@ const uiHtml = r'''<!doctype html>
       <button role="tab" data-tab="updates" aria-selected="false">Updates<span class="count" id="tabUpd"></span></button>
       <button role="tab" data-tab="reports" aria-selected="false">Reports<span class="count" id="tabRep"></span></button>
       <button role="tab" data-tab="transfers" aria-selected="false">Transfers<span class="count" id="tabTx"></span></button>
-      <button role="tab" data-tab="activity" aria-selected="false">Activity</button>
+      <button role="tab" data-tab="activity" aria-selected="false">Activity <span class="count" id="tabAct"></span></button>
     </div>
     <div class="dev-panel" data-tab="health" role="tabpanel">
     <div class="sec" id="sec-health">
@@ -159,6 +159,10 @@ const uiHtml = r'''<!doctype html>
     <div class="dev-panel" data-tab="activity" role="tabpanel" hidden>
     <div class="sec" id="sec-activity">
       <div class="sec-head"><div><h2>Activity</h2><p>What this computer and the phone did, as it happened.</p></div><div class="right"></div></div>
+      <div class="grid g2" style="margin-bottom:16px">
+        <div class="card"><div class="head"><h2>Streaming now</h2></div><div id="streamsList"></div></div>
+        <div class="card"><div class="head"><h2>Stream cache</h2></div><div id="cacheList"></div></div>
+      </div>
       <div class="card"><div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div><h2>Connections</h2><div class="right"><span class="sub" id="connWeek"></span></div></div><div id="sessions"></div></div>
       <div class="card" style="margin-top:16px"><div class="head"><h2>Log</h2><div class="right"><button class="ghost" id="logClear">Clear</button></div></div><div class="log" id="log"></div></div>
     </div>
@@ -356,7 +360,6 @@ const uiHtml = r'''<!doctype html>
       <div class="card" data-block="locations" data-group="library" data-device="mac" data-keywords="folder folders drive drives disk volume location locations scan master music library files mac write tags fingerprint chromaprint">
         <div class="head"><div><h2>Folders and drives</h2><div class="sub">Where the library's songs are. The same song in several places is one song, with a file in each.</div></div><div class="right"><button class="ghost" id="locAdd">Add a folder or drive…</button></div></div><div id="locList"></div><div id="locFoot"></div>
       </div>
-      </div>
       <div class="card" data-block="backup" data-group="library" data-device="mac" data-keywords="backup back up restore snapshot schedule drive copy database catalogue safety">
         <div class="head"><div><h2>Backup</h2><div class="sub">This computer's library in one folder, on a drive or anywhere you like, and back again.</div></div><div class="right" id="bkRight"></div></div>
         <div id="bkBody"></div>
@@ -375,7 +378,7 @@ const uiHtml = r'''<!doctype html>
       <div class="card" data-block="household" data-group="sync" data-device="mac" data-keywords="household computers computer server nas peer peers pair sync devices keys remove other mac linux">
         <div class="head"><div><h2>Household</h2><div class="sub">Other computers share one library with this one. Each device paired here has its own key.</div></div><div class="right" id="hhRight"></div></div><div id="hhBody"></div>
       </div>
-      <div class="card" data-block="layout" data-group="sync" data-device="mac" data-keywords="layout role companion player keep everything server where music lives library files copies storage space mark pin">
+      <div class="card" data-block="layout" data-group="sync" data-device="mac" data-keywords="layout role companion player keep everything server where music lives library files copies storage space mark pin stream streaming cache clear limit">
         <div class="head"><div><h2>How your library works</h2><div class="sub">Every device sees every song. This is what this computer is, and which files it keeps.</div></div><div class="right" id="layRight"></div></div><div id="layBody"></div>
       </div>
       <div class="card" data-block="remote" data-group="sync" data-device="both" data-keywords="remote relay iroh away internet p2p">

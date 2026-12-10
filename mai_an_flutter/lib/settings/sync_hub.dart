@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:mai_an_core/catalogue.dart' show DeviceRole, KeepMode;
+import 'package:mai_an_core/catalogue.dart'
+    show ActiveStream, DeviceRole, KeepMode;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/library_repository.dart' show kFeaturesVersion;
@@ -112,6 +113,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     m.remote?.removeListener(_changed);
     m.offload?.removeListener(_offloadChanged);
     unawaited(_offloadEnds?.cancel());
+    _netTimer?.cancel();
     _ip.dispose();
     super.dispose();
   }
@@ -143,18 +145,35 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   Object? _netFor;
   bool _netLoading = false;
 
-  Future<void> _loadNet() async {
+  Timer? _netTimer;
+
+  Future<void> _loadNet({bool manual = false}) async {
+    if (!mounted) return;
     final c = m.client;
     if (c == null || !m.isConnected || _netLoading) return;
     _netFor = c;
-    setState(() => _netLoading = true);
+    _netLoading = true;
+    if (manual) setState(() {});
     try {
+      await m.refreshStreamCache(c);
       final n = await c.network();
       if (mounted && identical(m.client, c)) setState(() => _net = n);
     } catch (e) {
+      if (mounted && identical(m.client, c)) _net = null;
       debugPrint('network: $e');
     } finally {
-      if (mounted) setState(() => _netLoading = false);
+      if (mounted) {
+        setState(() => _netLoading = false);
+        if (m.isConnected) {
+          _netTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
+            if (TickerMode.valuesOf(context).enabled &&
+                WidgetsBinding.instance.lifecycleState !=
+                    AppLifecycleState.paused) {
+              unawaited(_loadNet());
+            }
+          });
+        }
+      }
     }
   }
 
@@ -167,18 +186,25 @@ class SyncHubGroupState extends State<SyncHubGroup> {
 
   static String _amounts(Map<Object?, Object?> d) => [
     if (d['songs'] is num) '${d['songs']} songs',
+    if (d['cache'] case final int bytes) _cacheLabel(bytes),
     if (d['free'] is num) '${sizeLabel((d['free'] as num).toInt())} free',
   ].join(' · ');
+
+  static String _cacheLabel(int bytes) =>
+      '${bytes < 1024 ? '$bytes B' : sizeLabel(bytes)} cached';
 
   /// Every device sharing the library (5.0 C2.3): the computer this phone
   /// is connected to, the others, and the phones.
   Widget? _networkSection() {
     if (!m.isConnected) {
+      _netTimer?.cancel();
+      _netTimer = null;
       _net = null;
       _netFor = null;
       return _householdSection();
     }
     if (!identical(_netFor, m.client)) {
+      _net = null;
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadNet());
     }
     final n = _net;
@@ -193,6 +219,13 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         if (p is Map) p,
     ];
     final self = m.client?.deviceName;
+    final streams = <String, ActiveStream>{
+      for (final row in (n['streams'] as List?) ?? const [])
+        if (row is Map<String, Object?> && row['id'] is String)
+          row['id'] as String: ActiveStream.fromJson(row),
+      for (final r in m.streamer?.activity.active() ?? const <ActiveStream>[])
+        r.id: r,
+    };
     String phoneLine(Map<Object?, Object?> p) {
       if (p['online'] == true) {
         final via = switch (p['via']) {
@@ -238,7 +271,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
               : IconButton(
                   icon: const Icon(Icons.refresh_rounded, size: 20),
                   tooltip: 'Look again',
-                  onPressed: _loadNet,
+                  onPressed: () => _loadNet(manual: true),
                 ),
         ),
         for (final c in computers)
@@ -260,7 +293,26 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             leading: dotIcon(Icons.smartphone_rounded, p['online'] == true),
             title:
                 '${p['name'] ?? 'Phone'}${p['name'] == self ? ' (this phone)' : ''}',
-            subtitle: phoneLine(p),
+            subtitle: [
+              phoneLine(p),
+              if ((p['name'] == self && m.streamer != null
+                      ? m.client?.streamCacheBytes
+                      : p['cache'])
+                  case final int bytes)
+                _cacheLabel(bytes),
+            ].join(' · '),
+          ),
+        for (final r in streams.values)
+          SettingsTile(
+            leading: const SettingsIcon(Icons.graphic_eq_rounded),
+            title: r.song,
+            subtitle: [
+              'Streaming now',
+              if (r.artist case final artist? when artist.isNotEmpty) artist,
+              '${r.from} → ${r.to}',
+              ?r.format,
+              '${r.rate < 1024 ? '${r.rate} B' : sizeLabel(r.rate)}/s',
+            ].join(' · '),
           ),
       ],
     );
@@ -1150,14 +1202,17 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           FutureBuilder<int>(
             future: st.usage(),
             builder: (context, snap) {
-              final used = snap.data ?? 0;
+              final used = snap.data;
               return SettingsTile(
                 leading: const SettingsIcon(Icons.delete_sweep_rounded),
                 title: 'Clear streamed songs',
-                subtitle: used == 0
-                    ? 'Nothing kept'
-                    : '${sizeLabel(used)} kept on this phone',
-                onTap: used == 0
+                subtitle: switch (used) {
+                  null when snap.hasError => 'Usage unavailable',
+                  null => 'Checking cache usage…',
+                  0 => 'Nothing kept',
+                  _ => '${sizeLabel(used)} kept on this phone',
+                },
+                onTap: used == null || used == 0
                     ? null
                     : () async {
                         final ok = await confirmDelete(

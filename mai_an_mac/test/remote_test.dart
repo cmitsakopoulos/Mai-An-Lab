@@ -29,6 +29,7 @@ Future<({int status, Map<String, Object?> json})> call(
   final c = HttpClient();
   try {
     final r = await c.openUrl(method, Uri.parse(url));
+    r.headers.set('x-link-protocol', '$linkProtocol');
     if (token != null) r.headers.set('authorization', 'Bearer $token');
     if (body != null) {
       r.headers.contentType = ContentType.json;
@@ -163,17 +164,19 @@ void main() {
     () async {
       final base = 'http://127.0.0.1:${srv.port}';
       final phone = p2p.keygen(), stranger = p2p.keygen();
-      await call(
+      final enrolled = await call(
         'POST',
         '$base/api/v1/p2p/enroll',
         token: srv.token,
         body: {'id': phone['id']},
       );
+      expect(enrolled.status, 200);
       final s = await dial(stranger['secret'] as String);
       await expectLater(
         call('GET', 'http://${s.local}/api/v1/ping'),
         throwsA(anything),
       );
+      expect(srv.remote.toJson()['error'], contains('refused unpaired key'));
 
       srv.resetPairing();
       for (var i = 0; i < 100 && srv.remote.toJson()['running'] == true; i++) {
@@ -211,7 +214,10 @@ void main() {
           secret: code.secret,
           deviceName: 'Pixel 8',
         );
-        expect(r['token'], srv.token);
+        final token = r['token']! as String;
+        final paired = srv.keys.check(token);
+        expect(paired, containsPair('name', 'Pixel 8'));
+        expect(paired, containsPair('kind', 'phone'));
         expect(r['server_name'], srv.deviceName);
         expect(r['id'], srv.remote.id);
         expect(srv.remote.phone, t.id);
@@ -220,7 +226,7 @@ void main() {
         final ping = await call(
           'GET',
           'http://${t.local}/api/v1/ping',
-          token: r['token'] as String,
+          token: token,
         );
         expect(ping.json['authorized'], isTrue);
         // Single use: the code is gone.
@@ -268,19 +274,25 @@ void main() {
     });
   });
 
-  // A6: a self-hosted iroh-relay instead of n0's. Uses `iroh-relay --dev`
-  // (plain HTTP on 127.0.0.1:3340): cargo install iroh-relay --features
-  // server, or point MAIAN_RELAY_BIN at one.
+  // A6: a self-hosted iroh-relay on loopback. Install iroh-relay 1.5.0
+  // with the server feature, or point MAIAN_RELAY_BIN at that binary.
   group('self-hosted relay', () {
     final bin =
         Platform.environment['MAIAN_RELAY_BIN'] ??
         '${Platform.environment['HOME']}/.cargo/bin/iroh-relay';
-    const url = 'http://127.0.0.1:3340';
+    late String url;
     Process? relay;
 
     setUp(() async {
       if (!File(bin).existsSync()) return;
-      relay = await Process.start(bin, ['--dev']);
+      final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final address = '127.0.0.1:${socket.port}';
+      final config = await File(
+        '${tmp.path}/relay.toml',
+      ).writeAsString('http_bind_addr = "$address"\nenable_metrics = false\n');
+      await socket.close();
+      url = 'http://$address';
+      relay = await Process.start(bin, ['--dev', '--config-path', config.path]);
       relay!.stdout.drain<void>();
       relay!.stderr.drain<void>();
       for (var i = 0; i < 100; i++) {
@@ -291,6 +303,7 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 100));
         }
       }
+      fail('iroh-relay failed to start at $url');
     });
 
     tearDown(() async {

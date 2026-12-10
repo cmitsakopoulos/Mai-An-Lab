@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -14,6 +15,20 @@ Uint8List bytesOf(int n, [int seed = 7]) =>
     Uint8List.fromList(List.generate(n, (i) => (i * seed + i ~/ 256) % 256));
 
 String shaOf(List<int> b) => '${sha256.convert(b)}';
+
+class _IndexRead implements File {
+  _IndexRead(this.read);
+  final Future<Uint8List> Function() read;
+  @override
+  Future<bool> exists() async => true;
+  @override
+  Future<Uint8List> readAsBytes() => read();
+  @override
+  Future<String> readAsString({Encoding encoding = utf8}) async =>
+      encoding.decode(await readAsBytes());
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 /// A device holding [file]: answers parts, counts them, and can stop
 /// answering after [failAfter] requests.
@@ -359,6 +374,84 @@ void main() {
     expect(await cache.finished(streamKey(c2)), isNotNull);
   });
 
+  test(
+    'cache usage counts older entries and follows sparse writes and Clear',
+    () async {
+      final onDisk = await cache.open('old', total: 1024);
+      await onDisk.write(100, [1, 2]);
+      final reopened = StreamCache(cache.dir);
+      expect(reopened.knownUsage, isNull);
+      expect(await reopened.usage(), 2);
+      expect(reopened.knownUsage, 2);
+      final old = (await reopened.find('old'))!;
+      await old.write(101, [2, 3, 4]);
+      expect(await reopened.usage(), 4);
+      final next = await reopened.open('new', total: 1);
+      await next.write(0, [0]);
+      expect(await reopened.usage(), 5);
+      reopened.busy.add('old');
+      expect(await reopened.clear(), 1);
+      expect(reopened.knownUsage, 4);
+    },
+  );
+
+  test(
+    'a cache usage scan preserves a song whose index cannot be read',
+    () async {
+      final old = await cache.open('old', total: 3);
+      await old.write(0, [1, 2, 3]);
+      final reopened = StreamCache(cache.dir);
+      final index = '${cache.dir.path}/old.json';
+      final parent = Zone.current;
+      var failNextRead = true;
+      await IOOverrides.runZoned(
+        () =>
+            expectLater(reopened.usage(), throwsA(isA<FileSystemException>())),
+        createFile: (path) {
+          if (path == index && failNextRead) {
+            failNextRead = false;
+            return _IndexRead(
+              () async => throw const FileSystemException('Index unavailable'),
+            );
+          }
+          return parent.run(() => File(path));
+        },
+      );
+      expect(await reopened.usage(), 3);
+      expect(await old.data.readAsBytes(), [1, 2, 3]);
+    },
+  );
+
+  test('a cache usage scan shares an entry opened during its read', () async {
+    final old = await cache.open('old', total: 10);
+    await old.write(0, [1]);
+    final index = File('${cache.dir.path}/old.json');
+    final onDisk = await index.readAsBytes();
+    final reading = Completer<void>(), resume = Completer<void>();
+    final reopened = StreamCache(cache.dir);
+    final parent = Zone.current;
+    final count = IOOverrides.runZoned(
+      reopened.usage,
+      createFile: (path) {
+        if (path != index.path) return parent.run(() => File(path));
+        return _IndexRead(() async {
+          reading.complete();
+          await resume.future;
+          return onDisk;
+        });
+      },
+    );
+    await reading.future;
+    final playing = await reopened.open('old', total: 10);
+    try {
+      await playing.write(1, [2, 3]);
+    } finally {
+      resume.complete();
+    }
+    expect(await count, 3);
+    expect(await reopened.find('old'), same(playing));
+  });
+
   group('current-song read-ahead', () {
     test(
       'starts with one chunk, fills only the target and shares it with the player',
@@ -493,6 +586,98 @@ void main() {
         expect(await collect(stream.read(1000, 3000)), file.sublist(1000));
         expect(calls, 2);
         expect(stream.done, isTrue);
+      },
+    );
+  });
+
+  group('stream activity (D2.10)', () {
+    test('records song, endpoints, rate over a sliding window and expiry', () {
+      var now = 10000;
+      final act = StreamActivity(
+        window: const Duration(seconds: 5),
+        hold: const Duration(seconds: 15),
+        now: () => now,
+      );
+      expect(act.active(), isEmpty);
+
+      // Single chunk: 500 KB in 250 ms -> 2 MB/s.
+      act.record(
+        id: 'in:k1',
+        song: 'Jóga',
+        artist: 'Björk',
+        from: 'Server',
+        to: 'Studio Mac',
+        format: 'FLAC 24/96',
+        bytes: 500000,
+        total: 4000000,
+        durationMs: 250,
+      );
+      var list = act.active();
+      expect(list, hasLength(1));
+      expect(list.first.song, 'Jóga');
+      expect(list.first.artist, 'Björk');
+      expect(list.first.from, 'Server');
+      expect(list.first.to, 'Studio Mac');
+      expect(list.first.format, 'FLAC 24/96');
+      expect(list.first.bytes, 500000);
+      expect(list.first.total, 4000000);
+      expect(list.first.rate, 2000000);
+
+      // Round-trips JSON cleanly.
+      final rt = ActiveStream.fromJson(list.first.toJson());
+      expect(rt.song, 'Jóga');
+      expect(rt.from, 'Server');
+      expect(rt.to, 'Studio Mac');
+      expect(rt.rate, 2000000);
+
+      // Second chunk 1 s later: 1,000,000 bytes over 1.25 s -> 800,000 B/s.
+      now += 1000;
+      act.record(
+        id: 'in:k1',
+        song: 'Jóga',
+        from: 'Backup Mac',
+        to: 'Studio Mac',
+        bytes: 500000,
+        durationMs: 200,
+      );
+      list = act.active();
+      expect(list.first.bytes, 1000000);
+      expect(list.first.from, 'Backup Mac', reason: 'follows failover');
+      expect(list.first.rate, 800000);
+
+      // Stays visible during hold, drops after hold passes.
+      now += 14000;
+      expect(act.active().single.rate, 0);
+      now += 2000;
+      expect(act.active(), isEmpty);
+    });
+
+    test(
+      'SongStream.onFetched fires only for network fetches, not cache',
+      () async {
+        final file = bytesOf(2500);
+        final h = FakeHolder(file);
+        final seen = <(int, String, int)>[];
+        final st = await SongStream.open(
+          cache,
+          'act-k',
+          sha: shaOf(file),
+          sources: [RangeSource('srv', 'Server', h.fetch)],
+          chunk: 1000,
+          onFetched: (bytes, _, from, total) =>
+              seen.add((bytes, from.name, total)),
+        );
+        expect(seen, [(1000, 'Server', 2500)]);
+        expect(await collect(st.read(0, 2500)), file);
+        expect(seen, [
+          (1000, 'Server', 2500),
+          (1000, 'Server', 2500),
+          (500, 'Server', 2500),
+        ]);
+        // Reading again hits the cache: no new fetch events.
+        seen.clear();
+        expect(await collect(st.read(0, 2500)), file);
+        expect(seen, isEmpty);
       },
     );
   });

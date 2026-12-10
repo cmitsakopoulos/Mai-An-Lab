@@ -10,7 +10,9 @@ import 'dart:io';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show StreamCache, CacheEntry;
 import 'package:mai_an_lab/core/progress_notify.dart';
+import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/link_cost.dart';
 import 'package:mai_an_lab/sync/remote_link.dart';
@@ -57,6 +59,13 @@ class _Clock extends Stopwatch {
   final FakeAsync async;
   @override
   Duration get elapsed => async.elapsed;
+}
+
+class _SlowCache extends StreamCache {
+  _SlowCache() : super(Directory('unused'));
+  final listed = Completer<List<CacheEntry>>();
+  @override
+  Future<List<CacheEntry>> entries() => listed.future;
 }
 
 class _FakeRemote extends RemoteLink {
@@ -467,6 +476,32 @@ void main() {
         expect(m.pinPromptOpen, isFalse);
         expect(host.prefs['companion_paired_token'], 'tok');
         expect(host.snacks, contains('Connected to Test Mac'));
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('the heartbeat keeps going while the phone indexes its cache', () {
+      fakeAsync((async) {
+        pair();
+        final m = make(async)..start();
+        async.flushMicrotasks();
+        expect(m.isConnected, isTrue);
+        final cache = _SlowCache();
+        m.streamer = SongStreamer(
+          cache: cache,
+          copies: (_) async => [],
+          devices: () => [],
+          metered: () async => false,
+          pref: (_) => null,
+          savePref: (_, _) async {},
+        );
+        final before = mac.pings;
+        async.elapse(const Duration(seconds: 30));
+        expect(mac.pings, greaterThanOrEqualTo(before + 2));
+        cache.listed.complete([]);
+        async.elapse(const Duration(seconds: 15));
+        expect(m.client!.headers()['X-Stream-Cache'], '0');
         m.stop();
         async.flushTimers();
       });

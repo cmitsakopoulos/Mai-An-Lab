@@ -41,8 +41,14 @@ class StreamCache {
     await dir.create(recursive: true);
     final e = CacheEntry._(this, key, total: total, sha: sha, ext: ext);
     e.played = _now();
-    await e._save();
-    return _open[key] = e;
+    _open[key] = e;
+    try {
+      await e._locked(e._save);
+      return e;
+    } catch (_) {
+      if (identical(_open[key], e)) _open.remove(key);
+      rethrow;
+    }
   }
 
   /// The entry for [key], or null when there is none.
@@ -50,9 +56,18 @@ class StreamCache {
     final open = _open[key];
     if (open != null) return open;
     final f = File('${dir.path}/$key.json');
-    if (!await f.exists()) return null;
+    final Uint8List bytes;
     try {
-      final j = jsonDecode(await f.readAsString()) as Map<String, Object?>;
+      bytes = await f.readAsBytes();
+    } on PathNotFoundException {
+      return null;
+    }
+    // Playback may have opened and written this entry while the scan read it.
+    final current = _open[key];
+    if (current != null) return current;
+    // Discard a malformed index only after we have actually read it.
+    try {
+      final j = jsonDecode(utf8.decode(bytes)) as Map<String, Object?>;
       return _open[key] = CacheEntry._fromJson(this, key, j);
     } catch (_) {
       await _delete(key);
@@ -67,7 +82,7 @@ class StreamCache {
   }
 
   Future<List<CacheEntry>> entries() async {
-    if (!await dir.exists()) return const [];
+    if (!await dir.exists()) return [];
     final out = <CacheEntry>[];
     await for (final f in dir.list()) {
       final name = f.uri.pathSegments.last;
@@ -78,13 +93,35 @@ class StreamCache {
     return out;
   }
 
-  /// Bytes the cache holds.
-  Future<int> usage() async {
-    var n = 0;
-    for (final e in await entries()) {
-      n += e.held;
+  Future<void>? _indexed;
+  bool _indexReady = false;
+
+  Future<void> _ensureIndex() => _indexed ??= _readIndex();
+
+  Future<void> _readIndex() async {
+    try {
+      await entries();
+      _indexReady = true;
+    } catch (_) {
+      _indexed = null;
+      rethrow;
     }
-    return n;
+  }
+
+  int get _bytesHeld => _open.values.fold<int>(0, (n, e) => n + e.held);
+
+  /// Bytes held, including partial files. Load existing entries once.
+  Future<int> usage() async {
+    await _ensureIndex();
+    return _bytesHeld;
+  }
+
+  /// Bytes a heartbeat can report without waiting for disk. A cold cache
+  /// starts indexing in the background. A failed scan can be retried.
+  int? get knownUsage {
+    if (_indexReady) return _bytesHeld;
+    _ensureIndex().ignore();
+    return null;
   }
 
   /// Removes the entries played longest ago until the cache holds at most

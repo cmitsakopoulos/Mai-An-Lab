@@ -40,9 +40,9 @@ class Peer {
   /// kept, so it is known while the other is away.
   DeviceRole role;
 
-  /// What its last ping said (not saved): the delay, and its music and
-  /// room.
-  int? rtt, songs, free;
+  /// What its last ping said (not saved): the delay, and its music, room
+  /// and stream cache use.
+  int? rtt, songs, free, cache;
   String? os;
 
   /// How the last round went (not saved).
@@ -72,6 +72,7 @@ class Peer {
     'rtt': rtt,
     'songs': songs,
     'free': free,
+    'cache': cache,
     'os': os,
     if (last != null) 'in': last!.pulled,
     if (last != null) 'out': last!.pushed,
@@ -399,6 +400,7 @@ class Peers {
       ..rtt = t.elapsedMilliseconds
       ..songs = (json['songs'] as num?)?.toInt()
       ..free = (json['free'] as num?)?.toInt()
+      ..cache = (json['stream_cache'] as num?)?.toInt()
       ..os = json['device'] as String?;
     final name = json['name'];
     final role = DeviceRole.parse(json['role']);

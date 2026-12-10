@@ -76,6 +76,29 @@ class Resp {
   Map<String, Object?> get json => jsonDecode(text) as Map<String, Object?>;
 }
 
+// A cold cache whose directory listing fails, including on CI running as root.
+class _CacheDirectory implements Directory {
+  bool readable = false;
+  final resume = Completer<void>();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  Future<bool> exists() async => true;
+
+  @override
+  Stream<FileSystemEntity> list({
+    bool recursive = false,
+    bool followLinks = true,
+  }) async* {
+    if (!readable) {
+      throw const FileSystemException('Cache offline');
+    }
+    await resume.future;
+  }
+}
+
 Future<Resp> call(
   String method,
   String path, {
@@ -192,6 +215,53 @@ void main() {
       expect(r.json['authorized'], true);
       expect((await srv.snapshot())['clients'], isNotEmpty);
     });
+
+    test(
+      'a cache read failure leaves the paired heartbeat and Network available',
+      () async {
+        final token = await pair();
+        final dir = _CacheDirectory();
+        final playback = srv.playback;
+        IOOverrides.runZoned(
+          () => playback.streamCache,
+          createDirectory: (_) => dir,
+        );
+
+        for (var i = 0; i < 2; i++) {
+          final ping = await call('GET', '/api/v1/ping', token: token);
+          expect(ping.status, 200);
+          expect(ping.json['authorized'], true);
+          expect(ping.json, isNot(contains('stream_cache')));
+        }
+        final network = await call('GET', '/api/v1/network', token: token);
+        expect(network.status, 200);
+        expect((network.json['me'] as Map)['cache'], isNull);
+        expect((await srv.snapshot())['stream_cache'], {
+          'used': null,
+          'limit': 5 << 30,
+        });
+
+        dir.readable = true;
+        // Even a listing which has not returned yet must not hold up the
+        // heartbeat. The phone's ping deadline is three seconds.
+        try {
+          final pending = await call(
+            'GET',
+            '/api/v1/ping',
+            token: token,
+          ).timeout(const Duration(seconds: 3));
+          expect(pending.status, 200);
+          expect(pending.json['authorized'], true);
+        } finally {
+          dir.resume.complete();
+        }
+        final ready = await call('GET', '/api/v1/network', token: token);
+        expect((ready.json['me'] as Map)['cache'], 0);
+        final recovered = await call('GET', '/api/v1/ping', token: token);
+        expect(recovered.json['authorized'], true);
+        expect(recovered.json['stream_cache'], 0);
+      },
+    );
 
     test(
       'one phone over two paths is one client, at its last address',
@@ -1163,6 +1233,45 @@ void main() {
         expect(r.status, 403);
       },
     );
+
+    test('stream cache usage, limit and Clear on the control page', () async {
+      final cache = srv.playback.streamCache;
+      for (final key in ['playing', 'older']) {
+        final entry = await cache.open(key, total: 3);
+        await entry.write(0, [1, 2, 3]);
+      }
+      cache.busy.add('playing');
+      Future<Resp> post(String op, [Object? data]) => call(
+        'POST',
+        '/api/stream-cache/$op',
+        baseUrl: ubase(),
+        headers: {'x-maian': '1'},
+        json: data,
+      );
+      expect((await srv.snapshot())['stream_cache'], {
+        'used': 6,
+        'limit': 5 << 30,
+      });
+      expect((await post('limit', {'bytes': 'bad'})).status, 400);
+      expect((await post('limit', {'bytes': 1})).status, 400);
+      expect((await post('limit', {'bytes': 1 << 30})).json['limit'], 1 << 30);
+      expect(Settings.load(srv.home).get('stream_cache_limit'), 1 << 30);
+      final cleared = await post('clear');
+      expect(cleared.json['freed'], 3);
+      expect(cleared.json['used'], 3);
+      expect(await cache.find('playing'), isNotNull);
+      final token = await pair();
+      final ping = await call(
+        'GET',
+        '/api/v1/ping',
+        token: token,
+        headers: {'x-device-name': 'Pixel%208', 'x-stream-cache': '4096'},
+      );
+      expect(ping.json['stream_cache'], 3);
+      final n = (await call('GET', '/api/v1/network', token: token)).json;
+      expect((n['phones'] as List).single['cache'], 4096);
+      expect((n['me'] as Map)['cache_limit'], 1 << 30);
+    });
 
     test('chosen paths must exist; sending takes audio only', () async {
       final h = {'x-maian': '1'};

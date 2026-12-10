@@ -33,10 +33,23 @@ class MacPlayback {
     this.phoneName,
     this.takeBlob,
     this.computers,
-  });
+    String Function()? myName,
+    StreamActivity? activity,
+    this.onStreamChange,
+  }) : _myName = myName,
+       activity = activity ?? StreamActivity();
 
   final MaiAnHome _home;
   final Ffmpeg? ffmpeg;
+  final String Function()? _myName;
+
+  /// Active streams (5.0 D2.10): shared with the server when passed in.
+  final StreamActivity activity;
+
+  /// Called when stream activity or cache usage changes.
+  final void Function()? onStreamChange;
+
+  String get _deviceName => _myName?.call() ?? _home.deviceName;
 
   /// Calls a method on the live phone.
   final Future<RpcResult> Function(
@@ -418,9 +431,21 @@ class MacPlayback {
       return {'error': e.message};
     }
     final c = plan.copy!, key = plan.key;
+    final songRow = _cat.song(sid);
+    final rawTitle = (songRow?['title'] as String?)?.trim();
+    final title = (rawTitle != null && rawTitle.isNotEmpty)
+        ? rawTitle
+        : c.path.split(RegExp(r'[/\\]')).last;
+    final artist = songRow?['artist'] as String?;
     final SongStream st;
     try {
-      st = await (_opening[key] ??= _open(key, c, plan.sources));
+      st = await (_opening[key] ??= _open(
+        key,
+        c,
+        plan.sources,
+        title: title,
+        artist: artist,
+      ));
     } catch (e) {
       return question ?? {'error': '$e'};
     }
@@ -509,10 +534,28 @@ class MacPlayback {
   Future<SongStream> _open(
     String key,
     SongCopy c,
-    List<RangeSource> sources,
-  ) async {
+    List<RangeSource> sources, {
+    required String title,
+    String? artist,
+  }) async {
+    void onFetched(int bytes, int durMs, RangeSource from, int total) {
+      activity.record(
+        id: StreamActivity.idFor(key, _deviceName),
+        song: title,
+        artist: artist,
+        from: from.name,
+        to: _deviceName,
+        format: c.label,
+        bytes: bytes,
+        total: total,
+        durationMs: durMs,
+      );
+      onStreamChange?.call();
+    }
+
     try {
       final known = _streams.remove(key);
+      if (known != null) known.onFetched = onFetched;
       final st =
           known ??
           await SongStream.open(
@@ -522,6 +565,7 @@ class MacPlayback {
             durationSeconds: c.duration,
             sha: c.sha,
             ext: _ext(c.path),
+            onFetched: onFetched,
           );
       _streams[key] = st;
       streamCache.busy.add(key);
@@ -593,8 +637,15 @@ class MacPlayback {
     } catch (_) {}
   }
 
-  /// What the stream cache holds, in bytes.
-  Future<int> streamUsage() => streamCache.usage();
+  /// Bytes to report to the Network page and paired devices. The cache may
+  /// be unavailable while the Companion is otherwise ready to answer.
+  Future<int?> streamUsage() async {
+    try {
+      return await streamCache.usage();
+    } on FileSystemException {
+      return null;
+    }
+  }
 
   /// Empties the stream cache but for the songs open now.
   Future<int> clearStreams() => streamCache.clear();
@@ -730,8 +781,14 @@ class MacPlayback {
       'application/octet-stream';
 
   /// Sends [f] to [req], honouring a byte range (Safari's player asks for
-  /// ranges and won't play without them).
-  static Future<void> serve(HttpRequest req, File f, {String? type}) async {
+  /// ranges and won't play without them). [onChunk] fires with each sent
+  /// chunk's size and elapsed ms (for D2.10's live stream speed).
+  static Future<void> serve(
+    HttpRequest req,
+    File f, {
+    String? type,
+    void Function(int bytes, int durationMs)? onChunk,
+  }) async {
     final res = req.response;
     final len = f.lengthSync();
     res.headers
@@ -759,7 +816,20 @@ class MacPlayback {
     res.contentLength = end - start + 1;
     if (req.method == 'HEAD') return res.close();
     try {
-      await res.addStream(f.openRead(start, end + 1));
+      if (onChunk == null) {
+        await res.addStream(f.openRead(start, end + 1));
+      } else {
+        final sw = Stopwatch()..start();
+        var last = 0;
+        await res.addStream(
+          f.openRead(start, end + 1).map((chunk) {
+            final now = sw.elapsedMilliseconds;
+            onChunk(chunk.length, now - last);
+            last = now;
+            return chunk;
+          }),
+        );
+      }
     } catch (_) {
       // The page moved on (seeked, skipped): nothing to tell.
     }

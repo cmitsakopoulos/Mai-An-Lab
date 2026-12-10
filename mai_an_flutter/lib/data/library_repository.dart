@@ -322,6 +322,9 @@ class LibraryRepository {
   Future<List<SongCopy>> songCopies(String uid) =>
       _db.run((db) => songCopiesJob(db, uid));
 
+  Future<({String title, String? artist})?> streamSongInfo(int songId) =>
+      _db.run((db) => streamSongInfoJob(db, songId));
+
   /// The artist and album a song kept here goes under (5.0 D2.8).
   Future<({String artist, String album})?> songFolders(String uid) =>
       _db.run((db) => songFoldersJob(db, uid));

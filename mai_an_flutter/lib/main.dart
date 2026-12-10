@@ -458,6 +458,8 @@ Future<void> main() async {
     copies: (uid) async =>
         await library.repository?.songCopies(uid) ?? const [],
     devices: sync.streamDevices,
+    myName: () => sync.client?.deviceName ?? 'This phone',
+    songInfo: (id) async => library.repository?.streamSongInfo(id),
     metered: () async => await sync.meteredProbe?.call() ?? false,
     pref: syncHost.pref,
     savePref: syncHost.savePref,

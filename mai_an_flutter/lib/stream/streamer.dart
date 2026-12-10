@@ -6,6 +6,7 @@ import 'package:mai_an_core/catalogue.dart'
     show
         CopyChoice,
         CopyRule,
+        StreamActivity,
         SongCopy,
         SongStream,
         StreamCache,
@@ -53,12 +54,18 @@ class SongStreamer extends ChangeNotifier {
     required this.copies,
     required this.devices,
     required this.metered,
+    this.songInfo,
+    this.myName,
     required Object? Function(String) pref,
     required Future<void> Function(String, String) savePref,
   }) : _pref = pref,
        _savePref = savePref;
 
   final StreamCache cache;
+  final Future<({String title, String? artist})?> Function(int songId)?
+  songInfo;
+  final String Function()? myName;
+  final activity = StreamActivity();
   final Future<List<SongCopy>> Function(String uid) copies;
   final List<StreamDevice> Function() devices;
   final Future<bool> Function() metered;
@@ -263,18 +270,44 @@ class SongStreamer extends ChangeNotifier {
     cache.busy.add(key);
     _streams[_playing]?.stopReadAhead();
     _playing = key;
-    final s = await SongStream.open(
-      cache,
-      key,
-      sources: p.sources,
-      durationSeconds: p.copy!.duration,
-      sha: p.copy!.sha,
-      ext: p.copy!.format,
-    );
+    final s = await _openStream(p);
     _streams[key] = s;
     notifyListeners();
     unawaited(_trim());
     return (p, s);
+  }
+
+  Future<SongStream> _openStream(StreamPlan p) async {
+    final copy = p.copy!;
+    ({String title, String? artist})? info;
+    try {
+      info = await songInfo?.call(copy.songId);
+    } catch (e) {
+      debugPrint('Reading the title for stream activity: $e');
+    }
+    final title = info?.title ?? '';
+    final artist = info?.artist;
+    final to = myName?.call() ?? 'This phone';
+    final key = p.key;
+    return SongStream.open(
+      cache,
+      key,
+      sources: p.sources,
+      durationSeconds: copy.duration,
+      sha: copy.sha,
+      ext: copy.format,
+      onFetched: (bytes, ms, from, total) => activity.record(
+        id: StreamActivity.idFor(key, to),
+        song: title.isNotEmpty ? title : copy.path.split(RegExp(r'[/\\]')).last,
+        artist: artist,
+        from: from.name,
+        to: to,
+        format: copy.label,
+        bytes: bytes,
+        total: total,
+        durationMs: ms,
+      ),
+    );
   }
 
   /// Streams open now, by cache key (for D2.10's Activity).
@@ -314,14 +347,7 @@ class SongStreamer extends ChangeNotifier {
       if (await cache.finished(key) != null) return;
       _ahead = key;
       cache.busy.add(key);
-      final s = await SongStream.open(
-        cache,
-        key,
-        sources: p.sources,
-        durationSeconds: p.copy!.duration,
-        sha: p.copy!.sha,
-        ext: p.copy!.format,
-      );
+      final s = await _openStream(p);
       await s.fill(stop: () => run != _aheadRun);
     } catch (e) {
       debugPrint('Fetching ahead failed: $e');

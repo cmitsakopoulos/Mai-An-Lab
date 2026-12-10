@@ -195,3 +195,11 @@ To build you need the Dart SDK (3.11 or later) and `brew install libusb`.
 
 The phone side of the protocol is tested against a real `maian serve` by
 `flutter test test/mac_companion_interop_test.dart` in `mai_an_flutter`.
+
+To include the remote-link and release-APK checks in a Mac test run, build
+the native library with `../maian_p2p/build.sh --mac` and supply the
+`iroh-relay` 1.5.0 executable built with its `server` feature. From `mai_an_mac`, run
+
+```sh
+MAIAN_P2P_TEST=1 MAIAN_RELAY_BIN=/path/to/iroh-relay MAIAN_TEST_APK=/path/to/release.apk dart test
+```

@@ -95,6 +95,9 @@ void main() {
     final box = await computer('box');
     addSong(mac, 'Hyperballad');
     addSong(box, 'Jóga');
+    final part = await box.playback.streamCache.open('partial', total: 10);
+    await part.write(2, [1, 2, 3]);
+    await box.playback.streamCache.usage();
 
     await expectLater(
       mac.peers.add('127.0.0.1:${box.port}', '0000'),
@@ -136,6 +139,8 @@ void main() {
     expect(other['name'], 'box');
     expect(other['online'], isTrue);
     expect(other['songs'], 1);
+    expect(other['cache'], 3);
+    expect(p.toPage()['cache'], 3);
 
     // A change on the other side, started from there.
     addSong(box, 'Isobel');
@@ -386,6 +391,20 @@ void main() {
     );
     await player.close(force: true);
     expect((await mac.playback.streamCache.find('$sha'))!.done, isTrue);
+
+    // Both ends report the same transfer. The whole file is cached only
+    // on the computer that received it.
+    for (final s in [box, mac]) {
+      final net = await http(s, 'GET', '/api/v1/network', token: phoneKey(s));
+      final stream = (net['streams'] as List).single as Map;
+      expect(stream['id'], StreamActivity.idFor('$sha', 'mac'));
+      expect(
+        [stream['song'], stream['from'], stream['to']],
+        ['Jóga', 'box', 'mac'],
+      );
+      expect(stream['rate'], greaterThan(0));
+      expect((net['me'] as Map)['cache'], s == mac ? 18 : 0);
+    }
 
     final f = await mac.peers.fetchSong(p, uid, '${tmp.path}/got');
     expect(f.readAsStringSync(), 'the bytes of Jóga');
