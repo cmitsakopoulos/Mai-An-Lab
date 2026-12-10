@@ -448,6 +448,34 @@ the dock and graph show); the dock's words are plain text ("The link
 dropped… Carrying on in 5 s", "Waiting for the computer…"), not the
 graph's states, which come with N4.
 
+**N3 so far (2026-12-10, `network/5.1`):**
+
+- N3.1 `wake_gateway/` (Cloudflare Worker): keeps nothing. A phone trades
+  its Firebase token for a *wake ticket* (the token sealed with the
+  gateway's AES key); holding the ticket is what lets a computer wake that
+  phone, so the household check is the ticket itself: the phone gives it
+  only to computers it is paired with. `/wake` sends an empty
+  high-priority message; one per ticket per 20 s; a dead token answers
+  410 and the computer forgets the ticket. The Companion keeps tickets
+  with the device keys (never listed) and wakes a phone that is not in
+  touch when songs are queued for it, once a minute at most.
+- N3.2 the phone: Firebase Messaging started from the gateway's options
+  (no google-services file); a wake starts a short foreground service
+  with a notification and a wake lock *only while it runs*; the link stays
+  up as with Stay reachable until the computer was reached and nothing
+  moved for 30 s (5 minutes at most).
+
+To use it: deploy the gateway (wake_gateway/README.md: a Firebase project
+in a Mai An Google account, a Cloudflare account), then set
+`kWakeGateway` in `lib/network/wake_channel.dart`.
+
+Still to do in N3: more reasons to wake (plays on the phone, search,
+updates); "will happen when the phone is back" shown on the Companion
+for what waits; Stay reachable's standby (wake lock only while working,
+long keep-alive) once the Pixel's screen-off hour is measured, since the
+always-held lock fixed real drops on 2026-12-05; companion-device
+presence (Bluetooth); UnifiedPush behind the same `WakeChannel`.
+
 Order: N0, N1, N2, N3 for the link; N4 can start beside N1, since the model
 is mostly what N1 emits; N5 and N6 last. One release, 5.1.0, when all of it
 has been checked on the Pixel and a Companion (one as Companion, one as
