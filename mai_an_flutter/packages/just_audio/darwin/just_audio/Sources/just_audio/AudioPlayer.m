@@ -16,6 +16,8 @@
 
 // TODO: Check for and report invalid state transitions.
 // TODO: Apply Apple's guidance on seeking: https://developer.apple.com/library/archive/qa/qa1820/_index.html
+#import "MaianEqualizer.h"
+
 @implementation AudioPlayer {
     NSObject<FlutterPluginRegistrar>* _registrar;
     FlutterMethodChannel *_methodChannel;
@@ -188,6 +190,13 @@
         FlutterError *flutterError = [FlutterError errorWithCode:@"error" message:@"Error in handleMethodCall" details:nil];
         result(flutterError);
     }
+}
+
+- (void)enqueueItem:(AVPlayerItem *)item {
+#if TARGET_OS_IOS
+    [MaianEqualizer attachToLocalItem:item];
+#endif
+    [_player insertItem:item afterItem:nil];
 }
 
 - (AVQueuePlayer *)player {
@@ -553,7 +562,7 @@
                     break;
                 }
                 //NSLog(@"inserting item %d", si);
-                [_player insertItem:_indexedAudioSources[si].playerItem afterItem:nil];
+                [self enqueueItem:_indexedAudioSources[si].playerItem];
                 if (_loopMode == lmLoopOne) {
                     // We only want one item in the queue.
                     break;
@@ -571,14 +580,14 @@
                 [_indexedAudioSources[si] preparePlayerItem2];
                 [self addItemObservers:_indexedAudioSources[si].playerItem2];
             }
-            [_player insertItem:_indexedAudioSources[si].playerItem2 afterItem:nil];
+            [self enqueueItem:_indexedAudioSources[si].playerItem2];
         } else if (_loopMode == lmLoopOne) {
             //NSLog(@"### add loop item:%d", _index);
             if (!_indexedAudioSources[_index].playerItem2) {
                 [_indexedAudioSources[_index] preparePlayerItem2];
                 [self addItemObservers:_indexedAudioSources[_index].playerItem2];
             }
-            [_player insertItem:_indexedAudioSources[_index].playerItem2 afterItem:nil];
+            [self enqueueItem:_indexedAudioSources[_index].playerItem2];
         }
     }
 

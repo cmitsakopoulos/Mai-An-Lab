@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:mai_an_core/catalogue.dart'
     show DeviceRecord, DeviceRole, KeepMode, SongCopy, StreamDevice;
 
@@ -180,12 +181,20 @@ Future<String> deviceName() async {
   if (_deviceName case final n?) return n;
   var name = '';
   try {
-    final r = await Process.run('getprop', [
-      'ro.product.model',
-    ]).timeout(const Duration(seconds: 2));
-    name = (r.stdout as String).trim();
+    if (Platform.isIOS) {
+      name =
+          await const MethodChannel(
+            'mai_an/app',
+          ).invokeMethod<String>('deviceModel') ??
+          '';
+    } else if (Platform.isAndroid) {
+      final r = await Process.run('getprop', [
+        'ro.product.model',
+      ]).timeout(const Duration(seconds: 2));
+      name = (r.stdout as String).trim();
+    }
   } catch (_) {}
-  return _deviceName = name.isEmpty ? 'Android Phone' : name;
+  return _deviceName = name.isEmpty ? CompanionClient.defaultDeviceName : name;
 }
 
 /// Snackbar icons the manager asks for (Flet's ft.Icons in manager.py,
@@ -425,7 +434,7 @@ class CompanionSyncManager extends ChangeNotifier {
   final Stopwatch _clock;
 
   /// Where `adb reverse` puts the Mac (tests move it off the real port).
-  final int usbPort;
+  final int? usbPort;
 
   /// The USB cable link's loopback port while it is live (UsbCableLink:
   /// Android Open Accessory, no USB debugging), else null.
@@ -917,7 +926,12 @@ class CompanionSyncManager extends ChangeNotifier {
           uid: k.uid,
           name: k.name,
           fetch: via(
-            _newClient(k.host, k.port, k.token, _deviceName ?? 'Android Phone'),
+            _newClient(
+              k.host,
+              k.port,
+              k.token,
+              _deviceName ?? CompanionClient.defaultDeviceName,
+            ),
           ),
         ),
       );
@@ -1484,7 +1498,7 @@ class CompanionSyncManager extends ChangeNotifier {
   List<(String, int)> _candidates() {
     final out = [
       if (_cablePort?.value case final p?) ('127.0.0.1', p),
-      ('127.0.0.1', usbPort),
+      if (usbPort case final port?) ('127.0.0.1', port),
     ];
     // Every computer it is paired with (5.0 C.4), the pinned one first,
     // then servers, then the one in use, then last used (D2.2); each at
@@ -1498,12 +1512,15 @@ class CompanionSyncManager extends ChangeNotifier {
       // A phone paired before 5.0 (or not yet: an address with no key):
       // the one in use is in its prefs only.
       final h = _pref('companion_paired_host', '')! as String;
-      if (h.isNotEmpty && !out.contains((h, _prefPort()))) {
+      if (h.isNotEmpty &&
+          (usbPort != null || !_loopback.contains(h)) &&
+          !out.contains((h, _prefPort()))) {
         out.add((h, _prefPort()));
       }
     }
     for (final k in ranked) {
       for (final a in _addrsOf(k)) {
+        if (usbPort == null && _loopback.contains(a.$1)) continue;
         if (!out.contains(a)) out.add(a);
       }
     }

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -77,6 +78,9 @@ class _StorageGroupState extends State<StorageGroup> {
 
   Future<String?> _privateError(String path) async {
     final sp = await storagePathsFor(d.dataDir);
+    if (sp.platform.documentsDir != null && !sp.usable(path)) {
+      return 'Choose a folder inside Mai An in Files.';
+    }
     return sp.isAppPrivate(path)
         ? "That folder is inside the app's private storage, which no files "
               'app can open. Pick a folder in shared storage.'
@@ -130,13 +134,14 @@ class _StorageGroupState extends State<StorageGroup> {
   Future<void> _browse({required bool download}) async {
     final label = download ? 'Download Folder' : 'Library Folder';
     final String? path;
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || Platform.isIOS) {
       final sp = await storagePathsFor(d.dataDir);
       if (!mounted) return;
       path = await showFolderBrowser(
         context,
         label: label,
         isPrivate: sp.isAppPrivate,
+        documentsDir: sp.platform.documentsDir,
       );
     } else {
       path = await _typePath(label, download ? _dl : _lib);
@@ -1357,20 +1362,25 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
   /// folder; elsewhere ~/Downloads (Flet's fallback when no folder is
   /// picked; the port has no native picker).
   Future<void> _exportClick() async {
-    if (defaultTargetPlatform != TargetPlatform.android) {
+    if (defaultTargetPlatform != TargetPlatform.android && !Platform.isIOS) {
       return _export(defaultBundleDir());
     }
+    final documents = Platform.isIOS
+        ? await getApplicationDocumentsDirectory()
+        : null;
+    if (!mounted) return;
     final dir = await showBundleBrowser(
       context,
       import: false,
       appStorage: d.dataDir,
+      documentsDir: documents?.path,
     );
     if (dir != null) await _export(dir);
   }
 
   /// `_on_import_state_click`.
   Future<void> _importClick() async {
-    if (defaultTargetPlatform != TargetPlatform.android) {
+    if (defaultTargetPlatform != TargetPlatform.android && !Platform.isIOS) {
       showSnackOn(
         ScaffoldMessenger.of(context),
         'Desktop import: drop a bundle into ~/Downloads and use Android.',
@@ -1378,10 +1388,15 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
       );
       return;
     }
+    final documents = Platform.isIOS
+        ? await getApplicationDocumentsDirectory()
+        : null;
+    if (!mounted) return;
     final zip = await showBundleBrowser(
       context,
       import: true,
       appStorage: d.dataDir,
+      documentsDir: documents?.path,
     );
     if (zip != null) await _import(zip);
   }

@@ -1,0 +1,76 @@
+require 'shellwords'
+
+platform :ios, '17.0'
+
+# CocoaPods analytics sends network stats synchronously affecting flutter build latency.
+ENV['COCOAPODS_DISABLE_STATS'] = 'true'
+
+project 'Runner', {
+  'Debug' => :debug,
+  'Profile' => :release,
+  'Release' => :release,
+}
+
+def flutter_root
+  generated_xcode_build_settings_path = File.expand_path(File.join('..', 'Flutter', 'Generated.xcconfig'), __FILE__)
+  unless File.exist?(generated_xcode_build_settings_path)
+    raise "#{generated_xcode_build_settings_path} must exist. If you're running pod install manually, make sure flutter pub get is executed first"
+  end
+
+  File.foreach(generated_xcode_build_settings_path) do |line|
+    matches = line.match(/FLUTTER_ROOT\=(.*)/)
+    return matches[1].strip if matches
+  end
+  raise "FLUTTER_ROOT not found in #{generated_xcode_build_settings_path}. Try deleting Generated.xcconfig, then run flutter pub get"
+end
+
+require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
+
+flutter_ios_podfile_setup
+
+target 'Runner' do
+  use_frameworks!
+
+  # Opt in explicitly so artifacts left from a previous build cannot select a mode.
+  if ENV['MAIAN_IOS_P2P'] == '1'
+    p2p = '../../maian_p2p/ios'
+    unless File.directory?(File.expand_path("#{p2p}/MaianP2P.xcframework", __dir__))
+      raise 'MAIAN_IOS_P2P=1 requires maian_p2p/build.sh --ios first'
+    end
+    pod 'MaianP2P', :path => p2p
+  end
+
+  flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+  target 'RunnerTests' do
+    inherit! :search_paths
+  end
+end
+
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    flutter_additional_ios_build_settings(target)
+    target.build_configurations.each do |config|
+      if target.name == 'maian_native'
+        # The public Swift header imports Flutter. modules-verifier runs its
+        # own clang invocation, so forward the engine paths from podhelper.
+        config.build_settings['ENABLE_MODULE_VERIFIER'] = 'YES'
+        %w[iphoneos iphonesimulator].each do |sdk|
+          condition = "[sdk=#{sdk}*]"
+          paths = Shellwords.split(config.build_settings.fetch("FRAMEWORK_SEARCH_PATHS#{condition}"))
+          flags = paths.reject { |path| path == '$(inherited)' }.map { |path| %(-F"#{path}") }
+          config.build_settings["OTHER_MODULE_VERIFIER_FLAGS#{condition}"] = ['$(inherited)', '--', *flags]
+        end
+      end
+      minimum = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+      if minimum.nil? || Gem::Version.new(minimum) < Gem::Version.new('17.0')
+        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '17.0'
+      end
+    end
+    if target.name == 'permission_handler_apple'
+      target.build_configurations.each do |config|
+        config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= ['$(inherited)']
+        config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] << 'PERMISSION_MICROPHONE=1'
+      end
+    end
+  end
+end

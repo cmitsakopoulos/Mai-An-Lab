@@ -77,6 +77,13 @@ on a phone hotspot, or over a USB cable without developer options.
 
 ## Install
 
+### iPhone and iPad developer preview
+
+The Flutter project includes an iOS target for local music playback, playlists,
+acoustic analysis, EQ and Punch. The optional Rust framework adds remote
+Companion pairing. Build the preview from source with Xcode. Device testing
+is pending. See the [iOS build and test instructions](mai_an_flutter/README.md#ios).
+
 ### Android phone
 
 1. Download `Mai-An-<version>-android-arm64.apk` from the

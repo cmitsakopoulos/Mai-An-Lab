@@ -11,7 +11,8 @@ typedef NotificationAction = ({String job, String action});
 /// Dart side of FletAudioServicePlugin.kt. Same channel name and method names
 /// as the Flet extension, because it is the same Kotlin.
 ///
-/// Every call is safe off Android (returns null / does nothing), so desktop
+/// iOS implements PCM decoding and playback effects. Android services return
+/// null or do nothing on other platforms, so desktop
 /// tests and `flutter run -d macos` don't need a fake.
 abstract final class MaianNative {
   static const _channel = MethodChannel('com.flet.flet_audio_service/decode');
@@ -215,12 +216,12 @@ abstract final class MaianNative {
   static Future<void> cancelAlert(String key) =>
       _invoke<Object?>('cancelAlertNotification', {'key': key});
 
-  /// MediaCodec decode of [path] to raw int16 LE mono PCM (22050 Hz, up to
+  /// Mobile decode of [path] to raw int16 LE mono PCM (22050 Hz, up to
   /// 120 s from the middle) in the app cache: (output file, sample rate).
   /// Throws on failure, unlike the other calls (the analyser counts it);
-  /// null off Android.
+  /// null on desktop.
   static Future<({String path, int sampleRate})?> decodePcm(String path) async {
-    if (!_android) return null;
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return null;
     final r = await _channel.invokeMapMethod<String, Object?>('decodePcm', {
       'path': path,
     });
@@ -251,15 +252,28 @@ abstract final class MaianNative {
 
   static Future<void> eqRelease() => _invoke<Object?>('eqRelease');
 
+  // The Apple implementation is in the playback plugin where AVPlayerItem
+  // owns the audio mix. Android uses the existing Kotlin processor channel.
+  static const _appleEffects = MethodChannel('mai_an/audio_effects');
+
+  static Future<void> appleEqSetGains(List<double> gains) =>
+      _appleEffects.invokeMethod<void>('setGains', gains);
+  static Future<void> appleSetBoost(double db) =>
+      _appleEffects.invokeMethod<void>('setBoostDb', db);
+
   /// Punch's settings (PunchProcessor.kt), taken by the next audio buffer.
   static Future<void> punchSet(Map<String, Object?> params) =>
-      _invoke<Object?>('punchSet', params);
+      !kIsWeb && Platform.isIOS
+      ? _appleEffects.invokeMethod<void>('punchSet', params)
+      : _invoke<Object?>('punchSet', params);
 
   /// Punch's live state: each band's gain (dB), the limiter's reduction
-  /// (dB, ≤ 0), and whether audio is going through it. Null off Android.
+  /// (dB, ≤ 0), and whether audio is going through it. Null on desktop.
   static Future<({List<double> bands, double limiterDb, bool active})?>
   punchMeter() async {
-    final r = await _invoke<Map<Object?, Object?>>('punchMeter');
+    final r = !kIsWeb && Platform.isIOS
+        ? await _appleEffects.invokeMapMethod<Object?, Object?>('punchMeter')
+        : await _invoke<Map<Object?, Object?>>('punchMeter');
     if (r == null) return null;
     return (
       bands: [

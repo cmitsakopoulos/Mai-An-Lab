@@ -14,12 +14,17 @@ Future<String?> showFolderBrowser(
   BuildContext context, {
   required String label,
   required bool Function(String) isPrivate,
+  String? documentsDir,
 }) => showFrostedSheet<String>(
   context: context,
   backgroundColor: Tokens.surface,
   isScrollControlled: true,
   useSafeArea: true,
-  builder: (_) => _FolderBrowser(label: label, isPrivate: isPrivate),
+  builder: (_) => _FolderBrowser(
+    label: label,
+    isPrivate: isPrivate,
+    documentsDir: documentsDir,
+  ),
 );
 
 /// `os.path.basename` (a trailing slash ignored, as the browsers show it).
@@ -44,7 +49,13 @@ const _bookmarks = [
 ];
 
 class _FolderBrowser extends StatefulWidget {
-  const _FolderBrowser({required this.label, required this.isPrivate});
+  const _FolderBrowser({
+    required this.label,
+    required this.isPrivate,
+    this.documentsDir,
+  });
+
+  final String? documentsDir;
 
   final String label;
   final bool Function(String) isPrivate;
@@ -62,10 +73,15 @@ class _FolderBrowserState extends State<_FolderBrowser> {
   void _go(String? dir) {
     var entries = <String>[];
     var denied = false;
+    if (dir != null && widget.documentsDir != null && widget.isPrivate(dir)) {
+      return;
+    }
     if (dir != null) {
       try {
         entries = [
-          for (final e in Directory(dir).listSync(followLinks: true))
+          for (final e in Directory(
+            dir,
+          ).listSync(followLinks: widget.documentsDir == null))
             if (e is Directory) _base(e.path),
         ].where((n) => !n.startsWith('.')).toList()..sort(pyStrCompare);
       } on FileSystemException {
@@ -83,7 +99,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
     final cur = _dir;
     if (cur == null) return;
     final parent = _parent(cur);
-    _go(parent == cur ? null : parent);
+    _go(cur == widget.documentsDir || parent == cur ? null : parent);
   }
 
   @override
@@ -93,7 +109,10 @@ class _FolderBrowserState extends State<_FolderBrowser> {
     final name = dir == null ? '' : (_base(dir).isEmpty ? dir : _base(dir));
     final rows = <Widget>[];
     if (dir == null) {
-      for (final (path, title) in _bookmarks) {
+      final bookmarks = widget.documentsDir == null
+          ? _bookmarks
+          : [(widget.documentsDir!, 'Mai An in Files')];
+      for (final (path, title) in bookmarks) {
         final exists = Directory(path).existsSync();
         rows.add(
           ListTile(
@@ -245,16 +264,27 @@ Future<String?> showBundleBrowser(
   BuildContext context, {
   required bool import,
   String? appStorage,
+  String? documentsDir,
 }) => showFrostedSheet<String>(
   context: context,
   backgroundColor: Tokens.surface,
   isScrollControlled: true,
   useSafeArea: true,
-  builder: (_) => _BundleBrowser(import: import, appStorage: appStorage),
+  builder: (_) => _BundleBrowser(
+    import: import,
+    appStorage: appStorage,
+    documentsDir: documentsDir,
+  ),
 );
 
 class _BundleBrowser extends StatefulWidget {
-  const _BundleBrowser({required this.import, this.appStorage});
+  const _BundleBrowser({
+    required this.import,
+    this.appStorage,
+    this.documentsDir,
+  });
+
+  final String? documentsDir;
 
   final bool import;
   final String? appStorage;
@@ -277,13 +307,16 @@ class _BundleBrowserState extends State<_BundleBrowser> {
   List<(String, int)> _zips = const [];
   bool _denied = false;
 
-  List<(String, String)> get _bookmarks => [
-    ('/storage/emulated/0/Download', 'Downloads'),
-    ('/storage/emulated/0', 'Internal Storage'),
-    ('/sdcard', 'SD Card'),
-    ('/storage/emulated/0/Music', 'Music'),
-    if (widget.appStorage case final a? when a.isNotEmpty) (a, 'App Storage'),
-  ];
+  List<(String, String)> get _bookmarks => widget.documentsDir != null
+      ? [(widget.documentsDir!, 'Mai An in Files')]
+      : [
+          ('/storage/emulated/0/Download', 'Downloads'),
+          ('/storage/emulated/0', 'Internal Storage'),
+          ('/sdcard', 'SD Card'),
+          ('/storage/emulated/0/Music', 'Music'),
+          if (widget.appStorage case final a? when a.isNotEmpty)
+            (a, 'App Storage'),
+        ];
 
   void _go(String? dir) {
     final dirs = <String>[];
@@ -291,8 +324,9 @@ class _BundleBrowserState extends State<_BundleBrowser> {
     var denied = false;
     if (dir != null) {
       try {
-        final entries = Directory(dir).listSync(followLinks: true)
-          ..sort((a, b) => pyStrCompare(_base(a.path), _base(b.path)));
+        final entries = Directory(dir).listSync(
+          followLinks: widget.documentsDir == null,
+        )..sort((a, b) => pyStrCompare(_base(a.path), _base(b.path)));
         for (final e in entries) {
           final name = _base(e.path);
           if (e is Directory && !name.startsWith('.')) dirs.add(name);
@@ -318,7 +352,7 @@ class _BundleBrowserState extends State<_BundleBrowser> {
     final cur = _dir;
     if (cur == null) return;
     final parent = _parent(cur);
-    _go(parent == cur ? null : parent);
+    _go(cur == widget.documentsDir || parent == cur ? null : parent);
   }
 
   String _join(String dir, String name) => dir == '/' ? '/$name' : '$dir/$name';

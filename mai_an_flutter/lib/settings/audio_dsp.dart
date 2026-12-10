@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -407,6 +408,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
         PunchSection(deps: d),
         SettingsSection(
           header: 'Equalizer',
+          info: Platform.isIOS ? 'Applies to local music files.' : null,
           headerTrailing: _eq && hasNonZero
               ? GestureDetector(
                   onTap: () => _onPreset('Flat'),

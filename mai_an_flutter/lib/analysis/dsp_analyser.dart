@@ -18,17 +18,17 @@ typedef DecodedPcm = ({String path, int sampleRate});
 abstract interface class PcmDecoder {
   Future<DecodedPcm> decode(String path);
 
-  /// The decoder for this platform: MediaCodec on Android, ffmpeg on a
+  /// The decoder for this platform: MediaCodec on Android, Core Audio on iOS, ffmpeg on a
   /// desktop that has it, else null (Flet: "native analyser unavailable").
   static Future<PcmDecoder?> platform() async {
     if (kIsWeb) return null;
-    if (Platform.isAndroid) return const NativePcmDecoder();
+    if (Platform.isAndroid || Platform.isIOS) return const NativePcmDecoder();
     final ffmpeg = await FfmpegPcmDecoder.find();
     return ffmpeg == null ? null : FfmpegPcmDecoder(ffmpeg);
   }
 }
 
-/// The Kotlin decoder (`flet_audio_service.decode_pcm`).
+/// The mobile platform decoder.
 class NativePcmDecoder implements PcmDecoder {
   const NativePcmDecoder();
 

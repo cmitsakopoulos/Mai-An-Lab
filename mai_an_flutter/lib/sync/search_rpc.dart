@@ -260,6 +260,9 @@ class RemoteSearchService {
         mutates: false,
         handler: (p, ctx) => subscribeDownloads(p, ctx),
       ),
+    ]);
+    if (soulseek == null) return;
+    rpc.registerAll([
       RpcMethod(
         name: 'soulseek.state',
         version: 1,

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -404,6 +405,14 @@ class _Hub extends StatelessWidget {
     };
   }
 
+  static const _hiddenIosRows = {
+    'account.soulseek',
+    'account.soulseek_sharing',
+    'permissions.access',
+    'companion.reachable',
+    'companion.updates',
+  };
+
   bool _has(SettingsPage p) =>
       (hasSync || p != SettingsPage.companion) &&
       (hasWorkbench || p != SettingsPage.metadata) &&
@@ -488,7 +497,9 @@ class _Hub extends StatelessWidget {
       ];
       final rows = [
         for (final r in searchSettingRows(query))
-          if (_has(r.page)) r,
+          if (_has(r.page) &&
+              (!Platform.isIOS || !_hiddenIosRows.contains(r.id)))
+            r,
       ];
       if (matches.isNotEmpty) {
         children.add(

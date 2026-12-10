@@ -472,84 +472,85 @@ class _AuthGroupState extends State<AuthGroup> {
             ],
           ),
         ),
-        SettingsAnchor(
-          id: 'account.soulseek',
-          child: SettingsSection(
-            header: 'Soulseek',
-            footer:
-                'Soulseek sends your password unencrypted: use one you use '
-                'nowhere else.',
-            info:
-                'Mai-An only connects to Soulseek through a VPN, and only '
-                'while it can show you that it is connected. If the VPN '
-                'drops, it disconnects at once. Leaving Mai-An disconnects '
-                'as soon as the files that are moving finish.\n\n'
-                'Soulseek sends your password unencrypted, so use one you use '
-                'nowhere else.',
-            children: [
-              SettingsTile.toggle(
-                title: 'Soulseek in Search',
-                subtitle: 'Adds Soulseek to the source switch.',
-                value: _slskEnabled,
-                onChanged: (v) => _setSoulseek('enabled', v),
-              ),
-              SettingsCustomTile(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    ModernTextField(
-                      fieldKey: const ValueKey('soulseek_user'),
-                      label: 'Soulseek username',
-                      controller: _slskUser,
-                      hint: 'Your own account name',
-                      info:
-                          'Use the account you already have. Soulseek bans '
-                          'made-up or random names.',
-                    ),
-                    const SizedBox(height: 14),
-                    ModernTextField(
-                      fieldKey: const ValueKey('soulseek_pass'),
-                      label: 'Password',
-                      controller: _slskPass,
-                      hint: 'Soulseek password',
-                      obscureToggle: true,
-                    ),
-                    const SizedBox(height: 14),
-                    ModernTextField(
-                      fieldKey: const ValueKey('soulseek_port'),
-                      label: 'Forwarded port',
-                      controller: _slskPort,
-                      hint: 'e.g. 51234',
-                      info:
-                          'The port your VPN forwards to this phone. Other '
-                          'users connect to you on it.',
-                    ),
-                    const SizedBox(height: 14),
-                    ModernTextField(
-                      fieldKey: const ValueKey('soulseek_client_version'),
-                      label: 'Client version',
-                      controller: _slskVersion,
-                      hint: '$kSoulseekDefaultClientVersion',
-                      info:
-                          'The number Mai-An identifies itself with on '
-                          'Soulseek. It must not be another client\'s; '
-                          'change it only if someone reports a clash. '
-                          'Leave empty for the default.',
-                    ),
-                  ],
+        if (!Platform.isIOS)
+          SettingsAnchor(
+            id: 'account.soulseek',
+            child: SettingsSection(
+              header: 'Soulseek',
+              footer:
+                  'Soulseek sends your password unencrypted: use one you use '
+                  'nowhere else.',
+              info:
+                  'Mai-An only connects to Soulseek through a VPN, and only '
+                  'while it can show you that it is connected. If the VPN '
+                  'drops, it disconnects at once. Leaving Mai-An disconnects '
+                  'as soon as the files that are moving finish.\n\n'
+                  'Soulseek sends your password unencrypted, so use one you use '
+                  'nowhere else.',
+              children: [
+                SettingsTile.toggle(
+                  title: 'Soulseek in Search',
+                  subtitle: 'Adds Soulseek to the source switch.',
+                  value: _slskEnabled,
+                  onChanged: (v) => _setSoulseek('enabled', v),
                 ),
-              ),
-              SettingsTile.action(
-                leading: SettingsIcon(
-                  Icons.key_rounded,
-                  color: context.decor(const Color(0xFFFFD60A)),
+                SettingsCustomTile(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ModernTextField(
+                        fieldKey: const ValueKey('soulseek_user'),
+                        label: 'Soulseek username',
+                        controller: _slskUser,
+                        hint: 'Your own account name',
+                        info:
+                            'Use the account you already have. Soulseek bans '
+                            'made-up or random names.',
+                      ),
+                      const SizedBox(height: 14),
+                      ModernTextField(
+                        fieldKey: const ValueKey('soulseek_pass'),
+                        label: 'Password',
+                        controller: _slskPass,
+                        hint: 'Soulseek password',
+                        obscureToggle: true,
+                      ),
+                      const SizedBox(height: 14),
+                      ModernTextField(
+                        fieldKey: const ValueKey('soulseek_port'),
+                        label: 'Forwarded port',
+                        controller: _slskPort,
+                        hint: 'e.g. 51234',
+                        info:
+                            'The port your VPN forwards to this phone. Other '
+                            'users connect to you on it.',
+                      ),
+                      const SizedBox(height: 14),
+                      ModernTextField(
+                        fieldKey: const ValueKey('soulseek_client_version'),
+                        label: 'Client version',
+                        controller: _slskVersion,
+                        hint: '$kSoulseekDefaultClientVersion',
+                        info:
+                            'The number Mai-An identifies itself with on '
+                            'Soulseek. It must not be another client\'s; '
+                            'change it only if someone reports a clash. '
+                            'Leave empty for the default.',
+                      ),
+                    ],
+                  ),
                 ),
-                title: 'Save Soulseek',
-                onTap: _soulseekDirty ? _saveSoulseek : null,
-              ),
-            ],
+                SettingsTile.action(
+                  leading: SettingsIcon(
+                    Icons.key_rounded,
+                    color: context.decor(const Color(0xFFFFD60A)),
+                  ),
+                  title: 'Save Soulseek',
+                  onTap: _soulseekDirty ? _saveSoulseek : null,
+                ),
+              ],
+            ),
           ),
-        ),
         if (_slskEnabled && d.soulseekShares != null) _sharingSection(),
       ],
     );

@@ -17,6 +17,8 @@ dependencies:
 flutter:
   plugin:
     platforms:
+      ios:
+        pluginClass: MaianPcmPlugin
       android:
         package: com.flet.flet_audio_service
         pluginClass: FletAudioServicePlugin

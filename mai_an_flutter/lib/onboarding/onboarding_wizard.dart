@@ -75,6 +75,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
       context,
       label: 'Select Music Library Folder',
       isPrivate: widget.storage.isAppPrivate,
+      documentsDir: widget.storage.platform.documentsDir,
     );
     if (path != null && mounted) setState(() => _folder.text = path);
   }
@@ -493,10 +494,13 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
             ],
           ),
           const SizedBox(height: 6),
-          const Text(
-            'Indexed when you finish. You can change or add folders anytime '
-            'in Settings.',
-            style: TextStyle(color: Tokens.dim, fontSize: 10),
+          Text(
+            widget.storage.platform.documentsDir != null
+                ? 'In Files, copy songs to On My iPhone or iPad → Mai An → Music. '
+                      'Scan the library again after adding songs.'
+                : 'Indexed when you finish. You can change or add folders anytime '
+                      'in Settings.',
+            style: const TextStyle(color: Tokens.dim, fontSize: 10),
           ),
         ]),
         const SizedBox(height: 10),

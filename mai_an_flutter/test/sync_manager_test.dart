@@ -142,6 +142,7 @@ void main() {
     List<String>? sweepFinds,
     ValueListenable<int?>? cable,
     FakeMac? other,
+    int? usbPort = defaultCompanionPort,
   }) {
     final m = CompanionSyncManager(
       host,
@@ -160,6 +161,7 @@ void main() {
       deviceName: () async => 'Pixel',
       clock: _Clock(async),
       cablePort: cable,
+      usbPort: usbPort,
     );
     return host.manager = m;
   }
@@ -190,6 +192,18 @@ void main() {
         expect(host.prefs['companion_paired_name'], 'Test Mac');
         // Listening stopped once connected.
         expect(listenerLog, ['start', 'stop']);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('a phone without an Android USB tunnel ignores saved loopback', () {
+      fakeAsync((async) {
+        mac.host = '127.0.0.1';
+        pair();
+        final m = make(async, usbPort: null)..start();
+        async.flushMicrotasks();
+        expect(m.isConnected, isFalse);
         m.stop();
         async.flushTimers();
       });

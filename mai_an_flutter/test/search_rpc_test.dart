@@ -670,6 +670,7 @@ listen_port = 50300
       downloads: downloads,
       config: config,
     ).registerRpc(r);
+    expect(r.can.keys.where((name) => name.startsWith('soulseek.')), isEmpty);
     final sent = <Map<String, Object?>>[];
     r.handleCall({
       't': 'call',
