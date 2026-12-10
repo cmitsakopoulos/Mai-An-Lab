@@ -43,7 +43,7 @@ class SelfUpdate {
     this.quit,
     DateTime Function()? clock,
     bool? linux,
-    String? arch,
+    Abi? abi,
     Map<String, String>? environment,
     Future<void> Function(String script, List<String> args)? spawn,
     Future<void> Function(File archive, Directory to)? unzip,
@@ -51,7 +51,7 @@ class SelfUpdate {
   }) : github = github ?? GithubReleases(),
        _clock = clock ?? DateTime.now,
        linux = linux ?? Platform.isLinux,
-       arch = arch ?? _abiArch(),
+       arch = _abiArch(abi ?? Abi.current()),
        _env = environment ?? Platform.environment,
        spawn = spawn ?? _spawn,
        unzip = unzip ?? ((linux ?? Platform.isLinux) ? _untar : _ditto),
@@ -374,7 +374,7 @@ class SelfUpdate {
           ...args,
         ], mode: ProcessStartMode.detached);
 
-  static String? _abiArch() => switch (Abi.current()) {
+  static String? _abiArch(Abi abi) => switch (abi) {
     Abi.linuxX64 => 'x64',
     Abi.linuxArm64 => 'arm64',
     _ => null,

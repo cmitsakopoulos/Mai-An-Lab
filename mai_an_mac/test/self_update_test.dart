@@ -2,6 +2,7 @@
 // daily gate, download + checksum + unpack + version check, the swap
 // script's hand-off, and the cases where it must not install.
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -83,11 +84,11 @@ void main() {
     void Function()? quit,
     DateTime Function()? clock,
     bool linux = false,
-    String? arch = 'x64',
+    Abi abi = Abi.linuxX64,
     Map<String, String> env = const {},
   }) => SelfUpdate(
     linux: linux,
-    arch: arch,
+    abi: abi,
     environment: env,
     home: home,
     settings: settings,
@@ -230,12 +231,16 @@ void main() {
       expect(u.available, isTrue);
       final other = make(
         linux: true,
-        arch: 'arm64',
+        abi: Abi.linuxArm64,
         bundle: Directory(installed),
       );
       await other.check();
       expect(other.available, isFalse, reason: 'the release has x64 only');
-      final none = make(linux: true, arch: null, bundle: Directory(installed));
+      final none = make(
+        linux: true,
+        abi: Abi.linuxRiscv64,
+        bundle: Directory(installed),
+      );
       expect(none.whyNot, contains('processor'));
     });
 
