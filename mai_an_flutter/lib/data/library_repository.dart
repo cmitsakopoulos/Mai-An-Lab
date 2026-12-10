@@ -310,6 +310,13 @@ class LibraryRepository {
   Future<String> keepFileHashes(Map<String, String> hashes) =>
       _writeR((db) => keepFileHashesJob(db, hashes));
 
+  /// One of this phone's own files, as another device names it (5.0 D2.4).
+  Future<Map<String, Object?>?> ownFile({
+    String? sha,
+    String? loc,
+    String? path,
+  }) => _db.run((db) => ownFileJob(db, sha, loc, path));
+
   /// Who this phone is to the other device, and what it has seen.
   Future<Map<String, Object?>> syncHello(String name) =>
       _db.run((db) => syncHelloJob(db, name));

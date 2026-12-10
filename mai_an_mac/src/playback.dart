@@ -29,6 +29,7 @@ class MacPlayback {
     this.askPhone,
     this.phoneLive,
     this.phoneName,
+    this.takeBlob,
   });
 
   final MaiAnHome _home;
@@ -47,6 +48,44 @@ class MacPlayback {
 
   /// The phone's name, for "only on the Pixel".
   final String? Function()? phoneName;
+
+  /// Takes what the phone staged for an RPC answer (and forgets it).
+  final RpcBlob? Function(String handle)? takeBlob;
+
+  /// Any part of one of the phone's files (5.0 D2.4: its `file.range`),
+  /// named by hash [sha] or location id [loc] and [path]: at most
+  /// [maxRangeBytes] from [start]. Throws [StateError] with the phone's
+  /// reason when it can't.
+  Future<({List<int> bytes, int total, String? sha})> phoneRange({
+    String? sha,
+    String? loc,
+    String? path,
+    required int start,
+    required int length,
+  }) async {
+    final ask = askPhone, take = takeBlob;
+    if (ask == null || take == null) {
+      throw StateError('The phone isn\'t connected');
+    }
+    final r = await ask('file.range', {
+      'sha': ?sha,
+      'loc': ?loc,
+      'path': ?path,
+      'start': start,
+      'length': length,
+    }, const Duration(seconds: 30));
+    final d = r.data;
+    if (!r.ok || d is! Map) {
+      throw StateError(r.error ?? 'The phone couldn\'t send it');
+    }
+    final blob = take('${d['handle']}');
+    if (blob == null) throw StateError('The phone\'s answer went missing');
+    return (
+      bytes: blob.bytes,
+      total: (d['total'] as num).toInt(),
+      sha: d['sha'] as String?,
+    );
+  }
 
   Catalogue get _cat => _home.catalogue;
 
@@ -454,26 +493,17 @@ class MacPlayback {
       ..set(HttpHeaders.acceptRangesHeader, 'bytes')
       ..set(HttpHeaders.cacheControlHeader, 'no-store');
     var start = 0, end = len - 1;
-    final range = req.headers.value(HttpHeaders.rangeHeader);
-    final m = range == null
-        ? null
-        : RegExp(r'^bytes=(\d*)-(\d*)$').firstMatch(range.trim());
-    if (m != null) {
-      final a = m[1]!, b = m[2]!;
-      if (a.isEmpty && b.isNotEmpty) {
-        start = len - int.parse(b);
-        if (start < 0) start = 0;
-      } else if (a.isNotEmpty) {
-        start = int.parse(a);
-        if (b.isNotEmpty) end = int.parse(b);
-      }
-      if (end >= len) end = len - 1;
-      if (start > end || start >= len) {
-        res
-          ..statusCode = HttpStatus.requestedRangeNotSatisfiable
-          ..headers.set(HttpHeaders.contentRangeHeader, 'bytes */$len');
-        return res.close();
-      }
+    final range = parseByteRange(
+      req.headers.value(HttpHeaders.rangeHeader),
+      len,
+    );
+    if (range == unsatisfiable) {
+      res
+        ..statusCode = HttpStatus.requestedRangeNotSatisfiable
+        ..headers.set(HttpHeaders.contentRangeHeader, 'bytes */$len');
+      return res.close();
+    } else if (range != null) {
+      (start, end) = (range.start, range.end);
       res
         ..statusCode = HttpStatus.partialContent
         ..headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/$len');

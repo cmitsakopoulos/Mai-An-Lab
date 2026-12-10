@@ -2,6 +2,7 @@ import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
         SongCopy,
+        ownFile,
         EngineStore,
         Catalogue,
         deviceRecord,
@@ -717,6 +718,11 @@ class CompanionServer {
     phoneLive: () =>
         live.up && live.peers.any((p) => p.can.containsKey('play.send')),
     phoneName: () => _activeDevice(),
+    takeBlob: (h) {
+      final b = blobs.get(h);
+      if (b != null) blobs.remove(h);
+      return b;
+    },
   );
 
   /// Tracks the phone is downloading from us right now, by transfer id:
@@ -1262,6 +1268,39 @@ class CompanionServer {
     await r.close();
   }
 
+  /// Any part of one of this computer's files (5.0 D2.4), for a device that
+  /// streams it: named by its hash (`sha=`) or by its location's id and
+  /// its path there (`loc=&path=`, the name every device knows it by),
+  /// with `Range` honoured, bytes as on disk; any paired key. Only files
+  /// of this computer's own locations, inside their folder, are sent.
+  Future<void> _fileRange(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final q = req.uri.queryParameters;
+    final c = home.catalogueOpen
+        ? ownFile(
+            home.catalogue,
+            here: home.sync.deviceUid,
+            sha: q['sha'],
+            loc: q['loc'],
+            path: q['path'],
+          )
+        : null;
+    final path = c?.root == null ? null : safePathAt(c!.root!, c.path);
+    final f = path == null ? null : File(path);
+    if (f == null || !f.existsSync()) {
+      return _json(req, {'error': 'No such file here'}, 404);
+    }
+    final size = f.lengthSync();
+    req.response.headers.set(
+      'x-file-name',
+      Uri.encodeComponent(_baseName(path!)),
+    );
+    if (c!.sha != null && c.size == size) {
+      req.response.headers.set('x-sha256', c.sha!);
+    }
+    await MacPlayback.serve(req, f);
+  }
+
   /// The household as this computer sees it, for a paired phone's Network
   /// screen (5.0 C2.3): itself, the other computers, and the phones.
   Future<void> _network(HttpRequest req) async {
@@ -1501,6 +1540,9 @@ class CompanionServer {
           return await _network(req);
         case 'GET /api/v1/song/file':
           return await _songFile(req);
+        case 'GET /api/v1/file':
+        case 'HEAD /api/v1/file':
+          return await _fileRange(req);
         case 'POST /api/v1/peer/add':
           return await _peerAdd(req);
         case 'POST /api/v1/role':

@@ -67,6 +67,7 @@ class SongCopy {
     required this.path,
     required this.location,
     required this.locationKind,
+    this.locationUid = '',
     this.root,
     this.codec,
     this.bitrate,
@@ -87,6 +88,7 @@ class SongCopy {
         path: r['path'] as String,
         location: '${r['location'] ?? ''}',
         locationKind: '${r['kind'] ?? ''}',
+        locationUid: '${r['loc_uid'] ?? ''}',
         root: r['root'] as String?,
         codec: r['codec'] as String?,
         bitrate: (r['bitrate'] as num?)?.toInt(),
@@ -106,6 +108,10 @@ class SongCopy {
   /// Its path in its location, the location's name and kind (`phone`,
   /// `folder`, `drive`), and the location's root on its own device.
   final String path, location, locationKind;
+
+  /// Its location's catalogue id: with [path], the file's name on every
+  /// device (how another device asks for it, D2.4).
+  final String locationUid;
   final String? root;
   final String? codec;
   final int? bitrate, sampleRate, bitDepth, size;
@@ -133,6 +139,8 @@ class SongCopy {
     'device': device,
     'device_name': deviceName,
     'location': location,
+    'loc': locationUid,
+    'path': path,
     'format': format,
     'label': label,
     'lossless': lossless,
@@ -151,7 +159,7 @@ List<SongCopy> copiesOf(Catalogue cat, int songId, {required String here}) {
   final out = [
     for (final r in cat.db.select(
       'SELECT f.*, COALESCE(l.device, l.uid) AS dev, l.name AS location, '
-      'l.kind, l.root, d.name AS device_name '
+      'l.kind, l.root, l.uid AS loc_uid, d.name AS device_name '
       'FROM files f JOIN locations l ON l.id = f.location_id '
       'LEFT JOIN devices d ON d.uid = COALESCE(l.device, l.uid) '
       'WHERE f.song_id = ? ORDER BY f.id',
@@ -270,3 +278,62 @@ int _chain(List<int> cmps) => cmps.firstWhere((c) => c != 0, orElse: () => 0);
 /// a source, never a target (pass this as [pickCopy]'s `plays`).
 bool devicePlays(Catalogue cat, String uid) =>
     deviceRecord(cat, uid)?.role != DeviceRole.server;
+
+/// One of [here]'s own files, named the way another device asks for it
+/// (5.0 D2.4): by its hash [sha], or by its location's id [loc] and its
+/// [path] there. Null when this device holds no such file. Only files of
+/// this device's own locations are ever answered.
+SongCopy? ownFile(
+  Catalogue cat, {
+  required String here,
+  String? sha,
+  String? loc,
+  String? path,
+}) {
+  final bySha = sha != null && sha.isNotEmpty;
+  if (!bySha && (loc == null || loc.isEmpty || path == null)) return null;
+  final rows = cat.db.select(
+    'SELECT f.*, COALESCE(l.device, l.uid) AS dev, l.name AS location, '
+    'l.kind, l.root, l.uid AS loc_uid, d.name AS device_name '
+    'FROM files f JOIN locations l ON l.id = f.location_id '
+    'LEFT JOIN devices d ON d.uid = COALESCE(l.device, l.uid) '
+    'WHERE COALESCE(l.device, l.uid) = ? AND '
+    '${bySha ? 'f.sha256 = ?' : 'l.uid = ? AND f.path = ?'} '
+    'ORDER BY f.id',
+    [
+      here,
+      if (bySha) sha else ...[loc, path],
+    ],
+  );
+  return rows.isEmpty ? null : SongCopy.fromRow(rows.first, here: here);
+}
+
+/// The most one ranged request carries between devices (5.0 D2.4): a
+/// player asks again for the rest.
+const maxRangeBytes = 4 << 20;
+
+/// A `Range: bytes=…` header against a file of [size] bytes: null for the
+/// whole file (no header, or one this doesn't read), `(start, end)`
+/// inclusive, or [unsatisfiable].
+({int start, int end})? parseByteRange(String? header, int size) {
+  final m = header == null
+      ? null
+      : RegExp(r'^bytes=(\d*)-(\d*)$').firstMatch(header.trim());
+  if (m == null) return null;
+  final a = m[1]!, b = m[2]!;
+  if (a.isEmpty && b.isEmpty) return null;
+  var start = 0, end = size - 1;
+  if (a.isEmpty) {
+    start = size - int.parse(b);
+    if (start < 0) start = 0;
+  } else {
+    start = int.parse(a);
+    if (b.isNotEmpty) end = int.parse(b);
+  }
+  if (end >= size) end = size - 1;
+  if (start > end || start >= size) return unsatisfiable;
+  return (start: start, end: end);
+}
+
+/// What [parseByteRange] says for a range outside the file.
+const unsatisfiable = (start: -1, end: -1);

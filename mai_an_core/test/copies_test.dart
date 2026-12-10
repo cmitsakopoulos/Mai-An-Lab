@@ -190,4 +190,44 @@ void main() {
       reason: 'same bytes as the server\'s: the one here costs nothing',
     );
   });
+
+  test('a device answers only for its own files (5.0 D2.4)', () {
+    final (song, copies) = household();
+    final mine = ownFile(a.cat, here: a.uid, sha: 'same')!;
+    expect((mine.path, mine.here), ('/a/1.flac', true));
+    // c holds the same bytes, but a answers for its own file only.
+    expect(ownFile(c.cat, here: c.uid, sha: 'same')!.path, '/c/1.flac');
+    expect(ownFile(a.cat, here: a.uid, sha: 'big'), isNull);
+    final theirs = copies.firstWhere((x) => x.device == b.uid);
+    expect(theirs.locationUid, 'loc-b');
+    expect(
+      ownFile(
+        b.cat,
+        here: b.uid,
+        loc: theirs.locationUid,
+        path: theirs.path,
+      )!.sha,
+      'big',
+    );
+    expect(
+      ownFile(a.cat, here: a.uid, loc: 'loc-b', path: '/b/1.flac'),
+      isNull,
+      reason: 'b\'s file, named on a',
+    );
+    expect(ownFile(a.cat, here: a.uid), isNull);
+    expect(song, isPositive);
+  });
+
+  test('byte ranges', () {
+    expect(parseByteRange(null, 100), isNull);
+    expect(parseByteRange('bytes=-', 100), isNull);
+    expect(parseByteRange('items=0-1', 100), isNull);
+    expect(parseByteRange('bytes=0-9', 100), (start: 0, end: 9));
+    expect(parseByteRange('bytes=90-', 100), (start: 90, end: 99));
+    expect(parseByteRange('bytes=-10', 100), (start: 90, end: 99));
+    expect(parseByteRange('bytes=-500', 100), (start: 0, end: 99));
+    expect(parseByteRange('bytes=50-500', 100), (start: 50, end: 99));
+    expect(parseByteRange('bytes=100-', 100), unsatisfiable);
+    expect(parseByteRange('bytes=9-3', 100), unsatisfiable);
+  });
 }

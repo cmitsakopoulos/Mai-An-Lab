@@ -319,6 +319,52 @@ void main() {
     expect(anon.statusCode, 401);
     await anon.drain<void>();
 
+    // Any part of it, by its hash or by location and path (5.0 D2.4).
+    final sha = cat.db.select('SELECT sha256 FROM files').single['sha256'];
+    final part = await mac.peers.fetchRange(p, sha: '$sha', start: 4, end: 8);
+    expect(String.fromCharCodes(part.bytes), 'bytes');
+    expect((part.total, part.sha), (18, sha));
+    final tail = await mac.peers.fetchRange(
+      p,
+      loc: 'box-music',
+      path: 'Joga.flac',
+      start: 13,
+      end: 99,
+    );
+    expect(utf8.decode(tail.bytes), 'Jóga');
+    await expectLater(
+      mac.peers.fetchRange(p, sha: '$sha', start: 99, end: 120),
+      throwsA(isA<PeerError>()),
+    );
+    // Only its own locations' files, inside their folder.
+    for (final q in [
+      {'loc': 'box-music', 'path': '../peers.json'},
+      {'loc': 'nope', 'path': 'Joga.flac'},
+      {'sha': 'ab' * 32},
+    ]) {
+      await expectLater(
+        mac.peers.fetchRange(
+          p,
+          sha: q['sha'],
+          loc: q['loc'],
+          path: q['path'],
+          start: 0,
+          end: 1,
+        ),
+        throwsA(
+          isA<PeerError>().having((e) => e.message, 'm', contains('no such')),
+        ),
+      );
+    }
+    final anonRange = await HttpClient()
+        .getUrl(Uri.parse('http://127.0.0.1:${box.port}/api/v1/file?sha=$sha'))
+        .then((r) {
+          r.headers.set('x-link-protocol', '$linkProtocol');
+          return r.close();
+        });
+    expect(anonRange.statusCode, 401);
+    await anonRange.drain<void>();
+
     final f = await mac.peers.fetchSong(p, uid, '${tmp.path}/got');
     expect(f.readAsStringSync(), 'the bytes of Jóga');
     expect(f.path, endsWith('/Joga.flac'));

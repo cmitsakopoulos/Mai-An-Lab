@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:mai_an_core/catalogue.dart';
@@ -432,6 +433,72 @@ class Peers {
   }
 
   // ── files (5.0 D.2) ──
+
+  /// Bytes [start]..[end] (inclusive) of one of [p]'s files (5.0 D2.4),
+  /// named by its hash [sha] or by location id [loc] and [path]. Returns
+  /// the bytes, the file's whole size and its hash when [p] says it.
+  /// Throws [PeerError] when it has no such file or can't be reached.
+  Future<({List<int> bytes, int total, String? sha})> fetchRange(
+    Peer p, {
+    String? sha,
+    String? loc,
+    String? path,
+    required int start,
+    required int end,
+  }) async {
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    try {
+      final req = await c
+          .getUrl(
+            Uri(
+              scheme: 'http',
+              host: p.host,
+              port: p.port,
+              path: '/api/v1/file',
+              queryParameters: {'sha': ?sha, 'loc': ?loc, 'path': ?path},
+            ),
+          )
+          .timeout(const Duration(seconds: 8));
+      req.headers
+        ..set('x-link-protocol', '$linkProtocol')
+        ..set('x-device-name', Uri.encodeComponent(myName()))
+        ..set('x-device-kind', 'computer')
+        ..set('authorization', 'Bearer ${p.key}')
+        ..set(HttpHeaders.rangeHeader, 'bytes=$start-$end');
+      final resp = await req.close().timeout(const Duration(seconds: 30));
+      final out = BytesBuilder(copy: false);
+      await for (final chunk in resp.timeout(const Duration(minutes: 1))) {
+        out.add(chunk);
+      }
+      if (resp.statusCode == 401) {
+        throw const PeerError('Not paired any more: pair again');
+      }
+      if (resp.statusCode == 404) {
+        throw PeerError('${p.name} has no such file now');
+      }
+      if (resp.statusCode == 416) {
+        throw PeerError('That part is past the end of the file');
+      }
+      if (resp.statusCode != 206 && resp.statusCode != 200) {
+        throw PeerError('${p.name} answered HTTP ${resp.statusCode}');
+      }
+      final cr = resp.headers.value(HttpHeaders.contentRangeHeader);
+      final total = cr == null
+          ? out.length
+          : int.tryParse(cr.substring(cr.lastIndexOf('/') + 1)) ?? -1;
+      return (
+        bytes: out.takeBytes(),
+        total: total,
+        sha: resp.headers.value('x-sha256'),
+      );
+    } on SocketException {
+      throw PeerError('${p.name} is not reachable at ${p.host}:${p.port}');
+    } on TimeoutException {
+      throw PeerError('No answer from ${p.name}');
+    } finally {
+      c.close(force: true);
+    }
+  }
 
   /// Fetches [p]'s best copy of song [songUid] into folder [dir], under the
   /// name it gives (made unique here), checking the bytes against the hash

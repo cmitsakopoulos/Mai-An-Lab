@@ -2,6 +2,7 @@ import 'dart:async';
 // Playing songs on this Mac (Library 4.0 step 2.9): the best copy here,
 // a FLAC copy for formats the browser can't decode, byte ranges.
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:mai_an_core/metadata_objects.dart';
 import 'package:mai_an_core/tagger.dart';
@@ -290,5 +291,58 @@ void main() {
     expect(s3, 416);
     http.close(force: true);
     await server.close(force: true);
+  });
+
+  test('a part of a phone file, through its answer (5.0 D2.4)', () async {
+    final blobs = RpcBlobStore();
+    final asked = <Map<String, Object?>>[];
+    var fail = false;
+    final pb = MacPlayback(
+      home,
+      askPhone: (m, p, t) async {
+        expect(m, 'file.range');
+        asked.add(p);
+        if (fail) {
+          return const RpcResult.err(
+            'not_found',
+            'The phone has no such file now',
+          );
+        }
+        final h = blobs.put(
+          Uint8List.fromList([1, 2, 3]),
+          contentType: 'application/octet-stream',
+        );
+        return RpcResult.ok({
+          'handle': h.handle,
+          'start': p['start'],
+          'length': 3,
+          'total': 40,
+          'sha': 'ab',
+        });
+      },
+      takeBlob: (h) {
+        final b = blobs.get(h);
+        if (b != null) blobs.remove(h);
+        return b;
+      },
+    );
+    final r = await pb.phoneRange(sha: 'ab', start: 5, length: 3);
+    expect(r.bytes, [1, 2, 3]);
+    expect((r.total, r.sha), (40, 'ab'));
+    expect(asked.single, {'sha': 'ab', 'start': 5, 'length': 3});
+    expect(blobs.count, 0, reason: 'taken, not kept');
+    fail = true;
+    await expectLater(
+      pb.phoneRange(loc: 'pixel', path: '/sdcard/x.flac', start: 0, length: 1),
+      throwsA(
+        isA<StateError>().having((e) => e.message, 'm', contains('no such')),
+      ),
+    );
+    expect(asked.last, {
+      'loc': 'pixel',
+      'path': '/sdcard/x.flac',
+      'start': 0,
+      'length': 1,
+    });
   });
 }

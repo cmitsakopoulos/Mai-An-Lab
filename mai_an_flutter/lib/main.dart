@@ -71,6 +71,7 @@ import 'sync/companion_library.dart';
 import 'sync/library_sync.dart';
 import 'sync/dsp_offload.dart';
 import 'sync/maintenance_rpc.dart';
+import 'sync/file_range_rpc.dart';
 import 'sync/play_rpc.dart';
 import 'sync/dsp_rpc.dart';
 import 'sync/catalogue_rpc.dart';
@@ -427,6 +428,17 @@ Future<void> main() async {
     cost: () async {
       await sync.refreshLinkCost();
       return (sync.linkCost, sync.heavy(automatic: false));
+    },
+  ).registerRpc(sync.rpc);
+  // Any part of the phone's files, for a device that streams them (5.0
+  // D2.4).
+  FileRangeService(
+    find: ({sha, loc, path}) async =>
+        library.repository?.ownFile(sha: sha, loc: loc, path: path),
+    upload: () {
+      final c = sync.client;
+      if (c == null || !sync.isConnected) return null;
+      return (bytes) async => '${(await c.uploadRpcBlob(bytes))['handle']}';
     },
   ).registerRpc(sync.rpc);
   RemoteSearchService(

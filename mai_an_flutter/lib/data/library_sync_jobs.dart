@@ -107,6 +107,26 @@ Map<String, Object?>? lastCopyJob(Database db, String path, String? sha) {
   ).toJson();
 }
 
+/// One of this phone's own files, as another device names it (5.0 D2.4):
+/// by hash [sha], or by location id [loc] and [path]. `{path, sha, size}`,
+/// or null when the phone holds no such file.
+Map<String, Object?>? ownFileJob(
+  Database db,
+  String? sha,
+  String? loc,
+  String? path,
+) {
+  final c = ownFile(
+    catalogueOf(db),
+    here: syncEngineOf(db).deviceUid,
+    sha: sha,
+    loc: loc,
+    path: path,
+  );
+  if (c == null || c.locationKind != 'phone') return null;
+  return {'path': c.path, 'sha': c.sha, 'size': c.size};
+}
+
 /// Hashes of this phone's files, by path, worked out for another device
 /// (5.0 D.4): each is kept on its file. Returns this phone's catalogue id.
 String keepFileHashesJob(Database db, Map<String, String> hashes) {
