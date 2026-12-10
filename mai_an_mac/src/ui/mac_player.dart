@@ -212,15 +212,16 @@ function record(ended) {
 }
 
 // ── The queue ──
-// ── Songs only the phone holds: it sends them, they play from the cache ──
+// ── Songs held elsewhere (the phone, another computer): this computer
+// streams them, part by part, through its cache (5.0 D2.6) ──
 const asking = new Map();
 
-/// Has the phone send [it] here; true once it can play. [quiet]: a
+/// Opens the stream of [it] here; true once it can play. [quiet]: a
 /// prefetch, which never asks about data cost.
-async function fetchFromPhone(it, quiet) {
+async function openStream(it, quiet) {
   if (it.url) return true;
   if (!asking.has(it.ref)) {
-    asking.set(it.ref, post('/api/play/phone', {path: it.ref, can: canPlay(), confirmed: MP.streamOk}).finally(() => asking.delete(it.ref)));
+    asking.set(it.ref, post('/api/play/prepare', {ref: it.ref, can: canPlay(), confirmed: MP.streamOk}).finally(() => asking.delete(it.ref)));
   }
   let r = await asking.get(it.ref);
   if (r.needsConfirm) {
@@ -228,16 +229,16 @@ async function fetchFromPhone(it, quiet) {
     const yes = await confirmPrompt({title: r.title, message: r.message, confirm: r.confirm || 'Stream', cancel: r.cancel || 'Not now'});
     if (!yes) return false;
     MP.streamOk = true;
-    r = await post('/api/play/phone', {path: it.ref, can: canPlay(), confirmed: true});
+    r = await post('/api/play/prepare', {ref: it.ref, can: canPlay(), confirmed: true});
   }
   if (r.url) { it.url = r.url; return true; }
-  if (!quiet) toast(r.error || 'The phone couldn\'t send it', {tone: 'bad'});
+  if (!quiet) toast(r.error || 'It couldn\'t be streamed', {tone: 'bad'});
   return false;
 }
 
 function prefetchNext() {
   const nx = MP.q[MP.i + 1];
-  if (nx && !nx.url && nx.stream) fetchFromPhone(nx, true);
+  if (nx && !nx.url && nx.stream) openStream(nx, true);
 }
 
 async function load(i, play = true, at = null) {
@@ -255,7 +256,7 @@ async function load(i, play = true, at = null) {
     audio.pause();
     MP.loading = true;
     changed();
-    const ok = await fetchFromPhone(it, false);
+    const ok = await openStream(it, false);
     if (MP.q[MP.i] !== it) return; // Moved on meanwhile.
     MP.loading = false;
     if (!ok) { changed(); return; }
@@ -403,7 +404,7 @@ export function macNow() {
     pos: audio ? audio.currentTime * 1000 : 0, age: 0, dur: d,
     playing: !!(audio && !audio.paused), loading: !!MP.loading, device: 'This computer',
     shuffle: MP.shuffle, repeat: MP.repeat, autoplay: false, mac: true,
-    from: it.from, format: it.format, location: it.location, lossless: it.lossless,
+    from: it.from, holder: it.device, format: it.format, location: it.location, lossless: it.lossless,
   };
 }
 

@@ -365,6 +365,28 @@ void main() {
     expect(anonRange.statusCode, 401);
     await anonRange.drain<void>();
 
+    // The page plays it from here, streamed from box (5.0 D2.6).
+    final it = mac.playback.resolve(['song:$id'], {'flac'}).single;
+    expect(
+      it,
+      allOf(containsPair('from', 'computer'), containsPair('stream', true)),
+    );
+    expect(it['device'], 'box');
+    final open = await mac.playback.prepare('song:$id', can: {'flac'});
+    expect(open['url'], '/api/play/stream?k=$sha');
+    final player = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    player.listen((r) => mac.playback.serveStream(r, '$sha'));
+    final heard = await HttpClient()
+        .get('127.0.0.1', player.port, '/')
+        .then((r) => r.close());
+    expect(heard.statusCode, 200);
+    expect(
+      utf8.decode(await heard.expand((c) => c).toList()),
+      'the bytes of Jóga',
+    );
+    await player.close(force: true);
+    expect((await mac.playback.streamCache.find('$sha'))!.done, isTrue);
+
     final f = await mac.peers.fetchSong(p, uid, '${tmp.path}/got');
     expect(f.readAsStringSync(), 'the bytes of Jóga');
     expect(f.path, endsWith('/Joga.flac'));

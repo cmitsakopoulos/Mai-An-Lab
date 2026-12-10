@@ -1,8 +1,21 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
+import 'copies.dart';
 import 'stream_cache.dart';
+
+/// The cache's name for a copy's file (5.0 D2.5): its hash, else its
+/// location and path.
+String streamKey(SongCopy c) {
+  final sha = c.sha;
+  if (sha != null && sha.isNotEmpty) return sha;
+  return 'f${sha1.convert(utf8.encode('${c.locationUid}\n${c.path}'))}';
+}
 
 /// A part of a file from the device holding it, with the file's size.
 typedef RangeFetch =
@@ -24,7 +37,8 @@ class StreamFailed implements Exception {
   String toString() => message;
 }
 
-/// One file streamed from other devices (5.0 D2.5): the parts the player
+/// One file streamed from other devices (5.0 D2.5, D2.6: the phone and
+/// the computer alike): the parts the player
 /// asks for come from the cache when they are there, else from the first
 /// source that answers, and go into the cache as they come. When a source
 /// fails the next one (a copy with the same hash) carries on from the same
@@ -143,4 +157,96 @@ class SongStream {
           : 'No device could send it${lastError == null ? '' : ' ($lastError)'}',
     );
   }
+}
+
+/// A device copies can come from, and how to ask it for a part of one.
+class StreamDevice {
+  const StreamDevice({
+    required this.uid,
+    required this.name,
+    required this.fetch,
+    this.connected = false,
+  });
+  final String uid;
+  final String name;
+
+  /// In touch now (the computer in use): the copy chosen comes from one of
+  /// these. The others are only tried when it stops answering.
+  final bool connected;
+  final Future<({Uint8List bytes, int total})> Function(
+    SongCopy copy,
+    int start,
+    int length,
+  )
+  fetch;
+}
+
+/// What plays for a streamed song: the device's own file when it has one
+/// now, else [copy] from [sources] (the device holding it first, then
+/// others with the very same file).
+class StreamPlan {
+  const StreamPlan({this.copy, this.localPath, this.sources = const []});
+  final SongCopy? copy;
+  final String? localPath;
+  final List<RangeSource> sources;
+
+  /// The cache's name for the file: its hash, else its location and path.
+  String get key => streamKey(copy!);
+}
+
+/// Chooses the copy a streamed song plays from (D2.3's rule): the device's
+/// own file when it is there ([exists]), else the best one a connected
+/// device holds, the smallest on mobile data ([metered]). [can]: the
+/// formats the player decodes (null: any). Throws [StreamFailed] with the
+/// reason when none can play.
+StreamPlan planStream(
+  List<SongCopy> copies, {
+  required List<StreamDevice> devices,
+  required bool metered,
+  bool Function(SongCopy)? exists,
+  Set<String>? can,
+}) {
+  final on = exists ?? (c) => File(c.path).existsSync();
+  final pick = pickCopy(
+    copies,
+    reachable: {
+      for (final d in devices)
+        if (d.connected) d.uid,
+    },
+    can: can,
+    present: on,
+    // The phone's own file first: it needs no network. Then the best on
+    // Wi-Fi, the smallest on mobile data.
+    rule: metered ? CopyRule.smallest : CopyRule.here,
+  );
+  final c = pick.copy;
+  if (c == null) {
+    throw StreamFailed(
+      copies.isEmpty ? 'No device has a file of this song' : pick.why!,
+    );
+  }
+  if (c.here) return StreamPlan(copy: c, localPath: c.path);
+  final byUid = {for (final d in devices) d.uid: d};
+  final same = [
+    c,
+    if (c.sha case final sha? when sha.isNotEmpty)
+      for (final o in copies)
+        if (o != c && !o.here && o.sha == sha && byUid.containsKey(o.device)) o,
+  ];
+  // The device chosen first, then the connected ones, then the rest.
+  final head = same.first;
+  final tail = same.skip(1).toList()
+    ..sort(
+      (a, b) =>
+          (byUid[b.device]!.connected ? 1 : 0) -
+          (byUid[a.device]!.connected ? 1 : 0),
+    );
+  return StreamPlan(
+    copy: c,
+    sources: [
+      for (final o in [head, ...tail])
+        if (byUid[o.device] case final d?)
+          RangeSource(d.uid, d.name, (s, n) => d.fetch(o, s, n)),
+    ],
+  );
 }

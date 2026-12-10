@@ -1,9 +1,9 @@
-import 'dart:async';
 // Playing songs on this Mac (Library 4.0 step 2.9): the best copy here,
 // a FLAC copy for formats the browser can't decode, byte ranges.
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:mai_an_core/catalogue.dart' show StreamDevice;
 import 'package:mai_an_core/metadata_objects.dart';
 import 'package:mai_an_core/tagger.dart';
 import 'package:test/test.dart';
@@ -42,6 +42,7 @@ void main() {
         {
           'p': '/sdcard/Isobel.m4a',
           't': 'Isobel',
+          'f': 'aac',
           'a': 'Björk',
           'd': 0,
           'u': 's2',
@@ -116,7 +117,6 @@ void main() {
     expect(r[0]['format'], 'flac');
     expect(r[0]['url'], '/api/play/file?id=${copies.first.fileId}');
     expect(r[0]['title'], 'Hyperballad');
-    expect(r[1]['from'], 'phone');
     expect(r[1]['url'], isNull);
     expect(r[1]['why'], contains('Pixel'));
     expect(r[2]['why'], isNotNull);
@@ -132,8 +132,11 @@ void main() {
     expect(none['why'], contains('ffmpeg'));
 
     // Dynamism analyses the file that plays: the best copy here.
-    expect(pb.sourceOf('/sdcard/Hyperballad.m4a')!.path, endsWith('.flac'));
-    expect(pb.sourceOf('/sdcard/Isobel.m4a'), isNull);
+    expect(
+      (await pb.sourceOf('/sdcard/Hyperballad.m4a'))!.path,
+      endsWith('.flac'),
+    );
+    expect(await pb.sourceOf('/sdcard/Isobel.m4a'), isNull);
 
     // Only this Mac's files are served.
     expect(await pb.fileFor(copies.first.fileId), isNotNull);
@@ -168,95 +171,202 @@ void main() {
     expect(again!.path, a.path);
   });
 
-  test('a song only the phone holds is sent here, once', () async {
-    final asked = <Map<String, Object?>>[];
-    var answer = 'send';
-    late MacPlayback pb;
-    pb = MacPlayback(
+  /// A fake phone holding [data] as its Isobel: `file.range` answers as
+  /// the phone does, and asks first on a costly link when [ask] says so.
+  MacPlayback phoneWith(
+    Uint8List data, {
+    required List<Map<String, Object?>> asked,
+    bool Function()? live,
+    bool Function()? ask,
+    List<StreamDevice> Function()? computers,
+  }) {
+    final blobs = RpcBlobStore();
+    return MacPlayback(
       home,
-      phoneLive: () => true,
+      phoneName: () => 'Pixel',
+      phoneLive: live ?? () => true,
+      computers: computers,
       askPhone: (m, p, t) async {
-        expect(m, 'play.send');
+        expect(m, 'file.range');
         asked.add(p);
-        switch (answer) {
-          case 'ask':
-            if (p['confirmed'] != true) {
-              return const RpcResult.ok({
-                'needsConfirm': true,
-                'title': 'Stream from the phone?',
-                'message': 'About 30 MB, on mobile data.',
-              });
-            }
-          case 'fail':
-            scheduleMicrotask(
-              () => pb.receive(
-                p['token']! as String,
-                const Stream.empty(),
-                error: 'disk on fire',
-              ),
-            );
-            return const RpcResult.ok({'started': true});
-          case 'refuse':
-            return const RpcResult.err('not_found', 'Not in the library');
+        final start = p['start']! as int, length = p['length']! as int;
+        if (start == 0 && p['confirmed'] != true && (ask?.call() ?? false)) {
+          return const RpcResult.ok({
+            'needsConfirm': true,
+            'title': 'Stream from the phone?',
+            'message': 'About 1 MB, on mobile data.',
+          });
         }
-        scheduleMicrotask(
-          () => pb.receive(
-            p['token']! as String,
-            Stream.fromIterable([
-              [1, 2, 3],
-              [4, 5],
-            ]),
-          ),
+        final end = start + length < data.length ? start + length : data.length;
+        final h = blobs.put(
+          Uint8List.sublistView(data, start, end),
+          contentType: 'application/octet-stream',
         );
-        return const RpcResult.ok({'started': true, 'bytes': 5});
+        return RpcResult.ok({
+          'handle': h.handle,
+          'start': start,
+          'length': end - start,
+          'total': data.length,
+        });
+      },
+      takeBlob: (h) {
+        final b = blobs.get(h);
+        if (b != null) blobs.remove(h);
+        return b;
       },
     );
+  }
+
+  Future<(int, String?, List<int>)> fetch(
+    HttpServer server,
+    String path, [
+    String? range,
+  ]) async {
+    final http = HttpClient();
+    try {
+      final req = await http.get('127.0.0.1', server.port, path);
+      if (range != null) req.headers.set('range', range);
+      final res = await req.close();
+      final body = <int>[];
+      await for (final c in res) {
+        body.addAll(c);
+      }
+      return (res.statusCode, res.headers.value('content-range'), body);
+    } finally {
+      http.close(force: true);
+    }
+  }
+
+  test('a song only the phone holds streams through here (5.0 D2.6)', () async {
+    final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
+    final asked = <Map<String, Object?>>[];
+    var costly = true;
+    final pb = phoneWith(data, asked: asked, ask: () => costly);
     final r = pb.resolve(['/sdcard/Isobel.m4a'], {'aac'}).single;
     expect(r['from'], 'phone');
     expect(r['stream'], isTrue);
     expect(r['url'], isNull);
+    expect(r['device'], 'Pixel');
 
-    final got = await pb.fromPhone('/sdcard/Isobel.m4a', can: {'aac'});
-    expect(got['url'], startsWith('/api/play/cached?k=phone-'));
-    final name = Uri.parse(got['url']! as String).queryParameters['k']!;
-    expect(pb.cached(name)!.readAsBytesSync(), [1, 2, 3, 4, 5]);
-    expect(pb.cached('../catalogue.db'), isNull);
-    expect(pb.cached('.hidden'), isNull);
-    // Now it's here: no second ask, and it resolves to the cache.
-    await pb.fromPhone('/sdcard/Isobel.m4a', can: {'aac'});
-    expect(asked, hasLength(1));
-    expect(
-      pb.resolve(['/sdcard/Isobel.m4a'], {'aac'}).single['url'],
-      got['url'],
-    );
-    // A token nobody waits on is turned away.
-    expect(await pb.receive('nope', Stream.value([1])), isFalse);
-
-    // A costly link asks first; the answer goes back with confirmed.
-    File('${pb.cacheDir.path}/$name').deleteSync();
-    answer = 'ask';
-    final q = await pb.fromPhone('/sdcard/Isobel.m4a');
+    // A costly link asks first; the answer comes back with confirmed.
+    final q = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
     expect(q['needsConfirm'], isTrue);
     expect(q['message'], contains('mobile data'));
-    answer = 'send';
-    final y = await pb.fromPhone('/sdcard/Isobel.m4a', confirmed: true);
-    expect(y['url'], isNotNull);
-    expect(asked.last['confirmed'], isTrue);
-
-    File('${pb.cacheDir.path}/$name').deleteSync();
-    answer = 'fail';
-    expect((await pb.fromPhone('/sdcard/Isobel.m4a'))['error'], 'disk on fire');
-    answer = 'refuse';
-    expect(
-      (await pb.fromPhone('/sdcard/Isobel.m4a'))['error'],
-      'Not in the library',
+    final y = await pb.prepare(
+      '/sdcard/Isobel.m4a',
+      can: {'aac'},
+      confirmed: true,
     );
-    // Without the phone it says so.
-    final away = MacPlayback(home, phoneName: () => 'Pixel');
+    expect(y['url'], startsWith('/api/play/stream?k='));
+    expect(asked.last['confirmed'], isTrue);
     expect(
-      away.resolve(['/sdcard/Hyperballad.m4a'], {'aac'}).single['why'],
+      asked.last['length'],
+      512 << 10,
+      reason: 'only the first part, not the whole file',
+    );
+    final k = Uri.parse(y['url']! as String).queryParameters['k']!;
+
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen(
+      (req) => pb.serveStream(req, req.uri.queryParameters['k'] ?? ''),
+    );
+    // A seek past what came: fetched from there.
+    final (s1, cr, part) = await fetch(server, '/?k=$k', 'bytes=600000-600009');
+    expect(s1, 206);
+    expect(cr, 'bytes 600000-600009/700000');
+    expect(part, data.sublist(600000, 600010));
+    expect(asked.last['start'], 600000);
+    final (s0, _, all) = await fetch(server, '/?k=$k');
+    expect(s0, 200);
+    expect(all, data);
+    expect(pb.streamed, greaterThan(0));
+    expect((await fetch(server, '/?k=nope')).$1, 404);
+
+    // Now whole in the cache: again plays without the phone, and
+    // Dynamism reads it.
+    final n = asked.length;
+    costly = false;
+    expect(
+      (await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'}))['url'],
+      y['url'],
+    );
+    expect(asked, hasLength(n));
+    expect((await pb.sourceOf('/sdcard/Isobel.m4a'))!.readAsBytesSync(), data);
+    expect(await pb.streamUsage(), 700000);
+    await server.close(force: true);
+
+    // Without the phone it says so.
+    final away = phoneWith(data, asked: [], live: () => false);
+    expect(
+      away.resolve(['/sdcard/Isobel.m4a'], {'aac'}).single['why'],
       contains('Pixel'),
     );
+  });
+
+  test('a copy on another computer streams; the phone carries on', () async {
+    // Studio, another computer, has a FLAC of Isobel with the very same
+    // bytes as the phone's file.
+    final data = Uint8List.fromList(List.generate(1200000, (i) => i % 241));
+    final cat = home.catalogue;
+    final song = cat.db
+        .select("SELECT song_id FROM files WHERE path = '/sdcard/Isobel.m4a'")
+        .first['song_id'];
+    final box = cat.ensureLocation(uid: 'box-loc', kind: 'folder', name: 'M');
+    cat.db.execute(
+      "UPDATE locations SET device = 'studio', root = '/m' WHERE id = ?",
+      [box],
+    );
+    cat.db.execute(
+      'INSERT INTO files (song_id, location_id, path, added, sha256, codec) '
+      "VALUES (?, ?, 'Isobel.flac', 0, 'cafe', 'flac')",
+      [song, box],
+    );
+    cat.db.execute(
+      "UPDATE files SET sha256 = 'cafe' WHERE path = '/sdcard/Isobel.m4a'",
+    );
+    final from = <String>[];
+    var studioUp = true;
+    final pb = phoneWith(
+      data,
+      asked: [],
+      computers: () => [
+        StreamDevice(
+          uid: 'studio',
+          name: 'Studio',
+          connected: true,
+          fetch: (c, start, length) async {
+            if (!studioUp) throw const SocketException('gone');
+            expect(
+              (c.sha, c.locationUid, c.path),
+              ('cafe', 'box-loc', 'Isobel.flac'),
+            );
+            from.add('studio $start');
+            final end = start + length < data.length
+                ? start + length
+                : data.length;
+            return (
+              bytes: Uint8List.sublistView(data, start, end),
+              total: data.length,
+            );
+          },
+        ),
+      ],
+    );
+    final r = pb.resolve(['/sdcard/Isobel.m4a'], {'flac'}).single;
+    expect(r['from'], 'computer');
+    expect(r['format'], 'flac');
+    final y = await pb.prepare('/sdcard/Isobel.m4a', can: {'flac'});
+    expect(y['from'], 'Studio');
+    final k = Uri.parse(y['url']! as String).queryParameters['k']!;
+    expect(k, 'cafe', reason: 'cached by its hash');
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) => pb.serveStream(req, k));
+    studioUp = false;
+    final (s, _, all) = await fetch(server, '/');
+    expect(s, 200);
+    expect(all, data, reason: 'the phone sent the rest from the same byte');
+    expect(from, ['studio 0']);
+    await server.close(force: true);
   });
 
   test('byte ranges are honoured', () async {
@@ -329,7 +439,12 @@ void main() {
     final r = await pb.phoneRange(sha: 'ab', start: 5, length: 3);
     expect(r.bytes, [1, 2, 3]);
     expect((r.total, r.sha), (40, 'ab'));
-    expect(asked.single, {'sha': 'ab', 'start': 5, 'length': 3});
+    expect(asked.single, {
+      'sha': 'ab',
+      'start': 5,
+      'length': 3,
+      'confirmed': true,
+    });
     expect(blobs.count, 0, reason: 'taken, not kept');
     fail = true;
     await expectLater(
@@ -343,6 +458,7 @@ void main() {
       'path': '/sdcard/x.flac',
       'start': 0,
       'length': 1,
+      'confirmed': true,
     });
   });
 }

@@ -115,7 +115,7 @@ function miniMenu() {
 }
 
 function fromSays(n) {
-  if (n.from === 'phone') return (n.loading ? 'Fetching from ' : 'Streamed from ') + ((app.live && app.live.name) || 'the phone');
+  if (n.from === 'phone' || n.from === 'computer') return (n.loading ? 'Fetching from ' : 'Streamed from ') + (n.holder || (n.from === 'phone' && app.live && app.live.name) || 'the phone');
   return 'From ' + (n.location || 'this computer') + (n.format ? ' · ' + String(n.format).toUpperCase() : '');
 }
 

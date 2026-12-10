@@ -6,7 +6,7 @@ import 'dart:io';
 
 import 'package:just_audio/just_audio.dart';
 
-import 'song_stream.dart';
+import 'package:mai_an_core/catalogue.dart' show SongStream, StreamPlan;
 import 'streamer.dart';
 
 /// The MIME type the player is told for a format ("flac").

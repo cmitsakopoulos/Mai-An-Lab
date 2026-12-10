@@ -39,7 +39,7 @@ import 'player/autoplay.dart';
 import 'player/punch.dart';
 import 'player/playback_backend.dart' show Processing;
 import 'stream/song_audio_source.dart';
-import 'stream/stream_cache.dart';
+import 'package:mai_an_core/catalogue.dart' show StreamCache;
 import 'stream/streamer.dart';
 import 'player/player_controller.dart';
 import 'player/queue_store.dart';
@@ -442,6 +442,10 @@ Future<void> main() async {
       final c = sync.client;
       if (c == null || !sync.isConnected) return null;
       return (bytes) async => '${(await c.uploadRpcBlob(bytes))['handle']}';
+    },
+    cost: () async {
+      await sync.refreshLinkCost();
+      return (sync.linkCost, sync.heavy(automatic: false));
     },
   ).registerRpc(sync.rpc);
   // Songs this phone hasn't got, played from the device that has them

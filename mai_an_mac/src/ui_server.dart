@@ -391,7 +391,7 @@ class UiServer {
           case '/api/play/sound':
             // What Dynamism reads for a song (2.9c): analysed here once,
             // as the phone does, and kept with the other features.
-            final src = server.playback.sourceOf(
+            final src = await server.playback.sourceOf(
               req.uri.queryParameters['ref'] ?? '',
             );
             final f = src == null ? null : await server.featuresFor(src.path);
@@ -411,6 +411,11 @@ class UiServer {
                           k: f[k],
                       },
               }),
+            );
+          case '/api/play/stream':
+            return server.playback.serveStream(
+              req,
+              req.uri.queryParameters['k'] ?? '',
             );
           case '/api/play/cached':
             final f = server.playback.cached(
@@ -1243,16 +1248,16 @@ class UiServer {
           return _bad(req, '${e.message}');
         }
         return _ok(req);
-      case '/api/play/phone':
+      case '/api/play/prepare':
         final b = await _body(req);
-        final path = b['path'];
+        final path = b['ref'];
         if (path is! String || path.isEmpty) return _bad(req, 'Which song?');
         return _send(
           req,
           200,
           'application/json',
           jsonEncode(
-            await server.playback.fromPhone(
+            await server.playback.prepare(
               path,
               can: {
                 for (final c in (b['can'] as List?) ?? const [])

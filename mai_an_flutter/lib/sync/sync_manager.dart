@@ -3,10 +3,10 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRecord, DeviceRole, KeepMode, SongCopy;
+    show DeviceRecord, DeviceRole, KeepMode, SongCopy, StreamDevice;
 
 import '../core/progress_notify.dart';
-import '../stream/streamer.dart' show SongStreamer, StreamDevice;
+import '../stream/streamer.dart' show SongStreamer;
 import 'app_update.dart';
 import 'update_check.dart';
 import 'companion_client.dart';

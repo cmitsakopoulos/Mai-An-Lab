@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart';
 
@@ -7,7 +8,6 @@ import 'ffmpeg.dart';
 import 'home.dart';
 import 'os/os.dart';
 import 'rpc.dart';
-import 'transfers.dart' show pathDigest;
 
 /// Play anywhere (Library 4.0 step 2.9): which file plays a song on this
 /// Mac, and serving it to the page's player.
@@ -15,9 +15,10 @@ import 'transfers.dart' show pathDigest;
 /// The page names songs by the phone path its rows carry (the Library
 /// lists the phone's tracks), or `song:<id>` for a song only the catalogue
 /// knows. The best copy on one of this Mac's folders or drives plays
-/// (lossless first, then the highest bitrate); a song only the phone holds
-/// is streamed from it (step 2.9b: [fromPhone] asks it for the file, which
-/// it sends to [receive], and it plays from the cache), else it can't play
+/// (lossless first, then the highest bitrate); a song only another device
+/// holds (the phone, another computer) is streamed from it (5.0 D2.6:
+/// [prepare] opens it, the page's player asks [serveStream] for the parts
+/// it needs, which come from the cache or the holder), else it can't play
 /// here, with the reason.
 ///
 /// Formats the browser can't decode (it says which it can) are converted
@@ -30,6 +31,7 @@ class MacPlayback {
     this.phoneLive,
     this.phoneName,
     this.takeBlob,
+    this.computers,
   });
 
   final MaiAnHome _home;
@@ -52,6 +54,9 @@ class MacPlayback {
   /// Takes what the phone staged for an RPC answer (and forgets it).
   final RpcBlob? Function(String handle)? takeBlob;
 
+  /// The other computers in the household, to stream from (5.0 D2.6).
+  final List<StreamDevice> Function()? computers;
+
   /// Any part of one of the phone's files (5.0 D2.4: its `file.range`),
   /// named by hash [sha] or location id [loc] and [path]: at most
   /// [maxRangeBytes] from [start]. Throws [StateError] with the phone's
@@ -62,6 +67,7 @@ class MacPlayback {
     String? path,
     required int start,
     required int length,
+    bool confirmed = true,
   }) async {
     final ask = askPhone, take = takeBlob;
     if (ask == null || take == null) {
@@ -73,11 +79,13 @@ class MacPlayback {
       'path': ?path,
       'start': start,
       'length': length,
+      'confirmed': confirmed,
     }, const Duration(seconds: 30));
     final d = r.data;
     if (!r.ok || d is! Map) {
       throw StateError(r.error ?? 'The phone couldn\'t send it');
     }
+    if (d['needsConfirm'] == true) throw NeedsConfirm(d.cast());
     final blob = take('${d['handle']}');
     if (blob == null) throw StateError('The phone\'s answer went missing');
     return (
@@ -183,18 +191,21 @@ class MacPlayback {
               'and converting it needs ffmpeg '
               '(${HostOs.current.installHint('ffmpeg')})',
         });
-      } else if (!ref.startsWith('song:')) {
-        item['from'] = 'phone';
-        item['format'] = _phoneFormat(ref);
-        final cached = _phoneCached(ref);
-        if (cached.existsSync()) {
-          item['url'] = '/api/play/cached?k=${cached.uri.pathSegments.last}';
-        } else if (askPhone != null && (phoneLive?.call() ?? false)) {
-          item['stream'] = true;
-        } else {
-          item['why'] =
-              'Only on ${phoneName?.call() ?? 'the phone'}, '
-              'which isn\'t connected';
+      } else if (sid != null) {
+        try {
+          final plan = _plan(all, can);
+          final c = plan.copy!;
+          item.addAll({
+            'from': c.locationKind == 'phone' ? 'phone' : 'computer',
+            'device': c.deviceName,
+            'format': c.format,
+            'lossless': c.lossless,
+            'label': c.label,
+            'dur': c.duration ?? item['dur'],
+            'stream': true,
+          });
+        } on StreamFailed catch (e) {
+          item['why'] = e.message;
         }
       } else {
         item['why'] = 'No copy of it is here now';
@@ -229,157 +240,254 @@ class MacPlayback {
     return event;
   }
 
-  // ── Streaming from the phone (2.9b) ──
+  // ── Streaming from other devices (5.0 D2.6) ──
 
-  File _phoneCached(String path) {
-    final dot = path.lastIndexOf('.');
-    final ext = dot < 0 ? 'bin' : path.substring(dot + 1).toLowerCase();
-    return File('${cacheDir.path}/phone-${pathDigest(path)}.$ext');
+  /// Parts of files held elsewhere, as they were streamed.
+  late final StreamCache streamCache = StreamCache(
+    Directory('${_home.root.path}/cache/stream'),
+  );
+
+  /// How much the stream cache keeps: the longest unplayed go first.
+  int streamLimit = 5 << 30;
+
+  /// The songs streamed lately, by cache key: their parts are fetched as
+  /// the page's player asks for them.
+  final _streams = <String, SongStream>{};
+  final _opening = <String, Future<SongStream>>{};
+
+  /// How many streams stay open: the one playing, the next, and a few
+  /// before.
+  static const openStreams = 4;
+
+  /// Bytes fetched from other devices since the start.
+  int streamed = 0;
+
+  /// The devices a copy can be streamed from now: the other computers,
+  /// and the phone while it is linked. [confirmed]: the phone may send
+  /// over a costly link; [asked] gets its question when it has one.
+  List<StreamDevice> _devices(
+    List<SongCopy> all, {
+    bool confirmed = false,
+    void Function(Map<String, Object?>)? asked,
+  }) {
+    final out = [...?computers?.call()];
+    if (askPhone != null && (phoneLive?.call() ?? false)) {
+      // The link says only the phone's name: each phone's copies are asked
+      // of the phone linked now (one phone a computer, as today).
+      final phones = {
+        for (final c in all)
+          if (c.locationKind == 'phone' && !c.here) c.device,
+      };
+      for (final uid in phones) {
+        out.add(
+          StreamDevice(
+            uid: uid,
+            name: phoneName?.call() ?? 'the phone',
+            connected: true,
+            fetch: (c, start, length) async {
+              try {
+                final r = await phoneRange(
+                  sha: c.sha,
+                  loc: c.locationUid,
+                  path: c.path,
+                  start: start,
+                  length: length,
+                  confirmed: confirmed,
+                );
+                return (bytes: _bytes(r.bytes), total: r.total);
+              } on NeedsConfirm catch (q) {
+                asked?.call(q.question);
+                rethrow;
+              }
+            },
+          ),
+        );
+      }
+    }
+    return out;
   }
 
-  final _incoming =
-      <String, ({String path, Completer<(File?, String?)> done})>{};
-  final _fetching = <String, Future<Map<String, Object?>>>{};
+  static Uint8List _bytes(List<int> b) =>
+      b is Uint8List ? b : Uint8List.fromList(b);
 
-  /// How long a song may take to arrive.
-  static const arrival = Duration(minutes: 10);
+  StreamPlan _plan(
+    List<SongCopy> all,
+    Set<String> can, {
+    bool confirmed = false,
+    void Function(Map<String, Object?>)? asked,
+  }) => planStream(
+    [
+      for (final c in all)
+        if (!c.here) c,
+    ],
+    devices: _devices(all, confirmed: confirmed, asked: asked),
+    metered: false,
+    exists: (_) => false,
+    can: ffmpeg == null ? can : null,
+  );
 
-  /// Has the phone send [path] here, and answers where it plays from
-  /// (`{url}`), what the phone asks first (`{needsConfirm, title, message,
-  /// confirm, cancel}`: a costly link), or `{error}`. [can] as in
-  /// [resolve]: a format the browser can't decode is converted.
-  Future<Map<String, Object?>> fromPhone(
-    String path, {
+  /// Opens the stream of [ref] (the copy [resolve] chose) and answers
+  /// where the page's player gets it (`{url}`), what the phone asks first
+  /// (`{needsConfirm, title, message, confirm, cancel}`: a costly link), or
+  /// `{error}`. A format the browser can't decode ([can]) is fetched whole
+  /// and converted.
+  Future<Map<String, Object?>> prepare(
+    String ref, {
     Set<String> can = const {},
     bool confirmed = false,
   }) async {
-    var f = _phoneCached(path);
-    if (!f.existsSync()) {
-      final fut = _fetching[path] ??= _fetch(path, confirmed);
-      final r = await fut;
-      if (identical(_fetching[path], fut)) _fetching.remove(path);
-      if (r['error'] != null || r['needsConfirm'] == true) return r;
-      f = _phoneCached(path);
-      if (!f.existsSync()) return {'error': 'The song didn\'t arrive'};
+    final sid = songOf(ref);
+    if (sid == null) return {'error': 'No such song'};
+    final all = copiesOf(_cat, sid, here: _me);
+    Map<String, Object?>? question;
+    final StreamPlan plan;
+    try {
+      plan = _plan(all, can, confirmed: confirmed, asked: (q) => question = q);
+    } on StreamFailed catch (e) {
+      return {'error': e.message};
     }
-    f.setLastModifiedSync(DateTime.now());
-    final fmt = _phoneFormat(path);
+    final c = plan.copy!, key = plan.key;
+    final SongStream st;
+    try {
+      st = await (_opening[key] ??= _open(key, c, plan.sources));
+    } catch (e) {
+      return question ?? {'error': '$e'};
+    }
+    final fmt = c.format;
     if (can.isNotEmpty && !can.contains(fmt)) {
-      final c = await convert(f.path, 'phone-${pathDigest(path)}-flac');
-      if (c == null) {
+      try {
+        await st.fill();
+      } catch (e) {
+        return {'error': '$e'};
+      }
+      final f = await convert(st.entry!.data.path, 'stream-$key');
+      if (f == null) {
         return {'error': 'This browser can\'t play ${fmt.toUpperCase()}'};
       }
-      f = c;
+      return {'url': '/api/play/cached?k=${f.uri.pathSegments.last}'};
     }
-    return {'url': '/api/play/cached?k=${f.uri.pathSegments.last}'};
+    return {'url': '/api/play/stream?k=$key', 'from': st.from?.name};
   }
 
-  /// The phone file's format, from what the link said of it.
-  String _phoneFormat(String path) {
-    final r = _cat.db.select(
-      'SELECT f.codec, f.bit_depth FROM files f '
-      'JOIN locations l ON l.id = f.location_id '
-      "WHERE l.kind = 'phone' AND f.path = ? LIMIT 1",
-      [path],
-    );
-    final ext = path.substring(path.lastIndexOf('.') + 1);
-    return audioFormatOf({
-      if (r.isNotEmpty) ...r.first,
-      if (r.isEmpty || r.first['codec'] == null) 'codec': ext,
-    });
-  }
-
-  Future<Map<String, Object?>> _fetch(String path, bool confirmed) async {
-    final ask = askPhone;
-    if (ask == null) return {'error': 'The phone isn\'t connected'};
-    final token = RpcBlobStore.generateHandle(32);
-    final done = Completer<(File?, String?)>();
-    _incoming[token] = (path: path, done: done);
+  Future<SongStream> _open(
+    String key,
+    SongCopy c,
+    List<RangeSource> sources,
+  ) async {
     try {
-      final r = await ask('play.send', {
-        'path': path,
-        'token': token,
-        'confirmed': confirmed,
-      }, const Duration(seconds: 20));
-      if (!r.ok) return {'error': r.error ?? 'The phone couldn\'t send it'};
-      final d = r.data is Map
-          ? (r.data! as Map).cast<String, Object?>()
-          : <String, Object?>{};
-      if (d['needsConfirm'] == true) return d;
-      final (file, error) = await done.future.timeout(
-        arrival,
-        onTimeout: () => (null, 'The phone stopped sending it'),
-      );
-      if (file == null) return {'error': error ?? 'It didn\'t arrive'};
-      return {'ok': true};
-    } finally {
-      _incoming.remove(token);
-    }
-  }
-
-  /// The phone's upload for [token]: [body] is the file, unless [error]
-  /// says why it can't come. False for a token nobody waits on.
-  Future<bool> receive(
-    String token,
-    Stream<List<int>> body, {
-    String? error,
-  }) async {
-    final w = _incoming[token];
-    if (w == null) {
-      await body.drain<void>().catchError((_) {});
-      return false;
-    }
-    if (error != null) {
-      await body.drain<void>().catchError((_) {});
-      if (!w.done.isCompleted) w.done.complete((null, error));
-      return true;
-    }
-    cacheDir.createSync(recursive: true);
-    final out = _phoneCached(w.path);
-    final tmp = File('${cacheDir.path}/.${out.uri.pathSegments.last}.$token');
-    try {
-      final sink = tmp.openWrite();
-      try {
-        await sink.addStream(body);
-      } finally {
-        await sink.close();
+      final known = _streams.remove(key);
+      final st =
+          known ??
+          await SongStream.open(
+            streamCache,
+            key,
+            sources: sources,
+            sha: c.sha,
+            ext: _ext(c.path),
+          );
+      _streams[key] = st;
+      streamCache.busy.add(key);
+      while (_streams.length > openStreams) {
+        streamCache.busy.remove(_streams.keys.first);
+        _streams.remove(_streams.keys.first);
       }
-      tmp.renameSync(out.path);
-      _trim();
-      if (!w.done.isCompleted) w.done.complete((out, null));
-      return true;
-    } catch (e) {
-      if (tmp.existsSync()) tmp.deleteSync();
-      if (!w.done.isCompleted) w.done.complete((null, 'It broke off: $e'));
-      rethrow;
+      unawaited(streamCache.trim(streamLimit).catchError((_) => 0));
+      return st;
+    } finally {
+      _opening.remove(key);
     }
   }
 
-  /// A file in the cache, by the name [fromPhone] gave.
+  static String _ext(String path) {
+    final dot = path.lastIndexOf('.');
+    return dot < 0 ? '' : path.substring(dot + 1).toLowerCase();
+  }
+
+  /// Answers the page player's request for stream [key]: the parts it
+  /// asks for (`Range`), from the cache or the device holding the file.
+  Future<void> serveStream(HttpRequest req, String key) async {
+    final st = _streams[key];
+    if (st == null) {
+      // Opened before a restart: a whole file is still there.
+      final e = await streamCache.find(key);
+      if (e == null || !e.done) {
+        req.response.statusCode = HttpStatus.notFound;
+        return req.response.close();
+      }
+      return serve(req, e.data, type: typeOf('x.${e.ext}'));
+    }
+    final res = req.response;
+    final len = st.total;
+    res.headers
+      ..set(HttpHeaders.contentTypeHeader, typeOf('x.${st.entry!.ext}'))
+      ..set(HttpHeaders.acceptRangesHeader, 'bytes')
+      ..set(HttpHeaders.cacheControlHeader, 'no-store');
+    var start = 0, end = len - 1;
+    final range = parseByteRange(
+      req.headers.value(HttpHeaders.rangeHeader),
+      len,
+    );
+    if (range == unsatisfiable) {
+      res
+        ..statusCode = HttpStatus.requestedRangeNotSatisfiable
+        ..headers.set(HttpHeaders.contentRangeHeader, 'bytes */$len');
+      return res.close();
+    } else if (range != null) {
+      (start, end) = (range.start, range.end);
+      res
+        ..statusCode = HttpStatus.partialContent
+        ..headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/$len');
+    } else {
+      res.statusCode = HttpStatus.ok;
+    }
+    res.contentLength = end - start + 1;
+    if (req.method == 'HEAD') return res.close();
+    final before = st.fetched;
+    try {
+      await res.addStream(st.read(start, end + 1));
+    } catch (_) {
+      // The page moved on, or no device could send the rest: the player
+      // says it stopped.
+    }
+    streamed += st.fetched - before;
+    try {
+      await res.close();
+    } catch (_) {}
+  }
+
+  /// What the stream cache holds, in bytes.
+  Future<int> streamUsage() => streamCache.usage();
+
+  /// Empties the stream cache but for the songs open now.
+  Future<int> clearStreams() => streamCache.clear();
+
+  /// A converted file in the cache, by the name [prepare] gave.
   File? cached(String name) {
     if (!RegExp(r'^[A-Za-z0-9_-][A-Za-z0-9._-]*$').hasMatch(name)) return null;
     final f = File('${cacheDir.path}/$name');
     return f.existsSync() ? f : null;
   }
 
+  /// The file [ref] plays from here, for its sound analysis (Dynamism,
+  /// 2.9c): this computer's best copy, else a streamed copy once whole.
+  Future<File?> sourceOf(String ref) async {
+    final sid = songOf(ref);
+    if (sid == null) return null;
+    for (final f in copies(sid)) {
+      final p = safePathAt(f.root!, f.path);
+      if (p != null && File(p).existsSync()) return File(p);
+    }
+    for (final c in copiesOf(_cat, sid, here: _me)) {
+      if (c.here) continue;
+      final e = await streamCache.find(streamKey(c));
+      if (e != null && e.done) return e.data;
+    }
+    return null;
+  }
+
   /// The file to serve for catalogue file [id]: the file itself, or a FLAC
   /// copy when [asFlac]. Null when it isn't one of this Mac's files, or it
   /// has gone.
-  /// The file [ref] plays from here, for its sound analysis (Dynamism,
-  /// 2.9c): this Mac's best copy, else the copy the phone sent.
-  File? sourceOf(String ref) {
-    final sid = songOf(ref);
-    if (sid != null) {
-      for (final f in copies(sid)) {
-        final p = safePathAt(f.root!, f.path);
-        if (p != null && File(p).existsSync()) return File(p);
-      }
-    }
-    if (ref.startsWith('song:')) return null;
-    final c = _phoneCached(ref);
-    return c.existsSync() ? c : null;
-  }
-
   Future<File?> fileFor(int id, {bool asFlac = false}) async {
     final r = _cat.db.select(
       'SELECT f.path, f.size, f.mtime, l.root, l.kind FROM files f '
@@ -521,4 +629,13 @@ class MacPlayback {
       await res.close();
     } catch (_) {}
   }
+}
+
+/// The phone asks before sending over a costly link: [question] is what
+/// it asks (`{needsConfirm, title, message, confirm, cancel}`).
+class NeedsConfirm implements Exception {
+  const NeedsConfirm(this.question);
+  final Map<String, Object?> question;
+  @override
+  String toString() => '${question['message'] ?? 'The phone asks first'}';
 }

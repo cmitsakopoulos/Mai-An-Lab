@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:mai_an_core/catalogue.dart' show StreamFailed, StreamPlan;
 
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
-import '../stream/song_stream.dart' show StreamFailed;
-import '../stream/streamer.dart' show StreamPlan;
 import '../sync/sync_manager.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';

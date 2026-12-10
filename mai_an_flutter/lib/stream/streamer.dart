@@ -1,13 +1,16 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:mai_an_core/catalogue.dart' show CopyRule, SongCopy, pickCopy;
-
-import 'song_stream.dart';
-import 'stream_cache.dart';
+import 'package:mai_an_core/catalogue.dart'
+    show
+        SongCopy,
+        SongStream,
+        StreamCache,
+        StreamDevice,
+        StreamFailed,
+        StreamPlan,
+        planStream,
+        streamKey;
 
 /// The Stream setting (5.0 D2.5): whether a song this phone hasn't got
 /// plays from the device that has it.
@@ -31,101 +34,6 @@ enum StreamMode {
 const streamCacheLimits = [500 << 20, 1 << 30, 2 << 30, 5 << 30, 10 << 30];
 const _limitPref = 'stream_cache_limit';
 const _defaultLimit = 2 << 30;
-
-/// A device copies can come from, and how to ask it for a part of one.
-class StreamDevice {
-  const StreamDevice({
-    required this.uid,
-    required this.name,
-    required this.fetch,
-    this.connected = false,
-  });
-  final String uid;
-  final String name;
-
-  /// In touch now (the computer in use): the copy chosen comes from one of
-  /// these. The others are only tried when it stops answering.
-  final bool connected;
-  final Future<({Uint8List bytes, int total})> Function(
-    SongCopy copy,
-    int start,
-    int length,
-  )
-  fetch;
-}
-
-/// What plays for a streamed song: the phone's own file when it has one
-/// now, else [copy] from [sources] (the device holding it first, then
-/// others with the very same file).
-class StreamPlan {
-  const StreamPlan({this.copy, this.localPath, this.sources = const []});
-  final SongCopy? copy;
-  final String? localPath;
-  final List<RangeSource> sources;
-
-  /// The cache's name for the file: its hash, else its location and path.
-  String get key => cacheKey(copy!);
-}
-
-String cacheKey(SongCopy c) {
-  final sha = c.sha;
-  if (sha != null && sha.isNotEmpty) return sha;
-  return 'f${sha1.convert(utf8.encode('${c.locationUid}\n${c.path}'))}';
-}
-
-/// Chooses the copy a streamed song plays from (D2.3's rule): the phone's
-/// own file when it is there, else the best one a connected device holds,
-/// the smallest on mobile data. Throws [StreamFailed] with the reason when none
-/// can play.
-StreamPlan planStream(
-  List<SongCopy> copies, {
-  required List<StreamDevice> devices,
-  required bool metered,
-  bool Function(String path)? exists,
-}) {
-  final on = exists ?? (p) => File(p).existsSync();
-  final pick = pickCopy(
-    copies,
-    reachable: {
-      for (final d in devices)
-        if (d.connected) d.uid,
-    },
-    present: (c) => on(c.path),
-    // The phone's own file first: it needs no network. Then the best on
-    // Wi-Fi, the smallest on mobile data.
-    rule: metered ? CopyRule.smallest : CopyRule.here,
-  );
-  final c = pick.copy;
-  if (c == null) {
-    throw StreamFailed(
-      copies.isEmpty ? 'No device has a file of this song' : pick.why!,
-    );
-  }
-  if (c.here) return StreamPlan(copy: c, localPath: c.path);
-  final byUid = {for (final d in devices) d.uid: d};
-  final same = [
-    c,
-    if (c.sha case final sha? when sha.isNotEmpty)
-      for (final o in copies)
-        if (o != c && !o.here && o.sha == sha && byUid.containsKey(o.device)) o,
-  ];
-  // The device chosen first, then the connected ones, then the rest.
-  final head = same.first;
-  final tail = same.skip(1).toList()
-    ..sort(
-      (a, b) =>
-          (byUid[b.device]!.connected ? 1 : 0) -
-          (byUid[a.device]!.connected ? 1 : 0),
-    );
-  return StreamPlan(
-    copy: c,
-    sources: [
-      for (final o in [head, ...tail])
-        if (byUid[o.device] case final d?)
-          RangeSource(d.uid, d.name, (s, n) => d.fetch(o, s, n)),
-    ],
-  );
-}
 
 /// Streaming on the phone (5.0 D2.5): the setting, the cache, choosing a
 /// copy, opening it, and the next song fetched ahead.
@@ -209,7 +117,7 @@ class SongStreamer extends ChangeNotifier {
     if (p?.localPath != null) return (plan: p!, cached: false);
     // A copy already whole in the cache: the one chosen, else any other.
     for (final c in [?p?.copy, ...list]) {
-      if (c.here || await cache.finished(cacheKey(c)) == null) continue;
+      if (c.here || await cache.finished(streamKey(c)) == null) continue;
       final same = p != null && p.copy!.sha != null && p.copy!.sha == c.sha;
       return (
         plan: StreamPlan(copy: c, sources: same ? p.sources : const []),

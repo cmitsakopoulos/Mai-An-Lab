@@ -6,8 +6,8 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
-/// Songs streamed from another device (5.0 D2.5), kept on this phone so a
-/// second play, a seek back or a song fetched ahead needs no network.
+/// Songs streamed from another device (5.0 D2.5), kept on the device
+/// playing them so a second play, a seek back or a song fetched ahead needs no network.
 ///
 /// One entry per file, named by its hash: `<key>.data` holds the bytes at
 /// their own offsets (a sparse file while parts are missing), `<key>.json`

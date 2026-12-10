@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:mai_an_core/catalogue.dart' show maxRangeBytes;
 
+import 'link_cost.dart';
 import 'rpc.dart';
 
 /// One of the phone's own files, found by how another device names it.
@@ -23,13 +24,21 @@ typedef BlobUpload = Future<String> Function(List<int> bytes);
 ///   on the computer (`/api/v1/rpc/blob`) and the answer is `{handle,
 ///   start, length, total, sha?}`; at most [maxRangeBytes] at a time, as
 ///   they are on disk. Only files of the phone's own library are read.
+/// - On a costly link (relay, mobile data) the first part (`start: 0`)
+///   without `confirmed: true` answers `{needsConfirm, title, message,
+///   confirm, cancel}` as `play.send` did (5.0 D2.6): the computer asks
+///   and calls again; the later parts of a song agreed to aren't asked.
 class FileRangeService {
-  FileRangeService({required this.find, required this.upload});
+  FileRangeService({required this.find, required this.upload, this.cost});
 
   final OwnFileFinder find;
 
   /// The way to the computer now, or null when it isn't connected.
   final BlobUpload? Function() upload;
+
+  /// The link's cost now and what the setting says about it; null: never
+  /// asks.
+  final Future<(LinkCost?, HeavyVerdict)> Function()? cost;
 
   void registerRpc(RpcRegistry rpc) {
     rpc.register(
@@ -79,6 +88,19 @@ class FileRangeService {
           RpcException.badArgs,
           'That part is past the end of the file',
         );
+      }
+      final ask = cost;
+      if (start == 0 && p['confirmed'] != true && ask != null) {
+        final (c, verdict) = await ask();
+        if (c != null && verdict != HeavyVerdict.go) {
+          return {
+            'needsConfirm': true,
+            'title': 'Stream from the phone?',
+            'message': c.notice(total),
+            'confirm': 'Stream',
+            'cancel': 'Not now',
+          };
+        }
       }
       await raf.setPosition(start);
       final n = [

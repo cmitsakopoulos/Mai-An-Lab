@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/sync/file_range_rpc.dart';
+import 'package:mai_an_lab/sync/link_cost.dart';
 import 'package:mai_an_lab/sync/rpc.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -135,6 +136,38 @@ void main() {
     expect(
       await code({'sha': sha, 'start': 0, 'length': 1}),
       RpcException.unavailable,
+    );
+
+    // A costly link asks before the first part, not after.
+    connected = true;
+    var verdict = HeavyVerdict.ask;
+    final costly = FileRangeService(
+      find: repo.ownFile,
+      upload: () =>
+          (bytes) async => 'c',
+      cost: () async =>
+          (const LinkCost(relayed: true, metered: false), verdict),
+    );
+    final q = await costly.range({'sha': sha, 'start': 0, 'length': 4});
+    expect(q['needsConfirm'], true);
+    expect(q['message'], contains('through a relay'));
+    expect(q.containsKey('handle'), isFalse);
+    final yes = await costly.range({
+      'sha': sha,
+      'start': 0,
+      'length': 4,
+      'confirmed': true,
+    });
+    expect(yes['length'], 4);
+    expect(
+      (await costly.range({'sha': sha, 'start': 4, 'length': 2}))['length'],
+      2,
+      reason: 'later parts of a song agreed to',
+    );
+    verdict = HeavyVerdict.go;
+    expect(
+      (await costly.range({'sha': sha, 'start': 0, 'length': 1}))['length'],
+      1,
     );
     lib.dispose();
   });
