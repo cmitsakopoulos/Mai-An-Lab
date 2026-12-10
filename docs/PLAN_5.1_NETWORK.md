@@ -420,6 +420,34 @@ slower); the QUIC keep-alive tiers stay iroh's defaults (5 s, path idle
 per endpoint at start; the session as one object per device with all
 its paths is the graph's model and lands with N4.
 
+**N2 as built (2026-12-10, `network/5.1`):**
+
+- N2.1 `lib/network/ride_through.dart`: a download from the computer or
+  a Send to computer that loses its link says so, asks the computer at
+  once (one ping: a gone link is noticed in seconds), pauses 2/5/15/60 s,
+  waits for the link and carries on, on the path the session uses now
+  (the URL is rebased) and from the bytes already on disk. A real "no"
+  fails at once; the link away for 10 minutes fails as before; pushes
+  that fail four times while the computer answers stop.
+- N2.2: the DSP offload carries on in the same run with the tracks not
+  yet stored, on the session's current client; four losses in a row
+  with nothing stored stop it, keeping what was done. Any wait ends at
+  once when sync is turned off.
+- N2.3: a streamed song (phone and Companion share `song_stream.dart`)
+  asks the same device again after 1 s and 3 s before the next device
+  with the same file; the Companion's computer-to-computer fetch asks
+  again after 2/5/15 s when every holder's link dropped.
+
+Not done in N2, and why: uploads restart the file instead of resuming
+at a byte offset (one track is tens of MB, seconds on Wi-Fi; resuming
+needs a new upload protocol on both ends, so a link-protocol bump; worth
+it only if relay sends prove slow on the Pixel); a transfer that moves
+from Wi-Fi to mobile data mid-run does not yet ask the *Heavy jobs away
+from home* question again (it lands with N3's session states, which
+the dock and graph show); the dock's words are plain text ("The link
+dropped… Carrying on in 5 s", "Waiting for the computer…"), not the
+graph's states, which come with N4.
+
 Order: N0, N1, N2, N3 for the link; N4 can start beside N1, since the model
 is mostly what N1 emits; N5 and N6 last. One release, 5.1.0, when all of it
 has been checked on the Pixel and a Companion (one as Companion, one as
