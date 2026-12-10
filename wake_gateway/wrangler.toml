@@ -5,4 +5,4 @@ compatibility_date = "2026-12-01"
 
 [vars]
 # The Firebase app's client options (public; replace with your project's).
-FIREBASE_CONFIG = '{"apiKey":"","appId":"","projectId":"","messagingSenderId":""}'
+FIREBASE_CONFIG = '{"apiKey":"AIzaSyCf8SsIFLZzAb-JgRsmRmY-mO5DT4zJzig","appId":"1:31992308275:android:90df276a326b016c0f7946","projectId":"mai-an-a3bb6","messagingSenderId":"31992308275"}'

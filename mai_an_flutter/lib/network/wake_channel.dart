@@ -22,9 +22,9 @@ import 'package:flutter/services.dart';
 /// may be another, without touching the rest.
 
 /// The wake gateway Mai An uses unless the setting `wake_gateway` names
-/// another. Empty until one is deployed: then nothing registers, and the
-/// phone is simply not wakeable.
-const kWakeGateway = '';
+/// another (wake_gateway/ in this repo, deployed to Cloudflare). Empty means
+/// nothing registers, and the phone is simply not wakeable.
+const kWakeGateway = 'https://maian-wake.maian-wake-gateway.workers.dev';
 
 /// The phone's side of Firebase (Wake.kt).
 abstract interface class WakePlatform {
