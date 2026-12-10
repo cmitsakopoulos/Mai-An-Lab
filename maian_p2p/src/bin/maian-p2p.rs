@@ -3,6 +3,8 @@
 //!   maian-p2p keygen
 //!   maian-p2p serve <secret> <127.0.0.1:port> <allowed-id|*> ...
 //!   maian-p2p dial  <secret> <peer-id> [127.0.0.1:port]
+//!   maian-p2p fetch <host:port> <path>   (HTTP/1.0 GET, prints bytes and MB/s;
+//!                                         for tool/link_bench*.sh, phones lack curl)
 //!
 //! `--relay <url>` anywhere uses a self-hosted iroh-relay instead of n0's
 //! (give both sides the same one).
@@ -24,6 +26,16 @@ async fn main() {
         v
     });
     let mut cfg = match a.first().map(String::as_str) {
+        Some("fetch") if a.len() == 3 => {
+            match fetch(&a[1], &a[2]).await {
+                Ok((n, secs)) => println!("{n} bytes in {secs:.2} s = {:.1} MB/s", n as f64 / secs / 1e6),
+                Err(e) => {
+                    eprintln!("fetch: {e}");
+                    std::process::exit(1)
+                }
+            }
+            return;
+        }
         Some("keygen") => {
             let k = iroh::SecretKey::generate();
             println!("secret {}\nid     {}", maian_p2p::hex(&k.to_bytes()), k.public());
@@ -40,7 +52,7 @@ async fn main() {
         _ => {
             eprintln!(
                 "usage: maian-p2p keygen | serve <secret> <127.0.0.1:port> <allowed-id|*> ... \
-                 | dial <secret> <peer-id> [127.0.0.1:port]  [--relay <url>]"
+                 | dial <secret> <peer-id> [127.0.0.1:port] | fetch <host:port> <path>  [--relay <url>]"
             );
             std::process::exit(2);
         }
@@ -67,4 +79,21 @@ async fn main() {
         }
     }
     t.stop().await;
+}
+
+/// Reads a whole HTTP/1.0 response (headers included) and times it.
+async fn fetch(addr: &str, path: &str) -> std::io::Result<(u64, f64)> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let t = std::time::Instant::now();
+    let mut s = tokio::net::TcpStream::connect(addr).await?;
+    s.write_all(format!("GET {path} HTTP/1.0\r\nHost: {addr}\r\n\r\n").as_bytes()).await?;
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut n = 0u64;
+    loop {
+        match s.read(&mut buf).await? {
+            0 => break,
+            k => n += k as u64,
+        }
+    }
+    Ok((n, t.elapsed().as_secs_f64()))
 }

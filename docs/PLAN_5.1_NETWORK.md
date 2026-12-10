@@ -93,6 +93,31 @@ iroh is slower, N1 tunes it (QUIC window and buffer sizes, several streams
 per transfer) before switching; Wi-Fi does not move to iroh until it is
 as fast.
 
+**First measurement (2026-12-10, `maian_p2p/tool/link_bench.sh`, both ends
+on one MacBook Air, direct path, RTT 0.1 ms):** plain HTTP ~5,000 MB/s;
+iroh **~45–50 MB/s** (~380 Mbit/s) per tunnel, costing ~18 CPU-seconds
+per GiB on each end. What the profile shows and what was tried:
+
+- The sending thread spends ~90% of its time inside the kernel's UDP send:
+  macOS has no UDP segmentation offload, so every ~1.2 KB QUIC packet is
+  sent on its own, where TCP hands the network card 64 KB at a time.
+- iroh's `fast-apple-datapath` feature (on in `Cargo.toml`) does nothing
+  in iroh 1.5: nothing calls `noq_udp::UdpSocketState::set_apple_fast_path`.
+  Patching netwatch to call it (batched `sendmsg_x`) gave no gain: the cost
+  is per packet in the kernel, not per syscall.
+- `opt-level = "z"` costs under 10% (49 MB/s at `opt-level 3`).
+- Four streams in one tunnel: still ~44 MB/s in all. Two separate
+  tunnels at once: ~40 MB/s each, ~80 in all. The cap is per endpoint (one
+  socket, one sending thread), not the machine's.
+
+So on the Mac, iroh caps one phone's transfers at about Wi-Fi 5 speed. If
+the Pixel bench (`maian_p2p/tool/link_bench_phone.sh`, real Wi-Fi) shows
+plain HTTP faster than that, N1 keeps **bulk transfers on plain HTTP over
+the LAN**, bound to the session (the session picks the path; iroh still
+carries control, liveness and everything off the LAN), rather than
+moving them into iroh. Android sends with UDP GSO, so phone → Mac may not
+have this cap: the phone bench measures Mac → phone first.
+
 ### What "a constant ping" costs, and what to do instead
 
 Bytes are not the cost; **radio wake-ups** are. A ping every 2 s keeps a
