@@ -19,6 +19,9 @@ class FakeMac {
   bool up = true;
   String host = '192.168.1.7';
   int port = 8945;
+
+  /// What its ping says it is (5.0 D2.1); null like a computer before 5.0.
+  String? role;
   List<Map<String, Object?>> pending = [];
   final acked = <String>[];
   final pushed = <String>[];
@@ -74,6 +77,7 @@ class FakeCompanionClient extends CompanionClient {
       'status': 'ok',
       'name': mac.name,
       'device': 'macOS',
+      'role': ?mac.role,
       'features_version': 5,
       'authorized': authToken == mac.token,
       'lan': ?mac.lan,

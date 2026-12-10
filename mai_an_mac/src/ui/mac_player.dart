@@ -9,6 +9,7 @@
 /// the queue drawer show it when the output is this Mac. [macNow] answers
 /// in the shape of the phone's `now` frames so they draw it the same way.
 const uiMacPlayerJs = r'''
+import {app} from '/js/state.js';
 import {post, toast, nTracks} from '/js/core.js';
 import {coverKey} from '/js/covers.js';
 import {confirmPrompt} from '/js/components.js';
@@ -35,8 +36,11 @@ export function onMacChange(fn) { onChange = fn; }
 const changed = () => { MP.rev++; onChange(); };
 
 // ── Output: where the next song plays ──
-export function chosenOutput() { return localStorage.getItem(OUT_KEY); }
-export function setOutput(o) { localStorage.setItem(OUT_KEY, o); }
+// 5.0 D2.1: nothing plays on the server; its page only reaches the phone.
+export const onServer = () => !!(app.S && app.S.role === 'server');
+export const SERVER_NO_PLAY = 'Nothing plays on the server. Play on your phone or a Companion; they can stream songs from here.';
+export function chosenOutput() { return onServer() ? 'phone' : localStorage.getItem(OUT_KEY); }
+export function setOutput(o) { if (!onServer()) localStorage.setItem(OUT_KEY, o); }
 
 // ── What this browser decodes ──
 let CAN = null;
@@ -293,6 +297,7 @@ function skipped(items) {
 /// Plays [refs] from [start] on this Mac, in place of its queue. [at]:
 /// seconds into the first one (a handover).
 export async function macPlay(refs, start = 0, what = null, opts = {}) {
+  if (onServer()) { toast(SERVER_NO_PLAY, {tone: 'bad'}); return false; }
   unlock();
   let items;
   try { items = await resolve(refs); } catch (e) { toast(e.message, {tone: 'bad'}); return false; }
@@ -309,6 +314,7 @@ export async function macPlay(refs, start = 0, what = null, opts = {}) {
 }
 
 export async function macEnqueue(op, refs, what) {
+  if (onServer()) { toast(SERVER_NO_PLAY, {tone: 'bad'}); return; }
   unlock();
   let items;
   let skip = '';

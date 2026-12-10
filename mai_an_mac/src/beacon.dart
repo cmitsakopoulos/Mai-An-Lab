@@ -24,10 +24,15 @@ class Beacon {
     this.announcePort,
     this.interval = const Duration(seconds: 2),
     this.targets,
+    this.role,
     this.log,
   });
 
   final String name;
+
+  /// This computer's role (5.0 D2.1), read at each beacon: `companion` or
+  /// `server`. Older phones ignore it.
+  final String Function()? role;
   final int port;
 
   /// The port we listen on for queries.
@@ -102,6 +107,7 @@ class Beacon {
       'name': name,
       'ip': await lanIp(),
       'port': port,
+      'role': ?role?.call(),
     }),
   );
 

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:mai_an_core/catalogue.dart' show KeepMode;
+import 'package:mai_an_core/catalogue.dart' show DeviceRole, KeepMode;
 
 import '../core/progress_notify.dart';
 import 'app_update.dart';
@@ -1182,6 +1182,8 @@ class CompanionSyncManager extends ChangeNotifier {
       'features_version': info['features_version'],
       // The computer's OS, from the ping's "device" ("macOS", "Linux").
       'os': info['device'],
+      // Companion or the server (5.0 D2.1); older computers say nothing.
+      'role': ?info['role'],
     };
     // A USB session's 127.0.0.1 is useless for reconnecting over Wi-Fi
     // later; keep the last LAN address.
@@ -2392,6 +2394,13 @@ class CompanionSyncManager extends ChangeNotifier {
     final os = discoveredServer?['os'];
     return os is String && os.trim().isNotEmpty ? os.trim() : null;
   }
+
+  /// Whether the connected computer is a Companion or the server (5.0
+  /// D2.1). A computer before 5.0 says nothing: it is a Companion.
+  DeviceRole get computerRole => DeviceRole.parse(discoveredServer?['role']);
+
+  /// Whether songs may play on the connected computer: never on the server.
+  bool get computerPlays => isConnected && computerRole.plays;
 
   /// send.py `companion_target(...).paired`: a pairing token is saved.
   bool get isPaired => _truthy(_pref('companion_paired_token', ''));

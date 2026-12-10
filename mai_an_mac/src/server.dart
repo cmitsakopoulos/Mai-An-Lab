@@ -1,5 +1,6 @@
 import 'package:mai_an_core/catalogue.dart'
     show
+        DeviceRole,
         EngineStore,
         SyncResponder,
         isInside,
@@ -745,6 +746,35 @@ class CompanionServer {
   /// notifications and no buttons that would open a window here.
   final bool headless;
 
+  /// Companion or the server (5.0 D2.1): Settings → How your library works.
+  /// A headless install starts as the server. Nothing plays on a server.
+  DeviceRole get role {
+    final v = settings.get('role');
+    return v == 'server' || v == 'companion'
+        ? DeviceRole.parse(v)
+        : headless
+        ? DeviceRole.server
+        : DeviceRole.companion;
+  }
+
+  set role(DeviceRole r) {
+    if (r == DeviceRole.phone || r == role) return;
+    settings.set('role', r.name);
+    _note(
+      r == DeviceRole.server
+          ? 'This computer is now the server: nothing plays here'
+          : 'This computer is now a Companion: songs can play here',
+    );
+    // The others learn it at their next round; start one now.
+    peers.changed();
+    _changed();
+  }
+
+  /// Why `/api/play/*` refuses on a server, in the page's words.
+  static const serverNoPlay =
+      'Nothing plays on the server. Play on your phone or a Companion; '
+      'they can stream songs from here.';
+
   /// Where to find libmaian_p2p.dylib (tests); see [P2pHost].
   final List<String>? p2pLibraries;
   late final P2pHost remote = P2pHost(
@@ -1001,6 +1031,7 @@ class CompanionServer {
       announcePort: beaconAnnouncePort,
       interval: beaconInterval,
       targets: beaconTargets,
+      role: () => role.name,
       log: log,
     );
     _beacon = b;
@@ -1132,6 +1163,7 @@ class CompanionServer {
     myName: () => deviceName,
     myPort: () => port,
     linkProtocol: linkProtocol,
+    myRole: () => role.name,
     onPulled: (uid) => _syncAccepted(peers.byUid(uid)?.name ?? '', peer: uid),
     onChange: _changed,
     log: _note,
@@ -1216,6 +1248,7 @@ class CompanionServer {
       'me': {
         'name': deviceName,
         'os': HostOs.current.name,
+        'role': role.name,
         'songs': home.catalogueOpen ? _songCount() : null,
         'free': mac['free'],
       },
@@ -1223,6 +1256,7 @@ class CompanionServer {
         for (final p in peers.all)
           {
             'name': p.name,
+            'role': p.role.name,
             'online':
                 p.lastError == null &&
                 p.lastSync != null &&
@@ -1257,6 +1291,7 @@ class CompanionServer {
       host: req.connectionInfo?.remoteAddress.address ?? '',
       port: (body['port'] as num?)?.toInt() ?? defaultPort,
       key: key,
+      role: DeviceRole.parse(body['role']),
     );
     _notify('Computer paired', '${me['name']}');
     await _json(req, {'status': 'ok'});
@@ -1575,6 +1610,8 @@ class CompanionServer {
       'name': deviceName,
       // The computer's OS ("macOS", "Linux"); every Companion sends it.
       'device': HostOs.current.name,
+      // Companion or server (5.0 D2.1): a server is never a place to play.
+      'role': role.name,
       'features_version': featuresVersion,
       'total_tracks': 0,
       'requires_pairing': true,
@@ -1782,6 +1819,7 @@ class CompanionServer {
         'token': keys.issue(name: name, kind: kind, uid: uid),
         'server_name': deviceName,
         'device': home.sync.deviceUid,
+        'role': role.name,
       });
     }
     _note('Wrong PIN from ${_from(req)}');
@@ -2982,6 +3020,7 @@ class CompanionServer {
       'login_item': HostOs.current.loginItemEnabled(),
       'in_app': HostOs.current.inApp,
       'headless': headless,
+      'role': role.name,
       'container': Platform.environment.containsKey('MAIAN_CONTAINER'),
       'file_manager': HostOs.current.fileManager,
       'install': {

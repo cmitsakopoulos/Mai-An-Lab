@@ -6,7 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_core/catalogue.dart' show KeepMode;
+import 'package:mai_an_core/catalogue.dart' show DeviceRole, KeepMode;
 import 'package:mai_an_lab/app_shell.dart';
 import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/core/config_file.dart';
@@ -281,6 +281,23 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Download from the computer'), findsOneWidget);
+  });
+
+  testWidgets('a server says so; nothing plays on it (5.0 D2.1)', (
+    tester,
+  ) async {
+    make(tester, enabled: true);
+    pair();
+    mac.role = 'server';
+    await pumpHub(tester);
+    await connect(tester);
+    expect(
+      find.text('Connected · Test Mac, the server, macOS (192.168.1.7)'),
+      findsOneWidget,
+    );
+    expect(m.computerRole, DeviceRole.server);
+    expect(m.computerPlays, isFalse);
+    await drain(tester);
   });
 
   testWidgets('the dialog\'s Download hands the set to the queue', (

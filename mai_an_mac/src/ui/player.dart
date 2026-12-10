@@ -10,7 +10,7 @@ import {confirmAction, hasOpenOverlay} from '/js/components.js';
 import {openSong} from '/js/song.js';
 import {
   MAC_OPS, macNow, macQueue, macCmd, macPlay, macEnqueue, macTakeOver, macActive,
-  chosenOutput, setOutput, onMacChange,
+  chosenOutput, setOutput, onMacChange, onServer, SERVER_NO_PLAY, stopMac,
 } from '/js/macplayer.js';
 
 let npBase = 0, npAt = 0, npScrub = false, npWant = null, npArt;
@@ -23,6 +23,7 @@ const phoneCan = op => !!(app.S && linked(app.S) && (app.S.can || []).includes(o
 /// Whether songs play on this Mac (step 2.9): as chosen, else here while
 /// something plays here or the phone can't take them.
 export function isMac() {
+  if (onServer()) return false;
   const c = chosenOutput();
   if (c === 'mac') return true;
   if (c === 'phone') return false;
@@ -32,6 +33,8 @@ export function isMac() {
 export const canDo = op => isMac() ? MAC_OPS.has(op) : phoneCan(op);
 
 export function renderMini(s) {
+  // Switched to the server while something played here: it stops.
+  if (onServer() && macActive()) { stopMac(); toast('This computer is the server now, so nothing plays here'); }
   const mac = isMac();
   const n = mac ? macNow() : s.now, up = mac ? !!n : !!(n && s.live && s.live.up);
   $('mini').hidden = !up;
@@ -121,7 +124,9 @@ function outputItems() {
   const phone = (app.live && app.live.name) || (app.S && app.S.queue && app.S.queue.device) || 'the phone';
   const mac = isMac(), can = phoneCan('play_paths');
   return [
-    {label: 'This computer', icon: mac ? 'check' : 'mac', run: () => switchOutput('mac')},
+    onServer()
+      ? {label: 'This computer', icon: 'mac', disabled: true, title: 'Nothing plays on the server'}
+      : {label: 'This computer', icon: mac ? 'check' : 'mac', run: () => switchOutput('mac')},
     {label: phone, icon: mac ? 'phone' : 'check', disabled: !can, run: () => switchOutput('phone')},
     can ? null : {note: queueWhyPhone() || 'Update Mai An on the phone to play from here.'},
     '-',
@@ -595,6 +600,15 @@ export function playFromItem(paths, i, what) {
 const macOnly = p => typeof p === 'string' && p.startsWith('song:');
 
 export async function playPaths(paths, start, what) {
+  if (onServer()) {
+    if (!phoneCan('play_paths')) { toast(SERVER_NO_PLAY, {tone: 'bad', duration: 6000}); return; }
+    // Songs only the server holds can't play on the phone until streaming
+    // (D2.5); the rest go to the phone.
+    const want = paths[start];
+    paths = paths.filter(p => !macOnly(p));
+    if (!paths.length) { toast(SERVER_NO_PLAY, {tone: 'bad', duration: 6000}); return; }
+    start = Math.max(0, paths.indexOf(want));
+  }
   if (!isMac() && !phoneCan('play_paths') && chosenOutput() === 'phone') {
     // The phone was chosen but can't take them: this Mac can.
     setOutput('mac');

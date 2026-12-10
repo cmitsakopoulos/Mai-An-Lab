@@ -15,3 +15,4 @@ export 'src/inbox.dart';
 export 'src/sync.dart';
 export 'src/sync_link.dart';
 export 'src/layout.dart';
+export 'src/roles.dart';

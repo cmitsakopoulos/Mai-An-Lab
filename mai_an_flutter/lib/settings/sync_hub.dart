@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:mai_an_core/catalogue.dart' show KeepMode;
+import 'package:mai_an_core/catalogue.dart' show DeviceRole, KeepMode;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/library_repository.dart' show kFeaturesVersion;
@@ -157,6 +157,11 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     }
   }
 
+  /// "Server" or "Companion" (5.0 D2.1); a computer before 5.0 sends no
+  /// role and is a Companion.
+  static String _roleOf(Map<Object?, Object?> d) =>
+      DeviceRole.parse(d['role']).label;
+
   static String _ms(Object? v) => v is num ? ' · ${v.round()} ms' : '';
 
   static String _amounts(Map<Object?, Object?> d) => [
@@ -219,6 +224,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           leading: dotIcon(Icons.computer_rounded, true),
           title: '${me['name'] ?? 'This computer'}',
           subtitle: [
+            _roleOf(me),
             'Connected',
             if (_amounts(me).isNotEmpty) _amounts(me),
           ].join(' · '),
@@ -241,6 +247,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             subtitle: c['error'] is String
                 ? 'Not reached: ${c['error']}'
                 : [
+                        _roleOf(c),
                         c['online'] == true ? 'Online' : 'Not synced lately',
                         if (_amounts(c).isNotEmpty) _amounts(c),
                       ].join(' · ') +
@@ -565,7 +572,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           ? 'USB'
           : ip;
       final os = m.computerOs;
-      status = 'Connected · $name${os == null ? '' : ', $os'} ($via)';
+      final server = m.computerRole == DeviceRole.server;
+      status =
+          'Connected · $name${server ? ', the server' : ''}'
+          '${os == null ? '' : ', $os'} ($via)';
       if (m.linkProblem case final p?) {
         dot = context.warning;
         status = 'Paired with $name, not syncing: $p';

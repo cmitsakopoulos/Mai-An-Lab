@@ -113,7 +113,7 @@ let layoutKey = null;
 function renderLayout(s) {
   const L = s.layout;
   if (!L || !$('layBody')) return;
-  const key = [L.mode, L.kept, L.missing, (s.fetch || {}).left].join('|');
+  const key = [s.role, L.mode, L.kept, L.missing, (s.fetch || {}).left].join('|');
   if (key === layoutKey) return;
   layoutKey = key;
   const cur = MODES.find(m => m[0] === L.mode) || MODES[0];
@@ -121,10 +121,17 @@ function renderLayout(s) {
     ...MODES.map(([k, label]) => el('button', {class: L.mode === k ? 'on' : '', 'aria-pressed': String(L.mode === k), onclick: () => setMode(k)}, label)));
   const left = (s.fetch || {}).left || 0;
   fill('layRight', L.mode === 'own' ? null : badge(L.missing ? L.missing + ' to come' : 'All here', L.missing ? '' : 'ok'));
+  const server = s.role === 'server';
+  const roleSeg = el('div', {class: 'seg', role: 'group', 'aria-label': 'This computer is'},
+    ...ROLES.map(([k, label]) => el('button', {class: s.role === k ? 'on' : '', 'aria-pressed': String(s.role === k), onclick: () => setRole(k)}, label)));
   fill('layBody',
     el('div', {class: 'opt', style: 'border-top:0'},
+      el('div', {}, el('div', {class: 't'}, 'This computer is'), el('div', {class: 'x'}, (ROLES.find(r => r[0] === s.role) || ROLES[0])[2])),
+      roleSeg),
+    el('div', {class: 'opt'},
       el('div', {}, el('div', {class: 't'}, 'This computer keeps'), el('div', {class: 'x'}, cur[2])),
       seg),
+    server && L.mode !== 'all' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'}, 'A server usually keeps Everything, so the other devices can stream any song from it.') : null,
     L.mode === 'picked' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
       (L.kept ? L.kept + ' song' + (L.kept === 1 ? '' : 's') + ' marked' : 'No song is marked yet') + '. Mark songs in the Library: their ⋯ menu, Keep on this computer.') : null,
     L.mode !== 'own' && L.missing ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
@@ -135,6 +142,22 @@ function renderLayout(s) {
         : 'Removes music from this computer that another device holds the very same file of, the longest unplayed first. The songs stay in your library.')),
       L.mode === 'all' ? null : btn('Free up space…', freeUpSheet, '', 'trash')),
     el('div', {class: 'tiny mute', style: 'padding-top:6px'}, 'Each device chooses for itself. For the same music everywhere, choose Everything on each; for a server that holds it all, choose Everything there and What I mark on the others.'));
+}
+
+// ── Companion or the server (5.0 D2.1) ──
+
+const ROLES = [
+  ['companion', 'A Companion', 'A full player, like a bigger phone: songs play here, and it sends and streams songs.'],
+  ['server', 'The server', 'Keeps music, sends it to the other devices and works for them. Nothing plays here.'],
+];
+
+async function setRole(k) {
+  if (k === 'server') {
+    const ok = await confirmPrompt({title: 'Make this computer the server?', message: 'Nothing will play on it: its player turns off, and it no longer shows as a place to play. Your phone and any Companion can still stream songs from it.', confirm: 'Make it the server'});
+    if (!ok) return;
+  }
+  const r = await post('/api/role', {role: k});
+  if (r._ok) { layoutKey = null; toast(k === 'server' ? 'This computer is the server: nothing plays here' : 'This computer is a Companion: songs can play here'); }
 }
 
 async function setMode(k) {

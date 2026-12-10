@@ -661,9 +661,11 @@ void main() {
       );
       c.authToken = await c.pair('4821');
       c.rttMs = 7;
-      await c.ping();
+      // A computer with a screen is a Companion (5.0 D2.1).
+      expect((await c.ping())['role'], 'companion');
       final n = (await c.network())!;
       expect((n['me'] as Map)['name'], isA<String>());
+      expect((n['me'] as Map)['role'], 'companion');
       final me = (n['phones'] as List).cast<Map<String, Object?>>().firstWhere(
         (p) => p['name'] == 'Pixel 9',
       );

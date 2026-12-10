@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:mai_an_core/catalogue.dart' show FileFacts, songUidOf;
+import 'package:mai_an_core/catalogue.dart'
+    show DeviceRole, FileFacts, songUidOf;
 import 'package:mai_an_core/tinytag.dart';
 import 'package:test/test.dart';
 
@@ -989,6 +990,7 @@ void main() {
       expect(j['type'], 'beacon');
       expect(j['name'], 'Chris’s Mac Ω');
       expect(j['port'], srv.port);
+      expect(j['role'], 'companion');
       sock.close();
     });
   });
@@ -1011,6 +1013,60 @@ void main() {
         headers: {'host': 'evil.example:${ui.port}'},
       );
       expect(r.status, 403);
+    });
+
+    test('a computer is a Companion or the server (5.0 D2.1)', () async {
+      final h = {'x-maian': '1'};
+      var r = await call('GET', '/api/state', baseUrl: ubase());
+      expect(r.json['role'], 'companion');
+      expect((await call('GET', '/api/v1/ping')).json['role'], 'companion');
+      r = await call(
+        'POST',
+        '/api/role',
+        baseUrl: ubase(),
+        headers: h,
+        json: {'role': 'hub'},
+      );
+      expect(r.status, 400);
+      r = await call(
+        'POST',
+        '/api/role',
+        baseUrl: ubase(),
+        headers: h,
+        json: {'role': 'server'},
+      );
+      expect(r.status, 200);
+      expect(srv.role, DeviceRole.server);
+      expect(srv.settings.get('role'), 'server');
+      expect((await call('GET', '/api/v1/ping')).json['role'], 'server');
+      // Nothing plays here now, whatever asks.
+      r = await call(
+        'POST',
+        '/api/play/resolve',
+        baseUrl: ubase(),
+        headers: h,
+        json: {'refs': <String>[], 'can': <String>[]},
+      );
+      expect(r.status, 409);
+      expect(r.json['error'], startsWith('Nothing plays on the server'));
+      r = await call('GET', '/api/play/file?id=1', baseUrl: ubase());
+      expect(r.status, 409);
+      r = await call(
+        'POST',
+        '/api/role',
+        baseUrl: ubase(),
+        headers: h,
+        json: {'role': 'companion'},
+      );
+      expect(r.status, 200);
+      r = await call(
+        'POST',
+        '/api/play/resolve',
+        baseUrl: ubase(),
+        headers: h,
+        json: {'refs': <String>[], 'can': <String>[]},
+      );
+      expect(r.status, 200);
     });
 
     test('state-changing requests need the custom header', () async {

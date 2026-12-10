@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart'
-    show KeepMode, freeUpOrder, isInside, isPlainName, musicHere;
+    show DeviceRole, KeepMode, freeUpOrder, isInside, isPlainName, musicHere;
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'home.dart';
@@ -189,6 +189,16 @@ class UiServer {
       }
       final path = req.uri.path;
       if (path == '/mcp') return _mcp(req);
+      // 5.0 D2.1: nothing plays on the server, whoever asks.
+      if (path.startsWith('/api/play/') && server.role == DeviceRole.server) {
+        await req.drain<void>().catchError((_) {});
+        return _send(
+          req,
+          409,
+          'application/json',
+          jsonEncode({'error': CompanionServer.serverNoPlay}),
+        );
+      }
       if (req.method == 'GET') {
         switch (path) {
           case '/':
@@ -843,6 +853,15 @@ class UiServer {
         if (uids.isEmpty) return _bad(req, 'Pick at least one song');
         final n = server.fetches.add(uids);
         return _ok(req, {'queued': n, 'asked': uids.length});
+      // Companion or the server (5.0 D2.1).
+      case '/api/role':
+        final b = await _body(req);
+        final r = b['role'];
+        if (r != 'companion' && r != 'server') {
+          return _bad(req, 'Pick a Companion or the server');
+        }
+        server.role = DeviceRole.parse(r);
+        return _ok(req, {'role': server.role.name});
       // What this computer keeps (5.0 D.3).
       case '/api/layout':
         final b = await _body(req);

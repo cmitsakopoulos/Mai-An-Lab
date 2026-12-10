@@ -18,6 +18,7 @@ class Peer {
     required this.host,
     required this.port,
     required this.key,
+    this.role = DeviceRole.companion,
   });
 
   factory Peer.fromJson(Map<String, Object?> j) => Peer(
@@ -26,12 +27,17 @@ class Peer {
     host: '${j['host']}',
     port: (j['port'] as num?)?.toInt() ?? 8945,
     key: '${j['key']}',
+    role: DeviceRole.parse(j['role']),
   );
 
   final String uid;
   String name, host;
   int port;
   final String key;
+
+  /// Companion or server (5.0 D2.1): said at pairing and by every ping, and
+  /// kept, so it is known while the other is away.
+  DeviceRole role;
 
   /// What its last ping said (not saved): the delay, and its music and
   /// room.
@@ -50,6 +56,7 @@ class Peer {
     'host': host,
     'port': port,
     'key': key,
+    'role': role.name,
   };
 
   /// What the page shows: never the key.
@@ -57,6 +64,7 @@ class Peer {
     'uid': uid,
     'name': name,
     'address': '$host:$port',
+    'role': role.name,
     'synced': lastSync?.millisecondsSinceEpoch,
     'error': lastError,
     'running': running,
@@ -85,6 +93,7 @@ class Peers {
     required this.myName,
     required this.myPort,
     required this.linkProtocol,
+    this.myRole,
     this.onPulled,
     this.onChange,
     this.log,
@@ -96,6 +105,9 @@ class Peers {
   final String Function() myName;
   final int Function() myPort;
   final int linkProtocol;
+
+  /// This computer's role, told to the other at pairing (5.0 D2.1).
+  final String Function()? myRole;
   final Future<void> Function(String uid)? onPulled;
   final void Function()? onChange;
   final void Function(String)? log;
@@ -141,6 +153,7 @@ class Peers {
       'device_name': myName(),
       'kind': 'computer',
       'device': me,
+      'role': ?myRole?.call(),
     });
     final status = paired.$1;
     if (status == 403) throw const PeerError('Wrong PIN');
@@ -164,6 +177,7 @@ class Peers {
       'port': myPort(),
       'name': myName(),
       'device': me,
+      'role': ?myRole?.call(),
     });
     if (back.$1 != 200) {
       keys.removeUid(uid);
@@ -171,7 +185,14 @@ class Peers {
         'The other computer did not take this one (HTTP ${back.$1})',
       );
     }
-    final p = _put(uid: uid, name: name, host: host, port: port, key: theirKey);
+    final p = _put(
+      uid: uid,
+      name: name,
+      host: host,
+      port: port,
+      key: theirKey,
+      role: DeviceRole.parse(paired.$2['role']),
+    );
     log?.call('Household: paired with $name');
     unawaited(syncOne(p));
     return p;
@@ -185,8 +206,16 @@ class Peers {
     required String host,
     required int port,
     required String key,
+    DeviceRole role = DeviceRole.companion,
   }) {
-    final p = _put(uid: uid, name: name, host: host, port: port, key: key);
+    final p = _put(
+      uid: uid,
+      name: name,
+      host: host,
+      port: port,
+      key: key,
+      role: role,
+    );
     log?.call('Household: $name paired with this computer');
     return p;
   }
@@ -197,9 +226,17 @@ class Peers {
     required String host,
     required int port,
     required String key,
+    DeviceRole role = DeviceRole.companion,
   }) {
     _all.removeWhere((p) => p.uid == uid);
-    final p = Peer(uid: uid, name: name, host: host, port: port, key: key);
+    final p = Peer(
+      uid: uid,
+      name: name,
+      host: host,
+      port: port,
+      key: key,
+      role: role,
+    );
     _all.add(p);
     _save();
     return p;
@@ -305,8 +342,11 @@ class Peers {
       ..free = (json['free'] as num?)?.toInt()
       ..os = json['device'] as String?;
     final name = json['name'];
-    if (name is String && name.isNotEmpty && name != p.name) {
-      p.name = name;
+    final role = DeviceRole.parse(json['role']);
+    if ((name is String && name.isNotEmpty && name != p.name) ||
+        role != p.role) {
+      if (name is String && name.isNotEmpty) p.name = name;
+      p.role = role;
       _save();
     }
   }

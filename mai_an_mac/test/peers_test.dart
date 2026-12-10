@@ -15,7 +15,7 @@ void main() {
   setUp(() => tmp = Directory.systemTemp.createTempSync('peers'));
   tearDown(() => tmp.deleteSync(recursive: true));
 
-  Future<CompanionServer> computer(String name) async {
+  Future<CompanionServer> computer(String name, {bool headless = false}) async {
     final home = MaiAnHome('${tmp.path}/$name');
     final settings = Settings.load(home)
       ..set('receive_dir', '${tmp.path}/$name-in');
@@ -28,6 +28,7 @@ void main() {
       trustLoopback: false,
       beaconUdpPort: 0,
       beaconTargets: const [],
+      headless: headless,
     )..notifier = (_, _) {};
     await s.start();
     addTearDown(s.stop);
@@ -150,6 +151,43 @@ void main() {
     expect(box.keys.list(), isEmpty);
     expect(await mac.peers.syncOne(p), isNull);
     expect(p.lastError, 'Not paired any more: pair again');
+  });
+
+  test('roles travel with the household (5.0 D2.1)', () async {
+    final mac = await computer('mac');
+    final box = await computer('box', headless: true);
+    // A headless install starts as the server; a computer with a screen as
+    // a Companion.
+    expect(mac.role, DeviceRole.companion);
+    expect(box.role, DeviceRole.server);
+    final p = await mac.peers.add('127.0.0.1:${box.port}', box.pin);
+    // Said at pairing, both ways.
+    expect(p.role, DeviceRole.server);
+    expect(
+      box.peers.byUid(mac.home.sync.deviceUid)!.role,
+      DeviceRole.companion,
+    );
+    while (p.running || p.lastSync == null) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    // A phone of mac's learns both roles.
+    var net = await http(mac, 'GET', '/api/v1/network', token: phoneKey(mac));
+    expect((net['me'] as Map)['role'], 'companion');
+    expect(((net['computers'] as List).single as Map)['role'], 'server');
+    expect(p.toPage()['role'], 'server');
+
+    // mac becomes a server too: box learns it at mac's next round, and
+    // keeps it.
+    mac.role = DeviceRole.server;
+    final back = box.peers.byUid(mac.home.sync.deviceUid)!;
+    await box.peers.syncOne(back);
+    expect(back.role, DeviceRole.server);
+    expect(
+      ((box.settings.get('peers') as List).single as Map)['role'],
+      'server',
+    );
+    net = await http(box, 'GET', '/api/v1/network', token: phoneKey(box));
+    expect((net['me'] as Map)['role'], 'server');
   });
 
   test('a song only another computer holds is got here, checked', () async {
