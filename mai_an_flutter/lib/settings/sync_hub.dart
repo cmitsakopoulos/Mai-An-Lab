@@ -175,7 +175,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     if (!m.isConnected) {
       _net = null;
       _netFor = null;
-      return null;
+      return _householdSection();
     }
     if (!identical(_netFor, m.client)) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadNet());
@@ -244,6 +244,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           SettingsTile(
             leading: dotIcon(Icons.computer_rounded, c['online'] == true),
             title: '${c['name'] ?? 'Computer'}',
+            onTap: _useTap(c['uid']),
             subtitle: c['error'] is String
                 ? 'Not reached: ${c['error']}'
                 : [
@@ -259,6 +260,54 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             title:
                 '${p['name'] ?? 'Phone'}${p['name'] == self ? ' (this phone)' : ''}',
             subtitle: phoneLine(p),
+          ),
+      ],
+    );
+  }
+
+  /// The paired computer with catalogue id [uid], if this phone has a key
+  /// for it.
+  KnownComputer? _knownBy(Object? uid) {
+    if (uid is! String || uid.isEmpty) return null;
+    for (final k in m.known.all) {
+      if (k.uid == uid) return k;
+    }
+    return null;
+  }
+
+  /// Moving to the computer [uid] names, when this phone is paired with it
+  /// and isn't on it already.
+  VoidCallback? _useTap(Object? uid) {
+    final k = _knownBy(uid);
+    if (k == null || (k.token == m.currentComputer?.token && m.isConnected)) {
+      return null;
+    }
+    return () => unawaited(m.useComputer(k));
+  }
+
+  /// Not connected: the household as this phone's library knows it (5.0
+  /// D2.2), each device as it last said it was.
+  Widget? _householdSection() {
+    final devices = m.household;
+    if (devices.length < 2) return null;
+    return SettingsSection(
+      header: 'Network',
+      info:
+          'Every device that shares your library, as this phone last heard '
+          'of them. Tap a computer this phone is paired with to use it.',
+      children: [
+        for (final d in devices)
+          SettingsTile(
+            leading: SettingsIcon(
+              d.isPhone ? Icons.smartphone_rounded : Icons.computer_rounded,
+              color: Tokens.dim,
+            ),
+            title: d.name.isEmpty ? (d.isPhone ? 'Phone' : 'Computer') : d.name,
+            subtitle: [
+              d.role.label,
+              if (d.seen case final t?) 'Last heard of ${_when(t)}',
+            ].join(' · '),
+            onTap: d.isPhone ? null : _useTap(d.uid),
           ),
       ],
     );
@@ -1067,8 +1116,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       header: 'Computers',
       info:
           'Every computer this phone is paired with. They share one library, '
-          'so any of them will do: the phone uses the one it reaches, the '
-          'last used first. Pair another with Manual IP or Scan QR code.',
+          'so any of them will do: the phone goes to the server when it '
+          'reaches it, else to the one it used last. Pin one to always use '
+          'it when it answers. Pair another with Manual IP or Scan QR code.',
       children: [
         for (final k in all)
           SettingsTile(
@@ -1079,11 +1129,33 @@ class SyncHubGroupState extends State<SyncHubGroup> {
             ),
             title: k.name.isEmpty ? 'Mai An Companion' : k.name,
             subtitle: _computerLine(k, k.token == current),
-            trailing: IconButton(
-              icon: const Icon(Icons.delete_outline_rounded, size: 20),
-              color: context.danger,
-              tooltip: 'Forget this computer',
-              onPressed: () => _confirmForget(k),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  icon: Icon(
+                    k.token == m.pinnedToken
+                        ? Icons.push_pin_rounded
+                        : Icons.push_pin_outlined,
+                    size: 20,
+                  ),
+                  color: k.token == m.pinnedToken
+                      ? Theme.of(context).colorScheme.primary
+                      : null,
+                  tooltip: k.token == m.pinnedToken
+                      ? 'Stop always using it'
+                      : 'Always use this one',
+                  onPressed: () => unawaited(
+                    m.pinComputer(k.token == m.pinnedToken ? null : k),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                  color: context.danger,
+                  tooltip: 'Forget this computer',
+                  onPressed: () => _confirmForget(k),
+                ),
+              ],
             ),
             onTap: k.token == current && m.isConnected
                 ? null
@@ -1094,7 +1166,11 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   }
 
   String _computerLine(KnownComputer k, bool inUse) {
-    final where = k.host.isEmpty ? '' : ' · ${k.host}';
+    final where = [
+      if (k.isServer) ' · the server',
+      if (k.token == m.pinnedToken) ' · always used',
+      if (k.host.isNotEmpty) ' · ${k.host}',
+    ].join();
     if (inUse) {
       return (m.isConnected ? 'In use' : 'Chosen, not reached yet') + where;
     }

@@ -2,6 +2,10 @@ import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
         EngineStore,
+        Catalogue,
+        deviceRecord,
+        householdDevices,
+        sayWhoIAm,
         SyncResponder,
         isInside,
         isPlainName,
@@ -765,9 +769,46 @@ class CompanionServer {
           ? 'This computer is now the server: nothing plays here'
           : 'This computer is now a Companion: songs can play here',
     );
-    // The others learn it at their next round; start one now.
+    // The others learn it from the record and the ping; a round now.
+    unawaited(sayRecord(force: true));
     peers.changed();
     _changed();
+  }
+
+  DateTime _saidAt = DateTime(0);
+
+  /// This computer's record in the household (5.0 D2.2): name, role, where
+  /// it is reached, its remote-link id, what it can do. It syncs with the
+  /// catalogue, so every device keeps every record; written only when
+  /// something in it changed, and hourly so the others see it is alive.
+  /// Looked at once a minute at most unless [force].
+  Future<void> sayRecord({bool force = false}) async {
+    final now = DateTime.now();
+    if (!force && now.difference(_saidAt) < const Duration(minutes: 1)) {
+      return;
+    }
+    _saidAt = now;
+    final addrs = <String>[];
+    try {
+      for (final i in await localInterfaces()) {
+        if (!i.vpn && i.ip.isNotEmpty) addrs.add('${i.ip}:$port');
+      }
+    } catch (_) {}
+    final Catalogue cat;
+    try {
+      cat = home.catalogue; // opens it, once
+    } catch (_) {
+      return;
+    }
+    sayWhoIAm(
+      cat,
+      uid: home.sync.deviceUid,
+      name: deviceName,
+      kind: 'mac',
+      role: role,
+      addrs: addrs,
+      remote: remote.available ? remote.id : null,
+    );
   }
 
   /// Why `/api/play/*` refuses on a server, in the page's words.
@@ -968,7 +1009,9 @@ class CompanionServer {
       unawaited(backups.tick());
       unawaited(hasher.tick().catchError((_) => false));
       layout.tick();
+      unawaited(sayRecord());
     });
+    unawaited(sayRecord(force: true));
     return port;
   }
 
@@ -1164,6 +1207,10 @@ class CompanionServer {
     myPort: () => port,
     linkProtocol: linkProtocol,
     myRole: () => role.name,
+    // Where else a computer said it can be reached (5.0 D2.2).
+    addrsOf: (uid) => home.catalogueOpen
+        ? deviceRecord(home.catalogue, uid)?.addrs ?? const []
+        : const [],
     onPulled: (uid) => _syncAccepted(peers.byUid(uid)?.name ?? '', peer: uid),
     onChange: _changed,
     log: _note,
@@ -1247,6 +1294,7 @@ class CompanionServer {
     await _json(req, {
       'me': {
         'name': deviceName,
+        'uid': ?(home.catalogueOpen ? home.sync.deviceUid : null),
         'os': HostOs.current.name,
         'role': role.name,
         'songs': home.catalogueOpen ? _songCount() : null,
@@ -1256,6 +1304,7 @@ class CompanionServer {
         for (final p in peers.all)
           {
             'name': p.name,
+            'uid': p.uid,
             'role': p.role.name,
             'online':
                 p.lastError == null &&
@@ -1269,7 +1318,29 @@ class CompanionServer {
           },
       ],
       'phones': phones.values.toList(),
+      // Every device's record (5.0 D2.2): what the catalogue knows of the
+      // household, keys never among it.
+      if (home.catalogueOpen)
+        'devices': [
+          for (final d in householdDevices(home.catalogue)) d.toJson(),
+        ],
     });
+  }
+
+  /// Another computer sets this one's role (5.0 D2.2: the page's Network
+  /// switches the role of any computer in the household).
+  Future<void> _setRoleFromPeer(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final me = _keyOf(req);
+    if (me == null || me['kind'] != 'computer') {
+      return _json(req, {'error': 'Only a computer of the household'}, 403);
+    }
+    final r = (await _readJson(req))?['role'];
+    if (r != 'companion' && r != 'server') {
+      return _json(req, {'error': 'Pick a Companion or the server'}, 400);
+    }
+    role = DeviceRole.parse(r);
+    await _json(req, {'role': role.name});
   }
 
   /// The other computer's half of pairing (5.0 C.2): it gives its key and
@@ -1433,6 +1504,8 @@ class CompanionServer {
           return await _songFile(req);
         case 'POST /api/v1/peer/add':
           return await _peerAdd(req);
+        case 'POST /api/v1/role':
+          return await _setRoleFromPeer(req);
         case 'POST /api/v1/page/code':
           return await _pageCode(req);
         case 'GET /api/v1/library/ops':
@@ -2984,6 +3057,12 @@ class CompanionServer {
         // For the Network page (5.0 C2.2): the other computers, and the
         // phones paired with a key of their own.
         'computers': [for (final p in peers.all) p.toPage()],
+        // Every device's record (5.0 D2.2), including those paired only
+        // with another member: the catalogue keeps them all.
+        'devices': home.catalogueOpen
+            ? [for (final d in householdDevices(home.catalogue)) d.toJson()]
+            : const [],
+        'me': home.catalogueOpen ? home.sync.deviceUid : null,
         'phones': [
           for (final d in keys.list())
             if (d['kind'] != 'computer')

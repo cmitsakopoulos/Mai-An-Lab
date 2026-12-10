@@ -190,6 +190,81 @@ void main() {
     expect((net['me'] as Map)['role'], 'server');
   });
 
+  test(
+    'every device keeps the household; addresses, roles (5.0 D2.2)',
+    () async {
+      final mac = await computer('mac');
+      final box = await computer('box', headless: true);
+      // Each wrote its own record when it started.
+      await mac.sayRecord(force: true);
+      await box.sayRecord(force: true);
+      final mine = deviceRecord(box.home.catalogue, box.home.sync.deviceUid)!;
+      expect(mine.role, DeviceRole.server);
+      expect(mine.can, isNot(contains(DeviceCan.play)));
+      expect(mine.addrs.every((a) => a.endsWith(':${box.port}')), isTrue);
+
+      final p = await mac.peers.add('127.0.0.1:${box.port}', box.pin);
+      while (p.running || p.lastSync == null) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      // Both records on both, through the catalogue.
+      for (final s in [mac, box]) {
+        final all = {
+          for (final d in householdDevices(s.home.catalogue)) d.uid: d,
+        };
+        expect(all[box.home.sync.deviceUid]!.role, DeviceRole.server);
+        expect(all[mac.home.sync.deviceUid]!.role, DeviceRole.companion);
+      }
+      // A phone of mac's gets them too, and never a key.
+      final net = await http(
+        mac,
+        'GET',
+        '/api/v1/network',
+        token: phoneKey(mac),
+      );
+      final devices = (net['devices'] as List).cast<Map>();
+      expect(
+        devices.map((d) => d['role']),
+        containsAll(['server', 'companion']),
+      );
+      expect(jsonEncode(net), isNot(contains(p.key)));
+
+      // Its last address stops answering: the record's addresses are tried.
+      final dead = await ServerSocket.bind('127.0.0.1', 0);
+      final deadPort = dead.port;
+      await dead.close();
+      p.port = deadPort;
+      mac.home.catalogue.db.execute(
+        'UPDATE devices SET addrs = ? WHERE uid = ?',
+        [
+          jsonEncode(['127.0.0.1:$deadPort', '127.0.0.1:${box.port}']),
+          box.home.sync.deviceUid,
+        ],
+      );
+      expect(await mac.peers.syncOne(p), isNotNull);
+      expect(p.port, box.port);
+      expect(p.lastError, isNull);
+
+      // mac makes box a Companion, from its Network page.
+      await mac.peers.setRole(p, DeviceRole.companion);
+      expect(box.role, DeviceRole.companion);
+      expect(p.role, DeviceRole.companion);
+      // A phone's key may not.
+      final c = HttpClient();
+      addTearDown(() => c.close(force: true));
+      final req = await c.postUrl(
+        Uri.parse('http://127.0.0.1:${box.port}/api/v1/role'),
+      );
+      req.headers
+        ..contentType = ContentType.json
+        ..set('authorization', 'Bearer ${phoneKey(box)}')
+        ..set('x-link-protocol', '$linkProtocol');
+      req.write('{"role":"server"}');
+      expect((await req.close()).statusCode, 403);
+      expect(box.role, DeviceRole.companion);
+    },
+  );
+
   test('a song only another computer holds is got here, checked', () async {
     final mac = await computer('mac');
     final box = await computer('box');

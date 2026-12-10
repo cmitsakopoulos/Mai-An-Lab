@@ -24,6 +24,16 @@ Map<String, Object?> syncHelloJob(Database db, String name) {
       );
     }
   }
+  if (name.isNotEmpty) {
+    // Its own record (5.0 D2.2): what the others know of this phone.
+    sayWhoIAm(
+      e.cat,
+      uid: e.deviceUid,
+      name: name,
+      kind: 'phone',
+      role: DeviceRole.phone,
+    );
+  }
   return SyncHello(
     device: e.deviceUid,
     name: name,
@@ -31,6 +41,11 @@ Map<String, Object?> syncHelloJob(Database db, String name) {
     vector: e.vector(),
   ).toJson();
 }
+
+/// Every device of the household (5.0 D2.2), as JSON records.
+List<Map<String, Object?>> householdDevicesJob(Database db) => [
+  for (final d in householdDevices(catalogueOf(db))) d.toJson(),
+];
 
 /// A page of what the holder of [theirs] has not seen, with what this phone
 /// had seen at that moment.

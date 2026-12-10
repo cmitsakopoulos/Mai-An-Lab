@@ -109,12 +109,15 @@ function phoneSpoke(s, p) {
   return spoke(p.live ? '' : 'off', wire, node('phone', p.live ? 'on' : '', p.name, sub, e => phoneMenu(e.currentTarget, p)));
 }
 
+const ROLE = {server: 'Server', companion: 'Companion', phone: 'Phone'};
+const roleOf = r => ROLE[r] || 'Companion';
+
 function computerSpoke(c) {
   const on = !c.error && c.synced && Date.now() - c.synced < 11 * 60e3;
   const parts = [];
   if (c.songs != null) parts.push(compact(c.songs) + ' songs');
   if (c.free != null) parts.push(size(c.free) + ' free');
-  const sub = c.running ? 'Syncing…' : c.error ? c.error : parts.join(' · ') || (c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet');
+  const sub = roleOf(c.role) + ' · ' + (c.running ? 'Syncing…' : c.error ? c.error : parts.join(' · ') || (c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet'));
   const wire = c.error ? 'not reached' : [c.address, ms(c.rtt)].filter(Boolean).join(' · ');
   return spoke(c.error ? 'bad' : on ? '' : 'off', wire, node('chip', on ? 'mac' : '', c.name, sub, e => computerMenu(e.currentTarget, c)));
 }
@@ -122,13 +125,15 @@ function computerSpoke(c) {
 export function renderNet(s) {
   const m = s.mac || {};
   const me = [s.songs != null ? compact(s.songs) + ' songs' : null, m.free != null ? size(m.free) + ' free' : null].filter(Boolean).join(' · ');
-  const hub = node('chip', 'mac', s.name, 'This computer' + (me ? ' · ' + me : ''), e => openMenu(e.currentTarget, [
+  const hub = node('chip', 'mac', s.name, 'This computer · ' + roleOf(s.role) + (me ? ' · ' + me : ''), e => openMenu(e.currentTarget, [
+    roleItem(null, s.name, s.role),
+    '-',
     {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/household')},
     {label: 'Services on this computer', icon: 'wrench', run: () => go('settings/mac')},
     {label: 'Other devices in a browser', icon: 'external', run: () => go('settings/page')},
   ]));
   const phones = phonesOf(s), computers = (s.household && s.household.computers) || [];
-  const spokes = [...phones.map(p => phoneSpoke(s, p)), ...computers.map(computerSpoke)];
+  const spokes = [...phones.map(p => phoneSpoke(s, p)), ...computers.map(computerSpoke), ...elsewhere(s, phones, computers)];
   fill('netMap',
     el('div', {class: 'net-hub'}, hub),
     el('div', {class: 'net-spokes'}, spokes.length ? spokes : el('div', {class: 'net-empty'}, 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.')));
@@ -146,10 +151,46 @@ function phoneMenu(anchor, p) {
   ]);
 }
 
+/// Devices of the household not paired with this computer (5.0 D2.2):
+/// known from their records, which every device keeps; reached through
+/// the others.
+function elsewhere(s, phones, computers) {
+  const h = s.household || {};
+  const near = new Set([h.me, ...computers.map(c => c.uid)]);
+  const names = new Set(phones.map(p => p.name));
+  return (h.devices || []).filter(d => !near.has(d.uid) && !(d.kind === 'phone' && names.has(d.name))).map(d => {
+    const sub = roleOf(d.role) + (d.seen ? ' · said hello ' + agoMs(d.seen) : '');
+    return spoke('off', 'through the others', node(d.kind === 'phone' ? 'phone' : 'chip', '', d.name, sub, e => openMenu(e.currentTarget, [
+      {note: d.name + ' shares the library through another device. Pair it here to reach it directly.'},
+      {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/household')},
+    ])));
+  });
+}
+
+/// "Make it the server" / "Make it a Companion", for this computer
+/// ([uid] null) or another (5.0 D2.2).
+function roleItem(uid, name, role) {
+  const server = role === 'server';
+  return {
+    label: server ? 'Make it a Companion' : 'Make it the server', icon: server ? 'play' : 'chip',
+    title: server ? 'Songs can play on it again' : 'Nothing will play on it; the others can stream from it',
+    run: async () => {
+      if (!server) {
+        const ok = await confirmPrompt({title: 'Make ' + name + ' the server?', message: 'Nothing will play on it, and it no longer shows as a place to play. Your phone and any Companion can still stream songs from it.', confirm: 'Make it the server'});
+        if (!ok) return;
+      }
+      const r = await post('/api/household/role', {uid, role: server ? 'companion' : 'server'});
+      if (r._ok) toast(name + (server ? ' is a Companion now' : ' is the server now'), {tone: 'ok'});
+    },
+  };
+}
+
 function computerMenu(anchor, c) {
   openMenu(anchor, [
     {label: c.running ? 'Syncing…' : 'Sync now', icon: 'refresh', disabled: c.running, run: () => post('/api/household/sync')},
     c.error ? {note: c.error} : null,
+    '-',
+    roleItem(c.uid, c.name, c.role),
     '-',
     {label: 'Remove from the household', icon: 'trash', danger: true, run: () => removeDevice(null, c.name, c.uid)},
   ]);

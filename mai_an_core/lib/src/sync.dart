@@ -534,10 +534,23 @@ class SyncEngine implements SyncHooks {
     final f = _fieldsOf(_cells('device', uid), deviceSyncFields);
     if (f == null) return;
     db.execute(
-      'INSERT INTO devices (uid, name, kind, created) VALUES (?, ?, ?, ?) '
+      'INSERT INTO devices (uid, name, kind, created, role, addrs, remote, '
+      'seen, can) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) '
       'ON CONFLICT (uid) DO UPDATE SET name = excluded.name, '
-      'kind = excluded.kind, created = excluded.created',
-      [uid, f['name'], f['kind'], f['created']],
+      'kind = excluded.kind, created = excluded.created, '
+      'role = excluded.role, addrs = excluded.addrs, '
+      'remote = excluded.remote, seen = excluded.seen, can = excluded.can',
+      [
+        uid,
+        f['name'],
+        f['kind'],
+        f['created'],
+        f['role'],
+        f['addrs'],
+        f['remote'],
+        f['seen'],
+        f['can'],
+      ],
     );
   }
 

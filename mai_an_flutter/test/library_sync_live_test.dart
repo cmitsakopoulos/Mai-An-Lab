@@ -190,6 +190,18 @@ void main() {
     final macPlays = mac.select('SELECT count(*) AS n FROM plays').single['n'];
     expect(macPlays, greaterThan(0), reason: 'the phone\'s plays arrived');
 
+    // Each side's own record went over (5.0 D2.2): the household, with
+    // no key among it.
+    final devs = [
+      for (final j in await repo.householdDevices()) DeviceRecord.fromJson(j),
+    ];
+    expect(devs.where((d) => d.isPhone).single.name, 'Pixel 8');
+    expect(devs.where((d) => !d.isPhone), hasLength(1));
+    expect(
+      mac.select("SELECT role, can FROM devices WHERE kind = 'phone'").single,
+      {'role': 'phone', 'can': '["play","send"]'},
+    );
+
     // A quiet round: nothing in either direction.
     final quiet = await syncer.run(client);
     expect(quiet!.pulled, 0);

@@ -120,6 +120,24 @@ void _createNew(Database db) {
       kind    TEXT NOT NULL,                -- phone | mac
       created REAL NOT NULL
     ) WITHOUT ROWID''');
+  // 5.0 D2.2: what each device says about itself, for the household list:
+  // its role, where it is reached, what it can do, when it last said so.
+  // Never a key: keys stay in each device's settings.
+  final have = {
+    for (final c in db.select('PRAGMA table_info(devices)'))
+      c['name'] as String,
+  };
+  for (final (col, type) in const [
+    ('role', 'TEXT'),
+    ('addrs', 'TEXT'),
+    ('remote', 'TEXT'),
+    ('seen', 'REAL'),
+    ('can', 'TEXT'),
+  ]) {
+    if (!have.contains(col)) {
+      db.execute('ALTER TABLE devices ADD COLUMN $col $type');
+    }
+  }
   db.execute('''
     CREATE TABLE IF NOT EXISTS artists (
       id        INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:mai_an_core/catalogue.dart' show DeviceRole, KeepMode;
+import 'package:mai_an_core/catalogue.dart'
+    show DeviceRecord, DeviceRole, KeepMode;
 
 import '../core/progress_notify.dart';
 import 'app_update.dart';
@@ -689,6 +690,8 @@ class CompanionSyncManager extends ChangeNotifier {
             ? (r.relay ?? '')
             : '',
         last: DateTime.now().millisecondsSinceEpoch,
+        // A computer before 5.0 says nothing: it is a Companion.
+        role: DeviceRole.parse(info['role']).name,
       ),
     );
     notifyListeners();
@@ -738,8 +741,119 @@ class CompanionSyncManager extends ChangeNotifier {
     if (!isConnected) unawaited(_warmRemote());
   }
 
+  static const _pinPref = 'companion_pinned';
+
+  /// The computer the user pinned (5.0 D2.2, "Always use this one"): its
+  /// key, or '' when the phone picks on its own.
+  String get pinnedToken => (_pref(_pinPref, '') as String?) ?? '';
+
+  /// Pins [k] (the phone always goes to it when it answers) and moves to
+  /// it; null lets the phone pick again (servers first).
+  Future<void> pinComputer(KnownComputer? k) async {
+    await _savePref(_pinPref, k?.token ?? '');
+    _bestCheckedAt = null;
+    notifyListeners();
+    if (k != null) await useComputer(k);
+  }
+
+  /// Every device of the household as this phone's catalogue knows them
+  /// (5.0 D2.2): each device's own record, passed on by every sync.
+  List<DeviceRecord> household = const [];
+
+  /// Reads [household] again from the library.
+  Future<void> refreshHousehold() async {
+    final repo = librarySync?.repository();
+    if (repo == null) return;
+    try {
+      household = [
+        for (final j in await repo.householdDevices()) DeviceRecord.fromJson(j),
+      ];
+      notifyListeners();
+    } catch (e) {
+      debugPrint('household: $e');
+    }
+  }
+
+  /// Where [k] may be on the home network: the address it was last
+  /// reached at, then the ones its record says (it moved, or has two).
+  List<(String, int)> _addrsOf(KnownComputer k) {
+    final out = <(String, int)>[if (k.host.isNotEmpty) (k.host, k.port)];
+    if (k.token == _token) {
+      final h = _pref('companion_paired_host', '')! as String;
+      if (h.isNotEmpty && !out.contains((h, _prefPort()))) {
+        out.add((h, _prefPort()));
+      }
+    }
+    if (k.uid.isEmpty) return out;
+    for (final d in household) {
+      if (d.uid != k.uid) continue;
+      for (final a in d.addrs) {
+        final i = a.lastIndexOf(':');
+        final h = i > 0 ? a.substring(0, i) : '';
+        final p = int.tryParse(a.substring(i + 1));
+        if (h.isEmpty || p == null || _loopback.contains(h)) continue;
+        if (!out.contains((h, p))) out.add((h, p));
+      }
+    }
+    return out;
+  }
+
+  /// The computer the phone would rather be on than the one in use, or
+  /// null: the pinned one, else a server while on a Companion.
+  KnownComputer? get _better {
+    final pin = pinnedToken;
+    final all = known.all;
+    if (pin.isNotEmpty) {
+      if (pin == _token) return null;
+      for (final k in all) {
+        if (k.token == pin) return k;
+      }
+      return null;
+    }
+    if (computerRole == DeviceRole.server) return null;
+    final best = rankComputers(all, inUse: _token).firstOrNull;
+    return best != null && best.isServer && best.token != _token ? best : null;
+  }
+
+  Duration? _bestCheckedAt;
+  static const _bestCheckEvery = Duration(minutes: 1);
+
+  /// Connected, but not to the computer the phone prefers (pinned, or a
+  /// server): try that one on the home network, quietly, once a minute,
+  /// and move when it answers. Not over the cable (plugging it in was the
+  /// user's choice) and not while a library sync runs.
+  Future<void> _preferBetter() async {
+    if (!isConnected || _onCable() || librarySync?.running == true) return;
+    final now = _clock.elapsed;
+    if (_bestCheckedAt case final t? when now - t < _bestCheckEvery) return;
+    final k = _better;
+    if (k == null) return;
+    _bestCheckedAt = now;
+    if (_connectLock.locked) return;
+    await _connectLock.run<void>(() async {
+      for (final (h, p) in _addrsOf(k)) {
+        final c = _newClient(h, p, k.token, await _deviceNameOf());
+        try {
+          final info = await c.ping(
+            timeout: const Duration(milliseconds: 1500),
+          );
+          if (info['status'] != 'ok' || info['authorized'] != true) continue;
+          if (!isConnected || _onCable()) return;
+          debugPrint('Moving to ${k.name}: it is preferred');
+          _setDisconnected('Moving to ${k.name}');
+          await _adopt(k);
+          _setConnected(c, info);
+          return;
+        } catch (_) {
+          continue;
+        }
+      }
+    });
+  }
+
   /// Forget [k]; the one in use is unpaired as before.
   Future<void> forgetComputer(KnownComputer k) async {
+    if (k.token == pinnedToken) await _savePref(_pinPref, '');
     if (k.token == _token) return unpair();
     await known.forget(k.token);
     notifyListeners();
@@ -1001,6 +1115,7 @@ class CompanionSyncManager extends ChangeNotifier {
     lastError = '';
     notifyListeners();
     if (!isConnected) _startListener();
+    unawaited(refreshHousehold());
     if (_probeGen != _gen) unawaited(_probeLoop());
     if (_heartbeatGen != _gen) unawaited(_heartbeatLoop());
   }
@@ -1308,15 +1423,25 @@ class CompanionSyncManager extends ChangeNotifier {
       if (_cablePort?.value case final p?) ('127.0.0.1', p),
       ('127.0.0.1', usbPort),
     ];
-    final h = _pref('companion_paired_host', '')! as String;
-    if (h.isNotEmpty) {
-      final p = _prefPort();
-      if (!out.contains((h, p))) out.add((h, p));
+    // Every computer it is paired with (5.0 C.4), the pinned one first,
+    // then servers, then the one in use, then last used (D2.2); each at
+    // its last address and the ones its record says.
+    final ranked = rankComputers(
+      known.all,
+      pinned: pinnedToken,
+      inUse: _token,
+    ).take(4).toList();
+    if (!ranked.any((k) => k.token == _token)) {
+      // A phone paired before 5.0 (or not yet: an address with no key):
+      // the one in use is in its prefs only.
+      final h = _pref('companion_paired_host', '')! as String;
+      if (h.isNotEmpty && !out.contains((h, _prefPort()))) {
+        out.add((h, _prefPort()));
+      }
     }
-    // The other computers it is paired with, last used first (5.0 C.4).
-    for (final k in known.others(_token).take(3)) {
-      if (k.host.isNotEmpty && !out.contains((k.host, k.port))) {
-        out.add((k.host, k.port));
+    for (final k in ranked) {
+      for (final a in _addrsOf(k)) {
+        if (!out.contains(a)) out.add(a);
       }
     }
     return out;
@@ -1791,6 +1916,7 @@ class CompanionSyncManager extends ChangeNotifier {
         unawaited(handleDiscoveredServer({'ip': '127.0.0.1', 'port': p}));
       } else {
         await _tryHomePath(info);
+        await _preferBetter();
       }
     }
     // The tunnel's path settles after connecting (relayed → direct): the
@@ -1850,6 +1976,7 @@ class CompanionSyncManager extends ChangeNotifier {
       unawaited(
         librarySync!
             .run(c, stop: () => !identical(client, c))
+            .then((_) => refreshHousehold())
             .then((_) => fillKeep()),
       );
     }

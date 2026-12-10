@@ -35,7 +35,8 @@ import 'package:sqlite3/sqlite3.dart';
 ///   them (MusicBrainz id, country, genres, cover); the rows themselves are
 ///   made from the songs on every device. `alias` (folded alias): another
 ///   name for an artist, `'!'` when undone. `artwork` (hash): a cover's
-///   thumbnail and size. `device` (uid): a device's name, written by itself.
+///   thumbnail and size. `device` (uid): a device's name and record (its
+///   role, addresses, what it can do), written by itself.
 /// - `proposal` and `review` (uid): To review. Only open ones are logged:
 ///   `''` is what it says (JSON), then `state` when it closes. Nothing closes
 ///   one except a change of its state, so devices that saw different things
@@ -182,7 +183,19 @@ const aliasSyncFields = ['alias', 'canonical', 'enrichment', 'created'];
 /// A cover: `thumb` is hex in the log.
 const artworkSyncFields = ['type', 'size', 'width', 'height', 'thumb'];
 
-const deviceSyncFields = ['name', 'kind', 'created'];
+/// A device's record (5.0 D2.2 adds role, addresses as JSON `host:port`,
+/// its remote-link id, when it last said so, and what it can do as JSON):
+/// written by itself only. Keys are never here.
+const deviceSyncFields = [
+  'name',
+  'kind',
+  'created',
+  'role',
+  'addrs',
+  'remote',
+  'seen',
+  'can',
+];
 
 const playlistSyncFields = ['name', 'color', 'smart', 'created'];
 

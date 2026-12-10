@@ -4,6 +4,7 @@
 // worker. A fake client stands in for the Mac; the protocol itself is
 // tested against Flet's server in companion_protocol_test.dart.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
@@ -754,6 +755,59 @@ void main() {
         async.elapse(const Duration(seconds: 15));
         expect(m.isConnected, isFalse);
         expect(m.known.all, isEmpty);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+  });
+
+  group('finding the right computer (5.0 D2.2)', () {
+    test('a server is preferred; a pin overrides it', () {
+      fakeAsync((async) {
+        pair();
+        final box = FakeMac()
+          ..name = 'Box'
+          ..host = '192.168.1.8'
+          ..token = 'tok2'
+          ..role = 'server';
+        host.prefs['companion_known'] = jsonEncode([
+          {'token': 'tok2', 'name': 'Box', 'host': box.host, 'port': 8945},
+        ]);
+        // The server answers only later: the phone starts on the Companion.
+        box.up = false;
+        final m = make(async, other: box)..start();
+        async.flushMicrotasks();
+        expect(m.client!.host, mac.host);
+        expect(m.known.byToken('tok')!.role, 'companion');
+
+        // Box was a server when last seen (its record said so).
+        m.known.remember(m.known.byToken('tok2')!.copyWith(role: 'server'));
+        async.flushMicrotasks();
+        box.up = true;
+        async.elapse(const Duration(seconds: 90));
+        expect(m.client!.host, box.host);
+        expect(m.computerRole.name, 'server');
+        expect(host.prefs['companion_paired_token'], 'tok2');
+
+        // Pinned: back to the Companion, and it stays there.
+        m.pinComputer(m.known.byToken('tok'));
+        async.flushMicrotasks();
+        expect(m.pinnedToken, 'tok');
+        expect(m.client!.host, mac.host);
+        async.elapse(const Duration(minutes: 3));
+        expect(m.client!.host, mac.host);
+
+        // Unpinned: the server again.
+        m.pinComputer(null);
+        async.elapse(const Duration(seconds: 90));
+        expect(m.client!.host, box.host);
+
+        // Forgetting the pinned computer drops the pin.
+        m.pinComputer(m.known.byToken('tok'));
+        async.flushMicrotasks();
+        m.forgetComputer(m.known.byToken('tok')!);
+        async.flushMicrotasks();
+        expect(m.pinnedToken, '');
         m.stop();
         async.flushTimers();
       });

@@ -11,6 +11,7 @@ class KnownComputer {
     this.p2pMac = '',
     this.p2pRelay = '',
     this.last = 0,
+    this.role = '',
   });
 
   factory KnownComputer.fromJson(Map<String, Object?> j) => KnownComputer(
@@ -22,6 +23,7 @@ class KnownComputer {
     p2pMac: '${j['p2p_mac'] ?? ''}',
     p2pRelay: '${j['p2p_relay'] ?? ''}',
     last: (j['last'] as num?)?.toInt() ?? 0,
+    role: '${j['role'] ?? ''}',
   );
 
   /// Its key for this phone: it names the computer here.
@@ -39,6 +41,11 @@ class KnownComputer {
   /// When the phone last connected to it (ms since the epoch).
   final int last;
 
+  /// `companion` or `server` as it last said (5.0 D2.2); '' before then.
+  final String role;
+
+  bool get isServer => role == 'server';
+
   KnownComputer copyWith({
     String? name,
     String? uid,
@@ -47,6 +54,7 @@ class KnownComputer {
     String? p2pMac,
     String? p2pRelay,
     int? last,
+    String? role,
   }) => KnownComputer(
     token: token,
     name: name ?? this.name,
@@ -56,6 +64,7 @@ class KnownComputer {
     p2pMac: p2pMac ?? this.p2pMac,
     p2pRelay: p2pRelay ?? this.p2pRelay,
     last: last ?? this.last,
+    role: role ?? this.role,
   );
 
   Map<String, Object?> toJson() => {
@@ -67,6 +76,7 @@ class KnownComputer {
     'p2p_mac': p2pMac,
     'p2p_relay': p2pRelay,
     'last': last,
+    if (role.isNotEmpty) 'role': role,
   };
 }
 
@@ -130,6 +140,7 @@ class KnownComputers {
         p2pMac: c.p2pMac.isEmpty ? old.p2pMac : c.p2pMac,
         p2pRelay: c.p2pMac.isEmpty ? old.p2pRelay : c.p2pRelay,
         last: c.last == 0 ? old.last : c.last,
+        role: c.role.isEmpty ? old.role : c.role,
       );
     }
     list.add(c);
@@ -151,4 +162,26 @@ class KnownComputers {
     for (final c in all)
       if (c.token != token) c,
   ];
+}
+
+/// The order the phone tries its computers in (5.0 D2.2): the one the user
+/// pinned, then servers, then the one in use, then the rest, last used
+/// first. Any of them will do for syncing; the server is simply the one
+/// that is always on.
+List<KnownComputer> rankComputers(
+  List<KnownComputer> all, {
+  String? pinned,
+  String? inUse,
+}) {
+  int rank(KnownComputer c) {
+    if (pinned != null && pinned.isNotEmpty && c.token == pinned) return 0;
+    if (c.isServer) return 1;
+    if (c.token == inUse) return 2;
+    return 3;
+  }
+
+  return all.toList()..sort((a, b) {
+    final r = rank(a).compareTo(rank(b));
+    return r != 0 ? r : b.last.compareTo(a.last);
+  });
 }

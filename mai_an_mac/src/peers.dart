@@ -94,6 +94,7 @@ class Peers {
     required this.myPort,
     required this.linkProtocol,
     this.myRole,
+    this.addrsOf,
     this.onPulled,
     this.onChange,
     this.log,
@@ -108,6 +109,11 @@ class Peers {
 
   /// This computer's role, told to the other at pairing (5.0 D2.1).
   final String Function()? myRole;
+
+  /// Where a computer last said it can be reached (`host:port`, its record
+  /// in the catalogue, 5.0 D2.2): tried when its last address doesn't
+  /// answer.
+  final List<String> Function(String uid)? addrsOf;
   final Future<void> Function(String uid)? onPulled;
   final void Function()? onChange;
   final void Function(String)? log;
@@ -298,7 +304,7 @@ class Peers {
     p.running = true;
     onChange?.call();
     try {
-      await _ping(p);
+      await _pingAnywhere(p);
       final e = engine();
       final r = await syncWith(
         EngineStore(e, name: myName(), kind: 'computer'),
@@ -319,6 +325,58 @@ class Peers {
       p.running = false;
       onChange?.call();
     }
+  }
+
+  /// [_ping] at [p]'s last address, else at each other address its record
+  /// says (5.0 D2.2): the one that answers becomes its address.
+  Future<void> _pingAnywhere(Peer p) async {
+    try {
+      return await _ping(p);
+    } on PeerError catch (e) {
+      if (e.message.startsWith('Not paired')) rethrow;
+      final (host, port) = (p.host, p.port);
+      for (final a in addrsOf?.call(p.uid) ?? const <String>[]) {
+        final (String, int) at;
+        try {
+          at = parseAddress(a);
+        } on PeerError {
+          continue;
+        }
+        if (at == (host, port)) continue;
+        p
+          ..host = at.$1
+          ..port = at.$2;
+        try {
+          await _ping(p);
+          log?.call('Household: ${p.name} is at ${at.$1}:${at.$2} now');
+          _save();
+          return;
+        } on PeerError {
+          continue;
+        }
+      }
+      p
+        ..host = host
+        ..port = port;
+      rethrow;
+    }
+  }
+
+  /// Sets [p]'s role from here (5.0 D2.2). Throws [PeerError] when it
+  /// can't be reached or refuses.
+  Future<void> setRole(Peer p, DeviceRole role) async {
+    final (status, json) = await _post(p.host, p.port, '/api/v1/role', p.key, {
+      'role': role.name,
+    });
+    if (status == 401) {
+      throw const PeerError('Not paired any more: pair again');
+    }
+    if (status == 404) {
+      throw PeerError('${p.name} is too old: update its Companion');
+    }
+    if (status != 200) throw PeerError('${json['error'] ?? 'HTTP $status'}');
+    p.role = DeviceRole.parse(json['role']);
+    _save();
   }
 
   /// Times a ping to [p] and keeps what it says (5.0 C2.1).

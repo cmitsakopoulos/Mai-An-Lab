@@ -314,6 +314,10 @@ class LibraryRepository {
   Future<Map<String, Object?>> syncHello(String name) =>
       _db.run((db) => syncHelloJob(db, name));
 
+  /// Every device of the household, as the catalogue knows them (5.0 D2.2).
+  Future<List<Map<String, Object?>>> householdDevices() =>
+      _db.run(householdDevicesJob);
+
   /// A page of changes the holder of [theirs] has not seen.
   Future<Map<String, Object?>> syncPull(Map<String, int> theirs, int limit) =>
       _db.run((db) => syncPullJob(db, theirs, limit));

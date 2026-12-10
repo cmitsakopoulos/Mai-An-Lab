@@ -1107,6 +1107,34 @@ class UiServer {
           'application/json',
           jsonEncode(await _household()),
         );
+      // A computer's role, this one's or another's (5.0 D2.2).
+      case '/api/household/role':
+        final b = await _body(req);
+        final r = b['role'], uid = b['uid'];
+        if (r != 'companion' && r != 'server') {
+          return _bad(req, 'Pick a Companion or the server');
+        }
+        final mine =
+            uid == null ||
+            (server.home.catalogueOpen && uid == server.home.sync.deviceUid);
+        if (mine) {
+          server.role = DeviceRole.parse(r);
+        } else {
+          final p = server.peers.byUid('$uid');
+          if (p == null) return _bad(req, 'No such computer', 404);
+          try {
+            await server.peers.setRole(p, DeviceRole.parse(r));
+          } on PeerError catch (e) {
+            return _bad(req, e.message);
+          }
+          server.changed();
+        }
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode(await _household()),
+        );
       case '/api/household/sync':
         await server.peers.syncAll();
         return _send(

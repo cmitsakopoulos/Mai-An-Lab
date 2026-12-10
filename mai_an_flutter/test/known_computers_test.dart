@@ -56,4 +56,24 @@ void main() {
     stored = 42;
     expect(known.all, isEmpty);
   });
+
+  test('roles are kept; the order to try them in (5.0 D2.2)', () async {
+    await known.remember(KnownComputer(token: 'a', name: 'Mac', last: 3));
+    await known.remember(
+      KnownComputer(token: 'b', name: 'Box', last: 1, role: 'server'),
+    );
+    await known.remember(KnownComputer(token: 'c', name: 'Air', last: 2));
+    // Said again without a role: the old one stays.
+    await known.remember(KnownComputer(token: 'b', name: 'Box', last: 1));
+    expect(known.byToken('b')!.isServer, isTrue);
+    expect(known.byToken('a')!.role, '');
+
+    List<String> order({String? pinned, String? inUse}) => [
+      for (final k in rankComputers(known.all, pinned: pinned, inUse: inUse))
+        k.token,
+    ];
+    expect(order(), ['b', 'a', 'c']);
+    expect(order(inUse: 'c'), ['b', 'c', 'a']);
+    expect(order(pinned: 'c', inUse: 'a'), ['c', 'b', 'a']);
+  });
 }
