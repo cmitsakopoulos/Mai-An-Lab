@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 
 import '../../library/library_controller.dart';
 import '../../library/playlist_actions.dart';
+import 'package:mai_an_core/catalogue.dart' show CopyChoice;
+
 import '../../ui/app_switch.dart';
+import '../../ui/choice_menu.dart';
 import '../../ui/frost.dart';
 import '../../ui/tokens.dart';
 import '../autoplay.dart';
@@ -309,31 +312,52 @@ class _NowPlayingState extends State<NowPlaying> {
                               ),
                               Padding(
                                 padding: EdgeInsets.symmetric(horizontal: hPad),
+                                // shuffle · quality · AUTO-PLAY · plays on ·
+                                // repeat, each in an equal fifth (5.0 D2.7).
                                 child: Row(
                                   children: [
-                                    IconButton(
-                                      icon: const Icon(Icons.shuffle_rounded),
-                                      iconSize: 20,
-                                      color: p.shuffle ? accent : Tokens.dim,
-                                      onPressed: p.toggleShuffle,
-                                    ),
-                                    const Spacer(),
-                                    _AutoPlayButton(
-                                      autoplay: ap,
-                                      accent: accent,
-                                    ),
-                                    const Spacer(),
-                                    IconButton(
-                                      icon: Icon(
-                                        p.repeat == Repeat.one
-                                            ? Icons.repeat_one_rounded
-                                            : Icons.repeat_rounded,
+                                    _Fifth(
+                                      child: IconButton(
+                                        icon: const Icon(Icons.shuffle_rounded),
+                                        iconSize: 20,
+                                        color: p.shuffle ? accent : Tokens.dim,
+                                        tooltip: 'Shuffle',
+                                        onPressed: p.toggleShuffle,
                                       ),
-                                      iconSize: 20,
-                                      color: p.repeat == Repeat.none
-                                          ? Tokens.dim
-                                          : accent,
-                                      onPressed: p.cycleRepeat,
+                                    ),
+                                    _Fifth(
+                                      child: _QualityButton(
+                                        player: p,
+                                        accent: accent,
+                                      ),
+                                    ),
+                                    _Fifth(
+                                      labelled: true,
+                                      child: _AutoPlayButton(
+                                        autoplay: ap,
+                                        accent: accent,
+                                      ),
+                                    ),
+                                    _Fifth(
+                                      child: _PlaysOnButton(
+                                        player: p,
+                                        accent: accent,
+                                      ),
+                                    ),
+                                    _Fifth(
+                                      child: IconButton(
+                                        icon: Icon(
+                                          p.repeat == Repeat.one
+                                              ? Icons.repeat_one_rounded
+                                              : Icons.repeat_rounded,
+                                        ),
+                                        iconSize: 20,
+                                        color: p.repeat == Repeat.none
+                                            ? Tokens.dim
+                                            : accent,
+                                        tooltip: 'Repeat',
+                                        onPressed: p.cycleRepeat,
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -558,6 +582,183 @@ class _DynamismBadge extends StatelessWidget {
   }
 }
 
+/// One fifth of Now playing's controls row (5.0 D2.7): the control is
+/// centred in it, so the gaps between all five are equal. A control
+/// without its own label gets an empty one, so the icons line up.
+class _Fifth extends StatelessWidget {
+  const _Fifth({required this.child, this.labelled = false});
+  final Widget child;
+  final bool labelled;
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+    child: Center(
+      child: labelled || child is _QualityButton || child is _PlaysOnButton
+          ? child
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const _ControlLabel('', color: Tokens.dim),
+                child,
+              ],
+            ),
+    ),
+  );
+}
+
+/// The small label above a control, as AUTO-PLAY's.
+class _ControlLabel extends StatelessWidget {
+  const _ControlLabel(this.text, {required this.color});
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 11,
+    child: Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 8, fontWeight: FontWeight.w700, color: color),
+    ),
+  );
+}
+
+/// Quality (5.0 D2.7): which copy of the song plays, "FLAC 24/96" above
+/// the icon. Opens the copies: on this phone, or streamed from a device
+/// that has one, each with its size and where it is; one that can't play
+/// greyed with why. A choice holds for this play only.
+class _QualityButton extends StatefulWidget {
+  const _QualityButton({required this.player, required this.accent});
+  final PlayerController player;
+  final Color accent;
+
+  @override
+  State<_QualityButton> createState() => _QualityButtonState();
+}
+
+class _QualityButtonState extends State<_QualityButton> {
+  String? _path;
+  Future<List<CopyChoice>>? _choices;
+
+  Future<List<CopyChoice>> _load({bool again = false}) {
+    final p = widget.player, path = p.currentPath;
+    if (again || path != _path || _choices == null) {
+      _path = path;
+      final ask = p.copyChoices;
+      _choices = path.isEmpty || ask == null
+          ? Future.value(const <CopyChoice>[])
+          : ask(path).catchError((_) => const <CopyChoice>[]);
+    }
+    return _choices!;
+  }
+
+  Future<void> _open() async {
+    final p = widget.player, path = p.currentPath;
+    final list = await _load(again: true);
+    if (!mounted) return;
+    setState(() {});
+    await showChoiceMenu(
+      context,
+      title: 'Play from',
+      note: 'For this play only.',
+      entries: [
+        for (final c in list)
+          ChoiceEntry(
+            title: c.title,
+            detail: c.detail,
+            icon: c.copy.here
+                ? Icons.smartphone_rounded
+                : Icons.cloud_download_outlined,
+            chosen: c.chosen,
+            why: c.why,
+            onChoose: p.chooseCopy == null
+                ? null
+                : () async {
+                    await p.chooseCopy!(path, c);
+                    if (mounted) setState(() => _choices = null);
+                  },
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<CopyChoice>>(
+    future: _load(),
+    builder: (context, snap) {
+      final list = snap.data ?? const <CopyChoice>[];
+      CopyChoice? now;
+      for (final c in list) {
+        if (c.chosen) now = c;
+      }
+      final choice = list.where((c) => c.playable).length > 1;
+      final color = choice ? widget.accent : Tokens.dim;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _ControlLabel((now?.title ?? 'QUALITY').toUpperCase(), color: color),
+          IconButton(
+            icon: const Icon(Icons.high_quality_outlined),
+            iconSize: 20,
+            color: color,
+            tooltip: 'Quality: which copy plays',
+            onPressed: widget.player.copyChoices == null ? null : _open,
+          ),
+        ],
+      );
+    },
+  );
+}
+
+/// Plays on (5.0 D2.7): where songs play, "PHONE" above the icon. Opens
+/// this phone and each Companion; a server never appears (nothing plays
+/// there).
+class _PlaysOnButton extends StatelessWidget {
+  const _PlaysOnButton({required this.player, required this.accent});
+  final PlayerController player;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final places =
+        player.playPlaces?.call() ??
+        const <PlayPlace>[
+          (name: 'This phone', detail: 'Plays here', here: true, why: null),
+        ];
+    final others = places.where((x) => !x.here).length;
+    final color = others > 0 ? accent : Tokens.dim;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _ControlLabel('PHONE', color: color),
+        IconButton(
+          icon: const Icon(Icons.speaker_group_outlined),
+          iconSize: 20,
+          color: color,
+          tooltip: 'Plays on',
+          onPressed: () => showChoiceMenu(
+            context,
+            title: 'Plays on',
+            entries: [
+              for (final x in places)
+                ChoiceEntry(
+                  title: x.name,
+                  detail: x.detail,
+                  icon: x.here
+                      ? Icons.smartphone_rounded
+                      : Icons.computer_rounded,
+                  chosen: x.here,
+                  why: x.here ? null : x.why,
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// The chain: on/off toggle for auto-play with a subtle amber dot whenever some
 /// tracks still lack acoustic features. Tapping when unavailable (0 analysed)
 /// or long-pressing anytime opens a frosted sheet with exact coverage and a
@@ -591,14 +792,7 @@ class _AutoPlayButton extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              'AUTO-PLAY',
-              style: TextStyle(
-                fontSize: 8,
-                fontWeight: FontWeight.w700,
-                color: color,
-              ),
-            ),
+            _ControlLabel('AUTO-PLAY', color: color),
             Stack(
               clipBehavior: Clip.none,
               children: [

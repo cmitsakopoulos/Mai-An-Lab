@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/catalogue.dart' show CopyChoice;
 
 import '../data/library_repository.dart';
 import 'autoplay.dart';
@@ -11,6 +12,10 @@ import 'playback_backend.dart';
 import '../stream/stream_path.dart';
 import 'queue_entry.dart';
 import 'queue_store.dart';
+
+/// A place songs may play (5.0 D2.7's plays-on menu): this phone, or a
+/// Companion; [why] greys it.
+typedef PlayPlace = ({String name, String detail, bool here, String? why});
 
 /// Playback state for every screen: the queue, the transport, shuffle and
 /// repeat, persistence. Port of the Android half of utils/audio_engine.py
@@ -31,6 +36,7 @@ import 'queue_store.dart';
 ///    index is the track the player says is playing;
 ///  * once the ops drain, a length or identity mismatch triggers a full
 ///    re-push (rate-limited), keeping the audible track and position.
+
 class PlayerController extends ChangeNotifier {
   PlayerController({
     required this.backend,
@@ -66,6 +72,37 @@ class PlayerController extends ChangeNotifier {
 
   /// Path of the row the queue is on ('' when empty).
   String get currentPath => queue.current?.path ?? '';
+
+  // ── Quality and plays-on (5.0 D2.7), set by the app ──
+
+  /// The quality menu for the row at [path]: every copy of its song.
+  Future<List<CopyChoice>> Function(String path)? copyChoices;
+
+  /// Plays the row at [path] from the copy chosen, for this play only.
+  Future<void> Function(String path, CopyChoice choice)? chooseCopy;
+
+  /// Where songs may play: this phone first, then each Companion.
+  List<PlayPlace> Function()? playPlaces;
+
+  /// The playing row is now another song (a quality choice ends).
+  void Function(String path)? onTrackChange;
+
+  /// Plays the row now playing from [path] instead (the phone's own file,
+  /// or `song:<id>` to stream it), from the same place and in the same
+  /// state (5.0 D2.7: a copy chosen in the quality menu). False when
+  /// nothing is playing.
+  bool replaceCurrent(String path) {
+    final cur = queue.current;
+    if (cur == null || path.isEmpty) return false;
+    final i = queue.currentIndex;
+    final rows = List.of(queue.entries);
+    rows[i] = QueueEntry({...cur.data, 'path': path});
+    // The same song: not a change of song.
+    _changedPath = path;
+    _swapQueue(rows, i);
+    _syncForCurrent(keepPosition: true);
+    return true;
+  }
 
   Repeat _repeat = Repeat.none;
   Repeat get repeat => _repeat;
@@ -894,6 +931,7 @@ class PlayerController extends ChangeNotifier {
   void _trackChanged(String? path) {
     if (path == null || path == _changedPath) return;
     _changedPath = path;
+    onTrackChange?.call(path);
     if (autoplay != null) {
       scheduleMicrotask(() => autoplay?.onTrackChanged(path));
     }

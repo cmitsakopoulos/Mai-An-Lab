@@ -39,7 +39,8 @@ import 'player/autoplay.dart';
 import 'player/punch.dart';
 import 'player/playback_backend.dart' show Processing;
 import 'stream/song_audio_source.dart';
-import 'package:mai_an_core/catalogue.dart' show StreamCache;
+import 'package:mai_an_core/catalogue.dart' show DeviceRole, StreamCache;
+import 'library/grey_actions.dart' show playCopy, songOfRow;
 import 'stream/streamer.dart';
 import 'player/player_controller.dart';
 import 'player/queue_store.dart';
@@ -693,6 +694,28 @@ Future<void> main() async {
     h.streamSource = (uid, item) => SongAudioSource(streamer, uid, tag: item);
     h.streamAhead = (uid) => unawaited(streamer.prefetch(uid));
   }
+  // Now playing's quality and plays-on menus (5.0 D2.7).
+  p.copyChoices = (path) async {
+    final uid = await songOfRow(library.repository, path);
+    return uid == null ? const [] : streamer.choices(uid, path: path);
+  };
+  p.chooseCopy = (path, c) async {
+    final uid = await songOfRow(library.repository, path);
+    if (uid != null) await playCopy(sync, p, uid, c, say: p.say);
+  };
+  p.onTrackChange = (_) => streamer.unpin();
+  p.playPlaces = () => [
+    (name: 'This phone', detail: 'Plays here', here: true, why: null),
+    // Servers never: nothing plays there.
+    for (final d in sync.household)
+      if (d.role == DeviceRole.companion)
+        (
+          name: d.name,
+          detail: 'Companion',
+          here: false,
+          why: 'Handing over to a computer isn\'t ready yet',
+        ),
+  ];
   // The Mac's live link stays up in the background while the media service
   // holds the process: playing, or paused since (the handler keeps its
   // foreground and wake lock until its idle release, or a stop). A pause
@@ -700,12 +723,18 @@ Future<void> main() async {
   var held = p.playing;
   sync.isPlaying = () => held;
   // Now playing on the Mac, and its remote control.
-  sync.nowShare = NowShare(
-    PlayerRemote(
-      p,
-      lookupTrack: (path) async => (await library.tracksBrief([path]))[path],
-    ),
-  );
+  sync.nowShare =
+      NowShare(
+          PlayerRemote(
+            p,
+            lookupTrack: (path) async =>
+                (await library.tracksBrief([path]))[path],
+          ),
+        )
+        // The page's quality button on the phone's player (5.0 D2.7).
+        ..copies = (() =>
+            p.copyChoices?.call(p.currentPath) ?? Future.value([]))
+        ..chooseCopy = (c) async => p.chooseCopy?.call(p.currentPath, c);
   // The play queue on the Mac, edited from there too.
   sync.queueShare = QueueShare(PlayerQueue(p, library.tracksBrief));
   p.addListener(() {

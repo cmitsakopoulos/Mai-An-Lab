@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:mai_an_core/catalogue.dart' show StreamFailed, StreamPlan;
+import 'package:mai_an_core/catalogue.dart'
+    show CopyChoice, StreamFailed, StreamPlan;
 
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
+import '../stream/stream_path.dart';
 import '../sync/sync_manager.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
@@ -121,6 +123,57 @@ Future<void> streamGrey(
   }
   player.playStreamed(t, next: next);
   if (next) say('Plays next');
+}
+
+/// The song of a queue row: a streamed row names it, a row of this
+/// phone's file is looked up.
+Future<String?> songOfRow(LibraryRepository? repo, String path) async =>
+    streamedSong(path) ?? await repo?.songUidAt(path);
+
+/// Plays the row at [path] from the copy [c] chosen in Now playing's
+/// quality menu (5.0 D2.7), this play only: the phone's own file from
+/// disk, another device's streamed (the data-cost question as for any
+/// stream). [uid] is the row's song.
+Future<void> playCopy(
+  CompanionSyncManager? sync,
+  PlayerController player,
+  String uid,
+  CopyChoice c, {
+  required void Function(String) say,
+}) async {
+  if (c.copy.here) {
+    sync?.streamer?.unpin();
+    player.replaceCurrent(c.copy.path);
+    return;
+  }
+  final streamer = sync?.streamer;
+  if (sync == null || streamer == null) {
+    say('Pair with your computer to stream songs.');
+    return;
+  }
+  streamer.pin(uid, c.copy);
+  final StreamPlan plan;
+  final bool cached;
+  try {
+    (:plan, :cached) = await streamer.prepare(uid);
+  } on StreamFailed catch (e) {
+    streamer.unpin();
+    say(e.message);
+    return;
+  }
+  if (plan.localPath == null && !cached) {
+    final ok = await sync.okToMove(
+      'Stream ${c.title}?',
+      () => plan.copy?.size,
+      go: 'Stream',
+    );
+    if (!ok) {
+      streamer.unpin();
+      return;
+    }
+  }
+  player.replaceCurrent(streamPath(uid));
+  say('Playing ${c.title} from ${c.copy.deviceName}');
 }
 
 /// What a tap or long press on a grey row opens: where the song is, what

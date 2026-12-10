@@ -252,6 +252,68 @@ void main() {
     });
   });
 
+  test('the quality menu: copies here and elsewhere, the one playing '
+      'ticked; a copy chosen plays for that song only (5.0 D2.7)', () async {
+    final own = File('${dir.path}/own.mp3')..writeAsBytesSync(bytesOf(10));
+    final mine = copy(
+      file: 1,
+      device: 'phone',
+      codec: 'mp3',
+      bitrate: 320,
+      size: 10,
+      here: true,
+      path: own.path,
+    );
+    final hi = copy(
+      file: 2,
+      device: 'mac',
+      name: 'Studio Mac',
+      bitDepth: 24,
+      sampleRate: 96000,
+      size: 90 << 20,
+      sha: 'aa',
+    );
+    final away = copy(file: 3, device: 'box', name: 'box', size: 9, sha: 'bb');
+    final prefs = <String, Object?>{};
+    final st = SongStreamer(
+      cache: cache,
+      copies: (uid) async => [hi, mine, away],
+      devices: () => [
+        StreamDevice(
+          uid: 'mac',
+          name: 'Studio Mac',
+          connected: true,
+          fetch: (c, s, n) async => (bytes: Uint8List(0), total: 0),
+        ),
+      ],
+      metered: () async => false,
+      pref: (k) => prefs[k],
+      savePref: (k, v) async => prefs[k] = v,
+    );
+    final menu = await st.choices('u1', path: own.path);
+    expect(
+      [for (final m in menu) (m.title, m.detail, m.chosen, m.why)],
+      [
+        ('MP3 320', '1 kB · This phone', true, null),
+        ('FLAC 24/96', '94 MB · Studio Mac · streams', false, null),
+        ('FLAC', '1 kB · box · streams', false, 'box isn\'t reachable'),
+      ],
+    );
+    // Streaming off: the others say why.
+    await st.setMode(StreamMode.off);
+    expect((await st.choices('u1', path: own.path))[1].why, contains('off'));
+    await st.setMode(StreamMode.wifi);
+
+    expect((await st.plan('u1')).localPath, own.path, reason: 'its own');
+    st.pin('u1', hi);
+    expect((await st.plan('u1')).copy, hi);
+    expect((await st.plan('u2')).localPath, own.path, reason: 'u1 only');
+    final ticked = await st.choices('u1', path: 'song:u1');
+    expect([for (final m in ticked) m.chosen], [false, true, false]);
+    st.unpin();
+    expect((await st.plan('u1')).localPath, own.path);
+  });
+
   test('a streamed song is named song:<id> in the queue', () {
     expect(streamPath('u1'), 'song:u1');
     expect(streamedSong('song:u1'), 'u1');

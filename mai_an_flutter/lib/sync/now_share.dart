@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/catalogue.dart' show CopyChoice;
 
 import '../data/library_repository.dart' show Track;
 import '../player/playback_backend.dart' show Repeat;
@@ -158,6 +159,12 @@ class NowShare {
   }) : _now = now ?? DateTime.now;
 
   final RemotePlayer player;
+
+  /// The quality menu for the row playing (5.0 D2.7), and playing it from
+  /// the copy named by its location and path: the page's quality button
+  /// on the phone's player.
+  Future<List<CopyChoice>> Function()? copies;
+  Future<void> Function(CopyChoice choice)? chooseCopy;
 
   /// Sends a cover to the Mac (CompanionClient.postNowArt).
   Future<void> Function(String key, List<int> bytes)? uploadArt;
@@ -340,6 +347,8 @@ class NowShare {
     'player.repeat',
     'player.autoplay',
     'player.start_radio',
+    'player.copies',
+    'player.copy',
   ];
 
   /// Register playback RPC methods on [rpc].
@@ -359,7 +368,50 @@ class NowShare {
       },
     );
 
+    Future<List<CopyChoice>> list() async {
+      final ask = copies;
+      if (ask == null || player.nowPlaying == null) {
+        throw const RpcException(RpcException.unavailable, 'Nothing is loaded');
+      }
+      return ask();
+    }
+
     rpc.registerAll([
+      RpcMethod(
+        name: 'player.copies',
+        version: 1,
+        handler: (p, _) async => {
+          'path': player.nowPlaying?.path,
+          'copies': [for (final c in await list()) c.toJson()],
+        },
+      ),
+      RpcMethod(
+        name: 'player.copy',
+        version: 1,
+        mutates: true,
+        summarize: (p) => 'path=${p['path']}',
+        handler: (p, _) async {
+          final choose = chooseCopy;
+          CopyChoice? pick;
+          for (final c in await list()) {
+            if (c.copy.locationUid == p['loc'] && c.copy.path == p['path']) {
+              pick = c;
+            }
+          }
+          if (pick == null || choose == null) {
+            throw const RpcException(
+              RpcException.notFound,
+              'That copy isn\'t one of this song\'s',
+            );
+          }
+          if (pick.why != null) {
+            throw RpcException(RpcException.unavailable, pick.why!);
+          }
+          await choose(pick);
+          _soon();
+          return {'ok': true, 'title': pick.title};
+        },
+      ),
       m('player.play', 'play'),
       m('player.pause', 'pause'),
       m('player.toggle', 'toggle'),

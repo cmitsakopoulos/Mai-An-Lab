@@ -497,6 +497,11 @@ details.fold[open] .fold-body{animation:fold .22s cubic-bezier(.2,.8,.2,1)}
 .menu-pop .mi .sw{width:12px;height:12px;border-radius:4px;flex:none}
 .menu-pop .mi small{color:var(--faint);font-size:11.5px;font-variant-numeric:tabular-nums;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .menu-pop .mi.on{background:var(--accent-soft)}
+.menu-pop .mi.two>span{display:flex;flex-direction:column;min-width:0;text-align:left}
+.menu-pop .mi.two small{display:block;max-width:none;color:var(--mute);margin-top:1px}
+.np-acts .lab{display:inline-flex;flex-direction:column;align-items:center;gap:1px;min-width:46px;padding:2px 4px}
+.np-acts .lab small{font-size:8px;font-weight:700;letter-spacing:.06em;line-height:11px;color:var(--mute);max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.np-acts .lab.on svg{color:var(--accent)}
 .menu-pop .mi.on span{font-weight:650}
 .menu-pop.form{width:300px;padding:14px;display:flex;flex-direction:column;gap:10px}
 .sws{display:flex;flex-wrap:wrap;gap:7px}

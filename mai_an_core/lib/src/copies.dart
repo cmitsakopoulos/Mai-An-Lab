@@ -139,6 +139,7 @@ class SongCopy {
     'device': device,
     'device_name': deviceName,
     'location': location,
+    'kind': locationKind,
     'loc': locationUid,
     'path': path,
     'format': format,
@@ -270,6 +271,69 @@ CopyPick pickCopy(
       if (c.sha == null || seen.add(c.sha!)) c,
   ];
   return CopyPick(order.firstOrNull, order, skipped);
+}
+
+/// Whether [a] and [b] are the same file: one location, one path.
+bool sameFile(SongCopy a, SongCopy b) =>
+    a.locationUid == b.locationUid && a.path == b.path;
+
+/// One entry of the quality menu (5.0 D2.7): a copy, what it is ("FLAC
+/// 24/96"), where it is ("112 MB · Studio Mac · streams"), whether it is
+/// the one playing, and why it can't play here when it can't.
+class CopyChoice {
+  const CopyChoice(this.copy, this.title, this.detail, this.chosen, this.why);
+  final SongCopy copy;
+  final String title, detail;
+  final bool chosen;
+  final String? why;
+  bool get playable => why == null;
+
+  Map<String, Object?> toJson() => {
+    ...copy.toJson(),
+    'title': title,
+    'detail': detail,
+    'chosen': chosen,
+    'why': ?why,
+  };
+}
+
+/// The quality menu for a song: the copies [pick] can play, best first in
+/// its order, then those it can't, each with its reason. [playing] is the
+/// copy playing now (ticked; the pick's own choice when null); [here]
+/// names the device asking ("This phone").
+List<CopyChoice> copyChoices(
+  CopyPick pick, {
+  SongCopy? playing,
+  String here = 'Here',
+}) {
+  final now = playing ?? pick.copy;
+  bool chosen(SongCopy c) =>
+      now != null &&
+      (sameFile(c, now) ||
+          (now.sha != null && now.sha!.isNotEmpty && c.sha == now.sha));
+  String detail(SongCopy c) => [
+    if (c.size case final n? when n > 0) sizeLabel(n),
+    if (c.here) here else (c.deviceName.isEmpty ? 'Elsewhere' : c.deviceName),
+    if (!c.here) 'streams',
+  ].join(' · ');
+  final out = <CopyChoice>[];
+  var ticked = false;
+  for (final c in pick.order) {
+    final t = !ticked && chosen(c);
+    ticked |= t;
+    out.add(CopyChoice(c, c.label, detail(c), t, null));
+  }
+  for (final s in pick.skipped) {
+    out.add(CopyChoice(s.copy, s.copy.label, detail(s.copy), false, s.why));
+  }
+  return out;
+}
+
+/// "112 MB", "1.4 GB", "820 kB".
+String sizeLabel(int bytes) {
+  if (bytes >= 1000000000) return '${(bytes / 1e9).toStringAsFixed(1)} GB';
+  if (bytes >= 1000000) return '${(bytes / 1e6).round()} MB';
+  return '${(bytes / 1e3).ceil()} kB';
 }
 
 int _chain(List<int> cmps) => cmps.firstWhere((c) => c != 0, orElse: () => 0);

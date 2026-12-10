@@ -140,6 +140,16 @@ List<SongCopy> songCopiesJob(Database db, String uid) {
   );
 }
 
+/// The song of this phone's file at [path] (its uid), or null.
+String? songUidAtJob(Database db, String path) {
+  final r = db.select(
+    'SELECT s.uid FROM files f JOIN songs s ON s.id = f.song_id '
+    'WHERE f.location_id = ? AND f.path = ? LIMIT 1',
+    [phoneLocation(db), path],
+  );
+  return r.isEmpty ? null : r.first['uid'] as String?;
+}
+
 /// Hashes of this phone's files, by path, worked out for another device
 /// (5.0 D.4): each is kept on its file. Returns this phone's catalogue id.
 String keepFileHashesJob(Database db, Map<String, String> hashes) {

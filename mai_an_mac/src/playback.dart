@@ -173,6 +173,8 @@ class MacPlayback {
           'from': 'mac',
           'file': f.fileId,
           'location': f.location,
+          'loc': f.locationUid,
+          'path': f.path,
           'format': fmt,
           'lossless': f.lossless,
           'label': f.label,
@@ -198,6 +200,8 @@ class MacPlayback {
           item.addAll({
             'from': c.locationKind == 'phone' ? 'phone' : 'computer',
             'device': c.deviceName,
+            'loc': c.locationUid,
+            'path': c.path,
             'format': c.format,
             'lossless': c.lossless,
             'label': c.label,
@@ -315,6 +319,7 @@ class MacPlayback {
     Set<String> can, {
     bool confirmed = false,
     void Function(Map<String, Object?>)? asked,
+    SongCopy? pin,
   }) => planStream(
     [
       for (final c in all)
@@ -324,7 +329,45 @@ class MacPlayback {
     metered: false,
     exists: (_) => false,
     can: ffmpeg == null ? can : null,
+    pin: pin,
   );
+
+  /// The copies of [ref] the page's quality button offers (5.0 D2.7):
+  /// this computer's own that are there, and those on devices it reaches
+  /// now, best first; the rest greyed with why. [loc] and [path] name the
+  /// copy playing, which is ticked.
+  List<CopyChoice> choices(
+    String ref,
+    Set<String> can, {
+    String? loc,
+    String? path,
+  }) {
+    final sid = songOf(ref);
+    if (sid == null) return const [];
+    final all = copiesOf(_cat, sid, here: _me);
+    final pick = pickCopy(
+      all,
+      reachable: {
+        for (final d in _devices(all))
+          if (d.connected) d.uid,
+      },
+      can: ffmpeg == null ? can : null,
+      present: present,
+    );
+    return copyChoices(
+      pick,
+      playing: _named(all, loc, path),
+      here: 'This computer',
+    );
+  }
+
+  static SongCopy? _named(List<SongCopy> all, String? loc, String? path) {
+    if (loc == null || path == null) return null;
+    for (final c in all) {
+      if (c.locationUid == loc && c.path == path) return c;
+    }
+    return null;
+  }
 
   /// Opens the stream of [ref] (the copy [resolve] chose) and answers
   /// where the page's player gets it (`{url}`), what the phone asks first
@@ -335,14 +378,38 @@ class MacPlayback {
     String ref, {
     Set<String> can = const {},
     bool confirmed = false,
+    String? loc,
+    String? path,
   }) async {
     final sid = songOf(ref);
     if (sid == null) return {'error': 'No such song'};
     final all = copiesOf(_cat, sid, here: _me);
+    // A copy chosen on the quality button (5.0 D2.7): one of this
+    // computer's own plays from its file; another device's is streamed.
+    final pin = _named(all, loc, path);
+    if (loc != null && pin == null) return {'error': 'That copy is gone'};
+    if (pin != null && pin.here) {
+      if (!present(pin)) return {'error': 'The file isn\'t there now'};
+      final fmt = pin.format, direct = can.isEmpty || can.contains(fmt);
+      if (!direct && ffmpeg == null) {
+        return {'error': 'This browser can\'t play ${fmt.toUpperCase()}'};
+      }
+      return {
+        'url': '/api/play/file?id=${pin.fileId}${direct ? '' : '&as=flac'}',
+        'from': 'mac',
+        ..._about(pin),
+      };
+    }
     Map<String, Object?>? question;
     final StreamPlan plan;
     try {
-      plan = _plan(all, can, confirmed: confirmed, asked: (q) => question = q);
+      plan = _plan(
+        all,
+        can,
+        confirmed: confirmed,
+        asked: (q) => question = q,
+        pin: pin,
+      );
     } on StreamFailed catch (e) {
       return {'error': e.message};
     }
@@ -364,10 +431,27 @@ class MacPlayback {
       if (f == null) {
         return {'error': 'This browser can\'t play ${fmt.toUpperCase()}'};
       }
-      return {'url': '/api/play/cached?k=${f.uri.pathSegments.last}'};
+      return {
+        'url': '/api/play/cached?k=${f.uri.pathSegments.last}',
+        ..._about(c),
+      };
     }
-    return {'url': '/api/play/stream?k=$key', 'from': st.from?.name};
+    return {
+      'url': '/api/play/stream?k=$key',
+      'from': st.from?.name,
+      ..._about(c),
+    };
   }
+
+  /// What the page's player says of the copy playing.
+  static Map<String, Object?> _about(SongCopy c) => {
+    'loc': c.locationUid,
+    'path': c.path,
+    'format': c.format,
+    'lossless': c.lossless,
+    'label': c.label,
+    if (c.here) 'location': c.location else 'device': c.deviceName,
+  };
 
   Future<SongStream> _open(
     String key,

@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/catalogue.dart' show CopyChoice, SongCopy;
 import 'package:mai_an_lab/player/playback_backend.dart' show Repeat;
 import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/sync/now_share.dart';
@@ -313,6 +314,95 @@ void main() {
       expect(r2['ok'], isTrue);
       expect(p.autoplay, isTrue);
       expect(p.calls, contains('radio /m/a.flac'));
+    },
+  );
+
+  test(
+    'player.copies and player.copy: the page picks a copy (5.0 D2.7)',
+    () async {
+      SongCopy c(String loc, String path, String name) => SongCopy(
+        fileId: 1,
+        songId: 1,
+        device: loc,
+        deviceName: name,
+        path: path,
+        location: name,
+        locationKind: 'phone',
+        locationUid: loc,
+      );
+      final choices = [
+        CopyChoice(
+          c('ph', '/m/a.flac', 'Phone'),
+          'FLAC',
+          '30 MB · Here',
+          true,
+          null,
+        ),
+        CopyChoice(
+          c('box', '/x/a.mp3', 'Box'),
+          'MP3',
+          '8 MB · Box',
+          false,
+          null,
+        ),
+        CopyChoice(
+          c('far', '/y/a.ogg', 'Far'),
+          'OGG',
+          '6 MB · Far',
+          false,
+          'Far isn\'t reachable',
+        ),
+      ];
+      final chose = <String>[];
+      share
+        ..copies = (() async => choices)
+        ..chooseCopy = (x) async => chose.add(x.copy.path);
+      final rpc = RpcRegistry();
+      share.registerRpc(rpc);
+      final sent = <Map<String, Object?>>[];
+      Future<Map<String, Object?>> call(
+        String m, [
+        Map<String, Object?> p = const {},
+      ]) async {
+        final before = sent.length;
+        rpc.handleCall({
+          't': 'call',
+          'id': '${sent.length}',
+          'm': m,
+          'p': p,
+        }, sent.add);
+        for (var i = 0; i < 50 && sent.length == before; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        return sent.last;
+      }
+
+      final list = await call('player.copies');
+      expect(list['ok'], isTrue);
+      final data = list['data'] as Map;
+      expect(data['path'], '/m/a.flac');
+      final rows = (data['copies'] as List).cast<Map<String, Object?>>();
+      expect(rows.map((r) => r['title']), ['FLAC', 'MP3', 'OGG']);
+      expect(rows.first['chosen'], isTrue);
+      expect(rows.last['why'], 'Far isn\'t reachable');
+
+      final ok = await call('player.copy', {'loc': 'box', 'path': '/x/a.mp3'});
+      expect(ok['ok'], isTrue);
+      expect((ok['data'] as Map)['title'], 'MP3');
+      expect(chose, ['/x/a.mp3']);
+
+      final greyed = await call('player.copy', {
+        'loc': 'far',
+        'path': '/y/a.ogg',
+      });
+      expect((greyed['err'] as Map)['code'], RpcException.unavailable);
+      final missing = await call('player.copy', {'loc': 'nope', 'path': '/z'});
+      expect((missing['err'] as Map)['code'], RpcException.notFound);
+      expect(chose, ['/x/a.mp3']);
+
+      p.nowPlaying = null;
+      final empty = await call('player.copies');
+      expect((empty['err'] as Map)['code'], RpcException.unavailable);
     },
   );
 }

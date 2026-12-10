@@ -246,6 +246,8 @@ async function load(i, play = true, at = null) {
   record(false);
   MP.i = i;
   const it = MP.q[i];
+  // A copy chosen on the quality button held for that play only.
+  if (it && it.was) { Object.assign(it, it.was); delete it.was; }
   MP.lastT = 0;
   MP.seekTo = at;
   MP.art = null;
@@ -392,6 +394,39 @@ export function stopMac() {
   changed();
 }
 
+/// Plays the song playing here from another of its copies [c] (5.0 D2.7),
+/// at the same second; for this play only. True once it plays from it.
+export async function macCopy(c) {
+  const it = MP.q[MP.i];
+  if (!it) return false;
+  const ask = confirmed => post('/api/play/prepare', {ref: it.ref, can: canPlay(), confirmed, loc: c.loc, path: c.path});
+  let r = await ask(MP.streamOk);
+  if (r.needsConfirm) {
+    const yes = await confirmPrompt({title: r.title, message: r.message, confirm: r.confirm || 'Stream', cancel: r.cancel || 'Not now'});
+    if (!yes) return false;
+    MP.streamOk = true;
+    r = await ask(true);
+  }
+  if (!r.url) { toast(r.error || 'That copy can\'t play now', {tone: 'bad'}); return false; }
+  if (MP.q[MP.i] !== it) return false; // Moved on meanwhile.
+  const keys = ['url', 'from', 'device', 'location', 'loc', 'path', 'format', 'lossless', 'label', 'stream'];
+  if (!it.was) it.was = Object.fromEntries(keys.map(k => [k, it[k]]));
+  const remote = c.here !== true;
+  Object.assign(it, {
+    url: r.url, from: remote ? (c.kind === 'phone' ? 'phone' : 'computer') : 'mac',
+    device: remote ? c.device_name : undefined, location: remote ? undefined : c.location,
+    loc: c.loc, path: c.path, format: r.format || c.format, lossless: r.lossless, label: r.label || c.title,
+  });
+  const at = audio.currentTime, playing = !audio.paused;
+  MP.seekTo = at;
+  audio.src = r.url;
+  flushPunch();
+  trackSound(it);
+  if (playing) audio.play().catch(() => changed());
+  changed();
+  return true;
+}
+
 export const macActive = () => MP.i >= 0 && !!MP.q[MP.i];
 
 /// The song playing here, as the phone's `now` frame says it.
@@ -405,6 +440,7 @@ export function macNow() {
     playing: !!(audio && !audio.paused), loading: !!MP.loading, device: 'This computer',
     shuffle: MP.shuffle, repeat: MP.repeat, autoplay: false, mac: true,
     from: it.from, holder: it.device, format: it.format, location: it.location, lossless: it.lossless,
+    copy: it.loc != null ? {loc: it.loc, path: it.path} : null, label: it.label,
   };
 }
 

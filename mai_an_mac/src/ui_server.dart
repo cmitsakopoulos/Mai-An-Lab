@@ -417,6 +417,28 @@ class UiServer {
               req,
               req.uri.queryParameters['k'] ?? '',
             );
+          case '/api/play/copies':
+            // The quality button on the page's player (5.0 D2.7).
+            final q = req.uri.queryParameters;
+            return _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode({
+                'copies': [
+                  for (final c in server.playback.choices(
+                    q['ref'] ?? '',
+                    {
+                      for (final f in (q['can'] ?? '').split(','))
+                        if (f.isNotEmpty) f,
+                    },
+                    loc: q['loc'],
+                    path: q['path'],
+                  ))
+                    c.toJson(),
+                ],
+              }),
+            );
           case '/api/play/cached':
             final f = server.playback.cached(
               req.uri.queryParameters['k'] ?? '',
@@ -1264,6 +1286,8 @@ class UiServer {
                   if (c is String) c,
               },
               confirmed: b['confirmed'] == true,
+              loc: b['loc'] is String ? b['loc'] as String : null,
+              path: b['path'] is String ? b['path'] as String : null,
             ),
           ),
         );

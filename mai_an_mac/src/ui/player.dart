@@ -11,6 +11,7 @@ import {openSong} from '/js/song.js';
 import {
   MAC_OPS, macNow, macQueue, macCmd, macPlay, macEnqueue, macTakeOver, macActive,
   chosenOutput, setOutput, onMacChange, onServer, SERVER_NO_PLAY, stopMac,
+  macCopy, canPlay as browserPlays,
 } from '/js/macplayer.js';
 
 let npBase = 0, npAt = 0, npScrub = false, npWant = null, npArt;
@@ -129,9 +130,47 @@ function outputItems() {
       : {label: 'This computer', icon: mac ? 'check' : 'mac', run: () => switchOutput('mac')},
     {label: phone, icon: mac ? 'phone' : 'check', disabled: !can, run: () => switchOutput('phone')},
     can ? null : {note: queueWhyPhone() || 'Update Mai An on the phone to play from here.'},
+    // The household's other Companions (5.0 D2.7); a server never plays.
+    ...otherCompanions().map(d => ({label: d.name || 'A computer', icon: 'mac', disabled: true, title: 'Playing on another computer isn\'t ready yet'})),
     '-',
     {note: 'What\'s playing moves over, from where it is.'},
   ];
+}
+
+function otherCompanions() {
+  const h = (app.S && app.S.household) || {};
+  return (h.devices || []).filter(d => d.uid !== h.me && d.kind === 'computer' && d.role === 'companion');
+}
+
+// ── Quality: which copy plays, for this play only (5.0 D2.7) ──
+async function openQuality(b, n) {
+  let list;
+  try {
+    if (n.mac) {
+      const c = n.copy || {};
+      const q = new URLSearchParams({ref: n.path, loc: c.loc || '', path: c.path || '', can: browserPlays().join(',')});
+      list = (await get('/api/play/copies?' + q)).copies || [];
+    } else list = ((await rpcCall('player.copies')) || {}).copies || [];
+  } catch (e) { toast('The copies couldn\'t be listed: ' + (e.message || e), {tone: 'bad'}); return; }
+  if (!list.length) { toast('No copy of it is known'); return; }
+  const where = c => c.here ? (n.mac ? 'this computer' : 'the phone') : (c.device_name || 'another device');
+  const pick = async c => {
+    if (n.mac) {
+      if (await macCopy(c)) toast('Playing ' + c.title + ' from ' + where(c), {tone: 'ok'});
+      return;
+    }
+    try {
+      await rpcCall('player.copy', {loc: c.loc, path: c.path}, {timeoutMs: 60000});
+      toast('Playing ' + c.title + ' from ' + where(c), {tone: 'ok'});
+    } catch (e) { toast(e.message || String(e), {tone: 'bad'}); }
+  };
+  openMenu(b, [
+    ...list.map(c => ({
+      label: c.title, sub: c.why ? c.detail + ' · ' + c.why : c.detail, disabled: !!c.why, title: c.why || null,
+      icon: c.chosen ? 'check' : c.kind === 'phone' ? 'phone' : 'mac', run: () => pick(c),
+    })),
+    '-', {note: 'For this play only.'},
+  ]);
 }
 
 export async function switchOutput(to) {
@@ -779,18 +818,29 @@ export function drawNP() {
     n.path, n.art, n.shuffle, n.repeat, !!n.autoplay, n.autoplayGenre || '',
     Math.round(boost * 10), canDo('shuffle'), canDo('repeat'),
     rpcCan(app.S, 'player.autoplay'), rpcCan(app.S, 'player.start_radio'),
-    app.S.library.known, n.mac ? fromSays(n) : '',
+    app.S.library.known, n.mac ? fromSays(n) : '', n.label || '', rpcCan(app.S, 'player.copies'),
+    otherCompanions().length, isMac(), phoneCan('play_paths'),
   ].join('|');
   if (sig === npSig) return;
   npSig = sig;
   const tog = (on, ic, label, title, run, extra) => el('button', {class: 'ib tog', 'aria-pressed': String(!!on), title, 'aria-label': label, onclick: run}, icon(ic), extra || null);
+  // A control with a small word above its icon, as the phone's row has.
+  const lab = (word, ic, title, on, run) => el('button', {class: 'ib lab' + (on ? ' on' : ''), title, 'aria-label': title, 'aria-haspopup': 'menu', onclick: e => run(e.currentTarget)}, el('small', {}, word), icon(ic));
   const acts = [];
   acts.push(el('button', {class: 'ghost np-seek', title: 'Seek back 10 seconds', 'aria-label': 'Seek back 10 seconds', onclick: () => seekRelative(-10000)}, '−10s'));
   acts.push(el('button', {class: 'ghost np-seek', title: 'Seek forward 10 seconds', 'aria-label': 'Seek forward 10 seconds', onclick: () => seekRelative(10000)}, '+10s'));
   if (canDo('shuffle')) acts.push(tog(n.shuffle, 'shuffle', 'Shuffle', n.mac ? (n.shuffle ? 'Shuffle is on: up next is shuffled' : 'Shuffle up next') : n.shuffle ? 'Shuffle is on: the whole library, shuffled' : 'Shuffle the whole library, as the phone\'s Shuffle does', () => setShuffle(!n.shuffle)));
+  if (n.mac || rpcCan(app.S, 'player.copies')) {
+    acts.push(lab(n.label ? String(n.label).toUpperCase() : 'QUALITY', 'hq', 'Which copy plays: ' + (n.label || 'choose'), false, b => openQuality(b, n)));
+  }
+  const autoAt = acts.length;
+  acts.push(lab(isMac() ? 'COMPUTER' : 'PHONE', 'speaker', 'Plays on ' + (isMac() ? 'this computer' : (app.live && app.live.name) || 'the phone'), false, b => openMenu(b, outputItems())));
   if (canDo('repeat')) { const b = tog(n.repeat !== 'none', 'repeat', 'Repeat', REPEAT_SAYS[n.repeat], () => setRepeat(REPEAT_NEXT[n.repeat] || 'none'), el('i', {class: 'one'}, '1')); b.dataset.mode = n.repeat; acts.push(b); }
   if (!n.mac && rpcCan(app.S, 'player.autoplay')) {
-    acts.push(tog(n.autoplay, 'spark', 'Auto-Play', n.autoplay ? 'Auto-Play is on' + (n.autoplayGenre ? ' (' + n.autoplayGenre + ')' : '') : 'Turn on Auto-Play', () => setAutoplay(!n.autoplay)));
+    const auto = lab('AUTO-PLAY', 'spark', n.autoplay ? 'Auto-Play is on' + (n.autoplayGenre ? ' (' + n.autoplayGenre + ')' : '') : 'Turn on Auto-Play', n.autoplay, () => setAutoplay(!n.autoplay));
+    auto.removeAttribute('aria-haspopup');
+    auto.setAttribute('aria-pressed', String(!!n.autoplay));
+    acts.splice(autoAt, 0, auto);
   }
   const add = popper(el('button', {class: 'ib', title: 'Add to a playlist', 'aria-label': 'Add to a playlist', 'aria-haspopup': 'listbox'}, icon('addpl')), b => app.addToPlaylist(b, [n.path], '“' + (n.title || 'It') + '”'));
   acts.push(add);

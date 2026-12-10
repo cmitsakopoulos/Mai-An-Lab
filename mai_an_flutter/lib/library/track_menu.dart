@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../data/library_repository.dart';
 import '../player/ui/artwork.dart';
+import '../ui/choice_menu.dart';
 import '../ui/format_badge.dart';
 import '../ui/tokens.dart';
 import 'track_row.dart';
@@ -49,16 +50,12 @@ Future<void> showTrackMenu(
         String? subtitle,
         Color? iconColor,
         Color? titleColor,
-      }) => ListTile(
-        leading: Icon(icon, color: iconColor ?? accent),
-        title: Text(title, style: TextStyle(color: titleColor)),
-        subtitle: subtitle == null
-            ? null
-            : Text(
-                subtitle,
-                style: const TextStyle(color: Tokens.dim, fontSize: 12),
-              ),
-        enabled: run != null,
+      }) => MenuRow(
+        icon: icon,
+        title: title,
+        subtitle: subtitle,
+        iconColor: iconColor ?? accent,
+        titleColor: titleColor,
         onTap: run == null ? null : () => Navigator.pop(sheet, run),
       );
       return SafeArea(

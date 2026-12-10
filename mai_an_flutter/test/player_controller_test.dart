@@ -434,6 +434,28 @@ void main() {
     expect(nativePaths(), ['song:u41'], reason: 'pushed, not held back');
   });
 
+  test('a copy chosen in the quality menu plays in place, from the same '
+      'second; not a change of song (5.0 D2.7)', () async {
+    await c.playTrack(library[0], context: library);
+    await c.settled;
+    final changes = <String>[];
+    c.onTrackChange = changes.add;
+    backend.position = const Duration(seconds: 30);
+    c.position.value = const Duration(seconds: 30);
+    final before = qPaths();
+    expect(c.replaceCurrent('song:u1'), isTrue);
+    await expectInStep();
+    expect(qPaths(), ['song:u1', ...before.skip(1)]);
+    expect(c.nowPlaying!.path, 'song:u1');
+    expect(c.nowPlaying!.title, library[0].title);
+    expect(backend.position, const Duration(seconds: 30));
+    expect(backend.playing, isTrue);
+    expect(changes, isEmpty, reason: 'the same song');
+    c.next();
+    await expectInStep();
+    expect(changes, [before[1]]);
+  });
+
   test('selection Play turns shuffle order off, keeping the queue', () async {
     await c.playTrack(library[0], context: library);
     await c.toggleShuffle();

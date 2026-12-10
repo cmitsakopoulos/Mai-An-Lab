@@ -59,6 +59,9 @@ export function sv(tag, attrs) {
 }
 
 export const ICON = {
+  // The quality button and where it plays (5.0 D2.7).
+  hq: 'M3 6h18v12H3z|M7 9v6|M10 9v6|M7 12h3|M16 9a2 2.5 0 1 0 .01 0|M16.5 13.5 18 15.5',
+  speaker: 'M6 3h12v18H6z|M12 11a3 3 0 1 0 .01 0|M12 7h.01',
   note: 'M9 18V5l12-2v13|M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0|M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
   box: 'M21 8 12 3 3 8v8l9 5 9-5z|M3 8l9 5 9-5|M12 13v8',
   x: 'M6 6l12 12|M18 6 6 18',
@@ -245,8 +248,10 @@ export function openMenu(anchor, items, at) {
     if (!it) continue;
     if (it === '-') { if (pop.lastChild && !pop.lastChild.classList.contains('sep')) pop.append(el('div', {class: 'sep', role: 'separator'})); continue; }
     if (it.note) { pop.append(el('div', {class: 'note'}, it.note)); continue; }
-    pop.append(el('button', {class: 'mi' + (it.danger ? ' danger' : ''), role: 'menuitem', disabled: !!it.disabled, onclick: () => { closeMenu(true); it.run(); }},
-      it.icon ? icon(it.icon) : el('i'), el('span', {}, it.label)));
+    // [sub]: a second line under the label (the quality menu's size and
+    // where the copy is, 5.0 D2.7); [title]: why it's greyed.
+    pop.append(el('button', {class: 'mi' + (it.danger ? ' danger' : '') + (it.sub ? ' two' : ''), role: 'menuitem', disabled: !!it.disabled, title: it.title || null, onclick: () => { closeMenu(true); it.run(); }},
+      it.icon ? icon(it.icon) : el('i'), it.sub ? el('span', {}, el('span', {}, it.label), el('small', {}, it.sub)) : el('span', {}, it.label)));
   }
   if (pop.lastChild && pop.lastChild.classList.contains('sep')) pop.lastChild.remove();
   showPop(pop, anchor, false, at);

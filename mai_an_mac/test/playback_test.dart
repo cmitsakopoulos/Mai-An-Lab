@@ -369,6 +369,98 @@ void main() {
     await server.close(force: true);
   });
 
+  test('the quality button: copies here and elsewhere, one chosen for this '
+      'play (5.0 D2.7)', () async {
+    await scanned();
+    final data = Uint8List.fromList(List.generate(300000, (i) => i % 239));
+    final cat = home.catalogue;
+    final song = cat.db
+        .select("SELECT song_id FROM files WHERE path = '/sdcard/Isobel.m4a'")
+        .first['song_id'];
+    final box = cat.ensureLocation(uid: 'box-loc', kind: 'folder', name: 'M');
+    cat.db.execute(
+      "UPDATE locations SET device = 'studio', root = '/m' WHERE id = ?",
+      [box],
+    );
+    cat.db.execute(
+      'INSERT INTO files (song_id, location_id, path, added, sha256, codec, '
+      "size) VALUES (?, ?, 'Isobel.flac', 0, 'cafe', 'flac', 31000000)",
+      [song, box],
+    );
+    final asked = <Map<String, Object?>>[];
+    var live = true;
+    final pb = phoneWith(
+      data,
+      asked: asked,
+      live: () => live,
+      computers: () => [
+        StreamDevice(
+          uid: 'studio',
+          name: 'Studio',
+          connected: true,
+          fetch: (c, start, length) async => (bytes: Uint8List(0), total: 0),
+        ),
+      ],
+    );
+
+    // A song held elsewhere: both copies offered, the best ticked.
+    var list = pb.choices('/sdcard/Isobel.m4a', {'flac', 'aac'});
+    expect(list.map((c) => c.copy.format), ['flac', 'aac']);
+    expect(list.first.chosen, isTrue);
+    expect(list.first.detail, '31 MB · M · streams');
+    expect(list.every((c) => c.playable), isTrue);
+    final phone = list[1].copy;
+    // The one playing is ticked.
+    list = pb.choices(
+      '/sdcard/Isobel.m4a',
+      {'flac', 'aac'},
+      loc: phone.locationUid,
+      path: phone.path,
+    );
+    expect([for (final c in list) c.chosen], [false, true]);
+    expect(list[1].toJson()['kind'], 'phone');
+
+    // Chosen: the phone's copy streams, though Studio's is better.
+    final y = await pb.prepare(
+      '/sdcard/Isobel.m4a',
+      can: {'flac', 'aac'},
+      loc: phone.locationUid,
+      path: phone.path,
+    );
+    expect(y['url'], startsWith('/api/play/stream?k='));
+    expect(y['format'], 'aac');
+    expect(asked.single['path'], '/sdcard/Isobel.m4a');
+    expect(
+      (await pb.prepare('/sdcard/Isobel.m4a', loc: 'nope', path: 'x'))['error'],
+      'That copy is gone',
+    );
+
+    // Without the phone its copy is greyed, with why.
+    live = false;
+    list = pb.choices('/sdcard/Isobel.m4a', {'flac', 'aac'});
+    expect(list.last.why, contains('isn\'t reachable'));
+
+    // A song here: this computer's other copy plays from its file.
+    list = pb.choices('/sdcard/Hyperballad.m4a', {'flac', 'aac', 'alac'});
+    final mine = list.where((c) => c.copy.here).toList();
+    expect(mine, hasLength(2));
+    expect(mine.first.detail, endsWith('This computer'));
+    final other = mine.last.copy;
+    final h = await pb.prepare(
+      '/sdcard/Hyperballad.m4a',
+      can: {'flac', 'aac', 'alac'},
+      loc: other.locationUid,
+      path: other.path,
+    );
+    expect(h['url'], '/api/play/file?id=${other.fileId}');
+    expect(h['location'], other.location);
+    final r = pb.resolve(['/sdcard/Hyperballad.m4a'], {'flac'}).single;
+    expect(
+      (r['loc'], r['path']),
+      (mine.first.copy.locationUid, mine.first.copy.path),
+    );
+  });
+
   test('byte ranges are honoured', () async {
     final f = File('${tmp.path}/x.mp3')
       ..writeAsBytesSync(List.generate(1000, (i) => i % 256));

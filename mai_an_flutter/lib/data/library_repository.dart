@@ -322,6 +322,10 @@ class LibraryRepository {
   Future<List<SongCopy>> songCopies(String uid) =>
       _db.run((db) => songCopiesJob(db, uid));
 
+  /// The song of this phone's file at [path] (its uid), or null.
+  Future<String?> songUidAt(String path) =>
+      _db.run((db) => songUidAtJob(db, path));
+
   /// Who this phone is to the other device, and what it has seen.
   Future<Map<String, Object?>> syncHello(String name) =>
       _db.run((db) => syncHelloJob(db, name));

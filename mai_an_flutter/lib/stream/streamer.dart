@@ -1,15 +1,21 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
+        CopyChoice,
+        CopyRule,
         SongCopy,
         SongStream,
         StreamCache,
         StreamDevice,
         StreamFailed,
         StreamPlan,
+        copyChoices,
+        pickCopy,
         planStream,
+        sameFile,
         streamKey;
 
 /// The Stream setting (5.0 D2.5): whether a song this phone hasn't got
@@ -95,11 +101,62 @@ class SongStreamer extends ChangeNotifier {
     }
   }
 
+  // ── The quality menu (5.0 D2.7) ──
+
+  ({String uid, SongCopy copy})? _pin;
+
+  /// Plays [copy] for the song [uid], this play only: cleared when another
+  /// song plays.
+  void pin(String uid, SongCopy copy) => _pin = (uid: uid, copy: copy);
+  void unpin() => _pin = null;
+  SongCopy? pinned(String uid) => _pin?.uid == uid ? _pin!.copy : null;
+
+  /// The copy each song streamed last played from.
+  final Map<String, SongCopy> _from = {};
+
+  /// The quality menu for the song [uid]: every copy, the one playing
+  /// ([path]: the phone's own file, or a `song:` row) ticked, those that
+  /// can't play greyed with why.
+  Future<List<CopyChoice>> choices(String uid, {String? path}) async {
+    final list = await copies(uid);
+    final metered = await _metered();
+    final pick = pickCopy(
+      list,
+      reachable: {
+        for (final d in devices())
+          if (d.connected) d.uid,
+      },
+      present: (c) => File(c.path).existsSync(),
+      rule: metered ? CopyRule.smallest : CopyRule.here,
+    );
+    SongCopy? playing;
+    for (final c in list) {
+      if (c.here && c.path == path) playing = c;
+    }
+    playing ??= pinned(uid) ?? _from[uid];
+    final why = await whyNot();
+    return [
+      for (final ch in copyChoices(pick, playing: playing, here: 'This phone'))
+        if (!ch.copy.here &&
+            ch.why == null &&
+            why != null &&
+            await cache.finished(streamKey(ch.copy)) == null)
+          CopyChoice(ch.copy, ch.title, ch.detail, ch.chosen, why)
+        else if (!ch.copy.here &&
+            ch.why != null &&
+            await cache.finished(streamKey(ch.copy)) != null)
+          CopyChoice(ch.copy, ch.title, '${ch.detail} · saved', ch.chosen, null)
+        else
+          ch,
+    ];
+  }
+
   /// What would play for the song [uid].
   Future<StreamPlan> plan(String uid) async => planStream(
     await copies(uid),
     devices: devices(),
     metered: await _metered(),
+    pin: pinned(uid),
   );
 
   /// What plays for the song [uid] now, and whether it is whole in the
@@ -110,13 +167,23 @@ class SongStreamer extends ChangeNotifier {
     StreamPlan? p;
     StreamFailed? failed;
     try {
-      p = planStream(list, devices: devices(), metered: await _metered());
+      p = planStream(
+        list,
+        devices: devices(),
+        metered: await _metered(),
+        pin: pinned(uid),
+      );
     } on StreamFailed catch (e) {
       failed = e;
     }
     if (p?.localPath != null) return (plan: p!, cached: false);
     // A copy already whole in the cache: the one chosen, else any other.
-    for (final c in [?p?.copy, ...list]) {
+    final pin = pinned(uid);
+    for (final c in [
+      ?p?.copy,
+      for (final c in list)
+        if (pin == null || sameFile(c, pin)) c,
+    ]) {
       if (c.here || await cache.finished(streamKey(c)) == null) continue;
       final same = p != null && p.copy!.sha != null && p.copy!.sha == c.sha;
       return (
@@ -135,6 +202,7 @@ class SongStreamer extends ChangeNotifier {
   Future<(StreamPlan, SongStream?)> open(String uid) async {
     final (:plan, cached: _) = await prepare(uid);
     final p = plan;
+    _from[uid] = p.copy!;
     if (p.localPath != null) return (p, null);
     final key = p.key;
     cache.busy.add(key);

@@ -171,6 +171,65 @@ void main() {
     expect(pickCopy(const []).why, 'No copy of it is anywhere');
   });
 
+  test('the quality menu: what plays ticked, the rest with reasons '
+      '(5.0 D2.7)', () {
+    final (_, copies) = household();
+    final p = pickCopy(
+      copies,
+      reachable: {b.uid},
+      can: {'flac', 'mp3'},
+      rule: CopyRule.here,
+    );
+    final menu = copyChoices(p, here: 'This phone');
+    expect(
+      [for (final m in menu) (m.title, m.detail, m.chosen, m.why)],
+      [
+        ('FLAC 16/44.1', '30 B · This phone', true, null),
+        ('MP3 320', '9 B · This phone', false, null),
+        ('FLAC 24/96', '110 B · Studio · streams', false, null),
+        ('FLAC 16/44.1', '30 B · Box · streams', false, "Box isn't reachable"),
+      ].map(
+        (e) => (e.$1, e.$2.replaceAll(RegExp(r'\d+ B'), '1 kB'), e.$3, e.$4),
+      ),
+    );
+    // Playing another: it is the one ticked.
+    final studio = copies.firstWhere((x) => x.path == '/b/1.flac');
+    final again = copyChoices(p, playing: studio);
+    expect([for (final m in again) m.chosen], [false, false, true, false]);
+    expect(
+      again[2].toJson(),
+      containsPair('detail', '1 kB · Studio · streams'),
+    );
+    expect(sizeLabel(112 * 1000 * 1000), '112 MB');
+    expect(sizeLabel(1400 * 1000 * 1000), '1.4 GB');
+
+    // The copy chosen plays, for that play, even when the rule would
+    // have chosen another.
+    final dev = StreamDevice(
+      uid: b.uid,
+      name: 'Studio',
+      connected: true,
+      fetch: (c, s, n) => throw UnimplementedError(),
+    );
+    final mp3 = copies.firstWhere((x) => x.path == '/a/1.mp3');
+    final own = planStream(
+      copies,
+      devices: [dev],
+      metered: false,
+      exists: (_) => true,
+      pin: mp3,
+    );
+    expect(own.localPath, '/a/1.mp3');
+    final far = planStream(
+      copies,
+      devices: [dev],
+      metered: false,
+      exists: (_) => true,
+      pin: studio,
+    );
+    expect((far.copy?.path, far.sources.single.device), ('/b/1.flac', b.uid));
+  });
+
   test('a server is a source, never a target', () {
     final (_, copies) = household();
     expect(devicePlays(a.cat, c.uid), isFalse);

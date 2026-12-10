@@ -197,18 +197,27 @@ class StreamPlan {
 /// Chooses the copy a streamed song plays from (D2.3's rule): the device's
 /// own file when it is there ([exists]), else the best one a connected
 /// device holds, the smallest on mobile data ([metered]). [can]: the
-/// formats the player decodes (null: any). Throws [StreamFailed] with the
-/// reason when none can play.
+/// formats the player decodes (null: any). [pin]: the copy the listener
+/// chose in the quality menu (5.0 D2.7), for this play only; copies with
+/// its hash still carry on when its device drops. Throws [StreamFailed]
+/// with the reason when none can play.
 StreamPlan planStream(
   List<SongCopy> copies, {
   required List<StreamDevice> devices,
   required bool metered,
   bool Function(SongCopy)? exists,
   Set<String>? can,
+  SongCopy? pin,
 }) {
   final on = exists ?? (c) => File(c.path).existsSync();
+  final pinned = pin == null
+      ? null
+      : [
+          for (final c in copies)
+            if (sameFile(c, pin)) c,
+        ];
   final pick = pickCopy(
-    copies,
+    pinned != null && pinned.isNotEmpty ? pinned : copies,
     reachable: {
       for (final d in devices)
         if (d.connected) d.uid,
