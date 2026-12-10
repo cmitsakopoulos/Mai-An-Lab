@@ -1,0 +1,85 @@
+import 'dart:io';
+
+import 'package:mai_an_core/link_journal.dart';
+import 'package:test/test.dart';
+
+import '../src/link_watch.dart';
+
+void main() {
+  test('records path changes, network changes and sleep', () async {
+    final j = LinkJournal();
+    var status = <String, Object?>{};
+    var addrs = ['en0 192.168.1.5'];
+    final w = LinkWatch(
+      j,
+      tunnelStatus: () => status,
+      interfaces: () async => [
+        for (final a in addrs) _Iface(a.split(' ')[0], a.split(' ')[1]),
+      ],
+    );
+    var t = DateTime(2026, 12, 10, 12);
+    await w.tick(t);
+    expect(j.events.map((e) => e.kind), ['net']);
+    status = {
+      'connected': true,
+      'path': {
+        'selected': {'kind': 'relay', 'rtt_ms': 88.0},
+      },
+    };
+    t = t.add(const Duration(seconds: 2));
+    await w.tick(t);
+    expect(j.events.last.kind, 'path');
+    expect(j.events.last.data['kind'], 'relay');
+    expect(j.events.last.data['was'], 'none');
+    // Same path again: nothing new.
+    t = t.add(const Duration(seconds: 2));
+    await w.tick(t);
+    expect(j.events.length, 2);
+    // The computer slept for a minute, and woke on another network.
+    status = {
+      'connected': true,
+      'path': {
+        'selected': {'kind': 'ip', 'rtt_ms': 4.0},
+      },
+    };
+    addrs = ['en0 10.0.0.7'];
+    for (var i = 0; i < 3; i++) {
+      t = t.add(Duration(seconds: i == 0 ? 60 : 2));
+      await w.tick(t);
+    }
+    final kinds = j.events.map((e) => e.kind).toList();
+    expect(kinds, containsAllInOrder(['sleep', 'path']));
+    expect(j.events.firstWhere((e) => e.kind == 'sleep').data['gap_ms'], 60000);
+    expect(j.events.lastWhere((e) => e.kind == 'path').data['kind'], 'direct');
+    expect(j.events.last.kind, 'net');
+    expect(j.events.last.data['ifaces'], ['en0 10.0.0.7']);
+  });
+
+  test('live links are journalled with how they came and ended', () {
+    final j = LinkJournal();
+    final w = LinkWatch(j, tunnelStatus: () => const {});
+    w.liveUp('Pixel', 'remote');
+    w.liveUp('Pixel', '127.0.0.1', replaced: true);
+    w.liveDown('Pixel', '192.168.1.9', 1000, 'screen off');
+    w.liveDown('Pixel', '192.168.1.9', null, null);
+    expect(j.events.map((e) => e.data['via']), [
+      'remote',
+      'cable',
+      'wifi',
+      'wifi',
+    ]);
+    expect(j.events[1].data['replaced'], true);
+    expect(j.events[2].data['reason'], 'screen off');
+    expect(j.events[3].data.containsKey('code'), isFalse);
+  });
+}
+
+class _Iface implements NetworkInterface {
+  _Iface(this.name, String ip) : addresses = [InternetAddress(ip)];
+  @override
+  final String name;
+  @override
+  final List<InternetAddress> addresses;
+  @override
+  int get index => 0;
+}

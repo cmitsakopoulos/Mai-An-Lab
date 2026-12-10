@@ -96,6 +96,7 @@ class LiveLink {
     } else {
       log?.call('Live link up with $device');
     }
+    onUp?.call(peer, replaced: old != null);
     peer.send({'t': 'hello', 'v': version});
     peer.send({'t': 'watch', 'on': _watched});
     onChange?.call();
@@ -232,6 +233,10 @@ class LiveLink {
   /// [LivePeer.closeCode] and [LivePeer.closeReason] say why: the phone
   /// closes with 1000 and its reason (A7); no code means it was lost.
   void Function(LivePeer peer)? onDown;
+
+  /// A phone's socket opened; [replaced]: it took over an older one from
+  /// the same phone (a path change, or the app reconnecting).
+  void Function(LivePeer peer, {required bool replaced})? onUp;
 
   final _acks = <String, _Pending<Map<String, Object?>>>{};
   final _calls = <String, _Pending<RpcResult>>{};

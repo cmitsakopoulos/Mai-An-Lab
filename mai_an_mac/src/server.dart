@@ -1,3 +1,4 @@
+import 'package:mai_an_core/link_journal.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
@@ -41,6 +42,7 @@ import 'peer_fetch.dart';
 import 'peers.dart';
 import 'self_update.dart';
 import 'library_link.dart';
+import 'link_watch.dart';
 import 'live_link.dart';
 import 'locations.dart';
 import 'os/os.dart';
@@ -213,7 +215,10 @@ class CompanionServer {
       ..onQueued = (() => live.poke('library'));
     away = PhoneAway(settings);
     live = LiveLink(onChange: _changed, log: _note, onFrame: _liveFrame)
+      ..onUp = ((p, {required bool replaced}) =>
+          linkWatch.liveUp(p.device, p.ip, replaced: replaced))
       ..onDown = (p) {
+        linkWatch.liveDown(p.device, p.ip, p.closeCode, p.closeReason);
         away.left(p.device, p.ip, code: p.closeCode, reason: p.closeReason);
         if (nowPlaying?['device'] == p.device) nowPlaying = null;
         if (nowQueue?['device'] == p.device) nowQueue = null;
@@ -899,6 +904,14 @@ class CompanionServer {
 
   /// Where to find libmaian_p2p.dylib (tests); see [P2pHost].
   final List<String>? p2pLibraries;
+
+  /// The link journal (5.1 N0): this computer's link events and the
+  /// phones', on one time line.
+  late final LinkWatch linkWatch = LinkWatch(
+    LinkJournal(file: File('${home.root.path}/link_journal.jsonl')),
+    tunnelStatus: () => remote.status(),
+  );
+
   late final P2pHost remote = P2pHost(
     settings: settings,
     dispatch: _dispatch,
@@ -1093,6 +1106,7 @@ class CompanionServer {
       unawaited(sayRecord());
     });
     unawaited(sayRecord(force: true));
+    linkWatch.start();
     return port;
   }
 
@@ -1167,6 +1181,7 @@ class CompanionServer {
     covers.flush();
     artistPics.flush();
     _tick?.cancel();
+    linkWatch.stop();
     _unwatch?.cancel();
     updates.stop();
     locations.stop();
@@ -1671,6 +1686,8 @@ class CompanionServer {
           return await _appStatus(req);
         case 'POST /api/v1/report':
           return await _report(req);
+        case 'POST /api/v1/link/journal':
+          return await _linkJournal(req);
         case 'POST /api/v1/phone/health':
           return await _health(req);
         case 'POST /api/v1/sync/hello':
@@ -2707,6 +2724,20 @@ class CompanionServer {
       );
     }
     await _json(req, {'status': 'ok'});
+  }
+
+  /// The phone's link journal events (5.1 N0), sent whenever it is
+  /// connected; the reply's `cursor` is the last one kept, so a batch sent
+  /// again after a lost reply is taken once.
+  Future<void> _linkJournal(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final body = await _readJson(req);
+    final events = body?['events'];
+    if (events is! List) return _json(req, {'error': 'Invalid JSON'}, 400);
+    final who = _deviceOf(req);
+    _seen(who, _from(req), req: req);
+    final cursor = linkWatch.journal.addFrom(who, events);
+    await _json(req, {'status': 'ok', 'cursor': cursor});
   }
 
   /// A problem report from the phone: kept for the page, and a notification.

@@ -1142,6 +1142,48 @@ void main() {
   group('control page', () {
     String ubase() => 'http://127.0.0.1:${ui.port}';
 
+    test('the phone\'s link journal lands beside the computer\'s', () async {
+      final token = await pair();
+      final batch = {
+        'events': [
+          {
+            'seq': 1,
+            'at': 100,
+            'kind': 'screen',
+            'data': {'on': false},
+          },
+          {
+            'seq': 2,
+            'at': 200,
+            'kind': 'link.down',
+            'data': {'why': 'x'},
+          },
+        ],
+      };
+      var r = await call(
+        'POST',
+        '/api/v1/link/journal',
+        token: token,
+        json: batch,
+      );
+      expect(r.status, 200);
+      expect(r.json['cursor'], 2);
+      // Sent again (the reply was lost): taken once.
+      r = await call('POST', '/api/v1/link/journal', token: token, json: batch);
+      expect(r.json['cursor'], 2);
+      r = await call('POST', '/api/v1/link/journal', json: batch);
+      expect(r.status, 401);
+      r = await call('GET', '/api/link/journal', baseUrl: ubase());
+      final events = (r.json['events']! as List).cast<Map>();
+      final phone = events.where((e) => e['dev'] == 'Pixel 8').toList();
+      expect(phone.map((e) => e['kind']), ['screen', 'link.down']);
+      // The computer's own start is there too.
+      expect(events.any((e) => e['kind'] == 'app.start'), isTrue);
+      final last = r.json['last']! as int;
+      r = await call('GET', '/api/link/journal?since=$last', baseUrl: ubase());
+      expect(r.json['events'], isEmpty);
+    });
+
     test('serves the page and state, to localhost only', () async {
       var r = await call('GET', '/', baseUrl: ubase());
       expect(r.status, 200);

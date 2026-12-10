@@ -215,6 +215,31 @@ class UiServer {
               'text/html; charset=utf-8',
               remote ? remotePageHtml : uiHtml,
             );
+          case '/api/link/journal':
+            // The link journal (5.1 N0): ?since=<seq>, or the newest page.
+            final q = req.uri.queryParameters;
+            final since = int.tryParse(q['since'] ?? '') ?? 0;
+            final limit = (int.tryParse(q['limit'] ?? '') ?? 500).clamp(
+              1,
+              5000,
+            );
+            final j = server.linkWatch.journal;
+            return await _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode({
+                'last': j.lastSeq,
+                'events': [
+                  for (final e in j.since(
+                    since,
+                    limit: limit,
+                    newest: since == 0,
+                  ))
+                    e.toJson(),
+                ],
+              }),
+            );
           case '/api/household':
             return await _send(
               req,
