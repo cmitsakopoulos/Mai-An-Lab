@@ -8,6 +8,66 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-10
+
+5.0 is the home server: the phone and any number of computers share one
+library as equals, and a computer can run headless as the household's
+always-on server. Plan and step log: docs/PLAN_5.0.md.
+
+### Added
+
+- **Linux.** The Companion runs on Linux (x64 and arm64) as well as macOS.
+  `install.sh` installs it as a systemd user service that keeps running
+  without a login, and updates swap the installed bundle in place. A Docker
+  image and a compose example are included. A computer without a display
+  runs headless.
+- **The page from another device.** A computer's page opens in any browser
+  on the network or over the remote link, after signing in with a one-time
+  code. On the phone: Companion settings → "Open the computer's page".
+- **Households.** Pair as many computers and phones as you like. Each device
+  has its own key, so removing one leaves the rest paired. Computers pair
+  with each other by address and PIN and sync between themselves, and the
+  phone keeps several computers and uses whichever one it reaches.
+- **Network replaces Devices.** It shows every device in the household,
+  whether it's online, how it's reached and the delay on each link, plus
+  what's streaming now and each device's cache use. The phone's Sync screen
+  shows the same.
+- **Where your music lives** (Settings → How your library works): every
+  device keeps everything, the server keeps everything and this device keeps
+  what you pick, or each device keeps its own. Computers pass files to each
+  other and check every file against its content hash.
+- **The last-copy rule.** "Remove from this device" removes a file only
+  when another device holds an identical copy. Otherwise it says so.
+  **Free up space** removes songs that are safe elsewhere, the longest
+  unplayed first, down to a size you choose.
+- **Roles.** Each computer is a *Companion* (a full player) or *the server*
+  (keeps and sends music but never plays it).
+- **Streaming.** A song this device doesn't have plays from a device that
+  does, in its original quality, and is kept in a cache of the size you
+  choose. "Keep on this device" turns a cached song into a real one. This
+  works both ways between the phone and a Companion.
+- **Two new buttons in Now playing:** *quality* picks which copy of the
+  song plays, and *plays on* picks where the sound comes out. Choosing a
+  Companion in plays on hands the queue to it and turns the phone into its
+  remote.
+- Devices find each other and connect on their own.
+
+### Changed
+
+- "Mac" is now "computer" throughout the app and the page.
+- Folders are chosen with a folder browser in the page instead of Finder
+  dialogs.
+- Cover art is resized with ffmpeg.
+- Renames and deletes retry while a drive or network share is busy.
+- Received files are checked more strictly so they stay inside their
+  folder.
+- The phone is built with Flutter 3.44.
+
+### Notes
+
+- Link protocol stays 3: 4.5 phones and computers still connect.
+- An iOS player preview is in the source, but there is no iOS download yet.
+
 ## [4.5.1] - 2026-12-07
 
 ### Security
