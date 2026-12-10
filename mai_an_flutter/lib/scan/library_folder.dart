@@ -32,9 +32,16 @@ Future<(String library, String download, StoragePaths paths)> resolveFolders(
 
 Future<StoragePaths> storagePathsFor(String dataDir) async {
   final support = await getApplicationSupportDirectory();
+  final documents = Platform.isIOS
+      ? await getApplicationDocumentsDirectory()
+      : null;
+  if (documents != null) {
+    await Directory('${documents.path}/Music').create(recursive: true);
+  }
   return StoragePaths(
     StoragePlatform.current(
       dataDir: dataDir,
+      documentsDir: documents?.path,
       privateRoots: [
         support.path,
         File(AppConfig.pathFor(dataDir)).parent.path,

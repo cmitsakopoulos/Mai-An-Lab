@@ -17,6 +17,32 @@ const android = StoragePaths(
 );
 
 void main() {
+  test('iOS scans and downloads inside the current Files container', () {
+    final container = Directory.systemTemp.createTempSync('ios-library');
+    addTearDown(() => container.deleteSync(recursive: true));
+    final docs = Directory('${container.path}/Documents')..createSync();
+    final paths = StoragePaths(
+      StoragePlatform(
+        isAndroid: false,
+        realHome: container.path,
+        documentsDir: docs.path,
+      ),
+    );
+    final music = '${docs.path}/Music';
+    expect(paths.defaultMusicDir(), music);
+    expect(
+      paths.resolveLibraryDir('/container/previous/Documents/Music'),
+      music,
+    );
+    expect(paths.resolveLibraryDir('/storage/emulated/0/Music'), music);
+    expect(paths.resolveDownloadDir('${docs.path}/../Library', music), music);
+    expect(paths.usable('${docs.path}Backup'), isFalse);
+    expect(
+      paths.resolveDownloadDir('${docs.path}/Albums', music),
+      '${docs.path}/Albums',
+    );
+  });
+
   group('android sandbox paths are private', () {
     for (final p in [
       '$pkgFiles/Music', // old onboarding default

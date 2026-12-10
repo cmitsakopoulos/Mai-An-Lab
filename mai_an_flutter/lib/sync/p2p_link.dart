@@ -97,6 +97,9 @@ class P2pLib {
   static P2pLib? platform({Iterable<String> extra = const []}) {
     if (Platform.isAndroid) return open([androidName]);
     final exeDir = File(Platform.resolvedExecutable).parent.path;
+    if (Platform.isIOS) {
+      return open(['$exeDir/Frameworks/MaianP2P.framework/MaianP2P']);
+    }
     return open(['$exeDir/$macName', ...extra]);
   }
 

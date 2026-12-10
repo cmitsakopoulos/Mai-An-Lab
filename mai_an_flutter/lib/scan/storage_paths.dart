@@ -24,6 +24,7 @@ class StoragePlatform {
     required this.isAndroid,
     required this.realHome,
     this.appHome,
+    this.documentsDir,
     this.privateRoots = const [],
   });
 
@@ -31,6 +32,7 @@ class StoragePlatform {
   /// the Flet sandbox env vars, the temp dir, the config dir, the data dir).
   factory StoragePlatform.current({
     required String dataDir,
+    String? documentsDir,
     List<String> privateRoots = const [],
   }) {
     final android = Platform.isAndroid;
@@ -40,11 +42,15 @@ class StoragePlatform {
           ? '/storage/emulated/0'
           : (Platform.environment['HOME'] ?? '/'),
       appHome: dataDir,
+      documentsDir: documentsDir,
       privateRoots: [dataDir, ...privateRoots, Directory.systemTemp.path],
     );
   }
 
   final bool isAndroid;
+
+  /// On iOS only, Files exposes Documents inside the current app container.
+  final String? documentsDir;
 
   /// `real_home()`: the user's own home, never the app's data dir.
   final String realHome;
@@ -130,6 +136,21 @@ class StoragePaths {
   /// `is_app_private`: inside storage only this app can see.
   bool isAppPrivate(String? path) {
     if (path == null || path.isEmpty) return false;
+    if (platform.documentsDir case final root?) {
+      // Only accept descendants of the Files folder. Resolve the closest
+      // existing parent too, since a download folder may not exist yet.
+      final raw = _expand(path);
+      if (!raw.startsWith('/') || raw.split('/').contains('..')) return true;
+      final dir = Directory(raw);
+      var parent = dir;
+      while (!parent.existsSync() && parent.path != parent.parent.path) {
+        if (FileSystemEntity.isLinkSync(parent.path)) return true;
+        parent = parent.parent;
+      }
+      final canonical =
+          _norm(parent.path) + dir.path.substring(parent.path.length);
+      return !_under(normpath(canonical), _norm(root));
+    }
     final p = _norm(path);
     if (platform.isAndroid) {
       final raw = absPath(path);
@@ -157,6 +178,7 @@ class StoragePaths {
 
   /// `default_music_dir`: the platform's public music folder.
   String defaultMusicDir() {
+    if (platform.documentsDir case final root?) return '$root/Music';
     if (platform.isAndroid) {
       for (final d in StoragePlatform.androidMusicDirs) {
         if (Directory(d).existsSync()) return d;

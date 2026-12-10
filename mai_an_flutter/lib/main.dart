@@ -73,6 +73,7 @@ import 'sync/remote_link.dart';
 import 'sync/problem_reports.dart';
 import 'sync/state_bundles.dart';
 import 'sync/companion_library.dart';
+import 'sync/companion_client.dart' show defaultCompanionPort;
 import 'sync/library_sync.dart';
 import 'sync/dsp_offload.dart';
 import 'sync/maintenance_rpc.dart';
@@ -281,7 +282,7 @@ Future<void> main() async {
     }
   });
   final searchController = SearchTabController(
-    soulseek: soulseek,
+    soulseek: Platform.isIOS ? null : soulseek,
     repository: () => library.repository,
     searcher: searcher,
     config: settings,
@@ -329,7 +330,8 @@ Future<void> main() async {
   unawaited(UsbCableLink.instance.start());
   final sync = syncHost.manager = CompanionSyncManager(
     syncHost,
-    cablePort: UsbCableLink.instance.port,
+    usbPort: Platform.isIOS ? null : defaultCompanionPort,
+    cablePort: Platform.isAndroid ? UsbCableLink.instance.port : null,
   );
   sync.auditLog = RemoteAuditLog(file: File('$dataDir/remote_audit.jsonl'));
   sync.reporter = reporter;
@@ -338,10 +340,11 @@ Future<void> main() async {
     lib: P2pLib.platform(),
     pref: syncHost.pref,
     savePref: syncHost.savePref,
-    vault: Platform.isAndroid ? AndroidSecretVault() : null,
+    requireSecureStorage: Platform.isIOS,
+    vault: Platform.isAndroid || Platform.isIOS ? MobileSecretVault() : null,
   );
   // Heavy jobs away from home (A5): what a transfer costs, and asking.
-  if (Platform.isAndroid) {
+  if (Platform.isAndroid || Platform.isIOS) {
     const ch = MethodChannel('mai_an/app');
     sync.meteredProbe = () async =>
         await ch.invokeMethod<bool>('activeNetworkMetered') ?? false;
@@ -477,8 +480,8 @@ Future<void> main() async {
     searcher: searcher,
     downloads: downloads,
     config: settings,
-    soulseek: soulseek,
-    shares: soulseekShares,
+    soulseek: Platform.isIOS ? null : soulseek,
+    shares: Platform.isIOS ? null : soulseekShares,
     history: searchHistory,
     landing: ({required bool refresh}) =>
         RemoteSearchService.landingJson(landing, refresh: refresh),
@@ -627,6 +630,7 @@ Future<void> main() async {
       ? StateBundles(
           dataDir: dataDir,
           dbPath: dbPath,
+          bundleDir: Platform.isIOS ? () => Directory.systemTemp.path : null,
           library: library,
           config: settings,
           libraryFolder: () => resolveLibraryFolder(dataDir),
@@ -690,7 +694,7 @@ Future<void> main() async {
         sync: sync,
         bundles: bundles,
         workbench: workbench,
-        soulseekShares: soulseekShares,
+        soulseekShares: Platform.isIOS ? null : soulseekShares,
       ),
     ),
   );
@@ -814,7 +818,7 @@ Future<PlayerController> _startPlayer(
   LedgerDrain? ledger,
 ) async {
   if (Platform.isAndroid) await _requestPermissions();
-  final backend = Platform.isAndroid
+  final backend = Platform.isAndroid || Platform.isIOS
       ? await startAudioService()
       : AudioPlayerHandler();
   final player = PlayerController(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -581,8 +582,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     if (_finding) return;
     setState(() => _finding = true);
     _showDiagnosis(
-      'Trying USB, the last known address, a broadcast query, then a scan '
-      'of this network…',
+      Platform.isIOS
+          ? 'Looking for your Mac on the local network…'
+          : 'Trying USB, the last known address, a broadcast query, then a scan '
+                'of this network…',
     );
     String result;
     try {
@@ -716,10 +719,11 @@ class SyncHubGroupState extends State<SyncHubGroup> {
 
     final connection = SettingsSection(
       header: 'Connection',
-      info:
-          'Automatically discovers your Mai An Companion over Wi-Fi, hotspot, '
-          'or USB to sync tracks and offload acoustic analysis. Pauses after '
-          '15 minutes without use to save battery.',
+      info: Platform.isIOS
+          ? 'Connect over Wi-Fi, or enable Personal Hotspot over USB and enter the Mac’s iPhone USB address under Manual IP Connection.'
+          : 'Automatically discovers your Mai An Companion over Wi-Fi, hotspot, '
+                'or USB to sync tracks and offload acoustic analysis. Pauses after '
+                '15 minutes without use to save battery.',
       children: [
         SettingsAnchor(
           id: 'companion.sync',

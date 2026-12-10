@@ -37,8 +37,8 @@ abstract interface class SecretVault {
   Future<String?> open(String sealed);
 }
 
-/// Android Keystore (KeyVault.kt): an AES-GCM key that never leaves it.
-class AndroidSecretVault implements SecretVault {
+/// Native identity storage on Android (Keystore) and iOS (Keychain).
+class MobileSecretVault implements SecretVault {
   static const _ch = MethodChannel('mai_an/app');
   @override
   Future<String> seal(String plain) async =>
@@ -54,6 +54,7 @@ class RemoteLink extends ChangeNotifier {
     required Object? Function(String) pref,
     required Future<void> Function(String, Object?) savePref,
     this.vault,
+    this.requireSecureStorage = false,
     Future<void> Function(String url)? relayProbe,
     DateTime Function()? clock,
   }) : _pref = pref,
@@ -63,7 +64,9 @@ class RemoteLink extends ChangeNotifier {
 
   /// Where the key is sealed; null keeps it as plain prefs (tests, desktop).
   final SecretVault? vault;
+  final bool requireSecureStorage;
   String? _cached;
+  Future<String>? _loadingSecret;
 
   /// Null where the library isn't packaged (desktop, tests): then this
   /// does nothing.
@@ -167,7 +170,20 @@ class RemoteLink extends ChangeNotifier {
   /// the next enroll or QR pairing.
   Future<String> _secret() async {
     if (_cached case final c? when myId != null) return c;
+    final pending = _loadingSecret ??= _loadSecret();
+    try {
+      return await pending;
+    } finally {
+      if (identical(_loadingSecret, pending)) _loadingSecret = null;
+    }
+  }
+
+  Future<String> _loadSecret() async {
     final v = vault;
+    if (requireSecureStorage && v == null) {
+      throw P2pError('Secure identity storage is unavailable.');
+    }
+    String? newId;
     String? s;
     var fromSealed = false;
     final sealed = _pref('companion_p2p_secret_sealed');
@@ -182,7 +198,7 @@ class RemoteLink extends ChangeNotifier {
       final k = lib!.keygen();
       s = k['secret']! as String;
       fromSealed = false;
-      await _savePref('companion_p2p_id', k['id']);
+      newId = k['id']! as String;
     }
     if (!fromSealed) {
       if (v != null) {
@@ -190,6 +206,11 @@ class RemoteLink extends ChangeNotifier {
           await _savePref('companion_p2p_secret_sealed', await v.seal(s));
           await _savePref('companion_p2p_secret', '');
         } catch (e) {
+          if (requireSecureStorage) {
+            throw P2pError(
+              'Could not save the remote identity in secure storage.',
+            );
+          }
           debugPrint('Remote link: Keystore unavailable ($e); key kept plain');
           await _savePref('companion_p2p_secret', s);
         }
@@ -197,6 +218,7 @@ class RemoteLink extends ChangeNotifier {
         await _savePref('companion_p2p_secret', s);
       }
     }
+    if (newId != null) await _savePref('companion_p2p_id', newId);
     return _cached = s;
   }
 
@@ -208,10 +230,10 @@ class RemoteLink extends ChangeNotifier {
   ) async {
     final p = ping['p2p'];
     if (!available || p is! Map) return;
-    await _secret();
-    final me = myId;
-    if (p['phone'] == me && p['id'] == macId && macId != null) return;
     try {
+      await _secret();
+      final me = myId;
+      if (p['phone'] == me && p['id'] == macId && macId != null) return;
       final r = await c.p2pEnroll(me!);
       final mac = r['id'];
       if (mac is! String || mac.isEmpty) return;
@@ -309,6 +331,9 @@ class RemoteLink extends ChangeNotifier {
       lastError = null;
       notifyListeners();
       return t;
+    } on PlatformException catch (e) {
+      lastError = e.message ?? e.code;
+      return null;
     } on P2pError catch (e) {
       lastError = e.message;
       debugPrint('Remote link: $e');

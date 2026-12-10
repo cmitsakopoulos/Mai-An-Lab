@@ -1,0 +1,28 @@
+PODS:
+  - Flutter (1.0.0)
+  - flutter_tts (0.0.1):
+    - Flutter
+  - maian_native (0.1.0):
+    - Flutter
+
+DEPENDENCIES:
+  - Flutter (from `Flutter`)
+  - flutter_tts (from `.symlinks/plugins/flutter_tts/ios`)
+  - maian_native (from `.symlinks/plugins/maian_native/ios`)
+
+EXTERNAL SOURCES:
+  Flutter:
+    :path: Flutter
+  flutter_tts:
+    :path: ".symlinks/plugins/flutter_tts/ios"
+  maian_native:
+    :path: ".symlinks/plugins/maian_native/ios"
+
+SPEC CHECKSUMS:
+  Flutter: cabc95a1d2626b1b06e7179b784ebcf0c0cde467
+  flutter_tts: 059f83b62a60e1daed149844d72edbf4b81835ae
+  maian_native: a02ec68bc50172cc1c50baac4bd772b7bcea73fd
+
+PODFILE CHECKSUM: be97a02ce4db19af669d8075c6f64780e3b56736
+
+COCOAPODS: 1.17.0

@@ -120,8 +120,12 @@ class CompanionClient {
     this.host, {
     this.port = defaultCompanionPort,
     this.authToken,
-    this.deviceName = 'Android Phone',
-  });
+    String? deviceName,
+  }) : deviceName = deviceName ?? defaultDeviceName;
+
+  static String get defaultDeviceName => Platform.isIOS
+      ? 'iPhone'
+      : (Platform.isAndroid ? 'Android Phone' : 'Phone');
 
   final String host;
   final int port;

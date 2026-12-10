@@ -30,7 +30,8 @@ void main() {
   final skip = p2pTestSkip();
   late Map<String, Object?> prefs;
   late FakeVault vault;
-  RemoteLink link() => RemoteLink(
+  RemoteLink link({bool requireSecureStorage = false}) => RemoteLink(
+    requireSecureStorage: requireSecureStorage,
     lib: P2pLib.open([p2pTestLibrary]),
     pref: (k) => prefs[k],
     savePref: (k, v) async => prefs[k] = v,
@@ -85,6 +86,16 @@ void main() {
     vault.broken = true;
     await touch(link());
     expect(prefs['companion_p2p_secret'], hasLength(64));
+  }, skip: skip);
+
+  test('a required vault failure keeps a new identity out of prefs', () async {
+    vault.broken = true;
+    await touch(link(requireSecureStorage: true));
+    expect(prefs.containsKey('companion_p2p_secret'), isFalse);
+    expect(prefs.containsKey('companion_p2p_id'), isFalse);
+    vault.broken = false;
+    await touch(link(requireSecureStorage: true));
+    expect(prefs['companion_p2p_secret_sealed'], startsWith('sealed:'));
   }, skip: skip);
 
   group('relay (A6)', () {

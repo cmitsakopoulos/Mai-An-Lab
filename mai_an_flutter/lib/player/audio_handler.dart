@@ -15,7 +15,7 @@ import 'playback_backend.dart';
 import 'queue_entry.dart';
 
 /// Starts the media service (notification, lockscreen, headset buttons) with
-/// the Flet app's configuration. Android only.
+/// the mobile audio session configuration.
 Future<AudioPlayerHandler> startAudioService() => AudioService.init(
   builder: AudioPlayerHandler.new,
   config: const AudioServiceConfig(
@@ -299,12 +299,18 @@ class AudioPlayerHandler extends BaseAudioHandler
     // engine._update_player_volume: never a cut.
     if (Platform.isAndroid) {
       await _loudnessEnhancer.setTargetGain(gainDb < 0 ? 0 : gainDb);
+    } else if (Platform.isIOS) {
+      await MaianNative.appleSetBoost(gainDb);
     }
   }
 
   @override
   Future<void> setEqGains(List<double> gains) async {
     _eqGains = eqToBands(gains);
+    if (Platform.isIOS) {
+      await MaianNative.appleEqSetGains(_eqGains);
+      return;
+    }
     if (!Platform.isAndroid) return;
     if (_dpEq) {
       await MaianNative.eqSetGains(eqFilterGains(_eqGains));
@@ -558,11 +564,14 @@ class AudioPlayerHandler extends BaseAudioHandler
         : '${item.artist ?? ''}\u0000$album';
     _artPending.add(src);
     () async {
-      final out = await MaianNative.resolveArtwork(
-        path: path,
-        sidecar: await _sidecarFor(path),
-        key: key,
-      );
+      final sidecar = await _sidecarFor(path);
+      final out = Platform.isIOS
+          ? sidecar
+          : await MaianNative.resolveArtwork(
+              path: path,
+              sidecar: sidecar,
+              key: key,
+            );
       _artPending.remove(src);
       if (_artById.length > 4000) _artById.clear();
       _artById[src] = out == null ? null : Uri.file(out);

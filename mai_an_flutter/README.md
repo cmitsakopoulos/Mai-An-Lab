@@ -1,10 +1,12 @@
-# Mai An: the Android app (developer notes)
+# Mai An mobile app
 
 This is the Flutter app. Users want the [root README](../README.md); this
 page is for building and changing the app. Design records and plans are
 indexed in [docs/README.md](../docs/README.md).
 
 ## Build and run
+
+### Android
 
 You need:
 
@@ -23,7 +25,7 @@ flutter build apk --release --target-platform android-arm64
 `install_phone.sh --help` lists the rest: `--db` seeds a library, `--grant`
 skips the permission prompts, `--logs` and `--wifi IP:PORT`.
 
-### Signing
+### Android signing
 
 Every build type (debug, profile, release) is signed with the key named in
 `android/key.properties` (`storeFile`, `storePassword`, `keyAlias`,
@@ -37,6 +39,73 @@ The application ID is `com.mitsakopoulos.maianlab.mai_an_lab`. The
 `-PmaianLegacyPort=true` build (`.port`, "Mai An (port)") exists only for
 `tool/migrate_port.sh`, which moved the pre-release app's data into this
 one.
+
+### iOS
+
+The preview requires iOS 17 or later. Use Flutter 3.44.8 (the
+server branch’s SDK), full Xcode with an iOS Simulator runtime, and CocoaPods.
+In Xcode → Settings → Locations, select this Xcode under **Command Line Tools**.
+Check that `xcrun --sdk iphoneos --show-sdk-path` prints a path inside Xcode.
+The native Dart build hooks use that selection too.
+If Homebrew’s `pod --version` reports a missing Ruby gem and your shell
+exports a `GEM_PATH` from another Ruby version, unset it in the build shell.
+Run these commands from `mai_an_flutter` with an iPhone simulator booted.
+
+```sh
+flutter pub get
+flutter build ios --simulator --debug
+flutter devices
+flutter run -d <simulator-id>
+```
+
+For a physical device, create the ignored `ios/Flutter/Signing.xcconfig`
+with `DEVELOPMENT_TEAM = YOUR_TEAM_ID`. Open `ios/Runner.xcworkspace` and
+run Runner on the connected device. If the default bundle identifier is
+unavailable, select an identifier owned by your team in Signing & Capabilities.
+
+1. Open Mai An once. Copy a tagged MP3, M4A or FLAC into **Files → On My
+   iPhone → Mai An → Music** (On My iPad on iPad). Tap the scan button in
+   Library. The catalogue and settings live separately in Application Support.
+   After restoring into a different app container, rescan the music folder
+   because the catalogue records absolute file paths.
+2. Play the track, lock the screen, and check pause and resume from Control
+   Center. Open Settings → Audio and run acoustic analysis on the track.
+3. For the Mac Companion, allow Local Network access. Use **Manual IP
+   Connection** with the address on the Mac and pair with its PIN.
+4. With a D2.10 Companion connected, stream a track held by the other device
+   and open **Network**. Check the song, source, destination and transfer rate
+   while data is moving. The device rows also show their reported cache usage.
+
+For local tracks, Apple’s player runs the ten-band EQ, loudness boost and
+Punch. Core Audio also decodes tracks for acoustic analysis. To exercise the
+playback effects on a Mac with FFmpeg installed, run `tool/apple_audio/test.sh`.
+
+The remote Companion link uses the same Rust engine as Android and macOS.
+To include it, install current stable Rust and run these commands from
+`mai_an_flutter` before building the app. CocoaPods embeds the resulting
+framework when explicitly enabled. The default build supports local IP pairing,
+even if a previously generated framework is present.
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+../maian_p2p/build.sh --ios
+export MAIAN_IOS_P2P=1
+(cd ios && pod install)
+flutter build ios --simulator --debug
+```
+
+The checked-in CocoaPods lockfile describes the default build. The optional
+install adds the local MaianP2P pod to that lockfile. To switch back, run
+`unset MAIAN_IOS_P2P`, then `(cd ios && pod install)` and rebuild.
+
+The remote pairing identity lives in the iOS Keychain. For wired IP pairing,
+connect the iPhone to the Mac and turn on USB Personal Hotspot. Use Manual
+IP Connection with the Mac’s address on that interface and its Companion PIN.
+Finder file sharing also lets you copy tracks directly into the app.
+The Android USB accessory protocol and the VPN-bound Soulseek engine are
+Android-specific. Simulator checks cover startup, PCM decoding, the EQ and
+Punch render path, and key generation in the bundled Rust framework. Check
+lock-screen playback and wired pairing on a physical iPhone.
 
 ## Where things are
 
@@ -64,7 +133,8 @@ one.
 
 | Where | What |
 |---|---|
-| `packages/maian_native/` | The Android plugin, written in Kotlin. It contains: the media notification and library task service, the 10-band EQ (`EqEffect.kt`, DynamicsProcessing on Android 9+, the stock equaliser below), Punch (`PunchProcessor.kt`), and the bridge to the Soulseek engine (`SoulseekBridge.kt`, `SoulseekEngineLink.kt`). Its package is still `com.flet.flet_audio_service`, from the Flet app; renaming it is planned after 3.0.0. |
+| `packages/maian_native/ios/` | The Swift plugin that decodes local audio to mono PCM for the acoustic analyser. |
+| `packages/maian_native/android/` | The Android plugin, written in Kotlin. It contains: the media notification and library task service, the 10-band EQ (`EqEffect.kt`, DynamicsProcessing on Android 9+, the stock equaliser below), Punch (`PunchProcessor.kt`), and the bridge to the Soulseek engine (`SoulseekBridge.kt`, `SoulseekEngineLink.kt`). Its package is still `com.flet.flet_audio_service`, from the Flet app; renaming it is planned after 3.0.0. |
 | `packages/just_audio/` | just_audio 0.10.6, vendored with one change so the player's audio sink runs Punch ([MAI_AN_PATCH.md](packages/just_audio/MAI_AN_PATCH.md)). |
 | `android/app/…/MainActivity.kt` | Platform channels. |
 | `android/app/…/AppUpdates.kt` | Installs updates offered by the Mac (PackageInstaller sessions). |

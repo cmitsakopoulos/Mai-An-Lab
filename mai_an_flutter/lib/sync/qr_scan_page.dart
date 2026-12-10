@@ -66,7 +66,7 @@ class _QrScanPageState extends State<QrScanPage> {
       setState(
         () => _error = e.code.contains('Denied') || e.code.contains('ermission')
             ? 'Mai An needs the camera to read the code on your computer. '
-                  'Allow it in Android settings, then try again.'
+                  'Allow it in Settings, then try again.'
             : "The camera didn't start: ${e.description ?? e.code}",
       );
     }
