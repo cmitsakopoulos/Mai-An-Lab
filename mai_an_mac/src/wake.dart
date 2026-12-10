@@ -80,10 +80,21 @@ class PhoneWaker {
 
   /// Wakes every wakeable phone; what each said, by id.
   Future<Map<String, String>> wakePhones({required String why}) async => {
-    for (final d in keys.list())
-      if (d['kind'] == 'phone' && d['wakeable'] == true)
-        '${d['id']}': await wake('${d['id']}', why: why),
+    for (final id in keys.wakeablePhones()) id: await wake(id, why: why),
   };
+
+  /// Whether any phone can be woken.
+  bool get anyWakeable => keys.wakeablePhones().isNotEmpty;
+
+  /// Whether a wake went out in the last [gap] (the phone may be on its
+  /// way).
+  bool get waking {
+    final now = _clock();
+    return _last.values.any((t) => now.difference(t) < gap);
+  }
+
+  /// The phone came: the next need wakes it again at once.
+  void arrived() => _last.clear();
 
   static Future<(int, Map<String, Object?>)> _httpPost(
     Uri url,

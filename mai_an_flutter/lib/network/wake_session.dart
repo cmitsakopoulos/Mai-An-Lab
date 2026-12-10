@@ -5,16 +5,25 @@ import 'wake_channel.dart';
 
 /// Runs a wake (5.1 N3) between [WakeChannel] and the sync manager: the
 /// ticket goes to each computer the phone connects to; after a wake, the
-/// link is looked for at once, its state shows on the wake's notification,
-/// and the wake ends once the computer has been reached and nothing has
-/// moved for [idle], or after [cap] regardless (Wake.kt stops by itself
-/// soon after too).
+/// link is looked for at once and its state shows on the wake's
+/// notification.
+///
+/// The wake lasts while the phone is in use from the computer: something
+/// moving, music playing (the computer can still pause it), a request in
+/// the last [inUse], or a Companion page open (for [watchHold] after the
+/// wake). Past [cap], only playing music holds it. Once nothing holds it
+/// for [idle], it ends; never reached within [reachWithin], it ends too.
+/// While it lasts, [WakeChannel.keep] tells Wake.kt (which ends a wake by
+/// itself a few minutes after the last keep, should Dart stop).
 class WakeSession {
   WakeSession(
     this.wake,
     this.sync, {
     this.idle = const Duration(seconds: 30),
-    this.cap = const Duration(minutes: 4, seconds: 30),
+    this.inUse = const Duration(minutes: 3),
+    this.watchHold = const Duration(minutes: 10),
+    this.cap = const Duration(hours: 1),
+    this.reachWithin = const Duration(minutes: 4, seconds: 30),
     Duration tick = const Duration(seconds: 5),
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now {
@@ -27,18 +36,17 @@ class WakeSession {
 
   final WakeChannel wake;
   final CompanionSyncManager sync;
-  final Duration idle, cap;
+  final Duration idle, inUse, watchHold, cap, reachWithin;
   final DateTime Function() _clock;
   Timer? _timer;
 
-  DateTime? _since, _quietSince;
-  bool _reached = false;
+  DateTime? _since, _quietSince, _reachedAt;
 
   void _wakeChanged() {
     if (wake.woken && _since == null) {
       _since = _clock();
       _quietSince = null;
-      _reached = sync.isConnected;
+      _reachedAt = sync.isConnected ? _since : null;
     } else if (!wake.woken) {
       _since = null;
     }
@@ -50,27 +58,47 @@ class WakeSession {
       if (c != null && key != null && wake.ticket != null) {
         unawaited(wake.offerTo(key, c.postWake));
       }
-      if (_since != null) _reached = true;
+      if (_since != null) _reachedAt ??= _clock();
     }
     if (wake.woken) wake.say(sync.reachableStatus);
+  }
+
+  /// Whether the phone is in use from the computer now.
+  bool _held(DateTime now, DateTime since, DateTime reached) {
+    if (sync.playingForWake) return true;
+    if (now.difference(since) >= cap) return false;
+    if (sync.busyForWake) return true;
+    // Used since it was reached: not the wake's own start.
+    final use = sync.sinceUse;
+    if (use < inUse && use < now.difference(reached)) return true;
+    return sync.macWatching && now.difference(since) < watchHold;
   }
 
   void _check() {
     final since = _since;
     if (since == null || !wake.woken) return;
     final now = _clock();
-    var end = now.difference(since) >= cap;
-    if (!end && _reached && sync.isConnected && !sync.busyForWake) {
+    final reached = _reachedAt;
+    bool end;
+    if (reached == null) {
+      end = now.difference(since) >= reachWithin;
+    } else if (_held(now, since, reached)) {
+      _quietSince = null;
+      end = false;
+    } else {
       _quietSince ??= now;
       end = now.difference(_quietSince!) >= idle;
-    } else {
-      _quietSince = null;
     }
-    if (end) unawaited(_end());
+    if (end) {
+      unawaited(_end());
+    } else {
+      wake.keep();
+    }
   }
 
   Future<void> _end() async {
     _since = null;
+    _reachedAt = null;
     await wake.finish();
     sync.wakeEnded();
   }

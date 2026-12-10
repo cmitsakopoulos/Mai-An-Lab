@@ -24,6 +24,11 @@ class DeviceKeys {
 
   static const _key = 'device_keys';
 
+  /// Names the phone that pairs with the shared key from before 5.0 (it
+  /// has no key of its own) for [setWake] and [wakeOf].
+  static const sharedId = 'shared-token';
+  static const _sharedWake = 'shared_key_wake';
+
   /// Goes up when a device is paired or removed.
   int rev = 0;
 
@@ -122,11 +127,22 @@ class DeviceKeys {
     return true;
   }
 
-  void removeAll() => _save({});
+  void removeAll() {
+    settings.set(_sharedWake, null);
+    _save({});
+  }
 
   /// Keeps the wake ticket device [id] gave, and its gateway (5.1 N3);
   /// null [ticket] forgets it. Whether the device is paired here.
   bool setWake(String id, String? ticket, {String? gateway}) {
+    if (id == sharedId) {
+      final none = ticket == null || ticket.isEmpty || gateway == null;
+      settings.set(
+        _sharedWake,
+        none ? null : {'ticket': ticket, 'gateway': gateway},
+      );
+      return true;
+    }
     final all = _all;
     final h = all.keys.where((k) => k.startsWith(id)).firstOrNull;
     if (h == null || id.length < 12) return false;
@@ -142,15 +158,23 @@ class DeviceKeys {
   /// Device [id]'s wake ticket and gateway, when it gave them.
   ({String ticket, String gateway})? wakeOf(String id) {
     if (id.length < 12) return null;
+    ({String ticket, String gateway})? of(Object? w) =>
+        w is Map && w['ticket'] is String && w['gateway'] is String
+        ? (ticket: w['ticket'] as String, gateway: w['gateway'] as String)
+        : null;
+    if (id == sharedId) return of(settings.get(_sharedWake));
     for (final e in _all.entries) {
-      if (!e.key.startsWith(id)) continue;
-      final w = e.value['wake'];
-      if (w is Map && w['ticket'] is String && w['gateway'] is String) {
-        return (ticket: w['ticket'] as String, gateway: w['gateway'] as String);
-      }
+      if (e.key.startsWith(id)) return of(e.value['wake']);
     }
     return null;
   }
+
+  /// The ids of the phones that can be woken, the shared key's included.
+  List<String> wakeablePhones() => [
+    for (final d in list())
+      if (d['kind'] == 'phone' && d['wakeable'] == true) '${d['id']}',
+    if (wakeOf(sharedId) != null) sharedId,
+  ];
 
   static String _hash(String key) =>
       sha256.convert(utf8.encode(key)).toString();

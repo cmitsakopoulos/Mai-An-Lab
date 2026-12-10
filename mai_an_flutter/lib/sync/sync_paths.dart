@@ -276,6 +276,17 @@ extension SyncWake on CompanionSyncManager {
   /// Whether something is still moving (transfers, sends, offload).
   bool get busyForWake => _transferring;
 
+  /// Whether music is playing here: a woken phone stays while it does, so
+  /// the computer that started it can still pause it.
+  bool get playingForWake => _nowShare?.player.playing ?? false;
+
+  /// Whether a Companion page is open on the computer now.
+  bool get macWatching => isConnected && (_nowShare?.watched ?? false);
+
+  /// How long since the computer last asked something of this phone (or
+  /// it was used otherwise: [touch]).
+  Duration get sinceUse => _clock.elapsed - _lastActivity;
+
   /// Names the computer in use for the wake ticket's bookkeeping.
   String? get wakeComputerKey {
     final t = '${_pref('companion_paired_token', '')}';

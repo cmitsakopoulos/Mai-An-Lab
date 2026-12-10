@@ -68,6 +68,9 @@ class _WakePlatform implements WakePlatform {
   Future<void> status(String line) async => said.add(line);
   @override
   Future<void> done() async => finished++;
+  int kept = 0;
+  @override
+  Future<void> keep() async => kept++;
   @override
   set onWoken(void Function()? f) => woken = f;
   @override
@@ -1483,6 +1486,52 @@ void main() {
         async.elapse(const Duration(seconds: 40));
         expect(platform.finished, 1);
         expect(wake.woken, isFalse);
+        session.dispose();
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('the computer still using the phone holds the wake', () {
+      fakeAsync((async) {
+        pair();
+        host.background = true;
+        final platform = _WakePlatform();
+        final wake = FirebaseWake(
+          platform,
+          pref: host.pref,
+          savePref: host.savePref,
+          defaultGateway: 'https://wake.example',
+          call: (method, url, [body]) async => url.path == '/config'
+              ? (200, <String, Object?>{'appId': 'a'})
+              : (200, <String, Object?>{'ticket': '1.t'}),
+        );
+        final m = make(async, usbPort: null)..isReachable = () => wake.woken;
+        wake.onWoken = m.woken;
+        final session = WakeSession(
+          wake,
+          m,
+          clock: () => DateTime(2026).add(async.elapsed),
+        );
+        wake.register();
+        m.start();
+        async.elapse(const Duration(minutes: 3));
+        platform.woken!();
+        async.elapse(const Duration(seconds: 10));
+        expect(m.isConnected, isTrue);
+        // The computer asks something (a play, a search) now and then.
+        for (var i = 0; i < 4; i++) {
+          m.touch();
+          async.elapse(const Duration(minutes: 2));
+        }
+        expect(platform.finished, 0);
+        expect(platform.kept, greaterThan(20));
+        // Then nothing: it ends three minutes and a half after the last
+        // request (two of them gone already).
+        async.elapse(const Duration(seconds: 50));
+        expect(platform.finished, 0);
+        async.elapse(const Duration(seconds: 50));
+        expect(platform.finished, 1);
         session.dispose();
         m.stop();
         async.flushTimers();

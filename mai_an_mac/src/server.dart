@@ -434,7 +434,10 @@ class CompanionServer {
     if (method.isEmpty) {
       return const RpcResult.err('bad_args', 'Missing method name');
     }
-    final target = _activeDevice(device);
+    var target = _activeDevice(device);
+    if (target == null && wakesPhone(method)) {
+      target = await phoneBack(method);
+    }
     if (target == null) {
       return const RpcResult.err('offline', 'The phone is not live');
     }
@@ -537,7 +540,7 @@ class CompanionServer {
       final path = body['path'];
       if (path is String && path.isNotEmpty) cmd['path'] = path;
     }
-    final device = _activeDevice();
+    final device = _activeDevice() ?? await phoneBack('playback control');
     if (device == null) return {'ok': false, 'error': 'The phone is not live'};
     final rpcMethod = _opToRpc[op];
     if (rpcMethod != null && live.supports(device, rpcMethod)) {
@@ -572,6 +575,8 @@ class CompanionServer {
     _unwatch?.cancel();
     _unwatch = null;
     live.watched = true;
+    // Someone opened the Companion: have the phone here for them (5.1 N3).
+    if (!live.up) unawaited(phoneBack('the Companion was opened'));
   }
 
   void pageClosed() {
@@ -771,6 +776,7 @@ class CompanionServer {
     phoneLive: () =>
         live.up && live.peers.any((p) => p.can.containsKey('file.range')),
     phoneName: () => _activeDevice(),
+    wakePhone: (why) async => await phoneBack(why) != null,
     takeBlob: (h) {
       final b = blobs.get(h);
       if (b != null) blobs.remove(h);
@@ -917,7 +923,8 @@ class CompanionServer {
     final body = await _readJson(req);
     if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
     final key = _keyOf(req);
-    final id = key?['id'];
+    // A phone on the shared key from before 5.0 has no key of its own.
+    final id = key == null ? DeviceKeys.sharedId : key['id'];
     if (id is! String || key?['kind'] == 'computer') {
       return _json(req, {'error': 'Pair this phone again to be woken'}, 409);
     }
@@ -936,6 +943,64 @@ class CompanionServer {
     return clients.values.any(
       (c) => now.difference(c.lastSeen) < const Duration(seconds: 90),
     );
+  }
+
+  /// Wakes the phone for [why] when it isn't live and waits for it, up to
+  /// [max]; its name once it is there, else null (none can be woken, or
+  /// it didn't come).
+  Future<String?> phoneBack(
+    String why, {
+    Duration max = const Duration(seconds: 25),
+  }) async {
+    if (live.up) return _activeDevice();
+    if (!waker.anyWakeable) return null;
+    unawaited(waker.wakePhones(why: why));
+    _changed();
+    final end = DateTime.now().add(max);
+    while (!live.up) {
+      final left = end.difference(DateTime.now());
+      if (left <= Duration.zero) return null;
+      try {
+        await changes.stream.first.timeout(left);
+      } on TimeoutException {
+        return null;
+      } on StateError {
+        return null;
+      }
+    }
+    return _activeDevice();
+  }
+
+  /// The phone methods the Companion asks for when someone acts (a play,
+  /// a search, a download): those wake a sleeping phone. What a page only
+  /// reads while open (states, subscriptions, previews) doesn't.
+  static bool wakesPhone(String method) {
+    const reads = {
+      'search.landing',
+      'search.vpn',
+      'search.image',
+      'search.refresh_releases',
+      'soulseek.wishlist',
+      'soulseek.wishlist_hits',
+      'player.copies',
+      'ui.confirms',
+      'settings.manifest',
+      'config.raw_read',
+      'phone.maintenance_state',
+      'library.status',
+      'library.missing',
+      'library.duplicates',
+      'catalogue.inbox',
+      'catalogue.review',
+      'meta.workbench',
+      'meta.cover_options',
+      'meta.track_tags',
+      'stations.roadmap',
+    };
+    if (reads.contains(method)) return false;
+    return !(method.endsWith('.state') ||
+        method.endsWith('.subscribe') ||
+        method.endsWith('_sub'));
   }
 
   /// Something now waits for the phone ([why]): wake it when it is away.
@@ -1036,6 +1101,7 @@ class CompanionServer {
   void changed() => _changed();
 
   void _changed() {
+    if (live.up) waker.arrived();
     if (!changes.isClosed) changes.add(null);
   }
 
@@ -3451,6 +3517,7 @@ class CompanionServer {
       'health': health.toJson(),
       'library': library.toJson(),
       'live': live.toJson(),
+      'wake': {'wakeable': waker.anyWakeable, 'waking': waker.waking},
       'now': nowPlaying == null
           ? null
           : {

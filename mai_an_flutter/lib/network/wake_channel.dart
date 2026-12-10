@@ -40,6 +40,10 @@ abstract interface class WakePlatform {
   /// The work after a wake is done: the notification goes.
   Future<void> done();
 
+  /// Still working: the wake's own time limit starts again (it ends
+  /// itself a few minutes after the last of these, should Dart stop).
+  Future<void> keep();
+
   set onWoken(void Function()? f);
   set onToken(void Function(String token)? f);
 }
@@ -77,6 +81,9 @@ class AndroidWake implements WakePlatform {
   Future<void> status(String line) => _ch.invokeMethod<void>('status', line);
   @override
   Future<void> done() => _ch.invokeMethod<void>('done');
+
+  @override
+  Future<void> keep() => _ch.invokeMethod<void>('keep');
 }
 
 /// JSON over HTTPS to the gateway: (status, reply). Faked in tests.
@@ -108,6 +115,9 @@ abstract interface class WakeChannel implements Listenable {
 
   /// Says what the wake is doing, on its notification.
   void say(String line);
+
+  /// Still in use: the wake goes on.
+  void keep();
 
   /// The work after a wake is done.
   Future<void> finish();
@@ -244,6 +254,11 @@ class FirebaseWake extends ChangeNotifier implements WakeChannel {
     if (!woken || line == _said) return;
     _said = line;
     unawaited(_platform.status(line).catchError((_) {}));
+  }
+
+  @override
+  void keep() {
+    if (woken) unawaited(_platform.keep().catchError((_) {}));
   }
 
   @override

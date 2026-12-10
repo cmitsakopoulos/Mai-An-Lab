@@ -26,6 +26,9 @@ class _Platform implements WakePlatform {
   Future<void> status(String line) async => said.add(line);
   @override
   Future<void> done() async => finished++;
+  int kept = 0;
+  @override
+  Future<void> keep() async => kept++;
   @override
   set onWoken(void Function()? f) => woken = f;
   @override

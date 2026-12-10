@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 
 import '../src/device_keys.dart';
 import '../src/home.dart';
+import '../src/server.dart';
 import '../src/wake.dart';
 
 void main() {
@@ -93,4 +94,44 @@ void main() {
       expect(await w.wakePhones(why: 'x'), isEmpty);
     },
   );
+
+  test('a phone on the shared key from before 5.0 can be woken too', () async {
+    const id = DeviceKeys.sharedId;
+    expect(keys.wakeablePhones(), isEmpty);
+    expect(keys.setWake(id, '1.old', gateway: 'https://g.example/'), isTrue);
+    expect(keys.wakeOf(id), (ticket: '1.old', gateway: 'https://g.example/'));
+    expect(keys.list(), isEmpty);
+    final w = waker();
+    expect(w.anyWakeable, isTrue);
+    expect(await w.wakePhones(why: 'opened'), {id: 'sent'});
+    expect(w.waking, isTrue);
+    w.arrived();
+    expect(w.waking, isFalse);
+    keys.removeAll();
+    expect(keys.wakeOf(id), isNull);
+    expect(w.anyWakeable, isFalse);
+  });
+
+  test('what a page only reads never wakes the phone', () {
+    for (final m in [
+      'player.play',
+      'soulseek.search',
+      'downloads.enqueue',
+      'search.online',
+      'library.send_to_mac',
+      'assistant.send',
+    ]) {
+      expect(CompanionServer.wakesPhone(m), isTrue, reason: m);
+    }
+    for (final m in [
+      'dsp.state',
+      'assistant.subscribe',
+      'dsp.meter_sub',
+      'search.landing',
+      'ui.confirms',
+      'player.copies',
+    ]) {
+      expect(CompanionServer.wakesPhone(m), isFalse, reason: m);
+    }
+  });
 }

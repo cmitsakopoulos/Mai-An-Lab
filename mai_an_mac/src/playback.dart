@@ -33,6 +33,7 @@ class MacPlayback {
     this.phoneName,
     this.takeBlob,
     this.computers,
+    this.wakePhone,
     String Function()? myName,
     StreamActivity? activity,
     this.onStreamChange,
@@ -70,6 +71,25 @@ class MacPlayback {
 
   /// The other computers in the household, to stream from (5.0 D2.6).
   final List<StreamDevice> Function()? computers;
+
+  /// Wakes a sleeping phone and waits for it (5.1 N3); whether it came.
+  final Future<bool> Function(String why)? wakePhone;
+
+  /// When only the sleeping phone has [all]'s song (no copy here, on a
+  /// computer reached now, or [pin]ned elsewhere), wake it first.
+  Future<void> _wakeIfOnlyOnPhone(List<SongCopy> all, SongCopy? pin) async {
+    final wake = wakePhone;
+    if (wake == null || (phoneLive?.call() ?? false)) return;
+    if (pin != null && pin.locationKind != 'phone') return;
+    if (!all.any((c) => c.locationKind == 'phone' && !c.here)) return;
+    if (all.any((c) => c.here && present(c))) return;
+    final reached = {
+      for (final d in computers?.call() ?? const <StreamDevice>[])
+        if (d.connected) d.uid,
+    };
+    if (all.any((c) => !c.here && reached.contains(c.device))) return;
+    await wake('a song only on the phone');
+  }
 
   /// Any part of one of the phone's files (5.0 D2.4: its `file.range`),
   /// named by hash [sha] or location id [loc] and [path]: at most
@@ -417,6 +437,7 @@ class MacPlayback {
         ..._about(pin),
       };
     }
+    await _wakeIfOnlyOnPhone(all, pin);
     Map<String, Object?>? question;
     final StreamPlan plan;
     try {

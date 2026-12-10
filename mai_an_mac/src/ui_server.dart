@@ -1123,6 +1123,11 @@ class UiServer {
           'application/json',
           jsonEncode(r.toJson()),
         );
+      case '/api/phone/wake':
+        final name = await server.phoneBack('woken from the page');
+        return name == null
+            ? _bad(req, 'The phone didn\'t answer', 409)
+            : _ok(req, {'name': name});
       case '/api/rpc/cancel':
         final b = await _body(req);
         final id = b['id'];

@@ -59,7 +59,7 @@ function statusLine(s) {
     if (h && h.battery && h.battery.level != null) bits.push(h.battery.level + '%' + (h.battery.charging ? ' charging' : ''));
     if (h && h.storage && h.storage.free != null) bits.push(size(h.storage.free) + ' free');
   } else if (s.last_client) {
-    bits.push(s.last_client + ' isn’t connected');
+    bits.push(s.last_client + (s.wake && s.wake.waking ? ': waking it…' : ' isn’t connected'));
   } else {
     bits.push(s.name);
   }
@@ -77,14 +77,20 @@ function pairHero(s) {
   if (live) { hero.hidden = true; HM.sigs.hero = ''; return; }
   const why = s.last_client ? awayInfo(s) : null;
   if (s.last_client) {
-    if (!changed('hero', 'away|' + s.last_client + '|' + (why ? why.textContent : ''))) return;
+    const w = s.wake || {};
+    if (!changed('hero', 'away|' + s.last_client + '|' + (why ? why.textContent : '') + '|' + !!w.wakeable + !!w.waking)) return;
     hero.hidden = false;
     hero.replaceChildren(el('div', {class: 'row', style: 'gap:14px;align-items:center;flex-wrap:wrap'},
       el('div', {class: 'phone off'}, icon('phone')),
       el('div', {class: 'grow'},
-        el('h2', {}, s.last_client + ' isn’t connected'),
-        why || el('div', {class: 'lede'}, 'Open Mai An on the phone with Companion Sync on: it finds this computer by itself. Until then, Home shows what this computer last saw.')),
-      el('div', {class: 'btns'}, btn('Network', () => go('devices'), 'ghost', 'phone'))));
+        el('h2', {}, w.waking ? 'Waking ' + s.last_client + '…' : s.last_client + ' isn’t connected'),
+        w.waking ? el('div', {class: 'lede'}, 'It was asked to connect. This takes a few seconds; a phone that is off, or offline, can’t answer.')
+          : why || el('div', {class: 'lede'}, w.wakeable
+            ? 'Playing, searching or streaming from here wakes it, or wake it now.'
+            : 'Open Mai An on the phone with Companion Sync on: it finds this computer by itself. Until then, Home shows what this computer last saw.')),
+      el('div', {class: 'btns'},
+        w.wakeable && !w.waking ? btn('Wake it', () => post('/api/phone/wake', {}).catch(e => toast(e.message || 'The phone didn’t answer', {tone: 'bad'})), '', 'phone') : null,
+        btn('Network', () => go('devices'), 'ghost', 'phone'))));
     return;
   }
   if (!changed('hero', 'pair|' + s.pin + '|' + s.ips.join(','))) return;

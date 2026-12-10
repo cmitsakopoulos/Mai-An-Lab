@@ -130,6 +130,11 @@ object Wake {
                     WakeService.instance?.say(call.arguments as? String ?: "")
                     result.success(null)
                 }
+                // Still in use: the wake's time limit starts again.
+                "keep" -> {
+                    WakeService.instance?.keep()
+                    result.success(null)
+                }
                 "done" -> {
                     WakeService.instance?.finish()
                     result.success(null)
@@ -234,9 +239,18 @@ class WakeService : Service() {
             Log.w(TAG, "couldn't start the app's engine: ${t.message}")
         }
         // Another wake while awake: a fresh few minutes.
+        keep()
+        return START_NOT_STICKY
+    }
+
+    /** Dart is still using the wake: [MAX_MS] from now, not from the push. */
+    fun keep() {
         handler.removeCallbacksAndMessages(null)
         handler.postDelayed({ finish() }, MAX_MS)
-        return START_NOT_STICKY
+        try {
+            wakeLock?.acquire(MAX_MS + 10_000L)
+        } catch (_: Throwable) {
+        }
     }
 
     fun say(text: String) {
