@@ -51,6 +51,27 @@ void main() {
       },
     );
 
+    test('back on a path the job may not use: it stops, held', () async {
+      var n = 0, asked = 0;
+      await expectLater(
+        rideThrough(
+          'u',
+          (_) async {
+            n++;
+            throw const SocketException('reset');
+          },
+          linkBack: (_) async => true,
+          stillOk: () async {
+            asked++;
+            return false;
+          },
+          sleep: (_) async {},
+        ),
+        throwsA(isA<HeldForPath>()),
+      );
+      expect((n, asked), (1, 1));
+    });
+
     test('a refusal fails at once; so does a link gone too long', () async {
       var n = 0;
       await expectLater(

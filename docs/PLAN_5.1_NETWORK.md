@@ -542,6 +542,37 @@ waits for the user's look at the graph); no spring physics (positions
 are fixed and animate between layouts, which reads calmer with a handful
 of devices).
 
+**N6 as built (2026-12-10, `network/5.1`):**
+
+- `lib/network/household_graph.dart`: the same model, read from `graph`
+  in `/api/v1/network`, drawn with a `CustomPainter`: the same layout,
+  edge styles, rings, badges and lenses as the Companion's page;
+  particles tick only while something moves. The computer the phone is
+  connected to is in the middle (the model is its view); this phone is
+  outlined in the accent and called "This phone".
+- Sync → Network shows the graph in place of a row per device (a
+  computer before 5.1 sends no graph and keeps the rows). A tap (or long
+  press) on a device opens a sheet: its link, songs and songs only there,
+  how far behind, last seen, and *Use this computer* for a computer the
+  phone is paired with; on a link: its path, delay, relay, what moves and
+  songs on both.
+- From N2: a download from the computer or a Send to computer that drops
+  and comes back on a costlier path (a relay, mobile data) follows *Heavy
+  jobs away from home* again: *Ask* asks "Carry on …?", *Only on home
+  network* stops a download (the computer offers it again), *Always*
+  carries on. A path no costlier than the one the job started on goes on
+  without asking.
+
+Not done in N6, and why: no node actions on the phone beyond *Use this
+computer* (wake, sync and role live on the computer, which the phone
+reaches through its page); the phone's own view of other phones (edges
+not through the computer) needs phone-to-phone links, which don't exist.
+
+**What is left for 5.1.0:** the Pixel checks of N1–N6 (path events and
+instant checks, ride-through, wake-ups on the shared key, both graphs),
+the screen-off hour that decides Stay reachable's standby, then the
+release when the user says.
+
 Order: N0, N1, N2, N3 for the link; N4 can start beside N1, since the model
 is mostly what N1 emits; N5 and N6 last. One release, 5.1.0, when all of it
 has been checked on the Pixel and a Companion (one as Companion, one as

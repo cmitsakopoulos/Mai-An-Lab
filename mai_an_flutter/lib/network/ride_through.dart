@@ -14,6 +14,14 @@ import '../downloads/companion_download.dart' show DownloadError, JobCancelled;
 /// bad file) fails at once; a link that stays away past [giveUpAfter]
 /// fails too, and the computer offers the track again when it is back.
 
+/// A job stopped after a drop because the link came back on a costlier
+/// path and *Heavy jobs away from home* holds it (or the user said no).
+class HeldForPath implements Exception {
+  const HeldForPath();
+  @override
+  String toString() => 'Waits for home: the link moved to a costlier path';
+}
+
 /// Whether [e] means the path went, not that the computer said no.
 bool isLinkLoss(Object e) {
   if (e is SocketException ||
@@ -43,12 +51,15 @@ const rideBackoff = [
 /// Runs [attempt] on [url] as rebased by [rebase] (the session's path now;
 /// null keeps it), again after each link loss, until it succeeds, fails for
 /// another reason, is [cancelled], or the link has been gone for
-/// [giveUpAfter], or [maxTries] tries have failed. [say] reports the wait for the download dock.
+/// [giveUpAfter], or [maxTries] tries have failed. After a loss [stillOk]
+/// says whether to go on over the path the link came back on. [say]
+/// reports the wait for the download dock.
 Future<T> rideThrough<T>(
   String url,
   Future<T> Function(String url) attempt, {
   String? Function(String url)? rebase,
   Future<bool> Function(Duration max)? linkBack,
+  Future<bool> Function()? stillOk,
   bool Function()? cancelled,
   void Function(String message)? say,
   Duration giveUpAfter = const Duration(minutes: 10),
@@ -91,6 +102,8 @@ Future<T> rideThrough<T>(
         final back = await linkBack(giveUpAfter - now().difference(since));
         if (!back) rethrow;
       }
+      // Back, perhaps on another path: may it carry on there?
+      if (stillOk != null && !await stillOk()) throw const HeldForPath();
     }
   }
 }

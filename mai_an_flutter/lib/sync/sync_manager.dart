@@ -27,7 +27,7 @@ import 'queue_share.dart';
 import 'live_link.dart';
 import 'rpc.dart';
 import '../network/ride_through.dart'
-    show isLinkLoss, rebaseCompanionUrl, rideThrough;
+    show HeldForPath, isLinkLoss, rebaseCompanionUrl, rideThrough;
 import '../downloads/companion_download.dart' show JobCancelled;
 
 part 'sync_paths.dart';
@@ -2728,6 +2728,7 @@ class CompanionSyncManager extends ChangeNotifier {
     );
     var sent = 0, dup = 0, failed = 0, netFailures = 0;
     var error = '';
+    final stillOk = pathGuard(automatic: false, what: 'sending to $mac');
     try {
       await activity(() async {
         while (_sendQueue.isNotEmpty && !_sendCancelled) {
@@ -2763,6 +2764,7 @@ class CompanionSyncManager extends ChangeNotifier {
                 return c.pushTrack(path, meta);
               },
               linkBack: linkBackAfterLoss,
+              stillOk: stillOk,
               cancelled: () => _sendCancelled,
               isLoss: (e) => isLinkLoss(e) || isNetworkError(e),
               maxTries: 4,
@@ -2776,6 +2778,11 @@ class CompanionSyncManager extends ChangeNotifier {
             netFailures = 0;
           } on JobCancelled {
             _sendQueue.insert(0, t);
+            break;
+          } on HeldForPath {
+            // The link came back on a costlier path and the user said no.
+            _sendQueue.insert(0, t);
+            error = 'Stopped: the link moved to a costlier path';
             break;
           } on CompanionAuthError {
             await _dropCurrent();

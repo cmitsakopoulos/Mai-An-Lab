@@ -225,6 +225,42 @@ extension SyncPaths on CompanionSyncManager {
     return whenConnected(max);
   }
 
+  /// For a heavy job starting now (5.1, from N2): after a drop, whether
+  /// to carry on on the path the link came back on. A path no costlier
+  /// than the one the job started on goes on; a costlier one (a relay,
+  /// mobile data) follows *Heavy jobs away from home*: always goes, home
+  /// only holds an [automatic] job, ask says what it costs and asks.
+  Future<bool> Function() pathGuard({
+    required bool automatic,
+    required String what,
+  }) {
+    final start = linkCost;
+    return () async {
+      await refreshLinkCost();
+      final c = linkCost;
+      if (c == null || !c.costly) return true;
+      if (start != null &&
+          (start.relayed || !c.relayed) &&
+          (start.metered || !c.metered)) {
+        return true;
+      }
+      switch (heavy(automatic: automatic)) {
+        case HeavyVerdict.go:
+          return true;
+        case HeavyVerdict.wait:
+          return false;
+        case HeavyVerdict.ask:
+          final ask = confirmCost;
+          if (ask == null) return true;
+          return ask(
+            title: 'Carry on $what?',
+            message: 'The link moved while it ran. ${c.notice(null)}',
+            go: 'Carry on',
+          );
+      }
+    };
+  }
+
   Future<bool> whenConnected(Duration max) {
     if (isConnected) return Future.value(true);
     // Sync turned off: nothing will bring the link back.

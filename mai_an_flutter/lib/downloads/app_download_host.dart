@@ -92,6 +92,7 @@ class AppDownloadHost implements DownloadHost {
         ),
         rebase: s?.rebaseTransfer,
         linkBack: s?.linkBackAfterLoss,
+        stillOk: s?.pathGuard(automatic: true, what: 'this download'),
         cancelled: isCancelled,
         say: (m) => progress('Waiting', null, m),
       );

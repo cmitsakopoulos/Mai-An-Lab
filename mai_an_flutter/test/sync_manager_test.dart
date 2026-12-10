@@ -1277,6 +1277,54 @@ void main() {
           expect(asked, hasLength(1));
         });
       });
+
+      test('a job that started at home and came back on a costlier path '
+          'follows the setting (5.1)', () {
+        fakeAsync((async) {
+          pair();
+          final m = make(async)..debugLinkCost = home;
+          final asked = <String>[];
+          var answer = false;
+          m.confirmCost = ({required title, required message, required go}) {
+            asked.add('$title | $message');
+            return Future.value(answer);
+          };
+          bool? ok;
+          void check(Future<bool> Function() g) {
+            ok = null;
+            g().then((v) => ok = v);
+            async.flushMicrotasks();
+          }
+
+          // Ask: a costlier path asks once, and the answer stands.
+          final sending = m.pathGuard(automatic: false, what: 'sending');
+          final download = m.pathGuard(automatic: true, what: 'this download');
+          check(sending);
+          expect(ok, isTrue);
+          m.debugLinkCost = relayed;
+          check(sending);
+          expect(ok, isFalse);
+          expect(
+            asked.single,
+            startsWith('Carry on sending? | The link moved'),
+          );
+          answer = true;
+          check(download);
+          expect(ok, isTrue);
+          // A job that started on that path already: nothing to ask.
+          final already = m.pathGuard(automatic: true, what: 'x');
+          check(already);
+          expect(asked, hasLength(2));
+          // Home only: an automatic job waits; always: it goes.
+          host.prefs[HeavyAway.pref] = 'home';
+          check(download);
+          expect(ok, isFalse);
+          host.prefs[HeavyAway.pref] = 'always';
+          check(download);
+          expect(ok, isTrue);
+          expect(asked, hasLength(2));
+        });
+      });
     });
 
     test('in the background: one card, then the queue', () {

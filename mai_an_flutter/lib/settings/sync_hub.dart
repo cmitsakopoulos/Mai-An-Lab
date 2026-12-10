@@ -24,6 +24,7 @@ import '../sync/state_bundles.dart';
 import '../stream/streamer.dart';
 import '../sync/sync_manager.dart';
 import '../library/free_up.dart';
+import '../network/household_graph.dart';
 import '../library/grey_actions.dart' show sizeLabel;
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../ui/tokens.dart';
@@ -250,11 +251,16 @@ class SyncHubGroupState extends State<SyncHubGroup> {
 
     Widget dotIcon(IconData i, bool on) =>
         SettingsIcon(i, color: on ? context.success : Tokens.dim);
+    // 5.1 N6: the household as a graph, which takes the place of a row per
+    // device (a tap on a device or a link says the rest).
+    final graph = HouseholdModel.parse(n['graph']);
     return SettingsSection(
       header: 'Network',
       info:
           'Every device that shares your library, as the computer this phone '
-          'is connected to sees it. The delay is the time for one round trip. '
+          'is connected to sees it: how each is reached, what it holds and '
+          'how far behind it is. Tap a device or a link for more. The delay '
+          'is the time for one round trip. '
           "Remove a device on the computer's page, Network.",
       children: [
         SettingsTile(
@@ -277,33 +283,38 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                   onPressed: () => _loadNet(manual: true),
                 ),
         ),
-        for (final c in computers)
-          SettingsTile(
-            leading: dotIcon(Icons.computer_rounded, c['online'] == true),
-            title: '${c['name'] ?? 'Computer'}',
-            onTap: _useTap(c['uid']),
-            subtitle: c['error'] is String
-                ? 'Not reached: ${c['error']}'
-                : [
-                        _roleOf(c),
-                        c['online'] == true ? 'Online' : 'Not synced lately',
-                        if (_amounts(c).isNotEmpty) _amounts(c),
-                      ].join(' · ') +
-                      _ms(c['rtt']),
-          ),
-        for (final p in phones)
-          SettingsTile(
-            leading: dotIcon(Icons.smartphone_rounded, p['online'] == true),
-            title: '${p['name'] ?? 'Phone'}${isSelf(p) ? ' (this phone)' : ''}',
-            subtitle: [
-              phoneLine(p),
-              if ((isSelf(p) && m.streamer != null
-                      ? m.client?.streamCacheBytes
-                      : p['cache'])
-                  case final int bytes)
-                _cacheLabel(bytes),
-            ].join(' · '),
-          ),
+        if (graph != null)
+          HouseholdGraph(model: graph, selfName: self, useComputer: _useTap),
+        if (graph == null)
+          for (final c in computers)
+            SettingsTile(
+              leading: dotIcon(Icons.computer_rounded, c['online'] == true),
+              title: '${c['name'] ?? 'Computer'}',
+              onTap: _useTap(c['uid']),
+              subtitle: c['error'] is String
+                  ? 'Not reached: ${c['error']}'
+                  : [
+                          _roleOf(c),
+                          c['online'] == true ? 'Online' : 'Not synced lately',
+                          if (_amounts(c).isNotEmpty) _amounts(c),
+                        ].join(' · ') +
+                        _ms(c['rtt']),
+            ),
+        if (graph == null)
+          for (final p in phones)
+            SettingsTile(
+              leading: dotIcon(Icons.smartphone_rounded, p['online'] == true),
+              title:
+                  '${p['name'] ?? 'Phone'}${isSelf(p) ? ' (this phone)' : ''}',
+              subtitle: [
+                phoneLine(p),
+                if ((isSelf(p) && m.streamer != null
+                        ? m.client?.streamCacheBytes
+                        : p['cache'])
+                    case final int bytes)
+                  _cacheLabel(bytes),
+              ].join(' · '),
+            ),
         for (final r in streams.values)
           SettingsTile(
             leading: const SettingsIcon(Icons.graphic_eq_rounded),
