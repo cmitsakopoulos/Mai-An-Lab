@@ -57,8 +57,18 @@ dependencies:
   camera: ^0.12.0+2
 
 dependency_overrides:
-  # just_audio with one patch: the app's own audio processors (Punch) in
-  # the player's sink. See packages/just_audio/MAI_AN_PATCH.md.
+  # Local native fixes for the pinned Flutter plugins used by the iOS build.
+  audio_service:
+    path: packages/audio_service
+  audio_session:
+    path: packages/audio_session
+  camera_avfoundation:
+    path: packages/camera_avfoundation
+  flutter_tts:
+    path: packages/flutter_tts
+  permission_handler_apple:
+    path: packages/permission_handler_apple
+  # Native playback effects for Android and iOS. See packages/just_audio/MAI_AN_PATCH.md.
   just_audio:
     path: packages/just_audio
 

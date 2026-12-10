@@ -20,10 +20,9 @@ packages:
   audio_service:
     dependency: "direct main"
     description:
-      name: audio_service
-      sha256: "95f3267f3449eb5cf71c8fcf1d556f57af1e898e2dc5815fb168d1843653edb7"
-      url: "https://pub.dev"
-    source: hosted
+      path: "packages/audio_service"
+      relative: true
+    source: path
     version: "0.18.19"
   audio_service_platform_interface:
     dependency: transitive
@@ -44,10 +43,9 @@ packages:
   audio_session:
     dependency: "direct main"
     description:
-      name: audio_session
-      sha256: "2b7fff16a552486d078bfc09a8cde19f426dc6d6329262b684182597bec5b1ac"
-      url: "https://pub.dev"
-    source: hosted
+      path: "packages/audio_session"
+      relative: true
+    source: path
     version: "0.1.25"
   boolean_selector:
     dependency: transitive
@@ -74,12 +72,11 @@ packages:
     source: hosted
     version: "0.7.2"
   camera_avfoundation:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: camera_avfoundation
-      sha256: e409a731fad3fca10daa9567cf981720398659e6390f871a4e0f576058ff8940
-      url: "https://pub.dev"
-    source: hosted
+      path: "packages/camera_avfoundation"
+      relative: true
+    source: path
     version: "0.10.3+1"
   camera_platform_interface:
     dependency: transitive
@@ -222,10 +219,9 @@ packages:
   flutter_tts:
     dependency: "direct main"
     description:
-      name: flutter_tts
-      sha256: ce5eb209b40e95f2f4a1397116c87ab2fcdff32257d04ed7a764e75894c03775
-      url: "https://pub.dev"
-    source: hosted
+      path: "packages/flutter_tts"
+      relative: true
+    source: path
     version: "4.2.5"
   flutter_web_plugins:
     dependency: transitive
@@ -510,12 +506,11 @@ packages:
     source: hosted
     version: "12.1.0"
   permission_handler_apple:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: permission_handler_apple
-      sha256: "82d31c9b321c45785ccd73bce9c63af17037116193b4000b998a4363059adb6e"
-      url: "https://pub.dev"
-    source: hosted
+      path: "packages/permission_handler_apple"
+      relative: true
+    source: path
     version: "9.6.5"
   permission_handler_html:
     dependency: transitive
