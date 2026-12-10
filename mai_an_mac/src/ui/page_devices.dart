@@ -383,6 +383,13 @@ export function journalText(e) {
     case 'live.up': return 'Live link up' + (d.reconnected ? ' (again)' : '');
     case 'live.down': return 'Live link down';
     case 'path': return 'Remote path: ' + (d.kind || d.label || 'none') + (d.rtt_ms != null ? ' · ' + Math.round(d.rtt_ms) + ' ms' : '') + (d.was ? ' (was ' + d.was + ')' : '');
+    case 'p2p.conn.up': return 'Tunnel connected' + (d.path ? ' · ' + d.path : '') + (d.rtt_ms != null ? ' · ' + Math.round(d.rtt_ms) + ' ms' : '');
+    case 'p2p.conn.down': return 'Tunnel closed' + (d.why ? ': ' + d.why : '');
+    case 'p2p.path.selected': return 'Tunnel now ' + (d.path === 'relay' ? 'relayed' : 'direct') + (d.addr ? ' via ' + d.addr : '') + (d.rtt_ms != null ? ' · ' + Math.round(d.rtt_ms) + ' ms' : '');
+    case 'p2p.path.closed': return 'Tunnel path closed: ' + (d.path || '') + (d.addr ? ' ' + d.addr : '');
+    case 'p2p.path.open': return 'Tunnel path opened: ' + (d.path || '') + (d.addr ? ' ' + d.addr : '');
+    case 'p2p.net.change': return 'Tunnel told the network changed';
+    case 'p2p.missed': return d.n + ' tunnel events missed';
     case 'net':
       if (d.ifaces) return 'Network: ' + (d.ifaces.join(', ') || 'none');
       if (d.error) return 'Network watch failed: ' + d.error;
@@ -390,7 +397,7 @@ export function journalText(e) {
     case 'screen': return 'Screen ' + onOff(d.on);
     case 'idle': return d.doze != null ? 'Doze ' + onOff(d.doze) : 'Light Doze ' + onOff(d.light);
     case 'power': return d.saver != null ? 'Battery Saver ' + onOff(d.saver) : (d.charging ? 'Charger in' : 'Charger out') + (d.battery != null ? ' · ' + d.battery + '%' : '');
-    case 'keepalive.miss': return 'Ping missed (' + d.n + (d.live ? ', live' : '') + (d.background ? ', background' : '') + '): ' + (d.error || '');
+    case 'keepalive.miss': if (d.why) return 'Checked at once (' + d.why + '): no answer' + (d.error ? ', ' + d.error : ''); return 'Ping missed (' + d.n + (d.live ? ', live' : '') + (d.background ? ', background' : '') + '): ' + (d.error || '');
     case 'sleep': return 'This computer slept or froze for ' + Math.round(d.gap_ms / 1000) + ' s';
     case 'sleep.idle': return 'Sync paused after ' + d.minutes + ' min idle';
     case 'reach': return 'Stay reachable ' + onOff(d.on) + (d.why ? ' (' + d.why + ')' : '');

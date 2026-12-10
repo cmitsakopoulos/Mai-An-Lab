@@ -72,6 +72,41 @@ void main() {
     expect(j.events[2].data['reason'], 'screen off');
     expect(j.events[3].data.containsKey('code'), isFalse);
   });
+
+  test('5.1 N1: tunnel events replace looking at its status', () async {
+    final j = LinkJournal();
+    var looked = 0;
+    final w = LinkWatch(
+      j,
+      tunnelStatus: () {
+        looked++;
+        return const {};
+      },
+      interfaces: () async => const [],
+    );
+    final t = DateTime(2026, 12, 10, 12);
+    await w.tick(t);
+    expect(looked, 1);
+    w.tunnelEvent({
+      'kind': 'path.selected',
+      'peer': 'a' * 64,
+      'path': 'direct',
+      'addr': '192.168.1.9:51820',
+      'rtt_ms': 3.2,
+      'seq': 4,
+      'at': 1,
+    });
+    await w.tick(t.add(const Duration(seconds: 2)));
+    expect(looked, 1, reason: 'events now');
+    final e = j.events.last;
+    expect(e.kind, 'p2p.path.selected');
+    expect(e.data, {
+      'peer': 'aaaaaaaaaa',
+      'path': 'direct',
+      'addr': '192.168.1.9:51820',
+      'rtt_ms': 3.2,
+    });
+  });
 }
 
 class _Iface implements NetworkInterface {

@@ -62,6 +62,9 @@ class P2pHost {
   HttpServer? _http;
   P2pTunnel? _tunnel;
   String? _error;
+
+  /// The tunnel's path events as they happen (5.1 N1; [P2pTunnel.events]).
+  void Function(Map<String, Object?> event)? onEvent;
   Future<void>? _busy;
   ServerSocket? _pairingSocket;
   _Pairing? _pairing;
@@ -414,6 +417,8 @@ class P2pHost {
         });
         _tunnelSince = DateTime.now();
         _relayCheck = null;
+        // Ends by itself when the tunnel stops.
+        _tunnel!.events().listen((e) => onEvent?.call(e));
       }
       _error = null;
     } on P2pError catch (e) {

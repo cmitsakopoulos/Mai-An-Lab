@@ -1106,6 +1106,7 @@ class CompanionServer {
       unawaited(sayRecord());
     });
     unawaited(sayRecord(force: true));
+    remote.onEvent = linkWatch.tunnelEvent;
     linkWatch.start();
     return port;
   }

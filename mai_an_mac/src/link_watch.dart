@@ -32,6 +32,9 @@ class LinkWatch {
   String? _netKey;
   int _ticks = 0;
 
+  /// The tunnel reports its own paths (5.1 N1): no need to look.
+  bool _evented = false;
+
   void start() {
     journal.add('app.start', {'os': Platform.operatingSystem});
     _timer ??= Timer.periodic(every, (_) => unawaited(tick()));
@@ -55,7 +58,7 @@ class LinkWatch {
         journal.add('sleep', {'gap_ms': gap.inMilliseconds});
       }
     }
-    _path();
+    if (!_evented) _path();
     // The network list costs a system call: every fifth look is enough.
     if (_ticks++ % 5 == 0) await _net();
   }
@@ -101,6 +104,20 @@ class LinkWatch {
     final first = _netKey == null;
     _netKey = key;
     journal.add('net', {'ifaces': ifs, if (first) 'first': true});
+  }
+
+  /// One of the remote tunnel's events (maian_p2p `paths.rs`): the path
+  /// as it changes, to the millisecond, instead of every [every].
+  void tunnelEvent(Map<String, Object?> e) {
+    _evented = true;
+    final kind = '${e['kind']}';
+    if (kind == 'path.lagged') return;
+    final peer = e['peer'];
+    journal.add('p2p.$kind', {
+      if (peer is String && peer.length > 10) 'peer': peer.substring(0, 10),
+      for (final k in const ['path', 'addr', 'rtt_ms', 'why', 'connects'])
+        if (e[k] != null) k: e[k],
+    });
   }
 
   /// A phone's live link came up: [via] as the page names it (`remote`,
