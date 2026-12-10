@@ -15,6 +15,16 @@ class _NetState {
   Map<String, Object?>? lastPing;
   Timer? settle;
   bool checking = false;
+
+  /// Since when the probe has been looking, for its back-off; null while
+  /// connected.
+  Duration? lookingSince;
+
+  /// Completed to end the probe loop's rest early.
+  Completer<void>? wake;
+
+  /// Heartbeat ticks skipped while the live socket was up.
+  int quiet = 0;
 }
 
 final _netStates = Expando<_NetState>();
@@ -52,6 +62,7 @@ extension SyncPaths on CompanionSyncManager {
 
   Future<void> _reactToNetwork() async {
     final t = _net.net?['transport'];
+    _lookAfresh();
     _homeCheckedAt = null;
     if (remote case final r? when r.active) unawaited(r.networkChanged());
     if (!_enabled || isAsleep) return;
@@ -133,4 +144,58 @@ extension SyncPaths on CompanionSyncManager {
 
   /// The last ping's reply, for the computer's LAN addresses (`lan`).
   void _notePing(Map<String, Object?> info) => _net.lastPing = info;
+
+  /// How long the probe loop rests before looking again: every 4 s for
+  /// the first minute of looking, then 15 s, then a minute. Events (the
+  /// app opened, a network change, the cable, a beacon) look at once
+  /// anyway, so the back-off costs nothing when something changes.
+  Duration _probeWait() {
+    if (isConnected) {
+      _net.lookingSince = null;
+      return _probeInterval;
+    }
+    final now = _clock.elapsed;
+    final since = _net.lookingSince ??= now;
+    final d = now - since;
+    if (d < const Duration(minutes: 1)) return _probeInterval;
+    if (d < const Duration(minutes: 5)) return const Duration(seconds: 15);
+    return const Duration(minutes: 1);
+  }
+
+  /// The probe loop's rest ([_probeWait]), cut short by [_lookAfresh].
+  Future<void> _probeRest() {
+    final w = _net.wake = Completer<void>();
+    final t = Timer(_probeWait(), () {
+      if (!w.isCompleted) w.complete();
+    });
+    return w.future.whenComplete(t.cancel);
+  }
+
+  /// Something changed: look again now, and quickly for a while.
+  void _lookAfresh() {
+    final had = _net.lookingSince != null;
+    _net.lookingSince = null;
+    final w = _net.wake;
+    if (had && w != null && !w.isCompleted) w.complete();
+  }
+
+  /// While the live socket is up it is the witness (both ends ping it
+  /// every 20 s and it closes on a missed pong; when it drops, the link is
+  /// checked at once): the REST heartbeat runs every fourth tick (a
+  /// minute) for the shared work, instead of every 15 s. Each skipped
+  /// ping is a radio wake-up saved.
+  bool _quietTick() {
+    if (!isLive || !isConnected) {
+      _net.quiet = 0;
+      return false;
+    }
+    if (++_net.quiet < 4) return true;
+    _net.quiet = 0;
+    return false;
+  }
+
+  /// The live socket dropped: is the computer still there?
+  void _liveDropped() {
+    if (isConnected) unawaited(_checkNow('live link dropped'));
+  }
 }

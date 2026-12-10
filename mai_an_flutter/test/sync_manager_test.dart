@@ -460,7 +460,8 @@ void main() {
         host.dismissPinPrompt(p);
         async.elapse(const Duration(seconds: 100));
         expect(host.pins, hasLength(1));
-        async.elapse(const Duration(seconds: 25));
+        // After a minute of looking the probe rests 15 s (5.1 N1).
+        async.elapse(const Duration(seconds: 40));
         expect(host.pins, hasLength(2));
         m.stop();
         async.flushTimers();
@@ -554,9 +555,10 @@ void main() {
         async.flushMicrotasks();
         m.debugLive = true;
         mac.up = false;
-        async.elapse(const Duration(seconds: 45));
+        // 5.1 N1: with the socket up, REST pings once a minute.
+        async.elapse(const Duration(seconds: 180));
         expect(m.isConnected, isTrue, reason: 'three misses, socket up');
-        async.elapse(const Duration(seconds: 15));
+        async.elapse(const Duration(seconds: 60));
         expect(m.isConnected, isFalse);
         expect(m.lastError, 'The computer stopped responding');
         m.stop();
@@ -638,6 +640,51 @@ void main() {
         m.networkChanged({'transport': 'wifi', 'iface': 'wlan0'});
         async.elapse(const Duration(seconds: 1));
         expect(m.isConnected, isTrue, reason: 'Wi-Fi back: looked at once');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('5.1 N1: looking backs off; the app opening looks quickly again', () {
+      fakeAsync((async) {
+        pair();
+        mac.up = false;
+        // One path to try (no adb tunnel): one ping per round.
+        final m = make(async, usbPort: null)..start();
+        async.flushMicrotasks();
+        int pingsIn(Duration d) {
+          final before = mac.pings;
+          async.elapse(d);
+          return mac.pings - before;
+        }
+
+        expect(pingsIn(const Duration(seconds: 60)), greaterThanOrEqualTo(14));
+        expect(pingsIn(const Duration(seconds: 60)), lessThanOrEqualTo(5));
+        async.elapse(const Duration(minutes: 5));
+        expect(pingsIn(const Duration(minutes: 3)), lessThanOrEqualTo(4));
+        m.handleAppResume();
+        expect(pingsIn(const Duration(seconds: 20)), greaterThanOrEqualTo(5));
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('5.1 N1: while the live socket is up, REST pings once a minute', () {
+      fakeAsync((async) {
+        pair();
+        final m = make(async)..start();
+        async.flushMicrotasks();
+        var before = mac.pings;
+        async.elapse(const Duration(minutes: 2));
+        expect(
+          mac.pings - before,
+          greaterThanOrEqualTo(8),
+          reason: 'no socket',
+        );
+        m.debugLive = true;
+        before = mac.pings;
+        async.elapse(const Duration(minutes: 2));
+        expect(mac.pings - before, lessThanOrEqualTo(2));
         m.stop();
         async.flushTimers();
       });

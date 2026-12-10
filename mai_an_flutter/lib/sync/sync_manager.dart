@@ -1330,6 +1330,7 @@ class CompanionSyncManager extends ChangeNotifier {
   }
 
   void handleAppResume() {
+    _lookAfresh();
     if (updater case final u?) unawaited(u.resumed());
     if (!_enabled || isAsleep) return;
     if (_idleExpired()) {
@@ -1697,7 +1698,7 @@ class CompanionSyncManager extends ChangeNotifier {
       } catch (e) {
         debugPrint('probe failed: $e');
       }
-      await Future<void>.delayed(_probeInterval);
+      await _probeRest();
     }
     if (_probeGen == gen) _probeGen = null;
   }
@@ -2253,6 +2254,7 @@ class CompanionSyncManager extends ChangeNotifier {
       rpc.cancelAll();
       _nowShare?.detach();
       _queueShare?.detach();
+      _liveDropped();
     }
     notifyListeners();
     if (up) unawaited(offload?.maybeAuto(force: true));
@@ -2383,6 +2385,8 @@ class CompanionSyncManager extends ChangeNotifier {
       if (gen != _gen || !_enabled || isAsleep) break;
       // Before the background skip, so a pocketed phone stops too.
       if (await _maybeSleep()) break;
+      // The live socket is the liveness witness: REST only now and then.
+      if (_quietTick()) continue;
       if (host.inBackground && _keepUp) {
         // Playing or reachable in the background: liveness as in the
         // foreground, so a Mac that restarts is found again and the live
