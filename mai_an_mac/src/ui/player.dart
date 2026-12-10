@@ -15,6 +15,10 @@ import {
 } from '/js/macplayer.js';
 
 let npBase = 0, npAt = 0, npScrub = false, npWant = null, npArt;
+// While playback moves between devices, neither side has it for a moment:
+// the bar stays as it was for MINI_HOLD rather than going and coming back.
+const MINI_HOLD = 4000;
+let miniSeen = 0, miniHoldT = 0;
 const npHold = {};
 const REPEAT_NEXT = {none: 'one', one: 'all', all: 'none'};
 const REPEAT_SAYS = {none: 'Repeat is off', one: 'Repeating this track', all: 'Repeating the queue'};
@@ -38,9 +42,15 @@ export function renderMini(s) {
   if (onServer() && macActive()) { stopMac(); toast('This computer is the server now, so nothing plays here'); }
   const mac = isMac();
   const n = mac ? macNow() : s.now, up = mac ? !!n : !!(n && s.live && s.live.up);
+  clearTimeout(miniHoldT);
+  if (!up && !$('mini').hidden && performance.now() - miniSeen < MINI_HOLD) {
+    miniHoldT = setTimeout(() => app.S && renderMini(app.S), MINI_HOLD - (performance.now() - miniSeen) + 50);
+    return;
+  }
   $('mini').hidden = !up;
   document.body.classList.toggle('has-mini', up);
   if (!up) { app.NP = null; return; }
+  miniSeen = performance.now();
   if (!mac) {
     if (npWant && performance.now() < npWant.until && n.playing !== npWant.playing) n.playing = npWant.playing;
     else npWant = null;
@@ -64,7 +74,15 @@ export function renderMini(s) {
   }
   if (npArt !== n.art) {
     npArt = n.art;
-    fill('miniArt', n.art ? el('img', {src: '/api/now/art?key=' + encodeURIComponent(n.art), alt: ''}) : icon('note'));
+    if (!n.art) fill('miniArt', icon('note'));
+    else {
+      // The cover changes once the new one is loaded, not through a blank.
+      const want = n.art, img = new Image();
+      img.alt = '';
+      img.onload = () => { if (npArt === want) fill('miniArt', img); };
+      img.onerror = () => { if (npArt === want) fill('miniArt', icon('note')); };
+      img.src = '/api/now/art?key=' + encodeURIComponent(want);
+    }
   }
   miniPlaying(n.playing);
   paintToggles(n);
