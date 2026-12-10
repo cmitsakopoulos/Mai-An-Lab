@@ -19,6 +19,14 @@ export function pathWord(p, computer) {
   return {cable: 'Cable', lan: computer ? 'Same network' : 'Wi-Fi', direct: 'Direct over the internet', relay: 'Through a relay', asleep: 'Asleep, can be woken', none: 'Not reached'}[p] || p;
 }
 
+// iroh's public relays by region; any other relay by its first label.
+const REGIONS = {use1: 'US East', usw1: 'US West', euc1: 'Frankfurt', aps1: 'Singapore'};
+export function relayPlace(host) {
+  if (!host) return '';
+  const first = String(host).split('.')[0];
+  return REGIONS[first.replace(/-\d+$/, '')] || first.slice(0, 22);
+}
+
 export const msText = v => v == null ? '' : v < 1 ? '<1 ms' : Math.round(v) + ' ms';
 export const rateText = r => r == null || r <= 0 ? '' : size(r) + '/s';
 
@@ -162,7 +170,7 @@ export function drawGraph(host, g, lens, on) {
     }
     // Where the label sits: the curve's middle, a little above it.
     const lx = (a[0] + 2 * ctl[0] + b[0]) / 4, ly = (a[1] + 2 * ctl[1] + b[1]) / 4;
-    const relayName = e.relay ? String(e.relay).replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.?relay\.[^.]+\.[^.]+$/, '').slice(0, 22) : '';
+    const relayName = relayPlace(e.relay);
     const relay = keyed(ge, 'relay', () => sv('circle', {class: 'ng-relay', r: '5'}));
     relay.setAttribute('cx', lx); relay.setAttribute('cy', ly);
     relay.style.display = e.path === 'relay' ? '' : 'none';

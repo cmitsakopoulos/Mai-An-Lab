@@ -1708,9 +1708,11 @@ class CompanionServer {
               ? tunnelRtt ?? c.rtt?.toDouble()
               : c.rtt?.toDouble(),
           relay: path == LinkPath.relay
-              ? (sel is Map && sel['addr'] != null
-                    ? '${sel['addr']}'
-                    : tunnel['home_relay'] as String?)
+              ? _relayHost(
+                  sel is Map && sel['addr'] != null
+                      ? '${sel['addr']}'
+                      : tunnel['home_relay'] as String?,
+                )
               : null,
           seen: c.lastSeen,
         ),
@@ -1795,6 +1797,14 @@ class CompanionServer {
           e.key: (behind: changesNotSeen(cat, e.value.$1), at: e.value.$2),
       },
     ).toJson();
+  }
+
+  /// `Relay(https://euc1-1.relay.n0.iroh.link./)` → `euc1-1.relay.n0.iroh.link`.
+  static String? _relayHost(String? s) {
+    if (s == null) return null;
+    final m = RegExp(r'https?://([^/\s)]+)').firstMatch(s);
+    final host = m?.group(1) ?? s;
+    return host.endsWith('.') ? host.substring(0, host.length - 1) : host;
   }
 
   static String? _uidNamed(List<DeviceRecord> devices, String name) {

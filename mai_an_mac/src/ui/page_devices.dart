@@ -18,7 +18,7 @@ import {clearCacheButton, cacheSize} from '/js/household.js';
 import {renderPhone} from '/js/pages/phone.js';
 import {renderUpdates} from '/js/pages/updates.js';
 import {renderTransfers, leaveTransfers} from '/js/pages/transfers.js';
-import {drawGraph, LENSES, pathWord, msText, rateText} from '/js/netgraph.js';
+import {drawGraph, LENSES, pathWord, msText, rateText, relayPlace} from '/js/netgraph.js';
 
 // ── Tabs ── `#devices/<tab>` picks one; a section link such as
 // `#devices/care` opens the tab that holds it. The last tab is remembered.
@@ -234,7 +234,7 @@ function nodeMenu(s, n, at) {
 async function edgeMenu(s, e, n, at) {
   if (!e) return;
   const items = [{note: n.name + ': ' + pathWord(e.path, n.role !== 'phone') + (e.rtt_ms != null ? ' · ' + msText(e.rtt_ms) : '')}];
-  if (e.relay) items.push({note: 'Relay: ' + e.relay});
+  if (e.relay) items.push({note: 'Relay: ' + relayPlace(e.relay) + ' (' + e.relay + ')'});
   for (const f of e.flows || []) items.push({note: (f.what === 'stream' ? 'Streaming ' : 'Sending ') + (f.label ? '“' + f.label + '” ' : '') + (f.to_them ? 'to ' + n.name : 'from ' + n.name) + (f.rate ? ' · ' + rateText(f.rate) : '')});
   if (e.shared != null) items.push({note: compact(e.shared) + ' songs on both'});
   try {
