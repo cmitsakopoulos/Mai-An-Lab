@@ -261,11 +261,13 @@ class SongStreamer extends ChangeNotifier {
     if (p.localPath != null) return (p, null);
     final key = p.key;
     cache.busy.add(key);
+    _streams[_playing]?.stopReadAhead();
     _playing = key;
     final s = await SongStream.open(
       cache,
       key,
       sources: p.sources,
+      durationSeconds: p.copy!.duration,
       sha: p.copy!.sha,
       ext: p.copy!.format,
     );
@@ -284,7 +286,7 @@ class SongStreamer extends ChangeNotifier {
   void release(String key) {
     if (key == _playing || key == _ahead) return;
     cache.busy.remove(key);
-    _streams.remove(key);
+    _streams.remove(key)?.stopReadAhead();
   }
 
   Future<void> _trim() async {
@@ -316,6 +318,7 @@ class SongStreamer extends ChangeNotifier {
         cache,
         key,
         sources: p.sources,
+        durationSeconds: p.copy!.duration,
         sha: p.copy!.sha,
         ext: p.copy!.format,
       );

@@ -519,6 +519,7 @@ class MacPlayback {
             streamCache,
             key,
             sources: sources,
+            durationSeconds: c.duration,
             sha: c.sha,
             ext: _ext(c.path),
           );
@@ -526,7 +527,7 @@ class MacPlayback {
       streamCache.busy.add(key);
       while (_streams.length > openStreams) {
         streamCache.busy.remove(_streams.keys.first);
-        _streams.remove(_streams.keys.first);
+        _streams.remove(_streams.keys.first)?.stopReadAhead();
       }
       unawaited(streamCache.trim(streamLimit).catchError((_) => 0));
       return st;

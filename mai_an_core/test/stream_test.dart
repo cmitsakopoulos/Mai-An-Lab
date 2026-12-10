@@ -358,4 +358,142 @@ void main() {
     expect(await cache.take(streamKey(c2), '$folder/a.flac'), isNotNull);
     expect(await cache.finished(streamKey(c2)), isNotNull);
   });
+
+  group('current-song read-ahead', () {
+    test(
+      'starts with one chunk, fills only the target and shares it with the player',
+      () async {
+        final file = bytesOf(10000), holder = FakeHolder(file);
+        final blocked = Completer<void>(), started = Completer<void>();
+        final stream = await SongStream.open(
+          cache,
+          'ahead',
+          chunk: 1000,
+          durationSeconds: 40,
+          readAheadSeconds: 8,
+          sources: [
+            RangeSource('mac', 'Mac', (start, length) async {
+              if (start == 1000 && !started.isCompleted) {
+                started.complete();
+                await blocked.future;
+              }
+              return holder.fetch(start, length);
+            }),
+          ],
+        );
+        expect(holder.asked, [(0, 1000)]);
+        expect(await collect(stream.read(0, 1000)), file.sublist(0, 1000));
+        await started.future;
+        blocked.complete();
+        await Future<void>.delayed(Duration.zero);
+        expect(holder.asked, [(0, 1000), (1000, 1000), (2000, 1000)]);
+        expect(
+          await collect(stream.read(1000, 2000)),
+          file.sublist(1000, 2000),
+        );
+        expect(holder.asked.where((r) => r.$1 == 1000), hasLength(1));
+        stream.stopReadAhead();
+      },
+    );
+    test(
+      'a player shares a pending range and stopping cancels further work',
+      () async {
+        final file = bytesOf(10000), holder = FakeHolder(file);
+        final waiting = Completer<void>(), release = Completer<void>();
+        final asked = <int>[];
+        final stream = await SongStream.open(
+          cache,
+          'pending',
+          chunk: 1000,
+          durationSeconds: 40,
+          readAheadSeconds: 8,
+          sources: [
+            RangeSource('mac', 'Mac', (start, length) async {
+              asked.add(start);
+              if (start == 1000) {
+                if (!waiting.isCompleted) waiting.complete();
+                await release.future;
+              }
+              return holder.fetch(start, length);
+            }),
+          ],
+        );
+        await collect(stream.read(0, 1000));
+        await waiting.future;
+        final read = collect(stream.read(1000, 2000));
+        await Future<void>.delayed(Duration.zero);
+        stream.stopReadAhead();
+        release.complete();
+        expect(await read, file.sublist(1000, 2000));
+        expect(asked, [0, 1000]);
+      },
+    );
+    test(
+      'a seek plays while the old speculative range is still blocked',
+      () async {
+        final file = bytesOf(10000), asked = <int>[];
+        final blocked = Completer<void>(), started = Completer<void>();
+        final stream = await SongStream.open(
+          cache,
+          'seek',
+          chunk: 1000,
+          durationSeconds: 40,
+          readAheadSeconds: 8,
+          sources: [
+            RangeSource('mac', 'Mac', (start, length) async {
+              asked.add(start);
+              if (start == 1000) {
+                started.complete();
+                await blocked.future;
+              }
+              return (
+                bytes: Uint8List.sublistView(file, start, start + length),
+                total: file.length,
+              );
+            }),
+          ],
+        );
+        await collect(stream.read(0, 1000));
+        await started.future;
+        expect(
+          await collect(stream.read(7000, 8000)),
+          file.sublist(7000, 8000),
+        );
+        expect(asked, [0, 1000, 7000]);
+        blocked.complete();
+        await Future<void>.delayed(Duration.zero);
+        expect(asked, [0, 1000, 7000, 8000, 9000]);
+        stream.stopReadAhead();
+      },
+    );
+    test(
+      'a speculative fault leaves the holder available for playback',
+      () async {
+        final file = bytesOf(3000);
+        var calls = 0;
+        final stream = await SongStream.open(
+          cache,
+          'retry',
+          chunk: 1000,
+          durationSeconds: 3,
+          readAheadSeconds: 8,
+          sources: [
+            RangeSource('mac', 'Mac', (start, length) async {
+              if (start == 1000 && calls++ == 0) {
+                throw const SocketException('transient');
+              }
+              return (
+                bytes: Uint8List.sublistView(file, start, start + length),
+                total: file.length,
+              );
+            }),
+          ],
+        );
+        await collect(stream.read(0, 1000));
+        expect(await collect(stream.read(1000, 3000)), file.sublist(1000));
+        expect(calls, 2);
+        expect(stream.done, isTrue);
+      },
+    );
+  });
 }

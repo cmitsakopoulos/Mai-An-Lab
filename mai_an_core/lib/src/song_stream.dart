@@ -45,10 +45,18 @@ class StreamFailed implements Exception {
 /// fails the next one (a copy with the same hash) carries on from the same
 /// byte. Once every byte is there the file is checked against its hash.
 class SongStream {
-  SongStream._(this.entry, this.sources, this.chunk);
+  SongStream._(
+    this.entry,
+    this.sources,
+    this.chunk,
+    this._duration,
+    this._aheadSeconds,
+  );
 
   /// Opens [key] in [cache]. When the cache doesn't know the file yet the
-  /// first part is fetched to learn its size.
+  /// first part is fetched to learn its size. When [durationSeconds] is
+  /// known, [readAheadSeconds] sets the background window from the current
+  /// byte position, using the file's average bitrate. Zero disables it.
   static Future<SongStream> open(
     StreamCache cache,
     String key, {
@@ -56,12 +64,28 @@ class SongStream {
     String? sha,
     String ext = '',
     int chunk = 512 << 10,
+    double? durationSeconds,
+    int readAheadSeconds = const int.fromEnvironment(
+      'MAIAN_READ_AHEAD_SECONDS',
+    ),
   }) async {
     final known = await cache.find(key);
     if (known != null && (known.sha == sha || known.done)) {
-      return SongStream._(known, sources, chunk).._touch();
+      return SongStream._(
+        known,
+        sources,
+        chunk,
+        durationSeconds,
+        readAheadSeconds,
+      ).._touch();
     }
-    final s = SongStream._(null, sources, chunk);
+    final s = SongStream._(
+      null,
+      sources,
+      chunk,
+      durationSeconds,
+      readAheadSeconds,
+    );
     final first = await s._fetch(0, chunk);
     s.entry = await cache.open(key, total: first.total, sha: sha, ext: ext);
     await s.entry!.write(0, first.bytes);
@@ -73,6 +97,101 @@ class SongStream {
   final List<RangeSource> sources;
   final int chunk;
   int _at = 0;
+  final double? _duration;
+  final int _aheadSeconds;
+  late final int _aheadBytes =
+      _duration != null &&
+          _duration.isFinite &&
+          _duration > 0 &&
+          _aheadSeconds > 0
+      ? (total / _duration * _aheadSeconds).clamp(0, 8 << 20).ceil()
+      : 0;
+
+  // Speculative data stays in a bounded window. A foreground read commits
+  // a range to the cache when it uses it, under the usual entry lock.
+  final _ahead = <_AheadRange>[];
+  Future<Uint8List?>? _loadingAhead;
+  int _reader = 0, _revision = 0;
+
+  /// Discard spare bytes when playback moves on. An issued HTTP request
+  /// can finish, but no further ranges are scheduled for that position.
+  void stopReadAhead() {
+    _reader++;
+    _revision++;
+    _ahead.clear();
+  }
+
+  _AheadRange? _covering(int at) {
+    for (final r in _ahead) {
+      if (r.start <= at && at < r.end) return r;
+    }
+    return null;
+  }
+
+  void _focus(int at) {
+    _revision++;
+    _ahead.removeWhere((r) => r.end <= at || r.start >= at + _aheadBytes);
+  }
+
+  int _nextFetchEnd(int at, int end) {
+    var next = math.min(end, math.min(at + chunk, _e.nextHeld(at)));
+    for (final other in _ahead) {
+      if (other.start > at) next = math.min(next, other.start);
+    }
+    return next;
+  }
+
+  int _demandFetches = 0;
+
+  Future<void> _fillAhead(int at, int revision) async {
+    final end = math.min(total, at + _aheadBytes);
+    while (at < end && revision == _revision) {
+      final held = _e.heldUntil(at);
+      if (held != null) {
+        at = held;
+        continue;
+      }
+      var r = _covering(at);
+      if (r == null) {
+        // A seek can start its foreground request immediately. Only one
+        // speculative request per stream may use the link at a time.
+        if (_loadingAhead case final pending?) {
+          await pending;
+          continue;
+        }
+        if (_demandFetches > 0) return;
+        final next = _nextFetchEnd(at, end);
+        // Small browser probes can move the budget by just a few bytes.
+        // Leave that trailing fraction for the next window update.
+        if (next == end &&
+            end < total &&
+            next - at < math.min(chunk, _aheadBytes) ~/ 2) {
+          return;
+        }
+        final bytes = _loadingAhead = _speculate(
+          at,
+          next - at,
+        ).whenComplete(() => _loadingAhead = null);
+        r = _AheadRange(at, next, bytes);
+        _ahead.add(r);
+      }
+      if (await r.bytes == null) {
+        _ahead.remove(r);
+        return;
+      }
+      at = r.end;
+    }
+  }
+
+  Future<Uint8List?> _speculate(int start, int length) async {
+    try {
+      final got = await _fetch(start, length, speculative: true);
+      return got.bytes.length == length ? got.bytes : null;
+    } catch (_) {
+      // The next actual read can retry or fail over normally.
+      return null;
+    }
+  }
 
   /// Bytes fetched from other devices by this stream.
   int fetched = 0;
@@ -92,25 +211,55 @@ class SongStream {
   /// The bytes `[start, end)`, as they come.
   Stream<List<int>> read(int start, int end) async* {
     end = math.min(end, total);
+    final ahead = _aheadBytes > 0;
+    final reader = ahead ? ++_reader : 0;
+    if (ahead) _focus(start);
     var at = start;
     while (at < end) {
       final held = _e.heldUntil(at);
-      if (held != null) {
-        final to = math.min(held, end);
-        yield await _e.read(at, to);
-        at = to;
-        continue;
+      final bytes = held == null
+          ? await _readMissing(at, end, ahead)
+          : await _e.read(at, math.min(held, end));
+      if (bytes.isEmpty) {
+        throw const StreamFailed('The cached range is missing');
       }
-      // Fetch a whole chunk (up to the next part held) even when less is
-      // asked for: the rest fills the cache.
-      final want = math.min(chunk, _e.nextHeld(at) - at);
-      final got = await _fetch(at, want);
-      await _e.write(at, got.bytes);
-      final to = math.min(at + got.bytes.length, end);
-      yield Uint8List.sublistView(got.bytes, 0, to - at);
-      at = to;
+      at += bytes.length;
+      if (ahead && reader == _reader) {
+        _focus(at);
+        unawaited(_fillAhead(at, _revision));
+      }
+      yield bytes;
     }
     await _finishIfWhole();
+  }
+
+  Future<Uint8List> _readMissing(int at, int end, bool ahead) async {
+    final pending = ahead ? _covering(at) : null;
+    final ready = pending == null ? null : await pending.bytes;
+    if (pending != null && ready != null) {
+      await _e.write(pending.start, ready);
+      return Uint8List.sublistView(
+        ready,
+        at - pending.start,
+        math.min(end, pending.end) - pending.start,
+      );
+    } else {
+      final want = ahead
+          ? _nextFetchEnd(at, total) - at
+          : math.min(chunk, _e.nextHeld(at) - at);
+      _demandFetches++;
+      try {
+        final got = await _fetch(at, want);
+        await _e.write(at, got.bytes);
+        return Uint8List.sublistView(
+          got.bytes,
+          0,
+          math.min(got.bytes.length, end - at),
+        );
+      } finally {
+        _demandFetches--;
+      }
+    }
   }
 
   /// Fetches every part not held yet (the next song, ahead).
@@ -136,7 +285,11 @@ class SongStream {
     return _e.finish();
   }
 
-  Future<({Uint8List bytes, int total})> _fetch(int start, int length) async {
+  Future<({Uint8List bytes, int total})> _fetch(
+    int start,
+    int length, {
+    bool speculative = false,
+  }) async {
     while (_at < sources.length) {
       final s = sources[_at];
       try {
@@ -148,8 +301,9 @@ class SongStream {
         fetched += r.bytes.length;
         return r;
       } catch (e) {
+        if (speculative) rethrow;
         lastError = '$e';
-        _at++;
+        if (_at < sources.length && identical(sources[_at], s)) _at++;
       }
     }
     throw StreamFailed(
@@ -158,6 +312,12 @@ class SongStream {
           : 'No device could send it${lastError == null ? '' : ' ($lastError)'}',
     );
   }
+}
+
+class _AheadRange {
+  _AheadRange(this.start, this.end, this.bytes);
+  final int start, end;
+  final Future<Uint8List?> bytes;
 }
 
 /// A device copies can come from, and how to ask it for a part of one.

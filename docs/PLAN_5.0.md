@@ -292,6 +292,40 @@ D2.10. D2.7 may start once D2.3 exists (the menu can list copies before
 they stream). Each step: tests on every side it touches, analyzers clean,
 its row filled in, one commit.
 
+### Browser buffering measurements
+
+The baseline trials used the local D2.10 candidate (`a841054`).
+
+Headless Chrome 159 played a 120-second, 3.08 Mbit/s stereo FLAC through `MacPlayback.prepare`, `serveStream` and `Peers.fetchRange`. A loopback HTTP source shaped the range responses. Each trial started with an empty cache, played for two seconds, then sought to the unbuffered 90-second mark. Two seconds after playback resumed, the source paused for six seconds. The table gives medians across three runs per profile.
+
+| Link profile | Prepare to first playback | Seek to resumed playback | Time waiting during the 11 seconds from outage onset |
+| --- | ---: | ---: | ---: |
+| 8 MiB/s, 8 ms added per range | 0.57 s | 0.12 s | 0.00 s |
+| 640 KiB/s, 120 ms added per range | 1.31 s | 1.69 s | 5.59 s |
+
+Chrome reported 0.15–2.07 seconds of playable audio ahead when the relay outage began. In one additional relay run, moving the outage from two to sixteen seconds after the seek gave zero waiting time during the same observation window. For this file, six seconds consume 2.20 MiB. Start by testing an **eight-second target** (2.94 MiB here) for contiguous audio ahead of the playhead. Start playback as soon as the first range is playable, fill ahead in the background, and give a seek priority over reads for the old position. Compare startup, seek and waiting times against this baseline before choosing a default. Physical Wi-Fi, the household relay, Pixel playback and the audible handover gap still need device measurements.
+
+### Current-song read-ahead experiment
+
+Set `MAIAN_READ_AHEAD_SECONDS=8` at build time for an experimental player. From `mai_an_mac`, run `dart run -DMAIAN_READ_AHEAD_SECONDS=8 bin/maian.dart serve`. From `mai_an_flutter`, run `flutter run --dart-define=MAIAN_READ_AHEAD_SECONDS=8`. Omit the define for the demand-only control. A cold trial needs a fresh stream cache and the same source file, link profile and player settings as its control.
+
+Playback can consume the first playable range immediately. From each new read position the stream can fetch up to eight seconds of additional data, estimated from file size and duration and capped at 8 MiB. A read inside that window shares the pending request or uses its bytes. A seek outside it can fetch its first range while an obsolete request finishes. Playback commits the ranges it uses to the existing disk cache. The experiment applies to the current stream on both players. Fetching the next song still follows its existing policy.
+
+Chrome 159 ran three cold trials per setting on the same local experiment build (`9806505`) and slow link profile, with the six-second outage starting two seconds after the seek resumed. The middle pair ran in reverse order. Waiting time counts the parts of browser `waiting` to `playing` intervals that overlap the 11-second observation window.
+
+| Current-song target | Median startup | Median seek recovery | Median waiting (range) |
+| --- | ---: | ---: | ---: |
+| Off | 1.15 s | 1.71 s | 7.37 s (6.88–7.90) |
+| 8 seconds | 1.16 s | 1.76 s | 6.96 s (5.60–8.66) |
+
+At outage onset the browser reported a median of 0.15 seconds of playable audio ahead in both groups. The spread in waiting times was larger than the difference between medians. One additional run per setting allowed up to 14 extra seconds to build a reserve before the outage. Chrome reported 5.05 seconds ahead with the control and 2.88 seconds with the experiment, then spent 0.38 and 0.67 seconds waiting respectively. Keep eight seconds opt-in pending physical-device measurements.
+
+Safari 27.2 played the file and sought to an unbuffered 90 seconds on both shaped link profiles. The buffering trials allowed autoplay. On the slow profile, all three control runs completed. Of three runs with the final eight-second build, one returned a result, one timed out paused at the seek, and one reached the end of the file before the harness returned a result. Even the completed run’s observation window extended to 23 seconds. These runs do not establish a Safari stall-time improvement.
+
+A separate handover check used a paired phone API client over loopback and the actual Companion web player in Chrome. With a copy on the computer, commands for 17, 31 and 43 seconds produced a browser `playing` event at the requested position after 177, 9 and 8 ms respectively. The first handover opened the file. The two repeats reused the same page.
+
+On a fresh Safari 27.2 page with autoplay restrictions enabled, the first command raised `NotAllowedError`. After clicking the Companion mini-player’s **Play** button, the first browser playing event reported position zero in two runs and the requested 17 seconds in a repeat. On the already active page, a second handover started at 31 seconds without another click. Measuring the gap between the last sound on the phone and the first sound on the computer still needs both physical devices.
+
 ## Open questions
 
 - **Q1. Test machines.** The Linux server (what hardware?), plus a Linux VM or
