@@ -1,6 +1,6 @@
 # 5.0: the home server
 
-Draft, 2026-12-07. Nothing built. Released only when every stage is tested
+Draft, 2026-12-07; stages A–D built on `server/5.0`, D2 broken down 2026-12-10. Released only when every stage is tested
 on real machines (5.0.x fixes after that). Steps are logged here as in
 PLAN_4.5.md.
 
@@ -20,6 +20,27 @@ PLAN_4.5.md.
 - **A song not on this device can be streamed** from one that has it.
 - **Devices becomes Network**: a picture of the household, with transfer
   history and the rest as options.
+- **Two roles for a computer** (2026-12-10). Each computer is set to one:
+  - *Companion*: a full player, like a bigger phone. Songs can play on it,
+    it sends songs to others, and it streams from others.
+  - *Server*: no player. It keeps everything, relays, and runs downloads
+    and DSP analysis for the household. **Nothing plays on a server and no
+    playback is started there**: it never appears in "Plays on", and it
+    never streams a song to itself. Other devices may stream songs from
+    it (otherwise *On the server, and what I pick here* could not play the
+    songs a device does not keep).
+  - The server is the always-on member the others meet through; every
+    device still holds the whole catalogue and syncs with whichever member
+    it reaches ("Peers, one truth" stands), so the phone and a Companion
+    keep working with the server off.
+- **Two controls in Now playing, not one** (2026-12-10): *quality* (which
+  copy of the song plays: the catalogue lists every file of a song on every
+  device) and *plays on* (where the sound comes out). They vary on their
+  own: the main case is playing on the phone the FLAC only a computer
+  holds. A copy that is not on this device is streamed.
+- **Devices find each other on their own** (2026-12-10): every device keeps
+  the list of household devices (role, addresses, what each can do) and
+  connects automatically to the best one it reaches; the user may pin one.
 
 ## What 4.5 already gives
 
@@ -45,7 +66,10 @@ already run several simulated devices. What limits it to two is **pairing
 - **Streaming.** A grey song plays from a device that has it: it plays as it
   arrives, the original file (lossless stays lossless), and is kept in a
   cache of a size you choose, so a second play is local. "Keep on this
-  device" turns a cached copy into a real one.
+  device" turns a cached copy into a real one. Copies are chosen
+  automatically by one rule (Settings → *Play from*); the quality button in
+  Now playing overrides it for that play. A server sends songs but never
+  plays them.
 - **Work is sent as jobs, not remote calls.** A job (download this, analyse
   these) is a synced entry. The phone posts it and may go away; the server
   does it and the result arrives as a grey song at the next sync. Live search
@@ -68,6 +92,11 @@ One page, a few plain choices, each with an ⓘ:
 - **Stream songs not on this device**: off, on Wi-Fi only, always. Quality
   is always the original file; on mobile data the page says roughly what an
   hour costs.
+- **Play from**: *best quality*, *this device first*, or *smallest on
+  mobile data*. The rule that picks a copy when you don't; the quality
+  button overrides it for one play.
+- **This computer is** (computers only): *a Companion* or *the server*.
+  Choosing the server says that nothing will play on it.
 - **Cache for streamed songs**: a size, and Clear.
 - **Free up space**: removes songs that are safe elsewhere, oldest played
   first, down to a size you choose.
@@ -80,7 +109,11 @@ One page, a few plain choices, each with an ⓘ:
   is left.
 - Tapping a device opens its options: rename, remove from household,
   what it keeps, its transfer history, its jobs.
-- **Activity**: transfers and jobs, running and recent, in one list.
+- **Activity**: transfers and jobs, running and recent, in one list, and
+  what is streaming now: which song, from which device to which, how fast.
+- Each device shows its role (Companion, server, phone).
+- On the phone, tapping a device offers Sync now, Use this one (pin), and
+  Stream from.
 - The same page on the phone and on the computers.
 
 ## Stages
@@ -93,7 +126,7 @@ One page, a few plain choices, each with an ⓘ:
 | C | **Households**: lift D5; pair three or more devices; each syncs with whichever members it reaches | Engine unchanged; pairing, the device list, removal and the link's choice of peer change. The link protocol bumps. |
 | C2 | **Network page** on the phone and the computers | Replaces Devices. Needs PLAN_4.6 L1 (the path and its delay). |
 | D | **Where files live**: the Settings page above, per-song homes, moving music, the last-copy rule, Free up space | Builds on 4.5's grey songs and downloads. |
-| D2 | **Streaming** a grey song, with its cache | Over the LAN first; over the internet it wants a direct path (stage F). |
+| D2 | **Roles, finding each other, streaming**: Companion or server, devices that connect on their own, a quality and a plays-on button, streaming with a cache, both ways between phone and Companion | Over the LAN and USB first; over the internet it wants a direct path (stage F). Breakdown below. |
 | E | **The server searches and downloads**: Qobuz/Deezer clients into `mai_an_core`, shared credentials, a fail-closed VPN gate on the server, jobs from the phone | PLAN_4.6 H1–H3. On Linux the gate is a network namespace that only has the VPN. |
 | F | **The remote link and the Search page** | PLAN_4.6 L1–L2 and S1–S4. L1 first: measure before changing. |
 | G | **Soulseek on the server**, only if Q2 is reopened | One login per account, so the phone would search through the server. |
@@ -194,7 +227,70 @@ intact.
 | D.2 | **Computers pass files to each other**: a computer fetches a song's file from another that holds it, checks the hash, and files it as its own; "Get it here" on the page for grey songs | done | 3ce5bf8 | Serving: `GET /api/v1/song/file?uid=` (any paired key) sends the best own copy as it is on disk, with `x-file-name` and `x-sha256` (only while the size still matches the last scan). Getting: `Peers.fetchSong` streams into a `.part` file, hashing on the way, refuses a short copy or other bytes, never overwrites (`name (2).ext`); `PeerFetch` queues songs one at a time, from a computer that holds one and answered last round first, into the receive folder under artist/album, and `fileLanded` has the scan join it to its song; state `fetch` {left, current, done, failed}. Page: the Library's Where column shows another computer's copies by its name (greyed when not reachable); the row menu has "Get it here (from box)"; a line with Stop while songs come; a toast when one fails. **Fixed on the way (from C):** another computer's mirrored folder counted as this computer's ("Remove from this computer", no "Download"); its copies now have kind `computer`. **Decided:** a fetched file is not tag-written in transit (the bytes stay as hashed; the scan writes tags later if the folder takes them); the phone keeps getting songs from the computer in use, as before. Checked: Mac 251 pass (+1: box holds a hashed file; mac sees it in Where, gets it, a second lands beside it, other bytes are refused and leave nothing, a song nobody has is said plainly, the queue files it under Björk/Homogenic; no key: 401); node syntax check of the page. **Not checked:** a real browser; two real computers; a large file over Wi-Fi. |
 | D.3 | **Where your music lives**: Settings → How your library works (on the page and the phone): *Everywhere*, *On the server, and what I pick here*, *Each device its own*; "Keep on this device" marks songs; a device that keeps everything, or a marked song, fetches what it lacks | done | fd5de3b | Core: `KeepMode` (`own`, `picked`, `all`; anything else reads as `own`) and `wantedHere(cat, device:, mode:, keep:, limit:)` (`src/layout.dart`): the songs this device has no file of that another device holds, oldest first; a song nobody holds is never wanted, since it can't come. Computer: `LibraryLayout` (`src/layout_here.dart`) keeps the mode (`layout`) and the marked uids (`keep`) in the settings; a round each minute, after rows came in from a sync, and on a mark or mode change asks `PeerFetch` for what another computer holds, and asks the connected phone (`library.send_to_mac`, 50 at a time, each once a session) for what only the phone holds. Page: Settings → How your library works (group Sync): What I put here / What I mark / Everything, with "N to come" or "All here"; the Library row menu has Keep (N) on this computer / Stop keeping (rows carry `kp`); `POST /api/layout`, `POST /api/library/keep`. Phone: `KeepHere` (two prefs, `library_keep_mode` and `library_keep`), Companion & Sync → How your library works with the same three choices (below Transfers), and "Keep on this phone" / "Stop keeping on this phone" in both the grey-song sheet and the track menu. `fillKeep()` runs after each library sync and on a mark or mode change: it asks the computer in use for up to 50 wanted songs (`requestSongs`) and queues them in the Download Dock, only when the path is free (Wi-Fi or the cable, `heavy(automatic: true)`), each once a session. **Fixed on the way (D.2):** `PeerFetch` fetched a song again while its first copy waited for the scan (`Two (2).flac`); songs got this session are now skipped. **Decided:** each device chooses for itself and nothing about it is synced (the three presets of the plan are the three modes per device: *Everywhere* is Everything on each, *On the server…* is Everything on the server and What I mark elsewhere); the phone never fetches on its own over mobile data or the remote link; the phone fetches only from the computer in use, as before. Checked: analyze clean (core, Mac; the phone's two `onReorder` deprecation infos are from Flutter 3.44 in untouched files); core 273 pass (+3 `layout_test`: own wants nothing, all what is elsewhere, picked its marks, a song nobody holds is not wanted); Mac 252 pass (+1: box holds two songs; own brings nothing, a mark under What I mark brings that one, Everything brings the other, none fetched twice); phone 1296 pass (+2: `keep_here_test`, the Sync screen's three choices; `song_request_live_test` against a real `maian serve`: own and an empty What I mark ask for nothing, a mark brings it on its own, once). **Not checked:** on the Pixel; the page in a browser; two real computers; a large library under Everything (500 per round). |
 | D.4 | **The last-copy rule**: Remove from this device lets go of a file only when another device holds the same hash; otherwise it says so and offers Delete from library | done | c5ba54c | Core: `CopiesElsewhere` (`same`, `unchecked`, `other` by device name; `safe`, `only`, `toJson`/`fromJson`) and `copiesElsewhere(cat, song, sha, device:, known:)` (`src/layout.dart`): the other devices' files of a song, grouped per device, weighed against the bytes here; `known` adds hashes learnt just now. Computer: `MacLocations.removeHere(songs, device:, known:, dryRun:)` decides file by file; a file with no hash, or whose size on disk is no longer the scanned one, is hashed then and there (in an isolate) and the hash kept, so it syncs. `phoneHashesFor(songs)` asks a connected phone over the new RPC `library.hash {paths}` → `{device, hashes}` for its files that have no hash yet. `/api/library/remove_here` goes through it; `check: true` is a dry run; the reply carries `kept: [{p, safe, only, same, unchecked, other}]`. Page: Remove from this computer checks first: nothing may go → it says why and offers Delete from library…; some may go → Remove N, and why the rest stay; the server checks again when it removes. Delete from phone… shows the phone's refusals in its toast. Phone: `library.hash` (hashes each listed file, keeps it with `setFileHash`); `LibraryController.lastCopy(path)` hashes the file fresh and weighs it (`lastCopyJob`); `removeFromDevice` refuses when the file isn't safe, which puts the Mac's Delete from phone… (`library.delete_tracks`) under the rule too; Remove from this device checks first and, when it can't, explains and offers Delete from library (the usual confirmation follows). **Decided:** strict and per file: only an identical hash elsewhere counts; another version, or a copy whose tags were changed there, does not; no "remove anyway". A file elsewhere with no hash yet is *unchecked*, and the text says to try again while that device is connected. The computer asks a connected phone for hashes when it needs them (the phone hashes only on demand). Delete from library is unchanged. **The Duplicates tool** (Mac → Phone → Duplicates) is the one exception: it sends `duplicates: true` to `library.delete_tracks`, which passes over the rule, since the person picked which version to keep; an older Mac doesn't send it, so its duplicate deletes are refused (safe). Checked: analyze clean (core, Mac; the phone's two `onReorder` infos as before); core 274 pass (+1 `last_copy_test`: only copy, unchecked, a hash learnt now, other bytes, same bytes, a file here that can't be read); Mac 253 pass (+1: only → kept and hashed; unchecked; `known` counts in a dry run that deletes nothing; other bytes kept; same bytes go, song stays); phone 1297 pass (+1 `library.hash` hashes and keeps; the screen test now covers the refusal, Keep, and removal once another device holds the same bytes; the duplicates test covers the refusal and `duplicates: true`). **Not checked:** the page in a browser; on the Pixel; two real computers; the time to hash a large selection with no hashes yet (the phone RPC waits 20 s + 1 s a file). |
-| D.5 | **Free up space**: removes files safe elsewhere, the longest unplayed first, down to a size you choose; on the page and the phone | done | (this commit) | Core: `freeUpOrder(cat, device:, keep:, limit:)` (`src/layout.dart`): this device's files of songs another device also holds, the song played longest ago first (the latest play on any device; never played goes by when its file came here), marked songs passed over; `musicHere(cat, device:)`. Computer: `MacLocations.freeUp(bytes, device:, keep:, learn:)` walks that order in batches of 50, asks the connected phone for hashes per batch (`phoneHashesFor`), and lets each file go only under the last-copy rule (`copiesElsewhere`), until the amount is freed; file paths are resolved through `filesOf` (they are kept relative to their folder). `POST /api/library/free_up`: `check: true` → `{here, files, could, couldFiles}`; `{bytes}` → `{bytes, files, kept, failed}`; one run at a time; refused under Everything. Page: Settings → How your library works → Free up space…: a sheet with what is here and what could go, 1/5/10/25/50/100 GB or All that can go, then a toast with what it came to and why some stayed. Phone: `freeUpOrderJob`; `LibraryController.freeUpCheck(keep)` measures the files on disk (the phone's catalogue has no sizes), `freeUp(bytes, keep:, release:)` hashes and checks each file fresh (`lastCopy`), lets the player go of it, deletes, then updates the library once; Companion & Sync → How your library works → Free up space (`lib/library/free_up.dart`: a dialog with 1/5/10/25/50 GB or All that can go, then a snackbar). **Decided:** you choose how much to free (not a size to shrink to: plainer on a phone, and the sheet shows how much is here); under Everything Free up space is off (what went would come back) and says so; marked songs always stay; a file the rule keeps is passed over and the run goes on to the next. Checked: analyze clean (the phone's two `onReorder` infos as before); core 275 pass (+1 `free_up_test`: only songs held elsewhere, by when they came, a play moves a song back, marks passed over, limit); Mac 254 pass (+1: the oldest safe file goes for one byte, other bytes kept, a play moves a song last, a mark keeps it, the songs stay); phone 1298 pass (+1 `free_up_test` on a real library: check measures 900 bytes, a mark keeps First and other bytes keep Second, then First goes and the player is told; the Sync screen test opens the dialog, picks All that can go and passes the marks). **Not checked:** the page in a browser; on the Pixel; a long run (the page waits on one request; the phone hashes each file as it goes).
+| D.5 | **Free up space**: removes files safe elsewhere, the longest unplayed first, down to a size you choose; on the page and the phone | done | af36a45 | Core: `freeUpOrder(cat, device:, keep:, limit:)` (`src/layout.dart`): this device's files of songs another device also holds, the song played longest ago first (the latest play on any device; never played goes by when its file came here), marked songs passed over; `musicHere(cat, device:)`. Computer: `MacLocations.freeUp(bytes, device:, keep:, learn:)` walks that order in batches of 50, asks the connected phone for hashes per batch (`phoneHashesFor`), and lets each file go only under the last-copy rule (`copiesElsewhere`), until the amount is freed; file paths are resolved through `filesOf` (they are kept relative to their folder). `POST /api/library/free_up`: `check: true` → `{here, files, could, couldFiles}`; `{bytes}` → `{bytes, files, kept, failed}`; one run at a time; refused under Everything. Page: Settings → How your library works → Free up space…: a sheet with what is here and what could go, 1/5/10/25/50/100 GB or All that can go, then a toast with what it came to and why some stayed. Phone: `freeUpOrderJob`; `LibraryController.freeUpCheck(keep)` measures the files on disk (the phone's catalogue has no sizes), `freeUp(bytes, keep:, release:)` hashes and checks each file fresh (`lastCopy`), lets the player go of it, deletes, then updates the library once; Companion & Sync → How your library works → Free up space (`lib/library/free_up.dart`: a dialog with 1/5/10/25/50 GB or All that can go, then a snackbar). **Decided:** you choose how much to free (not a size to shrink to: plainer on a phone, and the sheet shows how much is here); under Everything Free up space is off (what went would come back) and says so; marked songs always stay; a file the rule keeps is passed over and the run goes on to the next. Checked: analyze clean (the phone's two `onReorder` infos as before); core 275 pass (+1 `free_up_test`: only songs held elsewhere, by when they came, a play moves a song back, marks passed over, limit); Mac 254 pass (+1: the oldest safe file goes for one byte, other bytes kept, a play moves a song last, a mark keeps it, the songs stay); phone 1298 pass (+1 `free_up_test` on a real library: check measures 900 bytes, a mark keeps First and other bytes keep Second, then First goes and the player is told; the Sync screen test opens the dialog, picks All that can go and passes the marks). **Not checked:** the page in a browser; on the Pixel; a long run (the page waits on one request; the phone hashes each file as it goes).
+
+## Stage D2 breakdown
+
+Decided with the user on 2026-12-10 (see "What the user decided": two
+roles, two controls, devices that find each other). Read "What exists" before
+building: much of the computer side is already there.
+
+### What exists
+
+- **The page's player** (`mai_an_mac/src/ui/mac_player.dart`, served as
+  `/js/macplayer.js`): plays in the browser through Web Audio (Punch, EQ,
+  limiter). It already has an output choice, "this computer" or "the
+  phone" (`maian.output` in localStorage, `chosenOutput`/`setOutput`).
+  It asks the computer which file plays (`POST /api/play/resolve` with what
+  the browser decodes) and plays `/api/play/file?id=` (with `&as=flac` when
+  the browser can't decode the format, through ffmpeg).
+- **The computer picks a copy** (`mai_an_mac/src/playback.dart`):
+  `copies(songId)` lists its own copies best first by `qualityRank`;
+  `resolve(refs, can)` answers per song. A song only the phone holds is
+  sent whole by the phone (`fromPhone`, `POST /api/play/phone`, a data-cost
+  confirm) into a cache, then played from `/api/play/cached?k=`: it does not
+  play as it arrives.
+- **Computers serve files to each other** (D.2):
+  `GET /api/v1/song/file?uid=` (any paired key) sends the best own copy
+  whole, with `x-sha256`. No byte ranges, no choice of copy.
+- **The phone's player**: just_audio (patched, `packages/just_audio`),
+  `lib/player/`. It plays local files only. Now playing's control row is
+  shuffle, AUTO-PLAY, repeat (`lib/player/ui/now_playing.dart`, the `Row`
+  near line 312, spaced with `Spacer`s; `_AutoPlayButton` has a small label
+  above its icon and a long-press sheet).
+- **The catalogue**: `files` holds codec, bitrate, sample rate, bit depth,
+  channels, size, duration and `sha256` per copy; a location's device is
+  `COALESCE(l.device, l.uid)`. `copiesElsewhere` (D.4) already reads other
+  devices' files.
+- **Finding and pairing**: a computer broadcasts a UDP beacon (port 54545,
+  `mai_an_mac/src/beacon.dart`; the phone's `lib/sync/discovery.dart`). Keys
+  per device (`mai_an_mac/src/device_keys.dart`, C.1); computers keep each
+  other (`src/peers.dart`, C.2); the phone keeps several computers
+  (`lib/sync/known_computers.dart`, C.4) and connects to the one it reaches,
+  the last used first. `GET /api/v1/network` (C2.3) tells a phone the
+  household; the phone shows it as a list under Sync → Network.
+- **A headless computer**: `maian serve --headless` (`server.headless`).
+  There is no role setting yet.
+
+### Steps
+
+| Step | What | Status | Commit | Checked / decided |
+|---|---|---|---|---|
+| D2.1 | **Roles**: each computer is a *Companion* or *the server* (Settings → How your library works, on the page; a headless install starts as the server). The role travels with the device's entry in the household (C.1 keys, C.2 peers, `/api/v1/network`, the beacon), so every device knows it. A server has no player: the page hides the player, the mini-player and Play buttons, `/api/play/*` refuses with a plain reason, and the phone never offers it as a place to play | to do | | |
+| D2.2 | **Every device knows the household and connects on its own**: one record per device (id, name, kind, role, LAN addresses, remote link id, last seen, what it can do: play, send songs, download, analyse), kept on every device and passed on at each sync or `/api/v1/network`. The phone connects automatically: for syncing and jobs the server if it is reached, else any computer; on the LAN first (beacon), then over the remote link; the user may pin one (Use this one). Sync → Network on the phone becomes live (role, online, how reached, delay) with a device's actions; the computer's Network page shows roles and a role switch per computer | to do | | Decide: whether the record is a catalogue table that syncs or stays per device in settings (keys must never sync as catalogue data; the roles and addresses may). |
+| D2.3 | **One rule picks a copy, in core**: move `qualityRank` and the format helpers from `playback.dart` into `mai_an_core`; `copiesOf(cat, songId)` lists every file of a song on every device (format, bit depth, rate, size, sha, device, whether it is here); `pickCopy(copies, here:, reachable:, can:, rule:)` with the rules *best quality*, *this device first*, *smallest on mobile data*; copies with the same sha count once; a server is a source, never a target. `playback.resolve` uses it | to do | | Core tests: ranking, the three rules, dedupe by hash, unreachable and undecodable copies skipped with a reason. |
+| D2.4 | **Send any part of a file**: every device that holds a copy serves it by file id (or sha) with byte ranges, any paired key: computers over HTTP (`GET /api/v1/file?id=` with `Range`, beside D.2's whole-song endpoint), the phone over the link it already has (an RPC that returns a range), so the same code serves on Wi-Fi, USB and the remote link. Bytes as on disk, `x-sha256` while the size still matches | to do | | Path containment as in stage A's audit: a file id resolves only to a file under its own location. |
+| D2.5 | **Streaming on the phone, with its cache**: a just_audio `StreamAudioSource` that fetches the ranges it is asked for from the device holding the chosen copy and writes them into the cache as they come; it plays as it arrives and can seek ahead. Cache by sha, a size limit (Settings), the oldest played removed first, Clear; a finished file is checked against its hash; the next song in the queue is fetched ahead. The Stream setting (off, Wi-Fi only, always) and the data-cost notice apply. If the device drops mid-song, another copy with the same sha carries on from the same byte | to do | | Not on the Pixel until checked there. |
+| D2.6 | **Streaming on a Companion**: the page plays a copy held elsewhere (the phone or another computer) through the computer, which fetches ranges from the holder and answers the browser's `Range` requests, caching as D2.5. Replaces `fromPhone`'s whole-file wait | to do | | |
+| D2.7 | **The quality and plays-on buttons**: Now playing's row becomes *shuffle · quality · AUTO-PLAY · plays on · repeat*, each in an equal fifth of the width with its icon centred, so the gaps between all five are equal (not `Spacer`s). Quality and plays-on carry a small label above the icon like AUTO-PLAY ("FLAC 24/96", "PHONE"), so the row keeps one height. Both open one shared menu widget (built on the long-press menu): entries with a title, a detail line ("112 MB · Studio Mac · streams"), a tick on the chosen one, greyed with a reason when not reachable or not playable here. The same two controls on the page's player. A quality choice holds for that play only | to do | | User's layout (2026-12-10): quality left of AUTO-PLAY, plays-on right. |
+| D2.8 | **Keep on this device from the cache**: "Keep on this device" on a cached (streamed) song moves the cached file into the library (receive folder, artist/album), joins it to its song with its already checked hash, so it counts at once under the last-copy rule | to do | | |
+| D2.9 | **Plays on a Companion, from the phone**: choosing a Companion in plays-on hands the queue and position to it and turns the phone into its remote (the reverse of today's page → phone control). The page's player runs in a browser tab: when no tab is open, the entry is greyed ("open Mai An on Studio Mac") | to do | | Servers never appear. |
+| D2.10 | **Streams on the Network pages**: Activity shows what is streaming now (song, from, to, rate) and each device's cache use, on the page and the phone | to do | | |
+
+Order: D2.1 → D2.2 → D2.3 → D2.4 → D2.5 → D2.6 → D2.7 → D2.8 → D2.9 →
+D2.10. D2.7 may start once D2.3 exists (the menu can list copies before
+they stream). Each step: tests on every side it touches, analyzers clean,
+its row filled in, one commit.
 
 ## Open questions
 

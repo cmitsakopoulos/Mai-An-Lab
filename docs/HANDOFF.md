@@ -1,4 +1,4 @@
-# Handoff: starting 5.0, the home server (2026-12-07)
+# Handoff: 5.0, the home server (updated 2026-12-10)
 
 For an agent picking up Mai An with no earlier context. Read this whole file
 first, then the files in **Read next**, in that order.
@@ -10,10 +10,22 @@ first, then the files in **Read next**, in that order.
   device: the same catalogue (songs, tags, playlists, plays, analysis) on the
   phone and the Mac, newest change wins per field, audio files per device
   (a missing one shows grey and can be downloaded).
-- **Current branch: `server/5.0`**, cut from `master`. All 5.0 work happens
-  here, one step per commit, logged in `docs/PLAN_5.0.md`.
-- **Nothing of 5.0 is built.** The plan is a draft with decisions recorded
-  and open questions listed.
+- **Current branch: `server/5.0`**, cut from `master`, pushed to
+  `origin/server/5.0`. All 5.0 work happens here, one step per commit,
+  logged in `docs/PLAN_5.0.md`.
+- **Built: stages A, B, B2, C, C2 and D** (last: D.5 Free up space,
+  `af36a45`). Linux/Docker never run on a real machine; many steps are
+  not yet checked on the Pixel (each row says).
+- **Next: stage D2**, broken down in `docs/PLAN_5.0.md` ("Stage D2
+  breakdown", decided with the user 2026-12-10): roles (Companion or
+  server; nothing plays on a server), devices that connect on their own,
+  one rule that picks a copy, byte-range serving, streaming with a cache
+  on the phone and the page, the quality and plays-on buttons in Now
+  playing, Keep from the cache, playing on a Companion from the phone.
+  Start at D2.1. Its "What exists" section lists the code to build on.
+- Test counts after D.5: core 275, Mac 254, phone 1298 (+6 skipped). The
+  phone's analyzer shows 2 old `onReorder` deprecation infos; that is
+  expected.
 - `docs/HOME_SERVER_PLAN.md` was removed (the user's call); PLAN_5.0.md
   replaces it. The old plan is in git history before the D.4 docs commit.
 
@@ -27,7 +39,7 @@ does work for the phone (search, download, analysis behind its own VPN) as
 Windows is out for now. Details, decisions and stages A–G are in
 `docs/PLAN_5.0.md`.
 
-**The first stage is A**: groundwork on the Mac with no visible change (an
+**Stage A (done) was**: groundwork on the Mac with no visible change (an
 OS layer, an in-page folder browser instead of native pickers, ffmpeg for
 covers instead of `sips`, `package:path` plus an audit of every path
 containment check, retries on rename/delete, "Mac" → "computer" in the UI,
@@ -68,6 +80,10 @@ live link against the user's Pixel; `tool/make_app.sh` builds the Mac app
 
 ## Rules (binding, from the user)
 
+- **Tooling:** `export PATH="$HOME/flutter/3.44.8/bin:$PATH"` for `dart`
+  and `flutter`. Don't chain `flutter analyze` with `&&` (it exits non-zero
+  on infos). `dart format mai_an_mac/test` rewrites the unrelated
+  `covers_test.dart`: revert it with `git checkout`.
 - **Stage explicit paths only.** Never `git add -A` or `git add .`.
 - **Never print, read out or quote `mai_an_flutter/android/key.properties`**
   (the signing password). Build scripts read it; you don't.
@@ -128,7 +144,10 @@ From `docs/PLAN_5.0.md`:
   Docker on the Mac until then.
 - **Q2 Soulseek on the server** (stage G).
 - **Q3 smaller copies through a relay** against "downloads keep the original
-  file" (before stage D2 streaming over the internet).
+  file" (before streaming over the internet; D2 targets LAN and USB).
+- **The Duplicates exemption** (D.4): the page's Duplicates tool deletes
+  phone copies with `duplicates: true`, which skips the last-copy check
+  (the song keeps another file). Not yet confirmed with the user.
 - **Q4 one Qobuz/Deezer login used from two places at once** (before stage E).
 - **Q5 PLAN_4.6 folds into 5.0** with no 4.6 release (assumed; confirm).
 
