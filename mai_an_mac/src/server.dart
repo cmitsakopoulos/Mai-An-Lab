@@ -36,6 +36,7 @@ import 'hasher.dart';
 import 'health.dart';
 import 'layout_here.dart';
 import 'device_keys.dart';
+import 'wake.dart';
 import 'home.dart';
 import 'page_access.dart';
 import 'peer_fetch.dart';
@@ -907,6 +908,46 @@ class CompanionServer {
 
   /// The link journal (5.1 N0): this computer's link events and the
   /// phones', on one time line.
+  /// Wakes sleeping phones through their gateway (5.1 N3).
+  late final PhoneWaker waker = PhoneWaker(keys, journal: linkWatch.journal);
+
+  /// A phone gives its wake ticket (or none: forget it).
+  Future<void> _phoneWake(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final body = await _readJson(req);
+    if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
+    final key = _keyOf(req);
+    final id = key?['id'];
+    if (id is! String || key?['kind'] == 'computer') {
+      return _json(req, {'error': 'Pair this phone again to be woken'}, 409);
+    }
+    final ticket = body['ticket'], gateway = body['gateway'];
+    final ok = ticket is String && gateway is String && ticket.isNotEmpty
+        ? keys.setWake(id, ticket, gateway: gateway)
+        : keys.setWake(id, null);
+    await _json(req, {'status': ok ? 'ok' : 'unknown'});
+  }
+
+  /// Whether a phone is in touch now: its live socket, or a request in
+  /// the last 90 s.
+  bool get _phoneInTouch {
+    if (live.peers.isNotEmpty) return true;
+    final now = DateTime.now();
+    return clients.values.any(
+      (c) => now.difference(c.lastSeen) < const Duration(seconds: 90),
+    );
+  }
+
+  /// Something now waits for the phone ([why]): wake it when it is away.
+  void _needPhone(String why) {
+    if (_phoneInTouch) return;
+    unawaited(
+      waker.wakePhones(why: why).then((r) {
+        if (r.values.contains('sent')) _note('Woke the phone ($why)');
+      }),
+    );
+  }
+
   late final LinkWatch linkWatch = LinkWatch(
     LinkJournal(file: File('${home.root.path}/link_journal.jsonl')),
     tunnelStatus: () => remote.status(),
@@ -1689,6 +1730,8 @@ class CompanionServer {
           return await _report(req);
         case 'POST /api/v1/link/journal':
           return await _linkJournal(req);
+        case 'POST /api/v1/phone/wake':
+          return await _phoneWake(req);
         case 'POST /api/v1/phone/health':
           return await _health(req);
         case 'POST /api/v1/sync/hello':
@@ -3172,7 +3215,10 @@ class CompanionServer {
           if (r != null) r,
       ];
       queue.addAll(queued);
-      if (queued.isNotEmpty) live.poke('transfers');
+      if (queued.isNotEmpty) {
+        live.poke('transfers');
+        _needPhone('songs to send');
+      }
       _note(
         'Queued ${queued.length} track${queued.length == 1 ? '' : 's'} for the phone '
         '(${queue.items.length} waiting)',

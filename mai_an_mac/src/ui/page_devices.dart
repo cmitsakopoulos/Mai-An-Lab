@@ -380,6 +380,8 @@ export function journalText(e) {
     case 'link.down':
       if (mine) return d.peer + '\'s link ended' + (d.code === 1000 ? ': ' + (d.reason || 'closed') : ' (lost' + (d.code ? ', code ' + d.code : '') + ')');
       return 'Disconnected: ' + (d.reason || '?');
+    case 'wake': return ({sent: 'Woke the phone', waking: 'Already waking the phone', gone: 'The phone can no longer be woken (the app was removed or reset)'}[d.result] || ('Could not wake the phone: ' + String(d.result).replace(/^failed: /, ''))) + (d.why ? ' · ' + d.why : '');
+    case 'phone.woken': return 'Woken' + (d.by ? ' by ' + d.by : '');
     case 'live.up': return 'Live link up' + (d.reconnected ? ' (again)' : '');
     case 'live.down': return 'Live link down';
     case 'path': return 'Remote path: ' + (d.kind || d.label || 'none') + (d.rtt_ms != null ? ' · ' + Math.round(d.rtt_ms) + ' ms' : '') + (d.was ? ' (was ' + d.was + ')' : '');

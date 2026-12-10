@@ -1,0 +1,96 @@
+// 5.1 N3: waking a sleeping phone through the gateway.
+import 'dart:io';
+
+import 'package:mai_an_core/link_journal.dart';
+import 'package:test/test.dart';
+
+import '../src/device_keys.dart';
+import '../src/home.dart';
+import '../src/wake.dart';
+
+void main() {
+  late Directory tmp;
+  late DeviceKeys keys;
+  late LinkJournal journal;
+  late List<(Uri, Map<String, Object?>)> posts;
+  var reply = (200, <String, Object?>{'ok': true});
+  var now = DateTime.utc(2026, 12, 10, 12);
+
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('maian_wake');
+    keys = DeviceKeys(Settings.load(MaiAnHome('${tmp.path}/home')));
+    journal = LinkJournal();
+    posts = [];
+    reply = (200, {'ok': true});
+    now = DateTime.utc(2026, 12, 10, 12);
+  });
+  tearDown(() => tmp.deleteSync(recursive: true));
+
+  PhoneWaker waker() => PhoneWaker(
+    keys,
+    journal: journal,
+    clock: () => now,
+    post: (url, body) async {
+      posts.add((url, body));
+      return reply;
+    },
+  );
+
+  String phone() {
+    final k = keys.issue(name: 'Pixel', uid: 'pixel-uid');
+    return keys.check(k)!['id']! as String;
+  }
+
+  test('a ticket is kept, never shown, and forgotten on request', () {
+    final id = phone();
+    expect(keys.wakeOf(id), isNull);
+    expect(keys.setWake(id, '1.sealed', gateway: 'https://g.example/'), isTrue);
+    expect(keys.wakeOf(id), (
+      ticket: '1.sealed',
+      gateway: 'https://g.example/',
+    ));
+    final listed = keys.list().single;
+    expect(listed['wakeable'], isTrue);
+    expect(listed.containsKey('wake'), isFalse);
+    expect('$listed', isNot(contains('1.sealed')));
+    expect(keys.setWake(id, null), isTrue);
+    expect(keys.wakeOf(id), isNull);
+    expect(keys.list().single.containsKey('wakeable'), isFalse);
+    expect(keys.setWake('nobody-at-all', 't', gateway: 'g'), isFalse);
+  });
+
+  test(
+    'wakes once a minute, through the gateway, with the ticket only',
+    () async {
+      final id = phone();
+      keys.setWake(id, '1.sealed', gateway: 'https://g.example/');
+      final w = waker();
+      expect(await w.wake(id, why: 'songs to send'), 'sent');
+      expect(posts.single.$1.toString(), 'https://g.example/wake');
+      expect(posts.single.$2, {'ticket': '1.sealed'});
+      now = now.add(const Duration(seconds: 30));
+      expect(await w.wake(id, why: 'again'), 'waking');
+      expect(posts, hasLength(1));
+      now = now.add(const Duration(seconds: 31));
+      expect(await w.wakePhones(why: 'later'), {id: 'sent'});
+      expect(posts, hasLength(2));
+      expect(journal.since(0).map((e) => e.kind), ['wake', 'wake']);
+    },
+  );
+
+  test(
+    'a gone ticket is forgotten; a failure may be tried again at once',
+    () async {
+      final id = phone();
+      keys.setWake(id, '1.sealed', gateway: 'https://g.example/');
+      final w = waker();
+      reply = (502, {'error': 'FCM 500'});
+      expect(await w.wake(id, why: 'x'), 'failed: FCM 500');
+      reply = (410, {'gone': true});
+      expect(await w.wake(id, why: 'x'), 'gone');
+      expect(keys.wakeOf(id), isNull);
+      expect(await w.wake(id, why: 'x'), 'not wakeable');
+      expect(await w.wakePhones(why: 'x'), isEmpty);
+    },
+  );
+}

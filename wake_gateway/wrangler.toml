@@ -1,0 +1,8 @@
+# Mai An's wake gateway. See README.md for setting it up.
+name = "maian-wake"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# The Firebase app's client options (public; replace with your project's).
+FIREBASE_CONFIG = '{"apiKey":"","appId":"","projectId":"","messagingSenderId":""}'

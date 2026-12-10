@@ -455,7 +455,7 @@ server).
 
 ## Open questions
 
-- **Q5. Who sends the push.** Firebase only accepts pushes signed with the
+- **Q5. Who sends the push.** *Decided 2026-12-10: (a), the gateway.* Firebase only accepts pushes signed with the
   Firebase project's service-account key, and that key cannot ship inside
   the app: the repository is public, GitHub's secret scanning would flag
   it, and anyone holding it could push to every Mai An phone. Two ways:
@@ -468,6 +468,6 @@ server).
   - **(b) Bring your own Firebase project**: each user creates one and
     pastes its key into Settings. No shared service, but a setup few will
     do.
-- **Q6. Google Play services**: the phone then depends on them for
+- **Q6. Google Play services** (*decided 2026-12-10: acceptable*): the phone then depends on them for
   wake-ups (the app still works without them, via the server queue). The
   Pixel has them; is that dependency acceptable?

@@ -78,13 +78,24 @@ class DeviceKeys {
       d['seen'] = now.toUtc().toIso8601String();
       settings.set(_key, all);
     }
-    return {'id': h.substring(0, 12), ...d};
+    return {
+      'id': h.substring(0, 12),
+      for (final f in d.entries)
+        if (f.key != 'wake') f.key: f.value,
+    };
   }
 
-  /// The paired devices, last seen first. `id` names one for [remove].
+  /// The paired devices, last seen first. `id` names one for [remove];
+  /// `wakeable` says a phone gave its wake ticket (never shown itself).
   List<Map<String, Object?>> list() {
     final out = [
-      for (final e in _all.entries) {'id': e.key.substring(0, 12), ...e.value},
+      for (final e in _all.entries)
+        {
+          'id': e.key.substring(0, 12),
+          for (final f in e.value.entries)
+            if (f.key != 'wake') f.key: f.value,
+          if (e.value['wake'] is Map) 'wakeable': true,
+        },
     ];
     out.sort((a, b) => '${b['seen']}'.compareTo('${a['seen']}'));
     return out;
@@ -112,6 +123,34 @@ class DeviceKeys {
   }
 
   void removeAll() => _save({});
+
+  /// Keeps the wake ticket device [id] gave, and its gateway (5.1 N3);
+  /// null [ticket] forgets it. Whether the device is paired here.
+  bool setWake(String id, String? ticket, {String? gateway}) {
+    final all = _all;
+    final h = all.keys.where((k) => k.startsWith(id)).firstOrNull;
+    if (h == null || id.length < 12) return false;
+    if (ticket == null || ticket.isEmpty || gateway == null) {
+      if (all[h]!.remove('wake') == null) return true;
+    } else {
+      all[h]!['wake'] = {'ticket': ticket, 'gateway': gateway};
+    }
+    settings.set(_key, all);
+    return true;
+  }
+
+  /// Device [id]'s wake ticket and gateway, when it gave them.
+  ({String ticket, String gateway})? wakeOf(String id) {
+    if (id.length < 12) return null;
+    for (final e in _all.entries) {
+      if (!e.key.startsWith(id)) continue;
+      final w = e.value['wake'];
+      if (w is Map && w['ticket'] is String && w['gateway'] is String) {
+        return (ticket: w['ticket'] as String, gateway: w['gateway'] as String);
+      }
+    }
+    return null;
+  }
 
   static String _hash(String key) =>
       sha256.convert(utf8.encode(key)).toString();
