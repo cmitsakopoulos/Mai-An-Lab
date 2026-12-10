@@ -16,6 +16,8 @@ over what.
   link_drill.py screen-off [--minutes 60]  screen off on battery, nothing
                                            forced: the Stay reachable test
   link_drill.py cable                      you pull the cable, then put it back
+  link_drill.py cable-switch               the Companion's cable link off, then
+                                           on: no hands, the pull simulated
   link_drill.py watch                      just follow the journal
 
 adb over USB is fine for every drill: if the link itself is on the cable,
@@ -73,6 +75,7 @@ class Journal:
     def cable(self, on):
         """Switches the Companion's cable link. Turning it off waits until
         the phone is back over Wi-Fi and returns that path."""
+        t0 = time.time()
         req = urllib.request.Request(
             self.base.replace("/api/link/journal", "/api/service"),
             data=json.dumps({"name": "usb", "on": on}).encode(),
@@ -81,15 +84,17 @@ class Journal:
         if on:
             print("Cable link back on.")
             return "cable"
-        print("The link was on the USB cable, which Wi-Fi does not touch: "
-              "the cable link is off for this drill (adb keeps working).")
-        t0 = time.time()
+        print("The link is on the USB cable: the Companion's cable link is "
+              "off until the drill ends (adb keeps working).")
         while time.time() - t0 < 90:
             for e in self.poll():
                 d = e.get("data") or {}
+                print("  %+8.1f s   %s" % (at(e) - t0, describe(e)), flush=True)
                 if e["kind"] == "link.up" and not e.get("dev") \
                         and d.get("via") not in (None, "cable"):
-                    print("  the phone is back over %s; starting\n" % d["via"])
+                    self.last_switch = at(e) - t0
+                    print("  the phone is back over %s after %.1f s\n"
+                          % (d["via"], self.last_switch))
                     self.seen = []
                     time.sleep(3)
                     return d["via"]
@@ -232,6 +237,35 @@ def drill_idle(j, minutes, force_doze):
           % (name, before, len(downs)))
 
 
+def drill_cable_switch(j):
+    before = current_path(j)
+    if before != "cable":
+        sys.exit("The link is on %s, not the cable: plug the phone in first."
+                 % before)
+    t0 = time.time()
+    print("cable-switch: the Companion's cable link off (t=0 is now)")
+    try:
+        via = j.cable(False)
+        print("  over %s after %.1f s" % (via, time.time() - t0))
+        follow(j, t0, time.time() - t0 + 5, stop_when_up=False)
+    finally:
+        t1 = time.time()
+        j.cable(True)
+    print("cable link on again (t=0 is now)")
+    back = None
+    while time.time() - t1 < 60 and back is None:
+        for e in j.poll():
+            print("  %+8.1f s   %s" % (at(e) - t1, describe(e)), flush=True)
+            d = e.get("data") or {}
+            if e["kind"] == "link.up" and not e.get("dev") \
+                    and d.get("via") == "cable":
+                back = at(e) - t1
+        time.sleep(0.5)
+    print("\ncable-switch: to Wi-Fi in %.1f s; back on the cable %s."
+          % (j.last_switch, "in %.1f s" % back if back is not None
+             else "not within 60 s"))
+
+
 def drill_cable(j):
     before = current_path(j)
     input("cable: pull the cable, then press Enter ")
@@ -248,12 +282,13 @@ def drill_cable(j):
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("drill", choices=["wifi-blip", "wifi-off", "doze",
-                                     "screen-off", "cable", "watch"])
+                                     "screen-off", "cable", "cable-switch",
+                                     "watch"])
     p.add_argument("--secs", type=int)
     p.add_argument("--minutes", type=int)
     a = p.parse_args()
     j = Journal()
-    if a.drill not in ("cable", "watch"):
+    if a.drill not in ("cable", "cable-switch", "watch"):
         if subprocess.run(["adb", "get-state"], capture_output=True,
                           text=True).stdout.strip() != "device":
             sys.exit("No phone on adb.")
@@ -267,6 +302,8 @@ def main():
         drill_idle(j, a.minutes or 60, False)
     elif a.drill == "cable":
         drill_cable(j)
+    elif a.drill == "cable-switch":
+        drill_cable_switch(j)
     else:
         print("following the link journal (Ctrl-C to stop)", flush=True)
         try:
