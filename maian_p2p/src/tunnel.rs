@@ -33,6 +33,8 @@ use iroh::{
     endpoint::{Connection, RecvStream, SendStream, presets},
 };
 use serde_json::{Value, json};
+
+use crate::paths::{self, Log};
 use tokio::{
     io::AsyncWriteExt,
     net::{TcpListener, TcpStream},
@@ -90,6 +92,8 @@ struct Shared {
     bytes_up: AtomicU64,
     bytes_down: AtomicU64,
     connects: AtomicU64,
+    /// Path events (plan 5.1 N1), read through `maian_p2p_events`.
+    log: Arc<Log>,
 }
 
 impl Shared {
@@ -157,6 +161,18 @@ impl Tunnel {
         self.endpoint.id()
     }
 
+    /// The tunnel's event log ([paths::Log]).
+    pub fn log(&self) -> Arc<Log> {
+        self.shared.log.clone()
+    }
+
+    /// The OS says the network changed (Wi-Fi joined or lost, mobile data):
+    /// iroh re-checks its addresses and paths now rather than on its timer.
+    pub async fn network_change(&self) {
+        self.shared.log.push("net.change", json!({}));
+        self.endpoint.network_change().await;
+    }
+
     /// Serve side: change who is let in. The connection of a key no longer
     /// admitted is closed at once (unpair revokes).
     pub fn set(&self, gate: Gate) -> Result<(), String> {
@@ -208,6 +224,7 @@ impl Tunnel {
     }
 
     pub async fn stop(self) {
+        self.shared.log.stop();
         for t in &self.tasks {
             t.abort();
         }
@@ -258,10 +275,12 @@ async fn hold(endpoint: Endpoint, peer: EndpointAddr, s: Arc<Shared>) {
                 s.connects.fetch_add(1, Ordering::Relaxed);
                 *s.connected_since.lock().unwrap() = Some(Instant::now());
                 *s.conn.lock().unwrap() = Some(conn.clone());
+                up(&s, &conn);
                 let why = conn.closed().await;
                 *s.conn.lock().unwrap() = None;
                 *s.connected_since.lock().unwrap() = None;
                 s.error(format!("connection closed: {why}"));
+                s.log.push("conn.down", json!({ "peer": conn.remote_id().to_string(), "why": why.to_string() }));
                 // A connection that lasted resets the backoff; one closed at
                 // once (refused: not paired) keeps backing off.
                 if since.elapsed() > Duration::from_secs(30) {
@@ -385,6 +404,9 @@ async fn serve(endpoint: Endpoint, target: SocketAddr, s: Arc<Shared>) {
             if cur.as_ref().map(|c| c.stable_id()) == Some(conn.stable_id()) {
                 *cur = None;
                 *s.connected_since.lock().unwrap() = None;
+                drop(cur);
+                let why = conn.close_reason().map(|r| r.to_string()).unwrap_or_default();
+                s.log.push("conn.down", json!({ "peer": peer.to_string(), "why": why }));
             }
         });
     }
@@ -397,7 +419,23 @@ fn current(s: &Shared, conn: &Connection) {
         *cur = Some(conn.clone());
         *s.connected_since.lock().unwrap() = Some(Instant::now());
         s.connects.fetch_add(1, Ordering::Relaxed);
+        drop(cur);
+        up(s, conn);
     }
+}
+
+/// A connection is up: say so, with its path, and log its path changes.
+fn up(s: &Shared, conn: &Connection) {
+    let sel = conn.paths().iter().find(|p| p.is_selected()).map(|p| {
+        let (kind, a) = paths::addr(p.remote_addr());
+        json!({ "path": kind, "addr": a, "rtt_ms": paths::rtt_ms(p.rtt()) })
+    });
+    let mut d = json!({ "peer": conn.remote_id().to_string(), "connects": s.connects.load(Ordering::Relaxed) });
+    if let Some(Value::Object(m)) = sel {
+        d.as_object_mut().unwrap().extend(m);
+    }
+    s.log.push("conn.up", d);
+    tokio::spawn(paths::watch(conn.clone(), s.log.clone()));
 }
 
 /// Copy both ways until each side has finished, counting bytes.

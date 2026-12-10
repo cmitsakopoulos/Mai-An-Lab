@@ -63,7 +63,29 @@ class P2pLib {
           .lookupFunction<
             Void Function(Pointer<Utf8>),
             void Function(Pointer<Utf8>)
-          >('maian_p2p_free');
+          >('maian_p2p_free'),
+      _events = _optional(
+        () => lib
+            .lookupFunction<
+              Pointer<Utf8> Function(Int64, Int64, Int32),
+              Pointer<Utf8> Function(int, int, int)
+            >('maian_p2p_events'),
+      ),
+      _netChange = _optional(
+        () => lib.lookupFunction<Int32 Function(Int64), int Function(int)>(
+          'maian_p2p_network_change',
+        ),
+      );
+
+  /// A call a library built before 5.1 doesn't have: null, and the link
+  /// works as it did (no path events), rather than not loading at all.
+  static T? _optional<T>(T Function() look) {
+    try {
+      return look();
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// What [open] was given that loaded (a file path, or the bare name
   /// Android resolves from the APK).
@@ -77,6 +99,11 @@ class P2pLib {
   final Pointer<Utf8> Function(Pointer<Utf8>) _qrSvg;
   final Pointer<Utf8> Function(Pointer<Uint8>, int, int, int) _qrScan;
   final void Function(Pointer<Utf8>) _free;
+  final Pointer<Utf8> Function(int, int, int)? _events;
+  final int Function(int)? _netChange;
+
+  /// Whether this build reports path events (5.1 N1).
+  bool get hasEvents => _events != null;
 
   static const androidName = 'libmaian_p2p.so';
   static const macName = 'libmaian_p2p.dylib';
@@ -228,6 +255,72 @@ class P2pTunnel {
     } finally {
       malloc.free(c);
     }
+  }
+
+  /// The tunnel's path events as they happen (5.1 N1): `{seq, at (epoch
+  /// ms), kind, ...}` with kind `conn.up`, `conn.down`, `path.open`,
+  /// `path.closed`, `path.selected`, `path.lagged` or `net.change`; path
+  /// events carry `path` (direct/relay), `addr`, `rtt_ms` and `peer`. A
+  /// helper isolate waits on the library, so nothing polls; the stream
+  /// ends when the tunnel stops. Empty with a library older than 5.1.
+  Stream<Map<String, Object?>> events() {
+    if (!_lib.hasEvents || _stopped) return const Stream.empty();
+    final out = StreamController<Map<String, Object?>>();
+    final port = ReceivePort();
+    Isolate? iso;
+    void end() {
+      port.close();
+      iso?.kill(priority: Isolate.immediate);
+      if (!out.isClosed) unawaited(out.close());
+    }
+
+    port.listen((m) {
+      if (m is Map<String, Object?>) {
+        if (!out.isClosed) out.add(m);
+      } else {
+        end();
+      }
+    });
+    out.onCancel = end;
+    unawaited(
+      Isolate.spawn(_eventLoop, (
+        _lib.path,
+        handle,
+        port.sendPort,
+      )).then((i) => out.isClosed ? i.kill() : iso = i, onError: (_) => end()),
+    );
+    return out.stream;
+  }
+
+  static void _eventLoop((String, int, SendPort) a) {
+    final (path, handle, to) = a;
+    final lib = P2pLib.open([path]);
+    final f = lib?._events;
+    if (lib == null || f == null) return to.send(null);
+    var since = 0;
+    while (true) {
+      final r = lib._call(f(handle, since, 20000));
+      final list = r['events'];
+      if (list is List) {
+        for (final e in list) {
+          if (e is Map<String, Object?>) to.send(e);
+        }
+      }
+      if (r['missed'] case final n?) {
+        to.send({'kind': 'missed', 'n': n});
+      }
+      final next = r['next'];
+      if (next is num) since = next.toInt();
+      if (r['stopped'] == true) return to.send(null);
+    }
+  }
+
+  /// The OS says the network changed: iroh re-checks its paths now. Does
+  /// nothing with a library older than 5.1.
+  Future<void> networkChanged() async {
+    if (_stopped || _lib._netChange == null) return;
+    final path = _lib.path, h = handle;
+    await Isolate.run(() => P2pLib.open([path])!._netChange!(h));
   }
 
   Future<void> stop() async {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -155,6 +156,40 @@ void main() {
       expect(noToken.status, 401);
       expect(srv.clients.values.any((c) => c.ip == 'remote'), isTrue);
       expect(srv.remote.toJson()['connected'], isTrue);
+    },
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  test(
+    '5.1: the tunnel reports its paths as they change, then ends',
+    () async {
+      final base = 'http://127.0.0.1:${srv.port}';
+      final phone = p2p.keygen();
+      await call(
+        'POST',
+        '$base/api/v1/p2p/enroll',
+        token: srv.token,
+        body: {'id': phone['id']},
+      );
+      final t = await dial(phone['secret'] as String);
+      expect(p2p.hasEvents, isTrue);
+      final seen = <Map<String, Object?>>[];
+      final done = Completer<void>();
+      t.events().listen(seen.add, onDone: done.complete);
+      // Traffic makes iroh connect; the events follow.
+      await call('GET', 'http://${t.local}/api/v1/ping');
+      for (var i = 0; i < 100; i++) {
+        if (seen.any((e) => e['kind'] == 'conn.up')) break;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      final up = seen.firstWhere((e) => e['kind'] == 'conn.up');
+      expect(up['peer'], srv.remote.id);
+      expect(up['at'], isA<int>());
+      expect(['direct', 'relay'], contains(up['path']));
+      await t.networkChanged();
+      await t.stop();
+      await done.future.timeout(const Duration(seconds: 25));
+      expect(seen.any((e) => e['kind'] == 'net.change'), isTrue);
     },
     timeout: const Timeout(Duration(seconds: 90)),
   );

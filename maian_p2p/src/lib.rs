@@ -1,6 +1,6 @@
 //! maian_p2p: the phone ↔ Mac link over iroh, for Dart through `dart:ffi`.
 //!
-//! The C surface is nine calls. Every string crosses as UTF-8 JSON; every
+//! The C surface is eleven calls. Every string crosses as UTF-8 JSON; every
 //! string this library returns is freed with `maian_p2p_free`. A panic
 //! inside a call comes back as `{"error"}` (or -2), never as a crash.
 //!
@@ -9,6 +9,9 @@
 //! char* maian_p2p_start(const char* config);    // {"handle": n, "id", "local"} | {"error"}
 //! char* maian_p2p_status(int64_t handle);       // see Tunnel::status | {"error"}
 //! char* maian_p2p_set(int64_t handle, const char* gate); // {"ok": true} | {"error"}
+//! char* maian_p2p_events(int64_t handle, int64_t since, int32_t wait_ms);
+//!                                               // {"events", "next", "missed"?, "stopped"?}
+//! int32_t maian_p2p_network_change(int64_t handle); // 0, -1 unknown
 //! int32_t maian_p2p_stop(int64_t handle);       // 0, -1 for an unknown handle
 //! int32_t maian_p2p_stop_all(void);             // how many were running
 //!                                               // (both -2 if they failed)
@@ -27,6 +30,7 @@
 
 #[cfg(target_os = "android")]
 mod android;
+pub mod paths;
 pub mod qr;
 pub mod tunnel;
 
@@ -258,6 +262,37 @@ pub extern "C" fn maian_p2p_status(handle: i64) -> *mut c_char {
         match tunnels().get(&handle) {
             Some(t) => out(t.status()),
             None => err("unknown handle"),
+        }
+    })
+}
+
+/// The tunnel's events from `since` on (see [paths::Log::read]), waiting
+/// up to `wait_ms` for one when there are none yet. Blocks: call it from a
+/// helper thread. A stopped or unknown tunnel answers at once.
+#[unsafe(no_mangle)]
+pub extern "C" fn maian_p2p_events(handle: i64, since: i64, wait_ms: i32) -> *mut c_char {
+    guard(|| {
+        // The map's lock is not held while waiting.
+        let log = tunnels().get(&handle).map(|t| t.log());
+        match log {
+            Some(l) => out(l.read(since.max(0) as u64, std::time::Duration::from_millis(wait_ms.clamp(0, 60_000) as u64))),
+            None => out(json!({ "events": [], "next": since, "stopped": true, "error": "unknown handle" })),
+        }
+    })
+}
+
+/// The OS reports a network change: iroh looks again at once. 0, -1 for
+/// an unknown handle, -2 if it failed.
+#[unsafe(no_mangle)]
+pub extern "C" fn maian_p2p_network_change(handle: i64) -> i32 {
+    guard_i32(-2, || {
+        let t = tunnels();
+        match t.get(&handle) {
+            Some(t) => {
+                runtime().block_on(t.network_change());
+                0
+            }
+            None => -1,
         }
     })
 }

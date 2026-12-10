@@ -9,7 +9,8 @@
 //! `--relay <url>` anywhere uses a self-hosted iroh-relay instead of n0's
 //! (give both sides the same one).
 //!
-//! Both print the status as JSON every 5 seconds. Same library, same
+//! Both print path events as they happen (`event {...}`) and the status
+//! as JSON every 5 seconds. Same library, same
 //! code path as the apps.
 
 use std::time::Duration;
@@ -72,6 +73,21 @@ async fn main() {
     if let Some(l) = t.local {
         println!("listening on {l}");
     }
+    // Path events as they come, one line each ("event {...}").
+    let log = t.log();
+    std::thread::spawn(move || {
+        let mut since = 0u64;
+        loop {
+            let r = log.read(since, Duration::from_secs(30));
+            for e in r["events"].as_array().into_iter().flatten() {
+                println!("event {e}");
+            }
+            since = r["next"].as_u64().unwrap_or(since);
+            if r.get("stopped").is_some() {
+                break;
+            }
+        }
+    });
     loop {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => break,
