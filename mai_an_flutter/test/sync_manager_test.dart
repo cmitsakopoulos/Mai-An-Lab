@@ -1341,9 +1341,53 @@ void main() {
         m.sendTracks([
           for (final p in ['/1', '/2', '/3', '/4', '/5']) {'path': p},
         ]);
-        async.flushMicrotasks();
+        // 5.1 N2: each is tried four times over ~22 s first.
+        async.elapse(const Duration(minutes: 2));
         expect(mac.pushed, isEmpty);
         expect(host.snacks.last, 'RED 5 failed (Lost connection to Test Mac)');
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('5.1 N2: the computer going away mid-batch is waited for', () {
+      fakeAsync((async) {
+        pair();
+        final m = make(async, usbPort: null)..start();
+        async.flushMicrotasks();
+        mac.pushErrors['/2'] = const SocketException('reset');
+        m.sendTracks([
+          for (final p in ['/1', '/2', '/3']) {'path': p},
+        ]);
+        async.flushMicrotasks();
+        expect(mac.pushed.map((p) => p.split('|').first), ['/1']);
+        // The link goes for two minutes, then comes back.
+        mac.up = false;
+        mac.pushErrors.remove('/2');
+        async.elapse(const Duration(minutes: 2));
+        expect(mac.pushed, hasLength(1));
+        mac.up = true;
+        async.elapse(const Duration(minutes: 2));
+        expect(mac.pushed.map((p) => p.split('|').first), ['/1', '/2', '/3']);
+        expect(host.snacks.where((s) => s.contains('failed')), isEmpty);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('5.1 N2: a computer gone past the wait ends the batch', () {
+      fakeAsync((async) {
+        pair();
+        final m = make(async, usbPort: null)..start();
+        async.flushMicrotasks();
+        mac.up = false;
+        mac.pushErrors['/1'] = const SocketException('reset');
+        m.sendTracks([
+          for (final p in ['/1', '/2', '/3']) {'path': p},
+        ]);
+        async.elapse(const Duration(minutes: 12));
+        expect(mac.pushed, isEmpty);
+        expect(host.snacks.last, contains('Lost connection to Test Mac'));
         m.stop();
         async.flushTimers();
       });

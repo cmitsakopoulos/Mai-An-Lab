@@ -198,4 +198,50 @@ extension SyncPaths on CompanionSyncManager {
   void _liveDropped() {
     if (isConnected) unawaited(_checkNow('live link dropped'));
   }
+
+  /// A transfer URL queued on another path, moved to the one the session
+  /// uses now (5.1 N2); null to leave it.
+  String? rebaseTransfer(String url) {
+    final c = client;
+    if (!isConnected || c == null) return null;
+    return rebaseCompanionUrl(url, c.baseUrl, c.authToken);
+  }
+
+  /// Resolves true once the link is up (at once if it is), false after
+  /// [max]. Looking speeds up meanwhile: work is waiting.
+  /// For a transfer that just lost its link (N2): ask the computer now,
+  /// so a gone link is noticed in seconds, then wait for it as
+  /// [whenConnected] does. A link that still answers is tried again.
+  Future<bool> linkBackAfterLoss(Duration max) async {
+    final c = client;
+    if (isConnected && c != null) {
+      await _checkNow(
+        'a transfer failed',
+        timeout: _viaKind(c) == 'remote'
+            ? _tunnelPingTimeout
+            : const Duration(seconds: 2),
+      );
+    }
+    return whenConnected(max);
+  }
+
+  Future<bool> whenConnected(Duration max) {
+    if (isConnected) return Future.value(true);
+    _lookAfresh();
+    if (_attending && _enabled && !isAsleep) unawaited(probeOnce());
+    final done = Completer<bool>();
+    late final void Function() listen;
+    final timer = Timer(max, () {
+      removeListener(listen);
+      if (!done.isCompleted) done.complete(false);
+    });
+    listen = () {
+      if (!isConnected) return;
+      timer.cancel();
+      removeListener(listen);
+      if (!done.isCompleted) done.complete(true);
+    };
+    addListener(listen);
+    return done.future;
+  }
 }

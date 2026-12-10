@@ -26,6 +26,9 @@ import 'now_share.dart';
 import 'queue_share.dart';
 import 'live_link.dart';
 import 'rpc.dart';
+import '../network/ride_through.dart'
+    show isLinkLoss, rebaseCompanionUrl, rideThrough;
+import '../downloads/companion_download.dart' show JobCancelled;
 
 part 'sync_paths.dart';
 
@@ -2728,11 +2731,6 @@ class CompanionSyncManager extends ChangeNotifier {
     try {
       await activity(() async {
         while (_sendQueue.isNotEmpty && !_sendCancelled) {
-          final c = client;
-          if (c == null || !isConnected) {
-            error = 'Lost connection to $mac';
-            break;
-          }
           final t = _sendQueue.removeAt(0);
           final path = t['path']! as String;
           final title = _firstNonEmpty([
@@ -2753,13 +2751,32 @@ class CompanionSyncManager extends ChangeNotifier {
             'remaining': _sendQueue.length,
           };
           try {
-            final reply = await c.pushTrack(path, meta);
+            // 5.1 N2: each try on the path in use now; a dropped link
+            // waits for the computer instead of failing the batch.
+            final reply = await rideThrough(
+              path,
+              (_) async {
+                final c = client;
+                if (c == null || !isConnected) {
+                  throw const SocketException('No link to the computer');
+                }
+                return c.pushTrack(path, meta);
+              },
+              linkBack: linkBackAfterLoss,
+              cancelled: () => _sendCancelled,
+              isLoss: (e) => isLinkLoss(e) || isNetworkError(e),
+              maxTries: 4,
+              say: (m) => notifier.update(done, total, '$title · $m'),
+            );
             if (_truthy(reply['duplicate'])) {
               dup++;
             } else {
               sent++;
             }
             netFailures = 0;
+          } on JobCancelled {
+            _sendQueue.insert(0, t);
+            break;
           } on CompanionAuthError {
             await _dropCurrent();
             _setDisconnected('Pairing was revoked on the computer');
@@ -2769,7 +2786,9 @@ class CompanionSyncManager extends ChangeNotifier {
           } catch (e) {
             failed++;
             debugPrint('Send to Mac failed for $path: $e');
-            if (isNetworkError(e) && ++netFailures >= _maxSendNetFailures) {
+            // Past the ride-through's wait: the computer is gone for now.
+            if (isNetworkError(e) && !isConnected ||
+                isNetworkError(e) && ++netFailures >= _maxSendNetFailures) {
               error = 'Lost connection to $mac';
               break;
             }

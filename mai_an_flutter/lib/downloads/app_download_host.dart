@@ -11,6 +11,7 @@ import '../scan/library_folder.dart';
 import '../settings/config_controller.dart';
 import '../sources/streamrip_api.dart';
 import '../sources/tagger.dart';
+import '../network/ride_through.dart';
 import '../sync/sync_manager.dart';
 import 'companion_download.dart';
 import 'download_history.dart';
@@ -77,13 +78,22 @@ class AppDownloadHost implements DownloadHost {
     }
 
     if (parsed.source == 'companion') {
-      return companionDownload(
+      // 5.1 N2: on the session's path now, riding through link drops.
+      final s = sync;
+      return rideThrough(
         job.url,
-        dir,
-        progress: progress,
-        isCancelled: isCancelled,
-        isAppPrivate: isPrivate,
-        onSaved: Platform.isAndroid ? mediaScan : null,
+        (url) => companionDownload(
+          url,
+          dir,
+          progress: progress,
+          isCancelled: isCancelled,
+          isAppPrivate: isPrivate,
+          onSaved: Platform.isAndroid ? mediaScan : null,
+        ),
+        rebase: s?.rebaseTransfer,
+        linkBack: s?.linkBackAfterLoss,
+        cancelled: isCancelled,
+        say: (m) => progress('Waiting', null, m),
       );
     }
 
