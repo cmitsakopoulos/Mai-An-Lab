@@ -630,6 +630,20 @@ class CompanionClient {
     return c is int ? c : 0;
   }
 
+  /// Gives the computer this phone's wake ticket and its gateway (5.1 N3),
+  /// or none (forget it). False from a computer too old to wake phones.
+  Future<bool> postWake(String? ticket, String? gateway) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/phone/wake',
+      total: const Duration(seconds: 10),
+      json: {'ticket': ticket, 'gateway': gateway},
+    );
+    if (r.status == 404) return false;
+    _check(r, 'Wake ticket');
+    return true;
+  }
+
   // ── health, and what only the phone can do ──────────────────────────────────
 
   /// The phone's health report for the Mac's Health page.

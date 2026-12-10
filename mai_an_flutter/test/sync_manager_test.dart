@@ -12,6 +12,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart' show StreamCache, CacheEntry;
 import 'package:mai_an_lab/core/progress_notify.dart';
+import 'package:mai_an_lab/network/wake_channel.dart';
+import 'package:mai_an_lab/network/wake_session.dart';
 import 'package:mai_an_lab/stream/streamer.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 import 'package:mai_an_lab/sync/link_cost.dart';
@@ -52,6 +54,24 @@ class _Host implements SyncHost {
   @override
   Future<Map<String, Object?>?> storedFeatures(String path) async =>
       path.endsWith('analysed.flac') ? {'bpm': 120.0} : null;
+}
+
+class _WakePlatform implements WakePlatform {
+  void Function()? woken;
+  int finished = 0;
+  final said = <String>[];
+  @override
+  Future<String?> setup(Map<String, Object?> o) async => 'fcm-token';
+  @override
+  Future<Map<String, Object?>> state() async => const {};
+  @override
+  Future<void> status(String line) async => said.add(line);
+  @override
+  Future<void> done() async => finished++;
+  @override
+  set onWoken(void Function()? f) => woken = f;
+  @override
+  set onToken(void Function(String)? f) {}
 }
 
 class _Clock extends Stopwatch {
@@ -1420,6 +1440,63 @@ void main() {
           ]),
           0,
         );
+      });
+    });
+  });
+
+  group('5.1 N3 wake-ups', () {
+    test('woken in the background: reaches the computer, gives the ticket, '
+        'ends once quiet', () {
+      fakeAsync((async) {
+        pair();
+        host.background = true;
+        final platform = _WakePlatform();
+        final wake = FirebaseWake(
+          platform,
+          pref: host.pref,
+          savePref: host.savePref,
+          defaultGateway: 'https://wake.example',
+          call: (method, url, [body]) async => url.path == '/config'
+              ? (200, <String, Object?>{'appId': 'a'})
+              : (200, <String, Object?>{'ticket': '1.t'}),
+        );
+        final m = make(async, usbPort: null)..isReachable = () => wake.woken;
+        wake.onWoken = m.woken;
+        final session = WakeSession(
+          wake,
+          m,
+          clock: () => DateTime(2026).add(async.elapsed),
+        );
+        wake.register();
+        m.start();
+        async.elapse(const Duration(minutes: 3));
+        // Asleep in the background: nothing looks.
+        expect(m.isConnected, isFalse);
+        final pings = mac.pings;
+        platform.woken!();
+        async.elapse(const Duration(seconds: 10));
+        expect(m.isConnected, isTrue);
+        expect(mac.pings, greaterThan(pings));
+        expect(mac.wakeTickets, [('1.t', 'https://wake.example/')]);
+        expect(platform.said.last, contains('Test Mac'));
+        expect(platform.finished, 0);
+        async.elapse(const Duration(seconds: 40));
+        expect(platform.finished, 1);
+        expect(wake.woken, isFalse);
+        session.dispose();
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test('sync turned off: a wake changes nothing', () {
+      fakeAsync((async) {
+        host.background = true;
+        final m = make(async, usbPort: null);
+        m.woken();
+        async.elapse(const Duration(seconds: 30));
+        expect(m.isConnected, isFalse);
+        expect(mac.pings, 0);
       });
     });
   });

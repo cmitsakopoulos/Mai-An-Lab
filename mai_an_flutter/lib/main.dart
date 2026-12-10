@@ -85,6 +85,8 @@ import 'sync/metadata_rpc.dart';
 import 'sync/now_share.dart';
 import 'sync/queue_share.dart';
 import 'sync/reachability.dart';
+import 'network/wake_channel.dart';
+import 'network/wake_session.dart';
 import 'network/phone_journal.dart';
 import 'sync/rpc.dart';
 import 'sync/search_rpc.dart';
@@ -374,6 +376,20 @@ Future<void> main() async {
     report();
   }
   sync.reachability = reach;
+  // Wake-ups (5.1 N3): a computer reaches the sleeping phone through the
+  // wake gateway; while woken, the link stays up as with Stay reachable.
+  if (Platform.isAndroid) {
+    final wake = FirebaseWake(
+      AndroidWake(),
+      pref: syncHost.pref,
+      savePref: syncHost.savePref,
+    );
+    final reachOn = sync.isReachable;
+    sync.isReachable = () => (reachOn?.call() ?? false) || wake.woken;
+    wake.onWoken = sync.woken;
+    WakeSession(wake, sync);
+    unawaited(wake.init());
+  }
   // The link journal (5.1 N0): the link's events and the phone's state,
   // sent to the computer's page. Watching only.
   if (Platform.isAndroid) {

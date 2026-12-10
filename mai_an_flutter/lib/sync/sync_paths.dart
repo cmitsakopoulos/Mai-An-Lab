@@ -247,3 +247,38 @@ extension SyncPaths on CompanionSyncManager {
     return done.future;
   }
 }
+
+/// 5.1 N3: a computer woke this phone (lib/network/wake_channel.dart).
+extension SyncWake on CompanionSyncManager {
+  /// Looks for the computer now and keeps the link up in the background,
+  /// as Stay reachable does, while the wake lasts ([isReachable] says so).
+  /// Sync turned off stays off: a wake doesn't turn it on.
+  void woken() {
+    _journal('phone.woken');
+    if (!_enabled) return;
+    _lookAfresh();
+    if (isAsleep) {
+      unawaited(start());
+    } else if (!isConnected) {
+      unawaited(probeOnce());
+    }
+    _syncLive(why: 'woken');
+    _syncRemote();
+  }
+
+  /// The wake is over: the link follows the usual background rules again.
+  void wakeEnded() {
+    _journal('phone.wake_done');
+    _syncLive(why: 'wake-done');
+    _syncRemote();
+  }
+
+  /// Whether something is still moving (transfers, sends, offload).
+  bool get busyForWake => _transferring;
+
+  /// Names the computer in use for the wake ticket's bookkeeping.
+  String? get wakeComputerKey {
+    final t = '${_pref('companion_paired_token', '')}';
+    return t.isEmpty ? null : t;
+  }
+}

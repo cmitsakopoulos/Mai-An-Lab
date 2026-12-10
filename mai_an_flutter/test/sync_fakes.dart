@@ -33,6 +33,9 @@ class FakeMac {
   Map<String, Object?>? networkInfo;
   int pings = 0;
 
+  /// Wake tickets given (5.1 N3): (ticket, gateway).
+  final wakeTickets = <(String?, String?)>[];
+
   /// Bundles received ("Send Backup to Mac"), and an error to answer with.
   final uploads = <String>[];
   Object? uploadError;
@@ -177,6 +180,13 @@ class FakeCompanionClient extends CompanionClient {
       if (chunk.isNotEmpty) await persist(List.of(chunk));
     }
     return (analysed: analysed, failed: failed, total: missingPaths.length);
+  }
+
+  @override
+  Future<bool> postWake(String? ticket, String? gateway) async {
+    _reach();
+    mac.wakeTickets.add((ticket, gateway));
+    return true;
   }
 
   @override

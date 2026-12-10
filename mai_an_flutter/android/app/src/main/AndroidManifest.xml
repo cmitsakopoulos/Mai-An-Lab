@@ -87,6 +87,25 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
             </intent-filter>
         </receiver>
+        <!-- Wake-ups (Wake.kt, 5.1 N3): Firebase's messages ("wake up"
+             only), the few minutes of work after one, and Firebase started
+             with the process from the options the wake gateway gave. -->
+        <service
+            android:name=".WakeMessaging"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT"/>
+            </intent-filter>
+        </service>
+        <service
+            android:name=".WakeService"
+            android:foregroundServiceType="connectedDevice"
+            android:exported="false"/>
+        <provider
+            android:name=".WakeInit"
+            android:authorities="${applicationId}.wakeinit"
+            android:exported="false"
+            android:initOrder="200"/>
         <!-- Stay reachable: the service, its notification's buttons and
              alarm, and the "Mai An Remote" Quick Settings tile. -->
         <service

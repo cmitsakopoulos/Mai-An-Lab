@@ -74,3 +74,9 @@ android {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Wake-ups (Wake.kt): Firebase Messaging alone, started from the wake
+    // gateway's options, so no google-services plugin or file.
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
+}
