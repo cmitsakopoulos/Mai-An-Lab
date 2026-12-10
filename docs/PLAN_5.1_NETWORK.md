@@ -515,6 +515,33 @@ then (N5). Edges between two *other* devices are not drawn: this
 device only knows its own links, and the phone's view (N6) supplies
 the rest from its side.
 
+**N5 as built (2026-12-10, `network/5.1`):**
+
+- `src/ui/net_graph.dart` (`/js/netgraph.js`): one SVG, patched in place
+  by device, so a path change restyles its edge (and a node glides to a
+  new place) instead of redrawing. This computer in the middle, phones to
+  the left, computers to the right. Edges: cable thick, Wi-Fi solid,
+  direct dashed, relay dotted and bowed through a relay dot with its
+  host, asleep faint with a bell, not reached a hairline; delay and speed
+  on the edge. Particles run along an edge while a stream (yellow) or a
+  transfer (teal) moves, faster as more moves, in its direction. Nodes
+  sized by songs; the ring is sync (full in sync, a gap and amber when
+  behind); away devices hollow and dimmed.
+- Lenses above it (remembered): Connections, Sync (rings to the front,
+  "N to send" on edges), Music (edges by songs shared, "N only here"
+  badges), Activity (only what moves).
+- A click on a device: a line on its link, music and sync, *Wake it*
+  for a sleeping phone, *Its link*, then the menus the cards had. A click
+  on a link: its path, delay, relay, what moves, songs on both, the last
+  five journal lines about it, and the whole journal.
+- The spoke picture stays for a page whose catalogue is not open yet.
+
+Not done in N5, and why: the cards below the graph are unchanged (they
+carry health, storage and versions the graph does not; slimming them
+waits for the user's look at the graph); no spring physics (positions
+are fixed and animate between layouts, which reads calmer with a handful
+of devices).
+
 Order: N0, N1, N2, N3 for the link; N4 can start beside N1, since the model
 is mostly what N1 emits; N5 and N6 last. One release, 5.1.0, when all of it
 has been checked on the Pixel and a Companion (one as Companion, one as

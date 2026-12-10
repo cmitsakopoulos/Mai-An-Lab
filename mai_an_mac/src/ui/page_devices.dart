@@ -10,7 +10,7 @@ import {app} from '/js/state.js';
 import {
   $, post, get, el, icon, size, ago, agoMs, fill, badge, item, btn, go, meter, pctOf,
   viaOf, linked, healthWarnings, H_, ver, copyText, more, empty, toast,
-  openMenu, compact,
+  openMenu, compact, sv,
 } from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
 import {revealItem, installHint} from '/js/core.js';
@@ -18,6 +18,7 @@ import {clearCacheButton, cacheSize} from '/js/household.js';
 import {renderPhone} from '/js/pages/phone.js';
 import {renderUpdates} from '/js/pages/updates.js';
 import {renderTransfers, leaveTransfers} from '/js/pages/transfers.js';
+import {drawGraph, LENSES, pathWord, msText, rateText} from '/js/netgraph.js';
 
 // ── Tabs ── `#devices/<tab>` picks one; a section link such as
 // `#devices/care` opens the tab that holds it. The last tab is remembered.
@@ -127,16 +128,140 @@ function computerSpoke(c) {
   return spoke(c.error ? 'bad' : on ? '' : 'off', wire, node('chip', on ? 'mac' : '', c.name, sub, e => computerMenu(e.currentTarget, c)));
 }
 
-export function renderNet(s) {
+const hubItems = s => [
+  roleItem(null, s.name, s.role),
+  '-',
+  {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/household')},
+  {label: 'Services on this computer', icon: 'wrench', run: () => go('settings/mac')},
+  {label: 'Other devices in a browser', icon: 'external', run: () => go('settings/page')},
+];
+
+// ── The household as a graph (5.1 N5) ── Fetched from /api/network/graph
+// on each state change (at most every 1.5 s, the last change always
+// fetched); the spoke picture above stays for a catalogue not open yet.
+let graph = null, graphBusy = false, graphAgain = false, graphAt = 0;
+let lens = LENSES.some(([k]) => k === localStorage.getItem('maian.netlens')) ? localStorage.getItem('maian.netlens') : 'links';
+
+async function pullGraph() {
+  if (graphBusy) { graphAgain = true; return; }
+  graphBusy = true; graphAgain = false;
+  try {
+    const wait = 1500 - (Date.now() - graphAt);
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    graphAt = Date.now();
+    const g = await get('/api/network/graph');
+    graph = g && Array.isArray(g.nodes) && g.nodes.length ? g : null;
+  } catch (_) {
+  } finally { graphBusy = false; }
+  if (app.S && document.body.dataset.page === 'devices') renderNet(app.S, true);
+  if (graphAgain) pullGraph();
+}
+
+function lensBar() {
+  return el('div', {class: 'seg', role: 'tablist', 'aria-label': 'What the graph shows'},
+    LENSES.map(([k, label]) => el('button', {type: 'button', role: 'tab', class: k === lens ? 'on' : '', 'aria-selected': String(k === lens), onclick: () => {
+      lens = k; localStorage.setItem('maian.netlens', k);
+      if (app.S) renderNet(app.S, true);
+    }}, label)));
+}
+
+const LEGEND = [['cable', 'Cable'], ['lan', 'Wi-Fi'], ['direct', 'Direct'], ['relay', 'Relay'], ['asleep', 'Asleep'], ['none', 'Not reached']];
+
+function legend() {
+  return el('div', {class: 'ng-legend'}, LEGEND.map(([p, label]) => {
+    const s = sv('svg', {viewBox: '0 0 26 8', width: '26', height: '8', class: 'ng-edge p-' + p});
+    s.append(sv('path', {class: 'ng-line', d: 'M1 4H25'}));
+    return el('span', {}, s, label);
+  }));
+}
+
+function renderGraph(s) {
+  const host = $('netMap');
+  if (!host.classList.contains('ng-card')) {
+    host.className = 'card net ng-card';
+    host.replaceChildren(
+      el('div', {class: 'ng-head'}, el('div', {class: 'ng-lens'}), el('div', {class: 'ng-legend-slot'})),
+      el('div', {class: 'ng-stage'}),
+      el('div', {class: 'ng-foot small mute'}));
+  }
+  const [head, stage, foot] = host.children;
+  head.firstChild.replaceChildren(lensBar());
+  head.lastChild.replaceChildren(lens === 'links' ? legend() : el('span', {class: 'small mute'}, {
+    sync: 'The ring fills as a device catches up with every change.',
+    music: 'Edges thicken with songs two devices share.',
+    activity: 'What moves now: streams and transfers.',
+  }[lens] || ''));
+  drawGraph(stage, graph, lens, {node: (n, at) => nodeMenu(s, n, at), edge: (e, n, at) => edgeMenu(s, e, n, at)});
+  const others = graph.nodes.length - 1;
+  foot.textContent = others ? 'Click a device or a link for what you can do with it.' : 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.';
+}
+
+const nodeOf = uid => graph && graph.nodes.find(n => n.uid === uid);
+
+function nodeSummary(n, e) {
+  const parts = [];
+  if (!n.here) parts.push(e ? pathWord(e.path, n.role !== 'phone') + (e.rtt_ms != null ? ' · ' + msText(e.rtt_ms) : '') : '');
+  if (n.songs != null) parts.push(compact(n.songs) + ' songs' + (n.only_here ? ', ' + compact(n.only_here) + ' only here' : ''));
+  if (!n.here && n.behind != null) parts.push(n.behind === 0 ? 'in sync' : compact(n.behind) + ' changes behind');
+  return parts.filter(Boolean).join(' · ');
+}
+
+async function wakeIt(name) {
+  toast('Waking ' + name + '…');
+  const r = await post('/api/phone/wake');
+  if (r._ok) toast(name + ' is back', {tone: 'ok'});
+}
+
+function nodeMenu(s, n, at) {
+  const e = graph.edges.find(x => x.b === n.uid);
+  const head = {note: n.name + (nodeSummary(n, e) ? ' · ' + nodeSummary(n, e) : '')};
+  if (n.here) return openMenu(at, [head, '-', ...hubItems(s)]);
+  const wake = n.wakeable && n.state !== 'up' ? {label: 'Wake it', icon: 'bell', run: () => wakeIt(n.name)} : null;
+  const link = {label: 'Its link', icon: 'wave', run: () => edgeMenu(s, e, n, at)};
+  if (n.role === 'phone') {
+    const p = phonesOf(s).find(x => x.name === n.name);
+    return openMenu(at, [head, wake, e ? link : null, '-', ...(p ? phoneItems(p) : [{label: 'Transfers', icon: 'arrow', run: () => go('devices/transfers')}])]);
+  }
+  const c = ((s.household && s.household.computers) || []).find(x => x.uid === n.uid);
+  if (c) return openMenu(at, [head, e ? link : null, '-', ...computerItems(c)]);
+  openMenu(at, [head,
+    {note: n.name + ' shares the library through another device. Pair it here to reach it directly.'},
+    {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/household')}]);
+}
+
+/// The link: its path, delay, relay and what moves, then the last things
+/// the journal says about it.
+async function edgeMenu(s, e, n, at) {
+  if (!e) return;
+  const items = [{note: n.name + ': ' + pathWord(e.path, n.role !== 'phone') + (e.rtt_ms != null ? ' · ' + msText(e.rtt_ms) : '')}];
+  if (e.relay) items.push({note: 'Relay: ' + e.relay});
+  for (const f of e.flows || []) items.push({note: (f.what === 'stream' ? 'Streaming ' : 'Sending ') + (f.label ? '“' + f.label + '” ' : '') + (f.to_them ? 'to ' + n.name : 'from ' + n.name) + (f.rate ? ' · ' + rateText(f.rate) : '')});
+  if (e.shared != null) items.push({note: compact(e.shared) + ' songs on both'});
+  try {
+    const j = await get('/api/link/journal');
+    const mine = (j.events || []).filter(x => {
+      const d = x.data || {};
+      if (n.role === 'phone') return x.dev === n.name || d.peer === n.name || /^(p2p\.(conn|path)|path|wake|live)/.test(x.kind);
+      return d.peer === n.name || x.dev === n.name;
+    }).filter(x => !/^(screen|idle|power)$/.test(x.kind)).slice(-5);
+    if (mine.length) {
+      items.push('-');
+      for (const x of mine) items.push({note: new Date(x.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) + '  ' + journalText(x)});
+    }
+  } catch (_) {}
+  items.push('-');
+  if (n.wakeable && n.state !== 'up') items.push({label: 'Wake it', icon: 'bell', run: () => wakeIt(n.name)});
+  items.push({label: 'The whole link journal', icon: 'list', run: () => go('devices/activity')});
+  if (at.isConnected) openMenu(at, items);
+}
+
+export function renderNet(s, fromGraph) {
+  if (!fromGraph) pullGraph();
+  if (graph && nodeOf(graph.here)) return renderGraph(s);
+  $('netMap').className = 'card net';
   const m = s.mac || {};
   const me = [s.stream_cache?.used > 0 ? cacheSize(s.stream_cache.used) + ' cached' : null, s.songs != null ? compact(s.songs) + ' songs' : null, m.free != null ? size(m.free) + ' free' : null].filter(Boolean).join(' · ');
-  const hub = node('chip', 'mac', s.name, 'This computer · ' + roleOf(s.role) + (me ? ' · ' + me : ''), e => openMenu(e.currentTarget, [
-    roleItem(null, s.name, s.role),
-    '-',
-    {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/household')},
-    {label: 'Services on this computer', icon: 'wrench', run: () => go('settings/mac')},
-    {label: 'Other devices in a browser', icon: 'external', run: () => go('settings/page')},
-  ]));
+  const hub = node('chip', 'mac', s.name, 'This computer · ' + roleOf(s.role) + (me ? ' · ' + me : ''), e => openMenu(e.currentTarget, hubItems(s)));
   const phones = phonesOf(s), computers = (s.household && s.household.computers) || [];
   const spokes = [...phones.map(p => phoneSpoke(s, p)), ...computers.map(computerSpoke), ...elsewhere(s, phones, computers)];
   fill('netMap',
@@ -158,16 +283,18 @@ function renderStreaming(s) {
     ...phonesOf(s).map(p => row('phone', p.name, p.client?.cache)));
 }
 
-function phoneMenu(anchor, p) {
+function phoneMenu(anchor, p) { openMenu(anchor, phoneItems(p)); }
+
+function phoneItems(p) {
   const live = p.live && app.live && app.live.name === p.name;
-  openMenu(anchor, [
+  return [
     live ? {label: 'Health', icon: 'battery', run: () => go('devices/health')} : null,
     {label: 'Updates', icon: 'up', run: () => go('devices/updates')},
     {label: 'Transfers', icon: 'arrow', run: () => go('devices/transfers')},
     p.key ? '-' : null,
     p.key ? {label: 'Remove from the household', icon: 'trash', danger: true, run: () => removeDevice(p.key.id, p.name)} : null,
     !p.key ? {note: 'Paired before 5.0: it has no key of its own until it pairs again.'} : null,
-  ]);
+  ];
 }
 
 /// Devices of the household not paired with this computer (5.0 D2.2):
@@ -204,15 +331,17 @@ function roleItem(uid, name, role) {
   };
 }
 
-function computerMenu(anchor, c) {
-  openMenu(anchor, [
+function computerMenu(anchor, c) { openMenu(anchor, computerItems(c)); }
+
+function computerItems(c) {
+  return [
     {label: c.running ? 'Syncing…' : 'Sync now', icon: 'refresh', disabled: c.running, run: () => post('/api/household/sync')},
     c.error ? {note: c.error} : null,
     '-',
     roleItem(c.uid, c.name, c.role),
     '-',
     {label: 'Remove from the household', icon: 'trash', danger: true, run: () => removeDevice(null, c.name, c.uid)},
-  ]);
+  ];
 }
 
 async function removeDevice(id, name, uid) {

@@ -2,6 +2,7 @@ import 'ui/app.dart';
 import 'ui/components.dart';
 import 'ui/core.dart';
 import 'ui/mac_player.dart';
+import 'ui/net_graph.dart';
 import 'ui/omni.dart';
 import 'ui/covers.dart';
 import 'ui/page_assistant.dart';
@@ -41,6 +42,7 @@ const Map<String, String> uiModules = {
   '/js/mcp.js': uiMcpJs,
   '/js/page_access.js': uiPageAccessJs,
   '/js/household.js': uiHouseholdJs,
+  '/js/netgraph.js': uiNetGraphJs,
   '/js/backup.js': uiBackupJs,
   '/js/player.js': uiPlayerJs,
   '/js/omni.js': uiOmniJs,

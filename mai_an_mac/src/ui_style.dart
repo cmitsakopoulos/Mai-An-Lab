@@ -844,6 +844,57 @@ button.badge{cursor:pointer;font:inherit;font-size:11px;font-weight:650}
 .net-empty{font-size:12.5px;color:var(--mute);padding:8px 12px}
 @media (max-width:700px){.net{grid-template-columns:1fr}.net-hub{margin:0 0 8px}.net-spokes{margin-left:18px}}
 
+/* Network as a graph (5.1 N5) */
+.net.ng-card{display:block;padding:14px 16px 10px}
+.ng-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:4px}
+.ng-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--mute)}
+.ng-legend span{display:inline-flex;align-items:center;gap:5px}
+.ng-legend svg{overflow:visible}
+.ng-stage{width:100%}
+svg.ng{display:block;width:100%;height:auto;max-height:420px;overflow:visible;user-select:none}
+.ng-foot{text-align:center;padding-top:2px}
+.ng-node{cursor:pointer;transition:transform .6s cubic-bezier(.2,.8,.2,1),opacity .4s;outline:none}
+.ng-dot{fill:var(--card2);stroke:var(--line2);stroke-width:1.5;transition:r .4s,stroke .3s,fill .3s}
+.ng-ring-bg{fill:none;stroke:var(--line);stroke-width:3}
+.ng-ring{fill:none;stroke:var(--ok);stroke-width:3;stroke-linecap:round;transform:rotate(-90deg);transition:stroke-dasharray .6s,stroke .3s,r .4s}
+.ng-ring.behind{stroke:var(--warn)}
+svg.ng:not([data-lens="sync"]) .ng-ring,svg.ng:not([data-lens="sync"]) .ng-ring-bg{opacity:.35}
+.ng-ic{color:var(--mute);pointer-events:none}
+.ng-node.s-up .ng-dot{stroke:color-mix(in srgb,var(--ok) 60%,transparent)}
+.ng-node.s-up .ng-ic{color:var(--ink)}
+.ng-node.here .ng-dot{stroke:var(--blue);stroke-width:2;fill:color-mix(in srgb,var(--blue) 14%,var(--card2))}
+.ng-node.here .ng-ic{color:var(--blue)}
+.ng-node.s-asleep .ng-dot{stroke:var(--teal);stroke-dasharray:3 3}
+.ng-node.s-away{opacity:.55}
+.ng-node.s-away .ng-dot{fill:none;stroke-dasharray:2 3}
+.ng-node:hover .ng-dot,.ng-node:focus-visible .ng-dot{stroke:var(--ink)}
+.ng-name{font-size:13px;font-weight:600;fill:var(--ink)}
+.ng-sub{font-size:11px;fill:var(--mute)}
+.ng-badge rect{fill:var(--accent)}
+.ng-badge text{font-size:10.5px;font-weight:700;fill:var(--accent-ink)}
+.ng-edge{cursor:pointer;outline:none}
+.ng-hit{fill:none;stroke:transparent;stroke-width:16}
+.ng-line{fill:none;stroke:var(--line2);stroke-width:1.2;transition:stroke .4s,stroke-width .4s,opacity .4s;stroke-linecap:round}
+.ng-edge:hover .ng-line,.ng-edge:focus-visible .ng-line{filter:brightness(1.4)}
+.p-cable .ng-line{stroke:var(--ok);stroke-width:4.5}
+.p-lan .ng-line{stroke:var(--ok);stroke-width:2.2}
+.p-direct .ng-line{stroke:var(--blue);stroke-width:2;stroke-dasharray:7 5}
+.p-relay .ng-line{stroke:var(--violet);stroke-width:2.2;stroke-dasharray:.5 5}
+.p-asleep .ng-line{stroke:var(--teal);stroke-width:1.4;opacity:.45;stroke-dasharray:2 6}
+.p-none .ng-line{stroke:var(--line2);stroke-width:1}
+svg.ng[data-lens="music"] .ng-line{stroke:var(--series);stroke-dasharray:none;opacity:.8}
+svg.ng[data-lens="sync"] .ng-line{opacity:.55}
+svg.ng[data-lens="activity"] .ng-edge:not(.moving) .ng-line{opacity:.18}
+svg.ng[data-lens="activity"] .ng-edge:not(.moving) .ng-elabel{display:none}
+.ng-elabel{font-size:11px;fill:var(--mute);paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round}
+.ng-relay{fill:var(--card);stroke:var(--violet);stroke-width:2}
+.ng-bell{color:var(--teal)}
+.ng-flow{fill:none;stroke:var(--accent);stroke-width:3.2;stroke-linecap:round;stroke-dasharray:0.1 22;animation:ngflow 1.2s linear infinite}
+.ng-flow.stream{stroke:var(--accent)}
+.ng-flow.transfer{stroke:var(--teal)}
+@keyframes ngflow{from{stroke-dashoffset:22.1}to{stroke-dashoffset:0}}
+@media (prefers-reduced-motion:reduce){.ng-flow{animation:none;stroke-dasharray:none;stroke-width:1.5;opacity:.7}.ng-node{transition:none}}
+
 /* Devices: one card per device */
 .dev{display:flex;flex-direction:column;gap:14px}
 .dev-head{display:flex;align-items:center;gap:12px}
