@@ -972,7 +972,9 @@ void main() {
       await drain(tester);
     });
 
-    testWidgets('the link drops: progress kept, said so', (tester) async {
+    testWidgets('5.1 N2: the link drops: it carries on by itself', (
+      tester,
+    ) async {
       make(tester, enabled: true);
       pair();
       mac
@@ -984,15 +986,40 @@ void main() {
       await showCard(tester);
       await tester.tap(find.text('Offload to computer'));
       await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
+      expect(lib.stored, [
+        ['/m/1.flac'],
+        ['/m/2.flac'],
+      ]);
+      expect(lib.rebuilds, 1);
+      await drain(tester);
+    });
+
+    testWidgets('the link keeps dropping: progress kept, said so', (
+      tester,
+    ) async {
+      make(tester, enabled: true);
+      pair();
+      mac
+        ..offloadError = const SocketException('Lost connection to computer')
+        ..offloadErrorAt = 0;
+      final lib = _OffloadLib(['/m/1.flac', '/m/2.flac']);
+      await pumpHub(tester, library: lib);
+      await connect(tester);
+      await showCard(tester);
+      await tester.tap(find.text('Offload to computer'));
       const text =
           'DSP offload stopped: lost connection to the computer. Progress so far '
           'was saved.';
-      expect(find.text(text), findsOneWidget);
-      expect(lib.stored, [
-        ['/m/1.flac'],
-      ]);
-      // Flet rebuilds only after a run that finished.
+      // Four tries over ~22 s of pauses, then it says so.
+      var said = false;
+      for (var i = 0; i < 40 && !said; i++) {
+        await tester.pump(const Duration(seconds: 1));
+        said = find.text(text).evaluate().isNotEmpty;
+      }
+      expect(said, isTrue);
+      expect(lib.stored, isEmpty);
       expect(lib.rebuilds, 0);
       await drain(tester);
     });

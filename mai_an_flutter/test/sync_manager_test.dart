@@ -1393,6 +1393,24 @@ void main() {
       });
     });
 
+    test('5.1 N2: a wait for the computer ends when sync is turned off', () {
+      fakeAsync((async) {
+        pair();
+        final m = make(async, usbPort: null)..start();
+        async.flushMicrotasks();
+        mac.up = false;
+        bool? back;
+        m.linkBackAfterLoss(const Duration(minutes: 10)).then((b) => back = b);
+        async.elapse(const Duration(seconds: 5));
+        expect(m.isConnected, isFalse);
+        expect(back, isNull);
+        m.stop();
+        async.flushMicrotasks();
+        expect(back, isFalse);
+        async.flushTimers();
+      });
+    });
+
     test('not connected: nothing queued', () {
       fakeAsync((async) {
         final m = make(async);

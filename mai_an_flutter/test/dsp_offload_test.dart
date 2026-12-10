@@ -97,6 +97,7 @@ void main() {
       charging: () async => charging,
       clock: () => now,
       linkUp: () => live,
+      backoff: const [Duration.zero, Duration.zero, Duration.zero],
     );
     await m.start();
     for (var i = 0; i < 100 && !m.isConnected; i++) {
@@ -168,14 +169,26 @@ void main() {
     expect(r.failed, 1);
   });
 
-  test('a dropped link resumes on the next run', () async {
+  test('5.1 N2: a dropped link carries on in the same run', () async {
     host.prefs[DspOffload.autoPref] = true;
-    // A network error at the second track.
+    // A network error at the second track; the computer still answers.
     mac
       ..offloadError = const SocketException('Lost connection to Mac')
       ..offloadErrorAt = 1;
     expect(await o.maybeAuto(force: true), isTrue);
-    expect(lib.missing, ['/m/2.flac', '/m/3.flac']);
+    expect(lib.missing, isEmpty);
+    expect(host.snacks.where((s) => s.contains('lost connection')), isEmpty);
+    expect(lib.rebuilds, 1);
+  });
+
+  test('5.1 N2: failing again and again with nothing stored: stops, keeps '
+      'what was done', () async {
+    host.prefs[DspOffload.autoPref] = true;
+    mac
+      ..offloadError = const SocketException('Lost connection to Mac')
+      ..offloadErrorAt = 0;
+    expect(await o.maybeAuto(force: true), isTrue);
+    expect(lib.missing, hasLength(3));
     expect(host.snacks.last, contains('lost connection'));
     mac.offloadError = null;
     expect(await o.maybeAuto(force: true), isTrue);

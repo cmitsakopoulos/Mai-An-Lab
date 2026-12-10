@@ -227,6 +227,8 @@ extension SyncPaths on CompanionSyncManager {
 
   Future<bool> whenConnected(Duration max) {
     if (isConnected) return Future.value(true);
+    // Sync turned off: nothing will bring the link back.
+    if (!_enabled) return Future.value(false);
     _lookAfresh();
     if (_attending && _enabled && !isAsleep) unawaited(probeOnce());
     final done = Completer<bool>();
@@ -236,10 +238,10 @@ extension SyncPaths on CompanionSyncManager {
       if (!done.isCompleted) done.complete(false);
     });
     listen = () {
-      if (!isConnected) return;
+      if (!isConnected && _enabled) return;
       timer.cancel();
       removeListener(listen);
-      if (!done.isCompleted) done.complete(true);
+      if (!done.isCompleted) done.complete(isConnected);
     };
     addListener(listen);
     return done.future;

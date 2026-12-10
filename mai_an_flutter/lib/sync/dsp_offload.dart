@@ -8,8 +8,13 @@ import '../core/progress_notify.dart';
 import '../core/py_num.dart';
 import '../data/library_repository.dart' show kFeaturesVersion;
 import 'companion_client.dart'
-    show CompanionAuthError, CompanionHttpError, isNetworkError;
+    show
+        CompanionAuthError,
+        CompanionClient,
+        CompanionHttpError,
+        isNetworkError;
 import 'link_cost.dart' show HeavyVerdict;
+import '../network/ride_through.dart' show rideBackoff;
 import 'offload_library.dart';
 import 'sync_manager.dart';
 
@@ -58,9 +63,14 @@ class DspOffload extends ChangeNotifier {
     Future<bool> Function()? charging,
     Duration Function()? clock,
     bool Function()? linkUp,
+    List<Duration> backoff = rideBackoff,
   }) : _charging = charging ?? _neverCharging,
        _clock = clock ?? _wallClock,
-       _linkUp = linkUp;
+       _linkUp = linkUp,
+       _backoff = backoff;
+
+  /// The pauses before carrying on after a lost link (5.1 N2).
+  final List<Duration> _backoff;
 
   static Future<bool> _neverCharging() async => false;
   static final _wall = Stopwatch()..start();
@@ -221,13 +231,11 @@ class DspOffload extends ChangeNotifier {
         var summary = '';
         try {
           notifier.stage('Sending ${missing.length} tracks to the computer…');
-          final res = await client.offloadDsp(
-            missing,
-            persist: library.storeFeatureRows,
-            progress: onProgress,
-            cancelled: () => _cancel,
-            featuresVersion: kFeaturesVersion,
-          );
+          final res = await _rideThrough(client, missing, onProgress, (m) {
+            notifier.stage(m);
+            detail = m;
+            if (!manager.host.inBackground) notifyListeners();
+          });
           final OffloadEnd end;
           if (_cancel) {
             end = OffloadEnd.cancelled;
@@ -290,6 +298,70 @@ class DspOffload extends ChangeNotifier {
       notifyListeners();
     }
     return result;
+  }
+
+  /// 5.1 N2: a run that loses the link waits for the computer (asking it
+  /// at once, then up to [_rideFor]) and carries on with the tracks not
+  /// yet stored, on whichever path the session uses now. What was stored
+  /// stays stored either way.
+  static const _rideFor = Duration(minutes: 10);
+
+  Future<({int analysed, int failed, int total})> _rideThrough(
+    CompanionClient client,
+    List<String> paths,
+    void Function(int, int, String, double) onProgress,
+    void Function(String) say,
+  ) async {
+    final stored = <String>{};
+    final total = paths.length;
+    var c = client;
+    DateTime? lostAt;
+    // Losses in a row with nothing stored in between.
+    var tries = 0;
+    while (true) {
+      final left = [
+        for (final p in paths)
+          if (!stored.contains(p)) p,
+      ];
+      final before = stored.length;
+      try {
+        final res = await c.offloadDsp(
+          left,
+          persist: (rows) async {
+            await library.storeFeatureRows(rows);
+            stored.addAll(rows.map((r) => r.path));
+          },
+          progress: (d, t, cur, rate) =>
+              onProgress(before + d, total, cur, rate),
+          cancelled: () => _cancel,
+          featuresVersion: kFeaturesVersion,
+        );
+        return (analysed: stored.length, failed: res.failed, total: total);
+      } catch (e) {
+        if (!isNetworkError(e) || _cancel) rethrow;
+        if (stored.length > before) {
+          lostAt = null;
+          tries = 0;
+        }
+        final since = lostAt ??= DateTime.now();
+        final gone = DateTime.now().difference(since);
+        // Again and again while the computer answers: not the path.
+        if (gone >= _rideFor || ++tries >= 4) rethrow;
+        await Future<void>.delayed(_backoff[tries - 1]);
+        if (_cancel) rethrow;
+        say(
+          'The link dropped. Waiting for the computer '
+          '(${stored.length} of $total done)…',
+        );
+        if (!await manager.linkBackAfterLoss(_rideFor - gone) || _cancel) {
+          rethrow;
+        }
+        final now = manager.client;
+        if (now == null) rethrow;
+        c = now;
+        say('Carrying on: ${total - stored.length} tracks to go…');
+      }
+    }
   }
 
   final _ends = StreamController<OffloadOutcome>.broadcast(sync: true);
