@@ -320,7 +320,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "/bin/sh \"$FLUTTER_ROOT/packages/flutter_tools/bin/xcode_backend.sh\" embed_and_thin";
+			shellScript = "set -e\n# CocoaPods embeds selected frameworks but can leave an old one in the product.\nif [ \"${MAIAN_EMBEDDED_P2P:-NO}\" != YES ]; then\n  /bin/rm -rf \"${TARGET_BUILD_DIR:?}/${FRAMEWORKS_FOLDER_PATH:?}/MaianP2P.framework\"\nfi\n/bin/sh \"$FLUTTER_ROOT/packages/flutter_tools/bin/xcode_backend.sh\" embed_and_thin";
 		};
 		72FEED56C5418C22AE9A8B9F /* [CP] Embed Pods Frameworks */ = {
 			isa = PBXShellScriptBuildPhase;

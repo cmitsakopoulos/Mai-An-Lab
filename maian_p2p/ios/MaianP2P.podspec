@@ -7,5 +7,6 @@ Pod::Spec.new do |s|
   s.author = 'Mai An contributors'
   s.source = { :path => '.' }
   s.platform = :ios, '17.0'
+  s.user_target_xcconfig = { 'MAIAN_EMBEDDED_P2P' => 'YES' }
   s.vendored_frameworks = 'MaianP2P.xcframework'
 end

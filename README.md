@@ -81,8 +81,8 @@ on a phone hotspot, or over a USB cable without developer options.
 
 The Flutter project includes an iOS target for local music playback, playlists,
 acoustic analysis, EQ and Punch. The optional Rust framework adds remote
-Companion pairing. Build the preview from source with Xcode. Device testing
-is pending. See the [iOS build and test instructions](mai_an_flutter/README.md#ios).
+Companion pairing. Build the preview from source with Xcode for iOS 17 or
+later. See the [iOS build and test instructions](mai_an_flutter/README.md#ios).
 
 ### Android phone
 
