@@ -118,6 +118,16 @@ carries control, liveness and everything off the LAN), rather than
 moving them into iroh. Android sends with UDP GSO, so phone → Mac may not
 have this cap: the phone bench measures Mac → phone first.
 
+**Pixel 8 ↔ MacBook Air (2026-12-10, `link_bench_phone.sh`, the Mac on
+the Pixel's hotspot: one Wi-Fi hop, direct path, RTT ~6 ms), Mac → phone,
+256 MiB × 3:** plain HTTP **93–97 MB/s**; iroh **34–37 MB/s**; the tunnel
+used 16 CPU-s per GiB on the Mac and 18 on the phone. iroh is ~2.7×
+slower on a link both can fill. **Decision for N1: bulk transfers on the
+LAN stay on plain HTTP**, owned by the session (it picks the path and
+moves a transfer when the path changes); iroh carries control, liveness
+and everything away from home. Still to measure: through a home router,
+and phone → Mac.
+
 ### What "a constant ping" costs, and what to do instead
 
 Bytes are not the cost; **radio wake-ups** are. A ping every 2 s keeps a

@@ -63,7 +63,14 @@ ppid_dial=$(adb shell "cd $dir && (nohup ./maian-p2p dial $d_secret $s_id 127.0.
 [[ -n $ppid_dial ]] || { echo "dial did not start on the phone"; exit 1; }
 
 echo "phone: $(adb shell getprop ro.product.model | tr -d '\r'), Mac at $mac_ip"
-adb shell dumpsys wifi 2>/dev/null | grep -m1 -oE 'Link speed: [0-9]+Mbps|Tx Link speed: [0-9]+Mbps' | sed 's/^/Wi-Fi /' || true
+# Which of the phone's interfaces reaches the Mac: its Wi-Fi (wlan0) or its
+# hotspot, with the Mac as a client (ap_*).
+via=$(adb shell "ip route get $mac_ip" | tr -d '\r' | awk '{for(i=1;i<NF;i++) if($i=="dev") print $(i+1)}' | head -1)
+case $via in
+  wlan*) echo "via the phone's Wi-Fi ($via): $(adb shell dumpsys wifi | grep -m1 mWifiInfo | grep -oE '(Wi-Fi standard|Link speed|Frequency): [^,]+' | head -3 | paste -sd, -)" ;;
+  ap*)   echo "via the phone's hotspot ($via), the Mac a client of it" ;;
+  *)     echo "via ${via:-?}" ;;
+esac
 echo "waiting for a direct path…"
 for _ in $(seq 1 30); do
   sleep 2

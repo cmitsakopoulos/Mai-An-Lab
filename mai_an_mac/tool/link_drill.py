@@ -34,6 +34,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime
 
@@ -54,7 +55,14 @@ def ui_port():
 class Journal:
     def __init__(self):
         self.base = "http://127.0.0.1:%d/api/link/journal" % ui_port()
-        self.last = self._get(0, 1)["last"]
+        try:
+            self.last = self._get(0, 1)["last"]
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            sys.exit("This Companion has no link journal: it predates 5.1. Run "
+                     "the network/5.1 build (tool/make_app.sh --install), and "
+                     "the matching phone build for the phone's half.")
         self.seen = []
 
     def _get(self, since, limit=500):
