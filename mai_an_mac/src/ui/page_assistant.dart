@@ -3,7 +3,7 @@
 /// phone's `AssistantController` over RPC without ever exposing API keys.
 const uiPageAssistantJs = r'''
 import {app} from '/js/state.js';
-import {$, el, fill, go, toast} from '/js/core.js';
+import {$, el, fill, go, toast, phoneAway} from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 
 const JARVIS = {
@@ -88,10 +88,11 @@ export function renderAssistant(s) {
     stopSub();
     offline.hidden = false;
     main.hidden = true;
-    fill(offline, el('div', {class: 'card empty-state'},
-      el('b', null, s && s.live && s.live.up ? 'Update the phone app to use Jarvis here' : 'Phone is not connected'),
-      el('p', {class: 'mute small'}, 'Jarvis runs on your phone against your local library and player, then streams replies here.'),
-    ));
+    fill(offline, s && s.live && s.live.up
+      ? el('div', {class: 'card empty-state'},
+        el('b', null, 'Update the phone app to use Jarvis here'),
+        el('p', {class: 'mute small'}, 'Jarvis runs on your phone against your local library and player, then streams replies here.'))
+      : el('div', {class: 'card'}, phoneAway(s, 'Phone is not connected', 'Jarvis runs on your phone against your local library and player, then streams replies here.')));
     return;
   }
   offline.hidden = true;

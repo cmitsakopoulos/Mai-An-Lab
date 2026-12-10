@@ -469,12 +469,31 @@ To use it: deploy the gateway (wake_gateway/README.md: a Firebase project
 in a Mai An Google account, a Cloudflare account), then set
 `kWakeGateway` in `lib/network/wake_channel.dart`.
 
-Still to do in N3: more reasons to wake (plays on the phone, search,
-updates); "will happen when the phone is back" shown on the Companion
-for what waits; Stay reachable's standby (wake lock only while working,
-long keep-alive) once the Pixel's screen-off hour is measured, since the
-always-held lock fixed real drops on 2026-12-05; companion-device
-presence (Bluetooth); UnifiedPush behind the same `WakeChannel`.
+Deployed 2026-12-10: Firebase project `mai-an-a3bb6`, the gateway at
+`maian-wake.maian-wake-gateway.workers.dev` (its two secrets set with
+wrangler; never in git), `kWakeGateway` set.
+
+- N3.3: a phone paired with the shared key from before 5.0 (no key of its
+  own) gives its ticket too (the Companion had refused it, so nothing
+  woke). The Companion wakes the phone and waits up to 25 s when its page
+  opens, for playback controls, for phone methods someone acts with
+  (searches, downloads, sends; not what a page only reads), and for a
+  song only the phone holds. A woken phone stays while it is used:
+  music playing, something moving, a request in the last 3 minutes, a
+  page open (10 minutes); past an hour only music holds it. Wake.kt's own
+  5-minute limit is renewed while Dart keeps it.
+- N3.4: the Companion says what waits: Home "Waking Pixel 8…" with *Wake
+  it*; Search, Soulseek and Jarvis wake the phone instead of "Phone is
+  offline"; sends say "Goes when the phone is back".
+
+Not done in N3, and why: Stay reachable's standby (wake lock only while
+working, long keep-alive) waits for the Pixel's screen-off hour, since
+the always-held lock fixed real drops on 2026-12-05, and wake-ups now
+cover the phone being asleep; Bluetooth presence (the Mac would have to
+advertise over BLE, which needs a native macOS part, and Android's
+companion-device pairing) and UnifiedPush (for phones without Google
+Play services) add nothing for a Pixel with wake-ups working: both stay
+behind `WakeChannel` for later.
 
 Order: N0, N1, N2, N3 for the link; N4 can start beside N1, since the model
 is mostly what N1 emits; N5 and N6 last. One release, 5.1.0, when all of it

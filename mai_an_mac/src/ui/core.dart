@@ -368,6 +368,22 @@ export function awayInfo(s) {
 export const H_ = () => (app.S && app.S.health && app.S.health.latest) || null;
 export const linked = s => !!(app.live && s.live && s.live.up && (s.live.devices || []).includes(app.live.name));
 
+/// A page that needs the phone while it is away (5.1 N3): a phone that can
+/// be woken is woken (once a minute from here) and the page says so;
+/// otherwise [title] and [text] say why it can't.
+let wakeAsked = 0;
+export function phoneAway(s, title, text, ic = 'phone') {
+  const w = (s && s.wake) || {};
+  if (w.wakeable && !(s.live && s.live.up)) {
+    if (!w.waking && Date.now() - wakeAsked > 60000) {
+      wakeAsked = Date.now();
+      post('/api/phone/wake', {}).catch(() => {});
+    }
+    return empty(ic, 'Waking the phone…', 'It was asked to connect; this takes a few seconds. A phone that is switched off or offline can’t answer.');
+  }
+  return empty(ic, title, text);
+}
+
 export function healthWarnings(s) {
   const h = s.health.latest, out = [];
   if (!h) return out;

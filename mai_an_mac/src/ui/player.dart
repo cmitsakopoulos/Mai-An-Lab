@@ -633,6 +633,8 @@ export function queueWhy() {
 }
 
 function queueWhyPhone() {
+  // A phone that can be woken is: the queue waits the few seconds.
+  if (app.S && !app.live && app.S.wake && app.S.wake.wakeable) return null;
   if (!app.S || !linked(app.S)) return app.live ? 'Open Mai An on ' + app.live.name + ' to use its queue.' : 'The phone is not connected.';
   if (!app.S.queue) return 'Update Mai An on the phone to use its queue from here.';
   return null;

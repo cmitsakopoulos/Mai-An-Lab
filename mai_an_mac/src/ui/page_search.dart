@@ -8,6 +8,7 @@ import {app} from '/js/state.js';
 import {
   $, get, el, icon, size, mmss, nTracks, fill, badge, btn, empty, notice,
   item, more, toast, go, extCover, showPop, closeMenu, getMenuOpen,
+  phoneAway,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {artistArt} from '/js/covers.js';
@@ -1026,7 +1027,7 @@ function drawSearch(s) {
 
 function drawOnline(s, src, searching) {
   if (!rpcCan(s, 'search.online')) {
-    fill('searchBody', el('div', {class: 'card'}, empty('search', 'Phone is offline', 'Connect the phone (or turn on Stay reachable) to search ' + src + ' and queue downloads.')));
+    fill('searchBody', el('div', {class: 'card'}, phoneAway(s, 'Phone is offline', 'Connect the phone (or turn on Stay reachable) to search ' + src + ' and queue downloads.', 'search')));
     return;
   }
   const kids = [];
@@ -1125,7 +1126,7 @@ function drawOnline(s, src, searching) {
 function drawSoulseek(s, searching) {
   // Parity rule: the phone enforces the VPN gate + loud notification.
   if (!rpcCan(s, 'soulseek.state')) {
-    fill('searchBody', el('div', {class: 'card'}, empty('search', 'Phone is offline', 'Connect the phone to control Soulseek and search peers.')));
+    fill('searchBody', el('div', {class: 'card'}, phoneAway(s, 'Phone is offline', 'Connect the phone to control Soulseek and search peers.', 'search')));
     return;
   }
   const st = SR.slskState || {phase: 'offline', connected: false, enabled: false};
