@@ -49,6 +49,13 @@ typedef RangeFetched =
 /// fails the next one (a copy with the same hash) carries on from the same
 /// byte. Once every byte is there the file is checked against its hash.
 class SongStream {
+  /// The pauses before asking a source again after it failed with no
+  /// answer (a lost link), before moving on to the next (5.1 N2).
+  static List<Duration> retryPauses = const [
+    Duration(seconds: 1),
+    Duration(seconds: 3),
+  ];
+
   SongStream._(
     this.entry,
     this.sources,
@@ -299,6 +306,7 @@ class SongStream {
     int length, {
     bool speculative = false,
   }) async {
+    var again = 0;
     while (_at < sources.length) {
       final s = sources[_at];
       try {
@@ -320,6 +328,13 @@ class SongStream {
       } catch (e) {
         if (speculative) rethrow;
         lastError = '$e';
+        // 5.1 N2: a dropped link (not a "no") is asked again, on whatever
+        // path it uses now, before the next device is tried.
+        if (e is! StreamFailed && again < retryPauses.length) {
+          await Future<void>.delayed(retryPauses[again++]);
+          continue;
+        }
+        again = 0;
         if (_at < sources.length && identical(sources[_at], s)) _at++;
       }
     }

@@ -89,6 +89,7 @@ void main() {
   var clock = 1000;
 
   setUp(() {
+    SongStream.retryPauses = const [Duration.zero, Duration.zero];
     dir = Directory.systemTemp.createTempSync('mai_an_stream');
     clock = 1000;
     cache = StreamCache(Directory('${dir.path}/cache'), now: () => clock);
@@ -189,6 +190,34 @@ void main() {
       // The whole file: only the gaps are fetched, then it is checked.
       expect(await collect(s.read(0, 5000)), file);
       expect(mac.asked, [(1000, 1000), (2000, 1000), (3000, 500), (4500, 500)]);
+      expect(s.done, isTrue);
+    });
+
+    test('5.1 N2: a link that drops for a moment is asked again, not '
+        'passed over', () async {
+      final file = bytesOf(4000);
+      final mac = FakeHolder(file);
+      final box = FakeHolder(file);
+      var calls = 0;
+      final s = await SongStream.open(
+        cache,
+        shaOf(file),
+        sha: shaOf(file),
+        sources: [
+          RangeSource('mac', 'Studio Mac', (start, length) {
+            // The third request finds the link gone, once.
+            if (++calls == 3) throw const SocketException('reset');
+            return mac.fetch(start, length);
+          }),
+          RangeSource('box', 'box', box.fetch),
+        ],
+        chunk: 1000,
+      );
+      expect(await collect(s.read(0, 4000)), file);
+      expect(calls, 5);
+      expect(box.asked, isEmpty);
+      expect(s.from?.name, 'Studio Mac');
+      expect(s.lastError, contains('reset'));
       expect(s.done, isTrue);
     });
 

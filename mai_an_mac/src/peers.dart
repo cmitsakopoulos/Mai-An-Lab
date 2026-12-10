@@ -494,9 +494,12 @@ class Peers {
         sha: resp.headers.value('x-sha256'),
       );
     } on SocketException {
-      throw PeerError('${p.name} is not reachable at ${p.host}:${p.port}');
+      throw PeerError(
+        '${p.name} is not reachable at ${p.host}:${p.port}',
+        linkLost: true,
+      );
     } on TimeoutException {
-      throw PeerError('No answer from ${p.name}');
+      throw PeerError('No answer from ${p.name}', linkLost: true);
     } finally {
       c.close(force: true);
     }
@@ -564,7 +567,10 @@ class Peers {
       hasher.close();
       final got = digest.value.toString();
       if (resp.contentLength >= 0 && n != resp.contentLength) {
-        throw PeerError('The copy from ${p.name} was cut short');
+        throw PeerError(
+          'The copy from ${p.name} was cut short',
+          linkLost: true,
+        );
       }
       if (want != null && want.isNotEmpty && want != got) {
         throw PeerError('The copy from ${p.name} was not what it said');
@@ -580,9 +586,12 @@ class Peers {
       part = null;
       return File(dest);
     } on SocketException {
-      throw PeerError('${p.name} is not reachable at ${p.host}:${p.port}');
+      throw PeerError(
+        '${p.name} is not reachable at ${p.host}:${p.port}',
+        linkLost: true,
+      );
     } on TimeoutException {
-      throw PeerError('No answer from ${p.name}');
+      throw PeerError('No answer from ${p.name}', linkLost: true);
     } finally {
       c.close(force: true);
       if (part != null && part.existsSync()) {
@@ -691,8 +700,11 @@ class _DigestSink implements Sink<Digest> {
 }
 
 class PeerError implements Exception {
-  const PeerError(this.message);
+  const PeerError(this.message, {this.linkLost = false});
   final String message;
+
+  /// The link went (no answer, cut short), not a "no" (5.1 N2).
+  final bool linkLost;
   @override
   String toString() => message;
 }

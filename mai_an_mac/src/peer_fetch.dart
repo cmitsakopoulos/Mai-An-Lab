@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:mai_an_core/catalogue.dart';
 
@@ -18,7 +19,16 @@ class PeerFetch {
     this.log,
     this.cached,
     this.fromCache,
+    this.backoff = const [
+      Duration(seconds: 2),
+      Duration(seconds: 5),
+      Duration(seconds: 15),
+    ],
   });
+
+  /// 5.1 N2: the pauses before asking again when every holder's link
+  /// dropped (not when one said no); one more round after each.
+  final List<Duration> backoff;
 
   final Catalogue cat;
   final Peers peers;
@@ -156,17 +166,26 @@ class PeerFetch {
       log?.call('Keeping ${_title(uid)} from what was streamed: $e');
     }
     Object? last;
-    for (final p in holders(uid)) {
-      try {
-        final f = await peers.fetchSong(p, uid, destFor(song));
-        _got.add(uid);
-        landed(f.path, uid);
-        done++;
-        log?.call('Got ${_title(uid)} from ${p.name}');
-        return;
-      } catch (e) {
-        last = e;
+    for (var round = 0; ; round++) {
+      // Each round on the holders as known now (an address may have moved).
+      for (final p in holders(uid)) {
+        try {
+          final f = await peers.fetchSong(p, uid, destFor(song));
+          _got.add(uid);
+          landed(f.path, uid);
+          done++;
+          log?.call('Got ${_title(uid)} from ${p.name}');
+          return;
+        } catch (e) {
+          last = e;
+        }
       }
+      if (!_linkLost(last) || round >= backoff.length) break;
+      log?.call(
+        'The link dropped getting ${_title(uid)}; '
+        'asking again in ${backoff[round].inSeconds} s',
+      );
+      await Future<void>.delayed(backoff[round]);
     }
     failed.insert(0, {
       'title': _title(uid),
@@ -178,4 +197,11 @@ class PeerFetch {
     });
     if (failed.length > 20) failed.removeRange(20, failed.length);
   }
+
+  static bool _linkLost(Object? e) =>
+      (e is PeerError && e.linkLost) ||
+      e is SocketException ||
+      e is TimeoutException ||
+      e is HttpException ||
+      e is HandshakeException;
 }

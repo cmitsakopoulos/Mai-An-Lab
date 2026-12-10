@@ -427,11 +427,13 @@ void main() {
     );
     expect(Directory('${tmp.path}/bad').listSync(), isEmpty);
 
-    // A song nobody has: 404, said plainly.
+    // A song nobody has: 404, said plainly; a "no", not a lost link.
     await expectLater(
       mac.peers.fetchSong(p, 'no-such-song', '${tmp.path}/bad'),
       throwsA(
-        isA<PeerError>().having((e) => e.message, 'm', contains('no file')),
+        isA<PeerError>()
+            .having((e) => e.message, 'm', contains('no file'))
+            .having((e) => e.linkLost, 'linkLost', isFalse),
       ),
     );
 
@@ -440,6 +442,11 @@ void main() {
     // (5.0 D2.8).
     expect(mac.playback.cachedSong(uid), isTrue);
     await box.stop();
+    // 5.1 N2: box gone is a lost link, which the queue asks again about.
+    await expectLater(
+      mac.peers.fetchSong(p, uid, '${tmp.path}/bad'),
+      throwsA(isA<PeerError>().having((e) => e.linkLost, 'linkLost', isTrue)),
+    );
     expect(mac.fetches.add([uid]), 1);
     expect(mac.fetches.add([uid]), 0, reason: 'queued already');
     while (mac.fetches.toPage()['left'] != 0) {
