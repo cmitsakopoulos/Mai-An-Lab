@@ -53,7 +53,7 @@ class SongPage {
         'kind': kind,
         'path': full,
         'codec': '${f['codec'] ?? ''}'.toUpperCase(),
-        'lossless': MacPlayback.isLossless({...f}),
+        'lossless': isLosslessFile({...f}),
         'bitrate': f['bitrate'],
         'sample_rate': f['sample_rate'],
         'bit_depth': f['bit_depth'],

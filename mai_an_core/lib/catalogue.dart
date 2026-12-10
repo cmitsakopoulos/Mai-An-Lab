@@ -17,3 +17,4 @@ export 'src/sync_link.dart';
 export 'src/layout.dart';
 export 'src/roles.dart';
 export 'src/household.dart';
+export 'src/copies.dart';

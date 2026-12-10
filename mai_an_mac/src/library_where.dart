@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:mai_an_core/catalogue.dart';
 
-import 'playback.dart';
 
 /// Where each song is (Library 4.0 step 2.10): every copy of it, on the
 /// phone and in this Mac's folders and drives, for the Library's Where
@@ -101,7 +100,7 @@ class LibraryWhere {
       list.sort((a, b) {
         final p = (a['k'] == 'phone' ? 0 : 1) - (b['k'] == 'phone' ? 0 : 1);
         if (p != 0) return p;
-        return MacPlayback.qualityRank(b).compareTo(MacPlayback.qualityRank(a));
+        return qualityRank(b).compareTo(qualityRank(a));
       });
     }
     final macOnlyIds = [
@@ -141,8 +140,7 @@ class LibraryWhere {
   static Map<String, Object?>? _best(List<Map<String, Object?>> copies) {
     Map<String, Object?>? best;
     for (final c in copies) {
-      if (best == null ||
-          MacPlayback.qualityRank(c) > MacPlayback.qualityRank(best)) {
+      if (best == null || qualityRank(c) > qualityRank(best)) {
         best = c;
       }
     }
@@ -225,7 +223,7 @@ class LibraryWhere {
       'mac_only' => p.startsWith('song:'),
       'phone_only' =>
         !p.startsWith('song:') && cs.every((c) => c['k'] == 'phone'),
-      'lossless' => cs.any(MacPlayback.isLossless),
+      'lossless' => cs.any(isLosslessFile),
       'stale' => cs.any((c) => c['stale'] == true),
       _ => true,
     };
@@ -234,7 +232,7 @@ class LibraryWhere {
   /// The best copy's rank, for sorting by quality.
   int rank(String p) {
     final b = _best(copiesOf(p));
-    return b == null ? -1 : MacPlayback.qualityRank(b);
+    return b == null ? -1 : qualityRank(b);
   }
 
   /// What the Where column shows for row path [p]: `{k, n, f, ll, on,
@@ -245,7 +243,7 @@ class LibraryWhere {
         'k': c['k'],
         'n': c['n'],
         'f': '${c['f'] ?? ''}'.toUpperCase(),
-        'll': MacPlayback.isLossless(c),
+        'll': isLosslessFile(c),
         'on': c['on'],
         if (c['stale'] == true) 'stale': true,
       },

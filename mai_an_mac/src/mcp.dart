@@ -7,7 +7,6 @@ import 'package:mai_an_core/catalogue.dart';
 import 'library_link.dart';
 import 'library_where.dart';
 import 'os/os.dart';
-import 'playback.dart';
 import 'song_page.dart';
 
 /// Your library from any tool (4.1, step 3.1): an MCP server inside
@@ -324,7 +323,7 @@ class McpTools {
             'place': c['n'],
             'kind': c['k'],
             'format': '${c['f'] ?? ''}'.toUpperCase(),
-            if (MacPlayback.isLossless(c)) 'lossless': true,
+            if (isLosslessFile(c)) 'lossless': true,
             if (c['on'] != true) 'offline': true,
           },
       ],
@@ -555,7 +554,7 @@ class McpTools {
           'only_on_phone' => copies.every((c) => c['k'] == 'phone'),
           'tags_waiting' => copies.any((c) => c['stale'] == true),
           _ =>
-            !copies.any(MacPlayback.isLossless) &&
+            !copies.any(isLosslessFile) &&
                 copies.every((c) {
                   final br = (c['bitrate'] as num?) ?? 0;
                   return br > 0 && (br > 10000 ? br / 1000 : br) < 192;

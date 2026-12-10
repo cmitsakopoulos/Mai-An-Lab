@@ -1,6 +1,7 @@
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
+        SongCopy,
         EngineStore,
         Catalogue,
         deviceRecord,
@@ -1231,9 +1232,7 @@ class CompanionServer {
     final uid = req.uri.queryParameters['uid'] ?? '';
     final id = home.catalogue.songIdByUid(uid);
     final best = id == null ? null : playback.copies(id).firstOrNull;
-    final path = best == null
-        ? null
-        : safePathAt(best['root']! as String, best['path']! as String);
+    final path = best == null ? null : safePathAt(best.root!, best.path);
     if (path == null) {
       return _json(req, {'error': 'No file of that song here'}, 404);
     }
@@ -1249,10 +1248,10 @@ class CompanionServer {
       ..headers.contentType = _audioType(path)
       ..headers.contentLength = size
       ..headers.set('x-file-name', Uri.encodeComponent(_baseName(path)));
-    final sha = best!['sha256'];
+    final sha = best!.sha;
     // The hash is of the file as the last scan saw it: only said when the
     // size still agrees (the fetching side checks the bytes all the same).
-    if (sha is String && best['size'] == size) {
+    if (sha != null && best.size == size) {
       r.headers.set('x-sha256', sha);
     }
     try {
@@ -2739,15 +2738,13 @@ class CompanionServer {
       }
       final id = cat.songIdByUid(uid);
       final song = id == null ? null : cat.song(id);
-      final copies = id == null
-          ? const <Map<String, Object?>>[]
-          : playback.copies(id);
+      final copies = id == null ? const <SongCopy>[] : playback.copies(id);
       if (song == null || copies.isEmpty) {
         missing.add(uid);
         continue;
       }
       final best = copies.first;
-      final at = safePathAt(best['root']! as String, best['path']! as String);
+      final at = safePathAt(best.root!, best.path);
       if (at == null) {
         missing.add(uid);
         continue;

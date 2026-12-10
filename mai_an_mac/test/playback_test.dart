@@ -105,7 +105,7 @@ void main() {
     expect(sid, isNotNull);
     final copies = pb.copies(sid!);
     expect(copies, hasLength(2));
-    expect(copies.first['codec'], 'FLAC', reason: 'lossless first');
+    expect(copies.first.codec, 'FLAC', reason: 'lossless first');
 
     final r = pb.resolve(
       ['/sdcard/Hyperballad.m4a', '/sdcard/Isobel.m4a', 'song:999', '/nope'],
@@ -113,7 +113,7 @@ void main() {
     );
     expect(r[0]['from'], 'mac');
     expect(r[0]['format'], 'flac');
-    expect(r[0]['url'], '/api/play/file?id=${copies.first['id']}');
+    expect(r[0]['url'], '/api/play/file?id=${copies.first.fileId}');
     expect(r[0]['title'], 'Hyperballad');
     expect(r[1]['from'], 'phone');
     expect(r[1]['url'], isNull);
@@ -121,17 +121,21 @@ void main() {
     expect(r[2]['why'], isNotNull);
     expect(r[3]['why'], isNotNull);
 
-    // A browser without FLAC gets a converted copy, or a reason.
+    // A browser without FLAC gets the copy it can play (5.0 D2.3: core's
+    // rule), else a converted one, or a reason.
     final noFlac = pb.resolve(['/sdcard/Hyperballad.m4a'], {'aac'}).single;
-    expect(noFlac['url'], isNull);
-    expect(noFlac['why'], contains('ffmpeg'));
+    expect(noFlac['url'], '/api/play/file?id=${copies[1].fileId}');
+    expect(noFlac['format'], 'aac');
+    final none = pb.resolve(['/sdcard/Hyperballad.m4a'], {'opus'}).single;
+    expect(none['url'], isNull);
+    expect(none['why'], contains('ffmpeg'));
 
     // Dynamism analyses the file that plays: the best copy here.
     expect(pb.sourceOf('/sdcard/Hyperballad.m4a')!.path, endsWith('.flac'));
     expect(pb.sourceOf('/sdcard/Isobel.m4a'), isNull);
 
     // Only this Mac's files are served.
-    expect(await pb.fileFor(copies.first['id'] as int), isNotNull);
+    expect(await pb.fileFor(copies.first.fileId), isNotNull);
     final phoneFile =
         home.catalogue.db
                 .select(
@@ -141,7 +145,7 @@ void main() {
             as int;
     expect(await pb.fileFor(phoneFile), isNull);
     File('$music/Post/Hyperballad.flac').deleteSync();
-    expect(pb.copies(sid).first['codec'], isNot('FLAC'));
+    expect(pb.copies(sid).first.codec, isNot('FLAC'));
   });
 
   test('a format the browser can\'t play is converted once', () async {

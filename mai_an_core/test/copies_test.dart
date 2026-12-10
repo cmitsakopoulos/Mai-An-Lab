@@ -1,0 +1,193 @@
+import 'package:mai_an_core/catalogue.dart';
+import 'package:test/test.dart';
+
+import 'sync_harness.dart';
+
+/// 5.0 D2.3: one rule picks the copy that plays.
+void main() {
+  late Dev a, b, c;
+  setUp(() {
+    a = Dev('a', seed: 1);
+    b = Dev('b', seed: 2);
+    c = Dev('c', seed: 3);
+  });
+  tearDown(() {
+    for (final d in [a, b, c]) {
+      d.close();
+    }
+  });
+
+  Map<String, Object?> tags(String t) => {
+    'title': t,
+    'artist': 'Y',
+    'album': 'Z',
+  };
+
+  void facts(
+    Dev d,
+    String path, {
+    required String codec,
+    int? bitrate,
+    int? rate,
+    int? bits,
+    int? size,
+    String? sha,
+  }) => d.db.execute(
+    'UPDATE files SET codec = ?, bitrate = ?, sample_rate = ?, '
+    'bit_depth = ?, size = ?, sha256 = ? WHERE path = ?',
+    [codec, bitrate, rate, bits, size, sha, path],
+  );
+
+  test('the quality helpers', () {
+    expect(audioFormatOf({'codec': 'M4A'}), 'aac');
+    expect(audioFormatOf({'codec': 'M4A', 'bit_depth': 16}), 'alac');
+    expect(isLosslessFile({'codec': 'flac'}), isTrue);
+    expect(isLosslessFile({'codec': 'mp3'}), isFalse);
+    expect(
+      qualityRank({'codec': 'FLAC', 'bitrate': 900}),
+      greaterThan(qualityRank({'codec': 'MP3', 'bitrate': 320})),
+    );
+    expect(
+      qualityLabel({'codec': 'FLAC', 'bit_depth': 24, 'sample_rate': 96000}),
+      'FLAC 24/96',
+    );
+    expect(
+      qualityLabel({'codec': 'FLAC', 'bit_depth': 16, 'sample_rate': 44100}),
+      'FLAC 16/44.1',
+    );
+    expect(qualityLabel({'codec': 'MP3', 'bitrate': 320}), 'MP3 320');
+  });
+
+  /// One song on three devices: a 24-bit FLAC on b, a 16-bit FLAC on c
+  /// with the same bytes as one on a, an MP3 on a.
+  (int, List<SongCopy>) household() {
+    final song = a.addSong('/a/1.mp3', tags('One'));
+    a.addSong('/a/1.flac', tags('One'));
+    facts(a, '/a/1.mp3', codec: 'MP3', bitrate: 320, size: 9);
+    facts(
+      a,
+      '/a/1.flac',
+      codec: 'FLAC',
+      bitrate: 900,
+      rate: 44100,
+      bits: 16,
+      size: 30,
+      sha: 'same',
+    );
+    settle([a, b, c]);
+    b.addSong('/b/1.flac', tags('One'));
+    facts(
+      b,
+      '/b/1.flac',
+      codec: 'FLAC',
+      bitrate: 2800,
+      rate: 96000,
+      bits: 24,
+      size: 110,
+      sha: 'big',
+    );
+    c.addSong('/c/1.flac', tags('One'));
+    facts(
+      c,
+      '/c/1.flac',
+      codec: 'FLAC',
+      bitrate: 900,
+      rate: 44100,
+      bits: 16,
+      size: 30,
+      sha: 'same',
+    );
+    for (final (d, n) in [(a, 'Phone'), (b, 'Studio'), (c, 'Box')]) {
+      sayWhoIAm(
+        d.cat,
+        uid: d.uid,
+        name: n,
+        kind: d == a ? 'phone' : 'mac',
+        role: d == a
+            ? DeviceRole.phone
+            : d == c
+            ? DeviceRole.server
+            : DeviceRole.companion,
+      );
+    }
+    settle([a, b, c]);
+    return (song, copiesOf(a.cat, song, here: a.uid));
+  }
+
+  test('every copy on every device, best first', () {
+    final (_, copies) = household();
+    expect(
+      [for (final x in copies) x.path],
+      ['/b/1.flac', '/a/1.flac', '/c/1.flac', '/a/1.mp3'],
+    );
+    final top = copies.first;
+    expect((top.device, top.deviceName, top.here), (b.uid, 'Studio', false));
+    expect((top.label, top.size, top.sha), ('FLAC 24/96', 110, 'big'));
+    expect([for (final x in copies) x.here], [false, true, false, true]);
+    expect(copies.first.toJson()['label'], 'FLAC 24/96');
+  });
+
+  test('the three rules', () {
+    final (_, copies) = household();
+    final all = {b.uid, c.uid};
+    String? pick(CopyRule r, {Set<String> reach = const {}}) =>
+        pickCopy(copies, reachable: reach, rule: r).copy?.path;
+
+    expect(pick(CopyRule.best, reach: all), '/b/1.flac');
+    expect(pick(CopyRule.here, reach: all), '/a/1.flac');
+    expect(pick(CopyRule.smallest, reach: all), '/a/1.mp3');
+    // Nothing reachable: the best of its own.
+    expect(pick(CopyRule.best), '/a/1.flac');
+  });
+
+  test('the same bytes count once; the copy here is kept', () {
+    final (_, copies) = household();
+    final p = pickCopy(copies, reachable: {b.uid, c.uid});
+    expect(
+      [for (final x in p.order) x.path],
+      ['/b/1.flac', '/a/1.flac', '/a/1.mp3'],
+    );
+  });
+
+  test('passed over, each with a reason', () {
+    final (_, copies) = household();
+    final p = pickCopy(
+      copies,
+      reachable: {c.uid},
+      can: {'mp3', 'aac'},
+      present: (x) => x.path != '/a/1.mp3',
+    );
+    expect(p.copy, isNull);
+    expect(
+      {for (final s in p.skipped) s.copy.path: s.why},
+      {
+        '/b/1.flac': "Studio isn't reachable",
+        '/a/1.flac': "Can't play FLAC here",
+        '/c/1.flac': "Can't play FLAC here",
+        '/a/1.mp3': "The file isn't there now",
+      },
+    );
+    expect(p.why, "Studio isn't reachable");
+    expect(pickCopy(const []).why, 'No copy of it is anywhere');
+  });
+
+  test('a server is a source, never a target', () {
+    final (_, copies) = household();
+    expect(devicePlays(a.cat, c.uid), isFalse);
+    expect(devicePlays(a.cat, b.uid), isTrue);
+    expect(devicePlays(a.cat, 'unknown'), isTrue);
+    final onServer = pickCopy(copies, plays: devicePlays(a.cat, c.uid));
+    expect(onServer.copy, isNull);
+    expect(onServer.why, 'Nothing plays on the server');
+    // From the phone, the server's copy is fine to fetch.
+    expect(
+      pickCopy(
+        copies,
+        reachable: {c.uid},
+        can: {'flac'},
+      ).order.map((x) => x.path),
+      ['/a/1.flac'],
+      reason: 'same bytes as the server\'s: the one here costs nothing',
+    );
+  });
+}
