@@ -83,7 +83,7 @@ class AppDownloadHost implements DownloadHost {
         progress: progress,
         isCancelled: isCancelled,
         isAppPrivate: isPrivate,
-        onSaved: Platform.isAndroid ? _mediaScan : null,
+        onSaved: Platform.isAndroid ? mediaScan : null,
       );
     }
 
@@ -101,7 +101,7 @@ class AppDownloadHost implements DownloadHost {
       isCancelled: isCancelled,
       clientFactory: clientFactory,
       tagWriter: tagWriter,
-      onFileSaved: Platform.isAndroid ? _mediaScan : null,
+      onFileSaved: Platform.isAndroid ? mediaScan : null,
     );
     if (history != null && saved.isNotEmpty) {
       await history!.add({...job.metadata, 'url': job.url});
@@ -112,7 +112,7 @@ class AppDownloadHost implements DownloadHost {
   /// streamrip_api.py's Android step: make the new file visible to other
   /// apps (Flet broadcasts the deprecated MEDIA_SCANNER_SCAN_FILE; the port
   /// asks MediaScannerConnection).
-  static Future<void> _mediaScan(String path) async {
+  static Future<void> mediaScan(String path) async {
     try {
       await _appChannel.invokeMethod<void>('scanMediaFile', path);
     } catch (e) {

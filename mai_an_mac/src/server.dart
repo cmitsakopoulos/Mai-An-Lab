@@ -645,6 +645,9 @@ class CompanionServer {
     landed: (path, uid) => locations.fileLanded(path, songUid: uid),
     onChange: _changed,
     log: _note,
+    // 5.0 D2.8: a song streamed here already is kept from the cache.
+    cached: playback.cachedSong,
+    fromCache: (uid, dir) => playback.keepCached(uid, dir, locations.placeOf),
   );
 
   /// Where a song fetched from another computer lands: the receive folder,

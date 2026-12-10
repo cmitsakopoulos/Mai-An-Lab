@@ -461,6 +461,61 @@ void main() {
     );
   });
 
+  test(
+    'a song streamed from the phone is kept from the cache (5.0 D2.8)',
+    () async {
+      final data = Uint8List.fromList(List.generate(200000, (i) => i % 233));
+      final pb = phoneWith(data, asked: []);
+      final y = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
+      final k = Uri.parse(y['url']! as String).queryParameters['k']!;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((req) => pb.serveStream(req, k));
+      expect((await fetch(server, '/')).$3, data);
+      await server.close(force: true);
+      final cat = home.catalogue;
+      final uid =
+          cat.db
+                  .select(
+                    'SELECT s.uid FROM songs s JOIN files f ON f.song_id = s.id '
+                    "WHERE f.path = '/sdcard/Isobel.m4a'",
+                  )
+                  .single['uid']
+              as String;
+      expect(pb.cachedSong(uid), isTrue);
+      expect(pb.cachedSong('nope'), isFalse);
+
+      // Played a while ago: no longer in use, so moved, not copied.
+      pb.streamCache.busy.clear();
+      final root = '${tmp.path}/In';
+      final loc = cat.ensureLocation(
+        uid: 'in',
+        kind: 'folder',
+        name: 'In',
+        root: root,
+      );
+      final path = await pb.keepCached(
+        uid,
+        '$root/Björk/Post',
+        (p) => p.startsWith('$root/')
+            ? (id: loc, rel: p.substring(root.length + 1))
+            : null,
+      );
+      expect(path, '$root/Björk/Post/Isobel.m4a');
+      expect(File(path!).readAsBytesSync(), data);
+      expect(pb.cachedSong(uid), isFalse);
+      expect(await pb.streamUsage(), 0);
+      final row = cat.db.select(
+        'SELECT s.uid, f.size FROM files f JOIN songs s ON s.id = f.song_id '
+        'WHERE f.location_id = ?',
+        [loc],
+      ).single;
+      expect((row['uid'], row['size']), (uid, 200000));
+      expect(pb.copies(cat.songIdByUid(uid)!), hasLength(1));
+      // Nothing left to keep.
+      expect(await pb.keepCached(uid, '$root/x', (_) => null), isNull);
+    },
+  );
+
   test('byte ranges are honoured', () async {
     final f = File('${tmp.path}/x.mp3')
       ..writeAsBytesSync(List.generate(1000, (i) => i % 256));

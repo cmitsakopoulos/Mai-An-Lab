@@ -54,11 +54,32 @@ Future<void> downloadGrey(
   required void Function(String) say,
   String? what,
 }) async {
-  final grey = [
+  final missing = [
     for (final t in songs)
       if (!t.onPhone) t,
   ];
-  if (grey.isEmpty) return;
+  if (missing.isEmpty) return;
+  // Streamed whole already: kept from the cache, nothing fetched (5.0 D2.8).
+  final kept =
+      await sync?.streamer?.keep([for (final t in missing) ?t.songUid]) ??
+      const <String>{};
+  final grey = [
+    for (final t in missing)
+      if (!kept.contains(t.songUid)) t,
+  ];
+  final keptSays = kept.isEmpty
+      ? ''
+      : kept.length == 1
+      ? 'Kept on this phone from what was streamed'
+      : 'Kept ${kept.length} songs on this phone from what was streamed';
+  if (grey.isEmpty) {
+    say(keptSays);
+    return;
+  }
+  if (keptSays.isNotEmpty) {
+    final inner = say;
+    say = (s) => inner('$keptSays · $s');
+  }
   final can = [
     for (final t in grey)
       if (t.canGet && t.songUid != null) t,

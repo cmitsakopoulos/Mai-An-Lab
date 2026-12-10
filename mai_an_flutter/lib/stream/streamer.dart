@@ -12,11 +12,15 @@ import 'package:mai_an_core/catalogue.dart'
         StreamDevice,
         StreamFailed,
         StreamPlan,
+        cachedCopy,
         copyChoices,
+        freeNameFor,
         pickCopy,
         planStream,
         sameFile,
         streamKey;
+
+import '../downloads/file_names.dart' show cleanFilename;
 
 /// The Stream setting (5.0 D2.5): whether a song this phone hasn't got
 /// plays from the device that has it.
@@ -99,6 +103,57 @@ class SongStreamer extends ChangeNotifier {
     } catch (_) {
       return false;
     }
+  }
+
+  // ── Keep on this phone from the cache (5.0 D2.8) ──
+
+  /// Where kept songs go (the download folder), the artist and album they
+  /// go under, how one joins its song, and the media scan: set by main.
+  Future<String> Function()? receiveDir;
+  Future<({String artist, String album})?> Function(String uid)? folders;
+  Future<void> Function(
+    String path,
+    String uid,
+    SongCopy copy,
+    int size,
+    String? sha,
+  )?
+  join;
+  Future<void> Function(String path)? scan;
+
+  /// Keeps on this phone the songs of [uids] whole in the cache: each is
+  /// moved into the download folder, under its artist and album, and joins
+  /// its song at once with the hash the cache checked, so nothing is
+  /// fetched again. The uids kept.
+  Future<Set<String>> keep(Iterable<String> uids) async {
+    final dirOf = receiveDir, joinIt = join;
+    final out = <String>{};
+    if (dirOf == null || joinIt == null) return out;
+    String? root;
+    for (final uid in uids) {
+      try {
+        final hit = await cachedCopy(cache, await copies(uid));
+        if (hit == null) continue;
+        root ??= await dirOf();
+        final f = await folders?.call(uid);
+        final dir = f == null || f.artist.isEmpty || f.album.isEmpty
+            ? root
+            : '$root/${cleanFilename(f.artist)}/${cleanFilename(f.album)}';
+        await Directory(dir).create(recursive: true);
+        final key = streamKey(hit.copy);
+        final sha = (await cache.find(key))?.sha;
+        final dest = freeNameFor(dir, hit.copy);
+        final moved = await cache.take(key, dest);
+        if (moved == null) continue;
+        await joinIt(dest, uid, hit.copy, await moved.length(), sha);
+        await scan?.call(dest);
+        out.add(uid);
+      } catch (e) {
+        debugPrint('Keep from the cache: $e');
+      }
+    }
+    if (out.isNotEmpty) notifyListeners();
+    return out;
   }
 
   // ── The quality menu (5.0 D2.7) ──

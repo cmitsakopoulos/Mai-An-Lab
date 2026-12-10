@@ -16,6 +16,8 @@ class PeerFetch {
     required this.landed,
     this.onChange,
     this.log,
+    this.cached,
+    this.fromCache,
   });
 
   final Catalogue cat;
@@ -24,6 +26,16 @@ class PeerFetch {
   final void Function(String path, String songUid) landed;
   final void Function()? onChange;
   final void Function(String)? log;
+
+  /// Whether song [uid] is whole in this computer's stream cache (5.0
+  /// D2.8): then it is kept from there, with no computer needed.
+  final bool Function(String uid)? cached;
+
+  /// Moves song [uid] out of the stream cache into [dir], joined to its
+  /// song: its path, or null when it isn't there.
+  final Future<String?> Function(String uid, String dir)? fromCache;
+
+  bool isCached(String uid) => cached?.call(uid) ?? false;
 
   final _queue = <String>[];
   String? _current;
@@ -75,7 +87,8 @@ class PeerFetch {
     var n = 0;
     for (final u in songUids) {
       if (u == _current || _queue.contains(u)) continue;
-      if (_got.contains(u) || hasHere(u) || holders(u).isEmpty) continue;
+      if (_got.contains(u) || hasHere(u)) continue;
+      if (holders(u).isEmpty && !isCached(u)) continue;
       _queue.add(u);
       n++;
     }
@@ -129,6 +142,19 @@ class PeerFetch {
     final id = cat.songIdByUid(uid);
     final song = id == null ? null : cat.song(id);
     if (song == null || hasHere(uid)) return;
+    // Streamed already, whole: moved out of the cache, nothing fetched.
+    try {
+      final kept = await fromCache?.call(uid, destFor(song));
+      if (kept != null) {
+        _got.add(uid);
+        landed(kept, uid);
+        done++;
+        log?.call('Kept ${_title(uid)} from what was streamed');
+        return;
+      }
+    } catch (e) {
+      log?.call('Keeping ${_title(uid)} from what was streamed: $e');
+    }
     Object? last;
     for (final p in holders(uid)) {
       try {

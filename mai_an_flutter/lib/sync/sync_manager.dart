@@ -613,34 +613,39 @@ class CompanionSyncManager extends ChangeNotifier {
   /// time. Returns how many were queued.
   Future<int> fillKeep() async {
     if (keepHere.mode == KeepMode.own) return 0;
-    final c = client;
     final repo = librarySync?.repository();
-    if (c == null || !isConnected || repo == null) return 0;
-    await refreshLinkCost();
-    if (heavy(automatic: true) != HeavyVerdict.go) return 0;
+    if (repo == null) return 0;
     final want = await repo.wantedHere(
       keepHere.mode.name,
       keepHere.keep.toList(),
     );
+    // Streamed whole already: kept from the cache, no computer needed
+    // (5.0 D2.8).
+    final kept = await streamer?.keep(want) ?? const <String>{};
+    final c = client;
+    if (c == null || !isConnected) return kept.length;
+    await refreshLinkCost();
+    if (heavy(automatic: true) != HeavyVerdict.go) return kept.length;
     final ask = [
       for (final u in want)
-        if (_keepAsked.add(u)) u,
+        if (!kept.contains(u) && _keepAsked.add(u)) u,
     ].take(50).toList();
-    if (ask.isEmpty) return 0;
+    if (ask.isEmpty) return kept.length;
     try {
       final reply = await c.requestSongs(ask);
       final ids = {for (final i in (reply['ids'] as List? ?? const [])) '$i'};
-      if (ids.isEmpty) return 0;
+      if (ids.isEmpty) return kept.length;
       final pending = await c.getPendingTransfers();
-      return downloadTransfers([
-        for (final t in pending)
-          if (ids.contains('${t['id']}')) t,
-      ]);
+      return kept.length +
+          downloadTransfers([
+            for (final t in pending)
+              if (ids.contains('${t['id']}')) t,
+          ]);
     } catch (e) {
       // Asked again next session (or once the computer is back).
       _keepAsked.removeAll(ask);
       debugPrint('Keep on this phone: $e');
-      return 0;
+      return kept.length;
     }
   }
 

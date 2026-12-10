@@ -5,7 +5,15 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show SongCopy, StreamCache, StreamDevice, StreamFailed, planStream;
+    show
+        RangeSource,
+        SongCopy,
+        SongStream,
+        StreamCache,
+        StreamDevice,
+        StreamFailed,
+        planStream,
+        streamKey;
 import 'package:mai_an_lab/stream/song_audio_source.dart';
 import 'package:mai_an_lab/stream/stream_path.dart';
 import 'package:mai_an_lab/stream/streamer.dart';
@@ -319,5 +327,50 @@ void main() {
     expect(streamedSong('song:u1'), 'u1');
     expect(streamedSong('/m/a.flac'), isNull);
     expect(audioMime('MP3'), 'audio/mpeg');
+  });
+
+  test('keep on this phone from the cache (5.0 D2.8)', () async {
+    final file = bytesOf(4000);
+    final c = copy(
+      file: 1,
+      device: 'mac',
+      sha: shaOf(file),
+      path: 'Björk/Post/Isobel.flac',
+    );
+    final other = copy(file: 2, device: 'mac', path: 'x/Army.flac');
+    final streamer = SongStreamer(
+      cache: cache,
+      copies: (uid) async => uid == 'isobel' ? [c] : [other],
+      devices: () => const [],
+      metered: () async => false,
+      pref: (_) => null,
+      savePref: (_, _) async {},
+    );
+    expect(await streamer.keep(['isobel']), isEmpty, reason: 'not set up');
+    final s = await SongStream.open(
+      cache,
+      streamKey(c),
+      sha: c.sha,
+      sources: [RangeSource('mac', 'Studio Mac', FakeHolder(file).fetch)],
+      chunk: 1000,
+    );
+    expect(await s.fill(), isTrue);
+
+    final joined = <(String, String, int, String?)>[];
+    final scanned = <String>[];
+    streamer
+      ..receiveDir = (() async => '${dir.path}/Music')
+      ..folders = ((uid) async => (artist: 'Björk', album: 'Post'))
+      ..join = ((path, uid, copy, size, sha) async =>
+          joined.add((path, uid, size, sha)))
+      ..scan = ((p) async => scanned.add(p));
+    final kept = await streamer.keep(['isobel', 'army']);
+    expect(kept, {'isobel'}, reason: 'only what is whole in the cache');
+    final dest = '${dir.path}/Music/Björk/Post/Isobel.flac';
+    expect(File(dest).readAsBytesSync(), file);
+    expect(joined.single, (dest, 'isobel', 4000, shaOf(file)));
+    expect(scanned, [dest]);
+    expect(await cache.finished(streamKey(c)), isNull, reason: 'moved out');
+    expect(await streamer.keep(['isobel']), isEmpty);
   });
 }

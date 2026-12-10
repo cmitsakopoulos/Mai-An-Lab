@@ -115,6 +115,26 @@ class StreamCache {
     return freed;
   }
 
+  /// Moves the finished file of [key] to [dest] (5.0 D2.8: Keep on this
+  /// device from the cache) and forgets it; copies it instead while it is
+  /// in use ([busy]), so it keeps playing. Null when it isn't finished.
+  Future<File?> take(String key, String dest) async {
+    final f = await finished(key);
+    if (f == null) return null;
+    await File(dest).parent.create(recursive: true);
+    if (busy.contains(key)) return f.copy(dest);
+    try {
+      final moved = await f.rename(dest);
+      await _delete(key);
+      return moved;
+    } on FileSystemException {
+      // Another volume: copied, then let go.
+      final copied = await f.copy(dest);
+      await _delete(key);
+      return copied;
+    }
+  }
+
   Future<void> _delete(String key) async {
     _open.remove(key);
     for (final ext in const ['json', 'data']) {

@@ -102,7 +102,10 @@ class LibraryLayout {
       // What no computer holds may be on the phone.
       final rest = [
         for (final u in want)
-          if (!_asked.contains(u) && fetches.holders(u).isEmpty) u,
+          if (!_asked.contains(u) &&
+              fetches.holders(u).isEmpty &&
+              !fetches.isCached(u))
+            u,
       ];
       final paths = rest.isEmpty
           ? const <String, String>{}

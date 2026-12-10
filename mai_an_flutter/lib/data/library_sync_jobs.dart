@@ -150,6 +150,39 @@ String? songUidAtJob(Database db, String path) {
   return r.isEmpty ? null : r.first['uid'] as String?;
 }
 
+/// The artist and album a song kept here goes under (5.0 D2.8), or null.
+({String artist, String album})? songFoldersJob(Database db, String uid) {
+  final cat = catalogueOf(db);
+  final id = cat.songIdByUid(uid);
+  final s = id == null ? null : cat.song(id);
+  if (s == null) return null;
+  String pick(Object? a, Object? b) =>
+      '${(a is String && a.trim().isNotEmpty ? a : b) ?? ''}'.trim();
+  return (
+    artist: pick(s['album_artist'], s['artist']),
+    album: pick(s['album'], null),
+  );
+}
+
+/// A file kept from the stream cache at [path] joins its song [uid] at
+/// once (5.0 D2.8), with the hash the cache checked.
+int keepJoinJob(
+  Database db,
+  String path,
+  String uid,
+  SongCopy copy,
+  int size,
+  String? sha,
+) => joinKept(
+  catalogueOf(db),
+  copy,
+  songUid: uid,
+  locationId: phoneLocation(db),
+  rel: path,
+  size: size,
+  sha: sha,
+);
+
 /// Hashes of this phone's files, by path, worked out for another device
 /// (5.0 D.4): each is kept on its file. Returns this phone's catalogue id.
 String keepFileHashesJob(Database db, Map<String, String> hashes) {

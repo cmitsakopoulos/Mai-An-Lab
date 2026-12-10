@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -441,6 +442,55 @@ class MacPlayback {
       'from': st.from?.name,
       ..._about(c),
     };
+  }
+
+  // ── Keep on this computer from the cache (5.0 D2.8) ──
+
+  /// Whether a copy of song [uid] held elsewhere is whole in the stream
+  /// cache.
+  bool cachedSong(String uid) {
+    final sid = _cat.songIdByUid(uid);
+    if (sid == null) return false;
+    for (final c in copiesOf(_cat, sid, here: _me)) {
+      if (c.here) continue;
+      final f = File('${streamCache.dir.path}/${streamKey(c)}.json');
+      try {
+        if (f.existsSync() &&
+            jsonDecode(f.readAsStringSync())['done'] == true) {
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  /// Moves song [uid]'s cached file into [dir] (the receive folder, its
+  /// artist's and album's folders) and joins it to its song with the hash
+  /// the cache checked, so it counts at once. [place] says which of this
+  /// computer's locations a path is in. The new path, or null.
+  Future<String?> keepCached(
+    String uid,
+    String dir,
+    ({int id, String rel})? Function(String path) place,
+  ) async {
+    final sid = _cat.songIdByUid(uid);
+    if (sid == null) return null;
+    final hit = await cachedCopy(streamCache, copiesOf(_cat, sid, here: _me));
+    if (hit == null) return null;
+    await Directory(dir).create(recursive: true);
+    final dest = freeNameFor(dir, hit.copy);
+    final at = place(dest);
+    if (at == null) return null;
+    final id = await keepFromCache(
+      _cat,
+      streamCache,
+      hit.copy,
+      songUid: uid,
+      locationId: at.id,
+      rel: at.rel,
+      dest: dest,
+    );
+    return id == null ? null : dest;
   }
 
   /// What the page's player says of the copy playing.

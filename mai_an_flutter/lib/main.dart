@@ -461,6 +461,14 @@ Future<void> main() async {
     pref: syncHost.pref,
     savePref: syncHost.savePref,
   );
+  // Keep on this phone from the cache (5.0 D2.8).
+  streamer
+    ..receiveDir = downloadHost.downloadDir
+    ..folders = ((uid) async => library.repository?.songFolders(uid))
+    ..join = (path, uid, copy, size, sha) async {
+      await library.repository?.keepJoin(path, uid, copy, size, sha);
+    }
+    ..scan = Platform.isAndroid ? AppDownloadHost.mediaScan : null;
   RemoteSearchService(
     searcher: searcher,
     downloads: downloads,

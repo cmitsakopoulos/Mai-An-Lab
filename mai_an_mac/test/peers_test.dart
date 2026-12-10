@@ -414,10 +414,10 @@ void main() {
     );
 
     // The queue: lands in the receive folder, under artist and album.
-    cat.setFileHash(
-      cat.db.select('SELECT id FROM files').single['id'] as int,
-      null,
-    );
+    // Streamed whole already, it is kept from the cache, with box away
+    // (5.0 D2.8).
+    expect(mac.playback.cachedSong(uid), isTrue);
+    await box.stop();
     expect(mac.fetches.add([uid]), 1);
     expect(mac.fetches.add([uid]), 0, reason: 'queued already');
     while (mac.fetches.toPage()['left'] != 0) {
@@ -425,10 +425,22 @@ void main() {
     }
     expect(mac.fetches.done, 1);
     expect(mac.fetches.failed, isEmpty);
-    expect(
-      File('${tmp.path}/mac-in/Björk/Homogenic/Joga.flac').existsSync(),
-      isTrue,
-    );
+    final kept = File('${tmp.path}/mac-in/Björk/Homogenic/Joga.flac');
+    expect(kept.readAsStringSync(), 'the bytes of Jóga');
+    // Its stream is still one of the last opened, so it was copied, and
+    // the cache lets it go in time.
+    expect(mac.playback.streamCache.busy, contains('$sha'));
+    expect((await mac.playback.streamCache.find('$sha'))!.done, isTrue);
+    // Joined to its song at once, with the hash the cache checked: it
+    // counts as a copy here before any scan.
+    final row = mac.home.catalogue.db
+        .select(
+          'SELECT f.song_id, f.sha256 FROM files f JOIN locations l '
+          'ON l.id = f.location_id WHERE l.root IS NOT NULL',
+        )
+        .single;
+    expect((row['song_id'], row['sha256']), (id, sha));
+    expect(mac.fetches.hasHere(uid), isTrue);
   });
 
   test('what a computer keeps comes on its own (5.0 D.3)', () async {

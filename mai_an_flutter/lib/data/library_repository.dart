@@ -322,6 +322,19 @@ class LibraryRepository {
   Future<List<SongCopy>> songCopies(String uid) =>
       _db.run((db) => songCopiesJob(db, uid));
 
+  /// The artist and album a song kept here goes under (5.0 D2.8).
+  Future<({String artist, String album})?> songFolders(String uid) =>
+      _db.run((db) => songFoldersJob(db, uid));
+
+  /// A file kept from the stream cache joins its song at once (5.0 D2.8).
+  Future<int> keepJoin(
+    String path,
+    String uid,
+    SongCopy copy,
+    int size,
+    String? sha,
+  ) => _db.run((db) => keepJoinJob(db, path, uid, copy, size, sha));
+
   /// The song of this phone's file at [path] (its uid), or null.
   Future<String?> songUidAt(String path) =>
       _db.run((db) => songUidAtJob(db, path));

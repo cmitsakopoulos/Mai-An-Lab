@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:mai_an_core/catalogue.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 // 5.0 D2.5/D2.6: the cache of streamed songs and the range reader, shared
@@ -256,5 +257,105 @@ void main() {
       streamKey(c),
       isNot(streamKey(copy(file: 9, device: 'mac', path: '/b'))),
     );
+  });
+
+  test('keep on this device from the cache (5.0 D2.8)', () async {
+    final cat = Catalogue(sqlite3.openInMemory());
+    final here = cat.ensureLocation(
+      uid: 'm1',
+      kind: 'folder',
+      name: 'Received',
+      root: '${dir.path}/Received',
+    );
+    final far = cat.ensureLocation(
+      uid: 'studio-loc',
+      kind: 'folder',
+      name: 'M',
+    );
+    final song = cat
+        .addFile(
+          far,
+          'Björk/Post/Isobel.flac',
+          tags: const {'title': 'Isobel', 'artist': 'Björk', 'album': 'Post'},
+          facts: const FileFacts(codec: 'flac', duration: 200),
+        )
+        .songId;
+    final uid = cat.song(song)!['uid']! as String;
+    final file = bytesOf(5000);
+    final c = copy(
+      file: 9,
+      device: 'studio',
+      sha: shaOf(file),
+      path: 'Björk/Post/Isobel.flac',
+    );
+    final elsewhere = copy(file: 8, device: 'box', path: '/x/Isobel.mp3');
+
+    // Nothing cached: nothing to keep.
+    expect(await cachedCopy(cache, [elsewhere, c]), isNull);
+    final s = await SongStream.open(
+      cache,
+      streamKey(c),
+      sha: c.sha,
+      sources: [RangeSource('studio', 'Studio', FakeHolder(file).fetch)],
+      chunk: 1000,
+    );
+    expect(await s.fill(), isTrue);
+    final got = await cachedCopy(cache, [elsewhere, c]);
+    expect(got!.copy, same(c));
+
+    final folder = '${dir.path}/Received/Björk/Post';
+    Directory(folder).createSync(recursive: true);
+    File('$folder/Isobel.flac').writeAsStringSync('another song');
+    final dest = freeNameFor(folder, c);
+    expect(dest, '$folder/Isobel (2).flac', reason: 'never over another file');
+
+    final id = await keepFromCache(
+      cat,
+      cache,
+      c,
+      songUid: uid,
+      locationId: here,
+      rel: 'Björk/Post/Isobel (2).flac',
+      dest: dest,
+    );
+    expect(id, isNotNull);
+    expect(File(dest).readAsBytesSync(), file);
+    expect(await cache.finished(streamKey(c)), isNull, reason: 'moved out');
+    final row = cat.db.select(
+      'SELECT song_id, sha256, size, codec FROM files WHERE id = ?',
+      [id],
+    ).single;
+    expect(row['song_id'], song, reason: 'joined to its song at once');
+    expect(row['sha256'], shaOf(file), reason: 'its checked hash');
+    expect(row['size'], 5000);
+    expect(row['codec'], 'flac');
+    // Asked again: it's gone from the cache.
+    expect(
+      await keepFromCache(
+        cat,
+        cache,
+        c,
+        songUid: uid,
+        locationId: here,
+        rel: 'x.flac',
+        dest: '$folder/x.flac',
+      ),
+      isNull,
+    );
+
+    // Playing now: copied, so it keeps playing from the cache.
+    final c2 = copy(file: 10, device: 'studio', sha: shaOf(bytesOf(3000, 3)));
+    await (await SongStream.open(
+      cache,
+      streamKey(c2),
+      sha: c2.sha,
+      sources: [
+        RangeSource('studio', 'Studio', FakeHolder(bytesOf(3000, 3)).fetch),
+      ],
+      chunk: 1000,
+    )).fill();
+    cache.busy.add(streamKey(c2));
+    expect(await cache.take(streamKey(c2), '$folder/a.flac'), isNotNull);
+    expect(await cache.finished(streamKey(c2)), isNotNull);
   });
 }

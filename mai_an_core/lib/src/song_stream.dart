@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import 'catalogue.dart';
 import 'copies.dart';
 import 'stream_cache.dart';
 
@@ -258,4 +259,93 @@ StreamPlan planStream(
           RangeSource(d.uid, d.name, (s, n) => d.fetch(o, s, n)),
     ],
   );
+}
+
+// ── Keep on this device from the cache (5.0 D2.8) ──
+
+/// The first of [copies] held elsewhere that is whole in [cache], with its
+/// file; null when none is.
+Future<({SongCopy copy, File file})?> cachedCopy(
+  StreamCache cache,
+  List<SongCopy> copies,
+) async {
+  for (final c in copies) {
+    if (c.here) continue;
+    final f = await cache.finished(streamKey(c));
+    if (f != null) return (copy: c, file: f);
+  }
+  return null;
+}
+
+/// A file name in [dir] for [copy] that is free: its own name, else
+/// "name (2).ext", and so on.
+String freeNameFor(String dir, SongCopy copy) {
+  final base = copy.path.split(RegExp(r'[/\\]')).last;
+  final name = base.isEmpty ? 'track.${copy.format}' : base;
+  final dot = name.lastIndexOf('.');
+  final stem = dot > 0 ? name.substring(0, dot) : name;
+  final ext = dot > 0 ? name.substring(dot) : '';
+  var out = '$dir/$name';
+  for (var n = 2; File(out).existsSync(); n++) {
+    out = '$dir/$stem ($n)$ext';
+  }
+  return out;
+}
+
+/// Moves [copy]'s finished file out of [cache] to [dest] and joins it to
+/// its song at once: a file of [locationId] at [rel], with the facts and
+/// the hash the cache already checked, so it counts under the last-copy
+/// rule before any scan. Null when it wasn't in the cache.
+Future<int?> keepFromCache(
+  Catalogue cat,
+  StreamCache cache,
+  SongCopy copy, {
+  required String songUid,
+  required int locationId,
+  required String rel,
+  required String dest,
+}) async {
+  final key = streamKey(copy);
+  final entry = await cache.find(key);
+  final checked = entry?.sha;
+  final f = await cache.take(key, dest);
+  if (f == null) return null;
+  return joinKept(
+    cat,
+    copy,
+    songUid: songUid,
+    locationId: locationId,
+    rel: rel,
+    size: await f.length(),
+    sha: checked,
+  );
+}
+
+/// Joins a file kept from the stream cache to its song [songUid] at once:
+/// a file of [locationId] at [rel] with [copy]'s facts and the hash [sha]
+/// the cache checked. Its file id.
+int joinKept(
+  Catalogue cat,
+  SongCopy copy, {
+  required String songUid,
+  required int locationId,
+  required String rel,
+  int? size,
+  String? sha,
+}) {
+  final r = cat.addFile(
+    locationId,
+    rel,
+    songUid: songUid,
+    facts: FileFacts(
+      codec: copy.codec,
+      bitrate: copy.bitrate,
+      sampleRate: copy.sampleRate,
+      bitDepth: copy.bitDepth,
+      size: size ?? copy.size,
+      duration: copy.duration,
+    ),
+  );
+  if (sha != null && sha.isNotEmpty) cat.setFileHash(r.fileId, sha);
+  return r.fileId;
 }
