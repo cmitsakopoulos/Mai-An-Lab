@@ -1938,16 +1938,17 @@ class CompanionServer {
     final ct =
         req.headers.value(HttpHeaders.contentTypeHeader) ??
         'application/octet-stream';
+    final RpcBlob blob;
     try {
-      final blob = blobs.put(buf.takeBytes(), contentType: ct, handle: handle);
-      return _json(req, {
-        'handle': blob.handle,
-        'bytes': blob.bytes.length,
-        'content_type': blob.contentType,
-      });
+      blob = blobs.put(buf.takeBytes(), contentType: ct, handle: handle);
     } on FormatException catch (e) {
       return _json(req, {'error': e.message}, 400);
     }
+    await _json(req, {
+      'handle': blob.handle,
+      'bytes': blob.bytes.length,
+      'content_type': blob.contentType,
+    });
   }
 
   /// Link protocol 2: phone fetches a large RPC payload staged by the Mac.
@@ -2075,7 +2076,7 @@ class CompanionServer {
           }
         }
         if (tmp == null) {
-          return _json(req, {'error': 'No file uploaded'}, 400);
+          return await _fail(req, 400, 'No file uploaded');
         }
         if (trackPath.isEmpty) {
           trackPath = (uploadName?.isEmpty ?? true)
@@ -2338,15 +2339,17 @@ class CompanionServer {
         }
       }
       if (rejectStatus != null) {
-        return _json(req, {'error': rejectMessage}, rejectStatus!);
+        return await _json(req, {'error': rejectMessage}, rejectStatus!);
       }
-      if (part == null) return _json(req, {'error': 'No file uploaded'}, 400);
-      if (size == 0) return _json(req, {'error': 'Empty file'}, 400);
+      if (part == null) {
+        return await _json(req, {'error': 'No file uploaded'}, 400);
+      }
+      if (size == 0) return await _json(req, {'error': 'Empty file'}, 400);
 
       var dest = normalizeNfc('$dir/$name');
       // Built from plain names only, so it is inside; checked all the same.
       if (!isInside(receiveDir, dest)) {
-        return _json(req, {'error': 'Bad file name'}, 400);
+        return await _json(req, {'error': 'Bad file name'}, 400);
       }
       var duplicate = false;
       if (File(dest).existsSync() && File(dest).lengthSync() == size) {

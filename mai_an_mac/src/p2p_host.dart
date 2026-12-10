@@ -245,16 +245,16 @@ class P2pHost {
       final bytes = <int>[];
       await for (final chunk in sock.timeout(const Duration(seconds: 15))) {
         bytes.addAll(chunk);
-        if (bytes.length > 8192) return reply({'error': 'Too long'});
+        if (bytes.length > 8192) return await reply({'error': 'Too long'});
         if (bytes.where((c) => c == 10).length >= 2) break;
       }
       final lines = utf8.decode(bytes, allowMalformed: true).split('\n');
       if (lines.length < 2 || !lines[0].startsWith('peer ')) {
-        return reply({'error': 'Bad pairing request'});
+        return await reply({'error': 'Bad pairing request'});
       }
       final peer = lines[0].substring(5).trim();
       final body = jsonDecode(lines[1]);
-      if (body is! Map) return reply({'error': 'Bad pairing request'});
+      if (body is! Map) return await reply({'error': 'Bad pairing request'});
       final name = '${body['device_name'] ?? 'Android phone'}';
       Map<String, Object?>? ok;
       await _serial(() async {

@@ -17,6 +17,7 @@ import 'page_access.dart';
 import 'peers.dart';
 import 'multipart.dart';
 import 'playback.dart';
+import 'rpc.dart' show RpcBlob;
 import 'server.dart';
 import 'shared.dart';
 import 'ui_page.dart';
@@ -185,14 +186,14 @@ class UiServer {
   Future<void> _dispatch(HttpRequest req, {bool remote = false}) async {
     try {
       if (!remote && !_hostOk(req)) {
-        return _send(req, 403, 'text/plain', 'Forbidden');
+        return await _send(req, 403, 'text/plain', 'Forbidden');
       }
       final path = req.uri.path;
-      if (path == '/mcp') return _mcp(req);
+      if (path == '/mcp') return await _mcp(req);
       // 5.0 D2.1: nothing plays on the server, whoever asks.
       if (path.startsWith('/api/play/') && server.role == DeviceRole.server) {
         await req.drain<void>().catchError((_) {});
-        return _send(
+        return await _send(
           req,
           409,
           'application/json',
@@ -208,21 +209,21 @@ class UiServer {
             req.response.headers
               ..set('content-security-policy', pageCsp)
               ..set('x-frame-options', 'DENY');
-            return _send(
+            return await _send(
               req,
               200,
               'text/html; charset=utf-8',
               remote ? remotePageHtml : uiHtml,
             );
           case '/api/household':
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
               jsonEncode(await _household()),
             );
           case '/api/page':
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
@@ -232,20 +233,27 @@ class UiServer {
             final c = await server.releaseCover(
               req.uri.queryParameters['u'] ?? '',
             );
-            if (c == null) return _send(req, 404, 'text/plain', 'Not found');
+            if (c == null) {
+              return await _send(req, 404, 'text/plain', 'Not found');
+            }
             final r = req.response
               ..statusCode = 200
               ..headers.set('content-type', c.type)
               ..headers.set('cache-control', 'private, max-age=86400')
               ..contentLength = c.bytes.length;
             r.add(c.bytes);
-            return r.close();
+            return await r.close();
           case '/app.css':
-            return _send(req, 200, 'text/css; charset=utf-8', uiCss);
+            return await _send(req, 200, 'text/css; charset=utf-8', uiCss);
           case '/app.js':
-            return _send(req, 200, 'text/javascript; charset=utf-8', uiJs);
+            return await _send(
+              req,
+              200,
+              'text/javascript; charset=utf-8',
+              uiJs,
+            );
           case final p when uiModules.containsKey(p):
-            return _send(
+            return await _send(
               req,
               200,
               'text/javascript; charset=utf-8',
@@ -254,7 +262,7 @@ class UiServer {
           case '/api/health/history':
             final days =
                 int.tryParse(req.uri.queryParameters['days'] ?? '') ?? 30;
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
@@ -264,10 +272,10 @@ class UiServer {
             );
           case '/api/library/playlist':
             final p = server.library.playlist(req.uri.queryParameters['id']);
-            if (p == null) return _bad(req, 'No such playlist', 404);
-            return _send(req, 200, 'application/json', jsonEncode(p));
+            if (p == null) return await _bad(req, 'No such playlist', 404);
+            return await _send(req, 200, 'application/json', jsonEncode(p));
           case '/api/library/search':
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
@@ -281,7 +289,7 @@ class UiServer {
             final q = req.uri.queryParameters;
             final sort = q['sort'] ?? 'artist';
             String? named(String k) => (q[k] ?? '').isEmpty ? null : q[k];
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
@@ -305,7 +313,7 @@ class UiServer {
               ),
             );
           case '/api/library/groups':
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
@@ -317,7 +325,7 @@ class UiServer {
             );
           case '/api/library/stats':
             final q = req.uri.queryParameters;
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
@@ -330,7 +338,7 @@ class UiServer {
             );
           case '/api/library/history':
             final q = req.uri.queryParameters;
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
@@ -343,23 +351,28 @@ class UiServer {
               ),
             );
           case '/api/backup':
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
               jsonEncode(server.backups.status()),
             );
           case '/api/mcp':
-            return _send(req, 200, 'application/json', jsonEncode(_mcpInfo()));
+            return await _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(_mcpInfo()),
+            );
           case '/api/locations':
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
               jsonEncode(server.locations.list(downloads: server.receiveDir)),
             );
           case '/api/catalogue/reviews':
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
@@ -373,21 +386,23 @@ class UiServer {
                     id,
                     asFlac: req.uri.queryParameters['as'] == 'flac',
                   );
-            if (f == null) return _send(req, 404, 'text/plain', 'Not found');
-            return MacPlayback.serve(req, f);
+            if (f == null) {
+              return await _send(req, 404, 'text/plain', 'Not found');
+            }
+            return await MacPlayback.serve(req, f);
           case '/api/song':
             final d = server.songPage.describe(
               req.uri.queryParameters['ref'] ?? '',
             );
             if (d == null) {
-              return _send(
+              return await _send(
                 req,
                 404,
                 'application/json',
                 '{"error":"No such song"}',
               );
             }
-            return _send(req, 200, 'application/json', jsonEncode(d));
+            return await _send(req, 200, 'application/json', jsonEncode(d));
           case '/api/play/sound':
             // What Dynamism reads for a song (2.9c): analysed here once,
             // as the phone does, and kept with the other features.
@@ -395,7 +410,7 @@ class UiServer {
               req.uri.queryParameters['ref'] ?? '',
             );
             final f = src == null ? null : await server.featuresFor(src.path);
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
@@ -413,14 +428,14 @@ class UiServer {
               }),
             );
           case '/api/play/stream':
-            return server.playback.serveStream(
+            return await server.playback.serveStream(
               req,
               req.uri.queryParameters['k'] ?? '',
             );
           case '/api/play/copies':
             // The quality button on the page's player (5.0 D2.7).
             final q = req.uri.queryParameters;
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
@@ -443,17 +458,19 @@ class UiServer {
             final f = server.playback.cached(
               req.uri.queryParameters['k'] ?? '',
             );
-            if (f == null) return _send(req, 404, 'text/plain', 'Not found');
-            return MacPlayback.serve(req, f);
+            if (f == null) {
+              return await _send(req, 404, 'text/plain', 'Not found');
+            }
+            return await MacPlayback.serve(req, f);
           case '/api/catalogue/proposals':
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
               jsonEncode({'proposals': server.locations.proposals()}),
             );
           case '/api/state':
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
@@ -462,7 +479,7 @@ class UiServer {
           case '/api/events':
             return await _events(req);
           case '/api/now/queue':
-            return _send(
+            return await _send(
               req,
               200,
               'application/json',
@@ -470,7 +487,9 @@ class UiServer {
             );
           case '/api/now/art':
             final f = server.nowArt(req.uri.queryParameters['key'] ?? '');
-            if (f == null) return _send(req, 404, 'text/plain', 'Not found');
+            if (f == null) {
+              return await _send(req, 404, 'text/plain', 'Not found');
+            }
             final bytes = f.readAsBytesSync();
             final r = req.response
               ..statusCode = 200
@@ -479,24 +498,26 @@ class UiServer {
               ..headers.set('cache-control', 'private, max-age=86400')
               ..contentLength = bytes.length;
             r.add(bytes);
-            return r.close();
+            return await r.close();
           case '/api/rpc/blob':
             final blob = server.blobs.get(
               req.uri.queryParameters['handle'] ?? '',
             );
-            if (blob == null) return _send(req, 404, 'text/plain', 'Not found');
+            if (blob == null) {
+              return await _send(req, 404, 'text/plain', 'Not found');
+            }
             final r = req.response
               ..statusCode = 200
               ..headers.set(HttpHeaders.contentTypeHeader, blob.contentType)
               ..headers.set('cache-control', 'no-store')
               ..contentLength = blob.bytes.length;
             r.add(blob.bytes);
-            return r.close();
+            return await r.close();
         }
-        return _send(req, 404, 'text/plain', 'Not found');
+        return await _send(req, 404, 'text/plain', 'Not found');
       }
       if (req.method != 'POST' || req.headers.value('x-maian') != '1') {
-        return _send(req, 403, 'text/plain', 'Forbidden');
+        return await _send(req, 403, 'text/plain', 'Forbidden');
       }
       final origin = req.headers.value('origin');
       if (remote) {
@@ -504,14 +525,16 @@ class UiServer {
         // itself, at the address this request came to.
         final host = req.headers.value('host');
         if (origin == null || host == null || origin != 'http://$host') {
-          return _send(req, 403, 'text/plain', 'Forbidden');
+          return await _send(req, 403, 'text/plain', 'Forbidden');
         }
       } else if (origin != null &&
           origin != 'http://localhost:$port' &&
           origin != 'http://127.0.0.1:$port') {
-        return _send(req, 403, 'text/plain', 'Forbidden');
+        return await _send(req, 403, 'text/plain', 'Forbidden');
       }
-      if (path.startsWith('/api/page/')) return _pagePost(req, path, remote);
+      if (path.startsWith('/api/page/')) {
+        return await _pagePost(req, path, remote);
+      }
       await _post(req, path);
     } catch (e) {
       log?.call('UI request ${req.uri.path} failed: $e');
@@ -790,23 +813,25 @@ class UiServer {
         server.resetPairing();
         return _ok(req);
       case '/api/remote/pair':
+        final Map<String, Object?> pairing;
         try {
-          return _ok(req, await server.remote.openPairing(server.deviceName));
+          pairing = await server.remote.openPairing(server.deviceName);
         } on StateError catch (e) {
           return _bad(req, e.message, 503);
         }
+        return _ok(req, pairing);
       case '/api/remote/relay':
         final b = await _body(req);
         try {
           await server.remote.setRelay(
             b['url'] is String ? b['url']! as String : null,
           );
-          return _ok(req);
         } on FormatException catch (e) {
           return _bad(req, e.message);
         } on StateError catch (e) {
           return _bad(req, e.message, 502);
         }
+        return _ok(req);
       case '/api/remote/pair/cancel':
         await server.remote.closePairing();
         return _ok(req);
@@ -850,25 +875,27 @@ class UiServer {
       // ── the phone's playlists ──
       case '/api/library/import_m3u':
         final b = await _body(req);
+        final Map<String, Object?> result;
         try {
-          final r = server.library.importM3u(
+          result = server.library.importM3u(
             '${b['name'] ?? 'Imported.m3u'}',
             '${b['text'] ?? ''}',
           );
           server.changed();
-          return _ok(req, r);
         } on FormatException catch (e) {
           return _bad(req, e.message);
         }
+        return _ok(req, result);
       case '/api/library/op':
         final b = await _body(req);
+        final Map<String, Object?> op;
         try {
-          final op = server.library.enqueue(b);
+          op = server.library.enqueue(b);
           server.changed();
-          return _ok(req, {'op': op});
         } on FormatException catch (e) {
           return _bad(req, e.message);
         }
+        return _ok(req, {'op': op});
       // Get songs here from the other computers (5.0 D.2).
       case '/api/library/get_here':
         final b = await _body(req);
@@ -946,6 +973,7 @@ class UiServer {
         }
         if (_freeing) return _bad(req, 'Already freeing up space');
         _freeing = true;
+        final Map<String, Object?> result;
         try {
           final r = await server.locations.freeUp(
             want.toInt(),
@@ -954,15 +982,16 @@ class UiServer {
             learn: server.phoneHashesFor,
           );
           if (r.files > 0) server.changed();
-          return _ok(req, {
+          result = {
             'bytes': r.bytes,
             'files': r.files,
             'kept': r.kept,
             'failed': r.failed,
-          });
+          };
         } finally {
           _freeing = false;
         }
+        return _ok(req, result);
       case '/api/library/remove_here':
       case '/api/library/delete_songs':
         // Remove from this Mac (the files go, the songs stay) and Delete
@@ -1008,14 +1037,15 @@ class UiServer {
       // ── now playing (v3): remote control of the phone ──
       case '/api/now/cmd':
         final b = await _body(req);
+        final Map<String, Object?> r;
         try {
-          final r = await server.nowCommand(b);
-          return r['ok'] == true
-              ? _ok(req)
-              : _bad(req, '${r['error'] ?? 'The phone refused'}', 409);
+          r = await server.nowCommand(b);
         } on FormatException catch (e) {
           return _bad(req, e.message);
         }
+        return r['ok'] == true
+            ? _ok(req)
+            : _bad(req, '${r['error'] ?? 'The phone refused'}', 409);
       // ── RPC over live link (link protocol 2) ──
       case '/api/rpc/call':
         final b = await _body(req);
@@ -1067,20 +1097,21 @@ class UiServer {
         final ct =
             req.headers.value(HttpHeaders.contentTypeHeader) ??
             'application/octet-stream';
+        final RpcBlob blob;
         try {
-          final blob = server.blobs.put(
+          blob = server.blobs.put(
             buf.takeBytes(),
             contentType: ct,
             handle: req.uri.queryParameters['handle'],
           );
-          return _ok(req, {
-            'handle': blob.handle,
-            'bytes': blob.bytes.length,
-            'content_type': blob.contentType,
-          });
         } on FormatException catch (e) {
           return _bad(req, e.message);
         }
+        return _ok(req, {
+          'handle': blob.handle,
+          'bytes': blob.bytes.length,
+          'content_type': blob.contentType,
+        });
       case '/api/library/cancel':
         final b = await _body(req);
         server.library.cancel('${b['id']}');
@@ -1209,16 +1240,13 @@ class UiServer {
         final b = await _body(req);
         final path = existingFolder(b['path']);
         if (path == null) return _bad(req, 'There is no folder there');
+        final int id;
         try {
-          return _ok(req, {
-            'id': server.locations.add(
-              path,
-              writeTags: b['write_tags'] == true,
-            ),
-          });
+          id = server.locations.add(path, writeTags: b['write_tags'] == true);
         } on ArgumentError catch (e) {
           return _bad(req, '${e.message}');
         }
+        return _ok(req, {'id': id});
       case '/api/locations/scan':
       case '/api/locations/cancel':
       case '/api/locations/remove':
@@ -1314,9 +1342,9 @@ class UiServer {
           jsonEncode(server.backups.status()),
         );
       case '/api/backup/now':
+        final Map<String, Object?> backup;
         try {
-          final e = await server.backups.now();
-          return _send(req, 200, 'application/json', jsonEncode(e));
+          backup = await server.backups.now();
         } on StateError catch (e) {
           return _bad(req, e.message);
         } on FileSystemException catch (e) {
@@ -1325,6 +1353,7 @@ class UiServer {
             'Couldn\'t write the backup: ${e.osError?.message ?? e.message}',
           );
         }
+        return _send(req, 200, 'application/json', jsonEncode(backup));
       case '/api/backup/restore':
         final b = await _body(req);
         final path = b['path'];
@@ -1352,11 +1381,11 @@ class UiServer {
         if (id is! int) return _bad(req, 'Which song?');
         final mb = path.endsWith('musicbrainz');
         final who = mb ? 'MusicBrainz' : 'LRCLIB';
+        final Map<String, Object?> out;
         try {
-          final out = mb
+          out = mb
               ? await server.lookups.musicbrainz(id)
               : await server.lookups.lyrics(id);
-          return _send(req, 200, 'application/json', jsonEncode(out));
         } on ArgumentError catch (e) {
           return _bad(req, '${e.message}');
         } on LookupError catch (e) {
@@ -1370,47 +1399,54 @@ class UiServer {
         } on FormatException {
           return _bad(req, '$who sent something unexpected.');
         }
+        return _send(req, 200, 'application/json', jsonEncode(out));
       case '/api/lookup/use':
         final b = await _body(req);
         final id = b['id'], ch = b['changes'], src = b['source'];
         if (id is! int || ch is! Map || src is! String) {
           return _bad(req, 'Which song, and what to use?');
         }
+        final Map<String, Object?> out;
         try {
-          final out = server.lookups.use(id, ch.cast<String, Object?>(), src);
+          out = server.lookups.use(id, ch.cast<String, Object?>(), src);
           // A change here reaches the files, and the page.
           server.locations.changed();
-          return _send(req, 200, 'application/json', jsonEncode(out));
         } on ArgumentError catch (e) {
           return _bad(req, '${e.message}');
         } on StateError catch (e) {
           return _bad(req, e.message);
         }
+        return _send(req, 200, 'application/json', jsonEncode(out));
       case '/api/song/edit':
       case '/api/song/undo':
         final b = await _body(req);
         final id = b['id'];
         if (id is! int) return _bad(req, 'Which song?');
+        final edit = path == '/api/song/edit';
+        final changes = b['changes'], rev = b['rev'];
+        if (edit && changes is! Map) return _bad(req, 'What changed?');
+        if (!edit && rev is! int) return _bad(req, 'Which change?');
+        final Map<String, Object?> out;
         try {
-          final Map<String, Object?> out;
-          if (path == '/api/song/edit') {
-            final ch = b['changes'];
-            if (ch is! Map) return _bad(req, 'What changed?');
-            out = {'rev': server.songPage.edit(id, ch.cast<String, Object?>())};
+          if (edit) {
+            out = {
+              'rev': server.songPage.edit(
+                id,
+                (changes as Map).cast<String, Object?>(),
+              ),
+            };
           } else {
-            final rev = b['rev'];
-            if (rev is! int) return _bad(req, 'Which change?');
-            final r = server.songPage.undo(id, rev);
+            final r = server.songPage.undo(id, rev as int);
             out = {'rev': r.rev, 'skipped': r.skipped};
           }
           // The files follow (only where tags are written).
           server.locations.projectSoon(after: const Duration(seconds: 1));
-          return _send(req, 200, 'application/json', jsonEncode(out));
         } on ArgumentError catch (e) {
           return _bad(req, '${e.message}: ${e.invalidValue}');
         } on StateError catch (e) {
           return _bad(req, e.message);
         }
+        return _send(req, 200, 'application/json', jsonEncode(out));
       case '/api/play/now':
         // What the page's player plays, for the phone (D2.9).
         final b = await _body(req);
@@ -1464,17 +1500,17 @@ class UiServer {
         if (ids is! List || ids.any((i) => i is! int) || b['accept'] is! bool) {
           return _bad(req, 'Missing ids');
         }
+        final int settled;
         try {
-          return _ok(req, {
-            'settled': server.locations.settle(
-              ids.cast<int>(),
-              accept: b['accept'] as bool,
-              appliedThere: b['applied_there'] == true,
-            ),
-          });
+          settled = server.locations.settle(
+            ids.cast<int>(),
+            accept: b['accept'] as bool,
+            appliedThere: b['applied_there'] == true,
+          );
         } on StateError catch (e) {
           return _bad(req, e.message);
         }
+        return _ok(req, {'settled': settled});
       case '/api/login-item':
         final b = await _body(req);
         await HostOs.current.setLoginItem(b['on'] == true);
@@ -1609,11 +1645,13 @@ class UiServer {
         }
         return _ok(req);
       case '/api/update/git-notes':
+        final String notes;
         try {
-          return _ok(req, {'text': await server.builder.gitNotes()});
+          notes = await server.builder.gitNotes();
         } on FormatException catch (e) {
           return _bad(req, e.message);
         }
+        return _ok(req, {'text': notes});
       // ── problem reports ──
       case '/api/report/text':
         final b = await _body(req);
@@ -1766,10 +1804,10 @@ class UiServer {
     String? name,
     String source = 'chosen',
   }) async {
+    final Map<String, Object?> meta;
     try {
-      final meta = await server.updates.publish(path, source: source);
+      meta = await server.updates.publish(path, source: source);
       if (name != null && name.isNotEmpty) meta['file_name'] = _cleanName(name);
-      return _ok(req, {'update': meta});
     } on FormatException catch (e) {
       return _send(
         req,
@@ -1782,6 +1820,7 @@ class UiServer {
         }),
       );
     }
+    return _ok(req, {'update': meta});
   }
 
   /// A file dropped on the page: the browser can't give us its path, so it

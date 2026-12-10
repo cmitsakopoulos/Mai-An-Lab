@@ -1015,6 +1015,22 @@ void main() {
       expect(r.status, 403);
     });
 
+    test('an asynchronous page handler failure gets an HTTP response', () async {
+      final previous = srv.settings.get('page_remote');
+      addTearDown(() => srv.settings.set('page_remote', previous));
+      // Simulate an unreadable saved setting after the handler reads the body.
+      srv.settings.set('page_remote', 'invalid');
+      final r = await call(
+        'POST',
+        '/api/page/code',
+        baseUrl: ubase(),
+        headers: {'x-maian': '1'},
+        json: {},
+      ).timeout(const Duration(seconds: 5));
+      expect(r.status, HttpStatus.internalServerError);
+      expect(r.json['error'], isA<String>());
+    });
+
     test('a computer is a Companion or the server (5.0 D2.1)', () async {
       final h = {'x-maian': '1'};
       var r = await call('GET', '/api/state', baseUrl: ubase());
