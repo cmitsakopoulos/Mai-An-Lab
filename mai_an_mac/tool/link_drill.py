@@ -18,9 +18,9 @@ over what.
   link_drill.py cable                      you pull the cable, then put it back
   link_drill.py watch                      just follow the journal
 
-adb itself must not ride the link under test: for the Wi-Fi drills, adb
-over USB is fine, but the app then may be using the cable: the summary
-says which path the link was on before the drill. "doze" and
+adb over USB is fine for every drill: if the link itself is on the cable,
+the Wi-Fi drills switch the Companion's cable link off while they run
+(and back on after), so the phone has to use Wi-Fi. "doze" and
 "screen-off" pretend the phone is unplugged (dumpsys battery unplug) and
 put everything back afterwards, also on Ctrl-C.
 
@@ -70,6 +70,32 @@ class Journal:
         with urllib.request.urlopen(url, timeout=5) as r:
             return json.load(r)
 
+    def cable(self, on):
+        """Switches the Companion's cable link. Turning it off waits until
+        the phone is back over Wi-Fi and returns that path."""
+        req = urllib.request.Request(
+            self.base.replace("/api/link/journal", "/api/service"),
+            data=json.dumps({"name": "usb", "on": on}).encode(),
+            headers={"x-maian": "1", "content-type": "application/json"})
+        urllib.request.urlopen(req, timeout=5).close()
+        if on:
+            print("Cable link back on.")
+            return "cable"
+        print("The link was on the USB cable, which Wi-Fi does not touch: "
+              "the cable link is off for this drill (adb keeps working).")
+        t0 = time.time()
+        while time.time() - t0 < 90:
+            for e in self.poll():
+                d = e.get("data") or {}
+                if e["kind"] == "link.up" and not e.get("dev") \
+                        and d.get("via") not in (None, "cable"):
+                    print("  the phone is back over %s; starting\n" % d["via"])
+                    self.seen = []
+                    time.sleep(3)
+                    return d["via"]
+            time.sleep(0.5)
+        sys.exit("The phone did not come back over Wi-Fi within 90 s.")
+
     def recent(self, n=200):
         return self._get(0, n)["events"]
 
@@ -90,7 +116,11 @@ def adb(*args, check=True):
 
 
 def at(e):
-    return datetime.fromisoformat(e["at"].replace("Z", "+00:00")).timestamp()
+    """Seconds since the epoch: the journal stores milliseconds."""
+    t = e["at"]
+    if isinstance(t, (int, float)):
+        return t / 1000
+    return datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
 
 
 def describe(e):
@@ -155,18 +185,25 @@ def summary(name, before, went_down, came_up, up_via):
 
 def drill_wifi(j, secs, name):
     before = current_path(j)
-    t0 = time.time()
-    print("%s: Wi-Fi off for %d s (t=0 is now)" % (name, secs))
-    adb("svc", "wifi", "disable")
+    cable_off = before == "cable"
     try:
-        r = follow(j, t0, secs, stop_when_up=False)
+        if cable_off:
+            before = j.cable(False)
+        t0 = time.time()
+        print("%s: Wi-Fi off for %d s (t=0 is now)" % (name, secs))
+        adb("svc", "wifi", "disable")
+        try:
+            r = follow(j, t0, secs, stop_when_up=False)
+        finally:
+            adb("svc", "wifi", "enable")
+        print("  %+8.1f s   Wi-Fi back on" % (time.time() - t0))
+        r2 = follow(j, t0, secs + 120)
+        went_down = r[0] if r[0] is not None else r2[0]
+        came_up, via = (r2[1], r2[2]) if r2[1] is not None else (r[1], r[2])
+        summary(name, before, went_down, came_up, via)
     finally:
-        adb("svc", "wifi", "enable")
-    print("  %+8.1f s   Wi-Fi back on" % (time.time() - t0))
-    r2 = follow(j, t0, secs + 120)
-    went_down = r[0] if r[0] is not None else r2[0]
-    came_up, via = (r2[1], r2[2]) if r2[1] is not None else (r[1], r[2])
-    summary(name, before, went_down, came_up, via)
+        if cable_off:
+            j.cable(True)
 
 
 def drill_idle(j, minutes, force_doze):
