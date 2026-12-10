@@ -4,16 +4,16 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-# Drop `metrics` everywhere; keep `portmapper` only off Android (below), where
-# a phone behind cellular/public Wi-Fi has no home router to map.
-iroh = { version = "1.5", default-features = false, features = ["tls-ring", "fast-apple-datapath"] }
+iroh = { version = "1.5", default-features = false, features = ["tls-ring"] }
 qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
 rqrr = { version = "0.11.0", default-features = false }
 serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "macros", "sync", "time", "signal"] }
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
-iroh = { version = "1.5", default-features = false, features = ["portmapper"] }
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# Only desktop maps router ports or uses the Apple-specific fast path.
+# The latter calls private socket APIs. Use standard sockets on iOS.
+iroh = { version = "1.5", default-features = false, features = ["portmapper", "fast-apple-datapath"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

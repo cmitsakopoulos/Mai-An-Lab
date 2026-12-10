@@ -8,6 +8,7 @@
 #   maian_p2p/build.sh --linux     target/release/libmaian_p2p.so, on a Linux
 #                                  machine of the bundle's architecture
 #                                  (tool/make_linux.sh bundles it)
+#   maian_p2p/build.sh --ios       device + simulator XCFramework for CocoaPods
 #   maian_p2p/build.sh             Mac and Android
 #
 # Needs rustup's toolchain (not Homebrew's rust), the aarch64-linux-android
@@ -15,16 +16,17 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-mac=0 android=0 linux=0
+mac=0 android=0 linux=0 ios=0
 for a in "$@"; do
   case $a in
     --mac) mac=1 ;;
+    --ios) ios=1 ;;
     --android) android=1 ;;
     --linux) linux=1 ;;
     *) echo "Unknown option: $a" >&2; exit 2 ;;
   esac
 done
-((mac || android || linux)) || { mac=1; android=1; }
+((mac || android || linux || ios)) || { mac=1; android=1; }
 
 # rustup's cargo first: Homebrew's rust may be installed too, and broken.
 for d in /opt/homebrew/opt/rustup/bin /usr/local/opt/rustup/bin "$HOME/.cargo/bin"; do
@@ -65,4 +67,8 @@ if ((android)); then
   # cargo-ndk also copies iroh's own cdylibs, which nothing loads.
   rm -f "$out"/arm64-v8a/libiroh*.so
   echo "Android: $(cd "$out" && pwd)/arm64-v8a/libmaian_p2p.so"
+fi
+
+if ((ios)); then
+  bash ios/build-framework.sh
 fi
