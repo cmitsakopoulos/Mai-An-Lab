@@ -12,6 +12,15 @@ import 'package:mai_an_core/catalogue.dart'
         deviceRecord,
         householdDevices,
         sayWhoIAm,
+        DeviceRecord,
+        Flow,
+        LinkFact,
+        LinkPath,
+        MusicSpread,
+        NetworkGraph,
+        buildGraph,
+        changesNotSeen,
+        musicSpread,
         SyncResponder,
         isInside,
         isPlainName,
@@ -1608,7 +1617,191 @@ class CompanionServer {
         'devices': [
           for (final d in householdDevices(home.catalogue)) d.toJson(),
         ],
+      // 5.1 N4: the same household as a graph.
+      'graph': ?networkGraph(),
     });
+  }
+
+  // ── The household as a graph (5.1 N4) ──
+
+  /// Each device's vector as it last pulled from here, by catalogue id.
+  final _pulled = <String, (Map<String, int>, DateTime)>{};
+
+  void _notePull(String? uid, String name, Map vector) {
+    uid ??= _phoneUid(name);
+    if (uid == null) return;
+    _pulled[uid] = (
+      {
+        for (final e in vector.entries)
+          if (e.value is num) '${e.key}': (e.value as num).toInt(),
+      },
+      DateTime.now(),
+    );
+  }
+
+  /// The catalogue id of the phone called [name], from its record.
+  String? _phoneUid(String name) {
+    if (!home.catalogueOpen) return null;
+    for (final d in householdDevices(home.catalogue)) {
+      if (d.isPhone && d.name == name) return d.uid;
+    }
+    return null;
+  }
+
+  MusicSpread? _music;
+  DateTime _musicAt = DateTime(0);
+
+  /// The household from this computer: [NetworkGraph]'s JSON, or null
+  /// before the catalogue is open.
+  Map<String, Object?>? networkGraph() {
+    if (!home.catalogueOpen) return null;
+    final cat = home.catalogue;
+    final here = home.sync.deviceUid;
+    final now = DateTime.now();
+    final devices = householdDevices(cat);
+    final byName = {
+      for (final d in devices)
+        if (d.isPhone) d.name: d.uid,
+    };
+    final links = <LinkFact>[];
+    final extra = <DeviceRecord>[];
+    final tunnel = remote.status();
+    final sel = (tunnel['path'] is Map
+        ? tunnel['path'] as Map
+        : null)?['selected'];
+    for (final c in clients.values) {
+      final uid = byName[c.name] ?? 'phone:${c.name}';
+      if (!byName.containsKey(c.name)) {
+        extra.add(
+          DeviceRecord(
+            uid: uid,
+            name: c.name,
+            kind: 'phone',
+            role: DeviceRole.phone,
+          ),
+        );
+      }
+      final livePeer = live.peers.where((p) => p.device == c.name).firstOrNull;
+      final ago = now.difference(c.lastSeen);
+      final up = livePeer != null || ago < const Duration(seconds: 90);
+      final ip = livePeer?.ip ?? c.ip;
+      final LinkPath path;
+      if (!up) {
+        path = LinkPath.none;
+      } else if (ip == '127.0.0.1' || ip == '::1') {
+        path = LinkPath.cable;
+      } else if (ip == 'remote') {
+        path = sel is Map && sel['kind'] != 'relay'
+            ? LinkPath.direct
+            : LinkPath.relay;
+      } else {
+        path = LinkPath.lan;
+      }
+      final tunnelRtt = sel is Map && sel['rtt_ms'] is num
+          ? (sel['rtt_ms'] as num).toDouble()
+          : null;
+      links.add(
+        LinkFact(
+          uid,
+          path: path,
+          rttMs: ip == 'remote'
+              ? tunnelRtt ?? c.rtt?.toDouble()
+              : c.rtt?.toDouble(),
+          relay: path == LinkPath.relay
+              ? (sel is Map && sel['addr'] != null
+                    ? '${sel['addr']}'
+                    : tunnel['home_relay'] as String?)
+              : null,
+          seen: c.lastSeen,
+        ),
+      );
+    }
+    for (final p in peers.all) {
+      final on =
+          p.lastError == null &&
+          p.lastSync != null &&
+          now.difference(p.lastSync!) < const Duration(minutes: 11);
+      links.add(
+        LinkFact(
+          p.uid,
+          path: on ? LinkPath.lan : LinkPath.none,
+          rttMs: p.rtt?.toDouble(),
+          seen: p.lastSync,
+        ),
+      );
+    }
+    // Who can be woken: phones whose key holds a ticket, and the phone on
+    // the shared key (the last one that connected).
+    final wakeable = <String>{
+      for (final d in keys.list())
+        if (d['wakeable'] == true && d['uid'] is String) d['uid'] as String,
+      if (keys.wakeOf(DeviceKeys.sharedId) != null)
+        ?byName[settings.lastClient],
+    };
+    double? rateOf(Map<String, Object?> m, String bytes) {
+      final at = m['at'], n = m[bytes];
+      if (at is! int || n is! int) return null;
+      final secs = (now.millisecondsSinceEpoch - at) / 1000;
+      return secs > 0.5 ? n / secs : null;
+    }
+
+    final phoneUid = byName[_activeDevice() ?? settings.lastClient];
+    final flows = <Flow>[
+      for (final st in streamActivity.active())
+        if ((st.to == deviceName
+                ? _uidNamed(devices, st.from)
+                : _uidNamed(devices, st.to))
+            case final uid?)
+          Flow(
+            uid,
+            what: 'stream',
+            toThem: st.from == deviceName,
+            bytesPerSecond: st.rate.toDouble(),
+            label: st.song,
+          ),
+      if (phoneUid != null)
+        for (final m in streaming.values)
+          if (m['done'] != true)
+            Flow(
+              phoneUid,
+              what: 'transfer',
+              toThem: true,
+              bytesPerSecond: rateOf(m, 'sent'),
+            ),
+      if (incoming case final m? when byName[m['from']] != null)
+        Flow(
+          byName[m['from']]!,
+          what: 'transfer',
+          toThem: false,
+          bytesPerSecond: rateOf(m, 'bytes'),
+          label: m['name'] as String?,
+        ),
+    ];
+    if (_music == null ||
+        now.difference(_musicAt) > const Duration(seconds: 30)) {
+      _music = musicSpread(cat);
+      _musicAt = now;
+    }
+    return buildGraph(
+      here: here,
+      devices: devices,
+      extra: extra,
+      links: links,
+      flows: flows,
+      wakeable: wakeable,
+      music: _music,
+      sync: {
+        for (final e in _pulled.entries)
+          e.key: (behind: changesNotSeen(cat, e.value.$1), at: e.value.$2),
+      },
+    ).toJson();
+  }
+
+  static String? _uidNamed(List<DeviceRecord> devices, String name) {
+    for (final d in devices) {
+      if (d.name == name) return d.uid;
+    }
+    return null;
   }
 
   /// Another computer sets this one's role (5.0 D2.2: the page's Network
@@ -2923,6 +3116,9 @@ class CompanionServer {
       peers.seenAt(peer, req.connectionInfo?.remoteAddress.address ?? '');
     } else {
       _seen(who, remote, req: req);
+    }
+    if (op == 'pull' && body['vector'] is Map) {
+      _notePull(peer ?? key?['uid'] as String?, who, body['vector'] as Map);
     }
     final Map<String, Object?> out;
     try {

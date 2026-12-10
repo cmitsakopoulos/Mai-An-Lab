@@ -495,6 +495,26 @@ companion-device pairing) and UnifiedPush (for phones without Google
 Play services) add nothing for a Pixel with wake-ups working: both stay
 behind `WakeChannel` for later.
 
+**N4 as built (2026-12-10, `network/5.1`):**
+
+- `mai_an_core/lib/src/network_graph.dart`: the model both painters
+  draw. Nodes (here, up, asleep or away; wakeable; last seen; songs,
+  songs only there, changes behind), edges from this device to each
+  other one (path: cable, lan, direct, relay, asleep, none; delay; the
+  relay; what flows and how fast; songs the two share). `musicSpread`
+  is one query over each song's devices; `changesNotSeen` counts sync
+  log rows past a device's last pull.
+- The Companion builds it from what it already knows (clients and
+  their address, the serve tunnel's selected path, computer peers,
+  wake tickets, streams and transfers) and serves it as `graph` (v 2)
+  in `/api/v1/network` and at `/api/network/graph` for its page.
+
+Not done in N4, and why: the graph has no event stream of its own; the
+page already gets a state event on every change and fetches the graph
+then (N5). Edges between two *other* devices are not drawn: this
+device only knows its own links, and the phone's view (N6) supplies
+the rest from its side.
+
 Order: N0, N1, N2, N3 for the link; N4 can start beside N1, since the model
 is mostly what N1 emits; N5 and N6 last. One release, 5.1.0, when all of it
 has been checked on the Pixel and a Companion (one as Companion, one as

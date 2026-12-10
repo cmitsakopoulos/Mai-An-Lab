@@ -510,6 +510,13 @@ class UiServer {
               'application/json',
               jsonEncode(server.nowQueue ?? {'rows': const []}),
             );
+          case '/api/network/graph':
+            return await _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(server.networkGraph() ?? const {}),
+            );
           case '/api/now/art':
             final f = server.nowArt(req.uri.queryParameters['key'] ?? '');
             if (f == null) {

@@ -236,6 +236,11 @@ void main() {
         final network = await call('GET', '/api/v1/network', token: token);
         expect(network.status, 200);
         expect((network.json['me'] as Map)['cache'], isNull);
+        final graph = network.json['graph'] as Map;
+        expect(graph['v'], 2);
+        final nodes = (graph['nodes'] as List).cast<Map>();
+        expect(nodes.first['here'], true);
+        expect(nodes.first['uid'], graph['here']);
         expect((await srv.snapshot())['stream_cache'], {
           'used': null,
           'limit': 5 << 30,
