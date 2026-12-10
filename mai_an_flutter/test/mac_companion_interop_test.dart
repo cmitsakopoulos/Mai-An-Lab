@@ -260,13 +260,16 @@ void main() {
       expect(info['status'], 'ok');
       expect(info['device'], 'macOS');
       expect(info['authorized'], false);
+      expect(c.streamDestination, isNull);
       await expectLater(c.pair('0000'), throwsA(isA<CompanionAuthError>()));
       final token = await c.pair('4821');
       expect(token, isNotEmpty);
       expect((await c.ping())['authorized'], true);
+      expect(c.streamDestination, startsWith('pair:'));
       // A fresh client with only the saved token is accepted too.
       final c2 = CompanionClient('127.0.0.1', port: mac.port, authToken: token);
       expect((await c2.ping())['authorized'], true);
+      expect(c2.streamDestination, c.streamDestination);
     },
   );
 

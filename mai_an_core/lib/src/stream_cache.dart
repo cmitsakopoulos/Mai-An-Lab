@@ -22,6 +22,7 @@ class StreamCache {
   final Directory dir;
   final int Function() _now;
   final _open = <String, CacheEntry>{};
+  final _opening = <String, Future<void>>{};
 
   /// Entries in use now (playing or being fetched): trimming and Clear
   /// leave them.
@@ -35,6 +36,27 @@ class StreamCache {
     String? sha,
     String ext = '',
   }) async {
+    // Both playback and prefetch may discover a new file before either has
+    // created its index. Only one handle may own its ranges and write lock.
+    while (_opening.containsKey(key)) {
+      await _opening[key];
+    }
+    final ready = Completer<void>();
+    _opening[key] = ready.future;
+    try {
+      return await _openEntry(key, total, sha, ext);
+    } finally {
+      _opening.remove(key);
+      ready.complete();
+    }
+  }
+
+  Future<CacheEntry> _openEntry(
+    String key,
+    int total,
+    String? sha,
+    String ext,
+  ) async {
     final have = await find(key);
     if (have != null && have.total == total && have.sha == sha) return have;
     if (have != null) await have._wipe();

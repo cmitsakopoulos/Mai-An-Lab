@@ -397,7 +397,10 @@ void main() {
     for (final s in [box, mac]) {
       final net = await http(s, 'GET', '/api/v1/network', token: phoneKey(s));
       final stream = (net['streams'] as List).single as Map;
-      expect(stream['id'], StreamActivity.idFor('$sha', 'mac'));
+      expect(
+        stream['id'],
+        StreamActivity.idFor('$sha', 'uid:${mac.home.sync.deviceUid}'),
+      );
       expect(
         [stream['song'], stream['from'], stream['to']],
         ['Jóga', 'box', 'mac'],

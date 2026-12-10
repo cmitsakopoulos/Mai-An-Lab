@@ -322,7 +322,8 @@ void main() {
     mac.networkInfo = {
       'me': {'name': 'Studio Mac', 'cache': 2 << 20},
       'phones': [
-        {'name': 'Pixel', 'online': true, 'cache': 500},
+        {'name': 'Pixel', 'online': true, 'self': true, 'cache': 500},
+        {'name': 'Pixel', 'online': true, 'self': false, 'cache': 777},
       ],
       'streams': [
         {
@@ -340,6 +341,8 @@ void main() {
     await connect(tester);
     expect(find.textContaining('2.0 MB cached'), findsOneWidget);
     expect(find.textContaining('345 B cached'), findsOneWidget);
+    expect(find.textContaining('777 B cached'), findsOneWidget);
+    expect(find.text('Pixel (this phone)'), findsOneWidget);
     expect(m.client!.headers()['X-Stream-Cache'], '345');
     expect(find.text('Isobel'), findsOneWidget);
     expect(find.textContaining('Studio Mac → Pixel · FLAC · '), findsOneWidget);

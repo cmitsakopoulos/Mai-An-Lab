@@ -1163,7 +1163,7 @@ class UiServer {
         if (gone['kind'] == 'computer' && gone['uid'] is String) {
           server.peers.remove(gone['uid'] as String);
         }
-        await server.live.closeDevice('${gone['name']}', 'Removed');
+        await server.forgetClient(gone);
         server.changed();
         return _send(
           req,

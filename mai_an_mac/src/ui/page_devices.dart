@@ -81,13 +81,13 @@ const ms = v => v == null ? '' : v < 1 ? '<1 ms' : Math.round(v) + ' ms';
 const seenAgo = iso => { const t = Date.parse(iso); return isNaN(t) ? 'not seen yet' : 'seen ' + agoMs(t); };
 
 /// The phones: those seen this run (with how they came) and those paired
-/// with a key of their own, by name.
+/// with a key of their own.
 function phonesOf(s) {
   const out = new Map();
-  for (const c of s.clients || []) out.set(c.name, {name: c.name, live: c.ago < 90, client: c});
+  for (const c of s.clients || []) out.set(c.device_id ?? c.name, {name: c.name, live: c.ago < 90, client: c});
   for (const p of (s.household && s.household.phones) || []) {
-    const was = out.get(p.name);
-    if (was) was.key = p; else out.set(p.name, {name: p.name, live: false, key: p});
+    const id = p.device_id ?? p.name, was = out.get(id);
+    if (was) was.key = p; else out.set(id, {name: p.name, live: false, key: p});
   }
   return [...out.values()].sort((a, b) => (b.live - a.live) || a.name.localeCompare(b.name));
 }

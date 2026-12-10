@@ -422,6 +422,17 @@ void main() {
     },
   );
 
+  test('playback and prefetch share a newly created cache entry', () async {
+    final handles = await Future.wait([
+      cache.open('fresh', total: 4),
+      cache.open('fresh', total: 4),
+    ]);
+    await handles.first.write(0, [1]);
+    await handles.last.write(1, [2]);
+    expect(await cache.usage(), 2);
+    expect(await StreamCache(cache.dir).usage(), 2);
+  });
+
   test('a cache usage scan shares an entry opened during its read', () async {
     final old = await cache.open('old', total: 10);
     await old.write(0, [1]);

@@ -56,6 +56,7 @@ class SongStreamer extends ChangeNotifier {
     required this.metered,
     this.songInfo,
     this.myName,
+    this.myId,
     required Object? Function(String) pref,
     required Future<void> Function(String, String) savePref,
   }) : _pref = pref,
@@ -65,6 +66,7 @@ class SongStreamer extends ChangeNotifier {
   final Future<({String title, String? artist})?> Function(int songId)?
   songInfo;
   final String Function()? myName;
+  final String? Function()? myId;
   final activity = StreamActivity();
   final Future<List<SongCopy>> Function(String uid) copies;
   final List<StreamDevice> Function() devices;
@@ -288,6 +290,7 @@ class SongStreamer extends ChangeNotifier {
     final title = info?.title ?? '';
     final artist = info?.artist;
     final to = myName?.call() ?? 'This phone';
+    final destination = myId?.call() ?? to;
     final key = p.key;
     return SongStream.open(
       cache,
@@ -297,7 +300,7 @@ class SongStreamer extends ChangeNotifier {
       sha: copy.sha,
       ext: copy.format,
       onFetched: (bytes, ms, from, total) => activity.record(
-        id: StreamActivity.idFor(key, to),
+        id: StreamActivity.idFor(key, destination),
         song: title.isNotEmpty ? title : copy.path.split(RegExp(r'[/\\]')).last,
         artist: artist,
         from: from.name,

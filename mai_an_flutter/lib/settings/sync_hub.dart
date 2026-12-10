@@ -219,6 +219,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         if (p is Map) p,
     ];
     final self = m.client?.deviceName;
+    bool isSelf(Map<Object?, Object?> p) =>
+        p['self'] == null ? p['name'] == self : p['self'] == true;
     final streams = <String, ActiveStream>{
       for (final row in (n['streams'] as List?) ?? const [])
         if (row is Map<String, Object?> && row['id'] is String)
@@ -291,11 +293,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         for (final p in phones)
           SettingsTile(
             leading: dotIcon(Icons.smartphone_rounded, p['online'] == true),
-            title:
-                '${p['name'] ?? 'Phone'}${p['name'] == self ? ' (this phone)' : ''}',
+            title: '${p['name'] ?? 'Phone'}${isSelf(p) ? ' (this phone)' : ''}',
             subtitle: [
               phoneLine(p),
-              if ((p['name'] == self && m.streamer != null
+              if ((isSelf(p) && m.streamer != null
                       ? m.client?.streamCacheBytes
                       : p['cache'])
                   case final int bytes)

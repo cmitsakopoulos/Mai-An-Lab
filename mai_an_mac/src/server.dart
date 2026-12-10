@@ -114,7 +114,8 @@ const _receivable = {
 
 /// A phone that has talked to us.
 class ClientInfo {
-  ClientInfo(this.name, this.ip) : lastSeen = DateTime.now();
+  ClientInfo(this.id, this.name, this.ip) : lastSeen = DateTime.now();
+  final String id;
   String name;
   String ip;
   DateTime lastSeen;
@@ -1080,7 +1081,7 @@ class CompanionServer {
     _tick = Timer.periodic(const Duration(seconds: 5), (_) {
       // An open socket is a phone that is here, heartbeat or not.
       for (final p in live.peers) {
-        _seen(p.device, p.ip);
+        _seen(p.device, p.ip, deviceId: p.deviceId);
       }
       _pokeOwnChanges();
       _peersWatch();
@@ -1385,7 +1386,7 @@ class CompanionServer {
         ? rawTitle
         : _baseName(path);
     final artist = songRow?['artist'] as String?;
-    final id = StreamActivity.idFor(streamKey(c), to);
+    final id = StreamActivity.idFor(streamKey(c), _pairedId(key) ?? to);
     await MacPlayback.serve(
       req,
       f,
@@ -1410,18 +1411,20 @@ class CompanionServer {
   /// screen (5.0 C2.3): itself, the other computers, and the phones.
   Future<void> _network(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
-    if (req.headers.value('x-stream-cache') != null &&
-        req.headers.value('x-device-name') != null &&
-        _keyOf(req)?['kind'] != 'computer') {
-      _seen(_deviceOf(req), _from(req), req);
+    final key = _keyOf(req);
+    final requester = _pairedId(key) ?? 'name:${_deviceOf(req)}';
+    if (req.headers.value('x-device-name') != null &&
+        key?['kind'] != 'computer') {
+      _seen(_deviceOf(req), _from(req), req: req);
     }
     final now = DateTime.now();
     final mac = await _macInfo();
     final phones = <String, Map<String, Object?>>{};
     for (final c in clients.values) {
       final ago = now.difference(c.lastSeen).inSeconds;
-      phones[c.name] = {
+      phones[c.id] = {
         'name': c.name,
+        'self': c.id == requester,
         'online': ago < 90,
         'ago': ago,
         'via': c.ip == 'remote'
@@ -1437,8 +1440,12 @@ class CompanionServer {
     for (final d in keys.list()) {
       if (d['kind'] == 'computer') continue;
       final name = '${d['name']}';
-      phones.putIfAbsent(name, () => {'name': name, 'online': false});
-      phones[name]!['seen'] = d['seen'];
+      final id = _pairedId(d)!;
+      final phone = phones.putIfAbsent(
+        id,
+        () => {'name': name, 'online': false, 'self': id == requester},
+      );
+      phone['seen'] = d['seen'];
     }
     final myCache = await playback.streamUsage();
     await _json(req, {
@@ -1781,18 +1788,39 @@ class CompanionServer {
       ? 'remote'
       : req.connectionInfo?.remoteAddress.address;
 
-  String _deviceOf(HttpRequest req) =>
-      _unquote(req.headers.value('x-device-name') ?? 'Phone');
+  String _deviceOf(HttpRequest req) {
+    final header = req.headers.value('x-device-name');
+    return header == null
+        ? '${_keyOf(req)?['name'] ?? 'Phone'}'
+        : _unquote(header);
+  }
 
-  /// One entry per phone, by its name: the same phone over Wi-Fi, the cable
-  /// and the remote link was three entries (each without the others'
-  /// versions); its address now follows the path it last used.
-  void _seen(String name, String? ip, [HttpRequest? req]) {
-    var c = clients[name];
+  // PIN pairs normally have a catalogue UID. QR and older per-device keys
+  // still have their own public pairing ID. Shared-key phones use the name.
+  String? _pairedId(Map<String, Object?>? key) {
+    if (key == null) return null;
+    return key['uid'] == null ? 'pair:${key['id']}' : 'uid:${key['uid']}';
+  }
+
+  /// Drop the removed pairing's telemetry and any sockets it still owns.
+  Future<void> forgetClient(Map<String, Object?> key) async {
+    final id = _pairedId(key)!;
+    clients.remove(id);
+    final sockets = live.peers.where((p) => p.deviceId == id).toList();
+    await Future.wait([for (final p in sockets) live.closeDevice(p.device)]);
+  }
+
+  void _seen(String name, String? ip, {HttpRequest? req, String? deviceId}) {
+    final id =
+        deviceId ??
+        (req == null ? null : _pairedId(_keyOf(req))) ??
+        'name:$name';
+    var c = clients[id];
     if (c == null) {
-      c = clients[name] = ClientInfo(name, ip ?? '');
+      c = clients[id] = ClientInfo(id, name, ip ?? '');
       _note('Phone connected: $name (${ip ?? '?'})');
     } else {
+      c.name = name;
       c.lastSeen = DateTime.now();
       c.ip = ip ?? c.ip;
     }
@@ -1800,7 +1828,12 @@ class CompanionServer {
     final rtt = int.tryParse(req?.headers.value('x-link-rtt') ?? '');
     if (rtt != null && rtt >= 0) c.rtt = rtt;
     final sc = int.tryParse(req?.headers.value('x-stream-cache') ?? '');
-    if (sc != null && sc >= 0) c.streamCache = sc;
+    if (sc != null && sc >= 0) {
+      c.streamCache = sc;
+    } else if (req?.uri.path == '/api/v1/ping' ||
+        req?.uri.path == '/api/v1/network') {
+      c.streamCache = null;
+    }
     final v = req?.headers.value('x-app-version');
     if (v != null && v.isNotEmpty && v != c.appVersion) {
       final was = c.appVersion;
@@ -1854,7 +1887,7 @@ class CompanionServer {
       // Another computer timing its link here (5.0 C2.1): not a phone.
       peers.seenAt(peer, req.connectionInfo?.remoteAddress.address ?? '');
     } else if (ok) {
-      _seen(_deviceOf(req), _from(req), req);
+      _seen(_deviceOf(req), _from(req), req: req);
     }
     final offer = ok ? updates.offer : null;
     final engineOffer = ok ? updates.engine.offer : null;
@@ -1879,6 +1912,7 @@ class CompanionServer {
       // Ping itself is open (discovery needs it), so the client learns here
       // whether its token still works instead of on the next 401.
       'authorized': ok,
+      'stream_destination': ?_pairedId(key),
       'companion_version': appVersion,
       // The link protocol this Mac speaks and the oldest phone it serves.
       'link': linkProtocol,
@@ -2005,9 +2039,14 @@ class CompanionServer {
       return _json(req, {'error': 'Expected a WebSocket upgrade'}, 400);
     }
     final who = _deviceOf(req);
-    _seen(who, _from(req), req);
+    _seen(who, _from(req), req: req);
     away.back();
-    await live.accept(req, who, via: _from(req));
+    await live.accept(
+      req,
+      who,
+      via: _from(req),
+      deviceId: _pairedId(_keyOf(req)),
+    );
   }
 
   /// Link protocol 2: phone uploads a large RPC payload over REST and gets a
@@ -2066,11 +2105,19 @@ class CompanionServer {
     if (_constEq(attempt, pin)) {
       _pinFailures = 0;
       _note('Paired with $name');
-      if (kind == 'phone') _seen(name, _from(req), req);
+      final token = keys.issue(name: name, kind: kind, uid: uid);
+      if (kind == 'phone') {
+        _seen(
+          name,
+          _from(req),
+          req: req,
+          deviceId: _pairedId(keys.check(token)),
+        );
+      }
       _notify(kind == 'phone' ? 'Phone paired' : 'Computer paired', name);
       return _json(req, {
         'status': 'paired',
-        'token': keys.issue(name: name, kind: kind, uid: uid),
+        'token': token,
         'server_name': deviceName,
         'device': home.sync.deviceUid,
         'role': role.name,
@@ -2468,7 +2515,7 @@ class CompanionServer {
           };
       locations.fileLanded(dest, songUid: asked);
       final sender = _deviceOf(req);
-      _seen(sender, remote, req);
+      _seen(sender, remote, req: req);
       if (!duplicate) {
         received.insert(0, {
           'name': _baseName(dest),
@@ -2569,7 +2616,7 @@ class CompanionServer {
       }, 404);
     }
     final who = _deviceOf(req);
-    _seen(who, _from(req), req);
+    _seen(who, _from(req), req: req);
     _note(
       '$who is downloading ${isEngine ? 'the Soulseek engine' : 'Mai An'} '
       '${c['version_name']} (${c['version_code']})',
@@ -2633,7 +2680,7 @@ class CompanionServer {
     final slot = updates.slot(target);
     final what = target == 'engine' ? 'Soulseek engine' : 'App';
     final who = _deviceOf(req);
-    _seen(who, _from(req), req);
+    _seen(who, _from(req), req: req);
     final before = slot.phoneStatus?['state'];
     updates.setPhoneStatus({
       'state': state,
@@ -2668,7 +2715,7 @@ class CompanionServer {
     final body = await _readJson(req);
     if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
     final who = _deviceOf(req);
-    _seen(who, _from(req), req);
+    _seen(who, _from(req), req: req);
     final r = reports.add(body, device: who);
     final bug = r['kind'] == 'bug';
     _note(
@@ -2713,7 +2760,7 @@ class CompanionServer {
     final body = await _readJson(req);
     if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
     final who = _deviceOf(req);
-    _seen(who, _from(req), req);
+    _seen(who, _from(req), req: req);
     health.record(body, who);
     _changed();
     await _json(req, {'status': 'ok'});
@@ -2734,7 +2781,7 @@ class CompanionServer {
     if (peer != null) {
       peers.seenAt(peer, req.connectionInfo?.remoteAddress.address ?? '');
     } else {
-      _seen(who, remote, req);
+      _seen(who, remote, req: req);
     }
     final Map<String, Object?> out;
     try {
@@ -2830,7 +2877,7 @@ class CompanionServer {
 
   Future<void> _libraryOps(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
-    _seen(_deviceOf(req), _from(req), req);
+    _seen(_deviceOf(req), _from(req), req: req);
     await _json(req, {'status': 'ok', 'ops': library.wire});
   }
 
@@ -2839,7 +2886,7 @@ class CompanionServer {
     final body = await _readJson(req);
     if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
     final who = _deviceOf(req);
-    _seen(who, _from(req), req);
+    _seen(who, _from(req), req: req);
     final results = body['results'] as List? ?? const [];
     final failedBefore = library.failures.length;
     library.ack(results);
@@ -3201,6 +3248,7 @@ class CompanionServer {
         for (final c in cl)
           {
             'name': c.name,
+            'device_id': c.id,
             'ip': c.ip,
             'ago': now.difference(c.lastSeen).inSeconds,
             'app_version': c.appVersion,
@@ -3248,7 +3296,12 @@ class CompanionServer {
         'phones': [
           for (final d in keys.list())
             if (d['kind'] != 'computer')
-              {'id': d['id'], 'name': d['name'], 'seen': d['seen']},
+              {
+                'id': d['id'],
+                'device_id': _pairedId(d),
+                'name': d['name'],
+                'seen': d['seen'],
+              },
         ],
       },
       // Songs being fetched from the other computers (5.0 D.2).

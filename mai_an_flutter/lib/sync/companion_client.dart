@@ -151,6 +151,7 @@ class CompanionClient {
   /// link's delay (5.0 C2.1).
   int? rttMs;
   int? streamCacheBytes;
+  String? streamDestination;
 
   Map<String, String> headers() => {
     'X-Device-Name': pyQuote(deviceName),
@@ -216,6 +217,7 @@ class CompanionClient {
     if (r.status == 200) {
       final info = r.json();
       linkBlocked = linkMismatch(info);
+      streamDestination = info['stream_destination'] as String?;
       return info;
     }
     throw CompanionHttpError(

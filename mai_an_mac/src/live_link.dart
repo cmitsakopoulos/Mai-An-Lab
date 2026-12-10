@@ -72,11 +72,16 @@ class LiveLink {
   /// and the first stays for [handoff] so calls already asked over it are
   /// still answered. [via] says where it came from as the page shows it
   /// (`remote` for the tunnel); the socket's address by default.
-  Future<void> accept(HttpRequest req, String device, {String? via}) async {
+  Future<void> accept(
+    HttpRequest req,
+    String device, {
+    String? via,
+    String? deviceId,
+  }) async {
     final ip = via ?? req.connectionInfo?.remoteAddress.address ?? '';
     final ws = await WebSocketTransformer.upgrade(req);
     ws.pingInterval = pingInterval;
-    final peer = LivePeer._(device, ip, ws);
+    final peer = LivePeer._(device, deviceId, ip, ws);
     final old = _peers[device];
     _peers[device] = peer;
     if (old != null) {
@@ -366,7 +371,9 @@ class _Pending<T> {
 }
 
 class LivePeer {
-  LivePeer._(this.device, this.ip, this._ws) : since = DateTime.now();
+  LivePeer._(this.device, this.deviceId, this.ip, this._ws)
+    : since = DateTime.now();
+  final String? deviceId;
   final String device, ip;
   final WebSocket _ws;
   final DateTime since;

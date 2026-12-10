@@ -294,6 +294,80 @@ void main() {
       },
     );
 
+    test('same-name phones keep separate cache counts and streams', () async {
+      final a = await pair(), b = await pair();
+      const name = {'x-device-name': 'Pixel%208'};
+      final cat = srv.home.catalogue;
+      final loc = cat.ensureLocation(
+        uid: 'music',
+        kind: 'folder',
+        name: 'Music',
+        root: tmp.path,
+      );
+      File('${tmp.path}/track.flac').writeAsBytesSync([1, 2, 3]);
+      cat.addFile(
+        loc,
+        'track.flac',
+        tags: {'title': 'Track'},
+        facts: const FileFacts(codec: 'flac', size: 3),
+      );
+      final destinations = <Object?>[];
+      for (final (token, bytes) in [(a, 11), (b, 22)]) {
+        final ping = await call(
+          'GET',
+          '/api/v1/ping',
+          token: token,
+          headers: {...name, 'x-stream-cache': '$bytes'},
+        );
+        destinations.add(ping.json['stream_destination']);
+        final range = await call(
+          'GET',
+          '/api/v1/file?loc=music&path=track.flac',
+          token: token,
+          headers: {...name, 'range': 'bytes=0-1'},
+        );
+        expect(range.bytes, [1, 2]);
+      }
+      Future<Map<String, Object?>> network() async =>
+          (await call('GET', '/api/v1/network', token: a)).json;
+      final net = await network();
+      final phones = (net['phones'] as List).cast<Map>();
+      expect(phones.map((p) => p['cache']), unorderedEquals([11, 22]));
+      expect(phones.singleWhere((p) => p['self'] == true)['cache'], 11);
+      final streams = (net['streams'] as List).cast<Map>();
+      expect(streams.map((s) => s['bytes']), unorderedEquals([2, 2]));
+      expect(streams.map((s) => s['id']).toSet(), hasLength(2));
+      for (final destination in destinations) {
+        expect(
+          streams.where((s) => '${s['id']}'.endsWith(':$destination')),
+          hasLength(1),
+        );
+      }
+      expect((await srv.snapshot())['clients'], hasLength(2));
+      await call('GET', '/api/v1/ping', token: a, headers: name);
+      final after = (await network())['phones'] as List;
+      expect(after.map((p) => p['cache']), unorderedEquals([null, 22]));
+      final socket = await WebSocket.connect(
+        '${base.replaceFirst('http', 'ws')}/api/v1/live',
+        headers: {
+          ...name,
+          'authorization': 'Bearer $b',
+          'x-link-protocol': '3',
+        },
+      );
+      addTearDown(socket.close);
+      final removed = await call(
+        'POST',
+        '/api/household/remove',
+        baseUrl: 'http://127.0.0.1:${ui.port}',
+        headers: {'x-maian': '1'},
+        json: {'id': srv.keys.check(a)!['id']},
+      );
+      expect(removed.status, 200);
+      expect(srv.live.up, isTrue);
+      expect((await srv.snapshot())['clients'], hasLength(1));
+    });
+
     test('wrong PIN is 403, and five of them rotate the PIN', () async {
       for (var i = 0; i < 4; i++) {
         final r = await call('POST', '/api/v1/pair', json: {'pin': '0000'});

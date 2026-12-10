@@ -150,13 +150,14 @@ void main() {
         ],
         myName: () => 'Pixel',
         metered: () async => false,
+        myId: () => 'uid:phone',
         pref: (_) => null,
         savePref: (_, _) async {},
       );
       await streamer.prefetch('song');
       final before = streamer.activity.active().single;
       expect(before.song, 'a.flac');
-      expect(before.id, '$sha:Pixel');
+      expect(before.id, '$sha:uid:phone');
       expect(before.bytes, data.length);
       final (_, stream) = await streamer.open('song');
       expect(await collect(stream!.read(0, data.length)), data);

@@ -540,7 +540,7 @@ class MacPlayback {
   }) async {
     void onFetched(int bytes, int durMs, RangeSource from, int total) {
       activity.record(
-        id: StreamActivity.idFor(key, _deviceName),
+        id: StreamActivity.idFor(key, 'uid:$_me'),
         song: title,
         artist: artist,
         from: from.name,
