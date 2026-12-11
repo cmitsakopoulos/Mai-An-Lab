@@ -8,7 +8,7 @@ import {
 import {createEventStream, clearConfirmCache} from '/js/rpc.js';
 import {fromPhone} from '/js/macplayer.js';
 import {confirmPrompt, hasOpenOverlay} from '/js/components.js';
-import {openOmni, omniOpen} from '/js/omni.js';
+import {openOmni, omniOpen, mountOmni} from '/js/omni.js';
 import {renderHome, initHome} from '/js/pages/home.js';
 import {renderDevices, renderReportsSeen, initDevices, updateState, CORE_SVCS} from '/js/pages/devices.js';
 import {initPhone} from '/js/pages/phone.js';
@@ -196,8 +196,8 @@ window.addEventListener('scroll', () => {
 }, {passive: true});
 let gChordAt = 0;
 window.addEventListener('keydown', e => {
-  // ⌘K: go anywhere, from any page (also over a focused field).
-  if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k' && !hasOpenOverlay()) { e.preventDefault(); openOmni(); return; }
+  // ⌘F: the page's own search field, where it has one, else Home's.
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f' && !hasOpenOverlay()) { e.preventDefault(); focusSearch(); return; }
   if (hasOpenOverlay() || omniOpen() || e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
   const now = Date.now();
   if (gChordAt && now - gChordAt < 1000) {
@@ -206,20 +206,19 @@ window.addEventListener('keydown', e => {
     if (dest) { e.preventDefault(); showPage(dest); return; }
   }
   if (e.key === 'g') { gChordAt = now; return; }
-  if (e.key === '/') {
-    const active = document.querySelector('section.page:not([hidden]) input[type=search]');
-    if (active) { e.preventDefault(); active.focus(); active.select(); return; }
-  }
+  if (e.key === '/') { e.preventDefault(); focusSearch(); return; }
   const k = PAGE_KEYS[e.key];
   if (k) showPage(k);
 });
 $('who').addEventListener('click', () => go('devices'));
-// Home's search field opens the palette; typing into it carries the letter over.
-$('homeOmni').addEventListener('click', () => openOmni());
-$('homeOmni').addEventListener('keydown', e => {
-  if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); openOmni(e.key); }
-  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openOmni(); }
-});
+// Home's search field: its results drop down under it.
+mountOmni($('homeOmni'), $('omniList'));
+function focusSearch() {
+  const active = document.querySelector('section.page:not([hidden]) input[type=search]');
+  if (active && active.id !== 'homeOmni') { active.focus(); active.select(); return; }
+  if (!active) showPage('home');
+  setTimeout(() => openOmni(), 0);
+}
 $('quit').hidden = remote;
 $('quit').addEventListener('click', async () => {
   const ok = await confirmPrompt({

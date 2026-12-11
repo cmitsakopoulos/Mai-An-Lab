@@ -20,7 +20,6 @@ const HM = {
   landing: null, landingAt: 0, landingBusy: false,
   added: null, addedKey: '',
   played: null, playedKey: '',
-  queue: null, queueRev: null,
   sigs: {},
 };
 
@@ -44,7 +43,6 @@ export function renderHome(s) {
   $('greet').textContent = greeting();
   statusLine(s);
   pairHero(s);
-  nowHero(s);
   renderMoving(s);
   load(s);
   drawShelves(s);
@@ -107,43 +105,6 @@ function pairHero(s) {
     el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), 'ghost'))));
 }
 
-// ── Now playing ──
-
-function upNext(s) {
-  const q = HM.queue;
-  if (!q || !q.rows) return [];
-  const cur = q.current;
-  const at = q.rows.findIndex(r => r.i === cur);
-  return q.rows.slice(at < 0 ? 0 : at + 1, (at < 0 ? 0 : at + 1) + 4);
-}
-
-function nowHero(s) {
-  const n = app.NP;
-  if (!n) { if (changed('now', '')) morphFill('homeNow'); return; }
-  const next = upNext(s);
-  const sig = [n.path, n.art, n.playing, n.title, n.device, canPlay(), next.map(r => r.i + r.path).join(',')].join('|');
-  if (!changed('now', sig)) return;
-  const art = n.art
-    ? el('div', {class: 'cover hero-art'}, el('img', {src: coverUrl(n.art), alt: ''}))
-    : coverArt(n.path, {seed: n.album || n.title || '', cls: 'hero-art'});
-  const lnk = (text, k) => text ? el('span', {class: 'lnk', title: 'Show in the Library', onclick: () => app.setFilter(k, text)}, text) : null;
-  const rows = next.map(r => el('div', {class: 'np-next-row', 'data-key': r.i + '|' + r.path, title: 'Double-click to play now', ondblclick: () => app.nowCmd('play_at', {index: r.i, path: r.path, rev: HM.queue.rev})},
-    coverArt(r.path, {seed: r.title || '', size: 34, round: 7}),
-    el('div', {class: 't'}, el('b', {class: 'ell'}, r.title || (r.path || '').split('/').pop()), el('small', {class: 'ell'}, r.artist || ''))));
-  // Patched, not replaced: a skip changes the words and the cover, and
-  // nothing else on the page moves.
-  morphFill('homeNow', el('div', {class: 'card np-hero'},
-    art,
-    el('div', {class: 'np-main'},
-      el('div', {class: 'eyebrow'}, el('span', {class: 'dot on'}), (n.playing ? 'Playing on ' : 'Paused on ') + (n.device || 'the phone')),
-      el('h2', {class: 'np-title'}, n.title || 'Unknown'),
-      el('div', {class: 'mute'}, lnk(n.artist, 'artist'), n.artist && n.album ? ' · ' : null, lnk(n.album, 'album')),
-      // The transport is the mini player's, always at the bottom: one set
-      // of controls, with seek, shuffle and repeat, rather than two.
-      s.queue ? el('div', {class: 'np-ctl'}, btn('Queue', () => app.openQueue(), 'ghost', 'list')) : null),
-    rows.length ? el('div', {class: 'np-next'}, el('div', {class: 'eyebrow'}, 'Up next'), rows) : null));
-}
-
 const canPlay = () => app.canDo('play_paths');
 
 // ── Right now (transfers and edits moving) ──
@@ -171,12 +132,6 @@ async function load(s) {
   if (L.known && HM.playedKey !== playKey) {
     HM.playedKey = playKey;
     get('/api/library/history?limit=120').then(d => { HM.played = (d && d.rows) || []; redraw(); }).catch(() => {});
-  }
-  const q = s.queue && s.live && s.live.up ? s.queue : null;
-  if (!q) HM.queue = null;
-  else if (q.rev !== HM.queueRev) {
-    HM.queueRev = q.rev;
-    get('/api/now/queue').then(d => { if (d && d.rows) HM.queue = d; if (onHome() && app.S) nowHero(app.S); }).catch(() => {});
   }
   if (rpcCan(s, 'search.landing') && !HM.landingBusy && Date.now() - HM.landingAt > 600000) loadLanding(false);
 }

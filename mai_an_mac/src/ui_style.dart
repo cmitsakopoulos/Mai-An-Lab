@@ -437,6 +437,16 @@ body.has-mini .jarvis-shell{height:calc(100vh - 295px)}
 .mini .tail{display:flex;align-items:center;gap:10px;justify-content:flex-end}
 .mini .tail .ib svg{width:17px;height:17px}
 .mini .tail .ib[aria-pressed=true]{color:var(--accent);background:var(--accent-soft)}
+.mini .tail-sep{width:1px;height:22px;background:var(--line2);margin:0 2px}
+/* Up next: the queue's one door, with how much is in it. */
+.q-btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border-radius:999px;border:1px solid var(--line2);
+  background:none;color:var(--ink);font:inherit;font-size:12px;font-weight:650;font-variant-numeric:tabular-nums;cursor:pointer;
+  transition:background .15s,border-color .15s,color .15s}
+.q-btn svg{width:16px;height:16px;fill:currentColor}
+.q-btn span:empty{display:none}
+.q-btn:hover{background:var(--card2);filter:none}
+.q-btn[aria-pressed=true]{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 55%,transparent);background:var(--accent-soft)}
+.q-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 /* ⋯ menus */
 button.more svg{stroke-width:3.2}
@@ -971,19 +981,7 @@ mark{background:color-mix(in srgb,var(--accent) 35%,transparent);color:inherit;b
 .tcell>div{min-width:0}
 .tcell .cover{border-radius:7px}
 /* Home (step 1c) */
-#homeNow:not(:empty){margin-top:4px}
-.np-hero{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(220px,300px);gap:22px;align-items:center;padding:18px}
-.np-hero .hero-art{width:168px;height:168px;border-radius:14px}
-.np-main{min-width:0;display:flex;flex-direction:column;gap:6px}
-.np-hero .np-title{font-size:28px;line-height:1.15;margin:0;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .eyebrow{font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);font-weight:600;display:flex;align-items:center;gap:7px}
-.np-ctl{display:flex;align-items:center;gap:8px;margin-top:10px}
-.np-next{display:flex;flex-direction:column;gap:8px;border-left:1px solid var(--line);padding-left:18px;min-width:0}
-.np-next-row{display:flex;gap:10px;align-items:center;min-width:0;cursor:default}
-.np-next-row .t{min-width:0;display:flex;flex-direction:column}
-.np-next-row b{font-size:13px;font-weight:600}
-.np-next-row small{font-size:11.5px;color:var(--mute)}
-@media (max-width:1100px){.np-hero{grid-template-columns:auto minmax(0,1fr)}.np-next{display:none}}
 .shelf{display:grid;grid-auto-flow:column;grid-auto-columns:148px;gap:16px;overflow-x:auto;padding:2px 2px 10px;scroll-snap-type:x proximity;scrollbar-width:thin}
 .stile{display:flex;flex-direction:column;gap:2px;min-width:0;scroll-snap-align:start;cursor:pointer;outline:none}
 .stile-art{position:relative;margin-bottom:6px}
@@ -1042,21 +1040,22 @@ mark{background:color-mix(in srgb,var(--accent) 35%,transparent);color:inherit;b
 .look-links .chip{text-decoration:none;color:inherit} .look-links .chip svg{width:12px;height:12px}
 .look-out:not(:empty){margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
 .look-facts{display:grid;gap:6px;margin-top:6px} .look-fact{display:grid;grid-template-columns:auto 110px 1fr;gap:8px;align-items:baseline;font-size:13px;cursor:pointer} .look-fact span:last-child{overflow-wrap:anywhere}
-/* Go anywhere (⌘K) and Home's field that opens it (4.2.0). */
-.omni-field{display:flex;align-items:center;gap:10px;width:100%;max-width:640px;margin:-6px 0 22px;padding:11px 14px;border-radius:12px;
-  border:1px solid var(--line2);background:var(--card2);color:var(--mute);font:inherit;font-size:14px;text-align:left;cursor:text}
-.omni-field:hover{border-color:var(--line2);color:var(--ink)}
-.omni-field:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
-.omni-field svg{width:17px;height:17px;flex:none}
+.omni-field{position:relative;display:flex;align-items:center;gap:10px;width:100%;max-width:640px;margin:-6px 0 22px;padding:0 14px;border-radius:12px;
+  border:1px solid var(--line2);background:var(--card2);color:var(--mute);font-size:14px;transition:border-color .15s,box-shadow .15s,background .15s}
+.omni-field:hover{color:var(--ink)}
+.omni-field:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);background:var(--card);color:var(--ink)}
+.omni-field>svg{width:17px;height:17px;flex:none}
+.omni-field input[type=search]{flex:1;min-width:0;border:0;background:none;box-shadow:none;outline:none;font:inherit;font-size:14px;color:var(--ink);padding:11px 0}
+.omni-field input[type=search]::placeholder{color:var(--mute)}
+.omni-field input[type=search]::-webkit-search-cancel-button{display:none}
+.omni-field:focus-within>kbd{opacity:0}
 kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:var(--mute);background:var(--card);border:1px solid var(--line2);
-  border-bottom-width:2px;border-radius:6px;padding:3px 6px;margin:0 2px}
-.omni-scrim{position:fixed;inset:0;z-index:85;background:rgba(0,0,0,.42);backdrop-filter:blur(3px);display:flex;justify-content:center;
-  align-items:flex-start;padding:12vh 20px 20px;animation:fade .12s ease}
-.omni{width:min(640px,100%);max-height:70vh;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line2);
-  border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,.5);overflow:hidden;animation:pop .16s cubic-bezier(.2,.8,.2,1)}
-.omni-in{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
-.omni-in>svg{width:18px;height:18px;color:var(--mute);flex:none}
-.omni-in input[type=search]{border:0;background:none;box-shadow:none;font-size:16px;padding:4px 0}
+  border-bottom-width:2px;border-radius:6px;padding:3px 6px;margin:0 2px;transition:opacity .15s}
+/* Its results, dropped down under it in place. */
+.omni-drop{position:absolute;left:-1px;right:-1px;top:calc(100% + 6px);z-index:60;max-height:min(60vh,520px);background:var(--card);
+  border:1px solid var(--line2);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.28);animation:drop .14s cubic-bezier(.2,.8,.2,1)}
+@keyframes drop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.omni-drop{animation:none}}
 .omni-list{overflow:auto;padding:6px}
 .omni-group{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);padding:10px 10px 4px}
 .omni-row{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:9px;background:none;color:var(--ink);
@@ -1066,7 +1065,6 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 .omni-row.on{background:var(--card2)}
 .omni-row.on svg{color:var(--accent)}
 .omni-none{padding:18px 12px;color:var(--mute);font-size:13px}
-.omni-foot{display:flex;align-items:center;gap:14px;padding:8px 14px;border-top:1px solid var(--line);font-size:11.5px;color:var(--faint)}
 .fb-places{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
 .fb-places .chip{cursor:pointer;color:var(--ink)}
 .fb-places .chip.on{border-color:var(--accent);background:var(--accent-soft)}

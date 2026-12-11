@@ -16,6 +16,16 @@ engine, which ship together under one version. The format follows
   catalogue, rebuilding only when the analysis changes, and draws the
   roadmap for either player. The short walk preview when you pick a point
   still comes from the phone, when it is linked.
+- **Companion: one now-playing place.** Home's now-playing card is gone;
+  the mini player at the bottom is where the song is. Up next is a button
+  there with how many tracks wait, beside the ⋯. The queue drawer no longer
+  repeats the mini player's controls (shuffle, repeat, Auto-Play, where it
+  plays, add to playlist, ±10 s). The song's ⋯ now holds which copy plays
+  and Start Radio; the queue's ⋯ holds only queue things (save as a
+  playlist, clear).
+- **Companion search stays in place.** Home's search field takes typing
+  itself and its results drop down under it, without a window over the
+  page. ⌘F (or /) puts the cursor in the page's search field; ⌘K is gone.
 - `acoustic_geometry.dart` moved from the phone app to `mai_an_core`. The
   old import path still works through a re-export.
 

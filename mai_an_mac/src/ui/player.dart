@@ -115,18 +115,16 @@ function subLinks(artist, album) {
 
 /// The mini-player's ⋯: what's done to the song playing, less often than
 /// play, skip or add.
-function miniMenu() {
+function miniMenu(b) {
   const n = app.NP;
   if (!n) return [];
-  const mac = isMac(), artist = known(n.artist), album = known(n.album), what = '“' + (n.title || 'It') + '”';
+  const mac = isMac();
   const phonePath = !mac && n.path && !macOnly(n.path);
   return [
     {label: 'Song details…', icon: 'info', disabled: !n.path, run: () => openSong(n.path)},
+    n.mac || rpcCan(app.S, 'player.copies') ? {label: 'Which copy plays' + (n.label ? ': ' + n.label : '') + '…', icon: 'hq', run: () => openQuality(b, n)} : null,
     !mac ? {label: 'Start Radio from this song', icon: 'spark', disabled: !rpcCan(app.S, 'player.start_radio'), title: 'Up next becomes songs that flow on from this one', run: () => startRadio(n.path, n.title || 'this song')} : null,
     phonePath ? {label: 'Edit tags…', icon: 'file', disabled: !rpcCan(app.S, 'meta.apply'), run: () => app.openTrackTagEditor([n.path])} : null,
-    '-',
-    artist ? {label: 'All by ' + artist, icon: 'user', run: () => { closeQueue(); app.setFilter('artist', artist); }} : null,
-    album ? {label: 'The album ' + album, icon: 'disc', run: () => { closeQueue(); app.setFilter('album', album); }} : null,
     !mac && rpcCan(app.S, 'dsp.state') ? {label: 'Sound: EQ and Punch…', icon: 'sliders', run: () => go('audio')} : null,
     '-',
     {note: 'Space plays or pauses · ← → jump 10 s · ⇧← ⇧→ skip'},
@@ -324,13 +322,6 @@ export async function startRadio(path, label) {
   } catch (e) {
     toast(e.message || 'Could not start Radio', {tone: 'bad'});
   }
-}
-
-function seekRelative(deltaMs) {
-  if (!app.NP) return;
-  const ms = Math.max(0, Math.min(app.NP.dur || Infinity, npPos() + deltaMs));
-  npBase = ms; npAt = performance.now(); tickMini();
-  nowCmd('seek', {ms: Math.round(ms)});
 }
 
 function setShuffle(on) {
@@ -751,7 +742,8 @@ export function renderQueue(s) {
   $('miniQueue').hidden = !q;
   if (!q) { if (app.qdOpen) closeQueue(); QD = null; qdRev = null; return; }
   const after = Math.max(0, q.total - 1);
-  $('miniQueue').title = after ? 'Up next: ' + after.toLocaleString() + ' track' + (after === 1 ? '' : 's') : 'Up next';
+  $('miniQueue').title = (after ? 'Up next: ' + after.toLocaleString() + ' track' + (after === 1 ? '' : 's') : 'Up next');
+  $('miniQueueN').textContent = after ? (after > 999 ? '999+' : String(after)) : '';
   if (app.qdOpen && q.rev !== qdRev && qdDrag == null) fetchQueue();
 }
 
@@ -795,11 +787,7 @@ function drawQueue() {
   const rows = d.rows, rest = rows.slice(1);
   const mac = isMac(), after = Math.max(0, d.total - 1), canMove = !d.shuffle || mac;
   $('qdSub').textContent = 'On ' + d.device + ' · ' + (after ? nTracks(after) + ' up next' : 'nothing after this');
-  const phoneName = (app.live && app.live.name) || 'the phone';
   fill('qdMore', more(b => [
-    mac ? {label: 'Move to ' + phoneName, icon: 'phone', disabled: !phoneCan('play_paths'), run: () => switchOutput('phone')}
-      : {label: 'Move to this computer', icon: 'mac', run: () => switchOutput('mac')},
-    '-',
     {label: 'Save up next as a playlist…', icon: 'addpl', disabled: !rows.length, run: () => app.newPlaylistPop(b, rows.map(x => x.path))},
     {label: 'Clear up next', icon: 'trash', danger: true, disabled: !rest.length, run: clearUpcoming},
   ], 'Queue actions'));
@@ -883,30 +871,6 @@ export function drawNP() {
   ].join('|');
   if (sig === npSig) return;
   npSig = sig;
-  const tog = (on, ic, label, title, run, extra) => el('button', {class: 'ib tog', 'aria-pressed': String(!!on), title, 'aria-label': label, onclick: run}, icon(ic), extra || null);
-  // A control with a small word above its icon, as the phone's row has.
-  const lab = (word, ic, title, on, run) => el('button', {class: 'ib lab' + (on ? ' on' : ''), title, 'aria-label': title, 'aria-haspopup': 'menu', onclick: e => run(e.currentTarget)}, el('small', {}, word), icon(ic));
-  const acts = [];
-  acts.push(el('button', {class: 'ghost np-seek', title: 'Seek back 10 seconds', 'aria-label': 'Seek back 10 seconds', onclick: () => seekRelative(-10000)}, '−10s'));
-  acts.push(el('button', {class: 'ghost np-seek', title: 'Seek forward 10 seconds', 'aria-label': 'Seek forward 10 seconds', onclick: () => seekRelative(10000)}, '+10s'));
-  if (canDo('shuffle')) acts.push(tog(n.shuffle, 'shuffle', 'Shuffle', n.mac ? (n.shuffle ? 'Shuffle is on: up next is shuffled' : 'Shuffle up next') : n.shuffle ? 'Shuffle is on: the whole library, shuffled' : 'Shuffle the whole library, as the phone\'s Shuffle does', () => setShuffle(!n.shuffle)));
-  if (n.mac || rpcCan(app.S, 'player.copies')) {
-    acts.push(lab(n.label ? String(n.label).toUpperCase() : 'QUALITY', 'hq', 'Which copy plays: ' + (n.label || 'choose'), false, b => openQuality(b, n)));
-  }
-  const autoAt = acts.length;
-  acts.push(lab(isMac() ? 'COMPUTER' : 'PHONE', 'speaker', 'Plays on ' + (isMac() ? 'this computer' : (app.live && app.live.name) || 'the phone'), false, b => openMenu(b, outputItems())));
-  if (canDo('repeat')) { const b = tog(n.repeat !== 'none', 'repeat', 'Repeat', REPEAT_SAYS[n.repeat], () => setRepeat(REPEAT_NEXT[n.repeat] || 'none'), el('i', {class: 'one'}, '1')); b.dataset.mode = n.repeat; acts.push(b); }
-  if (!n.mac && rpcCan(app.S, 'player.autoplay')) {
-    const auto = lab('AUTO-PLAY', 'spark', n.autoplay ? 'Auto-Play is on' + (n.autoplayGenre ? ' (' + n.autoplayGenre + ')' : '') : 'Turn on Auto-Play', n.autoplay, () => setAutoplay(!n.autoplay));
-    auto.removeAttribute('aria-haspopup');
-    auto.setAttribute('aria-pressed', String(!!n.autoplay));
-    acts.splice(autoAt, 0, auto);
-  }
-  const add = popper(el('button', {class: 'ib', title: 'Add to a playlist', 'aria-label': 'Add to a playlist', 'aria-haspopup': 'listbox'}, icon('addpl')), b => app.addToPlaylist(b, [n.path], '“' + (n.title || 'It') + '”'));
-  acts.push(add);
-  if (!n.mac && rpcCan(app.S, 'player.start_radio')) {
-    acts.push(el('button', {class: 'ghost np-seek', title: 'Start Radio from this track', onclick: () => startRadio(n.path, n.title || 'this track')}, 'Radio'));
-  }
   const badges = [];
   if (boost > 0.05) {
     badges.push(el('button', {class: 'badge warn mini-boost', title: 'Dynamism active boost — open Audio & DSP', onclick: () => { closeQueue(); go('audio'); }}, '⚡ +' + boost.toFixed(1) + ' dB'));
@@ -918,8 +882,7 @@ export function drawNP() {
   fill('np', el('div', {class: 'np-art'}, n.art ? el('img', {src: '/api/now/art?key=' + encodeURIComponent(n.art), alt: ''}) : icon('note')),
     el('div', {class: 'np-t'}, el('b', {}, n.title || 'Unknown'), el('div', {class: 'small mute'}, lnk(n.artist, 'artist'), n.artist && n.album ? ' · ' : null, lnk(n.album, 'album')),
       n.mac ? el('div', {class: 'tiny mute', style: 'margin-top:4px'}, fromSays(n)) : null,
-      badges.length ? el('div', {class: 'btns', style: 'margin-top:6px'}, badges) : null,
-      el('div', {class: 'np-acts'}, acts)));
+      badges.length ? el('div', {class: 'btns', style: 'margin-top:6px'}, badges) : null));
 }
 
 export function initPlayer() {
@@ -959,7 +922,7 @@ export function initPlayer() {
     });
   }
   popper($('miniAdd'), b => app.NP && app.addToPlaylist(b, [app.NP.path], '“' + (app.NP.title || 'It') + '”'));
-  fill('miniMore', more(() => miniMenu(), 'More for this song'));
+  fill('miniMore', more(b => miniMenu(b), 'More for this song'));
   const toggleNP = () => app.qdOpen ? closeQueue() : openQueue();
   $('miniOpen').addEventListener('click', toggleNP);
   $('miniTitle').addEventListener('click', toggleNP);

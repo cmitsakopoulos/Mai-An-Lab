@@ -1,5 +1,6 @@
-/// Go-anywhere palette (`/js/omni.js`, 4.2.0): ⌘K on any page, or the search
-/// field on Home. Finds library tracks, artists, albums, playlists, pages,
+/// Go-anywhere search (`/js/omni.js`, 4.2.0; inline since 5.1): Home's
+/// search field, with its results dropping down under it. ⌘F or / puts the
+/// cursor there. Finds library tracks, artists, albums, playlists, pages,
 /// settings and a few actions. It never searches online: its last rows open
 /// Search (in the library) or Settings with the words already typed.
 const uiOmniJs = r'''
@@ -29,9 +30,9 @@ const PLACES = [
   ['Settings', 'settings', 'wrench', 'preferences options config'],
 ];
 
-let box = null, input = null, list = null, rows = [], sel = 0, seq = 0, timer = null, lastFocus = null;
+let input = null, list = null, rows = [], sel = 0, seq = 0, timer = null, open = false;
 
-export const omniOpen = () => !!box;
+export const omniOpen = () => open;
 
 const fold = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
@@ -86,6 +87,7 @@ function draw() {
   rows.forEach((r, i) => {
     if (r.kind !== last) { kids.push(el('div', {class: 'omni-group'}, r.kind === 'Go to' ? 'Pages' : r.kind + (['Song', 'Artist', 'Album', 'Playlist'].includes(r.kind) ? 's' : ''))); last = r.kind; }
     kids.push(el('button', {class: 'omni-row' + (i === sel ? ' on' : ''), role: 'option', 'aria-selected': String(i === sel), id: 'omni-' + i,
+      tabindex: '-1', onmousedown: e => e.preventDefault(),
       onmousemove: () => { if (sel !== i) { sel = i; paintSel(); } }, onclick: () => pick(i)},
       r.art ? artistArt(r.art, {lazy: false}) : icon(r.ic), el('span', {class: 'grow ell'}, r.label), r.sub ? el('small', {class: 'ell'}, r.sub) : null));
   });
@@ -113,7 +115,7 @@ async function update() {
   sel = 0;
   draw();
   const found = await music(q, n);
-  if (found == null || n !== seq || !box) return;
+  if (found == null || n !== seq || !open) return;
   // Music first when it matched: that is usually what was typed.
   rows = q ? [...found, ...playlists(q), ...places(q), ...tail(q)] : rows;
   sel = 0;
@@ -123,42 +125,55 @@ async function update() {
 function pick(i) {
   const r = rows[i];
   if (!r) return;
+  input.value = '';
   closeOmni();
+  input.blur();
   r.run();
 }
 
-export function openOmni(text = '') {
-  if (box) { input.focus(); return; }
-  lastFocus = document.activeElement;
-  input = el('input', {type: 'search', placeholder: 'Search your library, or jump to a page or setting…', 'aria-label': 'Go anywhere',
-    role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'omniList', autocomplete: 'off', spellcheck: 'false'});
-  list = el('div', {class: 'omni-list', id: 'omniList', role: 'listbox'});
-  const panel = el('div', {class: 'omni', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Go anywhere'},
-    el('div', {class: 'omni-in'}, icon('search'), input, el('kbd', {}, 'esc')),
-    list,
-    el('div', {class: 'omni-foot'}, el('span', {}, el('kbd', {}, '↑'), el('kbd', {}, '↓'), ' move'), el('span', {}, el('kbd', {}, '↵'), ' open'), el('span', {class: 'grow'}), el('span', {}, 'Only this computer and the phone: nothing goes online')));
-  box = el('div', {class: 'omni-scrim', onclick: e => { if (e.target === box) closeOmni(); }}, panel);
-  document.body.append(box);
-  input.value = text;
-  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(update, 90); });
-  input.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); if (rows.length) { sel = (sel + 1) % rows.length; paintSel(); } }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); if (rows.length) { sel = (sel - 1 + rows.length) % rows.length; paintSel(); } }
-    else if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); pick(sel); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeOmni(true); }
-  });
+function show() {
+  if (open) return;
+  open = true;
+  list.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
   update();
-  input.focus();
-  const end = input.value.length; input.setSelectionRange(end, end);
 }
 
-export function closeOmni(refocus) {
-  if (!box) return;
+/// Wires Home's search field: its results drop down under it, in place.
+export function mountOmni(field, drop) {
+  input = field; list = drop;
+  input.addEventListener('focus', show);
+  input.addEventListener('input', () => { if (!open) show(); clearTimeout(timer); timer = setTimeout(update, 90); });
+  input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) closeOmni(); }, 120));
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) show(); else if (rows.length) { sel = (sel + 1) % rows.length; paintSel(); } }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); if (rows.length) { sel = (sel - 1 + rows.length) % rows.length; paintSel(); } }
+    else if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); if (open) pick(sel); else show(); }
+    else if (e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation();
+      if (input.value) { input.value = ''; update(); } else { closeOmni(); input.blur(); }
+    }
+  });
+}
+
+/// Puts the cursor in the search field, [text] typed.
+export function openOmni(text = '') {
+  if (!input) return;
+  if (text) input.value = text;
+  input.focus();
+  const end = input.value.length; input.setSelectionRange(end, end);
+  show();
+}
+
+export function closeOmni() {
+  if (!open) return;
   clearTimeout(timer);
   seq++;
-  box.remove();
-  box = input = list = null;
+  open = false;
+  list.hidden = true;
+  list.replaceChildren();
+  input.setAttribute('aria-expanded', 'false');
+  input.removeAttribute('aria-activedescendant');
   rows = [];
-  if (refocus && lastFocus && lastFocus.isConnected) lastFocus.focus();
 }
 ''';
