@@ -246,6 +246,11 @@ abstract final class MaianNative {
       }) ??
       false;
 
+  /// Whether the device has DynamicsProcessing (Android 9+), so the graphic
+  /// EQ runs there and the stock Equalizer isn't needed. False off Android.
+  static Future<bool> eqHasDynamics() async =>
+      await _invoke<bool>('eqHasDynamics') ?? false;
+
   /// The attached EQ's band gains (dB), one per cutoff; all flat bypasses it.
   static Future<void> eqSetGains(List<double> gains) =>
       _invoke<Object?>('eqSetGains', {'gains': gains});

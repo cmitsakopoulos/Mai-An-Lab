@@ -16,8 +16,19 @@ import 'queue_entry.dart';
 
 /// Starts the media service (notification, lockscreen, headset buttons) with
 /// the mobile audio session configuration.
-Future<AudioPlayerHandler> startAudioService() => AudioService.init(
-  builder: AudioPlayerHandler.new,
+///
+/// The stock Equalizer is built only where DynamicsProcessing is missing
+/// (below Android 9). Built anyway, it can fail to exist when a play comes
+/// before the player has its audio session (the app restarted mid-playback
+/// by an update, a computer sending play at once), and just_audio then
+/// fails every play of that process.
+Future<AudioPlayerHandler> startAudioService() async {
+  final stockEq = Platform.isAndroid && !await MaianNative.eqHasDynamics();
+  return _initAudioService(stockEq);
+}
+
+Future<AudioPlayerHandler> _initAudioService(bool stockEq) => AudioService.init(
+  builder: () => AudioPlayerHandler(stockEq: stockEq),
   config: const AudioServiceConfig(
     // Same channel id as the Flet app: after cutover the user's notification
     // settings for it carry over.
@@ -46,17 +57,18 @@ Future<AudioPlayerHandler> startAudioService() => AudioService.init(
 class AudioPlayerHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler
     implements PlaybackBackend {
-  AudioPlayerHandler() {
+  /// [stockEq]: build the stock Equalizer, the EQ's fallback on devices
+  /// without DynamicsProcessing (see [startAudioService]).
+  AudioPlayerHandler({this.stockEq = false}) {
     final effects = <AndroidAudioEffect>[];
     if (Platform.isAndroid) {
-      effects
-        ..add(_equalizer)
-        ..add(_loudnessEnhancer);
-      // The stock Equalizer is only the fallback for devices without
-      // DynamicsProcessing (see _attachEq); it starts off so the two never
-      // stack.
-      _equalizer.setEnabled(false);
+      if (stockEq) effects.add(_equalizer);
+      effects.add(_loudnessEnhancer);
       _loudnessEnhancer.setEnabled(true);
+    }
+    if (Platform.isAndroid && stockEq) {
+      // It starts off so the two never stack (see _attachEq).
+      _equalizer.setEnabled(false);
       _equalizer.parameters
           .then((p) {
             _equalizerParams = p;
@@ -184,6 +196,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     _initAudioSession();
   }
 
+  final bool stockEq;
   final _equalizer = AndroidEqualizer();
   final _loudnessEnhancer = AndroidLoudnessEnhancer();
   late final AudioPlayer _player;
@@ -325,10 +338,12 @@ class AudioPlayerHandler extends BaseAudioHandler
   Future<void> _attachEq(int session) async {
     final ok = await MaianNative.eqAttach(session, kEqFilterCutoffsHz);
     _dpEq = ok;
-    try {
-      await _equalizer.setEnabled(!ok);
-    } catch (e) {
-      debugPrint('AudioPlayerHandler: stock equalizer toggle failed: $e');
+    if (stockEq) {
+      try {
+        await _equalizer.setEnabled(!ok);
+      } catch (e) {
+        debugPrint('AudioPlayerHandler: stock equalizer toggle failed: $e');
+      }
     }
     await setEqGains(_eqGains);
   }

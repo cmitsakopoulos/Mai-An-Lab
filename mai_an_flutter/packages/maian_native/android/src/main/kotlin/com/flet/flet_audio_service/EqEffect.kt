@@ -33,6 +33,11 @@ object EqEffect {
                 setGains(floats(call.argument<Any>("gains")))
                 result.success(null)
             }
+            // Whether this device has DynamicsProcessing (Android 9+): the
+            // player then never builds the stock Equalizer, which only
+            // stands in for it below that.
+            "eqHasDynamics" ->
+                result.success(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
             "eqRelease" -> {
                 release()
                 result.success(null)

@@ -8,7 +8,31 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-11
+
+5.1 is the Network: the household drawn as a graph, a link that follows
+the network as it changes, and a phone the Companion can wake. Plan and
+step log: docs/PLAN_5.1_NETWORK.md.
+
 ### Added
+
+- **The household as a graph.** The Companion's Network page and the
+  phone's Sync → Network draw every device as a node and every link as an
+  edge, styled by the path it uses (cable, same Wi-Fi, direct over the
+  internet, or through a relay named by its region). Four lenses switch
+  what the edges say: Connections, Sync, Music and Activity. Tap or click
+  a device for what you can do with it.
+- **The Companion can wake the phone.** When you play, search or queue
+  songs for a phone that is asleep or away, the Companion sends it a
+  small, contentless push and it connects by itself. The push needs
+  Google Play services on the phone.
+- **The link journal.** The phone and the Companion note every change of
+  path (cable pulled, Wi-Fi lost, moved to the relay) with its time, shown
+  under Network → Activity.
+- **Your music folders, where you look for music.** An empty Companion
+  Library offers to add a music folder or drive first and the phone second,
+  so a computer or server with no phone can be set up. The Library toolbar
+  has Folders…, and Home asks for a folder until the computer has one.
 
 - **Lyrics, on the phone and the Companion.** A LYRICS button beside
   QUALITY shows the song's words in place of the artwork on the phone, and
@@ -25,6 +49,20 @@ engine, which ship together under one version. The format follows
 
 ### Changed
 
+- **Transfers and streams ride through a dropped link.** Downloads, sends,
+  streams, the DSP offload and computer-to-computer fetches carry on when
+  the link moves from cable to Wi-Fi to the relay, instead of failing.
+- **The link follows the network at once.** The phone and the Companion
+  react to network changes and to the tunnel's own path changes as they
+  happen, and poll less, so the radio wakes less often. Bulk transfers on
+  the same network stay on plain HTTP, which measured faster.
+- **Playing on the Companion survives restarts.** A phone that handed
+  playback to the Companion keeps doing so through an app restart, a blip
+  in the link or a new Companion tab.
+- **A phone goes by its name.** The Companion called the phone's songs
+  "on This phone". A phone is now named after the device ("Pixel 8")
+  everywhere but on itself, and the Library's summary counts every song,
+  those on the phone and those on the computer.
 - **The computer draws the Queue Roadmap itself.** The roadmap used to come
   from the phone, so it was missing while the phone was away. The computer
   now builds the acoustic map from the analysis already synced to its
@@ -61,6 +99,17 @@ engine, which ship together under one version. The format follows
 
 ### Fixed
 
+- **Playback could stay silent after an update.** If the app restarted
+  in the middle of playback (an update, or the Companion sending play at
+  once) and a play came before Android had given the player its audio
+  session, every play failed until the app was fully stopped. The stock
+  equalizer it tripped over is now built only on phones older than
+  Android 9, the only ones that use it.
+- **Another computer's folders aren't this one's.** Settings → Folders and
+  drives listed the household's other computers' folders as if they were
+  this computer's, where Take out would have dropped them from the
+  library. They no longer show there, and can't be scanned or taken out
+  from here.
 - **Companion Home no longer redraws on every change.** Skipping a song
   updated the whole page, restarting every cover. Home and Listening now
   patch in place: only the parts that changed repaint.
@@ -854,7 +903,9 @@ Python (Flet) app.
 - A 10-band equaliser, and Punch (experimental).
 - Smart playlists, seed walks, and M3U import and export.
 
-[Unreleased]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.5.1...HEAD
+[Unreleased]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v5.1.0...HEAD
+[5.1.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v5.0.0...v5.1.0
+[5.0.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.5.1...v5.0.0
 [4.5.1]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.5.0...v4.5.1
 [4.5.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.3.0...v4.5.0
 [4.3.0]: https://github.com/cmitsakopoulos/Mai-An-Lab/compare/v4.2.0...v4.3.0
