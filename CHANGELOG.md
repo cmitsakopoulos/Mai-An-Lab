@@ -8,6 +8,21 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Lyrics, on the phone and the Companion.** A LYRICS button beside
+  QUALITY shows the song's words in place of the artwork on the phone, and
+  in a Lyrics tab of the Companion's Now playing drawer. Timed lyrics
+  follow the song: the line being sung is lit and kept in view, and a tap
+  on a line plays from there. Lyrics come from LRCLIB the first time a
+  song's lyrics are opened. When a Companion is linked it does the lookup
+  and the phone does none. They are kept in the library, not in your files,
+  and sync to every device like the rest of the catalogue. You can look
+  them up again, or type or paste your own (plain or LRC); your own are
+  never replaced. The Companion can also fetch lyrics for the whole library
+  in one pass, at a polite pace you can stop. Lyrics already in a song's
+  tags are shown as they are, without a lookup.
+
 ### Changed
 
 - **The computer draws the Queue Roadmap itself.** The roadmap used to come

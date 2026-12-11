@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/catalogue.dart' show LyricsLookupError, SongLyrics;
 
 import '../core/py_text.dart';
 import 'link_protocol.dart';
@@ -727,6 +728,26 @@ class CompanionClient {
     if (r.status == 404) return null;
     _check(r, 'The household');
     return r.json();
+  }
+
+  /// Song [uid]'s lyrics, as the computer keeps them or looks them up now
+  /// (5.1; [force]: LRCLIB again). Null when it has none; throws
+  /// [LyricsLookupError] with its words when the lookup failed.
+  Future<SongLyrics?> lyrics(String uid, {bool force = false}) async {
+    final r = await _request(
+      'GET',
+      '/api/v1/lyrics?song=${Uri.encodeQueryComponent(uid)}'
+          '${force ? '&force=1' : ''}',
+      total: const Duration(seconds: 40),
+    );
+    if (r.status == 404) return null;
+    _check(r, 'Lyrics');
+    final j = r.json();
+    final l = SongLyrics.fromJson(j['lyrics']);
+    if (l == null && j['error'] is String) {
+      throw LyricsLookupError(j['error'] as String);
+    }
+    return l;
   }
 
   /// The computer's player (5.0 D2.9): `open` (its page is, so it can

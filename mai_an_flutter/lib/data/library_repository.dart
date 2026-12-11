@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
-import 'package:mai_an_core/catalogue.dart' show SongCopy;
+import 'package:mai_an_core/catalogue.dart' show SongCopy, SongLyrics;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../analysis/audio_features.dart' show AudioFeatures;
@@ -341,6 +341,18 @@ class LibraryRepository {
   /// The song of this phone's file at [path] (its uid), or null.
   Future<String?> songUidAt(String path) =>
       _db.run((db) => songUidAtJob(db, path));
+
+  /// Song [uid]'s lyrics as kept (5.1), or null.
+  Future<SongLyrics?> lyricsOf(String uid) =>
+      _db.run((db) => lyricsOfSongJob(db, uid));
+
+  /// What a lookup of song [uid]'s lyrics needs to know.
+  Future<({String title, String artist, String album, double? seconds})?>
+  lyricsQuery(String uid) => _db.run((db) => lyricsQueryJob(db, uid));
+
+  /// Keeps [l] as song [uid]'s lyrics, synced to every device.
+  Future<bool> storeLyrics(String uid, SongLyrics l) =>
+      _db.run((db) => storeLyricsJob(db, uid, l));
 
   /// Who this phone is to the other device, and what it has seen.
   Future<Map<String, Object?>> syncHello(String name) =>

@@ -214,3 +214,29 @@ List<String> freeUpOrderJob(Database db, List<String> keep) => [
   ))
     f.path,
 ];
+
+// ── Lyrics (5.1): kept in the catalogue, synced, never in the files ──
+
+/// Song [uid]'s lyrics as kept, or null (never looked up).
+SongLyrics? lyricsOfSongJob(Database db, String uid) {
+  final id = songIdForRef(db, 'song:$uid');
+  return id == null ? null : storedLyrics(db, id);
+}
+
+/// What an LRCLIB lookup of song [uid] needs to know, or null.
+({String title, String artist, String album, double? seconds})? lyricsQueryJob(
+  Database db,
+  String uid,
+) {
+  final id = songIdForRef(db, 'song:$uid');
+  return id == null ? null : lyricsQueryOf(db, id);
+}
+
+/// Keeps [l] as song [uid]'s lyrics: logged, so it reaches every device.
+bool storeLyricsJob(Database db, String uid, SongLyrics l) {
+  final id = songIdForRef(db, 'song:$uid');
+  if (id == null) return false;
+  syncEngineOf(db); // the triggers, before the write they log
+  storeLyrics(db, id, l);
+  return true;
+}

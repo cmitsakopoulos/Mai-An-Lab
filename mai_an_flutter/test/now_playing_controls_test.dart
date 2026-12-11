@@ -2,7 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_core/catalogue.dart' show CopyChoice, SongCopy;
+import 'package:mai_an_core/catalogue.dart'
+    show CopyChoice, SongCopy, SongLyrics;
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
@@ -72,15 +73,24 @@ void main() {
       (name: 'Studio Mac', detail: 'Companion', here: false, why: 'Not yet'),
     ];
 
+    final lyricsAsked = <String>[];
+    p.lyricsOf = (path, {force = false}) async {
+      lyricsAsked.add(path);
+      return SongLyrics.fromText(
+        '[00:00.00]First line\n[00:30.00]Second line',
+        source: 'lrclib',
+      );
+    };
     await tester.binding.setSurfaceSize(const Size(400, 860));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: NowPlaying(player: p)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    // Quality, plays on and repeat, each centred in an equal fifth.
+    // Lyrics, quality, plays on and repeat, each centred in an equal share.
     final xs = [
       for (final i in [
+        Icons.lyrics_outlined,
         Icons.high_quality_outlined,
         Icons.speaker_group_outlined,
         Icons.repeat_rounded,
@@ -88,6 +98,7 @@ void main() {
         tester.getCenter(find.byIcon(i)).dx,
     ];
     expect(xs[2] - xs[1], moreOrLessEquals(xs[1] - xs[0], epsilon: 0.5));
+    expect(xs[3] - xs[2], moreOrLessEquals(xs[1] - xs[0], epsilon: 0.5));
     expect(
       tester.getCenter(find.byIcon(Icons.shuffle_rounded)).dx < xs[0],
       isTrue,
@@ -98,6 +109,28 @@ void main() {
     };
     expect(ys, hasLength(1), reason: 'one height: the icons line up');
     expect(find.text('IN ORDER'), findsOneWidget, reason: 'neither side on');
+    expect(find.text('LYRICS'), findsOneWidget);
+
+    // Lyrics take the artwork's place; the line playing is lit.
+    await tester.runAsync(() async {
+      await tester.tap(find.byIcon(Icons.lyrics_outlined));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(lyricsAsked, ['/m/1.mp3']);
+    expect(find.text('First line'), findsOneWidget);
+    expect(find.text('Second line'), findsOneWidget);
+    expect(find.text('Timed lyrics · from LRCLIB'), findsOneWidget);
+    // A tap on a line plays from there.
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Second line'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(p.position.value.inSeconds, 30);
+    await tester.tap(find.byIcon(Icons.lyrics_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('First line'), findsNothing, reason: 'the art again');
 
     // A tap on Shuffle lights its side; another goes back to the queue.
     await tester.runAsync(() async {

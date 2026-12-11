@@ -41,6 +41,7 @@ import 'player/playback_backend.dart' show Processing;
 import 'stream/song_audio_source.dart';
 import 'package:mai_an_core/catalogue.dart' show StreamCache;
 import 'library/grey_actions.dart' show playCopy, songOfRow;
+import 'player/lyrics_source.dart';
 import 'stream/streamer.dart';
 import 'player/computer_remote.dart';
 import 'player/player_controller.dart';
@@ -757,6 +758,19 @@ Future<void> main() async {
   p.chooseCopy = (path, c) async {
     final uid = await songOfRow(library.repository, path);
     if (uid != null) await playCopy(sync, p, uid, c, say: p.say);
+  };
+  // Lyrics (5.1): kept in the library; the Companion looks them up.
+  final lyrics = LyricsSource(
+    () => library.repository,
+    companion: () => sync.isConnected ? sync.client : null,
+  );
+  p.lyricsOf = (path, {force = false}) async {
+    final uid = await songOfRow(library.repository, path);
+    return uid == null ? null : lyrics.forSong(uid, force: force);
+  };
+  p.setLyrics = (path, text) async {
+    final uid = await songOfRow(library.repository, path);
+    return uid == null ? null : lyrics.set(uid, text);
   };
   p.onTrackChange = (_) => streamer.unpin();
   // Plays on a Companion: its page's player (5.0 D2.9).

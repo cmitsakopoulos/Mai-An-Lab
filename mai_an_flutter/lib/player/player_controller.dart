@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:mai_an_core/catalogue.dart' show CopyChoice;
+import 'package:mai_an_core/catalogue.dart' show CopyChoice, SongLyrics;
 
 import '../data/library_repository.dart';
 import 'autoplay.dart';
@@ -92,6 +92,16 @@ class PlayerController extends ChangeNotifier {
   /// Plays on [place] (5.0 D2.9): hands over to a Companion, or brings it
   /// back here. What went wrong, or null.
   Future<String?> Function(PlayPlace place)? playOn;
+
+  // ── Lyrics (5.1), set by the app ──
+
+  /// The lyrics of the row at [path]: kept, or looked up ([force]: again).
+  /// Null when the song can't have any (not in the library).
+  Future<SongLyrics?> Function(String path, {bool force})? lyricsOf;
+
+  /// Keeps [text] as the lyrics of the row at [path] (LRC or plain; empty
+  /// says it has none).
+  Future<SongLyrics?> Function(String path, String text)? setLyrics;
 
   /// The computer songs play on, while they do (5.0 D2.9).
   ComputerRemote? computer;

@@ -16,6 +16,7 @@ import '../computer_remote.dart';
 import '../playback_backend.dart';
 import '../player_controller.dart';
 import 'artwork.dart';
+import 'lyrics_panel.dart';
 import 'queue_sheet.dart';
 import 'art_tint.dart';
 
@@ -64,6 +65,9 @@ class _NowPlayingState extends State<NowPlaying> {
 
   /// The play/pause glyph flashed over the art after a tap on it.
   bool _overlay = false;
+
+  /// The lyrics shown in place of the artwork (5.1).
+  bool _lyrics = false;
 
   void _tapArt() {
     p.toggle();
@@ -171,83 +175,103 @@ class _NowPlayingState extends State<NowPlaying> {
                                   ],
                                 ),
                               ),
-                              const Spacer(),
-                              SizedBox(
-                                width: artSize,
-                                height: artSize,
-                                child: GestureDetector(
-                                  onTap: _tapArt,
-                                  onHorizontalDragEnd: (d) {
-                                    final v = d.primaryVelocity ?? 0;
-                                    if (v < -250) {
-                                      p.next();
-                                    } else if (v > 250) {
-                                      p.previous();
-                                    }
-                                  },
-                                  child: Hero(
-                                    tag: 'now_playing_artwork',
-                                    child: DecoratedBox(
-                                      // update_play_similar: a 3 px border while
-                                      // auto-play is on.
-                                      position: DecorationPosition.foreground,
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(22),
-                                        border: similar
-                                            ? Border.all(
-                                                color: accent,
-                                                width: 3,
-                                              )
-                                            : null,
-                                      ),
+                              if (_lyrics)
+                                Expanded(
+                                  child: Padding(
+                                    padding: EdgeInsets.fromLTRB(
+                                      hPad,
+                                      4,
+                                      hPad - 8,
+                                      8,
+                                    ),
+                                    child: LyricsPanel(
+                                      player: p,
+                                      accent: accent,
+                                    ),
+                                  ),
+                                )
+                              else ...[
+                                const Spacer(),
+                                SizedBox(
+                                  width: artSize,
+                                  height: artSize,
+                                  child: GestureDetector(
+                                    onTap: _tapArt,
+                                    onHorizontalDragEnd: (d) {
+                                      final v = d.primaryVelocity ?? 0;
+                                      if (v < -250) {
+                                        p.next();
+                                      } else if (v > 250) {
+                                        p.previous();
+                                      }
+                                    },
+                                    child: Hero(
+                                      tag: 'now_playing_artwork',
                                       child: DecoratedBox(
+                                        // update_play_similar: a 3 px border while
+                                        // auto-play is on.
+                                        position: DecorationPosition.foreground,
                                         decoration: BoxDecoration(
                                           borderRadius: BorderRadius.circular(
                                             22,
                                           ),
-                                          boxShadow: const [
-                                            BoxShadow(
-                                              blurRadius: 32,
-                                              spreadRadius: -4,
-                                              offset: Offset(0, 14),
-                                              color: Color(0x80000000),
-                                            ),
-                                          ],
+                                          border: similar
+                                              ? Border.all(
+                                                  color: accent,
+                                                  width: 3,
+                                                )
+                                              : null,
                                         ),
-                                        child: Stack(
-                                          fit: StackFit.expand,
-                                          children: [
-                                            Artwork(
-                                              path: p.art,
-                                              size: null,
-                                              radius: 22,
-                                              placeholder: Icons.album_rounded,
-                                              placeholderSize: 96,
-                                              cacheWidth: 1024,
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(
+                                              22,
                                             ),
-                                            Center(
-                                              child: AnimatedOpacity(
-                                                opacity: _overlay ? 1 : 0,
-                                                duration: const Duration(
-                                                  milliseconds: 400,
-                                                ),
-                                                child: Icon(
-                                                  p.playing
-                                                      ? Icons.pause
-                                                      : Icons.play_arrow,
-                                                  size: 64,
-                                                  color: Tokens.text,
+                                            boxShadow: const [
+                                              BoxShadow(
+                                                blurRadius: 32,
+                                                spreadRadius: -4,
+                                                offset: Offset(0, 14),
+                                                color: Color(0x80000000),
+                                              ),
+                                            ],
+                                          ),
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              Artwork(
+                                                path: p.art,
+                                                size: null,
+                                                radius: 22,
+                                                placeholder:
+                                                    Icons.album_rounded,
+                                                placeholderSize: 96,
+                                                cacheWidth: 1024,
+                                              ),
+                                              Center(
+                                                child: AnimatedOpacity(
+                                                  opacity: _overlay ? 1 : 0,
+                                                  duration: const Duration(
+                                                    milliseconds: 400,
+                                                  ),
+                                                  child: Icon(
+                                                    p.playing
+                                                        ? Icons.pause
+                                                        : Icons.play_arrow,
+                                                    size: 64,
+                                                    color: Tokens.text,
+                                                  ),
                                                 ),
                                               ),
-                                            ),
-                                          ],
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              const Spacer(),
+                                const Spacer(),
+                              ],
                               Padding(
                                 padding: EdgeInsets.symmetric(horizontal: hPad),
                                 child: Column(
@@ -327,8 +351,8 @@ class _NowPlayingState extends State<NowPlaying> {
                               ),
                               Padding(
                                 padding: EdgeInsets.symmetric(horizontal: hPad),
-                                // Shuffle|Auto-Play switch (two fifths) ·
-                                // quality · plays on · repeat.
+                                // Shuffle|Auto-Play switch (two sixths) ·
+                                // lyrics · quality · plays on · repeat.
                                 child: Row(
                                   children: [
                                     Expanded(
@@ -339,6 +363,14 @@ class _NowPlayingState extends State<NowPlaying> {
                                           autoplay: ap,
                                           accent: accent,
                                         ),
+                                      ),
+                                    ),
+                                    _Fifth(
+                                      child: _LyricsButton(
+                                        on: _lyrics,
+                                        accent: accent,
+                                        onTap: () =>
+                                            setState(() => _lyrics = !_lyrics),
                                       ),
                                     ),
                                     _Fifth(
@@ -601,7 +633,10 @@ class _Fifth extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Expanded(
     child: Center(
-      child: child is _QualityButton || child is _PlaysOnButton
+      child:
+          child is _QualityButton ||
+              child is _PlaysOnButton ||
+              child is _LyricsButton
           ? child
           : Column(
               mainAxisSize: MainAxisSize.min,
@@ -612,6 +647,40 @@ class _Fifth extends StatelessWidget {
             ),
     ),
   );
+}
+
+/// Lyrics (5.1): shows the song's words in place of the artwork, "LYRICS"
+/// above the icon, lit while they show.
+class _LyricsButton extends StatelessWidget {
+  const _LyricsButton({
+    required this.on,
+    required this.accent,
+    required this.onTap,
+  });
+  final bool on;
+  final Color accent;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = on ? accent : Tokens.dim;
+    return Semantics(
+      toggled: on,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _ControlLabel('LYRICS', color: color),
+          IconButton(
+            icon: Icon(on ? Icons.lyrics_rounded : Icons.lyrics_outlined),
+            iconSize: 20,
+            color: color,
+            tooltip: on ? 'Show the artwork' : 'Lyrics',
+            onPressed: onTap,
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// The small label above a control, as AUTO-PLAY's.
