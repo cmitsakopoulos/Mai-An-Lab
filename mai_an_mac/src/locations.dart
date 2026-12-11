@@ -84,6 +84,12 @@ class MacLocations {
       ))
         r['id'] as int: r['n'] as int,
     };
+    final names = {
+      for (final r in db.select(
+        'SELECT l.id, ${Catalogue.locationName} AS name FROM locations l',
+      ))
+        r['id'] as int: r['name'],
+    };
     return {
       'fingerprints': fpcalc != null,
       'reviews':
@@ -108,7 +114,7 @@ class MacLocations {
             {
               'id': l['id'],
               'kind': l['kind'],
-              'name': l['name'],
+              'name': names[l['id']] ?? l['name'],
               'root': l['root'],
               'master': l['is_master'] == 1,
               'downloads': l['kind'] != 'phone' && l['root'] == downloads,

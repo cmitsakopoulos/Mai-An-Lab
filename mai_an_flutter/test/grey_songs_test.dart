@@ -130,7 +130,7 @@ void main() {
     expect(arch.canGet, isFalse);
 
     // Only another phone has it: a Mac can't serve it.
-    expect(grey['u-ph2']!.place, 'On Pixel 7 · This phone');
+    expect(grey['u-ph2']!.place, 'On Pixel 7');
     expect(grey['u-ph2']!.canGet, isFalse);
 
     expect(grey['u-none']!.place, 'Nowhere');

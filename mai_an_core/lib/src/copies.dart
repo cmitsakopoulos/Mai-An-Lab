@@ -159,7 +159,7 @@ class SongCopy {
 List<SongCopy> copiesOf(Catalogue cat, int songId, {required String here}) {
   final out = [
     for (final r in cat.db.select(
-      'SELECT f.*, COALESCE(l.device, l.uid) AS dev, l.name AS location, '
+      'SELECT f.*, COALESCE(l.device, l.uid) AS dev, ${Catalogue.locationName} AS location, '
       'l.kind, l.root, l.uid AS loc_uid, d.name AS device_name '
       'FROM files f JOIN locations l ON l.id = f.location_id '
       'LEFT JOIN devices d ON d.uid = COALESCE(l.device, l.uid) '
@@ -357,7 +357,7 @@ SongCopy? ownFile(
   final bySha = sha != null && sha.isNotEmpty;
   if (!bySha && (loc == null || loc.isEmpty || path == null)) return null;
   final rows = cat.db.select(
-    'SELECT f.*, COALESCE(l.device, l.uid) AS dev, l.name AS location, '
+    'SELECT f.*, COALESCE(l.device, l.uid) AS dev, ${Catalogue.locationName} AS location, '
     'l.kind, l.root, l.uid AS loc_uid, d.name AS device_name '
     'FROM files f JOIN locations l ON l.id = f.location_id '
     'LEFT JOIN devices d ON d.uid = COALESCE(l.device, l.uid) '

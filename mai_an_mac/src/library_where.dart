@@ -58,7 +58,7 @@ class LibraryWhere {
     _macOnly.clear();
     for (final r in db.select(
       'SELECT f.song_id, f.path, f.codec, f.bit_depth, f.bitrate, '
-      'f.sample_rate, f.added, f.duration, l.device, l.id AS lid, l.kind, l.name, l.root, '
+      'f.sample_rate, f.added, f.duration, l.device, l.id AS lid, l.kind, ${Catalogue.locationName} AS name, l.root, '
       'd.name AS dname, s.uid AS suid, '
       // Only where tags are written: elsewhere nothing is waiting.
       '(l.write_tags = 1 AND ${Catalogue.staleWhere}) AS stale '

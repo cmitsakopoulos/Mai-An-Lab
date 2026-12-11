@@ -1,3 +1,4 @@
+import 'package:mai_an_core/catalogue.dart' show Catalogue;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/db_worker.dart';
@@ -33,7 +34,7 @@ List<Track> _grey(Database db, {int? playlist}) {
         (SELECT value FROM catalogue_meta WHERE key = 'self_location')),
     best AS (
       SELECT f.song_id, f.codec, f.bitrate, f.size, f.duration AS fdur,
-             f.added, l.name AS loc, l.kind AS lkind, l.online AS online,
+             f.added, ${Catalogue.locationName} AS loc, l.kind AS lkind, l.online AS online,
              d.name AS device,
              ROW_NUMBER() OVER (
                PARTITION BY f.song_id
@@ -80,7 +81,9 @@ Track greyTrackFromRow(Row r) {
     final who = device != null && device.isNotEmpty
         ? device
         : (kind == 'phone' ? 'another phone' : 'a computer');
-    place = 'On $who · $loc${online ? '' : ' (not connected)'}';
+    // A phone's location goes by its device's name: said once.
+    final at = loc == who ? '' : ' · $loc';
+    place = 'On $who$at${online ? '' : ' (not connected)'}';
   }
   return Track(
     id: -(r['sid'] as int),
@@ -118,11 +121,11 @@ DbJob<List<String>> otherCopiesJob(String path) => (db) {
   return [
     for (final r in db.select(
       '''
-      SELECT DISTINCT l.name FROM files g
+      SELECT DISTINCT ${Catalogue.locationName} AS name FROM files g
       JOIN files f ON f.song_id = g.song_id AND f.location_id <> g.location_id
       JOIN locations l ON l.id = f.location_id
       WHERE g.location_id = ? AND g.path = ?
-      ORDER BY l.name
+      ORDER BY name
       ''',
       [me, path],
     ))

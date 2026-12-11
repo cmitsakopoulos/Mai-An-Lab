@@ -127,6 +127,15 @@ class Catalogue {
         'ALTER TABLE locations ADD COLUMN write_tags INTEGER NOT NULL DEFAULT 1',
       );
     }
+    // The devices that share this library (schema.dart adds the rest of
+    // its columns): read by [locationName], so it is always there.
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS devices (
+        uid     TEXT PRIMARY KEY,
+        name    TEXT NOT NULL,
+        kind    TEXT NOT NULL,
+        created REAL NOT NULL
+      ) WITHOUT ROWID''');
     // 4.5: the device that holds the location (see sync.dart).
     if (!db
         .select('PRAGMA table_info(locations)')
@@ -1020,6 +1029,16 @@ class Catalogue {
   /// until then, which must never be written into it), and with no open
   /// proposals (the listener decides first; rewriting would erase what
   /// they're deciding about).
+  /// The name a location `l` shows (SQL, for a query that joins
+  /// `locations l`): a phone's is its device's name ("Pixel 8"), except on
+  /// that phone itself, which keeps its own ("This phone"). Folders and
+  /// drives keep theirs.
+  static const locationName =
+      "(CASE WHEN l.kind = 'phone' AND l.uid IS NOT "
+      "(SELECT value FROM catalogue_meta WHERE key = 'self_location') "
+      'THEN COALESCE((SELECT name FROM devices WHERE uid = l.device), l.name) '
+      'ELSE l.name END)';
+
   static const staleWhere =
       'f.written_rev < s.meta_rev AND f.origin IS NULL AND NOT EXISTS '
       "(SELECT 1 FROM proposals p WHERE p.file_id = f.id AND p.state = 'open')";
@@ -1074,7 +1093,7 @@ class Catalogue {
 
   List<Map<String, Object?>> files(int songId) => [
     for (final r in db.select(
-      'SELECT f.*, l.name AS location, l.kind, l.online FROM files f '
+      'SELECT f.*, $locationName AS location, l.kind, l.online FROM files f '
       'JOIN locations l ON l.id = f.location_id WHERE f.song_id = ? ORDER BY f.id',
       [songId],
     ))

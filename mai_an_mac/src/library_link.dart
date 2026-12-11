@@ -173,7 +173,8 @@ class LibraryLink {
                 .first['n']
             as int;
     final phone = db.select(
-      "SELECT name FROM locations WHERE kind = 'phone' ORDER BY id LIMIT 1",
+      "SELECT ${Catalogue.locationName} AS name FROM locations l "
+      "WHERE l.kind = 'phone' ORDER BY l.id LIMIT 1",
     );
     _phone = phone.isEmpty ? '' : '${phone.first['name'] ?? ''}';
   }

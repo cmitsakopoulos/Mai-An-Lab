@@ -35,7 +35,7 @@ class SongPage {
     final files = <Map<String, Object?>>[];
     String? phonePath;
     for (final f in _cat.db.select(
-      'SELECT f.*, l.name AS location, l.kind, l.root, l.write_tags, '
+      'SELECT f.*, ${Catalogue.locationName} AS location, l.kind, l.root, l.write_tags, '
       's.meta_rev, (${Catalogue.staleWhere}) AS stale '
       'FROM files f JOIN locations l ON l.id = f.location_id '
       'JOIN songs s ON s.id = f.song_id WHERE f.song_id = ?',

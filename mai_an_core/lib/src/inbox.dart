@@ -9,7 +9,7 @@ List<Map<String, Object?>> reviewList(Catalogue cat) {
   final out = <Map<String, Object?>>[];
   for (final r in cat.openReviews()) {
     final f = cat.db.select(
-      'SELECT f.*, l.name AS location, l.root FROM files f '
+      'SELECT f.*, ${Catalogue.locationName} AS location, l.root FROM files f '
       'JOIN locations l ON l.id = f.location_id WHERE f.id = ?',
       [r['file_id']],
     );
@@ -87,7 +87,7 @@ List<Map<String, Object?>> proposalList(
     Map<String, Object?>? file;
     if (p['file_id'] != null) {
       final f = cat.db.select(
-        'SELECT f.path, f.codec, l.name AS location, l.kind FROM files f '
+        'SELECT f.path, f.codec, ${Catalogue.locationName} AS location, l.kind FROM files f '
         'JOIN locations l ON l.id = f.location_id WHERE f.id = ?',
         [p['file_id']],
       );
