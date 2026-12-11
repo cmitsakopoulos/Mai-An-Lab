@@ -33,7 +33,9 @@ jobs:
 
       - uses: dart-lang/setup-dart@v1
         with:
-          sdk: stable
+          # The SDK the release is built and tested with (Flutter 3.44.8's
+          # Dart); "stable" moved on and broke the build without a change.
+          sdk: 3.12.2
 
       # ffmpeg for the cover, offload and conversion tests (they skip
       # without it). SQLite: macOS's own; on Linux the sqlite3 package's

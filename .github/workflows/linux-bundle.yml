@@ -35,7 +35,9 @@ jobs:
 
       - uses: dart-lang/setup-dart@v1
         with:
-          sdk: stable
+          # The SDK the release is built and tested with (Flutter 3.44.8's
+          # Dart); "stable" moved on and broke the build without a change.
+          sdk: 3.12.2
 
       # The runners have rustup; the stable toolchain builds maian_p2p.
       - name: Rust
