@@ -38,13 +38,21 @@ export async function get(p) {
   return r.json();
 }
 
+/// Listens for [type] on [e] through a slot that /js/morph.js can hand over
+/// to an element kept in its place, so a patched node runs the new handler.
+export function on(e, type, fn) {
+  const h = e.__on || (e.__on = {});
+  if (!(type in h)) e.addEventListener(type, function (ev) { const f = e.__on[type]; if (f) return f.call(this, ev); });
+  h[type] = fn;
+}
+
 export function el(tag, props, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
     if (v == null || v === false) continue;
     if (k === 'class') e.className = v;
     else if (k === 'style') e.style.cssText = v;
-    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k.startsWith('on')) on(e, k.slice(2), v);
     else e.setAttribute(k, v === true ? '' : v);
   }
   for (const c of kids.flat()) if (c != null && c !== false) e.append(c);

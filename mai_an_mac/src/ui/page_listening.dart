@@ -8,7 +8,8 @@
 /// (formats, bitrates, lossless share, growth).
 const uiPageListeningJs = r'''
 import {app} from '/js/state.js';
-import {$, get, el, dur, fill, btn, secHead, stateBox, compact, go} from '/js/core.js';
+import {$, get, el, on, dur, fill, btn, secHead, stateBox, compact, go} from '/js/core.js';
+import {morphKids} from '/js/morph.js';
 import {coverArt, artistArt} from '/js/covers.js';
 
 const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All time']];
@@ -76,7 +77,9 @@ function draw() {
     parts.push(summary(st), timeChart(st), tops(st), when(st));
   }
   parts.push(library(lib));
-  body.replaceChildren(...parts.filter(Boolean));
+  // Patched in place: new plays change a few numbers and bars, not the
+  // whole section.
+  morphKids(body, ...parts.filter(Boolean));
 }
 
 // ── Summary ──
@@ -162,7 +165,10 @@ function buckets(st) {
 
 const tipEl = () => $('lsTip') || document.body.appendChild(el('div', {id: 'lsTip', class: 'chart-tip', role: 'tooltip', hidden: true}));
 function tipOn(bar, lines) {
-  const show = e => {
+  // Through on(): when the page patches this bar in place, the kept bar
+  // shows the new lines.
+  const show = function () {
+    const bar = this;
     const t = tipEl();
     t.replaceChildren(...lines.map((l, i) => el('div', {class: i ? 'small' : ''}, l)));
     t.hidden = false;
@@ -170,9 +176,9 @@ function tipOn(bar, lines) {
     t.style.left = Math.min(window.innerWidth - t.offsetWidth - 8, Math.max(8, r.left + r.width / 2 - t.offsetWidth / 2)) + 'px';
     t.style.top = Math.max(8, r.top - t.offsetHeight - 8) + 'px';
   };
-  bar.addEventListener('mouseenter', show);
-  bar.addEventListener('focus', show);
-  for (const ev of ['mouseleave', 'blur']) bar.addEventListener(ev, () => { tipEl().hidden = true; });
+  on(bar, 'mouseenter', show);
+  on(bar, 'focus', show);
+  for (const ev of ['mouseleave', 'blur']) on(bar, ev, () => { tipEl().hidden = true; });
 }
 
 /// A one-series bar chart: [rows] {value, label, lines[]}; [fmt] the y-axis label.

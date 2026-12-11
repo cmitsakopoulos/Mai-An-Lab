@@ -121,6 +121,9 @@ const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => {
   }
 }, {rootMargin: '300px'}) : null;
 
+/// A tile dropped before it was seen (/js/morph.js kept the one on screen).
+export function forgetCover(node) { if (io && seen.has(node)) { io.unobserve(node); seen.delete(node); } }
+
 function whenSeen(node, go) {
   if (!io) return go();
   seen.set(node, go);
@@ -142,6 +145,8 @@ export function coverArt(path, {seed = '', size = null, cls = '', round = null, 
   if (round != null) box.style.borderRadius = round + 'px';
   box.append(placeholder(seed));
   if (path) box.dataset.cp = path;
+  // /js/morph.js keeps a picture box for the same song as it is.
+  box.dataset.pic = 'c:' + path + '|' + seed;
   const show = key => { if (key) box.append(img(key)); };
   const c = cached(path);
   if (c !== undefined) show(c);
@@ -160,6 +165,7 @@ export function artistArt(name, {size = null, cls = '', lazy = true} = {}) {
   const box = el('div', {class: 'cover artist' + (cls ? ' ' + cls : '')});
   if (size) box.style.cssText = `width:${size}px;height:${size}px`;
   box.append(placeholder(name || '?', {glyph: name ? null : 'user'}));
+  box.dataset.pic = 'a:' + (name || '') + '|' + !!(app.S && app.S.artist_pictures);
   if (!(app.S && app.S.artist_pictures)) return box;
   const show = key => { if (key) box.append(img(key)); };
   const c = name ? artists.cached(name) : null;

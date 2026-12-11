@@ -8,6 +8,16 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Companion Home no longer redraws on every change.** Skipping a song
+  updated the whole page, restarting every cover. Home and Listening now
+  patch in place: only the parts that changed repaint.
+- **The Companion's seek bar shows again.** The native slider's played part
+  never drew in the Mac's web view. It is now drawn by the page: a played
+  fill that glides, a hover preview of where a click lands, and a knob to
+  drag.
+
 ## [5.0.0] - 2026-12-10
 
 5.0 is the home server: the phone and any number of computers share one

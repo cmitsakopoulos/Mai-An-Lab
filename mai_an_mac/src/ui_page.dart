@@ -434,7 +434,7 @@ const uiHtml = r'''<!doctype html>
       <button class="ib" id="miniNext" title="Next (⇧→)" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5.5v13L14.5 12z"/></svg></button>
       <button class="ib tog" id="miniRep" hidden aria-pressed="false" title="Repeat" aria-label="Repeat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg><i class="one">1</i></button>
       </div>
-      <div class="scrub"><span class="num" id="miniPos">0:00</span><div class="bar-wrap"><input type="range" id="miniBar" min="0" max="1000" value="0" aria-label="Position"><span class="bar-tip" id="miniTip" hidden></span></div><span class="num" id="miniDur">0:00</span></div>
+      <div class="scrub"><span class="num" id="miniPos">0:00</span><div class="bar-wrap"><div class="seek" id="miniBar" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0:00"><div class="seek-track"><i class="seek-ghost"></i><i class="seek-fill"></i></div><i class="seek-knob"></i></div><span class="bar-tip" id="miniTip" hidden></span></div><span class="num" id="miniDur">0:00</span></div>
     </div>
     <div class="tail">
       <button class="ap-chip" id="miniAutoplay" hidden aria-pressed="false" title="Auto-Play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg><span>Auto-Play</span></button>

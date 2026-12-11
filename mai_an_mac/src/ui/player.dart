@@ -238,10 +238,39 @@ function npPos() {
 
 function tickMini() {
   if (!app.NP || npScrub) return;
-  const p = npPos(), bar = $('miniBar');
+  const p = npPos();
   $('miniPos').textContent = clock(p);
-  bar.value = app.NP.dur ? Math.round(p / app.NP.dur * 1000) : 0;
-  bar.style.setProperty('--p', bar.value / 10 + '%');
+  paintSeek(app.NP.dur ? p / app.NP.dur : 0);
+  const bar = $('miniBar');
+  bar.setAttribute('aria-valuemax', String(Math.round((app.NP.dur || 0) / 1000)));
+  bar.setAttribute('aria-valuenow', String(Math.round(p / 1000)));
+  bar.setAttribute('aria-valuetext', clock(p) + ' of ' + clock(app.NP.dur));
+  seekLoop();
+}
+
+// ── The seek bar: fill, hover ghost and knob, moved by transform ──
+
+let seekFrame = 0, seekLast = -1;
+function paintSeek(f) {
+  f = Math.max(0, Math.min(1, f || 0));
+  if (Math.abs(f - seekLast) < 0.0005) return;
+  seekLast = f;
+  const bar = $('miniBar');
+  bar.querySelector('.seek-fill').style.transform = 'scaleX(' + f + ')';
+  const knob = bar.querySelector('.seek-knob');
+  const shown = bar.classList.contains('hov') || bar.classList.contains('drag') || bar.matches(':focus-visible');
+  knob.style.transform = 'translateX(' + (f * bar.clientWidth) + 'px) scale(' + (shown ? 1 : 0) + ')';
+}
+/// While playing and in view, the fill glides every frame; the times
+/// beside it still change four times a second.
+function seekLoop() {
+  if (seekFrame || !app.NP || !app.NP.playing || npScrub || document.hidden) return;
+  seekFrame = requestAnimationFrame(() => {
+    seekFrame = 0;
+    if (!app.NP || npScrub) return;
+    paintSeek(app.NP.dur ? npPos() / app.NP.dur : 0);
+    seekLoop();
+  });
 }
 
 export async function nowCmd(op, extra) {
@@ -923,31 +952,52 @@ export function initPlayer() {
   const toggleNP = () => app.qdOpen ? closeQueue() : openQueue();
   $('miniOpen').addEventListener('click', toggleNP);
   $('miniTitle').addEventListener('click', toggleNP);
-  // Hovering the bar shows the time a click would jump to.
-  const bar = $('miniBar'), tip = $('miniTip');
+  // Hovering the bar shows the time a click would jump to, and a ghost up
+  // to there; pressing drags the knob, letting go seeks.
+  const bar = $('miniBar'), tip = $('miniTip'), ghost = bar.querySelector('.seek-ghost');
+  const at = e => { const r = bar.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
+  let dragF = 0;
+  const knobShow = () => { seekLast = -1; paintSeek(npScrub ? dragF : app.NP && app.NP.dur ? npPos() / app.NP.dur : 0); };
   bar.addEventListener('pointermove', e => {
     if (!app.NP || !app.NP.dur) { tip.hidden = true; return; }
-    const r = bar.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    const f = at(e);
     tip.textContent = clock(f * app.NP.dur);
-    tip.style.left = (f * r.width) + 'px';
+    tip.style.left = (f * bar.clientWidth) + 'px';
     tip.hidden = false;
+    ghost.style.transform = 'scaleX(' + f + ')';
+    if (npScrub) { dragF = f; $('miniPos').textContent = clock(f * app.NP.dur); seekLast = -1; paintSeek(f); }
   });
-  bar.addEventListener('pointerleave', () => { tip.hidden = true; });
-  $('miniNext').addEventListener('click', () => nowCmd('next'));
-  $('miniBar').addEventListener('input', e => {
-    if (!app.NP) return;
+  bar.addEventListener('pointerenter', () => { bar.classList.add('hov'); knobShow(); });
+  bar.addEventListener('pointerleave', () => { bar.classList.remove('hov'); tip.hidden = true; knobShow(); });
+  bar.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !app.NP || !app.NP.dur) return;
+    e.preventDefault();
+    bar.setPointerCapture(e.pointerId);
+    bar.focus({preventScroll: true});
     npScrub = true;
-    const ms = e.target.value / 1000 * app.NP.dur;
-    $('miniPos').textContent = clock(ms);
-    e.target.style.setProperty('--p', e.target.value / 10 + '%');
+    bar.classList.add('drag');
+    dragF = at(e);
+    $('miniPos').textContent = clock(dragF * app.NP.dur);
+    seekLast = -1; paintSeek(dragF);
   });
-  $('miniBar').addEventListener('change', e => {
+  const release = commit => {
+    if (!npScrub) return;
     npScrub = false;
-    if (!app.NP || !app.NP.dur) return;
-    const ms = Math.round(e.target.value / 1000 * app.NP.dur);
-    npBase = ms; npAt = performance.now();
-    nowCmd('seek', {ms});
-  });
+    bar.classList.remove('drag');
+    if (commit && app.NP && app.NP.dur) {
+      const ms = Math.round(dragF * app.NP.dur);
+      npBase = ms; npAt = performance.now();
+      nowCmd('seek', {ms});
+    }
+    knobShow();
+    tickMini();
+  };
+  bar.addEventListener('pointerup', () => release(true));
+  bar.addEventListener('pointercancel', () => release(false));
+  bar.addEventListener('focus', knobShow);
+  bar.addEventListener('blur', knobShow);
+  document.addEventListener('visibilitychange', () => tickMini());
+  $('miniNext').addEventListener('click', () => nowCmd('next'));
   document.addEventListener('keydown', e => {
     if (!app.NP || e.metaKey || e.ctrlKey || e.altKey || getMenuOpen() || hasOpenOverlay()) return;
     if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable]')) return;

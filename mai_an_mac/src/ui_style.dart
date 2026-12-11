@@ -388,13 +388,24 @@ body.has-mini .jarvis-shell{height:calc(100vh - 295px)}
 .mini .bar-wrap{position:relative;flex:1;display:flex;min-width:60px}
 .mini .bar-tip{position:absolute;bottom:20px;transform:translateX(-50%);pointer-events:none;background:var(--ink);color:var(--bg);
   font-size:11px;font-weight:600;padding:2px 7px;border-radius:6px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.mini input[type=range]{flex:1;min-width:60px;height:18px;margin:0;background:none;-webkit-appearance:none;appearance:none;cursor:pointer;--p:0%}
-.mini input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;
-  background:linear-gradient(90deg,var(--ink) var(--p),var(--card3) var(--p))}
-.mini input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;margin-top:-4px;border-radius:50%;
-  background:var(--ink);opacity:0;transition:opacity .12s}
-.mini:hover input[type=range]::-webkit-slider-thumb,.mini input[type=range]:focus::-webkit-slider-thumb{opacity:1}
-.mini input[type=range]:hover::-webkit-slider-runnable-track{background:linear-gradient(90deg,var(--accent) var(--p),var(--card3) var(--p))}
+/* The seek bar is drawn, not a native range: WebKit doesn't carry a custom
+   property into a range's track, so its played part never showed. Fill,
+   hover ghost and knob move by transform only (no layout per frame). */
+.seek{position:relative;flex:1;min-width:60px;height:18px;display:flex;align-items:center;cursor:pointer;touch-action:none;outline:none;--f:0}
+.seek-track{position:relative;flex:1;height:4px;border-radius:99px;overflow:hidden;
+  background:color-mix(in srgb,var(--ink) 14%,transparent);transition:height .15s ease}
+.seek-track i{position:absolute;inset:0;transform-origin:0 50%;transform:scaleX(0);border-radius:inherit}
+.seek-ghost{background:color-mix(in srgb,var(--ink) 16%,transparent);opacity:0;transition:opacity .15s}
+.seek-fill{background:linear-gradient(90deg,color-mix(in srgb,var(--ink) 70%,transparent),var(--ink))}
+.seek-knob{position:absolute;left:0;top:50%;width:13px;height:13px;margin:-6.5px 0 0 -6.5px;border-radius:50%;background:var(--ink);
+  box-shadow:0 1px 4px rgba(0,0,0,.35),0 0 0 4px color-mix(in srgb,var(--accent) 0%,transparent);
+  transform:translateX(0) scale(0);transition:transform .15s ease,box-shadow .15s ease;pointer-events:none}
+.seek:hover .seek-track,.seek.drag .seek-track,.seek:focus-visible .seek-track{height:6px}
+.seek:hover .seek-ghost{opacity:1}
+.seek:hover .seek-fill,.seek.drag .seek-fill,.seek:focus-visible .seek-fill{background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 70%,transparent),var(--accent))}
+.seek.drag .seek-knob{box-shadow:0 1px 4px rgba(0,0,0,.35),0 0 0 5px var(--accent-soft)}
+.seek:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+@media (prefers-reduced-motion:reduce){.seek-track,.seek-knob,.seek-ghost{transition:none}}
 .mini .on{font-size:11.5px;color:var(--mute);white-space:nowrap;display:flex;align-items:center;gap:6px}
 .mini .on .dot{width:6px;height:6px;animation:none;box-shadow:none}
 .mini .out-pick{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:3px 6px;margin:-3px -6px;border-radius:6px;color:inherit}

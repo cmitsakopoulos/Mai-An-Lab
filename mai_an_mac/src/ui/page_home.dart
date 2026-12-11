@@ -14,6 +14,7 @@ import {
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {coverArt, coverUrl, mosaic} from '/js/covers.js';
 import {renderListening} from '/js/pages/listening.js';
+import {morphKids, morphFill} from '/js/morph.js';
 
 const HM = {
   landing: null, landingAt: 0, landingBusy: false,
@@ -65,7 +66,7 @@ function statusLine(s) {
   }
   const issues = (s.reports.unseen || 0) + healthWarnings(s).length;
   const cu = s.companion_update;
-  fill('homeSub', bits.join(' · '),
+  morphFill('homeSub', bits.join(' · '),
     issues ? el('a', {class: 'lnk', href: '#devices', style: 'margin-left:10px'}, badge(issues === 1 ? '1 thing to look at' : issues + ' things to look at', 'bad')) : null,
     cu && cu.available && !cu.why_not ? el('a', {class: 'lnk', href: '#settings/selfupdate', style: 'margin-left:10px'}, badge('Companion ' + cu.latest + ' is out', 'ok')) : null);
 }
@@ -118,7 +119,7 @@ function upNext(s) {
 
 function nowHero(s) {
   const n = app.NP;
-  if (!n) { if (changed('now', '')) fill('homeNow'); return; }
+  if (!n) { if (changed('now', '')) morphFill('homeNow'); return; }
   const next = upNext(s);
   const sig = [n.path, n.art, n.playing, n.title, n.device, canPlay(), next.map(r => r.i + r.path).join(',')].join('|');
   if (!changed('now', sig)) return;
@@ -126,10 +127,12 @@ function nowHero(s) {
     ? el('div', {class: 'cover hero-art'}, el('img', {src: coverUrl(n.art), alt: ''}))
     : coverArt(n.path, {seed: n.album || n.title || '', cls: 'hero-art'});
   const lnk = (text, k) => text ? el('span', {class: 'lnk', title: 'Show in the Library', onclick: () => app.setFilter(k, text)}, text) : null;
-  const rows = next.map(r => el('div', {class: 'np-next-row', title: 'Double-click to play now', ondblclick: () => app.nowCmd('play_at', {index: r.i, path: r.path, rev: HM.queue.rev})},
+  const rows = next.map(r => el('div', {class: 'np-next-row', 'data-key': r.i + '|' + r.path, title: 'Double-click to play now', ondblclick: () => app.nowCmd('play_at', {index: r.i, path: r.path, rev: HM.queue.rev})},
     coverArt(r.path, {seed: r.title || '', size: 34, round: 7}),
     el('div', {class: 't'}, el('b', {class: 'ell'}, r.title || (r.path || '').split('/').pop()), el('small', {class: 'ell'}, r.artist || ''))));
-  fill('homeNow', el('div', {class: 'card np-hero'},
+  // Patched, not replaced: a skip changes the words and the cover, and
+  // nothing else on the page moves.
+  morphFill('homeNow', el('div', {class: 'card np-hero'},
     art,
     el('div', {class: 'np-main'},
       el('div', {class: 'eyebrow'}, el('span', {class: 'dot on'}), (n.playing ? 'Playing on ' : 'Paused on ') + (n.device || 'the phone')),
@@ -151,7 +154,7 @@ function renderMoving(s) {
   const waitingN = s.pending.filter(t => !s.streaming[t.id]).length;
   if (waitingN) items.push(item('out', 'clock', waitingN + ' track' + (waitingN === 1 ? '' : 's') + ' waiting for the phone', linked(s) ? 'On their way to the phone now' : live ? 'It picks them up on its next check' : 'Sent when the phone connects', btn('View', () => go('devices/transfers'), 'ghost')));
   if (s.library.pending && !linked(s)) items.push(item('', 'list', s.library.pending + ' playlist edit' + (s.library.pending === 1 ? '' : 's') + ' waiting', live ? 'Applied on the phone’s next check' : 'Applied when the phone connects', btn('View', () => go('playlists'), 'ghost')));
-  fill('now', el('div', {class: 'list'}, items));
+  morphFill('now', el('div', {class: 'list'}, items));
   $('nowCard').hidden = !items.length;
 }
 
@@ -219,12 +222,14 @@ function shelf(id, title, desc, tiles, ...actions) {
   const sec = $(id);
   sec.hidden = !tiles.length;
   if (!tiles.length) { sec.replaceChildren(); return; }
-  sec.replaceChildren(secHead(title, desc, ...actions), el('div', {class: 'shelf'}, tiles));
+  // Tiles carry keys, so a new play slides in at the front while the rest
+  // keep their nodes (and their loaded covers).
+  morphKids(sec, secHead(title, desc, ...actions), el('div', {class: 'shelf'}, tiles));
 }
 
 /// A shelf tile: cover, two lines, and a play button over the cover.
-function tile(cover, title, sub, {open, play, hint, note} = {}) {
-  const t = el('div', {class: 'stile', title: hint || title, role: open ? 'button' : null, tabindex: open ? '0' : null,
+function tile(cover, title, sub, {open, play, hint, note, key} = {}) {
+  const t = el('div', {class: 'stile', 'data-key': key || null, title: hint || title, role: open ? 'button' : null, tabindex: open ? '0' : null,
     onclick: open ? e => { if (!e.target.closest('.stile-play')) open(); } : null,
     onkeydown: open ? e => { if (e.key === 'Enter') open(); } : null},
     el('div', {class: 'stile-art'}, cover,
@@ -254,7 +259,7 @@ function drawReleases(s) {
       cover.append(im);
     }
     return tile(cover, r.title || 'Untitled', r.artist || '',
-      {note: [r.dateLabel || r.date, r.type === 'single' ? 'Single' : r.type === 'ep' ? 'EP' : null].filter(Boolean).join(' · '), open: () => app.searchOnline(q, 'qobuz', r.type === 'single' ? 'track' : 'album'), hint: 'Find “' + q + '” to download'});
+      {key: 'r:' + r.artist + '\u0000' + r.title, note: [r.dateLabel || r.date, r.type === 'single' ? 'Single' : r.type === 'ep' ? 'EP' : null].filter(Boolean).join(' · '), open: () => app.searchOnline(q, 'qobuz', r.type === 'single' ? 'track' : 'album'), hint: 'Find “' + q + '” to download'});
   });
   const sync = L.releaseSync;
   const desc = L.refreshingReleases ? 'The phone is checking your artists now.'
@@ -282,7 +287,7 @@ function drawPlaylists(s) {
   const tiles = pls.map(p => tile(
     mosaic(p.art || [], {color: p.color || '#FF9F0A', glyph: p.smart ? 'spark' : 'note'}),
     p.name, p.count + ' track' + (p.count === 1 ? '' : 's') + (p.seconds ? ' · ' + dur(p.seconds) : ''),
-    {open: () => go('playlists/' + p.id), play: canPlay() && p.count && !p.new ? () => playPlaylist(p.id, p.name) : null}));
+    {key: 'pl:' + p.id, open: () => go('playlists/' + p.id), play: canPlay() && p.count && !p.new ? () => playPlaylist(p.id, p.name) : null}));
   shelf('sec-mine', 'Your playlists', null, tiles, btn('All playlists', () => go('playlists'), 'ghost', 'arrow'));
 }
 
@@ -312,7 +317,7 @@ function drawAdded(s) {
   if (!changed('added', sig)) return;
   const albums = albumsOf(rows, 16);
   const tiles = albums.map(g => tile(coverArt(g.p, {seed: g.al}), g.al, [g.a, g.ad ? agoMs(g.ad * 1000) : null].filter(Boolean).join(' · '),
-    {open: () => { if (g.single) app.setFilter('artist', g.a); else app.setFilter('album', g.al); },
+    {key: 'al:' + g.a + '\u0000' + g.al, open: () => { if (g.single) app.setFilter('artist', g.a); else app.setFilter('album', g.al); },
       play: canPlay() ? () => app.playPaths(g.paths, 0, '“' + g.al + '”') : null,
       hint: g.single ? g.al : 'Show “' + g.al + '” in the Library'}));
   shelf('sec-added', 'Recently added', null, tiles, btn('Library', () => go('library'), 'ghost', 'arrow'));
@@ -330,7 +335,7 @@ function drawPlayed(s) {
   if (!changed('played', sig)) return;
   const paths = picks.map(r => r.p);
   const tiles = picks.map((r, i) => tile(coverArt(r.p, {seed: r.al || r.t || ''}), r.t || r.p.split('/').pop(), [r.a, agoMs(r.at)].filter(Boolean).join(' · '),
-    {open: canPlay() ? () => app.playPaths(paths, i, 'recently played') : () => app.setFilter('artist', r.a),
+    {key: 'p:' + r.p, open: canPlay() ? () => app.playPaths(paths, i, 'recently played') : () => app.setFilter('artist', r.a),
       play: canPlay() ? () => app.playPaths([r.p], 0, '“' + (r.t || 'Track') + '”') : null,
       hint: canPlay() ? 'Play from here' : r.t}));
   shelf('sec-played', 'Recently played', null, tiles, btn('History', () => go('library/recent'), 'ghost', 'clock'));
