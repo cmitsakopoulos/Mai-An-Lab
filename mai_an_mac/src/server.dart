@@ -3659,7 +3659,11 @@ class CompanionServer {
       'notify': settings.notify,
       'artist_pictures': settings.artistPictures,
       'companion_update': ?selfUpdate?.toJson(),
-      'catalogue': {'rev': locations.rev, 'busy': locations.busy},
+      'catalogue': {
+        'rev': locations.rev,
+        'busy': locations.busy,
+        'folders': locations.ownCount,
+      },
       'mcp': {'on': mcpKey.on, 'rev': mcp.usedRev},
       'page': {'on': pageHandler != null, 'rev': pageAccess.rev},
       'household': {

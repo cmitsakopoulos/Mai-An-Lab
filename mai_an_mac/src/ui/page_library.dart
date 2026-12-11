@@ -9,7 +9,35 @@ import {
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, confirmPrompt, hasOpenOverlay} from '/js/components.js';
 import {openSong} from '/js/song.js';
-import {renderLibraryFiles} from '/js/library_files.js';
+import {renderLibraryFiles, addLocation} from '/js/library_files.js';
+
+/// The Library with nothing in it: this computer's own folders first (a
+/// server may never see a phone), the phone second.
+function libEmptyCard(s, live) {
+  const c = s.catalogue || {};
+  if (c.busy) return el('div', {class: 'card'}, empty('refresh', 'Reading your music folders…', 'Songs appear here as they are scanned.'));
+  const phone = live
+    ? live.name + ' is connected: its songs appear here once it has synced. If they never do, update it from the Updates page.'
+    : 'Or connect the phone: it shares its library, and you can browse and play it here.';
+  return el('div', {class: 'card'},
+    empty('folder', 'Nothing in the library yet',
+      el('div', {}, 'Add a folder or drive of music on this computer. Its songs join the library, and your other devices can play them from here. ', phone)),
+    el('div', {class: 'btns', style: 'justify-content:center;padding:0 0 18px'},
+      btn('Add a folder or drive…', () => addLocation(), 'primary', 'folder'),
+      c.folders ? btn('Folders and drives', () => go('settings/locations'), 'ghost') : null));
+}
+
+/// The line under the title: every song, then where they are.
+function libSummary(L) {
+  const n = L.songs != null ? L.songs : L.tracks;
+  return [
+    compact(n) + ' song' + (n === 1 ? '' : 's'),
+    L.tracks ? compact(L.tracks) + ' on ' + (L.device || 'the phone') : null,
+    L.here ? compact(L.here) + ' on this computer' : null,
+    L.plays ? compact(L.plays) + ' plays' : null,
+    L.at ? 'synced ' + agoMs(L.at) : null,
+  ].filter(Boolean).join(' · ');
+}
 
 const LB = {
   view: 'tracks', q: '', sort: 'added', desc: true, artist: null, album: null, genre: null, where: null,
@@ -90,9 +118,8 @@ export function renderLibrary(s) {
     return;
   }
   $('libMain').hidden = !L.known;
-  fill('libEmpty', L.known ? null : el('div', {class: 'card'}, empty('search', 'The phone hasn\'t shared its library yet',
-    live ? live.name + ' runs a Mai An that doesn\'t share its library. Update it from the Updates page.' : 'When the phone connects it shares its library, and you can browse and play it here.')));
-  $('libSub').textContent = L.known ? [compact(L.tracks) + ' tracks on ' + (L.device || 'the phone'), L.plays ? compact(L.plays) + ' plays' : null, 'synced ' + agoMs(L.at)].filter(Boolean).join(' · ') : 'Your library appears here once a phone has synced with this computer.';
+  fill('libEmpty', L.known ? null : libEmptyCard(s, live));
+  $('libSub').textContent = L.known ? libSummary(L) : 'Add a music folder or drive on this computer, or connect a phone, and your songs appear here.';
   if (!L.known) return;
   if ($('libClear')) {
     $('libClear').hidden = !(LB.q || LB.artist || LB.album || LB.genre || LB.where);
@@ -648,6 +675,7 @@ export function initLibrary() {
   $('libQ').addEventListener('input', e => { clearTimeout(libT); libT = setTimeout(() => { LB.q = e.target.value; LB.sel.clear(); if (app.S) renderLibrary(app.S); }, 180); });
   $('libTabs').addEventListener('click', e => { const t = e.target.closest('[data-v]'), v = t && t.dataset.v; if (!v || v === LB.view) return; LB.view = libSub = app.sub = v; history.replaceState(null, '', '#library/' + v); LB.rows = []; LB.sel.clear(); LB.anchor = LB.cursor = null; if (app.S) renderLibrary(app.S); });
   if ($('libArtwork')) $('libArtwork').addEventListener('click', () => changeAlbumArtwork(LB.album, LB.artist));
+  $('libFolders').addEventListener('click', () => go('settings/locations'));
   if ($('libClear')) {
     $('libClear').addEventListener('click', () => {
       LB.q = '';

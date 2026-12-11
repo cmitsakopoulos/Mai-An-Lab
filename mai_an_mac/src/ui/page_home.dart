@@ -15,6 +15,7 @@ import {rpcCall, rpcCan} from '/js/rpc.js';
 import {coverArt, coverUrl, mosaic} from '/js/covers.js';
 import {renderListening} from '/js/pages/listening.js';
 import {morphKids, morphFill} from '/js/morph.js';
+import {addLocation} from '/js/library_files.js';
 
 const HM = {
   landing: null, landingAt: 0, landingBusy: false,
@@ -43,6 +44,7 @@ export function renderHome(s) {
   $('greet').textContent = greeting();
   statusLine(s);
   pairHero(s);
+  foldersCard(s);
   renderMoving(s);
   load(s);
   drawShelves(s);
@@ -103,6 +105,29 @@ function pairHero(s) {
       el('div', {class: 'small mute'}, 'Or by hand: ', el('span', {class: 'mono'}, s.ips.length ? s.ips.map(i => i + ':' + s.port).join('  ·  ') : 'no network')),
       qrPair(s)),
     el('div', {class: 'btns'}, btn('New PIN', () => post('/api/rotate-pin'), 'ghost'))));
+}
+
+// ── First run: this computer has no music folders ──
+
+const FOLDERS_LATER = 'maian.folders.later';
+
+/// Until this computer has a folder or drive of its own, Home offers one:
+/// without it the computer has nothing to play or stream to the others.
+/// "Not now" hides it on this browser; Library and Settings still offer it.
+function foldersCard(s) {
+  const card = $('foldersCard'), c = s.catalogue || {};
+  const show = c.folders === 0 && !localStorage.getItem(FOLDERS_LATER);
+  if (!changed('folders', String(show))) return;
+  card.hidden = !show;
+  if (!show) { card.replaceChildren(); return; }
+  card.replaceChildren(el('div', {class: 'row', style: 'gap:14px;align-items:center;flex-wrap:wrap;padding:4px 2px'},
+    el('div', {class: 'thumb'}, icon('folder')),
+    el('div', {class: 'grow'},
+      el('h2', {}, 'Add your music'),
+      el('div', {class: 'lede'}, 'This computer has no music folders yet. Add a folder or drive: its songs join the library, play here, and stream to your other devices.')),
+    el('div', {class: 'btns'},
+      btn('Add a folder or drive…', () => addLocation(), 'primary', 'folder'),
+      btn('Not now', () => { localStorage.setItem(FOLDERS_LATER, '1'); foldersCard(app.S || s); }, 'ghost'))));
 }
 
 const canPlay = () => app.canDo('play_paths');

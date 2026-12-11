@@ -110,6 +110,33 @@ void main() {
     expect(again!.unchanged, 2);
   });
 
+  test('another computer\'s folder is not this one\'s to list, scan or take '
+      'out', () async {
+    expect(locs.ownCount, 0);
+    locs.add(music, scanNow: false);
+    // Mirrored by sync: another device's folder, with no root here.
+    home.catalogue.db.execute(
+      "INSERT INTO locations (uid, kind, name, device) "
+      "VALUES ('away-1', 'folder', 'Music', 'other-device')",
+    );
+    final away =
+        home.catalogue.db
+                .select("SELECT id FROM locations WHERE uid = 'away-1'")
+                .first['id']
+            as int;
+    expect(locs.ownCount, 1);
+    final ids = [
+      for (final l in (locs.list()['locations'] as List).cast<Map>()) l['id'],
+    ];
+    expect(ids, isNot(contains(away)));
+    expect(await locs.scan(away), isNull);
+    expect(() => locs.remove(away), throwsArgumentError);
+    expect(
+      home.catalogue.db.select('SELECT 1 FROM locations WHERE id = ?', [away]),
+      isNotEmpty,
+    );
+  });
+
   test('folders can\'t overlap, and must exist', () async {
     locs.add(music);
     Directory('$music/Post').createSync();

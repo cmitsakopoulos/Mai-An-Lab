@@ -92,6 +92,8 @@ class LibraryLink {
   var _known = false;
   var _phone = '';
   var _listens = 0;
+  var _songCount = 0;
+  var _here = 0;
 
   /// Forget what was read: the next question reads again.
   void _stale() => _key = '';
@@ -158,6 +160,18 @@ class LibraryLink {
             ]).first['n']
             as int;
     _known = db.select('SELECT 1 FROM songs LIMIT 1').isNotEmpty;
+    _songCount = db.select('SELECT COUNT(*) AS n FROM songs').first['n'] as int;
+    // Songs with a file in this computer's own folders and drives (another
+    // computer's are mirrored here with no root).
+    _here =
+        db
+                .select(
+                  'SELECT COUNT(DISTINCT f.song_id) AS n FROM files f '
+                  'JOIN locations l ON l.id = f.location_id '
+                  "WHERE l.kind != 'phone' AND l.root IS NOT NULL",
+                )
+                .first['n']
+            as int;
     final phone = db.select(
       "SELECT name FROM locations WHERE kind = 'phone' ORDER BY id LIMIT 1",
     );
@@ -251,6 +265,9 @@ class LibraryLink {
       'rev': _key,
       'plays': _listens,
       'tracks': _rows.length,
+      // Every song in the catalogue, and those with a file on this computer.
+      'songs': _songCount,
+      'here': _here,
       'pending': pending.length,
       'failures': failures,
       'playlists': [

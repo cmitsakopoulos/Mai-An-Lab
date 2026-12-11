@@ -48,6 +48,7 @@ const uiHtml = r'''<!doctype html>
     <div class="page-head"><div><h1 id="greet">Home</h1><p id="homeSub">Your phone and this computer, at a glance.</p></div></div>
     <div class="omni-field" id="homeOmniWrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" id="homeOmni" placeholder="Search your library, or jump to a page or setting…" aria-label="Search your library, or jump to a page or setting (Command F)" role="combobox" aria-expanded="false" aria-controls="omniList" aria-autocomplete="list" autocomplete="off" spellcheck="false"><kbd>⌘F</kbd><div class="omni-drop omni-list" id="omniList" role="listbox" hidden></div></div>
     <div class="hero" id="hero" hidden></div>
+    <div class="card" id="foldersCard" hidden style="margin-top:16px"></div>
     <div class="card" id="nowCard" hidden style="margin-top:16px"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Right now</h2></div><div id="now"></div></div>
     <section class="sec" id="sec-releases" hidden></section>
     <section class="sec" id="sec-mine" hidden></section>
@@ -212,6 +213,7 @@ const uiHtml = r'''<!doctype html>
         <button class="ghost small" id="libClear" hidden>Clear filters</button>
         <span class="grow"></span>
         <span class="small mute num" id="libCount"></span>
+        <button class="ghost small" id="libFolders" title="This computer's music folders and drives: add, scan or take out">Folders…</button>
       </div>
       <div class="card lib-card"><table class="tracks lib" id="libTable"></table><div id="libMore"></div></div>
     </div>

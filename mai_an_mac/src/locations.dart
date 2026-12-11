@@ -102,23 +102,26 @@ class MacLocations {
               as int,
       'locations': [
         for (final l in _cat.locations())
-          {
-            'id': l['id'],
-            'kind': l['kind'],
-            'name': l['name'],
-            'root': l['root'],
-            'master': l['is_master'] == 1,
-            'downloads': l['kind'] != 'phone' && l['root'] == downloads,
-            'online': l['kind'] == 'phone'
-                ? l['online'] == 1
-                : l['root'] != null && Directory('${l['root']}').existsSync(),
-            'files': counts[l['id']]?['files'] ?? 0,
-            'songs': counts[l['id']]?['songs'] ?? 0,
-            'write_tags': l['write_tags'] == 1,
-            'stale': stale[l['id']] ?? 0,
-            'last_seen': l['last_seen'],
-            'scan': ?scans[l['id']],
-          },
+          // Another computer's folder is mirrored here with no root: it is
+          // that computer's to scan or take out, not this one's.
+          if (l['kind'] == 'phone' || l['root'] != null)
+            {
+              'id': l['id'],
+              'kind': l['kind'],
+              'name': l['name'],
+              'root': l['root'],
+              'master': l['is_master'] == 1,
+              'downloads': l['kind'] != 'phone' && l['root'] == downloads,
+              'online': l['kind'] == 'phone'
+                  ? l['online'] == 1
+                  : l['root'] != null && Directory('${l['root']}').existsSync(),
+              'files': counts[l['id']]?['files'] ?? 0,
+              'songs': counts[l['id']]?['songs'] ?? 0,
+              'write_tags': l['write_tags'] == 1,
+              'stale': stale[l['id']] ?? 0,
+              'last_seen': l['last_seen'],
+              'scan': ?scans[l['id']],
+            },
       ],
     };
   }
@@ -197,6 +200,12 @@ class MacLocations {
     }
     _later.clear();
   }
+
+  /// How many folders and drives of this computer the library holds.
+  int get ownCount => _cat
+      .locations()
+      .where((l) => l['kind'] != 'phone' && l['root'] != null)
+      .length;
 
   /// Where a download lands when the person hasn't chosen (4.5): the first
   /// folder of this Mac (not a drive, which may be unplugged), or null when
@@ -484,7 +493,7 @@ class MacLocations {
           'SELECT DISTINCT f.location_id AS id FROM files f '
           'JOIN songs s ON s.id = f.song_id JOIN locations l ON l.id = f.location_id '
           "WHERE ${Catalogue.staleWhere} AND l.write_tags = 1 "
-          "AND l.kind <> 'phone'",
+          "AND l.kind <> 'phone' AND l.root IS NOT NULL",
         ))
           r['id'] as int,
       };
@@ -500,6 +509,9 @@ class MacLocations {
     final l = _location(id);
     if (l['kind'] == 'phone') {
       throw ArgumentError('The phone is removed by unpairing it');
+    }
+    if (l['root'] == null) {
+      throw ArgumentError('That folder is on another computer');
     }
     cancel(id);
     _later.remove(id)?.cancel();
@@ -556,6 +568,8 @@ class MacLocations {
     if (l['kind'] == 'phone') {
       throw ArgumentError('The phone scans its own storage');
     }
+    // Another computer's folder, mirrored here with no root: it scans it.
+    if (l['root'] == null) return null;
     if (scanning(id)) return null;
     final flag = File('${_home.tmp.path}/scan-cancel-$id');
     if (flag.existsSync()) flag.deleteSync();
