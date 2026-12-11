@@ -17,12 +17,13 @@ engine, which ship together under one version. The format follows
   roadmap for either player. The short walk preview when you pick a point
   still comes from the phone, when it is linked.
 - **Companion: one now-playing place.** Home's now-playing card is gone;
-  the mini player at the bottom is where the song is. Up next is a button
-  there with how many tracks wait, beside the ⋯. The queue drawer no longer
-  repeats the mini player's controls (shuffle, repeat, Auto-Play, where it
-  plays, add to playlist, ±10 s). The song's ⋯ now holds which copy plays
-  and Start Radio; the queue's ⋯ holds only queue things (save as a
-  playlist, clear).
+  the mini player at the bottom is where the song is. As on the phone, it
+  has AUTO-PLAY, QUALITY and PHONE (or COMPUTER) controls, a word over each
+  icon; PHONE opens out to name the device on hover and when it changes,
+  and picks where songs play. Up next is a button with how many tracks
+  wait, beside the ⋯. The queue drawer no longer repeats the mini player's
+  controls. The song's ⋯ holds details, Add to a playlist and Edit tags;
+  the queue's ⋯ holds only queue things (save as a playlist, clear).
 - **Companion search stays in place.** Home's search field takes typing
   itself and its results drop down under it, without a window over the
   page. ⌘F (or /) puts the cursor in the page's search field; ⌘K is gone.

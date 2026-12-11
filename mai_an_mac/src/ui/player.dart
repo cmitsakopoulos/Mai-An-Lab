@@ -3,7 +3,7 @@ const uiPlayerJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, get, el, icon, clock, nTracks, fill, empty, notice, more, popper,
-  getMenuOpen, linked, toast, go, badge, btn, openMenu,
+  getMenuOpen, closeMenu, linked, toast, go, badge, btn, openMenu,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
@@ -92,11 +92,28 @@ export function renderMini(s) {
     mb.hidden = mac || boost <= 0.05;
     if (!mb.hidden) mb.textContent = '⚡ +' + boost.toFixed(1) + ' dB';
   }
+  // Quality and Plays on, as the phone's player row has them: a word over
+  // the icon. Plays on opens out to name the device on hover, and when it
+  // changes.
+  const canQ = mac || rpcCan(app.S, 'player.copies'), qWord = n.label ? String(n.label).toUpperCase() : 'QUALITY';
+  const qb = $('miniQual');
+  qb.hidden = !canQ;
+  if (canQ && qb.dataset.k !== qWord) {
+    qb.dataset.k = qWord;
+    qb.replaceChildren(el('small', {}, qWord), icon('hq'));
+    qb.title = 'Which copy plays' + (n.label ? ': ' + n.label : '');
+    qb.setAttribute('aria-label', qb.title);
+  }
   const onTitle = (mac ? fromSays(n) + ' · ' : '') + 'Choose where it plays';
-  if ($('miniOn').dataset.k !== n.device + onTitle) {
-    $('miniOn').dataset.k = n.device + onTitle;
-    $('miniOn').replaceChildren(el('button', {class: 'out-pick', type: 'button', 'aria-haspopup': 'menu', title: onTitle},
-      el('span', {class: 'dot on'}), 'On ' + n.device, el('span', {class: 'chev', 'aria-hidden': 'true'}, '▾')));
+  const ob = $('miniOn'), where = mac ? 'This computer' : n.device || 'the phone';
+  if (ob.dataset.k !== where + onTitle) {
+    const moved = ob.dataset.k != null && !ob.dataset.k.startsWith(where);
+    ob.dataset.k = where + onTitle;
+    ob.replaceChildren(el('small', {}, mac ? 'COMPUTER' : 'PHONE'),
+      el('span', {class: 'dev-row'}, icon(mac ? 'mac' : 'speaker'), el('span', {class: 'dev-name'}, el('span', {}, where))));
+    ob.title = onTitle;
+    ob.setAttribute('aria-label', 'Plays on ' + where + ': choose where it plays');
+    if (moved) { ob.classList.add('show'); clearTimeout(ob._t); ob._t = setTimeout(() => ob.classList.remove('show'), 2600); }
   }
   $('miniDur').textContent = clock(n.dur);
   tickMini();
@@ -122,8 +139,7 @@ function miniMenu(b) {
   const phonePath = !mac && n.path && !macOnly(n.path);
   return [
     {label: 'Song details…', icon: 'info', disabled: !n.path, run: () => openSong(n.path)},
-    n.mac || rpcCan(app.S, 'player.copies') ? {label: 'Which copy plays' + (n.label ? ': ' + n.label : '') + '…', icon: 'hq', run: () => openQuality(b, n)} : null,
-    !mac ? {label: 'Start Radio from this song', icon: 'spark', disabled: !rpcCan(app.S, 'player.start_radio'), title: 'Up next becomes songs that flow on from this one', run: () => startRadio(n.path, n.title || 'this song')} : null,
+    {label: 'Add to a playlist…', icon: 'addpl', disabled: !n.path, run: () => app.addToPlaylist(b, [n.path], '“' + (n.title || 'It') + '”')},
     phonePath ? {label: 'Edit tags…', icon: 'file', disabled: !rpcCan(app.S, 'meta.apply'), run: () => app.openTrackTagEditor([n.path])} : null,
     !mac && rpcCan(app.S, 'dsp.state') ? {label: 'Sound: EQ and Punch…', icon: 'sliders', run: () => go('audio')} : null,
     '-',
@@ -892,12 +908,14 @@ export function initPlayer() {
     renderMini(app.S); renderQueue(app.S);
     if (app.qdOpen) { fetchQueue(); drawNP(); }
   });
-  $('miniOn').addEventListener('click', e => {
-    const b = e.target.closest('.out-pick');
-    if (!b) return;
+  // A second click closes what the first opened.
+  const toggle = (b, open) => b.addEventListener('click', e => {
     e.stopPropagation();
-    openMenu(b, outputItems());
+    const m = getMenuOpen();
+    if (m && m.anchor === b) closeMenu(); else open(b);
   });
+  toggle($('miniOn'), b => openMenu(b, outputItems()));
+  toggle($('miniQual'), b => app.NP && openQuality(b, app.NP));
   $('miniPlay').addEventListener('click', () => {
     if (!app.NP) return;
     npBase = npPos(); npAt = performance.now();
@@ -921,7 +939,6 @@ export function initPlayer() {
       else fetchQueue();
     });
   }
-  popper($('miniAdd'), b => app.NP && app.addToPlaylist(b, [app.NP.path], '“' + (app.NP.title || 'It') + '”'));
   fill('miniMore', more(b => miniMenu(b), 'More for this song'));
   const toggleNP = () => app.qdOpen ? closeQueue() : openQueue();
   $('miniOpen').addEventListener('click', toggleNP);

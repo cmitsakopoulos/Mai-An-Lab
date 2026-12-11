@@ -406,37 +406,41 @@ body.has-mini .jarvis-shell{height:calc(100vh - 295px)}
 .seek.drag .seek-knob{box-shadow:0 1px 4px rgba(0,0,0,.35),0 0 0 5px var(--accent-soft)}
 .seek:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
 @media (prefers-reduced-motion:reduce){.seek-track,.seek-knob,.seek-ghost{transition:none}}
-.mini .on{font-size:11.5px;color:var(--mute);white-space:nowrap;display:flex;align-items:center;gap:6px}
-.mini .on .dot{width:6px;height:6px;animation:none;box-shadow:none}
-.mini .out-pick{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:3px 6px;margin:-3px -6px;border-radius:6px;color:inherit}
-.mini .out-pick:hover{background:var(--card2);color:var(--ink)}
-.mini .out-pick:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.mini .out-pick .chev{font-size:11px;line-height:1;opacity:.8}
 .mini.paused .art{opacity:.75}
 .has-mini .toast{bottom:108px}
-.mini .ap-chip{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:30px;height:30px;padding:0;border-radius:999px;font-size:12px;font-weight:600;
-  background:none;border:1px solid var(--line2);color:var(--mute);white-space:nowrap}
-.mini .ap-chip svg{width:15px;height:15px}
-.mini .ap-chip:hover{color:var(--ink);border-color:var(--mute);filter:none}
-.mini .ap-chip[aria-pressed=true]{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 55%,transparent);background:var(--accent-soft)}
 .mini .tail .more{width:34px;height:34px;border-radius:50%}
 @media (max-width:1100px){
   body.has-mini .content{padding-bottom:150px}
   .mini{grid-template-columns:minmax(0,1fr) auto;row-gap:4px;column-gap:14px}
   .mini .mid{grid-column:1/-1;grid-row:2;flex-direction:row;gap:12px}
   .mini .scrub{max-width:none}
-  .mini .on{display:none}
+  .mini .dev-name{display:none}
   .mini .tail{grid-row:1;grid-column:2}
   .has-mini .toast{bottom:136px}
   body.has-mini .selbar{bottom:142px}
 }
-.mini .ap-chip span{display:none}
 @media (max-width:860px){
   .mini{left:12px;right:12px;bottom:12px}
 }
 .mini .tail{display:flex;align-items:center;gap:10px;justify-content:flex-end}
 .mini .tail .ib svg{width:17px;height:17px}
 .mini .tail .ib[aria-pressed=true]{color:var(--accent);background:var(--accent-soft)}
+/* The phone's player row: a word over the icon (AUTO-PLAY, QUALITY, PHONE). */
+.lab-btn{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+  min-width:44px;height:38px;padding:0 6px;border-radius:10px;color:var(--mute);transition:background .15s,color .15s}
+.lab-btn small{display:block;flex:none;font-size:8px;font-weight:750;letter-spacing:.07em;line-height:10px;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lab-btn svg{width:18px;height:18px;flex:none}
+.lab-btn:hover,.lab-btn[aria-expanded=true]{background:var(--card2);color:var(--ink)}
+.lab-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.lab-btn[aria-pressed=true]{color:var(--accent)}
+.lab-btn[hidden]{display:none}
+.lab-btn.plays-on{color:var(--accent)}
+.lab-btn .dev-row{display:inline-flex;align-items:center;height:18px;flex:none}
+/* Plays on opens out to name the device, in its own space. */
+.lab-btn .dev-name{display:grid;grid-template-columns:0fr;opacity:0;transition:grid-template-columns .25s cubic-bezier(.2,.8,.2,1),opacity .2s,margin .25s}
+.lab-btn .dev-name>span{overflow:hidden;white-space:nowrap;line-height:18px;font-size:12px;font-weight:650;color:var(--ink)}
+.lab-btn.plays-on:hover .dev-name,.lab-btn.plays-on:focus-visible .dev-name,.lab-btn.plays-on[aria-expanded=true] .dev-name,.lab-btn.plays-on.show .dev-name{grid-template-columns:1fr;opacity:1;margin-left:6px}
+@media (prefers-reduced-motion:reduce){.lab-btn .dev-name{transition:none}}
 .mini .tail-sep{width:1px;height:22px;background:var(--line2);margin:0 2px}
 /* Up next: the queue's one door, with how much is in it. */
 .q-btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border-radius:999px;border:1px solid var(--line2);
