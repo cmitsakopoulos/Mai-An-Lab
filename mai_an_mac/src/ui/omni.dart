@@ -7,6 +7,7 @@ const uiOmniJs = r'''
 import {app} from '/js/state.js';
 import {el, get, icon, go, mmss} from '/js/core.js';
 import {artistArt} from '/js/covers.js';
+import {recentSearches, rememberSearch, forgetSearch, completionFor, matchingRecent, ghostText, recentRow} from '/js/suggest.js';
 
 // Pages and places, with words people might type for them.
 const PLACES = [
@@ -30,13 +31,18 @@ const PLACES = [
   ['Settings', 'settings', 'wrench', 'preferences options config'],
 ];
 
-let input = null, list = null, rows = [], sel = 0, seq = 0, timer = null, open = false;
+let input = null, list = null, rows = [], sel = 0, seq = 0, timer = null, open = false, ghost = null, navigated = false;
 
 export const omniOpen = () => open;
 
 const fold = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-function row(kind, ic, label, sub, run) { return {kind, ic, label, sub, run}; }
+function row(kind, ic, label, sub, run, fill) { return {kind, ic, label, sub, run, fill}; }
+
+// Recent searches: picking one puts it in the field and searches it.
+function recent(q, n) {
+  return matchingRecent(q, recentSearches(), n).map(t => ({...row('Recent', 'clock', t, null, null, t), recent: true}));
+}
 
 function places(q) {
   const f = fold(q);
@@ -49,7 +55,7 @@ function playlists(q) {
   if (!L || !L.known || !q) return [];
   const f = fold(q);
   return (L.playlists || []).filter(p => !p.deleting && fold(p.name).includes(f)).slice(0, 4)
-    .map(p => row('Playlist', p.smart ? 'spark' : 'addpl', p.name, (p.count || 0) + ' songs', () => go('playlists/' + p.id)));
+    .map(p => row('Playlist', p.smart ? 'spark' : 'addpl', p.name, (p.count || 0) + ' songs', () => go('playlists/' + p.id), p.name));
 }
 
 async function music(q, n) {
@@ -62,11 +68,11 @@ async function music(q, n) {
   const albums = [...new Map(tracks.filter(t => t.al && fold(t.al).includes(f)).map(t => [t.al, t])).values()].slice(0, 3);
   const canPlay = app.canDo && app.canDo('play_paths');
   return [
-    ...artists.map(a => ({...row('Artist', 'user', a, 'Show in Library', () => app.setFilter('artist', a)), art: a})),
-    ...albums.map(t => row('Album', 'disc', t.al, t.a || '', () => app.setFilter('album', t.al))),
+    ...artists.map(a => ({...row('Artist', 'user', a, 'Show in Library', () => app.setFilter('artist', a), a), art: a})),
+    ...albums.map(t => row('Album', 'disc', t.al, t.a || '', () => app.setFilter('album', t.al), t.al)),
     ...tracks.slice(0, 6).map(t => row('Song', 'note', t.t || t.p.split('/').pop(),
       [t.a, t.al, t.d ? mmss(t.d) : null].filter(Boolean).join(' · '),
-      canPlay ? () => app.playPaths([t.p], 0, '“' + (t.t || 'Track') + '”') : () => app.libSearch(t.t || q))),
+      canPlay ? () => app.playPaths([t.p], 0, '“' + (t.t || 'Track') + '”') : () => app.libSearch(t.t || q), t.t)),
   ];
 }
 
@@ -85,7 +91,13 @@ function draw() {
   const kids = [];
   let last = null;
   rows.forEach((r, i) => {
-    if (r.kind !== last) { kids.push(el('div', {class: 'omni-group'}, r.kind === 'Go to' ? 'Pages' : r.kind + (['Song', 'Artist', 'Album', 'Playlist'].includes(r.kind) ? 's' : ''))); last = r.kind; }
+    if (r.kind !== last) { kids.push(el('div', {class: 'omni-group'}, r.kind === 'Go to' ? 'Pages' : r.kind === 'Recent' ? 'Recent searches' : r.kind + (['Song', 'Artist', 'Album', 'Playlist'].includes(r.kind) ? 's' : ''))); last = r.kind; }
+    if (r.recent) {
+      const k = recentRow(r.label, {on: i === sel, id: 'omni-' + i, onPick: () => pick(i), onForget: t => { forgetSearch(t); update(); }});
+      k.addEventListener('mousemove', () => { if (sel !== i) { sel = i; paintSel(); } });
+      kids.push(k);
+      return;
+    }
     kids.push(el('button', {class: 'omni-row' + (i === sel ? ' on' : ''), role: 'option', 'aria-selected': String(i === sel), id: 'omni-' + i,
       tabindex: '-1', onmousedown: e => e.preventDefault(),
       onmousemove: () => { if (sel !== i) { sel = i; paintSel(); } }, onclick: () => pick(i)},
@@ -107,28 +119,44 @@ function paintSel() {
   input.setAttribute('aria-activedescendant', 'omni-' + sel);
 }
 
+// Enter takes the first result for what is typed; a recent search is
+// there for the arrows, Tab or a click.
+const firstSel = q => q ? Math.max(0, rows.findIndex(r => !r.recent)) : 0;
+
 async function update() {
   const q = input.value.trim();
   const n = ++seq;
+  navigated = false;
+  if (ghost) ghost.set(completionFor(input.value, recentSearches()));
   const quick = [...places(q), ...playlists(q)];
-  rows = [...quick, ...tail(q)];
-  sel = 0;
+  rows = q ? [...recent(q, 3), ...quick, ...tail(q)] : [...recent('', 5), ...quick];
+  sel = firstSel(q);
   draw();
   const found = await music(q, n);
   if (found == null || n !== seq || !open) return;
   // Music first when it matched: that is usually what was typed.
-  rows = q ? [...found, ...playlists(q), ...places(q), ...tail(q)] : rows;
-  sel = 0;
+  rows = q ? [...recent(q, 3), ...found, ...playlists(q), ...places(q), ...tail(q)] : rows;
+  sel = firstSel(q);
   draw();
 }
 
 function pick(i) {
   const r = rows[i];
   if (!r) return;
+  if (r.recent) { take(r.fill); return; }
+  rememberSearch(input.value);
   input.value = '';
   closeOmni();
   input.blur();
   r.run();
+}
+
+/// Puts [text] in the field, the cursor at its end, and searches it.
+function take(text) {
+  input.value = text;
+  const end = text.length; input.setSelectionRange(end, end);
+  clearTimeout(timer);
+  update();
 }
 
 function show() {
@@ -142,12 +170,24 @@ function show() {
 /// Wires Home's search field: its results drop down under it, in place.
 export function mountOmni(field, drop) {
   input = field; list = drop;
+  ghost = ghostText(input);
   input.addEventListener('focus', show);
-  input.addEventListener('input', () => { if (!open) show(); clearTimeout(timer); timer = setTimeout(update, 90); });
+  input.addEventListener('input', () => {
+    ghost.set(completionFor(input.value, recentSearches()));
+    if (!open) show();
+    clearTimeout(timer); timer = setTimeout(update, 90);
+  });
+  input.addEventListener('keyup', e => { if (e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') ghost.set(completionFor(input.value, recentSearches())); });
   input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) closeOmni(); }, 120));
   input.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) show(); else if (rows.length) { sel = (sel + 1) % rows.length; paintSel(); } }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); if (rows.length) { sel = (sel - 1 + rows.length) % rows.length; paintSel(); } }
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) show(); else if (rows.length) { sel = (sel + 1) % rows.length; navigated = true; paintSel(); } }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); if (rows.length) { sel = (sel - 1 + rows.length) % rows.length; navigated = true; paintSel(); } }
+    // Tab: the faint completion, else the words of the row the arrows are on.
+    else if (e.key === 'Tab' && !e.shiftKey && open && (ghost.rest || (navigated && rows[sel] && rows[sel].fill))) {
+      e.preventDefault();
+      if (!ghost.accept()) take(rows[sel].fill);
+    }
+    else if (e.key === 'ArrowRight' && ghost.rest && input.selectionStart === input.value.length) { e.preventDefault(); ghost.accept(); }
     else if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); if (open) pick(sel); else show(); }
     else if (e.key === 'Escape') {
       e.preventDefault(); e.stopPropagation();
@@ -172,6 +212,7 @@ export function closeOmni() {
   open = false;
   list.hidden = true;
   list.replaceChildren();
+  if (ghost) ghost.set('');
   input.setAttribute('aria-expanded', 'false');
   input.removeAttribute('aria-activedescendant');
   rows = [];

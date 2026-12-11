@@ -539,7 +539,7 @@ details.fold[open] .fold-body{animation:fold .22s cubic-bezier(.2,.8,.2,1)}
 .lib-bar{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
 .lib-bar input{max-width:340px}
 /* Search box: the glass on the left picks where a query goes (4.2.0). */
-.sbox{--src:var(--accent);display:flex;align-items:center;flex:1;max-width:560px;min-width:240px;background:var(--card2);
+.sbox{--src:var(--accent);position:relative;display:flex;align-items:center;flex:1;max-width:560px;min-width:240px;background:var(--card2);
   border:1px solid var(--line2);border-radius:11px;transition:border-color .15s,box-shadow .15s}
 .sbox:focus-within{border-color:var(--src);box-shadow:0 0 0 3px color-mix(in srgb,var(--src) 22%,transparent)}
 .lib-bar .sbox input[type=search]{max-width:none;flex:1;border:0;background:none;box-shadow:none;padding-left:4px}
@@ -1060,6 +1060,15 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
   border:1px solid var(--line2);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.28);animation:drop .14s cubic-bezier(.2,.8,.2,1)}
 @keyframes drop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.omni-drop{animation:none}}
+.sug-drop{max-height:320px;overflow:auto}
+/* A recent search's completion, faint after the cursor; Tab takes it. */
+.sug-ghost{position:absolute;display:flex;align-items:center;pointer-events:none;white-space:pre;overflow:hidden;color:transparent;z-index:1}
+.sug-ghost .sug-typed{visibility:hidden}
+.sug-ghost mark{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--faint);border-radius:3px;padding:0 1px}
+.sug-row{cursor:pointer}
+.sug-x{all:unset;cursor:pointer;width:20px;height:20px;border-radius:6px;display:grid;place-items:center;color:var(--faint);font-size:15px;opacity:0}
+.sug-row:hover .sug-x,.sug-row.on .sug-x{opacity:1}
+.sug-x:hover{background:var(--card3);color:var(--ink)}
 .omni-list{overflow:auto;padding:6px}
 .omni-group{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);padding:10px 10px 4px}
 .omni-row{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:9px;background:none;color:var(--ink);

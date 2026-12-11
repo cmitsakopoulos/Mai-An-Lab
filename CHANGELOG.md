@@ -27,6 +27,12 @@ engine, which ship together under one version. The format follows
 - **Companion search stays in place.** Home's search field takes typing
   itself and its results drop down under it, without a window over the
   page. ⌘F (or /) puts the cursor in the page's search field; ⌘K is gone.
+- **Recent searches in the drop-down.** The Search page's Recent searches
+  card is gone. Both search fields show recent searches (this computer's
+  and the phone's) when opened. While typing, the rest of a matching
+  recent search shows faintly after the cursor, and Tab (or →) takes it.
+  With the arrows on a suggestion, Tab puts its words in the field. Enter
+  searches.
 - `acoustic_geometry.dart` moved from the phone app to `mai_an_core`. The
   old import path still works through a re-export.
 

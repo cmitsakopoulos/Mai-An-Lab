@@ -244,6 +244,7 @@ const uiHtml = r'''<!doctype html>
       <div class="sbox" id="searchBox" data-src="local">
         <button class="sbox-src" id="searchSrc" type="button" aria-haspopup="menu" aria-expanded="false" title="Where to search"></button>
         <input type="search" id="searchQ" placeholder="Search your library…" aria-label="Search">
+        <div class="omni-drop omni-list sug-drop" id="searchSug" role="listbox" hidden></div>
       </div>
       <select class="dsp-select" id="searchMediaType" hidden aria-label="Result type">
         <option value="all">All types</option>

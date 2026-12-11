@@ -12,6 +12,7 @@ import {
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {artistArt} from '/js/covers.js';
+import {recentSearches, rememberSearch, completionFor, matchingRecent, ghostText, recentRow} from '/js/suggest.js';
 import {confirmAction, openSheet} from '/js/components.js';
 
 // Where a query goes. Library is the default; the others are picked on the
@@ -465,13 +466,7 @@ function landingCards() {
   const cards = [];
   const onlineSrc = SR.source === 'deezer' ? 'deezer' : 'qobuz';
 
-  if ((L.recent || []).length) {
-    cards.push(el('div', {class: 'card'},
-      el('div', {class: 'head'}, el('h2', {}, 'Recent searches')),
-      el('div', {class: 'chips', style: 'margin-top:0'}, L.recent.map(q =>
-        el('button', {class: 'chip', type: 'button', title: 'Search “' + q + '” again', onclick: () => runQuery(q)}, icon('clock'), q))),
-    ));
-  }
+  // Recent searches are in the search field's drop-down, not a card.
 
   const secs = L.sections || {};
   if (secs.newReleases !== false && ((L.newReleases || []).length || L.refreshingReleases)) {
@@ -1259,9 +1254,55 @@ function drawSoulseek(s, searching) {
 }
 
 function submitSearch() {
+  rememberSearch(SR.q);
   if (SR.source === 'local') runLocalSearch(SR.q);
   else if (SR.source === 'soulseek') runSoulseekSearch();
   else runOnlineSearch();
+}
+
+// The search field's drop-down: recent searches (this browser's and the
+// phone's), the arrows to move, Tab to take one or the faint completion
+// into the field, Enter to search.
+function initRecent() {
+  const sq = $('searchQ'), drop = $('searchSug'), gh = ghostText(sq);
+  let list = [], sel = -1;
+  const recents = () => recentSearches((SR.landing && SR.landing.recent) || []);
+  const close = () => { sel = -1; list = []; drop.hidden = true; drop.replaceChildren(); gh.set(''); sq.setAttribute('aria-expanded', 'false'); };
+  const run = q => { sq.value = q; SR.q = q; close(); submitSearch(); };
+  const fillIn = q => {
+    sq.value = q; sel = -1;
+    sq.dispatchEvent(new Event('input', {bubbles: true}));
+    const end = q.length; sq.setSelectionRange(end, end);
+  };
+  function draw() {
+    list = document.activeElement === sq ? matchingRecent(sq.value, recents(), 6) : [];
+    if (sel >= list.length) sel = -1;
+    drop.hidden = !list.length;
+    sq.setAttribute('aria-expanded', String(!!list.length));
+    drop.replaceChildren(...(list.length ? [el('div', {class: 'omni-group'}, 'Recent searches'),
+      ...list.map((q, i) => recentRow(q, {on: i === sel, id: 'sug-' + i, onPick: run}))] : []));
+    if (sel >= 0) sq.setAttribute('aria-activedescendant', 'sug-' + sel); else sq.removeAttribute('aria-activedescendant');
+    gh.set(completionFor(sq.value, recents()));
+  }
+  sq.setAttribute('role', 'combobox');
+  sq.setAttribute('aria-controls', 'searchSug');
+  sq.setAttribute('aria-autocomplete', 'both');
+  sq.setAttribute('autocomplete', 'off');
+  sq.addEventListener('focus', draw);
+  sq.addEventListener('input', () => { sel = -1; draw(); });
+  sq.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== sq) close(); }, 120));
+  sq.addEventListener('keydown', e => {
+    const open = !drop.hidden && list.length;
+    if (e.key === 'ArrowDown' && open) { e.preventDefault(); sel = (sel + 1) % list.length; draw(); }
+    else if (e.key === 'ArrowUp' && open) { e.preventDefault(); sel = sel <= 0 ? list.length - 1 : sel - 1; draw(); }
+    else if (e.key === 'Tab' && !e.shiftKey && (gh.rest || (open && sel >= 0))) {
+      e.preventDefault();
+      if (!gh.accept()) fillIn(list[sel]);
+    }
+    else if (e.key === 'ArrowRight' && gh.rest && sq.selectionStart === sq.value.length) { e.preventDefault(); gh.accept(); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (open && sel >= 0) run(list[sel]); else { close(); submitSearch(); } }
+    else if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); close(); }
+  });
 }
 
 let localTimer = null;
@@ -1282,9 +1323,7 @@ export function initSearch() {
       drawSearch(app.S);
     }
   });
-  $('searchQ').addEventListener('keydown', e => {
-    if (e.key === 'Enter') { e.preventDefault(); submitSearch(); }
-  });
+  initRecent();
   $('searchGo').addEventListener('click', submitSearch);
   $('searchStop').addEventListener('click', stopActiveSearch);
   $('searchMediaType').addEventListener('change', e => {
