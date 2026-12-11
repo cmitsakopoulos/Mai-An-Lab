@@ -8,6 +8,17 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The computer draws the Queue Roadmap itself.** The roadmap used to come
+  from the phone, so it was missing while the phone was away. The computer
+  now builds the acoustic map from the analysis already synced to its
+  catalogue, rebuilding only when the analysis changes, and draws the
+  roadmap for either player. The short walk preview when you pick a point
+  still comes from the phone, when it is linked.
+- `acoustic_geometry.dart` moved from the phone app to `mai_an_core`. The
+  old import path still works through a re-export.
+
 ### Fixed
 
 - **Companion Home no longer redraws on every change.** Skipping a song

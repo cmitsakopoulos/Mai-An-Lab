@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart'
     show DeviceRole, KeepMode, freeUpOrder, isInside, isPlainName, musicHere;
+import 'package:mai_an_core/song_graph.dart';
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'home.dart';
@@ -771,6 +772,9 @@ class UiServer {
     return _send(req, 200, 'application/json', jsonEncode(out));
   }
 
+  /// What the song graph was last built from ([songGraphStamp]).
+  String? _graphStamp;
+
   Future<Map<String, Object?>> _body(HttpRequest req) async {
     try {
       final v = jsonDecode(await utf8.decodeStream(req));
@@ -1504,6 +1508,43 @@ class UiServer {
           return _bad(req, e.message);
         }
         return _send(req, 200, 'application/json', jsonEncode(out));
+      case '/api/roadmap':
+        // The Queue Roadmap from this catalogue (5.1), whoever plays.
+        final b = await _body(req);
+        Map<String, Object?>? row(Object? v) =>
+            v is Map && v['path'] is String
+                ? {
+                    'path': v['path'],
+                    'title': v['title'],
+                    'artist': v['artist'],
+                    'autoplay': v['autoplay'] == true,
+                  }
+                : null;
+        final db = server.home.catalogue.db;
+        final stamp = songGraphStamp(db);
+        if (stamp != _graphStamp) {
+          rebuildSongGraph(db);
+          _graphStamp = stamp;
+        }
+        num n(Object? v, num d) => v is num ? v : d;
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode(
+            songRoadmap(
+              db,
+              current: row(b['current']),
+              upcoming: [
+                for (final u in (b['upcoming'] as List?) ?? const [])
+                  ?row(u),
+              ],
+              distance: n(b['distance'], 0.35).toDouble().clamp(0, 1),
+              maxNeighbors: n(b['maxNeighbors'], 16).toInt().clamp(0, 64),
+              maxClusters: n(b['maxClusters'], 10).toInt().clamp(0, 30),
+            ),
+          ),
+        );
       case '/api/play/now':
         // What the page's player plays, for the phone (D2.9).
         final b = await _body(req);

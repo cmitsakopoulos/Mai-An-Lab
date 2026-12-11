@@ -353,7 +353,8 @@ let qdMode = 'list'; // 'list' | 'roadmap'
 let rmData = null, rmDist = 0.35, rmLoading = false, rmSel = null, rmPreview = [], rmHits = [], rmDistTimer = null;
 
 function syncQdMode() {
-  const canRm = rpcCan(app.S, 'stations.roadmap');
+  // The Roadmap is drawn from this computer's catalogue (5.1), whoever plays.
+  const canRm = !!app.S;
   if (!canRm && qdMode === 'roadmap') qdMode = 'list';
   const wrap = $('qdModeWrap');
   if (wrap) wrap.hidden = !canRm;
@@ -366,11 +367,21 @@ function syncQdMode() {
 }
 
 async function fetchRoadmap() {
-  if (!app.qdOpen || qdMode !== 'roadmap' || !rpcCan(app.S, 'stations.roadmap')) return;
+  if (!app.qdOpen || qdMode !== 'roadmap') return;
   rmLoading = true;
-  if (!rmData) fill('qdRoadmap', empty('spark', 'Loading Queue Roadmap…', 'Reading acoustic coordinates from the phone.'));
+  if (!rmData) fill('qdRoadmap', empty('spark', 'Loading Queue Roadmap…', 'Reading acoustic coordinates from the library.'));
   try {
-    rmData = await rpcCall('stations.roadmap', {distance: rmDist, maxNeighbors: 16, maxClusters: 10}, {timeoutMs: 15000});
+    // What plays and what comes next, from whichever player has it.
+    const q = isMac() ? macQueue() : await get('/api/now/queue').catch(() => null);
+    const rows = (q && q.rows) || [];
+    const one = r => ({path: r.path, title: r.title, artist: r.artist, autoplay: !!r.ap});
+    const r = await post('/api/roadmap', {
+      current: rows.length ? one(rows[0]) : null,
+      upcoming: rows.slice(1, 13).map(one),
+      distance: rmDist, maxNeighbors: 16, maxClusters: 10,
+    });
+    if (!r._ok) throw new Error(r.error || 'Could not load Queue Roadmap');
+    rmData = r;
     rmSel = null;
     rmPreview = [];
   } catch (e) {
@@ -407,7 +418,7 @@ function drawRoadmap() {
   }
   if (!rmData.hasPca) {
     fill('qdRoadmap', empty('wave', 'No acoustic map yet',
-      'Analyse tracks on the phone (Phone health → Library upkeep) to unlock the live Queue Roadmap.'));
+      'Analyse tracks on the phone (Phone health → Library upkeep); once the analysis syncs here, the Queue Roadmap draws itself.'));
     return;
   }
   const canvas = el('canvas', {class: 'rm-canvas', id: 'rmCanvas', 'aria-label': 'Live Queue Roadmap'});
