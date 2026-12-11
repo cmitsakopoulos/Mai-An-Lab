@@ -1,6 +1,6 @@
 // Look things up (4.1, step 3.3) against a fake MusicBrainz and LRCLIB:
 // choosing the recording, the facts beside the song's values, the
-// one-a-second pace, lyrics, and using the picked facts (an edit on this
+// one-a-second pace, lyrics (into the catalogue), and using the picked facts (an edit on this
 // Mac's song, suggestions on the phone's).
 import 'dart:convert';
 import 'dart:io';
@@ -10,6 +10,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import '../src/lookup.dart';
+import '../src/lyrics_service.dart';
 
 const _rid = '11111111-2222-3333-4444-555555555555';
 
@@ -258,28 +259,41 @@ void main() {
     await expectLater(look.musicbrainz(id), throwsA(isA<LookupError>()));
   });
 
-  test('lyrics: the exact match first, then a search', () async {
-    final a = song({
-      'title': 'Teardrop',
-      'artist': 'Massive Attack',
-      'album': 'Mezzanine',
-      'duration': 330.0,
-    });
-    final r = await look.lyrics(a);
-    expect(r['found'], isTrue);
-    expect(r['synced'], isTrue);
-    expect((r['facts']! as List).single['value'], startsWith('Love, love'));
+  test(
+    'lyrics: the exact match first, then a search; kept in the catalogue',
+    () async {
+      final base = look.lrcBase;
+      final svc = LyricsService(
+        cat,
+        version: '9.9',
+        lib: LrcLib(userAgent: 'test', base: base),
+      );
+      addTearDown(svc.close);
+      final a = song({
+        'title': 'Teardrop',
+        'artist': 'Massive Attack',
+        'album': 'Mezzanine',
+        'duration': 330.0,
+      });
+      final r = (await svc.forSong(a))!;
+      expect(r.synced, isTrue);
+      expect(r.lines.single.text, 'Love, love is a verb');
+      expect(storedLyrics(cat.db, a)!.source, 'lrclib');
+      expect(cat.song(a)!['lyrics'], isNull, reason: 'the song is untouched');
 
-    final b = song({
-      'title': 'Angel',
-      'artist': 'Massive Attack',
-      'duration': 379.0,
-    });
-    expect((await look.lyrics(b))['lyrics'], 'You are my angel');
+      final b = song({
+        'title': 'Angel',
+        'artist': 'Massive Attack',
+        'duration': 379.0,
+      });
+      expect((await svc.forSong(b))!.text, 'You are my angel');
 
-    final c = song({'title': 'Unknown', 'artist': 'Nobody'});
-    expect((await look.lyrics(c))['found'], isFalse);
-  });
+      final c = song({'title': 'Unknown', 'artist': 'Nobody'});
+      expect((await svc.forSong(c))!.status, 'missing');
+      expect(svc.set(c, '').source, 'manual');
+      expect(songsWantingLyrics(cat.db), isEmpty);
+    },
+  );
 
   test('used: one edit of the song, whoever holds its files', () {
     final mine = song({'title': 'Teardrop', 'artist': 'Massive Attack'});

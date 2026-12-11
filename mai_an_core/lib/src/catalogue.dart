@@ -66,6 +66,7 @@ class Catalogue {
     'song_artists',
     'artwork',
     'song_features',
+    'song_lyrics',
     'playlist_entries',
   };
 
@@ -1235,6 +1236,8 @@ class Catalogue {
         drop,
       ]);
       db.execute('DELETE FROM song_features WHERE song_id = ?', [drop]);
+      // As its analysis: the sync engine gives the survivor the newest.
+      db.execute('DELETE FROM song_lyrics WHERE song_id = ?', [drop]);
     }
     if (close) {
       db.execute(

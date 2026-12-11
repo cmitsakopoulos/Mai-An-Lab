@@ -5,6 +5,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'catalogue.dart';
 import 'entities.dart';
+import 'lyrics.dart';
 import 'safe_path.dart';
 import 'sync_schema.dart';
 
@@ -190,6 +191,13 @@ class SyncEngine implements SyncHooks {
         db.execute('ROLLBACK');
         rethrow;
       }
+    }
+    if (state('lyrics_read') == null) {
+      // Lyrics that came through before this version could read them.
+      e._catchUpLyrics();
+      db.execute(
+        "INSERT OR REPLACE INTO sync_state (k, v) VALUES ('lyrics_read', 1)",
+      );
     }
     cat.sync = e;
     if (deviceName != null) {
@@ -412,6 +420,7 @@ class SyncEngine implements SyncHooks {
     // A song set whose members were folded has its analysis again.
     for (final c in comps) {
       _features(merges.of(c).first, merges);
+      _lyrics(merges.of(c).first, merges);
     }
     // A merge took the song rows some proposals and reviews hung on (the
     // rows went with them): they are made again on the row that stays.
@@ -434,6 +443,7 @@ class SyncEngine implements SyncHooks {
       'play',
       'entry',
       'features',
+      'lyrics',
       'proposal',
       'review',
     ]) {
@@ -819,6 +829,8 @@ class SyncEngine implements SyncHooks {
         _entry(key, merges);
       case 'features':
         _features(key, merges);
+      case 'lyrics':
+        _lyrics(key, merges);
       case 'proposal':
         _proposal(key, merges);
       case 'review':
@@ -955,6 +967,48 @@ class SyncEngine implements SyncHooks {
         r['analysed'],
       ],
     );
+  }
+
+  void _catchUpLyrics() {
+    final keys = [
+      for (final r in db.select(
+        "SELECT DISTINCT key FROM sync_log WHERE entity = 'lyrics'",
+      ))
+        r['key'] as String,
+    ];
+    if (keys.isEmpty) return;
+    final merges = _merges();
+    _set('applying', 1);
+    try {
+      for (final k in keys) {
+        _readable(() => _lyrics(k, merges));
+      }
+    } finally {
+      _set('applying', 0);
+    }
+  }
+
+  /// The newest lyrics of a song set (5.1), as [_features].
+  void _lyrics(String uid, _Merges merges) {
+    final comp = merges.of(uid);
+    _Cell? best;
+    for (final u in comp) {
+      final cell = _cells('lyrics', u)['record'];
+      if (cell != null &&
+          (best == null || cell.clock.compareTo(best.clock) > 0)) {
+        best = cell;
+      }
+    }
+    if (best == null) return;
+    final l = SongLyrics.fromJson(best.value);
+    if (l == null) return;
+    final s = _localSong(uid, merges);
+    if (s.dead) return;
+    if (s.id == null) {
+      _wait('lyrics', uid, uid);
+      return;
+    }
+    storeLyrics(db, s.id!, l);
   }
 
   /// The local row of the file [key] (`location uid|path`), if this device
@@ -1252,6 +1306,7 @@ class SyncEngine implements SyncHooks {
     _set('applying', 1);
     try {
       _features(survivor, _merges());
+      _lyrics(survivor, _merges());
     } finally {
       _set('applying', 0);
     }

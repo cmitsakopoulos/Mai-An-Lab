@@ -236,9 +236,18 @@ Map<String, Object?> dump(Dev d) {
         for (final f in ['at', 'reason']) f: r[f],
       },
   };
+  final lyrics = {
+    for (final r in db.select(
+      'SELECT l.*, s.uid FROM song_lyrics l JOIN songs s ON s.id = l.song_id',
+    ))
+      r['uid'] as String: {
+        for (final f in ['status', 'text', 'source', 'fetched']) f: r[f],
+      },
+  };
   return {
     'songs': songs,
     'files': files,
+    'lyrics': lyrics,
     'plays': plays,
     'locations': locations,
     'playlists': playlists,

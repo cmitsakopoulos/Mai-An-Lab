@@ -4,9 +4,9 @@ import 'dart:io';
 
 import 'package:mai_an_core/catalogue.dart';
 
-/// Look things up (4.1, step 3.3): a song's facts from MusicBrainz and its
-/// lyrics from LRCLIB, fetched by `maian` when the listener asks on the
-/// song page, so it works without the phone. What comes back is a list of
+/// Look things up (4.1, step 3.3): a song's facts from MusicBrainz, fetched
+/// by `maian` when the listener asks on the song page, so it works without
+/// the phone. (Lyrics moved to their own table in 5.1: lyrics_service.dart.) What comes back is a list of
 /// facts beside the song's own values; the listener picks which to use. A
 /// song this Mac holds takes them as an edit (undoable, author
 /// `musicbrainz` / `lrclib`); a song the phone holds gets them as
@@ -339,76 +339,6 @@ class Lookups {
       .split(' ')
       .map((w) => w.isEmpty ? w : w[0].toUpperCase() + w.substring(1))
       .join(' ');
-
-  /// Lyrics for [id] from LRCLIB: an exact match on title, artist, album
-  /// and length first, then a search. `{found, lyrics?, synced?, url?,
-  /// facts}`.
-  Future<Map<String, Object?>> lyrics(int id) async {
-    final s = _song(id);
-    final title = (s['title'] as String?)?.trim() ?? '';
-    final artist = (s['artist'] as String?)?.trim() ?? '';
-    if (title.isEmpty || artist.isEmpty) {
-      return {
-        'found': false,
-        'why': 'Lyrics are found by title and artist; this song lacks one.',
-        'facts': const [],
-      };
-    }
-    final dur = _length(s)?.round();
-    final album = (s['album'] as String?)?.trim();
-    Map? hit;
-    final exact = await _get(
-      Uri.parse('$lrcBase/get').replace(
-        queryParameters: {
-          'track_name': title,
-          'artist_name': artist,
-          if (album != null && album.isNotEmpty) 'album_name': album,
-          if (dur != null) 'duration': '$dur',
-        },
-      ),
-    );
-    if (exact is Map && exact['plainLyrics'] is String) hit = exact;
-    if (hit == null) {
-      final found = await _get(
-        Uri.parse('$lrcBase/search').replace(
-          queryParameters: {'track_name': title, 'artist_name': artist},
-        ),
-      );
-      if (found is List) {
-        hit = found.whereType<Map>().where((x) {
-          if (x['plainLyrics'] is! String) return false;
-          if (!_close(x['trackName'] as String?, title)) return false;
-          if (!_close(x['artistName'] as String?, artist)) return false;
-          final d = x['duration'] as num?;
-          return d == null || dur == null || (d - dur).abs() <= 10;
-        }).firstOrNull;
-      }
-    }
-    if (hit == null) {
-      return {
-        'found': false,
-        'why': 'LRCLIB has no lyrics for “$title” by $artist.',
-        'facts': const [],
-      };
-    }
-    final text = (hit['plainLyrics'] as String).trim();
-    final cur = s['lyrics'] as String?;
-    return {
-      'found': true,
-      'lyrics': text,
-      'synced': hit['syncedLyrics'] is String,
-      if (hit['id'] != null) 'url': 'https://lrclib.net/api/get/${hit['id']}',
-      'facts': [
-        if (cur?.trim() != text)
-          {
-            'field': 'lyrics',
-            'value': text,
-            'current': cur,
-            'pick': cur == null || cur.trim().isEmpty,
-          },
-      ],
-    };
-  }
 
   /// Uses the facts the listener picked, as one edit of the song (it reaches
   /// the other devices by sync). `{applied: rev}`.

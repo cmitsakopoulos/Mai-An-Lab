@@ -669,6 +669,34 @@ button.pill .clr svg{width:12px;height:12px}
 .rm-bar input[type=range]{flex:1}
 .rm-info{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 .qd-find{position:relative;padding:10px 14px 4px}
+/* Lyrics (5.1): the line playing lit and kept a third of the way down; a
+   click on a line plays from there. */
+.qd-lyrics{flex:1;overflow:auto;position:relative;padding:0 18px 40vh;outline:none;scroll-behavior:auto}
+.ly-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;padding:10px 0 6px;background:var(--card)}
+.ly-lines{display:flex;flex-direction:column;gap:2px;padding-top:8px}
+.ly-line{all:unset;box-sizing:border-box;cursor:pointer;display:block;padding:5px 8px;margin:0 -8px;border-radius:10px;
+  font-size:19px;line-height:1.3;font-weight:700;letter-spacing:-.01em;color:var(--mute);opacity:.55;
+  transition:opacity .35s,color .35s,transform .35s cubic-bezier(.2,.8,.2,1);transform-origin:left center}
+.ly-line.past{opacity:.35}
+.ly-line.now{opacity:1;color:var(--ink);transform:scale(1.03)}
+.ly-line:hover{opacity:.9;background:var(--card2)}
+.ly-line:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.ly-line.gap{cursor:default;font-size:15px;opacity:.3}
+.ly-line.gap:hover{background:none}
+.ly-plain{white-space:pre-wrap;font-size:15px;line-height:1.55;color:var(--ink);padding-top:8px}
+.ly-follow{position:sticky;bottom:14px;display:block;margin:0 auto;padding:7px 14px;border-radius:99px;border:1px solid var(--line);
+  background:var(--card);color:var(--ink);font-size:12.5px;font-weight:600;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.18)}
+.ly-follow[hidden]{display:none}
+.ly-wait{display:flex;align-items:center;gap:10px;padding:28px 4px;color:var(--mute);font-size:13px}
+.ly-wait .spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--accent);animation:ly-spin .8s linear infinite}
+@keyframes ly-spin{to{transform:rotate(360deg)}}
+.qd-lyrics .empty{padding-top:36px}
+.qd-lyrics .empty span{display:block;margin:4px 0 12px}
+.ly-edit{width:100%;box-sizing:border-box;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);resize:vertical}
+.ly-lib p{margin:0 0 12px}
+.ly-prog{display:flex;flex-direction:column;gap:6px;margin:0 0 12px}
+.ly-prog progress{width:100%}
+.ly-lib .ly-err{color:var(--bad)}
 .qd-found{position:absolute;left:14px;right:14px;top:calc(100% + 2px);z-index:2;max-height:300px;overflow:auto;padding:4px;border-radius:12px;
   background:var(--card);border:1px solid var(--line2);box-shadow:0 16px 40px rgba(0,0,0,.35);
   opacity:0;transform:translateY(-4px);pointer-events:none;transition:opacity .15s,transform .15s}

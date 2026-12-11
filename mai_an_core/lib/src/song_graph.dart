@@ -23,12 +23,14 @@ const kSongArtistEdges = 30;
 /// What a rebuild depends on: the analysed songs and the songs. When this
 /// changes, [rebuildSongGraph] has something new to do.
 String songGraphStamp(Database db) {
-  final r = db.select(
-    'SELECT (SELECT COUNT(*) FROM song_features) AS n, '
-    '(SELECT MAX(analysed) FROM song_features) AS at, '
-    '(SELECT COUNT(*) FROM songs) AS songs, '
-    '(SELECT MAX(id) FROM songs) AS top',
-  ).first;
+  final r = db
+      .select(
+        'SELECT (SELECT COUNT(*) FROM song_features) AS n, '
+        '(SELECT MAX(analysed) FROM song_features) AS at, '
+        '(SELECT COUNT(*) FROM songs) AS songs, '
+        '(SELECT MAX(id) FROM songs) AS top',
+      )
+      .first;
   return '${r['n']}|${r['at']}|${r['songs']}|${r['top']}';
 }
 
@@ -139,7 +141,14 @@ List<double>? _floats(Object? blob) {
 }
 
 class _Song {
-  _Song(this.id, this.coords, this.title, this.artist, this.genre, this.cluster);
+  _Song(
+    this.id,
+    this.coords,
+    this.title,
+    this.artist,
+    this.genre,
+    this.cluster,
+  );
   final int id;
   final List<double> coords;
   final String title, artist, genre;
@@ -186,9 +195,14 @@ Map<String, Object?> songRoadmap(
     final c = _floats(r['coords']);
     if (c == null || c.length < 2) continue;
     final id = r['id'] as int;
-    all[id] = _Song(id, c, (r['title'] as String?) ?? '',
-        (r['artist'] as String?) ?? '', (r['genre'] as String?) ?? '',
-        r['cluster_id'] as int?);
+    all[id] = _Song(
+      id,
+      c,
+      (r['title'] as String?) ?? '',
+      (r['artist'] as String?) ?? '',
+      (r['genre'] as String?) ?? '',
+      r['cluster_id'] as int?,
+    );
   }
   if (all.isEmpty) return none;
 
@@ -206,8 +220,8 @@ Map<String, Object?> songRoadmap(
       if (path is! String || path.isEmpty) return null;
       if (path.startsWith('song:')) {
         final key = path.substring(5);
-        final id = int.tryParse(key) ??
-            byUid.select([key]).firstOrNull?['id'] as int?;
+        final id =
+            int.tryParse(key) ?? byUid.select([key]).firstOrNull?['id'] as int?;
         return id == null ? null : (id, -1);
       }
       final r = songOf.select([path]);
@@ -276,8 +290,9 @@ Map<String, Object?> songRoadmap(
       var maxD = 0.0;
       for (final s in all.values) {
         if (used.contains(s.id)) continue;
-        final d = math.sqrt(math.pow(s.coords[0] - cx, 2) +
-            math.pow(s.coords[1] - cy, 2));
+        final d = math.sqrt(
+          math.pow(s.coords[0] - cx, 2) + math.pow(s.coords[1] - cy, 2),
+        );
         if (d > maxD) maxD = d;
         byDist.add((s, d));
       }
@@ -290,8 +305,8 @@ Map<String, Object?> songRoadmap(
           final label = g.isNotEmpty
               ? g
               : s.cluster != null
-                  ? 'Cluster ${s.cluster}'
-                  : 'Other';
+              ? 'Cluster ${s.cluster}'
+              : 'Other';
           (groups[label] ??= []).add(s);
         }
         final sorted = groups.entries.toList()
@@ -306,8 +321,10 @@ Map<String, Object?> songRoadmap(
           var rep = e.value.first;
           var best = double.infinity;
           for (final m in e.value) {
-            final d = math.sqrt(math.pow(m.coords[0] - cx - mx, 2) +
-                math.pow(m.coords[1] - cy - my, 2));
+            final d = math.sqrt(
+              math.pow(m.coords[0] - cx - mx, 2) +
+                  math.pow(m.coords[1] - cy - my, 2),
+            );
             if (d < best) {
               best = d;
               rep = m;

@@ -133,10 +133,8 @@ class LinkJournal {
 
   /// This device's own events after number [seq] (for sending on), at most
   /// [limit].
-  List<LinkEvent> ownSince(int seq, {int limit = 500}) => _events
-      .where((e) => e.dev.isEmpty && e.seq > seq)
-      .take(limit)
-      .toList();
+  List<LinkEvent> ownSince(int seq, {int limit = 500}) =>
+      _events.where((e) => e.dev.isEmpty && e.seq > seq).take(limit).toList();
 
   /// Every event after number [seq], at most [limit], oldest first; with
   /// [newest], the last [limit] of them.

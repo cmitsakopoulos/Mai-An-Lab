@@ -8,6 +8,7 @@ import {
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
 import {openSong} from '/js/song.js';
+import {mountLyrics, showLyrics, tickLyrics} from '/js/lyrics.js';
 import {
   MAC_OPS, macNow, macQueue, macCmd, macPlay, macEnqueue, macTakeOver, macActive,
   chosenOutput, setOutput, onMacChange, onServer, SERVER_NO_PLAY, stopMac,
@@ -63,6 +64,7 @@ export function renderMini(s) {
   app.NP = n;
   if (was !== n.path && document.body.dataset.page === 'library') app.paintNowRow();
   if (was !== n.path && app.qdOpen && qdMode === 'roadmap') fetchRoadmap();
+  if (was !== n.path && app.qdOpen && qdMode === 'lyrics') showLyrics();
   npBase = n.pos + (n.playing ? n.age : 0);
   npAt = performance.now();
   $('miniTitle').textContent = n.title || 'Unknown';
@@ -260,6 +262,7 @@ function tickMini() {
   bar.setAttribute('aria-valuenow', String(Math.round(p / 1000)));
   bar.setAttribute('aria-valuetext', clock(p) + ' of ' + clock(app.NP.dur));
   seekLoop();
+  if (app.qdOpen && qdMode === 'lyrics') tickLyrics();
 }
 
 // ── The seek bar: fill, hover ghost and knob, moved by transform ──
@@ -366,21 +369,32 @@ function setRepeat(mode) {
 
 // ── Play queue drawer & Queue Roadmap ──
 let QD = null, qdRev = null, qdDrag = null, npSig = '';
-let qdMode = 'list'; // 'list' | 'roadmap'
+let qdMode = 'list'; // 'list' | 'roadmap' | 'lyrics'
 let rmData = null, rmDist = 0.35, rmLoading = false, rmSel = null, rmPreview = [], rmHits = [], rmDistTimer = null;
+
+/// The queue, when there is one to show: the Mac's, or the phone's over a
+/// live link.
+const hasQueue = () => !!app.S && (isMac() ? macActive() : !!(app.S.queue && app.S.live && app.S.live.up));
 
 function syncQdMode() {
   // The Roadmap is drawn from this computer's catalogue (5.1), whoever plays.
-  const canRm = !!app.S;
+  const canRm = !!app.S, canQ = hasQueue();
   if (!canRm && qdMode === 'roadmap') qdMode = 'list';
+  if (!canQ && qdMode === 'list') qdMode = 'lyrics';
   const wrap = $('qdModeWrap');
-  if (wrap) wrap.hidden = !canRm;
+  if (wrap) wrap.hidden = false;
   if ($('qdMode')) {
-    for (const b of $('qdMode').children) b.classList.toggle('on', b.dataset.m === qdMode);
+    for (const b of $('qdMode').children) {
+      b.classList.toggle('on', b.dataset.m === qdMode);
+      b.hidden = b.dataset.m === 'roadmap' ? !canRm : b.dataset.m === 'list' ? !canQ : false;
+    }
   }
   if ($('qdFindWrap')) $('qdFindWrap').hidden = qdMode !== 'list';
   if ($('qdList')) $('qdList').hidden = qdMode !== 'list';
   if ($('qdRoadmap')) $('qdRoadmap').hidden = qdMode !== 'roadmap';
+  if ($('qdLyrics')) $('qdLyrics').hidden = qdMode !== 'lyrics';
+  $('miniLyrics').setAttribute('aria-pressed', String(!!app.qdOpen && qdMode === 'lyrics'));
+  $('miniQueue').setAttribute('aria-pressed', String(!!app.qdOpen && qdMode !== 'lyrics'));
 }
 
 async function fetchRoadmap() {
@@ -766,7 +780,11 @@ export async function enqueue(op, paths, what) {
 export function renderQueue(s) {
   const q = isMac() ? (macActive() ? macQueue() : null) : s.queue && s.live && s.live.up ? s.queue : null;
   $('miniQueue').hidden = !q;
-  if (!q) { if (app.qdOpen) closeQueue(); QD = null; qdRev = null; return; }
+  if (!q) {
+    QD = null; qdRev = null;
+    if (app.qdOpen) { if (qdMode === 'lyrics' && app.NP) syncQdMode(); else closeQueue(); }
+    return;
+  }
   const after = Math.max(0, q.total - 1);
   $('miniQueue').title = (after ? 'Up next: ' + after.toLocaleString() + ' track' + (after === 1 ? '' : 's') : 'Up next');
   $('miniQueueN').textContent = after ? (after > 999 ? '999+' : String(after)) : '';
@@ -782,13 +800,20 @@ async function fetchQueue() {
   if (qdDrag == null) drawQueue();
 }
 
-export function openQueue() {
-  if (!app.S || (!isMac() && !app.S.queue)) return;
-  app.qdOpen = true; $('qd').classList.add('open'); $('qdScrim').classList.add('open'); $('miniQueue').setAttribute('aria-pressed', 'true');
+/// Opens the drawer on [mode] ('list', 'roadmap', 'lyrics'), or as it
+/// was left.
+export function openQueue(mode) {
+  if (!app.S) return;
+  if (mode) qdMode = mode;
+  else if (qdMode === 'lyrics') qdMode = 'list';
+  if (qdMode !== 'lyrics' && !hasQueue()) return;
+  app.qdOpen = true; $('qd').classList.add('open'); $('qdScrim').classList.add('open');
   drawNP();
   syncQdMode();
   if (qdMode === 'roadmap') {
     fetchRoadmap();
+  } else if (qdMode === 'lyrics') {
+    showLyrics();
   } else {
     if (!QD) fill('qdList', el('div', {class: 'empty'}, 'Loading the queue…'));
     fetchQueue();
@@ -797,7 +822,8 @@ export function openQueue() {
 }
 
 export function closeQueue() {
-  app.qdOpen = false; qdDrag = null; $('qd').classList.remove('open'); $('qdScrim').classList.remove('open'); $('miniQueue').setAttribute('aria-pressed', 'false');
+  app.qdOpen = false; qdDrag = null; $('qd').classList.remove('open'); $('qdScrim').classList.remove('open');
+  $('miniQueue').setAttribute('aria-pressed', 'false'); $('miniLyrics').setAttribute('aria-pressed', 'false');
   $('qdFind').value = ''; fill('qdFound'); $('qdFound').classList.remove('show');
 }
 
@@ -950,11 +976,12 @@ export function initPlayer() {
       qdMode = m;
       syncQdMode();
       if (qdMode === 'roadmap') fetchRoadmap();
+      else if (qdMode === 'lyrics') showLyrics();
       else fetchQueue();
     });
   }
   fill('miniMore', more(b => miniMenu(b), 'More for this song'));
-  const toggleNP = () => app.qdOpen ? closeQueue() : openQueue();
+  const toggleNP = () => app.qdOpen ? closeQueue() : openQueue(hasQueue() ? undefined : 'lyrics');
   $('miniOpen').addEventListener('click', toggleNP);
   $('miniTitle').addEventListener('click', toggleNP);
   // Hovering the bar shows the time a click would jump to, and a ghost up
@@ -1018,7 +1045,14 @@ export function initPlayer() {
       nowCmd('seek', {ms: Math.round(ms)});
     }
   });
-  $('miniQueue').addEventListener('click', () => app.qdOpen ? closeQueue() : openQueue());
+  $('miniQueue').addEventListener('click', () => app.qdOpen && qdMode !== 'lyrics' ? closeQueue() : openQueue(qdMode === 'lyrics' ? 'list' : undefined));
+  $('miniLyrics').addEventListener('click', () => app.qdOpen && qdMode === 'lyrics' ? closeQueue() : openQueue('lyrics'));
+  mountLyrics($('qdLyrics'), {
+    ref: () => app.NP && app.NP.path ? app.NP.path : '',
+    who: () => app.NP ? {title: app.NP.title, artist: app.NP.artist} : {},
+    pos: () => npPos(),
+    seek: ms => { if (!app.NP) return; npBase = ms; npAt = performance.now(); tickMini(); nowCmd('seek', {ms: Math.round(ms)}); },
+  });
   $('qdClose').addEventListener('click', closeQueue);
   $('qdScrim').addEventListener('click', closeQueue);
 

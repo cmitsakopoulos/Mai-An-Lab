@@ -107,13 +107,21 @@ void main() {
         });
       },
     );
-    expect(await idx.lookup(['A', 'B', 'C']), {'A': 'ka', 'B': null, 'C': null});
+    expect(await idx.lookup(['A', 'B', 'C']), {
+      'A': 'ka',
+      'B': null,
+      'C': null,
+    });
     expect(asked, [
       ['A', 'B'],
       ['C'],
     ]);
     asked.clear();
-    expect(await idx.lookup(['A', 'B', 'C']), {'A': 'ka', 'B': null, 'C': null});
+    expect(await idx.lookup(['A', 'B', 'C']), {
+      'A': 'ka',
+      'B': null,
+      'C': null,
+    });
     // A and C were answered; only B is asked again.
     expect(asked, [
       ['B'],

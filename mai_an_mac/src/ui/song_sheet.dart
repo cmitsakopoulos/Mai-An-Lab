@@ -173,7 +173,15 @@ function lookUp(d, ref) {
   const find = (source, label) => btn(label, async (e) => {
     const b = e.currentTarget; b.disabled = true;
     out.replaceChildren(el('p', {class: 'small mute'}, 'Asking ' + LOOKUP[source] + '…'));
-    const r = await post('/api/lookup/' + (source === 'lrclib' ? 'lyrics' : 'musicbrainz'), {id: d.id});
+    if (source === 'lrclib') {
+      // 5.1: lyrics live in the library (song_lyrics), never in the file.
+      const r = await post('/api/lyrics', {ref: 'song:' + d.id, fetch: true, force: true});
+      b.disabled = false;
+      if (!r._ok) { out.replaceChildren(); return; }
+      out.replaceChildren(lyricsFound(r));
+      return;
+    }
+    const r = await post('/api/lookup/musicbrainz', {id: d.id});
     b.disabled = false;
     if (!r._ok) { out.replaceChildren(); return; }
     out.replaceChildren(found(d, ref, source, r));
@@ -186,6 +194,17 @@ function lookUp(d, ref) {
   ]);
 }
 
+function lyricsFound(r) {
+  const l = r.lyrics;
+  if (r.error && (!l || !l.text)) return el('p', {class: 'small mute'}, r.error);
+  if (!l || l.status === 'missing') return el('p', {class: 'small mute'}, 'LRCLIB has no lyrics for this song yet. You can add your own from the Lyrics tab of the player.');
+  if (l.status === 'instrumental') return el('p', {class: 'small mute'}, 'LRCLIB marks this song as instrumental.');
+  const first = (l.plain || '').split('\n').filter(Boolean).slice(0, 3).join(' / ');
+  return el('div', {},
+    el('p', {class: 'small'}, (l.synced ? 'Timed lyrics' : 'Lyrics') + ' saved to the library' + (l.source === 'manual' ? ' (yours, kept)' : '') + '. They show in the player\'s Lyrics tab and reach your other devices.'),
+    first ? el('p', {class: 'tiny mute'}, first + ' …') : null);
+}
+
 function found(d, ref, source, r) {
   const head = [];
   if (source === 'musicbrainz') {
@@ -195,10 +214,6 @@ function found(d, ref, source, r) {
       el('a', {href: m.url, target: '_blank', rel: 'noopener noreferrer'}, '“' + m.title + '” by ' + m.artist),
       m.year ? ' (' + m.year + ')' : '', m.score != null ? el('span', {class: 'mute'}, ' · ' + m.score + '% sure') : ''));
     if (r.others && r.others.length) head.push(el('p', {class: 'tiny mute'}, 'Also close: ' + r.others.map(o => '“' + o.title + '” ' + (o.year || '')).join(' · ')));
-  } else if (!r.found) {
-    return el('p', {class: 'small mute'}, r.why);
-  } else {
-    head.push(el('p', {class: 'small'}, 'Found lyrics on LRCLIB' + (r.synced ? ' (it has timed ones too)' : '') + '.'));
   }
   if (!r.facts.length) return el('div', {}, ...head, el('p', {class: 'small mute'}, 'Nothing to add: the song already says the same.'));
   const boxes = r.facts.map(x => ({x, box: el('input', {type: 'checkbox', checked: x.pick ? true : null, disabled: x.cant ? true : null})}));

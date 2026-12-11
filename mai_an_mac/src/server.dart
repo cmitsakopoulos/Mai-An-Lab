@@ -2,6 +2,7 @@ import 'package:mai_an_core/link_journal.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
+        LyricsLookupError,
         SongCopy,
         StreamActivity,
         streamKey,
@@ -70,6 +71,7 @@ import 'updates.dart';
 import 'usb_link.dart';
 import 'backup.dart';
 import 'lookup.dart';
+import 'lyrics_service.dart';
 import 'matching.dart';
 import 'mcp.dart';
 
@@ -733,6 +735,13 @@ class CompanionServer {
 
   /// Song facts from MusicBrainz and lyrics from LRCLIB (4.1, step 3.3).
   late final Lookups lookups = Lookups(home.catalogue, version: appVersion);
+
+  /// Lyrics (5.1): looked up here for every device, kept in the catalogue.
+  late final LyricsService lyrics = LyricsService(
+    home.catalogue,
+    version: appVersion,
+    onStored: _changed,
+  );
   late final McpEndpoint mcp = McpEndpoint(
     McpTools(
       cat: home.catalogue,
@@ -2011,6 +2020,8 @@ class CompanionServer {
           return await _sync(req, 'accept');
         case 'GET /api/v1/network':
           return await _network(req);
+        case 'GET /api/v1/lyrics':
+          return await _lyricsForPhone(req);
         case 'GET /api/v1/song/file':
           return await _songFile(req);
         case 'GET /api/v1/file':
@@ -2098,6 +2109,26 @@ class CompanionServer {
     return trustLoopback &&
         !remote.carried(req) &&
         (req.connectionInfo?.remoteAddress.isLoopback ?? false);
+  }
+
+  /// A song's lyrics for the phone (5.1): kept ones, else looked up here
+  /// and kept, so the phone never asks LRCLIB while this computer is there.
+  /// `?song=<uid>`; `force=1` asks again. `{lyrics}` (null: none known) or
+  /// `{error}` when LRCLIB can't be reached.
+  Future<void> _lyricsForPhone(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    final uid = req.uri.queryParameters['song'] ?? '';
+    final id = uid.isEmpty ? null : home.catalogue.songIdByUid(uid);
+    if (id == null) return _json(req, {'error': 'No such song'}, 404);
+    try {
+      final l = await lyrics.forSong(
+        id,
+        force: req.uri.queryParameters['force'] == '1',
+      );
+      return _json(req, {'lyrics': l?.toJson()});
+    } on LyricsLookupError catch (e) {
+      return _json(req, {'lyrics': null, 'error': e.message});
+    }
   }
 
   Future<bool> _requireAuth(HttpRequest req) async {

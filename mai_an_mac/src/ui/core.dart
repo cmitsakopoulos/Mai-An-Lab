@@ -70,6 +70,7 @@ export const ICON = {
   // The quality button and where it plays (5.0 D2.7).
   hq: 'M3 6h18v12H3z|M7 9v6|M10 9v6|M7 12h3|M16 9a2 2.5 0 1 0 .01 0|M16.5 13.5 18 15.5',
   speaker: 'M6 3h12v18H6z|M12 11a3 3 0 1 0 .01 0|M12 7h.01',
+  lyrics: 'M4 4h16v12H9l-5 4z|M8 8h8|M8 12h5',
   note: 'M9 18V5l12-2v13|M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0|M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
   box: 'M21 8 12 3 3 8v8l9 5 9-5z|M3 8l9 5 9-5|M12 13v8',
   x: 'M6 6l12 12|M18 6 6 18',

@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:mai_an_core/catalogue.dart';
 
-
 /// Where each song is (Library 4.0 step 2.10): every copy of it, on the
 /// phone and in this Mac's folders and drives, for the Library's Where
 /// column, its filters and its quality sort. Rebuilt from `catalogue.db`

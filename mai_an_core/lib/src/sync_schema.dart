@@ -37,6 +37,8 @@ import 'package:sqlite3/sqlite3.dart';
 ///   name for an artist, `'!'` when undone. `artwork` (hash): a cover's
 ///   thumbnail and size. `device` (uid): a device's name and record (its
 ///   role, addresses, what it can do), written by itself.
+/// - `lyrics` (song uid): a song's lyrics (5.1), the whole `record` at once
+///   (status, text, source, fetched), as `features`.
 /// - `proposal` and `review` (uid): To review. Only open ones are logged:
 ///   `''` is what it says (JSON), then `state` when it closes. Nothing closes
 ///   one except a change of its state, so devices that saw different things
@@ -417,6 +419,24 @@ void installSyncTriggers(Database db) {
       'song_features',
       '$syncTickSql '
           "${syncLogSql(0, 'features', '(SELECT uid FROM songs WHERE id = new.song_id)', 'record', featureRecord)} "
+          '${_bump(1)}',
+    );
+  }
+
+  // A song's lyrics (5.1): the whole record, as its analysis.
+  const lyricsRecord =
+      "json_object('status', new.status, 'text', new.text, "
+      "'source', new.source, 'fetched', new.fetched)";
+  for (final (name, event) in [
+    ('sx_lyrics_ai', 'AFTER INSERT'),
+    ('sx_lyrics_au', 'AFTER UPDATE'),
+  ]) {
+    trigger(
+      name,
+      '$event WHEN $_idle',
+      'song_lyrics',
+      '$syncTickSql '
+          "${syncLogSql(0, 'lyrics', '(SELECT uid FROM songs WHERE id = new.song_id)', 'record', lyricsRecord)} "
           '${_bump(1)}',
     );
   }

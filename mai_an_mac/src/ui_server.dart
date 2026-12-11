@@ -4,7 +4,16 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRole, KeepMode, freeUpOrder, isInside, isPlainName, musicHere;
+    show
+        DeviceRole,
+        KeepMode,
+        LyricsLookupError,
+        freeUpOrder,
+        isInside,
+        isPlainName,
+        musicHere,
+        songIdForRef,
+        storedLyrics;
 import 'package:mai_an_core/song_graph.dart';
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
@@ -1436,17 +1445,13 @@ class UiServer {
         server.mcpKey.set(b['on'] as bool);
         return _send(req, 200, 'application/json', jsonEncode(_mcpInfo()));
       case '/api/lookup/musicbrainz':
-      case '/api/lookup/lyrics':
         final b = await _body(req);
         final id = b['id'];
         if (id is! int) return _bad(req, 'Which song?');
-        final mb = path.endsWith('musicbrainz');
-        final who = mb ? 'MusicBrainz' : 'LRCLIB';
+        const who = 'MusicBrainz';
         final Map<String, Object?> out;
         try {
-          out = mb
-              ? await server.lookups.musicbrainz(id)
-              : await server.lookups.lyrics(id);
+          out = await server.lookups.musicbrainz(id);
         } on ArgumentError catch (e) {
           return _bad(req, '${e.message}');
         } on LookupError catch (e) {
@@ -1461,6 +1466,84 @@ class UiServer {
           return _bad(req, '$who sent something unexpected.');
         }
         return _send(req, 200, 'application/json', jsonEncode(out));
+      case '/api/lyrics':
+        // A song's lyrics (5.1): kept ones, or looked up now (`fetch`), or
+        // asked again (`force`). `ref` is `song:<id|uid>` or a file's path.
+        final b = await _body(req);
+        final db = server.home.catalogue.db;
+        final ref = b['ref'];
+        var id = ref is int
+            ? ref
+            : ref is String
+            ? songIdForRef(db, ref)
+            : null;
+        // A file this catalogue hasn't heard of yet: the song by its name.
+        if (id == null && b['title'] is String && b['artist'] is String) {
+          final r = db.select(
+            'SELECT id FROM songs WHERE title = ? COLLATE NOCASE '
+            'AND artist = ? COLLATE NOCASE LIMIT 1',
+            [b['title'], b['artist']],
+          );
+          if (r.isNotEmpty) id = r.first['id'] as int;
+        }
+        final s = id == null ? null : server.home.catalogue.song(id);
+        if (id == null || s == null) {
+          return _send(
+            req,
+            200,
+            'application/json',
+            jsonEncode({'song': null}),
+          );
+        }
+        final head = {'id': id, 'title': s['title'], 'artist': s['artist']};
+        try {
+          final l = await server.lyrics.forSong(
+            id,
+            fetch: b['fetch'] != false,
+            force: b['force'] == true,
+          );
+          return _send(
+            req,
+            200,
+            'application/json',
+            jsonEncode({'song': head, 'lyrics': l?.toJson(withLines: true)}),
+          );
+        } on LyricsLookupError catch (e) {
+          return _send(
+            req,
+            200,
+            'application/json',
+            jsonEncode({
+              'song': head,
+              'lyrics': storedLyrics(db, id)?.toJson(withLines: true),
+              'error': e.message,
+            }),
+          );
+        }
+      case '/api/lyrics/set':
+        final b = await _body(req);
+        final id = b['id'], text = b['text'];
+        if (id is! int || text is! String)
+          return _bad(req, 'Which song, and what words?');
+        if (server.home.catalogue.song(id) == null)
+          return _bad(req, 'No such song');
+        final l = server.lyrics.set(id, text);
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({'lyrics': l.toJson(withLines: true)}),
+        );
+      case '/api/lyrics/library':
+        final b = await _body(req);
+        if (b['run'] == true) server.lyrics.startLibrary();
+        if (b['run'] == false) server.lyrics.stopLibrary();
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode(server.lyrics.status()),
+        );
       case '/api/lookup/use':
         final b = await _body(req);
         final id = b['id'], ch = b['changes'], src = b['source'];
@@ -1511,15 +1594,14 @@ class UiServer {
       case '/api/roadmap':
         // The Queue Roadmap from this catalogue (5.1), whoever plays.
         final b = await _body(req);
-        Map<String, Object?>? row(Object? v) =>
-            v is Map && v['path'] is String
-                ? {
-                    'path': v['path'],
-                    'title': v['title'],
-                    'artist': v['artist'],
-                    'autoplay': v['autoplay'] == true,
-                  }
-                : null;
+        Map<String, Object?>? row(Object? v) => v is Map && v['path'] is String
+            ? {
+                'path': v['path'],
+                'title': v['title'],
+                'artist': v['artist'],
+                'autoplay': v['autoplay'] == true,
+              }
+            : null;
         final db = server.home.catalogue.db;
         final stamp = songGraphStamp(db);
         if (stamp != _graphStamp) {
@@ -1536,8 +1618,7 @@ class UiServer {
               db,
               current: row(b['current']),
               upcoming: [
-                for (final u in (b['upcoming'] as List?) ?? const [])
-                  ?row(u),
+                for (final u in (b['upcoming'] as List?) ?? const []) ?row(u),
               ],
               distance: n(b['distance'], 0.35).toDouble().clamp(0, 1),
               maxNeighbors: n(b['maxNeighbors'], 16).toInt().clamp(0, 64),

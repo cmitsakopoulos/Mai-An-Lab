@@ -437,6 +437,7 @@ const uiHtml = r'''<!doctype html>
       <div class="scrub"><span class="num" id="miniPos">0:00</span><div class="bar-wrap"><div class="seek" id="miniBar" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0:00"><div class="seek-track"><i class="seek-ghost"></i><i class="seek-fill"></i></div><i class="seek-knob"></i></div><span class="bar-tip" id="miniTip" hidden></span></div><span class="num" id="miniDur">0:00</span></div>
     </div>
     <div class="tail">
+      <button class="lab-btn" id="miniLyrics" aria-pressed="false" aria-controls="qd" title="Lyrics of this song"><small>LYRICS</small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v12H9l-5 4z"/><path d="M8 8h8"/><path d="M8 12h5"/></svg></button>
       <button class="lab-btn" id="miniQual" hidden aria-haspopup="menu"></button>
       <button class="lab-btn plays-on" id="miniOn" aria-haspopup="menu"></button>
       <button class="badge warn mini-boost" id="miniBoost" hidden title="Dynamism active boost — click for Sound"></button>
@@ -455,11 +456,12 @@ const uiHtml = r'''<!doctype html>
     </div>
     <div class="np" id="np"></div>
     <div class="qd-tabs" id="qdModeWrap" hidden>
-      <div class="seg" id="qdMode"><button data-m="list" class="on">Queue</button><button data-m="roadmap">Roadmap</button></div>
+      <div class="seg" id="qdMode"><button data-m="list" class="on">Queue</button><button data-m="roadmap">Roadmap</button><button data-m="lyrics">Lyrics</button></div>
     </div>
     <div class="qd-find" id="qdFindWrap"><input type="search" id="qdFind" placeholder="Find a track to queue…" autocomplete="off"><div class="qd-found" id="qdFound"></div></div>
     <div class="qd-list" id="qdList"></div>
     <div class="qd-roadmap" id="qdRoadmap" hidden></div>
+    <div class="qd-lyrics" id="qdLyrics" hidden tabindex="-1" aria-label="Lyrics"></div>
   </aside>
   <div class="qd-scrim" id="qdScrim"></div>
 

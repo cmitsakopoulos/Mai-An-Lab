@@ -6,6 +6,7 @@ import 'ui/morph.dart';
 import 'ui/net_graph.dart';
 import 'ui/omni.dart';
 import 'ui/suggest.dart';
+import 'ui/lyrics.dart';
 import 'ui/covers.dart';
 import 'ui/page_assistant.dart';
 import 'ui/page_audio.dart';
@@ -50,6 +51,7 @@ const Map<String, String> uiModules = {
   '/js/player.js': uiPlayerJs,
   '/js/omni.js': uiOmniJs,
   '/js/suggest.js': uiSuggestJs,
+  '/js/lyrics.js': uiLyricsJs,
   '/js/macplayer.js': uiMacPlayerJs,
   '/js/song.js': uiSongSheetJs,
   '/js/punch-worklet.js': uiPunchWorkletJs,

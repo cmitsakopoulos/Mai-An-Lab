@@ -275,6 +275,36 @@ Future<void> main(List<String> args) async {
     ],
   });
   srv.library.enqueue({'op': 'rename', 'playlist': 2, 'name': 'Running 5k'});
+  // Timed lyrics (5.1) for the first catalogue track, words made up.
+  final a0 = songIdForRef(srv.home.catalogue.db, '${cat[0]['p']}');
+  if (a0 != null) {
+    storeLyrics(
+      srv.home.catalogue.db,
+      a0,
+      SongLyrics.fromText(
+        [
+          for (final (i, l) in [
+            'Streetlights hum a quiet tune',
+            'Paper boats beneath the moon',
+            '',
+            'Every window holds a light',
+            'Every corner keeps the night',
+            'Slow down, slow down',
+            'The city turns around',
+            '',
+            'Footsteps fading into rain',
+            'Echoes calling out a name',
+            'Slow down, slow down',
+            'The city turns around',
+            'And I am homeward bound',
+          ].indexed)
+            '[0${(i * 4 + 2) ~/ 60}' +
+                ':${((i * 4 + 2) % 60).toString().padLeft(2, '0')}.00]$l',
+        ].join('\n'),
+        source: 'lrclib',
+      ),
+    );
+  }
   final song = File('${tmp.path}/song.flac')
     ..writeAsBytesSync(List.filled(4000000, 1));
   await srv.queueTracks(

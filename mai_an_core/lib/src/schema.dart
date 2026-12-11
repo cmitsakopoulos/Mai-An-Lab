@@ -1,6 +1,7 @@
 import 'package:sqlite3/sqlite3.dart';
 
 import 'entities.dart';
+import 'lyrics.dart';
 import 'sync_schema.dart';
 
 /// Schema 2 (4.5): one library schema on every device. The 4.0 tables get
@@ -112,6 +113,7 @@ void _createNew(Database db) {
     db.execute('ALTER TABLE files ADD COLUMN sha256 TEXT');
   }
   createSyncTables(db);
+  createLyricsTable(db); // 5.1
   // The devices that share this library, each as it names itself.
   db.execute('''
     CREATE TABLE IF NOT EXISTS devices (
