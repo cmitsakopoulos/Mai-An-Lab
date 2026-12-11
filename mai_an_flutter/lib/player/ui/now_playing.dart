@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../library/library_controller.dart';
 import '../../library/playlist_actions.dart';
@@ -326,29 +327,23 @@ class _NowPlayingState extends State<NowPlaying> {
                               ),
                               Padding(
                                 padding: EdgeInsets.symmetric(horizontal: hPad),
-                                // shuffle · quality · AUTO-PLAY · plays on ·
-                                // repeat, each in an equal fifth (5.0 D2.7).
+                                // Shuffle|Auto-Play switch (two fifths) ·
+                                // quality · plays on · repeat.
                                 child: Row(
                                   children: [
-                                    _Fifth(
-                                      child: IconButton(
-                                        icon: const Icon(Icons.shuffle_rounded),
-                                        iconSize: 20,
-                                        color: p.shuffle ? accent : Tokens.dim,
-                                        tooltip: 'Shuffle',
-                                        onPressed: p.toggleShuffle,
+                                    Expanded(
+                                      flex: 2,
+                                      child: Center(
+                                        child: _PlayModeSwitch(
+                                          player: p,
+                                          autoplay: ap,
+                                          accent: accent,
+                                        ),
                                       ),
                                     ),
                                     _Fifth(
                                       child: _QualityButton(
                                         player: p,
-                                        accent: accent,
-                                      ),
-                                    ),
-                                    _Fifth(
-                                      labelled: true,
-                                      child: _AutoPlayButton(
-                                        autoplay: ap,
                                         accent: accent,
                                       ),
                                     ),
@@ -600,14 +595,13 @@ class _DynamismBadge extends StatelessWidget {
 /// centred in it, so the gaps between all five are equal. A control
 /// without its own label gets an empty one, so the icons line up.
 class _Fifth extends StatelessWidget {
-  const _Fifth({required this.child, this.labelled = false});
+  const _Fifth({required this.child});
   final Widget child;
-  final bool labelled;
 
   @override
   Widget build(BuildContext context) => Expanded(
     child: Center(
-      child: labelled || child is _QualityButton || child is _PlaysOnButton
+      child: child is _QualityButton || child is _PlaysOnButton
           ? child
           : Column(
               mainAxisSize: MainAxisSize.min,
@@ -889,15 +883,27 @@ class ComputerCard extends StatelessWidget {
   );
 }
 
-/// The chain: on/off toggle for auto-play with a subtle amber dot whenever some
-/// tracks still lack acoustic features. Tapping when unavailable (0 analysed)
-/// or long-pressing anytime opens a frosted sheet with exact coverage and a
-/// 1-tap Analyse button.
-class _AutoPlayButton extends StatelessWidget {
-  const _AutoPlayButton({required this.autoplay, required this.accent});
+/// Shuffle | Auto-Play as one switch with three states: off, or either side.
+/// The player already keeps the two apart (Shuffle turns Auto-Play off and
+/// back), so one thumb shows which is on. Tap a side to turn it on and slide
+/// the thumb there; tap the lit side to go back to the queue in order. A
+/// fling across the switch moves the thumb too. Auto-Play's side keeps the
+/// old chain button's extras: an amber dot while some tracks lack acoustic
+/// features, and a long press (or a tap while nothing is analysed) opens the
+/// coverage sheet with the Analyse button.
+class _PlayModeSwitch extends StatelessWidget {
+  const _PlayModeSwitch({
+    required this.player,
+    required this.autoplay,
+    required this.accent,
+  });
 
+  final PlayerController player;
   final AutoPlay? autoplay;
   final Color accent;
+
+  static const double _seg = 44;
+  static const double _pad = 3;
 
   @override
   Widget build(BuildContext context) {
@@ -905,53 +911,92 @@ class _AutoPlayButton extends StatelessWidget {
     final lib = ap?.library is LibraryController
         ? ap!.library as LibraryController
         : null;
-    final on = ap?.enabled ?? false;
-    final available = ap != null && ap.library.stationsAvailable;
+    final apOn = ap?.enabled ?? false;
+    final shufOn = !apOn && player.shuffle;
+    final apAvailable = ap != null && ap.library.stationsAvailable;
     final missing = lib?.dspMissing ?? 0;
-    final color = on ? accent : Tokens.dim;
+    final on = apOn ? 1 : (shufOn ? 0 : -1);
 
     void openSheet() {
       if (ap == null || lib == null) return;
       _showAutoPlaySheet(context, ap, lib, accent);
     }
 
-    return GestureDetector(
-      onLongPress: lib != null ? openSheet : null,
-      child: Opacity(
-        opacity: available ? 1 : 0.55,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _ControlLabel('AUTO-PLAY', color: color),
-            Stack(
+    void shuffle(bool want) {
+      if (want == shufOn) return;
+      HapticFeedback.selectionClick();
+      if (want != player.shuffle) {
+        player.toggleShuffle(); // turning on also turns Auto-Play off
+      } else if (want) {
+        ap?.setMode(false);
+      }
+    }
+
+    void autoPlay(bool want) {
+      if (ap == null) return;
+      if (!apAvailable && want) return openSheet();
+      if (want == ap.enabled) return;
+      HapticFeedback.selectionClick();
+      ap.setMode(want);
+      player.say(
+        want
+            ? 'Auto-play on. Your queue is on hold.'
+            : 'Auto-play off. Back to your queue.',
+      );
+    }
+
+    final label = switch (on) {
+      1 => 'AUTO-PLAY',
+      0 => 'SHUFFLE',
+      _ => 'IN ORDER',
+    };
+
+    Widget side({
+      required IconData icon,
+      required bool lit,
+      required String name,
+      required String hint,
+      required VoidCallback onTap,
+      VoidCallback? onLongPress,
+      bool dim = false,
+      bool dot = false,
+    }) => Semantics(
+      button: true,
+      toggled: lit,
+      label: name,
+      hint: hint,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: name,
+        child: InkResponse(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          radius: 24,
+          child: SizedBox(
+            width: _seg,
+            height: 48,
+            child: Stack(
+              alignment: Alignment.center,
               clipBehavior: Clip.none,
               children: [
-                IconButton(
-                  icon: Icon(on ? Icons.link_rounded : Icons.link_off_rounded),
-                  iconSize: 20,
-                  color: color,
-                  tooltip: missing > 0
-                      ? 'Auto-Play ($missing unanalysed — hold for details)'
-                      : 'Auto-Play',
-                  onPressed: available
-                      ? () {
-                          final enabling = !ap.enabled;
-                          ap.setMode(enabling);
-                          ap.player.say(
-                            enabling
-                                ? 'Auto-play on. Your queue is on hold.'
-                                : 'Auto-play off. Back to your queue.',
-                          );
-                        }
-                      : (lib != null ? openSheet : null),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  child: Icon(
+                    icon,
+                    key: ValueKey(lit),
+                    size: 19,
+                    color: lit
+                        ? Tokens.bg
+                        : Tokens.dim.withValues(alpha: dim ? 0.55 : 1),
+                  ),
                 ),
-                if (missing > 0)
+                if (dot)
                   Positioned(
-                    top: 7,
-                    right: 7,
+                    top: 13,
+                    right: 8,
                     child: Container(
-                      width: 7,
-                      height: 7,
+                      width: 6,
+                      height: 6,
                       decoration: BoxDecoration(
                         color: context.warning,
                         shape: BoxShape.circle,
@@ -960,9 +1005,102 @@ class _AutoPlayButton extends StatelessWidget {
                   ),
               ],
             ),
-          ],
+          ),
         ),
       ),
+    );
+
+    final hasAp = ap != null;
+    final width = _seg * (hasAp ? 2 : 1) + _pad * 2;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _ControlLabel(label, color: on >= 0 ? accent : Tokens.dim),
+        GestureDetector(
+          // A fling across the pill: right turns Auto-Play on, left Shuffle.
+          onHorizontalDragEnd: hasAp
+              ? (d) {
+                  final v = d.primaryVelocity ?? 0;
+                  if (v > 200 && !apOn) autoPlay(true);
+                  if (v < -200 && !shufOn) shuffle(true);
+                }
+              : null,
+          child: SizedBox(
+            width: width,
+            height: 48,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                // The track.
+                Container(
+                  width: width,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: Tokens.surface2,
+                    borderRadius: BorderRadius.circular(17),
+                    border: Border.all(color: Tokens.border),
+                  ),
+                ),
+                // The thumb: slides under the side that's on, shrinks away
+                // when neither is.
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                  left: _pad + (on == 1 ? _seg : 0),
+                  top: 10,
+                  width: _seg,
+                  height: 28,
+                  child: AnimatedScale(
+                    scale: on >= 0 ? 1 : 0.4,
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    child: AnimatedOpacity(
+                      opacity: on >= 0 ? 1 : 0,
+                      duration: const Duration(milliseconds: 160),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: accent,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    side(
+                      icon: Icons.shuffle_rounded,
+                      lit: shufOn,
+                      name: 'Shuffle',
+                      hint: shufOn
+                          ? 'Back to your queue in order'
+                          : 'Play the whole library shuffled',
+                      onTap: () => shuffle(!shufOn),
+                    ),
+                    if (hasAp)
+                      side(
+                        icon: Icons.auto_awesome_rounded,
+                        lit: apOn,
+                        name: missing > 0
+                            ? 'Auto-Play ($missing unanalysed)'
+                            : 'Auto-Play',
+                        hint: apOn
+                            ? 'Back to your queue'
+                            : 'Keep similar songs coming. Hold for details',
+                        onTap: () => autoPlay(!apOn),
+                        onLongPress: lib != null ? openSheet : null,
+                        dim: !apAvailable,
+                        dot: missing > 0 && !apOn,
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

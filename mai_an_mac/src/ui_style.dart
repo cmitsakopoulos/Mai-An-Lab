@@ -376,7 +376,24 @@ body.has-mini .jarvis-shell{height:calc(100vh - 295px)}
 .mini .meta .sub{color:var(--mute);font-size:12px;margin-top:2px}
 .mini .meta .sub .lnk{cursor:pointer} .mini .meta .sub .lnk:hover{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 .mini .mid{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0}
-.mini .ctl{display:flex;align-items:center;gap:8px}
+.mini .ctl{display:grid;grid-template-columns:1fr auto auto auto 1fr;align-items:center;gap:8px;width:100%;max-width:620px}
+.mini .ctl>#miniMode{grid-column:1;justify-self:end} .mini .ctl>#miniPrev{grid-column:2} .mini .ctl>#miniPlay{grid-column:3}
+.mini .ctl>#miniNext{grid-column:4} .mini .ctl>#miniRep{grid-column:5;justify-self:start}
+/* Shuffle | Auto-Play: one switch, three states (off, either side). The
+   thumb slides under the side that's on; clicking the lit side turns it off. */
+.mode-sw{position:relative;display:inline-grid;grid-auto-flow:column;grid-auto-columns:30px;height:26px;padding:2px;border-radius:99px;
+  border:1px solid var(--line);background:var(--card);--x:0}
+.mode-sw[hidden]{display:none}
+.mode-sw button{all:unset;box-sizing:border-box;position:relative;z-index:1;display:grid;place-items:center;height:100%;border-radius:99px;cursor:pointer;color:var(--mute);transition:color .2s}
+.mode-sw button:hover{color:var(--ink)}
+.mode-sw button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.mode-sw button[hidden]{display:none}
+.mode-sw button[aria-pressed=true]{color:var(--bg)}
+.mode-sw button[aria-disabled=true]{opacity:.45;cursor:default}
+.mode-sw svg{width:15px;height:15px}
+.mode-thumb{position:absolute;top:2px;left:2px;width:30px;height:calc(100% - 4px);border-radius:99px;background:var(--accent);
+  transform:translateX(calc(var(--x) * 30px)) scale(.4);opacity:0;transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .18s}
+.mode-sw[data-on=shuffle] .mode-thumb,.mode-sw[data-on=autoplay] .mode-thumb{transform:translateX(calc(var(--x) * 30px)) scale(1);opacity:1}
 .ib{width:34px;height:34px;padding:0;border-radius:50%;display:grid;place-items:center;background:none;border:0;color:var(--ink)}
 .ib svg{width:18px;height:18px;fill:currentColor}
 .ib:hover{background:var(--card2);filter:none}

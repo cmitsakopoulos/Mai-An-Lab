@@ -428,7 +428,7 @@ const uiHtml = r'''<!doctype html>
     </div>
     <div class="mid">
       <div class="ctl">
-      <button class="ib tog" id="miniShuf" hidden aria-pressed="false" title="Shuffle the whole library, as the phone's Shuffle does" aria-label="Shuffle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+      <div class="mode-sw" id="miniMode" role="group" aria-label="Play mode" data-on="" hidden><i class="mode-thumb" aria-hidden="true"></i><button type="button" data-m="shuffle" aria-pressed="false" aria-label="Shuffle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button><button type="button" data-m="autoplay" aria-pressed="false" aria-label="Auto-Play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg></button></div>
       <button class="ib" id="miniPrev" title="Previous (⇧←)" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5.5v13L9.5 12z"/></svg></button>
       <button class="ib big" id="miniPlay" title="Play" aria-label="Play"><svg viewBox="0 0 24 24" id="miniPlayIco"><path d="M8 5.2v13.6L19 12z"/></svg><svg viewBox="0 0 24 24" id="miniPauseIco" hidden><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
       <button class="ib" id="miniNext" title="Next (⇧→)" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5.5v13L14.5 12z"/></svg></button>
@@ -437,7 +437,6 @@ const uiHtml = r'''<!doctype html>
       <div class="scrub"><span class="num" id="miniPos">0:00</span><div class="bar-wrap"><div class="seek" id="miniBar" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0:00"><div class="seek-track"><i class="seek-ghost"></i><i class="seek-fill"></i></div><i class="seek-knob"></i></div><span class="bar-tip" id="miniTip" hidden></span></div><span class="num" id="miniDur">0:00</span></div>
     </div>
     <div class="tail">
-      <button class="lab-btn" id="miniAutoplay" hidden aria-pressed="false" title="Auto-Play"><small>AUTO-PLAY</small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg></button>
       <button class="lab-btn" id="miniQual" hidden aria-haspopup="menu"></button>
       <button class="lab-btn plays-on" id="miniOn" aria-haspopup="menu"></button>
       <button class="badge warn mini-boost" id="miniBoost" hidden title="Dynamism active boost — click for Sound"></button>

@@ -27,6 +27,14 @@ engine, which ship together under one version. The format follows
 - **Companion search stays in place.** Home's search field takes typing
   itself and its results drop down under it, without a window over the
   page. ⌘F (or /) puts the cursor in the page's search field; ⌘K is gone.
+- **Shuffle and Auto-Play are one switch.** They already turned each other
+  off, so they now share one switch with a thumb: tap a side to turn it on
+  and the thumb slides there; tap the lit side to go back to the queue in
+  order. On the phone it sits where Shuffle and Auto-Play were, with the
+  mode named above it (IN ORDER, SHUFFLE or AUTO-PLAY). A fling across it
+  also switches, and holding Auto-Play still opens its coverage sheet. In
+  the Companion it sits left of the transport, and AUTO-PLAY's old place
+  in the mini player is free.
 - **Recent searches in the drop-down.** The Search page's Recent searches
   card is gone. Both search fields show recent searches (this computer's
   and the phone's) when opened. While typing, the rest of a matching

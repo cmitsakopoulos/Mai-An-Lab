@@ -27,10 +27,11 @@ SongCopy copy(int id, String codec, {bool here = false, int? bits}) =>
       'size': 1000,
     }, here: 'phone');
 
-/// 5.0 D2.7: Now playing's row is shuffle · quality · AUTO-PLAY · plays on
-/// · repeat, in equal fifths; quality and plays-on open one menu.
+/// Now playing's row: the Shuffle|Auto-Play switch in two fifths, then
+/// quality · plays on · repeat in equal fifths; quality and plays-on open
+/// one menu.
 void main() {
-  testWidgets('five equal fifths; the quality and plays-on menus', (
+  testWidgets('the mode switch, equal fifths; the quality and plays-on menus', (
     tester,
   ) async {
     final dir = Directory.systemTemp.createTempSync('mai_an_np');
@@ -77,28 +78,44 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    // The five, each centred in an equal fifth: equal gaps.
+    // Quality, plays on and repeat, each centred in an equal fifth.
     final xs = [
       for (final i in [
-        Icons.shuffle_rounded,
         Icons.high_quality_outlined,
-        Icons.link_off_rounded,
         Icons.speaker_group_outlined,
         Icons.repeat_rounded,
       ])
         tester.getCenter(find.byIcon(i)).dx,
     ];
-    final gaps = [for (var i = 1; i < 5; i++) xs[i] - xs[i - 1]];
-    for (final g in gaps) {
-      expect(g, moreOrLessEquals(gaps.first, epsilon: 0.5));
-    }
+    expect(xs[2] - xs[1], moreOrLessEquals(xs[1] - xs[0], epsilon: 0.5));
+    expect(
+      tester.getCenter(find.byIcon(Icons.shuffle_rounded)).dx < xs[0],
+      isTrue,
+    );
     final ys = {
       for (final i in [Icons.shuffle_rounded, Icons.high_quality_outlined])
         tester.getCenter(find.byIcon(i)).dy,
     };
     expect(ys, hasLength(1), reason: 'one height: the icons line up');
+    expect(find.text('IN ORDER'), findsOneWidget, reason: 'neither side on');
+
+    // A tap on Shuffle lights its side; another goes back to the queue.
+    await tester.runAsync(() async {
+      await tester.tap(find.byIcon(Icons.shuffle_rounded));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(p.shuffle, isTrue);
+    expect(find.text('SHUFFLE'), findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(find.byIcon(Icons.shuffle_rounded));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(p.shuffle, isFalse);
+    expect(find.text('IN ORDER'), findsOneWidget);
+
     expect(find.text('MP3 320'), findsOneWidget, reason: 'the copy playing');
-    expect(find.text('AUTO-PLAY'), findsOneWidget);
     expect(find.text('PHONE'), findsOneWidget);
 
     // Quality: the copies, the one playing ticked, one greyed with why.

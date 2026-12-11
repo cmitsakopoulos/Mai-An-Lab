@@ -295,27 +295,36 @@ export async function nowCmd(op, extra) {
 }
 
 function paintToggles(n) {
-  $('miniShuf').hidden = !canDo('shuffle'); $('miniRep').hidden = !canDo('repeat');
-  $('miniShuf').setAttribute('aria-pressed', String(!!n.shuffle));
+  $('miniRep').hidden = !canDo('repeat');
   $('miniRep').setAttribute('aria-pressed', String(n.repeat !== 'none'));
   $('miniRep').dataset.mode = n.repeat;
   $('miniRep').title = REPEAT_SAYS[n.repeat] + ' · click: ' + REPEAT_SAYS[REPEAT_NEXT[n.repeat]].toLowerCase();
-  const ap = $('miniAutoplay');
-  if (ap) {
-    const canAp = !isMac() && rpcCan(app.S, 'player.autoplay');
-    ap.hidden = !canAp;
-    ap.setAttribute('aria-pressed', String(!!n.autoplay));
-    ap.setAttribute('aria-label', 'Auto-Play ' + (n.autoplay ? 'on' : 'off'));
-    ap.title = n.autoplay
-      ? 'Auto-Play is on' + (n.autoplayGenre ? ', around ' + n.autoplayGenre : '') + ': when the queue runs out, similar songs follow. Click to turn it off.'
-      : 'Auto-Play is off: playback stops when the queue runs out. Click to keep similar songs coming.';
-  }
+  // Shuffle | Auto-Play switch. The phone already keeps them apart (one
+  // turns the other off), so it has three states: off, Shuffle, Auto-Play.
+  const sw = $('miniMode');
+  const canShuf = canDo('shuffle');
+  const canAp = !isMac() && rpcCan(app.S, 'player.autoplay');
+  sw.hidden = !canShuf && !canAp;
+  const on = n.autoplay && canAp ? 'autoplay' : n.shuffle ? 'shuffle' : '';
+  sw.dataset.on = on;
+  const shuf = sw.querySelector('[data-m=shuffle]'), ap = sw.querySelector('[data-m=autoplay]');
+  shuf.hidden = !canShuf; ap.hidden = !canAp;
+  if (on) sw.style.setProperty('--x', on === 'autoplay' && canShuf ? '1' : '0');
+  shuf.setAttribute('aria-pressed', String(on === 'shuffle'));
+  ap.setAttribute('aria-pressed', String(on === 'autoplay'));
+  shuf.title = on === 'shuffle'
+    ? 'Shuffle is on: the whole library, in random order. Click to go back to your queue.'
+    : 'Shuffle: play the whole library in random order' + (canAp ? ' (turns Auto-Play off)' : '');
+  ap.title = on === 'autoplay'
+    ? 'Auto-Play is on' + (n.autoplayGenre ? ', around ' + n.autoplayGenre : '') + ': similar songs keep coming. Click to go back to your queue.'
+    : 'Auto-Play: keep similar songs coming after this one' + (canShuf ? ' (turns Shuffle off)' : '');
 }
 
 async function setAutoplay(on) {
   if (!app.NP || !rpcCan(app.S, 'player.autoplay')) return;
   npHold.autoplay = {v: on, until: performance.now() + 3000};
   app.NP.autoplay = on;
+  if (on && app.NP.shuffle) { npHold.shuffle = {v: false, until: performance.now() + 3000}; app.NP.shuffle = false; }
   paintToggles(app.NP);
   if (app.qdOpen) drawNP();
   try {
@@ -343,6 +352,7 @@ export async function startRadio(path, label) {
 function setShuffle(on) {
   if (!app.NP) return;
   npHold.shuffle = {v: on, until: performance.now() + 3000};
+  if (on && app.NP.autoplay) { npHold.autoplay = {v: false, until: performance.now() + 3000}; app.NP.autoplay = false; }
   app.NP.shuffle = on; paintToggles(app.NP); if (app.qdOpen) drawNP();
   nowCmd('shuffle', {on});
 }
@@ -925,9 +935,13 @@ export function initPlayer() {
     nowCmd('toggle');
   });
   $('miniPrev').addEventListener('click', () => nowCmd('previous'));
-  $('miniShuf').addEventListener('click', () => app.NP && setShuffle(!app.NP.shuffle));
+  $('miniMode').addEventListener('click', e => {
+    const b = e.target.closest('button[data-m]');
+    if (!b || !app.NP) return;
+    if (b.dataset.m === 'shuffle') setShuffle(!app.NP.shuffle);
+    else setAutoplay(!app.NP.autoplay);
+  });
   $('miniRep').addEventListener('click', () => app.NP && setRepeat(REPEAT_NEXT[app.NP.repeat] || 'none'));
-  if ($('miniAutoplay')) $('miniAutoplay').addEventListener('click', () => app.NP && setAutoplay(!app.NP.autoplay));
   if ($('miniBoost')) $('miniBoost').addEventListener('click', () => go('audio'));
   if ($('qdMode')) {
     $('qdMode').addEventListener('click', e => {
