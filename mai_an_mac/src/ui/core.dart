@@ -207,6 +207,27 @@ export function stateBox(kind, title, text, action) {
     action ? el('div', {class: 'btns'}, action) : null);
 }
 export function empty(ic, title, text) { return el('div', {class: 'empty'}, ic ? icon(ic) : null, el('b', {}, title), text); }
+/// A form mistake, under the field it's about (DESIGN.md): [inputs] are
+/// marked, [text] goes after [after] (the first input by default), and
+/// both clear when any of them is edited.
+export function fieldError(inputs, text, after) {
+  inputs = [].concat(inputs);
+  const at = after || inputs[0];
+  const old = at.nextElementSibling;
+  if (old && old.classList.contains('field-err')) old.remove();
+  const msg = el('div', {class: 'field-err', role: 'alert'}, text);
+  at.after(msg);
+  for (const i of inputs) {
+    i.classList.add('invalid');
+    i.setAttribute('aria-invalid', 'true');
+    i.addEventListener('input', () => {
+      msg.remove();
+      for (const j of inputs) { j.classList.remove('invalid'); j.removeAttribute('aria-invalid'); }
+    }, {once: true});
+  }
+  inputs[0].focus();
+}
+
 export function notice(cls, ic, body, ...actions) { return el('div', {class: 'notice ' + cls}, icon(ic), el('div', {class: 'grow'}, body), actions.length ? el('div', {class: 'btns'}, ...actions) : null); }
 export function item(thumbCls, ic, title, sub, ...end) {
   return el('div', {class: 'item'}, el('div', {class: 'thumb ' + (thumbCls || '')}, icon(ic)),

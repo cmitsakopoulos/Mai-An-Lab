@@ -259,7 +259,8 @@ async function openStream(it, quiet) {
     r = await post('/api/play/prepare', {ref: it.ref, can: canPlay(), confirmed: true});
   }
   if (r.url) { it.url = r.url; return true; }
-  if (!quiet) toast(r.error || 'It couldn\'t be streamed', {tone: 'bad'});
+  // A refused request was said by post() already.
+  if (!quiet && (r._ok || !r.error)) toast('It couldn\'t be streamed', {tone: 'bad'});
   return false;
 }
 
@@ -437,7 +438,7 @@ export async function macCopy(c) {
     MP.streamOk = true;
     r = await ask(true);
   }
-  if (!r.url) { toast(r.error || 'That copy can\'t play now', {tone: 'bad'}); return false; }
+  if (!r.url) { if (r._ok || !r.error) toast('That copy can\'t play now', {tone: 'bad'}); return false; }
   if (MP.q[MP.i] !== it) return false; // Moved on meanwhile.
   const keys = ['url', 'from', 'device', 'location', 'loc', 'path', 'format', 'lossless', 'label', 'stream'];
   if (!it.was) it.was = Object.fromEntries(keys.map(k => [k, it[k]]));

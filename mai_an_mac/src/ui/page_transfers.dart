@@ -191,10 +191,9 @@ export async function handleFiles(files) {
   const apks = files.filter(f => /\.apk$/i.test(f.name)), audio = files.filter(f => AUDIO.test(f.name));
   if (apks.length) app.showPage('devices/updates');
   for (const apk of apks.slice(0, 2)) {
-    toast('Reading ' + apk.name + '…');
     const r = await fetch('/api/update/upload?name=' + encodeURIComponent(apk.name), {method: 'POST', headers: H, body: apk});
     const j = await r.json().catch(() => ({}));
-    toast(j.update ? offeredText(j.update) : (j.error || 'Could not read the APK'));
+    toast(j.update ? offeredText(j.update) : (j.error || 'Could not read the APK'), {tone: j.update ? '' : 'bad'});
   }
   if (!audio.length) { if (!apks.length && files.length) toast('Not audio or an APK'); return; }
   app.showPage('devices/transfers');

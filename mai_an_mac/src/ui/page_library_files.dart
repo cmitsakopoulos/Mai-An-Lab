@@ -167,7 +167,6 @@ export async function addLocation() {
   await load(-2);
   const l = data && data.locations.find(x => x.id === r.id);
   if (!l) return;
-  toast('Scanning ' + l.name + '…');
   const ok = await confirmPrompt({
     title: 'Keep ' + l.name + '\'s tags in step?',
     message: 'When you edit a song, or the same song on the phone has better tags, files here can be rewritten to match: titles, artists, albums, numbers, genres and years. Artwork and other tags stay. If you leave them alone, the library still knows them and nothing on the disk changes. You can change this later.',

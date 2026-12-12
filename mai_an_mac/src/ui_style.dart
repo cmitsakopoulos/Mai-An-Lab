@@ -709,6 +709,8 @@ button.pill .clr svg{width:12px;height:12px}
 .qd-head #qdMore:empty{display:none}
 
 /* Phase B shared components: modal confirm, reusable sheet, manifest form, toast tones */
+.field-err{color:var(--bad);font-size:12px;margin-top:4px;width:100%}
+input.invalid,select.invalid,textarea.invalid{border-color:var(--bad)!important}
 .toast.bad{border-color:rgba(255,69,58,.45);color:var(--bad)}
 .toast.ok{border-color:rgba(48,209,88,.45);color:var(--ok)}
 .modal-scrim{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.48);backdrop-filter:blur(4px);

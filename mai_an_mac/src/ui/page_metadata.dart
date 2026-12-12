@@ -2,7 +2,7 @@
 const uiPageMetadataJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, el, icon, fill, badge, btn, empty, notice, toast, nTracks, pctOf, extCover,
+  $, el, icon, fill, badge, btn, empty, notice, toast, nTracks, pctOf, extCover, fieldError,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan, uploadRpcBlob} from '/js/rpc.js';
 import {confirmAction, openSheet} from '/js/components.js';
@@ -1000,7 +1000,7 @@ function openBatchArtistSheet(names, wbData) {
         const genres = genreInput.value.split(',').map(s => s.trim()).filter(Boolean);
         const country = countrySel.value || null;
         if (!genres.length && !country && !replace) {
-          toast('Enter genres or pick a country');
+          fieldError(genreInput, 'Enter genres or pick a country');
           return;
         }
         const ok = await runArtistAction({

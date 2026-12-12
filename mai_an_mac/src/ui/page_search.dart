@@ -441,7 +441,6 @@ function wantLanding() {
 async function checkNewReleases() {
   try {
     await rpcCall('search.refresh_releases', {}, {timeoutMs: 10000});
-    toast('Checking your artists for new releases on the phone…');
     if (SR.landing) SR.landing.refreshingReleases = true;
     drawSearch(app.S);
     setTimeout(() => loadLanding(true), 8000);
@@ -794,7 +793,6 @@ async function setStayOnline(on) {
 
 async function rescanShare() {
   try {
-    toast('Rescanning the Soulseek share folder on the phone…');
     const res = await rpcCall('soulseek.share_rescan', {}, {timeoutMs: 120000});
     if (res && res.soulseek) SR.slskState = res.soulseek;
     const n = (res && res.files) || 0;

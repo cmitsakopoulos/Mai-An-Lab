@@ -207,7 +207,6 @@ function nodeSummary(n, e) {
 }
 
 async function wakeIt(name) {
-  toast('Waking ' + name + '…');
   const r = await post('/api/phone/wake');
   if (r._ok) toast(name + ' is back', {tone: 'ok'});
 }

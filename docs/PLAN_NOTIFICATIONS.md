@@ -297,7 +297,10 @@ media_session` shows the metadata duration.
   the page when it notices. That needs a pass over `transfers.dart`,
   `live_link.dart`, `updates.dart` and `backup.dart`, and **dedup**: the page
   stops notifying what the server already did.
-- **M4 – Message pass** as on the phone (N4): delete duplicates, cut status
+- **M4 – Message pass** *(Built: seven "…" lines cut; the player no
+  longer repeats post()'s error; Jarvis's failures and an unreadable APK
+  are problems; `fieldError()` in `core.js` puts the Household pairing and
+  the artists' batch edit mistakes under their fields.)* as on the phone (N4): delete duplicates, cut status
   narration, form errors as field errors (DESIGN.md's `stateBox` and field
   rules), title + body.
 - **M5 – Remove** `#toast`, its styles in `ui_style.dart`, and `toast()`.

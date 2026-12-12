@@ -342,7 +342,6 @@ async function startOffload() {
 async function cancelOffload() {
   try {
     await rpcCall('phone.offload_cancel', {}, {timeoutMs: 10000});
-    toast('Cancelling offload…');
   } catch (e) {
     toast(e.message || 'Could not cancel', {tone: 'bad'});
   }

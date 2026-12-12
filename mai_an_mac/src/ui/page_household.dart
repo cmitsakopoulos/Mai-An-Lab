@@ -2,7 +2,7 @@
 /// computers this one shares its library with, pairing with one more by
 /// its address and PIN, and every device paired here, each removable.
 const uiHouseholdJs = r'''
-import {$, el, fill, badge, btn, post, get, toast, agoMs, size} from '/js/core.js';
+import {$, el, fill, badge, btn, post, get, toast, agoMs, size, fieldError} from '/js/core.js';
 import {confirmPrompt, openSheet} from '/js/components.js';
 
 let rev = null, info = null, loading = false, adding = false, open = false;
@@ -47,9 +47,11 @@ function deviceRow(d) {
 function addForm() {
   const address = el('input', {type: 'text', placeholder: 'Address, like 192.168.1.20', 'aria-label': 'Address of the other computer', autocomplete: 'off', style: 'flex:1;min-width:180px'});
   const pin = el('input', {type: 'text', placeholder: 'PIN', 'aria-label': 'Its PIN', inputmode: 'numeric', autocomplete: 'off', maxlength: '12', style: 'width:90px'});
+  let row;
   const go = btn(adding ? 'Pairing…' : 'Pair', async () => {
     if (adding) return;
-    if (!address.value.trim() || !pin.value.trim()) { toast('Type its address and PIN', {tone: 'bad'}); return; }
+    const missing = [address, pin].filter(i => !i.value.trim());
+    if (missing.length) { fieldError(missing, 'Type its address and PIN', row); return; }
     adding = true; go.disabled = true; go.lastChild.textContent = 'Pairing…';
     try {
       const r = await post('/api/household/add', {address: address.value, pin: pin.value});
@@ -57,10 +59,11 @@ function addForm() {
     } finally { adding = false; draw(); }
   }, '', 'plus');
   pin.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
+  row = el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap'}, address, pin, go,
+    btn('Cancel', () => { open = false; draw(); }, 'ghost'));
   return el('div', {style: 'padding:10px 0'},
     el('div', {class: 'small mute', style: 'padding-bottom:8px'}, 'On the other computer, open Settings → Household to see its address and PIN.'),
-    el('div', {class: 'row', style: 'gap:8px;flex-wrap:wrap'}, address, pin, go,
-      btn('Cancel', () => { open = false; draw(); }, 'ghost')));
+    row);
 }
 
 function draw() {

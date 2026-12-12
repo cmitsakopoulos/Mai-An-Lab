@@ -129,7 +129,7 @@ async function startSub() {
       JARVIS.state = await rpcCall('assistant.state', {});
       drawAssistant();
     } catch (e2) {
-      toast('Jarvis: ' + (e2.message || e2), true);
+      toast('Jarvis: ' + (e2.message || e2), {tone: 'bad'});
     }
   } finally {
     JARVIS.loading = false;
@@ -170,7 +170,7 @@ async function sendMessage(raw) {
       JARVIS.live = res.live || null;
     }
   } catch (e) {
-    toast('Jarvis: ' + (e.message || e), true);
+    toast('Jarvis: ' + (e.message || e), {tone: 'bad'});
     try {
       JARVIS.state = await rpcCall('assistant.state', {});
     } catch (_) {}
@@ -191,7 +191,7 @@ async function clearChat() {
     drawAssistant(true);
     toast('Conversation cleared');
   } catch (e) {
-    toast('Clear failed: ' + (e.message || e), true);
+    toast('Clear failed: ' + (e.message || e), {tone: 'bad'});
   }
 }
 
@@ -202,7 +202,7 @@ async function toggleTts() {
     drawAssistant();
     toast(!cur ? 'Phone voice replies on' : 'Phone voice replies muted');
   } catch (e) {
-    toast('Voice toggle failed: ' + (e.message || e), true);
+    toast('Voice toggle failed: ' + (e.message || e), {tone: 'bad'});
   }
 }
 

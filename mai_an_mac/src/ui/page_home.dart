@@ -177,7 +177,6 @@ async function loadLanding(refresh) {
 async function checkReleases() {
   try {
     await rpcCall('search.refresh_releases', {}, {timeoutMs: 10000});
-    toast('Checking your artists for new releases on the phone…');
     if (HM.landing) HM.landing.refreshingReleases = true;
     HM.sigs.releases = '';
     redraw();
