@@ -26,6 +26,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
   private var dartListening = false
   private var pending: [String] = []
   private var recentResponses: [String] = []
+  private let centerQueue = DispatchQueue(label: "lab.maian.notifications")
   private var expiryTimers: [String: DispatchWorkItem] = [:]
   private var categories: [String: UNNotificationCategory] = [:]
 
@@ -56,7 +57,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
       let body = args["content"] as? String ?? ""
       if args["done"] as? Bool == true {
         if body.isEmpty {
-          remove(id)
+          centerQueue.async { self.remove(id) }
           result(nil)
         } else {
           // A tap opens the job's screen; the button its own target.
@@ -68,7 +69,8 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
         }
       } else { result(nil) }
     case "cancelAlertNotification":
-      remove(Self.alertId(args["key"] as? String ?? ""))
+      let id = Self.alertId(args["key"] as? String ?? "")
+      centerQueue.async { self.remove(id) }
       result(nil)
     case "takeNotificationRoutes":
       dartListening = true
@@ -165,28 +167,29 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
     let (req, category) = Self.request(
       id: id, title: title, body: body, navigate: navigate,
       actionLabel: actionLabel, actionTarget: actionTarget, sound: sound)
-    let center = UNUserNotificationCenter.current()
-    if let c = category, categories[c.identifier] == nil {
-      categories[c.identifier] = c
-      center.setNotificationCategories(Set(categories.values))
-    }
-    expiryTimers.removeValue(forKey: id)?.cancel()
-    let expires = Date().addingTimeInterval(Double(timeoutMs) / 1000)
-    var request = req
-    if timeoutMs > 0, let content = req.content.mutableCopy() as? UNMutableNotificationContent {
-      content.userInfo["maian.expires"] = expires.timeIntervalSince1970
-      request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
-      let work = DispatchWorkItem { [weak self] in self?.remove(id) }
-      expiryTimers[id] = work
-      DispatchQueue.main.asyncAfter(deadline: .now() + Double(timeoutMs) / 1000, execute: work)
-    }
-    // A newer card with the same key replaces the older one, as on Android.
-    center.removeDeliveredNotifications(withIdentifiers: [id])
-    center.add(request) { error in
-      DispatchQueue.main.async {
-        if let error {
-          result(FlutterError(code: "NOTIFICATION", message: error.localizedDescription, details: nil))
-        } else { result(nil) }
+    centerQueue.async {
+      let center = UNUserNotificationCenter.current()
+      if let c = category, self.categories[c.identifier] == nil {
+        self.categories[c.identifier] = c
+        center.setNotificationCategories(Set(self.categories.values))
+      }
+      self.expiryTimers.removeValue(forKey: id)?.cancel()
+      let expires = Date().addingTimeInterval(Double(timeoutMs) / 1000)
+      var request = req
+      if timeoutMs > 0, let content = req.content.mutableCopy() as? UNMutableNotificationContent {
+        content.userInfo["maian.expires"] = expires.timeIntervalSince1970
+        request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        let work = DispatchWorkItem { [weak self] in self?.remove(id) }
+        self.expiryTimers[id] = work
+        self.centerQueue.asyncAfter(deadline: .now() + Double(timeoutMs) / 1000, execute: work)
+      }
+      // A newer card with the same key replaces the older one, as on Android.
+      center.add(request) { error in
+        DispatchQueue.main.async {
+          if let error {
+            result(FlutterError(code: "NOTIFICATION", message: error.localizedDescription, details: nil))
+          } else { result(nil) }
+        }
       }
     }
   }
@@ -194,7 +197,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
   public func discardExpired() {
     let center = UNUserNotificationCenter.current()
     center.getDeliveredNotifications { notifications in
-      DispatchQueue.main.async {
+      self.centerQueue.async {
         let ids = notifications.compactMap { n -> String? in
           let id = n.request.identifier
           guard self.expiryTimers[id] == nil,
