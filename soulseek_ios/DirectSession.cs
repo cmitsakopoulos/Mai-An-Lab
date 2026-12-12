@@ -24,10 +24,11 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Soulseek;
-using IOFile = System.IO.File;
 using IODirectory = System.IO.Directory;
 
 namespace MaiAn.SoulseekEngine;
@@ -60,6 +61,7 @@ sealed class DirectSession
     int slots = 1;
     int nextUpload;
     string music = "";
+    string documents = "";
     volatile string[] excluded = [];
 
     public JsonNode? Command(string? method, JsonElement a)
@@ -180,6 +182,7 @@ sealed class DirectSession
         }
         var user = args.GetProperty("username").GetString()!;
         music = Path.GetFullPath(args.GetProperty("music").GetString()!);
+        documents = Path.GetDirectoryName(Path.GetFullPath(args.GetProperty("downloadsRoot").GetString()!))!;
         journal = new DownloadJournal(Path.Combine(args.GetProperty("queueRoot").GetString()!,
             DownloadJournal.Key(host, user)), music, args.GetProperty("downloadsRoot").GetString()!);
         var listenPort = fixture ? args.GetProperty("listenPort").GetInt32() : 0;
@@ -430,6 +433,27 @@ sealed class DirectSession
         }
     }
 
+    // Darwin sys/fcntl.h. openat confines the kernel lookup to this app's
+    // Documents directory and refuses symlinks in every selected component.
+    [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "open")]
+    static extern int OpenDirectory(string path, int flags);
+    [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "openat")]
+    static extern int OpenRelative(SafeFileHandle directory, string path, int flags);
+
+    FileStream OpenSharedAudio(string path)
+    {
+        var relative = Path.GetRelativePath(documents, path);
+        if (relative == ".." || relative.StartsWith("../") || Path.IsPathRooted(relative))
+            throw new IOException("Shared file is outside this iPhone's Files folder.");
+        const int directory = 0x00100000, noFollowAny = 0x20000000, nonBlock = 4;
+        using var root = new SafeFileHandle(OpenDirectory(documents, directory), true);
+        if (root.IsInvalid) throw new IOException("The Files folder is unavailable.");
+        var handle = new SafeFileHandle(OpenRelative(root, relative, noFollowAny | nonBlock), true);
+        if (handle.IsInvalid) { handle.Dispose(); throw new IOException("The shared file moved or is unavailable."); }
+        try { return new FileStream(handle, FileAccess.Read); }
+        catch { handle.Dispose(); throw; }
+    }
+
     Task EnqueueUpload(string user, IPEndPoint endpoint, string name)
     {
         if (hidden) throw new DownloadEnqueueException("Sharing is paused.");
@@ -453,7 +477,7 @@ sealed class DirectSession
                 var t = await client!.UploadAsync(user, name, entry.Size, offset =>
                 {
                     DownloadJournal.CheckPath(index.Root, entry.RealPath);
-                    var stream = IOFile.OpenRead(entry.RealPath);
+                    var stream = OpenSharedAudio(entry.RealPath);
                     if (stream.Length != entry.Size) { stream.Dispose(); throw new IOException("Shared file changed."); }
                     stream.Position = offset;
                     return Task.FromResult<Stream>(stream);

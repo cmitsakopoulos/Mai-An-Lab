@@ -49,7 +49,7 @@ try
     Call("setClientVersion", new { version = 7602 });
     Call("setWishlist", new { terms = new[] {"fixture"} });
     direct.Command("connect", Arg(new { fixtureHost = "127.0.0.1", fixturePort = port, listenPort = port+2,
-        username = user, password = "local-test", music = root, downloadsRoot = root, queueRoot = Path.Combine(root, "queue") }));
+        username = user, password = "local-test", music = root, downloadsRoot = Path.Combine(root, "downloads"), queueRoot = Path.Combine(root, "queue") }));
     await remote.JoinRoomAsync(room, false, ct);
     Call("roomList", new { refresh = true });
     Call("joinRoom", new { room });
