@@ -181,7 +181,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
       if timeoutMs > 0, let content = req.content.mutableCopy() as? UNMutableNotificationContent {
         content.userInfo["maian.expires"] = expires.timeIntervalSince1970
         request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
-        let work = DispatchWorkItem { [weak self] in self?.remove(id) }
+        let work = DispatchWorkItem { [weak self = self] in self?.remove(id) }
         self.expiryTimers[id] = work
         self.centerQueue.asyncAfter(deadline: .now() + Double(timeoutMs) / 1000, execute: work)
       }
@@ -241,12 +241,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
   // MARK: Taps
 
   /// The route a tap asks for: the button's target, else the card's own.
-  static func target(of response: UNNotificationResponse) -> String? {
-    target(action: response.actionIdentifier, info: response.notification.request.content.userInfo)
-  }
-
-  static func target(action: String, info: [AnyHashable: Any]) -> String? {
-    if let expires = info["maian.expires"] as? Double, expires <= Date().timeIntervalSince1970 { return nil }
+  static func target(action: String, info: [AnyHashable: Any], launching: Bool = false) -> String? {
     let t: String?
     if action == navigateAction {
       t = info[actionTargetKey] as? String
@@ -256,6 +251,14 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
       t = nil
     }
     guard let t, !t.isEmpty else { return nil }
+    if let expires = info["maian.expires"] as? Double {
+      // UIKit delivers the selected action after starting the app. It gives
+      // no tap timestamp. Match PlaylistUndo's bounded cold-start allowance;
+      // its one-use receipt still validates the playlist and song ordering.
+      let restoring = launching && action == navigateAction && t.hasPrefix("playlist-undo:")
+      let deadline = restoring ? expires + 30 : expires
+      if deadline <= Date().timeIntervalSince1970 { return nil }
+    }
     return t
   }
 
@@ -268,9 +271,10 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
   }
 
   /// A scene connection and the notification delegate can receive the same tap.
-  public func receive(_ response: UNNotificationResponse) {
-    guard let target = Self.target(of: response) else { return }
+  public func receive(_ response: UNNotificationResponse, launching: Bool = false) {
     let n = response.notification
+    guard let target = Self.target(action: response.actionIdentifier, info: n.request.content.userInfo,
+                                   launching: launching || !dartListening) else { return }
     let key = "\(n.request.identifier)|\(n.date.timeIntervalSince1970)|\(response.actionIdentifier)"
     guard !recentResponses.contains(key) else { return }
     recentResponses.append(key)

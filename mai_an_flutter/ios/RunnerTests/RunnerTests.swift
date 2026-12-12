@@ -291,6 +291,14 @@ final class RunnerTests: XCTestCase {
     var expired: [AnyHashable: Any] = payload
     expired["maian.expires"] = Date().timeIntervalSince1970 - 1
     XCTAssertNil(MaianNotifications.target(action: MaianNotifications.navigateAction, info: expired))
+    XCTAssertEqual(MaianNotifications.target(action: MaianNotifications.navigateAction, info: expired,
+      launching: true), "playlist-undo:one")
+    XCTAssertNil(MaianNotifications.target(action: UNNotificationDefaultActionIdentifier, info: expired, launching: true))
+    expired[MaianNotifications.actionTargetKey] = "run:1"
+    XCTAssertNil(MaianNotifications.target(action: MaianNotifications.navigateAction, info: expired, launching: true))
+    expired[MaianNotifications.actionTargetKey] = "playlist-undo:one"
+    expired["maian.expires"] = Date().timeIntervalSince1970 - 31
+    XCTAssertNil(MaianNotifications.target(action: MaianNotifications.navigateAction, info: expired, launching: true))
   }
 
   func testColdNotificationRoutesDrainInOrderOnce() {
