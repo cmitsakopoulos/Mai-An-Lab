@@ -918,7 +918,9 @@ class _HapticsGroupState extends State<HapticsGroup> {
               id: 'haptics.enable',
               child: SettingsTile.toggle(
                 title: 'Enable Haptic Feedback',
-                info: 'Vibration for gestures and actions. Android only.',
+                info: defaultTargetPlatform == TargetPlatform.iOS
+                    ? 'Haptic feedback for gestures and actions on this iPhone.'
+                    : 'Vibration for gestures and actions. Android only.',
                 leading: SettingsIcon(
                   Icons.vibration_rounded,
                   color: context.palette.genre,
