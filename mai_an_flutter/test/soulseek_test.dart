@@ -127,6 +127,12 @@ const _on = SoulseekConfig(
 
 Future<void> pump() => Future<void>.delayed(Duration.zero);
 
+class _CommunityEngine extends ManualEngine implements CompanionCommunity {
+  _CommunityEngine(this.communityScope);
+  @override
+  final String? communityScope;
+}
+
 void main() {
   late FakePlatform platform;
   late ManualEngine engine;
@@ -204,6 +210,40 @@ void main() {
       );
     });
     tearDown(() => phone.dispose());
+
+    test(
+      'iPhone inboxes and wishlists follow the authenticated account and route',
+      () async {
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.companion);
+        final first = _CommunityEngine('paired/account-a');
+        await phone.startCompanion(first, publicNetwork: true);
+        expect(phone.communityAvailable, isTrue);
+        final old = phone.chat;
+        await old.addWishlist('first account');
+        await old.sendMessage('fixture', 'local draft sent');
+        await phone.goOffline(OfflineReason.user);
+        final second = _CommunityEngine('paired/account-b');
+        await phone.startCompanion(second, publicNetwork: true);
+        expect(phone.chat.store.wishlist, isEmpty);
+        expect(phone.chat.store.thread('fixture'), isEmpty);
+        await expectLater(
+          old.sendMessage('fixture', 'stale'),
+          throwsA(isA<SoulseekEngineException>()),
+        );
+        await phone.goOffline(OfflineReason.user);
+        await phone.startCompanion(first, publicNetwork: true);
+        expect(phone.chat.store.wishlist, ['first account']);
+        expect(first.engineCalls.last.$2['terms'], ['first account']);
+        await phone.goOffline(OfflineReason.user);
+        await phone.startCompanion(first, publicNetwork: false);
+        expect(phone.communityAvailable, isFalse);
+        await phone.goOffline(OfflineReason.user);
+        await phone.startCompanion(companion, publicNetwork: true);
+        expect(phone.communityAvailable, isFalse);
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+        expect(phone.chat.store.wishlist, isEmpty);
+      },
+    );
 
     test(
       'search requires a choice and an explicit start; hiding ends all transfers',

@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:flutter/foundation.dart';
 
@@ -91,16 +94,14 @@ class SoulseekSession extends ChangeNotifier {
     this.reconnectFloor = const Duration(seconds: 30),
     this.stayOnlineMax = const Duration(hours: 2),
     this.stayOnlineReminder = const Duration(minutes: 15),
-  }) : _askBeforeDownloading = initialAskBeforeDownloading,
+  }) : _storePath = store?.path,
+       _askBeforeDownloading = initialAskBeforeDownloading,
        _now = now ?? DateTime.now {
     if (initialIPhoneMode != null && supportsMode(initialIPhoneMode)) {
       _iphoneMode = initialIPhoneMode;
     }
-    chat = SoulseekChat(
-      store: store ?? SoulseekStore(null),
-      engine: () => isConnected ? _engine : null,
-      online: () => isConnected,
-      now: _now,
+    chat = _chatFor(
+      isIPhone ? SoulseekStore(null) : store ?? SoulseekStore(null),
     );
     _actionsSub = platform.actions.listen(_onAction);
     // A card left behind by a previous process is stale.
@@ -162,6 +163,7 @@ class SoulseekSession extends ChangeNotifier {
         return;
       }
       _transfers.clear();
+      _selectCommunity(null);
       _iphoneMode = mode;
       _note = null;
       _endedUnseen = false;
@@ -173,8 +175,9 @@ class SoulseekSession extends ChangeNotifier {
 
   bool _publicCompanion = false;
   bool get publicCompanion => _publicCompanion;
-  Object? get connectedRoute =>
-      canChooseMode && isConnected && appVisible ? _engine : null;
+  Object? get connectedRoute => canChooseMode && isConnected && appVisible
+      ? (isIPhone ? chat : _engine)
+      : null;
 
   /// Called by the paired controller after the user picks a network and starts it.
   Future<void> startCompanion(
@@ -199,6 +202,16 @@ class SoulseekSession extends ChangeNotifier {
     _endedUnseen = false;
     _engineSub = engine.ended.listen(_onEngineEnded);
     _setPhase(SoulseekPhase.connecting);
+    final early = <EngineEvent>[];
+    bool initialized = false;
+    _eventSub = engine.events.listen((event) {
+      if (_engine != engine) return;
+      if (initialized) {
+        if (_communityReady) _onEngineEvent(event);
+      } else if (early.length < 512) {
+        early.add(event);
+      }
+    });
     try {
       await engine.connect(
         username: '',
@@ -207,8 +220,24 @@ class SoulseekSession extends ChangeNotifier {
         networkId: 'companion',
       );
       await _checkStillBound(engine);
+      final scope = engine is CompanionCommunity
+          ? (engine as CompanionCommunity).communityScope
+          : null;
+      _selectCommunity(
+        publicNetwork && scope != null ? 'companion/$scope' : null,
+      );
+      if (_communityReady) await chat.store.load();
+      await _checkStillBound(engine);
       _onlineSince = _now();
       _setPhase(SoulseekPhase.online);
+      initialized = true;
+      if (_communityReady) {
+        for (final event in early) {
+          _onEngineEvent(event);
+        }
+        chat.sessionOnline();
+        await engine.call('setWishlist', {'terms': chat.store.wishlist});
+      }
       done.complete(true);
     } catch (_) {
       if (_engine == engine) await goOffline(OfflineReason.error);
@@ -225,7 +254,46 @@ class SoulseekSession extends ChangeNotifier {
   final SoulseekConfig Function() config;
 
   /// M4: messages, the room, the wishlist, privileges, browsing.
-  late final SoulseekChat chat;
+  late SoulseekChat chat;
+  final String? _storePath;
+  final _stores = <String, SoulseekStore>{};
+  bool _communityReady = false;
+  bool get communityAvailable =>
+      !isIPhone || (_communityReady && connectedRoute != null);
+
+  SoulseekChat _chatFor(SoulseekStore store) {
+    late final SoulseekChat owner;
+    bool online() =>
+        identical(chat, owner) &&
+        isConnected &&
+        (!isIPhone || appVisible && _communityReady);
+    owner = SoulseekChat(
+      store: store,
+      engine: () => online() ? _engine : null,
+      online: online,
+      now: _now,
+    );
+    owner.addListener(notifyListeners);
+    return owner;
+  }
+
+  void _selectCommunity(String? identity) {
+    final previous = chat;
+    _communityReady = identity != null;
+    final digest = identity == null
+        ? null
+        : sha256.convert(utf8.encode(identity)).toString();
+    final store = digest == null
+        ? SoulseekStore(null)
+        : _stores.putIfAbsent(
+            digest,
+            () => SoulseekStore(
+              _storePath == null ? null : '$_storePath.$digest',
+            ),
+          );
+    chat = _chatFor(store);
+    previous.dispose();
+  }
 
   /// The engine for these settings: the engine APK's bridge, or null when
   /// there is none.
@@ -542,6 +610,11 @@ class SoulseekSession extends ChangeNotifier {
       await platform.watchNetwork(true);
     }
     _engineSub = engine.ended.listen(_onEngineEnded);
+    if (isIPhone) {
+      _selectCommunity(
+        'direct/${iphoneAccount?.simulatorFixture == true ? 'fixture' : 'public'}/$username',
+      );
+    }
     _eventSub = engine.events.listen(_onEngineEvent);
     unawaited(
       platform.showStatus(
@@ -606,6 +679,13 @@ class SoulseekSession extends ChangeNotifier {
     await _checkStillBound(engine);
 
     if (_iphoneMode == IPhoneSoulseekMode.direct) {
+      try {
+        final capability = await engine.call('communityInfo');
+        _communityReady = capability['version'] == 1;
+      } on SoulseekEngineException {
+        _communityReady = false;
+      }
+      await _checkStillBound(engine);
       final saved = await engine.call('savedDownloads');
       await _checkStillBound(engine);
       if (saved['rows'] case final List<Object?> rows) _restoreDirect(rows);
@@ -847,6 +927,7 @@ class SoulseekSession extends ChangeNotifier {
   Future<void> appShown() async {
     _appVisible = true;
     if (isIPhone) {
+      if (communityAvailable) chat.sessionOnline();
       notifyListeners();
       return;
     }
@@ -1232,7 +1313,7 @@ class SoulseekSession extends ChangeNotifier {
   void _onEngineEvent(EngineEvent e) {
     // Messages the server replays at login may come before Mai-An sees
     // the login finish: stored now, acknowledged once online.
-    if (e.type == 'message') {
+    if (e.type == 'message' || e.type == 'privileges') {
       chat.onEvent(e);
       return;
     }

@@ -6,6 +6,7 @@ import 'iphone_soulseek_transfer.dart';
 import 'soulseek_models.dart';
 import 'soulseek_results.dart';
 import 'soulseek_session.dart';
+import 'soulseek_chat_ui.dart';
 
 class IPhoneDirectSearch extends StatefulWidget {
   const IPhoneDirectSearch({
@@ -130,6 +131,8 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
                         widget.session.note ??
                             'The session ended. Go back to start a session.',
                       ),
+                    if (online && widget.session.communityAvailable)
+                      SoulseekChatSection(session: widget.session),
                     IPhoneSoulseekTransfers(
                       session: widget.session,
                       library: widget.library,
@@ -151,7 +154,13 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
                 previewState: '',
                 onTap: () => download(item),
                 onDownload: () => download(item),
-                onLongPress: () {},
+                onLongPress: () => widget.session.communityAvailable
+                    ? showSoulseekUserSheet(
+                        context,
+                        widget.session,
+                        item['username'] as String,
+                      )
+                    : null,
                 onLoadMore: () {},
               );
             },

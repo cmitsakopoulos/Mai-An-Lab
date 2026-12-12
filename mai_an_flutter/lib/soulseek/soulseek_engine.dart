@@ -75,6 +75,12 @@ abstract class SoulseekEngine {
   Stream<EngineEvent> get events;
 }
 
+/// Account scope supplied only after an authenticated Companion advertises
+/// its community protocol. Older and fixture-only helpers leave this null.
+abstract interface class CompanionCommunity {
+  String? get communityScope;
+}
+
 /// What the engine gets before each login (M3, M4). The share list is in
 /// `setShares` parts (soulseek_shares.dart `shareParts`); an empty list
 /// shares nothing.

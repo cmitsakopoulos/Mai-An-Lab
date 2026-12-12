@@ -2,6 +2,7 @@ import 'dart:async';
 import '../library/library_controller.dart';
 import 'iphone_soulseek_transfer.dart';
 import 'soulseek_session.dart';
+import 'soulseek_chat_ui.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -463,8 +464,24 @@ class _CompanionLabPageState extends State<CompanionLabPage> {
                                   previewState: '',
                                   onTap: () => run(() => download(item)),
                                   onDownload: () => run(() => download(item)),
-                                  onLongPress: () {},
+                                  onLongPress: () {
+                                    if (session.communityAvailable) {
+                                      showSoulseekUserSheet(
+                                        context,
+                                        session,
+                                        item['username'] as String,
+                                      );
+                                    }
+                                  },
                                   onLoadMore: () {},
+                                ),
+                              if (online && session.communityAvailable)
+                                SoulseekChatSection(session: session),
+                              if (online && !session.communityAvailable)
+                                Text(
+                                  live
+                                      ? 'Update the Mac helper to use rooms, messages, browsing and wishlist.'
+                                      : 'The local test network supports search and transfers.',
                                 ),
                               IPhoneSoulseekTransfers(
                                 session: session,

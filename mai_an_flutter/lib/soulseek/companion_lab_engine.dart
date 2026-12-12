@@ -126,7 +126,10 @@ class CompanionLabPairing {
 
 /// Reuses the Android bridge's v2 search and transfer streams. Credentials,
 /// forwarded ports and phone share configuration are never sent to the host.
-class CompanionLabEngine extends NativeSoulseekEngine {
+class CompanionLabEngine extends NativeSoulseekEngine
+    implements CompanionCommunity {
+  @override
+  String? get communityScope => (wire as _LabWire).communityScope;
   CompanionLabEngine(
     CompanionLabPairing pairing,
     Directory music, {
@@ -210,6 +213,9 @@ class _IncomingFile {
 class _LabWire implements EngineWire {
   _LabWire(this.pairing, this.music, this.live);
   final bool live;
+  String? communityScope;
+  final replies = <int, Completer<Object?>>{};
+  int nextCall = 0;
   final CompanionLabPairing pairing;
   final Directory music;
   final _events = StreamController<Map<String, Object?>>.broadcast();
@@ -245,7 +251,16 @@ class _LabWire implements EngineWire {
           if (e['kind'] == 'ready' &&
               e['apiVersion'] == NativeSoulseekEngine.apiVersion &&
               (!live || e['network'] == 'public')) {
+            final account = e['accountScope'];
+            if (live &&
+                e['community'] == 1 &&
+                account is String &&
+                RegExp(r'^[0-9a-f]{64}$').hasMatch(account)) {
+              communityScope = '${pairing._mac}/$account';
+            }
             if (!ready.isCompleted) ready.complete();
+          } else if (e['kind'] == 'reply') {
+            replies.remove(e['id'])?.complete(e['json']);
           } else if (e['kind'] == 'fileChunk' ||
               e['kind'] == 'fileEnd' ||
               e['kind'] == 'media') {
@@ -333,6 +348,11 @@ class _LabWire implements EngineWire {
 
   Future<void> _close() async {
     _generation++;
+    communityScope = null;
+    for (final pending in replies.values) {
+      pending.completeError(StateError('Mac session ended.'));
+    }
+    replies.clear();
     final old = _socket;
     _socket = null;
     for (final file in _downloads.values) {
@@ -355,6 +375,30 @@ class _LabWire implements EngineWire {
     if (socket == null) throw StateError('Mac session offline.');
     final String command;
     switch (method) {
+      case 'soulseekEngineCall':
+        if (communityScope == null) {
+          throw UnsupportedError(
+            'Community requires the updated public-network Mac helper.',
+          );
+        }
+        if (replies.length >= 16) {
+          throw StateError('Wait for the pending requests.');
+        }
+        final id = ++nextCall;
+        final reply = replies[id] = Completer<Object?>();
+        try {
+          socket.add(
+            jsonEncode({
+              'method': 'call',
+              'id': id,
+              'name': a['method'],
+              'args': jsonDecode(a['args'] as String),
+            }),
+          );
+          return await reply.future.timeout(const Duration(seconds: 55));
+        } finally {
+          replies.remove(id);
+        }
       case 'soulseekEngineSearch':
         command = 'search';
       case 'soulseekEngineDownload':

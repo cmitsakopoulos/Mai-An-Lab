@@ -719,7 +719,7 @@ class _SearchScreenState extends State<SearchScreen> {
             : null,
         user: switch ((ctrl.soulseek, item['source'], user)) {
           (final SoulseekSession s, 'soulseek', final String name)
-              when s.iphoneMode != IPhoneSoulseekMode.companion =>
+              when s.communityAvailable =>
             () => unawaited(showSoulseekUserSheet(context, s, name)),
           _ => null,
         },

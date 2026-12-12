@@ -50,7 +50,7 @@ class SoulseekDockPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([session, session.chat]),
+      listenable: session,
       builder: (context, _) {
         if (!isVisible(session)) return const SizedBox.shrink();
         final s = session;
@@ -451,7 +451,21 @@ class _SoulseekSheet extends StatelessWidget {
                     onCancel: () => unawaited(s.cancelUpload(u)),
                   ),
               ],
-              if (!s.isIPhone) SoulseekChatSection(session: s),
+              if (s.communityAvailable) SoulseekChatSection(session: s),
+              if (connected &&
+                  s.iphoneMode == IPhoneSoulseekMode.direct &&
+                  !s.communityAvailable)
+                const Text(
+                  'Update the iPhone app to use community features with this engine.',
+                ),
+              if (connected &&
+                  s.iphoneMode == IPhoneSoulseekMode.companion &&
+                  !s.communityAvailable)
+                Text(
+                  s.publicCompanion
+                      ? 'Update the Mac helper to use rooms, messages, browsing and wishlist.'
+                      : 'The local test network supports search and transfers.',
+                ),
             ],
           ),
         );
