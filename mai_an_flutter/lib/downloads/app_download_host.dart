@@ -8,6 +8,7 @@ import '../core/app_config.dart';
 import '../core/haptics.dart';
 import '../library/library_controller.dart';
 import '../scan/library_folder.dart';
+import '../scan/ios_folders.dart';
 import '../settings/config_controller.dart';
 import '../sources/streamrip_api.dart';
 import '../sources/tagger.dart';
@@ -70,11 +71,60 @@ class AppDownloadHost implements DownloadHost {
   }) async {
     final isPrivate =
         isAppPrivateOverride ?? (await resolveFolders(dataDir)).$3.isAppPrivate;
+    final grant = await iosGrantForOperation(dir);
+    final List<String> saved;
+    if (grant == null) {
+      saved = await _receive(job, dir, isPrivate, progress, isCancelled);
+    } else {
+      // Leave an incomplete transfer in private scratch. Publish only the
+      // finished, tagged files through the provider's coordinator.
+      final scratch = await Directory.systemTemp.createTemp('maian-download-');
+      try {
+        final List<String> files;
+        try {
+          files = await _receive(
+            job,
+            scratch.path,
+            (p) => p != scratch.path,
+            progress,
+            isCancelled,
+          );
+        } on JobCancelled {
+          rethrow;
+        } catch (_) {
+          // Some source exceptions carry signed URLs or account parameters.
+          throw const DownloadError(
+            'Transfer failed',
+            'Could not receive the file from the source.',
+          );
+        }
+        saved = [];
+        for (final file in files) {
+          if (isCancelled()) throw const JobCancelled();
+          saved.add(
+            await IosFolders.publish(grant, file, [file.split('/').last]),
+          );
+        }
+      } finally {
+        await scratch.delete(recursive: true);
+      }
+    }
+    if (history != null && saved.isNotEmpty && !isCompanionUrl(job.url)) {
+      await history!.add({...job.metadata, 'url': job.url});
+    }
+    return saved;
+  }
+
+  Future<List<String>> _receive(
+    DownloadJob job,
+    String dir,
+    bool Function(String) isPrivate,
+    DownloadProgress progress,
+    bool Function() isCancelled,
+  ) async {
     final parsed = detectTypeAndId(job.url);
     if (parsed == null) {
-      throw FormatException(
-        'Could not parse Qobuz, Deezer, or Companion URL: ${job.url}',
-      );
+      throw FormatException('Could not parse the download URL.');
     }
 
     if (parsed.source == 'companion') {
@@ -102,7 +152,7 @@ class AppDownloadHost implements DownloadHost {
         config?.config.sources ?? (await AppConfig.load(dataDir)).sources;
     final rawQuality = job.metadata['quality'];
     final quality = rawQuality is num ? rawQuality.toInt() : null;
-    final saved = await downloadFromSource(
+    return downloadFromSource(
       url: job.url,
       downloadDir: dir,
       config: srcConfig,
@@ -114,10 +164,6 @@ class AppDownloadHost implements DownloadHost {
       tagWriter: tagWriter,
       onFileSaved: Platform.isAndroid ? mediaScan : null,
     );
-    if (history != null && saved.isNotEmpty) {
-      await history!.add({...job.metadata, 'url': job.url});
-    }
-    return saved;
   }
 
   /// streamrip_api.py's Android step: make the new file visible to other

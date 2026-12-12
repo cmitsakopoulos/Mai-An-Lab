@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/progress_notify.dart';
+import '../scan/ios_folders.dart';
 import '../sync/sync_manager.dart' show TransferQueue;
 import 'companion_download.dart';
 import 'file_names.dart';
@@ -570,6 +571,8 @@ class DownloadQueue implements Listenable, TransferQueue {
           }
           break;
         } on JobCancelled {
+          rethrow;
+        } on FolderAccessException {
           rethrow;
         } catch (e) {
           if (attempt < 2) {

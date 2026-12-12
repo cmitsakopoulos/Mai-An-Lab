@@ -13,6 +13,7 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
   let bonjour = BonjourBrowser()
 
   public static func register(with registrar: FlutterPluginRegistrar) {
+    FilesFolderPlugin.register(with: registrar)
     let channel = FlutterMethodChannel(
       name: "com.flet.flet_audio_service/decode", binaryMessenger: registrar.messenger())
     let plugin = MaianPcmPlugin()

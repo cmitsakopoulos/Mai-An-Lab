@@ -5,6 +5,7 @@
 import 'dart:io';
 
 import 'notice_log.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,7 @@ import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/library/track_query.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
+import 'package:mai_an_lab/player/queue_store.dart' show Prefs;
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/settings/settings_kit.dart';
 import 'package:mai_an_lab/settings/settings_page.dart';
@@ -672,6 +674,79 @@ void main() {
         expect(q['secrets'], ['e79f8b9be485692b0e5f9dd895826368']);
         expect(notices, noticed('Qobuz credentials updated.'));
         expect((fileToml()['deezer']! as Map)['arl'], 'arl_secret_cookie_123');
+      },
+    );
+
+    testWidgets(
+      'iPhone Storage picks both Files folders and preserves them on cancel or denial',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const provider = MethodChannel('plugins.flutter.io/path_provider');
+        const folders = MethodChannel('mai_an/files_folders');
+        final docs = Directory('${dir.path}/Documents')..createSync();
+        final external = Directory('${dir.path}/External')..createSync();
+        messenger.setMockMethodCallHandler(
+          provider,
+          (call) async => call.method == 'getApplicationDocumentsDirectory'
+              ? docs.path
+              : dir.path,
+        );
+        Object? choice;
+        final picks = <bool>[];
+        final roots = {
+          'ios-files:music': external.path,
+          'ios-files:download': '${external.path}/Saved',
+        };
+        messenger.setMockMethodCallHandler(folders, (call) async {
+          if (call.method == 'pick') {
+            picks.add(call.arguments as bool);
+            if (choice is PlatformException) throw choice;
+            return choice;
+          }
+          final ids = (call.arguments as Map)['ids'] as List;
+          return {
+            for (final id in ids)
+              if (roots.containsKey(id)) id: roots[id],
+          };
+        });
+        try {
+          await pumpSettings(
+            tester,
+            initial: SettingsPage.storage,
+            height: 1200,
+          );
+          await settle(tester);
+          choice = 'ios-files:music';
+          await tester.tap(find.text('Local Music Library'));
+          await settle(
+            tester,
+            () => find.text(external.path).evaluate().isNotEmpty,
+          );
+          choice = 'ios-files:download';
+          await tester.tap(find.text('Downloads Directory'));
+          await settle(tester, () => config.config.downloadsFolder == choice);
+          choice = null;
+          await tester.tap(find.text('Local Music Library'));
+          await settle(tester);
+          choice = PlatformException(
+            code: 'denied',
+            message: 'private-provider-details',
+          );
+          await tester.tap(find.text('Downloads Directory'));
+          await settle(tester);
+          final prefs = Prefs(dir.path);
+          await tester.runAsync(prefs.load);
+          expect(prefs['library_path'], 'ios-files:music');
+          expect(config.config.downloadsFolder, 'ios-files:download');
+          expect(picks, [false, true, false, true]);
+          expect(find.textContaining('private-provider-details'), findsNothing);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+          messenger.setMockMethodCallHandler(folders, null);
+          messenger.setMockMethodCallHandler(provider, null);
+        }
       },
     );
 

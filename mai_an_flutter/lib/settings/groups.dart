@@ -18,6 +18,7 @@ import '../library/library_dialogs.dart';
 import '../library/track_query.dart';
 import '../player/queue_store.dart' show Prefs;
 import '../scan/library_folder.dart';
+import '../scan/ios_folders.dart';
 import '../soulseek/soulseek_legal.dart';
 import '../data/state_export.dart' show defaultBundleDir;
 import '../sync/remote_confirms.dart';
@@ -72,8 +73,10 @@ class _StorageGroupState extends State<StorageGroup> {
     final (library, download, _) = await resolveFolders(d.dataDir);
     if (!mounted) return;
     setState(() {
-      _dl = download;
-      _lib = library;
+      _dl = IosFolders.isReference(download)
+          ? IosFolders.unavailable
+          : download;
+      _lib = IosFolders.isReference(library) ? IosFolders.unavailable : library;
       _quality = _storedQuality;
     });
   }
@@ -81,7 +84,7 @@ class _StorageGroupState extends State<StorageGroup> {
   Future<String?> _privateError(String path) async {
     final sp = await storagePathsFor(d.dataDir);
     if (sp.platform.documentsDir != null && !sp.usable(path)) {
-      return 'Choose a folder inside Mai An in Files.';
+      return 'Choose an available folder in Files.';
     }
     return sp.isAppPrivate(path)
         ? "That folder is inside the app's private storage, which no files "
@@ -104,8 +107,10 @@ class _StorageGroupState extends State<StorageGroup> {
       notifySettings('Paths cannot be empty.');
       return;
     }
-    if (path == (download ? _dl : _lib)) return;
-    final bad = await _privateError(path);
+    if (!IosFolders.enabled && path == (download ? _dl : _lib)) return;
+    final bad = IosFolders.enabled && IosFolders.isReference(path)
+        ? null
+        : await _privateError(path);
     if (!mounted) return;
     if (bad != null) {
       notifySettings(bad);
@@ -114,17 +119,30 @@ class _StorageGroupState extends State<StorageGroup> {
     final prefs = Prefs(d.dataDir);
     await prefs.load();
     if (download) {
-      await d.config.update({
+      final saved = await d.config.update({
         'downloads': {'folder': path},
       });
+      if (!saved) {
+        if (mounted) notifySettings('Could not save the download folder.');
+        return;
+      }
       await prefs.set('folder_path', path);
     } else {
       await prefs.set('library_path', path);
     }
     await prefs.flush();
+    if (!download) {
+      await prefs.load();
+      if (prefs['library_path'] != path) {
+        if (mounted) notifySettings('Could not save the library folder.');
+        return;
+      }
+    }
     await _refresh();
     if (!mounted) return;
-    notifySettings('${download ? 'Download' : 'Library'} folder set: $path');
+    notifySettings(
+      '${download ? 'Download' : 'Library'} folder set: ${download ? _dl : _lib}',
+    );
     if (!download) unawaited(d.library.scan());
   }
 
@@ -133,7 +151,14 @@ class _StorageGroupState extends State<StorageGroup> {
   Future<void> _browse({required bool download}) async {
     final label = download ? 'Download Folder' : 'Library Folder';
     final String? path;
-    if (Platform.isAndroid || Platform.isIOS) {
+    if (IosFolders.enabled) {
+      try {
+        path = await IosFolders.pick(download: download);
+      } on FolderAccessException catch (error) {
+        if (mounted) notifySettings(error.message);
+        return;
+      }
+    } else if (Platform.isAndroid) {
       final sp = await storagePathsFor(d.dataDir);
       if (!mounted) return;
       path = await showFolderBrowser(

@@ -9,6 +9,8 @@ import 'package:mai_an_core/catalogue.dart'
 import '../data/catalogue_sync.dart' show Projected, projectFilesBatch;
 import '../data/library_repository.dart';
 import 'storage_paths.dart';
+import 'ios_folders.dart';
+import 'library_folder.dart' show iosGrantForOperation;
 import 'tinytag.dart';
 
 /// `LibraryScanner.supported_extensions`.
@@ -166,19 +168,27 @@ class LibraryScanner {
   /// count: files skipped for lacking tags count too), or null when stopped
   /// before the walk finished (Python returns without completing).
   Future<int?> run() async {
-    if (targetFolder.isEmpty || !Directory(targetFolder).existsSync()) {
+    final grant = await iosGrantForOperation(targetFolder);
+    if (targetFolder.isEmpty ||
+        (grant == null && !Directory(targetFolder).existsSync())) {
       debugPrint('Target folder does not exist or is empty.');
       return 0;
     }
     final dbState = await repo.pathMtimeMap();
     onProgress?.call(-1, 'Calculating library size...');
     final root = targetFolder;
-    final disk = await Isolate.run(() => diskFiles(root));
+    final disk = grant == null
+        ? await Isolate.run(() => diskFiles(root))
+        : await IosFolders.listAudio(grant, kScanExtensions);
     if (_stop) return null;
 
+    // On iPhone other folders may contain existing local imports or saved
+    // downloads. Only this folder's contents were observed by this scan.
+    bool scanned(String path) =>
+        !IosFolders.enabled || path.startsWith('$root/');
     final deleted = [
       for (final p in dbState.keys)
-        if (!disk.containsKey(p)) p,
+        if (scanned(p) && !disk.containsKey(p)) p,
     ];
     if (deleted.isNotEmpty) await repo.deleteTracksByPaths(deleted);
 
@@ -187,9 +197,10 @@ class LibraryScanner {
     final ignored = await repo.ignoredFiles();
     final unignore = [
       for (final e in ignored.entries)
-        if (!disk.containsKey(e.key) ||
-            e.value == null ||
-            (e.value! - disk[e.key]!).abs() > 1.0)
+        if (scanned(e.key) &&
+            (!disk.containsKey(e.key) ||
+                e.value == null ||
+                (e.value! - disk[e.key]!).abs() > 1.0))
           e.key,
     ];
     if (unignore.isNotEmpty) await repo.unignoreFiles(unignore);
@@ -211,8 +222,10 @@ class LibraryScanner {
     final total = toProcess.length;
     if (total == 0) {
       await repo.pruneOrphans();
-      await _readImports();
-      await _projectStale();
+      if (grant == null) {
+        await _readImports();
+        await _projectStale();
+      }
       return 0;
     }
 
@@ -226,7 +239,15 @@ class LibraryScanner {
         final results = <ScannedTrack>[];
         for (var j = 0; j < chunk.length && !_stop; j += readChunkSize) {
           final sub = chunk.sublist(j, _min(j + readChunkSize, chunk.length));
-          results.addAll(await Isolate.run(() => readTagsBatch(sub)));
+          Future<List<ScannedTrack>> read() =>
+              Isolate.run(() => readTagsBatch(sub));
+          results.addAll(
+            grant == null
+                ? await read()
+                : await IosFolders.read(grant, [
+                    for (final e in sub) e.$1,
+                  ], read),
+          );
           processed += sub.length;
           final current = sub.isEmpty ? '' : _basename(sub.last.$1);
           var msg = '$processed/$total';
@@ -242,8 +263,12 @@ class LibraryScanner {
     }
     await repo.checkpoint();
     await repo.pruneOrphans();
-    await _readImports();
-    await _projectStale();
+    // An external scan reads provider files. The legacy whole-library
+    // migration and automatic tag rewrites belong to local maintenance.
+    if (grant == null) {
+      await _readImports();
+      await _projectStale();
+    }
     return processed;
   }
 

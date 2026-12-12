@@ -171,6 +171,8 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // missing (ensure_config_exists).
   final settings = await ConfigController.load(ConfigStore(dataDir));
   final config = settings.config;
+  // Reopen the selected Files scopes before restoring the playback queue.
+  if (Platform.isIOS) await resolveFolders(dataDir, startup: true);
   // Whether the Songs tab lists songs not on this phone, as it was left.
   final scopeFile = File('$dataDir${Platform.pathSeparator}library_scope');
   final library = LibraryController(
