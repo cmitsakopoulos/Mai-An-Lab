@@ -59,7 +59,10 @@ void main() {
       expect(await chat.addWishlist('Original test melody'), isNull);
       expect(chat.store.wishlist, contains('Original test melody'));
       await chat.refreshPrivileges();
-      expect(chat.privilegeDays, isNotNull);
+      expect(
+        chat.privilegeDays,
+        Platform.environment['MAIAN_LOCAL_WISHLIST'] == 'True' ? 1 : 0,
+      );
       final info = await chat.userInfo('localtestpeer');
       expect(info.presence, 'online');
       final responses = await chat.browse('localtestpeer').toList();
@@ -75,10 +78,23 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
       expect(File(session.transfers.single.localPath!).lengthSync(), file.size);
+      if (Platform.environment['MAIAN_LOCAL_WISHLIST'] == 'True') {
+        for (
+          int i = 0;
+          i < 160 && chat.hitsFor('Original test melody').isEmpty;
+          i++
+        ) {
+          await Future<void>.delayed(const Duration(seconds: 1));
+        }
+        expect(
+          chat.hitsFor('Original test melody').map((hit) => hit.username),
+          contains('localtestpeer'),
+        );
+      }
       await chat.removeWishlist('Original test melody');
       expect(chat.store.wishlist, isEmpty);
     },
     skip: cert == null,
-    timeout: const Timeout(Duration(seconds: 100)),
+    timeout: const Timeout(Duration(seconds: 210)),
   );
 }

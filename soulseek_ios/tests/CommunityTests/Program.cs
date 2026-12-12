@@ -6,8 +6,9 @@ using Directory = System.IO.Directory;
 using File = System.IO.File;
 
 // Start a disposable loopback Soulfind. Never accept a hostname or a real account.
-int port = int.Parse(args.Single());
-using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+int port = int.Parse(args[0]);
+bool checkWishlist = args.Contains("--wishlist");
+using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(checkWishlist ? 180 : 45));
 var ct = timeout.Token;
 var root = Directory.CreateTempSubdirectory("iphone-community-").FullName;
 var direct = new DirectSession(1);
@@ -31,6 +32,8 @@ async Task<JsonNode> Event(string type)
 const string user = "iphonefixture", peer = "peerfixture", room = "fixture-room";
 using var remote = new SoulseekClient(7602, new SoulseekClientOptions(enableDistributedNetwork: false,
     listenIPAddress: System.Net.IPAddress.Loopback, listenPort: port + 1,
+    searchResponseResolver: (_, token, query) => Task.FromResult(query.Terms.Contains("fixture") ?
+        new SearchResponse(peer, token, true, 0, 0, [new Soulseek.File(1, @"album\fixture.wav", 16, "wav")]) : null!),
     browseResponseResolver: (_, _) => Task.FromResult(new BrowseResponse([new Soulseek.Directory("album",
         [new Soulseek.File(1, "fixture.wav", 16, "wav")])]))));
 try
@@ -61,7 +64,8 @@ try
     var incoming = await Event("message");
     if (incoming["message"]!.GetValue<string>() != "fixture reply") throw new Exception("Wrong reply");
     Call("ackMessage", new { id = incoming["id"]!.GetValue<int>() });
-    Call("privileges", new {});
+    var privilegeDays = Call("privileges", new {})!["days"]!.GetValue<int>();
+    if (privilegeDays != (checkWishlist ? 1 : 0)) throw new Exception($"Unexpected privilege days: {privilegeDays}");
     Call("browse", new { username = peer, id = 8 });
     var files = (await Event("browse"))["files"]!.AsArray();
     if (files.Single()!["filename"]!.GetValue<string>() != @"album\fixture.wav") throw new Exception("Wrong browse");
@@ -72,6 +76,13 @@ try
         options: new TransferOptions(disposeOutputStreamOnCompletion: false), cancellationToken: ct);
     if (!output.ToArray().SequenceEqual(File.ReadAllBytes(wav))) throw new Exception("Wrong bytes");
     Call("leaveRoom", new { room });
+    if (checkWishlist)
+    {
+        var hit = await Event("wishlistResult");
+        if (hit["term"]!.GetValue<string>() != "fixture" || hit["username"]!.GetValue<string>() != peer)
+            throw new Exception("Unexpected scheduled wishlist hit");
+        Console.WriteLine("Direct received a scheduled wishlist hit from the controlled peer.");
+    }
     Console.WriteLine("Direct private message send/receive/ack, room exchange, wishlist setup, privileges, peer browse and selected share upload passed.");
 }
 finally

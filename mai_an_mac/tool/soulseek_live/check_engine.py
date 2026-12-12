@@ -23,6 +23,9 @@ from serve import DLL, HERE, LAB, tone
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
+sys.path.insert(0, str(HERE.parents[2] / "soulseek_engine/tools/TestPeer"))
+from fixture_account import seed_one_day
+
 PORT, PEER, ENGINE = 47931, 47932, 47933
 ROUTES = {2271: PORT, PEER: PEER}
 INNER = (
@@ -279,7 +282,7 @@ async def controller_check(directory, wav):
                 cert = ssl.PEM_cert_to_DER_cert((identity / "cert.pem").read_text())
                 child = await asyncio.create_subprocess_exec("flutter", "test", "--no-pub", "--reporter", "expanded",
                     "test/paired_community_fixture_test.dart", cwd=HERE.parents[2] / "mai_an_flutter",
-                    env={**os.environ, "MAIAN_LOCAL_PEER_CERT": base64.b64encode(cert).decode(), "MAIAN_LOCAL_PEER_KEY": token})
+                    env={**os.environ, "MAIAN_LOCAL_PEER_CERT": base64.b64encode(cert).decode(), "MAIAN_LOCAL_PEER_KEY": token, "MAIAN_LOCAL_WISHLIST": str("--wishlist" in sys.argv)})
                 assert await child.wait() == 0
                 return
             ws = await open_session(token)
@@ -410,6 +413,8 @@ async def test(directory):
                 break
             except OSError:
                 await asyncio.sleep(0.1)
+        if "--wishlist" in sys.argv:
+            seed_one_day(directory / "server.db", "isolatedcontroller", "local-simulation")
         share = directory / "peer-share"
         share.mkdir()
         wav = share / "Original test melody.wav"
@@ -545,6 +550,6 @@ if __name__ == "__main__":
         asyncio.run(
             asyncio.wait_for(
                 test(Path(scope)),
-                900 if os.environ.get("MAIAN_SEARCH_UI_SIMULATOR") else 180,
+                900 if os.environ.get("MAIAN_SEARCH_UI_SIMULATOR") else 240,
             )
         )
