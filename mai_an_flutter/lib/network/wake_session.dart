@@ -60,7 +60,7 @@ class WakeSession {
       }
       if (_since != null) _reachedAt ??= _clock();
     }
-    if (wake.woken) wake.say(sync.reachableStatus);
+    if (wake.woken) wake.say(wakeText(sync.reachInfo));
   }
 
   /// Whether the phone is in use from the computer now.
@@ -108,4 +108,16 @@ class WakeSession {
     sync.removeListener(_changed);
     wake.removeListener(_wakeChanged);
   }
+}
+
+/// The wake-up notification's text from the link info ([reachNotice]):
+/// "Connected to Studio Mac · Remote · direct · 14 ms" on the first line
+/// (the collapsed view), then one fact a line.
+String wakeText(Map<String, Object?> info) {
+  final first = [
+    '${info['title'] ?? ''}',
+    '${info['text'] ?? ''}',
+  ].where((s) => s.isNotEmpty).toSet().join(' · ');
+  final lines = info['lines'];
+  return [first, if (lines is List) ...lines.map((l) => '$l')].join('\n');
 }

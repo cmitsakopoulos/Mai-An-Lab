@@ -599,10 +599,9 @@ void main() {
         expect(m.isConnected, isFalse);
         expect(m.isSearching, isTrue);
         expect(m.searchDetail, 'No answer at 192.168.1.7');
-        expect(
-          m.reachableStatus,
-          "Can't reach your computer: No answer at 192.168.1.7",
-        );
+        expect(m.reachInfo['title'], "Can't reach your computer");
+        expect(m.reachInfo['text'], 'No answer at 192.168.1.7');
+        expect(m.reachInfo['retry'], true);
         host.background = true;
         m.handleAppBackground();
         expect(m.isSearching, isFalse, reason: 'nothing probes back there');
@@ -842,7 +841,9 @@ void main() {
         mac.up = true;
         async.elapse(const Duration(seconds: 10));
         expect(m.isConnected, isTrue);
-        expect(m.reachableStatus, startsWith('Connected to '));
+        expect(m.reachInfo['title'], startsWith('Connected to '));
+        expect(m.reachInfo['text'], 'Home Wi-Fi');
+        expect(m.reachInfo['since'], isNot(0));
         // Off (the tile, or auto-off): idle again, and asleep in time.
         reachable = false;
         m.reachableChanged();

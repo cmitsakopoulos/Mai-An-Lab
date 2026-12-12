@@ -55,7 +55,12 @@ class FakePlatform implements ReachabilityPlatform {
   }
 
   @override
-  Future<void> setStatus(String line) async => sent.add('status $line');
+  Future<void> setInfo(Map<String, Object?> info) async =>
+      sent.add('info ${info['title']}');
+
+  void Function()? retry;
+  @override
+  set onRetry(void Function()? f) => retry = f;
 }
 
 void main() {
@@ -113,10 +118,113 @@ void main() {
     await r2.init();
     expect(r2.startedWithScreen, isFalse);
     r2
-      ..setStatus('Looking for your Mac…')
-      ..setStatus('Looking for your Mac…')
+      ..setInfo({'title': 'Looking for your Mac…'})
+      ..setInfo({'title': 'Looking for your Mac…'})
       ..setAvailable(true)
       ..setAvailable(true);
-    expect(p.sent, ['status Looking for your Mac…', 'available true']);
+    expect(p.sent, ['info Looking for your Mac…', 'available true']);
+  });
+
+  group('the notification says which link is up', () {
+    final since = DateTime.fromMillisecondsSinceEpoch(1000000);
+    test('remote and direct, with the round trip and the phone\'s network', () {
+      final n = reachNotice(
+        peer: 'Studio Mac',
+        connected: true,
+        link: 'remote',
+        tunnel: {
+          'home_relay': 'https://relay.example.org./',
+          'path': {
+            'selected': {'kind': 'direct', 'rtt_ms': 14.2},
+          },
+        },
+        net: {'transport': 'cell', 'metered': true},
+        since: since,
+        downloading: 3,
+      );
+      expect(n['title'], 'Connected to Studio Mac');
+      expect(n['text'], 'Remote · direct · 14 ms');
+      expect(n['short'], 'Direct · 14 ms');
+      expect(n['lines'], [
+        'Link: remote, direct (peer to peer)',
+        'Round trip: 14 ms',
+        'This phone is on mobile data (metered)',
+        'Now: getting 3 songs from Studio Mac',
+      ]);
+      expect(n['since'], 1000000);
+      expect(n['retry'], false);
+    });
+
+    test('relayed names the relay', () {
+      final n = reachNotice(
+        peer: 'Studio Mac',
+        connected: true,
+        link: 'remote',
+        tunnel: {
+          'home_relay': 'https://relay.example.org/',
+          'path': {
+            'selected': {'kind': 'relay', 'rtt_ms': 80},
+          },
+        },
+        net: {'transport': 'vpn', 'under': 'wifi'},
+      );
+      expect(n['text'], 'Remote · relayed · 80 ms');
+      expect(n['lines'], [
+        'Link: remote, through the relay relay.example.org',
+        'Round trip: 80 ms',
+        'This phone is on a VPN over Wi-Fi',
+      ]);
+    });
+
+    test('a remote path not settled yet', () {
+      final n = reachNotice(
+        peer: 'Studio Mac',
+        connected: true,
+        link: 'remote',
+        tunnel: {
+          'path': {'selected': null},
+        },
+      );
+      expect(n['text'], 'Remote · connecting');
+      expect(n['short'], 'Connecting');
+      expect(n['lines'], ['Link: remote, finding the best path']);
+    });
+
+    test('home Wi-Fi and the cable', () {
+      expect(
+        reachNotice(peer: 'M', connected: true, link: 'wifi')['text'],
+        'Home Wi-Fi',
+      );
+      expect(reachNotice(peer: 'M', connected: true, link: 'usb')['lines'], [
+        'Link: USB cable',
+      ]);
+    });
+
+    test('not connected: looking, or why not, with Retry', () {
+      final looking = reachNotice(
+        peer: 'Studio Mac',
+        connected: false,
+        net: {'transport': 'wifi'},
+      );
+      expect(looking['title'], 'Looking for Studio Mac…');
+      expect(looking['text'], 'This phone is on Wi-Fi');
+      expect(looking['retry'], true);
+      expect(looking['since'], 0);
+      final stuck = reachNotice(
+        peer: 'Studio Mac',
+        connected: false,
+        detail: 'the relay does not answer',
+      );
+      expect(stuck['title'], "Can't reach Studio Mac");
+      expect(stuck['text'], 'the relay does not answer');
+      expect(stuck['short'], "Can't reach");
+    });
+
+    test('Retry reaches Dart', () {
+      var asked = 0;
+      r.onRetry = () => asked++;
+      p.retry!();
+      expect(asked, 1);
+    });
   });
 }

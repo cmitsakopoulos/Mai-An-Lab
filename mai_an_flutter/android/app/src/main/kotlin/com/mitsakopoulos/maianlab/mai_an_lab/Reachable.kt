@@ -33,6 +33,7 @@ import io.flutter.embedding.engine.FlutterEngine.EngineLifecycleListener
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.util.Date
+import org.json.JSONObject
 
 /**
  * Stay reachable (REMOTE_PARITY_PLAN.md, step A4): the phone keeps its
@@ -52,7 +53,9 @@ import java.util.Date
  *
  * The state is here, in its own preferences, because the tile reads it
  * with no Dart running. Dart says whether there is a Mac to reach
- * ([KEY_AVAILABLE]) and what the link is doing ([KEY_STATUS]).
+ * ([KEY_AVAILABLE]) and what the link is doing ([KEY_INFO]: title, text,
+ * lines, short, since, synced, retry; see `reachNotice` in
+ * reachability.dart).
  */
 object Reachable {
     private const val TAG = "MaiAnReachable"
@@ -62,7 +65,7 @@ object Reachable {
     private const val KEY_TIMER = "timer_min"
     private const val KEY_FLOOR = "battery_floor"
     private const val KEY_AVAILABLE = "available"
-    private const val KEY_STATUS = "status"
+    private const val KEY_INFO = "info"
     private const val KEY_OFF = "off_reason"
     private const val KEY_START_LEVEL = "start_level"
     private const val KEY_START_SAVER = "start_saver"
@@ -81,7 +84,12 @@ object Reachable {
     fun available(c: Context) = prefs(c).getBoolean(KEY_AVAILABLE, false)
     /** When it turns itself off (epoch ms), or 0 for never. */
     fun until(c: Context) = prefs(c).getLong(KEY_UNTIL, 0L)
-    fun status(c: Context) = prefs(c).getString(KEY_STATUS, "") ?: ""
+    /** What Dart last said about the link; empty before it has. */
+    fun info(c: Context): JSONObject = try {
+        JSONObject(prefs(c).getString(KEY_INFO, "") ?: "")
+    } catch (_: Exception) {
+        JSONObject()
+    }
     fun timerMinutes(c: Context) = prefs(c).getInt(KEY_TIMER, DEFAULT_TIMER_MIN)
     fun batteryFloor(c: Context) = prefs(c).getInt(KEY_FLOOR, DEFAULT_FLOOR)
 
@@ -130,11 +138,16 @@ object Reachable {
                     }
                     result.success(null)
                 }
-                "setStatus" -> {
-                    val v = call.arguments as? String ?: ""
-                    if (v != status(app)) {
-                        prefs(app).edit().putString(KEY_STATUS, v).apply()
+                "setInfo" -> {
+                    val v = (call.arguments as? Map<*, *>)?.let { JSONObject(it).toString() } ?: ""
+                    if (v != prefs(app).getString(KEY_INFO, "")) {
+                        prefs(app).edit().putString(KEY_INFO, v).apply()
                         ReachableService.instance?.refresh()
+                        try {
+                            TileService.requestListeningState(
+                                app, ComponentName(app, ReachableTileService::class.java))
+                        } catch (_: Throwable) {
+                        }
                     }
                     result.success(null)
                 }
@@ -274,6 +287,11 @@ object Reachable {
     /** "18:40", in the phone's own time format. */
     fun clock(c: Context, ms: Long): String =
         android.text.format.DateFormat.getTimeFormat(c).format(Date(ms))
+
+    /** The notification's Retry: Dart looks for the Mac now. */
+    fun retry() {
+        main.post { channel?.invokeMethod("retry", null) }
+    }
 
     /** Opens the app on Companion & Sync (the notification router's "sync"). */
     fun openSyncIntent(c: Context): Intent? =
@@ -447,23 +465,43 @@ class ReachableService : Service() {
         }
         val u = Reachable.until(this)
         val ends = if (u == 0L) "On until you turn it off" else "Turns off at ${Reachable.clock(this, u)}"
-        val status = Reachable.status(this).ifEmpty { "Looking for your Mac…" }
+        val info = Reachable.info(this)
+        val title = info.optString("title").ifEmpty { "Looking for your Mac…" }
+        val text = info.optString("text")
+        val since = info.optLong("since", 0L)
+        val synced = info.optLong("synced", 0L)
+        val lines = mutableListOf<String>()
+        info.optJSONArray("lines")?.let { a -> for (i in 0 until a.length()) lines.add(a.optString(i)) }
+        if (synced > 0L) lines.add("Last library sync: ${Reachable.clock(this, synced)}")
+        lines.add(ends)
         val open = Reachable.openSyncIntent(this)?.let {
             PendingIntent.getActivity(this, 9602, it,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
+        val short = if (u == 0L) "" else "until ${Reachable.clock(this, u)}"
+        val inbox = NotificationCompat.InboxStyle().setBigContentTitle(title)
+        lines.forEach { inbox.addLine(it) }
         val b = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_qs_remote)
-            .setContentTitle("Your Mac can reach this phone")
-            .setContentText("$status · $ends")
-            .setStyle(NotificationCompat.BigTextStyle().bigText("$status\n$ends"))
+            .setSubText("Stay reachable")
+            .setContentTitle(title)
+            .setContentText(listOf(text, short).filter { it.isNotEmpty() }.joinToString(" · "))
+            .setStyle(inbox)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(open)
             .addAction(0, "Turn off", ReachableReceiver.pending(this, ReachableReceiver.ACTION_OFF))
+        // Connected: the header counts up from when, without our updates.
+        if (since > 0L) {
+            b.setWhen(since).setShowWhen(true).setUsesChronometer(true)
+        } else {
+            b.setShowWhen(false)
+        }
+        if (info.optBoolean("retry", false)) {
+            b.addAction(0, "Retry now", ReachableReceiver.pending(this, ReachableReceiver.ACTION_RETRY))
+        }
         if (u != 0L) {
             b.addAction(0, "+1 hour", ReachableReceiver.pending(this, ReachableReceiver.ACTION_EXTEND))
         }
@@ -477,6 +515,7 @@ class ReachableReceiver : BroadcastReceiver() {
         const val ACTION_OFF = "com.mitsakopoulos.maianlab.REACHABLE_OFF"
         const val ACTION_EXTEND = "com.mitsakopoulos.maianlab.REACHABLE_EXTEND"
         const val ACTION_CHECK = "com.mitsakopoulos.maianlab.REACHABLE_CHECK"
+        const val ACTION_RETRY = "com.mitsakopoulos.maianlab.REACHABLE_RETRY"
 
         fun pending(c: Context, action: String): PendingIntent = PendingIntent.getBroadcast(
             c, action.hashCode(),
@@ -490,6 +529,7 @@ class ReachableReceiver : BroadcastReceiver() {
             ACTION_OFF -> Reachable.turnOff(c, "you")
             ACTION_EXTEND -> Reachable.extend(c, Reachable.EXTEND_MIN)
             ACTION_CHECK -> Reachable.check(c)
+            ACTION_RETRY -> Reachable.retry()
         }
     }
 }
@@ -540,9 +580,11 @@ class ReachableTileService : TileService() {
         t.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= 29) {
             val u = Reachable.until(app)
+            val link = Reachable.info(app).optString("short")
             t.subtitle = when {
                 !Reachable.available(app) -> "Not paired"
                 !on -> "Off"
+                link.isNotEmpty() -> link
                 u == 0L -> "On"
                 else -> "Until ${Reachable.clock(app, u)}"
             }

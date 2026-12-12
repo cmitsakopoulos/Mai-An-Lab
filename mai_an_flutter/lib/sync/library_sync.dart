@@ -52,6 +52,9 @@ class LibrarySyncer {
   SyncReport? last;
   Object? lastError;
 
+  /// When the last round finished without an error.
+  DateTime? lastAt;
+
   /// Whether a round is on.
   bool get running => _running;
 
@@ -80,6 +83,7 @@ class LibrarySyncer {
         );
         last = report;
         lastError = null;
+        lastAt = DateTime.now();
         if (report.changedHere) {
           try {
             await onChanged?.call();

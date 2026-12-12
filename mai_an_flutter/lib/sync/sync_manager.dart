@@ -556,6 +556,9 @@ class CompanionSyncManager extends ChangeNotifier {
   BeaconListener? listener;
   Map<String, Object?>? discoveredServer;
   bool isConnected = false;
+
+  /// Since when the link has been up; null while it's down.
+  DateTime? connectedSince;
   String lastError = '';
 
   /// Actually looking for the Mac: on, awake, not connected, and in the
@@ -1196,6 +1199,7 @@ class CompanionSyncManager extends ChangeNotifier {
     _afterLive(() => isAsleep, () => remote?.stop());
     _gen++;
     isConnected = false;
+    connectedSince = null;
     client = null;
     lastError = '';
     searchDetail = null;
@@ -1227,6 +1231,7 @@ class CompanionSyncManager extends ChangeNotifier {
     isAsleep = false;
     await _savePref('companion_sync_enabled', false);
     isConnected = false;
+    connectedSince = null;
     searchDetail = null;
     _stopListener();
     _stopLive('sync-off');
@@ -1293,24 +1298,32 @@ class CompanionSyncManager extends ChangeNotifier {
   /// reachable has someone to be reachable for.
   bool get canStayReachable => isPaired && (remote?.enrolled ?? false);
 
-  /// One line on the link for the Stay reachable notification:
-  /// "Connected to Studio Mac · direct · 40 ms", "Looking for Studio Mac…".
-  String get reachableStatus {
-    final name = _firstNonEmpty([
-      discoveredServer?['name'],
-      _pref('companion_paired_name', ''),
-    ], 'your computer');
+  /// What the Stay reachable notification shows about the link
+  /// ([reachNotice]).
+  Map<String, Object?> get reachInfo {
     final c = client;
-    if (!isConnected || c == null) {
-      final d = searchDetail;
-      return d == null ? 'Looking for $name…' : "Can't reach $name: $d";
-    }
-    final how = viaRemote(c)
-        ? (remote?.pathLabel ?? 'remote')
-        : _loopback.contains(c.host)
-        ? 'USB'
-        : 'Wi-Fi';
-    return 'Connected to $name · $how';
+    final up = isConnected && c != null;
+    return reachNotice(
+      peer: _firstNonEmpty([
+        discoveredServer?['name'],
+        _pref('companion_paired_name', ''),
+      ], 'your computer'),
+      connected: up,
+      link: !up
+          ? null
+          : viaRemote(c)
+          ? 'remote'
+          : _loopback.contains(c.host)
+          ? 'usb'
+          : 'wifi',
+      detail: searchDetail,
+      tunnel: up && viaRemote(c) ? (remote?.status() ?? const {}) : const {},
+      net: _net.net,
+      since: connectedSince,
+      synced: librarySync?.lastAt,
+      downloading: _inFlightIds.length,
+      busy: _busy > 0,
+    );
   }
 
   /// Stay reachable was turned on or off (the tile, its notification, or
@@ -1386,6 +1399,7 @@ class CompanionSyncManager extends ChangeNotifier {
   // ── connection state ───────────────────────────────────────────────────────
 
   void _setConnected(CompanionClient c, Map<String, Object?> info) {
+    if (!isConnected) connectedSince = DateTime.now();
     client = c;
     isConnected = true;
     lastError = '';
@@ -1495,6 +1509,7 @@ class CompanionSyncManager extends ChangeNotifier {
   void _setDisconnected([String reason = '']) {
     final was = isConnected;
     isConnected = false;
+    connectedSince = null;
     client = null;
     _waitingIds = const {};
     _stopLive();

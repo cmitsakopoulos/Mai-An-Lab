@@ -367,13 +367,39 @@ Future<void> main() async {
       wasOn = reach.on;
       sync.reachableChanged();
     });
-    void report() {
-      reach.setAvailable(sync.canStayReachable);
-      if (reach.on) reach.setStatus(sync.reachableStatus);
+    // What the notification shows about the link (plan R): sent on every
+    // change, at most every 5 s (a burst of path events is one update), and
+    // every 30 s while connected for the round trip, which changes with no
+    // event.
+    DateTime? lastSent;
+    Timer? later;
+    void send() {
+      later = null;
+      lastSent = DateTime.now();
+      reach.setInfo(sync.reachInfo);
     }
 
+    void report() {
+      reach.setAvailable(sync.canStayReachable);
+      if (!reach.on || later != null) return;
+      final since = lastSent == null
+          ? null
+          : DateTime.now().difference(lastSent!);
+      const gap = Duration(seconds: 5);
+      if (since == null || since >= gap) {
+        send();
+      } else {
+        later = Timer(gap - since, send);
+      }
+    }
+
+    reach.onRetry = () => unawaited(sync.probeOnce());
+    Timer.periodic(const Duration(seconds: 30), (_) {
+      if (reach.on && sync.isConnected) report();
+    });
     sync.addListener(report);
     sync.remote?.addListener(report);
+    reach.addListener(report);
     report();
   }
   sync.reachability = reach;

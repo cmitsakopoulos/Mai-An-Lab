@@ -298,7 +298,10 @@ class WakeService : Service() {
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_qs_remote)
             .setContentTitle("Your computer is reaching this phone")
-            .setContentText(status)
+            // The first line collapsed; every line of the link's details
+            // expanded (wakeText in wake_session.dart).
+            .setContentText(status.substringBefore('\n'))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(status))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)

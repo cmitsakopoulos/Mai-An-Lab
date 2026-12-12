@@ -116,7 +116,19 @@ Rules that apply to every notification:
 
 ---
 
-## R. Stay reachable: show the active connection
+## R. Stay reachable: show the active connection — built 2026-12-12, awaiting the Pixel
+
+Built as planned, with these choices: Dart writes the words
+(`reachNotice` in `reachability.dart`, tested) and Kotlin lays them out
+(`Reachable.kt`: title, collapsed line + "until 18:40", one line per fact
+expanded, "Last library sync" and "Turns off at" in the phone's time
+format, a connected-for timer in the header that Android counts itself,
+"Stay reachable" as the header label, **Retry now** while not
+connected). The Quick Settings tile's subtitle is the link ("Direct ·
+14 ms", "Wi-Fi", "Looking…") while on. The wake-up notification shows the
+same details (`wakeText`). `setStatus`/`reachableStatus` are gone.
+Check on the Pixel: home Wi-Fi, cable, remote on mobile data, relayed,
+the Mac off (Retry), the timer counting, the tile.
 
 ### Today
 `ReachableService` (`Reachable.kt`) shows *"Your Mac can reach this phone"*
