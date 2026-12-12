@@ -622,6 +622,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final landing = widget.landing;
     final newReleasesCard = _buildNewReleasesCard(context);
     return [
+      const NotificationsOffBanner(),
       if (ctrl.remoteEnabled &&
           !ctrl.hasAnyCredentials &&
           widget.onOpenSettings != null)

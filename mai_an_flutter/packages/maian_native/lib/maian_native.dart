@@ -145,6 +145,18 @@ abstract final class MaianNative {
     return r?.cast<String, Object?>();
   }
 
+  /// Whether the app's messages can be seen: `{enabled, off}`, `off` naming
+  /// the message channels turned off. Null off Android.
+  static Future<({bool enabled, List<String> off})?>
+  notificationBlocks() async {
+    final r = await _invoke<Map<Object?, Object?>>('notificationBlocks');
+    if (r == null) return null;
+    return (
+      enabled: r['enabled'] == true,
+      off: [for (final o in (r['off'] as List<Object?>? ?? const [])) '$o'],
+    );
+  }
+
   /// The system settings page for this app's notifications.
   static Future<void> openNotificationSettings() =>
       _invoke<Object?>('openNotificationSettings');

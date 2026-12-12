@@ -31,6 +31,10 @@ class Notices {
   /// Stands in for the real one in tests.
   static NotificationBridge? bridge;
 
+  /// Told of every message posted ([AppNotifications.missed]: one that
+  /// can't be seen brings the closed card back).
+  static VoidCallback? onPost;
+
   /// The clock button lifetimes are measured on (tests move it).
   @visibleForTesting
   static DateTime Function() now = DateTime.now;
@@ -93,6 +97,7 @@ void notify(
 }) {
   if (undo != null) press = ('Undo', undo);
   if (body.trim().isEmpty) return;
+  Notices.onPost?.call();
   final button = press != null || action != null;
   final stay = button ? confirmWithButtonFor : confirmFor;
   if (press != null) {

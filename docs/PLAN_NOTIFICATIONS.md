@@ -107,7 +107,11 @@ Rules that apply to every notification:
   paths, the `ScaffoldMessenger` key in `main.dart`, and the pill's outcome
   morph (its live progress stays; see Q2). Remove `appInForeground`
   suppression from `ProgressNotifier.finish`.
-- **N6 – When notifications are blocked (Q3: tell the user).** Checked at
+- **N6 – When notifications are blocked (Q3: tell the user).** *(Built:
+  `AppNotifications` in `lib/core/notification_health.dart`, read from
+  native `notificationBlocks`; the Home card `NotificationsOffBanner`; the
+  row is Settings → Permissions → Messages → "App messages". All three
+  message channels count. Not yet checked on the Pixel.)* Checked at
   start and on resume: `POST_NOTIFICATIONS` denied, or
   `areNotificationsEnabled()` false, or the Confirmations or Problems
   channel set to none. When blocked, the app shows a

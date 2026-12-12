@@ -17,6 +17,7 @@ import 'core/app_config.dart';
 import 'core/cache_pruner.dart';
 import 'core/config_file.dart';
 import 'core/haptics.dart';
+import 'core/notification_health.dart';
 import 'core/notification_router.dart';
 import 'core/notify.dart';
 import 'data/library_repository.dart';
@@ -205,6 +206,9 @@ Future<void> main() async {
   // the Mac side is ported (phase 8).
   final syncPrefs = Prefs(dataDir);
   await syncPrefs.load();
+  // Notifications off: a card on Home says so (PLAN_NOTIFICATIONS.md, N6).
+  AppNotifications.instance.attach(syncPrefs);
+  Notices.onPost = AppNotifications.instance.missed;
   // main.py's automatic artist-metadata pass and refresh_walk_models.
   final metadata = MetadataService(
     repository: () => library.repository,
@@ -893,7 +897,10 @@ Future<PlayerController> _startPlayer(
   LibraryController library,
   LedgerDrain? ledger,
 ) async {
-  if (Platform.isAndroid) await _requestPermissions();
+  if (Platform.isAndroid) {
+    await _requestPermissions();
+    unawaited(AppNotifications.instance.check());
+  }
   final backend = Platform.isAndroid || Platform.isIOS
       ? await startAudioService()
       : AudioPlayerHandler();
@@ -1027,6 +1034,7 @@ class _MaiAnAppState extends State<MaiAnApp> {
         }
       },
       onShow: () {
+        unawaited(AppNotifications.instance.check());
         unawaited(widget.searchController?.soulseek?.appShown());
         widget.player.value?.setForeground(true);
         widget.assistant?.handleAppResume();

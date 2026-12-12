@@ -101,6 +101,28 @@ object ProgressNotifications {
         channelsReady = true
     }
 
+    /**
+     * N6: whether the app's messages can be seen. `enabled` is false when
+     * notifications are off for the whole app (or POST_NOTIFICATIONS was
+     * refused); `off` names the message channels turned off one by one.
+     */
+    fun blocks(context: Context): Map<String, Any?> {
+        ensureChannels(context)
+        val enabled = androidx.core.app.NotificationManagerCompat.from(context)
+            .areNotificationsEnabled()
+        val off = mutableListOf<String>()
+        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            for ((id, name) in listOf(CHANNEL_CONFIRM to "Confirmations",
+                    CHANNEL_PROBLEMS to "Problems", CHANNEL_RESULTS to "Task Results")) {
+                val importance = nm.getNotificationChannel(id)?.importance
+                    ?: NotificationManager.IMPORTANCE_NONE
+                if (importance == NotificationManager.IMPORTANCE_NONE) off.add(name)
+            }
+        }
+        return mapOf("enabled" to enabled, "off" to off)
+    }
+
     fun channelFor(job: String): String = when (job) {
         "download" -> CHANNEL_DOWNLOADS
         "sync" -> CHANNEL_SYNC

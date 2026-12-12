@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../core/notification_health.dart';
 import '../analysis/library_analysis.dart';
 import '../core/app_config.dart';
 import '../core/app_version.dart';
@@ -932,7 +933,7 @@ class PermissionsGroup extends StatefulWidget {
     (
       Permission.notification,
       'Notifications',
-      'Required for media controls on the lock screen',
+      'Media controls, and every message the app sends',
     ),
     (
       Permission.audio,
@@ -984,6 +985,7 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
     } catch (e) {
       debugPrint('query permissions failed: $e');
     }
+    await AppNotifications.instance.check();
   }
 
   static String _statusLabel(PermissionStatus s) => switch (s) {
@@ -1039,6 +1041,37 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
                   ),
                 ),
             ],
+          ),
+        ),
+        SettingsAnchor(
+          id: 'permissions.messages',
+          child: ListenableBuilder(
+            listenable: AppNotifications.instance,
+            builder: (context, _) {
+              final h = AppNotifications.instance;
+              return SettingsSection(
+                header: 'Messages',
+                info:
+                    'Mai An says everything through notifications: what a '
+                    'tap did (with Undo), problems, and how downloads and '
+                    'other jobs went. Nothing is shown inside the app '
+                    'instead, so with these off you miss them.',
+                children: [
+                  SettingsTile(
+                    title: 'App messages',
+                    subtitle: h.blocked
+                        ? '${h.summary}. Tap to turn them on.'
+                        : 'Confirmations, Problems and Task Results are on',
+                    onTap: h.blocked ? () => unawaited(h.turnOn()) : null,
+                    trailing: _StatusPill(
+                      label: h.blocked ? 'Off' : 'On',
+                      ok: !h.blocked,
+                      pending: false,
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
         SettingsSection(

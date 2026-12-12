@@ -265,6 +265,9 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 }
                 else -> result.notImplemented()
             }
+        } else if (call.method == "notificationBlocks") {
+            val ctx = appContext
+            result.success(if (ctx == null) null else ProgressNotifications.blocks(ctx))
         } else if (call.method == "deviceHealth") {
             result.success(deviceHealth())
         } else if (call.method == "releasePlaybackService") {

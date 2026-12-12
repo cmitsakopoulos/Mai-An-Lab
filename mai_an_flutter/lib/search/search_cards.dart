@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../core/notification_health.dart';
+
 import '../soulseek/soulseek_models.dart';
 import '../ui/format_badge.dart';
 import '../ui/tokens.dart';
@@ -284,6 +286,102 @@ class MissingCredentialsBanner extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Home's card while the app's notifications are off (PLAN_NOTIFICATIONS.md,
+/// N6). The app's messages are only OS notifications, so with them off it
+/// says so here, once, until closed; a closed card comes back when a message
+/// is missed.
+class NotificationsOffBanner extends StatelessWidget {
+  const NotificationsOffBanner({super.key, this.health});
+
+  final AppNotifications? health;
+
+  @override
+  Widget build(BuildContext context) {
+    final h = health ?? AppNotifications.instance;
+    return ListenableBuilder(
+      listenable: h,
+      builder: (context, _) {
+        if (!h.showCard) return const SizedBox.shrink();
+        const warn = Tokens.amber;
+        return Container(
+          margin: const EdgeInsets.only(bottom: 16),
+          padding: const EdgeInsets.fromLTRB(14, 14, 6, 14),
+          decoration: BoxDecoration(
+            color: Tokens.surface,
+            border: Border.all(color: Tokens.tintEdge(warn)),
+            borderRadius: BorderRadius.circular(Tokens.radiusCard),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: warn.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(Tokens.tileRadius(40)),
+                ),
+                child: const Icon(
+                  Icons.notifications_off_rounded,
+                  color: warn,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      h.summary,
+                      style: const TextStyle(
+                        color: Tokens.text,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    const Text(
+                      "The app's messages, like finished downloads and "
+                      "problems, appear only as notifications.",
+                      style: TextStyle(color: Tokens.dim, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: warn,
+                  foregroundColor: Tokens.bg,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  minimumSize: const Size(0, 34),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: h.turnOn,
+                child: const Text(
+                  'Turn on',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Close',
+                icon: const Icon(Icons.close_rounded, size: 18),
+                color: Tokens.dim,
+                onPressed: h.close,
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
