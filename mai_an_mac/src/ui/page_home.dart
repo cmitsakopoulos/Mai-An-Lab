@@ -43,6 +43,7 @@ function changed(part, sig) {
 export function renderHome(s) {
   $('greet').textContent = greeting();
   statusLine(s);
+  notifCard(s);
   pairHero(s);
   foldersCard(s);
   renderMoving(s);
@@ -128,6 +129,24 @@ function foldersCard(s) {
     el('div', {class: 'btns'},
       btn('Add a folder or drive…', () => addLocation(), 'primary', 'folder'),
       btn('Not now', () => { localStorage.setItem(FOLDERS_LATER, '1'); foldersCard(app.S || s); }, 'ghost'))));
+}
+
+/// Notifications turned off for the Companion (PLAN_NOTIFICATIONS.md, M6):
+/// its messages are only notifications, so it says so here until closed.
+function notifCard(s) {
+  const card = $('notifCard'), n = s.notifications;
+  const show = !!(n && n.off && !n.closed);
+  if (!changed('notif', String(show))) return;
+  card.hidden = !show;
+  if (!show) { card.replaceChildren(); return; }
+  card.replaceChildren(el('div', {class: 'row', style: 'gap:14px;align-items:center;flex-wrap:wrap;padding:4px 2px'},
+    el('div', {class: 'thumb bad'}, icon('bell')),
+    el('div', {class: 'grow'},
+      el('h2', {}, 'Notifications are off'),
+      el('div', {class: 'lede'}, 'Mai An Companion’s messages, like finished transfers and problems, appear only as notifications on this Mac.')),
+    el('div', {class: 'btns'},
+      btn('Open System Settings', () => post('/api/notifications/open'), 'primary'),
+      btn('Close', () => post('/api/notifications/close'), 'ghost'))));
 }
 
 const canPlay = () => app.canDo('play_paths');

@@ -586,6 +586,15 @@ class UiServer {
         if (!remote) server.post(Notice.fromJson(b));
         return _ok(req);
       }
+      // Home's "Notifications are off" card (M6).
+      if (path == '/api/notifications/open') {
+        if (!remote) await HostOs.current.openNotificationSettings();
+        return _ok(req);
+      }
+      if (path == '/api/notifications/close') {
+        server.closeNotificationsCard();
+        return _ok(req);
+      }
       await _post(req, path);
     } catch (e) {
       log?.call('UI request ${req.uri.path} failed: $e');

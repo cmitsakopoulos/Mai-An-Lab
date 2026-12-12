@@ -21,6 +21,19 @@ class _Desk extends OtherOs {
 
   @override
   Future<void> open(String target) async => opened.add(target);
+
+  bool? allowed;
+  int checks = 0;
+  int settingsOpened = 0;
+
+  @override
+  bool? get notificationsAllowed => allowed;
+
+  @override
+  void checkNotifications([void Function()? changed]) => checks++;
+
+  @override
+  Future<void> openNotificationSettings() async => settingsOpened++;
 }
 
 void main() {
@@ -217,6 +230,25 @@ done
       expect(desk.posted.last.id, desk.posted.first.id);
       s.phoneReturned('Pixel');
       expect(desk.posted, hasLength(2));
+    });
+
+    test('notifications off: the card, its Close, and back on a miss', () {
+      final s = make();
+      // Can't tell (AppleScript's, Linux): no card.
+      expect(s.notificationsState(), isNull);
+      expect(desk.checks, 1);
+      desk.allowed = false;
+      expect(s.notificationsState(), {'off': true, 'closed': false});
+      // Asked again at most every 30 s.
+      expect(desk.checks, 1);
+      s.closeNotificationsCard();
+      expect(s.notificationsState()!['closed'], isTrue);
+      // A message that can't be seen brings it back.
+      s.post(const Notice('Library', 'Saved'));
+      expect(s.notificationsState()!['closed'], isFalse);
+      // A server has no card.
+      s.role = DeviceRole.server;
+      expect(s.notificationsState(), isNull);
     });
 
     test('a headless computer sends none', () {

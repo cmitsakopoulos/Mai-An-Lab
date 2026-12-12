@@ -1160,6 +1160,36 @@ class CompanionServer {
       role != DeviceRole.server &&
       (notifier != null || !headless);
 
+  /// M6: notifications turned off for the Companion, as last heard; asked
+  /// again at most every [_notifRecheck] while the page draws.
+  DateTime _notifCheckedAt = DateTime(0);
+  static const _notifRecheck = Duration(seconds: 30);
+  static const _notifClosedKey = 'notifications_off_card_closed_for';
+
+  /// Home's "Notifications are off" card: `{off, closed}`, or null where
+  /// that can't be known (a server, tests, AppleScript's).
+  Map<String, Object?>? notificationsState() {
+    if (!notifies || notifier != null) return null;
+    final os = HostOs.current;
+    final now = DateTime.now();
+    if (now.difference(_notifCheckedAt) >= _notifRecheck) {
+      _notifCheckedAt = now;
+      os.checkNotifications(_changed);
+    }
+    final allowed = os.notificationsAllowed;
+    if (allowed == null) return null;
+    return {
+      'off': !allowed,
+      'closed': settings.get(_notifClosedKey) == appVersion,
+    };
+  }
+
+  /// The card's Close: kept until an update or the next missed message.
+  void closeNotificationsCard() {
+    settings.set(_notifClosedKey, appVersion);
+    _changed();
+  }
+
   /// Buttons waiting to be pressed: their callbacks, until they lapse.
   final _buttons = <String, (void Function(), DateTime)>{};
   int _buttonSeq = 0;
@@ -1187,6 +1217,12 @@ class CompanionServer {
       );
     }
     if (notifier case final f?) return f(n.title, n.body);
+    // Not seen: a closed "Notifications are off" card comes back.
+    if (HostOs.current.notificationsAllowed == false &&
+        settings.get(_notifClosedKey) != null) {
+      settings.set(_notifClosedKey, null);
+      _changed();
+    }
     _noticeEvents ??= noticeEvents.stream.listen(_noticeEvent);
     HostOs.current.notify(n);
   }
@@ -3726,6 +3762,7 @@ class CompanionServer {
       ..sort((a, b) => b.lastSeen.compareTo(a.lastSeen));
     return {
       'version': appVersion,
+      'notifications': ?notificationsState(),
       'name': deviceName,
       'ips': [
         for (final i in ifaces)

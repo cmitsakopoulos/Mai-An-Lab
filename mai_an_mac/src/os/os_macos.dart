@@ -187,12 +187,20 @@ class MacOs extends HostOs {
   void unnotify(String id) => _helper?.remove(id);
 
   @override
-  bool? notificationsAllowed([void Function()? changed]) {
-    final h = _helper;
-    if (h == null || !h.usable) return null;
-    unawaited(h.checkStatus(changed));
-    return h.allowed;
+  bool? get notificationsAllowed => switch (_helper) {
+    final h? when h.usable => h.allowed,
+    _ => null,
+  };
+
+  @override
+  void checkNotifications([void Function()? changed]) {
+    if (_helper case final h? when h.usable) unawaited(h.checkStatus(changed));
   }
+
+  @override
+  Future<void> openNotificationSettings() => _run('/usr/bin/open', [
+    'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
+  ]);
 
   /// What is mounted under `/Volumes`, but the startup disk (a link to
   /// `/` there).

@@ -127,10 +127,15 @@ abstract class HostOs {
   /// desktop can.
   void unnotify(String id) {}
 
-  /// Whether this desktop lets the Companion's notifications show: false
-  /// when turned off, null when it can't tell. [changed] runs when an
-  /// answer arrives later.
-  bool? notificationsAllowed([void Function()? changed]) => null;
+  /// Whether this desktop lets the Companion's notifications show, as last
+  /// heard: false when turned off, null when it can't tell.
+  bool? get notificationsAllowed => null;
+
+  /// Asks again; [changed] runs when the answer arrives.
+  void checkNotifications([void Function()? changed]) {}
+
+  /// Opens where the user turns the Companion's notifications on.
+  Future<void> openNotificationSettings() async {}
 
   /// Whether this computer has a desktop session: a screen to open the page
   /// on, notifications someone sees, a file manager. False on a server.

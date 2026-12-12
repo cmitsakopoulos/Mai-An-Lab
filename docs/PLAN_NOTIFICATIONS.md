@@ -305,7 +305,11 @@ media_session` shows the metadata duration.
   rules), title + body.
 - **M5 – Remove** *(Built: every call is `notify()`; DESIGN.md says so.)* `#toast`, its styles in `ui_style.dart`, and `toast()`.
   Add a rule in DESIGN.md: messages go through `notify()`, never in the page.
-- **M6 – When notifications are blocked** (Q3): the helper reports the
+- **M6 – When notifications are blocked** *(Built: the helper's answer,
+  asked again at most every 30 s while the page draws; Home's card with
+  Open System Settings and Close; Close lasts until an update or a missed
+  message; no card on a server, or where it can't tell: AppleScript's,
+  Linux.)* (Q3): the helper reports the
   permission (`getNotificationSettings`). When off, the page shows the same
   "Notifications are off" card on Home, with **Open System Settings**
   (`x-apple.systempreferences:com.apple.Notifications-Settings.extension`).
