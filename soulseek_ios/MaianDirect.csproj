@@ -12,6 +12,6 @@
   <ItemGroup>
     <Compile Remove="protocol/**;tests/**" />
     <ProjectReference Include="protocol/MaianProtocol.csproj" />
-    <Compile Include="../soulseek_engine/src/Json.cs;../soulseek_engine/src/ShareIndex.cs;../soulseek_engine/src/SafePath.cs;../soulseek_engine/src/Calls.cs" />
+    <Compile Include="../soulseek_engine/src/Json.cs;../soulseek_engine/src/ShareIndex.cs;../soulseek_engine/src/SafePath.cs;../soulseek_engine/src/Calls.cs;../soulseek_engine/src/Chat.cs;../soulseek_engine/src/SessionChat.cs" />
   </ItemGroup>
 </Project>

@@ -452,7 +452,7 @@ sealed partial class Session
     // ── The session's life ───────────────────────────────────────────────
 
     /// <summary>After login: privileges for Mai-An, and the wishlist's turns.</summary>
-    void StartChat(SoulseekClient client)
+    void StartChat(SoulseekClient client, Func<bool>? allowWishlist = null)
     {
         var cts = new CancellationTokenSource();
         CancellationTokenSource? old;
@@ -476,7 +476,7 @@ sealed partial class Session
                 Log.Warn($"privileges: {e.Message}");
             }
         });
-        _ = Task.Run(() => WishlistLoop(client, cts.Token));
+        _ = Task.Run(() => WishlistLoop(client, cts.Token, allowWishlist));
     }
 
     /// <summary>
@@ -484,13 +484,14 @@ sealed partial class Session
     /// first waits a full interval too: a session that reconnects can't
     /// search faster than the server allows.
     /// </summary>
-    async Task WishlistLoop(SoulseekClient client, CancellationToken ct)
+    async Task WishlistLoop(SoulseekClient client, CancellationToken ct, Func<bool>? allowWishlist)
     {
         try
         {
             while (!ct.IsCancellationRequested)
             {
                 await Task.Delay(Wishlist.Interval(client.ServerInfo?.WishlistInterval), ct);
+                if (allowWishlist?.Invoke() == false) continue;
                 if (_wishlist.Next() is not string term) continue;
                 var options = new SearchOptions(
                     responseFilter: r => r.Username.Length is > 0 and <= MaxUsernameLength,

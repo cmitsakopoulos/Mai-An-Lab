@@ -32,8 +32,17 @@ using IODirectory = System.IO.Directory;
 
 namespace MaiAn.SoulseekEngine;
 
-sealed class DirectSession(int handle)
+sealed class DirectSession
 {
+    readonly int handle;
+    readonly Session community;
+    public DirectSession(int handle)
+    {
+        this.handle = handle;
+        community = new Session((type, json) => Emit(new JsonObject {
+            ["kind"] = "event", ["type"] = type, ["json"] = json }));
+    }
+
     readonly ConcurrentQueue<JsonObject> events = new();
     readonly CancellationTokenSource lifetime = new();
     readonly ConcurrentDictionary<int, CancellationTokenSource> jobs = new();
@@ -68,6 +77,8 @@ sealed class DirectSession(int handle)
                     var p = doc.RootElement;
                     switch (a.GetProperty("method").GetString())
                     {
+                        case "communityInfo":
+                            return new JsonObject { ["version"] = 1 };
                         case "savedDownloads":
                             lock (gate) return new JsonObject { ["rows"] = journal.List() };
                         case "downloadImported":
@@ -93,11 +104,12 @@ sealed class DirectSession(int handle)
                             break;
                         case "storageAccess":
                             return new JsonObject { ["granted"] = true };
-                        case "setWishlist" when p.GetProperty("terms").GetArrayLength() == 0: break;
                         case "cancelUpload":
                             Cancel(-p.GetProperty("id").GetInt32());
                             break;
-                        default: throw new NotSupportedException("This feature is unavailable on iPhone.");
+                        default:
+                            if (hidden) throw new InvalidOperationException("Open Mai-An to use community features.");
+                            return community.Call(a.GetProperty("method").GetString()!, p.GetRawText());
                     }
                 }
                 return null;
@@ -171,7 +183,17 @@ sealed class DirectSession(int handle)
         journal = new DownloadJournal(Path.Combine(args.GetProperty("queueRoot").GetString()!,
             DownloadJournal.Key(host, user)), music, args.GetProperty("downloadsRoot").GetString()!);
         var listenPort = fixture ? args.GetProperty("listenPort").GetInt32() : 0;
+        Soulseek.Directory DirectoryEntry(string folder, IEnumerable<ShareIndex.Entry> entries) =>
+            new(folder, entries.Select(e => new Soulseek.File(1,
+                e.VirtualPath[(e.VirtualPath.LastIndexOf('\\') + 1)..], e.Size, Path.GetExtension(e.RealPath).TrimStart('.'))));
         var options = new SoulseekClientOptions(
+            autoAcknowledgePrivateMessages: false, acceptPrivateRoomInvitations: false,
+            browseResponseResolver: (_, _) => Task.FromResult(new BrowseResponse(hidden ? [] :
+                shares.Browse(excluded).Select(g => DirectoryEntry(g.Key, g)))),
+            directoryContentsResolver: (_, _, _, folder) => Task.FromResult<IEnumerable<Soulseek.Directory>>(
+                !hidden && shares.Folder(folder, excluded) is { Count: > 0 } entries ? [DirectoryEntry(folder, entries)] : []),
+            userInfoResolver: (_, _) => Task.FromResult(new UserInfo("Mai An for iPhone", uploadSlots: slots,
+                queueLength: 0, hasFreeUploadSlot: !hidden && jobs.Keys.Count(i => i < 0) < slots)),
             listenPort: listenPort > 0 ? listenPort : 50000,
             enableListener: listenPort > 0, enableDistributedNetwork: shares.FileCount > 0,
             acceptDistributedChildren: false, distributedChildLimit: 0, messageTimeout: 12000,
@@ -189,6 +211,7 @@ sealed class DirectSession(int handle)
         {
             if (lifetime.IsCancellationRequested) { c.Dispose(); throw new OperationCanceledException(); }
             client = c;
+            community.Attach(c);
         }
         c.ExcludedSearchPhrasesReceived += (_, phrases) => excluded = phrases.Where(p => p.Length > 0).ToArray();
         c.Disconnected += (_, e) => Emit(new JsonObject { ["kind"] = "ended", ["message"] =
@@ -200,6 +223,7 @@ sealed class DirectSession(int handle)
         {
             var address = (await Dns.GetHostAddressesAsync(host, login.Token)).First();
             await c.ConnectAsync(address.ToString(), port, user, args.GetProperty("password").GetString()!, login.Token);
+            lock (gate) if (!hidden && !lifetime.IsCancellationRequested) community.Online(c, () => !hidden);
             await c.SetSharedCountsAsync(shares.FolderCount, shares.FileCount, login.Token);
         }
         catch (LoginRejectedException)
@@ -241,7 +265,10 @@ sealed class DirectSession(int handle)
             // teardown callbacks on the UIKit expiration or scene thread.
             var cancelling = lifetime.CancelAsync();
             var c = client;
-            return stopping = Task.WhenAll(cancelling, Task.Run(() => c?.Dispose()));
+            return stopping = Task.WhenAll(cancelling, Task.Run(() => {
+                community.End();
+                c?.Dispose();
+            }));
         }
     }
 
@@ -405,7 +432,9 @@ sealed class DirectSession(int handle)
 
     Task EnqueueUpload(string user, IPEndPoint endpoint, string name)
     {
+        if (hidden) throw new DownloadEnqueueException("Sharing is paused.");
         var index = shares;
+        if (excluded.Any(x => name.Contains(x, StringComparison.OrdinalIgnoreCase))) throw new DownloadEnqueueException("File not shared.");
         var entry = index.Lookup(name) ?? throw new DownloadEnqueueException("File not shared.");
         var id = Interlocked.Increment(ref nextUpload);
         StartJob(-id, async (ct, _) =>

@@ -73,7 +73,7 @@ class IPhoneDirectWire implements EngineWire {
           'downloadsRoot':
               '${(await getApplicationDocumentsDirectory()).path}/Downloads',
         };
-        await _login(id, request);
+        await _runNative(id, request);
         if (_handle != id) {
           throw SoulseekEngineException('Session ended during login.');
         }
@@ -133,7 +133,10 @@ class IPhoneDirectWire implements EngineWire {
             if (_starting[id] == handle) _starting.remove(id);
           }
         }
-        return _invoke(handle, {...?args, 'command': command});
+        final request = {...?args, 'command': command};
+        return command == 'setup'
+            ? _runNative(handle, request)
+            : _invoke(handle, request);
     }
   }
 }
@@ -152,7 +155,7 @@ final _free = _library
 Future<Object?> _close(int handle) =>
     Isolate.run(() => _invoke(handle, {'command': 'close'}));
 
-Future<Object?> _login(int handle, Map<String, Object?> args) =>
+Future<Object?> _runNative(int handle, Map<String, Object?> args) =>
     Isolate.run(() => _invoke(handle, args));
 
 Object? _invoke(int handle, Map<String, Object?> args) {
