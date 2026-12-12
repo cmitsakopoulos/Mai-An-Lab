@@ -42,7 +42,7 @@
          phone gets everything through Settings → Advanced → Export State. -->
     <application
         android:label="@string/app_name"
-        android:name="${applicationName}"
+        android:name=".MaiAnApp"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:fullBackupContent="false"

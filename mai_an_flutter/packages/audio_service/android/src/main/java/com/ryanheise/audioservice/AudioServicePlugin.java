@@ -64,6 +64,15 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
     public static void setFlutterEngineId(String id) {
         flutterEngineId = id;
     }
+    /**
+     * Mai An: told of each engine this plugin creates, before its Dart
+     * starts, so the app's own channels are there whoever started it (the
+     * activity, or AudioService with no screen: media resumption, a
+     * Bluetooth button, Android Auto). Set in the Application.
+     */
+    public interface EngineCreatedListener { void onEngineCreated(FlutterEngine engine); }
+    public static EngineCreatedListener engineCreatedListener;
+
     public static String getFlutterEngineId() {
         return flutterEngineId;
     }
@@ -107,6 +116,7 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
                 initialRoute = "/";
             }
             flutterEngine.getNavigationChannel().setInitialRoute(initialRoute);
+            if (engineCreatedListener != null) engineCreatedListener.onEngineCreated(flutterEngine);
             flutterEngine.getDartExecutor().executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault());
             FlutterEngineCache.getInstance().put(flutterEngineId, flutterEngine);
         }
