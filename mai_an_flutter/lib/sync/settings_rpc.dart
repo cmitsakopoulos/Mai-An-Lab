@@ -523,8 +523,9 @@ class RemoteSettingsService {
       {
         'id': 'accounts',
         'title': 'Accounts & Sources',
-        'subtitle':
-            'Qobuz, Deezer and Soulseek credentials. Secrets are write-only and never read back.',
+        'subtitle': isIPhone
+            ? 'Manage Qobuz and Deezer here. Soulseek accounts stay on the device that connects.'
+            : 'Qobuz, Deezer and Soulseek credentials. Secrets are write-only and never read back.',
         'fields': [
           {
             'key': 'qobuz.use_auth_token',

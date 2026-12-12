@@ -156,6 +156,10 @@ research_mode = "hybrid"
     final manifest = jsonEncode(iphone.manifest());
     expect(manifest, contains('permissions.ios'));
     expect(manifest, contains('soulseek.on_device'));
+    expect(
+      manifest,
+      contains('Soulseek accounts stay on the device that connects.'),
+    );
     expect(manifest, contains('general.default_quality'));
     for (final key in [
       'permissions.android',

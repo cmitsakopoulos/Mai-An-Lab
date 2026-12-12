@@ -195,15 +195,16 @@ class _AuthGroupState extends State<AuthGroup> {
 
   Future<void> _setPhoneShare(String? path) async {
     final selection = d.soulseekShares!.iphoneFolder!;
+    if ((path ?? '') == selection.path) return;
     try {
-      if (d.iphoneSoulseek case final session?
-          when session.iphoneMode == IPhoneSoulseekMode.direct) {
-        await session.goOffline(OfflineReason.user);
-      }
       if (path == null) {
         await selection.clear();
       } else {
         await selection.select(path);
+      }
+      if (d.iphoneSoulseek case final session?
+          when session.iphoneMode == IPhoneSoulseekMode.direct) {
+        await session.goOffline(OfflineReason.user);
       }
       if (!mounted) return;
       setState(() {});
@@ -232,6 +233,8 @@ class _AuthGroupState extends State<AuthGroup> {
           ? 'Folder sharing is off.'
           : list.isEmpty
           ? 'Nothing to share yet: add music to ${_lastPart(root)}.'
+          : shares.iphoneFolder != null
+          ? '${list.length} audio file${list.length == 1 ? '' : 's'} ready for the next direct session.'
           : 'Sharing ${list.length} file${list.length == 1 ? '' : 's'}.',
     );
   }
@@ -286,7 +289,7 @@ class _AuthGroupState extends State<AuthGroup> {
               title: shares.scanning ? 'Reading the folder…' : 'Rescan',
               subtitle: shares.entries == null
                   ? 'Read when you next go online.'
-                  : '${shares.fileCount} file${shares.fileCount == 1 ? '' : 's'} shared',
+                  : '${shares.fileCount} file${shares.fileCount == 1 ? '' : 's'} ${shares.iphoneFolder == null ? 'shared' : 'found'}',
               onTap: shares.scanning ? null : _rescanShares,
             ),
           ),
