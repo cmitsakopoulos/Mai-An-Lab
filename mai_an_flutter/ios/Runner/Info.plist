@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Mai An</string>
+	<string>Mai An Preview</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -42,9 +42,14 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).download.*</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>processing</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan the pairing code shown on your Mac Companion.</string>
@@ -52,8 +57,13 @@
 	<string>Use the microphone when you speak to Jarvis.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Transcribe your spoken requests for Jarvis.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_maian._tcp</string>
+		<string>_maianprobe._tcp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connect to your Mai An Companion on the local network to sync your library and transfer music.</string>
+	<string>Connect to your Mai An Companion for library sync or to the local Soulseek server and peers when you start a session.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

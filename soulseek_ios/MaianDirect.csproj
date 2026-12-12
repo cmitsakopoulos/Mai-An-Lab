@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <PublishAotUsingRuntimePack>true</PublishAotUsingRuntimePack>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants Condition="'$(RuntimeIdentifier)' == 'iossimulator-arm64'">$(DefineConstants);DIRECT_SIMULATOR</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="protocol/**;tests/**" />
+    <ProjectReference Include="protocol/MaianProtocol.csproj" />
+    <Compile Include="../soulseek_engine/src/Json.cs;../soulseek_engine/src/ShareIndex.cs;../soulseek_engine/src/SafePath.cs;../soulseek_engine/src/Calls.cs" />
+  </ItemGroup>
+</Project>

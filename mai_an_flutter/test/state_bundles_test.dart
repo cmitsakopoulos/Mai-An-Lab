@@ -202,6 +202,29 @@ void main() {
       expect(Directory(downloads).listSync(), hasLength(1));
     });
 
+    test('the iPhone boot snapshot: written in the temporary folder, kept '
+        'in Files under Music, replaced on each launch', () async {
+      // main.dart on iOS: bundleDir is the temporary folder; the library
+      // folder is Documents/Music, which Files shows.
+      final tmp = Directory('${dir.path}/tmp')..createSync();
+      final iphone = StateBundles(
+        dataDir: dataDir,
+        dbPath: dbPath,
+        library: library,
+        config: config,
+        libraryFolder: () async => musicDir,
+        bundleDir: () => tmp.path,
+      );
+      expect(await iphone.autoExport(), '${tmp.path}/$kSnapshotName');
+      final kept = File('$musicDir/$kSnapshotName');
+      expect(inspectBundle(kept.path)['auto_snapshot'], isTrue);
+
+      kept.setLastModifiedSync(DateTime(2020));
+      await iphone.autoExport();
+      expect(kept.lastModifiedSync().isAfter(DateTime(2020)), isTrue);
+      expect(Directory(musicDir).listSync().map((e) => e.path), [kept.path]);
+    });
+
     test('a failed boot snapshot is only logged', () async {
       // Neither folder can be made: under a file.
       final b = StateBundles(
@@ -257,6 +280,47 @@ void main() {
         '# restored\n',
       );
       final repo = await LibraryRepository.open(dbPath);
+      expect((await repo.allTracks()).map((t) => t.title), ['New']);
+      await repo.close();
+    });
+
+    test('iPhone: a bundle dropped in Files → Mai An is restored; the '
+        'automatic snapshot beside it never is', () async {
+      final docs = '${dir.path}/Documents';
+      Directory('$docs/Music').createSync(recursive: true);
+      expect(bootImportDirs(documentsDir: docs), [docs]);
+      expect(bootImportDirs(), kAutoImportDirs);
+      Future<bool> iphoneBoot() => StateBundles.bootImport(
+        dataDir: dataDir,
+        dbPath: dbPath,
+        dirs: bootImportDirs(documentsDir: docs),
+      );
+
+      final other = '${dir.path}/other';
+      Directory(other).createSync();
+      await _makeDb('$other/library.db', ['New']);
+      File('$other/config.toml').writeAsStringSync('# restored\n');
+      final zip = await exportState(
+        dbPath: '$other/library.db',
+        configPath: '$other/config.toml',
+        outDir: other,
+      );
+      // The launch snapshot and a dated export: never imported.
+      File(zip).copySync('$docs/$kSnapshotName');
+      File(zip).copySync('$docs/Music/$kSnapshotName');
+      File(zip).copySync('$docs/${zip.split('/').last}');
+      expect(await iphoneBoot(), isFalse);
+      var repo = await LibraryRepository.open(dbPath);
+      expect((await repo.allTracks()).map((t) => t.title), ['Old']);
+      await repo.close();
+
+      // Renamed on purpose, as on Android: restored, then removed.
+      File(zip).copySync('$docs/$kAutoImportName');
+      expect(await iphoneBoot(), isTrue);
+      expect(File('$docs/$kAutoImportName').existsSync(), isFalse);
+      expect(File('$docs/$kSnapshotName').existsSync(), isTrue);
+      expect(File('$dataDir/.onboarded').readAsStringSync(), '1');
+      repo = await LibraryRepository.open(dbPath);
       expect((await repo.allTracks()).map((t) => t.title), ['New']);
       await repo.close();
     });

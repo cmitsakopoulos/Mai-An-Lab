@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="protocol/**" />
+    <ProjectReference Include="protocol/MacProtocol.csproj" />
+    <None Include="NOTICE" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../CompanionTransfer/PhoneDownloadStream.cs" />
+    <Compile Include="../../src/Json.cs;../../src/Calls.cs;../../src/Chat.cs;../../src/SessionChat.cs;../../src/ServerConfig.cs" />
+    <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

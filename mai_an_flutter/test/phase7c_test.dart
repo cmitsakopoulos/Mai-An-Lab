@@ -10,6 +10,10 @@ import 'package:mai_an_lab/onboarding/onboarding_wizard.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
 import 'package:mai_an_lab/scan/storage_paths.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
+import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+import 'package:mai_an_lab/soulseek/iphone_soulseek_preference.dart';
+import 'support/fake_soulseek_platform.dart';
+import 'support/simulated_soulseek_engine.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
 /// Phase 7c: the onboarding wizard's finish against Flet's own
@@ -122,6 +126,91 @@ void main() {
     expect(saved, StoragePlatform.androidMusicDirs.first);
     expect(config.value('downloads', 'folder'), saved);
   });
+
+  for (final choice in [
+    IPhoneSoulseekMode.direct,
+    IPhoneSoulseekMode.companion,
+    null,
+  ]) {
+    testWidgets(
+      'fresh optional iPhone setup saves ${choice?.name ?? 'off'} without starting',
+      (tester) async {
+        final config = (await tester.runAsync(() => _config(tmp.path)))!;
+        final pref = IPhoneSoulseekPreference(tmp.path);
+        var directStarts = 0, macOpens = 0;
+        SoulseekSession model(IPhoneSoulseekMode? mode) => SoulseekSession(
+          platform: FakePlatform(),
+          config: () => config.config.sources.soulseek,
+          engineFor: (_) => null,
+          initialIPhoneMode: mode,
+          saveIPhoneMode: pref.save,
+          iphoneDirectEngine: () {
+            directStarts++;
+            return SimulatedSoulseekEngine();
+          },
+          iphoneCompanion: IPhoneCompanionRoute(
+            open: () async {
+              macOpens++;
+            },
+            close: () async {},
+          ),
+        );
+        final session = model(null);
+        addTearDown(session.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: Tokens.theme(),
+            home: Scaffold(
+              body: OnboardingWizard(
+                dataDir: tmp.path,
+                config: config,
+                storage: _android,
+                iphoneSoulseek: session,
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('GET STARTED'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('CONTINUE'));
+        await tester.pumpAndSettle();
+        expect(find.text('On this iPhone'), findsOneWidget);
+        expect(find.text('Via Mac Companion'), findsOneWidget);
+        expect(session.iphoneMode, isNull);
+        if (choice == null) {
+          await tester.tap(find.text('SKIP'));
+        } else {
+          await tester.tap(
+            find.text(
+              choice == IPhoneSoulseekMode.direct
+                  ? 'On this iPhone'
+                  : 'Via Mac Companion',
+            ),
+          );
+          for (var i = 0; i < 50 && session.iphoneMode != choice; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 10)),
+            );
+            await tester.pump();
+          }
+          expect(session.iphoneMode, choice);
+          if (choice == IPhoneSoulseekMode.companion) {
+            expect(find.text('Pair with Mac'), findsOneWidget);
+          }
+          await tester.tap(find.text('CONTINUE'));
+        }
+        await tester.pumpAndSettle();
+        expect(find.text('Make It Yours'), findsOneWidget);
+        final saved = await tester.runAsync(pref.read);
+        final relaunched = model(saved);
+        expect(relaunched.iphoneMode, choice);
+        expect(relaunched.phase, SoulseekPhase.offline);
+        expect(directStarts, 0);
+        expect(macOpens, 0);
+        relaunched.dispose();
+      },
+    );
+  }
 
   testWidgets('the wizard on a phone: three slides, then saved', (
     tester,

@@ -23,6 +23,8 @@ import 'search_result_menu.dart';
 import 'search_history.dart';
 import 'search_toolbar.dart';
 import '../soulseek/soulseek_chat_ui.dart';
+import '../soulseek/iphone_soulseek_transfer.dart';
+import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_session.dart';
 
 /// ui/views/search.py: Qobuz / Deezer source switch, connection signal, search
@@ -110,9 +112,14 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
+  String? _lastControllerQuery;
   void _syncQueryText() {
     final active = _ctrl.activeQuery;
-    if (active.isNotEmpty && _queryController.text != active) {
+    if (_lastControllerQuery == active) return;
+    _lastControllerQuery = active;
+    if (!_ctrl.editingQuery &&
+        active.isNotEmpty &&
+        _queryController.text != active) {
       _queryController.text = active;
       _queryController.selection = TextSelection.collapsed(
         offset: active.length,
@@ -178,7 +185,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   void _downloadOne(Map<String, Object?> record) {
     if (record['source'] == 'soulseek') {
-      unawaited(_ctrl.downloadSoulseek([record]));
+      unawaited(_downloadSoulseek([record]));
       return;
     }
     final queue = widget.downloads;
@@ -197,6 +204,42 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
+  Future<void> _downloadSoulseek(List<Map<String, Object?>> records) async {
+    final session = _ctrl.soulseek;
+    if (session?.isIPhone == true) {
+      final route = session!.connectedRoute;
+      final query = _ctrl.activeQuery;
+      if (route == null) return;
+      final tracks = [
+        for (final r in records)
+          if (r['media_type'] == 'album')
+            ..._ctrl.soulseekFolderFiles(r)
+          else
+            r,
+      ];
+      if (tracks.isEmpty ||
+          tracks.any((r) => !_ctrl.iphoneMatches.contains(r))) {
+        return;
+      }
+      final files = tracks.map((r) => r['slsk_file'] as SoulseekFile).toList();
+      final peers = tracks.map((r) => r['username']).toSet();
+      final permitted = await confirmSoulseekDownload(
+        context,
+        session,
+        files,
+        peers.length == 1 ? '${peers.first}' : '${peers.length} peers',
+      );
+      if (!permitted ||
+          !mounted ||
+          session.connectedRoute != route ||
+          _ctrl.activeQuery != query ||
+          !(_ctrl.iphoneMatches.contains(tracks.first))) {
+        return;
+      }
+    }
+    await _ctrl.downloadSoulseek(records);
+  }
+
   /// The Soulseek search, saved: the engine runs it while online (M4).
   Future<void> _saveWish(SearchTabController ctrl) async {
     final term = ctrl.activeQuery;
@@ -209,7 +252,8 @@ class _SearchScreenState extends State<SearchScreen> {
     final records = _ctrl.selectedRecords;
     if (records.isEmpty) return;
     if (_ctrl.isSoulseek) {
-      unawaited(_ctrl.downloadSoulseekSelection());
+      _ctrl.exitSelection();
+      unawaited(_downloadSoulseek(records));
       return;
     }
     if (queue == null) {
@@ -252,6 +296,8 @@ class _SearchScreenState extends State<SearchScreen> {
                 title: 'Search',
                 actions: [
                   if (ctrl.isSoulseek &&
+                      ctrl.soulseek?.iphoneMode !=
+                          IPhoneSoulseekMode.companion &&
                       ctrl.hasActiveQuery &&
                       ctrl.soulseek != null)
                     HeaderAction(
@@ -289,6 +335,9 @@ class _SearchScreenState extends State<SearchScreen> {
                     textInputAction: TextInputAction.search,
                     grouped: true,
                     margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
+                    onChanged: ctrl.soulseek?.isIPhone == true
+                        ? ctrl.editQuery
+                        : null,
                     onSubmitted: _submitSearch,
                     onClear: _clearSearch,
                   ),
@@ -358,7 +407,9 @@ class _SearchScreenState extends State<SearchScreen> {
                                     detail: ctrl.searchProgressDetail,
                                     // Soulseek answers trickle in for a
                                     // while: keep what came and stop.
-                                    onCancel: ctrl.soulseekSearching
+                                    onCancel:
+                                        ctrl.isSoulseek &&
+                                            ctrl.soulseekSearching
                                         ? ctrl.stopSoulseekSearch
                                         : null,
                                     cancelLabel: 'Stop',
@@ -407,35 +458,16 @@ class _SearchScreenState extends State<SearchScreen> {
       SearchViewMode.artists => ctrl.localMatches.artists.isNotEmpty,
     };
 
-    // Pending remote search: spacer for overlay card, local hits if ready,
-    // then skeleton rows.
-    if (ctrl.remotePending) {
-      return ListView(
-        controller: _resultsScroll,
-        padding: EdgeInsets.fromLTRB(
-          Tokens.pagePad(context),
-          topPadding + 68,
-          Tokens.pagePad(context),
-          24 + ShellInsets.bottomOf(context),
-        ),
-        children: [
-          if (hasLocalForMode)
-            LocalLibrarySection(
-              query: ctrl.activeQuery,
-              matches: ctrl.localMatches,
-              mode: ctrl.viewMode,
-              expanded: ctrl.localExpanded,
-              onToggle: ctrl.toggleLocalExpanded,
-              onPlayTrack: widget.onPlayTrack,
-              onOpenInLibrary: widget.onOpenInLibrary,
-            ),
-          for (var i = 0; i < 8; i++) const SearchSkeletonRow(),
-        ],
-      );
-    }
-
+    final session = ctrl.soulseek;
+    final iphone = session?.isIPhone == true;
+    final showSoulseek =
+        iphone && !ctrl.editingQuery && session!.connectedRoute != null;
     // Remote failed and there are no local matches at all: full error view.
-    if (ctrl.remoteError != null && !ctrl.localMatches.isNotEmpty) {
+    if (ctrl.remoteError != null &&
+        !ctrl.localMatches.isNotEmpty &&
+        !showSoulseek &&
+        !(iphone && session!.transfers.isNotEmpty) &&
+        !ctrl.searchingLocal) {
       return Padding(
         padding: EdgeInsets.only(top: topPadding),
         child: SearchErrorState(
@@ -490,7 +522,81 @@ class _SearchScreenState extends State<SearchScreen> {
       );
     }
 
-    _appendTypedResults(context, ctrl, children, hasLocal: hasLocalForMode);
+    if (iphone) {
+      children.add(
+        IPhoneSoulseekTransfers(
+          session: session!,
+          library: widget.landing.library,
+          play: widget.onPlayTrack,
+        ),
+      );
+    }
+    if (showSoulseek) {
+      final viaMac = session.iphoneMode == IPhoneSoulseekMode.companion;
+      final route = viaMac
+          ? (session.publicCompanion
+                ? 'Via Mac Companion'
+                : 'Via Mac Companion · Private fixture')
+          : 'On this iPhone';
+      children.add(
+        Text(
+          'Soulseek · $route',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+      );
+      if (!ctrl.isSoulseek) {
+        final matches = ctrl.iphoneMatches;
+        if (matches.isEmpty) {
+          children.add(
+            Text(
+              ctrl.soulseekSearching
+                  ? 'Searching Soulseek…'
+                  : 'No Soulseek matches',
+            ),
+          );
+        }
+        for (final item in matches.take(ctrl.iphoneLimit)) {
+          children.add(
+            SearchResultRow(
+              item: item,
+              depth: 0,
+              selectionMode: false,
+              selected: false,
+              expanded: false,
+              loadingChildren: false,
+              loadingMore: false,
+              playing: false,
+              previewState: '',
+              onTap: () => _downloadOne(item),
+              onDownload: () => _downloadOne(item),
+              onLongPress: () => _openResultMenu(ctrl, 0, item),
+              onLoadMore: () {},
+            ),
+          );
+        }
+        if (matches.length > ctrl.iphoneLimit) {
+          children.add(
+            TextButton(
+              onPressed: ctrl.moreIPhoneMatches,
+              child: const Text('More Soulseek matches'),
+            ),
+          );
+        }
+        if (ctrl.remoteEnabled && ctrl.remoteError == null) {
+          children.add(
+            Text(
+              ctrl.sourceLabel,
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+          );
+        }
+      }
+    }
+    if (ctrl.remotePending) {
+      children.addAll(List.generate(8, (_) => const SearchSkeletonRow()));
+    } else if (!ctrl.editingQuery) {
+      _appendTypedResults(context, ctrl, children, hasLocal: hasLocalForMode);
+    }
 
     return ListView(
       controller: _resultsScroll,
@@ -526,7 +632,7 @@ class _SearchScreenState extends State<SearchScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
             child: Text(
-              hasLocal
+              hasLocal || ctrl.iphoneMatches.isNotEmpty
                   ? 'No ${ctrl.sourceLabel} results for this search.'
                   : ctrl.remoteEnabled
                   ? 'No results found for "${ctrl.activeQuery}".'
@@ -574,8 +680,11 @@ class _SearchScreenState extends State<SearchScreen> {
         } else if (mType == 'artist' || mType == 'album') {
           unawaited(ctrl.toggleNode(item));
         } else {
-          // Nothing to play (a Soulseek file): show what it is.
-          _openResultMenu(ctrl, index, item);
+          if (ctrl.soulseek?.isIPhone == true && item['source'] == 'soulseek') {
+            _downloadOne(item);
+          } else {
+            _openResultMenu(ctrl, index, item);
+          }
         }
       },
       onLongPress: () => ctrl.selectionMode
@@ -603,11 +712,14 @@ class _SearchScreenState extends State<SearchScreen> {
         download: mType == 'track' || mType == 'album'
             ? () => _downloadOne(item)
             : null,
-        select: SearchTabController.isSelectable(item)
+        select:
+            (item['source'] != 'soulseek' || ctrl.isSoulseek) &&
+                SearchTabController.isSelectable(item)
             ? () => ctrl.enterSelection(item)
             : null,
         user: switch ((ctrl.soulseek, item['source'], user)) {
-          (final SoulseekSession s, 'soulseek', final String name) =>
+          (final SoulseekSession s, 'soulseek', final String name)
+              when s.iphoneMode != IPhoneSoulseekMode.companion =>
             () => unawaited(showSoulseekUserSheet(context, s, name)),
           _ => null,
         },

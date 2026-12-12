@@ -1,0 +1,46 @@
+--- a/src/Messaging/Messages/Server/SetListenPortCommand.cs
++++ b/src/Messaging/Messages/Server/SetListenPortCommand.cs
+@@ -1,5 +1,7 @@
+ ﻿// <copyright file="SetListenPortCommand.cs" company="JP Dillingham">
+ //     Copyright (c) JP Dillingham.
++//     Copyright (c) 2026 Mai An contributors.
++//     Modified: report no listening port for outbound-only Mac sessions.
+ //
+ //     This program is free software: you can redistribute it and/or modify
+ //     it under the terms of the GNU General Public License as published by
+@@ -37,7 +39,7 @@
+         /// <param name="port">The port on which to listen.</param>
+         public SetListenPortCommand(int port)
+         {
+-            if (port < 1024 || port > IPEndPoint.MaxPort)
++            if (port != 0 && (port < 1024 || port > IPEndPoint.MaxPort))
+             {
+                 throw new ArgumentOutOfRangeException(nameof(port), port, $"The port must be between 1024 and {IPEndPoint.MaxPort}");
+             }
+--- a/src/SoulseekClient.cs
++++ b/src/SoulseekClient.cs
+@@ -1,5 +1,7 @@
+ ﻿// <copyright file="SoulseekClient.cs" company="JP Dillingham">
+ //     Copyright (c) JP Dillingham.
++//     Copyright (c) 2026 Mai An contributors.
++//     Modified: report no listening port for outbound-only Mac sessions.
+ //
+ //     This program is free software: you can redistribute it and/or modify
+ //     it under the terms of the GNU General Public License as published by
+@@ -3121,7 +3123,7 @@
+                     // port of 0 if the notified users attempt to connect (e.g. to re-request uploads). this is still possible,
+                     // but much less likely. the server will not accept a listen port command prior to login.
+                     var loginBytes = new LoginRequest(MinorVersion, username, password).ToByteArray()
+-                        .Concat(new SetListenPortCommand(Options.ListenPort).ToByteArray())
++                        .Concat(new SetListenPortCommand(Options.EnableListener ? Options.ListenPort : 0).ToByteArray())
+                         .ToArray();
+
+                     await ServerConnection.WriteAsync(loginBytes, cancellationToken).ConfigureAwait(false);
+@@ -4202,6 +4204,6 @@
+         {
+             // the client sends an undocumented message in the format 02/listen port/01/obfuscated port. we don't support
+             // obfuscation, so we send only the listen port. it probably wouldn't hurt to send an 00 afterwards.
+-            await ServerConnection.WriteAsync(new SetListenPortCommand(Options.ListenPort), cancellationToken).ConfigureAwait(false);
++            await ServerConnection.WriteAsync(new SetListenPortCommand(Options.EnableListener ? Options.ListenPort : 0), cancellationToken).ConfigureAwait(false);
+
+             await ServerConnection.WriteAsync(new PrivateRoomToggle(Options.AcceptPrivateRoomInvitations), cancellationToken).ConfigureAwait(false);

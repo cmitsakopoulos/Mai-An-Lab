@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart';
+import 'package:maian_native/maian_native.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../core/notification_health.dart';
@@ -927,7 +928,27 @@ class _HapticsGroupState extends State<HapticsGroup> {
 /// settings.py `_PERMISSION_SPECS` and `_build_permissions_group`: each
 /// permission's status, re-read whenever the app comes back to the front.
 class PermissionsGroup extends StatefulWidget {
-  const PermissionsGroup({super.key});
+  const PermissionsGroup({super.key, this.apple});
+
+  /// iOS's statuses (PermissionStatus.swift); tests pass a fake. Null on
+  /// a real iPhone means [ApplePermissions.native].
+  final ApplePermissions? apple;
+
+  /// iOS: what each permission is for, in the order shown.
+  static const appleSpecs = [
+    (
+      'notifications',
+      'Notifications',
+      'Finished downloads and transfers, and playback that stops',
+    ),
+    ('microphone', 'Microphone', 'Required for Jarvis voice commands'),
+    ('camera', 'Camera', 'Scan the pairing code shown on your Mac Companion'),
+    (
+      'localNetwork',
+      'Local Network',
+      'Find and connect to your Mac Companion on Wi-Fi',
+    ),
+  ];
 
   static final specs = [
     (
@@ -959,16 +980,97 @@ class PermissionsGroup extends StatefulWidget {
 
 class _PermissionsGroupState extends State<PermissionsGroup> {
   Map<Permission, PermissionStatus>? _status;
+  Map<String, String>? _apple;
   AppLifecycleListener? _lifecycle;
+
+  ApplePermissions? get _applePermissions =>
+      widget.apple ?? (Platform.isIOS ? ApplePermissions.native : null);
 
   @override
   void initState() {
     super.initState();
-    if (Platform.isAndroid) {
+    if (_applePermissions != null) {
+      _refreshApple();
+      _lifecycle = AppLifecycleListener(onResume: _refreshApple);
+    } else if (Platform.isAndroid) {
       _refresh();
       _lifecycle = AppLifecycleListener(onResume: _refresh);
     }
   }
+
+  Future<void> _refreshApple() async {
+    try {
+      final out = await _applePermissions!.read();
+      if (mounted && out != null) setState(() => _apple = out);
+    } catch (e) {
+      debugPrint('query iOS permissions failed: $e');
+    }
+  }
+
+  /// Never asked: ask now. Otherwise only Settings can change it.
+  Future<void> _tapApple(String name) async {
+    final p = _applePermissions!;
+    if (_apple?[name] == 'notDetermined') {
+      final s = await p.request(name);
+      if (mounted && s != null) setState(() => _apple = {...?_apple, name: s});
+      return;
+    }
+    await p.openSettings();
+  }
+
+  /// The page's one search anchor, around whichever list is shown.
+  static Widget _access(Widget section) =>
+      SettingsAnchor(id: 'permissions.access', child: section);
+
+  static String _appleLabel(String s) => switch (s) {
+    'granted' => 'Allowed',
+    'denied' => 'Not Allowed',
+    'restricted' => 'Restricted',
+    'provisional' => 'Provisional',
+    _ => 'Not Asked',
+  };
+
+  Widget _buildApple(BuildContext context) => GroupBody(
+    spacing: 26,
+    children: [
+      _access(
+        SettingsSection(
+          header: 'Access',
+          info:
+              'Tap one that was never asked to ask now. Otherwise it opens '
+              'this app in the Settings app, where you can change it.',
+          children: [
+            for (final (name, label, desc) in PermissionsGroup.appleSpecs)
+              SettingsTile(
+                title: label,
+                subtitle: desc,
+                onTap: () => _tapApple(name),
+                trailing: _StatusPill(
+                  label: switch (_apple?[name]) {
+                    null => 'Checking…',
+                    final s => _appleLabel(s),
+                  },
+                  ok: const {'granted', 'provisional'}.contains(_apple?[name]),
+                  pending: _apple?[name] == null,
+                ),
+              ),
+          ],
+        ),
+      ),
+      SettingsSection(
+        children: [
+          SettingsTile.action(
+            title: 'Open Settings',
+            leading: SettingsIcon(
+              Icons.open_in_new_rounded,
+              color: context.success,
+            ),
+            onTap: () => _applePermissions!.openSettings(),
+          ),
+        ],
+      ),
+    ],
+  );
 
   @override
   void dispose() {
@@ -999,6 +1101,7 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
 
   @override
   Widget build(BuildContext context) {
+    if (_applePermissions != null) return _buildApple(context);
     if (!Platform.isAndroid) {
       return const GroupBody(
         children: [
@@ -1018,9 +1121,8 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
     return GroupBody(
       spacing: 26,
       children: [
-        SettingsAnchor(
-          id: 'permissions.access',
-          child: SettingsSection(
+        _access(
+          SettingsSection(
             header: 'Access',
             info:
                 'Tap a permission to open Android’s App Info, then '
@@ -1089,6 +1191,25 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
       ],
     );
   }
+}
+
+/// iOS permission statuses and requests (MaianNative on a real iPhone).
+class ApplePermissions {
+  const ApplePermissions({
+    required this.read,
+    required this.request,
+    required this.openSettings,
+  });
+
+  final Future<Map<String, String>?> Function() read;
+  final Future<String?> Function(String name) request;
+  final Future<Object?> Function() openSettings;
+
+  static const native = ApplePermissions(
+    read: MaianNative.permissionStatuses,
+    request: MaianNative.requestPermission,
+    openSettings: openAppSettings,
+  );
 }
 
 class _StatusPill extends StatelessWidget {

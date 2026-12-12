@@ -18,7 +18,13 @@ import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/settings/settings_kit.dart';
 import 'package:mai_an_lab/settings/settings_page.dart';
+import 'package:mai_an_lab/soulseek/iphone_soulseek_preference.dart';
+import 'package:mai_an_lab/soulseek/iphone_soulseek_transfer.dart';
+import 'package:mai_an_lab/soulseek/soulseek_models.dart';
+import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+import 'package:mai_an_lab/sources/source_config.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
+import 'support/fake_soulseek_platform.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:toml/toml.dart';
 
@@ -149,6 +155,7 @@ void main() {
     Future<void> pumpSettings(
       WidgetTester tester, {
       SettingsPage? initial,
+      SoulseekSession? iphoneSoulseek,
       double height = 844,
     }) async {
       tester.view.physicalSize = Size(390 * 3, height * 3);
@@ -170,6 +177,7 @@ void main() {
             initial: initial,
             deps: SettingsDeps(
               dataDir: dir.path,
+              iphoneSoulseek: iphoneSoulseek,
               config: config,
               library: library,
               player: ValueNotifier<PlayerController?>(null),
@@ -194,6 +202,71 @@ void main() {
         if (done == null && i >= 25) break;
       }
     }
+
+    testWidgets('Soulseek settings restore confirmations after a relaunch', (
+      tester,
+    ) async {
+      // Existing mode and a prior opt-out on this device.
+      final pref = IPhoneSoulseekPreference(dir.path);
+      await tester.runAsync(() => pref.save(IPhoneSoulseekMode.direct));
+      expect(pref.askBeforeDownloading, isTrue);
+      pref.saveAskBeforeDownloading(false);
+      final restored = IPhoneSoulseekPreference(dir.path);
+      final phone = SoulseekSession(
+        platform: FakePlatform(),
+        config: () => const SoulseekConfig(),
+        engineFor: (_) => null,
+        iphoneCompanion: IPhoneCompanionRoute(
+          open: () async {},
+          close: () async {},
+        ),
+        initialAskBeforeDownloading: restored.askBeforeDownloading,
+        saveAskBeforeDownloading: restored.saveAskBeforeDownloading,
+      );
+      addTearDown(phone.dispose);
+      await pumpSettings(tester, iphoneSoulseek: phone);
+      await tester.enterText(find.byType(TextField), 'soulseek confirmation');
+      await tester.pump();
+      final label = find.text('Ask before downloading');
+      await tester.tap(label);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        label,
+        350,
+        scrollable: find.byType(Scrollable).first,
+      );
+      final tile = find.widgetWithText(SettingsTile, 'Ask before downloading');
+      final toggle = find.descendant(
+        of: tile,
+        matching: find.byType(AppSwitch),
+      );
+      expect(tester.widget<AppSwitch>(toggle).value, isFalse);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<AppSwitch>(toggle).value, isTrue);
+      final nextLaunch = IPhoneSoulseekPreference(dir.path);
+      expect(nextLaunch.askBeforeDownloading, isTrue);
+      expect(await tester.runAsync(nextLaunch.read), IPhoneSoulseekMode.direct);
+      expect(phone.transfers, isEmpty);
+      final confirmation = confirmSoulseekDownload(
+        tester.element(tile),
+        phone,
+        [const SoulseekFile(filename: 'example.flac', size: 1000)],
+        'peer',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.widgetWithText(CheckboxListTile, 'Don’t ask again'),
+            )
+            .value,
+        isFalse,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await confirmation, isFalse);
+    });
 
     testWidgets('the hub, its search, a group and back', (tester) async {
       await pumpSettings(tester, height: 1400);

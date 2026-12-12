@@ -114,6 +114,7 @@ class ProgressNotifier {
     this.title, {
     void Function()? onCancel,
     this.onTimeout,
+    this.asksPermission = false,
     NotificationBridge? bridge,
     Stopwatch? clock,
   }) : _bridge = bridge ?? NotificationBridge.instance,
@@ -128,9 +129,28 @@ class ProgressNotifier {
 
   final String job;
   final String title;
+
+  /// This job may be the one that asks for notification permission on iOS
+  /// ([askPermission]).
+  final bool asksPermission;
   final NotificationBridge _bridge;
   final Stopwatch _clock;
   void Function()? _onCancel;
+
+  /// User-initiated jobs may prompt for permission while the UI is visible.
+  static bool appInForeground = false;
+
+  /// iOS asks for permission to notify here, the first time a job the
+  /// person started ([asksPermission]: downloads, sending to the Mac,
+  /// analysis) shows progress with the app on screen, so its summary can
+  /// reach the lock screen later. Background jobs such as the metadata
+  /// catch-up after launch never ask. Android asks at start (main.dart) and
+  /// leaves this null.
+  static Future<Object?> Function()? askPermission;
+  static bool _askedPermission = false;
+
+  @visibleForTesting
+  static void resetPermissionAsk() => _askedPermission = false;
 
   /// The cancel handler per job, as the extension keeps them: a newer run's
   /// notifier replaces an older one's, and finishing the older one leaves
@@ -185,6 +205,15 @@ class ProgressNotifier {
     NotifyAction? action,
   }) {
     if (!done) posted = true;
+    if (!done && asksPermission && appInForeground && !_askedPermission) {
+      if (askPermission case final ask?) {
+        _askedPermission = true;
+        ask().catchError((Object e) {
+          debugPrint('notification permission request failed: $e');
+          return null;
+        });
+      }
+    }
     // Fire and forget: a notification is never worth failing the job over.
     _bridge
         .showProgress(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
@@ -699,7 +700,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
                   'export',
                   Icons.ios_share_rounded,
                   'Export as M3U',
-                  sub: 'Saved to Downloads',
+                  sub: Platform.isIOS
+                      ? 'Saved to Files → Playlists, then shared'
+                      : 'Saved to Downloads',
                   on: _tracks.isNotEmpty,
                 ),
                 item(

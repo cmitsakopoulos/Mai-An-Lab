@@ -64,7 +64,7 @@ if (mode == "share")
     var dir = Path.GetFullPath((Arg("--dir") ?? ".").Replace("~", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
     foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
     {
-        if (!audio.Contains(Path.GetExtension(f))) continue;
+        if (!args.Contains("--all-files") && !audio.Contains(Path.GetExtension(f))) continue;
         var rel = Path.GetRelativePath(dir, f).Replace('/', '\\');
         shared[$"@@testshare\\{rel}"] = f;
     }
@@ -111,7 +111,14 @@ Task Enqueue(string from, IPEndPoint ep, string filename)
     return Task.CompletedTask;
 }
 
+// In the disposable Companion fixture, reach the engine only through its
+// WireGuard-forwarded listening port. Other TestPeer modes keep their defaults.
+var labKey = Environment.GetEnvironmentVariable("MAIAN_TUNNEL_KEY");
+var labPeer = labKey == null ? null : new ConnectionOptions(
+    proxyOptions: new ProxyOptions("127.0.0.1", 47368, "fixture", labKey));
 var options = new SoulseekClientOptions(
+    listenIPAddress: labPeer == null ? null : IPAddress.Loopback,
+    peerConnectionOptions: labPeer, transferConnectionOptions: labPeer,
     enableListener: true,
     listenPort: listen,
     enableDistributedNetwork: false,
@@ -144,6 +151,28 @@ Console.WriteLine($"logged in to {host}:{port} as {user}, listening on {listen}"
 
 if (mode == "share")
 {
+    if (labPeer != null && Arg("--verify-lab-share") is string marker)
+    {
+        while (!System.IO.File.Exists(marker)) await Task.Delay(100);
+        const string engine = "maian_lab_engine";
+        const string name = @"@@maian\Test\Companion tone.wav";
+        var known = shared[@"@@testshare\Companion tone.wav"];
+        var expected = await System.IO.File.ReadAllBytesAsync(known);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var output = new MemoryStream();
+        await client.DownloadAsync(engine, name, () => Task.FromResult<Stream>(output),
+            size: expected.Length, cancellationToken: limit.Token);
+        if (!output.ToArray().SequenceEqual(expected))
+            throw new InvalidDataException("Host shared different bytes.");
+        try {
+            await client.DownloadAsync(engine, @"@@maian\Test\unshared.wav",
+                () => Task.FromResult<Stream>(new MemoryStream()), size: 1, cancellationToken: limit.Token);
+            throw new InvalidDataException("Host accepted an unshared WAV.");
+        } catch (TransferRejectedException) {
+            Console.WriteLine("Verified host upload bytes and refusal of an unshared file.");
+        }
+        System.IO.File.WriteAllText(marker + ".verified", "verified");
+    }
     Console.WriteLine("serving; Ctrl+C to stop");
     await Task.Delay(Timeout.Infinite);
     return 0;

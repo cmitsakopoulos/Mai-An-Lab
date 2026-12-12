@@ -5,17 +5,18 @@ import Security
 /// Prefs carry a fingerprint. The corresponding iroh secret stays in this
 /// installation's device-only Keychain item and is excluded from state ZIPs.
 enum RemoteIdentityStore {
-  private static var item: [String: Any] {
+  private static func item(_ account: String) -> [String: Any] {
     [kSecClass as String: kSecClassGenericPassword,
      kSecAttrService as String: "lab.maian.companion",
-     kSecAttrAccount as String: "iroh.identity"]
+     kSecAttrAccount as String: account]
   }
 
   private static func reference(_ data: Data) -> String {
     "keychain-v1:" + Data(SHA256.hash(data: data)).base64EncodedString()
   }
 
-  static func seal(_ secret: String) throws -> String {
+  static func seal(_ secret: String, account: String = "iroh.identity") throws -> String {
+    let item = item(account)
     let data = Data(secret.utf8)
     let attributes: [String: Any] = [
       kSecValueData as String: data,
@@ -31,13 +32,24 @@ enum RemoteIdentityStore {
 
   static func open(_ handle: String) throws -> String? {
     guard handle.hasPrefix("keychain-v1:") else { return nil }
-    var query = item
+    guard let data = try read("iroh.identity"), reference(data) == handle else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+
+  static func read(_ account: String) throws -> Data? {
+    var query = item(account)
     query[kSecReturnData as String] = true
     var value: CFTypeRef?
     let status = SecItemCopyMatching(query as CFDictionary, &value)
     if status == errSecItemNotFound { return nil }
     guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
-    guard let data = value as? Data, reference(data) == handle else { return nil }
-    return String(data: data, encoding: .utf8)
+    return value as? Data
+  }
+
+  static func forget(_ account: String) throws {
+    let status = SecItemDelete(item(account) as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+    }
   }
 }

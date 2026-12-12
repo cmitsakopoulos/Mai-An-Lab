@@ -3,12 +3,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../scan/library_folder.dart' show storagePathsFor;
-import '../soulseek/soulseek_shares.dart';
 import '../sources/source_config.dart';
 import '../ui/tokens.dart';
 import 'folder_browser.dart';
 import 'settings_kit.dart';
 import 'settings_page.dart';
+import '../soulseek/soulseek_ui.dart';
+import '../soulseek/iphone_soulseek_transfer.dart';
 
 /// Port of `StreamripApp/ui/views/settings.py` `_build_auth_group` and
 /// `_save_account_credentials`. Each source is its own form with its own
@@ -189,7 +190,7 @@ class _AuthGroupState extends State<AuthGroup> {
   Future<void> _rescanShares() async {
     final shares = d.soulseekShares;
     if (shares == null) return;
-    final root = soulseekShareFolder(_sk);
+    final root = shares.folder();
     // The suggested folder is made for the user, ready to fill.
     if (_sk.shareFolder.isEmpty) {
       try {
@@ -220,7 +221,7 @@ class _AuthGroupState extends State<AuthGroup> {
   Widget _sharingSection() {
     final shares = d.soulseekShares!;
     final sk = _sk;
-    final root = soulseekShareFolder(sk);
+    final root = shares.folder();
     const slots = [1, 2, 3, 4, 5, 6, 8, 10];
     return SettingsAnchor(
       id: 'account.soulseek_sharing',
@@ -468,6 +469,31 @@ class _AuthGroupState extends State<AuthGroup> {
             ],
           ),
         ),
+        if (d.iphoneSoulseek case final session?)
+          SettingsSection(
+            header: 'Soulseek connection',
+            children: [
+              SettingsCustomTile(
+                child: IPhoneSoulseekChoices(session: session),
+              ),
+              SettingsAnchor(
+                id: 'account.soulseek_download_confirmation',
+                child: ListenableBuilder(
+                  listenable: session,
+                  builder: (context, _) => SettingsTile.toggle(
+                    title: 'Ask before downloading',
+                    value: session.askBeforeDownloading,
+                    onChanged: (ask) =>
+                        setAskBeforeSoulseekDownload(context, session, ask),
+                  ),
+                ),
+              ),
+              SettingsTile.action(
+                title: 'Open Soulseek session',
+                onTap: () => showSoulseekSheet(context, session),
+              ),
+            ],
+          ),
         if (!Platform.isIOS)
           SettingsAnchor(
             id: 'account.soulseek',
@@ -476,20 +502,22 @@ class _AuthGroupState extends State<AuthGroup> {
               footer:
                   'Soulseek sends your password unencrypted: use one you use '
                   'nowhere else.',
-              info:
-                  'Mai-An only connects to Soulseek through a VPN, and only '
-                  'while it can show you that it is connected. If the VPN '
-                  'drops, it disconnects at once. Leaving Mai-An disconnects '
-                  'as soon as the files that are moving finish.\n\n'
-                  'Soulseek sends your password unencrypted, so use one you use '
-                  'nowhere else.',
+              info: Platform.isIOS
+                  ? 'Choose a connection in Search → Soulseek. On this iPhone uses normal routing. Peers may see your IP address.'
+                  : 'Mai-An only connects to Soulseek through a VPN, and only '
+                        'while it can show you that it is connected. If the VPN '
+                        'drops, it disconnects at once. Leaving Mai-An disconnects '
+                        'as soon as the files that are moving finish.\n\n'
+                        'Soulseek sends your password unencrypted, so use one you use '
+                        'nowhere else.',
               children: [
-                SettingsTile.toggle(
-                  title: 'Soulseek in Search',
-                  subtitle: 'Adds Soulseek to the source switch.',
-                  value: _slskEnabled,
-                  onChanged: (v) => _setSoulseek('enabled', v),
-                ),
+                if (!Platform.isIOS)
+                  SettingsTile.toggle(
+                    title: 'Soulseek in Search',
+                    subtitle: 'Adds Soulseek to the source switch.',
+                    value: _slskEnabled,
+                    onChanged: (v) => _setSoulseek('enabled', v),
+                  ),
                 SettingsCustomTile(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -514,12 +542,15 @@ class _AuthGroupState extends State<AuthGroup> {
                       const SizedBox(height: 14),
                       ModernTextField(
                         fieldKey: const ValueKey('soulseek_port'),
-                        label: 'Forwarded port',
+                        label: Platform.isIOS
+                            ? 'Listening port'
+                            : 'Forwarded port',
                         controller: _slskPort,
                         hint: 'e.g. 51234',
-                        info:
-                            'The port your VPN forwards to this phone. Other '
-                            'users connect to you on it.',
+                        info: Platform.isIOS
+                            ? 'The port peers use to connect to this iPhone.'
+                            : 'The port your VPN forwards to this phone. Other '
+                                  'users connect to you on it.',
                       ),
                       const SizedBox(height: 14),
                       ModernTextField(
@@ -547,7 +578,8 @@ class _AuthGroupState extends State<AuthGroup> {
               ],
             ),
           ),
-        if (_slskEnabled && d.soulseekShares != null) _sharingSection(),
+        if ((_slskEnabled || Platform.isIOS) && d.soulseekShares != null)
+          _sharingSection(),
       ],
     );
   }

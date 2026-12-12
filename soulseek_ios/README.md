@@ -1,0 +1,77 @@
+# Mai-An Direct on iPhone
+
+The embedded Soulseek.NET engine opens the public server connection to `server.slsknet.org:2271` and connects to peers from the foreground app. It advertises port zero for cellular networks and Wi-Fi behind NAT. A reachable peer can exchange files with the iPhone. The phone closes an idle session when you leave. A download you start can continue through app switching or screen lock while iOS grants execution time.
+
+## Build the private preview
+
+Use the Flutter and Xcode environment described in `mai_an_flutter/README.md` and the .NET 11 SDK. The simulator slice targets Apple Silicon.
+
+```sh
+./soulseek_ios/build.sh
+cd mai_an_flutter
+flutter pub get
+(cd ios && MAIAN_IOS_DIRECT=1 pod install)
+MAIAN_IOS_DIRECT=1 flutter run -d DEVICE_ID
+```
+
+For the optional paired Mac route, also pass the Companion address and certificate using `--dart-define-from-file="$HOME/Library/Application Support/MaiAn-Companion-Lab/phone.json"`. Public direct sessions use the fixed server in the native device build. Only the simulator engine accepts a private fixture endpoint, via a test entry point.
+
+## Try both modes on the iPhone
+
+1. Open **Mai An Preview**. In first-run setup, continue past **Music Sources** to **Soulseek**. Choose **On this iPhone**, **Via Mac Companion**, or **Skip**. The app remembers the choice on this iPhone. Setup and relaunch leave Soulseek offline. **Settings → Authentication → Soulseek connection** has the same choices, including **Turn off Soulseek**.
+2. **On this iPhone** uses the phone’s cellular or Wi-Fi connection. A VPN is optional. In **Soulseek account**, enter your existing credentials or choose an unused username and a unique password. Tap **Save account**. The public account lives in the device-only iOS Keychain, independently of backups, old fixture credentials and Mac pairing. Tap **Open Soulseek session → Start session**. Dismiss the sheet to search in regular **Search**, or tap **Search public Soulseek** in the session sheet for the dedicated screen. Choose a file you have permission to download and confirm **Download**. Tap **Play imported track** once the library has indexed it. If iOS pauses the transfer, return to the session and tap **Resume**. Completed tracks remain in the library.
+3. **Via Mac Companion** requires the paired Mac and its VPN. In setup use **Pair with Mac**, or in **Settings → Authentication** choose the mode, then **Open Soulseek session → Open Mac Companion**. On the Mac, open **Soulseek Pairing Code** in Spotlight and enter the current four digits on the iPhone, tap **Pair iPhone → Start Mac session**, search **Companion tone** and tap the result. Progress should advance, then **Play imported track** plays the indexed WAV. Back returns to Search with the same connection. To use the public Mac service, choose **Public Soulseek → Start public Mac session**, return to regular **Search**, and submit one query. The Soulseek section names the active route and sits alongside your library and selected source. Select an individual file and confirm **Download**. Tap **Play imported track** for indexed audio. Other formats are available through **Share or save file** or **Files → On My iPhone → Mai An Preview → Downloads**. Both routes accept full-size files while the app is in the foreground and sufficient storage is available. **Go offline** and switching routes end the session. Backgrounding ends the Mac route.
+
+The **Download from Soulseek?** dialog starts with **Don’t ask again** unchecked. Check it and tap **Download** to skip future confirmations on this iPhone. **Cancel** or dismissing the dialog discards the choice. To restore the prompt, turn on **Settings → Authentication → Soulseek connection → Ask before downloading**. This applies to regular Search and the dedicated search screen on either route. Each download still starts with a tap.
+
+Changing modes ends the previous session. Choosing either mode leaves the new one idle. A lost Mac connection leaves the Mac choice selected. For a direct upload, put a recording you can share in **Files → Mai An Preview → Soulseek Share** before starting the session. The private Mac fixture remains available through its separate Companion option.
+
+## Background downloads on this iPhone
+
+On iOS 26 and later, a download tap submits a finite continued-processing task for that file. The system activity shows received bytes when iOS grants the request. iOS controls admission and duration. Earlier releases and denied requests use UIKit’s limited background time. Opening Search, receiving search results and starting an idle session do not request continued execution. [Apple’s long-running task documentation](https://developer.apple.com/documentation/backgroundtasks/performing-long-running-tasks-on-ios-and-ipados)
+
+If the peer disconnects after sending data, the engine makes one attempt to reconnect to that peer within the existing session. The phone saves interrupted requests and partial files in Application Support, scoped to the account. Open a direct session with the same account and tap **Resume** to retry. The engine checks the advertised size and compares the last 64 KiB of the partial against the peer’s response before appending. A peer refusal ends that request. Cancel removes an unfinished request and its partial. System expiration and cancellation from the system activity stop the attempt and require a fresh Resume tap.
+
+### Repeat the slow-transfer test
+
+Use a separate Apple Silicon simulator with a loopback Soulfind on port 34652. Set `PYTHONPATH` to a Nicotine+ source checkout and run `python3 soulseek_ios/tests/slow_peer.py /path/to/test.flac` with an original recording of at least 8 MB. This independent peer reads the requested offset and serves about 80 KiB per second. Add `--drop-once` to interrupt the first transfer after 1 MiB or `--ignore-offset` to test a peer that ignores resumption. Run `dotnet run --project soulseek_ios/tests/JournalTests` for checkpoint and publication checks.
+
+Build the simulator target `tool/iphone_direct_background_smoke.dart` with the recording’s SHA-256 in `DIRECT_FIXTURE_SHA256`. Launch it standalone with the debugger detached. Tap **Switch**, wait for the first bytes, open Settings, and observe the receiving container’s partial-file size for at least 90 seconds. Return, tap **Resume** if paused, then **Verify playback**. Repeat with **Lock** and the simulator’s lock button. Verify the lock using `simctl spawn <UDID> notifyutil -g com.apple.springboard.lockstate` (1 means locked). The test verifies the final file hash, library index and playback position. For hardware, use the signed preview’s regular and dedicated Search on the phone, start a sufficiently slow authorized recording, then switch applications or lock the screen. A growing system byte count or a file published before returning demonstrates background work. Reading a checkpoint after reopening demonstrates recovery.
+
+## Repeat the foreground smoke test
+
+Run Soulfind on port 32642. Start the repository's `soulseek_engine/tools/TestPeer` as a separate user on port 32646. On macOS, if the locally compiled Soulfind exits on SQLite single-thread configuration, run it with `DYLD_LIBRARY_PATH="$(brew --prefix sqlite)/lib"` for this process. Prepare a tagged, playable fixture, then share only its directory.
+
+```sh
+mkdir -p fixture/share
+ffmpeg -f lavfi -i 'sine=frequency=220:duration=8' \
+  -metadata title='Direct fixture tone' -metadata artist='Mai-An Fixture' \
+  'fixture/share/Direct fixture tagged.flac'
+dotnet run --project soulseek_engine/tools/TestPeer -- share \
+  --server PRIVATE_IPV4:32642 --listen 32646 --user direct_tagged \
+  --pass fixture-only --dir fixture/share
+```
+
+On a disposable simulator, run the Flutter target with `-t tool/iphone_direct_smoke.dart`. The harness uses synthetic credentials, its own library database and fresh folders under Documents/DirectSmoke. Use a separate test install. It writes results to Documents/direct-smoke.txt and displays its current step. When it reports that it is waiting for an upload, run this from the test host.
+
+```sh
+dotnet run --project soulseek_engine/tools/TestPeer -- search \
+  --server PRIVATE_IPV4:32642 --listen 32648 --user direct_request \
+  --pass fixture-only --query 'Selected direct_iphone' --download fixture/returned
+```
+
+Compare the returned file's SHA-256 with the fixture. After “Upload complete”, open Settings on the simulator, then return to Mai-An. The harness checks that the session stayed offline, explicitly starts another login and records PASS. The app performs the download, library import, playback and upload. The fixture host provides only Soulfind and the independent peer.
+
+## Local validation
+
+On December 10, 2026, the iPhone 17e simulator completed a foreground session against Soulfind. The Flutter harness received progress and downloaded a 103,276-byte FLAC. The library indexed it and playback advanced to 412 ms of its eight-second duration. The independent peer downloaded the selected copy from the simulator. The original, download and returned upload each had SHA-256 `d93a3938e2d2d5df14e9fc96c44945471315728174e0d0922117b375615b4ad4`.
+
+Opening Settings ended the session. Returning to the app left it offline until another explicit start successfully logged in. Both arm64 framework variants built. The physical iPhone 16 Pro Max was unavailable to CoreDevice, so hardware transfer and lock behavior remain unverified.
+
+The combined private preview also passed the real LAN simulator test in one app. The direct route logged in, searched and verified the downloaded FLAC checksum. Changing to the Mac choice disconnected direct mode. The test paired the Mac, searched, observed positive transfer progress, verified the imported library track, advanced native playback, explicitly restarted, and left the active Mac controller for an offline direct choice.
+
+The focused Flutter suite passed 106 tests, including fresh onboarding for both choices and Skip, persisted selection after recreating the session, controller loss, and refusal of direct routing on Pixel. All 14 Android route-coverage vectors passed. The Android Gradle project, manifest, native plugin, engine source, trimming and packaging files matched the server/5.0 baseline.
+
+## Engine source and notices
+
+Mai-An Direct uses the Soulseek.NET 10.0.2 source pinned in `build.sh`. The patch in `protocol/typed-waiter.patch` replaces its dynamic completion calls with typed delegates for Native AOT. The shared `passive.patch` advertises port zero when the listener is disabled. The patch in `protocol/filename-encoding.patch` preserves the encoding of each advertised remote path when requesting the file. The upstream copyright and license headers are preserved. The full GPLv3 license with section 7 terms and the notices ship alongside the framework. The app displays the modified-version notice in the direct session sheet. See [NOTICE](NOTICE), [LICENSE](LICENSE) and [pinned upstream source](https://github.com/jpdillingham/Soulseek.NET/tree/94fba7d4056796af067e6d7b2a8628099723cd26).

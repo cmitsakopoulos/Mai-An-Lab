@@ -2740,6 +2740,7 @@ class CompanionSyncManager extends ChangeNotifier {
       'sync',
       'Sending to $mac',
       onCancel: cancelSend,
+      asksPermission: true,
     );
     var sent = 0, dup = 0, failed = 0, netFailures = 0;
     var error = '';

@@ -20,6 +20,7 @@ import 'core/haptics.dart';
 import 'core/notification_health.dart';
 import 'core/notification_router.dart';
 import 'core/notify.dart';
+import 'core/progress_notify.dart';
 import 'data/library_repository.dart';
 import 'data/play_ledger.dart';
 import 'downloads/app_download_host.dart';
@@ -49,6 +50,11 @@ import 'player/player_controller.dart';
 import 'player/queue_store.dart';
 import 'scan/library_folder.dart';
 import 'soulseek/soulseek_legal.dart';
+import 'soulseek/iphone_direct_wire.dart';
+import 'soulseek/iphone_soulseek_account.dart';
+import 'soulseek/iphone_file_destination.dart';
+import 'soulseek/iphone_soulseek_preference.dart';
+import 'soulseek/companion_lab_engine.dart';
 import 'sync/p2p_legal.dart';
 import 'soulseek/soulseek_native_engine.dart';
 import 'soulseek/soulseek_platform.dart';
@@ -127,7 +133,9 @@ void Function(String text, {IconData? icon, Color? color}) _snackAs(
 ) =>
     (text, {icon, color}) => notifyText(title, text, problem: color != null);
 
-Future<void> main() async {
+Future<void> main() => startApp();
+
+Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   WidgetsFlutterBinding.ensureInitialized();
   SoulseekLegal.register();
   P2pLegal.register();
@@ -145,10 +153,19 @@ Future<void> main() async {
   // main.py `_heavy_init`: a state bundle left in Downloads replaces the
   // state before the library opens. Here before config.toml is read too,
   // so the restored settings apply from the first frame.
+  // On iPhone the bundle goes in Files → On My iPhone → Mai An.
   final imported =
       writable &&
-      Platform.isAndroid &&
-      await StateBundles.bootImport(dataDir: dataDir, dbPath: dbPath);
+      (Platform.isAndroid || Platform.isIOS) &&
+      await StateBundles.bootImport(
+        dataDir: dataDir,
+        dbPath: dbPath,
+        dirs: bootImportDirs(
+          documentsDir: Platform.isIOS
+              ? (await getApplicationDocumentsDirectory()).path
+              : null,
+        ),
+      );
   // main.py loads config.toml first, creating it from the template when
   // missing (ensure_config_exists).
   final settings = await ConfigController.load(ConfigStore(dataDir));
@@ -182,7 +199,7 @@ Future<void> main() async {
   final searchHistory = SearchHistoryStore(dataDir);
   final cachePruner = CachePruner(
     dataDir,
-    nativeArtworkCacheDir: Platform.isAndroid
+    nativeArtworkCacheDir: Platform.isAndroid || Platform.isIOS
         ? () async => '${(await getTemporaryDirectory()).path}/np_art'
         : null,
   );
@@ -243,19 +260,61 @@ Future<void> main() async {
   // searches it or taps Go online. The engine is the separate engine APK,
   // reached over its binder service (SoulseekEngineLink.kt).
   // What Soulseek shares (M3): the share folder, read before each login.
+  final iphoneDocuments = Platform.isIOS
+      ? await getApplicationDocumentsDirectory()
+      : null;
+  final iphoneShare = iphoneDocuments == null
+      ? null
+      : '${iphoneDocuments.path}/Soulseek Share';
   final soulseekShares = ShareLibrary(
-    folder: () => soulseekShareFolder(settings.config.sources.soulseek),
+    folder: () =>
+        iphoneShare ?? soulseekShareFolder(settings.config.sources.soulseek),
   );
+  late final SettingsDeps settingsDeps;
+  final directAvailable = Platform.isIOS && IPhoneDirectWire.available;
+  final iphonePreference =
+      Platform.isIOS && (directAvailable || companionLabConfigured)
+      ? IPhoneSoulseekPreference(dataDir)
+      : null;
   final soulseek = SoulseekSession(
     platform: NativeSoulseekPlatform(),
     config: () => settings.config.sources.soulseek,
+    initialIPhoneMode: await iphonePreference?.read(),
+    saveIPhoneMode: iphonePreference?.save,
+    initialAskBeforeDownloading: iphonePreference?.askBeforeDownloading ?? true,
+    saveAskBeforeDownloading: iphonePreference?.saveAskBeforeDownloading,
+    iphoneCompanion: Platform.isIOS && companionLabConfigured
+        ? companionSelectorRoute(_navigator, () => settingsDeps)
+        : null,
+    iphoneAccount: directAvailable
+        ? IPhoneSoulseekAccount(simulatorFixture: simulatorFixture != null)
+        : null,
+    openDirectSearch: directAvailable
+        ? () => showDirectSoulseekSearch(_navigator.currentState!, settingsDeps)
+        : null,
+    iphoneDirectEngine: directAvailable
+        ? () => NativeSoulseekEngine(
+            wire: simulatorFixture == null
+                ? IPhoneDirectWire(music: () => resolveLibraryFolder(dataDir))
+                : IPhoneDirectWire.simulatorFixture(
+                    music: () => resolveLibraryFolder(dataDir),
+                    fixture: simulatorFixture,
+                  ),
+          )
+        : null,
     engineFor: (_) => Platform.isAndroid ? NativeSoulseekEngine() : null,
     // M4's messages and wishlist: on the phone only, not in state exports.
     store: SoulseekStore('$dataDir${Platform.pathSeparator}soulseek_chat.json'),
     setup: (cfg) async {
-      final root = soulseekShareFolder(cfg);
+      final root = soulseekShares.folder();
+      if (Platform.isIOS) await Directory(root).create(recursive: true);
       return EngineSetup(
-        shareParts: shareParts(root, await soulseekShares.current()),
+        shareParts: shareParts(
+          root,
+          Platform.isIOS
+              ? await soulseekShares.rescan()
+              : await soulseekShares.current(),
+        ),
         uploadSlotsWifi: cfg.uploadSlotsWifi,
         uploadSlotsCellular: cfg.uploadSlotsCellular,
       );
@@ -264,7 +323,17 @@ Future<void> main() async {
   // The engine saves finished downloads to Music/Soulseek (inside the
   // default library folder); one quiet scan picks up a burst of them.
   Timer? soulseekScan;
-  soulseek.onCompleted = (_) {
+  soulseek.onCompleted = (transfer) async {
+    if (soulseek.isIPhone) {
+      if (indexesSoulseekFile(transfer.file)) {
+        final path = transfer.localPath!;
+        if (!await isPlayableDownload(path)) {
+          throw const FormatException('This file has no supported audio.');
+        }
+        await library.importDownloadedFile(path);
+      }
+      return;
+    }
     soulseekScan?.cancel();
     soulseekScan = Timer(
       const Duration(seconds: 3),
@@ -273,12 +342,12 @@ Future<void> main() async {
   };
   settings.addListener(() {
     // Turned off: end the session.
-    if (!settings.config.sources.soulseek.enabled) {
+    if (!soulseek.isIPhone && !settings.config.sources.soulseek.enabled) {
       unawaited(soulseek.goOffline(OfflineReason.user));
     }
   });
   final searchController = SearchTabController(
-    soulseek: Platform.isIOS ? null : soulseek,
+    soulseek: Platform.isIOS && !soulseek.isIPhone ? null : soulseek,
     repository: () => library.repository,
     searcher: searcher,
     config: settings,
@@ -716,6 +785,18 @@ Future<void> main() async {
   // restored bundle writes one) opens the setup wizard over the shell.
   final onboard = writable && await needsOnboarding(dataDir);
   final storage = onboard ? await storagePathsFor(dataDir) : null;
+  settingsDeps = SettingsDeps(
+    iphoneSoulseek: soulseek.isIPhone ? soulseek : null,
+    dataDir: dataDir,
+    config: settings,
+    library: library,
+    player: player,
+    haptics: haptics,
+    sync: sync,
+    bundles: bundles,
+    workbench: workbench,
+    soulseekShares: Platform.isIOS && !directAvailable ? null : soulseekShares,
+  );
   runApp(
     MaiAnApp(
       onboarding: onboard
@@ -724,6 +805,7 @@ Future<void> main() async {
               dataDir: dataDir,
               config: settings,
               storage: storage!,
+              iphoneSoulseek: settingsDeps.iphoneSoulseek,
             )
           : null,
       library: library,
@@ -743,17 +825,7 @@ Future<void> main() async {
       searchController: searchController,
       searchHistory: searchHistory,
       cachePruner: cachePruner,
-      settings: SettingsDeps(
-        dataDir: dataDir,
-        config: settings,
-        library: library,
-        player: player,
-        haptics: haptics,
-        sync: sync,
-        bundles: bundles,
-        workbench: workbench,
-        soulseekShares: Platform.isIOS ? null : soulseekShares,
-      ),
+      settings: settingsDeps,
     ),
   );
   // After the first frame, so a PIN prompt has a navigator to open on.
@@ -884,8 +956,9 @@ Future<void> main() async {
   }
   unawaited(cachePruner.pruneIfDue());
   // main.py `_auto_export_state_snapshot`, fire and forget. On the phone
-  // only: desktop runs are development until phase 8 (§7).
-  if (Platform.isAndroid) unawaited(bundles?.autoExport());
+  // only: desktop runs are development until phase 8 (§7). On iOS the copy
+  // lands in Files → Mai An → Music.
+  if (Platform.isAndroid || Platform.isIOS) unawaited(bundles?.autoExport());
 }
 
 /// Permissions first, as the Flet extension did (`_requestRuntimePermissions`
@@ -1013,8 +1086,18 @@ class _MaiAnAppState extends State<MaiAnApp> {
     // Flet's _on_lifecycle: hide/pause = background, resume = foreground.
     // Flutter stops drawing by itself; the player stops its position ticker
     // and saves where it is.
+    // Not when Stay reachable started the app with no screen.
+    ProgressNotifier.appInForeground =
+        !(widget.syncHost?.inBackground ?? false);
+    // iOS: not at launch, but when a download, transfer or analysis first
+    // shows progress (Android asks in _requestPermissions).
+    if (Platform.isIOS) {
+      ProgressNotifier.askPermission =
+          MaianNative.requestNotificationPermission;
+    }
     _lifecycle = AppLifecycleListener(
       onHide: () {
+        ProgressNotifier.appInForeground = false;
         // D5: no linger. Disconnects now, or once moving files finish.
         widget.searchController?.soulseek?.appHidden();
         widget.player.value?.setForeground(false);
@@ -1027,6 +1110,7 @@ class _MaiAnAppState extends State<MaiAnApp> {
       // Started with no screen (Stay reachable, from the tile), the first
       // screen arrives as resumed alone, with no show before it.
       onResume: () {
+        ProgressNotifier.appInForeground = true;
         if (widget.syncHost case final h? when h.inBackground) {
           widget.player.value?.setForeground(true);
           h.inBackground = false;
@@ -1034,6 +1118,7 @@ class _MaiAnAppState extends State<MaiAnApp> {
         }
       },
       onShow: () {
+        ProgressNotifier.appInForeground = true;
         unawaited(AppNotifications.instance.check());
         unawaited(widget.searchController?.soulseek?.appShown());
         widget.player.value?.setForeground(true);

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../soulseek/soulseek_ui.dart';
 import '../downloads/download_dock.dart' show sourceColor;
 import '../ui/app_switch.dart';
 import '../ui/frost.dart';
@@ -131,6 +132,13 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
     if (!mounted) return;
     setState(() => _open = false);
     if (picked != null) await ctrl.setSource(picked);
+    final session = ctrl.soulseek;
+    if (mounted &&
+        picked == 'soulseek' &&
+        session != null &&
+        session.isIPhone) {
+      await showSoulseekSheet(context, session);
+    }
   }
 
   @override

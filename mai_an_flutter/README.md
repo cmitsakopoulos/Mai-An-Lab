@@ -107,6 +107,9 @@ Android-specific. Simulator checks cover startup, PCM decoding, the EQ and
 Punch render path, and key generation in the bundled Rust framework. Check
 lock-screen playback and wired pairing on a physical iPhone.
 
+For the opt-in iPhone prototype that controls a Mac-hosted Soulseek session,
+see the [private Companion fixture and simulator instructions](../mai_an_mac/tool/soulseek_lab/README.md).
+
 ## Where things are
 
 | Folder | What |

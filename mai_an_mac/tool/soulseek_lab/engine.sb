@@ -1,0 +1,7 @@
+(version 1)
+; Immutable engine policy. Even another local Soulseek server is unreachable.
+(allow default)
+(deny network*)
+(allow network-bind (local ip "*:*"))
+(allow network-inbound (local tcp "localhost:47363"))
+(allow network-outbound (remote tcp "localhost:47367"))

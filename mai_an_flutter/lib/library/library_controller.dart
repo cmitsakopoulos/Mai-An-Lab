@@ -444,6 +444,21 @@ class LibraryController extends ChangeNotifier
     }
   }
 
+  /// Index the exact completed iPhone transfer, including playable files without tags.
+  Future<void> importDownloadedFile(String path) async {
+    final repo = _repo;
+    if (repo == null || !repo.writable) throw StateError('Library unavailable');
+    final rows = await Isolate.run(() {
+      final modified =
+          File(path).lastModifiedSync().microsecondsSinceEpoch / 1e6;
+      return readTagsBatch([(path, modified)], imported: true);
+    });
+    if (rows.isEmpty) throw const FormatException('Unreadable audio');
+    await repo.insertTracksBatch(rows, await repo.artistAliases());
+    await reload();
+    onIndexed?.call();
+  }
+
   /// A scan is running, the user's or a quiet one (library.py
   /// `_is_scanning`).
   bool _scanBusy = false;

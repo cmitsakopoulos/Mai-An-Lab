@@ -75,6 +75,13 @@ class NativeSoulseekEngine implements SoulseekEngine {
   @override
   Stream<EngineEvent> get events => _events.stream;
 
+  /// Attach the shared v2 event decoder before opening a transport.
+  @protected
+  void attachWire() {
+    _sub ??= wire.events.listen(_onEvent);
+    _inSession = true;
+  }
+
   @override
   Future<void> connect({
     required String username,
@@ -83,8 +90,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
     required String networkId,
     EngineSetup setup = const EngineSetup(),
   }) async {
-    _sub ??= wire.events.listen(_onEvent);
-    _inSession = true;
+    attachWire();
     final info = await wire.call('soulseekEngineBind');
     final v = info is Map ? info['apiVersion'] : null;
     if (v != apiVersion) {
@@ -192,6 +198,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
             'id': id,
             'username': username,
             'filename': file.filename,
+            if (file.latin1Filename) 'latin1Filename': true,
             'size': file.size,
           })
           .then<void>(
@@ -259,7 +266,9 @@ class NativeSoulseekEngine implements SoulseekEngine {
         final u = c == null ? null : parseTransfer(e['json']);
         if (u == null) return;
         c!.add(u);
-        if (u.state.isFinished) _finish(_downloads, id);
+        if (u.state.isFinished || u.state == TransferState.paused) {
+          _finish(_downloads, id);
+        }
       case 'ended':
         if (!_inSession) return;
         _inSession = false;
@@ -341,6 +350,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
           if (f is Map && f['filename'] is String && f['size'] is num)
             SoulseekFile(
               filename: f['filename'] as String,
+              latin1Filename: f['latin1Filename'] == true,
               size: (f['size'] as num).toInt(),
               bitRate: _int(f['bitRate']),
               bitDepth: _int(f['bitDepth']),
@@ -355,8 +365,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
     );
   }
 
-  /// One download update, or null when it isn't one. `paused` is
-  /// Mai-An's own state and never comes from the engine.
+  /// One download update, including a recoverable iPhone interruption.
   static TransferUpdate? parseTransfer(Object? json) {
     final m = _object(json);
     if (m == null) return null;
@@ -365,6 +374,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
       'queuedRemotely' => TransferState.queuedRemotely,
       'transferring' => TransferState.transferring,
       'completed' => TransferState.completed,
+      'interrupted' => TransferState.paused,
       'failed' => TransferState.failed,
       'cancelled' => TransferState.cancelled,
       _ => null,

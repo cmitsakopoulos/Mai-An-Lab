@@ -39,6 +39,10 @@ import 'package:mai_an_lab/sources/source_client.dart';
 import 'package:mai_an_lab/sources/source_config.dart';
 import 'package:mai_an_lab/sources/streamrip_search.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
+import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+
+import 'support/fake_soulseek_platform.dart';
+import 'support/simulated_soulseek_engine.dart';
 
 const _setup = [
   "INSERT INTO artists (id, name) VALUES (1, 'Burial'), (2, 'Boards of Canada')",
@@ -624,6 +628,71 @@ void main() {
     });
 
     tearDown(() => dir.deleteSync(recursive: true));
+
+    test(
+      'one submission returns the library, active catalog and connected iPhone peer',
+      () async {
+        final repo = await LibraryRepository.open(dbPath, writable: true);
+        addTearDown(repo.close);
+        final cfg = await ConfigController.load(ConfigStore(dir.path));
+        await cfg.update({
+          'qobuz': {'email_or_userid': 'uid', 'password_or_token': 'tok'},
+        });
+        final queries = <String>{};
+        final catalog = _FakeSourceClient(
+          source: 'qobuz',
+          searchHandler: (type, query) async {
+            queries.add(query);
+            return type == 'track'
+                ? [
+                    {
+                      'tracks': {
+                        'items': [_qobuzTrack('q1', 'Archangel', 'Burial')],
+                      },
+                    },
+                  ]
+                : [];
+          },
+        );
+        final remote = StreamripSearcher(
+          readConfig: () async => cfg.config.sources,
+          clientFactory: (_, _) => catalog,
+        );
+        addTearDown(remote.closeAll);
+        final session = SoulseekSession(
+          platform: FakePlatform(),
+          config: () => cfg.config.sources.soulseek,
+          engineFor: (_) => null,
+          initialIPhoneMode: IPhoneSoulseekMode.companion,
+          iphoneCompanion: IPhoneCompanionRoute(
+            open: () async {},
+            close: () async {},
+          ),
+        );
+        addTearDown(session.dispose);
+        await session.startCompanion(
+          SimulatedSoulseekEngine(speed: .01),
+          publicNetwork: true,
+        );
+        final ctrl = SearchTabController(
+          repository: () => repo,
+          config: cfg,
+          searcher: remote,
+          soulseek: session,
+        );
+        addTearDown(ctrl.dispose);
+        await ctrl.editQuery('Bur');
+        expect(ctrl.localMatches.tracks, isNotEmpty);
+        expect(queries, isEmpty);
+        await ctrl.search('Burial');
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        expect(queries, {'Burial'});
+        expect(ctrl.tracks.single['source'], 'qobuz');
+        expect(ctrl.localMatches.tracks, isNotEmpty);
+        expect(ctrl.iphoneMatches, isNotEmpty);
+        expect(ctrl.iphoneMatches.first['source'], 'soulseek');
+      },
+    );
 
     testWidgets(
       'full Search UI: creds banner, unified hero/shelves, source cache, pagination, expansion, multi-select, preview & cancel',

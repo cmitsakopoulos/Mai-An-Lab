@@ -401,6 +401,7 @@ class DownloadQueue implements Listenable, TransferQueue {
     final notifier = _notifier = ProgressNotifier(
       'download',
       'Downloads',
+      asksPermission: true,
       bridge: _bridge,
     )..setCancelHandler(clear);
     _batchCounts.updateAll((_, _) => 0);

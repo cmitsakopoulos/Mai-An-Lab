@@ -236,4 +236,50 @@ void main() {
     r.route('sync');
     expect(got, hasLength(3));
   });
+
+  group('iOS notification permission (asked by a job the person started)', () {
+    late List<String> asks;
+    setUp(() {
+      asks = [];
+      ProgressNotifier.resetPermissionAsk();
+      ProgressNotifier.askPermission = () async {
+        asks.add('ask');
+        return 'granted';
+      };
+    });
+    tearDown(() {
+      ProgressNotifier.askPermission = null;
+      ProgressNotifier.appInForeground = false;
+      ProgressNotifier.resetPermissionAsk();
+    });
+
+    ProgressNotifier job(String name) =>
+        ProgressNotifier(name, name, asksPermission: true, bridge: b);
+
+    test('the first one on screen asks once', () {
+      ProgressNotifier.appInForeground = true;
+      // The metadata catch-up after launch never asks.
+      ProgressNotifier('metadata', 'Fetching', bridge: b).update(1, 3, 'a');
+      expect(asks, isEmpty);
+      final n = job('download')..update(1, 3, 'one');
+      n.finish('Downloaded 3 tracks', ('Retry', 'downloads:retry'));
+      job('sync').update(1, 2, 'x');
+      expect(asks, ['ask']);
+    });
+
+    test('never from the background or from a summary alone', () {
+      ProgressNotifier.appInForeground = false;
+      job('sync').update(1, 2, 'x');
+      ProgressNotifier.appInForeground = true;
+      job('download').finish('done');
+      expect(asks, isEmpty);
+    });
+
+    test('nothing to ask without a hook (Android asks at start)', () {
+      ProgressNotifier.askPermission = null;
+      ProgressNotifier.appInForeground = true;
+      job('download').update(1, 3, 'one');
+      expect(b.calls, hasLength(1));
+    });
+  });
 }

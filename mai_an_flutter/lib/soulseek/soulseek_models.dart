@@ -9,6 +9,7 @@ class SoulseekFile {
   const SoulseekFile({
     required this.filename,
     required this.size,
+    this.latin1Filename = false,
     this.bitRate,
     this.bitDepth,
     this.sampleRate,
@@ -19,6 +20,9 @@ class SoulseekFile {
   /// The peer's full virtual path, backslash-separated as on the wire
   /// (`@@music\Artist\Album\01 - Title.flac`).
   final String filename;
+
+  /// The peer advertised this path using ISO-8859-1.
+  final bool latin1Filename;
   final int size;
   final int? bitRate;
   final int? bitDepth;

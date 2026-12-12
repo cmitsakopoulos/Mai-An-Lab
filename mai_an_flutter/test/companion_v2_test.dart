@@ -86,6 +86,36 @@ void main() {
       expect(l['analysed'], 1);
     });
 
+    test('health from an iPhone: what DeviceHealth.swift reads, in the '
+        "Android shape, with no keys iOS can't fill", () async {
+      final iphone = RepoCompanionLibrary(
+        repository: () => repo,
+        device: () async => {
+          'battery_level': 81,
+          'charging': true,
+          'storage_free': 2000,
+          'storage_total': 8000,
+          'mem_total': 8000000000,
+          'mem_free': 3000000000,
+          'power_save': false,
+          'thermal': 1,
+          'model': 'iPhone 16 Pro Max',
+          'manufacturer': 'Apple',
+        },
+      );
+      final h = await iphone.health();
+      expect(h['battery'], {'level': 81, 'charging': true});
+      expect(h['storage'], {'free': 2000, 'total': 8000});
+      expect(h['device'], {
+        'model': 'iPhone 16 Pro Max',
+        'manufacturer': 'Apple',
+        'mem_total': 8000000000,
+        'mem_free': 3000000000,
+        'power_save': false,
+        'thermal': 1,
+      });
+    });
+
     test('smart playlists and refreshes, by uid', () async {
       final uids = await repo.read(playlistUidsJob);
       final road = (await repo.allPlaylists(

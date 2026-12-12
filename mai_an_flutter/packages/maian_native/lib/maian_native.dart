@@ -11,8 +11,8 @@ typedef NotificationAction = ({String job, String action});
 /// Dart side of FletAudioServicePlugin.kt. Same channel name and method names
 /// as the Flet extension, because it is the same Kotlin.
 ///
-/// iOS implements PCM decoding and playback effects. Android services return
-/// null or do nothing on other platforms, so desktop
+/// iOS implements PCM decoding, playback effects and embedded artwork.
+/// Android services return null or do nothing on other platforms, so desktop
 /// tests and `flutter run -d macos` don't need a fake.
 abstract final class MaianNative {
   static const _channel = MethodChannel('com.flet.flet_audio_service/decode');
@@ -20,6 +20,7 @@ abstract final class MaianNative {
   /// The real OS, not `defaultTargetPlatform`, which widget tests report
   /// as Android: there the channel has no messenger.
   static bool get _android => !kIsWeb && Platform.isAndroid;
+  static bool get _ios => !kIsWeb && Platform.isIOS;
 
   static final _actions = StreamController<NotificationAction>.broadcast();
   static bool _listening = false;
@@ -32,6 +33,32 @@ abstract final class MaianNative {
   }
 
   static final _network = StreamController<Map<String, Object?>>.broadcast();
+
+  static StreamController<Map<String, Object?>>? _bonjour;
+
+  /// iOS: Mac Companions found by Bonjour (BonjourBrowser.swift), as long
+  /// as the stream is listened to. Each event is the beacon's fields plus
+  /// `event` (`found` or `lost`) and `bonjour` (the service name). Empty
+  /// elsewhere: Android hears the UDP beacon.
+  static Stream<Map<String, Object?>> bonjourServices() {
+    if (!_ios) return const Stream.empty();
+    late final StreamController<Map<String, Object?>> c;
+    c = StreamController<Map<String, Object?>>(
+      onListen: () {
+        _bonjour?.close();
+        _bonjour = c;
+        _listen();
+        _invokeMobile<void>('bonjourStart');
+      },
+      onCancel: () {
+        if (identical(_bonjour, c)) {
+          _bonjour = null;
+          _invokeMobile<void>('bonjourStop');
+        }
+      },
+    );
+    return c.stream;
+  }
 
   /// The app's default network as Android sees it, pushed on every change
   /// once [soulseekWatchNetwork] is on (see [soulseekNetworkStatus]).
@@ -52,8 +79,10 @@ abstract final class MaianNative {
   }
 
   static void _listen() {
-    if (_listening || !_android) return;
+    if (_listening || !(_android || _ios)) return;
     _listening = true;
+    // MaianNotifications.swift holds taps until Dart says it listens.
+    if (_ios) _channel.invokeMethod<void>('notificationListen').ignore();
     _channel.setMethodCallHandler((call) async {
       final a = (call.arguments as Map?) ?? const {};
       switch (call.method) {
@@ -62,6 +91,10 @@ abstract final class MaianNative {
             job: a['job']?.toString() ?? '',
             action: a['action']?.toString() ?? '',
           ));
+        case 'bonjourFound':
+          _bonjour?.add({...a.cast<String, Object?>(), 'event': 'found'});
+        case 'bonjourLost':
+          _bonjour?.add({...a.cast<String, Object?>(), 'event': 'lost'});
         case 'soulseekNetwork':
           _network.add(a.cast<String, Object?>());
         case 'soulseekEngineEvent':
@@ -139,9 +172,11 @@ abstract final class MaianNative {
   /// Health page: `{battery_level, charging, plugged, battery_temp,
   /// battery_health, battery_cycles?, storage_free, storage_total,
   /// mem_total, mem_free, power_save, thermal?, model, manufacturer,
-  /// android, sdk}`. Null off Android.
+  /// android, sdk}`. iOS (DeviceHealth.swift) leaves out what it can't
+  /// read: battery temperature, health, cycles, the charger and the OS
+  /// keys. Null off Android and iOS.
   static Future<Map<String, Object?>?> deviceHealth() async {
-    final r = await _invoke<Map<Object?, Object?>>('deviceHealth');
+    final r = await _invokeMobile<Map<Object?, Object?>>('deviceHealth');
     return r?.cast<String, Object?>();
   }
 
@@ -163,7 +198,42 @@ abstract final class MaianNative {
 
   /// A notification tap that launched the app before Dart was listening.
   static Future<String?> takePendingNavigate() =>
-      _invoke('takePendingNavigate');
+      _invokeMobile('takePendingNavigate');
+
+  /// iOS: whether this app may post notifications (`granted`, `denied`,
+  /// `notDetermined`, `provisional`). Null elsewhere.
+  static Future<String?> notificationPermission() =>
+      _ios ? _invokeMobile('notificationPermission') : Future.value();
+
+  /// iOS: asks once (iOS shows the prompt only while `notDetermined`) and
+  /// returns [notificationPermission]. Null elsewhere.
+  static Future<String?> requestNotificationPermission() =>
+      _ios ? _invokeMobile('requestNotificationPermission') : Future.value();
+
+  /// iOS: `{notifications, microphone, camera, localNetwork}`, each
+  /// `granted`, `denied`, `restricted`, `provisional` or `notDetermined`.
+  /// Reading the local network status asks for it the first time
+  /// (PermissionStatus.swift). Null elsewhere.
+  static Future<Map<String, String>?> permissionStatuses() async {
+    if (!_ios) return null;
+    final r = await _invokeMobile<Map<Object?, Object?>>('permissionStatuses');
+    return r?.map((k, v) => MapEntry('$k', '$v'));
+  }
+
+  /// iOS: asks for one of [permissionStatuses]' permissions and returns its
+  /// status. Null elsewhere.
+  static Future<String?> requestPermission(String name) =>
+      _ios ? _invokeMobile('requestPermission', name) : Future.value();
+
+  /// iOS: the share sheet for the file at [path] (FileShare.swift). True
+  /// when something was shared. False elsewhere.
+  static Future<bool> shareFile(String path) async =>
+      _ios && await _invokeMobile<bool>('shareFile', path) == true;
+
+  /// iOS: the app's name as Files shows its folder ("Mai An"). Null
+  /// elsewhere.
+  static Future<String?> appName() =>
+      _ios ? _invokeMobile('appName') : Future.value();
 
   /// Embedded art (sidecar as fallback), downscaled to a JPEG in the app
   /// cache, cached per [key]. Null when the file has none.
@@ -171,8 +241,11 @@ abstract final class MaianNative {
     required String path,
     String? sidecar,
     required String key,
-  }) =>
-      _invoke('resolveArtwork', {'path': path, 'sidecar': sidecar, 'key': key});
+  }) => _invokeMobile('resolveArtwork', {
+    'path': path,
+    'sidecar': sidecar,
+    'key': key,
+  });
 
   /// Drops audio_service's foreground state and wakelock, which its own
   /// stop() can't do (see releasePlaybackService in the Kotlin).
@@ -182,7 +255,8 @@ abstract final class MaianNative {
   /// One progress notification per [job]. While any job is running the
   /// Kotlin holds LibraryTaskService in the foreground (the job survives the
   /// screen going off) and shows the progress there; [done] ends the job and
-  /// leaves a summary, or removes it when [content] is empty.
+  /// leaves a summary, or removes it when [content] is empty. iOS has no
+  /// ongoing cards: MaianNotifications.swift posts only the summary.
   static Future<void> showProgressNotification({
     required String job,
     required String title,
@@ -193,17 +267,19 @@ abstract final class MaianNative {
     required bool cancellable,
     String? actionLabel,
     String? actionTarget,
-  }) => _invoke<Object?>('showProgressNotification', {
-    'job': job,
-    'title': title,
-    'content': content,
-    'progress': progress,
-    'total': total,
-    'done': done,
-    'cancellable': cancellable,
-    'actionLabel': actionLabel,
-    'actionTarget': actionTarget,
-  });
+  }) => _ios && !done
+      ? Future.value()
+      : _invokeMobile<Object?>('showProgressNotification', {
+          'job': job,
+          'title': title,
+          'content': content,
+          'progress': progress,
+          'total': total,
+          'done': done,
+          'cancellable': cancellable,
+          'actionLabel': actionLabel,
+          'actionTarget': actionTarget,
+        });
 
   static Future<void> showAlert({
     required String key,
@@ -216,7 +292,7 @@ abstract final class MaianNative {
     bool urgent = false,
     String channel = '',
     int timeoutMs = 0,
-  }) => _invoke<Object?>('showAlertNotification', {
+  }) => _invokeMobile<Object?>('showAlertNotification', {
     'key': key,
     'icon': icon,
     'title': title,
@@ -230,7 +306,7 @@ abstract final class MaianNative {
   });
 
   static Future<void> cancelAlert(String key) =>
-      _invoke<Object?>('cancelAlertNotification', {'key': key});
+      _invokeMobile<Object?>('cancelAlertNotification', {'key': key});
 
   /// Mobile decode of [path] to raw int16 LE mono PCM (22050 Hz, up to
   /// 120 s from the middle) in the app cache: (output file, sample rate).
@@ -304,6 +380,19 @@ abstract final class MaianNative {
       limiterDb: (r['limiter'] as num?)?.toDouble() ?? 0,
       active: r['active'] == true,
     );
+  }
+
+  /// [_invoke], and on iOS too, for the calls MaianPcmPlugin.swift answers
+  /// the way the Kotlin does (resolveArtwork: ArtworkResolver.swift;
+  /// deviceHealth: DeviceHealth.swift).
+  static Future<T?> _invokeMobile<T>(String method, [Object? args]) async {
+    if (kIsWeb || !Platform.isIOS) return _invoke<T>(method, args);
+    try {
+      return await _channel.invokeMethod<T>(method, args);
+    } catch (e) {
+      debugPrint('MaianNative.$method failed: $e');
+      return null;
+    }
   }
 
   static Future<T?> _invoke<T>(String method, [Object? args]) async {

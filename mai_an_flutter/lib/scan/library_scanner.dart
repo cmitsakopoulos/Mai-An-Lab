@@ -88,15 +88,23 @@ bool _truthy(Object? v) => v != null && v != '' && v != 0;
 
 /// `_read_tags_batch`: the files tinytag can read and that have a title or
 /// an artist; the rest are skipped.
-List<ScannedTrack> readTagsBatch(List<(String, double)> batch) {
+List<ScannedTrack> readTagsBatch(
+  List<(String, double)> batch, {
+  bool imported = false,
+}) {
   final out = <ScannedTrack>[];
   for (final (path, mtime) in batch) {
     try {
       final tag = TinyTag.get(path);
-      if (!_truthy(tag.title) && !_truthy(tag.artist)) continue;
+      final untagged = !_truthy(tag.title) && !_truthy(tag.artist);
+      if (untagged && (!imported || (tag.duration ?? 0) <= 0)) continue;
+      final name = _basename(path);
+      final title = untagged && name.lastIndexOf('.') > 0
+          ? name.substring(0, name.lastIndexOf('.'))
+          : tag.title ?? name;
       out.add(
         ScannedTrack(
-          title: _truthy(tag.title) ? tag.title! : _basename(path),
+          title: _truthy(title) ? title : name,
           artist: [
             tag.albumartist,
             tag.artist,
@@ -110,7 +118,7 @@ List<ScannedTrack> readTagsBatch(List<(String, double)> batch) {
           addedDate: mtime,
           bitrate: _truthy(tag.bitrate) ? tag.bitrate! : 0,
           trackNum: tag.track,
-          songTags: songTagsOf(tag),
+          songTags: {...songTagsOf(tag), if (untagged) 'title': title},
           songUid: songUidOf(tag),
           facts: fileFactsOf(tag, codec: formatOf(path), mtime: mtime),
         ),

@@ -151,6 +151,7 @@ class DspAnalysis extends ChangeNotifier {
           : ProgressNotifier(
               'dsp',
               'Analysing library',
+              asksPermission: true,
               onCancel: () {
                 _cancelled = true;
                 debugPrint('DSP analysis cancelled via system notification');

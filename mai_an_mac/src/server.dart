@@ -2130,7 +2130,7 @@ class CompanionServer {
         case 'POST /api/v1/now/art':
           return await _nowArtUpload(req);
         case 'POST /api/v1/pair':
-          return await _pair(req);
+          return await handlePair(req);
         case 'POST /api/v1/p2p/enroll':
           return await _p2pEnroll(req);
         case 'POST /api/v1/dsp/match':
@@ -2607,7 +2607,7 @@ class CompanionServer {
     await r.close();
   }
 
-  Future<void> _pair(HttpRequest req) async {
+  Future<void> handlePair(HttpRequest req) async {
     final body = await _readJson(req);
     if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
     final attempt = '${body['pin'] ?? ''}'.trim();

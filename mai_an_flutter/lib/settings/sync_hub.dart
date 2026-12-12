@@ -44,8 +44,10 @@ class SyncHubGroup extends StatefulWidget {
     this.library,
     this.freeUp,
     this.releasePath,
+    this.openSoulseekLab,
   });
   final CompanionSyncManager manager;
+  final VoidCallback? openSoulseekLab;
 
   /// The offload card's library; null leaves the card out (tests).
   final OffloadLibrary? library;
@@ -710,6 +712,12 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           ),
         ),
         ?_awayTile(),
+        if (widget.openSoulseekLab != null)
+          SettingsTile(
+            leading: const SettingsIcon(Icons.library_music),
+            title: 'Soulseek via Companion',
+            onTap: widget.openSoulseekLab,
+          ),
         SettingsTile(
           leading: const SettingsIcon(Icons.radar_rounded),
           title: findLabel,
