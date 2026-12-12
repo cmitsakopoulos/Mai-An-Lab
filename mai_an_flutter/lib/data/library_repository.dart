@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
@@ -17,6 +18,7 @@ import 'companion_log.dart';
 import '../sync/companion_client.dart' show FeatureRow;
 import 'feature_store.dart';
 import 'graph_build.dart';
+import 'ios_container_paths.dart';
 import 'grey_songs.dart';
 import 'landing_queries.dart';
 import 'library_schema.dart';
@@ -165,6 +167,7 @@ class LibraryRepository {
   static Future<LibraryRepository> open(
     String path, {
     bool writable = false,
+    String? iosDocuments,
     @visibleForTesting List<(String, List<Object?>)>? fletSeed,
   }) async {
     final db = await DbWorker.open(
@@ -183,7 +186,23 @@ class LibraryRepository {
             d.execute(seedCountsAsListens);
           });
         }
-        await db.run((d) => openLibraryJob(d, path));
+        await db.run((d) {
+          openLibraryJob(d, path);
+          if (iosDocuments != null) {
+            try {
+              relocateIosDocuments(
+                d,
+                File(path).parent.path,
+                iosDocuments,
+                phoneLocation(d),
+              );
+            } on FileSystemException catch (e) {
+              // Locked iPhone or unavailable queue file. Leave the old marker
+              // so a later open can retry, and keep the library accessible.
+              debugPrint('Library: could not relocate iOS Documents: $e');
+            }
+          }
+        });
         // The Mac's change log from before 4.5 is no longer read.
         await db.run(dropCompanionLog);
       } catch (_) {

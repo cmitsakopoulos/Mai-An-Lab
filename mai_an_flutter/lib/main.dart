@@ -153,6 +153,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // The port's own database is migrated and written (the ledger drain); an
   // override (e.g. the Flet app's live database on the Mac) is only read.
   final writable = _dbOverride.isEmpty;
+  final iphoneDocuments = Platform.isIOS
+      ? await getApplicationDocumentsDirectory()
+      : null;
   // main.py `_heavy_init`: a state bundle left in Downloads replaces the
   // state before the library opens. Here before config.toml is read too,
   // so the restored settings apply from the first frame.
@@ -163,11 +166,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       await StateBundles.bootImport(
         dataDir: dataDir,
         dbPath: dbPath,
-        dirs: bootImportDirs(
-          documentsDir: Platform.isIOS
-              ? (await getApplicationDocumentsDirectory()).path
-              : null,
-        ),
+        dirs: bootImportDirs(documentsDir: iphoneDocuments?.path),
       );
   // main.py loads config.toml first, creating it from the template when
   // missing (ensure_config_exists).
@@ -178,7 +177,11 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // Whether the Songs tab lists songs not on this phone, as it was left.
   final scopeFile = File('$dataDir${Platform.pathSeparator}library_scope');
   final library = LibraryController(
-    () => LibraryRepository.open(dbPath, writable: writable),
+    () => LibraryRepository.open(
+      dbPath,
+      writable: writable,
+      iosDocuments: iphoneDocuments?.path,
+    ),
     sort: config.librarySort,
     scope: LibraryScope.parse(
       scopeFile.existsSync() ? scopeFile.readAsStringSync() : null,
@@ -277,9 +280,6 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // searches it or taps Go online. The engine is the separate engine APK,
   // reached over its binder service (SoulseekEngineLink.kt).
   // What Soulseek shares (M3): the share folder, read before each login.
-  final iphoneDocuments = Platform.isIOS
-      ? await getApplicationDocumentsDirectory()
-      : null;
   final iphoneMusic = iphoneDocuments == null
       ? null
       : await soulseekMusicFolder(
@@ -875,6 +875,8 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   } else if (sync.enabled || (reach?.on ?? false)) {
     unawaited(WidgetsBinding.instance.endOfFrame.then((_) => sync.start()));
   }
+  // The database open may have repaired paths in the saved iPhone queue.
+  if (iphoneDocuments != null && library.repository == null) await loaded;
   final p = player.value = await _startPlayer(dataDir, library, ledger);
   if (p.backend case final AudioPlayerHandler h) {
     h.streamSource = (uid, item) => SongAudioSource(streamer, uid, tag: item);
