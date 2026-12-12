@@ -1,4 +1,3 @@
-import '../core/notify.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -8,6 +7,7 @@ import 'package:mai_an_core/catalogue.dart'
     show ActiveStream, DeviceRole, KeepMode;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/notify.dart';
 import '../data/library_repository.dart' show kFeaturesVersion;
 import '../sync/app_update.dart';
 import '../sync/app_update_view.dart';

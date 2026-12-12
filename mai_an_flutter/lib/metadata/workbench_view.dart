@@ -1,10 +1,10 @@
-import '../core/notify.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../assistant/web_research.dart' show ResearchUnavailable;
+import '../core/notify.dart';
 import '../core/py_text.dart';
 import '../core/py_values.dart';
 import '../ui/tokens.dart';

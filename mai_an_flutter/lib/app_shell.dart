@@ -1,4 +1,3 @@
-import 'core/notify.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -10,6 +9,7 @@ import 'assistant/assistant_controller.dart';
 import 'assistant/assistant_screen.dart';
 import 'core/haptics.dart';
 import 'core/notification_router.dart';
+import 'core/notify.dart';
 import 'data/library_repository.dart';
 import 'downloads/download_dock.dart';
 import 'downloads/download_queue.dart';

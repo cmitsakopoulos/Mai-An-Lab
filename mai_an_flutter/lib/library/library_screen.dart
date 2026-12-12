@@ -1,4 +1,3 @@
-import '../core/notify.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +6,7 @@ import 'package:mai_an_core/catalogue.dart' show KeepMode;
 import 'package:flutter/services.dart';
 
 import '../core/haptics.dart';
+import '../core/notify.dart';
 import '../data/browse_queries.dart';
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';

@@ -1,8 +1,8 @@
-import '../core/notify.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/notify.dart';
 import '../data/library_repository.dart';
 import '../downloads/download_queue.dart';
 import '../downloads/quality_selector.dart';

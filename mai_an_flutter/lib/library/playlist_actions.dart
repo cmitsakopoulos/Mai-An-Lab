@@ -1,4 +1,3 @@
-import '../core/notify.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -6,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/haptics.dart';
+import '../core/notify.dart';
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
 import '../sync/sync_manager.dart';

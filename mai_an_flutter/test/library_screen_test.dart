@@ -228,8 +228,8 @@ void main() {
     await settle(); // the write, the listing, then the page reload
     expect(find.text('First'), findsNothing);
     expect(find.textContaining('1 song  ·'), findsOneWidget);
-    expect(find.text('Undo'), findsOneWidget);
-    await tester.tap(find.text('Undo'));
+    expect(notices.hasButton('Undo'), isTrue);
+    notices.press('Undo');
     await settle();
     await settle();
     expect(find.text('First'), findsOneWidget);

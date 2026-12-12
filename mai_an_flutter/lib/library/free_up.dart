@@ -1,6 +1,6 @@
-import '../core/notify.dart';
 import 'package:flutter/material.dart';
 
+import '../core/notify.dart';
 import '../ui/tokens.dart';
 import 'grey_actions.dart' show sizeLabel;
 

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/notify.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'soulseek_chat_ui.dart';
@@ -345,20 +346,19 @@ class _SoulseekSheet extends StatelessWidget {
     try {
       await s.goOnline();
     } on SoulseekBlockedException catch (e) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          action: switch (e.block) {
-            SoulseekBlock.notifications => SnackBarAction(
-              label: 'Settings',
-              onPressed: () => unawaited(s.platform.openNotificationSettings()),
-            ),
-            SoulseekBlock.engineMissing when s.installEngine != null =>
-              SnackBarAction(label: 'Install', onPressed: s.installEngine!),
-            _ => null,
-          },
-        ),
+      if (e.block == SoulseekBlock.notifications) {
+        // A notification couldn't be seen: straight to the setting instead.
+        unawaited(s.platform.openNotificationSettings());
+        return;
+      }
+      final install = s.installEngine;
+      notify(
+        'Soulseek',
+        e.message,
+        kind: NoticeKind.problem,
+        press: e.block == SoulseekBlock.engineMissing && install != null
+            ? ('Install', install)
+            : null,
       );
     }
   }

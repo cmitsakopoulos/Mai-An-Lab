@@ -1056,7 +1056,7 @@ class _MaiAnAppState extends State<MaiAnApp> {
     // `_on_notification_navigate`); a cold-start tap is drained once.
     _router
       ..register(kOpenApp, Notices.openApp)
-      ..register('undo', Notices.runUndo);
+      ..register('run', Notices.run);
     _notifications = MaianNative.notificationActions.listen((a) {
       if (a.job == 'navigate') _router.route(a.action);
     });

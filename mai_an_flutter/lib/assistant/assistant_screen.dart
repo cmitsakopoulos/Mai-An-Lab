@@ -1,4 +1,3 @@
-import '../core/notify.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -7,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/notify.dart';
 import '../settings/settings_page.dart';
 import '../ui/frost.dart';
 import '../ui/page_header.dart';

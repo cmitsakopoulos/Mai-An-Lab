@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 
 import 'progress_notify.dart';
@@ -20,6 +18,9 @@ enum NoticeKind { confirm, problem, done }
 const confirmFor = Duration(seconds: 4);
 const confirmWithButtonFor = Duration(seconds: 8);
 
+/// How long a button on a problem or a result still works.
+const keepProblemButtonFor = Duration(minutes: 30);
+
 /// Where a tap on a notification with no target of its own goes: the app,
 /// as it was ([Notices.openApp] is registered for it).
 const kOpenApp = 'app';
@@ -30,40 +31,55 @@ class Notices {
   /// Stands in for the real one in tests.
   static NotificationBridge? bridge;
 
-  static final _undo = <String, VoidCallback>{};
+  /// The clock button lifetimes are measured on (tests move it).
+  @visibleForTesting
+  static DateTime Function() now = DateTime.now;
+
+  static final _buttons = <String, (VoidCallback, DateTime)>{};
   static int _seq = 0;
 
-  /// The `undo:<id>` button: runs the action it was posted with, once.
-  static void runUndo(String id) {
-    final f = _undo.remove(id);
+  /// The `run:<id>` button (Undo, Install…): runs the action it was posted
+  /// with, once, while its notification can still be showing.
+  static void run(String id) {
+    _forget();
+    final f = _buttons.remove(id)?.$1;
     if (f == null) return;
     try {
       f();
     } catch (e) {
-      debugPrint('undo $id failed: $e');
+      debugPrint('notification button $id failed: $e');
     }
   }
 
   /// The [kOpenApp] target: opening the app was all it asked.
   static void openApp(String _) {}
 
-  /// Undo actions still waiting (tests).
+  /// Buttons still waiting (tests).
   @visibleForTesting
-  static int get pendingUndos => _undo.length;
+  static int get pendingButtons {
+    _forget();
+    return _buttons.length;
+  }
 
   static String _keep(VoidCallback f, Duration until) {
+    _forget();
     final id = '${++_seq}';
-    _undo[id] = f;
     // The notification is gone by then; a press after that does nothing.
-    Timer(until + const Duration(seconds: 30), () => _undo.remove(id));
+    _buttons[id] = (f, now().add(until + const Duration(seconds: 30)));
     return id;
+  }
+
+  static void _forget() {
+    final t = now();
+    _buttons.removeWhere((_, b) => b.$2.isBefore(t));
   }
 }
 
 /// Posts a message as an OS notification ([NoticeKind]). [title] says where
 /// it's from ("Library", "Sync"); [body] what happened. [navigateTo] opens
 /// a screen on tap (a [NotificationRouter] target); [action] adds a button
-/// that does the same; [undo] adds an Undo button that runs it.
+/// that does the same; [press] adds a button that runs a callback, once, and
+/// [undo] is that button labelled Undo.
 void notify(
   String title,
   String body, {
@@ -72,12 +88,18 @@ void notify(
   String navigateTo = kOpenApp,
   NotifyAction? action,
   VoidCallback? undo,
+  (String, VoidCallback)? press,
   String icon = '',
 }) {
+  if (undo != null) press = ('Undo', undo);
   if (body.trim().isEmpty) return;
-  final button = undo != null || action != null;
+  final button = press != null || action != null;
   final stay = button ? confirmWithButtonFor : confirmFor;
-  if (undo != null) action = ('Undo', 'undo:${Notices._keep(undo, stay)}');
+  if (press != null) {
+    // A problem stays until dismissed; its button works for a while longer.
+    final lasts = kind == NoticeKind.confirm ? stay : keepProblemButtonFor;
+    action = (press.$1, 'run:${Notices._keep(press.$2, lasts)}');
+  }
   final (channel, k, timeout) = switch (kind) {
     NoticeKind.confirm => ('confirm', 'confirm', stay),
     NoticeKind.problem => ('problem', key ?? 'problem:$title', Duration.zero),

@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/notify.dart';
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
 import '../player/ui/mini_player.dart';
 import '../ui/frost.dart';
-import '../ui/toast.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart' show playlistColor;
@@ -172,20 +172,16 @@ class _PlaylistPageState extends State<PlaylistPage> {
       _selected.removeAll(gone);
     });
     actions.haptics?.trigger('light');
-    final say = PlaylistActions.sayer(context);
     unawaited(
       _write(
         () => browse.removeManyFromPlaylist(widget.playlistId, paths),
       ).then((_) {
-        if (!mounted) return;
-        final overlay = Overlay.maybeOf(context, rootOverlay: true);
-        if (overlay == null) return say('Removed.');
-        showToastWithUndo(
-          overlay,
+        notify(
+          'Playlists',
           what ?? 'Removed ${paths.length} songs.',
-          () => _write(
+          undo: () => _write(
             () => browse.restoreToPlaylist(widget.playlistId, paths, before),
-          ).then((_) => _load()),
+          ).then((_) => mounted ? _load() : null),
         );
       }),
     );
@@ -912,12 +908,6 @@ class _PlaylistPageState extends State<PlaylistPage> {
     await _write(() => browse.refreshSmart(p.id, rule));
     await _load();
   }
-}
-
-/// An undo toast (on the root overlay).
-void showToastWithUndo(OverlayState overlay, String text, VoidCallback undo) {
-  if (!overlay.mounted) return;
-  showAppToastOn(overlay, text, actionLabel: 'Undo', onAction: undo);
 }
 
 // ── pieces ──────────────────────────────────────────────────────────────────

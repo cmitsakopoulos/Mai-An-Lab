@@ -1,7 +1,6 @@
 // notify(): every message as an OS notification (PLAN_NOTIFICATIONS.md, N0).
 import 'dart:async';
 
-import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maian_native/maian_native.dart';
 import 'package:mai_an_lab/core/notify.dart';
@@ -103,25 +102,44 @@ void main() {
   });
 
   test('Undo runs once, and not after the notification is gone', () {
-    fakeAsync((t) {
-      var undone = 0;
-      notify('Playlists', 'Removed 2 songs', undo: () => undone++);
-      final target = b.alerts.single['action_target']! as String;
-      expect(b.alerts.single['action_label'], 'Undo');
-      expect(target, startsWith('undo:'));
-      final id = target.substring('undo:'.length);
-      Notices.runUndo(id);
-      Notices.runUndo(id);
-      expect(undone, 1);
+    var t = DateTime(2026, 12, 12);
+    Notices.now = () => t;
+    addTearDown(() => Notices.now = DateTime.now);
+    var undone = 0;
+    notify('Playlists', 'Removed 2 songs', undo: () => undone++);
+    final target = b.alerts.single['action_target']! as String;
+    expect(b.alerts.single['action_label'], 'Undo');
+    expect(target, startsWith('run:'));
+    final id = target.substring('run:'.length);
+    Notices.run(id);
+    Notices.run(id);
+    expect(undone, 1);
 
-      notify('Playlists', 'Removed 1 song', undo: () => undone++);
-      final late = (b.alerts.last['action_target']! as String).substring(5);
-      expect(Notices.pendingUndos, 1);
-      t.elapse(confirmWithButtonFor + const Duration(seconds: 31));
-      expect(Notices.pendingUndos, 0);
-      Notices.runUndo(late);
-      expect(undone, 1);
-    });
+    notify('Playlists', 'Removed 1 song', undo: () => undone++);
+    final gone = (b.alerts.last['action_target']! as String).substring(4);
+    expect(Notices.pendingButtons, 1);
+    t = t.add(confirmWithButtonFor + const Duration(seconds: 31));
+    expect(Notices.pendingButtons, 0);
+    Notices.run(gone);
+    expect(undone, 1);
+  });
+
+  test("a problem's button works for longer", () {
+    var t = DateTime(2026, 12, 12);
+    Notices.now = () => t;
+    addTearDown(() => Notices.now = DateTime.now);
+    var installs = 0;
+    notify(
+      'Soulseek',
+      'The engine is missing',
+      kind: NoticeKind.problem,
+      press: ('Install', () => installs++),
+    );
+    expect(b.alerts.single['action_label'], 'Install');
+    expect(b.alerts.single['timeout'], 0);
+    t = t.add(const Duration(minutes: 20));
+    Notices.run((b.alerts.single['action_target']! as String).substring(4));
+    expect(installs, 1);
   });
 
   test('until messages say their kind, failures read as problems', () {

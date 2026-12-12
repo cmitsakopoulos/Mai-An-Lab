@@ -6,8 +6,11 @@ import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class NoticeLog implements NotificationBridge {
-  /// (title, body, key) of every notification posted.
-  final posted = <({String title, String body, String key})>[];
+  /// Every notification posted, with its button.
+  final posted =
+      <
+        ({String title, String body, String key, String? button, String? run})
+      >[];
 
   /// Starts recording for the current test.
   static NoticeLog start() {
@@ -28,6 +31,19 @@ class NoticeLog implements NotificationBridge {
   /// The kind [text] was posted as, read from its key.
   bool problem(String text) =>
       posted.any((n) => n.body == text && n.key.startsWith('problem'));
+
+  /// Presses the button labelled [label] on the latest notification that
+  /// has one, as the router would.
+  void press(String label) {
+    final n = posted.lastWhere((n) => n.button == label);
+    final t = n.run!;
+    expect(t, startsWith('run:'), reason: 'a callback button');
+    Notices.run(t.substring('run:'.length));
+  }
+
+  /// Whether the latest notification carries a button labelled [label].
+  bool hasButton(String label) =>
+      posted.isNotEmpty && posted.last.button == label;
 
   @override
   Stream<NotificationAction> get actions => const Stream.empty();
@@ -57,7 +73,13 @@ class NoticeLog implements NotificationBridge {
     String icon = '',
     String channel = '',
     int timeoutMs = 0,
-  }) async => posted.add((title: title, body: content, key: key));
+  }) async => posted.add((
+    title: title,
+    body: content,
+    key: key,
+    button: actionLabel,
+    run: actionTarget,
+  ));
 
   @override
   Future<void> cancelAlert(String key) async {}

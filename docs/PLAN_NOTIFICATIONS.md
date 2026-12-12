@@ -85,7 +85,10 @@ Rules that apply to every notification:
   title and the right kind (red/`WbTone.error`/`DspNoticeKind.error` →
   Problems; success → Confirmations or the job summary). After this step no
   toast is shown anywhere, and the call sites are unchanged.
-- **N2 – Undo and other actions.** A one-off callback registry: `notify`
+- **N2 – Undo and other actions.** *(Built: `notify(press: (label, fn))`,
+  target `run:<id>`; a confirmation's button lapses with it, a problem's
+  after 30 min. Soulseek's Install is a button; when notifications are
+  blocked, going online opens the notification setting instead.)* A one-off callback registry: `notify`
   stores the `undo` closure under an id, the button's target is
   `undo:<id>`, and `NotificationRouter` runs it (the closure expires with the
   timeout). Covers playlist Undo (`playlist_page.dart:920`) and Retry.
