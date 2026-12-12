@@ -50,6 +50,8 @@ class _Bridge implements NotificationBridge {
     String? actionTarget,
     bool urgent = false,
     String icon = '',
+    String channel = '',
+    int timeoutMs = 0,
   }) async => calls.add({
     'alert': true,
     'key': key,
@@ -60,6 +62,8 @@ class _Bridge implements NotificationBridge {
     'action_target': actionTarget,
     'urgent': urgent,
     'icon': icon,
+    if (channel.isNotEmpty) 'channel': channel,
+    if (timeoutMs > 0) 'timeout': timeoutMs,
   });
 
   @override

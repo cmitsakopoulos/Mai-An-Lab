@@ -47,6 +47,8 @@ class _Bridge implements NotificationBridge {
     String? actionTarget,
     bool urgent = false,
     String icon = '',
+    String channel = '',
+    int timeoutMs = 0,
   }) async {}
 
   @override

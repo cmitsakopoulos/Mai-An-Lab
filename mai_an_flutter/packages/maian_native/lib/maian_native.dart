@@ -202,6 +202,8 @@ abstract final class MaianNative {
     String? actionLabel,
     String? actionTarget,
     bool urgent = false,
+    String channel = '',
+    int timeoutMs = 0,
   }) => _invoke<Object?>('showAlertNotification', {
     'key': key,
     'icon': icon,
@@ -211,6 +213,8 @@ abstract final class MaianNative {
     'actionLabel': actionLabel,
     'actionTarget': actionTarget,
     'urgent': urgent,
+    'channel': channel,
+    'timeoutMs': timeoutMs,
   });
 
   static Future<void> cancelAlert(String key) =>

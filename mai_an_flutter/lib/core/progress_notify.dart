@@ -29,6 +29,8 @@ abstract class NotificationBridge {
     String? actionTarget,
     bool urgent = false,
     String icon = '',
+    String channel = '',
+    int timeoutMs = 0,
   });
 
   Future<void> cancelAlert(String key);
@@ -75,6 +77,8 @@ class _NativeBridge implements NotificationBridge {
     String? actionTarget,
     bool urgent = false,
     String icon = '',
+    String channel = '',
+    int timeoutMs = 0,
   }) => MaianNative.showAlert(
     key: key,
     icon: icon,
@@ -84,6 +88,8 @@ class _NativeBridge implements NotificationBridge {
     actionLabel: actionLabel ?? '',
     actionTarget: actionTarget ?? '',
     urgent: urgent,
+    channel: channel,
+    timeoutMs: timeoutMs,
   );
 
   @override

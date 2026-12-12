@@ -38,6 +38,8 @@ class _Alerts implements NotificationBridge {
     String? actionTarget,
     bool urgent = false,
     String icon = '',
+    String channel = '',
+    int timeoutMs = 0,
   }) async => shown.add((key, content));
   @override
   Future<void> cancelAlert(String key) async => cancelled.add(key);

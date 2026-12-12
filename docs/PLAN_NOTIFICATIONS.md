@@ -73,7 +73,7 @@ Rules that apply to every notification:
 
 ### Steps
 
-- **N0 – One way in.** `lib/core/notify.dart`:
+- **N0 – One way in.** *(Built.)* `lib/core/notify.dart`:
   `notify(Notice(kind, key, title, body, {action, undo}))` over
   `NotificationBridge`. The bridge gains a `channel` and a
   `timeoutMs`; native `showAlert` gains both, and the two new channels

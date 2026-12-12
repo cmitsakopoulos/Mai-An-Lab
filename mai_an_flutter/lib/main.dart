@@ -18,6 +18,7 @@ import 'core/cache_pruner.dart';
 import 'core/config_file.dart';
 import 'core/haptics.dart';
 import 'core/notification_router.dart';
+import 'core/notify.dart';
 import 'core/progress_notify.dart';
 import 'data/library_repository.dart';
 import 'data/play_ledger.dart';
@@ -1061,6 +1062,9 @@ class _MaiAnAppState extends State<MaiAnApp> {
     );
     // Notification taps: routed to the screen they name (main.py
     // `_on_notification_navigate`); a cold-start tap is drained once.
+    _router
+      ..register(kOpenApp, Notices.openApp)
+      ..register('undo', Notices.runUndo);
     _notifications = MaianNative.notificationActions.listen((a) {
       if (a.job == 'navigate') _router.route(a.action);
     });

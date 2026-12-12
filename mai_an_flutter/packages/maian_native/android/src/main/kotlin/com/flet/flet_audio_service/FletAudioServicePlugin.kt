@@ -214,6 +214,8 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 actionLabel = call.argument<String>("actionLabel"),
                 actionTarget = call.argument<String>("actionTarget"),
                 urgent = call.argument<Boolean>("urgent") ?: false,
+                channel = call.argument<String>("channel") ?: "",
+                timeoutMs = (call.argument<Number>("timeoutMs") ?: 0).toLong(),
             )
             result.success(null)
         } else if (call.method == "cancelAlertNotification") {
@@ -673,19 +675,22 @@ class FletAudioServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         "transfers" -> 9700
         "scan" -> 9710
         "playback_error" -> 9720
+        "confirm" -> 9730
         else -> 9800 + (key.hashCode() and 0xFF)
     }
 
     private fun showAlertNotification(
         key: String, icon: String, title: String, content: String, navigateTo: String,
         actionLabel: String?, actionTarget: String?, urgent: Boolean,
+        channel: String = "", timeoutMs: Long = 0L,
     ) {
         val context = appContext ?: return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val id = alertIdFor(key)
         try {
             nm.notify(id, ProgressNotifications.buildAlert(
-                context, id, icon, title, content, navigateTo, actionLabel, actionTarget, urgent))
+                context, id, icon, title, content, navigateTo, actionLabel, actionTarget, urgent,
+                channel, timeoutMs))
         } catch (e: SecurityException) {
             // POST_NOTIFICATIONS revoked (Android 13+).
             Log.w(TAG, "notify denied for alert '$key': ${e.message}")

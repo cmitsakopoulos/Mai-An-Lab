@@ -37,6 +37,12 @@ object ProgressNotifications {
     // tracks waiting). Separate channels so either can be muted alone.
     const val CHANNEL_RESULTS = "task_results"
     const val CHANNEL_ALERTS = "alerts"
+    // The app's messages since they left the screen (PLAN_NOTIFICATIONS.md,
+    // N): what a tap did ("Plays next", Undo), and what went wrong. Both pop
+    // up while the app is open (high importance) and make no sound; the
+    // user can turn either down in Android's settings.
+    const val CHANNEL_CONFIRM = "confirmations"
+    const val CHANNEL_PROBLEMS = "problems"
 
     // A done card with an action button stays until dismissed or acted on;
     // a plain summary still clears itself.
@@ -56,9 +62,14 @@ object ProgressNotifications {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         fun create(id: String, name: String, desc: String,
-                   importance: Int = NotificationManager.IMPORTANCE_LOW) {
+                   importance: Int = NotificationManager.IMPORTANCE_LOW,
+                   silent: Boolean = false) {
             val ch = NotificationChannel(id, name, importance).apply {
                 description = desc
+                if (silent) {
+                    setSound(null, null)
+                    enableVibration(false)
+                }
                 if (importance <= NotificationManager.IMPORTANCE_LOW) {
                     setShowBadge(false)
                     setSound(null, null)
@@ -76,6 +87,12 @@ object ProgressNotifications {
         create(CHANNEL_RESULTS, "Task Results", "Failed downloads, new tracks to analyse, tracks that couldn't play")
         create(CHANNEL_ALERTS, "Alerts", "Tracks waiting on your Mac",
             NotificationManager.IMPORTANCE_DEFAULT)
+        create(CHANNEL_CONFIRM, "Confirmations",
+            "What a tap did: plays next, added, saved, with Undo where it can be undone",
+            NotificationManager.IMPORTANCE_HIGH, silent = true)
+        create(CHANNEL_PROBLEMS, "Problems",
+            "Something didn't work: a save, an export, a connection",
+            NotificationManager.IMPORTANCE_HIGH, silent = true)
 
         // Clean up legacy channel
         try {
@@ -305,20 +322,33 @@ object ProgressNotifications {
         actionLabel: String?,
         actionTarget: String?,
         urgent: Boolean,
+        channel: String = "",
+        timeoutMs: Long = 0L,
     ): Notification {
         ensureChannels(context)
         val iconRes = if (icon in setOf("download", "sync", "dsp", "metadata"))
             iconFor(icon) else R.drawable.ic_stat_playback
-        val b = NotificationCompat.Builder(context, if (urgent) CHANNEL_ALERTS else CHANNEL_RESULTS)
+        val ch = when (channel) {
+            "confirm" -> CHANNEL_CONFIRM
+            "problem" -> CHANNEL_PROBLEMS
+            else -> if (urgent) CHANNEL_ALERTS else CHANNEL_RESULTS
+        }
+        val b = NotificationCompat.Builder(context, ch)
             .setSmallIcon(iconRes)
             .setColor(colorFor(icon))
             .setContentTitle(title)
             .setContentText(content)
             .setStyle(NotificationCompat.BigTextStyle().bigText(content))
-            .setOnlyAlertOnce(true)
+            // A confirmation replaces the last one under one id: each must
+            // pop up again, not update the old one quietly.
+            .setOnlyAlertOnce(ch != CHANNEL_CONFIRM && ch != CHANNEL_PROBLEMS)
             .setAutoCancel(true)
-            .setCategory(if (urgent) NotificationCompat.CATEGORY_RECOMMENDATION
-                         else NotificationCompat.CATEGORY_STATUS)
+            .setCategory(when {
+                ch == CHANNEL_PROBLEMS -> NotificationCompat.CATEGORY_ERROR
+                urgent -> NotificationCompat.CATEGORY_RECOMMENDATION
+                else -> NotificationCompat.CATEGORY_STATUS
+            })
+        if (timeoutMs > 0L) b.setTimeoutAfter(timeoutMs)
         if (navigateTo.isNotEmpty()) {
             launchPendingIntent(context, notificationId, navigateTo)?.let { b.setContentIntent(it) }
         }
