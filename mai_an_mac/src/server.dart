@@ -228,10 +228,13 @@ class CompanionServer {
       ..onQueued = (() => live.poke('library'));
     away = PhoneAway(settings);
     live = LiveLink(onChange: _changed, log: _note, onFrame: _liveFrame)
-      ..onUp = ((p, {required bool replaced}) =>
-          linkWatch.liveUp(p.device, p.ip, replaced: replaced))
+      ..onUp = ((p, {required bool replaced}) {
+        linkWatch.liveUp(p.device, p.ip, replaced: replaced);
+        phoneReturned(p.device);
+      })
       ..onDown = (p) {
         linkWatch.liveDown(p.device, p.ip, p.closeCode, p.closeReason);
+        phoneWentAway(p.device);
         away.left(p.device, p.ip, code: p.closeCode, reason: p.closeReason);
         if (nowPlaying?['device'] == p.device) nowPlaying = null;
         if (nowQueue?['device'] == p.device) nowQueue = null;
@@ -678,6 +681,14 @@ class CompanionServer {
     landed: (path, uid) => locations.fileLanded(path, songUid: uid),
     onChange: _changed,
     log: _note,
+    onFailed: (title, error) => post(
+      Notice(
+        'Library',
+        "Couldn't get $title: $error",
+        kind: NoticeKind.problem,
+        route: '#library',
+      ),
+    ),
     // 5.0 D2.8: a song streamed here already is kept from the cache.
     cached: playback.cachedSong,
     fromCache: (uid, dir) => playback.keepCached(uid, dir, locations.placeOf),
@@ -729,6 +740,14 @@ class CompanionServer {
     settings.set,
     log: _note,
     onChange: _changed,
+    onAutoFailed: (e) => post(
+      Notice(
+        'Backup',
+        'The scheduled backup failed: $e',
+        kind: NoticeKind.problem,
+        route: '#settings/mac',
+      ),
+    ),
   );
 
   /// Other apps (4.1, step 3.1): the MCP server and its key.
@@ -1089,6 +1108,42 @@ class CompanionServer {
     _changed();
   }
 
+  /// How long a phone is gone before that's said: a link that drops and
+  /// comes back (Wi-Fi to remote, the screen going off) says nothing.
+  Duration awayAfter = const Duration(minutes: 1);
+  final _awayTimers = <String, Timer>{};
+  final _saidAway = <String>{};
+
+  void phoneWentAway(String device) {
+    _awayTimers.remove(device)?.cancel();
+    _awayTimers[device] = Timer(awayAfter, () {
+      _awayTimers.remove(device);
+      if (live.peers.any((p) => p.device == device)) return;
+      _saidAway.add(device);
+      post(
+        Notice(
+          'Phone',
+          '$device went away',
+          key: 'phone:$device',
+          route: '#devices',
+        ),
+      );
+    });
+  }
+
+  void phoneReturned(String device) {
+    _awayTimers.remove(device)?.cancel();
+    if (!_saidAway.remove(device)) return;
+    post(
+      Notice(
+        'Phone',
+        '$device is back',
+        key: 'phone:$device',
+        route: '#devices',
+      ),
+    );
+  }
+
   /// A desktop notification ([notifier] in tests); off with the "notify"
   /// setting, and never on a server (PLAN_NOTIFICATIONS.md, server mode).
   void Function(String title, String body)? notifier;
@@ -1359,6 +1414,10 @@ class CompanionServer {
   }
 
   Future<void> stop() async {
+    for (final t in _awayTimers.values) {
+      t.cancel();
+    }
+    _awayTimers.clear();
     unawaited(_noticeEvents?.cancel());
     _noticeEvents = null;
     selfUpdate?.stop();

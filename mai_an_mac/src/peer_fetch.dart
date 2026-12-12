@@ -17,6 +17,7 @@ class PeerFetch {
     required this.landed,
     this.onChange,
     this.log,
+    this.onFailed,
     this.cached,
     this.fromCache,
     this.backoff = const [
@@ -36,6 +37,9 @@ class PeerFetch {
   final void Function(String path, String songUid) landed;
   final void Function()? onChange;
   final void Function(String)? log;
+
+  /// A song that could not be got: its title and why.
+  final void Function(String title, String error)? onFailed;
 
   /// Whether song [uid] is whole in this computer's stream cache (5.0
   /// D2.8): then it is kept from there, with no computer needed.
@@ -196,6 +200,7 @@ class PeerFetch {
           : '$last',
     });
     if (failed.length > 20) failed.removeRange(20, failed.length);
+    onFailed?.call('${failed.first['title']}', '${failed.first['error']}');
   }
 
   static bool _linkLost(Object? e) =>

@@ -201,6 +201,24 @@ done
       expect(shown, hasLength(1));
     });
 
+    test('a phone gone a while is said, and its return', () async {
+      final s = make()..awayAfter = const Duration(milliseconds: 20);
+      // Back before the minute: nothing.
+      s.phoneWentAway('Pixel');
+      s.phoneReturned('Pixel');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(desk.posted, isEmpty);
+      s.phoneWentAway('Pixel');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(desk.posted.single.body, 'Pixel went away');
+      s.phoneReturned('Pixel');
+      expect(desk.posted.last.body, 'Pixel is back');
+      // The same key: the return replaces the going.
+      expect(desk.posted.last.id, desk.posted.first.id);
+      s.phoneReturned('Pixel');
+      expect(desk.posted, hasLength(2));
+    });
+
     test('a headless computer sends none', () {
       final s = make(headless: true);
       s.post(const Notice('a', 'b'));

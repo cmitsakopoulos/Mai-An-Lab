@@ -383,14 +383,10 @@ async function getHere(paths, label) {
 /// The line under the filters while songs come from other computers.
 function drawFetch(s) {
   const f = s.fetch || {};
-  const failed = (f.failed || [])[0];
   fill('libFetch', f.left ? notice('acc', 'down', 'Getting ' + nTracks(f.left) + ' from the other computers' + (f.current ? ': ' + f.current : '') + '…',
       btn('Stop', () => post('/api/library/get_here/cancel'), 'ghost small'))
     : null);
-  if (failed && failed !== LB.lastFailed) {
-    if (LB.lastFailed !== undefined) toast('Could not get ' + failed.title + ': ' + failed.error, {tone: 'bad'});
-    LB.lastFailed = failed;
-  } else if (!failed && LB.lastFailed === undefined) LB.lastFailed = null;
+  // A song that couldn't be got is a notification from the server.
 }
 
 /// The paths among [paths] whose song this Mac has no file of: what a

@@ -24,7 +24,17 @@ import 'home.dart';
 /// applied at the next start ([applyPendingRestore]), before anything
 /// opens them; what it replaces is kept in `state_backups/`.
 class Backups {
-  Backups(this.home, this._get, this._set, {this.log, this.onChange});
+  Backups(
+    this.home,
+    this._get,
+    this._set, {
+    this.log,
+    this.onChange,
+    this.onAutoFailed,
+  });
+
+  /// A scheduled backup failed (one by hand says so on the page).
+  final void Function(String error)? onAutoFailed;
 
   final MaiAnHome home;
   final Object? Function(String) _get;
@@ -266,8 +276,9 @@ class Backups {
     }
     try {
       await now(reason: every);
-    } catch (_) {
-      // Recorded in backup_last; shown on the page.
+    } catch (e) {
+      // Recorded in backup_last; shown on the page, and said.
+      onAutoFailed?.call('$e');
     }
   }
 

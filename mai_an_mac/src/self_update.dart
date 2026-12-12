@@ -40,6 +40,7 @@ class SelfUpdate {
     GithubReleases? github,
     this.log,
     this.onChange,
+    this.onAvailable,
     this.quit,
     DateTime Function()? clock,
     bool? linux,
@@ -82,6 +83,9 @@ class SelfUpdate {
   final void Function(String)? log;
   final void Function()? onChange;
 
+  /// A newer release is out: its version, once per release.
+  final void Function(String version)? onAvailable;
+
   /// Ends this process (the page's Quit).
   final void Function()? quit;
   final DateTime Function() _clock;
@@ -100,6 +104,7 @@ class SelfUpdate {
   static const linuxUnit = 'maian.service';
   static const _autoKey = 'companion_update_check';
   static const _atKey = 'companion_update_checked_at';
+  static const _saidKey = 'companion_update_said';
   static const interval = Duration(hours: 23);
 
   /// The `.app` around [executable] (`…/X.app/Contents/Resources/maian`),
@@ -220,6 +225,11 @@ class SelfUpdate {
       settings.set(_atKey, _clock().toUtc().toIso8601String());
       if (available) {
         log?.call('Mai An Companion ${latest!.versionName} is out');
+        // Said once per release.
+        if (settings.get(_saidKey) != latest!.versionName) {
+          settings.set(_saidKey, latest!.versionName);
+          onAvailable?.call(latest!.versionName);
+        }
       }
       return true;
     } catch (e) {

@@ -286,7 +286,12 @@ media_session` shows the metadata duration.
   and runs the callback, if the page is still open (otherwise the button
   opens the page). The automatic error message in `post()` becomes a Problems
   notification.
-- **M3 – From the server.** Events that happen whether or not the page is open
+- **M3 – From the server.** *(Built: a song that couldn't be got from
+  another computer (the page no longer says it), a scheduled backup that
+  failed, a Companion release that's out (once per release), and a phone
+  gone over a minute, then back (one key, so the return replaces it).
+  Transfers and paired devices already notified. A sync and a hand-made
+  backup are clicks: the page says them.)* Events that happen whether or not the page is open
   (a transfer finishes, the phone connects or goes away, a sync finishes, an
   update is ready, a backup fails) are notified by the server itself, not by
   the page when it notices. That needs a pass over `transfers.dart`,

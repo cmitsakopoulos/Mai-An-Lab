@@ -9,6 +9,7 @@ import '../src/ffmpeg.dart';
 import '../src/home.dart';
 import '../src/mcp_bridge.dart';
 import '../src/net.dart';
+import '../src/notices.dart';
 import '../src/os/os.dart';
 import '../src/self_update.dart';
 import '../src/server.dart';
@@ -247,6 +248,9 @@ Future<int> _serve(_Args a) async {
     devBuild: a.opts['default-watch-apk'] != null,
     log: _log,
     onChange: server.changed,
+    onAvailable: (v) => server.post(
+      Notice('Mai An Companion', '$v is out: update from Settings'),
+    ),
     quit: () {
       if (!quit.isCompleted) quit.complete();
     },
