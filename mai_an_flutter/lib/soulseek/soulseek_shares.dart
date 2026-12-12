@@ -286,8 +286,9 @@ class ShareLibrary extends ChangeNotifier {
     late final Future<List<ShareEntry>> next;
     next = scan(root)
         .then((list) {
-          if (!identical(_running, next) || folder() != root)
+          if (!identical(_running, next) || folder() != root) {
             return <ShareEntry>[];
+          }
           _entries = list;
           _scannedFolder = root;
           _scannedAt = DateTime.now();

@@ -158,8 +158,9 @@ class AppDownloadHost implements DownloadHost {
           }
         }
       } finally {
-        if (receipt == null && !keepFinishedFiles)
+        if (receipt == null && !keepFinishedFiles) {
           await scratch.delete(recursive: true);
+        }
       }
       // The Downloads and Library folders may be different. Index the actual
       // published paths while Files is providing their bytes.
