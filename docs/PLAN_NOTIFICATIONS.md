@@ -275,7 +275,11 @@ media_session` shows the metadata duration.
   (A–E) and the same fields (`kind, key, title, body, action, undo`).
   Linux: `notify-send` with the urgency set by kind and `--action` where the
   installed version supports it.
-- **M2 – The page.** `toast()` becomes
+- **M2 – The page.** *(Built: `notify(body, {kind, title, route})` in
+  `core.js`; `toast()` calls it (bad/warn → problem); `post()`'s errors are
+  problems; the title is the page's name. No page message has a button
+  yet, so presses back to the page wait until one does. A page opened from
+  another device posts nothing.)* `toast()` becomes
   `notify({kind, key, title, body, action})` → `POST /api/notify` → the
   server → `os.notify`. Undo and Retry callbacks stay in the page under an
   id; a button press comes back to the page over the existing live channel

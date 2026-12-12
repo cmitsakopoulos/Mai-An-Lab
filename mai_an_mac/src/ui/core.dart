@@ -14,21 +14,33 @@ function signedOut(r) { if (remote && r.status === 401) location.replace('/'); }
 /// the page never loads images from Deezer or Cover Art Archive itself.
 export const extCover = url => '/api/ext/cover?u=' + encodeURIComponent(url);
 
-let toastT;
-export function toast(t, {tone = '', duration = 2800} = {}) {
-  const e = $('toast');
-  if (!e) return;
-  e.textContent = t;
-  e.className = 'toast show' + (tone ? ' ' + tone : '');
-  clearTimeout(toastT);
-  toastT = setTimeout(() => e.classList.remove('show'), duration);
+/// The page's messages, as this computer's notifications
+/// (PLAN_NOTIFICATIONS.md, M2): the page shows none itself. [kind] is
+/// 'confirm' for what a click did (goes away by itself), 'problem' (kept, one per
+/// title) or 'done'. The title is the page's name unless given; a click on
+/// the notification comes back to where it was posted. A server, or the
+/// page opened from another device, drops them.
+export function notify(body, {kind = 'confirm', title = '', route = ''} = {}) {
+  if (!body) return;
+  const p = document.body.dataset.page || 'home';
+  const nav = document.querySelector('nav.menu a[data-page="' + p + '"] .l');
+  fetch('/api/notify', {
+    method: 'POST',
+    headers: {...H, 'content-type': 'application/json'},
+    body: JSON.stringify({title: title || (nav ? nav.textContent : 'Mai An'), body: String(body), kind, route: route || location.hash}),
+  }).catch(() => {});
+}
+
+/// The old in-page message: a problem when [tone] is bad or warn.
+export function toast(t, {tone = ''} = {}) {
+  notify(t, {kind: tone === 'bad' || tone === 'warn' ? 'problem' : 'confirm'});
 }
 
 export async function post(p, body) {
   const r = await fetch(p, {method: 'POST', headers: {...H, 'content-type': 'application/json'}, body: JSON.stringify(body || {})});
   signedOut(r);
   const j = await r.json().catch(() => ({}));
-  if (!r.ok && j.error) toast(j.error, {tone: 'bad'});
+  if (!r.ok && j.error) notify(j.error, {kind: 'problem'});
   return {...j, _ok: r.ok};
 }
 

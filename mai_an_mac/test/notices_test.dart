@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:mai_an_core/catalogue.dart' show DeviceRole;
@@ -8,6 +9,7 @@ import '../src/home.dart';
 import '../src/notices.dart';
 import '../src/os/os.dart';
 import '../src/server.dart';
+import '../src/ui_server.dart';
 
 /// Records what would reach the desktop.
 class _Desk extends OtherOs {
@@ -164,6 +166,39 @@ done
       s.settings.set('notify', false);
       s.post(const Notice('a', 'b'));
       expect(desk.posted, isEmpty);
+    });
+
+    test('the page\'s messages arrive through /api/notify', () async {
+      final s = make();
+      final shown = <String>[];
+      s.notifier = (t, b) => shown.add('$t: $b');
+      final ui = UiServer(s, port: 0);
+      await ui.start();
+      addTearDown(ui.stop);
+      Future<int> send(Map<String, Object?> body) async {
+        final c = HttpClient();
+        final req = await c.postUrl(
+          Uri.parse('http://127.0.0.1:${ui.port}/api/notify'),
+        );
+        req.headers
+          ..set('x-maian', '1')
+          ..contentType = ContentType.json;
+        req.write(jsonEncode(body));
+        final r = await req.close();
+        await r.drain<void>();
+        c.close();
+        return r.statusCode;
+      }
+
+      expect(
+        await send({'title': 'Library', 'body': 'Saved', 'kind': 'confirm'}),
+        200,
+      );
+      expect(shown, ['Library: Saved']);
+      // A server takes them and drops them.
+      s.role = DeviceRole.server;
+      expect(await send({'title': 'Library', 'body': 'Again'}), 200);
+      expect(shown, hasLength(1));
     });
 
     test('a headless computer sends none', () {

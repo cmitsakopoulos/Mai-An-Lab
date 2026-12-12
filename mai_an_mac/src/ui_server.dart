@@ -26,6 +26,7 @@ import 'os/os.dart';
 import 'page_access.dart';
 import 'peers.dart';
 import 'multipart.dart';
+import 'notices.dart';
 import 'playback.dart';
 import 'rpc.dart' show RpcBlob;
 import 'server.dart';
@@ -577,6 +578,13 @@ class UiServer {
       }
       if (path.startsWith('/api/page/')) {
         return await _pagePost(req, path, remote);
+      }
+      // The page's messages become this computer's notifications (M2);
+      // one opened from another device has nobody at this screen.
+      if (path == '/api/notify') {
+        final b = await _body(req);
+        if (!remote) server.post(Notice.fromJson(b));
+        return _ok(req);
       }
       await _post(req, path);
     } catch (e) {
