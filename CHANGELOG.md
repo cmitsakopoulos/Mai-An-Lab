@@ -8,6 +8,49 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+## [5.1.1] - 2026-12-12
+
+Messages move to the operating system: the phone and the Companion stop
+drawing their own pop-ups and send real notifications instead. Plan and
+step log: docs/PLAN_NOTIFICATIONS.md.
+
+### Added
+
+- **The Companion sends macOS notifications.** They carry its own name and
+  icon, and clicking one opens the page it is about. Things the Companion
+  notices while no page is open are said too: a song that could not be
+  fetched, a scheduled backup that failed, a new release on GitHub, and the
+  phone going away and coming back.
+- **Stay reachable shows the link in use.** Its notification says which
+  computer the phone is connected to and over what (home Wi-Fi, the cable,
+  direct over the internet or through which relay), the round trip, what is
+  moving, the last library sync and how long it has been connected. When
+  not connected it says why and offers Retry now.
+- **Notification buttons.** Undo and Install are buttons on the
+  notification itself.
+- **"Notifications are off."** When the phone or the Mac blocks the app's
+  notifications, a card says so and opens the setting that turns them on.
+  The phone also has a Messages row in Settings.
+
+### Changed
+
+- **No more in-app toasts.** Every message the phone app and the Companion
+  page used to show inside the window is now an OS notification, sent once.
+- **Form mistakes show under their field**, in Settings on the phone and in
+  the Companion's household and metadata forms, instead of as a message.
+- **A Companion in server mode sends no notifications.** Nobody sits at a
+  server, so it stays quiet; so does a computer with no screen.
+
+### Fixed
+
+- **The media notification's seek bar shows the song's real length.** It
+  took the length from the library, which could be wrong; it now uses the
+  length the player measured. The in-app slider also follows a seek made
+  from the notification while paused.
+- **The remote link works when Android starts playback by itself** (media
+  resumption, a Bluetooth button, after an update), without opening the
+  app first.
+
 ## [5.1.0] - 2026-12-11
 
 5.1 is the Network: the household drawn as a graph, a link that follows
