@@ -9,7 +9,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
-import 'package:flutter/services.dart' show MethodCall, StandardMethodCodec;
+import 'package:flutter/services.dart'
+    show MethodCall, MethodChannel, StandardMethodCodec;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/app_shell.dart';
 import 'package:mai_an_lab/assistant/online_search.dart';
@@ -551,6 +552,9 @@ void main() {
         debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const provider = MethodChannel('plugins.flutter.io/path_provider');
+        messenger.setMockMethodCallHandler(provider, (_) async => dir.path);
+        addTearDown(() => messenger.setMockMethodCallHandler(provider, null));
         var token = '', authorizations = 0;
         final completions = <bool>[];
         messenger.setMockMethodCallHandler(FiniteJob.channel, (call) async {

@@ -17,6 +17,7 @@ import '../sources/streamrip_api.dart';
 import '../sources/tagger.dart';
 import '../network/ride_through.dart';
 import '../sync/sync_manager.dart';
+import 'catalogue_journal.dart';
 import 'companion_download.dart';
 import 'download_history.dart';
 import 'download_queue.dart';
@@ -85,7 +86,10 @@ class AppDownloadHost implements DownloadHost {
       final recovery = await Directory(
         '${docs.path}/Download Recovery',
       ).create(recursive: true);
-      final scratch = await recovery.createTemp('Transfer-');
+      final receipt = job.receipt;
+      final scratch = receipt == null
+          ? await recovery.createTemp('Transfer-')
+          : await receipt.store.filesStage(receipt.id);
       var keepFinishedFiles = false;
       try {
         final List<String> files;
@@ -112,12 +116,41 @@ class AppDownloadHost implements DownloadHost {
         for (final file in files) {
           if (isCancelled()) throw const JobCancelled();
           try {
-            saved.add(
-              await IosFolders.publish(grant, file, [file.split('/').last]),
-            );
+            final source = File(file);
+            Future<String> publish() =>
+                IosFolders.publish(grant, file, [source.uri.pathSegments.last]);
+            final destination = receipt == null
+                ? await publish()
+                : await receipt.store.publishToFiles(
+                    receipt.id,
+                    grant,
+                    source,
+                    listDestination: () async => (await IosFolders.listAudio(
+                      grant,
+                      kScanExtensions,
+                    )).keys.where((p) => File(p).parent.path == dir),
+                    verify: (p, digest) => IosFolders.read(grant, [
+                      p,
+                    ], () => CatalogueJournal.matchesDigest(p, digest)),
+                    publish: publish,
+                    checkCancelled: () {
+                      if (isCancelled()) throw const JobCancelled();
+                    },
+                  );
+            saved.add(destination);
           } on FolderAccessException {
             keepFinishedFiles = true;
-            final batch = scratch.path.split('/').last;
+            var rescue = scratch;
+            if (receipt != null) {
+              rescue = await recovery.createTemp('Transfer-');
+              for (final ready in files) {
+                final source = File(ready);
+                await source.copy(
+                  '${rescue.path}/${source.uri.pathSegments.last}',
+                );
+              }
+            }
+            final batch = rescue.path.split('/').last;
             throw FolderAccessException(
               'Could not save to the selected Files folder. Your finished '
               'files are in Mai An → Download Recovery → $batch.',
@@ -125,7 +158,8 @@ class AppDownloadHost implements DownloadHost {
           }
         }
       } finally {
-        if (!keepFinishedFiles) await scratch.delete(recursive: true);
+        if (receipt == null && !keepFinishedFiles)
+          await scratch.delete(recursive: true);
       }
       // The Downloads and Library folders may be different. Index the actual
       // published paths while Files is providing their bytes.

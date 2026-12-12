@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:mai_an_lab/core/finite_job.dart';
@@ -67,6 +68,12 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const provider = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(provider, (call) async {
+        expect(call.method, 'getApplicationDocumentsDirectory');
+        return dir.path;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(provider, null));
       var locked = false, begins = 0;
       messenger.setMockMethodCallHandler(FiniteJob.channel, (call) async {
         if (call.method == 'begin') {
