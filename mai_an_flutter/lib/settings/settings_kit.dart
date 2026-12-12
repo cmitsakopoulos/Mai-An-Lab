@@ -838,10 +838,15 @@ class ModernTextField extends StatefulWidget {
     this.obscureToggle = false,
     this.fieldKey,
     this.info,
+    this.error,
   });
 
   final String label;
   final TextEditingController controller;
+
+  /// What's wrong with the value, under the box in red (a form error is
+  /// shown where it is, not as a notification).
+  final String? error;
   final String? hint;
   final int minLines;
   final int maxLines;
@@ -918,6 +923,10 @@ class _ModernTextFieldState extends State<ModernTextField> {
             enabledBorder: border(Tokens.edge),
             focusedBorder: border(accent, 1.3),
             border: border(Tokens.edge),
+            errorText: widget.error,
+            errorMaxLines: 3,
+            errorBorder: border(context.danger),
+            focusedErrorBorder: border(context.danger, 1.3),
             suffixIcon: widget.obscureToggle
                 ? IconButton(
                     icon: Icon(

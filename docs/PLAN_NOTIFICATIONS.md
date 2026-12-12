@@ -92,7 +92,9 @@ Rules that apply to every notification:
   stores the `undo` closure under an id, the button's target is
   `undo:<id>`, and `NotificationRouter` runs it (the closure expires with the
   timeout). Covers playlist Undo (`playlist_page.dart:920`) and Retry.
-- **N3 – Form errors (D)** become field errors in `sync_hub` (IP and port),
+- **N3 – Form errors (D)** *(Built: `ModernTextField(error:)`; the IP field
+  and the Gemini key show their mistake under the box and clear when edited;
+  Library's "No tracks selected" was unreachable, Send is off then.)* become field errors in `sync_hub` (IP and port),
   `assistant_settings`, and the selection checks in `library_screen`.
 - **N4 – Message pass.** Go through each call site: delete the duplicates in
   A, cut E, and reword as title + body.

@@ -71,6 +71,9 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
   bool _loadingModels = false;
   bool _testing = false;
 
+  /// What's wrong with the key, under its field.
+  String? _keyError;
+
   SettingsDeps get d => widget.deps;
 
   @override
@@ -116,7 +119,9 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
   bool get _personalityDirty =>
       _personality.text.trim() != _basePersonality.trim();
 
-  void _changed() => setState(() {});
+  void _changed() => setState(() {
+    if (_apiKey.text.trim().isNotEmpty) _keyError = null;
+  });
 
   @override
   void dispose() {
@@ -186,7 +191,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
     final key = _apiKey.text.trim();
     if (key.isEmpty) {
       if (announce && mounted) {
-        showSettingsSnack(context, 'Enter your Gemini API key first.');
+        setState(() => _keyError = 'Enter your Gemini API key first');
       }
       return;
     }
@@ -251,7 +256,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
           : _ollamaModel.text.trim(),
     );
     if (!engine.isConfigured) {
-      showSnackOn(messenger, 'Enter your API key or a local endpoint first.');
+      setState(() => _keyError = 'Enter your API key first');
       return;
     }
     setState(() => _testing = true);
@@ -349,6 +354,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
                     controller: _apiKey,
                     hint: 'Paste your key from aistudio.google.com',
                     obscureToggle: true,
+                    error: _keyError,
                   ),
                 ),
                 SettingsTile.action(

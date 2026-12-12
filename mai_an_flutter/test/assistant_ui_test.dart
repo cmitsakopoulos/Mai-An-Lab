@@ -402,6 +402,13 @@ void main() {
           ),
         );
 
+        // No key yet: Test Connection says so under the key's field.
+        await tester.ensureVisible(find.text('Test Connection'));
+        await tester.tap(find.text('Test Connection'));
+        await tester.pumpAndSettle();
+        expect(find.text('Enter your API key first'), findsOneWidget);
+        expect(notices.posted, isEmpty);
+
         // Enter API key + pick Casual Mate preset: their Save rows turn on.
         await tester.enterText(
           find.byKey(const ValueKey('gemini_api_key')),
@@ -410,6 +417,7 @@ void main() {
         await tester.ensureVisible(find.text('Casual Mate'));
         await tester.tap(find.text('Casual Mate'));
         await tester.pumpAndSettle();
+        expect(find.text('Enter your API key first'), findsNothing);
 
         // Test Connection -> succeeds and refreshes Gemini models.
         await tester.ensureVisible(find.text('Test Connection'));

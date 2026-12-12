@@ -71,6 +71,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   bool _manual = false;
   final _ip = TextEditingController();
 
+  /// What's wrong with the typed address, under the field.
+  String? _ipError;
+
   /// What the last Find Mac / manual connect learned, kept on screen: a
   /// snackbar is gone before anyone reads a network diagnosis.
   String _diag = '';
@@ -102,6 +105,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     super.initState();
     m.addListener(_changed);
     m.remote?.addListener(_changed);
+    _ip.addListener(() {
+      if (_ipError != null) setState(() => _ipError = null);
+    });
     final o = _offload;
     o?.addListener(_offloadChanged);
     _offloadEnds = o?.finished.listen(_offloadEnded);
@@ -643,7 +649,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   Future<void> _connectManual() async {
     final ip = _ip.text.trim();
     if (ip.isEmpty) {
-      _snack('Please enter an IP address', red: true);
+      setState(() => _ipError = 'Enter an IP address');
       return;
     }
     final i = ip.indexOf(':');
@@ -653,7 +659,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         ? defaultCompanionPort
         : int.tryParse(portText.trim());
     if (port == null) {
-      _snack('Invalid port in $ip', red: true);
+      setState(() => _ipError = "The part after ':' should be a port number");
       return;
     }
     _showDiagnosis('Connecting to $host:$port…');
@@ -819,6 +825,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
               label: "Computer's IP address",
               controller: _ip,
               hint: 'e.g. 192.168.1.50 or 192.168.1.50:8946',
+              error: _ipError,
             ),
           ),
           SettingsTile.action(

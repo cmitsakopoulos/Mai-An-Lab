@@ -573,11 +573,19 @@ void main() {
 
     await tester.tap(find.widgetWithText(SettingsTile, 'Connect'));
     await tester.pump();
-    expect(snacks.last, 'RED Please enter an IP address');
+    // Mistakes show under the field, not as notifications.
+    final before = snacks.length;
+    expect(find.text('Enter an IP address'), findsOneWidget);
     await tester.enterText(find.byKey(const ValueKey('manual-ip')), '1.2:x');
+    await tester.pump();
+    expect(find.text('Enter an IP address'), findsNothing);
     await tester.tap(find.widgetWithText(SettingsTile, 'Connect'));
     await tester.pump();
-    expect(snacks.last, 'RED Invalid port in 1.2:x');
+    expect(
+      find.text("The part after ':' should be a port number"),
+      findsOneWidget,
+    );
+    expect(snacks.length, before);
 
     mac.up = true;
     await tester.enterText(

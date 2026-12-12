@@ -714,10 +714,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _send(List<Track> tracks) {
     final sync = widget.sync;
     if (sync == null) return;
-    if (tracks.isEmpty) {
-      _snack('No tracks selected.');
-      return;
-    }
+    // The Send button is off with nothing selected.
+    if (tracks.isEmpty) return;
     unawaited(sendTracks(sync, tracks));
     if (selection.active) selection.exit();
   }
