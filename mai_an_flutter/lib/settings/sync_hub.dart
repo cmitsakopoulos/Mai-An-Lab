@@ -489,11 +489,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   /// current features sent to the Mac, their features stored as they
   /// come, then the similarity graph rebuilt.
   Future<void> startOffload() async {
-    final messenger = ScaffoldMessenger.of(context);
     final o = _offload;
     if (m.client == null || !m.isConnected) {
-      showSnackOn(
-        messenger,
+      notifySettings(
         'Connect and pair with your computer first',
         problem: true,
       );
@@ -502,7 +500,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     if (o == null || o.running) return;
     final r = await o.run();
     if (r.end == OffloadEnd.nothing) {
-      showSnackOn(messenger, r.summary, icon: Icons.check_circle);
+      notifySettings(r.summary);
     }
     await refreshDspStats();
   }

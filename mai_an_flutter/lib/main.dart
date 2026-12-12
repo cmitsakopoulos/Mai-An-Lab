@@ -116,10 +116,6 @@ Future<String> resolveDataDir() async {
   return dir.path;
 }
 
-/// Snackbars from outside the widget tree (the download queue, the
-/// Companion manager).
-final _messenger = GlobalKey<ScaffoldMessengerState>();
-
 /// The root navigator: the Companion manager's PIN and transfer dialogs.
 final _navigator = GlobalKey<NavigatorState>();
 
@@ -1071,7 +1067,6 @@ class _MaiAnAppState extends State<MaiAnApp> {
       builder: (context, _) => MaterialApp(
         title: 'Mai An Lab',
         debugShowCheckedModeBanner: false,
-        scaffoldMessengerKey: _messenger,
         navigatorKey: _navigator,
         navigatorObservers: [_keyboardGuard],
         theme: Tokens.theme(

@@ -224,14 +224,6 @@ abstract final class Tokens {
         thumbColor: text,
         overlayShape: SliderComponentShape.noOverlay,
       ),
-      snackBarTheme: SnackBarThemeData(
-        backgroundColor: surface2,
-        contentTextStyle: const TextStyle(color: text),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(radiusCard),
-        ),
-      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: surface2,

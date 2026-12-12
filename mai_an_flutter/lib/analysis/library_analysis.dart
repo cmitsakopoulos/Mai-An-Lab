@@ -64,36 +64,11 @@ class DspAnalysis extends ChangeNotifier {
   String? etaText;
   String stageTitle = '';
 
-  /// Brief completion/error summary shown in [ActivityPill] after a run ends.
-  ({String title, String detail, bool isError})? lastOutcome;
-  Timer? _outcomeTimer;
-
   bool _cancelled = false;
   bool _disposed = false;
 
   /// The in-app Cancel (the notification has its own).
   void cancel() => _cancelled = true;
-
-  /// Dismisses the post-run completion banner immediately.
-  void clearOutcome() {
-    _outcomeTimer?.cancel();
-    _outcomeTimer = null;
-    if (lastOutcome != null) {
-      lastOutcome = null;
-      if (!_disposed) notifyListeners();
-    }
-  }
-
-  void _setOutcome({
-    required String title,
-    required String detail,
-    bool isError = false,
-  }) {
-    _outcomeTimer?.cancel();
-    lastOutcome = (title: title, detail: detail, isError: isError);
-    _outcomeTimer = Timer(const Duration(seconds: 4), clearOutcome);
-    if (!_disposed) notifyListeners();
-  }
 
   void _set({
     double? progress,
@@ -134,7 +109,6 @@ class DspAnalysis extends ChangeNotifier {
     }
     // The "not analysed yet" card is being acted on.
     if (entry == DspEntry.library) cancelAlert('scan', bridge: _bridge);
-    clearOutcome();
     running = true;
     doneCount = 0;
     totalCount = 0;
@@ -253,7 +227,6 @@ class DspAnalysis extends ChangeNotifier {
             say('DSP analysis failed: ${err(e)}', DspNoticeKind.error);
           }
           notifier?.finish('Analysis failed: ${err(e)}');
-          _setOutcome(title: 'Analysis failed', detail: err(e), isError: true);
           return null;
         }
         if (_cancelled) {
@@ -263,13 +236,7 @@ class DspAnalysis extends ChangeNotifier {
                       'reached. Start it again later to continue.'
                 : 'Analysis cancelled.',
           );
-          if (timedOut) {
-            _setOutcome(
-              title: 'Analysis paused',
-              detail: 'Background limit reached — resume anytime.',
-              isError: true,
-            );
-          }
+          if (timedOut) {}
           return result;
         }
       }
@@ -293,11 +260,6 @@ class DspAnalysis extends ChangeNotifier {
         debugPrint('DSP compute: graph rebuild failed: $e');
         if (entry != DspEntry.library) {
           notifier?.finish('Graph rebuild failed: ${err(e)}');
-          _setOutcome(
-            title: 'Graph rebuild failed',
-            detail: err(e),
-            isError: true,
-          );
           return result;
         }
       }
@@ -310,24 +272,9 @@ class DspAnalysis extends ChangeNotifier {
               : 'Analysed ${result.total} tracks$suffix; graph rebuild '
                     'failed.',
         );
-        if (result.total > 0) {
-          _setOutcome(
-            title: graphOk ? 'Acoustic index ready' : 'Analysed with issues',
-            detail: graphOk
-                ? '${result.total} tracks analysed$suffix · Auto-Play ready'
-                : '${result.total} tracks analysed$suffix · Graph rebuild failed',
-            isError: !graphOk || result.failed > 0,
-          );
-        }
+        if (result.total > 0) {}
       } else {
         notifier?.finish('Analysis complete. Similarity walks are ready.');
-        _setOutcome(
-          title: 'Acoustic index ready',
-          detail: result.total > 0
-              ? '${result.total} tracks analysed · Auto-Play ready'
-              : 'Similarity graph rebuilt.',
-          isError: result.failed > 0,
-        );
       }
       return result;
     } finally {
@@ -345,7 +292,6 @@ class DspAnalysis extends ChangeNotifier {
 
   @override
   void dispose() {
-    _outcomeTimer?.cancel();
     _disposed = true;
     _cancelled = true;
     super.dispose();

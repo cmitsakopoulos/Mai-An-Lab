@@ -123,10 +123,7 @@ class _AuthGroupState extends State<AuthGroup> {
     final portText = _slskPort.text.trim();
     final port = portText.isEmpty ? 0 : int.tryParse(portText);
     if (port == null || (port != 0 && (port < 1024 || port > 65535))) {
-      showSettingsSnack(
-        context,
-        'The port must be a number from 1024 to 65535',
-      );
+      notifySettings('The port must be a number from 1024 to 65535');
       return;
     }
     final versionText = _slskVersion.text.trim();
@@ -137,7 +134,7 @@ class _AuthGroupState extends State<AuthGroup> {
         ? 'The client version must be a number'
         : soulseekClientVersionProblem(version);
     if (versionWhy != null) {
-      showSettingsSnack(context, versionWhy);
+      notifySettings(versionWhy);
       return;
     }
     final ok = await d.config.update({
@@ -150,7 +147,7 @@ class _AuthGroupState extends State<AuthGroup> {
     });
     if (!mounted) return;
     if (!ok) {
-      showSettingsSnack(context, 'Soulseek save failed');
+      notifySettings('Soulseek save failed');
       return;
     }
     setState(() {
@@ -159,7 +156,7 @@ class _AuthGroupState extends State<AuthGroup> {
       _baseSlskPort = _slskPort.text;
       _slskVersion.text = _baseSlskVersion = '$version';
     });
-    showSettingsSnack(context, 'Soulseek details updated.');
+    notifySettings('Soulseek details updated.');
   }
 
   void _changed() => setState(() {});
@@ -182,7 +179,7 @@ class _AuthGroupState extends State<AuthGroup> {
     });
     if (!mounted) return;
     if (!ok) {
-      showSettingsSnack(context, 'Soulseek save failed');
+      notifySettings('Soulseek save failed');
       return;
     }
     setState(() {});
@@ -203,8 +200,7 @@ class _AuthGroupState extends State<AuthGroup> {
     }
     final list = await shares.rescan();
     if (!mounted) return;
-    showSettingsSnack(
-      context,
+    notifySettings(
       list.isEmpty
           ? 'Nothing to share yet: add music to ${_lastPart(root)}.'
           : 'Sharing ${list.length} file${list.length == 1 ? '' : 's'}.',
@@ -293,7 +289,7 @@ class _AuthGroupState extends State<AuthGroup> {
     final uid = _uid.text.trim();
     final token = _token.text.trim();
     if (uid.isEmpty || token.isEmpty) {
-      showSettingsSnack(context, 'Qobuz needs both a User ID and a token');
+      notifySettings('Qobuz needs both a User ID and a token');
       return;
     }
     final appId = _appId.text.trim().isNotEmpty
@@ -313,7 +309,7 @@ class _AuthGroupState extends State<AuthGroup> {
     });
     if (!mounted) return;
     if (!ok) {
-      showSettingsSnack(context, 'Qobuz save failed');
+      notifySettings('Qobuz save failed');
       return;
     }
     setState(() {
@@ -322,7 +318,7 @@ class _AuthGroupState extends State<AuthGroup> {
       _baseAppId = _appId.text;
       _baseAppSecret = _appSecret.text;
     });
-    showSettingsSnack(context, 'Qobuz credentials updated.');
+    notifySettings('Qobuz credentials updated.');
   }
 
   Future<void> _saveDeezer() async {
@@ -333,14 +329,14 @@ class _AuthGroupState extends State<AuthGroup> {
     });
     if (!mounted) return;
     if (!ok) {
-      showSettingsSnack(context, 'Deezer save failed');
+      notifySettings('Deezer save failed');
       return;
     }
     setState(() => _baseArl = _arl.text);
     if (arl.isNotEmpty) {
-      showSettingsSnack(context, 'Deezer credentials updated.');
+      notifySettings('Deezer credentials updated.');
     } else if (hadArl) {
-      showSettingsSnack(context, 'Deezer ARL cleared.');
+      notifySettings('Deezer ARL cleared.');
     }
   }
 

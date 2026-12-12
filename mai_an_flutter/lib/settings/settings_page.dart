@@ -329,16 +329,10 @@ class Dim extends StatelessWidget {
   );
 }
 
-void showSettingsSnack(BuildContext context, String text) =>
-    notifyText('Settings', text);
-
-/// The old `show_snackbar` for Settings: an OS notification ([notifyText]).
-/// [problem] marks a failure; [m], [icon] and [color] are no longer used.
-void showSnackOn(
-  ScaffoldMessengerState? m,
+/// A message from Settings, as an OS notification ([notifyText]); [problem]
+/// marks a failure.
+void notifySettings(
   String text, {
-  IconData? icon,
-  Color? color,
   bool problem = false,
   String title = 'Settings',
 }) => notifyText(title, text, problem: problem);

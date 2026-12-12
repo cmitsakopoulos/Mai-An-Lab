@@ -99,14 +99,14 @@ class _StorageGroupState extends State<StorageGroup> {
   Future<void> _picked(String path, {required bool download}) async {
     path = path.trim();
     if (path.isEmpty) {
-      showSettingsSnack(context, 'Paths cannot be empty.');
+      notifySettings('Paths cannot be empty.');
       return;
     }
     if (path == (download ? _dl : _lib)) return;
     final bad = await _privateError(path);
     if (!mounted) return;
     if (bad != null) {
-      showSettingsSnack(context, bad);
+      notifySettings(bad);
       return;
     }
     final prefs = Prefs(d.dataDir);
@@ -122,10 +122,7 @@ class _StorageGroupState extends State<StorageGroup> {
     await prefs.flush();
     await _refresh();
     if (!mounted) return;
-    showSettingsSnack(
-      context,
-      '${download ? 'Download' : 'Library'} folder set: $path',
-    );
+    notifySettings('${download ? 'Download' : 'Library'} folder set: $path');
     if (!download) unawaited(d.library.scan());
   }
 
@@ -1134,24 +1131,17 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
     final r = await _jobs.run(kind);
     if (!mounted) return;
     setState(() => _busy = false);
-    showSettingsSnack(context, r.text);
+    notifySettings(r.text);
   }
 
   /// `_do_recompute_pca`: `build_acoustic_edges` alone.
   Future<void> _recomputePca() async {
-    final messenger = ScaffoldMessenger.of(context);
-    final accent = Theme.of(context).colorScheme.primary;
     setState(() => _pcaBusy = true);
     try {
       await d.library.rebuildSimilarityGraph(metadata: false);
-      showSnackOn(
-        messenger,
-        'PCA space rebuilt.',
-        icon: Icons.check_circle,
-        color: accent,
-      );
+      notifySettings('PCA space rebuilt.');
     } catch (e) {
-      showSnackOn(messenger, 'PCA recompute failed: $e', problem: true);
+      notifySettings('PCA recompute failed: $e', problem: true);
     } finally {
       if (mounted) setState(() => _pcaBusy = false);
     }
@@ -1174,15 +1164,11 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
 
   /// settings.py `_do_compute_dsp` / `_do_recompute_all_dsp`.
   void _computeDsp(DspEntry entry) {
-    final messenger = ScaffoldMessenger.of(context);
     d.library.analysis
         .run(
           entry,
-          notice: (n) => showSnackOn(
-            messenger,
-            n.text,
-            problem: n.kind == DspNoticeKind.error,
-          ),
+          notice: (n) =>
+              notifySettings(n.text, problem: n.kind == DspNoticeKind.error),
         )
         .ignore();
   }
@@ -1358,8 +1344,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
   /// `_on_import_state_click`.
   Future<void> _importClick() async {
     if (defaultTargetPlatform != TargetPlatform.android && !Platform.isIOS) {
-      showSnackOn(
-        ScaffoldMessenger.of(context),
+      notifySettings(
         'Desktop import: drop a bundle into ~/Downloads and use Android.',
         problem: true,
       );
@@ -1382,19 +1367,12 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
   Future<void> _export(String outDir) async {
     final bundles = d.bundles;
     if (bundles == null) return;
-    final m = ScaffoldMessenger.of(context);
-    final accent = Theme.of(context).colorScheme.primary;
     try {
       final out = await bundles.export(outDir: outDir);
-      showSnackOn(
-        m,
-        'Exported to $out',
-        icon: Icons.check_circle,
-        color: accent,
-      );
+      notifySettings('Exported to $out');
     } catch (e) {
       debugPrint('state export failed: $e');
-      showSnackOn(m, 'Export failed: $e', problem: true);
+      notifySettings('Export failed: $e', problem: true);
     }
   }
 
@@ -1403,42 +1381,37 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
   Future<void> _import(String zipPath) async {
     final bundles = d.bundles;
     if (bundles == null) return;
-    final m = ScaffoldMessenger.of(context);
-    final accent = Theme.of(context).colorScheme.primary;
     try {
       final result = await bundles.import(zipPath);
       final keys = result.replaced.keys;
       final files = keys.where((k) => !k.startsWith('data/')).toList();
       final settings = keys.any((k) => k.startsWith('data/'));
       if (settings) files.add('settings');
-      showSnackOn(
-        m,
+      notifySettings(
         'Imported ${files.isEmpty ? 'nothing' : files.join(', ')}. '
         'Library reloaded.'
         '${settings ? ' Close and reopen Mai An to apply the settings.' : ''}',
-        icon: Icons.check_circle,
-        color: accent,
       );
       final text = await d.config.readText();
       if (mounted) _editor.text = text;
     } catch (e) {
       debugPrint('state import failed: $e');
-      showSnackOn(m, 'Import failed: $e', problem: true);
+      notifySettings('Import failed: $e', problem: true);
     }
   }
 
   Future<void> _snackOf(Future<MaintenanceResult> Function() job) async {
     final r = await job();
-    if (mounted) showSettingsSnack(context, r.text);
+    if (mounted) notifySettings(r.text);
   }
 
   /// `_save_config`: the text as typed.
   Future<void> _saveConfig() async {
     try {
       await d.config.saveText(_editor.text);
-      if (mounted) showSettingsSnack(context, 'Configuration saved.');
+      if (mounted) notifySettings('Configuration saved.');
     } catch (e) {
-      if (mounted) showSettingsSnack(context, 'Save failed: $e');
+      if (mounted) notifySettings('Save failed: $e');
     }
   }
 
@@ -1651,7 +1624,7 @@ class AboutGroup extends StatelessWidget {
               onTap: () async {
                 await Clipboard.setData(const ClipboardData(text: github));
                 if (context.mounted) {
-                  showSettingsSnack(context, 'Link copied: $github');
+                  notifySettings('Link copied: $github');
                 }
               },
             ),
@@ -1677,10 +1650,7 @@ class AboutGroup extends StatelessWidget {
                 Icons.person_rounded,
                 color: context.palette.album,
               ),
-              onTap: () => showSettingsSnack(
-                context,
-                'Contact: mitsacopoulos@gmail.com',
-              ),
+              onTap: () => notifySettings('Contact: mitsacopoulos@gmail.com'),
             ),
           ],
         ),
@@ -1716,10 +1686,7 @@ class AboutGroup extends StatelessWidget {
                   const ClipboardData(text: SoulseekLegal.libraryUrl),
                 );
                 if (context.mounted) {
-                  showSettingsSnack(
-                    context,
-                    'Link copied: ${SoulseekLegal.libraryUrl}',
-                  );
+                  notifySettings('Link copied: ${SoulseekLegal.libraryUrl}');
                 }
               },
             ),

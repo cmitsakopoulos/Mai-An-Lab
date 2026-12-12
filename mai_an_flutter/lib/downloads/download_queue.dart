@@ -149,20 +149,6 @@ class DownloadQueue implements Listenable, TransferQueue {
   /// covers exactly the failures it reports.
   final _batchFailedIds = <String>[];
 
-  /// Brief post-batch summary shown in [ActivityPill] before fading out.
-  ({String title, String detail, bool hasFailures})? lastBatchOutcome;
-  Timer? _outcomeTimer;
-
-  /// Dismisses the post-batch completion pill immediately.
-  void clearOutcome() {
-    _outcomeTimer?.cancel();
-    _outcomeTimer = null;
-    if (lastBatchOutcome != null) {
-      lastBatchOutcome = null;
-      _notify();
-    }
-  }
-
   /// Tests hold the worker to inspect queued jobs (Python replaces
   /// `_ensure_worker`).
   @visibleForTesting
@@ -412,7 +398,6 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   Future<void> _workerLoop() async {
     isProcessing = true;
-    clearOutcome();
     final notifier = _notifier = ProgressNotifier(
       'download',
       'Downloads',
@@ -455,24 +440,6 @@ class DownloadQueue implements Listenable, TransferQueue {
       // Also on a crash: an unfinished notifier would keep the native task
       // service (and its wakelock) running.
       final summary = _batchSummary();
-      final done = _batchCounts[JobState.done]!;
-      final failed = _batchCounts[JobState.failed]!;
-      if (done > 0 || failed > 0) {
-        _outcomeTimer?.cancel();
-        lastBatchOutcome = (
-          title: failed > 0
-              ? (done > 0
-                    ? 'Downloads finished with errors'
-                    : 'Download failed')
-              : 'Downloads complete',
-          detail: summary,
-          hasFailures: failed > 0,
-        );
-        _outcomeTimer = Timer(
-          Duration(milliseconds: failed > 0 ? 5500 : 4000),
-          clearOutcome,
-        );
-      }
       notifier.finish(
         summary,
         retryableFailures().isNotEmpty ? ('Retry', 'downloads:retry') : null,

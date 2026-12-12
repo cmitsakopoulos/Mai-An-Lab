@@ -119,7 +119,7 @@ class SmartRule {
   }
 }
 
-/// A rule that can't be filled right now, with a message for the toast.
+/// A rule that can't be filled right now, with a message to show.
 class SmartRuleException implements Exception {
   const SmartRuleException(this.message);
   final String message;

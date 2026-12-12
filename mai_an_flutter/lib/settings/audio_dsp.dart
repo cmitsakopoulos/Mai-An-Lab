@@ -165,7 +165,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
       entry,
       notice: (n) {
         if (!mounted) return;
-        showSettingsSnack(context, n.text);
+        notifySettings(n.text);
       },
     );
     await d.library.refreshDspCoverage();
@@ -281,11 +281,11 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
   Future<void> _savePreset() async {
     final name = _presetName.text.trim();
     if (name.isEmpty) {
-      showSettingsSnack(context, 'Preset name cannot be empty.');
+      notifySettings('Preset name cannot be empty.');
       return;
     }
     if (_reserved.contains(name)) {
-      showSettingsSnack(context, 'Cannot overwrite default presets.');
+      notifySettings('Cannot overwrite default presets.');
       return;
     }
     await _saveGainsAs(name);
@@ -295,7 +295,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
       _refreshPresets(name);
       _presetName.clear();
     });
-    showSettingsSnack(context, "Preset '$name' saved successfully.");
+    notifySettings("Preset '$name' saved successfully.");
   }
 
   /// `_apply_custom_preset`.
@@ -305,7 +305,7 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
     setState(() => _refreshPresets(name));
     _loadGains();
     _applyAll();
-    showSettingsSnack(context, "Applied custom preset '$name'.");
+    notifySettings("Applied custom preset '$name'.");
   }
 
   /// `_delete_custom_preset`, after asking.
@@ -329,13 +329,13 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
     });
     if (!mounted) return;
     if (!ok) {
-      showSettingsSnack(context, 'Failed to delete preset: config not saved');
+      notifySettings('Failed to delete preset: config not saved');
       return;
     }
     setState(() => _refreshPresets(next));
     _loadGains();
     _applyAll();
-    showSettingsSnack(context, "Deleted preset '$name'.");
+    notifySettings("Deleted preset '$name'.");
   }
 
   // ── UI ───────────────────────────────────────────────────────────────────

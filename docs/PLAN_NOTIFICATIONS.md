@@ -101,7 +101,9 @@ Rules that apply to every notification:
   only by their job's notification, which now shows even with the app open
   — the `appInForeground` suppression is gone, moved up from N5.)* Go through each call site: delete the duplicates in
   A, cut E, and reword as title + body.
-- **N5 – Remove the in-app layer.** Delete `toast.dart`, the `SnackBar`
+- **N5 – Remove the in-app layer.** *(Built: toast.dart, the snackbar
+  theme and messenger key, and the pill's finished card are gone; Settings
+  uses `notifySettings`.)* Delete `toast.dart`, the `SnackBar`
   paths, the `ScaffoldMessenger` key in `main.dart`, and the pill's outcome
   morph (its live progress stays; see Q2). Remove `appInForeground`
   suppression from `ProgressNotifier.finish`.

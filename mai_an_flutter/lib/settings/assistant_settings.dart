@@ -160,7 +160,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
     await _write({'gemini_api_key': key});
     if (!mounted) return;
     setState(() => _baseKey = key);
-    showSettingsSnack(context, 'Gemini API key saved.');
+    notifySettings('Gemini API key saved.');
   }
 
   Future<void> _saveServer() async {
@@ -176,7 +176,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
       _baseUrl = _ollamaUrl.text = url;
       _baseOllamaModel = _ollamaModel.text = model;
     });
-    showSettingsSnack(context, 'Local server saved.');
+    notifySettings('Local server saved.');
   }
 
   Future<void> _savePersonality() async {
@@ -184,7 +184,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
     await _write({'personality_prompt': text});
     if (!mounted) return;
     setState(() => _basePersonality = text);
-    showSettingsSnack(context, 'System directive saved.');
+    notifySettings('System directive saved.');
   }
 
   Future<void> _refreshModels({bool announce = true}) async {
@@ -195,7 +195,6 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
       }
       return;
     }
-    final messenger = ScaffoldMessenger.of(context);
     setState(() => _loadingModels = true);
     try {
       final listFn = widget.listModels ?? listGeminiModels;
@@ -210,15 +209,11 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
       _ensureModelOption(current, ' (not offered for this key)');
       setState(() => _model = current);
       if (announce) {
-        showSnackOn(messenger, '${models.length} Gemini models available.');
+        notifySettings('${models.length} Gemini models available.');
       }
     } catch (exc) {
       if (announce && mounted) {
-        showSnackOn(
-          messenger,
-          "Couldn't load Gemini models: $exc",
-          problem: true,
-        );
+        notifySettings("Couldn't load Gemini models: $exc", problem: true);
       }
     } finally {
       if (mounted) setState(() => _loadingModels = false);
@@ -227,7 +222,6 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
 
   Future<void> _testConnection() async {
     if (_testing) return;
-    final messenger = ScaffoldMessenger.of(context);
     final provider = _provider.isEmpty ? 'gemini' : _provider;
     final factory =
         widget.engineFactory ??
@@ -266,16 +260,16 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
       ]);
       if (!mounted) return;
       if (res.success) {
-        showSnackOn(messenger, '✓ $provider connection OK.');
+        notifySettings('✓ $provider connection OK.');
         if (provider == 'gemini') {
           await _refreshModels(announce: false);
         }
       } else {
-        showSnackOn(messenger, '✗ Connection failed: ${res.errorMessage}');
+        notifySettings('✗ Connection failed: ${res.errorMessage}');
       }
     } catch (exc) {
       if (mounted) {
-        showSnackOn(messenger, '✗ Connection failed: $exc', problem: true);
+        notifySettings('✗ Connection failed: $exc', problem: true);
       }
     } finally {
       if (mounted) setState(() => _testing = false);

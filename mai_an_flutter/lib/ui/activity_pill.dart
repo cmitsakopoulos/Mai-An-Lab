@@ -18,8 +18,7 @@ enum _ActivityKind { downloads, analysis }
 ///   without doubling the bottom chrome height.
 /// - Displays a living 3-bar equalizer pulse for DSP analysis and a smooth
 ///   animated progress bar along the bottom edge.
-/// - Morphs briefly into a completion/error summary when a job ends so the
-///   user sees the outcome in-app without a missed popup.
+/// - Goes away when the job ends: how it went is the job's notification.
 class ActivityPill extends StatefulWidget {
   const ActivityPill({
     super.key,
@@ -38,10 +37,7 @@ class ActivityPill extends StatefulWidget {
 
   /// Whether [ActivityPill] currently occupies space above the mini player.
   static bool isVisible(DspAnalysis analysis, DownloadQueue? downloads) =>
-      analysis.running ||
-      analysis.lastOutcome != null ||
-      (downloads?.activeCount ?? 0) > 0 ||
-      downloads?.lastBatchOutcome != null;
+      analysis.running || (downloads?.activeCount ?? 0) > 0;
 
   @override
   State<ActivityPill> createState() => _ActivityPillState();
@@ -73,48 +69,6 @@ class _ActivityPillState extends State<ActivityPill> {
                   widget.analysis,
                   extraCount: bothActive ? 1 : 0,
                 );
-        } else if (q?.lastBatchOutcome case final dlDone?) {
-          final queue = q!;
-          card = _buildOutcomeCard(
-            context,
-            key: const ValueKey('outcome_dl'),
-            title: dlDone.title,
-            detail: dlDone.detail,
-            isError: dlDone.hasFailures,
-            actionLabel:
-                dlDone.hasFailures && queue.retryableFailures().isNotEmpty
-                ? 'Retry'
-                : null,
-            onAction: dlDone.hasFailures
-                ? () {
-                    final n = queue.retryFailed();
-                    queue.clearOutcome();
-                    if (n > 0) {
-                      widget.onSnack(
-                        'Retrying $n download${n != 1 ? 's' : ''}.',
-                      );
-                    }
-                  }
-                : null,
-            onTap: () {
-              queue.clearOutcome();
-              showDownloadSheet(context, queue, widget.onSnack);
-            },
-            onDismiss: queue.clearOutcome,
-          );
-        } else if (widget.analysis.lastOutcome case final dspDone?) {
-          card = _buildOutcomeCard(
-            context,
-            key: const ValueKey('outcome_dsp'),
-            title: dspDone.title,
-            detail: dspDone.detail,
-            isError: dspDone.isError,
-            onTap: () {
-              widget.analysis.clearOutcome();
-              widget.onOpenAudioSettings?.call();
-            },
-            onDismiss: widget.analysis.clearOutcome,
-          );
         }
 
         final visible = card != null;
@@ -253,77 +207,6 @@ class _ActivityPillState extends State<ActivityPill> {
           onPressed: analysis.cancel,
         ),
       ],
-    );
-  }
-
-  Widget _buildOutcomeCard(
-    BuildContext context, {
-    required Key key,
-    required String title,
-    required String detail,
-    required bool isError,
-    required VoidCallback onDismiss,
-    String? actionLabel,
-    VoidCallback? onAction,
-    VoidCallback? onTap,
-  }) {
-    final color = isError ? context.warning : context.success;
-    return Dismissible(
-      key: key,
-      direction: DismissDirection.horizontal,
-      onDismissed: (_) => onDismiss(),
-      child: _PillFrame(
-        grouped: widget.grouped,
-        progress: 1.0,
-        progressColor: color.withValues(alpha: 0.6),
-        onTap: onTap,
-        leading: _IconBadge(
-          color: color,
-          child: Icon(
-            isError ? Icons.warning_amber_rounded : Icons.check_rounded,
-            color: color,
-            size: 17,
-          ),
-        ),
-        headline: title,
-        detail: detail,
-        trailing: [
-          if (actionLabel != null && onAction != null) ...[
-            InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: onAction,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
-                ),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  actionLabel,
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 4),
-          ],
-          IconButton(
-            icon: const Icon(Icons.close_rounded, size: 16),
-            color: Tokens.dim,
-            tooltip: 'Dismiss',
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-            onPressed: onDismiss,
-          ),
-        ],
-      ),
     );
   }
 
