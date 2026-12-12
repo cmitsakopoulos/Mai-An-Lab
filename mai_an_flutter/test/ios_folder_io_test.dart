@@ -64,7 +64,10 @@ void main() {
               f.path: f.statSync().modified.millisecondsSinceEpoch / 1000,
           };
         case 'beginRead':
-          expect((args as Map)['paths'], everyElement(startsWith(music.path)));
+          expect(
+            (args as Map)['paths'],
+            everyElement(startsWith(available[args['id']]!)),
+          );
           return 'lease';
         case 'endRead':
           expect(args, 'lease');
@@ -189,10 +192,11 @@ void main() {
       );
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
+      final audio = File('test/goldens/tags/tagged.flac').readAsBytesSync();
       server.listen((req) {
         req.response
-          ..contentLength = 3
-          ..add([1, 2, 3])
+          ..contentLength = audio.length
+          ..add(audio)
           ..close();
       });
       final job = (DownloadQueue(host)..holdWorker = true).enqueue({
@@ -209,7 +213,16 @@ void main() {
           );
       final saved = await receive();
       expect(saved.single, '${downloads.path}/track.flac');
-      expect(File(saved.single).readAsBytesSync(), [1, 2, 3]);
+      expect(File(saved.single).readAsBytesSync(), audio);
+      final reopened = await LibraryRepository.open(
+        '${base.path}/library.db',
+        writable: false,
+      );
+      try {
+        expect((await reopened.allTracks()).single.path, saved.single);
+      } finally {
+        await reopened.close();
+      }
       await File(saved.single).delete();
       await expectLater(receive(cancel: true), throwsA(isA<JobCancelled>()));
       expect(calls.where((c) => c == 'publish').length, 1);
@@ -228,7 +241,7 @@ void main() {
         '${docs.path}/Download Recovery',
       ).listSync(recursive: true).whereType<File>().single;
       expect(recovered.path, endsWith('/track.flac'));
-      expect(recovered.readAsBytesSync(), [1, 2, 3]);
+      expect(recovered.readAsBytesSync(), audio);
       available.remove('ios-files:saved');
       await expectLater(
         host.downloadDir(),

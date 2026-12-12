@@ -9,6 +9,7 @@ import '../core/app_config.dart';
 import '../core/haptics.dart';
 import '../library/library_controller.dart';
 import '../scan/library_folder.dart';
+import '../scan/library_scanner.dart' show kScanExtensions;
 import '../scan/ios_folders.dart';
 import '../settings/config_controller.dart';
 import '../sources/streamrip_api.dart';
@@ -122,6 +123,25 @@ class AppDownloadHost implements DownloadHost {
         }
       } finally {
         if (!keepFinishedFiles) await scratch.delete(recursive: true);
+      }
+      // The Downloads and Library folders may be different. Index the actual
+      // published paths while Files is providing their bytes.
+      final audio = saved
+          .where((path) => kScanExtensions.any(path.toLowerCase().endsWith))
+          .toList();
+      if (audio.isNotEmpty) {
+        try {
+          await IosFolders.read(
+            grant,
+            audio,
+            () => library.importDownloadedFiles(audio),
+          );
+        } catch (e) {
+          onSnack(
+            'Files were saved. Could not add them to the library.',
+            color: Colors.orange,
+          );
+        }
       }
     }
     if (history != null && saved.isNotEmpty && !isCompanionUrl(job.url)) {

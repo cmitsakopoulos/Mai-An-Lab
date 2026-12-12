@@ -445,13 +445,18 @@ class LibraryController extends ChangeNotifier
   }
 
   /// Index the exact completed iPhone transfer, including playable files without tags.
-  Future<void> importDownloadedFile(String path) async {
+  Future<void> importDownloadedFile(String path) =>
+      importDownloadedFiles([path]);
+
+  Future<void> importDownloadedFiles(List<String> paths) async {
     final repo = _repo;
     if (repo == null || !repo.writable) throw StateError('Library unavailable');
     final rows = await Isolate.run(() {
-      final modified =
-          File(path).lastModifiedSync().microsecondsSinceEpoch / 1e6;
-      return readTagsBatch([(path, modified)], imported: true);
+      final batch = [
+        for (final path in paths)
+          (path, File(path).lastModifiedSync().microsecondsSinceEpoch / 1e6),
+      ];
+      return readTagsBatch(batch, imported: true);
     });
     if (rows.isEmpty) throw const FormatException('Unreadable audio');
     await repo.insertTracksBatch(rows, await repo.artistAliases());
