@@ -118,6 +118,19 @@ elif ((release)); then
 else
   echo "Note: maian_p2p not built (maian_p2p/build.sh --mac): the app builds without the remote link" >&2
 fi
+# MaiAnNotify, the notifications (tool/notify): next to the launcher, so
+# they carry the app's name and icon. Without it maian falls back to
+# AppleScript's (shown as Script Editor, no buttons).
+if clang -fobjc-arc -O2 -mmacosx-version-min=11.0 -framework AppKit \
+    -framework UserNotifications tool/notify/MaiAnNotify.m \
+    -o "$APP/Contents/MacOS/MaiAnNotify" 2>/dev/null; then
+  codesign --force --sign - "$APP/Contents/MacOS/MaiAnNotify" >/dev/null 2>&1 || true
+elif ((release)); then
+  echo "MaiAnNotify did not build (xcode-select --install): a release needs it" >&2
+  exit 1
+else
+  echo "Note: MaiAnNotify did not build: notifications fall back to AppleScript" >&2
+fi
 cp ../LICENSE "$APP/Contents/Resources/LICENSE.txt"
 
 cat > "$APP/Contents/Info.plist" <<PLIST

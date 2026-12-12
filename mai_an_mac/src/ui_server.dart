@@ -78,6 +78,7 @@ class UiServer {
     if (s == null) throw StateError('No free UI port from $port');
     _http = s;
     port = s.port;
+    server.pageUrl = url;
     s.listen(_dispatch);
     applyRemote();
     return port;

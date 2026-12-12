@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import '../notices.dart';
 import 'os_linux.dart';
 import 'os_macos.dart';
 
@@ -118,8 +119,18 @@ abstract class HostOs {
   /// manager can't select).
   Future<void> reveal(String path) async {}
 
-  /// A desktop notification. Fire and forget.
-  void notify(String title, String body) {}
+  /// A desktop notification. Fire and forget. Clicks and button presses,
+  /// where the desktop reports them, arrive on [noticeEvents].
+  void notify(Notice n) {}
+
+  /// Takes a posted notice away (a confirmation after its time), where the
+  /// desktop can.
+  void unnotify(String id) {}
+
+  /// Whether this desktop lets the Companion's notifications show: false
+  /// when turned off, null when it can't tell. [changed] runs when an
+  /// answer arrives later.
+  bool? notificationsAllowed([void Function()? changed]) => null;
 
   /// Whether this computer has a desktop session: a screen to open the page
   /// on, notifications someone sees, a file manager. False on a server.

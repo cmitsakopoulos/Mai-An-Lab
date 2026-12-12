@@ -1,0 +1,175 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:mai_an_core/catalogue.dart' show DeviceRole;
+import 'package:test/test.dart';
+
+import '../src/home.dart';
+import '../src/notices.dart';
+import '../src/os/os.dart';
+import '../src/server.dart';
+
+/// Records what would reach the desktop.
+class _Desk extends OtherOs {
+  final posted = <Notice>[];
+  final opened = <String>[];
+
+  @override
+  void notify(Notice n) => posted.add(n);
+
+  @override
+  Future<void> open(String target) async => opened.add(target);
+}
+
+void main() {
+  group('Notice', () {
+    test('keys and timeouts by kind', () {
+      expect(const Notice('Library', 'Saved').id, 'done:Library');
+      expect(
+        const Notice('Sync', 'x', kind: NoticeKind.problem).id,
+        'problem:Sync',
+      );
+      expect(const Notice('a', 'b', kind: NoticeKind.confirm).id, 'confirm');
+      expect(const Notice('a', 'b', key: 'k').id, 'k');
+      expect(
+        const Notice('a', 'b', kind: NoticeKind.confirm).timeout,
+        Notice.confirmFor,
+      );
+      expect(
+        const Notice(
+          'a',
+          'b',
+          kind: NoticeKind.confirm,
+          buttons: [(id: 'u', label: 'Undo')],
+        ).timeout,
+        Notice.confirmWithButtonFor,
+      );
+      expect(const Notice('a', 'b').timeout, Duration.zero);
+    });
+
+    test('round-trips through JSON', () {
+      final n = Notice.fromJson(
+        const Notice(
+          'Transfers',
+          'Sent 3 songs',
+          kind: NoticeKind.problem,
+          route: '#transfers',
+          buttons: [(id: 'r', label: 'Retry')],
+        ).toJson(),
+      );
+      expect(n.kind, NoticeKind.problem);
+      expect(n.route, '#transfers');
+      expect(n.buttons.single.label, 'Retry');
+    });
+  });
+
+  test('the helper: posts as JSON lines, clicks come back', () async {
+    final dir = Directory.systemTemp.createTempSync('notify_helper');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final log = File('${dir.path}/in.txt');
+    // Stands in for MaiAnNotify: says it's allowed, keeps what it's sent,
+    // and answers each post with a click and a press.
+    final script = File('${dir.path}/fake.sh')
+      ..writeAsStringSync('''#!/bin/bash
+echo '{"op":"status","status":"authorized"}'
+while IFS= read -r line; do
+  echo "\$line" >> "${log.path}"
+  echo '{"op":"click","id":"done:Library","route":"#library"}'
+  echo '{"op":"press","id":"done:Library","button":"srv:1"}'
+done
+''');
+    await Process.run('chmod', ['+x', script.path]);
+    final h = MacNotifyHelper(script.path);
+    final events = <NoticeEvent>[];
+    final sub = noticeEvents.stream.listen(events.add);
+    addTearDown(sub.cancel);
+    expect(h.post(const Notice('Library', 'Saved', route: '#library')), isTrue);
+    for (var i = 0; i < 50 && events.length < 2; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(h.allowed, isTrue);
+    expect(log.readAsStringSync(), contains('"op":"post"'));
+    expect(log.readAsStringSync(), contains('"thread":"done"'));
+    expect(events.first, (id: 'done:Library', route: '#library', button: null));
+    expect(events[1].button, 'srv:1');
+    expect(events[1].route, '#library');
+  });
+
+  test('a helper that can\'t start falls back', () async {
+    final h = MacNotifyHelper('/nonexistent/MaiAnNotify');
+    expect(h.post(const Notice('a', 'b')), isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(h.usable, isFalse);
+    expect(h.post(const Notice('a', 'b')), isFalse);
+  });
+
+  group('the server', () {
+    late Directory tmp;
+    late _Desk desk;
+    late HostOs was;
+
+    setUp(() {
+      tmp = Directory.systemTemp.createTempSync('notices_srv');
+      was = HostOs.current;
+      HostOs.current = desk = _Desk();
+    });
+    tearDown(() {
+      HostOs.current = was;
+      tmp.deleteSync(recursive: true);
+    });
+
+    CompanionServer make({bool headless = false}) {
+      final home = MaiAnHome('${tmp.path}/home');
+      return CompanionServer(
+        home: home,
+        settings: Settings.load(home),
+        port: 0,
+        beaconUdpPort: 0,
+        beaconTargets: const [],
+        headless: headless,
+      )..pageUrl = 'http://localhost:8946';
+    }
+
+    test('a Companion posts; a click opens the page there', () {
+      final s = make();
+      s.post(const Notice('Transfers', 'Sent', route: '#transfers'));
+      expect(desk.posted.single.title, 'Transfers');
+      noticeEvents.add((
+        id: 'done:Transfers',
+        route: '#transfers',
+        button: null,
+      ));
+      expect(desk.opened, ['http://localhost:8946/#transfers']);
+    });
+
+    test('a button runs its callback once', () {
+      final s = make();
+      var undone = 0;
+      s.post(
+        const Notice('Library', 'Removed', kind: NoticeKind.confirm),
+        press: ('Undo', () => undone++),
+      );
+      final b = desk.posted.single.buttons.single;
+      expect(b.label, 'Undo');
+      noticeEvents.add((id: 'confirm', route: '', button: b.id));
+      noticeEvents.add((id: 'confirm', route: '', button: b.id));
+      expect(undone, 1);
+    });
+
+    test('a server sends none, nor does the notify setting off', () {
+      final s = make()..role = DeviceRole.server;
+      s.post(const Notice('a', 'b'));
+      expect(desk.posted, isEmpty);
+      s.role = DeviceRole.companion;
+      s.settings.set('notify', false);
+      s.post(const Notice('a', 'b'));
+      expect(desk.posted, isEmpty);
+    });
+
+    test('a headless computer sends none', () {
+      final s = make(headless: true);
+      s.post(const Notice('a', 'b'));
+      expect(desk.posted, isEmpty);
+    });
+  });
+}

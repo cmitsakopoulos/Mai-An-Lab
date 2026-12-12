@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../notices.dart';
 import 'os.dart';
 
 /// Linux: the XDG data folder, a systemd user unit, `systemd-inhibit`,
@@ -207,14 +208,41 @@ class LinuxOs extends HostOs {
     } catch (_) {}
   }
 
+  /// `notify-send`: urgency by kind, a confirmation's timeout, and buttons
+  /// where libnotify has `--action` (0.7.9+), whose answer comes back on
+  /// its output; an older one is asked again without them.
   @override
-  void notify(String title, String body) {
+  void notify(Notice n) {
     if (!_hasDesktop) return;
-    Process.start('notify-send', [
+    final args = [
       '--app-name=Mai An Companion',
-      title,
-      body,
-    ]).then((p) => p.exitCode, onError: (_) => 0);
+      '--urgency=${n.kind == NoticeKind.confirm ? 'low' : 'normal'}',
+      if (n.timeout > Duration.zero)
+        '--expire-time=${n.timeout.inMilliseconds}',
+      n.title,
+      n.body,
+    ];
+    if (n.buttons.isEmpty) {
+      Process.start(
+        'notify-send',
+        args,
+      ).then((p) => p.exitCode, onError: (_) => 0);
+      return;
+    }
+    Process.run('notify-send', [
+      for (final b in n.buttons) '--action=${b.id}=${b.label}',
+      ...args,
+    ]).then((r) {
+      final pressed = '${r.stdout}'.trim();
+      if (r.exitCode != 0) {
+        Process.start(
+          'notify-send',
+          args,
+        ).then((p) => p.exitCode, onError: (_) => 0);
+      } else if (n.buttons.any((b) => b.id == pressed)) {
+        noticeEvents.add((id: n.id, route: n.route, button: pressed));
+      }
+    }, onError: (_) => null);
   }
 
   @override

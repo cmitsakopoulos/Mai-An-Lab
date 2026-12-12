@@ -1,6 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
+import '../notices.dart';
 import 'os.dart';
+
+/// The notification helper in the app bundle, when there is one.
+final MacNotifyHelper? _helper = MacNotifyHelper.find();
 
 /// macOS: AppleScript pickers and banners, a LaunchAgent, `caffeinate`,
 /// `route`/`ifconfig`, `diskutil`, `open`.
@@ -164,15 +169,29 @@ class MacOs extends HostOs {
   @override
   Future<void> reveal(String path) => _run('/usr/bin/open', ['-R', path]);
 
-  /// A Notification Center banner, through AppleScript (no entitlement, no
-  /// helper app).
+  /// A Notification Center notification: through the app's `MaiAnNotify`
+  /// helper (the Companion's name and icon, buttons, clicks), else
+  /// AppleScript (shown as Script Editor, no buttons; `maian` run from a
+  /// terminal, or a build without the helper).
   @override
-  void notify(String title, String body) {
+  void notify(Notice n) {
+    if (_helper?.post(n) ?? false) return;
     Process.start('/usr/bin/osascript', [
       '-e',
-      'display notification ${_q(body)} with title ${_q('Mai An Companion')} '
-          'subtitle ${_q(title)}',
+      'display notification ${_q(n.body)} with title ${_q('Mai An Companion')} '
+          'subtitle ${_q(n.title)}',
     ]).then((p) => p.exitCode, onError: (_) => 0);
+  }
+
+  @override
+  void unnotify(String id) => _helper?.remove(id);
+
+  @override
+  bool? notificationsAllowed([void Function()? changed]) {
+    final h = _helper;
+    if (h == null || !h.usable) return null;
+    unawaited(h.checkStatus(changed));
+    return h.allowed;
   }
 
   /// What is mounted under `/Volumes`, but the startup disk (a link to

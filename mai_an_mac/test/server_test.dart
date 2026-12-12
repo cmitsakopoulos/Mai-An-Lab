@@ -499,13 +499,18 @@ void main() {
         beaconTargets: const [],
         headless: true,
       );
-      // Without a notifier a server would call the desktop's; with one
-      // (tests, --no-notify) that one decides.
-      s.notify('x', 'y');
+      // A server sends no notifications at all (PLAN_NOTIFICATIONS.md).
       final shown = <String>[];
       s.notifier = (t, _) => shown.add(t);
       s.notify('Phone paired', 'Pixel');
+      expect(shown, isEmpty);
+      // Made a Companion, it does.
+      s.role = DeviceRole.companion;
+      s.notify('Phone paired', 'Pixel');
       expect(shown, ['Phone paired']);
+      s.role = DeviceRole.server;
+      s.notify('Phone paired', 'Pixel');
+      expect(shown, hasLength(1));
       final st = await s.snapshot();
       expect(st['headless'], true);
       expect((st['install'] as Map)['ffmpeg'], contains('ffmpeg'));

@@ -61,6 +61,7 @@ import 'p2p_host.dart';
 import 'page_player.dart';
 import 'phone_away.dart';
 import 'multipart.dart';
+import 'notices.dart';
 import 'net.dart';
 import 'reports.dart';
 import 'rpc.dart';
@@ -1089,13 +1090,68 @@ class CompanionServer {
   }
 
   /// A desktop notification ([notifier] in tests); off with the "notify"
-  /// setting.
+  /// setting, and never on a server (PLAN_NOTIFICATIONS.md, server mode).
   void Function(String title, String body)? notifier;
   void notify(String title, String body) => _notify(title, body);
 
-  void _notify(String title, String body) {
-    if (!settings.notify || (headless && notifier == null)) return;
-    (notifier ?? HostOs.current.notify)(title, body);
+  void _notify(String title, String body) => post(Notice(title, body));
+
+  /// The page's address, for a click on a notification ([UiServer] sets it).
+  String? pageUrl;
+
+  /// Whether this computer sends notifications at all.
+  bool get notifies =>
+      settings.notify &&
+      role != DeviceRole.server &&
+      (notifier != null || !headless);
+
+  /// Buttons waiting to be pressed: their callbacks, until they lapse.
+  final _buttons = <String, (void Function(), DateTime)>{};
+  int _buttonSeq = 0;
+  StreamSubscription<NoticeEvent>? _noticeEvents;
+
+  /// Posts [n] ([NoticeKind]); [press] adds a button that runs a callback
+  /// here, once, while the notification can still be showing.
+  void post(Notice n, {(String, void Function())? press}) {
+    if (!notifies || n.body.trim().isEmpty) return;
+    if (press != null) {
+      final now = DateTime.now();
+      _buttons.removeWhere((_, b) => b.$2.isBefore(now));
+      final id = 'srv:${++_buttonSeq}';
+      final lasts = n.kind == NoticeKind.confirm
+          ? n.timeout + const Duration(seconds: 30)
+          : const Duration(minutes: 30);
+      _buttons[id] = (press.$2, now.add(lasts));
+      n = Notice(
+        n.title,
+        n.body,
+        kind: n.kind,
+        key: n.key,
+        route: n.route,
+        buttons: [...n.buttons, (id: id, label: press.$1)],
+      );
+    }
+    if (notifier case final f?) return f(n.title, n.body);
+    _noticeEvents ??= noticeEvents.stream.listen(_noticeEvent);
+    HostOs.current.notify(n);
+  }
+
+  /// A click opens the page where the notice points; a button runs its
+  /// callback.
+  void _noticeEvent(NoticeEvent e) {
+    final b = e.button;
+    if (b == null) {
+      if (pageUrl case final u?)
+        unawaited(HostOs.current.open('$u/${e.route}'));
+      return;
+    }
+    final f = _buttons.remove(b);
+    if (f == null || f.$2.isBefore(DateTime.now())) return;
+    try {
+      f.$1();
+    } catch (err) {
+      _note('A notification button failed: $err');
+    }
   }
 
   final clients = <String, ClientInfo>{};
@@ -1303,6 +1359,8 @@ class CompanionServer {
   }
 
   Future<void> stop() async {
+    unawaited(_noticeEvents?.cancel());
+    _noticeEvents = null;
     selfUpdate?.stop();
     covers.flush();
     artistPics.flush();

@@ -254,7 +254,11 @@ media_session` shows the metadata duration.
   and they can't have buttons.
 
 ### Plan
-- **M0 – A real notifier.** A small Swift helper, `MaiAnNotify`, built by
+- **M0 – A real notifier.** *(Built, in Objective-C rather than Swift:
+  `tool/notify/MaiAnNotify.m`, built with clang by `make_app.sh`, since this
+  Mac's Command Line Tools have a Swift that matches none of their SDKs.
+  `src/notices.dart` runs it. Not yet tried on screen: the first run asks
+  for permission.)* A small Swift helper, `MaiAnNotify`, built by
   `make_app.sh` with `swiftc` into `Contents/MacOS/` of the `.app`, using
   `UNUserNotificationCenter`. The notifications carry the Companion's name
   and icon, the same key replaces the last (`threadIdentifier` + request
@@ -264,7 +268,10 @@ media_session` shows the metadata duration.
   the same way. macOS asks for permission on first use. If the helper is
   missing or refused (running `maian` from a terminal, an old build), it
   falls back to today's `osascript`.
-- **M1 – One way in.** `os.notify(Notice)` with the phone's five kinds
+- **M1 – One way in.** *(Built: `Notice` and `NoticeKind`;
+  `server.post(Notice, press:)`; a click opens the page at the notice's
+  route; a server, `--no-notify` or a headless computer posts nothing.)*
+  `os.notify(Notice)` with the phone's five kinds
   (A–E) and the same fields (`kind, key, title, body, action, undo`).
   Linux: `notify-send` with the urgency set by kind and `--action` where the
   installed version supports it.
