@@ -16,7 +16,7 @@ import {forgetArtists} from '/js/covers.js';
 import {app} from '/js/state.js';
 import {
   $, post, el, hhmm, sw, fill, badge, btn, qrPair, viaOf, awaySince,
-  linked, SVCS, toast, stateBox, hl, go, notice, agoMs, size,
+  linked, SVCS, notify, stateBox, hl, go, notice, agoMs, size,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmPrompt, renderManifestForm, openSheet} from '/js/components.js';
@@ -227,16 +227,16 @@ async function setPhone(key, value, field) {
     const res = await rpcCall('settings.set', {key, value, baseRev: manifest.rev}, {timeoutMs: 10000});
     manifest.rev = res.rev;
     updateLocalField(key, field.type === 'secret' ? {isSet: !!res.isSet} : {value: res.value});
-    toast(field.type === 'secret'
+    notify(field.type === 'secret'
       ? (res.isSet ? field.label + ' updated on the phone' : field.label + ' cleared on the phone')
-      : 'Saved on the phone', {tone: 'ok'});
+      : 'Saved on the phone');
     return true;
   } catch (e) {
     if (e.code === 'conflict') {
-      toast('Settings changed on the phone, so they were read again', {tone: 'bad'});
+      notify('Settings changed on the phone, so they were read again', {kind: 'problem'});
       await loadManifest(true);
     } else {
-      toast(e.message || 'The phone refused that change', {tone: 'bad'});
+      notify(e.message || 'The phone refused that change', {kind: 'problem'});
     }
     return false;
   } finally {
@@ -254,10 +254,10 @@ async function runPhoneAction(key, field) {
   try {
     const res = await rpcCall(field.rpc, {}, {timeoutMs: 45000});
     if (res && Array.isArray(res.models) && res.models.length) geminiModels = res.models;
-    if (res && res.message) toast(res.message, {tone: res.ok === false ? 'bad' : 'ok'});
-    else if (res && res.models) toast(res.models.length + ' Gemini models available.', {tone: 'ok'});
+    if (res && res.message) notify(res.message, {kind: res.ok === false ? 'problem' : 'confirm'});
+    else if (res && res.models) notify(res.models.length + ' Gemini models available.');
   } catch (e) {
-    toast(e.message || 'The phone could not do that', {tone: 'bad'});
+    notify(e.message || 'The phone could not do that', {kind: 'problem'});
   } finally {
     busyKeys.delete(key);
     draw();
@@ -410,12 +410,12 @@ async function openRawConfig() {
     try {
       const res = await rpcCall('config.raw_save', {text: area.value}, {timeoutMs: 15000});
       original = area.value;
-      if (res.warning) toast(res.warning, {tone: 'bad'});
-      else toast('Configuration saved.', {tone: 'ok'});
+      if (res.warning) notify(res.warning, {kind: 'problem'});
+      else notify('Configuration saved.');
       loadManifest(true);
       sheet.close();
     } catch (e) {
-      toast('Save failed: ' + (e.message || e), {tone: 'bad'});
+      notify('Save failed: ' + (e.message || e), {kind: 'problem'});
       saveBtn.disabled = false;
     }
   }, 'primary', 'check');
@@ -504,7 +504,7 @@ async function setRelay(url) {
   if (url) u.save.lastChild.textContent = 'Checking the relay…';
   const res = await post('/api/remote/relay', {url});
   u.save.disabled = u.back.disabled = false; u.save.lastChild.textContent = label;
-  if (res._ok) { u.input.value = ''; toast(url ? 'Now using the relay at ' + url : 'Back on n0\'s public relays'); }
+  if (res._ok) { u.input.value = ''; notify(url ? 'Now using the relay at ' + url : 'Back on n0\'s public relays'); }
 }
 
 async function setService(id, input) {

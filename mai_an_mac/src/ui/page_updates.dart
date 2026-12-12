@@ -3,7 +3,7 @@ const uiPageUpdatesJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, el, icon, size, agoMs, clock, when, pctOf, sw, fill, badge, empty,
-  notice, item, btn, more, copyText, saveLater, linked, ver, toast, go,
+  notice, item, btn, more, copyText, saveLater, linked, ver, notify, go,
 } from '/js/core.js';
 import {confirmPrompt, choosePath} from '/js/components.js';
 import {revealItem} from '/js/core.js';
@@ -70,7 +70,7 @@ export async function chooseApk() {
   const picked = await choosePath({title: 'The Mai An (or Soulseek engine) APK to offer', files: true, ext: ['apk'], memo: 'apk'});
   if (!picked) return;
   const r = await post('/api/update/choose', {path: picked[0]});
-  if (r.update) toast(offeredText(r.update));
+  if (r.update) notify(offeredText(r.update));
 }
 
 async function chooseInto(url, title, memo) {
@@ -212,7 +212,7 @@ export function initUpdates() {
   $('gitNotes').addEventListener('click', async () => {
     const r = await post('/api/update/git-notes');
     if (r.text == null) return;
-    if (!r.text) { toast('No new commits since the last build'); return; }
+    if (!r.text) { notify('No new commits since the last build'); return; }
     const d = $('draftNotes');
     d.value = d.value.trim() ? d.value.trimEnd() + '\n' + r.text : r.text;
     draftDirty = true; saveDraft(d.value);

@@ -2,7 +2,7 @@
 const uiPageAudioJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, el, sv, fill, badge, btn, empty, notice, icon, toast, go,
+  $, el, sv, fill, badge, btn, empty, notice, icon, notify, go,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {confirmAction} from '/js/components.js';
@@ -210,7 +210,7 @@ async function sendDspSet(payload, {silent = false, redraw = true} = {}) {
     }
     return true;
   } catch (e) {
-    if (!silent) toast(e.message || 'DSP update failed', {tone: 'bad'});
+    if (!silent) notify(e.message || 'DSP update failed', {kind: 'problem'});
     return false;
   }
 }
@@ -221,12 +221,12 @@ async function sendPreset(params, successMsg) {
     dsp = next;
     soundFromPhone(dsp);
     if (next.eq) eqType = next.eq.presetType === 'custom' ? 'custom' : 'system';
-    if (successMsg) toast(successMsg, {tone: 'ok'});
+    if (successMsg) notify(successMsg);
     drawAudio();
     syncMeterSubscription();
     return true;
   } catch (e) {
-    toast(e.message || 'Preset change failed', {tone: 'bad'});
+    notify(e.message || 'Preset change failed', {kind: 'problem'});
     return false;
   }
 }
@@ -464,7 +464,7 @@ function buildEqCard(eq) {
   });
   const doSave = async () => {
     const name = saveInput.value.trim();
-    if (!name) { toast('Preset name cannot be empty.', {tone: 'bad'}); return; }
+    if (!name) { notify('Preset name cannot be empty.', {kind: 'problem'}); return; }
     const ok = await sendPreset({target: 'eq', action: 'save', name, gains}, "Preset '" + name + "' saved.");
     if (ok) saveInput.value = '';
   };

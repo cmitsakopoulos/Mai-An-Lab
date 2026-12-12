@@ -2,7 +2,7 @@
 /// computers this one shares its library with, pairing with one more by
 /// its address and PIN, and every device paired here, each removable.
 const uiHouseholdJs = r'''
-import {$, el, fill, badge, btn, post, get, toast, agoMs, size, fieldError} from '/js/core.js';
+import {$, el, fill, badge, btn, post, get, notify, agoMs, size, fieldError} from '/js/core.js';
 import {confirmPrompt, openSheet} from '/js/components.js';
 
 let rev = null, info = null, loading = false, adding = false, open = false;
@@ -55,7 +55,7 @@ function addForm() {
     adding = true; go.disabled = true; go.lastChild.textContent = 'Pairing…';
     try {
       const r = await post('/api/household/add', {address: address.value, pin: pin.value});
-      if (r._ok) { info = r; open = false; toast('Paired: the library syncs now'); }
+      if (r._ok) { info = r; open = false; notify('Paired: the library syncs now'); }
     } finally { adding = false; draw(); }
   }, '', 'plus');
   pin.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
@@ -86,7 +86,7 @@ function draw() {
 
 async function syncNow() {
   const r = await post('/api/household/sync');
-  if (r._ok) { info = r; draw(); toast('Synced'); }
+  if (r._ok) { info = r; draw(); notify('Synced'); }
 }
 
 async function removeComputer(c) {
@@ -94,14 +94,14 @@ async function removeComputer(c) {
   if (!ok) return;
   const d = (info.devices || []).find(x => x.uid === c.uid);
   const r = d ? await post('/api/household/remove', {id: d.id}) : await post('/api/household/remove', {uid: c.uid});
-  if (r._ok) { info = r; draw(); toast(c.name + ' is removed'); }
+  if (r._ok) { info = r; draw(); notify(c.name + ' is removed'); }
 }
 
 async function removeDevice(d) {
   const ok = await confirmPrompt({title: 'Remove ' + (d.name || 'this device') + '?', message: 'Its key stops working here. It needs the PIN to pair again. Other devices stay paired.', confirm: 'Remove', danger: true});
   if (!ok) return;
   const r = await post('/api/household/remove', {id: d.id});
-  if (r._ok) { info = r; draw(); toast((d.name || 'The device') + ' is removed'); }
+  if (r._ok) { info = r; draw(); notify((d.name || 'The device') + ' is removed'); }
 }
 
 // ── What this computer keeps (5.0 D.3) ──
@@ -185,12 +185,12 @@ async function setRole(k) {
     if (!ok) return;
   }
   const r = await post('/api/role', {role: k});
-  if (r._ok) { layoutKey = null; toast(k === 'server' ? 'This computer is the server: nothing plays here' : 'This computer is a Companion: songs can play here'); }
+  if (r._ok) { layoutKey = null; notify(k === 'server' ? 'This computer is the server: nothing plays here' : 'This computer is a Companion: songs can play here'); }
 }
 
 async function setMode(k) {
   const r = await post('/api/layout', {mode: k});
-  if (r._ok) { layoutKey = null; toast(k === 'own' ? 'Only what you put here stays here' : k === 'picked' ? 'Marked songs come here on their own' : 'Every song comes here'); }
+  if (r._ok) { layoutKey = null; notify(k === 'own' ? 'Only what you put here stays here' : k === 'picked' ? 'Marked songs come here on their own' : 'Every song comes here'); }
 }
 
 // ── Free up space (5.0 D.5) ──
@@ -201,7 +201,7 @@ async function freeUpSheet() {
   const c = await post('/api/library/free_up', {check: true});
   if (!c._ok) return;
   if (!c.couldFiles) {
-    toast('Nothing can go: no other device holds music this computer has', {tone: 'bad', duration: 5000});
+    notify('Nothing can go: no other device holds music this computer has', {kind: 'problem'});
     return;
   }
   const choices = AMOUNTS.filter(a => a < c.could);
@@ -228,7 +228,7 @@ async function freeUpSheet() {
         sh.close();
         if (!r._ok) return;
         const why = r.failed.length ? ' — ' + r.failed[0] : r.kept ? ' — ' + r.kept + ' kept: no other device is known to hold the same file' : '';
-        toast('Freed ' + size(r.bytes) + ' (' + r.files + (r.files === 1 ? ' file' : ' files') + ')' + why, {tone: r.failed.length ? 'bad' : 'ok', duration: why ? 8000 : 3500});
+        notify('Freed ' + size(r.bytes) + ' (' + r.files + (r.files === 1 ? ' file' : ' files') + ')' + why, {kind: r.failed.length ? 'problem' : 'confirm'});
       }, 'danger', 'trash'),
     ],
   });

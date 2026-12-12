@@ -2,7 +2,7 @@
 const uiAppJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, post, go, closeMenu, toast, getMenuOpen, liveClient, viaOf, linked,
+  $, post, go, closeMenu, notify, getMenuOpen, liveClient, viaOf, linked,
   healthWarnings, H_, remote,
 } from '/js/core.js';
 import {createEventStream, clearConfirmCache} from '/js/rpc.js';
@@ -114,7 +114,7 @@ function renderFailed(name, e) {
   console.error('Mai An: drawing ' + name + ' failed', e);
   if (failed.has(name)) return;
   failed.add(name);
-  toast('Part of this page (' + name + ') could not be drawn: ' + (e && e.message || e), {tone: 'bad', duration: 6000});
+  notify('Part of this page (' + name + ') could not be drawn: ' + (e && e.message || e), {kind: 'problem'});
 }
 
 function showPage(p, sub = '') {

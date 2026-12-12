@@ -5,7 +5,7 @@
 /// holds is edited here, and its files follow where tags are written.
 const uiSongSheetJs = r'''
 import {app} from '/js/state.js';
-import {el, icon, get, post, toast, btn, agoMs, day, mmss, dur, size} from '/js/core.js';
+import {el, icon, get, post, notify, btn, agoMs, day, mmss, dur, size} from '/js/core.js';
 import {coverArt} from '/js/covers.js';
 import {openSheet, confirmPrompt} from '/js/components.js';
 import {rpcCan} from '/js/rpc.js';
@@ -85,7 +85,7 @@ function form(d, ref) {
     if (!Object.keys(changes).length) return load(ref);
     const r = await post('/api/song/edit', {id: d.id, changes});
     if (!r._ok) return;
-    toast('Saved. Its files follow where tags are written.', {tone: 'ok'});
+    notify('Saved. Its files follow where tags are written.');
     load(ref);
   };
   return section('Details', 'Editing', [el('dl', {class: 'song-dl edit'}, ...rows),
@@ -150,7 +150,7 @@ function history(d, ref) {
         if (!ok) return;
         const r = await post('/api/song/undo', {id: d.id, rev: h.rev});
         if (!r._ok) return;
-        toast(r.skipped && r.skipped.length ? 'Undone, except ' + r.skipped.map(k => LABELS[k] || k).join(', ') + ' (changed again since)' : 'Undone', {tone: 'ok'});
+        notify(r.skipped && r.skipped.length ? 'Undone, except ' + r.skipped.map(k => LABELS[k] || k).join(', ') + ' (changed again since)' : 'Undone');
         load(ref);
       }, 'ghost small')),
     ...Object.entries(h.changes).map(([k, [a, b]]) => el('div', {class: 'tiny'}, el('span', {class: 'mute'}, (LABELS[k] || k) + ': '), say(a) + ' → ' + say(b))))));
@@ -225,10 +225,10 @@ function found(d, ref, source, r) {
   const use = async () => {
     const changes = {};
     for (const {x, box} of boxes) if (box.checked && !x.cant) changes[x.field] = x.value;
-    if (!Object.keys(changes).length) return toast('Tick what to use first');
+    if (!Object.keys(changes).length) return notify('Tick what to use first');
     const res = await post('/api/lookup/use', {id: d.id, changes, source});
     if (!res._ok) return;
-    if (res.applied != null) toast('Used. Undo it from History.', {tone: 'ok'});
+    if (res.applied != null) notify('Used. Undo it from History.');
     load(ref);
   };
   const usable = r.facts.some(x => !x.cant);

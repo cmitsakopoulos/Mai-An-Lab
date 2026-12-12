@@ -303,7 +303,7 @@ media_session` shows the metadata duration.
   the artists' batch edit mistakes under their fields.)* as on the phone (N4): delete duplicates, cut status
   narration, form errors as field errors (DESIGN.md's `stateBox` and field
   rules), title + body.
-- **M5 – Remove** `#toast`, its styles in `ui_style.dart`, and `toast()`.
+- **M5 – Remove** *(Built: every call is `notify()`; DESIGN.md says so.)* `#toast`, its styles in `ui_style.dart`, and `toast()`.
   Add a rule in DESIGN.md: messages go through `notify()`, never in the page.
 - **M6 – When notifications are blocked** (Q3): the helper reports the
   permission (`getNotificationSettings`). When off, the page shows the same

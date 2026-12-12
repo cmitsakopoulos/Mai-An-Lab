@@ -4,7 +4,7 @@ import {app} from '/js/state.js';
 import {
   $, post, get, el, icon, compact, agoMs, dur, mmss, day, nTracks, fill, badge,
   empty, notice, item, btn, go, swatch, SWATCHES, openMenu, openPicker, closeMenu,
-  showPop, more, popper, linked, toast,
+  showPop, more, popper, linked, notify,
 } from '/js/core.js';
 import {confirmAction, openSheet} from '/js/components.js';
 import {mosaic} from '/js/covers.js';
@@ -19,7 +19,7 @@ const isLive = sm => !!(sm && sm.kind && sm.kind !== 'walk');
 export function addToPlaylist(anchor, paths, what) {
   const L = app.S && app.S.library;
   paths = [...new Set(paths.filter(Boolean))];
-  if (!L || !L.known) { toast('The phone hasn\'t shared its playlists yet'); return; }
+  if (!L || !L.known) { notify('The phone hasn\'t shared its playlists yet'); return; }
   if (!paths.length) return;
   const label = what || nTracks(paths.length);
   openPicker(anchor, {
@@ -185,7 +185,7 @@ function drawPlaylist() {
           for (const rp of pickedList) {
             await op({op: 'remove', playlist: p.id, path: rp});
           }
-          toast('Removed ' + nTracks(pickedList.length));
+          notify('Removed ' + nTracks(pickedList.length));
           drawPlaylist();
         }, 'danger', 'trash'),
         btn('Clear', () => { plPicked.clear(); drawPlaylist(); }, 'ghost'),
@@ -292,14 +292,14 @@ function addBox(p) {
 
 export async function op(body, done) {
   const r = await post('/api/library/op', body);
-  if (r._ok) toast(r.applied ? (done || 'Saved') : (done ? done + ' · ' : '') + 'Asked of the phone' + (app.S && linked(app.S) ? ': it answers in a moment' : app.live ? ': it answers on its next check' : ': it answers when it connects'));
+  if (r._ok) notify(r.applied ? (done || 'Saved') : (done ? done + ' · ' : '') + 'Asked of the phone' + (app.S && linked(app.S) ? ': it answers in a moment' : app.live ? ': it answers on its next check' : ': it answers when it connects'));
   plKey = '';
   return r;
 }
 
 async function undoEdits(p) {
   for (const id of p.waiting) await post('/api/library/cancel', {id});
-  plKey = ''; toast('Edits taken back');
+  plKey = ''; notify('Edits taken back');
 }
 
 function smartLine(sm) {
@@ -418,7 +418,7 @@ function importM3u() {
     const file = f.files && f.files[0]; f.remove();
     if (!file) return;
     const r = await post('/api/library/import_m3u', {name: file.name, text: await file.text()});
-    if (r._ok) { toast('Imported ' + nTracks(r.matched) + (r.missed ? ', ' + r.missed + ' not on the phone' : '')); plSel = r.op.id; plKey = ''; go('playlists'); app.render(app.S); }
+    if (r._ok) { notify('Imported ' + nTracks(r.matched) + (r.missed ? ', ' + r.missed + ' not on the phone' : '')); plSel = r.op.id; plKey = ''; go('playlists'); app.render(app.S); }
   });
   document.body.append(f); f.click();
 }

@@ -4,7 +4,7 @@
 /// line plays from there. Looked up from LRCLIB by this computer when first
 /// opened; never written into the files.
 const uiLyricsJs = r'''
-import {$, post, el, icon, more, btn, fill, toast} from '/js/core.js';
+import {$, post, el, icon, more, btn, fill, notify} from '/js/core.js';
 import {openSheet} from '/js/components.js';
 
 // L: what is shown. {ref, loading} while asking; then {ref, song, lyrics,
@@ -36,7 +36,7 @@ export async function showLyrics(force = false) {
   const r = await post('/api/lyrics', {ref, force, title: who.title, artist: who.artist});
   if (!L || L.ref !== ref) return;
   L = {ref, song: r.song || null, lyrics: r.lyrics || null, error: r.error || (r._ok ? null : 'Couldn’t get the lyrics')};
-  if (force && L.lyrics && !L.error) toast(L.lyrics.status === 'synced' || L.lyrics.status === 'plain' ? 'Lyrics looked up again' : 'LRCLIB has none for this song');
+  if (force && L.lyrics && !L.error) notify(L.lyrics.status === 'synced' || L.lyrics.status === 'plain' ? 'Lyrics looked up again' : 'LRCLIB has none for this song');
   draw();
 }
 
@@ -143,7 +143,7 @@ function editLyrics() {
         sheet.close();
         L = {...L, lyrics: r.lyrics, error: null};
         draw();
-        toast('Lyrics saved', {tone: 'ok'});
+        notify('Lyrics saved');
       }, 'primary'),
     ],
     width: 'min(560px, 94vw)',

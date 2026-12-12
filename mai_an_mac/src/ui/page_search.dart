@@ -7,7 +7,7 @@ const uiPageSearchJs = r'''
 import {app} from '/js/state.js';
 import {
   $, get, el, icon, size, mmss, nTracks, fill, badge, btn, empty, notice,
-  item, more, toast, go, extCover, showPop, closeMenu, getMenuOpen,
+  item, more, notify, go, extCover, showPop, closeMenu, getMenuOpen,
   phoneAway,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
@@ -199,7 +199,7 @@ async function togglePreview(it) {
     PV.blobUrl = URL.createObjectURL(new Blob([buf], {type: res.type || 'audio/mpeg'}));
     const cap = (res && res.maxSeconds) || 30;
     a.onended = () => { if (PV.key === key) stopPreview(); };
-    a.onerror = () => { if (PV.key === key) { toast('The preview could not play', {tone: 'bad'}); stopPreview(); } };
+    a.onerror = () => { if (PV.key === key) { notify('The preview could not play', {kind: 'problem'}); stopPreview(); } };
     a.ontimeupdate = () => { if (PV.key === key && a.currentTime >= cap) stopPreview(); };
     a.src = PV.blobUrl;
     await a.play();
@@ -208,7 +208,7 @@ async function togglePreview(it) {
     pvChanged();
   } catch (e) {
     if (PV.key !== key) return;
-    toast(e.message || 'No preview for this track', {tone: 'bad'});
+    notify(e.message || 'No preview for this track', {kind: 'problem'});
     stopPreview();
   }
 }
@@ -427,7 +427,7 @@ async function loadLanding(refresh) {
   try {
     SR.landing = await rpcCall('search.landing', {refresh: !!refresh}, {timeoutMs: 25000});
   } catch (e) {
-    if (refresh) toast(e.message || 'Could not load the landing cards', {tone: 'bad'});
+    if (refresh) notify(e.message || 'Could not load the landing cards', {kind: 'problem'});
   } finally {
     SR.landingLoading = false;
     if (document.body.dataset.page === 'search' && app.S) drawSearch(app.S);
@@ -445,7 +445,7 @@ async function checkNewReleases() {
     drawSearch(app.S);
     setTimeout(() => loadLanding(true), 8000);
   } catch (e) {
-    toast(e.message || 'Could not start the new-release check', {tone: 'bad'});
+    notify(e.message || 'Could not start the new-release check', {kind: 'problem'});
   }
 }
 
@@ -599,7 +599,7 @@ async function runOnlineSearch() {
   } catch (e) {
     if (e.code === 'cancelled') {
       SR.onlineStage = '';
-      toast('Search stopped');
+      notify('Search stopped');
     } else {
       SR.onlineError = e.message || 'Online search failed';
       SR.onlineStage = '';
@@ -659,11 +659,11 @@ async function runSoulseekSearch() {
   } catch (e) {
     if (e.code === 'cancelled') {
       SR.onlineStage = '';
-      toast('Soulseek search stopped');
+      notify('Soulseek search stopped');
     } else {
       SR.onlineError = e.message || 'Soulseek search blocked or failed';
       SR.onlineStage = '';
-      toast(SR.onlineError, {tone: 'bad'});
+      notify(SR.onlineError, {kind: 'problem'});
     }
   } finally {
     if (SR.searchId === id) {
@@ -677,10 +677,10 @@ async function runSoulseekSearch() {
 async function enqueueOnline(items, label) {
   try {
     const res = await rpcCall('downloads.enqueue', {items, qualityTier: SR.quality}, {timeoutMs: 12000});
-    toast('Queued ' + (label || nTracks(res.queued || items.length)) + ' on the phone (' + SR.quality.toUpperCase() + ')', {tone: 'ok'});
+    notify('Queued ' + (label || nTracks(res.queued || items.length)) + ' on the phone (' + SR.quality.toUpperCase() + ')');
     return true;
   } catch (e) {
-    toast(e.message || 'Could not queue download', {tone: 'bad'});
+    notify(e.message || 'Could not queue download', {kind: 'problem'});
     return false;
   }
 }
@@ -766,16 +766,16 @@ async function soulseekToggle(goOnline) {
     if (!ok) return;
     try {
       SR.slskState = await rpcCall('soulseek.connect', {}, {timeoutMs: 25000});
-      toast('Soulseek is online through your phone VPN', {tone: 'ok'});
+      notify('Soulseek is online through your phone VPN');
     } catch (e) {
-      toast(e.message || 'Soulseek refused connection', {tone: 'bad'});
+      notify(e.message || 'Soulseek refused connection', {kind: 'problem'});
     }
   } else {
     try {
       SR.slskState = await rpcCall('soulseek.disconnect', {}, {timeoutMs: 12000});
-      toast('Soulseek disconnected');
+      notify('Soulseek disconnected');
     } catch (e) {
-      toast(e.message || 'Could not disconnect Soulseek', {tone: 'bad'});
+      notify(e.message || 'Could not disconnect Soulseek', {kind: 'problem'});
     }
   }
   drawSearch(app.S);
@@ -784,9 +784,9 @@ async function soulseekToggle(goOnline) {
 async function setStayOnline(on) {
   try {
     SR.slskState = await rpcCall('soulseek.stay_online', {on}, {timeoutMs: 10000});
-    toast(on ? 'Soulseek stays online when you leave Mai-An on the phone' : 'Soulseek disconnects again when you leave Mai-An', on ? {tone: 'ok'} : {});
+    notify(on ? 'Soulseek stays online when you leave Mai-An on the phone' : 'Soulseek disconnects again when you leave Mai-An');
   } catch (e) {
-    toast(e.message || 'Could not change Stay online', {tone: 'bad'});
+    notify(e.message || 'Could not change Stay online', {kind: 'problem'});
   }
   drawSearch(app.S);
 }
@@ -796,9 +796,9 @@ async function rescanShare() {
     const res = await rpcCall('soulseek.share_rescan', {}, {timeoutMs: 120000});
     if (res && res.soulseek) SR.slskState = res.soulseek;
     const n = (res && res.files) || 0;
-    toast(n ? 'Sharing ' + n.toLocaleString() + ' file' + (n === 1 ? '' : 's') : 'Nothing to share yet: add music to the share folder on the phone', {tone: n ? 'ok' : ''});
+    notify(n ? 'Sharing ' + n.toLocaleString() + ' file' + (n === 1 ? '' : 's') : 'Nothing to share yet: add music to the share folder on the phone');
   } catch (e) {
-    toast(e.message || 'Could not rescan the share folder', {tone: 'bad'});
+    notify(e.message || 'Could not rescan the share folder', {kind: 'problem'});
   }
   drawSearch(app.S);
 }
@@ -807,10 +807,10 @@ async function soulseekDownloadFiles(username, files, label) {
   try {
     const res = await rpcCall('soulseek.download', {username, files}, {timeoutMs: 25000});
     if (res && res.soulseek) SR.slskState = res.soulseek;
-    toast('Queued ' + (label || nTracks(res.queued || files.length)) + ' from ' + username, {tone: 'ok'});
+    notify('Queued ' + (label || nTracks(res.queued || files.length)) + ' from ' + username);
     drawSearch(app.S);
   } catch (e) {
-    toast(e.message || 'Soulseek download refused', {tone: 'bad'});
+    notify(e.message || 'Soulseek download refused', {kind: 'problem'});
   }
 }
 
@@ -882,12 +882,12 @@ async function openWishlist() {
       W = await rpcCall('soulseek.wishlist_add', {term}, {timeoutMs: 10000});
       input.value = '';
       draw();
-      toast('Added “' + term + '” to your wishlist', {tone: 'ok'});
-    } catch (e) { toast(e.message || 'Could not add it', {tone: 'bad'}); }
+      notify('Added “' + term + '” to your wishlist');
+    } catch (e) { notify(e.message || 'Could not add it', {kind: 'problem'}); }
   }
   async function remove(term) {
     try { W = await rpcCall('soulseek.wishlist_remove', {term}, {timeoutMs: 10000}); draw(); }
-    catch (e) { toast(e.message || 'Could not remove it', {tone: 'bad'}); }
+    catch (e) { notify(e.message || 'Could not remove it', {kind: 'problem'}); }
   }
   async function openHits(term) {
     sheet.setTitle('Matches for “' + term + '”');
@@ -911,9 +911,9 @@ async function addCurrentToWishlist() {
   if (!term) return;
   try {
     await rpcCall('soulseek.wishlist_add', {term}, {timeoutMs: 10000});
-    toast('Added “' + term + '” to your wishlist', {tone: 'ok'});
+    notify('Added “' + term + '” to your wishlist');
   } catch (e) {
-    toast(e.message || 'Could not add it', {tone: 'bad'});
+    notify(e.message || 'Could not add it', {kind: 'problem'});
   }
 }
 

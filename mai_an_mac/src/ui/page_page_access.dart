@@ -2,7 +2,7 @@
 /// to browsers on other devices, makes sign-in codes, and lists the
 /// signed-in browsers so any can be signed out.
 const uiPageAccessJs = r'''
-import {$, el, fill, badge, btn, post, get, toast, sw, copyText, remote} from '/js/core.js';
+import {$, el, fill, badge, btn, post, get, notify, sw, copyText, remote} from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
 
 let rev = null, info = null, loading = false, code = null, codeTimer = 0;
@@ -58,7 +58,7 @@ async function signOut(x) {
   const mine = x.id === info.mine;
   if (mine && !await confirmPrompt({title: 'Sign out this browser?', message: 'You will need a new code to come back.', confirm: 'Sign out'})) return;
   const r = await post('/api/page/signout', {id: x.id});
-  if (r._ok) { info = r; draw(); toast(x.name + ' is signed out'); }
+  if (r._ok) { info = r; draw(); notify(x.name + ' is signed out'); }
   if (mine) location.replace('/');
 }
 
@@ -66,7 +66,7 @@ async function signOutAll() {
   const ok = await confirmPrompt({title: 'Sign out every browser?', message: 'Each one needs a new code to open this page again' + (remote ? ', this one too.' : '.'), confirm: 'Sign out all', danger: true});
   if (!ok) return;
   const r = await post('/api/page/signout', {all: true});
-  if (r._ok) { info = r; code = null; draw(); toast('Every browser is signed out'); }
+  if (r._ok) { info = r; code = null; draw(); notify('Every browser is signed out'); }
   if (remote) location.replace('/');
 }
 
@@ -86,7 +86,7 @@ async function toggle(e) {
   const r = await post('/api/page/remote', {on});
   if (!r._ok) { e.target.checked = !on; return; }
   info = r; if (!on) code = null; draw();
-  toast(on ? 'Other devices can sign in now' : 'Only this computer opens the page now');
+  notify(on ? 'Other devices can sign in now' : 'Only this computer opens the page now');
 }
 
 export function initPageAccess() {

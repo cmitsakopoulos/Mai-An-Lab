@@ -2,7 +2,7 @@
 /// where backups go, how often, Back up now, the backups there, and
 /// putting one back.
 const uiBackupJs = r'''
-import {el, fill, badge, btn, post, get, toast, agoMs, size, notice} from '/js/core.js';
+import {el, fill, badge, btn, post, get, notify, agoMs, size, notice} from '/js/core.js';
 import {confirmPrompt, choosePath} from '/js/components.js';
 
 let rev = null, info = null, loading = false, busy = false;
@@ -84,7 +84,7 @@ async function now() {
   busy = true; draw();
   try {
     const r = await post('/api/backup/now', {});
-    if (r._ok) toast('Backed up: ' + size(r.size), {tone: 'ok'});
+    if (r._ok) notify('Backed up: ' + size(r.size));
   } finally { busy = false; load(rev); }
 }
 
@@ -97,7 +97,7 @@ async function restore(b) {
   });
   if (!ok) return;
   const r = await post('/api/backup/restore', {path: b.path});
-  if (r._ok) { toast('Quit Mai An and open it again to finish'); load(rev); }
+  if (r._ok) { notify('Quit Mai An and open it again to finish'); load(rev); }
 }
 
 async function cancel() {

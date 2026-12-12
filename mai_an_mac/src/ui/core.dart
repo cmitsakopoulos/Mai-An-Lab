@@ -31,11 +31,6 @@ export function notify(body, {kind = 'confirm', title = '', route = ''} = {}) {
   }).catch(() => {});
 }
 
-/// The old in-page message: a problem when [tone] is bad or warn.
-export function toast(t, {tone = ''} = {}) {
-  notify(t, {kind: tone === 'bad' || tone === 'warn' ? 'problem' : 'confirm'});
-}
-
 export async function post(p, body) {
   const r = await fetch(p, {method: 'POST', headers: {...H, 'content-type': 'application/json'}, body: JSON.stringify(body || {})});
   signedOut(r);
@@ -242,7 +237,7 @@ export const SWATCHES = ['#FF9F0A', '#FF453A', '#FF375F', '#BF5AF2', '#5E5CE6', 
 export async function copyText(t, msg) {
   try { await navigator.clipboard.writeText(t); }
   catch (_) { const a = el('textarea', {}); a.value = t; document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); }
-  toast(msg || 'Copied');
+  notify(msg || 'Copied');
 }
 
 export function qrPair(s) {

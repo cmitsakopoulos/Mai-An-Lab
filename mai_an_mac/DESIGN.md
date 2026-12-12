@@ -61,14 +61,14 @@ Numbers that change (counts, times, sizes) use `.num` (tabular figures).
   decoration.
 - Outlines are solid hairlines (`--line`); no glows.
 
-## Sheets, modals, toasts, menus
+## Sheets, modals, messages, menus
 
 | Use | For |
 |---|---|
 | ⋯ menu (`openMenu`, `more`) | Secondary actions on a row or card |
 | Sheet (`openSheet`) | Editing or reading something bigger than a row, while the page stays in view: tag editor, config.toml, a song's details |
 | Modal (`confirmPrompt`, `confirmAction`) | Only to confirm something destructive or costly. The phone's own wording comes first (`confirmAction`). Never `window.confirm()` |
-| Toast (`toast`) | The result of an action the person just took. Errors use `tone: 'bad'`. Never the only place an ongoing problem is reported: that goes on Devices → Worth a look |
+| Message (`notify`) | The result of an action the person just took, as a notification on this computer, never in the page. `kind: 'problem'` for what didn't work. A form mistake goes under its field (`fieldError`) instead. What the server notices by itself (a song that couldn't be got, a phone gone) it notifies itself; the page doesn't repeat it. Never the only place an ongoing problem is reported: that goes on Devices → Worth a look. A server, and the page opened from another device, post none |
 
 ## Navigation
 
@@ -138,5 +138,5 @@ the same everywhere.
 
 Everything from the phone (names, titles, tags, file names) goes in with
 `textContent` (`el()` does this), never as HTML. A drawing error in one part
-of the page is caught, logged and shown as a toast; it must not stop the
+of the page is caught, logged and notified as a problem; it must not stop the
 rest of the page.

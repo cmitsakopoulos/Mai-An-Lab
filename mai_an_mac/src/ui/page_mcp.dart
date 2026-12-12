@@ -2,7 +2,7 @@
 /// on this Mac (Claude Desktop, Claude Code…) use the library, shows how to
 /// connect one, and who used it lately.
 const uiMcpJs = r'''
-import {$, el, fill, badge, btn, post, get, toast, agoMs, copyText, sw} from '/js/core.js';
+import {$, el, fill, badge, btn, post, get, notify, agoMs, copyText, sw} from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
 
 let rev = null, info = null, loading = false;
@@ -59,7 +59,7 @@ async function toggle(e) {
   const r = await post('/api/mcp', {on});
   if (!r._ok) { e.target.checked = !on; return; }
   info = r; draw();
-  toast(on ? 'Other apps can use your library' : 'Other apps can\'t use your library now');
+  notify(on ? 'Other apps can use your library' : 'Other apps can\'t use your library now');
 }
 
 export function initMcp() {

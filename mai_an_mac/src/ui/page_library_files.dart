@@ -4,7 +4,7 @@
 /// since the overnight pass of 2026-12-04 is Library → To review.
 const uiLibraryFilesJs = r'''
 import {app} from '/js/state.js';
-import {$, el, icon, fill, badge, btn, post, get, toast, meter, notice, compact, installHint} from '/js/core.js';
+import {$, el, icon, fill, badge, btn, post, get, notify, meter, notice, compact, installHint} from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmPrompt, choosePath} from '/js/components.js';
 
@@ -233,7 +233,7 @@ function reviewRow(r) {
       if (r.onPhone) await rpcCall('catalogue.review', {id: r.id, same}, {timeoutMs: 20000});
       else await post('/api/catalogue/review', {id: r.id, same});
     } catch (e) {
-      toast(e.message || 'Couldn\'t settle it', {tone: 'bad'});
+      notify(e.message || 'Couldn\'t settle it', {kind: 'problem'});
     }
     busy.delete(key); reload();
   };
@@ -281,14 +281,14 @@ async function settle(p, accept, viaEditor) {
       if (r && r.conflicts && r.conflicts.length) throw new Error(r.conflicts[0].reason || 'Changed on the phone meanwhile');
       if (r && r.errors && r.errors.length) throw new Error(r.errors[0].error || 'The phone couldn\'t write it');
       if (!p.onPhone) await post('/api/catalogue/proposal', {ids: [p.id], accept: true, applied_there: true});
-      toast('Changed on the phone');
+      notify('Changed on the phone');
     } else if (p.onPhone) {
       await rpcCall('catalogue.settle', {ids: [p.id], accept}, {timeoutMs: 20000});
     } else {
       await post('/api/catalogue/proposal', {ids: [p.id], accept});
     }
   } catch (e) {
-    toast(e.message || 'Couldn\'t change it', {tone: 'bad'});
+    notify(e.message || 'Couldn\'t change it', {kind: 'problem'});
   } finally {
     busy.delete(key); reload();
   }

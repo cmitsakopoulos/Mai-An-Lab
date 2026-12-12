@@ -4,7 +4,7 @@ const uiPageTransfersJs = r'''
 import {app} from '/js/state.js';
 import {
   $, H, post, el, size, agoMs, qLabel, fill, badge, empty, item, btn, more,
-  copyText, movingItems, toast, progressItem, pctOf, notice, linked,
+  copyText, movingItems, notify, progressItem, pctOf, notice, linked,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {choosePath} from '/js/components.js';
@@ -53,7 +53,7 @@ async function dlAction(params) {
     if (res && res.state) phoneDownloads = res.state;
     drawPhoneDownloads();
   } catch (e) {
-    toast(e.message || 'Download action failed', {tone: 'bad'});
+    notify(e.message || 'Download action failed', {kind: 'problem'});
   }
 }
 
@@ -63,7 +63,7 @@ async function slskTxAction(params) {
     if (res && res.soulseek && phoneDownloads) phoneDownloads.soulseek = res.soulseek;
     drawPhoneDownloads();
   } catch (e) {
-    toast(e.message || 'Soulseek action failed', {tone: 'bad'});
+    notify(e.message || 'Soulseek action failed', {kind: 'problem'});
   }
 }
 
@@ -95,7 +95,7 @@ function drawPhoneDownloads() {
           const next = await rpcCall('soulseek.disconnect', {}, {timeoutMs: 12000});
           phoneDownloads.soulseek = next;
           drawPhoneDownloads();
-        } catch (e) { toast(e.message || 'Could not disconnect', {tone: 'bad'}); }
+        } catch (e) { notify(e.message || 'Could not disconnect', {kind: 'problem'}); }
       }, 'danger') : null,
     ));
   }
@@ -193,9 +193,9 @@ export async function handleFiles(files) {
   for (const apk of apks.slice(0, 2)) {
     const r = await fetch('/api/update/upload?name=' + encodeURIComponent(apk.name), {method: 'POST', headers: H, body: apk});
     const j = await r.json().catch(() => ({}));
-    toast(j.update ? offeredText(j.update) : (j.error || 'Could not read the APK'), {tone: j.update ? '' : 'bad'});
+    notify(j.update ? offeredText(j.update) : (j.error || 'Could not read the APK'), {kind: j.update ? 'confirm' : 'problem'});
   }
-  if (!audio.length) { if (!apks.length && files.length) toast('Not audio or an APK'); return; }
+  if (!audio.length) { if (!apks.length && files.length) notify('Not audio or an APK'); return; }
   app.showPage('devices/transfers');
   const paths = [], drop = $('drop'), was = drop.innerHTML;
   try {
@@ -206,7 +206,7 @@ export async function handleFiles(files) {
       if (j.path) paths.push(j.path);
     }
     await post('/api/send', {paths, quality: app.S ? app.S.quality : 'aac_vbr_max', dsp: $('dsp').checked});
-    toast('Preparing ' + paths.length + ' track' + (paths.length === 1 ? '' : 's') + ' for the phone');
+    notify('Preparing ' + paths.length + ' track' + (paths.length === 1 ? '' : 's') + ' for the phone');
   } finally { drop.innerHTML = was; }
 }
 
@@ -222,7 +222,7 @@ export function initTransfers() {
     const paths = await choosePath({title: 'Send to the phone', files: true, multiple: true, ext: SENDABLE, confirm: 'Send', memo: 'send'});
     if (!paths) return;
     const r = await post('/api/choose-send', {paths, quality: app.S ? app.S.quality : null, dsp: $('dsp').checked});
-    if (r.queued) toast('Preparing ' + r.queued + ' track' + (r.queued === 1 ? '' : 's'));
+    if (r.queued) notify('Preparing ' + r.queued + ' track' + (r.queued === 1 ? '' : 's'));
   });
   $('file').addEventListener('change', e => { handleFiles(e.target.files); e.target.value = ''; });
 }

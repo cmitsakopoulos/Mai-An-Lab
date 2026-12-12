@@ -3,7 +3,7 @@ const uiPagePhoneJs = r'''
 import {app} from '/js/state.js';
 import {
   $, get, el, sv, icon, size, compact, agoMs, dur, when, day, pctOf, fill, meter,
-  badge, empty, notice, item, ver, btn, toast, nTracks,
+  badge, empty, notice, item, ver, btn, notify, nTracks,
 } from '/js/core.js';
 import {installHint} from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
@@ -257,9 +257,9 @@ async function runCareJob(kind) {
   drawCare();
   try {
     const r = await rpcCall('maintenance.run', {kind}, {timeoutMs: 120000});
-    toast(r.message || 'Done', {tone: 'ok'});
+    notify(r.message || 'Done');
   } catch (e) {
-    toast(e.message || 'The phone could not do that', {tone: 'bad'});
+    notify(e.message || 'The phone could not do that', {kind: 'problem'});
   } finally {
     careBusy = null;
     careAt = 0;
@@ -278,9 +278,9 @@ async function backupNow() {
   drawCare();
   try {
     const r = await rpcCall('phone.backup_to_mac', {}, {timeoutMs: 600000, id});
-    toast('Backup saved on the computer: ' + (r.saved || 'done'), {tone: 'ok'});
+    notify('Backup saved on the computer: ' + (r.saved || 'done'));
   } catch (e) {
-    toast(e.code === 'conflict' ? 'A backup is already running on the phone' : 'Backup failed: ' + (e.message || e), {tone: 'bad'});
+    notify(e.code === 'conflict' ? 'A backup is already running on the phone' : 'Backup failed: ' + (e.message || e), {kind: 'problem'});
   } finally {
     if (unsub) unsub();
     careBusy = null;
@@ -329,9 +329,9 @@ async function startOffload() {
       if (!ok) return;
       r = await rpcCall('phone.offload_start', {confirmed: true}, {timeoutMs: 30000});
     }
-    toast(r.started ? 'Sending ' + nTracks(r.total) + ' to this computer for analysis' : (r.message || 'Nothing to analyse'), {tone: 'ok'});
+    notify(r.started ? 'Sending ' + nTracks(r.total) + ' to this computer for analysis' : (r.message || 'Nothing to analyse'));
   } catch (e) {
-    toast(e.message || 'Could not start the offload', {tone: 'bad'});
+    notify(e.message || 'Could not start the offload', {kind: 'problem'});
   } finally {
     careBusy = null;
     careAt = 0;
@@ -343,7 +343,7 @@ async function cancelOffload() {
   try {
     await rpcCall('phone.offload_cancel', {}, {timeoutMs: 10000});
   } catch (e) {
-    toast(e.message || 'Could not cancel', {tone: 'bad'});
+    notify(e.message || 'Could not cancel', {kind: 'problem'});
   }
   careAt = 0;
   loadCare();
@@ -356,7 +356,7 @@ async function setAutoOffload(input) {
     if (care && care.offload) care.offload.autoEnabled = !!r.autoEnabled;
   } catch (e) {
     input.checked = !on;
-    toast(e.message || 'The phone refused that change', {tone: 'bad'});
+    notify(e.message || 'The phone refused that change', {kind: 'problem'});
   }
   careAt = 0;
   loadCare();
@@ -418,10 +418,10 @@ async function runUpkeepStream(kind, method, params, doneMsg) {
     const res = await rpcCall(method, params, {timeoutMs: 120000, id});
     if (res && res.status && typeof res.status === 'object') upkeep = res.status;
     else if (res && res.totalTracks != null) upkeep = res;
-    toast((res && res.notice) || doneMsg, {tone: 'ok'});
+    notify((res && res.notice) || doneMsg);
   } catch (e) {
-    if (e.code === 'cancelled') toast('Cancelled');
-    else toast(e.message || 'Upkeep operation failed', {tone: 'bad'});
+    if (e.code === 'cancelled') notify('Cancelled');
+    else notify(e.message || 'Upkeep operation failed', {kind: 'problem'});
   } finally {
     if (upkeepJobUnsub) { upkeepJobUnsub(); upkeepJobUnsub = null; }
     upkeepJobId = null;
@@ -464,11 +464,11 @@ async function openMissingSheet() {
         if (!ok) return;
         try {
           const r = await rpcCall('library.remove_missing', {}, {timeoutMs: 20000});
-          toast('Removed ' + nTracks(r.removed || 0) + ' missing entries', {tone: 'ok'});
+          notify('Removed ' + nTracks(r.removed || 0) + ' missing entries');
           sheet.close();
           loadUpkeep(true);
         } catch (e) {
-          toast(e.message || 'Could not remove missing entries', {tone: 'bad'});
+          notify(e.message || 'Could not remove missing entries', {kind: 'problem'});
         }
       }, 'danger', 'trash'),
     ]);
@@ -501,7 +501,7 @@ async function openDuplicatesSheet() {
       }
     }
     const delBtn = btn('Delete selected (' + sel.size + ')', async () => {
-      if (!sel.size) { toast('Select at least one duplicate to delete'); return; }
+      if (!sel.size) { notify('Select at least one duplicate to delete'); return; }
       const ok = await confirmAction('library.delete_duplicates', {
         vars: {count: String(sel.size)},
         fallback: {
@@ -518,11 +518,11 @@ async function openDuplicatesSheet() {
         const r = await rpcCall('library.delete_tracks', {paths: [...sel], duplicates: true}, {timeoutMs: 30000});
         const n = (r.deleted || []).length;
         const errs = (r.errors || []).length;
-        toast('Deleted ' + nTracks(n) + (errs ? ' · ' + errs + ' failed' : ''), {tone: errs ? 'bad' : 'ok'});
+        notify('Deleted ' + nTracks(n) + (errs ? ' · ' + errs + ' failed' : ''), {kind: errs ? 'problem' : 'confirm'});
         sheet.close();
         loadUpkeep(true);
       } catch (e) {
-        toast(e.message || 'Delete failed', {tone: 'bad'});
+        notify(e.message || 'Delete failed', {kind: 'problem'});
         delBtn.disabled = false;
       }
     }, 'danger', 'trash');
@@ -627,10 +627,10 @@ function drawUpkeep() {
     try {
       const r = await rpcCall('library.rebuild_graph', {}, {timeoutMs: 60000});
       if (r && r.status) upkeep = r.status;
-      toast('Similarity graph rebuilt (' + (r.tracks || 0) + ' tracks)', {tone: 'ok'});
+      notify('Similarity graph rebuilt (' + (r.tracks || 0) + ' tracks)');
       drawUpkeep();
     } catch (e) {
-      toast(e.message || 'Graph rebuild failed', {tone: 'bad'});
+      notify(e.message || 'Graph rebuild failed', {kind: 'problem'});
     }
   }, 'ghost');
   graphBtn.disabled = busy || !u.canWrite;

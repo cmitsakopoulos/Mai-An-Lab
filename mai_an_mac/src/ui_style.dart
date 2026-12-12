@@ -348,11 +348,6 @@ body.dragging:not([data-page=transfers]):not([data-page=playlists]) .veil{displa
 .results{max-height:300px;overflow:auto;margin-top:8px}
 .results .item{padding:7px 4px}
 
-/* toast */
-.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);opacity:0;transition:.25s;
-  background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:13px;font-weight:600;pointer-events:none;
-  box-shadow:0 10px 30px rgba(0,0,0,.35);z-index:60;max-width:80vw}
-.toast.show{opacity:1;transform:translateX(-50%)}
 
 /* ── now playing on the phone (v3) ── */
 body.has-mini .content{padding-bottom:140px}
@@ -424,7 +419,6 @@ body.has-mini .jarvis-shell{height:calc(100vh - 295px)}
 .seek:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
 @media (prefers-reduced-motion:reduce){.seek-track,.seek-knob,.seek-ghost{transition:none}}
 .mini.paused .art{opacity:.75}
-.has-mini .toast{bottom:108px}
 .mini .tail .more{width:34px;height:34px;border-radius:50%}
 @media (max-width:1100px){
   body.has-mini .content{padding-bottom:150px}
@@ -433,7 +427,6 @@ body.has-mini .jarvis-shell{height:calc(100vh - 295px)}
   .mini .scrub{max-width:none}
   .mini .dev-name{display:none}
   .mini .tail{grid-row:1;grid-column:2}
-  .has-mini .toast{bottom:136px}
   body.has-mini .selbar{bottom:142px}
 }
 @media (max-width:860px){
@@ -708,11 +701,9 @@ button.pill .clr svg{width:12px;height:12px}
 .qf .t small{display:block;font-size:11.5px;color:var(--mute)}
 .qd-head #qdMore:empty{display:none}
 
-/* Phase B shared components: modal confirm, reusable sheet, manifest form, toast tones */
+/* Phase B shared components: modal confirm, reusable sheet, manifest form, field errors */
 .field-err{color:var(--bad);font-size:12px;margin-top:4px;width:100%}
 input.invalid,select.invalid,textarea.invalid{border-color:var(--bad)!important}
-.toast.bad{border-color:rgba(255,69,58,.45);color:var(--bad)}
-.toast.ok{border-color:rgba(48,209,88,.45);color:var(--ok)}
 .modal-scrim{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.48);backdrop-filter:blur(4px);
   display:grid;place-items:center;padding:20px;animation:fade .15s ease}
 .modal{width:min(420px,100%);background:var(--card);border:1px solid var(--line2);border-radius:16px;

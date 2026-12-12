@@ -9,7 +9,7 @@ const uiPageDevicesJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, get, el, icon, size, ago, agoMs, fill, badge, item, btn, go, meter, pctOf,
-  viaOf, linked, healthWarnings, H_, ver, copyText, more, empty, toast,
+  viaOf, linked, healthWarnings, H_, ver, copyText, more, empty, notify,
   openMenu, compact, sv,
 } from '/js/core.js';
 import {confirmPrompt} from '/js/components.js';
@@ -208,7 +208,7 @@ function nodeSummary(n, e) {
 
 async function wakeIt(name) {
   const r = await post('/api/phone/wake');
-  if (r._ok) toast(name + ' is back', {tone: 'ok'});
+  if (r._ok) notify(name + ' is back');
 }
 
 function nodeMenu(s, n, at) {
@@ -325,7 +325,7 @@ function roleItem(uid, name, role) {
         if (!ok) return;
       }
       const r = await post('/api/household/role', {uid, role: server ? 'companion' : 'server'});
-      if (r._ok) toast(name + (server ? ' is a Companion now' : ' is the server now'), {tone: 'ok'});
+      if (r._ok) notify(name + (server ? ' is a Companion now' : ' is the server now'));
     },
   };
 }
@@ -352,7 +352,7 @@ async function removeDevice(id, name, uid) {
     id = d && d.id;
   }
   const r = await post('/api/household/remove', id ? {id} : {uid});
-  if (r._ok) toast(name + ' is removed');
+  if (r._ok) notify(name + ' is removed');
 }
 
 // A stat that leads somewhere ([to], a route) is a button: the cards carry
@@ -388,14 +388,14 @@ async function refreshPhone() {
   const r = await post('/api/phone/refresh');
   if (!r.asked) {
     phoneAsk = 0;
-    toast(name + ' isn\'t connected, so it can\'t report now.', {tone: 'warn'});
+    notify(name + ' isn\'t connected, so it can\'t report now.', {kind: 'problem'});
   }
   if (app.S) renderCards(app.S);
   const asked = phoneAsk;
   setTimeout(() => {
     if (phoneAsk !== asked || !asked) return;
     phoneAsk = 0;
-    toast('No new report from ' + name + ' yet: it may need the latest update.', {tone: 'warn'});
+    notify('No new report from ' + name + ' yet: it may need the latest update.', {kind: 'problem'});
     if (app.S) renderCards(app.S);
   }, 12000);
 }

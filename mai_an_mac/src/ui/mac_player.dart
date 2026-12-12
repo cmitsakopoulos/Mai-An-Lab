@@ -10,7 +10,7 @@
 /// in the shape of the phone's `now` frames so they draw it the same way.
 const uiMacPlayerJs = r'''
 import {app} from '/js/state.js';
-import {post, toast, nTracks} from '/js/core.js';
+import {post, notify, nTracks} from '/js/core.js';
 import {coverKey} from '/js/covers.js';
 import {confirmPrompt} from '/js/components.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
@@ -53,7 +53,7 @@ export async function fromPhone(cmd) {
     setOutput('mac');
     telling ??= setInterval(() => { if (MP.handed && macActive()) tell(); }, 2000);
     const ok = await macPlay(cmd.paths || [], cmd.start || 0, null, {at: cmd.at ?? null, paused: cmd.paused === true, source: 'phone', quiet: true});
-    if (ok) toast('Playing here from ' + (cmd.from || 'the phone') + '.');
+    if (ok) notify('Playing here from ' + (cmd.from || 'the phone') + '.');
   } else if (cmd.op === 'stop') {
     stopMac();
   } else if (MAC_OPS.has(cmd.op)) {
@@ -103,7 +103,7 @@ function graph() {
     const it = MP.q[MP.i];
     if (!it || !audio.getAttribute('src') || silent()) return;
     MP.fails++;
-    toast('“' + (it.title || 'This track') + '” couldn\'t play here' + (MP.fails >= 3 ? '; stopped' : ''), {tone: 'bad'});
+    notify('“' + (it.title || 'This track') + '” couldn\'t play here' + (MP.fails >= 3 ? '; stopped' : ''), {kind: 'problem'});
     if (MP.fails < 3) advance(1, true); else { audio.pause(); changed(); }
   });
   audio.addEventListener('timeupdate', () => {
@@ -260,7 +260,7 @@ async function openStream(it, quiet) {
   }
   if (r.url) { it.url = r.url; return true; }
   // A refused request was said by post() already.
-  if (!quiet && (r._ok || !r.error)) toast('It couldn\'t be streamed', {tone: 'bad'});
+  if (!quiet && (r._ok || !r.error)) notify('It couldn\'t be streamed', {kind: 'problem'});
   return false;
 }
 
@@ -328,39 +328,39 @@ function skipped(items) {
 /// Plays [refs] from [start] on this Mac, in place of its queue. [at]:
 /// seconds into the first one (a handover).
 export async function macPlay(refs, start = 0, what = null, opts = {}) {
-  if (onServer()) { toast(SERVER_NO_PLAY, {tone: 'bad'}); return false; }
+  if (onServer()) { notify(SERVER_NO_PLAY, {kind: 'problem'}); return false; }
   unlock();
   let items;
-  try { items = await resolve(refs); } catch (e) { toast(e.message, {tone: 'bad'}); return false; }
+  try { items = await resolve(refs); } catch (e) { notify(e.message, {kind: 'problem'}); return false; }
   // Each keeps its place in [refs], so the phone can follow (D2.9).
   items.forEach((x, k) => { x.n = k; });
   MP.handed = opts.source === 'phone';
   const before = playable(items.slice(0, start), opts.source);
   const rest = playable(items.slice(start), opts.source);
   const skip = skipped(items);
-  if (!rest.length) { toast(skip || 'Nothing to play', {tone: 'bad'}); return false; }
+  if (!rest.length) { notify(skip || 'Nothing to play', {kind: 'problem'}); return false; }
   MP.q = [...before, ...rest];
   MP.base = MP.q.slice();
   MP.shuffle = false;
   load(before.length, opts.paused !== true, opts.at ?? null);
-  if (!opts.quiet || skip) toast((opts.quiet ? '' : 'Playing ' + (what || (rest.length === 1 ? '“' + (rest[0].title || 'it') + '”' : nTracks(rest.length))) + ' on this computer. ') + (skip ? skip + '.' : ''));
+  if (!opts.quiet || skip) notify((opts.quiet ? '' : 'Playing ' + (what || (rest.length === 1 ? '“' + (rest[0].title || 'it') + '”' : nTracks(rest.length))) + ' on this computer. ') + (skip ? skip + '.' : ''));
   return true;
 }
 
 export async function macEnqueue(op, refs, what) {
-  if (onServer()) { toast(SERVER_NO_PLAY, {tone: 'bad'}); return; }
+  if (onServer()) { notify(SERVER_NO_PLAY, {kind: 'problem'}); return; }
   unlock();
   let items;
   let skip = '';
-  try { const all = await resolve(refs.slice(0, 500)); skip = skipped(all); items = playable(all, 'you'); } catch (e) { toast(e.message, {tone: 'bad'}); return; }
-  if (!items.length) { toast(skip || 'Nothing to add', {tone: 'bad'}); return; }
+  try { const all = await resolve(refs.slice(0, 500)); skip = skipped(all); items = playable(all, 'you'); } catch (e) { notify(e.message, {kind: 'problem'}); return; }
+  if (!items.length) { notify(skip || 'Nothing to add', {kind: 'problem'}); return; }
   if (!MP.q.length) { MP.q = items; MP.base = items.slice(); load(0); return; }
   const at = op === 'queue_next' ? MP.i + 1 : MP.q.length;
   MP.q.splice(at, 0, ...items);
   MP.base.push(...items);
   changed();
   const n = what || (items.length === 1 ? 'It' : nTracks(items.length));
-  toast((op === 'queue_next' ? n + ' plays next on this computer.' : n + ' is in the queue on this computer.') + (skip ? ' ' + skip + '.' : ''));
+  notify((op === 'queue_next' ? n + ' plays next on this computer.' : n + ' is in the queue on this computer.') + (skip ? ' ' + skip + '.' : ''));
 }
 
 export function macCmd(op, x = {}) {
@@ -438,7 +438,7 @@ export async function macCopy(c) {
     MP.streamOk = true;
     r = await ask(true);
   }
-  if (!r.url) { if (r._ok || !r.error) toast('That copy can\'t play now', {tone: 'bad'}); return false; }
+  if (!r.url) { if (r._ok || !r.error) notify('That copy can\'t play now', {kind: 'problem'}); return false; }
   if (MP.q[MP.i] !== it) return false; // Moved on meanwhile.
   const keys = ['url', 'from', 'device', 'location', 'loc', 'path', 'format', 'lossless', 'label', 'stream'];
   if (!it.was) it.was = Object.fromEntries(keys.map(k => [k, it[k]]));

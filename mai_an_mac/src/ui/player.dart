@@ -3,7 +3,7 @@ const uiPlayerJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, get, el, icon, clock, nTracks, fill, empty, notice, more, popper,
-  getMenuOpen, closeMenu, linked, toast, go, badge, btn, openMenu,
+  getMenuOpen, closeMenu, linked, notify, go, badge, btn, openMenu,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, hasOpenOverlay} from '/js/components.js';
@@ -40,7 +40,7 @@ export const canDo = op => isMac() ? MAC_OPS.has(op) : phoneCan(op);
 
 export function renderMini(s) {
   // Switched to the server while something played here: it stops.
-  if (onServer() && macActive()) { stopMac(); toast('This computer is the server now, so nothing plays here'); }
+  if (onServer() && macActive()) { stopMac(); notify('This computer is the server now, so nothing plays here'); }
   const mac = isMac();
   const n = mac ? macNow() : s.now, up = mac ? !!n : !!(n && s.live && s.live.up);
   clearTimeout(miniHoldT);
@@ -185,18 +185,18 @@ async function openQuality(b, n) {
       const q = new URLSearchParams({ref: n.path, loc: c.loc || '', path: c.path || '', can: browserPlays().join(',')});
       list = (await get('/api/play/copies?' + q)).copies || [];
     } else list = ((await rpcCall('player.copies')) || {}).copies || [];
-  } catch (e) { toast('The copies couldn\'t be listed: ' + (e.message || e), {tone: 'bad'}); return; }
-  if (!list.length) { toast('No copy of it is known'); return; }
+  } catch (e) { notify('The copies couldn\'t be listed: ' + (e.message || e), {kind: 'problem'}); return; }
+  if (!list.length) { notify('No copy of it is known'); return; }
   const where = c => c.here ? (n.mac ? 'this computer' : 'the phone') : (c.device_name || 'another device');
   const pick = async c => {
     if (n.mac) {
-      if (await macCopy(c)) toast('Playing ' + c.title + ' from ' + where(c), {tone: 'ok'});
+      if (await macCopy(c)) notify('Playing ' + c.title + ' from ' + where(c));
       return;
     }
     try {
       await rpcCall('player.copy', {loc: c.loc, path: c.path}, {timeoutMs: 60000});
-      toast('Playing ' + c.title + ' from ' + where(c), {tone: 'ok'});
-    } catch (e) { toast(e.message || String(e), {tone: 'bad'}); }
+      notify('Playing ' + c.title + ' from ' + where(c));
+    } catch (e) { notify(e.message || String(e), {kind: 'problem'}); }
   };
   openMenu(b, [
     ...list.map(c => ({
@@ -219,9 +219,9 @@ export async function switchOutput(to) {
       const refs = d && d.rows && d.rows.length ? d.rows.map(r => r.path) : [n.path];
       if (playing) await post('/api/now/cmd', {op: 'pause'});
       const ok = await macPlay(refs, 0, null, {at, paused: !playing, quiet: true, source: 'you'});
-      toast(ok ? 'Moved to this computer' : 'Nothing of it can play on this computer', {tone: ok ? 'ok' : 'bad'});
+      notify(ok ? 'Moved to this computer' : 'Nothing of it can play on this computer', {kind: ok ? 'confirm' : 'problem'});
       if (!ok) setOutput('phone');
-    } else toast('Songs play on this computer now');
+    } else notify('Songs play on this computer now');
   } else {
     const h = macTakeOver();
     setOutput('phone');
@@ -231,9 +231,9 @@ export async function switchOutput(to) {
       if (r._ok) {
         if (h.at > 1) setTimeout(() => post('/api/now/cmd', {op: 'seek', ms: Math.round(h.at * 1000)}), 700);
         if (!h.playing) setTimeout(() => post('/api/now/cmd', {op: 'pause'}), 900);
-        toast('Moved to ' + name, {tone: 'ok'});
+        notify('Moved to ' + name);
       }
-    } else toast('Songs play on ' + name + ' now');
+    } else notify('Songs play on ' + name + ' now');
   }
   if (app.S) { renderMini(app.S); renderQueue(app.S); if (app.qdOpen) { fetchQueue(); drawNP(); } }
 }
@@ -334,21 +334,21 @@ async function setAutoplay(on) {
     await rpcCall('player.autoplay', {on}, {timeoutMs: 8000});
   } catch (e) {
     delete npHold.autoplay;
-    toast(e.message || 'Could not change Auto-Play', {tone: 'bad'});
+    notify(e.message || 'Could not change Auto-Play', {kind: 'problem'});
   }
 }
 
 export async function startRadio(path, label) {
   if (!rpcCan(app.S, 'player.start_radio')) {
-    toast('Connect the phone (live link) to start Radio', {tone: 'bad'});
+    notify('Connect the phone (live link) to start Radio', {kind: 'problem'});
     return;
   }
   try {
     await rpcCall('player.start_radio', {path}, {timeoutMs: 10000});
-    toast('Started Radio from ' + (label || 'track'), {tone: 'ok'});
+    notify('Started Radio from ' + (label || 'track'));
     if (app.qdOpen && qdMode === 'roadmap') setTimeout(fetchRoadmap, 400);
   } catch (e) {
-    toast(e.message || 'Could not start Radio', {tone: 'bad'});
+    notify(e.message || 'Could not start Radio', {kind: 'problem'});
   }
 }
 
@@ -731,24 +731,24 @@ const macOnly = p => typeof p === 'string' && p.startsWith('song:');
 
 export async function playPaths(paths, start, what) {
   if (onServer()) {
-    if (!phoneCan('play_paths')) { toast(SERVER_NO_PLAY, {tone: 'bad', duration: 6000}); return; }
+    if (!phoneCan('play_paths')) { notify(SERVER_NO_PLAY, {kind: 'problem'}); return; }
     // Songs only the server holds can't play on the phone until streaming
     // (D2.5); the rest go to the phone.
     const want = paths[start];
     paths = paths.filter(p => !macOnly(p));
-    if (!paths.length) { toast(SERVER_NO_PLAY, {tone: 'bad', duration: 6000}); return; }
+    if (!paths.length) { notify(SERVER_NO_PLAY, {kind: 'problem'}); return; }
     start = Math.max(0, paths.indexOf(want));
   }
   if (!isMac() && !phoneCan('play_paths') && chosenOutput() === 'phone') {
     // The phone was chosen but can't take them: this Mac can.
     setOutput('mac');
-    toast((queueWhyPhone() || 'The phone can\'t play from here.') + ' Playing on this computer.');
+    notify((queueWhyPhone() || 'The phone can\'t play from here.') + ' Playing on this computer.');
   }
   // Songs only this Mac holds (`song:<id>`) can't play on the phone yet.
   if (!isMac() && paths.some(macOnly)) {
     if (macOnly(paths[start])) {
       setOutput('mac');
-      toast('That song is only on this computer, so it plays here.');
+      notify('That song is only on this computer, so it plays here.');
     } else {
       const keep = paths.filter(p => !macOnly(p));
       start = keep.indexOf(paths[start]);
@@ -756,25 +756,25 @@ export async function playPaths(paths, start, what) {
     }
   }
   if (isMac()) { await macPlay(paths, start, what); return; }
-  if (!canDo('play_paths')) { toast(queueWhy() || 'Update Mai An on the phone to play from this computer'); return; }
+  if (!canDo('play_paths')) { notify(queueWhy() || 'Update Mai An on the phone to play from this computer'); return; }
   if (!paths.length) return;
   const from = paths.length > 500 ? Math.max(0, Math.min(start - 100, paths.length - 500)) : 0;
   const cut = paths.slice(from, from + 500);
   const r = await post('/api/now/cmd', {op: 'play_paths', paths: cut, start: start - from});
-  if (r._ok) toast('Playing ' + (what || (cut.length === 1 ? 'it' : nTracks(cut.length))) + ' on ' + ((app.S.queue && app.S.queue.device) || (app.live && app.live.name) || 'the phone'));
+  if (r._ok) notify('Playing ' + (what || (cut.length === 1 ? 'it' : nTracks(cut.length))) + ' on ' + ((app.S.queue && app.S.queue.device) || (app.live && app.live.name) || 'the phone'));
 }
 
 export async function enqueue(op, paths, what) {
   if (isMac()) return macEnqueue(op, paths, what);
   if (paths.some(macOnly)) {
     paths = paths.filter(p => !macOnly(p));
-    if (!paths.length) { toast('Only on this computer: choose This computer to play it'); return; }
+    if (!paths.length) { notify('Only on this computer: choose This computer to play it'); return; }
   }
   const cut = paths.slice(0, 500);
   const r = await post('/api/now/cmd', {op, paths: cut});
   if (!r._ok) return;
   const n = what || (cut.length === 1 ? 'It' : cut.length + ' tracks');
-  toast((op === 'queue_next' ? n + ' plays next' : n + ' is in the queue').replace(/^the/, 'The') + ' on ' + (app.S.queue ? app.S.queue.device : 'the phone') + (paths.length > cut.length ? ' (the first 500)' : ''));
+  notify((op === 'queue_next' ? n + ' plays next' : n + ' is in the queue').replace(/^the/, 'The') + ' on ' + (app.S.queue ? app.S.queue.device : 'the phone') + (paths.length > cut.length ? ' (the first 500)' : ''));
 }
 
 export function renderQueue(s) {

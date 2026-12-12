@@ -3,7 +3,7 @@
 /// phone's `AssistantController` over RPC without ever exposing API keys.
 const uiPageAssistantJs = r'''
 import {app} from '/js/state.js';
-import {$, el, fill, go, toast, phoneAway} from '/js/core.js';
+import {$, el, fill, go, notify, phoneAway} from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 
 const JARVIS = {
@@ -129,7 +129,7 @@ async function startSub() {
       JARVIS.state = await rpcCall('assistant.state', {});
       drawAssistant();
     } catch (e2) {
-      toast('Jarvis: ' + (e2.message || e2), {tone: 'bad'});
+      notify('Jarvis: ' + (e2.message || e2), {kind: 'problem'});
     }
   } finally {
     JARVIS.loading = false;
@@ -170,7 +170,7 @@ async function sendMessage(raw) {
       JARVIS.live = res.live || null;
     }
   } catch (e) {
-    toast('Jarvis: ' + (e.message || e), {tone: 'bad'});
+    notify('Jarvis: ' + (e.message || e), {kind: 'problem'});
     try {
       JARVIS.state = await rpcCall('assistant.state', {});
     } catch (_) {}
@@ -189,9 +189,9 @@ async function clearChat() {
     JARVIS.state = await rpcCall('assistant.clear', {});
     JARVIS.live = null;
     drawAssistant(true);
-    toast('Conversation cleared');
+    notify('Conversation cleared');
   } catch (e) {
-    toast('Clear failed: ' + (e.message || e), {tone: 'bad'});
+    notify('Clear failed: ' + (e.message || e), {kind: 'problem'});
   }
 }
 
@@ -200,9 +200,9 @@ async function toggleTts() {
   try {
     JARVIS.state = await rpcCall('assistant.set_tts', {enabled: !cur});
     drawAssistant();
-    toast(!cur ? 'Phone voice replies on' : 'Phone voice replies muted');
+    notify(!cur ? 'Phone voice replies on' : 'Phone voice replies muted');
   } catch (e) {
-    toast('Voice toggle failed: ' + (e.message || e), {tone: 'bad'});
+    notify('Voice toggle failed: ' + (e.message || e), {kind: 'problem'});
   }
 }
 
@@ -321,7 +321,7 @@ function renderBubble(m) {
       onclick: async () => {
         try {
           await navigator.clipboard.writeText(m.text || '');
-          toast('Copied reply');
+          notify('Copied reply');
         } catch (_) {}
       },
     }, 'Copy'),

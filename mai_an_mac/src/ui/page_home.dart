@@ -9,7 +9,7 @@ const uiPageHomeJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, get, el, icon, size, agoMs, dur, fill, item, btn, go, badge,
-  qrPair, viaOf, awayInfo, linked, healthWarnings, H_, movingItems, secHead, toast, extCover,
+  qrPair, viaOf, awayInfo, linked, healthWarnings, H_, movingItems, secHead, notify, extCover,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {coverArt, coverUrl, mosaic} from '/js/covers.js';
@@ -90,7 +90,7 @@ function pairHero(s) {
             ? 'Playing, searching or streaming from here wakes it, or wake it now.'
             : 'Open Mai An on the phone with Companion Sync on: it finds this computer by itself. Until then, Home shows what this computer last saw.')),
       el('div', {class: 'btns'},
-        w.wakeable && !w.waking ? btn('Wake it', () => post('/api/phone/wake', {}).catch(e => toast(e.message || 'The phone didn’t answer', {tone: 'bad'})), '', 'phone') : null,
+        w.wakeable && !w.waking ? btn('Wake it', () => post('/api/phone/wake', {}).catch(e => notify(e.message || 'The phone didn’t answer', {kind: 'problem'})), '', 'phone') : null,
         btn('Network', () => go('devices'), 'ghost', 'phone'))));
     return;
   }
@@ -167,7 +167,7 @@ async function loadLanding(refresh) {
   try {
     HM.landing = await rpcCall('search.landing', {refresh: !!refresh}, {timeoutMs: 25000});
   } catch (e) {
-    if (refresh) toast(e.message || 'Could not load new releases', {tone: 'bad'});
+    if (refresh) notify(e.message || 'Could not load new releases', {kind: 'problem'});
   } finally {
     HM.landingBusy = false;
     redraw();
@@ -182,7 +182,7 @@ async function checkReleases() {
     redraw();
     setTimeout(() => loadLanding(true), 8000);
   } catch (e) {
-    toast(e.message || 'Could not start the new-release check', {tone: 'bad'});
+    notify(e.message || 'Could not start the new-release check', {kind: 'problem'});
   }
 }
 
@@ -254,7 +254,7 @@ function drawReleases(s) {
 async function playPlaylist(id, name) {
   const d = await get('/api/library/playlist?id=' + encodeURIComponent(id)).catch(() => null);
   const paths = d && d.tracks ? d.tracks.filter(t => !t.missing).map(t => t.p) : [];
-  if (!paths.length) { toast('Nothing in “' + name + '” to play'); return; }
+  if (!paths.length) { notify('Nothing in “' + name + '” to play'); return; }
   app.playPaths(paths, 0, '“' + name + '”');
 }
 

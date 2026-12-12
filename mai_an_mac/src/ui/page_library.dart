@@ -4,7 +4,7 @@ import {coverArt} from '/js/covers.js';
 import {app} from '/js/state.js';
 import {
   $, get, el, icon, compact, agoMs, dur, mmss, day, nTracks, fill, empty, btn, go,
-  openPicker, openMenu, more, popper, getMenuOpen, toast, post, notice,
+  openPicker, openMenu, more, popper, getMenuOpen, notify, post, notice,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {confirmAction, confirmPrompt, hasOpenOverlay} from '/js/components.js';
@@ -367,7 +367,7 @@ function keepItem(paths, many) {
     run: async () => {
       const r = await post('/api/library/keep', {paths, on: !on});
       if (!r._ok) return;
-      toast(on ? 'No longer kept here' : L.mode === 'picked' ? 'Kept here: ' + (r.missing ? 'it comes when a device that has it is reachable' : 'it is here') : 'Marked. Choose What I mark in Settings → How your library works for marked songs to come on their own');
+      notify(on ? 'No longer kept here' : L.mode === 'picked' ? 'Kept here: ' + (r.missing ? 'it comes when a device that has it is reachable' : 'it is here') : 'Marked. Choose What I mark in Settings → How your library works for marked songs to come on their own');
       libraryChanged();
     }};
 }
@@ -376,8 +376,8 @@ function keepItem(paths, many) {
 async function getHere(paths, label) {
   const r = await post('/api/library/get_here', {paths});
   if (!r._ok) return;
-  if (!r.queued) { toast('Nothing to get: ' + (r.asked === 1 ? 'it is here already, or no computer holds it' : 'they are here already, or no computer holds them'), {tone: 'bad'}); return; }
-  toast('Getting ' + (label || nTracks(r.queued)) + ' from ' + (r.queued === 1 ? 'another computer' : 'the other computers'));
+  if (!r.queued) { notify('Nothing to get: ' + (r.asked === 1 ? 'it is here already, or no computer holds it' : 'they are here already, or no computer holds them'), {kind: 'problem'}); return; }
+  notify('Getting ' + (label || nTracks(r.queued)) + ' from ' + (r.queued === 1 ? 'another computer' : 'the other computers'));
 }
 
 /// The line under the filters while songs come from other computers.
@@ -399,14 +399,14 @@ const missingHere = paths => paths.filter(p => {
 async function pullToMac(paths, label) {
   if (!paths || !paths.length) return;
   if (!rpcCan(app.S, 'library.send_to_mac')) {
-    toast('Connect the phone (live link) to download songs to this computer', {tone: 'bad'});
+    notify('Connect the phone (live link) to download songs to this computer', {kind: 'problem'});
     return;
   }
   try {
     const res = await rpcCall('library.send_to_mac', {paths}, {timeoutMs: 20000});
-    toast('Downloading ' + (label || nTracks(res.queued || paths.length)) + ' to this computer, from the phone — see Transfers', {tone: 'ok'});
+    notify('Downloading ' + (label || nTracks(res.queued || paths.length)) + ' to this computer, from the phone — see Transfers');
   } catch (e) {
-    toast(e.message || 'Could not download the songs from the phone', {tone: 'bad'});
+    notify(e.message || 'Could not download the songs from the phone', {kind: 'problem'});
   }
 }
 
@@ -415,9 +415,9 @@ async function pullAlbumToMac(album, artist) {
   const qs = new URLSearchParams({album, artist: artist || '', limit: '200'});
   const d = await get('/api/library/tracks?' + qs).catch(() => null);
   const rows = (d && d.rows ? d.rows : []).filter(r => r.p);
-  if (!rows.length) { toast('No tracks found for that album', {tone: 'bad'}); return; }
+  if (!rows.length) { notify('No tracks found for that album', {kind: 'problem'}); return; }
   const paths = rows.filter(r => !macHas(r)).map(r => r.p);
-  if (!paths.length) { toast('This computer already has every song of “' + album + '”', {tone: 'ok'}); return; }
+  if (!paths.length) { notify('This computer already has every song of “' + album + '”'); return; }
   await pullToMac(paths, 'album “' + album + '” (' + nTracks(paths.length) + ')');
 }
 
@@ -437,7 +437,7 @@ async function changeAlbumArtwork(album, artist, refPath) {
   const qs = new URLSearchParams({album, artist: artist || '', limit: '500'});
   const d = await get('/api/library/tracks?' + qs).catch(() => null);
   const paths = (d && d.rows ? d.rows : []).map(r => r.p).filter(p => p && !p.startsWith('song:'));
-  if (!paths.length) { toast('No phone tracks found for that album', {tone: 'bad'}); return; }
+  if (!paths.length) { notify('No phone tracks found for that album', {kind: 'problem'}); return; }
   const groups = new Map();
   for (const p of paths) {
     const f = albumFolder(p);
@@ -451,7 +451,7 @@ async function changeAlbumArtwork(album, artist, refPath) {
 async function deleteTracksFromPhone(paths) {
   if (!paths || !paths.length) return;
   if (!rpcCan(app.S, 'library.delete_tracks')) {
-    toast('Connect the phone (live link) to delete tracks', {tone: 'bad'});
+    notify('Connect the phone (live link) to delete tracks', {kind: 'problem'});
     return;
   }
   const ok = await confirmAction('library.delete_tracks', {
@@ -469,14 +469,14 @@ async function deleteTracksFromPhone(paths) {
     const res = await rpcCall('library.delete_tracks', {paths}, {timeoutMs: 30000});
     const n = (res.deleted || []).length;
     const errs = res.errors || [];
-    toast('Deleted ' + nTracks(n) + ' from phone'
+    notify('Deleted ' + nTracks(n) + ' from phone'
       + (errs.length ? ' — ' + nTracks(errs.length) + ' kept: ' + errs[0].error : ''),
       {tone: errs.length ? 'bad' : 'ok', duration: errs.length ? 9000 : 2800});
     LB.sel.clear();
     LB.key = '';
     if (app.S) renderLibrary(app.S);
   } catch (e) {
-    toast(e.message || 'Could not delete tracks', {tone: 'bad'});
+    notify(e.message || 'Could not delete tracks', {kind: 'problem'});
   }
 }
 
@@ -516,7 +516,7 @@ function whyKept(kept) {
 /// device.
 async function removeFromMac(paths, what) {
   const rows = paths.map(p => LB.rows.find(x => x.p === p)).filter(r => r && macHas(r));
-  if (!rows.length) { toast('This computer has no file of ' + what, {tone: 'bad'}); return; }
+  if (!rows.length) { notify('This computer has no file of ' + what, {kind: 'problem'}); return; }
   const mine = rows.map(r => r.p);
   const c = await post('/api/library/remove_here', {paths: mine, check: true});
   if (!c._ok) return;
@@ -549,7 +549,7 @@ async function removeFromMac(paths, what) {
   const r = await post('/api/library/remove_here', {paths: go});
   if (!r._ok) return;
   const late = (r.kept || []).length;
-  toast('Removed ' + (r.files === 1 ? '1 file' : r.files + ' files') + ' from this computer'
+  notify('Removed ' + (r.files === 1 ? '1 file' : r.files + ' files') + ' from this computer'
     + (r.failed.length ? ' — ' + r.failed[0] : late ? ' — ' + nTracks(late) + ' kept: no other device holds the same file now' : ''),
     {tone: r.failed.length || late ? 'bad' : 'ok'});
   libraryChanged();
@@ -575,7 +575,7 @@ async function deleteFromLibrary(paths, what) {
   if (!ok) return;
   const r = await post('/api/library/delete_songs', {paths});
   if (!r._ok) return;
-  toast('Deleted ' + nTracks(r.songs) + ' from your library' + (r.failed.length ? ' — ' + r.failed[0] : ''), {tone: r.failed.length ? 'bad' : 'ok'});
+  notify('Deleted ' + nTracks(r.songs) + ' from your library' + (r.failed.length ? ' — ' + r.failed[0] : ''), {kind: r.failed.length ? 'problem' : 'confirm'});
   libraryChanged();
 }
 

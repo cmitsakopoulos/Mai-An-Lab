@@ -471,7 +471,6 @@ const uiHtml = r'''<!doctype html>
 </div>
 <input type="file" id="file" multiple hidden>
 <input type="file" id="apkFile" accept=".apk" hidden>
-<div class="toast" id="toast"></div>
 <div class="veil">Drop tracks to send them to the phone,<br>or an APK to offer it as an update</div>
 <script type="module" src="/js/app.js"></script>
 </body>

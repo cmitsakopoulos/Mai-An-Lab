@@ -1,11 +1,9 @@
 /// Shared Phase B UI components (`/js/components.js`):
 /// confirm dialog (phone-sourced via RPC), slide-over sheet, data table,
-/// manifest-driven form renderer, and toast.
+/// and manifest-driven form renderer.
 const uiComponentsJs = r'''
-import {el, icon, btn, badge, empty, more, closeMenu, toast, hl, post, size, notice} from '/js/core.js';
+import {el, icon, btn, badge, empty, more, closeMenu, notify, hl, post, size, notice} from '/js/core.js';
 import {getConfirmSpec, formatConfirm} from '/js/rpc.js';
-
-export {toast};
 
 let openOverlays = 0;
 export function hasOpenOverlay() { return openOverlays > 0; }
@@ -368,7 +366,7 @@ export function renderManifestForm(sections = [], {
           const n = type === 'int' ? parseInt(input.value, 10) : parseFloat(input.value);
           if (Number.isNaN(n)) { input.value = val == null ? '' : String(val); return; }
           if ((c.min != null && n < c.min) || (c.max != null && n > c.max)) {
-            toast('Must be between ' + (c.min ?? '−∞') + ' and ' + (c.max ?? '∞'), {tone: 'bad'});
+            notify('Must be between ' + (c.min ?? '−∞') + ' and ' + (c.max ?? '∞'), {kind: 'problem'});
             input.value = val == null ? '' : String(val);
             return;
           }
@@ -462,7 +460,7 @@ export function renderManifestForm(sections = [], {
         input.addEventListener('change', async () => {
           const next = input.value;
           if (c.pattern && !new RegExp(c.pattern).test(next)) {
-            toast(c.patternError || 'Invalid value', {tone: 'bad'});
+            notify(c.patternError || 'Invalid value', {kind: 'problem'});
             input.value = val == null ? '' : String(val);
             return;
           }

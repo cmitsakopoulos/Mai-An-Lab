@@ -2,7 +2,7 @@
 const uiPageMetadataJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, el, icon, fill, badge, btn, empty, notice, toast, nTracks, pctOf, extCover, fieldError,
+  $, el, icon, fill, badge, btn, empty, notice, notify, nTracks, pctOf, extCover, fieldError,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan, uploadRpcBlob} from '/js/rpc.js';
 import {confirmAction, openSheet} from '/js/components.js';
@@ -126,7 +126,7 @@ function coverSection(tracks, {single, names}) {
       Object.assign(st, {mode: 'new', blob: c.blob, w: c.w, h: c.h, from});
       draw();
     } catch (e) {
-      toast(e.message || 'Couldn’t use that image', {tone: 'bad'});
+      notify(e.message || 'Couldn’t use that image', {kind: 'problem'});
     }
   }
   async function useUrl(urls, from) {
@@ -140,7 +140,7 @@ function coverSection(tracks, {single, names}) {
         return true;
       } catch (_) {}
     }
-    toast('Couldn’t fetch that cover through the phone', {tone: 'bad'});
+    notify('Couldn’t fetch that cover through the phone', {kind: 'problem'});
     return false;
   }
 
@@ -172,7 +172,7 @@ function coverSection(tracks, {single, names}) {
     e.preventDefault(); e.stopPropagation();
     node.classList.remove('drop');
     const f = [...(e.dataTransfer.files || [])].find(f => /^image\//.test(f.type));
-    if (f) useBlob(f, f.name); else toast('Drop an image file', {tone: 'bad'});
+    if (f) useBlob(f, f.name); else notify('Drop an image file', {kind: 'problem'});
   });
   const onPaste = e => {
     const items = [...((e.clipboardData && e.clipboardData.items) || [])];
@@ -273,7 +273,7 @@ async function findCovers(box, {album, artist}, use) {
 export async function openTrackTagEditor(paths, {artworkOnly = false} = {}) {
   if (!paths || !paths.length) return;
   if (!rpcCan(app.S, 'meta.track_tags') || !rpcCan(app.S, 'meta.apply')) {
-    toast('Connect the phone (with Mai An updated) to edit track tags', {tone: 'bad'});
+    notify('Connect the phone (with Mai An updated) to edit track tags', {kind: 'problem'});
     return;
   }
   const single = paths.length === 1;
@@ -382,7 +382,7 @@ export async function openTrackTagEditor(paths, {artworkOnly = false} = {}) {
     const cv = cover.st;
     const coverChange = cv.mode === 'new' || cv.mode === 'remove';
     if (!Object.keys(patch).length && !coverChange) {
-      toast('No changes to apply');
+      notify('No changes to apply');
       return;
     }
 
@@ -433,12 +433,12 @@ export async function openTrackTagEditor(paths, {artworkOnly = false} = {}) {
           openTrackTagEditor(paths);
         });
         if (applied.length) {
-          toast('Applied to ' + nTracks(applied.length) + ' · ' + conflicts.length + ' conflict(s) skipped', {tone: 'bad'});
+          notify('Applied to ' + nTracks(applied.length) + ' · ' + conflicts.length + ' conflict(s) skipped', {kind: 'problem'});
         } else {
-          toast('Conflicts found — nothing was overwritten', {tone: 'bad'});
+          notify('Conflicts found — nothing was overwritten', {kind: 'problem'});
         }
       } else {
-        toast((artworkOnly ? 'Changed the cover of ' : 'Updated tags for ') + nTracks(applied.length), {tone: 'ok'});
+        notify((artworkOnly ? 'Changed the cover of ' : 'Updated tags for ') + nTracks(applied.length));
         sheet.close();
       }
     } catch (e) {
@@ -448,9 +448,9 @@ export async function openTrackTagEditor(paths, {artworkOnly = false} = {}) {
           sheet.close();
           openTrackTagEditor(paths);
         }, 'Metadata changed on the phone since you opened this editor. Reload to review.');
-        toast('Metadata changed on the phone', {tone: 'bad'});
+        notify('Metadata changed on the phone', {kind: 'problem'});
       } else {
-        toast(e.message || 'Could not write tags', {tone: 'bad'});
+        notify(e.message || 'Could not write tags', {kind: 'problem'});
       }
     } finally {
       saveBtn.disabled = false;
@@ -547,12 +547,12 @@ async function loadWorkbench({refresh = false, silent = false} = {}) {
 async function runArtistAction(params, msg) {
   try {
     await rpcCall('meta.artist_action', params, {timeoutMs: 15000});
-    if (msg) toast(msg, {tone: 'ok'});
+    if (msg) notify(msg);
     MB.sel.clear();
     await loadWorkbench({refresh: true, silent: true});
     return true;
   } catch (e) {
-    toast(e.message || 'Metadata action failed', {tone: 'bad'});
+    notify(e.message || 'Metadata action failed', {kind: 'problem'});
     return false;
   }
 }
@@ -573,13 +573,13 @@ async function startStreamedJob(kind, method, params) {
   try {
     const res = await rpcCall(method, params, {timeoutMs: 120000, id});
     if (kind === 'sync') {
-      toast('Sync done · ' + (res.ok || 0) + ' matched', {tone: 'ok'});
+      notify('Sync done · ' + (res.ok || 0) + ' matched');
     } else {
-      toast('AI research done · ' + (res.found || 0) + ' suggestion(s)', {tone: 'ok'});
+      notify('AI research done · ' + (res.found || 0) + ' suggestion(s)');
     }
   } catch (e) {
-    if (e.code === 'cancelled') toast('Stopped');
-    else toast(e.message || (kind + ' failed'), {tone: 'bad'});
+    if (e.code === 'cancelled') notify('Stopped');
+    else notify(e.message || (kind + ' failed'), {kind: 'problem'});
   } finally {
     if (MB.runUnsub) { MB.runUnsub(); MB.runUnsub = null; }
     MB.runId = null;
@@ -902,7 +902,7 @@ function openArtistSheet(artist, wbData) {
         }
         lookupBox.replaceChildren(notice('acc', 'spark',
           el('div', {}, el('b', {}, 'Qobuz genres'), el('div', {class: 'small'}, gs.join(', '))),
-          btn('Add genres', () => { gs.forEach(addGenre); toast('Added Qobuz genres — click Save'); }, 'primary'),
+          btn('Add genres', () => { gs.forEach(addGenre); notify('Added Qobuz genres — click Save'); }, 'primary'),
         ));
       } else if (provider === 'ai') {
         const r = res.result || {};
@@ -921,7 +921,7 @@ function openArtistSheet(artist, wbData) {
           btn('Fill fields', () => {
             gs.forEach(addGenre);
             if (cc) countrySel.value = cc.toUpperCase();
-            toast('Filled from AI — click Save');
+            notify('Filled from AI — click Save');
           }, 'primary'),
         ));
       }
