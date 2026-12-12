@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import contextlib
 import getpass
+import hmac
 import hashlib
 import json
 import logging
@@ -21,6 +22,7 @@ import wave
 from datetime import UTC, datetime
 from pathlib import Path
 
+from share import stage_audio
 from gateway import Gateway
 from vpn import Tunnel
 from websockets.asyncio.server import serve
@@ -107,12 +109,14 @@ async def run(options):
         status_file = (
             Path.home() / "Library/Application Support/MaiAn-Companion-Live/status.json"
         )
-        await host(tunnel, server_ip, gateway, status_file)
+        await host(tunnel, server_ip, gateway, status_file, options.share_folder)
     finally:
         await gateway.stop()
 
 
-async def host(tunnel, server_ip, gateway, status_file=None):
+async def host(tunnel, server_ip, gateway, status_file=None, share_folder=None):
+    share_identity = share_folder.stat(follow_symlinks=False) if share_folder is not None else None
+
     def stage(name):
         # Only fixed stage names. No account, device key, address, search or media details.
         if status_file is None:
@@ -164,7 +168,21 @@ async def host(tunnel, server_ip, gateway, status_file=None):
             gateway.online = True
             with tempfile.TemporaryDirectory(prefix="maian-public-share-") as directory:
                 generated = Path(directory) / "Mai An original preview tone.wav"
-                tone(generated)
+                if share_folder is None:
+                    tone(generated)
+                    share = {"generatedShare": str(generated)}
+                else:
+                    staged = Path(directory) / "share"
+                    try:
+                        count = await asyncio.to_thread(stage_audio, share_folder, staged, share_identity)
+                    except (OSError, ValueError) as error:
+                        print(f"Could not prepare the selected Mac share: {error}", flush=True)
+                        await ws.send(json.dumps({"kind": "ended", "message": "Check the selected share folder on the Mac."}))
+                        return
+                    print(f"Sharing {count} audio files from the folder selected on this Mac.", flush=True)
+                    share = {"stagedShare": str(staged)}
+                if ws.close_code is not None or not phone_authorized(bearer) or tunnel.current_address() != tunnel.address:
+                    return
                 process = await asyncio.create_subprocess_exec(
                     shutil.which("dotnet") or "dotnet",
                     str(DLL),
@@ -191,7 +209,7 @@ async def host(tunnel, server_ip, gateway, status_file=None):
                         "serverAddress": server_ip,
                         "username": username,
                         "password": password,
-                        "generatedShare": str(generated),
+                        **share,
                         "generation": gateway.generation,
                     }
                 )
@@ -199,14 +217,20 @@ async def host(tunnel, server_ip, gateway, status_file=None):
                 async def to_engine():
                     async for line in ws:
                         q = json.loads(line)
-                        if q.get("method") not in (
-                            "search",
-                            "download",
-                            "cancel",
-                        ) or not phone_authorized(bearer):
+                        if not isinstance(q, dict) or not phone_authorized(bearer):
+                            return
+                        if q.get("method") == "call":
+                            if (q.get("name") not in {"roomList", "joinRoom", "leaveRoom", "sayInRoom",
+                                    "sendMessage", "ackMessage", "setWishlist", "privileges", "userInfo", "browse", "cancelBrowse"}
+                                    or type(q.get("id")) is not int or not 0 < q["id"] <= 2147483647
+                                    or not isinstance(q.get("args"), dict) or len(line.encode()) > 65536):
+                                return
+                        elif q.get("method") not in ("search", "download", "cancel"):
                             return
                         write(q)
                         await process.stdin.drain()
+
+                show_events = False
 
                 async def to_phone():
                     async for line in process.stdout:
@@ -228,24 +252,35 @@ async def host(tunnel, server_ip, gateway, status_file=None):
                                 "Soulseek rejected the account. Close this launcher and enter your account again.",
                                 flush=True,
                             )
-                        if kind in ("reply", "event"):
-                            # JSON escapes terminal controls in peer-provided strings.
+                        if not phone_authorized(bearer):
+                            return
+                        if kind == "event" and show_events:
+                            print(json.dumps(event, ensure_ascii=True), flush=True)
+                        if kind == "reply" and event.get("id") == 0:
                             print(json.dumps(event, ensure_ascii=True), flush=True)
                         else:
-                            await ws.send(line.decode())
+                            if kind == "ready" and event.get("community") == 1:
+                                # A local inbox belongs to this pairing and account.
+                                event["accountScope"] = hmac.new(bearer.encode(), username.encode(), hashlib.sha256).hexdigest()
+                            await ws.send(json.dumps(event))
                             if kind == "fileEnd":
                                 stage("completed file sent to paired iPhone")
 
                 async def local_control():
+                    nonlocal show_events
                     print(
                         'Mac chat and rooms are available here. Type "help" for commands.',
                         flush=True,
                     )
                     while line := await local_stdin.readline():
                         data = line.decode().strip()
+                        if data == "watch":
+                            show_events = not show_events
+                            print("Local event display " + ("on." if show_events else "off."), flush=True)
+                            continue
                         if data == "help":
                             print(
-                                'Enter JSON with name and args. Methods: roomList, joinRoom, leaveRoom, sayInRoom, sendMessage, ackMessage, setWishlist, privileges, userInfo, browse, cancelBrowse. Example: {"name":"privileges","args":{}}',
+                                'Type watch to toggle local events, or enter JSON with name and args. Methods: roomList, joinRoom, leaveRoom, sayInRoom, sendMessage, ackMessage, setWishlist, privileges, userInfo, browse, cancelBrowse. Example: {"name":"privileges","args":{}}',
                                 flush=True,
                             )
                             continue
@@ -275,7 +310,9 @@ async def host(tunnel, server_ip, gateway, status_file=None):
                     asyncio.create_task(fn())
                     for fn in (to_engine, to_phone, guard, local_control)
                 }
-                await asyncio.wait(work, return_when=asyncio.FIRST_COMPLETED)
+                completed, _ = await asyncio.wait(work, return_when=asyncio.FIRST_COMPLETED)
+                for task in completed:
+                    task.result()
         finally:
             gateway.online = False
             gateway.generation = os.urandom(32).hex()
@@ -301,7 +338,7 @@ async def host(tunnel, server_ip, gateway, status_file=None):
         47380,
         ssl=context,
         process_request=check_request,
-        max_size=4096,
+        max_size=65536,
         compression=None,
         ping_interval=3,
         ping_timeout=6,
@@ -312,6 +349,7 @@ async def host(tunnel, server_ip, gateway, status_file=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--interface", required=True)
+    parser.add_argument("--share-folder", type=Path, help="Share audio from this explicitly selected Mac folder for this run.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--port", type=int, help="TCP port explicitly assigned by the VPN provider"

@@ -123,9 +123,19 @@ var options = new SoulseekClientOptions(
     listenPort: listen,
     enableDistributedNetwork: false,
     searchResponseResolver: mode == "share" ? Respond : null,
+    browseResponseResolver: mode == "share" ? (_, _) => Task.FromResult(new BrowseResponse(shared.GroupBy(
+        kv => kv.Key[..kv.Key.LastIndexOf('\\')]).Select(g => new Soulseek.Directory(g.Key,
+            g.Select(kv => new SFile(1, Path.GetFileName(kv.Value), new FileInfo(kv.Value).Length, Path.GetExtension(kv.Value).TrimStart('.'))))))) : null,
     enqueueDownload: mode == "share" ? Enqueue : null);
 client = new SoulseekClient(7602, options);
 client.Disconnected += (_, e) => Console.WriteLine($"disconnected: {e.Message}");
+
+bool localCommunity = host == "127.0.0.1" && Arg("--verify-community-share") != null;
+if (localCommunity)
+    client.PrivateMessageReceived += async (_, e) => {
+        if (e.Username == "isolatedcontroller" && e.Message == "local echo request")
+            await client.SendPrivateMessageAsync(e.Username, "local echo reply");
+    };
 
 if (mode == "chat")
 {
@@ -151,12 +161,19 @@ Console.WriteLine($"logged in to {host}:{port} as {user}, listening on {listen}"
 
 if (mode == "share")
 {
-    if (labPeer != null && Arg("--verify-lab-share") is string marker)
+    var marker = localCommunity ? Arg("--verify-community-share") : labPeer != null ? Arg("--verify-lab-share") : null;
+    if (marker != null)
     {
         while (!System.IO.File.Exists(marker)) await Task.Delay(100);
-        const string engine = "maian_lab_engine";
-        const string name = @"@@maian\Test\Companion tone.wav";
-        var known = shared[@"@@testshare\Companion tone.wav"];
+        var engine = localCommunity ? "isolatedcontroller" : "maian_lab_engine";
+        var name = localCommunity ? @"@@maian\Shared\Chosen.wav" : @"@@maian\Test\Companion tone.wav";
+        var known = shared[localCommunity ? @"@@testshare\Original test melody.wav" : @"@@testshare\Companion tone.wav"];
+        if (localCommunity)
+        {
+            var listing = await client.BrowseAsync(engine);
+            if (listing.Directories.SelectMany(d => d.Files).Single().Filename != "Chosen.wav")
+                throw new InvalidDataException("Unexpected Mac share listing.");
+        }
         var expected = await System.IO.File.ReadAllBytesAsync(known);
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var output = new MemoryStream();

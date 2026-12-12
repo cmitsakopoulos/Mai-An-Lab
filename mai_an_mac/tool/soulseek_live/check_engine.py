@@ -254,7 +254,13 @@ async def controller_check(directory, wav):
         ),
         patch.object(sys, "stdin", keyboard),
     ):
-        service = asyncio.create_task(controller.host(tunnel, "127.0.0.1", gateway))
+        selected = directory / "selected-on-mac"
+        selected.mkdir()
+        (selected / "Chosen.wav").write_bytes(wav.read_bytes())
+        (selected / "outside.wav").symlink_to(wav)
+        (selected / "outside-folder").symlink_to(wav.parent, target_is_directory=True)
+        (selected / "notes.txt").write_text("local")
+        service = asyncio.create_task(controller.host(tunnel, "127.0.0.1", gateway, share_folder=selected))
         try:
             for attempt in range(50):
                 try:
@@ -269,16 +275,58 @@ async def controller_check(directory, wav):
             if simulator := os.environ.get("MAIAN_SEARCH_UI_SIMULATOR"):
                 await run_search_ui(simulator, root, identity / "cert.pem", token, wav)
                 return
+            if "--flutter-community" in sys.argv:
+                cert = ssl.PEM_cert_to_DER_cert((identity / "cert.pem").read_text())
+                child = await asyncio.create_subprocess_exec("flutter", "test", "--no-pub", "--reporter", "expanded",
+                    "test/paired_community_fixture_test.dart", cwd=HERE.parents[2] / "mai_an_flutter",
+                    env={**os.environ, "MAIAN_LOCAL_PEER_CERT": base64.b64encode(cert).decode(), "MAIAN_LOCAL_PEER_KEY": token})
+                assert await child.wait() == 0
+                return
             ws = await open_session(token)
             try:
 
                 async def event(kind):
                     while True:
                         item = json.loads(await ws.recv())
+                        if item["kind"] == "ended": raise AssertionError(item)
                         if item["kind"] == kind:
                             return item
 
-                assert (await event("ready"))["network"] == "public"
+                ready = await event("ready")
+                assert ready["network"] == "public" and ready["community"] == 1
+                assert len(ready["accountScope"]) == 64
+                (directory / "upload").touch()
+                for _ in range(200):
+                    if (directory / "upload.verified").is_file():
+                        break
+                    await asyncio.sleep(.1)
+                else:
+                    raise AssertionError("Peer did not verify selected Mac share and upload")
+                print("Controlled peer verified the selected Mac folder, exact uploaded bytes and refusal of an unshared file.", flush=True)
+                async def community(name, args):
+                    await ws.send(json.dumps({"method": "call", "id": 71, "name": name, "args": args}))
+                    reply = await event("reply")
+                    assert reply["id"] == 71
+                    data = json.loads(reply["json"])
+                    assert "error" not in data, (name, data)
+                    return data
+
+                await community("roomList", {})
+                await community("joinRoom", {"room": "controlled-local-room"})
+                await community("sayInRoom", {"room": "controlled-local-room", "message": "local room check"})
+                await community("leaveRoom", {"room": "controlled-local-room"})
+                await community("sendMessage", {"username": "localtestpeer", "message": "local private check"})
+                await community("setWishlist", {"terms": ["Original test melody"]})
+                await community("privileges", {})
+                await community("browse", {"id": 8, "username": "localtestpeer"})
+                while True:
+                    item = await event("event")
+                    if item.get("type") == "browse":
+                        assert any(f["filename"].endswith("Original test melody.wav") for f in json.loads(item["json"])["files"])
+                        break
+                    if item.get("type") == "browseDone":
+                        raise AssertionError(item)
+                print("Paired socket room, PM, wishlist, privileges and peer browse passed.", flush=True)
                 try:
                     _, incoming = await asyncio.open_connection("127.0.0.1", ENGINE)
                 except ConnectionRefusedError:
@@ -381,7 +429,7 @@ async def test(directory):
             str(PEER),
             "--dir",
             share,
-            "--all-files",
+            "--all-files", "--verify-community-share", str(directory / "upload"),
             output=True,
         )
         while line := await peer.stdout.readline():
@@ -389,6 +437,9 @@ async def test(directory):
                 break
         else:
             raise RuntimeError("Private peer could not log in.")
+        if "--community" in sys.argv or "--flutter-community" in sys.argv:
+            await controller_check(directory, wav)
+            return
         process = await spawn("dotnet", DLL, output=True, engine=True)
 
         def send(obj):

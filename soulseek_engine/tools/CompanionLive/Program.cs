@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Threading.Channels;
 using Soulseek;
 using PeerFile = Soulseek.File;
 
@@ -23,7 +24,6 @@ static class MusicSink
 sealed partial class Session
 {
     const int MaxFilenameLength = 1024, MaxUsernameLength = 64;
-    const int MediaLimit = 4 * 1024 * 1024;
     const string Folder = @"@@maian\Original";
     const string FileName = "Mai An original preview tone.wav";
     readonly object _lock = new();
@@ -38,7 +38,32 @@ sealed partial class Session
     readonly PhoneDownloads phoneDownloads = new(Send);
     readonly SemaphoreSlim uploadSlot = new(1);
     static void Send(object value) => Console.WriteLine(JsonSerializer.Serialize(value));
-    void EmitEvent(string type, string json) => Send(new { kind = "event", type, json });
+    void EmitEvent(string type, string json)
+    {
+        if (type is "browse" or "wishlistResult")
+        {
+            using var response = JsonDocument.Parse(json);
+            var item = response.RootElement;
+            var peer = item.GetProperty("username").GetString()!;
+            foreach (var f in item.GetProperty("files").EnumerateArray())
+                RememberOffer(peer, f.GetProperty("filename").GetString()!, f.GetProperty("size").GetInt64());
+        }
+        Send(new { kind = "event", type, json });
+    }
+
+    void RememberOffer(string peer, string filename, long size)
+    {
+        lock (offers)
+        {
+            var key = (peer, filename);
+            if (!offers.ContainsKey(key))
+            {
+                if (offerOrder.Count == MaxOffers) offers.Remove(offerOrder.Dequeue());
+                offerOrder.Enqueue(key);
+            }
+            offers[key] = size;
+        }
+    }
 
     [DllImport("/usr/lib/libsandbox.dylib", EntryPoint = "sandbox_init")]
     static extern int Sandbox(string profile, ulong flags, out IntPtr error);
@@ -84,14 +109,28 @@ sealed partial class Session
             || user.StartsWith("maian_direct_", StringComparison.OrdinalIgnoreCase) || password.Length == 0 || password is "local-fixture-only" or "fixture-only") throw new ArgumentException();
         var address = IPAddress.Parse(Calls.Str(cfg, "serverAddress"));
         var server = ServerConfig.Resolve(out _) ?? throw new InvalidOperationException();
-        var pcm = System.IO.File.ReadAllBytes(Calls.Str(cfg, "generatedShare"));
-        if (pcm.Length is < 44 or > MediaLimit || ServerConfig.ShareRequirement(server.Host, 1) != null)
+        // The local launcher creates a private snapshot of the selected folder.
+        // The phone protocol never accepts a local path or a share-setting call.
+        var files = new Dictionary<string, FileInfo>(StringComparer.Ordinal);
+        if (cfg.TryGetProperty("stagedShare", out var selected))
+        {
+            var root = new DirectoryInfo(selected.GetString()!);
+            foreach (var f in root.EnumerateFiles("*", SearchOption.AllDirectories))
+            {
+                var rel = Path.GetRelativePath(root.FullName, f.FullName);
+                var virtualName = @"@@maian\Shared\" + rel.Replace('/', '\\');
+                if (virtualName.Length <= MaxFilenameLength && !virtualName.Any(char.IsControl))
+                    files.Add(virtualName, f);
+            }
+        }
+        else files.Add(Folder + "\\" + FileName, new FileInfo(Calls.Str(cfg, "generatedShare")));
+        if (files.Count == 0 || ServerConfig.ShareRequirement(server.Host, files.Count) != null)
             throw new InvalidOperationException();
         var link = new ConnectionOptions(proxyOptions: new ProxyOptions("127.0.0.1", 47387, "live", Calls.Str(cfg, "generation")));
-        var sharedPath = Folder + "\\" + FileName;
-        PeerFile Entry(string name) => new(1, name, pcm.Length, "wav");
-        var directory = new Soulseek.Directory(Folder, [Entry(FileName)]);
-        bool Listed() => !_excluded.Any(t => sharedPath.Contains(t, StringComparison.OrdinalIgnoreCase));
+        bool Listed(string name) => !_excluded.Any(t => name.Contains(t, StringComparison.OrdinalIgnoreCase));
+        PeerFile Entry(string key, string name) => new(1, name, files[key].Length, files[key].Extension.TrimStart('.'));
+        IEnumerable<Soulseek.Directory> Directories() => files.Keys.Where(Listed).GroupBy(k => k[..k.LastIndexOf('\\')])
+            .Select(g => new Soulseek.Directory(g.Key, g.Select(k => Entry(k, k[(k.LastIndexOf('\\') + 1)..]))));
         using var client = _client = new SoulseekClient(ServerConfig.DefaultClientVersion, new SoulseekClientOptions(
             enableListener: port != 0, listenIPAddress: IPAddress.Loopback, listenPort: port == 0 ? 50000 : port,
             enableDistributedNetwork: true, acceptDistributedChildren: false, distributedChildLimit: 0,
@@ -99,18 +138,21 @@ sealed partial class Session
             maximumConcurrentUploads: 1, maximumConcurrentDownloads: 1,
             serverConnectionOptions: link, peerConnectionOptions: link,
             distributedConnectionOptions: link, transferConnectionOptions: link,
-            searchResponseResolver: (_, token, q) => Task.FromResult(!Listed() || !q.Terms.Any() ||
-                !q.Terms.All(t => sharedPath.Contains(t, StringComparison.OrdinalIgnoreCase)) ||
-                q.Exclusions.Any(t => sharedPath.Contains(t, StringComparison.OrdinalIgnoreCase)) ? null! :
-                new SearchResponse(user, token, uploadSlot.CurrentCount > 0, 0, 0, [Entry(sharedPath)])),
-            browseResponseResolver: (_, _) => Task.FromResult(new BrowseResponse(Listed() ? [directory] : [])),
-            directoryContentsResolver: (_, _, _, folder) => Task.FromResult<IEnumerable<Soulseek.Directory>>(
-                Listed() && folder == Folder ? [directory] : []),
+            searchResponseResolver: (_, token, q) => {
+                var hits = files.Keys.Where(k => Listed(k) && q.Terms.Any() &&
+                    q.Terms.All(t => k.Contains(t, StringComparison.OrdinalIgnoreCase)) &&
+                    !q.Exclusions.Any(t => k.Contains(t, StringComparison.OrdinalIgnoreCase)))
+                    .Take(Json.MaxFilesPerResponse).Select(k => Entry(k, k)).ToList();
+                return Task.FromResult(hits.Count == 0 ? null! :
+                    new SearchResponse(user, token, uploadSlot.CurrentCount > 0, 0, 0, hits));
+            },
+            browseResponseResolver: (_, _) => Task.FromResult(new BrowseResponse(Directories())),
+            directoryContentsResolver: (_, _, _, folder) => Task.FromResult(Directories().Where(d => d.Name == folder)),
             userInfoResolver: (_, _) => Task.FromResult(new UserInfo("Mai An for Mac", uploadSlots: 1, queueLength: 0,
                 hasFreeUploadSlot: uploadSlot.CurrentCount > 0)),
             enqueueDownload: (peer, endpoint, file) => {
-                if (!Listed() || file != sharedPath || !uploadSlot.Wait(0)) throw new DownloadEnqueueException("Unavailable.");
-                _ = Upload(peer, file, pcm);
+                if (!Listed(file) || !files.TryGetValue(file, out var media) || !uploadSlot.Wait(0)) throw new DownloadEnqueueException("Unavailable.");
+                _ = Upload(peer, file, media);
                 return Task.CompletedTask;
             }));
         client.ExcludedSearchPhrasesReceived += (_, p) => _excluded = p.Where(t => t.Length > 0).ToArray();
@@ -118,11 +160,17 @@ sealed partial class Session
         client.Disconnected += (_, _) => Environment.Exit(1);
         HookChatEvents(client);
         await client.ConnectAsync(address.ToString(), server.Port, user, password);
-        await client.SetSharedCountsAsync(1, 1);
+        await client.SetSharedCountsAsync(Directories().Count(), files.Count);
         _online = true;
         StartChat(client);
-        Send(new { kind = "ready", apiVersion = 2, network = "public" });
+        Send(new { kind = "ready", apiVersion = 2, network = "public", community = 1 });
         var chat = ChatCalls.ToDictionary();
+        // A peer lookup must not stall the acknowledgements that drive file transfers.
+        var calls = Channel.CreateBounded<(int Id, string Name, string Args)>(16);
+        var worker = Task.Run(async () => {
+            await foreach (var call in calls.Reader.ReadAllAsync())
+                Send(new { kind = "reply", id = call.Id, json = Calls.Dispatch(chat, call.Name, call.Args) });
+        });
         while (await Console.In.ReadLineAsync() is string line)
         {
             using var doc = JsonDocument.Parse(line);
@@ -132,8 +180,8 @@ sealed partial class Session
             if (method == "download" && phoneDownloads.HandleAcknowledgement(id, cmd)) continue;
             if (method == "call")
             {
-                var result = Calls.Dispatch(chat, Calls.Str(cmd, "name", 64), cmd.GetProperty("args").GetRawText());
-                Send(new { kind = "reply", id, json = result });
+                if (!calls.Writer.TryWrite((id, Calls.Str(cmd, "name", 64), cmd.GetProperty("args").GetRawText())))
+                    Send(new { kind = "reply", id, json = Calls.Error("Wait for the pending community requests.") });
             }
             else if (method == "cancel")
             {
@@ -147,15 +195,22 @@ sealed partial class Session
             }
             else throw new ArgumentException();
         }
+        calls.Writer.TryComplete();
+        _online = false;
         StopChat();
+        await worker;
     }
 
-    async Task Upload(string peer, string file, byte[] media)
+    async Task Upload(string peer, string file, FileInfo media)
     {
         try
         {
             await _client!.UploadAsync(peer, file, media.Length,
-                offset => Task.FromResult<Stream>(new MemoryStream(media, false) { Position = offset }));
+                offset => {
+                    var stream = media.OpenRead();
+                    stream.Position = offset;
+                    return Task.FromResult<Stream>(stream);
+                }, options: new TransferOptions(disposeInputStreamOnCompletion: true));
         }
         catch (Exception) { /* The requesting peer can cancel. */ }
         finally { uploadSlot.Release(); }
@@ -172,19 +227,7 @@ sealed partial class Session
                 await _client!.SearchAsync(SearchQuery.FromText(term), response => {
                     if (response.Username.Length is 0 or > MaxUsernameLength) return;
                     var files = response.Files.Where(f => f.Filename.Length is > 0 and <= MaxFilenameLength && f.Size >= 0).Take(Json.MaxFilesPerResponse).ToList();
-                    lock (offers)
-                    {
-                        foreach (var f in files)
-                        {
-                            var key = (response.Username, f.Filename);
-                            if (!offers.ContainsKey(key))
-                            {
-                                if (offerOrder.Count == MaxOffers) offers.Remove(offerOrder.Dequeue());
-                                offerOrder.Enqueue(key);
-                            }
-                            offers[key] = f.Size;
-                        }
-                    }
+                    foreach (var f in files) RememberOffer(response.Username, f.Filename, f.Size);
                     foreach (var json in Json.Responses(response.Username, response.HasFreeUploadSlot,
                         response.UploadSpeed, response.QueueLength, files, null))
                         Send(new { kind = "searchResponse", id, json });
