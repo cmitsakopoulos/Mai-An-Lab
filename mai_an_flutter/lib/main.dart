@@ -506,6 +506,8 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     );
   }
   RemoteSettingsService(
+    isIPhone: Platform.isIOS,
+    hasIPhoneSoulseek: soulseek.isIPhone,
     config: settings,
     sync: sync,
     reachability: reach,

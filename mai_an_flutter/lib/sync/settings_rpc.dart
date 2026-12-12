@@ -28,6 +28,8 @@ class RemoteSettingsService {
     required this.config,
     this.sync,
     this.reachability,
+    this.isIPhone = false,
+    this.hasIPhoneSoulseek = false,
     LlmEngine Function(AssistantConfig a)? engineFor,
     Future<List<GeminiModel>> Function(String apiKey)? listModels,
   }) : _engineFor = engineFor ?? _defaultEngine,
@@ -37,6 +39,8 @@ class RemoteSettingsService {
     reachability?.addListener(_onSourceChanged);
   }
 
+  final bool isIPhone;
+  final bool hasIPhoneSoulseek;
   final ConfigController config;
   final CompanionSyncManager? sync;
   final Reachability? reachability;
@@ -248,7 +252,7 @@ class RemoteSettingsService {
                   {'value': h.wire, 'label': h.label},
               ],
             },
-            if (reach != null)
+            if (!isIPhone && reach != null)
               {
                 'key': 'companion.reachable_timer',
                 'type': 'enum',
@@ -264,7 +268,7 @@ class RemoteSettingsService {
                   {'value': 0, 'label': 'Never'},
                 ],
               },
-            if (reach != null)
+            if (!isIPhone && reach != null)
               {
                 'key': 'companion.reachable_battery',
                 'type': 'slider',
@@ -274,17 +278,18 @@ class RemoteSettingsService {
                 'value': reach.batteryFloor,
                 'constraints': {'min': 5, 'max': 50, 'step': 5, 'unit': '%'},
               },
-            {
-              'key': 'companion.stay_reachable',
-              'type': 'bool',
-              'label': 'Stay reachable',
-              'help':
-                  'Keeps one remote QUIC connection open in the background with an Android foreground notification.',
-              'value': reach?.on ?? false,
-              'phoneOnly': true,
-              'phoneOnlyReason':
-                  'Controlled on Android via the Quick Settings tile or Companion & Sync (foreground notification).',
-            },
+            if (!isIPhone)
+              {
+                'key': 'companion.stay_reachable',
+                'type': 'bool',
+                'label': 'Stay reachable',
+                'help':
+                    'Keeps one remote QUIC connection open in the background with an Android foreground notification.',
+                'value': reach?.on ?? false,
+                'phoneOnly': true,
+                'phoneOnlyReason':
+                    'Controlled on Android via the Quick Settings tile or Companion & Sync (foreground notification).',
+              },
           ],
         },
       {
@@ -315,19 +320,22 @@ class RemoteSettingsService {
                 : c.downloadsFolder,
             'value': c.downloadsFolder,
             'phoneOnly': true,
-            'phoneOnlyReason':
-                'Requires Android\'s SAF folder picker on the phone.',
+            'phoneOnlyReason': isIPhone
+                ? 'Manage folders on the iPhone.'
+                : 'Requires Android\'s SAF folder picker on the phone.',
           },
           {
             'key': 'storage.library_folder',
             'type': 'string',
             'label': 'Local music library folder',
-            'description':
-                'Managed through Android storage access on the phone.',
+            'description': isIPhone
+                ? 'Managed on the iPhone.'
+                : 'Managed through Android storage access on the phone.',
             'value': '',
             'phoneOnly': true,
-            'phoneOnlyReason':
-                'Requires Android\'s SAF folder picker on the phone.',
+            'phoneOnlyReason': isIPhone
+                ? 'Manage folders on the iPhone.'
+                : 'Requires Android\'s SAF folder picker on the phone.',
           },
         ],
       },
@@ -481,36 +489,37 @@ class RemoteSettingsService {
           },
         ],
       },
-      {
-        'id': 'haptics',
-        'title': 'Haptic Feedback',
-        'subtitle': 'Tactile feedback on the phone',
-        'fields': [
-          {
-            'key': 'haptics.haptic_feedback_enabled',
-            'type': 'bool',
-            'label': 'Enable haptic feedback',
-            'help': 'Vibration for gestures and actions. Android only.',
-            'value': c.haptics.enabled,
-          },
-          for (final (k, label, options, def) in HapticsGroup.rows)
+      if (!isIPhone)
+        {
+          'id': 'haptics',
+          'title': 'Haptic Feedback',
+          'subtitle': 'Tactile feedback on the phone',
+          'fields': [
             {
-              'key': 'haptics.${k}_intensity',
-              'type': 'enum',
-              'label': label,
-              'help': 'None turns this one off.',
-              'default': def,
-              'value': _validOption(
-                config.string('haptics', '${k}_intensity', def),
-                options,
-                def,
-              ),
-              'options': [
-                for (final (v, t) in options) {'value': v, 'label': t},
-              ],
+              'key': 'haptics.haptic_feedback_enabled',
+              'type': 'bool',
+              'label': 'Enable haptic feedback',
+              'help': 'Vibration for gestures and actions. Android only.',
+              'value': c.haptics.enabled,
             },
-        ],
-      },
+            for (final (k, label, options, def) in HapticsGroup.rows)
+              {
+                'key': 'haptics.${k}_intensity',
+                'type': 'enum',
+                'label': label,
+                'help': 'None turns this one off.',
+                'default': def,
+                'value': _validOption(
+                  config.string('haptics', '${k}_intensity', def),
+                  options,
+                  def,
+                ),
+                'options': [
+                  for (final (v, t) in options) {'value': v, 'label': t},
+                ],
+              },
+          ],
+        },
       {
         'id': 'accounts',
         'title': 'Accounts & Sources',
@@ -561,70 +570,82 @@ class RemoteSettingsService {
             'help': 'Cookies → deezer.com → copy the \'arl\' value.',
             'isSet': dz.arl.isNotEmpty,
           },
-          {
-            'key': 'soulseek.enabled',
-            'type': 'bool',
-            'label': 'Enable Soulseek',
-            'help':
-                'Allows connecting to the Soulseek peer-to-peer network from Mai An.',
-            'value': sk.enabled,
-          },
-          {
-            'key': 'soulseek.username',
-            'type': 'string',
-            'label': 'Soulseek username',
-            'value': sk.username,
-            'constraints': {'maxLength': 120},
-          },
-          {
-            'key': 'soulseek.password',
-            'type': 'secret',
-            'label': 'Soulseek password',
-            'help':
-                'Stored on the phone only; never sent back to the computer.',
-            'isSet': sk.password.isNotEmpty,
-          },
-          {
-            'key': 'soulseek.listen_port',
-            'type': 'int',
-            'label': 'Soulseek listen port',
-            'help': 'Port the Soulseek engine listens on (1024–65535).',
-            'value': sk.listenPort > 0 ? sk.listenPort : 50300,
-            'constraints': {'min': 1024, 'max': 65535, 'step': 1},
-          },
-          {
-            'key': 'soulseek.upload_slots_wifi',
-            'type': 'int',
-            'label': 'Soulseek upload slots (Wi-Fi)',
-            'help': 'Concurrent uploads allowed on Wi-Fi (1–10).',
-            'value': sk.uploadSlotsWifi,
-            'constraints': {'min': 1, 'max': 10, 'step': 1},
-          },
-          {
-            'key': 'soulseek.upload_slots_cellular',
-            'type': 'int',
-            'label': 'Soulseek upload slots (Cellular)',
-            'help': 'Concurrent uploads allowed on mobile data (1–10).',
-            'value': sk.uploadSlotsCellular,
-            'constraints': {'min': 1, 'max': 10, 'step': 1},
-          },
-          {
-            'key': 'soulseek.client_version',
-            'type': 'int',
-            'label': 'Soulseek client minor version',
-            'help': 'Client minor version reported at Soulseek login.',
-            'value': sk.clientVersion,
-            'constraints': {'min': 1, 'max': 999, 'step': 1},
-          },
-          {
-            'key': 'soulseek.share_folder',
-            'type': 'string',
-            'label': 'Soulseek shared folder',
-            'description': shareFolder.isEmpty ? 'Not set' : shareFolder,
-            'value': shareFolder,
-            'phoneOnly': true,
-            'phoneOnlyReason': 'Uses Android\'s folder picker on the phone.',
-          },
+          if (isIPhone && hasIPhoneSoulseek)
+            {
+              'key': 'soulseek.on_device',
+              'type': 'action',
+              'label': 'Soulseek account, connection and shared folder',
+              'actionLabel': 'Manage on iPhone',
+              'phoneOnly': true,
+              'phoneOnlyReason':
+                  'Choose a route on the iPhone. Each route uses the account saved on the device that connects.',
+            },
+          if (!isIPhone) ...[
+            {
+              'key': 'soulseek.enabled',
+              'type': 'bool',
+              'label': 'Enable Soulseek',
+              'help':
+                  'Allows connecting to the Soulseek peer-to-peer network from Mai An.',
+              'value': sk.enabled,
+            },
+            {
+              'key': 'soulseek.username',
+              'type': 'string',
+              'label': 'Soulseek username',
+              'value': sk.username,
+              'constraints': {'maxLength': 120},
+            },
+            {
+              'key': 'soulseek.password',
+              'type': 'secret',
+              'label': 'Soulseek password',
+              'help':
+                  'Stored on the phone only; never sent back to the computer.',
+              'isSet': sk.password.isNotEmpty,
+            },
+            {
+              'key': 'soulseek.listen_port',
+              'type': 'int',
+              'label': 'Soulseek listen port',
+              'help': 'Port the Soulseek engine listens on (1024–65535).',
+              'value': sk.listenPort > 0 ? sk.listenPort : 50300,
+              'constraints': {'min': 1024, 'max': 65535, 'step': 1},
+            },
+            {
+              'key': 'soulseek.upload_slots_wifi',
+              'type': 'int',
+              'label': 'Soulseek upload slots (Wi-Fi)',
+              'help': 'Concurrent uploads allowed on Wi-Fi (1–10).',
+              'value': sk.uploadSlotsWifi,
+              'constraints': {'min': 1, 'max': 10, 'step': 1},
+            },
+            {
+              'key': 'soulseek.upload_slots_cellular',
+              'type': 'int',
+              'label': 'Soulseek upload slots (Cellular)',
+              'help': 'Concurrent uploads allowed on mobile data (1–10).',
+              'value': sk.uploadSlotsCellular,
+              'constraints': {'min': 1, 'max': 10, 'step': 1},
+            },
+            {
+              'key': 'soulseek.client_version',
+              'type': 'int',
+              'label': 'Soulseek client minor version',
+              'help': 'Client minor version reported at Soulseek login.',
+              'value': sk.clientVersion,
+              'constraints': {'min': 1, 'max': 999, 'step': 1},
+            },
+            {
+              'key': 'soulseek.share_folder',
+              'type': 'string',
+              'label': 'Soulseek shared folder',
+              'description': shareFolder.isEmpty ? 'Not set' : shareFolder,
+              'value': shareFolder,
+              'phoneOnly': true,
+              'phoneOnlyReason': 'Uses Android\'s folder picker on the phone.',
+            },
+          ],
         ],
       },
       {
@@ -749,47 +770,65 @@ class RemoteSettingsService {
           },
         ],
       },
-      {
-        'id': 'updates',
-        'title': 'Updates',
-        'subtitle': 'New versions of Mai An from GitHub',
-        'fields': [
-          {
-            'key': 'general.check_updates',
-            'type': 'bool',
-            'label': 'Check for updates daily',
-            'help':
-                'Once a day the phone asks GitHub whether a newer Mai An is '
-                'out. Nothing downloads until you tap Update.',
-            'value': c.checkUpdates,
-          },
-        ],
-      },
-      {
-        'id': 'permissions',
-        'title': 'Android Permissions & System',
-        'subtitle': 'OS-level consents managed directly on the phone',
-        'fields': [
-          {
-            'key': 'permissions.android',
-            'type': 'action',
-            'label': 'Notifications, microphone & storage access',
-            'actionLabel': 'Manage on phone',
-            'phoneOnly': true,
-            'phoneOnlyReason':
-                'Android OS permissions must be granted directly on the phone.',
-          },
-          {
-            'key': 'permissions.vpn_consent',
-            'type': 'action',
-            'label': 'VPN consent',
-            'actionLabel': 'Manage on phone',
-            'phoneOnly': true,
-            'phoneOnlyReason':
-                'Android VPN consent dialogs can only be approved on the phone.',
-          },
-        ],
-      },
+      if (!isIPhone)
+        {
+          'id': 'updates',
+          'title': 'Updates',
+          'subtitle': 'New versions of Mai An from GitHub',
+          'fields': [
+            {
+              'key': 'general.check_updates',
+              'type': 'bool',
+              'label': 'Check for updates daily',
+              'help':
+                  'Once a day the phone asks GitHub whether a newer Mai An is '
+                  'out. Nothing downloads until you tap Update.',
+              'value': c.checkUpdates,
+            },
+          ],
+        },
+      if (isIPhone)
+        {
+          'id': 'permissions',
+          'title': 'iPhone permissions',
+          'fields': [
+            {
+              'key': 'permissions.ios',
+              'type': 'action',
+              'label': 'App permissions',
+              'actionLabel': 'Manage on iPhone',
+              'phoneOnly': true,
+              'phoneOnlyReason':
+                  'Open Settings on the iPhone to manage app permissions.',
+            },
+          ],
+        }
+      else
+        {
+          'id': 'permissions',
+          'title': 'Android Permissions & System',
+          'subtitle': 'OS-level consents managed directly on the phone',
+          'fields': [
+            {
+              'key': 'permissions.android',
+              'type': 'action',
+              'label': 'Notifications, microphone & storage access',
+              'actionLabel': 'Manage on phone',
+              'phoneOnly': true,
+              'phoneOnlyReason':
+                  'Android OS permissions must be granted directly on the phone.',
+            },
+            {
+              'key': 'permissions.vpn_consent',
+              'type': 'action',
+              'label': 'VPN consent',
+              'actionLabel': 'Manage on phone',
+              'phoneOnly': true,
+              'phoneOnlyReason':
+                  'Android VPN consent dialogs can only be approved on the phone.',
+            },
+          ],
+        },
     ];
 
     return {
