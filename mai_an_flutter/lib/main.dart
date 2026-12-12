@@ -289,10 +289,14 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
         );
   final iphoneShare = iphoneDocuments == null
       ? null
-      : '${iphoneDocuments.path}/Soulseek Share';
+      : IPhoneShareFolder(iphoneDocuments, dataDir);
+  await iphoneShare?.load();
   final soulseekShares = ShareLibrary(
     folder: () =>
-        iphoneShare ?? soulseekShareFolder(settings.config.sources.soulseek),
+        iphoneShare?.path ??
+        soulseekShareFolder(settings.config.sources.soulseek),
+    iphoneFolder: iphoneShare,
+    scan: iphoneShare?.scan ?? scanShareFolder,
   );
   late final SettingsDeps settingsDeps;
   final directAvailable = Platform.isIOS && IPhoneDirectWire.available;
@@ -331,14 +335,15 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     store: SoulseekStore('$dataDir${Platform.pathSeparator}soulseek_chat.json'),
     setup: (cfg) async {
       final root = soulseekShares.folder();
-      if (Platform.isIOS) await Directory(root).create(recursive: true);
       return EngineSetup(
-        shareParts: shareParts(
-          root,
-          Platform.isIOS
-              ? await soulseekShares.rescan()
-              : await soulseekShares.current(),
-        ),
+        shareParts: root.isEmpty
+            ? const []
+            : shareParts(
+                root,
+                Platform.isIOS
+                    ? await soulseekShares.rescan()
+                    : await soulseekShares.current(),
+              ),
         uploadSlotsWifi: cfg.uploadSlotsWifi,
         uploadSlotsCellular: cfg.uploadSlotsCellular,
       );
