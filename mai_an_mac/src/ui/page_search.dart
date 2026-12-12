@@ -264,6 +264,7 @@ function vpnLine(src) {
   const live = app.S && app.S.live && app.S.live.up;
   if (src === 'local') return [SOURCES.local.sub, ''];
   if (!live) return ['The phone is not connected', 'bad'];
+  if (src === 'soulseek' && SR.slskState?.platform === 'iphone') return [SR.slskState.route === 'companion' ? 'Via Mac Companion' : 'On the iPhone', ''];
   if (src === 'soulseek') return ['On the phone, only through its VPN', SR.vpn === 'on' ? 'ok' : ''];
   if (SR.vpn === 'old') return ['Update the phone to search ' + SOURCES[src].name + ' from this computer', 'bad'];
   if (SR.vpn === 'off') return ['Phone VPN is off: turn it on to search', 'bad'];
@@ -619,6 +620,7 @@ async function runSoulseekSearch() {
 
   // Parity rule: going online requires confirmation when offline.
   if (!SR.slskState || !SR.slskState.connected) {
+    if (!rpcCan(app.S, 'soulseek.connect')) { notify('Start a session on the iPhone to search here.'); return; }
     const ok = await confirmAction('soulseek.connect', {
       fallback: {
         title: 'Go online on Soulseek?',
@@ -829,10 +831,14 @@ function peerSpecs(peer) {
 
 const folderName = f => String(f || '').split(/[\\/]/).filter(Boolean).pop() || f || 'Folder';
 
+function slskDownloadButton(...args) {
+  return rpcCan(app.S, 'soulseek.download') ? btn(...args) : null;
+}
+
 function fileRows(peer, files) {
   return files.map(f => item(f.isLossless ? 'ok' : '', 'note', f.basename || f.filename,
     [...fileSpecs(f), ...peerSpecs(peer)].join(' · '),
-    btn('Download', () => soulseekDownloadFiles(peer.username, [f], '“' + (f.basename || 'file') + '”'), 'ghost', 'down')));
+    slskDownloadButton('Download', () => soulseekDownloadFiles(peer.username, [f], '“' + (f.basename || 'file') + '”'), 'ghost', 'down')));
 }
 
 function openFolderSheet(group) {
@@ -843,7 +849,7 @@ function openFolderSheet(group) {
     body: el('div', {class: 'list'}, fileRows(group.peer, group.files)),
     actions: [
       btn('Close', () => sheet.close(), 'ghost'),
-      btn('Download ' + group.files.length, () => { soulseekDownloadFiles(group.peer.username, group.files, group.files.length + ' files'); sheet.close(); }, 'primary', 'down'),
+      slskDownloadButton('Download ' + group.files.length, () => { soulseekDownloadFiles(group.peer.username, group.files, group.files.length + ' files'); sheet.close(); }, 'primary', 'down'),
     ],
   });
 }
@@ -966,7 +972,7 @@ function drawSearch(s) {
   $('searchMediaType').hidden = !(src === 'qobuz' || src === 'deezer');
   $('searchQuality').hidden = !(src === 'qobuz' || src === 'deezer');
   $('searchGo').hidden = src === 'local' || searching;
-  $('searchGo').disabled = vpnBlocks(src) && SR.vpn !== null;
+  $('searchGo').disabled = vpnBlocks(src) && SR.vpn !== null || (src === 'soulseek' && SR.slskState?.platform === 'iphone' && !SR.slskState.canSearch);
   $('searchStop').hidden = !searching;
   $('searchQ').placeholder = src === 'local'
     ? 'Search your library…'
@@ -1124,7 +1130,9 @@ function drawSoulseek(s, searching) {
   }
   const st = SR.slskState || {phase: 'offline', connected: false, enabled: false};
   const phaseTone = st.phase === 'online' ? 'acc' : st.phase === 'draining' || st.phase === 'connecting' ? 'warn' : '';
-  const phaseLabel = {
+  const iphone = st.platform === 'iphone';
+  const route = st.route === 'companion' ? (st.publicNetwork ? 'via Mac Companion' : 'on the local test network') : 'on the iPhone';
+  const phaseLabel = iphone ? (st.connected ? 'Soulseek ' + st.phase + ' ' + route : 'Start Soulseek on the iPhone') : {
     online: 'Soulseek is online through your phone VPN',
     connecting: 'Connecting to Soulseek through your phone VPN…',
     draining: 'Soulseek is draining active downloads before going offline',
@@ -1140,14 +1148,14 @@ function drawSoulseek(s, searching) {
   const banner = notice(phaseTone, st.connected ? 'wave' : 'lock',
     el('div', {},
       el('b', {}, phaseLabel),
-      el('div', {class: 'tiny mute'}, st.note || 'The phone enforces the VPN check and keeps its foreground notification visible while online. Peer chat stays on the phone.'),
+      el('div', {class: 'tiny mute'}, st.note || (iphone ? 'Keep Mai-An open on the iPhone to search here. Choose files and manage sharing on the iPhone.' : 'The phone enforces the VPN check and keeps its foreground notification visible while online. Peer chat stays on the phone.')),
       shareLine ? el('div', {class: 'tiny mute'}, shareLine) : null,
     ),
     canWish ? btn(wishLabel, openWishlist, 'ghost', 'list') : null,
     canRescan ? btn(st.shareScanning ? 'Scanning…' : 'Rescan share', rescanShare, 'ghost', 'refresh') : null,
     st.connected
       ? btn('Go offline', () => soulseekToggle(false), 'danger')
-      : btn('Go online', () => soulseekToggle(true), 'primary'),
+      : rpcCan(s, 'soulseek.connect') ? btn('Go online', () => soulseekToggle(true), 'primary') : null,
   );
 
   const kids = [banner];
@@ -1214,7 +1222,7 @@ function drawSoulseek(s, searching) {
           return item(g.best && g.best.isLossless ? 'ok' : '', 'folder', g.name,
             [g.files.length + ' file' + (g.files.length === 1 ? '' : 's'), size(g.size), ...spec, ...peerSpecs(g.peer)].join(' · '),
             btn('Files', () => openFolderSheet(g), 'ghost'),
-            btn('Download ' + g.files.length, () => soulseekDownloadFiles(g.peer.username, g.files, g.files.length + ' file' + (g.files.length === 1 ? '' : 's')), 'primary', 'down'));
+            slskDownloadButton('Download ' + g.files.length, () => soulseekDownloadFiles(g.peer.username, g.files, g.files.length + ' file' + (g.files.length === 1 ? '' : 's')), 'primary', 'down'));
         })),
       ));
     }
@@ -1243,8 +1251,8 @@ function drawSoulseek(s, searching) {
       el('div', {class: 'list'}, flat.slice(0, 150).map(({peer, file}) => {
         const folderFiles = (peer.files || []).filter(x => x.folder === file.folder && fileMatches(x));
         return item(file.isLossless ? 'ok' : '', 'note', file.basename || file.filename, [...fileSpecs(file), ...peerSpecs(peer)].join(' · '),
-          folderFiles.length > 1 ? btn('Folder (' + folderFiles.length + ')', () => soulseekDownloadFiles(peer.username, folderFiles, folderFiles.length + ' files'), 'ghost') : null,
-          btn('Download', () => soulseekDownloadFiles(peer.username, [file], '“' + (file.basename || 'file') + '”'), 'primary', 'down'));
+          folderFiles.length > 1 ? slskDownloadButton('Folder (' + folderFiles.length + ')', () => soulseekDownloadFiles(peer.username, folderFiles, folderFiles.length + ' files'), 'ghost') : null,
+          slskDownloadButton('Download', () => soulseekDownloadFiles(peer.username, [file], '“' + (file.basename || 'file') + '”'), 'primary', 'down'));
       })),
     ));
   }

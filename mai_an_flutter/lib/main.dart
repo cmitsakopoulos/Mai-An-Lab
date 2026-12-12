@@ -638,7 +638,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     searcher: searcher,
     downloads: downloads,
     config: settings,
-    soulseek: Platform.isIOS ? null : soulseek,
+    soulseek: Platform.isIOS && !soulseek.isIPhone ? null : soulseek,
     shares: Platform.isIOS ? null : soulseekShares,
     history: searchHistory,
     landing: ({required bool refresh}) =>
@@ -797,6 +797,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // Backup, offload, database and cache upkeep, and config.toml from the
   // Mac (Pack 4).
   RemoteMaintenanceService(
+    allowRawConfig: !Platform.isIOS,
     sync: sync,
     library: library,
     config: settings,

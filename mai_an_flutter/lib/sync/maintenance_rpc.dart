@@ -23,6 +23,7 @@ class RemoteMaintenanceService {
     required this.library,
     required this.config,
     this.jobs,
+    this.allowRawConfig = true,
     this.bundles,
     DspOffload? Function()? offload,
   }) : _offload = offload ?? (() => sync.offload);
@@ -31,6 +32,7 @@ class RemoteMaintenanceService {
   final LibraryController library;
   final ConfigController config;
   final MaintenanceJobs? jobs;
+  final bool allowRawConfig;
   final StateBundles? bundles;
   final DspOffload? Function() _offload;
 
@@ -93,19 +95,21 @@ class RemoteMaintenanceService {
           summarize: (p) => 'kind=${p['kind']}',
           handler: (p, _) => runJob(p),
         ),
-      RpcMethod(
-        name: 'config.raw_read',
-        version: 1,
-        mutates: false,
-        handler: (_, _) => rawRead(),
-      ),
-      RpcMethod(
-        name: 'config.raw_save',
-        version: 1,
-        mutates: true,
-        summarize: (p) => 'bytes=${'${p['text'] ?? ''}'.length}',
-        handler: (p, _) => rawSave(p),
-      ),
+      if (allowRawConfig)
+        RpcMethod(
+          name: 'config.raw_read',
+          version: 1,
+          mutates: false,
+          handler: (_, _) => rawRead(),
+        ),
+      if (allowRawConfig)
+        RpcMethod(
+          name: 'config.raw_save',
+          version: 1,
+          mutates: true,
+          summarize: (p) => 'bytes=${'${p['text'] ?? ''}'.length}',
+          handler: (p, _) => rawSave(p),
+        ),
     ]);
   }
 
