@@ -7,15 +7,13 @@ import 'package:flutter/foundation.dart';
 /// does.
 class NotificationRouter {
   final _handlers = <String, void Function(String action)>{};
-  String? _pending;
+  final _pending = <String>[];
 
   void register(String screen, void Function(String action) handler) {
     _handlers[screen] = handler;
-    final p = _pending;
-    if (p != null && _split(p).$1 == screen) {
-      _pending = null;
-      route(p);
-    }
+    final ready = _pending.where((p) => _split(p).$1 == screen).toList();
+    _pending.removeWhere((p) => _split(p).$1 == screen);
+    ready.forEach(route);
   }
 
   void unregister(String screen) => _handlers.remove(screen);
@@ -25,7 +23,7 @@ class NotificationRouter {
     final (screen, action) = _split(target);
     final h = _handlers[screen];
     if (h == null) {
-      _pending = target;
+      _pending.add(target);
       return;
     }
     try {

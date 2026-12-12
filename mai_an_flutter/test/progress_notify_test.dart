@@ -214,6 +214,17 @@ void main() {
     expect(b.calls[1], {'cancel_alert': 'scan'});
   });
 
+  test('cold launch holds each action until its screen is mounted', () {
+    final router = NotificationRouter();
+    final delivered = <String>[];
+    router.route('sync:transfers');
+    router.route('downloads:retry');
+    router.route('sync:settings');
+    router.register('sync', delivered.add);
+    router.register('downloads', delivered.add);
+    expect(delivered, ['transfers', 'settings', 'retry']);
+  });
+
   test('format_eta', () {
     expect(formatEta(59.9), '~59s left');
     expect(formatEta(61), '~1m 1s left');

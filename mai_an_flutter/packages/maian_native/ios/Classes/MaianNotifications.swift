@@ -29,6 +29,8 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
   private let centerQueue = DispatchQueue(label: "lab.maian.notifications")
   private var expiryTimers: [String: DispatchWorkItem] = [:]
   private var categories: [String: UNNotificationCategory] = [:]
+  private var categoriesLoaded = false
+  private var waitingForCategories: [() -> Void] = []
 
   /// Installs [shared] as the delegate unless the app chose another one.
   public static func install() {
@@ -57,7 +59,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
       let body = args["content"] as? String ?? ""
       if args["done"] as? Bool == true {
         if body.isEmpty {
-          centerQueue.async { self.remove(id) }
+          withCategories { self.remove(id) }
           result(nil)
         } else {
           // A tap opens the job's screen; the button its own target.
@@ -70,7 +72,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
       } else { result(nil) }
     case "cancelAlertNotification":
       let id = Self.alertId(args["key"] as? String ?? "")
-      centerQueue.async { self.remove(id) }
+      withCategories { self.remove(id) }
       result(nil)
     case "takeNotificationRoutes":
       dartListening = true
@@ -167,7 +169,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
     let (req, category) = Self.request(
       id: id, title: title, body: body, navigate: navigate,
       actionLabel: actionLabel, actionTarget: actionTarget, sound: sound)
-    centerQueue.async {
+    withCategories {
       let center = UNUserNotificationCenter.current()
       if let c = category, self.categories[c.identifier] == nil {
         self.categories[c.identifier] = c
@@ -194,6 +196,25 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
     }
   }
 
+  // setNotificationCategories replaces the entire set, including the actions
+  // on result cards delivered by a previous process.
+  private func withCategories(_ post: @escaping () -> Void) {
+    centerQueue.async {
+      if self.categoriesLoaded { post(); return }
+      self.waitingForCategories.append(post)
+      guard self.waitingForCategories.count == 1 else { return }
+      UNUserNotificationCenter.current().getNotificationCategories { existing in
+        self.centerQueue.async {
+          for category in existing { self.categories[category.identifier] = category }
+          self.categoriesLoaded = true
+          let posts = self.waitingForCategories
+          self.waitingForCategories.removeAll()
+          for submit in posts { submit() }
+        }
+      }
+    }
+  }
+
   public func discardExpired() {
     let center = UNUserNotificationCenter.current()
     center.getDeliveredNotifications { notifications in
@@ -205,7 +226,7 @@ public final class MaianNotifications: NSObject, UNUserNotificationCenterDelegat
                 expires <= Date().timeIntervalSince1970 else { return nil }
           return id
         }
-        center.removeDeliveredNotifications(withIdentifiers: ids)
+        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
       }
     }
   }
