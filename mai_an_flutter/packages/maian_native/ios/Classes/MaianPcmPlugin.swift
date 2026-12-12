@@ -14,6 +14,7 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     FilesFolderPlugin.register(with: registrar)
+    FiniteJobs.install(on: registrar.messenger())
     let channel = FlutterMethodChannel(
       name: "com.flet.flet_audio_service/decode", binaryMessenger: registrar.messenger())
     let plugin = MaianPcmPlugin()

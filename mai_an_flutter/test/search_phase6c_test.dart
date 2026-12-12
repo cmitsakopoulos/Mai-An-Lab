@@ -7,15 +7,20 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart' show MethodCall, StandardMethodCodec;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/app_shell.dart';
 import 'package:mai_an_lab/assistant/online_search.dart';
 import 'package:mai_an_lab/assistant/runner.dart' hide Row;
 import 'package:mai_an_lab/assistant/tool_executor.dart';
 import 'package:mai_an_lab/core/config_file.dart';
+import 'package:mai_an_lab/core/finite_job.dart';
 import 'package:mai_an_lab/core/haptics.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/downloads/app_download_host.dart';
+import 'package:mai_an_lab/downloads/catalogue_journal.dart';
 import 'package:mai_an_lab/downloads/companion_download.dart'
     show DownloadProgress;
 import 'package:mai_an_lab/downloads/download_history.dart';
@@ -538,6 +543,97 @@ void main() {
 
     setUp(() => dir = Directory.systemTemp.createTempSync('mai_an_dlhost'));
     tearDown(() => dir.deleteSync(recursive: true));
+
+    test(
+      'native expiry during tagging reaches the Downloads dock; relaunched Retry publishes once',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        var token = '', authorizations = 0;
+        final completions = <bool>[];
+        messenger.setMockMethodCallHandler(FiniteJob.channel, (call) async {
+          if (call.method == 'begin') token = call.arguments['id'] as String;
+          if (call.method == 'end') {
+            completions.add(call.arguments['success'] as bool);
+          }
+          return null;
+        });
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(FiniteJob.channel, null);
+          debugDefaultTargetPlatformOverride = null;
+        });
+        final target = Directory('${dir.path}/Music')..createSync();
+        final old = File('${target.path}/01. Song 1.mp3')
+          ..writeAsStringSync('previous');
+        final lib = LibraryController(
+          () =>
+              LibraryRepository.open('${dir.path}/library.db', writable: true),
+        );
+        final history = DownloadHistoryStore(dir.path);
+        final store = CatalogueJournal(dir.path);
+        addTearDown(store.close);
+        final host = AppDownloadHost(
+          dataDir: dir.path,
+          library: lib,
+          history: history,
+          config: await ConfigController.load(ConfigStore(dir.path)),
+          haptics: Haptics(const HapticsConfig(enabled: false)),
+          onSnack: (_, {icon, color}) {},
+          isAppPrivateOverride: (_) => false,
+          downloadDirOverride: () async => target.path,
+          clientFactory: (s, _) {
+            authorizations++;
+            return _FakeSourceClient(
+              source: s,
+              metadataHandler: (id, _, _, _) async => {
+                'id': id,
+                'title': 'Song $id',
+                'track_number': 1,
+                'album': <String, Object?>{},
+              },
+            );
+          },
+          tagWriter: (path, _, _) async {
+            if (authorizations == 1) {
+              await messenger.handlePlatformMessage(
+                FiniteJob.channel.name,
+                const StandardMethodCodec().encodeMethodCall(
+                  MethodCall('paused', {
+                    'id': token,
+                    'reason': 'Background time ended.',
+                  }),
+                ),
+                null,
+              );
+            }
+          },
+        );
+        final q = DownloadQueue(
+          host,
+          journal: store,
+          retryDelay: (_) => Duration.zero,
+        );
+        final first = q.enqueue({'id': '1', 'source': 'qobuz'});
+        await q.worker;
+        expect(first.status, 'Paused');
+        expect(old.readAsStringSync(), 'previous');
+        expect(await history.load(), isEmpty);
+        store.close();
+        final resumed = DownloadQueue(host, journal: store)..restoreCatalogue();
+        final retry = resumed.retry(resumed.jobs.single.id)!;
+        final second = resumed.enqueue({'id': '2', 'source': 'qobuz'});
+        await resumed.worker;
+        expect(retry.state, JobState.done);
+        expect(second.state, JobState.done);
+        expect((await history.load()).length, 2);
+        expect(store.interrupted, isEmpty);
+        expect(completions, [false, true]);
+        expect(authorizations, 3);
+        lib.dispose();
+      },
+    );
 
     test('downloads from Qobuz, tags file, and writes history.json', () async {
       final dlDir = Directory.systemTemp.createTempSync('mai_an_dl_out');

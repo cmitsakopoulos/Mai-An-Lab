@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/app_config.dart';
+import '../core/finite_job.dart';
 import '../core/haptics.dart';
 import '../library/library_controller.dart';
 import '../scan/library_folder.dart';
@@ -96,6 +97,8 @@ class AppDownloadHost implements DownloadHost {
             progress,
             isCancelled,
           );
+        } on JobInterrupted {
+          rethrow;
         } on JobCancelled {
           rethrow;
         } catch (_) {
@@ -187,18 +190,34 @@ class AppDownloadHost implements DownloadHost {
         config?.config.sources ?? (await AppConfig.load(dataDir)).sources;
     final rawQuality = job.metadata['quality'];
     final quality = rawQuality is num ? rawQuality.toInt() : null;
-    return downloadFromSource(
-      url: job.url,
-      downloadDir: dir,
-      config: srcConfig,
-      quality: quality,
-      isAppPrivate: isPrivate,
-      progressCallback: progress,
-      isCancelled: isCancelled,
-      clientFactory: clientFactory,
-      tagWriter: tagWriter,
-      onFileSaved: Platform.isAndroid ? mediaScan : null,
-    );
+    try {
+      final saved = await downloadFromSource(
+        url: job.url,
+        downloadDir: dir,
+        config: srcConfig,
+        quality: quality,
+        isAppPrivate: isPrivate,
+        progressCallback: progress,
+        receipt: job.receipt,
+        isCancelled: isCancelled,
+        clientFactory: clientFactory,
+        tagWriter: tagWriter,
+        onFileSaved: Platform.isAndroid ? mediaScan : null,
+      );
+      if (saved.isEmpty) {
+        throw const FormatException(
+          'This catalogue request contained no downloadable tracks.',
+        );
+      }
+      return saved;
+    } on FileSystemException catch (e) {
+      if (Platform.isIOS && const {1, 13}.contains(e.osError?.errorCode)) {
+        throw const JobInterrupted(
+          'Unlock the iPhone and check access to the selected folder.',
+        );
+      }
+      rethrow;
+    }
   }
 
   /// streamrip_api.py's Android step: make the new file visible to other

@@ -213,10 +213,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
               _sortMenu(),
               if (controller.canScan)
                 HeaderAction(
-                  icon: Icons.refresh_rounded,
-                  tooltip: 'Scan library',
+                  icon: controller.cancelScan == null
+                      ? Icons.refresh_rounded
+                      : Icons.stop_rounded,
+                  tooltip: controller.cancelScan == null
+                      ? 'Scan library'
+                      : 'Cancel library scan',
                   accent: true,
-                  onPressed: controller.scanning ? null : controller.scan,
+                  onPressed: controller.scanning
+                      ? controller.cancelScan
+                      : controller.scan,
                 ),
               if (widget.onOpenSettings case final open?)
                 HeaderAction(

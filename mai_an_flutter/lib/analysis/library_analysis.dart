@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/db_worker.dart';
+import '../core/finite_job.dart';
 import '../core/progress_notify.dart';
 import '../data/library_repository.dart';
 import 'audio_features.dart' show AudioFeatures;
@@ -93,6 +94,7 @@ class DspAnalysis extends ChangeNotifier {
   Future<AnalysisResult?> run(
     DspEntry entry, {
     void Function(DspNotice)? notice,
+    bool userInitiated = true,
   }) async {
     void say(String text, [DspNoticeKind kind = DspNoticeKind.info]) =>
         notice?.call((text: text, kind: kind));
@@ -117,13 +119,33 @@ class DspAnalysis extends ChangeNotifier {
     stageTitle = 'Analysing library';
     _cancelled = false;
     var timedOut = false;
+    FiniteJob? execution;
+    bool success = false;
+    String? paused;
     try {
+      execution = await FiniteJob.begin('analysis', 'Analysing library', (
+        reason,
+      ) {
+        paused = reason;
+        _cancelled = true;
+      }, userInitiated: userInitiated);
+      void reportPause() => say(
+        '${paused ?? 'Analysis cancelled.'} Run Analyse to continue from saved tracks.',
+      );
+      if (_cancelled) {
+        reportPause();
+        return null;
+      }
       final decoder = await _decoder();
       if (decoder == null) {
         say(
           'Audio service not ready — native analyser unavailable.',
           DspNoticeKind.error,
         );
+        return null;
+      }
+      if (_cancelled) {
+        reportPause();
         return null;
       }
       if (entry == DspEntry.recomputeAll) {
@@ -135,12 +157,21 @@ class DspAnalysis extends ChangeNotifier {
           return null;
         }
       }
+      if (_cancelled) {
+        reportPause();
+        return null;
+      }
       final List<String> missing;
       try {
         missing = await repo.tracksMissingFeatures();
       } catch (e) {
         debugPrint('DSP compute: missing-feature query failed: $e');
         say('DSP query failed: ${err(e)}', DspNoticeKind.error);
+        return null;
+      }
+
+      if (_cancelled) {
+        reportPause();
         return null;
       }
 
@@ -191,6 +222,7 @@ class DspAnalysis extends ChangeNotifier {
             cancelled: () => _cancelled,
             analyse: analyse,
             progress: (done, total, current, failures) {
+              execution?.progress(done, total, '$done / $total tracks');
               final osText = dspProgressText(
                 done,
                 total,
@@ -232,7 +264,9 @@ class DspAnalysis extends ChangeNotifier {
         }
         if (_cancelled) {
           notifier?.finish(
-            timedOut
+            paused != null
+                ? '$paused Run Analyse to continue from saved tracks.'
+                : timedOut
                 ? "Analysis paused: Android's background time limit was "
                       'reached. Start it again later to continue.'
                 : 'Analysis cancelled.',
@@ -253,6 +287,11 @@ class DspAnalysis extends ChangeNotifier {
         'Linking similar tracks…',
         title: 'Building acoustic map',
       );
+      execution?.progress(
+        result.total,
+        result.total,
+        'Linking similar tracks…',
+      );
       var graphOk = true;
       try {
         await _host.rebuildSimilarityGraph();
@@ -264,6 +303,14 @@ class DspAnalysis extends ChangeNotifier {
           return result;
         }
       }
+      if (_cancelled) {
+        final message =
+            '${paused ?? 'Analysis cancelled.'} Run Analyse to finish the acoustic map.';
+        notifier?.finish(message);
+        if (notifier == null) say(message);
+        return result;
+      }
+      success = graphOk && result.failed == 0;
       if (entry == DspEntry.library) {
         final suffix = result.failed > 0 ? ', ${result.failed} failed' : '';
         notifier?.finish(
@@ -279,6 +326,7 @@ class DspAnalysis extends ChangeNotifier {
       }
       return result;
     } finally {
+      await execution?.end(success: success);
       running = false;
       progress = null;
       status = '';

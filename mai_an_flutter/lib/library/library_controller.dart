@@ -10,6 +10,7 @@ import 'package:mai_an_core/catalogue.dart' show CopiesElsewhere;
 import '../analysis/dsp_analyser.dart' show PcmDecoder;
 import '../analysis/library_analysis.dart';
 import '../core/db_worker.dart';
+import '../core/finite_job.dart';
 import '../core/progress_notify.dart';
 import '../data/library_repository.dart';
 import '../data/play_ledger.dart';
@@ -68,9 +69,10 @@ class LibraryController extends ChangeNotifier
 
   /// library.py `_do_compute_dsp`: the Library's analysis, its snackbars
   /// on this screen's [messages].
-  Future<void> analyseLibrary() async {
+  Future<void> analyseLibrary({bool userInitiated = true}) async {
     await analysis.run(
       DspEntry.library,
+      userInitiated: userInitiated,
       notice: (n) {
         if (!_disposed) _messages.add(n.text);
       },
@@ -382,7 +384,7 @@ class LibraryController extends ChangeNotifier
   /// [quiet] is the scan nobody asked for, after downloads or Mac transfers
   /// land: no banner and no snackbar. When it indexed anything, the "not
   /// analysed yet" card follows (`_announce_unanalysed`).
-  Future<void> scan({bool quiet = false}) async {
+  Future<void> scan({bool quiet = false, bool userInitiated = true}) async {
     final repo = _repo;
     final folder = _libraryFolder;
     if (_scanBusy || repo == null || folder == null || !repo.writable) return;
@@ -394,32 +396,63 @@ class LibraryController extends ChangeNotifier
       notifyListeners();
     }
     int? count;
+    FiniteJob? execution;
+    LibraryScanner? scanner;
+    String? pauseReason;
+    void stop(String reason) {
+      pauseReason = reason;
+      scanner?.stop();
+    }
+
+    if (!quiet &&
+        userInitiated &&
+        defaultTargetPlatform == TargetPlatform.iOS) {
+      _cancelScan = () => stop('Library scan cancelled.');
+    }
     try {
-      final target = await folder();
-      count = await LibraryScanner(
-        targetFolder: target,
-        repo: repo,
-        onProgress: (percent, message) {
-          if (quiet) return;
-          if (percent == -1) {
-            scanProgress = null;
-            scanStatus = 'Searching: $message';
-          } else {
-            scanProgress = percent / 100;
-            scanStatus = message;
-          }
-          notifyListeners();
-        },
-      ).run();
+      execution = await FiniteJob.begin(
+        'scan',
+        'Scanning music library',
+        stop,
+        userInitiated: !quiet && userInitiated,
+      );
+      if (pauseReason == null) {
+        final target = await folder();
+        scanner = LibraryScanner(
+          targetFolder: target,
+          repo: repo,
+          onProgress: (percent, message) {
+            if (quiet) return;
+            execution?.progress(percent.clamp(0, 100).toInt(), 100, message);
+            if (percent == -1) {
+              scanProgress = null;
+              scanStatus = 'Searching: $message';
+            } else {
+              scanProgress = percent / 100;
+              scanStatus = message;
+            }
+            notifyListeners();
+          },
+        );
+        if (pauseReason == null) count = await scanner.run();
+      }
+      if (pauseReason != null) {
+        count = null;
+        _messages.add('$pauseReason Run Scan again to continue.');
+      }
     } catch (e) {
       // Flet's error boundary reports it; the banner must not stick.
       debugPrint('library scan failed: $e');
       _messages.add('Scan failed: ${e is DbWorkerException ? e.message : e}');
+    } finally {
+      _cancelScan = null;
+      await execution?.end(success: count != null && pauseReason == null);
     }
     _scanBusy = false;
     scanning = false;
     scanGeneration++;
     notifyListeners();
+    if (pauseReason != null) return;
     await reload();
     // library.py `_on_scan_complete`: a scan that indexed anything may have
     // brought new artists — the automatic metadata trigger.
@@ -430,7 +463,7 @@ class LibraryController extends ChangeNotifier
           dspMissing > 0 &&
           !analysis.running) {
         cancelAlert('scan');
-        unawaited(analyseLibrary());
+        unawaited(analyseLibrary(userInitiated: false));
       } else if (quiet) {
         await _announceUnanalysed(repo);
       }
@@ -467,6 +500,8 @@ class LibraryController extends ChangeNotifier
   /// A scan is running, the user's or a quiet one (library.py
   /// `_is_scanning`).
   bool _scanBusy = false;
+  VoidCallback? _cancelScan;
+  VoidCallback? get cancelScan => _cancelScan;
 
   /// A scan indexed something (main.py `schedule_metadata_enrichment`).
   void Function()? onIndexed;

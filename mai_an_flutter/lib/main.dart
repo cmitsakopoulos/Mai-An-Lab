@@ -16,6 +16,7 @@ import 'assistant/voice_service.dart';
 import 'core/app_config.dart';
 import 'core/cache_pruner.dart';
 import 'core/config_file.dart';
+import 'core/finite_job.dart';
 import 'core/haptics.dart';
 import 'core/notification_health.dart';
 import 'core/notification_router.dart';
@@ -24,6 +25,7 @@ import 'core/progress_notify.dart';
 import 'data/library_repository.dart';
 import 'data/play_ledger.dart';
 import 'downloads/app_download_host.dart';
+import 'downloads/catalogue_journal.dart';
 import 'downloads/download_history.dart';
 import 'downloads/download_queue.dart';
 import 'library/browse_controller.dart';
@@ -220,7 +222,15 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     config: settings,
     history: downloadHistory,
   );
-  final downloads = DownloadQueue(downloadHost);
+  final downloads = DownloadQueue(
+    downloadHost,
+    journal: Platform.isIOS
+        ? CatalogueJournal(
+            dataDir,
+            cacheDir: (await getApplicationCacheDirectory()).path,
+          )
+        : null,
+  )..restoreCatalogue();
   // main.py `initialize`: Companion auto-discovery (get_sync_manager, then
   // start when the user left it on). Desktop runs act as the phone until
   // the Mac side is ported (phase 8).
@@ -846,6 +856,13 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     ),
   );
   // After the first frame, so a PIN prompt has a navigator to open on.
+  unawaited(
+    WidgetsBinding.instance.endOfFrame.then(
+      (_) => FiniteJob.reportInterrupted(
+        (message) => notifyText('Library', message),
+      ),
+    ),
+  );
   if (reach != null && reach.on && !reach.startedWithScreen) {
     // Started by Stay reachable, with no screen: no frame will come.
     unawaited(sync.start());
@@ -1132,7 +1149,9 @@ class _MaiAnAppState extends State<MaiAnApp> {
       // Started with no screen (Stay reachable, from the tile), the first
       // screen arrives as resumed alone, with no show before it.
       onResume: () {
+        if (Platform.isIOS) unawaited(AppNotifications.instance.check());
         ProgressNotifier.appInForeground = true;
+        widget.downloads?.restoreCatalogue();
         if (widget.syncHost case final h? when h.inBackground) {
           widget.player.value?.setForeground(true);
           h.inBackground = false;

@@ -797,7 +797,11 @@ class RemoteSearchService {
       }
       items.add(m);
     }
-    final jobs = downloads.enqueueMany(items, qualityTier: tier);
+    final jobs = downloads.enqueueMany(
+      items,
+      qualityTier: tier,
+      userInitiated: false,
+    );
     return {
       'queued': jobs.length,
       'qualityTier': tier,
@@ -819,7 +823,7 @@ class RemoteSearchService {
         if (id.isEmpty) {
           throw const RpcException(RpcException.badArgs, 'Missing job id');
         }
-        final retried = downloads.retry(id);
+        final retried = downloads.retry(id, userInitiated: false);
         return {
           'ok': retried != null,
           'job': retried == null ? null : _jobJson(retried),

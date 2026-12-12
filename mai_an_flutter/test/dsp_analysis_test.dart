@@ -6,6 +6,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart';
+import 'package:mai_an_lab/core/finite_job.dart';
 import 'package:maian_native/maian_native.dart';
 import 'package:mai_an_lab/analysis/audio_features.dart';
 import 'package:mai_an_lab/analysis/dsp_analyser.dart';
@@ -292,16 +296,18 @@ void main() {
 
     test('one run at a time; Cancel stops between tracks', () async {
       final gate = Completer<void>();
+      final entered = Completer<void>();
       late DspAnalysis a;
       a = analysis(
         decoder: _Decoder(),
         analyse: (_, p) async {
+          if (!entered.isCompleted) entered.complete();
           await gate.future;
           return _features(1);
         },
       );
       final first = a.run(DspEntry.library);
-      await pumpEventQueue();
+      await entered.future;
       expect(a.running, isTrue);
       final notices = <String>[];
       await a.run(DspEntry.settings, notice: (n) => notices.add(n.text));
@@ -319,15 +325,17 @@ void main() {
 
     test('dataSync timeout winds the run down with its own summary', () async {
       final gate = Completer<void>();
+      final entered = Completer<void>();
       final a = analysis(
         decoder: _Decoder(),
         analyse: (_, p) async {
+          if (!entered.isCompleted) entered.complete();
           await gate.future;
           return _features(1);
         },
       );
       final run = a.run(DspEntry.library);
-      await pumpEventQueue();
+      await entered.future;
       bridge.emit('all', 'fgs_timeout');
       await pumpEventQueue();
       gate.complete();
@@ -338,6 +346,66 @@ void main() {
         startsWith('Analysis paused'),
       );
     });
+
+    test(
+      'iPhone expiry checkpoints DSP; protected relaunch and retry preserve completed features',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final analysedFirst = Completer<void>(), release = Completer<void>();
+        final completions = <bool>[];
+        var id = '', locked = false;
+        messenger.setMockMethodCallHandler(FiniteJob.channel, (call) async {
+          if (call.method == 'begin') {
+            id = call.arguments['id'] as String;
+            return locked ? 'Unlock the iPhone to continue.' : null;
+          }
+          if (call.method == 'end') {
+            completions.add(call.arguments['success'] as bool);
+          }
+          return null;
+        });
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(FiniteJob.channel, null);
+          debugDefaultTargetPlatformOverride = null;
+        });
+        final a = analysis(
+          decoder: _Decoder(),
+          analyse: (_, path) async {
+            if (!analysedFirst.isCompleted) {
+              analysedFirst.complete();
+              await release.future;
+            }
+            return _features(1);
+          },
+        );
+        final running = a.run(DspEntry.settings);
+        await analysedFirst.future;
+        await messenger.handlePlatformMessage(
+          FiniteJob.channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('paused', {
+              'id': id,
+              'reason': 'Background time ended.',
+            }),
+          ),
+          null,
+        );
+        release.complete();
+        expect((await running)!.analysed, 1);
+        expect(host.rebuilds, 0);
+        expect(await repo.tracksMissingFeatures(), hasLength(2));
+        locked = true;
+        expect(await a.run(DspEntry.recomputeAll), isNull);
+        expect(await repo.tracksMissingFeatures(), hasLength(2));
+        locked = false;
+        expect((await a.run(DspEntry.settings))!.analysed, 2);
+        expect(host.rebuilds, 1);
+        expect(completions, [false, false, true]);
+      },
+    );
 
     test('graph failure: Library summary says so', () async {
       host.failRebuild = StateError('svd');

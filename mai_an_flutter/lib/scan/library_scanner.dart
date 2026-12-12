@@ -8,6 +8,7 @@ import 'package:mai_an_core/catalogue.dart'
 
 import '../data/catalogue_sync.dart' show Projected, projectFilesBatch;
 import '../data/library_repository.dart';
+import '../downloads/file_names.dart' show catalogueStagingFolder;
 import 'storage_paths.dart';
 import 'ios_folders.dart';
 import 'library_folder.dart' show iosGrantForOperation;
@@ -29,7 +30,11 @@ const kScanExtensions = [
 /// `os.scandir` order (depth first, a folder's entries in directory order).
 /// Symlinked files count; symlinked folders are not followed. Unreadable
 /// entries and folders are skipped.
-Map<String, double> diskFiles(String root, {bool Function()? stop}) {
+Map<String, double> diskFiles(
+  String root, {
+  bool Function()? stop,
+  bool strict = false,
+}) {
   final out = <String, double>{};
   void scan(String dir) {
     if (stop?.call() ?? false) return;
@@ -37,6 +42,7 @@ Map<String, double> diskFiles(String root, {bool Function()? stop}) {
     try {
       entries = Directory(dir).listSync(followLinks: false);
     } on FileSystemException {
+      if (strict) rethrow;
       return;
     }
     for (final e in entries) {
@@ -47,15 +53,22 @@ Map<String, double> diskFiles(String root, {bool Function()? stop}) {
         if (_supported(e.path)) {
           try {
             final st = FileStat.statSync(e.path);
-            if (st.type == FileSystemEntityType.notFound) continue;
+            if (st.type == FileSystemEntityType.notFound) {
+              if (strict) {
+                throw FileSystemException('Cannot stat music file', e.path);
+              }
+              continue;
+            }
             // Milliseconds: dart:io has no finer mtime (Python: ns). The
             // scanner only rereads a file whose mtime moved by over 1 s.
             out[e.path] = st.modified.microsecondsSinceEpoch / 1e6;
           } on FileSystemException {
+            if (strict) rethrow;
             // skipped, as in Python
           }
         }
-      } else if (e is Directory) {
+      } else if (e is Directory &&
+          _basename(e.path) != catalogueStagingFolder) {
         scan(e.path);
       }
     }
@@ -125,6 +138,11 @@ List<ScannedTrack> readTagsBatch(
           facts: fileFactsOf(tag, codec: formatOf(path), mtime: mtime),
         ),
       );
+    } on FileSystemException catch (e) {
+      if (Platform.isIOS && const {1, 13}.contains(e.osError?.errorCode)) {
+        rethrow;
+      }
+      debugPrint('Failed to read $path: $e');
     } catch (e) {
       debugPrint('Failed to parse $path: $e');
     }
@@ -171,6 +189,12 @@ class LibraryScanner {
     final grant = await iosGrantForOperation(targetFolder);
     if (targetFolder.isEmpty ||
         (grant == null && !Directory(targetFolder).existsSync())) {
+      if (Platform.isIOS) {
+        throw FileSystemException(
+          'Library folder unavailable. Unlock the iPhone and check Files access.',
+          targetFolder,
+        );
+      }
       debugPrint('Target folder does not exist or is empty.');
       return 0;
     }
@@ -178,7 +202,7 @@ class LibraryScanner {
     onProgress?.call(-1, 'Calculating library size...');
     final root = targetFolder;
     final disk = grant == null
-        ? await Isolate.run(() => diskFiles(root))
+        ? await Isolate.run(() => diskFiles(root, strict: Platform.isIOS))
         : await IosFolders.listAudio(grant, kScanExtensions);
     if (_stop) return null;
 
@@ -230,7 +254,9 @@ class LibraryScanner {
     }
 
     final aliases = await repo.artistAliases();
-    final bulk = total >= bulkThreshold;
+    // iOS may terminate us between batches. Keep database triggers enabled
+    // there so a half-finished scan still has consistent counts and search.
+    final bulk = !Platform.isIOS && total >= bulkThreshold;
     if (bulk) await repo.beginBulkImport();
     var processed = 0;
     try {
@@ -262,6 +288,7 @@ class LibraryScanner {
       if (bulk) await repo.endBulkImport();
     }
     await repo.checkpoint();
+    if (_stop) return null;
     await repo.pruneOrphans();
     // An external scan reads provider files. The legacy whole-library
     // migration and automatic tag rewrites belong to local maintenance.
@@ -309,6 +336,7 @@ class LibraryScanner {
       last = paths;
       final batch = [for (final p in paths) (p, _mtimeOf(p) ?? 0.0)];
       final read = await Isolate.run(() => readTagsBatch(batch));
+      if (_stop) return;
       await repo.catalogueReadImports(paths, read);
       left = (left - paths.length).clamp(0, total);
       onProgress?.call(

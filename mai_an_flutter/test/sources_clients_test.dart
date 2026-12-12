@@ -6,6 +6,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/downloads/catalogue_journal.dart';
+import 'package:mai_an_lab/downloads/companion_download.dart';
+import 'package:mai_an_lab/scan/library_scanner.dart';
 import 'package:mai_an_lab/sources/deezer_client.dart';
 import 'package:mai_an_lab/sources/deezer_crypto.dart';
 import 'package:mai_an_lab/sources/downloadable.dart';
@@ -387,6 +390,68 @@ void main() {
     });
 
     test(
+      'interrupted Deezer stream keeps existing music and restarts through the licensed format',
+      () async {
+        var attempt = 0;
+        final formats = <String>[];
+        final store = CatalogueJournal(tempDir.path);
+        addTearDown(store.close);
+        final job = store.add('deezer', 'track', '1', 'cd', 'Song', 'Artist');
+        final dest = File('${tempDir.path}/01. Song.flac')
+          ..writeAsStringSync('old');
+        Future<List<String>> run() {
+          attempt++;
+          final session = makeDeezerHttp(
+            canHq: true,
+            canLossless: true,
+            askedFormats: formats,
+            sizes: {'FILESIZE_FLAC': 24000},
+          );
+          final http = _FakeHttpClient(
+            (req) {
+              if (req.uri.host == 'api.deezer.com' &&
+                  req.uri.path == '/track/1') {
+                return Future.value(
+                  _jsonResp({
+                    'id': 1,
+                    'title': 'Song',
+                    'artist': {'name': 'Artist'},
+                    'album': <String, Object?>{},
+                  }),
+                );
+              }
+              return session._handler(req);
+            },
+            (req) async {
+              expect(req.headers.containsKey('Range'), isFalse);
+              return SourceStreamResponse(
+                statusCode: 200,
+                headers: const {'content-length': '24000'},
+                stream: Stream.value(
+                  List<int>.filled(attempt == 1 ? 8000 : 24000, 7),
+                ),
+              );
+            },
+          );
+          return downloadFromSource(
+            url: 'https://www.deezer.com/track/1',
+            downloadDir: tempDir.path,
+            config: const SourceConfig(deezer: DeezerConfig(arl: 'fixture')),
+            quality: 2,
+            receipt: (store: store, id: job),
+            clientFactory: (_, cfg) => DeezerClient(cfg, http: http),
+          );
+        }
+
+        await expectLater(run(), throwsA(isA<HttpException>()));
+        expect(dest.readAsStringSync(), 'old');
+        expect(await run(), [dest.path]);
+        expect(dest.lengthSync(), 24000);
+        expect(formats, ['FLAC', 'FLAC']);
+      },
+    );
+
+    test(
       'FLAC on lossy paid plan falls back to MP3_320 with .mp3 extension',
       () async {
         final asked = <String>[];
@@ -560,6 +625,133 @@ void main() {
   });
 
   group('StreamripSearcher & downloadFromSource', () {
+    for (final mode in ['range', 'ignored', 'wrong range', 'revoked']) {
+      test(
+        'an interrupted Qobuz transfer retries through the provider ($mode)',
+        () async {
+          var journal = CatalogueJournal(tempDir.path);
+          final job = journal.add('qobuz', 'track', '7', 'cd', 'Song', '');
+          final dest = File('${tempDir.path}/01. Song.flac')
+            ..writeAsStringSync('old');
+          var attempt = 0, permissions = 0, streams = 0;
+          final starts = <String?>[];
+          Future<List<String>> run({bool cancelTag = false}) async {
+            attempt++;
+            var stopped = false;
+            final http = _FakeHttpClient(
+              (req) async {
+                if (req.uri.path.endsWith('/track/get')) {
+                  return _jsonResp({
+                    'id': 7,
+                    'title': 'Song',
+                    'track_number': 1,
+                    'performer': {'name': 'Artist'},
+                    'album': {'id': 'a', 'title': 'Album'},
+                  });
+                }
+                if (req.uri.path.endsWith('/track/getFileUrl')) {
+                  permissions++;
+                  if (mode == 'revoked' && attempt > 1) {
+                    return _jsonResp({}, status: 403);
+                  }
+                  return _jsonResp({
+                    'url': 'https://cdn.example/audio?ticket=$attempt',
+                    'mime_type': 'audio/flac',
+                  });
+                }
+                if (req.method == 'HEAD') {
+                  return const SourceHttpResponse(
+                    statusCode: 200,
+                    headers: {'etag': '"v1"', 'content-length': '6'},
+                    bodyBytes: [],
+                  );
+                }
+                throw StateError('Unexpected metadata request');
+              },
+              (req) async {
+                streams++;
+                starts.add(req.headers['Range']);
+                var status = 200;
+                var data = [1, 2, 3, 4, 5, 6];
+                final headers = {'etag': '"v1"', 'content-length': '6'};
+                if (attempt == 1) {
+                  data = [1, 2, 3]; // successful HTTP headers, interrupted body
+                } else if (req.headers['Range'] == 'bytes=3-') {
+                  expect(req.headers['If-Range'], '"v1"');
+                  if (mode != 'ignored') {
+                    status = 206;
+                    data = mode == 'range' ? [4, 5, 6] : [99, 99, 99];
+                    headers['content-range'] = mode == 'range'
+                        ? 'bytes 3-5/6'
+                        : 'bytes 0-2/6';
+                    headers['content-length'] = '3';
+                  }
+                }
+                return SourceStreamResponse(
+                  statusCode: status,
+                  headers: headers,
+                  stream: Stream.value(data),
+                );
+              },
+            );
+            return downloadFromSource(
+              url: 'https://www.qobuz.com/track/7',
+              downloadDir: tempDir.path,
+              config: const SourceConfig(
+                downloads: DownloadsClientConfig(requestsPerMinute: 0),
+              ),
+              quality: 2,
+              clientFactory: (_, cfg) => QobuzClient(cfg, http: http),
+              receipt: (store: journal, id: job),
+              isCancelled: () => stopped,
+              tagWriter: (path, _, _) async {
+                expect(diskFiles(tempDir.path).keys, [dest.path]);
+                if (cancelTag) stopped = true;
+              },
+            );
+          }
+
+          try {
+            await expectLater(run(), throwsA(isA<HttpException>()));
+            expect(dest.readAsStringSync(), 'old');
+            journal.close();
+            journal = CatalogueJournal(tempDir.path);
+            expect(journal.interrupted.single['id'], job);
+            if (mode == 'revoked') {
+              await expectLater(run(), throwsException);
+              expect(streams, 1);
+              expect(dest.readAsStringSync(), 'old');
+            } else {
+              expect(await run(), [dest.path]);
+              expect(starts, [
+                null,
+                'bytes=3-',
+                if (mode == 'wrong range') null,
+              ]);
+              expect(dest.readAsBytesSync(), [1, 2, 3, 4, 5, 6]);
+              final before = streams;
+              expect(await run(), [
+                dest.path,
+              ]); // verified publication, no stream
+              expect(streams, before);
+              dest.writeAsStringSync(
+                'replacement',
+              ); // receipt must no longer skip
+              await expectLater(
+                run(cancelTag: true),
+                throwsA(isA<JobCancelled>()),
+              );
+              expect(dest.readAsStringSync(), 'replacement');
+            }
+            expect(permissions, attempt);
+            journal.forget(job);
+            expect(journal.partials(job).existsSync(), isFalse);
+          } finally {
+            journal.close();
+          }
+        },
+      );
+    }
     test('caches clients and resets when credentials change', () async {
       var cfg = const SourceConfig(
         qobuz: QobuzConfig(emailOrUserid: 'u1', passwordOrToken: 't1'),

@@ -5,6 +5,9 @@ import 'dart:io';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:mai_an_lab/core/finite_job.dart';
 import 'package:maian_native/maian_native.dart';
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
@@ -56,6 +59,62 @@ void main() {
       ..parent.createSync(recursive: true);
     f.writeAsBytesSync(File('test/goldens/tags/$src').readAsBytesSync());
   }
+
+  test(
+    'locked iPhone scan preserves indexed tracks and retries after unlock',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var locked = false, begins = 0;
+      messenger.setMockMethodCallHandler(FiniteJob.channel, (call) async {
+        if (call.method == 'begin') {
+          begins++;
+          expect(call.arguments['kind'], 'scan');
+          return locked ? 'Unlock the iPhone to continue.' : null;
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(FiniteJob.channel, null);
+        debugDefaultTargetPlatformOverride = null;
+      });
+      put('a/one.flac', 'tagged.flac');
+      final c = LibraryController(
+        () => LibraryRepository.open('${dir.path}/library.db', writable: true),
+        libraryFolder: () async {
+          expect(locked, isFalse);
+          return '${dir.path}/music';
+        },
+      );
+      final messages = <String>[];
+      c.messages.listen(messages.add);
+      await c.load();
+      await c.scan();
+      expect(c.total, 1);
+      locked = true;
+      await c.scan();
+      await Future<void>.delayed(Duration.zero);
+      expect(c.total, 1);
+      expect(messages.last, contains('Unlock'));
+      locked = false;
+      put('a/two.mp3', 'id3v22.mp3');
+      await c.scan();
+      expect(c.total, 2);
+      final cancelled = c.scan();
+      c.cancelScan!();
+      await cancelled;
+      await Future<void>.delayed(Duration.zero);
+      expect(c.total, 2);
+      expect(messages.last, contains('cancelled'));
+      expect(c.cancelScan, isNull);
+      await c.scan(userInitiated: false);
+      expect(begins, 4);
+      c.dispose();
+      await _closed();
+    },
+  );
 
   test('scan indexes, reloads every view, then reports', () async {
     put('a/one.flac', 'tagged.flac');
