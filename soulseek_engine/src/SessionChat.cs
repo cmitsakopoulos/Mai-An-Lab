@@ -165,8 +165,15 @@ sealed partial class Session
         return PrivilegesJson(seconds);
     }
 
-    static string PrivilegesJson(int seconds) =>
-        Calls.Write(w => w.WriteNumber("days", Chat.PrivilegeDays(seconds)));
+    static string PrivilegesJson(int seconds)
+    {
+#if ANDROID
+        // Preserve the public Android service's existing wire contract.
+        return Calls.Write(w => w.WriteNumber("days", seconds));
+#else
+        return Calls.Write(w => w.WriteNumber("days", Chat.PrivilegeDays(seconds)));
+#endif
+    }
 
     /// <summary>
     /// The user's status and share size from the server, and their own info
@@ -493,6 +500,9 @@ sealed partial class Session
         {
             while (!ct.IsCancellationRequested)
             {
+#if ANDROID
+                await Task.Delay(Wishlist.Interval(client.ServerInfo?.WishlistInterval), ct);
+#else
                 // Login can complete before the server advertises its interval.
                 // Re-read it while waiting, including if account privileges change.
                 var elapsed = System.Diagnostics.Stopwatch.StartNew();
@@ -503,6 +513,7 @@ sealed partial class Session
                     if (remaining <= TimeSpan.Zero) break;
                     await Task.Delay(remaining < tick ? remaining : tick, ct);
                 }
+#endif
                 if (allowWishlist?.Invoke() == false) continue;
                 if (_wishlist.Next() is not string term) continue;
                 var options = new SearchOptions(
