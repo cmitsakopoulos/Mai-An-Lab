@@ -169,6 +169,28 @@ static void process(MTAudioProcessingTapRef tap, CMItemCount requested,
     if (item.audioMix || ![item.asset isKindOfClass:AVURLAsset.class] ||
         !((AVURLAsset *)item.asset).URL.isFileURL) return;
     AVAssetTrack *track = [item.asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
+    [self attachToItem:item track:track];
+}
+
++ (void)attachToReadyStreamItem:(AVPlayerItem *)item {
+    if (item.audioMix || ![item.asset isKindOfClass:AVURLAsset.class]) return;
+    // StreamAudioSource serves a seekable file at this private proxy URL,
+    // including when SongStreamer answers ranges from the offline cache.
+    NSURL *url = ((AVURLAsset *)item.asset).URL;
+    if (![url.scheme isEqualToString:@"http"] || ![url.host isEqualToString:@"127.0.0.1"] ||
+        ![url.path hasPrefix:@"/id/"]) return;
+    // Use the tracks AVPlayer has already prepared. Synchronously asking the
+    // asset for tracks at enqueue would block the platform thread on a peer.
+    for (AVPlayerItemTrack *input in item.tracks) {
+        AVAssetTrack *track = input.assetTrack;
+        if ([track.mediaType isEqualToString:AVMediaTypeAudio]) {
+            [self attachToItem:item track:track];
+            break;
+        }
+    }
+}
+
++ (void)attachToItem:(AVPlayerItem *)item track:(AVAssetTrack *)track {
     if (!track) return;
     MTAudioProcessingTapCallbacks callbacks = {0};
     callbacks.version = kMTAudioProcessingTapCallbacksVersion_0;

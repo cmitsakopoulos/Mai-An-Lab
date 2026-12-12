@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart'
@@ -289,14 +290,19 @@ void main() {
       expect(await st.whyNot(), 'Not connected to a computer.');
       await st.setMode(StreamMode.off);
       expect(await st.whyNot(), contains('Streaming is off'));
-      await expectLater(st.open('song-1'), throwsA(isA<StreamFailed>()));
+      const item = MediaItem(id: 'song:song-1', title: 'Isobel');
+      final source = SongAudioSource(st, 'song-1', tag: item);
+      await expectLater(source.request(), throwsA(isA<StreamFailed>()));
 
       final e = await cache.open(shaOf(file), total: 2000, sha: shaOf(file));
       await e.write(0, file);
       await e.finish();
-      final (plan, s) = await st.open('song-1');
-      expect(plan.key, shaOf(file));
-      expect(await collect(s!.read(0, 2000)), file);
+      // Retry the same queued item offline and seek through its cached bytes.
+      final range = await source.request(500, 850);
+      expect(range.offset, 500);
+      expect(range.sourceLength, file.length);
+      expect(await collect(range.stream), file.sublist(500, 850));
+      expect(source.tag, same(item));
 
       await st.setLimit(1 << 30);
       expect(st.limit, 1 << 30);

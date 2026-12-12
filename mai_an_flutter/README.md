@@ -76,9 +76,10 @@ unavailable, select an identifier owned by your team in Signing & Capabilities.
    and open **Network**. Check the song, source, destination and transfer rate
    while data is moving. The device rows also show their reported cache usage.
 
-For local tracks, Apple’s player runs the ten-band EQ, loudness boost and
-Punch. Core Audio also decodes tracks for acoustic analysis. To exercise the
-playback effects on a Mac with FFmpeg installed, run `tool/apple_audio/test.sh`.
+On iPhone, the ten-band EQ, loudness boost and Punch apply to local tracks
+and tracks streamed from Companion. Core Audio also decodes tracks for acoustic
+analysis. To exercise the playback effects on a Mac with FFmpeg installed,
+run `tool/apple_audio/test.sh`.
 
 The remote Companion link uses the same Rust engine as Android and macOS.
 To include it, install current stable Rust and run these commands from
