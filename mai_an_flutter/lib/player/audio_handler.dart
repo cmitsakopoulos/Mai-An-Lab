@@ -116,7 +116,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       queue.add(items);
       final current = state.currentSource?.tag;
       if (current is MediaItem) {
-        mediaItem.add(_withArt(current));
+        mediaItem.add(_decorate(current));
         _ledgerOnItem(current);
         // Keyed by item, not index: a reload can keep the index and change
         // the item, and a splice above the playing row the reverse.
@@ -180,7 +180,10 @@ class AudioPlayerHandler extends BaseAudioHandler
     });
 
     _player.currentIndexStream.listen((_) => _changed());
-    _player.durationStream.listen((_) => _changed());
+    _player.durationStream.listen((d) {
+      _realDuration(d);
+      _changed();
+    });
 
     _player.errorStream.listen(_onPlayerError);
     _player.processingStateStream.listen((state) {
@@ -554,9 +557,40 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (cur != null && !_artById.containsKey(cur.id)) _ensureArt(cur);
   }
 
-  MediaItem _withArt(MediaItem item) {
+  /// [item] as the system shows it: the resolved art, and the length the
+  /// player measured once it has. The item's own length is the library's,
+  /// which can be wrong (a misread variable-bitrate MP3, or a file with
+  /// no length of its own showing another copy's); the notification's seek
+  /// bar then had the wrong length (2026-12-12).
+  MediaItem _decorate(MediaItem item) {
     final art = _artById[item.id];
-    return art == null ? item : item.copyWith(artUri: art);
+    final len = _lengthById[item.id];
+    if (art == null && (len == null || len == item.duration)) return item;
+    // copyWith takes an explicit null as "clear it".
+    return item.copyWith(
+      artUri: art ?? item.artUri,
+      duration: len ?? item.duration,
+    );
+  }
+
+  /// The length the player measured, per item id.
+  final Map<String, Duration> _lengthById = {};
+
+  /// The player has the playing item's length: when the system's item
+  /// says otherwise (or nothing), it is told the measured one.
+  void _realDuration(Duration? d) {
+    if (d == null || d <= Duration.zero) return;
+    final tag = _player.sequenceState.currentSource?.tag;
+    if (tag is! MediaItem) return;
+    if (_lengthById.length > 4000) _lengthById.clear();
+    _lengthById[tag.id] = d;
+    final cur = mediaItem.value;
+    if (cur == null || cur.id != tag.id) return;
+    final had = cur.duration;
+    if (had != null && (had - d).abs() < const Duration(milliseconds: 500)) {
+      return;
+    }
+    mediaItem.add(cur.copyWith(duration: d));
   }
 
   void _ensureArt(MediaItem item) {
@@ -829,6 +863,9 @@ class AudioPlayerHandler extends BaseAudioHandler
                 AudioProcessingState.idle,
       playing: _player.playing,
       updatePosition: event.updatePosition,
+      // The time that position was taken at: left out, it was stamped now,
+      // and the system's bar ran behind by the event's age.
+      updateTime: event.updateTime,
       bufferedPosition: event.bufferedPosition,
       speed: _player.speed,
       queueIndex: event.currentIndex,
@@ -966,7 +1003,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     final clampedStart = items.isEmpty
         ? 0
         : startIndex.clamp(0, items.length - 1);
-    if (items.isNotEmpty) mediaItem.add(_withArt(items[clampedStart]));
+    if (items.isNotEmpty) mediaItem.add(_decorate(items[clampedStart]));
     _ledgerHold =
         keepListen &&
         items.isNotEmpty &&

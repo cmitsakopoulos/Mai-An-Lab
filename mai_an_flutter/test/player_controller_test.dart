@@ -140,6 +140,17 @@ void main() {
     expect(backend.playing, isTrue);
   });
 
+  test('paused, a seek from the notification moves the slider', () async {
+    await c.playTrack(library[0], context: library);
+    await c.settled;
+    c.pause();
+    await c.settled;
+    // The system's seek bar moved the player behind the controller's back.
+    backend.position = const Duration(seconds: 42);
+    backend.emit();
+    expect(c.position.value, const Duration(seconds: 42));
+  });
+
   test('the player advancing by itself moves now playing', () async {
     await c.playTrack(library[0], context: library);
     await c.settled;

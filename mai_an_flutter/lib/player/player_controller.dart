@@ -833,6 +833,17 @@ class PlayerController extends ChangeNotifier {
 
     if (_pending == 0 && !_needsPush) _mirrorIndex();
 
+    // Paused, the ticker is off: a seek from outside the app (the
+    // notification, lock screen, car) moved the player and the slider
+    // stayed where it was. Not while an op of ours is in flight, so our own
+    // seek isn't undone by an event from before it.
+    if (!playing &&
+        _pending == 0 &&
+        !_needsPush &&
+        processing == Processing.ready) {
+      position.value = backend.position;
+    }
+
     final cur = queue.current;
     if (cur != null) art = backend.artFor(cur.src);
     _syncTicker();

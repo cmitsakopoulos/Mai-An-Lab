@@ -884,7 +884,12 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
 
                     // On the flutter side, we represent the update time relative to the epoch.
                     // On the native side, we must represent the update time relative to the boot time.
-                    long updateTimeSinceBoot = updateTimeSinceEpoch - bootTime;
+                    // Mai An: the boot time worked out now, not once at class
+                    // load. The process can live for days (Stay reachable,
+                    // wake-ups), and a wall-clock adjustment since then shifted
+                    // every position the system projects (2026-12-12).
+                    long updateTimeSinceBoot = updateTimeSinceEpoch
+                            - (System.currentTimeMillis() - SystemClock.elapsedRealtime());
 
                     List<MediaControl> actions = new ArrayList<>();
                     long actionBits = 0;

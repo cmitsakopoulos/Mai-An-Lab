@@ -168,63 +168,42 @@ notification gets a **Retry now** button (→ `probeOnce`).
 
 ---
 
-## S. Media notification seek bar
+## S. Media notification seek bar — built 2026-12-12, awaiting the Pixel
 
-**Symptom (Q1): the length is wrong.** That confirms defect 1 below: the
-app's own slider uses the player's real length
-(`PlayerController.duration`, `lib/player/player_controller.dart:176`, from
-`controller.duration`), while the notification uses the length stored in the
-library row. The two differ when the library row is wrong: a misread scan
-(a variable-bitrate MP3 without the header that gives its length), or, since
-4.5's one library, a length that came from another device's copy of the song
-(a different encoding). Fix 1 is the fix; 2–4 are cheap and go in the same
-change.
+**Symptom (Q1): the length is wrong.** The app's own slider uses the
+player's measured length (`PlayerController.duration`, from
+`backend.duration`); the notification used the length stored in the library
+(`tracks.duration` = `COALESCE(files.duration, songs.duration)`). That is
+wrong for a misread scan (a variable-bitrate MP3 without the header that
+gives its length), and for a file with no length of its own it is **another
+copy's**: the song's length from whichever device's file made it.
 
-The defects, most likely cause first:
+Built:
+1. **The measured length goes to the system.** `AudioPlayerHandler`
+   keeps the player's length per item (`_lengthById`, from
+   `durationStream`) and `_decorate` (was `_withArt`) applies it to every
+   `mediaItem` it sends, so a later sequence event doesn't put the library's
+   length back. Off by more than 0.5 s → the notification is updated at once.
+2. **`updateTime: event.updateTime`** with the position, so the system no
+   longer projects from the wrong moment.
+3. **The audio_service boot-time base is worked out per update** (it was read once at
+   class load; the process can live for days now).
+4. **Paused, the in-app slider follows a seek from outside the app**
+   (`_onBackendChange`; it only moved while playing, through the ticker).
+   Test: `paused, a seek from the notification moves the slider`. A seek
+   needs no routing through the controller like Next/Previous: the
+   controller reads the position back from the player.
 
-1. **The duration often doesn't reach the notification.**
-   `AudioPlayerHandler.mediaItemFor` (`lib/player/audio_handler.dart:364`)
-   takes the duration only from the queue entry's stored `duration`, which is
-   missing from older queue entries, from streamed copies of songs on other
-   devices, and from items with no database row. When it's null, Android draws
-   no bar, or a bar that doesn't move. When it's wrong (the duration of a
-   variable-bitrate MP3, misread at scan), the bar ends in the wrong place and a
-   drag lands in the wrong spot. `_player.durationStream` (line 183) only calls
-   `_changed()`; nothing ever puts the player's real duration into
-   `mediaItem`. **Fix:** on `durationStream`, if the current item's duration is
-   null or differs by more than 1 s, `mediaItem.add(current.copyWith(duration:
-   d))` (the art is applied after, by `_withArt`, so it stays). Also update
-   the queue's copy of the item, so a later `mediaItem.add` from
-   `sequenceStateStream` doesn't put the old length back.
-   **And at the source:** for a local file, when the real length differs
-   from the library row by more than 2 s, correct the row's `duration`
-   (it syncs to the other devices like any edit). The Library lists and the
-   Mac then show the right length too.
-2. **The position is paired with the wrong time.** `_transformEvent` passes
-   `updatePosition: event.updatePosition` but no `updateTime`, so
-   `PlaybackState` stamps it `now()`. Android projects the position forward
-   from that time, so the bar is behind by however old the event was, and
-   jumps at the next event. **Fix:** `updateTime: event.updateTime`.
-3. **A stale clock base in the bundled audio_service.** `AudioServicePlugin.bootTime` is a
-   `static final` read once at class load (`AudioServicePlugin.java:153`).
-   Since `MaiAnApp`, Stay reachable and the wake-ups, the process can live
-   for days, so any wall-clock adjustment (NTP) since then offsets every
-   position. **Fix:** work out `updateTimeSinceBoot` on each call:
-   `SystemClock.elapsedRealtime() - (System.currentTimeMillis() - updateTimeSinceEpoch)`.
-4. **A notification seek goes around the controller.**
-   `AudioPlayerHandler.seek` moves `_player` directly. The skips had the same
-   problem and were fixed by routing them through `RemoteControls`. A seek from
-   the notification, lock screen or car is never seen by `PlayerController`, so
-   the app's own seek bar, the Mac's Now playing and the lyrics timing only
-   catch up at the next event. **Fix:** add `seek` to `RemoteControls` and
-   route it the same way.
+Not done: correcting the library's stored length from playback. `files.duration`
+is catalogue data that syncs and is used to match songs across devices, so a
+change has to go through the catalogue's own edit path; a later step if
+the Library's lengths need it.
 
-**Check before and after**, with the Pixel attached: play a song whose
-length is wrong and run `adb shell dumpsys media_session`. Its metadata
-duration should change from the library's length to the real one. After the
-fix, check a local file, a song streamed from the Mac, a seek from the
-notification while paused and while playing, the lock screen, and a phone
-that has run for a day with Stay reachable on.
+**Check on the Pixel:** a song whose length the Library shows wrongly: the
+notification shows the real length within a second of starting; seek from
+the notification while playing and while paused (the app's slider follows);
+a streamed song from the Mac; the lock screen. `adb shell dumpsys
+media_session` shows the metadata duration.
 
 ---
 
