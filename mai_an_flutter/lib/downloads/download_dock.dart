@@ -402,11 +402,7 @@ class _JobRow extends StatelessWidget {
                   color: cyan,
                   iconSize: 18,
                   tooltip: 'Retry',
-                  onPressed: () {
-                    if (queue.retry(job.id) != null) {
-                      onSnack('Retrying download…');
-                    }
-                  },
+                  onPressed: () => queue.retry(job.id),
                 ),
               IconButton(
                 icon: const Icon(Icons.close_rounded),

@@ -259,33 +259,23 @@ void main() {
       },
     );
 
-    test(
-      'Settings flows: their snackbars; Recompute All purges first',
-      () async {
-        await repo.updateTrackFeatures('/m/a.flac', _features(1));
-        final notices = <String>[];
-        await analysis(
-          decoder: _Decoder(),
-        ).run(DspEntry.settings, notice: (n) => notices.add(n.text));
-        expect(notices, [
-          'Analysing 2 tracks — this can take a while.',
-          'DSP features, edges, and PCA space rebuilt.',
-        ]);
-        notices.clear();
-        await analysis(
-          decoder: _Decoder(),
-        ).run(DspEntry.recomputeAll, notice: (n) => notices.add(n.text));
-        expect(notices, [
-          'Purging acoustic features and starting full DSP re-analysis...',
-          'Recomputing features for 3 tracks — this can take a while.',
-          'DSP features, edges, and PCA space recomputed.',
-        ]);
-        expect(
-          bridge.calls.where((c) => c['done'] == true).last['content'],
-          'Analysis complete. Similarity walks are ready.',
-        );
-      },
-    );
+    test('Settings flows: the job notification is the only message', () async {
+      await repo.updateTrackFeatures('/m/a.flac', _features(1));
+      final notices = <String>[];
+      await analysis(
+        decoder: _Decoder(),
+      ).run(DspEntry.settings, notice: (n) => notices.add(n.text));
+      expect(notices, isEmpty);
+      notices.clear();
+      await analysis(
+        decoder: _Decoder(),
+      ).run(DspEntry.recomputeAll, notice: (n) => notices.add(n.text));
+      expect(notices, isEmpty);
+      expect(
+        bridge.calls.where((c) => c['done'] == true).last['content'],
+        'Analysis complete. Similarity walks are ready.',
+      );
+    });
 
     test('no decoder: the Flet error, nothing written', () async {
       final notices = <DspNotice>[];
@@ -355,7 +345,7 @@ void main() {
       await analysis(
         decoder: _Decoder(),
       ).run(DspEntry.library, notice: (n) => notices.add(n.text));
-      expect(notices.single, startsWith('Graph rebuild failed'));
+      expect(notices, isEmpty);
       expect(
         bridge.calls.where((c) => c['done'] == true).last['content'],
         'Analysed 3 tracks; graph rebuild failed.',

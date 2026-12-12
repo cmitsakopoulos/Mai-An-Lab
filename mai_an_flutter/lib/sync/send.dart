@@ -38,7 +38,6 @@ Future<bool> _reachMac(CompanionSyncManager m, CompanionTarget target) async {
     );
     return false;
   }
-  m.host.snack('Connecting to ${target.name}…', icon: SyncIcon.sync);
   try {
     if (!m.enabled || m.isAsleep) await m.start();
     m.touch();
@@ -96,7 +95,7 @@ Future<int> sendTracks(CompanionSyncManager m, List<Track> tracks) async {
   }
   final n = m.sendTracks(items);
   if (n > 0) {
-    m.host.snack('Sending $noun to ${target.name}…', icon: SyncIcon.upload);
+    m.host.snack('Sending $noun to ${target.name}', icon: SyncIcon.upload);
   } else {
     m.host.snack('Already sending to ${target.name}.');
   }

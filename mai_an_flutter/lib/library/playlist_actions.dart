@@ -188,7 +188,6 @@ class PlaylistActions {
     );
     if (picked == null) return;
     final (name, rule) = picked;
-    say('Making “$name”…');
     final free =
         await browse.library.repository?.freePlaylistName(name) ?? name;
     final (id, err) = await browse.createSmart(free, rule);

@@ -153,7 +153,6 @@ class DspAnalysis extends ChangeNotifier {
         return null;
       }
       if (entry == DspEntry.recomputeAll) {
-        say('Purging acoustic features and starting full DSP re-analysis...');
         try {
           await repo.clearDspFeatures();
         } catch (e) {
@@ -194,24 +193,12 @@ class DspAnalysis extends ChangeNotifier {
         switch (entry) {
           case DspEntry.library:
             say('All tracks already analysed.', DspNoticeKind.success);
-          case DspEntry.settings:
-            say('All tracks already analysed — rebuilding graph and PCA.');
-          case DspEntry.recomputeAll:
+          // The job's notification says what it does next.
+          case DspEntry.settings || DspEntry.recomputeAll:
             break;
         }
       } else {
         final total = missing.length;
-        switch (entry) {
-          case DspEntry.library:
-            break;
-          case DspEntry.settings:
-            say('Analysing $total tracks — this can take a while.');
-          case DspEntry.recomputeAll:
-            say(
-              'Recomputing features for $total tracks — this can take a '
-              'while.',
-            );
-        }
         _set(
           progress: 0,
           status: 'Analysing 1 / $total tracks...',
@@ -261,7 +248,10 @@ class DspAnalysis extends ChangeNotifier {
           );
         } catch (e) {
           debugPrint('DSP compute: bulk_analyze_library failed: $e');
-          say('DSP analysis failed: ${err(e)}', DspNoticeKind.error);
+          // The job's notification says so; a second one would repeat it.
+          if (notifier == null) {
+            say('DSP analysis failed: ${err(e)}', DspNoticeKind.error);
+          }
           notifier?.finish('Analysis failed: ${err(e)}');
           _setOutcome(title: 'Analysis failed', detail: err(e), isError: true);
           return null;
@@ -301,9 +291,6 @@ class DspAnalysis extends ChangeNotifier {
       } catch (e) {
         graphOk = false;
         debugPrint('DSP compute: graph rebuild failed: $e');
-        if (entry != DspEntry.library || missing.isNotEmpty) {
-          say('Graph rebuild failed: ${err(e)}', DspNoticeKind.error);
-        }
         if (entry != DspEntry.library) {
           notifier?.finish('Graph rebuild failed: ${err(e)}');
           _setOutcome(
@@ -340,12 +327,6 @@ class DspAnalysis extends ChangeNotifier {
               ? '${result.total} tracks analysed · Auto-Play ready'
               : 'Similarity graph rebuilt.',
           isError: result.failed > 0,
-        );
-        say(
-          entry == DspEntry.recomputeAll
-              ? 'DSP features, edges, and PCA space recomputed.'
-              : 'DSP features, edges, and PCA space rebuilt.',
-          DspNoticeKind.success,
         );
       }
       return result;

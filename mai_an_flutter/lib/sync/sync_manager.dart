@@ -2830,14 +2830,8 @@ class CompanionSyncManager extends ChangeNotifier {
           cancelled && error.isEmpty ? 'cancelled' : '$failed failed',
       ];
       final summary = parts.join(' · ') + (error.isNotEmpty ? ' ($error)' : '');
+      // The send's own notification is where the outcome is said.
       notifier.finish(summary);
-      if (summary.isNotEmpty) {
-        host.snack(
-          summary,
-          icon: failed == 0 ? SyncIcon.check : SyncIcon.error,
-          red: failed > 0 && sent == 0 && dup == 0,
-        );
-      }
       notifyListeners();
     }
   }

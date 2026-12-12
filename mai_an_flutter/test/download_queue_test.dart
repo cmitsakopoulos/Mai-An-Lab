@@ -205,7 +205,7 @@ void main() {
       q.currentJob = q.pending.single;
       q.remove(job.id);
       expect(q.cancelRequested, isTrue);
-      expect(host.snacks, ['Cancellation requested…']);
+      expect(host.snacks, isEmpty);
     });
 
     test('retry re-queues a failed job', () {

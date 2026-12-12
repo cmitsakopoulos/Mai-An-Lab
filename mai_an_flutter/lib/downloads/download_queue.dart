@@ -390,7 +390,6 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   void cancelCurrent() {
     _cancel = true;
-    host.snack('Cancellation requested…');
   }
 
   // ── worker ────────────────────────────────────────────────────────────────

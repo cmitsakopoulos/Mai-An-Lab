@@ -1390,11 +1390,12 @@ void main() {
           mac.pushedMeta['/m/analysed.flac']!['phone_path'],
           '/m/analysed.flac',
         );
+        // Said once, by the send's notification.
+        final done = bridge.calls.lastWhere((c) => c['job'] == 'sync');
         expect(
-          host.snacks.last,
+          done['content'],
           'Sent 2 tracks to Test Mac · 1 already there · 1 failed',
         );
-        final done = bridge.calls.lastWhere((c) => c['job'] == 'sync');
         expect(done['done'], true);
         expect(done['title'], 'Sending to Test Mac');
         m.stop();
@@ -1416,7 +1417,10 @@ void main() {
         // 5.1 N2: each is tried four times over ~22 s first.
         async.elapse(const Duration(minutes: 2));
         expect(mac.pushed, isEmpty);
-        expect(host.snacks.last, 'RED 5 failed (Lost connection to Test Mac)');
+        expect(
+          bridge.calls.lastWhere((c) => c['job'] == 'sync')['content'],
+          '5 failed (Lost connection to Test Mac)',
+        );
         m.stop();
         async.flushTimers();
       });
@@ -1459,7 +1463,10 @@ void main() {
         ]);
         async.elapse(const Duration(minutes: 12));
         expect(mac.pushed, isEmpty);
-        expect(host.snacks.last, contains('Lost connection to Test Mac'));
+        expect(
+          bridge.calls.lastWhere((c) => c['job'] == 'sync')['content'],
+          contains('Lost connection to Test Mac'),
+        );
         m.stop();
         async.flushTimers();
       });

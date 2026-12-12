@@ -447,46 +447,9 @@ class WorkbenchController extends ChangeNotifier {
         metadataRetryAction(summary),
       );
       syncing = false;
+      // The run's notification says how it went.
       await reload();
-      _reportSync(summary, provider);
     }
-  }
-
-  /// `_report_sync`: what happened, loudly.
-  void _reportSync(Map<String, Object?> summary, String provider) {
-    final status = summary['status'];
-    final name = pyCapitalize((summary['provider'] as String?) ?? provider);
-    if (status is String && status.startsWith('error:')) {
-      _snack(
-        '$name sync failed: ${pyStrip(status.substring(6))}',
-        WbTone.error,
-      );
-      return;
-    }
-    if (status == 'aborted') {
-      _snack(
-        'Stopped after $sCur of $sTotal — connection failed. '
-        "Run Sync again when you're back online.",
-        WbTone.error,
-      );
-      return;
-    }
-    if (status == 'cancelled') {
-      _snack(
-        'Stopped at $sCur of $sTotal. '
-        '${summary['enriched'] ?? 0} artists saved.',
-        WbTone.warn,
-      );
-      return;
-    }
-    if (status == 'uptodate') {
-      _snack('All artists are already up to date on $name.', WbTone.success);
-      return;
-    }
-    final parts = ['$sOk matched'];
-    if (sBlank > 0) parts.add('$sBlank blank/unmatched');
-    if (sErr > 0) parts.add('$sErr failed');
-    _snack('$name Sync done · ${parts.join(', ')}', WbTone.success);
   }
 
   /// `_cancel_sync`: stops a Sync or a research run between artists.
@@ -554,23 +517,11 @@ class WorkbenchController extends ChangeNotifier {
     }
   }
 
+  /// The run's notification says how it went; suggestions open to review.
   void _reportResearch(Map<String, Object?> summary) {
     final status = (summary['status'] as String?) ?? '';
     final found = (summary['found'] as int?) ?? 0;
-    final unknown =
-        ((summary['unknown'] as int?) ?? 0) +
-        ((summary['failed'] as int?) ?? 0);
-    if (status.startsWith('error')) {
-      _snack(pyStrip(status.substring(6)), WbTone.error);
-      return;
-    }
-    if (found > 0) reviewSuggestions();
-    var msg = found > 0
-        ? '$found suggestion${found != 1 ? 's' : ''} ready to review'
-        : 'The web had nothing reliable on these artists';
-    if (unknown > 0 && found > 0) msg += ' · $unknown not found';
-    if (status == 'cancelled') msg = 'Stopped. $msg';
-    _snack(msg, found > 0 ? WbTone.ai : WbTone.warn);
+    if (!status.startsWith('error') && found > 0) reviewSuggestions();
   }
 
   /// `_research_selected`.

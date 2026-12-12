@@ -238,7 +238,8 @@ void main() {
     expect(m.enabled, isTrue);
     expect(host.prefs['companion_sync_enabled'], isTrue);
     expect(find.text('Looking for your computer…'), findsOneWidget);
-    expect(snacks, contains('Searching for Mai An Companion…'));
+    // The status line says it; no notification echoes the switch.
+    expect(snacks, isEmpty);
     expect(listenerLog, ['start']);
 
     await tester.tap(find.byKey(const ValueKey('sync-switch')));
@@ -249,7 +250,7 @@ void main() {
       find.text('Off · turn on Companion Sync to reach your computer'),
       findsOneWidget,
     );
-    expect(snacks.last, 'Companion Sync disconnected');
+    expect(snacks, isEmpty);
     await drain(tester);
   });
 
@@ -620,10 +621,7 @@ void main() {
       mac.up = false;
       await pumpHub(tester);
       expect(await sendTracks(m, [_track]), 0);
-      expect(snacks, [
-        'Connecting to Test Mac…',
-        startsWith("RED Can't reach Test Mac."),
-      ]);
+      expect(snacks, [startsWith("RED Can't reach Test Mac.")]);
       expect(m.enabled, isTrue);
       await drain(tester);
     });
@@ -657,8 +655,13 @@ void main() {
       await tester.tap(find.text('Send to Test Mac'));
       await tester.pumpAndSettle();
       expect(mac.pushed, ['/music/a.flac|0|null']);
-      expect(snacks, contains('Sending 1 track to Test Mac…'));
-      expect(snacks.last, 'Sent 1 track to Test Mac');
+      expect(snacks, contains('Sending 1 track to Test Mac'));
+      // How it went is said by the send's own notification.
+      expect(snacks.last, 'Sending 1 track to Test Mac');
+      expect(
+        (NotificationBridge.instance as RecordingBridge).calls.last['content'],
+        'Sent 1 track to Test Mac',
+      );
     });
   });
 
@@ -794,10 +797,12 @@ void main() {
         await tester.pumpAndSettle();
         expect(mac.uploads, bundles.exported);
         expect(File(bundles.exported.single).existsSync(), isFalse);
+        // The upload's own notification says where it went; nothing else.
         expect(
-          notices,
-          noticed('Backup saved on the computer: mai_an_lab_state_0.zip'),
+          bridge.calls.last['content'],
+          'Backup saved on the computer: mai_an_lab_state_0.zip',
         );
+        expect(notices.posted, isEmpty);
         final sync = [
           for (final c in bridge.calls)
             if (c['job'] == 'sync') '${c['done']} ${c['content']}',
@@ -833,7 +838,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Send Backup to computer'));
       await tester.pumpAndSettle();
-      expect(notices, noticed('Backup failed: ${mac.uploadError}'));
+      expect(notices.posted, isEmpty);
       expect(File(bundles.exported.single).existsSync(), isTrue);
       final last = (NotificationBridge.instance as RecordingBridge).calls.last;
       expect(last['content'], 'Backup upload failed: ${mac.uploadError}');
@@ -908,7 +913,10 @@ void main() {
         ['/m/1.flac', '/m/2.flac', '/m/3.flac'],
       ]);
       expect(lib.rebuilds, 1);
-      expect(notices, noticed('Offload complete: 3 tracks analysed.'));
+      expect(
+        syncNotes(),
+        contains('true Offload complete: 3 tracks analysed.'),
+      );
       expect(
         find.text(
           'All tracks analyzed. Similarity walks and auto-play are ready.',
@@ -950,12 +958,14 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1500));
       await tester.tap(find.text('Cancel'));
       await tester.pump();
-      expect(notices, noticed('Cancelling offload...'));
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       expect(mac.offloaded, ['/m/1.flac', '/m/2.flac']);
       expect(lib.rebuilds, 1);
-      expect(notices, noticed('DSP offload cancelled (2 of 3 done).'));
+      expect(
+        syncNotes(),
+        contains('true DSP offload cancelled (2 of 3 done).'),
+      );
       expect(find.text('1 track require acoustic analysis.'), findsOneWidget);
       expect(offloadButton(tester).onTap, isNotNull);
       await drain(tester);
@@ -976,7 +986,7 @@ void main() {
       const text =
           'DSP offload stopped: the computer no longer accepts this phone. '
           'Pair again.';
-      expect(notices, noticed(text));
+      expect(notices.posted, isEmpty);
       expect(host.pref('companion_paired_token'), isEmpty);
       expect(m.isConnected, isFalse);
       expect(lib.rebuilds, 0);
@@ -1028,7 +1038,7 @@ void main() {
       var said = false;
       for (var i = 0; i < 40 && !said; i++) {
         await tester.pump(const Duration(seconds: 1));
-        said = notices.said(text);
+        said = syncNotes().contains('true $text');
       }
       expect(said, isTrue);
       expect(lib.stored, isEmpty);

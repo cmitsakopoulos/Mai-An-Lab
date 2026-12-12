@@ -1742,7 +1742,6 @@ class _ArtistEditorState extends State<_ArtistEditor> {
   }
 
   Future<void> _fetchQobuz() async {
-    _snack("Querying Qobuz for '$name'…");
     Map<String, Object?> res;
     try {
       res = await c.fetchQobuz(name);

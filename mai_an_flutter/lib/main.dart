@@ -19,7 +19,6 @@ import 'core/config_file.dart';
 import 'core/haptics.dart';
 import 'core/notification_router.dart';
 import 'core/notify.dart';
-import 'core/progress_notify.dart';
 import 'data/library_repository.dart';
 import 'data/play_ledger.dart';
 import 'downloads/app_download_host.dart';
@@ -1011,14 +1010,10 @@ class _MaiAnAppState extends State<MaiAnApp> {
     // Flet's _on_lifecycle: hide/pause = background, resume = foreground.
     // Flutter stops drawing by itself; the player stops its position ticker
     // and saves where it is.
-    // Not when Stay reachable started the app with no screen.
-    ProgressNotifier.appInForeground =
-        !(widget.syncHost?.inBackground ?? false);
     _lifecycle = AppLifecycleListener(
       onHide: () {
         // D5: no linger. Disconnects now, or once moving files finish.
         widget.searchController?.soulseek?.appHidden();
-        ProgressNotifier.appInForeground = false;
         widget.player.value?.setForeground(false);
         widget.assistant?.handleAppBackground();
         if (widget.syncHost case final h?) {
@@ -1030,7 +1025,6 @@ class _MaiAnAppState extends State<MaiAnApp> {
       // screen arrives as resumed alone, with no show before it.
       onResume: () {
         if (widget.syncHost case final h? when h.inBackground) {
-          ProgressNotifier.appInForeground = true;
           widget.player.value?.setForeground(true);
           h.inBackground = false;
           h.manager.handleAppResume();
@@ -1038,7 +1032,6 @@ class _MaiAnAppState extends State<MaiAnApp> {
       },
       onShow: () {
         unawaited(widget.searchController?.soulseek?.appShown());
-        ProgressNotifier.appInForeground = true;
         widget.player.value?.setForeground(true);
         widget.assistant?.handleAppResume();
         // Pick up listens that finished while in the background.

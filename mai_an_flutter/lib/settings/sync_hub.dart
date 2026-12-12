@@ -82,7 +82,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   // The offload card.
   String _dspText = 'Checking library acoustic features...';
   int? _missing;
-  StreamSubscription<OffloadOutcome>? _offloadEnds;
   bool _wasOffloading = false;
 
   /// The offload runner: the app's (it also starts on its own), else one
@@ -110,7 +109,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     });
     final o = _offload;
     o?.addListener(_offloadChanged);
-    _offloadEnds = o?.finished.listen(_offloadEnded);
     if (_live) unawaited(refreshPending());
     _wasLive = _live;
     if (_live) unawaited(refreshDspStats());
@@ -121,7 +119,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     m.removeListener(_changed);
     m.remote?.removeListener(_changed);
     m.offload?.removeListener(_offloadChanged);
-    unawaited(_offloadEnds?.cancel());
     _netTimer?.cancel();
     _ip.dispose();
     super.dispose();
@@ -519,70 +516,21 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     setState(() {});
   }
 
-  /// How a run ended (the card's or an automatic one), said once.
-  void _offloadEnded(OffloadOutcome r) {
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    switch (r.end) {
-      case OffloadEnd.done || OffloadEnd.cancelled:
-        showSnackOn(
-          messenger,
-          r.summary,
-          icon: Icons.check_circle,
-          color: Theme.of(context).colorScheme.primary,
-        );
-      case OffloadEnd.error:
-        showSnackOn(
-          messenger,
-          r.summary.replaceFirst('DSP offload failed: ', 'Offload error: '),
-          problem: true,
-        );
-      case OffloadEnd.authLost || OffloadEnd.netLost || OffloadEnd.macOff:
-        showSnackOn(messenger, r.summary, problem: true);
-      case OffloadEnd.notConnected ||
-          OffloadEnd.busy ||
-          OffloadEnd.declined ||
-          OffloadEnd.nothing:
-        break;
-    }
-  }
-
-  void _cancelOffloadTap() {
-    _offload?.cancel();
-    showSnackOn(
-      ScaffoldMessenger.of(context),
-      'Cancelling offload...',
-      icon: Icons.cancel_rounded,
-    );
-  }
+  // The offload's notification says how it ended.
+  void _cancelOffloadTap() => _offload?.cancel();
 
   /// `_do_upload_bundle` ([BackupUpload]). A second tap while one runs
   /// (here or started from the Mac) does nothing.
   Future<void> uploadBundle() async {
     final bundles = widget.bundles;
-    final messenger = ScaffoldMessenger.of(context);
     if (bundles == null || BackupUpload.running) return;
     try {
-      final saved = await BackupUpload.run(
-        manager: m,
-        bundles: bundles,
-        stage: (text) => showSnackOn(
-          messenger,
-          text,
-          icon: text.startsWith('Creating')
-              ? Icons.ios_share_rounded
-              : Icons.cloud_upload_rounded,
-        ),
-      );
-      showSnackOn(
-        messenger,
-        'Backup saved on the computer: $saved',
-        icon: Icons.check_circle,
-      );
+      // The upload's notification says where it went, or why it failed.
+      await BackupUpload.run(manager: m, bundles: bundles);
     } on BackupRefused catch (e) {
-      if (!e.busy) showSnackOn(messenger, e.message, problem: true);
-    } catch (e) {
-      showSnackOn(messenger, 'Backup failed: $e', problem: true);
+      if (!e.busy) notify('Backup', e.message, kind: NoticeKind.problem);
+    } catch (_) {
+      // Said by the upload's notification.
     }
   }
 
@@ -637,11 +585,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
 
   Future<void> _toggle(bool on) async {
     if (on) {
+      // The status line under the switch says what it's doing.
       await m.start();
-      _snack('Searching for Mai An Companion…', icon: SyncIcon.radar);
     } else {
       await m.stop();
-      _snack('Companion Sync disconnected', icon: SyncIcon.stop);
     }
   }
 

@@ -260,7 +260,6 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
       return;
     }
     setState(() => _testing = true);
-    showSnackOn(messenger, 'Testing connection to $provider…');
     try {
       final res = await engine.chatCompletion([
         {'role': 'user', 'content': 'Reply with the single word: OK'},

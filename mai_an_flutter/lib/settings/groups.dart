@@ -1141,11 +1141,6 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
   Future<void> _recomputePca() async {
     final messenger = ScaffoldMessenger.of(context);
     final accent = Theme.of(context).colorScheme.primary;
-    showSnackOn(
-      messenger,
-      'Recomputing PCA space…',
-      icon: Icons.scatter_plot_rounded,
-    );
     setState(() => _pcaBusy = true);
     try {
       await d.library.rebuildSimilarityGraph(metadata: false);
@@ -1180,31 +1175,14 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
   /// settings.py `_do_compute_dsp` / `_do_recompute_all_dsp`.
   void _computeDsp(DspEntry entry) {
     final messenger = ScaffoldMessenger.of(context);
-    final accent = Theme.of(context).colorScheme.primary;
     d.library.analysis
         .run(
           entry,
-          notice: (n) => switch (n.kind) {
-            DspNoticeKind.info => showSnackOn(
-              messenger,
-              n.text,
-              icon:
-                  entry == DspEntry.recomputeAll && n.text.startsWith('Purging')
-                  ? Icons.replay_rounded
-                  : Icons.graphic_eq_rounded,
-            ),
-            DspNoticeKind.success => showSnackOn(
-              messenger,
-              n.text,
-              icon: Icons.check_circle,
-              color: accent,
-            ),
-            DspNoticeKind.error => showSnackOn(
-              messenger,
-              n.text,
-              problem: true,
-            ),
-          },
+          notice: (n) => showSnackOn(
+            messenger,
+            n.text,
+            problem: n.kind == DspNoticeKind.error,
+          ),
         )
         .ignore();
   }
@@ -1406,7 +1384,6 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
     if (bundles == null) return;
     final m = ScaffoldMessenger.of(context);
     final accent = Theme.of(context).colorScheme.primary;
-    showSnackOn(m, 'Exporting state...', icon: Icons.ios_share_rounded);
     try {
       final out = await bundles.export(outDir: outDir);
       showSnackOn(
@@ -1428,7 +1405,6 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
     if (bundles == null) return;
     final m = ScaffoldMessenger.of(context);
     final accent = Theme.of(context).colorScheme.primary;
-    showSnackOn(m, 'Importing state...', icon: Icons.file_download_rounded);
     try {
       final result = await bundles.import(zipPath);
       final keys = result.replaced.keys;

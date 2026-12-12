@@ -96,7 +96,10 @@ Rules that apply to every notification:
   and the Gemini key show their mistake under the box and clear when edited;
   Library's "No tracks selected" was unreachable, Send is off then.)* become field errors in `sync_hub` (IP and port),
   `assistant_settings`, and the selection checks in `library_screen`.
-- **N4 – Message pass.** Go through each call site: delete the duplicates in
+- **N4 – Message pass.** *(Built: "…" status lines cut; job outcomes
+  (offload, backup, send, DSP analysis, metadata Sync and research) are said
+  only by their job's notification, which now shows even with the app open
+  — the `appInForeground` suppression is gone, moved up from N5.)* Go through each call site: delete the duplicates in
   A, cut E, and reword as title + body.
 - **N5 – Remove the in-app layer.** Delete `toast.dart`, the `SnackBar`
   paths, the `ScaffoldMessenger` key in `main.dart`, and the pill's outcome
