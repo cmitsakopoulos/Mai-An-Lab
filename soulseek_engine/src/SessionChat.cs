@@ -161,9 +161,12 @@ sealed partial class Session
 
     string Privileges(JsonElement _)
     {
-        var days = Await((c, ct) => c.GetPrivilegesAsync(ct), "Couldn't ask the server about privileges.");
-        return Calls.Write(w => w.WriteNumber("days", days));
+        var seconds = Await((c, ct) => c.GetPrivilegesAsync(ct), "Couldn't ask the server about privileges.");
+        return PrivilegesJson(seconds);
     }
+
+    static string PrivilegesJson(int seconds) =>
+        Calls.Write(w => w.WriteNumber("days", Chat.PrivilegeDays(seconds)));
 
     /// <summary>
     /// The user's status and share size from the server, and their own info
@@ -467,9 +470,9 @@ sealed partial class Session
         {
             try
             {
-                var days = await client.GetPrivilegesAsync(cts.Token);
+                var seconds = await client.GetPrivilegesAsync(cts.Token);
                 if (!cts.IsCancellationRequested)
-                    EmitEvent("privileges", Calls.Write(w => w.WriteNumber("days", days)));
+                    EmitEvent("privileges", PrivilegesJson(seconds));
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
@@ -490,7 +493,16 @@ sealed partial class Session
         {
             while (!ct.IsCancellationRequested)
             {
-                await Task.Delay(Wishlist.Interval(client.ServerInfo?.WishlistInterval), ct);
+                // Login can complete before the server advertises its interval.
+                // Re-read it while waiting, including if account privileges change.
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                var tick = TimeSpan.FromSeconds(Wishlist.MinIntervalSeconds);
+                while (true)
+                {
+                    var remaining = Wishlist.Interval(client.ServerInfo?.WishlistInterval) - elapsed.Elapsed;
+                    if (remaining <= TimeSpan.Zero) break;
+                    await Task.Delay(remaining < tick ? remaining : tick, ct);
+                }
                 if (allowWishlist?.Invoke() == false) continue;
                 if (_wishlist.Next() is not string term) continue;
                 var options = new SearchOptions(

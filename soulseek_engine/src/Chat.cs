@@ -25,6 +25,10 @@ static class Chat
     /// <summary>Usernames returned when joining a room.</summary>
     public const int MaxRoomUsers = 500;
 
+    // The protocol sends an unsigned balance in seconds; Soulseek.NET reads it as an int.
+    public static int PrivilegeDays(int wireSeconds) =>
+        (int)Math.Ceiling(TimeSpan.FromSeconds(unchecked((uint)wireSeconds)).TotalDays);
+
     /// <summary>
     /// The text of a message argument: not blank, at most
     /// <see cref="MaxMessageBytes"/>, one line. Servers drop a message with
