@@ -1,3 +1,4 @@
+import '../core/notify.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -12,7 +13,6 @@ import '../ui/frost.dart';
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
 import '../ui/sliding_segmented.dart';
-import '../ui/toast.dart';
 import '../ui/tokens.dart';
 import 'landing_controller.dart';
 import 'local_search.dart';
@@ -134,8 +134,7 @@ class _SearchScreenState extends State<SearchScreen> {
       widget.onSnack!(message, icon: icon);
       return;
     }
-    if (!mounted) return;
-    showAppToast(context, message, icon: icon);
+    notifyText('Search', message);
   }
 
   Future<void> _submitSearch(String raw, {SearchViewMode? mode}) async {

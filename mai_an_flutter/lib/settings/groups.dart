@@ -1141,7 +1141,6 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
   Future<void> _recomputePca() async {
     final messenger = ScaffoldMessenger.of(context);
     final accent = Theme.of(context).colorScheme.primary;
-    final red = context.status(const Color(0xFFFF4444));
     showSnackOn(
       messenger,
       'Recomputing PCA space…',
@@ -1157,7 +1156,7 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
         color: accent,
       );
     } catch (e) {
-      showSnackOn(messenger, 'PCA recompute failed: $e', color: red);
+      showSnackOn(messenger, 'PCA recompute failed: $e', problem: true);
     } finally {
       if (mounted) setState(() => _pcaBusy = false);
     }
@@ -1203,7 +1202,7 @@ class _DatabaseGroupState extends State<DatabaseGroup> {
             DspNoticeKind.error => showSnackOn(
               messenger,
               n.text,
-              color: context.status(const Color(0xFFFF4444)),
+              problem: true,
             ),
           },
         )
@@ -1384,7 +1383,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
       showSnackOn(
         ScaffoldMessenger.of(context),
         'Desktop import: drop a bundle into ~/Downloads and use Android.',
-        color: context.status(_red),
+        problem: true,
       );
       return;
     }
@@ -1401,15 +1400,12 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
     if (zip != null) await _import(zip);
   }
 
-  static const _red = Color(0xFFFF4444);
-
   /// `_do_export_state`.
   Future<void> _export(String outDir) async {
     final bundles = d.bundles;
     if (bundles == null) return;
     final m = ScaffoldMessenger.of(context);
     final accent = Theme.of(context).colorScheme.primary;
-    final red = context.status(_red);
     showSnackOn(m, 'Exporting state...', icon: Icons.ios_share_rounded);
     try {
       final out = await bundles.export(outDir: outDir);
@@ -1421,7 +1417,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
       );
     } catch (e) {
       debugPrint('state export failed: $e');
-      showSnackOn(m, 'Export failed: $e', color: red);
+      showSnackOn(m, 'Export failed: $e', problem: true);
     }
   }
 
@@ -1432,7 +1428,6 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
     if (bundles == null) return;
     final m = ScaffoldMessenger.of(context);
     final accent = Theme.of(context).colorScheme.primary;
-    final red = context.status(_red);
     showSnackOn(m, 'Importing state...', icon: Icons.file_download_rounded);
     try {
       final result = await bundles.import(zipPath);
@@ -1452,7 +1447,7 @@ class _AdvancedGroupState extends State<AdvancedGroup> {
       if (mounted) _editor.text = text;
     } catch (e) {
       debugPrint('state import failed: $e');
-      showSnackOn(m, 'Import failed: $e', color: red);
+      showSnackOn(m, 'Import failed: $e', problem: true);
     }
   }
 

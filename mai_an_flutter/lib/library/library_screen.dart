@@ -1,3 +1,4 @@
+import '../core/notify.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -27,7 +28,6 @@ import 'track_row.dart';
 import '../ui/frost.dart';
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
-import '../ui/toast.dart';
 
 const _appChannel = MethodChannel('mai_an/app');
 
@@ -124,10 +124,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _messages = widget.player.value?.messages.listen(_snack);
   }
 
-  void _snack(String text) {
-    if (!mounted) return;
-    showAppToast(context, text);
-  }
+  void _snack(String text) => notifyText('Library', text);
 
   @override
   void dispose() {

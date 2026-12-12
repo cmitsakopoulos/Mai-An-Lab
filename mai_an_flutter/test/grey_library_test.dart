@@ -2,6 +2,7 @@
 // are grey, say where they are, and can be downloaded from the Mac.
 import 'dart:io';
 
+import 'notice_log.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/haptics.dart';
@@ -58,6 +59,9 @@ class _Spy extends CompanionSyncManager {
 }
 
 void main() {
+  late NoticeLog notices;
+  setUp(() => notices = NoticeLog.start());
+
   late Directory dir;
   late LibraryRepository repo;
 
@@ -238,7 +242,7 @@ void main() {
       expect(spy.asked.single.uids, ['u-flac']);
       expect(spy.asked.single.bytes, 31000000);
       expect(spy.asked.single.what, '1 song, 29.6 MB');
-      expect(find.textContaining('Downloading 1 song'), findsOneWidget);
+      expect(notices, noticed('Downloading 1 song', containing: true));
 
       // A song on a drive that is not connected says why, and can't be asked.
       await tester.tap(find.text('Drive'));
@@ -265,10 +269,7 @@ void main() {
       expect(spy.asked, hasLength(2));
       // The drive is offline: only the song the Mac can send is asked for.
       expect(spy.asked.last.uids, ['u-flac']);
-      expect(
-        find.textContaining('1 can not be downloaded now'),
-        findsOneWidget,
-      );
+      expect(notices, noticed('1 can not be downloaded now', containing: true));
 
       browse.dispose();
       lib.dispose();
@@ -321,7 +322,7 @@ void main() {
       await settle();
     }
     expect(find.text('On the computer'), findsNothing);
-    expect(find.text('Deleted from your library.'), findsOneWidget);
+    expect(notices, noticed('Deleted from your library.'));
     expect(find.text('3 tracks'), findsOneWidget);
     final left = await tester.runAsync(
       () => repo.debugSelect("SELECT 1 FROM songs WHERE uid = 'u-flac'"),

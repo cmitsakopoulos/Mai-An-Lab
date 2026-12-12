@@ -1,3 +1,4 @@
+import '../core/notify.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -10,7 +11,6 @@ import '../ui/tokens.dart';
 import 'workbench_controller.dart';
 import '../ui/frost.dart';
 import '../ui/glass_search_bar.dart';
-import '../ui/toast.dart';
 
 /// `metadata_workbench.py`'s pane: the hero (status, Sync, Research), the
 /// search and confidence sort, every artist as one table, and the tray
@@ -97,24 +97,13 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   }
 
   void _showSnack((String, WbTone) s) {
-    if (!mounted) return;
     final (text, tone) = s;
-    final color = switch (tone) {
-      WbTone.success => _accent(context),
-      WbTone.warn => context.warning,
-      WbTone.error => context.danger,
-      WbTone.ai => context.decor(kAiColor),
-      WbTone.info => _accent(context),
-    };
-    showAppToast(
-      context,
+    notify(
+      'Metadata',
       text,
-      icon: tone == WbTone.error
-          ? Icons.error_outline_rounded
-          : tone == WbTone.ai
-          ? Icons.auto_awesome_rounded
-          : Icons.check_circle_rounded,
-      color: color,
+      kind: tone == WbTone.error || tone == WbTone.warn
+          ? NoticeKind.problem
+          : NoticeKind.confirm,
     );
   }
 
@@ -1728,10 +1717,7 @@ class _ArtistEditorState extends State<_ArtistEditor> {
     if (mounted) setState(() => aiBusy = false);
   }
 
-  void _snack(String text) {
-    if (!mounted) return;
-    showAppToast(context, text);
-  }
+  void _snack(String text) => notifyText('Metadata', text);
 
   Future<void> _answer(Map<String, Object?> r) async {
     final cc = ((widget.item['country'] as String?) ?? '').toUpperCase();

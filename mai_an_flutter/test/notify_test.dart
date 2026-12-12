@@ -123,4 +123,27 @@ void main() {
       expect(undone, 1);
     });
   });
+
+  test('until messages say their kind, failures read as problems', () {
+    for (final t in [
+      'Backup failed: HTTP 500',
+      "Couldn't save the playlist",
+      'Could not load details: x',
+      "Can't reach the computer",
+      '✗ Connection failed',
+      'Speech error: busy',
+    ]) {
+      expect(kindOf(t), NoticeKind.problem, reason: t);
+    }
+    for (final t in [
+      'Plays next',
+      'Saved 3 songs',
+      'Offload complete: 3 tracks analysed.',
+    ]) {
+      expect(kindOf(t), NoticeKind.confirm, reason: t);
+    }
+    expect(kindOf('Plays next', problem: true), NoticeKind.problem);
+    notifyText('Sync', 'Upload failed');
+    expect(b.alerts.single['key'], 'problem:Sync');
+  });
 }

@@ -1,3 +1,4 @@
+import '../core/notify.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -9,7 +10,6 @@ import '../data/library_repository.dart';
 import '../player/player_controller.dart';
 import '../sync/sync_manager.dart';
 import '../ui/frost.dart';
-import '../ui/toast.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart' show playlistColor;
@@ -495,13 +495,9 @@ class PlaylistActions {
     ];
   }
 
-  /// A toast on the root overlay, safe after the page that asked is gone.
-  static void Function(String) _sayer(BuildContext context) {
-    final overlay = Overlay.maybeOf(context, rootOverlay: true);
-    return (text) {
-      if (overlay != null && overlay.mounted) showAppToastOn(overlay, text);
-    };
-  }
+  /// A notification, safe after the page that asked is gone.
+  static void Function(String) _sayer(BuildContext context) =>
+      (text) => notifyText('Playlists', text);
 
   static void Function(String) sayer(BuildContext context) => _sayer(context);
 }

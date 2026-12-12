@@ -4,6 +4,7 @@
 // Database Management actions on a real database.
 import 'dart:io';
 
+import 'notice_log.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +23,9 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:toml/toml.dart';
 
 void main() {
+  late NoticeLog notices;
+  setUp(() => notices = NoticeLog.start());
+
   late Directory dir;
   late String dbPath;
   final template = File('assets/config_template.toml').readAsStringSync();
@@ -331,7 +335,7 @@ void main() {
       );
       await tester.tap(find.text('Save Preset'));
       await settle(tester);
-      expect(find.text('Cannot overwrite default presets.'), findsOneWidget);
+      expect(notices, noticed('Cannot overwrite default presets.'));
 
       await tester.enterText(
         find.widgetWithText(TextField, 'Save Custom Preset'),
@@ -483,7 +487,7 @@ void main() {
             .evaluate()
             .isNotEmpty,
       );
-      expect(find.text('Library index cleared successfully.'), findsOneWidget);
+      expect(notices, noticed('Library index cleared successfully.'));
       expect(library.total, 0);
       expect(count('plays'), 1); // the history stays with the songs
     });
@@ -546,7 +550,7 @@ void main() {
           () => config.config.sources.deezer.arl == 'arl_secret_cookie_123',
         );
         expect((fileToml()['deezer']! as Map)['arl'], 'arl_secret_cookie_123');
-        expect(find.text('Deezer credentials updated.'), findsOneWidget);
+        expect(notices, noticed('Deezer credentials updated.'));
         expect(row('Save Deezer').onTap, isNull);
 
         ScaffoldMessenger.of(
@@ -593,7 +597,7 @@ void main() {
         expect(q['use_auth_token'], before);
         expect(q['app_id'], '312369995');
         expect(q['secrets'], ['e79f8b9be485692b0e5f9dd895826368']);
-        expect(find.text('Qobuz credentials updated.'), findsOneWidget);
+        expect(notices, noticed('Qobuz credentials updated.'));
         expect((fileToml()['deezer']! as Map)['arl'], 'arl_secret_cookie_123');
       },
     );

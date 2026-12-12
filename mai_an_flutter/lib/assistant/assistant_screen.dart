@@ -1,3 +1,4 @@
+import '../core/notify.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -10,7 +11,6 @@ import '../settings/settings_page.dart';
 import '../ui/frost.dart';
 import '../ui/page_header.dart';
 import '../ui/size_reporter.dart';
-import '../ui/toast.dart';
 import '../ui/tokens.dart';
 import 'agent_progress.dart';
 import 'assistant_controller.dart';
@@ -144,7 +144,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   void _copyText(String text) {
     Clipboard.setData(ClipboardData(text: text));
-    showAppToast(context, 'Copied to clipboard', icon: Icons.check_rounded);
+    notify('Assistant', 'Copied to clipboard');
   }
 
   @override

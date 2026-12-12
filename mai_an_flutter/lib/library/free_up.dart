@@ -1,3 +1,4 @@
+import '../core/notify.dart';
 import 'package:flutter/material.dart';
 
 import '../ui/tokens.dart';
@@ -31,8 +32,7 @@ Future<void> freeUpSpace(
   required Set<String> keep,
   void Function(String path)? release,
 }) async {
-  final messenger = ScaffoldMessenger.of(context);
-  void say(String t) => messenger.showSnackBar(SnackBar(content: Text(t)));
+  void say(String t) => notifyText('Free up space', t);
   final c = await lib.freeUpCheck(keep);
   if (!context.mounted) return;
   if (c == null) return say('The library is read-only.');
@@ -102,21 +102,16 @@ Future<void> freeUpSpace(
     ),
   );
   if (go == null || !context.mounted) return;
-  messenger.showSnackBar(
-    const SnackBar(
-      content: Text('Freeing up space…'),
-      duration: Duration(minutes: 5),
-    ),
-  );
   final r = await lib.freeUp(go, keep: keep, release: release);
-  messenger.hideCurrentSnackBar();
   final why = r.failed != null
       ? ' — ${r.failed}'
       : r.kept > 0
       ? ' — ${r.kept} kept: no other device is known to hold the same file'
       : '';
-  say(
+  notify(
+    'Free up space',
     'Freed ${sizeLabel(r.bytes)} (${r.files} '
-    'file${r.files == 1 ? '' : 's'})$why',
+        'file${r.files == 1 ? '' : 's'})$why',
+    kind: NoticeKind.done,
   );
 }

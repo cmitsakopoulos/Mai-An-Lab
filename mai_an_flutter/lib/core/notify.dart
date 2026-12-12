@@ -97,3 +97,17 @@ void notify(
       )
       .catchError((Object e) => debugPrint('notice ($k) failed: $e'));
 }
+
+/// Until each message says its kind (N4), one that reads like a failure is
+/// a problem and the rest are confirmations.
+NoticeKind kindOf(String text, {bool problem = false}) =>
+    problem || _failed.hasMatch(text) ? NoticeKind.problem : NoticeKind.confirm;
+
+final _failed = RegExp(
+  r"^\s*✗|\b(fail(s|ed|ure)?|error|couldn.t|could not|can.t|cannot|unable)\b",
+  caseSensitive: false,
+);
+
+/// [notify] for the old one-string message helpers: [title] is their area.
+void notifyText(String title, String text, {bool problem = false}) =>
+    notify(title, text, kind: kindOf(text, problem: problem));

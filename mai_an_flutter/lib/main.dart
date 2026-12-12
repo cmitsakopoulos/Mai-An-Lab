@@ -99,7 +99,6 @@ import 'sync/upkeep_rpc.dart';
 import 'sync/usb_cable.dart';
 import 'ui/frost.dart';
 import 'ui/keyboard_guard.dart';
-import 'ui/toast.dart';
 import 'ui/tokens.dart';
 
 /// Override with: --dart-define=LIBRARY_DB=/path/library.db
@@ -125,19 +124,12 @@ final _messenger = GlobalKey<ScaffoldMessengerState>();
 /// The root navigator: the Companion manager's PIN and transfer dialogs.
 final _navigator = GlobalKey<NavigatorState>();
 
-/// main.py `show_snackbar(text, icon, color)`: top-floating frosted toast.
-void _snack(String text, {IconData? icon, Color? color}) {
-  final overlay = _navigator.currentState?.overlay;
-  if (overlay != null) {
-    showAppToastOn(overlay, text, icon: icon, color: color);
-    return;
-  }
-  final m = _messenger.currentState;
-  if (m == null) return;
-  m
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(text)));
-}
+/// The old `show_snackbar` for one area: an OS notification titled [title];
+/// a colour meant a problem.
+void Function(String text, {IconData? icon, Color? color}) _snackAs(
+  String title,
+) =>
+    (text, {icon, color}) => notifyText(title, text, problem: color != null);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -208,7 +200,7 @@ Future<void> main() async {
     dataDir: dataDir,
     library: library,
     haptics: haptics,
-    onSnack: _snack,
+    onSnack: _snackAs('Downloads'),
     config: settings,
     history: downloadHistory,
   );
@@ -296,7 +288,7 @@ Future<void> main() async {
     player: player,
     haptics: haptics,
     dataDir: dataDir,
-    onSnack: (m) => _snack(m),
+    onSnack: (m) => notifyText('Search', m),
   );
   final assistant = AssistantController(
     memory: ChatMemory(dataDir),
@@ -323,12 +315,12 @@ Future<void> main() async {
       refreshWalkModels: metadata.refreshWalkModels,
     ),
     voice: FlutterVoiceBackend(),
-    onSnack: _snack,
+    onSnack: (m) => notifyText('Assistant', m),
   );
   final syncHost = AppSyncHost(
     prefs: syncPrefs,
     navigator: _navigator,
-    onSnack: _snack,
+    onSnack: _snackAs('Sync'),
     library: library,
     queue: downloads,
   );

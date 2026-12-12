@@ -1,3 +1,4 @@
+import '../core/notify.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -491,7 +492,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       showSnackOn(
         messenger,
         'Connect and pair with your computer first',
-        color: context.warning,
+        problem: true,
       );
       return;
     }
@@ -528,10 +529,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         showSnackOn(
           messenger,
           r.summary.replaceFirst('DSP offload failed: ', 'Offload error: '),
-          color: context.danger,
+          problem: true,
         );
       case OffloadEnd.authLost || OffloadEnd.netLost || OffloadEnd.macOff:
-        showSnackOn(messenger, r.summary, color: context.danger);
+        showSnackOn(messenger, r.summary, problem: true);
       case OffloadEnd.notConnected ||
           OffloadEnd.busy ||
           OffloadEnd.declined ||
@@ -554,8 +555,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   Future<void> uploadBundle() async {
     final bundles = widget.bundles;
     final messenger = ScaffoldMessenger.of(context);
-    final danger = context.danger;
-    final warning = context.warning;
     if (bundles == null || BackupUpload.running) return;
     try {
       final saved = await BackupUpload.run(
@@ -575,9 +574,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         icon: Icons.check_circle,
       );
     } on BackupRefused catch (e) {
-      if (!e.busy) showSnackOn(messenger, e.message, color: warning);
+      if (!e.busy) showSnackOn(messenger, e.message, problem: true);
     } catch (e) {
-      showSnackOn(messenger, 'Backup failed: $e', color: danger);
+      showSnackOn(messenger, 'Backup failed: $e', problem: true);
     }
   }
 
@@ -1450,10 +1449,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   Future<void> _setReachable(Reachability r, bool on) async {
     if (!on) return r.turnOff();
     if (!await r.turnOn() && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("Android didn't let Mai An stay reachable."),
-        ),
+      notify(
+        'Stay reachable',
+        "Android didn't let Mai An stay reachable.",
+        kind: NoticeKind.problem,
       );
     }
   }

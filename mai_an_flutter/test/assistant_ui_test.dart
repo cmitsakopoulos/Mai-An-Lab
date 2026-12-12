@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'notice_log.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/app_shell.dart';
@@ -23,6 +24,9 @@ import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:toml/toml.dart';
 
 void main() {
+  late NoticeLog notices;
+  setUp(() => notices = NoticeLog.start());
+
   late Directory dir;
   late String dbPath;
   final template = File('assets/config_template.toml').readAsStringSync();
@@ -412,7 +416,7 @@ void main() {
         await tester.tap(find.text('Test Connection'));
         await tester.pumpAndSettle();
         expect(listCalls, 1);
-        expect(find.text('✓ gemini connection OK.'), findsOneWidget);
+        expect(notices, noticed('✓ gemini connection OK.'));
 
         ScaffoldMessenger.of(
           tester.element(find.byType(AssistantSettingsGroup)),

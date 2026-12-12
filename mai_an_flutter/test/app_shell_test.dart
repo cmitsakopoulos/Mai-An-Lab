@@ -3,6 +3,7 @@
 // The queries themselves are golden-tested in landing_queries_test.dart.
 import 'dart:io';
 
+import 'notice_log.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/app_shell.dart';
@@ -36,6 +37,9 @@ const _setup = [
 ];
 
 void main() {
+  late NoticeLog notices;
+  setUp(() => notices = NoticeLog.start());
+
   late Directory dir;
   late String path;
 
@@ -167,7 +171,7 @@ show_top_genres = 0
     // The player isn't up: a track row says so.
     await tester.tap(find.text('Hyperballad'));
     await tester.pump();
-    expect(find.text('The player is still starting.'), findsOneWidget);
+    expect(notices, noticed('The player is still starting.'));
 
     final cards = find
         .descendant(
@@ -214,11 +218,11 @@ show_top_genres = 0
     expect(browse.view, LibraryView.tracks);
     expect(lib.query, '');
     expect(
-      find.text(
+      notices,
+      noticed(
         'The Albums tab is hidden (Settings → Appearance). '
         'Showing tracks instead.',
       ),
-      findsOneWidget,
     );
 
     // Back leaves selection mode before anything else.

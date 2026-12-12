@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../core/notify.dart';
 import '../core/haptics.dart';
 import '../library/library_controller.dart';
 import '../metadata/workbench_controller.dart';
@@ -22,7 +23,6 @@ import 'updates_page.dart';
 import '../sync/app_update.dart' show AppUpdater;
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
-import '../ui/toast.dart';
 import '../soulseek/soulseek_shares.dart';
 
 export 'settings_search.dart' show SettingsPage;
@@ -330,28 +330,18 @@ class Dim extends StatelessWidget {
 }
 
 void showSettingsSnack(BuildContext context, String text) =>
-    showSnackOn(ScaffoldMessenger.of(context), text);
+    notifyText('Settings', text);
 
-/// main.py `show_snackbar(text, icon, color)` on [m]: the icon in [color]
-/// (the accent by default) before the text; a colour alone gets Flet's
-/// default bell. Takes the messenger, so a job that outlives its page can
-/// still report.
+/// The old `show_snackbar` for Settings: an OS notification ([notifyText]).
+/// [problem] marks a failure; [m], [icon] and [color] are no longer used.
 void showSnackOn(
-  ScaffoldMessengerState m,
+  ScaffoldMessengerState? m,
   String text, {
   IconData? icon,
   Color? color,
-}) {
-  icon ??= color == null ? null : Icons.notifications_rounded;
-  final overlay = Overlay.maybeOf(m.context, rootOverlay: true);
-  if (overlay != null) {
-    showAppToastOn(overlay, text, icon: icon, color: color);
-    return;
-  }
-  m
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(text)));
-}
+  bool problem = false,
+  String title = 'Settings',
+}) => notifyText(title, text, problem: problem);
 
 // ---------------------------------------------------------------------------
 

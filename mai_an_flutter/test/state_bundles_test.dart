@@ -4,6 +4,7 @@
 // browser.
 import 'dart:io';
 
+import 'notice_log.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/app_config.dart';
@@ -76,6 +77,9 @@ class _FakeBundles extends StateBundles {
 }
 
 void main() {
+  late NoticeLog notices;
+  setUp(() => notices = NoticeLog.start());
+
   late Directory dir;
   late String dataDir, dbPath;
 
@@ -332,10 +336,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(bundles.calls, ['export $appStorage']);
       expect(
-        find.text(
-          'Exported to $appStorage/mai_an_lab_state_20261124_120000.zip',
-        ),
-        findsOneWidget,
+        notices,
+        noticed('Exported to $appStorage/mai_an_lab_state_20261124_120000.zip'),
       );
     });
 
@@ -362,8 +364,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(bundles.calls, ['import $appStorage/b.zip']);
       expect(
-        find.text('Imported library.db, config.toml. Library reloaded.'),
-        findsOneWidget,
+        notices,
+        noticed('Imported library.db, config.toml. Library reloaded.'),
       );
 
       bundles.importError = BundleError('bundle_version 1 != expected 3');
@@ -376,10 +378,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('b.zip'));
       await tester.pumpAndSettle();
-      expect(
-        find.text('Import failed: bundle_version 1 != expected 3'),
-        findsOneWidget,
-      );
+      expect(notices, noticed('Import failed: bundle_version 1 != expected 3'));
     });
 
     testWidgets('an empty folder, and Cancel', (tester) async {

@@ -1,3 +1,4 @@
+import 'core/notify.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -30,7 +31,6 @@ import 'ui/frost.dart';
 import 'ui/keyboard_guard.dart';
 import 'ui/size_reporter.dart';
 import 'ui/sliding_segmented.dart';
-import 'ui/toast.dart';
 import 'ui/tokens.dart';
 
 const _appChannel = MethodChannel('mai_an/app');
@@ -301,10 +301,7 @@ class AppShellState extends State<AppShell> {
       ..ensureVisualUpdate();
   }
 
-  void _snack(String text) {
-    if (!mounted) return;
-    showAppToast(context, text);
-  }
+  void _snack(String text) => notifyText('Mai An', text);
 
   /// main.py `play_track(path)` with no source: the Library's tracks view,
   /// as `_play_track_core` resolves it.
@@ -482,7 +479,7 @@ class AppShellState extends State<AppShell> {
                       ActivityPill(
                         analysis: widget.library.analysis,
                         downloads: widget.downloads,
-                        onSnack: _snack,
+                        onSnack: (t) => notifyText('Downloads', t),
                         onOpenAudioSettings: widget.settings == null
                             ? null
                             : () => _openSettings?.call(SettingsPage.audio),

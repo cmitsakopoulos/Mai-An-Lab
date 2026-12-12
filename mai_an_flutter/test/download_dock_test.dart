@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'notice_log.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maian_native/maian_native.dart';
@@ -86,6 +87,9 @@ Map<String, Object?> _transfer(String id) => {
 };
 
 void main() {
+  late NoticeLog notices;
+  setUp(() => notices = NoticeLog.start());
+
   late Directory dir;
   setUp(() => dir = Directory.systemTemp.createTempSync('mai_an_dock'));
   tearDown(() => dir.deleteSync(recursive: true));
@@ -180,10 +184,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Downloads'), findsOneWidget);
     expect(
-      find.text(
+      notices,
+      noticed(
         'Nothing to retry. The failed downloads are no longer in the list.',
       ),
-      findsOneWidget,
     );
     // The finished card clears itself after a few seconds; let it.
     await tester.pump(const Duration(seconds: 6));

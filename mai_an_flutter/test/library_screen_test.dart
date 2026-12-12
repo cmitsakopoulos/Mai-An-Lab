@@ -2,6 +2,7 @@
 // overflow, and the view bar, sort menu and tree rows respond.
 import 'dart:io';
 
+import 'notice_log.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/haptics.dart';
@@ -17,6 +18,9 @@ import 'package:sqlite3/sqlite3.dart';
 import 'fixtures.dart';
 
 void main() {
+  late NoticeLog notices;
+  setUp(() => notices = NoticeLog.start());
+
   late Directory dir;
   late String path;
 
@@ -204,7 +208,7 @@ void main() {
     await settle();
     await tester.tap(find.text('Mix'));
     await settle();
-    expect(find.text('Added 2 songs to Mix.'), findsOneWidget);
+    expect(notices, noticed('Added 2 songs to Mix.'));
     expect(find.textContaining('selected'), findsNothing);
 
     // The playlist: a row in its tab, its own page on a tap.
@@ -283,7 +287,7 @@ void main() {
     await settle(); // the delete, then the two reads of the library
     expect(second.existsSync(), isFalse);
     expect(find.text('Second'), findsOneWidget);
-    expect(find.text(LibraryController.removedFromPhone), findsOneWidget);
+    expect(notices, noticed(LibraryController.removedFromPhone));
 
     // Delete from library takes the song away, on every device.
     await tester.longPress(find.text('First'));
@@ -297,7 +301,7 @@ void main() {
     await settle();
     expect(first.existsSync(), isFalse);
     expect(find.text('First'), findsNothing);
-    expect(find.text('Deleted from your library.'), findsOneWidget);
+    expect(notices, noticed('Deleted from your library.'));
 
     browse.dispose();
     lib.dispose();

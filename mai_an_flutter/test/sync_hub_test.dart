@@ -4,6 +4,7 @@
 // (sync_fakes.dart) and the test binding's clock.
 import 'dart:io';
 
+import 'notice_log.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart'
@@ -126,6 +127,9 @@ class _OffloadLib implements OffloadLibrary {
 }
 
 void main() {
+  late NoticeLog notices;
+  setUp(() => notices = NoticeLog.start());
+
   late Directory dir;
   late FakeMac mac;
   late FakeTransferQueue queue;
@@ -479,7 +483,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(free.asked, [3 << 30]);
     expect(free.keep, {'u1', 'u2'});
-    expect(find.textContaining('Freed 3.0 GB (2 files)'), findsOneWidget);
+    expect(notices, noticed('Freed 3.0 GB (2 files)', containing: true));
     await drain(tester);
   });
 
@@ -783,8 +787,8 @@ void main() {
         expect(mac.uploads, bundles.exported);
         expect(File(bundles.exported.single).existsSync(), isFalse);
         expect(
-          find.text('Backup saved on the computer: mai_an_lab_state_0.zip'),
-          findsOneWidget,
+          notices,
+          noticed('Backup saved on the computer: mai_an_lab_state_0.zip'),
         );
         final sync = [
           for (final c in bridge.calls)
@@ -821,7 +825,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Send Backup to computer'));
       await tester.pumpAndSettle();
-      expect(find.text('Backup failed: ${mac.uploadError}'), findsOneWidget);
+      expect(notices, noticed('Backup failed: ${mac.uploadError}'));
       expect(File(bundles.exported.single).existsSync(), isTrue);
       final last = (NotificationBridge.instance as RecordingBridge).calls.last;
       expect(last['content'], 'Backup upload failed: ${mac.uploadError}');
@@ -896,7 +900,7 @@ void main() {
         ['/m/1.flac', '/m/2.flac', '/m/3.flac'],
       ]);
       expect(lib.rebuilds, 1);
-      expect(find.text('Offload complete: 3 tracks analysed.'), findsOneWidget);
+      expect(notices, noticed('Offload complete: 3 tracks analysed.'));
       expect(
         find.text(
           'All tracks analyzed. Similarity walks and auto-play are ready.',
@@ -938,12 +942,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1500));
       await tester.tap(find.text('Cancel'));
       await tester.pump();
-      expect(find.text('Cancelling offload...'), findsOneWidget);
+      expect(notices, noticed('Cancelling offload...'));
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       expect(mac.offloaded, ['/m/1.flac', '/m/2.flac']);
       expect(lib.rebuilds, 1);
-      expect(find.text('DSP offload cancelled (2 of 3 done).'), findsOneWidget);
+      expect(notices, noticed('DSP offload cancelled (2 of 3 done).'));
       expect(find.text('1 track require acoustic analysis.'), findsOneWidget);
       expect(offloadButton(tester).onTap, isNotNull);
       await drain(tester);
@@ -964,7 +968,7 @@ void main() {
       const text =
           'DSP offload stopped: the computer no longer accepts this phone. '
           'Pair again.';
-      expect(find.text(text), findsOneWidget);
+      expect(notices, noticed(text));
       expect(host.pref('companion_paired_token'), isEmpty);
       expect(m.isConnected, isFalse);
       expect(lib.rebuilds, 0);
@@ -1016,7 +1020,7 @@ void main() {
       var said = false;
       for (var i = 0; i < 40 && !said; i++) {
         await tester.pump(const Duration(seconds: 1));
-        said = find.text(text).evaluate().isNotEmpty;
+        said = notices.said(text);
       }
       expect(said, isTrue);
       expect(lib.stored, isEmpty);

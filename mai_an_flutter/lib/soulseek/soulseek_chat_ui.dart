@@ -1,3 +1,4 @@
+import '../core/notify.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -248,9 +249,7 @@ void _snack(BuildContext context, Object e) {
       : e is SoulseekBlockedException
       ? e.message
       : '$e';
-  ScaffoldMessenger.maybeOf(
-    context,
-  )?.showSnackBar(SnackBar(content: Text(text)));
+  notify('Soulseek', text, kind: NoticeKind.problem);
 }
 
 String _clock(DateTime t, DateTime now) {

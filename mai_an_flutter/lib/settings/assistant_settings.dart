@@ -212,7 +212,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
         showSnackOn(
           messenger,
           "Couldn't load Gemini models: $exc",
-          color: context.status(const Color(0xFFFF4444)),
+          problem: true,
         );
       }
     } finally {
@@ -271,11 +271,7 @@ class _AssistantSettingsGroupState extends State<AssistantSettingsGroup> {
       }
     } catch (exc) {
       if (mounted) {
-        showSnackOn(
-          messenger,
-          '✗ Connection failed: $exc',
-          color: context.status(const Color(0xFFFF4444)),
-        );
+        showSnackOn(messenger, '✗ Connection failed: $exc', problem: true);
       }
     } finally {
       if (mounted) setState(() => _testing = false);

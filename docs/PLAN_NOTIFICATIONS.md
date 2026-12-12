@@ -78,7 +78,10 @@ Rules that apply to every notification:
   `NotificationBridge`. The bridge gains a `channel` and a
   `timeoutMs`; native `showAlert` gains both, and the two new channels
   (Confirmations, Problems). The recording bridge used in tests covers it.
-- **N1 – Wrappers.** Point the ~10 wrappers at `notify` with their area's
+- **N1 – Wrappers.** *(Built. Messages that don't say their kind yet are
+  read as problems when they sound like a failure, `kindOf`; N4 replaces
+  that. Two toasts with buttons wait for N2: playlist Undo and Soulseek's
+  Settings/Install.)* Point the ~10 wrappers at `notify` with their area's
   title and the right kind (red/`WbTone.error`/`DspNoticeKind.error` →
   Problems; success → Confirmations or the job summary). After this step no
   toast is shown anywhere, and the call sites are unchanged.
