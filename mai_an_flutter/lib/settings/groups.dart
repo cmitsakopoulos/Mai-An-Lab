@@ -207,9 +207,12 @@ class _StorageGroupState extends State<StorageGroup> {
       children: [
         SettingsSection(
           header: 'Folders',
-          info:
-              'Downloads land in the download folder. The library folder is '
-              'scanned to index your local audio files, tags and artwork.',
+          info: IosFolders.enabled
+              ? 'Source and paired Companion downloads use this download folder. '
+                    'Soulseek audio stays in its original on-device music folder. '
+                    'The library folder is scanned for local audio.'
+              : 'Downloads land in the download folder. The library folder is '
+                    'scanned to index your local audio files, tags and artwork.',
           children: [
             SettingsAnchor(
               id: 'storage.download_folder',

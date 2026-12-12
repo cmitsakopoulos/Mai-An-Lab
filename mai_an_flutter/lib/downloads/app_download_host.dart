@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../core/app_config.dart';
 import '../core/haptics.dart';
@@ -76,9 +77,14 @@ class AppDownloadHost implements DownloadHost {
     if (grant == null) {
       saved = await _receive(job, dir, isPrivate, progress, isCancelled);
     } else {
-      // Leave an incomplete transfer in private scratch. Publish only the
+      // Stage on this device, then publish only the
       // finished, tagged files through the provider's coordinator.
-      final scratch = await Directory.systemTemp.createTemp('maian-download-');
+      final docs = await getApplicationDocumentsDirectory();
+      final recovery = await Directory(
+        '${docs.path}/Download Recovery',
+      ).create(recursive: true);
+      final scratch = await recovery.createTemp('Transfer-');
+      var keepFinishedFiles = false;
       try {
         final List<String> files;
         try {
@@ -101,12 +107,21 @@ class AppDownloadHost implements DownloadHost {
         saved = [];
         for (final file in files) {
           if (isCancelled()) throw const JobCancelled();
-          saved.add(
-            await IosFolders.publish(grant, file, [file.split('/').last]),
-          );
+          try {
+            saved.add(
+              await IosFolders.publish(grant, file, [file.split('/').last]),
+            );
+          } on FolderAccessException {
+            keepFinishedFiles = true;
+            final batch = scratch.path.split('/').last;
+            throw FolderAccessException(
+              'Could not save to the selected Files folder. Your finished '
+              'files are in Mai An → Download Recovery → $batch.',
+            );
+          }
         }
       } finally {
-        await scratch.delete(recursive: true);
+        if (!keepFinishedFiles) await scratch.delete(recursive: true);
       }
     }
     if (history != null && saved.isNotEmpty && !isCompanionUrl(job.url)) {

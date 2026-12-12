@@ -110,6 +110,32 @@ void main() {
   });
 
   test(
+    'Soulseek keeps its build 27 folder after picking or restoring Files',
+    () async {
+      const oldContainer =
+          '/var/mobile/Containers/Data/Application/'
+          '11111111-1111-1111-1111-111111111111/Documents';
+      await prefs.set('library_path', '$oldContainer/Albums');
+      expect(
+        await soulseekMusicFolder(docs.path, prefs, null),
+        '${docs.path}/Albums',
+      );
+      await prefs.set('library_path', 'ios-files:music');
+      final reopened = Prefs(base.path);
+      await reopened.load();
+      expect(
+        await soulseekMusicFolder(docs.path, reopened, 'ios-files:saved'),
+        '${docs.path}/Albums',
+      );
+      await reopened.set('iphone_soulseek_music_relative', '../escape');
+      expect(
+        await soulseekMusicFolder(docs.path, reopened, 'ios-files:saved'),
+        '${docs.path}/Music',
+      );
+    },
+  );
+
+  test(
     'scans selected provider bytes, preserves local music, and survives lost access',
     () async {
       final local = Directory(await resolveLibraryFolder(base.path));
@@ -198,6 +224,11 @@ void main() {
           ),
         ),
       );
+      final recovered = Directory(
+        '${docs.path}/Download Recovery',
+      ).listSync(recursive: true).whereType<File>().single;
+      expect(recovered.path, endsWith('/track.flac'));
+      expect(recovered.readAsBytesSync(), [1, 2, 3]);
       available.remove('ios-files:saved');
       await expectLater(
         host.downloadDir(),

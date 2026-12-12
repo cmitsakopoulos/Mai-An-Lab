@@ -19,6 +19,59 @@ Future<String> resolveLibraryFolder(String dataDir) async {
   return library;
 }
 
+/// Direct and Mac Soulseek receipts use paths relative to the original Music
+/// folder. A Files provider selection must never redirect an existing receipt.
+Future<String> soulseekMusicFolder(
+  String documents,
+  Prefs prefs,
+  String? downloadFolder,
+) async {
+  const key = 'iphone_soulseek_music_relative';
+  final paths = StoragePaths(
+    StoragePlatform(
+      isAndroid: false,
+      realHome: documents,
+      documentsDir: documents,
+    ),
+  );
+  final prior = prefs.getString(key, '');
+  if (prior.isNotEmpty && !prior.startsWith('/')) {
+    final restored = normpath('$documents/$prior');
+    if (!prior.split('/').contains('..') && paths.usable(restored)) {
+      return restored;
+    }
+  }
+  final base = normpath(documents);
+  final canonical = Directory(base).resolveSymbolicLinksSync();
+  String? legacySuffix(String? raw) {
+    if (raw == null || !raw.startsWith('/') || raw.split('/').contains('..')) {
+      return null;
+    }
+    final path = normpath(raw);
+    for (final prefix in [base, canonical]) {
+      if (path == prefix) return '.';
+      if (path.startsWith('$prefix/')) return path.substring(prefix.length + 1);
+    }
+    // A restore can change the iOS app data container's UUID.
+    final old = RegExp(
+      r'/Application/[0-9A-Fa-f-]{36}/Documents(?:/(.*))?$',
+    ).firstMatch(path);
+    return old == null ? null : old[1] ?? '.';
+  }
+
+  for (final path in [prefs.getString('library_path', ''), downloadFolder]) {
+    final suffix = legacySuffix(path);
+    if (suffix == null) continue;
+    final restored = normpath('$base/$suffix');
+    if (paths.usable(restored)) {
+      await prefs.set(key, suffix);
+      return restored;
+    }
+  }
+  await prefs.set(key, 'Music');
+  return paths.defaultMusicDir();
+}
+
 /// A selection may be replaced while a job waits. Only Documents can
 /// legitimately use ordinary file I/O with no active provider grant.
 Future<String?> iosGrantForOperation(String path) async {

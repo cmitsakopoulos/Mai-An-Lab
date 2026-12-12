@@ -270,6 +270,13 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   final iphoneDocuments = Platform.isIOS
       ? await getApplicationDocumentsDirectory()
       : null;
+  final iphoneMusic = iphoneDocuments == null
+      ? null
+      : await soulseekMusicFolder(
+          iphoneDocuments.path,
+          syncPrefs,
+          config.downloadsFolder,
+        );
   final iphoneShare = iphoneDocuments == null
       ? null
       : '${iphoneDocuments.path}/Soulseek Share';
@@ -302,9 +309,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     iphoneDirectEngine: directAvailable
         ? () => NativeSoulseekEngine(
             wire: simulatorFixture == null
-                ? IPhoneDirectWire(music: () => resolveLibraryFolder(dataDir))
+                ? IPhoneDirectWire(music: () async => iphoneMusic!)
                 : IPhoneDirectWire.simulatorFixture(
-                    music: () => resolveLibraryFolder(dataDir),
+                    music: () async => iphoneMusic!,
                     fixture: simulatorFixture,
                   ),
           )
@@ -795,6 +802,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   final onboard = writable && await needsOnboarding(dataDir);
   final storage = onboard ? await storagePathsFor(dataDir) : null;
   settingsDeps = SettingsDeps(
+    iphoneSoulseekMusic: iphoneMusic,
     iphoneSoulseek: soulseek.isIPhone ? soulseek : null,
     dataDir: dataDir,
     config: settings,

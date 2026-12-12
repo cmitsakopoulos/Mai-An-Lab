@@ -31,7 +31,6 @@ import '../soulseek/soulseek_ui.dart';
 import '../soulseek/companion_lab_engine.dart';
 import '../soulseek/companion_lab_page.dart';
 import '../soulseek/iphone_direct_search.dart';
-import '../scan/library_folder.dart';
 
 export 'settings_search.dart' show SettingsPage;
 
@@ -48,6 +47,7 @@ class SettingsDeps {
     this.workbench,
     this.soulseekShares,
     this.iphoneSoulseek,
+    this.iphoneSoulseekMusic,
   });
 
   final String dataDir;
@@ -70,6 +70,7 @@ class SettingsDeps {
   /// What Soulseek shares; null leaves the share settings out (tests).
   final ShareLibrary? soulseekShares;
   final SoulseekSession? iphoneSoulseek;
+  final String? iphoneSoulseekMusic;
 }
 
 IPhoneCompanionRoute companionSelectorRoute(
@@ -109,7 +110,7 @@ CompanionLabPage companionLabPageFor(
   session: d.iphoneSoulseek!,
   pairing: pairing,
   library: d.library,
-  music: () async => Directory(await resolveLibraryFolder(d.dataDir)),
+  music: () async => Directory(d.iphoneSoulseekMusic!),
   play: (path) => _playSoulseekTrack(d, path),
 );
 
