@@ -146,6 +146,10 @@ void main() {
         listenPort: 0,
         networkId: 'companion',
       );
+      // Build 27's public helper uses API 2 without a community capability.
+      expect(engine.communityScope, isNull);
+      await expectLater(engine.call('roomList'), throwsUnsupportedError);
+      expect(operations, isNot(contains('call')));
       final hit = await engine.search('original').first;
       final completed = await engine
           .download(hit.username, hit.files.single)
