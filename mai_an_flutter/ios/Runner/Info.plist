@@ -45,6 +45,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).download.*</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).finite.*</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

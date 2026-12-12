@@ -27,6 +27,7 @@ import 'downloads/app_download_host.dart';
 import 'downloads/download_history.dart';
 import 'downloads/download_queue.dart';
 import 'library/browse_controller.dart';
+import 'library/playlist_undo.dart';
 import 'library/library_controller.dart';
 import 'library/artist_pictures.dart';
 import 'library/playlist_cover.dart' show coverFileFor, forgetCoverArt;
@@ -223,6 +224,10 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // the Mac side is ported (phase 8).
   final syncPrefs = Prefs(dataDir);
   await syncPrefs.load();
+  if (Platform.isIOS && writable) {
+    browse.playlistUndo = PlaylistUndo(syncPrefs, libraryReady: loaded)
+      ..expire();
+  }
   // Notifications off: a card on Home says so (PLAN_NOTIFICATIONS.md, N6).
   AppNotifications.instance.attach(syncPrefs);
   Notices.onPost = AppNotifications.instance.missed;
@@ -480,7 +485,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   }
   // The link journal (5.1 N0): the link's events and the phone's state,
   // sent to the computer's page. Watching only.
-  if (Platform.isAndroid) {
+  if (Platform.isAndroid || Platform.isIOS) {
     final journal = PhoneJournal.open(dataDir);
     sync.onLinkEvent = journal.record;
     // 5.1 N1: the link reacts to network changes and tunnel paths at once.
@@ -972,6 +977,8 @@ Future<PlayerController> _startPlayer(
 ) async {
   if (Platform.isAndroid) {
     await _requestPermissions();
+  }
+  if (Platform.isAndroid || Platform.isIOS) {
     unawaited(AppNotifications.instance.check());
   }
   final backend = Platform.isAndroid || Platform.isIOS
@@ -1092,8 +1099,11 @@ class _MaiAnAppState extends State<MaiAnApp> {
     // iOS: not at launch, but when a download, transfer or analysis first
     // shows progress (Android asks in _requestPermissions).
     if (Platform.isIOS) {
-      ProgressNotifier.askPermission =
-          MaianNative.requestNotificationPermission;
+      ProgressNotifier.askPermission = () async {
+        final status = await MaianNative.requestNotificationPermission();
+        await AppNotifications.instance.check();
+        return status;
+      };
     }
     _lifecycle = AppLifecycleListener(
       onHide: () {
@@ -1137,12 +1147,22 @@ class _MaiAnAppState extends State<MaiAnApp> {
     // Notification taps: routed to the screen they name (main.py
     // `_on_notification_navigate`); a cold-start tap is drained once.
     _router
+      ..register('playlist-undo', (token) {
+        unawaited(
+          widget.browse.playlistUndo?.restore(
+            token,
+            widget.browse.restoreToPlaylist,
+          ),
+        );
+      })
       ..register(kOpenApp, Notices.openApp)
       ..register('run', Notices.run);
     _notifications = MaianNative.notificationActions.listen((a) {
       if (a.job == 'navigate') _router.route(a.action);
     });
-    MaianNative.takePendingNavigate().then(_router.route);
+    MaianNative.takeNotificationRoutes().then((routes) {
+      if (mounted) routes.forEach(_router.route);
+    });
   }
 
   @override

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../core/notify.dart';
 import '../library/library_controller.dart';
 import 'soulseek_models.dart';
 import 'iphone_file_destination.dart';
@@ -15,8 +16,10 @@ void setAskBeforeSoulseekDownload(
   try {
     session.setAskBeforeDownloading(ask);
   } on FileSystemException {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Could not save this download setting.')),
+    notify(
+      'Soulseek',
+      'Could not save this download setting.',
+      kind: NoticeKind.problem,
     );
   }
 }
@@ -156,17 +159,11 @@ class IPhoneSoulseekTransfers extends StatelessWidget {
                                       try {
                                         await shareSavedFile(t.localPath!);
                                       } catch (_) {
-                                        if (context.mounted) {
-                                          ScaffoldMessenger.of(
-                                            context,
-                                          ).showSnackBar(
-                                            const SnackBar(
-                                              content: Text(
-                                                'Could not open the saved file.',
-                                              ),
-                                            ),
-                                          );
-                                        }
+                                        notify(
+                                          'Soulseek',
+                                          'Could not open the saved file.',
+                                          kind: NoticeKind.problem,
+                                        );
                                       }
                                     },
                               icon: const Icon(Icons.ios_share),

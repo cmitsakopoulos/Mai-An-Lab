@@ -6,6 +6,10 @@ import UIKit
 
 public final class MaianPcmPlugin: NSObject, FlutterPlugin {
   private let network = NWPathMonitor()
+  private var linkChannel: FlutterMethodChannel?
+  private var watchingLink = false
+  private var lastPath: [String: AnyHashable]?
+  private var decodeChannel: FlutterMethodChannel?
   let bonjour = BonjourBrowser()
 
   public static func register(with registrar: FlutterPluginRegistrar) {
@@ -15,9 +19,15 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
     registrar.addMethodCallDelegate(plugin, channel: channel)
     let app = FlutterMethodChannel(name: "mai_an/app", binaryMessenger: registrar.messenger())
     registrar.addMethodCallDelegate(plugin, channel: app)
-    MaianNotifications.shared.channel = channel
+    plugin.decodeChannel = channel
     plugin.bonjour.channel = channel
     MaianNotifications.install()
+    let link = FlutterMethodChannel(name: "mai_an/link_watch", binaryMessenger: registrar.messenger())
+    plugin.linkChannel = link
+    registrar.addMethodCallDelegate(plugin, channel: link)
+    plugin.network.pathUpdateHandler = { [weak plugin] path in
+      DispatchQueue.main.async { plugin?.publishPath(path) }
+    }
     plugin.network.start(queue: DispatchQueue(label: "lab.maian.path"))
   }
 
@@ -25,7 +35,33 @@ public final class MaianPcmPlugin: NSObject, FlutterPlugin {
     network.cancel()
   }
 
+  private static func describe(_ path: NWPath) -> [String: AnyHashable] {
+    let available = path.status == .satisfied
+    let types: [(NWInterface.InterfaceType, String)] = [(.wifi, "wifi"), (.cellular, "cell"), (.wiredEthernet, "ethernet")]
+    let active = types.first { path.usesInterfaceType($0.0) }
+    let iface = path.availableInterfaces.first { $0.type == active?.0 }
+    return ["transport": available ? active?.1 ?? "other" : "none", "validated": available,
+            "metered": path.isExpensive || path.isConstrained, "iface": iface?.name ?? ""]
+  }
+
+  private func publishPath(_ path: NWPath) {
+    guard watchingLink else { return }
+    let data = Self.describe(path)
+    guard data != lastPath else { return }
+    lastPath = data
+    linkChannel?.invokeMethod("event", arguments: ["kind": "net", "data": data,
+      "at": Int64(Date().timeIntervalSince1970 * 1000)])
+  }
+
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if call.method == "state" {
+      watchingLink = true
+      let path = network.currentPath
+      publishPath(path)
+      result(["net": Self.describe(path), "saver": ProcessInfo.processInfo.isLowPowerModeEnabled])
+      return
+    }
+    if call.method == "takeNotificationRoutes" { MaianNotifications.shared.channel = decodeChannel }
     if MaianNotifications.shared.handle(call, result: result) { return }
     switch call.method {
     case "availableDownloadBytes", "shareSavedDownload", "isPlayableDownload":

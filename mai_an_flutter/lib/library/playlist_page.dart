@@ -124,7 +124,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
   }
 
   /// Run a write of ours; reload once it (and any other) is done.
-  Future<void> _write(Future<String?> Function() body) async {
+  Future<String?> _write(Future<String?> Function() body) async {
     _writing++;
     String? err;
     try {
@@ -132,7 +132,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     } finally {
       _writing--;
     }
-    if (!mounted) return;
+    if (!mounted) return err;
     if (err != null) {
       PlaylistActions.sayer(context)(err);
       _reloadAfter = true;
@@ -143,6 +143,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     } else if (_writing == 0) {
       _seenRevision = browse.playlistRevision;
     }
+    return err;
   }
 
   List<String> get _order => [for (final t in _tracks) t.path];
@@ -173,16 +174,25 @@ class _PlaylistPageState extends State<PlaylistPage> {
       _selected.removeAll(gone);
     });
     actions.haptics?.trigger('light');
+    final controller = browse;
+    final id = widget.playlistId;
     unawaited(
-      _write(
-        () => browse.removeManyFromPlaylist(widget.playlistId, paths),
-      ).then((_) {
+      _write(() => controller.removeManyFromPlaylist(id, paths)).then((
+        error,
+      ) async {
+        if (error != null) return;
+        final target = await controller.playlistUndo?.remember(
+          id,
+          paths,
+          before,
+        );
         notify(
           'Playlists',
           what ?? 'Removed ${paths.length} songs.',
-          undo: () => _write(
-            () => browse.restoreToPlaylist(widget.playlistId, paths, before),
-          ).then((_) => mounted ? _load() : null),
+          action: target == null ? null : ('Undo', target),
+          undo: target != null
+              ? null
+              : () => controller.restoreToPlaylist(id, paths, before),
         );
       }),
     );

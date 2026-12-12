@@ -283,6 +283,25 @@ final class RunnerTests: XCTestCase {
     XCTAssertNil(take(), "a cold-start tap is routed once")
   }
 
+  func testBodyActionDismissAndExpiredConfirmation() {
+    let payload = [MaianNotifications.navigateKey: "sync", MaianNotifications.actionTargetKey: "playlist-undo:one"]
+    XCTAssertEqual(MaianNotifications.target(action: UNNotificationDefaultActionIdentifier, info: payload), "sync")
+    XCTAssertEqual(MaianNotifications.target(action: MaianNotifications.navigateAction, info: payload), "playlist-undo:one")
+    XCTAssertNil(MaianNotifications.target(action: UNNotificationDismissActionIdentifier, info: payload))
+    var expired: [AnyHashable: Any] = payload
+    expired["maian.expires"] = Date().timeIntervalSince1970 - 1
+    XCTAssertNil(MaianNotifications.target(action: MaianNotifications.navigateAction, info: expired))
+  }
+
+  func testColdNotificationRoutesDrainInOrderOnce() {
+    let notifications = MaianNotifications()
+    notifications.deliver("library")
+    notifications.deliver("playlist-undo:one")
+    let drain = FlutterMethodCall(methodName: "takeNotificationRoutes", arguments: nil)
+    _ = notifications.handle(drain) { XCTAssertEqual($0 as? [String], ["library", "playlist-undo:one"]) }
+    _ = notifications.handle(drain) { XCTAssertEqual($0 as? [String], []) }
+  }
+
   func testAppDelegateInstalledTheNotificationDelegate() {
     XCTAssertTrue(UNUserNotificationCenter.current().delegate === MaianNotifications.shared)
   }

@@ -939,7 +939,7 @@ class PermissionsGroup extends StatefulWidget {
     (
       'notifications',
       'Notifications',
-      'Finished downloads and transfers, and playback that stops',
+      'Confirmations, problems and job results',
     ),
     ('microphone', 'Microphone', 'Required for Jarvis voice commands'),
     ('camera', 'Camera', 'Scan the pairing code shown on your Mac Companion'),
@@ -1002,6 +1002,7 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
     try {
       final out = await _applePermissions!.read();
       if (mounted && out != null) setState(() => _apple = out);
+      await AppNotifications.instance.check();
     } catch (e) {
       debugPrint('query iOS permissions failed: $e');
     }
@@ -1013,6 +1014,7 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
     if (_apple?[name] == 'notDetermined') {
       final s = await p.request(name);
       if (mounted && s != null) setState(() => _apple = {...?_apple, name: s});
+      if (name == 'notifications') await AppNotifications.instance.check();
       return;
     }
     await p.openSettings();
@@ -1029,6 +1031,38 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
     'provisional' => 'Provisional',
     _ => 'Not Asked',
   };
+
+  Widget _messages() => SettingsAnchor(
+    id: 'permissions.messages',
+    child: ListenableBuilder(
+      listenable: AppNotifications.instance,
+      builder: (context, _) {
+        final h = AppNotifications.instance;
+        return SettingsSection(
+          header: 'Messages',
+          info:
+              'Mai An says everything through notifications: what a '
+              'tap did (with Undo), problems, and how downloads and '
+              'other jobs went. Nothing is shown inside the app '
+              'instead, so with these off you miss them.',
+          children: [
+            SettingsTile(
+              title: 'App messages',
+              subtitle: h.blocked
+                  ? '${h.summary}. Tap to turn them on.'
+                  : 'Confirmations, Problems and Task Results are on',
+              onTap: h.blocked ? () => unawaited(h.turnOn()) : null,
+              trailing: _StatusPill(
+                label: h.blocked ? 'Off' : 'On',
+                ok: !h.blocked,
+                pending: false,
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
 
   Widget _buildApple(BuildContext context) => GroupBody(
     spacing: 26,
@@ -1057,6 +1091,7 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
           ],
         ),
       ),
+      _messages(),
       SettingsSection(
         children: [
           SettingsTile.action(
@@ -1145,37 +1180,7 @@ class _PermissionsGroupState extends State<PermissionsGroup> {
             ],
           ),
         ),
-        SettingsAnchor(
-          id: 'permissions.messages',
-          child: ListenableBuilder(
-            listenable: AppNotifications.instance,
-            builder: (context, _) {
-              final h = AppNotifications.instance;
-              return SettingsSection(
-                header: 'Messages',
-                info:
-                    'Mai An says everything through notifications: what a '
-                    'tap did (with Undo), problems, and how downloads and '
-                    'other jobs went. Nothing is shown inside the app '
-                    'instead, so with these off you miss them.',
-                children: [
-                  SettingsTile(
-                    title: 'App messages',
-                    subtitle: h.blocked
-                        ? '${h.summary}. Tap to turn them on.'
-                        : 'Confirmations, Problems and Task Results are on',
-                    onTap: h.blocked ? () => unawaited(h.turnOn()) : null,
-                    trailing: _StatusPill(
-                      label: h.blocked ? 'Off' : 'On',
-                      ok: !h.blocked,
-                      pending: false,
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
+        _messages(),
         SettingsSection(
           children: [
             SettingsTile.action(

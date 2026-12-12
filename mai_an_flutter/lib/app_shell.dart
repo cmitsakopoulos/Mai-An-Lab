@@ -138,6 +138,12 @@ class AppShellState extends State<AppShell> {
     // main.py "library": library.py's "n tracks not analysed yet" card opens
     // the Library; its Analyse button ("library:analyse") also starts the
     // on-phone analysis.
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      widget.router?.register(
+        'home',
+        (_) => switchTab(_effectiveTab(widget.startTab)),
+      );
+    }
     widget.router?.register('library', (action) {
       switchTab(AppTab.library);
       if (action == 'analyse') widget.library.analyseLibrary().ignore();
@@ -259,6 +265,7 @@ class AppShellState extends State<AppShell> {
   @override
   void dispose() {
     _dockHeight.dispose();
+    widget.router?.unregister('home');
     widget.router?.unregister('library');
     widget.router?.unregister('soulseek');
     if (widget.downloads != null) widget.router?.unregister('downloads');

@@ -220,9 +220,7 @@ class IPhoneSoulseekChoices extends StatelessWidget {
                   ),
                 );
                 if (message != null && context.mounted) {
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(SnackBar(content: Text(message)));
+                  notifyText('Soulseek', message);
                 }
               },
             ),

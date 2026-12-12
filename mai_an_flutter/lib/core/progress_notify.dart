@@ -3,8 +3,7 @@ import 'package:maian_native/maian_native.dart';
 
 /// progress_notify.py: system notifications for long jobs (sync, downloads,
 /// later analysis and metadata). Jobs can run for many minutes with the app
-/// in the background, where snackbars are invisible. Off Android every call
-/// does nothing ([MaianNative] is a no-op there), so callers never guard.
+/// in the background. Android posts progress and summaries. iOS posts summaries.
 
 /// What the notifications go through; tests swap in a recorder.
 abstract class NotificationBridge {
@@ -148,6 +147,7 @@ class ProgressNotifier {
   /// leaves this null.
   static Future<Object?> Function()? askPermission;
   static bool _askedPermission = false;
+  static Future<Object?>? _permissionRequest;
 
   @visibleForTesting
   static void resetPermissionAsk() => _askedPermission = false;
@@ -208,14 +208,16 @@ class ProgressNotifier {
     if (!done && asksPermission && appInForeground && !_askedPermission) {
       if (askPermission case final ask?) {
         _askedPermission = true;
-        ask().catchError((Object e) {
-          debugPrint('notification permission request failed: $e');
-          return null;
-        });
+        _permissionRequest = ask()
+            .catchError((Object e) {
+              debugPrint('notification permission request failed: $e');
+              return null;
+            })
+            .whenComplete(() => _permissionRequest = null);
       }
     }
     // Fire and forget: a notification is never worth failing the job over.
-    _bridge
+    Future<void> post() => _bridge
         .showProgress(
           job: job,
           title: titleOverride ?? title,
@@ -231,6 +233,12 @@ class ProgressNotifier {
         .catchError(
           (Object e) => debugPrint('progress notification ($job) failed: $e'),
         );
+    final pending = _permissionRequest;
+    if (done && pending != null) {
+      pending.then((_) => post());
+    } else {
+      post();
+    }
   }
 
   /// Progress; throttled, but the first and the last update always go, and

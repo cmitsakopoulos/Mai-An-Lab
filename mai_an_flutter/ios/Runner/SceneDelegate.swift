@@ -3,6 +3,7 @@ import Darwin
 import Flutter
 import OSLog
 import UIKit
+import maian_native
 
 private enum DirectEngine {
   static func symbol(_ name: String) -> UnsafeMutableRawPointer? {
@@ -177,12 +178,19 @@ final class DirectDownloads {
 }
 
 class SceneDelegate: FlutterSceneDelegate {
+  override func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+                      options connectionOptions: UIScene.ConnectionOptions) {
+    super.scene(scene, willConnectTo: session, options: connectionOptions)
+    if let response = connectionOptions.notificationResponse { MaianNotifications.shared.receive(response) }
+  }
+
   override func sceneDidEnterBackground(_ scene: UIScene) {
     DirectDownloads.shared.background()
     super.sceneDidEnterBackground(scene)
   }
 
   override func sceneWillEnterForeground(_ scene: UIScene) {
+    MaianNotifications.shared.discardExpired()
     DirectEngine.visibility(hidden: false)
     super.sceneWillEnterForeground(scene)
   }

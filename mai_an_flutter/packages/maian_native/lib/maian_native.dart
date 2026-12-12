@@ -81,8 +81,6 @@ abstract final class MaianNative {
   static void _listen() {
     if (_listening || !(_android || _ios)) return;
     _listening = true;
-    // MaianNotifications.swift holds taps until Dart says it listens.
-    if (_ios) _channel.invokeMethod<void>('notificationListen').ignore();
     _channel.setMethodCallHandler((call) async {
       final a = (call.arguments as Map?) ?? const {};
       switch (call.method) {
@@ -184,7 +182,7 @@ abstract final class MaianNative {
   /// the message channels turned off. Null off Android.
   static Future<({bool enabled, List<String> off})?>
   notificationBlocks() async {
-    final r = await _invoke<Map<Object?, Object?>>('notificationBlocks');
+    final r = await _invokeMobile<Map<Object?, Object?>>('notificationBlocks');
     if (r == null) return null;
     return (
       enabled: r['enabled'] == true,
@@ -194,11 +192,24 @@ abstract final class MaianNative {
 
   /// The system settings page for this app's notifications.
   static Future<void> openNotificationSettings() =>
-      _invoke<Object?>('openNotificationSettings');
+      _invokeMobile<Object?>('openNotificationSettings');
 
   /// A notification tap that launched the app before Dart was listening.
   static Future<String?> takePendingNavigate() =>
       _invokeMobile('takePendingNavigate');
+
+  /// Arm the iOS UI engine only after the router is listening. Other native
+  /// events (including discovery and job callbacks) can start before the UI.
+  static Future<List<String>> takeNotificationRoutes() async {
+    if (_ios) {
+      final routes = await _invokeMobile<List<Object?>>(
+        'takeNotificationRoutes',
+      );
+      return routes?.whereType<String>().toList() ?? const [];
+    }
+    final target = await takePendingNavigate();
+    return [?target];
+  }
 
   /// iOS: whether this app may post notifications (`granted`, `denied`,
   /// `notDetermined`, `provisional`). Null elsewhere.
