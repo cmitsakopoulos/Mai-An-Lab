@@ -1,86 +1,52 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
 import '../core/haptics.dart';
 import '../data/library_repository.dart';
-import '../player/playback_backend.dart';
 import '../player/player_controller.dart';
-import '../player/queue_entry.dart';
 import '../player/queue_store.dart';
 import '../settings/config_controller.dart';
 import '../sources/source_config.dart';
-import '../sources/streamrip_api.dart';
 import '../sources/streamrip_search.dart';
 import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_results.dart';
 import '../soulseek/soulseek_session.dart';
 import 'local_search.dart';
+import 'preview_player.dart';
+import 'result_list.dart';
+import 'result_selection.dart';
 import 'search_history.dart';
 import 'search_refine.dart';
+import 'search_sources.dart';
 
-/// Port of `StreamripApp/ui/views/search.py` state & orchestration:
-/// Qobuz/Deezer source switching, per-source result caching, unified All view
-/// hero picking, 35-item pagination, expandable artist/album tree nodes,
-/// multi-select batch state, and stream/download audio previews.
+export 'preview_player.dart' show PreviewDownloader, kProgressConnecting;
+export 'result_list.dart' show SearchTreeRow, kSearchItemsPerPage;
+export 'search_sources.dart'
+    show
+        kMissingCredsHint,
+        kSearchSources,
+        sourceDisplayName,
+        configuredSourcesFor,
+        missingCredentialsFor;
 
-const kProgressSearching = 'Searching\u2026';
-const kProgressContacting = 'Contacting API\u2026';
-const kProgressConnecting = 'Connecting\u2026';
+/// Port of `StreamripApp/ui/views/search.py` state & orchestration. Since
+/// 5.2 R2 it composes four pieces, each with its own tests:
+///
+/// - [SearchSources]: which source, which ones are set up, their status;
+/// - [ResultList]: per-source answers, sort and filters, view, what's
+///   open inline, the visible rows;
+/// - [PreviewPlayer]: 30 s previews;
+/// - [ResultSelection]: multi-select, like the Library's.
+///
+/// What stays here is running a search (local half, Qobuz/Deezer, the
+/// Soulseek stream), ownership stamps, opening rows and Soulseek downloads.
+/// The getters below forward to the pieces so the page reads one object.
 
-const kSearchItemsPerPage = 35;
+const kProgressSearching = 'Searching…';
+const kProgressContacting = 'Contacting API…';
 
-const kMissingCredsHint = <String, String>{
-  'qobuz': 'Qobuz credentials not set. Add your User ID and token in Settings.',
-  'deezer': 'Deezer ARL cookie not set. Add it in Settings.',
-  'soulseek': 'Soulseek is off. Turn it on in Settings → Account.',
-};
-
-/// Every source the switch can show, in pill order.
-const kSearchSources = ['qobuz', 'deezer', 'soulseek'];
-
-String sourceDisplayName(String source) => switch (source) {
-  'qobuz' => 'Qobuz',
-  'deezer' => 'Deezer',
-  'soulseek' => 'Soulseek',
-  _ =>
-    source.isEmpty
-        ? 'Source'
-        : '${source[0].toUpperCase()}${source.substring(1)}',
-};
-
-/// `search.py` `_configured_sources`: sources with usable credentials, in pill
-/// order.
-List<String> configuredSourcesFor(SourceConfig cfg) {
-  final out = <String>[];
-  if (cfg.qobuz.emailOrUserid.trim().isNotEmpty &&
-      cfg.qobuz.passwordOrToken.trim().isNotEmpty) {
-    out.add('qobuz');
-  }
-  if (cfg.deezer.arl.trim().isNotEmpty) {
-    out.add('deezer');
-  }
-  return out;
-}
-
-/// Human-readable reason [source] can't be searched yet, or null when ready.
-String? missingCredentialsFor(String source, SourceConfig cfg) {
-  final src = source.toLowerCase();
-  if (configuredSourcesFor(cfg).contains(src)) return null;
-  return kMissingCredsHint[src] ??
-      '${src.isEmpty ? 'Source' : '${src[0].toUpperCase()}${src.substring(1)}'} is not configured.';
-}
-
-/// Flattened visible tree row (used by typed Artists/Albums/Tracks pages).
-class SearchTreeRow {
-  const SearchTreeRow({required this.item, required this.depth});
-
-  final Map<String, Object?> item;
-  final int depth;
-}
-
-/// Signal bar state (`ConnectionSignal` in `search.py`).
+/// Connection progress shown by the toolbar's signal bars.
 class SignalState {
   const SignalState({
     this.visible = false,
@@ -92,16 +58,6 @@ class SignalState {
   final int level;
   final bool connected;
 }
-
-/// Download preview callback signature (overridable in tests).
-typedef PreviewDownloader =
-    Future<List<String>> Function({
-      required String url,
-      required String downloadDir,
-      required SourceConfig config,
-      required SourceDownloadProgress progressCallback,
-      required bool Function() isCancelled,
-    });
 
 class SearchTabController extends ChangeNotifier {
   SearchTabController({
@@ -118,21 +74,29 @@ class SearchTabController extends ChangeNotifier {
     this.previewStreamTimeout = const Duration(seconds: 6),
     this.soulseek,
   }) {
-    final saved = prefs?['search_source'];
-    if (saved is String && kSearchSources.contains(saved)) {
-      _selectedSource = saved;
-    }
-    for (final src in kSearchSources) {
-      final r = SearchRefine.fromJson(
-        prefs?['search_refine_$src'],
-        source: src,
-      );
-      if (!r.isDefault) _refine[src] = r;
+    sources = SearchSources(config: config, prefs: prefs, soulseek: soulseek);
+    results = ResultList(
+      source: () => sources.selected,
+      prefs: prefs,
+      soulseekResults: () => _soulseekResults,
+    );
+    selection = ResultSelection(fallbackSource: () => sources.selected);
+    preview = PreviewPlayer(
+      keyOf: selection.keyOf,
+      sourceConfig: () => sourceConfig,
+      player: player,
+      searcher: searcher,
+      dataDir: dataDir,
+      downloader: previewDownloader,
+      onSnack: onSnack,
+      streamTimeout: previewStreamTimeout,
+      fallbackSource: () => sources.selected,
+    );
+    for (final piece in [sources, results, selection, preview]) {
+      piece.addListener(_notify);
     }
     _syncSourceToConfig();
     config?.addListener(_onConfigChanged);
-    player?.addListener(_bindPlayer);
-    _bindPlayer();
   }
 
   final LibraryRepository? Function() repository;
@@ -150,54 +114,25 @@ class SearchTabController extends ChangeNotifier {
   /// The Soulseek session; null leaves Soulseek out of the switch.
   final SoulseekSession? soulseek;
 
-  PlayerController? _boundPlayer;
+  late final SearchSources sources;
+  late final ResultList results;
+  late final ResultSelection selection;
+  late final PreviewPlayer preview;
+
   bool _disposed = false;
 
-  // ── Source & search state ────────────────────────────────────────────────
+  // ── Sources ──────────────────────────────────────────────────────────────
 
-  String _selectedSource = 'qobuz';
-  String get selectedSource => _selectedSource;
-  String get sourceLabel => sourceDisplayName(_selectedSource);
-
-  SourceConfig get sourceConfig =>
-      config?.config.sources ?? const SourceConfig();
-
-  List<String> get configuredSources => [
-    ...configuredSourcesFor(sourceConfig),
-    if (soulseekAvailable) 'soulseek',
-  ];
-
-  /// Soulseek is turned on in Settings and the app has a session for it.
-  bool get soulseekAvailable =>
-      soulseek != null && sourceConfig.soulseek.usable;
-
-  /// The pills the switch shows: Qobuz and Deezer always (as before),
-  /// Soulseek only once it is turned on.
-  List<String> get switchSources => [
-    'qobuz',
-    'deezer',
-    if (soulseekAvailable) 'soulseek',
-  ];
-
-  bool get isSoulseek => _selectedSource == 'soulseek';
-
-  /// One line on whether [source] can search right now (the source menu).
-  ({String text, bool ready}) sourceStatus(String source) {
-    if (source == 'soulseek') {
-      final s = soulseek;
-      if (s == null) return (text: 'Unavailable', ready: false);
-      return switch (s.phase) {
-        SoulseekPhase.online => (text: 'Online', ready: true),
-        SoulseekPhase.connecting => (text: 'Connecting…', ready: true),
-        SoulseekPhase.draining => (text: 'Finishing downloads', ready: true),
-        // Offline is the normal resting state; say it like the others.
-        SoulseekPhase.offline => (text: 'Ready', ready: true),
-      };
-    }
-    return configuredSourcesFor(sourceConfig).contains(source)
-        ? (text: 'Ready', ready: true)
-        : (text: 'Not set up · add your account in Settings', ready: false);
-  }
+  String get _selectedSource => sources.selected;
+  String get selectedSource => sources.selected;
+  String get sourceLabel => sources.label;
+  SourceConfig get sourceConfig => sources.sourceConfig;
+  List<String> get configuredSources => sources.configured;
+  bool get soulseekAvailable => sources.soulseekAvailable;
+  List<String> get switchSources => sources.switchable;
+  bool get isSoulseek => sources.isSoulseek;
+  ({String text, bool ready}) sourceStatus(String source) =>
+      sources.status(source);
 
   /// True when remote search is wired AND at least one source has credentials.
   bool get hasAnyCredentials => configuredSources.isNotEmpty;
@@ -210,133 +145,50 @@ class SearchTabController extends ChangeNotifier {
   String get activeQuery => _activeQuery;
   bool get hasActiveQuery => _activeQuery.isNotEmpty;
 
-  SearchViewMode _viewMode = SearchViewMode.tracks;
-  SearchViewMode get viewMode => _viewMode;
+  // ── Results ──────────────────────────────────────────────────────────────
 
-  /// Per-source result cache: `source -> {'track': [...], 'album': [...], 'artist': [...]}`.
-  final Map<String, Map<String, List<Map<String, Object?>>>> _sourceCache = {};
-  final Map<String, String> _cacheQuery = {};
+  SearchViewMode get viewMode => results.viewMode;
 
-  Map<String, List<Map<String, Object?>>> get cachedResults =>
-      _sourceCache.putIfAbsent(
-        _selectedSource,
-        () => {'track': [], 'album': [], 'artist': []},
-      );
+  /// Per-source result cache: `{'track': [...], 'album': [...], 'artist': [...]}`.
+  Map<String, List<Map<String, Object?>>> get cachedResults => results.raw;
 
   /// The results the page shows: the source's results after the sort and
   /// filters ([refine]).
-  List<Map<String, Object?>> get tracks => _refined('track');
-  List<Map<String, Object?>> get albums => _refined('album');
-  List<Map<String, Object?>> get artists => _refined('artist');
+  List<Map<String, Object?>> get tracks => results.tracks;
+  List<Map<String, Object?>> get albums => results.albums;
+  List<Map<String, Object?>> get artists => results.artists;
 
   /// Before the filters: whether the source answered at all.
-  bool get hasRemoteResults => cachedResults.values.any((l) => l.isNotEmpty);
+  bool get hasRemoteResults => results.hasAnswers;
 
   /// Results exist but the filters hide every one.
-  bool get filteredToNothing =>
-      hasRemoteResults && tracks.isEmpty && albums.isEmpty && artists.isEmpty;
+  bool get filteredToNothing => results.filteredToNothing;
 
-  // ── Sort & filters ───────────────────────────────────────────────────────
-
-  final Map<String, SearchRefine> _refine = {};
-  final Map<
-    String,
-    (
-      List<Map<String, Object?>>,
-      SearchRefine,
-      Object?,
-      List<Map<String, Object?>>,
-    )
-  >
-  _refinedMemo = {};
-
-  /// The sort and filters on the current source's results.
-  SearchRefine get refine => _refine[_selectedSource] ?? SearchRefine.none;
-
+  SearchRefine get refine => results.refine;
   List<SearchSort> get sortOptions => SearchSort.forSource(_selectedSource);
-
-  void setRefine(SearchRefine next) {
-    final prev = refine;
-    if (identical(prev, next)) return;
-    _refine[_selectedSource] = next;
-    _currentPage = 0;
-    _expandedNodes.clear();
-    // Folder children were thinned by the old file filters.
-    if (isSoulseek) _nodeCache.clear();
-    final keep = next.toJson();
-    if (keep.toString() != prev.toJson().toString()) {
-      unawaited(prefs?.set('search_refine_$_selectedSource', keep));
-    }
-    _notify();
-  }
-
+  void setRefine(SearchRefine next) => results.setRefine(next);
   void setSort(SearchSort sort) => setRefine(refine.copyWith(sort: sort));
-
   void clearFilters() => setRefine(refine.cleared());
 
   /// Shown / found for the current view, e.g. "120 of 3,400".
-  ({int shown, int total}) get resultCounts {
-    int raw(String t) => cachedResults[t]!.length;
-    return switch (_viewMode) {
-      SearchViewMode.tracks => (shown: tracks.length, total: raw('track')),
-      SearchViewMode.albums => (shown: albums.length, total: raw('album')),
-      SearchViewMode.artists => (shown: artists.length, total: raw('artist')),
-    };
-  }
+  ({int shown, int total}) get resultCounts => results.counts;
 
-  List<Map<String, Object?>> _refined(String type) {
-    final raw = cachedResults[type]!;
-    final r = refine;
-    if (r.isDefault || raw.isEmpty) return raw;
-    // A Soulseek folder's files change as answers arrive: the result set is
-    // part of the key, and each publish makes new lists anyway.
-    final memo = _refinedMemo[type];
-    if (memo != null &&
-        identical(memo.$1, raw) &&
-        identical(memo.$2, r) &&
-        identical(memo.$3, _soulseekResults)) {
-      return memo.$4;
-    }
-    final results = _soulseekResults;
-    final out = r.apply(raw, folderFiles: results?.filesIn);
-    _refinedMemo[type] = (raw, r, results, out);
-    return out;
-  }
+  List<Map<String, Object?>> soulseekFolderFiles(Map<String, Object?> folder) =>
+      results.soulseekFolderFiles(folder);
 
-  /// A Soulseek folder's files that pass the file filters (what opening or
-  /// downloading the folder gives).
-  List<Map<String, Object?>> soulseekFolderFiles(Map<String, Object?> folder) {
-    final files = _soulseekResults?.filesOf(folder) ?? const [];
-    final r = _refine['soulseek'] ?? SearchRefine.none;
-    if (!r.hasFileFilters) return files;
-    return [
-      for (final f in files)
-        if (r.fileMatches(f)) f,
-    ];
-  }
+  List<SearchViewMode> get viewModes => results.viewModes;
+  String viewModeLabel(SearchViewMode mode) => results.viewModeLabel(mode);
+  void setViewMode(SearchViewMode mode) => results.setViewMode(mode);
 
-  /// The tabs over the results. There's no overview page: the tabs are
-  /// the way between kinds of results, and the first one opens. Soulseek
-  /// has no artist objects and is browsed by folder, so Folders comes
-  /// first there.
-  List<SearchViewMode> get viewModes => isSoulseek
-      ? const [SearchViewMode.albums, SearchViewMode.tracks]
-      : const [
-          SearchViewMode.tracks,
-          SearchViewMode.albums,
-          SearchViewMode.artists,
-        ];
+  int get currentPage => results.page;
+  int get totalPages => results.totalPages;
+  void setPage(int page) => results.setPage(page);
+  List<SearchTreeRow> currentPageRows() => results.pageRows();
 
-  /// What a tab is called on this source (a Soulseek "album" is a folder).
-  String viewModeLabel(SearchViewMode mode) =>
-      isSoulseek && mode == SearchViewMode.albums ? 'Folders' : mode.label;
-
-  bool _cacheIsFresh(String source, String query) {
-    if (_cacheQuery[source] != query) return false;
-    final b = _sourceCache[source];
-    if (b == null) return false;
-    return b.values.any((list) => list.isNotEmpty);
-  }
+  bool isNodeExpanded(Map<String, Object?> item) => results.isExpanded(item);
+  bool isNodeLoading(Map<String, Object?> item) => results.isLoading(item);
+  bool isLoadingMore(Map<String, Object?> sentinel) =>
+      results.isLoadingMore('${sentinel['id']}:${sentinel['offset']}');
 
   // ── Local matches ────────────────────────────────────────────────────────
 
@@ -348,6 +200,11 @@ class SearchTabController extends ChangeNotifier {
 
   bool _searchingLocal = false;
   bool get searchingLocal => _searchingLocal;
+
+  void toggleLocalExpanded() {
+    _localExpanded = !_localExpanded;
+    _notify();
+  }
 
   // ── Remote progress & error ──────────────────────────────────────────────
 
@@ -366,177 +223,49 @@ class SearchTabController extends ChangeNotifier {
   SignalState _signal = const SignalState();
   SignalState get signal => _signal;
 
-  // ── Pagination & tree expansion ──────────────────────────────────────────
-
-  int _currentPage = 0;
-  int get currentPage => _currentPage;
-
-  int get totalPages {
-    final len = _activeTypeList().length;
-    return len == 0
-        ? 1
-        : (len + kSearchItemsPerPage - 1) ~/ kSearchItemsPerPage;
-  }
-
-  final Set<String> _expandedNodes = {};
-  final Set<String> _loadingNodes = {};
-  final Map<String, List<Map<String, Object?>>> _nodeCache = {};
-  final Set<String> _loadingMoreKeys = {};
-
-  bool isNodeExpanded(Map<String, Object?> item) =>
-      _expandedNodes.contains(_nodeId(item));
-
-  bool isNodeLoading(Map<String, Object?> item) =>
-      _loadingNodes.contains(_nodeId(item));
-
-  bool isLoadingMore(Map<String, Object?> sentinel) =>
-      _loadingMoreKeys.contains('${sentinel['id']}:${sentinel['offset']}');
-
-  static String _nodeId(Map<String, Object?> item) =>
-      '${item['media_type'] ?? 'track'}_${item['id'] ?? ''}';
-
-  List<Map<String, Object?>> _activeTypeList() => switch (_viewMode) {
-    SearchViewMode.tracks => tracks,
-    SearchViewMode.albums => albums,
-    SearchViewMode.artists => artists,
-  };
-
-  /// Flattened page rows for typed modes (`artists`, `albums`, `tracks`),
-  /// including any inline expanded children.
-  List<SearchTreeRow> currentPageRows() {
-    final list = _activeTypeList();
-    if (list.isEmpty) return const [];
-    final safePage = _currentPage.clamp(0, totalPages - 1);
-    final start = safePage * kSearchItemsPerPage;
-    final end = (start + kSearchItemsPerPage).clamp(start, list.length);
-    final out = <SearchTreeRow>[];
-
-    void appendWithChildren(Map<String, Object?> item, int depth) {
-      out.add(SearchTreeRow(item: item, depth: depth));
-      final mType = '${item['media_type'] ?? ''}';
-      if (mType != 'artist' && mType != 'album') return;
-      final nid = _nodeId(item);
-      if (!_expandedNodes.contains(nid)) return;
-      final children = _nodeCache[nid];
-      if (children == null) return;
-      for (final child in children) {
-        appendWithChildren(child, depth + 1);
-      }
-    }
-
-    for (var i = start; i < end; i++) {
-      appendWithChildren(list[i], 0);
-    }
-    return out;
-  }
-
   // ── Multi-select ─────────────────────────────────────────────────────────
 
-  bool _selectionMode = false;
-  bool get selectionMode => _selectionMode;
-
-  final Set<String> _selectedKeys = {};
-  final Map<String, Map<String, Object?>> _selectedRecords = {};
-
-  int get selectedCount => _selectedKeys.length;
-  List<Map<String, Object?>> get selectedRecords =>
-      List.unmodifiable(_selectedRecords.values);
-
-  String resultKey(Map<String, Object?> r) =>
-      '${r['source'] ?? _selectedSource}:${r['media_type'] ?? 'track'}:${r['id'] ?? ''}';
-
-  static bool isSelectable(Map<String, Object?> r) {
-    final t = '${r['media_type'] ?? ''}';
-    return t == 'track' || t == 'album';
-  }
-
-  bool isSelected(Map<String, Object?> r) =>
-      _selectedKeys.contains(resultKey(r));
+  bool get selectionMode => selection.active;
+  int get selectedCount => selection.count;
+  List<Map<String, Object?>> get selectedRecords => selection.records;
+  String resultKey(Map<String, Object?> r) => selection.keyOf(r);
+  static bool isSelectable(Map<String, Object?> r) =>
+      ResultSelection.isSelectable(r);
+  bool isSelected(Map<String, Object?> r) => selection.contains(r);
 
   void enterSelection([Map<String, Object?>? r]) {
     if (r != null && !isSelectable(r)) return;
-    if (!_selectionMode) {
-      _selectionMode = true;
-      haptics?.trigger('long_press');
-    }
-    if (r != null) {
-      _toggleSelectionInternal(r);
-    }
-    _notify();
+    if (selection.enable(r)) haptics?.trigger('long_press');
   }
 
-  void exitSelection() {
-    if (!_selectionMode && _selectedKeys.isEmpty) return;
-    _selectionMode = false;
-    _selectedKeys.clear();
-    _selectedRecords.clear();
-    _notify();
-  }
+  void exitSelection() => selection.exit();
 
   void toggleSelection(Map<String, Object?> r) {
-    if (!isSelectable(r)) return;
-    _toggleSelectionInternal(r);
-    haptics?.trigger('selection');
-    _notify();
-  }
-
-  void _toggleSelectionInternal(Map<String, Object?> r) {
-    final k = resultKey(r);
-    if (_selectedKeys.contains(k)) {
-      _selectedKeys.remove(k);
-      _selectedRecords.remove(k);
-    } else {
-      _selectedKeys.add(k);
-      _selectedRecords[k] = r;
-    }
+    if (selection.toggle(r)) haptics?.trigger('selection');
   }
 
   /// Select every selectable item on the current page.
   void selectAllOnPage() {
-    final visibleItems = [for (final row in currentPageRows()) row.item];
-    var added = 0;
-    for (final r in visibleItems) {
-      if (!isSelectable(r)) continue;
-      final k = resultKey(r);
-      if (_selectedKeys.add(k)) {
-        _selectedRecords[k] = r;
-        added++;
-      }
-    }
+    final added = selection.addAll([
+      for (final row in currentPageRows()) row.item,
+    ]);
     if (added > 0) haptics?.trigger('selection');
-    _notify();
   }
 
-  // ── Stream previews ──────────────────────────────────────────────────────
+  // ── Previews ─────────────────────────────────────────────────────────────
 
-  String? _activePreviewKey;
-  String _activePreviewState = 'idle'; // 'idle', 'loading', 'playing'
-  bool _previewCardVisible = false;
-  String _previewStatus = 'Loading Preview...';
-  String _previewDetail = kProgressConnecting;
-  int _previewGen = 0;
-  bool _previewCancelled = false;
-
-  bool get previewCardVisible => _previewCardVisible;
-  String get previewStatus => _previewStatus;
-  String get previewDetail => _previewDetail;
-
-  String previewStateFor(Map<String, Object?> r) {
-    if (_activePreviewKey == resultKey(r)) return _activePreviewState;
-    return 'idle';
-  }
+  bool get previewCardVisible => preview.cardVisible;
+  String get previewStatus => preview.status;
+  String get previewDetail => preview.detail;
+  String previewStateFor(Map<String, Object?> r) => preview.stateFor(r);
 
   /// True when the audio player is currently playing this search track row.
-  bool isRowPlaying(Map<String, Object?> r) {
-    final pl = player?.value;
-    if (pl == null || pl.stopped) return false;
-    final cur = pl.nowPlaying;
-    if (cur == null) return false;
-    final title = stripMarkup('${r['ui_title'] ?? r['name'] ?? 'Unknown'}');
-    final artist = stripMarkup('${r['ui_subtitle'] ?? r['artist'] ?? ''}');
-    return (cur.title == title || cur.title == '(Preview) $title') &&
-        cur.artist == artist;
-  }
+  bool isRowPlaying(Map<String, Object?> r) => preview.isPlaying(r);
+
+  Future<void> togglePreview(int index, Map<String, Object?> item) =>
+      preview.toggle(index, item);
+
+  void cancelPreview() => preview.cancel();
 
   // ── Actions ──────────────────────────────────────────────────────────────
 
@@ -546,75 +275,25 @@ class SearchTabController extends ChangeNotifier {
   }
 
   void _syncSourceToConfig() {
-    final configured = configuredSources;
-    if (configured.isNotEmpty && !configured.contains(_selectedSource)) {
-      _selectedSource = configured.first;
-      unawaited(prefs?.set('search_source', _selectedSource));
-    } else if (!switchSources.contains(_selectedSource)) {
-      // Soulseek was turned off and nothing else is set up: back to the
-      // default pill rather than a source that is no longer shown.
+    final wasSoulseek = isSoulseek;
+    if (sources.syncToConfig() && wasSoulseek && !isSoulseek) {
       _cancelSoulseekSearch();
-      _selectedSource = 'qobuz';
-      unawaited(prefs?.set('search_source', _selectedSource));
     }
   }
 
-  void _bindPlayer() {
-    _boundPlayer?.removeListener(_onPlayerChanged);
-    _boundPlayer = player?.value;
-    _boundPlayer?.addListener(_onPlayerChanged);
-  }
-
-  void _onPlayerChanged() {
-    if (_activePreviewState == 'playing') {
-      final pl = _boundPlayer;
-      if (pl == null || pl.stopped) {
-        _activePreviewState = 'idle';
-        _activePreviewKey = null;
-      }
-    }
-    _notify();
-  }
-
-  void setViewMode(SearchViewMode mode) {
-    if (_viewMode == mode) return;
-    _viewMode = mode;
-    _expandedNodes.clear();
-    _currentPage = 0;
-    _notify();
-  }
-
-  void setPage(int page) {
-    final clamped = page.clamp(0, totalPages - 1);
-    if (clamped == _currentPage) return;
-    _currentPage = clamped;
-    _expandedNodes.clear();
-    _notify();
-  }
-
-  void toggleLocalExpanded() {
-    _localExpanded = !_localExpanded;
-    _notify();
-  }
-
-  /// `search.py` `_set_source`: switches Qobuz <-> Deezer, preserving per-source
+  /// `search.py` `_set_source`: switches source, preserving per-source
   /// caches so switching back to the same query is instant.
   Future<void> setSource(String source) async {
     final src = source.toLowerCase();
-    if (!switchSources.contains(src)) return;
-    if (src == _selectedSource) return;
+    if (!switchSources.contains(src) || src == _selectedSource) return;
     _cancelSoulseekSearch();
-    _selectedSource = src;
-    unawaited(prefs?.set('search_source', src));
-    if (!viewModes.contains(_viewMode)) _viewMode = viewModes.first;
+    sources.select(src);
+    results.fitViewMode();
 
     exitSelection();
     _searchId++;
-    _expandedNodes.clear();
-    _loadingNodes.clear();
-    _nodeCache.clear();
-    _activePreviewKey = null;
-    _activePreviewState = 'idle';
+    results.resetTree();
+    preview.reset();
     _remoteError = null;
     _remotePending = false;
     _searchProgressVisible = false;
@@ -624,8 +303,8 @@ class SearchTabController extends ChangeNotifier {
       return;
     }
 
-    if (_cacheIsFresh(src, _activeQuery)) {
-      _currentPage = 0;
+    if (results.isFresh(src, _activeQuery)) {
+      results.resetPage();
       _notify();
       return;
     }
@@ -650,12 +329,7 @@ class SearchTabController extends ChangeNotifier {
     _remoteError = null;
     _searchProgressVisible = false;
     _signal = const SignalState();
-    _sourceCache.clear();
-    _cacheQuery.clear();
-    _expandedNodes.clear();
-    _loadingNodes.clear();
-    _nodeCache.clear();
-    _currentPage = 0;
+    results.clearAll();
     _notify();
   }
 
@@ -669,25 +343,19 @@ class SearchTabController extends ChangeNotifier {
     final id = ++_searchId;
     exitSelection();
     _activeQuery = query;
-    if (mode != null) _viewMode = mode;
-    if (!viewModes.contains(_viewMode)) _viewMode = viewModes.first;
+    results.fitViewMode(mode);
     // The text filter belongs to the last search's results.
-    for (final e in _refine.entries.toList()) {
-      if (e.value.text.isNotEmpty) _refine[e.key] = e.value.copyWith(text: '');
-    }
+    results.clearTextFilters();
     _localMatches = LocalMatches.empty;
     _localExpanded = searcher == null; // collapsed by default when remote runs
     _searchingLocal = true;
     _remoteError = null;
-    _expandedNodes.clear();
-    _loadingNodes.clear();
-    _nodeCache.clear();
-    _currentPage = 0;
-    _activePreviewKey = null;
-    _activePreviewState = 'idle';
+    results.resetTree();
+    results.resetPage();
+    preview.reset();
 
     unawaited(searchHistory?.add(query));
-    _cleanPreviewDir();
+    preview.cleanDir();
     _cancelSoulseekSearch();
 
     if (isSoulseek && soulseek != null) {
@@ -721,11 +389,7 @@ class SearchTabController extends ChangeNotifier {
         _remoteError = missingHint;
         _searchProgressVisible = false;
         _signal = const SignalState();
-        _sourceCache[_selectedSource] = {
-          'track': [],
-          'album': [],
-          'artist': [],
-        };
+        results.put(_selectedSource, emptyBuckets());
         onSnack?.call(missingHint);
       } else {
         _remotePending = true;
@@ -773,7 +437,7 @@ class SearchTabController extends ChangeNotifier {
 
     if (res.error != null) {
       _remoteError = res.error;
-      _sourceCache[_selectedSource] = {'track': [], 'album': [], 'artist': []};
+      results.put(_selectedSource, emptyBuckets());
       _signal = const SignalState();
       if (_localMatches.isNotEmpty) _localExpanded = true;
       _notify();
@@ -795,9 +459,8 @@ class SearchTabController extends ChangeNotifier {
       final mType = '${item['media_type'] ?? 'track'}';
       buckets[mType]?.add(item);
     }
-    _sourceCache[_selectedSource] = buckets;
-    _cacheQuery[_selectedSource] = query;
-    _currentPage = 0;
+    results.resetPage();
+    results.put(_selectedSource, buckets, query: query);
     _notify();
   }
 
@@ -876,28 +539,22 @@ class SearchTabController extends ChangeNotifier {
   Future<void> toggleNode(Map<String, Object?> item) async {
     final mType = '${item['media_type'] ?? ''}';
     if (mType != 'artist' && mType != 'album') return;
-    final nid = _nodeId(item);
-    if (_expandedNodes.contains(nid)) {
-      _expandedNodes.remove(nid);
-      // Collapse any expanded descendants too.
-      final children = _nodeCache[nid];
-      if (children != null) {
-        for (final c in children) {
-          _expandedNodes.remove(_nodeId(c));
-        }
-      }
+    final nid = ResultList.nodeId(item);
+    if (results.isExpanded(item)) {
+      // Collapses any expanded descendants too.
+      results.collapse(nid);
       _notify();
       return;
     }
 
-    _expandedNodes.add(nid);
-    if (_nodeCache.containsKey(nid)) {
+    results.expand(nid);
+    if (results.hasChildren(nid)) {
       _notify();
       return;
     }
     if (item['source'] == 'soulseek') {
       // A peer folder's files came with the search: nothing to fetch.
-      _nodeCache[nid] = soulseekFolderFiles(item);
+      results.setChildren(nid, soulseekFolderFiles(item));
       _notify();
       return;
     }
@@ -907,7 +564,7 @@ class SearchTabController extends ChangeNotifier {
       return;
     }
 
-    _loadingNodes.add(nid);
+    results.setLoading(nid, true);
     _notify();
     final source = '${item['source'] ?? _selectedSource}';
     final id = '${item['id'] ?? ''}';
@@ -920,13 +577,13 @@ class SearchTabController extends ChangeNotifier {
       ];
       await _annotateAll(children);
       if (_disposed) return;
-      _nodeCache[nid] = children;
+      results.setChildren(nid, children);
     } catch (e) {
       debugPrint('Node expansion failed for $nid: $e');
-      _expandedNodes.remove(nid);
+      results.collapse(nid);
       onSnack?.call('Could not load details: $e');
     } finally {
-      _loadingNodes.remove(nid);
+      results.setLoading(nid, false);
       _notify();
     }
   }
@@ -940,9 +597,7 @@ class SearchTabController extends ChangeNotifier {
     final limit = (sentinel['limit'] as num?)?.toInt() ?? 30;
     final source = '${sentinel['source'] ?? _selectedSource}';
     final loadKey = '$artistId:$offset';
-    if (_loadingMoreKeys.contains(loadKey)) return;
-
-    _loadingMoreKeys.add(loadKey);
+    if (!results.startLoadingMore(loadKey)) return;
     _notify();
     try {
       final rawMore = await remote.getArtistAlbums(
@@ -955,264 +610,14 @@ class SearchTabController extends ChangeNotifier {
       await _annotateAll(more);
       if (_disposed) return;
 
-      final nid = 'artist_$artistId';
-      final existing = _nodeCache[nid];
-      if (existing != null) {
-        final idx = existing.indexOf(sentinel);
-        if (idx >= 0) {
-          existing.replaceRange(idx, idx + 1, more);
-        }
-      }
+      results.replaceSentinel('artist_$artistId', sentinel, more);
     } catch (e) {
       debugPrint('Load more albums failed: $e');
       onSnack?.call('Could not load more albums: $e');
     } finally {
-      _loadingMoreKeys.remove(loadKey);
+      results.endLoadingMore(loadKey);
       _notify();
     }
-  }
-
-  // ── Stream preview playback ──────────────────────────────────────────────
-
-  Future<void> togglePreview(int index, Map<String, Object?> item) async {
-    if (item['source'] == 'soulseek') {
-      onSnack?.call("Soulseek has no previews. Download the file to play it.");
-      return;
-    }
-    final key = resultKey(item);
-    final pl = player?.value;
-    if (pl == null) {
-      onSnack?.call('The player is still starting.');
-      return;
-    }
-
-    if (_activePreviewKey == key && _activePreviewState == 'playing') {
-      pl.stop();
-      _activePreviewKey = null;
-      _activePreviewState = 'idle';
-      _previewCardVisible = false;
-      _notify();
-      return;
-    }
-
-    // Cancel any in-flight preview.
-    _previewCancelled = true;
-    final gen = ++_previewGen;
-    _previewCancelled = false;
-    _activePreviewKey = key;
-    _activePreviewState = 'loading';
-    final title = stripMarkup(
-      '${item['ui_title'] ?? item['name'] ?? ''}',
-    ).trim();
-    final artist = stripMarkup(
-      '${item['ui_subtitle'] ?? item['artist'] ?? ''}',
-    );
-    final source = '${item['source'] ?? _selectedSource}'.toLowerCase();
-    final trackId = '${item['id'] ?? ''}';
-    final streamable = source != 'deezer';
-
-    _previewCardVisible = true;
-    _previewStatus = 'Connecting...';
-    _previewDetail = streamable
-        ? "Resolving stream URL for '$title'..."
-        : "Fetching preview for '$title'...";
-    _notify();
-
-    try {
-      String? streamUrl;
-      if (streamable && trackId.isNotEmpty && searcher != null) {
-        try {
-          streamUrl = await searcher!.getTrackStreamUrl(
-            trackId,
-            quality: 1,
-            source: source,
-          );
-        } catch (e) {
-          debugPrint('Preview stream URL failed, falling back to download: $e');
-          if (_isPreviewStale(gen)) return;
-          _previewStatus = 'Streaming Unavailable';
-          _previewDetail = 'Falling back to preview download...';
-          _notify();
-        }
-      }
-
-      if (_isPreviewStale(gen)) return;
-
-      if (streamUrl != null && streamUrl.isNotEmpty) {
-        final ok = await _playPreviewSource(
-          pl,
-          path: streamUrl,
-          title: title,
-          artist: artist,
-          imageUrl: '${item['image_url'] ?? item['image'] ?? ''}',
-          gen: gen,
-        );
-        if (_isPreviewStale(gen)) return;
-        if (ok) {
-          _activePreviewState = 'playing';
-          _previewCardVisible = false;
-          _notify();
-          return;
-        }
-        _previewStatus = 'Stream Playback Failed';
-        _previewDetail = 'Falling back to preview download...';
-        _notify();
-      }
-
-      // Fallback (and Deezer Blowfish path): download preview at quality 1.
-      final url = '${item['url'] ?? ''}';
-      if (url.isEmpty) {
-        throw Exception('Missing track URL for preview.');
-      }
-      final base = dataDir ?? Directory.systemTemp.path;
-      final safe = title
-          .substring(0, title.length > 20 ? 20 : title.length)
-          .replaceAll(RegExp(r'[^A-Za-z0-9]'), '_');
-      final pdir =
-          '$base${Platform.pathSeparator}previews${Platform.pathSeparator}${index}_$safe';
-      await Directory(pdir).create(recursive: true);
-
-      var audioFile = await _findAudioFile(pdir);
-      if (audioFile == null) {
-        _previewStatus = 'Downloading...';
-        _previewDetail = "Fetching preview for '$title'...";
-        _notify();
-
-        void onProg(String status, int pct, String msg) {
-          if (_isPreviewStale(gen)) return;
-          _previewStatus = 'Downloading ($pct%)...';
-          _previewDetail = msg;
-          _notify();
-        }
-
-        if (previewDownloader != null) {
-          await previewDownloader!(
-            url: url,
-            downloadDir: pdir,
-            config: sourceConfig,
-            progressCallback: onProg,
-            isCancelled: () => _isPreviewStale(gen),
-          );
-        } else {
-          await downloadFromSource(
-            url: url,
-            downloadDir: pdir,
-            config: sourceConfig,
-            quality: 1,
-            progressCallback: onProg,
-            isCancelled: () => _isPreviewStale(gen),
-          );
-        }
-        if (_isPreviewStale(gen)) return;
-        audioFile = await _findAudioFile(pdir);
-      }
-
-      if (audioFile == null) {
-        throw Exception('Preview audio file was not created.');
-      }
-
-      final entry = QueueEntry({
-        'path': audioFile,
-        'track_title': '(Preview) $title',
-        'artist_name': artist,
-        'album_title': 'Streamrip Search',
-        'image_url': '${item['image_url'] ?? item['image'] ?? ''}',
-      });
-      pl.setQueueEntries([entry], startIndex: 0);
-      _activePreviewState = 'playing';
-      _previewCardVisible = false;
-      _notify();
-    } catch (e) {
-      if (_isPreviewStale(gen)) return;
-      debugPrint('Preview failed: $e');
-      _activePreviewKey = null;
-      _activePreviewState = 'idle';
-      _previewCardVisible = false;
-      onSnack?.call('Preview failed: $e');
-      _notify();
-    }
-  }
-
-  /// Play a remote stream URL and monitor up to [previewStreamTimeout] for
-  /// playback readiness or failure.
-  Future<bool> _playPreviewSource(
-    PlayerController pl, {
-    required String path,
-    required String title,
-    required String artist,
-    required String imageUrl,
-    required int gen,
-  }) async {
-    var failed = false;
-    final sub = pl.backend.failures.listen((_) => failed = true);
-    try {
-      final entry = QueueEntry({
-        'path': path,
-        'track_title': '(Preview) $title',
-        'artist_name': artist,
-        'album_title': 'Streamrip Search',
-        'image_url': imageUrl,
-      });
-      pl.setQueueEntries([entry], startIndex: 0);
-
-      final deadline = DateTime.now().add(previewStreamTimeout);
-      while (DateTime.now().isBefore(deadline)) {
-        if (_isPreviewStale(gen)) return false;
-        if (failed) return false;
-        if (pl.playing &&
-            (pl.duration > Duration.zero ||
-                pl.position.value > Duration.zero ||
-                pl.processing == Processing.ready)) {
-          return true;
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
-      return !failed && pl.playing;
-    } finally {
-      await sub.cancel();
-    }
-  }
-
-  void cancelPreview() {
-    _previewCancelled = true;
-    _previewGen++;
-    player?.value?.stop();
-    _activePreviewKey = null;
-    _activePreviewState = 'idle';
-    _previewCardVisible = false;
-    _notify();
-  }
-
-  bool _isPreviewStale(int gen) =>
-      _disposed || _previewCancelled || gen != _previewGen;
-
-  Future<String?> _findAudioFile(String dirPath) async {
-    final dir = Directory(dirPath);
-    if (!await dir.exists()) return null;
-    const exts = ['.mp3', '.m4a', '.flac', '.wav'];
-    await for (final entity in dir.list(recursive: true)) {
-      if (entity is File) {
-        final low = entity.path.toLowerCase();
-        if (exts.any(low.endsWith)) return entity.path;
-      }
-    }
-    return null;
-  }
-
-  void _cleanPreviewDir() {
-    final base = dataDir;
-    if (base == null || base.isEmpty) return;
-    unawaited(
-      _deletePreviewDir(Directory('$base${Platform.pathSeparator}previews')),
-    );
-  }
-
-  Future<void> _deletePreviewDir(Directory dir) async {
-    try {
-      if (await dir.exists()) {
-        await dir.delete(recursive: true);
-      }
-    } catch (_) {}
   }
 
   // ── Soulseek ─────────────────────────────────────────────────────────────
@@ -1258,7 +663,7 @@ class SearchTabController extends ChangeNotifier {
       _searchProgressVisible = false;
       _signal = const SignalState();
       _remoteError = e is SoulseekBlockedException ? e.message : 'Soulseek: $e';
-      _sourceCache['soulseek'] = {'track': [], 'album': [], 'artist': []};
+      results.put('soulseek', emptyBuckets());
       _notify();
       return;
     }
@@ -1267,9 +672,8 @@ class SearchTabController extends ChangeNotifier {
       return;
     }
 
-    final results = _soulseekResults = SoulseekResultSet();
-    _sourceCache['soulseek'] = {'track': [], 'album': [], 'artist': []};
-    _cacheQuery.remove('soulseek');
+    final answers = _soulseekResults = SoulseekResultSet();
+    results.put('soulseek', emptyBuckets());
     _searchProgressStatus = 'Searching Soulseek\u2026';
     _searchProgressDetail = 'Waiting for peers to answer';
     _signal = const SignalState(visible: true, level: 3);
@@ -1278,15 +682,15 @@ class SearchTabController extends ChangeNotifier {
     void publish() {
       _soulseekPublish = null;
       if (_disposed || _searchId != id) return;
-      _sourceCache['soulseek'] = {
-        'track': results.tracks,
-        'album': results.albums,
+      results.put('soulseek', {
+        'track': answers.tracks,
+        'album': answers.albums,
         'artist': [],
-      };
-      if (results.fileCount > 0) _remotePending = false;
+      });
+      if (answers.fileCount > 0) _remotePending = false;
       _searchProgressDetail =
-          '${results.fileCount} files from ${results.responseCount} '
-          'peer${results.responseCount == 1 ? '' : 's'}';
+          '${answers.fileCount} files from ${answers.responseCount} '
+          'peer${answers.responseCount == 1 ? '' : 's'}';
       _notify();
     }
 
@@ -1294,9 +698,9 @@ class SearchTabController extends ChangeNotifier {
     _soulseekSub = stream.listen(
       (r) {
         if (_disposed || _searchId != id) return;
-        results.add(r);
+        answers.add(r);
         _soulseekPublish ??= Timer(const Duration(milliseconds: 350), publish);
-        if (results.full) {
+        if (answers.full) {
           unawaited(_soulseekSub?.cancel());
           if (!done.isCompleted) done.complete();
         }
@@ -1321,10 +725,10 @@ class SearchTabController extends ChangeNotifier {
     publish();
     _remotePending = false;
     _searchProgressVisible = false;
-    _signal = results.fileCount > 0
+    _signal = answers.fileCount > 0
         ? const SignalState(visible: true, level: 4, connected: true)
         : const SignalState();
-    _cacheQuery['soulseek'] = query;
+    results.markComplete('soulseek', query);
     _notify();
   }
 
@@ -1374,11 +778,12 @@ class SearchTabController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _previewCancelled = true;
     _cancelSoulseekSearch();
     config?.removeListener(_onConfigChanged);
-    player?.removeListener(_bindPlayer);
-    _boundPlayer?.removeListener(_onPlayerChanged);
+    for (final piece in [sources, results, selection, preview]) {
+      piece.removeListener(_notify);
+    }
+    preview.dispose();
     super.dispose();
   }
 }

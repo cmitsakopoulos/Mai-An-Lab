@@ -1,0 +1,326 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../player/queue_store.dart';
+import '../soulseek/soulseek_results.dart';
+import 'local_search.dart';
+import 'search_refine.dart';
+import 'search_sources.dart';
+
+const kSearchItemsPerPage = 35;
+
+/// Flattened visible tree row (used by typed Artists/Albums/Tracks pages).
+class SearchTreeRow {
+  const SearchTreeRow({required this.item, required this.depth});
+
+  final Map<String, Object?> item;
+  final int depth;
+}
+
+typedef ResultBuckets = Map<String, List<Map<String, Object?>>>;
+
+ResultBuckets emptyBuckets() => {'track': [], 'album': [], 'artist': []};
+
+/// The results Search shows (5.2 R2): each source's answers for its last
+/// query, the sort and filters on them (kept per source in prefs), the
+/// view (Tracks / Albums / Artists), what's opened inline, and the visible
+/// rows.
+class ResultList extends ChangeNotifier {
+  ResultList({required this.source, this.prefs, this.soulseekResults}) {
+    for (final src in kSearchSources) {
+      final r = SearchRefine.fromJson(
+        prefs?['search_refine_$src'],
+        source: src,
+      );
+      if (!r.isDefault) _refine[src] = r;
+    }
+  }
+
+  /// The current source.
+  final String Function() source;
+  final Prefs? prefs;
+
+  /// The running Soulseek search's answers (folder files for the filters).
+  final SoulseekResultSet? Function()? soulseekResults;
+
+  bool get _isSoulseek => source() == 'soulseek';
+
+  // ── Per-source answers ─────────────────────────────────────────────────
+
+  final Map<String, ResultBuckets> _cache = {};
+  final Map<String, String> _cacheQuery = {};
+
+  /// The current source's answers before the sort and filters.
+  ResultBuckets get raw => _cache.putIfAbsent(source(), emptyBuckets);
+
+  /// Replaces [src]'s answers; [query] marks them as complete for it (a
+  /// later switch back reuses them).
+  void put(String src, ResultBuckets buckets, {String? query}) {
+    _cache[src] = buckets;
+    if (query != null) {
+      _cacheQuery[src] = query;
+    } else {
+      _cacheQuery.remove(src);
+    }
+    notifyListeners();
+  }
+
+  /// Marks [src]'s answers complete for [query].
+  void markComplete(String src, String query) => _cacheQuery[src] = query;
+
+  bool isFresh(String src, String query) {
+    if (_cacheQuery[src] != query) return false;
+    final b = _cache[src];
+    return b != null && b.values.any((l) => l.isNotEmpty);
+  }
+
+  void clearAll() {
+    _cache.clear();
+    _cacheQuery.clear();
+    _expanded.clear();
+    _loadingNodes.clear();
+    _nodeCache.clear();
+    _page = 0;
+    notifyListeners();
+  }
+
+  // ── Sort & filters ─────────────────────────────────────────────────────
+
+  final Map<String, SearchRefine> _refine = {};
+  final Map<
+    String,
+    (
+      List<Map<String, Object?>>,
+      SearchRefine,
+      Object?,
+      List<Map<String, Object?>>,
+    )
+  >
+  _refinedMemo = {};
+
+  SearchRefine get refine => _refine[source()] ?? SearchRefine.none;
+
+  SearchRefine refineFor(String src) => _refine[src] ?? SearchRefine.none;
+
+  void setRefine(SearchRefine next) {
+    final prev = refine;
+    if (identical(prev, next)) return;
+    final src = source();
+    _refine[src] = next;
+    _page = 0;
+    _expanded.clear();
+    // Folder children were thinned by the old file filters.
+    if (_isSoulseek) _nodeCache.clear();
+    final keep = next.toJson();
+    if (keep.toString() != prev.toJson().toString()) {
+      unawaited(prefs?.set('search_refine_$src', keep));
+    }
+    notifyListeners();
+  }
+
+  /// The text filter belongs to the last search's results: a new search
+  /// drops it on every source (sort and other filters stay).
+  void clearTextFilters() {
+    for (final e in _refine.entries.toList()) {
+      if (e.value.text.isNotEmpty) _refine[e.key] = e.value.copyWith(text: '');
+    }
+  }
+
+  List<Map<String, Object?>> get tracks => _refined('track');
+  List<Map<String, Object?>> get albums => _refined('album');
+  List<Map<String, Object?>> get artists => _refined('artist');
+
+  bool get hasAnswers => raw.values.any((l) => l.isNotEmpty);
+
+  bool get filteredToNothing =>
+      hasAnswers && tracks.isEmpty && albums.isEmpty && artists.isEmpty;
+
+  List<Map<String, Object?>> _refined(String type) {
+    final list = raw[type]!;
+    final r = refine;
+    if (r.isDefault || list.isEmpty) return list;
+    // A Soulseek folder's files change as answers arrive: the result set is
+    // part of the key, and each publish makes new lists anyway.
+    final results = soulseekResults?.call();
+    final memo = _refinedMemo[type];
+    if (memo != null &&
+        identical(memo.$1, list) &&
+        identical(memo.$2, r) &&
+        identical(memo.$3, results)) {
+      return memo.$4;
+    }
+    final out = r.apply(list, folderFiles: results?.filesIn);
+    _refinedMemo[type] = (list, r, results, out);
+    return out;
+  }
+
+  /// A Soulseek folder's files that pass the file filters (what opening or
+  /// downloading the folder gives).
+  List<Map<String, Object?>> soulseekFolderFiles(Map<String, Object?> folder) {
+    final files = soulseekResults?.call()?.filesOf(folder) ?? const [];
+    final r = refineFor('soulseek');
+    if (!r.hasFileFilters) return files;
+    return [
+      for (final f in files)
+        if (r.fileMatches(f)) f,
+    ];
+  }
+
+  // ── View ───────────────────────────────────────────────────────────────
+
+  SearchViewMode _viewMode = SearchViewMode.tracks;
+  SearchViewMode get viewMode => _viewMode;
+
+  /// The tabs over the results. Soulseek has no artist objects and is
+  /// browsed by folder, so Folders comes first there.
+  List<SearchViewMode> get viewModes => _isSoulseek
+      ? const [SearchViewMode.albums, SearchViewMode.tracks]
+      : const [
+          SearchViewMode.tracks,
+          SearchViewMode.albums,
+          SearchViewMode.artists,
+        ];
+
+  String viewModeLabel(SearchViewMode mode) =>
+      _isSoulseek && mode == SearchViewMode.albums ? 'Folders' : mode.label;
+
+  void setViewMode(SearchViewMode mode) {
+    if (_viewMode == mode) return;
+    _viewMode = mode;
+    _expanded.clear();
+    _page = 0;
+    notifyListeners();
+  }
+
+  /// Puts the view on one this source offers (after a source switch), or
+  /// on [mode] when given.
+  void fitViewMode([SearchViewMode? mode]) {
+    if (mode != null) _viewMode = mode;
+    if (!viewModes.contains(_viewMode)) _viewMode = viewModes.first;
+  }
+
+  List<Map<String, Object?>> get activeList => switch (_viewMode) {
+    SearchViewMode.tracks => tracks,
+    SearchViewMode.albums => albums,
+    SearchViewMode.artists => artists,
+  };
+
+  /// Shown / found for the current view, e.g. "120 of 3,400".
+  ({int shown, int total}) get counts {
+    int n(String t) => raw[t]!.length;
+    return switch (_viewMode) {
+      SearchViewMode.tracks => (shown: tracks.length, total: n('track')),
+      SearchViewMode.albums => (shown: albums.length, total: n('album')),
+      SearchViewMode.artists => (shown: artists.length, total: n('artist')),
+    };
+  }
+
+  // ── Pages (until P1) ───────────────────────────────────────────────────
+
+  int _page = 0;
+  int get page => _page;
+
+  int get totalPages {
+    final len = activeList.length;
+    return len == 0
+        ? 1
+        : (len + kSearchItemsPerPage - 1) ~/ kSearchItemsPerPage;
+  }
+
+  void setPage(int page) {
+    final clamped = page.clamp(0, totalPages - 1);
+    if (clamped == _page) return;
+    _page = clamped;
+    _expanded.clear();
+    notifyListeners();
+  }
+
+  void resetPage() => _page = 0;
+
+  // ── Opened inline ──────────────────────────────────────────────────────
+
+  final Set<String> _expanded = {};
+  final Set<String> _loadingNodes = {};
+  final Map<String, List<Map<String, Object?>>> _nodeCache = {};
+  final Set<String> _loadingMore = {};
+
+  static String nodeId(Map<String, Object?> item) =>
+      '${item['media_type'] ?? 'track'}_${item['id'] ?? ''}';
+
+  bool isExpanded(Map<String, Object?> item) =>
+      _expanded.contains(nodeId(item));
+  bool isLoading(Map<String, Object?> item) =>
+      _loadingNodes.contains(nodeId(item));
+  bool isLoadingMore(String key) => _loadingMore.contains(key);
+
+  bool hasChildren(String nid) => _nodeCache.containsKey(nid);
+  List<Map<String, Object?>>? childrenOf(String nid) => _nodeCache[nid];
+
+  /// Forgets what's open and what was fetched (a new search or source).
+  void resetTree() {
+    _expanded.clear();
+    _loadingNodes.clear();
+    _nodeCache.clear();
+  }
+
+  void expand(String nid) => _expanded.add(nid);
+
+  /// Closes [nid] and anything open under it.
+  void collapse(String nid) {
+    _expanded.remove(nid);
+    for (final c in _nodeCache[nid] ?? const <Map<String, Object?>>[]) {
+      _expanded.remove(nodeId(c));
+    }
+  }
+
+  void setLoading(String nid, bool loading) =>
+      loading ? _loadingNodes.add(nid) : _loadingNodes.remove(nid);
+
+  void setChildren(String nid, List<Map<String, Object?>> children) =>
+      _nodeCache[nid] = children;
+
+  /// Returns false when [key] is already loading.
+  bool startLoadingMore(String key) => _loadingMore.add(key);
+  void endLoadingMore(String key) => _loadingMore.remove(key);
+
+  /// Replaces the "Load more" row [sentinel] under [nid] with [more].
+  void replaceSentinel(
+    String nid,
+    Map<String, Object?> sentinel,
+    List<Map<String, Object?>> more,
+  ) {
+    final existing = _nodeCache[nid];
+    if (existing == null) return;
+    final idx = existing.indexOf(sentinel);
+    if (idx >= 0) existing.replaceRange(idx, idx + 1, more);
+  }
+
+  /// The current page's rows, with anything opened inline under its row.
+  List<SearchTreeRow> pageRows() {
+    final list = activeList;
+    if (list.isEmpty) return const [];
+    final safePage = _page.clamp(0, totalPages - 1);
+    final start = safePage * kSearchItemsPerPage;
+    final end = (start + kSearchItemsPerPage).clamp(start, list.length);
+    final out = <SearchTreeRow>[];
+
+    void appendWithChildren(Map<String, Object?> item, int depth) {
+      out.add(SearchTreeRow(item: item, depth: depth));
+      final mType = '${item['media_type'] ?? ''}';
+      if (mType != 'artist' && mType != 'album') return;
+      final nid = nodeId(item);
+      if (!_expanded.contains(nid)) return;
+      final children = _nodeCache[nid];
+      if (children == null) return;
+      for (final child in children) {
+        appendWithChildren(child, depth + 1);
+      }
+    }
+
+    for (var i = start; i < end; i++) {
+      appendWithChildren(list[i], 0);
+    }
+    return out;
+  }
+}
