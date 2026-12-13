@@ -1,15 +1,16 @@
 # Web demo
 
-The phone app's real Flutter UI, built for the browser over a made-up backend.
-It is the "Real app" demo on the Mai An project page.
+The phone app's Flutter code, adapted to run in a web page over a made-up
+backend. It is the "Web demo" on the Mai An project page. It is not the app
+itself: what the browser can't do is stood in, as listed below.
 
 Nothing in it talks to a network. The library, the search results and the
 artwork are invented, the database is SQLite in WebAssembly, and the files live
 in memory.
 
-## What is real and what is stood in
+## What is kept and what is stood in
 
-| Real (the app's own code) | Stood in for the web |
+| Kept (the app's own code) | Stood in for the web |
 | --- | --- |
 | Every screen, the theme, the glass | `dart:io`, `dart:isolate`, `dart:ffi` and `sqlite3`, rewritten to `shims/` |
 | Library, browse, search screens and controllers | Files: an in-memory disk (`MemDisk`) |
@@ -19,7 +20,8 @@ in memory.
 
 Search previews play a short piece of music generated from the result's id.
 Covers are drawn (`demo_art.dart`). "Add your music" opens the visitor's own
-files, which stay in the tab.
+files, which stay in the tab. A file with no title or artist tag is listed
+under its file name, where the app would skip it.
 
 The demo's look: Cyan accent, Harmonised colours, glass opacity 0.2
 (`overlay/lib/main_demo.dart`).
@@ -33,6 +35,7 @@ FLUTTER=/path/to/flutter/bin ./rebuild.sh --release # after changing overlay/ on
 ```
 
 `build.sh` copies `mai_an_flutter` and `mai_an_core` into `work/`, points their
-platform imports at `shims/`, lays `overlay/` on top and runs
+platform imports at `shims/`, lays `overlay/` on top, applies `web_patches.py` (64-bit reads that dart2js
+can't do, and the untagged-file change) and runs
 `flutter build web -t lib/main_demo.dart`. `package.sh` hosts the fallback fonts
 itself so the page makes no outside requests. The result is about 20 MB.

@@ -12,6 +12,7 @@ rsync -a --exclude build --exclude .dart_tool --exclude android --exclude ios --
   "$SRC/mai_an_flutter" "$SRC/mai_an_core" "$OUT/"
 cp -R "$HERE/shims" "$OUT/maian_web_shims"
 rsync -a "$HERE/overlay/" "$OUT/mai_an_flutter/"
+python3 "$HERE/web_patches.py" "$OUT"
 # Point the platform imports at the web stand-ins.
 find "$OUT/mai_an_flutter/lib" "$OUT/mai_an_core/lib" -name '*.dart' -print0 | xargs -0 perl -pi -e '
   s#import \x27dart:io\x27#import \x27package:maian_web_shims/io.dart\x27#;
