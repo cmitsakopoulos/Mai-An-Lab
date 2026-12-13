@@ -34,6 +34,5 @@ __pycache__/
 # Pre-Dart data kept on this Mac (state backups, offload cache, Flet's
 # library DB). Not tracked; the Flet app itself lives on the `flet` branch.
 /StreamripApp/
-/tools/*
-!/tools/web_demo/
+/tools/
 /flet_audio_service/

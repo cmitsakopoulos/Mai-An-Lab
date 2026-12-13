@@ -1,7 +1,0 @@
-name: maian_web_shims
-publish_to: none
-environment:
-  sdk: ^3.11.1
-dependencies:
-  sqlite3: ^3.5.2
-  web: ^1.1.0
