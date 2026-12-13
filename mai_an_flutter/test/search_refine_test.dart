@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/search/search_controller.dart';
 import 'package:mai_an_lab/search/search_refine.dart';
+import 'package:mai_an_lab/search/search_result_adapter.dart';
 import 'package:mai_an_lab/search/search_toolbar.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
@@ -71,7 +72,9 @@ void main() {
       Map<String, Object?> f(String name, {int? br}) => {
         'source': 'soulseek',
         'media_type': 'track',
-        'slsk_file': SoulseekFile(filename: name, size: 1, bitRate: br),
+        'quality': qualityOfFile(
+          SoulseekFile(filename: name, size: 1, bitRate: br),
+        ).toJson(),
       };
       const r = SearchRefine(minBitrate: 256);
       expect(r.fileMatches(f('a.flac')), isTrue);

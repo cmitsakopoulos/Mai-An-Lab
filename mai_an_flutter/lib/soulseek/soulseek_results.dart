@@ -1,4 +1,5 @@
 import '../search/search_refine.dart';
+import '../search/search_result_adapter.dart';
 import 'soulseek_models.dart';
 
 /// Turns peer responses into the result maps the Search screen already
@@ -59,7 +60,7 @@ class SoulseekResultSet {
       folder['num_tracks'] = files.length;
       folder['size'] = ((folder['size'] as int?) ?? 0) + f.size;
       // The folder's best file, for the Quality sort.
-      final q = SearchRefine.qualityKey(f);
+      final q = SearchRefine.qualityKey(qualityOfFile(f));
       final best = folder['best_quality'];
       if (best is! List<Object> || _lexLess(q, best)) {
         folder['best_quality'] = q;
@@ -121,6 +122,9 @@ class SoulseekResultSet {
       'free_slot': r.hasFreeUploadSlot,
       'queue_length': r.queueLength,
       'upload_speed': r.uploadSpeed,
+      // What the shared sort and filters read (mai_an_core); JSON-safe, so
+      // the same row can go to the Companion or into a job.
+      'quality': qualityOfFile(f).toJson(),
       'slsk_file': f,
     };
   }
