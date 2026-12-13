@@ -48,6 +48,22 @@ try
     Require(!File.Exists(entry.Partial) && (string?)Open().List().Single()!["failure"] == "Peer refused", "Durable refusal");
     entry.Discard();
     Require(Open().List().Count == 0, "Cancel clears recovery");
+    // A folder is accepted before its network jobs start. A process may stop
+    // after writing the manifest but before creating any individual receipts.
+    var second = Open().Open("peer", @"Music\Café\02.flac", false, data.Length, true);
+    var third = Open().Open("peer", @"Music\Café\03.flac", false, data.Length, true);
+    entry.Prepare();
+    File.WriteAllBytes(entry.Partial, data[..checkpoint]);
+    second.Prepare();
+    second.Fail("Peer refused");
+    Open().Stage([entry, second, third]);
+    var folder = Open().List();
+    Require(folder.Count == 3, "All consented tracks survived staging and cold recovery");
+    Require(folder.Any(r => (long?)r!["bytes"] == checkpoint), "Staging kept the existing partial");
+    Require(folder.Any(r => (string?)r!["failure"] == "Peer refused"), "Staging kept terminal refusal");
+    third.Discard();
+    Require(Open().List().Count == 2, "Cancel after recovery stayed cancelled");
+    Console.WriteLine("PASS atomic folder staging, partial, refusal, and cancellation");
     Console.WriteLine("PASS checkpoint, wrong offset, resumed integrity, collision, crash after publish, refusal and cancel");
 }
 finally { temp.Delete(true); }

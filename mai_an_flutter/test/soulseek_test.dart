@@ -72,10 +72,12 @@ class ManualEngine implements SoulseekEngine {
 
   /// What a search answers (null: one peer with `01 - One.flac`).
   List<SoulseekResponse>? responses;
+  StreamController<SoulseekResponse>? liveSearch;
 
   @override
   Stream<SoulseekResponse> search(String query) {
     queries.add(query);
+    if (liveSearch case final live?) return live.stream;
     return Stream.fromIterable(
       responses ??
           [
@@ -307,6 +309,57 @@ void main() {
     );
 
     test(
+      'confirmed folder is staged together and resume acts only on paused jobs',
+      () async {
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+        await phone.goOnline(explicitStart: true);
+        final files = [for (var i = 0; i < 7; i++) file('track-$i.flac')];
+        final selection = files.map((f) => (peer: 'fixture', file: f));
+        expect(await phone.queueDirectSelection(selection), 7);
+        final staged =
+            direct.engineCalls
+                    .singleWhere((c) => c.$1 == 'stageDirectDownloads')
+                    .$2['files']
+                as List;
+        expect(staged.map((m) => m['filename']), files.map((f) => f.filename));
+        final first = Map.of(direct.downloads);
+        first[files[0].filename]!.add(
+          const TransferUpdate(
+            TransferState.completed,
+            bytes: 1000,
+            localPath: '/fixture/0',
+          ),
+        );
+        first[files[1].filename]!.add(
+          const TransferUpdate(
+            TransferState.failed,
+            message: 'File not shared',
+          ),
+        );
+        final cancelled = phone.transfers.singleWhere(
+          (t) => t.file == files[2],
+        );
+        phone.cancel(cancelled);
+        for (final f in files.skip(3)) {
+          first[f.filename]!.add(
+            const TransferUpdate(TransferState.paused, bytes: 123),
+          );
+        }
+        await pump();
+        expect(await phone.queueDirectSelection(selection), 0);
+        expect(phone.pausedCount, 4);
+        phone.resumeDirectQueue();
+        expect(phone.pausedCount, 0);
+        for (final f in files.take(3)) {
+          expect(direct.downloads[f.filename], same(first[f.filename]));
+        }
+        for (final f in files.skip(3)) {
+          expect(direct.downloads[f.filename], isNot(same(first[f.filename])));
+        }
+      },
+    );
+
+    test(
       'a direct peer interruption waits for Resume and cancellation stops the retry',
       () async {
         await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
@@ -409,6 +462,81 @@ void main() {
         expect(ctrl.iphoneMatches, isEmpty);
         await ctrl.search('private');
         expect(direct.queries, ['direct term']);
+      },
+    );
+
+    testWidgets(
+      'regular folder queues exactly the files shown at confirmation',
+      (tester) async {
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+        await phone.goOnline(explicitStart: true);
+        final library = LibraryController(
+          () async => throw UnimplementedError(),
+        );
+        final landing = LandingController(library);
+        final ctrl = SearchTabController(
+          repository: () => null,
+          soulseek: phone,
+        );
+        addTearDown(library.dispose);
+        addTearDown(landing.dispose);
+        addTearDown(ctrl.dispose);
+        direct.liveSearch = StreamController<SoulseekResponse>();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: Tokens.theme(),
+            home: Scaffold(
+              body: SearchScreen(
+                landing: landing,
+                controller: ctrl,
+                onPlayTrack: (_) {},
+                onOpenInLibrary: (_, _) {},
+              ),
+            ),
+          ),
+        );
+        await ctrl.setSource('soulseek');
+        ctrl.setViewMode(SearchViewMode.albums);
+        unawaited(ctrl.search('folder'));
+        Future<void> offer(List<String> names) async {
+          direct.liveSearch!.add(
+            SoulseekResponse(
+              username: 'peer',
+              files: names.map(file).toList(),
+              hasFreeUploadSlot: true,
+              uploadSpeed: 1,
+              queueLength: 0,
+            ),
+          );
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+        }
+
+        await tester.pump();
+        await offer(['01.flac', '02.flac']);
+        final folder = find.byWidgetPredicate(
+          (w) => w is SearchResultRow && w.item['media_type'] == 'album',
+        );
+        final download = find.descendant(
+          of: folder,
+          matching: find.byType(IconButton),
+        );
+        await tester.ensureVisible(download);
+        await tester.tap(download);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.textContaining('2 files from peer'), findsOneWidget);
+        await offer(['03.flac']);
+        expect(ctrl.iphoneMatches.length, 3);
+        await tester.tap(find.widgetWithText(FilledButton, 'Download'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        ctrl.clearSearch();
+        unawaited(direct.liveSearch!.close());
+        await tester.pumpWidget(const SizedBox.shrink());
+        expect(phone.transfers.map((t) => t.file.basename).toSet(), {
+          '01.flac',
+          '02.flac',
+        });
       },
     );
 

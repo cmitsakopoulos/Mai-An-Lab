@@ -47,8 +47,41 @@ sealed class DownloadJournal(string directory, string music, string downloads)
         return new Entry(directory, key, root, Path.Combine("Soulseek", safe.Dir ?? "", safe.Name), data);
     }
 
+    // Commit the entire consented selection before opening the first socket.
+    // A crash during materialization replays only missing per-file receipts.
+    string Pending => Path.Combine(directory, "selection.pending");
+
+    public void Stage(IEnumerable<Entry> entries)
+    {
+        var files = new JsonArray(entries.Select(entry => entry.Identity).ToArray());
+        RecoverSelection();
+        System.IO.Directory.CreateDirectory(directory);
+        var temp = Pending + ".new";
+        CheckPath(directory, temp);
+        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            stream.Write(Encoding.UTF8.GetBytes(files.ToJsonString()));
+            stream.Flush(true);
+        }
+        Disk.Move(temp, Pending, true);
+    }
+
+    public void RecoverSelection()
+    {
+        CheckPath(directory, Pending);
+        if (!Disk.Exists(Pending)) return;
+        var files = JsonNode.Parse(Disk.ReadAllText(Pending))!.AsArray();
+        foreach (var file in files)
+        {
+            var entry = EntryFor(file!.AsObject());
+            if (!Disk.Exists(entry.Metadata)) entry.Prepare();
+        }
+        Disk.Delete(Pending);
+    }
+
     public JsonArray List()
     {
+        RecoverSelection();
         var rows = new JsonArray();
         if (!System.IO.Directory.Exists(directory)) return rows;
         foreach (var path in System.IO.Directory.EnumerateFiles(directory, "*.json"))
@@ -64,6 +97,7 @@ sealed class DownloadJournal(string directory, string music, string downloads)
 
     public sealed class Entry(string directory, string key, string root, string relative, JsonObject data)
     {
+        public JsonNode Identity => data.DeepClone();
         public string Metadata => Path.Combine(directory, key + ".json");
         public string Partial => Path.Combine(directory, key + ".part");
         public long Size => (long)data["size"]!;

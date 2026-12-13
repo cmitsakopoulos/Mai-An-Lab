@@ -361,6 +361,7 @@ class SoulseekSession extends ChangeNotifier {
   final _searchOuts = <StreamController<SoulseekResponse>>{};
 
   final _transfers = <String, SoulseekTransfer>{};
+  final _staging = <(SoulseekEngine, String)>{};
   final _transferSubs = <String, StreamSubscription<TransferUpdate>>{};
 
   /// Other users' downloads from us, this session only (they ask again
@@ -1075,6 +1076,7 @@ class SoulseekSession extends ChangeNotifier {
   Future<bool> download(String username, SoulseekFile file) async {
     final id = '$username|${file.filename}';
     bool alreadyQueued() {
+      if (_staging.contains((_engine, id))) return true;
       final state = _transfers[id]?.state;
       return state != null &&
           state != TransferState.failed &&
@@ -1118,6 +1120,57 @@ class SoulseekSession extends ChangeNotifier {
     _transfers[id] = t;
     _start(t);
     return true;
+  }
+
+  /// Persist every file the user confirmed before starting any of the sockets.
+  /// Already visible jobs, including a peer refusal or cancellation, keep their
+  /// state. Paused jobs have a separate explicit Resume action.
+  Future<int> queueDirectSelection(
+    Iterable<({String peer, SoulseekFile file})> files,
+  ) async {
+    final route = connectedRoute;
+    final engine = _engine;
+    if (route == null ||
+        engine == null ||
+        _iphoneMode != IPhoneSoulseekMode.direct) {
+      return 0;
+    }
+    final selected = <String, SoulseekTransfer>{};
+    for (final item in files) {
+      final t = SoulseekTransfer(username: item.peer, file: item.file);
+      if (!_transfers.containsKey(t.id) && _staging.add((engine, t.id)))
+        selected[t.id] = t;
+    }
+    if (selected.isEmpty) return 0;
+    try {
+      await engine.call('stageDirectDownloads', {
+        'files': selected.values.map(_directFile).toList(),
+      });
+    } finally {
+      for (final id in selected.keys) {
+        _staging.remove((engine, id));
+      }
+    }
+    // A change of account or route leaves the durable selection with its owner.
+    if (!identical(engine, _engine)) return selected.length;
+    for (final t in selected.values) {
+      if (_transfers.containsKey(t.id)) continue;
+      _transfers[t.id] = t;
+      if (connectedRoute == route) {
+        _start(t);
+      } else {
+        t.state = TransferState.paused;
+        t.message = 'Queued on this iPhone. Resume when you return.';
+      }
+    }
+    _afterTransferChange();
+    return selected.length;
+  }
+
+  void resumeDirectQueue() {
+    if (_iphoneMode == IPhoneSoulseekMode.direct && connectedRoute != null) {
+      _resumePaused();
+    }
   }
 
   void _restoreDirect(List<Object?> rows) {
@@ -1196,6 +1249,7 @@ class SoulseekSession extends ChangeNotifier {
   }
 
   void cancel(SoulseekTransfer t) {
+    if (!identical(_transfers[t.id], t)) return;
     _transferSubs.remove(t.id)?.cancel();
     _discardDirect(t);
     if (!t.state.isFinished) t.state = TransferState.cancelled;
@@ -1203,7 +1257,11 @@ class SoulseekSession extends ChangeNotifier {
   }
 
   void resume(SoulseekTransfer t) {
-    if (connectedRoute != null && t.state == TransferState.paused) _start(t);
+    if (identical(_transfers[t.id], t) &&
+        connectedRoute != null &&
+        t.state == TransferState.paused) {
+      _start(t);
+    }
   }
 
   void clearFinished() {

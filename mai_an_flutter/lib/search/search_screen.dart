@@ -233,9 +233,16 @@ class _SearchScreenState extends State<SearchScreen> {
           !mounted ||
           session.connectedRoute != route ||
           _ctrl.activeQuery != query ||
-          !(_ctrl.iphoneMatches.contains(tracks.first))) {
+          !tracks.every(_ctrl.iphoneMatches.contains)) {
         return;
       }
+      // Folder results can expand while the permission dialog is visible.
+      // Queue exactly the rows shown in that confirmation.
+      await _ctrl.downloadSoulseek(
+        tracks,
+        confirmedFolder: records.any((r) => r['media_type'] == 'album'),
+      );
+      return;
     }
     await _ctrl.downloadSoulseek(records);
   }

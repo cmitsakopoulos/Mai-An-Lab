@@ -43,6 +43,11 @@ class IPhoneDirectWire implements EngineWire {
   @override
   Future<Object?> call(String method, [Map<String, Object?>? args]) async {
     switch (method) {
+      case 'soulseekEngineStageDownloads':
+        return _runNative(_handle, {
+          'command': 'stageDownloads',
+          'files': args!['files'],
+        });
       case 'soulseekEngineBind':
         _handle = _library.lookupFunction<Int32 Function(), int Function()>(
           'maian_direct_open',

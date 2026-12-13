@@ -13,6 +13,7 @@ import '../settings/config_controller.dart';
 import '../sources/source_config.dart';
 import '../sources/streamrip_api.dart';
 import '../sources/streamrip_search.dart';
+import '../soulseek/soulseek_engine.dart';
 import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_results.dart';
 import '../soulseek/soulseek_session.dart';
@@ -1439,22 +1440,37 @@ class SearchTabController extends ChangeNotifier {
   }
 
   /// Download Soulseek tracks, or every file of peer folders.
-  Future<void> downloadSoulseek(List<Map<String, Object?>> records) async {
+  Future<void> downloadSoulseek(
+    List<Map<String, Object?>> records, {
+    bool confirmedFolder = false,
+  }) async {
     final session = soulseek;
     if (session == null || records.isEmpty) return;
     final route = session.connectedRoute;
     var queued = 0;
     final peers = <String>{};
     try {
-      for (final record in records) {
-        final files = record['media_type'] == 'album'
-            ? soulseekFolderFiles(record)
-            : [record];
-        for (final f in files) {
+      final tracks = [
+        for (final record in records)
+          if (record['media_type'] == 'album')
+            ...soulseekFolderFiles(record)
+          else
+            record,
+      ];
+      if (session.iphoneMode == IPhoneSoulseekMode.direct &&
+          (confirmedFolder || tracks.length > 1)) {
+        final items = [
+          for (final track in tracks)
+            if (track['slsk_file'] case final SoulseekFile file)
+              (peer: track['username'] as String, file: file),
+        ];
+        queued = await session.queueDirectSelection(items);
+        peers.addAll(items.map((item) => item.peer));
+      } else {
+        for (final f in tracks) {
           if (session.isIPhone &&
-              (route == null || session.connectedRoute != route)) {
+              (route == null || session.connectedRoute != route))
             return;
-          }
           final file = f['slsk_file'];
           if (file is! SoulseekFile) continue;
           if (await session.download('${f['username']}', file)) {
@@ -1465,6 +1481,9 @@ class SearchTabController extends ChangeNotifier {
       }
     } on SoulseekBlockedException catch (e) {
       onSnack?.call(e.message);
+      return;
+    } on SoulseekEngineException catch (e) {
+      onSnack?.call('Could not save the Soulseek queue: $e');
       return;
     }
     final from = peers.length == 1 ? peers.first : '${peers.length} peers';

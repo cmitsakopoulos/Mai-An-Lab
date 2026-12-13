@@ -7,6 +7,7 @@ import '../library/library_controller.dart';
 import 'soulseek_models.dart';
 import 'iphone_file_destination.dart';
 import 'soulseek_session.dart';
+import 'soulseek_ui.dart';
 
 void setAskBeforeSoulseekDownload(
   BuildContext context,
@@ -102,6 +103,7 @@ class IPhoneSoulseekTransfers extends StatelessWidget {
     builder: (context, _) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        ResumeDirectDownloads(session: session),
         for (final t in session.transfers.take(5))
           ListTile(
             title: Text(
@@ -186,6 +188,11 @@ class IPhoneSoulseekTransfers extends StatelessWidget {
                             ? 'Queued by ${t.username}'
                             : t.state.name),
                   ),
+          ),
+        if (session.transfers.length > 5)
+          TextButton(
+            onPressed: () => showSoulseekSheet(context, session),
+            child: Text('View all ${session.transfers.length} downloads'),
           ),
       ],
     ),

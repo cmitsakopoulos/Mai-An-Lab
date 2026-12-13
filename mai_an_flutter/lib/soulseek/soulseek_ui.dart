@@ -167,6 +167,26 @@ Future<void> showSoulseekSheet(BuildContext context, SoulseekSession session) =>
       builder: (context) => _SoulseekSheet(session: session),
     );
 
+class ResumeDirectDownloads extends StatelessWidget {
+  const ResumeDirectDownloads({super.key, required this.session});
+  final SoulseekSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = session.pausedCount;
+    if (count == 0 ||
+        session.iphoneMode != IPhoneSoulseekMode.direct ||
+        session.connectedRoute == null) {
+      return const SizedBox.shrink();
+    }
+    return TextButton.icon(
+      icon: const Icon(Icons.play_arrow),
+      label: Text('Resume $count paused download${count == 1 ? "" : "s"}'),
+      onPressed: session.resumeDirectQueue,
+    );
+  }
+}
+
 class IPhoneSoulseekChoices extends StatelessWidget {
   const IPhoneSoulseekChoices({super.key, required this.session});
   final SoulseekSession session;
@@ -337,7 +357,7 @@ class _SoulseekSheet extends StatelessWidget {
                         label: Text(
                           s.iphoneMode == IPhoneSoulseekMode.companion
                               ? 'Open Mac Companion'
-                              : s.pausedCount > 0
+                              : !s.isIPhone && s.pausedCount > 0
                               ? 'Go online and resume ${s.pausedCount}'
                               : s.isIPhone
                               ? 'Start session'
@@ -403,6 +423,7 @@ class _SoulseekSheet extends StatelessWidget {
                     ),
                 ],
               ),
+              ResumeDirectDownloads(session: s),
               if (transfers.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),

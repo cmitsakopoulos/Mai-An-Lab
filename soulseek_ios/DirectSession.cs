@@ -89,6 +89,7 @@ sealed class DirectSession
                         case "discardDownload":
                             lock (gate)
                             {
+                                journal.RecoverSelection();
                                 var discarded = ReadEntry(p);
                                 foreach (var job in downloads)
                                     if (job.Value.Metadata == discarded.Metadata) Cancel(job.Key);
@@ -121,6 +122,13 @@ sealed class DirectSession
             case "search":
                 var query = a.GetProperty("query").GetString()!;
                 StartJob(Id(), (ct, id) => Search(id, query, ct));
+                return null;
+            case "stageDownloads":
+                lock (gate)
+                {
+                    lifetime.Token.ThrowIfCancellationRequested();
+                    journal.Stage(a.GetProperty("files").EnumerateArray().Select(ReadEntry));
+                }
                 return null;
             case "download":
                 var entry = ReadEntry(a);

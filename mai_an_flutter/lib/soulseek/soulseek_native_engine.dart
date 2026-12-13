@@ -222,16 +222,23 @@ class NativeSoulseekEngine implements SoulseekEngine {
     String method, [
     Map<String, Object?> args = const {},
   ]) async {
-    final json = jsonEncode(args);
-    if (utf8.encode(json).length > maxCallArgsBytes) {
-      throw SoulseekEngineException(
-        'Too much to send to the Soulseek engine at once.',
-      );
+    final Object? reply;
+    if (method == 'stageDirectDownloads') {
+      // The private iPhone queue uses in-process FFI. A confirmed folder can
+      // be larger than the Android binder payload limit.
+      reply = await wire.call('soulseekEngineStageDownloads', args);
+    } else {
+      final json = jsonEncode(args);
+      if (utf8.encode(json).length > maxCallArgsBytes) {
+        throw SoulseekEngineException(
+          'Too much to send to the Soulseek engine at once.',
+        );
+      }
+      reply = await wire.call('soulseekEngineCall', {
+        'method': method,
+        'args': json,
+      });
     }
-    final reply = await wire.call('soulseekEngineCall', {
-      'method': method,
-      'args': json,
-    });
     final m = _object(reply);
     if (m == null) {
       throw SoulseekEngineException(
