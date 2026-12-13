@@ -556,19 +556,9 @@
     "queue": "The queue reads [playing] [your picks] [auto-play]: your picks always come first.",
     "rules": [
       {
-        "id": "listen",
-        "name": "Listen through",
-        "body": "A listen counts after 30 s, or half of a short track. A listen-through pulls the station toward that artist."
-      },
-      {
-        "id": "skip",
-        "name": "Skip early",
-        "body": "An early skip counts against the song. Two, and the station replans."
-      },
-      {
         "id": "remove",
         "name": "Remove",
-        "body": "A removed recommendation is never offered again this session, and the station steers away from that artist's neighbourhood."
+        "body": "A removed suggestion is never offered again this session."
       },
       {
         "id": "caps",
