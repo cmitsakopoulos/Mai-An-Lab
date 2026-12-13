@@ -1,34 +1,75 @@
 {
   "version": 1,
-  "$comment": "Read by the portfolio site (cmitsakopoulos.github.io) at build time, from the latest release tag, or from master until a release includes this file. Everything here is public. Edit freely: if the file is missing or invalid, the site keeps its last good copy. Release counts, stars, languages and activity come from GitHub on their own; only what GitHub cannot know lives here.",
-
-  "tagline": "A cross-platform music player and library sync system, maintained as a long-term engineering project.",
-  "status": "Server role and iOS preview in development",
-
+  "$comment": "Read by the portfolio site (cmitsakopoulos.github.io) at build time, from the latest release tag, or from master until a release includes this file. Everything here is public. Edit freely: if the file is missing or invalid, the site keeps its last good copy. Release counts, stars, languages and activity come from GitHub on their own; only what GitHub cannot know lives here. sources, catalogue, network and docs are optional sections; docs lists the Markdown files the site mirrors as pages (nothing else in the repo is published).",
+  "tagline": "A music player and library system for Android, macOS and Linux: one catalogue shared by every device, a link that follows the network, and one search across your library, Qobuz, Deezer and Soulseek.",
+  "status": "iOS preview in development",
   "screenshots": [
-    { "path": "docs/images/mac-overview.png", "role": "hero", "alt": "Mai An Companion for the Mac showing a connected phone, library statistics and the play queue (demo data)", "caption": "Mai An Companion for the Mac. Demo library." },
-    { "path": "docs/images/mac-library.png", "role": "gallery", "alt": "The Companion library view with album grid and filters (demo data)", "caption": "The library on the Companion. Demo library." }
+    {
+      "path": "docs/images/mac-overview.png",
+      "role": "hero",
+      "alt": "Mai An Companion for the Mac showing a connected phone, library statistics and the play queue (demo data)",
+      "caption": "Mai An Companion for the Mac. Demo library."
+    },
+    {
+      "path": "docs/images/mac-library.png",
+      "role": "gallery",
+      "alt": "The Companion library view with album grid and filters (demo data)",
+      "caption": "The library on the Companion. Demo library."
+    }
   ],
-
   "stats": [
-    { "value": "≈169k", "label": "lines of hand-written code" },
-    { "value": "≈61k", "label": "lines of tests, in 198 files" },
-    { "value": "21", "label": "relational tables, foreign keys enforced" }
+    {
+      "value": "≈169k",
+      "label": "lines of hand-written code"
+    },
+    {
+      "value": "≈61k",
+      "label": "lines of tests, in 198 files"
+    },
+    {
+      "value": "21",
+      "label": "relational tables, foreign keys enforced"
+    }
   ],
   "statsNote": "Line counts exclude vendored packages and generated tables.",
-
-  "languages": ["Dart", "Kotlin", "Swift", "Rust", "C#", "JavaScript"],
-
-  "features": [
-    { "title": "One library, everywhere", "body": "Every device holds the same catalogue. Edits merge field by field, newest wins, and each field keeps its history so any change can be undone." },
-    { "title": "Zero-setup discovery", "body": "A 4-digit PIN once, then a UDP beacon, a USB accessory link and a single iroh transport find the other device on any network." },
-    { "title": "It listens to your music", "body": "FFT, mel and chroma features, tempo and key are computed on the phone and placed on a PCA map of how the library sounds." },
-    { "title": "Auto-play with an anchor", "body": "The queue reads [playing][your picks][auto-play]. Auto-play walks outward from an anchor track without leaving its genre umbrella, and the Queue Roadmap shows where it is heading." },
-    { "title": "Punch and Dynamism", "body": "A 10-band EQ, a loudness-aware Dynamism control and Punch, a transient expander that splits the signal at 120 Hz, 500 Hz and 3 kHz." },
-    { "title": "Notifications, not pop-ups", "body": "The phone and the Companion send real OS notifications, with Undo and Install as buttons. Stay reachable shows which computer the phone is linked to, over what, and the round trip." },
-    { "title": "Lyrics, search, an agent", "body": "Synchronised lyrics from LRCLIB; one search across the library, Qobuz, Deezer and Soulseek; Jarvis, an LLM agent, and a local MCP server." }
+  "languages": [
+    "Dart",
+    "Kotlin",
+    "Swift",
+    "Rust",
+    "C#",
+    "JavaScript"
   ],
-
+  "features": [
+    {
+      "title": "One library, everywhere",
+      "body": "Every device holds the same catalogue. Edits merge field by field, newest wins, and each field keeps its history so any change can be undone."
+    },
+    {
+      "title": "Zero-setup discovery",
+      "body": "A 4-digit PIN once. Then a UDP beacon, a USB cable without USB debugging, or the internet, direct or through a relay, finds the other device on any network."
+    },
+    {
+      "title": "It listens to your music",
+      "body": "FFT, mel and chroma features, tempo and key are computed on the phone and placed on a PCA map of how the library sounds."
+    },
+    {
+      "title": "Auto-play with an anchor",
+      "body": "The queue reads [playing][your picks][auto-play]. Auto-play walks outward from an anchor track without leaving its genre umbrella, and the Queue Roadmap shows where it is heading."
+    },
+    {
+      "title": "Punch and Dynamism",
+      "body": "A 10-band EQ, a loudness-aware Dynamism control and Punch, a transient expander that splits the signal at 120 Hz, 500 Hz and 3 kHz."
+    },
+    {
+      "title": "Notifications, not pop-ups",
+      "body": "The phone and the Companion send real OS notifications, with Undo and Install as buttons. Stay reachable shows which computer the phone is linked to, over what, and the round trip."
+    },
+    {
+      "title": "Lyrics and an agent",
+      "body": "Timed lyrics from LRCLIB that follow the song and sync like the rest of the catalogue. Jarvis, an LLM agent for the library, and a local MCP server for other apps."
+    }
+  ],
   "eras": {
     "1": "Python · Flet",
     "2": "Python · Flet",
@@ -37,49 +78,384 @@
     "5": "Peers, then one transport"
   },
   "historyNote": "Python and Flet up to 2.x, then a full rewrite in Dart and Flutter at 3.0.0, ported bit for bit with golden tests against the original.",
-
   "architecture": {
     "$comment": "Boxes are placed on a 960 × 540 grid. kind: core, dev (in development) or external. Edges join two box ids; a path is drawn between their nearest sides.",
     "nodes": [
-      { "id": "mac", "x": 40, "y": 40, "w": 230, "h": 72, "kind": "core", "title": "Mac Companion", "sub": "Dart · libusb · maian CLI",
+      {
+        "id": "mac",
+        "x": 40,
+        "y": 40,
+        "w": 230,
+        "h": 72,
+        "kind": "core",
+        "title": "Mac Companion",
+        "sub": "Dart · libusb · maian CLI",
         "body": "Holds the master library, runs heavy analysis, transfers music and keeps the phone in step. A headless maian command line drives the same engine for scripting and servers.",
-        "tech": ["Dart", "libusb", "SQLite", "CLI"] },
-      { "id": "server", "x": 365, "y": 40, "w": 230, "h": 72, "kind": "dev", "title": "Home server", "sub": "Server role",
-        "body": "Since 5.0 every computer is a peer with one shared truth. There is no hub: a computer is either a Companion (a player on the desk) or a Server (always on, relaying, downloading and running analysis). The Server role is in development.",
-        "tech": ["Dart", "Peer roles"] },
-      { "id": "ios", "x": 690, "y": 40, "w": 230, "h": 72, "kind": "dev", "title": "iOS preview", "sub": "Swift",
+        "tech": [
+          "Dart",
+          "libusb",
+          "SQLite",
+          "CLI"
+        ]
+      },
+      {
+        "id": "server",
+        "x": 365,
+        "y": 40,
+        "w": 230,
+        "h": 72,
+        "kind": "core",
+        "title": "Home server",
+        "sub": "Linux or macOS · headless",
+        "body": "Since 5.0 every computer is a peer with one shared truth; there is no hub. A computer is either a Companion (a player on the desk) or the Server: always on, relaying, downloading and running analysis, and never playing. It runs on Linux as a systemd service or in Docker.",
+        "tech": [
+          "Dart",
+          "Linux",
+          "systemd",
+          "Docker"
+        ]
+      },
+      {
+        "id": "ios",
+        "x": 690,
+        "y": 40,
+        "w": 230,
+        "h": 72,
+        "kind": "dev",
+        "title": "iOS preview",
+        "sub": "Swift",
         "body": "An iOS client, in development, with integration and CI work by Raul Duran de Alba.",
-        "tech": ["Swift", "CI"] },
-      { "id": "p2p", "x": 40, "y": 196, "w": 880, "h": 60, "kind": "core", "title": "maian_p2p: one transport for every path", "sub": "Rust · iroh",
-        "body": "Wi-Fi beacon, USB cable (Android Open Accessory, no USB debugging) and the internet all end up on a single iroh connection from 5.1, so a session survives the cable being pulled or the phone leaving home. Pairing is a 4-digit PIN, once.",
-        "tech": ["Rust", "iroh", "UDP beacon", "Android Open Accessory"] },
-      { "id": "android", "x": 365, "y": 336, "w": 230, "h": 72, "kind": "core", "title": "Android app", "sub": "Flutter · Kotlin",
+        "tech": [
+          "Swift",
+          "CI"
+        ]
+      },
+      {
+        "id": "p2p",
+        "x": 40,
+        "y": 196,
+        "w": 880,
+        "h": 60,
+        "kind": "core",
+        "title": "maian_p2p: one transport for every path",
+        "sub": "Rust · iroh",
+        "body": "Cable (Android Open Accessory, no USB debugging), Wi-Fi and the internet, direct or through a relay. From 5.1 the link is one session that follows the network, so transfers and streams carry on when the cable is pulled or the phone leaves home. Pairing is a 4-digit PIN, once.",
+        "tech": [
+          "Rust",
+          "iroh",
+          "UDP beacon",
+          "Android Open Accessory"
+        ]
+      },
+      {
+        "id": "android",
+        "x": 365,
+        "y": 336,
+        "w": 230,
+        "h": 72,
+        "kind": "core",
+        "title": "Android app",
+        "sub": "Flutter · Kotlin",
         "body": "The player: on-device audio analysis (FFT, mel, chroma, tempo, key), the PCA map of the library, anchor-based auto-play, EQ and the Punch multiband processor, lyrics, and the local catalogue in SQLite with enforced foreign keys.",
-        "tech": ["Dart / Flutter", "Kotlin", "SQLite", "DSP"] },
-      { "id": "slsk", "x": 40, "y": 446, "w": 230, "h": 72, "kind": "core", "title": "Soulseek engine", "sub": "C# / .NET · separate APK",
+        "tech": [
+          "Dart / Flutter",
+          "Kotlin",
+          "SQLite",
+          "DSP"
+        ]
+      },
+      {
+        "id": "slsk",
+        "x": 40,
+        "y": 446,
+        "w": 230,
+        "h": 72,
+        "kind": "core",
+        "title": "Soulseek engine",
+        "sub": "C# / .NET · separate APK",
         "body": "A full Soulseek client in its own UI-less APK, reached over a versioned AIDL contract and verified by signing key. VPN only, offline by default, always visible while online.",
-        "tech": ["C# / .NET", "AIDL", "VPN lock"] },
-      { "id": "wake", "x": 690, "y": 336, "w": 230, "h": 72, "kind": "core", "title": "Wake gateway", "sub": "Cloudflare · JavaScript",
+        "tech": [
+          "C# / .NET",
+          "AIDL",
+          "VPN lock"
+        ]
+      },
+      {
+        "id": "wake",
+        "x": 690,
+        "y": 336,
+        "w": 230,
+        "h": 72,
+        "kind": "core",
+        "title": "Wake gateway",
+        "sub": "Cloudflare · JavaScript",
         "body": "A stateless worker that holds the push key the public app must not ship. A paired computer presents a sealed wake ticket; the worker sends an empty \"wake up\" push and learns nothing else.",
-        "tech": ["JavaScript", "FCM", "Sealed tickets"] },
-      { "id": "ext", "x": 365, "y": 456, "w": 230, "h": 62, "kind": "external", "title": "Qobuz · Deezer · LRCLIB", "sub": "your own subscription · lyrics",
+        "tech": [
+          "JavaScript",
+          "FCM",
+          "Sealed tickets"
+        ]
+      },
+      {
+        "id": "ext",
+        "x": 365,
+        "y": 456,
+        "w": 230,
+        "h": 62,
+        "kind": "external",
+        "title": "Qobuz · Deezer · LRCLIB",
+        "sub": "your own subscription · lyrics",
         "body": "Qobuz and Deezer appear in the same search as the local library and Soulseek, using the listener's own subscription. Synchronised lyrics come from LRCLIB.",
-        "tech": ["HTTP APIs", "Lyrics"] }
+        "tech": [
+          "HTTP APIs",
+          "Lyrics"
+        ]
+      }
     ],
     "edges": [
-      { "from": "mac", "to": "p2p" },
-      { "from": "server", "to": "p2p", "dashed": true },
-      { "from": "ios", "to": "p2p", "dashed": true },
-      { "from": "p2p", "to": "android" },
-      { "from": "android", "to": "slsk", "label": "AIDL" },
-      { "from": "p2p", "to": "wake", "label": "wake ticket" },
-      { "from": "wake", "to": "android", "label": "push" },
-      { "from": "android", "to": "ext" }
+      {
+        "from": "mac",
+        "to": "p2p"
+      },
+      {
+        "from": "server",
+        "to": "p2p"
+      },
+      {
+        "from": "ios",
+        "to": "p2p",
+        "dashed": true
+      },
+      {
+        "from": "p2p",
+        "to": "android"
+      },
+      {
+        "from": "android",
+        "to": "slsk",
+        "label": "AIDL"
+      },
+      {
+        "from": "p2p",
+        "to": "wake",
+        "label": "wake ticket"
+      },
+      {
+        "from": "wake",
+        "to": "android",
+        "label": "push"
+      },
+      {
+        "from": "android",
+        "to": "ext"
+      }
     ]
   },
-
   "collaborators": [
-    { "name": "Raul Duran de Alba", "role": "iOS integration, CI" }
+    {
+      "name": "Raul Duran de Alba",
+      "role": "iOS integration, CI"
+    }
   ],
-  "notice": "Released under GPL-3.0. Qobuz and Deezer need your own subscription; Soulseek runs only behind a VPN, is offline by default and always visible."
+  "notice": "Released under GPL-3.0. Qobuz and Deezer need your own subscription; Soulseek runs only behind a VPN, is offline by default and always visible.",
+  "sources": {
+    "title": "One search: your library, Qobuz, Deezer and Soulseek",
+    "body": "Type once. Your own library answers instantly, and the services you pick answer beside it. You choose the quality for each download, and it arrives tagged, with artwork, and joins the catalogue on every device.",
+    "items": [
+      {
+        "name": "Your library",
+        "body": "Every song in the catalogue, including those whose files live on another device. Those play by streaming from the device that has them.",
+        "tags": [
+          "Instant",
+          "Every device"
+        ]
+      },
+      {
+        "name": "Qobuz",
+        "body": "Signs in with your own subscription. One household login, entered once, the same on every device.",
+        "tags": [
+          "Your subscription",
+          "Quality per download"
+        ]
+      },
+      {
+        "name": "Deezer",
+        "body": "Signs in with your own subscription, in the same search and with the same tagging as everything else.",
+        "tags": [
+          "Your subscription",
+          "Tagged, with artwork"
+        ]
+      },
+      {
+        "name": "Soulseek",
+        "body": "A full client, with search, sharing, chat, rooms and a wishlist, running in its own engine app. Careful by design.",
+        "tags": [
+          "VPN only",
+          "Offline by default",
+          "Always visible"
+        ]
+      }
+    ]
+  },
+  "catalogue": {
+    "title": "One relational catalogue, on every device",
+    "body": "Every device holds the same SQLite catalogue: songs and every field, artists, albums, artwork, playlists, play history, audio analysis and the To review list. Files stay where they are. A song this device doesn't have shows grey, says where it is, and can be downloaded or streamed from a device that has it.",
+    "synced": [
+      "Songs and every field",
+      "Artists, albums and aliases",
+      "Artwork thumbnails",
+      "Which device holds which file",
+      "Playlists, rules and order",
+      "Play history from every device",
+      "Audio analysis (DSP features)",
+      "To review: proposals and matches",
+      "Merges and deletions"
+    ],
+    "local": [
+      "Search index",
+      "Play counts and totals (computed)",
+      "Station graph and acoustic map (rebuilt from synced features)",
+      "Settings, transfer and update history"
+    ],
+    "steps": [
+      {
+        "title": "Ids that agree",
+        "body": "Songs, playlists and locations get random ids. Artists and albums get ids from their folded names, so two devices that add the same artist while apart create the same row."
+      },
+      {
+        "title": "A change log",
+        "body": "One row per change: origin device, sequence number, entity, field, value and clock. Only the newest change per field is kept, so the log stays the size of what changed."
+      },
+      {
+        "title": "A clock that never runs backwards",
+        "body": "A hybrid logical clock: wall time, a counter and the device id. Adjusting a device's clock can't send it back, and ties break by device id."
+      },
+      {
+        "title": "Send me what I haven't seen",
+        "body": "Each device keeps a version vector per origin, so catching up is one query. Changes keep their origin and are passed on: a second computer gets the first one's edits through the phone."
+      },
+      {
+        "title": "Newest wins, field by field",
+        "body": "Edits merge per field. The overwritten value stays in the song's history, so Undo still works. Deletions are final, and a late edit can't bring a song back."
+      },
+      {
+        "title": "Proved by convergence tests",
+        "body": "Simulated devices make random edits, plays, merges, deletions and playlist moves, exchange them in random order, drop out and rejoin. After a full exchange every catalogue must be identical."
+      }
+    ],
+    "example": {
+      "song": "Teardrop · Massive Attack",
+      "fields": {
+        "Title": "Teardrop",
+        "Year": "1997",
+        "Genre": "Trip hop"
+      },
+      "a": {
+        "device": "Mac",
+        "edits": [
+          {
+            "field": "Year",
+            "value": "1998",
+            "at": "14:02"
+          },
+          {
+            "field": "Title",
+            "value": "Teardrop (Remastered)",
+            "at": "14:03"
+          }
+        ]
+      },
+      "b": {
+        "device": "Phone",
+        "edits": [
+          {
+            "field": "Genre",
+            "value": "Electronic",
+            "at": "14:05"
+          },
+          {
+            "field": "Title",
+            "value": "Teardrop (Remaster)",
+            "at": "14:06"
+          }
+        ]
+      }
+    }
+  },
+  "network": {
+    "title": "One link that follows the network",
+    "body": "Pair once with a 4-digit PIN; each device has its own key. After that, devices find each other on their own, and the link between two of them is one session that moves between paths as the network changes. Downloads, sends and streams carry on when it does, instead of failing.",
+    "paths": [
+      {
+        "id": "cable",
+        "name": "Cable",
+        "body": "USB via Android Open Accessory, the protocol wired Android Auto uses. No USB debugging, and it works on networks that keep devices apart."
+      },
+      {
+        "id": "wifi",
+        "name": "Wi-Fi",
+        "body": "Found by a UDP beacon every 2 s; on a phone hotspot the beacon goes straight to the phone. Bulk transfers here stay on plain HTTP, which measured faster."
+      },
+      {
+        "id": "direct",
+        "name": "Direct",
+        "body": "Across the internet, device to device, through iroh's hole punching."
+      },
+      {
+        "id": "relay",
+        "name": "Relay",
+        "body": "When no direct route exists, through an iroh relay, named by its region."
+      }
+    ],
+    "devices": [
+      {
+        "id": "phone",
+        "name": "Phone",
+        "role": "Android · player"
+      },
+      {
+        "id": "mac",
+        "name": "Companion",
+        "role": "macOS or Linux · player"
+      },
+      {
+        "id": "server",
+        "name": "Server",
+        "role": "Linux or macOS · always on, never plays"
+      },
+      {
+        "id": "ios",
+        "name": "iPhone",
+        "role": "Preview",
+        "preview": true
+      }
+    ],
+    "wake": "A phone asleep in a pocket can still be reached. The computer presents a sealed wake ticket to a stateless gateway, which sends the phone a small, contentless push; the phone then connects by itself. It needs Google Play services."
+  },
+  "docs": [
+    {
+      "path": "README.md",
+      "slug": "overview",
+      "title": "Overview and install",
+      "summary": "What Mai An does, and how to install it on Android, the Mac and an iPhone preview."
+    },
+    {
+      "path": "mai_an_mac/README.md",
+      "slug": "companion",
+      "title": "The Companion",
+      "summary": "The computer half: its pages, how the phone connects, background services, the command line and MCP."
+    },
+    {
+      "path": "soulseek_engine/README.md",
+      "slug": "soulseek-engine",
+      "title": "The Soulseek engine",
+      "summary": "The separate engine app: the VPN lock, building it and testing it against a local server."
+    },
+    {
+      "path": "docs/RELEASING.md",
+      "slug": "releasing",
+      "title": "Branches, versions and releases",
+      "summary": "How work is branched, versioned and released, and the phone-to-computer link protocol."
+    }
+  ]
 }
