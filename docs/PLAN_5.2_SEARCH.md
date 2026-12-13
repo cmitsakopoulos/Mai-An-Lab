@@ -1,0 +1,364 @@
+# 5.2: Search that is easy to use (plan)
+
+Status: plan, revised 2026-12-13 (second pass: code map and UI review
+added). Nothing built. Follows 5.1.1. Decisions D1–D7 are the user's; open
+questions are at the end.
+
+## Contents
+
+1. Why
+2. Decisions
+3. Code map (what exists, where, how big)
+4. UI review: where Search departs from the rest of the app
+5. Rules
+6. Stages: S0 baseline · R groundwork · P no pages · M messages · E effort ·
+   G look · C quality and conversion · O download anywhere
+7. Order, checks, risks, open questions
+
+## 1. Why
+
+Search grew in layers: the Qobuz/Deezer port from the Flet app, Soulseek
+bolted on (M0–M4), two redesign passes (`8750edb`, `ddd1999`), the 4.2 fold.
+It works but is hard to use: pages of 35 results, Soulseek messages that
+say too little, album hunts done by hand across dozens of near-identical
+folders, every download landing on the phone, and FLAC as the only choice
+when that's all Soulseek has.
+
+## 2. Decisions (2026-12-13)
+
+| # | Question | Decision |
+|---|---|---|
+| D1 | Conversion format | **Reuse the existing download quality tiers** (High / CD Quality / Hi-Res, `kQualityTiers`, default `general.default_quality`). The tier is what you end up with, whatever the source; conversion fills the gap (stage C) |
+| D2 | Keep the FLAC after converting a download? | **No.** The converted file is the download |
+| D3 | Per-device format | **Yes**: a setting in "Where your music lives", **synced across devices**, part of the network design (C7) |
+| D4 | Soulseek on the server | **Reopened.** Offloading is the user's choice **in every download mode**: Qobuz, Deezer and Soulseek can each be downloaded by the phone, a Companion or the server. Supersedes PLAN_5.0 stage G being closed and SOULSEEK_INVESTIGATION D1 ("phone only") |
+| D5 | Automatic fallback to another source | **No** (confirmed, see D9) |
+| D6 | Convert on the phone only while charging | **No** |
+| D7 | Qobuz/Deezer downloaded by the computer/server (PLAN_5.0 stage E) | **In 5.2** |
+| D8 | Mac Companion as a Soulseek host | **In 5.2**, with the Linux server |
+| D9 | Failures | **No automatic fallback; fail loudly**: notification + the row's state + the downloads list, with a manual "Try someone else" |
+| D10 | How Soulseek is offloaded | **Delegated for the job, not held.** Search stays where it is (the phone, or the phone for the Companion page). "Get" with *On: Server* hands the files to the host, which logs in, downloads, and logs out. No household session holder, no searching through a host |
+| D11 | VPN on a host | **Use the VPN the host already runs** (ProtonVPN app, WireGuard, OpenVPN…), checked like the phone checks its own; no config handed to Mai-An |
+| D12 | Scope of the look | **Only the searching experience** (header while searching, progress, results, rows, opening, long press, selection, downloads). The landing page and where the source picker sits are out of scope |
+
+## 3. Code map
+
+### Phone: `mai_an_flutter/lib/`
+
+| File | Lines | What it does | Notes for this plan |
+|---|---|---|---|
+| `search/search_controller.dart` | 1,384 | `SearchTabController`: source switching, per-source result cache, local matches, progress text, **pages** (`kSearchItemsPerPage = 35`, `currentPage`, `currentPageRows`), tree expansion and "load more" for artists, multi-select, 30 s previews, Soulseek search and download | Does six jobs; split in R2 |
+| `search/search_screen.dart` | 1,498 | The page: `PageHeader` with a toolbar row, search bar, mode bar; results built as one eager `ListView(children:)`; floating `SearchOverlayCard`s with a hard-coded 68 px spacer; landing cards (new releases, most listened, library at a glance) | |
+| `search/search_cards.dart` | 1,012 | `ConnectionSignal` (4 bars), `SearchOverlayCard`, skeleton rows, credentials/error banners, `NotificationsOffBanner`, `SearchSelectionBar`, `SearchResultRow`, `SearchPaginationBar` | Row redraws what `TrackRow` draws |
+| `search/search_toolbar.dart` | 983 | `SearchToolbar` (source chip, signal, count, sort chip, filter button), `SourcePickerChip` + `showAnchoredMenu`, refine sheet, `FilteredEmptyState` | |
+| `search/search_refine.dart` | 319 | `SearchRefine`, `SearchSort`, `SoulseekFormat`, quality keys; persisted per source | Duplicated in JS on the Companion |
+| `search/search_result_menu.dart` | 287 | Long-press sheet: details card, Preview / Download / Select / user | Rebuilds its own rows instead of `MenuRow` |
+| `search/local_search.dart` | 506 | `SearchViewMode` (tracks/albums/artists), library matches section | |
+| `search/new_releases.dart`, `landing_controller.dart`, `search_history.dart` | 862 / 184 / 55 | Landing data and recent searches | |
+| `soulseek/soulseek_results.dart` | 237 | Streams answers into tracks and **per-user** folders; maps files to result maps (`ui_title`, `ui_detail`, `slsk_file`…) | Grouping across users goes here (E1) |
+| `soulseek/soulseek_session.dart` | 935 | Session, VPN gate, transfers, no-linger; `onCompleted` → `main.dart` runs a quiet library scan 3 s later | |
+| `soulseek/soulseek_ui.dart` | 559 | `SoulseekDockPill`, Soulseek sheet (state, VPN line, **its own download list**, uploads) | |
+| `soulseek/soulseek_models.dart` | 236 | `TransferState`: requested, queuedRemotely, transferring, completed, failed… | M1 maps these |
+| `downloads/download_queue.dart` | 642 | Qobuz/Deezer/companion jobs, worker loop, workflow, history | Flutter-tied; needs a Flutter-free half (O6) |
+| `downloads/quality_selector.dart` | 191 | The tier sheet (High / CD / Hi-Res), honours the default | Reused for every source (C1) |
+| `downloads/download_dock.dart`, `ui/activity_pill.dart` | 430 / 479 | Download dock and the floating activity pill | Soulseek downloads are not shown here |
+| `downloads/file_names.dart` | 45 | Naming of downloaded files | Not applied to Soulseek |
+| `sources/*` | — | Qobuz/Deezer clients, `streamrip_search.dart` (search pages, "Load More" rows) | Move to core (O6) |
+| `sync/search_rpc.dart` | — | Companion → phone search and downloads (Qobuz/Deezer/Soulseek) | Unchanged: search stays on the phone (D10) |
+
+**App kit the page should use** (`lib/ui/`, `lib/library/`, `lib/settings/`):
+`Tokens` (colours, radii, motion, spacing), `CategoryPalette` (accent-aware
+colour roles), `PageHeader` + `HeaderAction` + `HeaderInsets`,
+`GlassSearchBar`, `SlidingSegmented`/`ViewBar`, `GlassSurface` /
+`showFrostedSheet`, `MenuRow` + `showChoiceMenu`, `FormatBadge`,
+`TrackRow` (fixed `height = 64`), `TrackMenuCard`, `SelectionController`,
+Library's `BrowseList` expandable tiles and `_Chevron`, Library's
+`_ScanBanner`, `SettingsSection`/`SettingsTile`, `ActivityPill`.
+
+### Soulseek engine: `soulseek_engine/src/`
+
+Protocol half: `Session.cs`, `SessionCalls.cs`, `SessionChat.cs`,
+`SessionShares.cs`, `Calls.cs`, `Chat.cs`, `ShareIndex.cs`, `UploadSlots.cs`,
+`ServerConfig.cs`, `SafePath.cs`, `Json.cs`. Android half: `EngineService.cs`,
+`CallbackProxy.cs` (binder), `VpnGate.cs`, `VpnRoutes.cs`, `MusicSink.cs`
+(MediaStore, writes `Music/Soulseek/<peer folder>/<file>`),
+`PermissionActivity.cs`. `RouteCoverage.cs` is pure and portable. The split
+in O9 follows this line.
+
+### Companion: `mai_an_mac/src/`
+
+| File | Lines | Notes |
+|---|---|---|
+| `ui/page_search.dart` (JS) | 1,361 | Library / Qobuz / Deezer / Soulseek through the phone; **its own copy** of sort, filters and quality keys (`qualityKey`, `slskKey`, `SORTS`, `FORMATS`); silent caps (`slice(0, 120)`, `150`, `200`; online `limit: 50`); its own source colours |
+| `ffmpeg.dart` | — | `Quality` profiles `original`, `aac_vbr_max`, `aac_320k`, `aac_256k`, `aac_192k` |
+| `transfers.dart` | — | Transfers keyed by path + quality |
+
+### Core: `mai_an_core/lib/src/`
+
+`tagger.dart` (FLAC, MP3, M4A), `household.dart` (device records with `can`),
+`sync.dart`, `copies.dart` (copies per device, last-copy rule).
+
+### Tests today
+
+`test/search_phase6a_test.dart`, `search_phase6c_test.dart`,
+`search_refine_test.dart`, `search_rpc_test.dart`, `soulseek_test.dart`,
+`soulseek_native_engine_test.dart`, `soulseek_shares_test.dart`,
+`soulseek_chat_test.dart`; Companion tests; engine tools (`CallsTest`,
+`ShareIndexTest`, `ChatTest`, `RouteCoverageTest`, `UploadSlotsTest`).
+Known failing, not ours: `download_dock_test`, `scan_real_test`,
+`settings_search_test`.
+
+## 4. UI review: where Search departs from the rest of the app
+
+The yardstick is the Library tab: the most used, most polished screen, and
+the one Search results already imitate.
+
+| # | Finding | Where | Fix (stage) |
+|---|---|---|---|
+| U1 | **Header while searching is built differently from Library.** Library: title + caption (count) + header actions (sort menu, refresh, settings) + search bar + view bar. Search with results: the toolbar row (source chip, signal, count, sort chip, filter button), the bar, the mode bar | `search_screen.dart` build, `search_toolbar.dart` | While results show: count → header caption, sort → a `HeaderAction` menu like Library's `_sortMenu`, filter → `HeaderAction` with a badge, Tracks/Folders → `ViewBar`. The source chip stays where it is (D12) (G1) |
+| U2 | *(out of scope, D12)* Where the source picker sits stays as it is | | |
+| U3 | **4-bar `ConnectionSignal`** is a Flet leftover; nothing else in the app uses signal bars | `search_cards.dart` | Gone; status lives in the source menu rows and M's cards |
+| U4 | **Floating progress cards** sit over the results with a hard-coded 68 px spacer; Library shows long work as a banner in the header (`_ScanBanner`: tinted edge, `LinearProgressIndicator`, one status line) | `SearchOverlayCard`, `search_screen.dart` | Search progress and preview progress become a header banner in `_ScanBanner`'s style (shared widget `ProgressBanner`), with Stop (M2) |
+| U5 | **Results built eagerly**: one `ListView(children:)`, variable-height rows. Library uses `ListView.builder` with `itemExtent: TrackRow.height` | `_buildSearchResults` | `CustomScrollView` + `SliverList.builder` / fixed extent for flat rows (P1) |
+| U6 | **`SearchResultRow` re-draws `TrackRow`** by hand, so they drift (paddings, badge, playing tint) | `search_cards.dart` | One row: `TrackRow` gets a trailing slot and a subtitle builder; Search passes its download button, source count and availability dot (G2) |
+| U7 | **Two expandable-row designs.** Library's albums/artists open inline with `BrowseList` tiles and a turning `_Chevron`; Search has its own tree with `depth * 16` indents and "Load more" rows | `SearchResultRow`, `browse_view.dart` | Search folders/albums/artists open inline with Library's tiles and chevron (G3). Multi-source details stay in the long press |
+| U8 | **Two selection systems.** Library: `SelectionController`; Search: its own selection set and `SearchSelectionBar` | `search_controller.dart` §Multi-select | Search uses `SelectionController`'s pattern and the Library's selection bar look (R2, G4) |
+| U9 | **Long-press sheet rebuilds rows** instead of `MenuRow` / `TrackMenuCard` | `search_result_menu.dart` | Built from `MenuRow` and a `TrackMenuCard`-style card (G5) |
+| U10 | **Source colours clash and disagree.** Phone: Soulseek `0xFFFFD60A` = the default accent yellow (hard-coded in `soulseek_ui.dart` and `download_dock.dart`), Qobuz amber, Deezer purple, all fixed (ignore `CategoryPalette`'s harmonised style). Companion: Qobuz blue `#4C8DFF`, Deezer `#B26BFF`, Soulseek green `#3DBE7A` | `tokens.dart`, `soulseek_ui.dart`, `download_dock.dart`, `page_search.dart` `SOURCES` | Source colours become palette roles (`context.source('soulseek')`), harmonised with the accent like the library categories; the Companion uses the same values (G6) |
+| U11 | **Two download lists.** Qobuz/Deezer go to the download dock and activity pill; Soulseek transfers only appear in the Soulseek sheet | `download_dock.dart`, `soulseek_ui.dart` | One downloads list with a source badge, jobs on other devices included; the Soulseek sheet keeps session, VPN and uploads (G7, M4) |
+| U12 | **Soulseek downloads land raw**: `Music/Soulseek/<the peer's folder>/<file>`, untagged, not named like other downloads, picked up by a quiet scan | `MusicSink.cs`, `main.dart` `onCompleted` | One after-download pipeline for every source: check → convert (tier) → tags/cover → name and file → catalogue (C2) |
+| U13 | **A header action that comes and goes**: the wishlist bookmark appears only for Soulseek with a query, shifting the other actions | `search_screen.dart` | Wishlist in the empty state and the long press (E7) |
+| U14 | **Empty and error states** are a 12 px dim line, a banner or a full-page error depending on path | `_appendTypedResults`, `SearchErrorState`, `SearchErrorBanner` | One empty-state component with icon, sentence and one action, used by all causes (M3) |
+| U15 | *(out of scope, D12)* The landing page is unchanged | | |
+| U16 | **Companion caps lists silently** (120/150/200 rows; 50 online results) | `page_search.dart` | No caps; a virtual list or "Show more" with counts (P5) |
+| U17 | **Ranking and filters exist twice** (Dart and JS) and can disagree | `search_refine.dart`, `page_search.dart` | The phone (or a host) sends results already grouped, scored and filtered; the page only draws (R3) |
+| U18 | **Results are untyped maps** (`Map<String, Object?>` with `ui_title`, `ui_detail`, `slsk_file`…) | everywhere in `search/` | A typed `SearchResult` (source, kind, title, subtitle, quality, size, sources, owned…) with a map adapter while migrating (R1); also what jobs serialise (O2) |
+
+## 5. Rules
+
+1. **Every download runs behind a VPN, fail-closed, on whichever device runs
+   it** (D11). Each device checks the VPN it already has, as the phone does
+   today: all public IPv4 routed through it, sockets bound to it, re-checked
+   on every network change; if it drops, the download stops at once (O3).
+2. **Soulseek is delegated per job, not held** (D10). The device that
+   searches keeps searching; a delegated download logs the host in for that
+   job only. The network allows one login per account, so the phone and a
+   host never log in at the same moment: the hand-over waits for the phone's
+   own transfers, the phone logs out, the host logs in (O10).
+3. **Loud visibility, no linger, wherever Soulseek runs.** While a host is
+   logged in, the phone shows it (notification + pill: "Soulseek: *Server*
+   is downloading 4 of 12") and so does the Companion page, each with Stop.
+   The host logs out as soon as its job ends.
+4. **Fail loudly** (D9): a failed download is never retried on its own; it
+   says why (notification, row, downloads list) and offers Try someone
+   else.
+5. **The tier decides the result** (D1). Converting never makes a file
+   better than its source; a converted download replaces its original (D2).
+   Converting **existing** songs asks first if it would remove the
+   household's only lossless copy.
+6. **Search uses the app's kit**, never its own copy of a component the
+   Library or Settings already has (section 4).
+7. Mac parity, same confirmations; plain words.
+
+## 6. Stages
+
+Branch `search/5.2`, one commit per step, tests with each.
+
+### S0: baseline on the Pixel
+
+| # | What | Done when |
+|---|---|---|
+| S0.1 | The never-run checks in `SOULSEEK_M3_M4_PLAN.md` §5a, on the real network | Each row ✅ or added to section 4 |
+| S0.2 | "Before" screenshots: each source, searching, results, folder open, long press, download dock, Soulseek sheet, 340 px, light theme | `docs/images/search-5.1/` |
+| S0.3 | Time an album hunt on Soulseek, counting taps and dead ends | A number to beat |
+
+### R: groundwork (no visible change)
+
+| # | What | Notes |
+|---|---|---|
+| R1 | **Typed `SearchResult`** with `fromMap`/`toMap`, used by new code; old map readers migrated file by file (U18) | Serialisable for jobs (O2) and RPC |
+| R2 | **Split `SearchTabController`**: `SearchSources` (which, credentials, where it runs), `ResultList` (refine, grouping, stable order, visible rows), `PreviewPlayer`, selection via a `SelectionController`-style class; the controller composes them | Each piece gets its own test file |
+| R3 | **Ranking and grouping in one place**: `search_refine.dart` + E1/E2 logic move to `mai_an_core` (pure Dart); the RPC sends grouped, scored rows; the Companion JS stops sorting and filtering on its own | Removes U17 |
+| R4 | **Shared widgets** pulled out of Library: `ProgressBanner` (from `_ScanBanner`), Library's expandable tile and chevron made public, `TrackRow` trailing slot | No visual change in Library (golden or widget test) |
+
+### P: no more pages
+
+| # | What | Notes |
+|---|---|---|
+| P1 | **One lazy list**: drop `kSearchItemsPerPage`, `currentPage`, `totalPages`, `setPage`, `SearchPaginationBar`; `CustomScrollView` with slivers (local matches, results), fixed extent for flat rows (U5) | |
+| P2 | **Qobuz/Deezer load more** near the end of the list; artists' "Load more" rows too | `streamrip_search.dart` pages per request |
+| P3 | **Soulseek results stop jumping**: on-screen rows keep their place; better matches gather behind "N better matches — show"; one re-sort at the end if the user hasn't scrolled | Fixes §5's open "reshuffle" |
+| P4 | Position kept per source and view; scroll-to-top; view bar pinned | |
+| P5 | Companion page: no caps, same behaviour (U16) | Parity |
+
+Done when: no page bar anywhere; 2,000 rows scroll smoothly on the Pixel;
+streaming never moves the row under the finger.
+
+### M: messages that say what is happening and what to do
+
+One vocabulary, `lib/search/search_messages.dart` (strings mirrored on the
+Companion page through the RPC, not copied).
+
+| Situation | Message and action |
+|---|---|
+| Soulseek search running | Header banner (U4): "Asking Soulseek… 34 people, 812 files" + Stop; ends "Done — 34 people answered" |
+| No answers | "Nobody shared anything matching *x*." + tips (fewer words, no year or format) + Save to wishlist |
+| VPN off / offline | Names what's missing on the device that would run it ("The server's VPN is down") + one button that fixes or explains |
+| Waiting on the peer | "In *user*'s queue, position 14" + Try someone else |
+| Peer offline / refused / too many files | **Fails loudly** (D9): OS notification "Couldn't get 3 files from *user*: they went offline", the row turns red with the reason, the downloads list keeps it until dismissed; Try someone else. Nothing retries on its own |
+| Stalled | 60 s without bytes: "Stalled" + Try someone else (still no automatic switch) |
+| Running elsewhere | "Downloading on *Server* — 4 of 12" |
+| Host can't run it | Loud, same as a failure: "*Server* can't download now: its VPN is off" + Download on this phone instead |
+| Done | Where and in what format: "Saved on Server · AAC 320" |
+
+| # | What |
+|---|---|
+| M1 | Every `TransferState` and engine end/fail reason → one line + one action; table-driven tests |
+| M2 | Header progress banner for search and preview (replaces `SearchOverlayCard`) |
+| M3 | One empty-state component for every cause (U14) |
+| M4 | Download list, OS notification, Companion page: same strings, including jobs on other devices |
+| M5 | ⓘ sheets (Settings' info-button pattern) for queue, free slot, lossless, bitrate, tier, "runs on" |
+
+### E: less effort to get an album
+
+| # | What | Notes |
+|---|---|---|
+| E1 | **Same release across people → one result**: matching file lists (cleaned names, count, sizes within a few %, format) fold into "Album · FLAC · 7 sources"; tracks likewise | `mai_an_core` (R3); strict rule, tests with near-misses |
+| E2 | **Best source picked**: matches the tier (C1) ≫ free slot ≫ short queue > speed; "Choose source…" in the long press | Pure function |
+| E3 | **Try someone else** (manual only, D9): next source in the group for that file; offered on every failure | |
+| E4 | Non-audio hidden; folders with numbering gaps marked "incomplete", ranked lower | |
+| E5 | Ownership on Soulseek results, so "Hide what I already have" works there | |
+| E6 | Go online from the search box: offline → M3's card with Go online in place | Gates unchanged |
+| E7 | Wishlist: "Save to wishlist" in the empty state and the long press instead of a header icon that comes and goes | Recents unchanged (D12) |
+
+### G: the look, in the app's style
+
+Scope: what you see while searching (D12). Mock-ups from the S0.2
+screenshots first (one artifact page, phone and Companion side by side),
+agreed with the user, then code.
+
+| # | What | Fixes |
+|---|---|---|
+| G1 | **Header while searching, like Library's**: title "Search" + caption ("812 results"); actions: sort menu, filter (badge), settings; the source chip where it is today (without the signal bars); the search bar; `ViewBar` for Tracks / Albums / Artists or Folders / Tracks; the progress banner under it. The "On:" choice (O1) lives in the tier sheet and the Get button, not in the header | U1, U3, U4 |
+| G2 | **Rows are `TrackRow`s**: format badge in three tones (hi-res / lossless / lossy, from `FormatBadge`), title, "artist · album" or "artist · N files", trailing: source count, availability dot (free slot / queue / offline), owned tick, download button with a progress ring | U6 |
+| G3 | **Albums, folders, artists open inline** with Library's tile and chevron; the tracklist under it; "Get album" at the end of the open folder showing tier and device ("Get · High · on Server") | U7 |
+| G4 | **Selection** looks and behaves like Library's (same bar, same tick, same long-press entry) | U8 |
+| G5 | **Long press** from `MenuRow` + card: quality, size, length, sources (for a group), the user, Preview, Get, Choose source, Try someone else, Save to wishlist, Select | U9 |
+| G6 | **Source colours** as `CategoryPalette` roles (harmonised with the accent when that style is on; Soulseek no longer the accent's own yellow); the Companion reads the same values | U10 |
+| G7 | **One downloads list** (dock + activity pill) for every source and device; the Soulseek sheet: session, VPN, "online on…", uploads, community | U11 |
+| G9 | 340 px screens, light theme, glass opacity extremes (0.15 and solid), motion timings from `Tokens.motion*` | |
+| G10 | Companion page gets the same results anatomy (caption, sort/filter, rows, inline open, banner) | Parity |
+
+### C: one quality choice for every source, conversion to fill the gap
+
+**Tiers (D1)**: the existing tier sheet and default apply to Soulseek too.
+
+| Tier | Qobuz / Deezer (unchanged) | Soulseek |
+|---|---|---|
+| **High** | MP3 320 from the service | Prefer lossy ≥ 320 kbps; if only lossless, download it and **convert to AAC 320** |
+| **CD Quality** | 16-bit FLAC | Prefer 16-bit lossless; if only 24-bit: convert to 16-bit/44.1 FLAC where ffmpeg runs; on the phone keep the 24-bit file and say so (no resampler on Android) |
+| **Hi-Res** | 24-bit FLAC (Deezer: 16-bit) | The best copy found, as it is |
+
+Converting never makes a file better: a 256 kbps MP3 stays as it is under
+High. For Soulseek the sheet's High line reads "MP3 / AAC 320 kbps
+(converted if needed)".
+
+**Where conversion runs:** phone: `MediaCodec` + `MediaMuxer` (AAC-LC in
+M4A), no ffmpeg in the APK, one file at a time, pauses on low battery, not
+limited to charging (D6). Companion/server: ffmpeg through the existing
+`Quality` profiles (`aac_320k` = High) plus a 16-bit FLAC profile.
+
+| # | What | Notes |
+|---|---|---|
+| C1 | **Tiers for Soulseek**: the tier sheet (`showQualitySelectorBatch`) or the default; E2 scores by it; the long press says "will be converted to AAC 320" when it applies | |
+| C2 | **One after-download pipeline for every source** (U12): verify → convert to tier → tags and cover (tagger; tags read from the source file, folder names as fallback) → name with `file_names.dart` into the library folder → catalogue. Soulseek's raw `Music/Soulseek` files go through it; the 3 s quiet scan goes | The engine keeps writing to its own folder; Mai-An moves the result |
+| C3 | **Phone encoder** (`TranscodeBridge.kt`, `lib/convert/`): file in, file out, progress, cancel; output checked (decodes, duration within 0.5 s) before the original is removed (D2) | In the download foreground service |
+| C4 | **Host conversion** with ffmpeg profiles; 16-bit FLAC profile added | Mac/core tests (ffmpeg in CI) |
+| C5 | **"Convert…" for library songs** (long press on song/album/artist/selection): tier or profile; on the phone or as a job on a host; replaces that device's copy; asks first if it would remove the only lossless copy | Companion parity |
+| C6 | **One format table** in `mai_an_core`: Original, Hi-Res, CD (16-bit FLAC), High (AAC 320), AAC 256, AAC 192, AAC VBR; used by tiers, transfer profiles and labels | Replaces `_qualityLabels` in `sync_manager.dart` and the tier subtitles |
+| C7 | **Per-device format (D3)**: Settings → "Where your music lives" → each device "Keep files here as: Original / CD / High / AAC 256 / AAC 192", synced with the household (device records / layout settings), shown on the Network page. Copies sent to a device are converted by the sender when it has ffmpeg, else by the receiving phone; downloads made on a device follow its rule. **A lossy copy never counts as a copy of a lossless file for the last-copy rule** | Network design |
+
+### O: download anywhere (offload)
+
+Every download mode can run on the phone, a Companion or the server (D4,
+D7, D8). Offloading **delegates a download**; it doesn't move search or
+change how Soulseek works (D10). Search stays where it is today.
+
+**Shared**
+
+| # | What | Notes |
+|---|---|---|
+| O1 | **"On:" choice** in the tier sheet and on the Get button ("Get · High · on Server"): This phone / each reachable computer whose record can download that source. Default in Settings → Search, per source, synced | Records' `can.download` becomes a list of sources |
+| O2 | **A delegated download is a job** (PLAN_5.0): a synced entry addressed to a device: source, typed item(s) from R1 (for Soulseek: user + exact file paths + sizes, as found by the phone's search), tier. The phone may leave; the result arrives as a song (grey on the phone unless its rule keeps it). Live progress when connected, else at sync; Stop from any device | Jobs table in `mai_an_core` |
+| O3 | **Host VPN check (D11)**: the host uses the VPN it already runs. Before each job and on every network change it checks, like the phone's `VpnRoutes`/`RouteCoverage`: a VPN interface is up, all public IPv4 routes through it, DNS is covered; the download's sockets are bound to that interface (macOS `IP_BOUND_IF`, Linux `SO_BINDTODEVICE`). If any check fails, the job stops at once and fails loudly (M) | `RouteCoverage.cs` is pure and portable; Dart port for Qobuz/Deezer |
+| O4 | **Credentials** sync encrypted to paired devices only, never in backups or exports | Test PLAN_5.0 Q4: one Qobuz/Deezer account from two places |
+| O5 | **Download on this phone instead**: offered when the chosen device can't (offline, VPN off) | One tap, loud message first |
+
+**Qobuz and Deezer on a host (PLAN_5.0 stage E)**
+
+| # | What |
+|---|---|
+| O6 | Clients to `mai_an_core`; the download queue's workflow gets a Flutter-free half (no visible change) |
+| O7 | The host runs Qobuz/Deezer jobs behind O3 into its library, through C2's pipeline and C7's rule. Search still runs on the phone, as today |
+
+**Soulseek delegated to a host (D10)**
+
+| # | What | Notes |
+|---|---|---|
+| O9 | **Engine split**: the protocol half (section 3) into a shared project; the Android half stays; a host build (`linux-x64`, `linux-arm64`, `osx-arm64`) that the Companion starts for a job, over a local socket with the same API v2 calls/events; a file sink instead of MediaStore | Engine updates shipped like the APK (signed, version-checked) |
+| O10 | **Hand-over for one login per account**: when a Soulseek job is sent, the phone finishes (or the user stops) its own transfers, logs out, and the job goes; the host logs in, downloads exactly the listed files from the listed users, and logs out. If the phone goes online again meanwhile, the host's job pauses loudly ("Soulseek is in use on your phone") rather than kick the phone | No household-wide state beyond the job itself |
+| O11 | **Visibility and no linger** (rule 3): the phone's notification and pill while a host is logged in for a job, with Stop; the host logs out the moment its job ends or fails | |
+| O12 | **Sharing while a host is logged in**: the official server refuses an account with nothing shared (step 8.4), so the host shares its own `Soulseek Share` folder during the job; upload slots as on the phone; uploads don't extend the login (Q4 of the M3/M4 plan) | `ShareRequirement` |
+| O13 | **Mac Companion as host (D8)**: same engine build, same O3 check against the Mac's VPN app | In 5.2 |
+| O14 | Companion page: the On: choice, jobs, "Server is downloading…" | Parity |
+
+## 7. Order
+
+1. **S0**, **R1–R4**.
+2. **P** + **M** (same files).
+3. **G1–G6** with **E1–E2** (rows, grouping and inline open are one
+   design), after the mock-ups are agreed; then **E3–E7**, **G7**, **G9**,
+   **G10**.
+4. **C1–C3, C6** (tiers for Soulseek, one pipeline, phone conversion).
+5. **O1–O4, O6–O7, C4** (jobs, host VPN check, Qobuz/Deezer on a host, host
+   conversion).
+6. **O9–O12** on the Linux server and **O13** on the Mac.
+7. **C5, C7, O5, O14**.
+
+All of it is 5.2.0, batched, no version bump until the user says. Steps 1–4
+are a natural cut if the user wants an earlier release.
+
+## Checks
+
+- Every step: `flutter analyze`; the Search/Soulseek tests plus new ones;
+  core and Companion tests (ffmpeg in CI); the demo for page changes.
+- R4: Library looks the same (widget tests on `TrackRow`, the banner, the
+  expandable tile).
+- Engine host build: `CallsTest`, `ShareIndexTest`, `ChatTest`,
+  `RouteCoverageTest` on Linux and macOS; a Soulfind job run on the Mac and
+  in a Linux VM.
+- O3: with the VPN off, half-up (split tunnel), and dropped mid-job, a job
+  never sends a byte outside the VPN (checked from the host's socket table,
+  as on the phone in step 8.5).
+- On the Pixel, real network, the user present: S0 again and S0.3 timed
+  again; the search screens against the mock-ups at 340 px and in light
+  theme; a FLAC album as High on the phone (time, battery, tags, cover,
+  analysis, where it's filed); the same album delegated to the server and to
+  the Mac; the phone going online while a host job runs (job pauses loudly);
+  a peer going offline mid-album (loud failure, Try someone else works).
+
+## Risks
+
+- **VPN leaks on a host**: the host doesn't own its VPN (D11), so the check
+  must be as strict as the phone's and run on every network change; tests
+  for split tunnels and a VPN that drops mid-job.
+- **One login per account** (O10): a hand-over race kicks one side; the job
+  waits for the phone's logout before the host logs in.
+- **Grouping mistakes** (E1): strict rule, sources visible, Choose source.
+- **Refactor breaking Library** (R4): Library widget tests before and after.
+- **Phone AAC quality**: fine at 320/256; nothing below 192.
+- **Size of the release**: see Order.
+
+## Open questions
+
+None left from the first two passes. New ones go here.
