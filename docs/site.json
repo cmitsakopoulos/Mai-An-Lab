@@ -43,19 +43,23 @@
   "features": [
     {
       "title": "One library, everywhere",
-      "body": "Every device holds the same catalogue. Edits merge field by field, newest wins, and each field keeps its history so any change can be undone."
+      "body": "Every device holds the same catalogue. Edits merge field by field, newest wins, and each field keeps its history so any change can be undone.",
+      "demo": "household"
     },
     {
       "title": "Zero-setup discovery",
-      "body": "A 4-digit PIN once. Then a UDP beacon, a USB cable without USB debugging, or the internet, direct or through a relay, finds the other device on any network."
+      "body": "A 4-digit PIN once. Then a UDP beacon, a USB cable without USB debugging, or the internet, direct or through a relay, finds the other device on any network.",
+      "demo": "household"
     },
     {
       "title": "It listens to your music",
-      "body": "FFT, mel and chroma features, tempo and key are computed on the phone and placed on a PCA map of how the library sounds."
+      "body": "FFT, mel and chroma features, tempo and key are computed on the phone and placed on a PCA map of how the library sounds.",
+      "demo": "autoplay"
     },
     {
       "title": "Auto-play with an anchor",
-      "body": "The queue reads [playing][your picks][auto-play]. Auto-play walks outward from an anchor track without leaving its genre umbrella, and the Queue Roadmap shows where it is heading."
+      "body": "The queue reads [playing][your picks][auto-play]. Auto-play walks outward from an anchor track without leaving its genre umbrella, and the Queue Roadmap shows where it is heading.",
+      "demo": "autoplay"
     },
     {
       "title": "Punch and Dynamism",
@@ -383,8 +387,8 @@
     }
   },
   "network": {
-    "title": "One link that follows the network",
-    "body": "Pair once with a 4-digit PIN; each device has its own key. After that, devices find each other on their own, and the link between two of them is one session that moves between paths as the network changes. Downloads, sends and streams carry on when it does, instead of failing.",
+    "title": "One household, one link that follows the network",
+    "body": "Pair once with a 4-digit PIN; each device has its own key. Computers pair with each other and sync between themselves, and the phone keeps several computers and uses whichever it reaches. The link between two devices is one session that moves between paths as the network changes, so downloads, sends and streams carry on instead of failing.",
     "paths": [
       {
         "id": "cable",
@@ -430,7 +434,70 @@
         "preview": true
       }
     ],
-    "wake": "A phone asleep in a pocket can still be reached. The computer presents a sealed wake ticket to a stateless gateway, which sends the phone a small, contentless push; the phone then connects by itself. It needs Google Play services."
+    "scenarios": [
+      {
+        "id": "home",
+        "name": "At home",
+        "steps": [
+          "At home, the phone sees both computers on the same Wi-Fi. It ranks a server before the Companion, so it uses the server.",
+          "The Companion and the server sync between themselves over the network: on a change, on a poke and every few minutes."
+        ]
+      },
+      {
+        "id": "cable",
+        "name": "Plugged in",
+        "steps": [
+          "At home, on Wi-Fi, the phone uses the server.",
+          "A USB cable goes into the Companion. The phone uses the cable and stays on it: plugging it in was your choice, so it does not move to the server."
+        ]
+      },
+      {
+        "id": "leave",
+        "name": "Leaving home",
+        "steps": [
+          "A send to the Companion is under way over Wi-Fi.",
+          "Out of the door, Wi-Fi is gone. The session moves to a direct route across the internet and the send carries on.",
+          "This network blocks the direct route. The same session goes through a relay, named by its region.",
+          "Home again. Once a minute the phone looks for a server on the home network, and moves to it when it answers, never mid-round."
+        ]
+      },
+      {
+        "id": "failover",
+        "name": "Server goes off",
+        "steps": [
+          "A song that is only on the server and the Companion plays on the phone, streamed from the server in its original quality.",
+          "The server goes off mid-song. The Companion holds a copy with the same content hash, so the stream carries on from the same byte."
+        ]
+      },
+      {
+        "id": "wake",
+        "name": "Phone asleep",
+        "steps": [
+          "The phone is asleep in a pocket, away from home, with no link open.",
+          "You queue songs for it on the Companion. The Companion sends a small, contentless push through a stateless gateway; it needs Google Play services.",
+          "The phone wakes and connects by itself."
+        ]
+      }
+    ],
+    "sync": "An edit made on one device reaches the others through any device: device records and catalogue changes are passed on, so a device the phone never meets still gets the edit.",
+    "music": {
+      "body": "Each song's file lives on one or more devices; every device holds the whole catalogue. A song this device doesn't have plays from a device that does, in its original quality, and stays in a cache (2 GB on the phone by default). Keep on this device turns a cached song into a real one.",
+      "modes": [
+        {
+          "id": "everywhere",
+          "name": "Everywhere"
+        },
+        {
+          "id": "server",
+          "name": "The server, and what I pick here"
+        },
+        {
+          "id": "own",
+          "name": "Each device its own"
+        }
+      ],
+      "rule": "Remove from this device removes a file only when another device holds an identical copy."
+    }
   },
   "docs": [
     {
@@ -457,5 +524,33 @@
       "title": "Branches, versions and releases",
       "summary": "How work is branched, versioned and released, and the phone-to-computer link protocol."
     }
-  ]
+  ],
+  "autoplay": {
+    "title": "It listens to your music, then keeps playing",
+    "body": "The phone computes FFT, mel and chroma features, tempo and key for every song and places it on a PCA map of how the library sounds. Start Radio from any track and auto-play walks outward from it without leaving its genre umbrella. The walk is deterministic and never plays a track twice; the Queue Roadmap shows where it is heading.",
+    "queue": "The queue reads [playing] [your picks] [auto-play]: your picks always come first.",
+    "rules": [
+      {
+        "id": "listen",
+        "name": "Listen through",
+        "body": "A listen counts after 30 s, or half of a short track. A listen-through pulls the station toward that artist."
+      },
+      {
+        "id": "skip",
+        "name": "Skip early",
+        "body": "An early skip counts against the song. Two, and the station replans."
+      },
+      {
+        "id": "remove",
+        "name": "Remove",
+        "body": "A removed recommendation is never offered again this session, and the station steers away from that artist's neighbourhood."
+      },
+      {
+        "id": "caps",
+        "name": "Variety",
+        "body": "At most one track per album and five per artist in any 24, and four tracks always planned ahead."
+      }
+    ],
+    "note": "Turning auto-play off brings back the queue it set aside. Shuffle and auto-play share one switch: in order, shuffle or auto-play."
+  }
 }
