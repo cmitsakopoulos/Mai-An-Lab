@@ -444,6 +444,14 @@
         ]
       },
       {
+        "id": "stream",
+        "name": "Streaming",
+        "steps": [
+          "Tap a song that isn't on the phone and it plays at once, streamed in its original quality from a computer that holds it: the server if it's on, otherwise the Companion.",
+          "It stays in the phone's cache (2 GB by default), so it plays again without the network. Keep on this device turns it into a real file."
+        ]
+      },
+      {
         "id": "cable",
         "name": "Plugged in",
         "steps": [
@@ -497,7 +505,8 @@
         }
       ],
       "rule": "Remove from this device removes a file only when another device holds an identical copy."
-    }
+    },
+    "alone": "Every other device is optional. On its own, the phone plays your library, analyses every track itself, runs auto-play and stations, and searches your music and the sources you set up. A Companion or a server adds sync, streaming between devices and faster analysis."
   },
   "docs": [
     {
