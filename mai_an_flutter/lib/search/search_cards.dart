@@ -6,6 +6,7 @@ import '../soulseek/soulseek_models.dart';
 import '../ui/format_badge.dart';
 import '../ui/tokens.dart';
 import 'local_search.dart';
+import 'search_result_adapter.dart';
 import 'search_controller.dart';
 
 /// UI building blocks for `SearchScreen` (`StreamripApp/ui/views/search.py`):
@@ -627,23 +628,24 @@ class SearchSelectionBar extends StatelessWidget {
 }
 
 /// Ownership helper reading the stamped fields on a remote result map.
-OwnershipInfo ownershipFromResult(Map<String, Object?> r) => OwnershipInfo(
-  mediaType: '${r['media_type'] ?? 'track'}',
-  isInLibrary: r['is_in_library'] == true,
-  ownedTracks: (r['owned_tracks'] as num?)?.toInt() ?? 0,
-  numTracks: (r['num_tracks'] as num?)?.toInt() ?? 0,
-);
+OwnershipInfo ownershipFromResult(Map<String, Object?> m) {
+  final r = readResult(m);
+  return OwnershipInfo(
+    mediaType: '${m['media_type'] ?? 'track'}',
+    isInLibrary: r.isInLibrary,
+    ownedTracks: r.ownedTracks,
+    numTracks: r.numTracks,
+  );
+}
 
 /// A search result's file format for the row's badge (FLAC, MP3…), or null
 /// when the source doesn't say (Qobuz and Deezer pick the quality at
 /// download).
 String? resultFormat(Map<String, Object?> item) {
-  if (item['source'] != 'soulseek') return null;
-  final name = '${item['filename'] ?? ''}';
-  final dot = name.lastIndexOf('.');
-  if (dot < 0 || dot == name.length - 1) return null;
-  final ext = name.substring(dot + 1).toUpperCase();
-  return ext.length > 5 ? null : ext;
+  final r = readResult(item);
+  if (!r.isSoulseek) return null;
+  final ext = r.quality.extension.toUpperCase();
+  return ext.isEmpty || ext.length > 5 ? null : ext;
 }
 
 /// A track result's length in seconds, when known.
