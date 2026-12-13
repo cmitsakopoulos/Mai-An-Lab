@@ -39,6 +39,9 @@ import 'package:sqlite3/sqlite3.dart';
 ///   role, addresses, what it can do), written by itself.
 /// - `lyrics` (song uid): a song's lyrics (5.1), the whole `record` at once
 ///   (status, text, source, fetched), as `features`.
+/// - `download_job` (uid): `''` is the immutable request, `progress:<target>`
+///   is the target's whole snapshot, and `cancel` is a sticky Stop from any
+///   device. The entity can pass through peers that don't read it yet.
 /// - `proposal` and `review` (uid): To review. Only open ones are logged:
 ///   `''` is what it says (JSON), then `state` when it closes. Nothing closes
 ///   one except a change of its state, so devices that saw different things
@@ -398,6 +401,42 @@ void installSyncTriggers(Database db) {
     'AFTER DELETE WHEN $_idle',
     'playlist_entries',
     "$syncTickSql ${syncLogSql(0, 'entry', 'old.uid', '!', "'{}'")} ${_bump(1)}",
+  );
+
+  // Download progress and Stop are independent so a racing snapshot cannot
+  // clear an offline device's request to stop.
+  const jobRequest =
+      "json_object('target_device', new.target_device, 'source', new.source, "
+      "'tier', new.tier, 'items', json(new.items), 'created', new.created)";
+  trigger(
+    'sx_download_job_ai',
+    'AFTER INSERT WHEN $_idle AND new.requested_by = $_dev',
+    'download_jobs',
+    "$syncTickSql ${syncLogSql(0, 'download_job', 'new.uid', '', jobRequest)} ${_bump(1)}",
+  );
+  // The progress field includes its author's uid. Other devices cannot
+  // occupy the target's cell while the request is still in transit.
+  trigger(
+    'sx_download_job_progress',
+    'AFTER UPDATE OF progress WHEN $_idle AND new.target_device = $_dev '
+        'AND old.progress IS NOT new.progress',
+    'download_jobs',
+    '''
+    $syncTickSql
+    DELETE FROM sync_log WHERE entity = 'download_job' AND key = new.uid
+      AND field = 'progress:' || $_dev;
+    INSERT INTO sync_log (origin, seq, entity, key, field, value, clock)
+      VALUES ($_dev, $_seq + 1, 'download_job', new.uid, 'progress:' || $_dev,
+              new.progress, $syncClockSql);
+    ${_bump(1)}
+    ''',
+  );
+  trigger(
+    'sx_download_job_cancel',
+    'AFTER UPDATE OF cancel_requested WHEN $_idle '
+        'AND new.cancel_requested = 1 AND old.cancel_requested = 0',
+    'download_jobs',
+    "$syncTickSql ${syncLogSql(0, 'download_job', 'new.uid', 'cancel', "'true'")} ${_bump(1)}",
   );
 
   // A song's analysis: the whole record, the timbre as hex.

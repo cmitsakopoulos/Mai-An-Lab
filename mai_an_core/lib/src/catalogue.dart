@@ -67,6 +67,7 @@ class Catalogue {
     'artwork',
     'song_features',
     'song_lyrics',
+    'download_jobs',
     'playlist_entries',
   };
 

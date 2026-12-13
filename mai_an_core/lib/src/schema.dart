@@ -114,6 +114,23 @@ void _createNew(Database db) {
   }
   createSyncTables(db);
   createLyricsTable(db); // 5.1
+  // 5.2 O2: an additive catalogue table. Existing local queues are separate.
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS download_jobs (
+      uid              TEXT PRIMARY KEY,
+      requested_by     TEXT NOT NULL,
+      target_device    TEXT NOT NULL,
+      source           TEXT NOT NULL,
+      tier             TEXT NOT NULL,
+      items            TEXT NOT NULL,
+      created          REAL NOT NULL,
+      progress         TEXT NOT NULL,
+      cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK (cancel_requested IN (0, 1))
+    ) WITHOUT ROWID''');
+  db.execute(
+    'CREATE INDEX IF NOT EXISTS idx_download_jobs_target '
+    'ON download_jobs (target_device, created DESC, uid)',
+  );
   // The devices that share this library, each as it names itself.
   db.execute('''
     CREATE TABLE IF NOT EXISTS devices (

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'catalogue.dart';
+import 'download_jobs.dart';
 import 'entities.dart';
 import 'lyrics.dart';
 import 'safe_path.dart';
@@ -199,6 +200,26 @@ class SyncEngine implements SyncHooks {
         "INSERT OR REPLACE INTO sync_state (k, v) VALUES ('lyrics_read', 1)",
       );
     }
+    if (state('download_jobs_read') == null) {
+      // An older build may already have accepted and relayed these cells.
+      // Rebuild their projection without publishing any of them as our own.
+      db.execute('SAVEPOINT sync_download_jobs');
+      try {
+        e.quiet(() {
+          for (final r in db.select(
+            "SELECT key FROM sync_log WHERE entity = 'download_job' AND field = ''",
+          )) {
+            e._readable(() => materializeDownloadJob(db, r['key'] as String));
+          }
+        });
+        init('download_jobs_read', 1);
+        db.execute('RELEASE sync_download_jobs');
+      } catch (_) {
+        db.execute('ROLLBACK TO sync_download_jobs');
+        db.execute('RELEASE sync_download_jobs');
+        rethrow;
+      }
+    }
     cat.sync = e;
     if (deviceName != null) {
       // What this device is called, said once and again if it changes.
@@ -292,6 +313,12 @@ class SyncEngine implements SyncHooks {
           [r.origin, r.seq],
         );
         _see(r.clock);
+        if (r.entity == 'download_job' &&
+            ((r.field == 'cancel' && r.value != 'true') ||
+                (r.field.startsWith('progress:') &&
+                    r.field != 'progress:${r.origin}'))) {
+          continue;
+        }
         final have = db.select(
           'SELECT clock FROM sync_log WHERE entity = ? AND key = ? AND field = ?',
           [r.entity, r.key, r.field],
@@ -373,6 +400,9 @@ class SyncEngine implements SyncHooks {
     }
     for (final k in dirty['device'] ?? const <String>{}) {
       _readable(() => _device(k));
+    }
+    for (final k in dirty['download_job'] ?? const <String>{}) {
+      _readable(() => materializeDownloadJob(db, k));
     }
     for (final k in dirty['artwork'] ?? const <String>{}) {
       _readable(() => _artwork(k));
