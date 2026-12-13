@@ -1,0 +1,110 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/search/ranked_searches.dart';
+import 'package:mai_an_lab/search/search_refine.dart';
+import 'package:mai_an_lab/soulseek/soulseek_models.dart';
+
+SoulseekResponse peer(
+  String user,
+  List<SoulseekFile> files, {
+  bool free = true,
+  int queue = 0,
+}) => SoulseekResponse(
+  username: user,
+  hasFreeUploadSlot: free,
+  uploadSpeed: 1000,
+  queueLength: queue,
+  files: files,
+);
+
+void main() {
+  test('Soulseek rows: shared ranking, folder files thinned, JSON-safe', () {
+    final ranked = RankedSearches();
+    ranked.putSoulseek('s1')
+      ..add(
+        peer('a', const [
+          SoulseekFile(filename: r'm\Art\Alb\01 x.mp3', size: 5, bitRate: 320),
+          SoulseekFile(filename: r'm\Art\Alb\02 y.flac', size: 20),
+          SoulseekFile(filename: r'm\Art\Alb\cover.jpg', size: 1),
+        ]),
+      )
+      ..add(
+        peer(
+          'b',
+          const [
+            SoulseekFile(
+              filename: r'm\Art\Alb\01 x.mp3',
+              size: 4,
+              bitRate: 192,
+            ),
+          ],
+          free: false,
+          queue: 3,
+        ),
+      );
+
+    final files = ranked.rows(
+      's1',
+      const SearchRefine(sort: SearchSort.quality),
+      view: 'files',
+    )!;
+    expect(files['total'], 3, reason: 'the cover is not audio');
+    expect(
+      [for (final r in files['rows']! as List) (r as Map)['size']],
+      [20, 5, 4],
+    );
+
+    final folders = ranked.rows(
+      's1',
+      const SearchRefine(losslessOnly: true),
+      view: 'folders',
+    )!;
+    expect(folders['total'], 2);
+    expect(folders['shown'], 1, reason: "b's folder has no lossless file");
+    final f = (folders['rows']! as List).single as Map;
+    expect(f['username'], 'a');
+    expect([for (final x in f['files']! as List) (x as Map)['size']], [20]);
+    expect(((f['best']! as Map)['file']! as Map)['extension'], 'flac');
+    expect(() => jsonEncode(folders), returnsNormally);
+  });
+
+  test('online rows: view, refine, and Load more rows left out', () {
+    final ranked = RankedSearches()
+      ..putOnline('q', 'deezer', [
+        {'media_type': 'track', 'id': '1', 'ui_title': 'b', 'year': '2001'},
+        {'media_type': 'track', 'id': '2', 'ui_title': 'a', 'year': '1999'},
+        {'media_type': 'album', 'id': '3', 'ui_title': 'c'},
+        {'media_type': 'load_more_artist', 'id': 'm'},
+      ]);
+    final t = ranked.rows(
+      'q',
+      const SearchRefine(sort: SearchSort.oldest),
+      view: 'track',
+    )!;
+    expect([for (final r in t['rows']! as List) (r as Map)['id']], ['2', '1']);
+    expect(ranked.rows('q', SearchRefine.none)!['total'], 3);
+  });
+
+  test('keeps the last searches only', () {
+    final ranked = RankedSearches(keep: 2)
+      ..putOnline('1', 'qobuz', const [])
+      ..putOnline('2', 'qobuz', const [])
+      ..putOnline('3', 'qobuz', const []);
+    expect(ranked.has('1'), isFalse);
+    expect(ranked.has('3'), isTrue);
+    expect(ranked.rows('1', SearchRefine.none), isNull);
+  });
+
+  test('the wire refine carries the one-off text', () {
+    final r = refineFromWire({
+      'sort': 'size',
+      'text': 'abc',
+      'min_bitrate': 256,
+    }, source: 'soulseek');
+    expect(r.sort, SearchSort.size);
+    expect(r.text, 'abc');
+    expect(r.minBitrate, 256);
+    expect(refineFromWire(null, source: 'qobuz').isDefault, isTrue);
+  });
+}

@@ -8,6 +8,7 @@ import '../downloads/download_queue.dart';
 import '../search/landing_controller.dart';
 import '../search/local_search.dart';
 import '../search/new_releases.dart';
+import '../search/ranked_searches.dart';
 import '../search/search_history.dart';
 import '../settings/config_controller.dart';
 import '../soulseek/soulseek_models.dart';
@@ -136,8 +137,13 @@ class RemoteSearchService {
   final Duration soulseekSearchTimeout;
   final int maxSoulseekResponses;
 
+  /// Recent searches from the Mac, kept so `search.rows` can answer with
+  /// rows ranked and filtered by the shared rules (5.2 R3).
+  final ranked = RankedSearches();
+
   static const rpcMethodNames = [
     'search.online',
+    'search.rows',
     'search.album_tracks',
     'search.artist_albums',
     'search.landing',
@@ -171,6 +177,12 @@ class RemoteSearchService {
         version: 1,
         mutates: false,
         handler: (p, ctx) => searchOnline(p, ctx),
+      ),
+      RpcMethod(
+        name: 'search.rows',
+        version: 1,
+        mutates: false,
+        handler: (p, _) async => searchRows(p),
       ),
       RpcMethod(
         name: 'search.album_tracks',
@@ -437,12 +449,34 @@ class RemoteSearchService {
       ctx.emit({'kind': 'items', 'items': res.items.sublist(i, end)});
     }
 
+    ranked.putOnline(ctx.id, source, res.items);
     return {
       'source': source,
       'query': query,
       'items': res.items,
       'error': res.error,
+      'searchId': ctx.id,
     };
+  }
+
+  /// Rows of a recent Mac search ([RankedSearches.rows]), ordered and
+  /// filtered on the phone by the shared rules, so the page only draws.
+  Map<String, Object?> searchRows(Map<String, Object?> params) {
+    final id = '${params['searchId'] ?? ''}';
+    final entry = ranked.has(id);
+    if (!entry) {
+      throw const RpcException(
+        RpcException.notFound,
+        'That search is no longer on the phone. Search again.',
+      );
+    }
+    final source = '${params['source'] ?? ''}';
+    final view = '${params['view'] ?? 'all'}';
+    return ranked.rows(
+      id,
+      refineFromWire(params['refine'], source: source),
+      view: view,
+    )!;
   }
 
   Future<Map<String, Object?>> albumTracks(Map<String, Object?> params) async {
@@ -977,6 +1011,19 @@ class RemoteSearchService {
     late final StreamSubscription<SoulseekResponse> sub;
     Timer? timer;
 
+    // A page that asks for rows gets them ranked here, at most twice a
+    // second; an older page still gets each raw answer.
+    final answers = ranked.putSoulseek(ctx.id);
+    final wantRows = params['rows'] == true;
+    final refine = refineFromWire(params['refine'], source: 'soulseek');
+    final view = '${params['view'] ?? 'files'}';
+    Timer? rowsTimer;
+    void emitRows() {
+      rowsTimer = null;
+      if (ctx.cancelled) return;
+      ctx.emit({'kind': 'rows', ...?ranked.rows(ctx.id, refine, view: view)});
+    }
+
     void finish() {
       timer?.cancel();
       if (!done.isCompleted) done.complete();
@@ -991,7 +1038,12 @@ class RemoteSearchService {
         }
         responseCount++;
         fileCount += resp.files.length;
-        ctx.emit({'kind': 'peer', 'response': _slskResponseJson(resp)});
+        answers.add(resp);
+        if (wantRows) {
+          rowsTimer ??= Timer(const Duration(milliseconds: 500), emitRows);
+        } else {
+          ctx.emit({'kind': 'peer', 'response': _slskResponseJson(resp)});
+        }
         if (responseCount >= maxSoulseekResponses) {
           unawaited(sub.cancel());
           finish();
@@ -1019,14 +1071,17 @@ class RemoteSearchService {
     );
 
     await done.future;
+    rowsTimer?.cancel();
     if (ctx.cancelled) {
       throw const RpcException(RpcException.cancelled, 'Search cancelled');
     }
+    if (wantRows) emitRows();
     return {
       'query': query,
       'responses': responseCount,
       'files': fileCount,
       'soulseek': soulseekState(),
+      'searchId': ctx.id,
     };
   }
 

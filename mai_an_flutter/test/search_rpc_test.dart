@@ -521,6 +521,100 @@ listen_port = 50300
     },
   );
 
+  test(
+    'search.rows ranks and filters a Mac search on the phone (R3)',
+    () async {
+      final res = await callRpc(
+        'search.online',
+        {
+          'query': 'Roygbiv',
+          'source': 'qobuz',
+          'mediaTypes': ['track'],
+        },
+        null,
+        'q-rows',
+      );
+      expect((res['data']! as Map)['searchId'], 'q-rows');
+
+      Future<Map<String, Object?>> rows(Map<String, Object?> refine) async {
+        final r = await callRpc('search.rows', {
+          'searchId': 'q-rows',
+          'source': 'qobuz',
+          'view': 'track',
+          'refine': refine,
+        });
+        expect(r['ok'], isTrue);
+        return (r['data']! as Map).cast<String, Object?>();
+      }
+
+      final all = await rows({'sort': 'title'});
+      expect(all['total'], 1);
+      expect(((all['rows']! as List).single as Map)['ui_title'], 'Roygbiv');
+      final hidden = await rows({'hide_owned': true});
+      expect(hidden['shown'], 0, reason: 'Roygbiv is owned');
+      expect(hidden['total'], 1);
+      final text = await rows({'text': 'zzz'});
+      expect(text['shown'], 0);
+
+      final gone = await callRpc('search.rows', {'searchId': 'nope'});
+      expect(gone['ok'], isFalse);
+      expect((gone['err']! as Map)['code'], RpcException.notFound);
+    },
+  );
+
+  test(
+    'soulseek.search with rows: ranked folder rows, no raw answers',
+    () async {
+      platform.vpnUp = true;
+      final frames = <Map<String, Object?>>[];
+      final res = await callRpc(
+        'soulseek.search',
+        {
+          'query': 'Roygbiv',
+          'rows': true,
+          'view': 'folders',
+          'refine': {'lossless_only': true},
+        },
+        frames,
+        'sl-rows',
+      );
+      expect(res['ok'], isTrue, reason: '$res');
+      expect((res['data']! as Map)['searchId'], 'sl-rows');
+      final events = [
+        for (final f in frames)
+          if (f['t'] == 'event' && f['sub'] == 'sl-rows')
+            (f['data']! as Map).cast<String, Object?>(),
+      ];
+      expect(events.where((e) => e['kind'] == 'peer'), isEmpty);
+      final last = events.lastWhere((e) => e['kind'] == 'rows');
+      expect(last['view'], 'folders');
+      expect(last['responses'], 1);
+      final folder = (last['rows']! as List).single as Map;
+      expect(folder['ui_title'], 'Boards');
+      final file = (folder['files']! as List).single as Map;
+      expect(
+        (file['file']! as Map)['filename'],
+        r'@@music\Boards\01 - Roygbiv.flac',
+      );
+      expect(file.containsKey('slsk_file'), isFalse);
+      expect(() => jsonEncode(last), returnsNormally);
+
+      // After the search, another view and sort from the same answers.
+      final files = await callRpc('search.rows', {
+        'searchId': 'sl-rows',
+        'source': 'soulseek',
+        'view': 'files',
+        'refine': {
+          'sort': 'quality',
+          'formats': ['mp3'],
+        },
+      });
+      final data = files['data']! as Map;
+      expect(data['total'], 1);
+      expect(data['shown'], 0, reason: 'the only file is FLAC');
+    },
+  );
+
   test('search.online records history and marks owned results', () async {
     final res = await callRpc('search.online', {
       'query': 'Roygbiv',

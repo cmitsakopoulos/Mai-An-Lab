@@ -35,7 +35,9 @@ const SR = {
   mediaFilter: 'all', // 'all' | 'track' | 'album' | 'artist'
   quality: 'cd',
   localRows: [],
-  onlineItems: [],
+  rows: null,        // the phone's ranked rows for the last search (search.rows)
+  rowsFor: null,     // that search's id
+  rowsKey: '',
   onlineError: null,
   onlineStage: '',
   // Active streamed search call
@@ -43,7 +45,6 @@ const SR = {
   searchUnsub: null,
   // Soulseek state + streaming results
   slskState: null,
-  slskResponses: [],
   slskSubId: null,
   slskSubUnsub: null,
   lastLive: false,
@@ -76,68 +77,46 @@ const SORTS = {
   soulseek: [['relevance', 'Best match'], ['quality', 'Quality'], ['size', 'Largest'], ['speed', 'Fastest peer'], ['queue', 'Shortest queue'], ['title', 'Title A–Z'], ['peer', 'User A–Z']],
 };
 
-const FORMATS = {
-  flac: ['flac'],
-  alac: ['alac', 'wav', 'aiff', 'aif', 'ape', 'wv'],
-  mp3: ['mp3'],
-  aac: ['m4a', 'aac'],
-  ogg: ['ogg', 'opus'],
-};
-
-const fold = v => String(v == null ? '' : v).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-const txt = v => { const s = fold(v).trim(); return s ? [0, s] : [1, '']; };
 const yearOf = m => { const y = /\d{4}/.exec(String(m.year || m.release_date || '')); return y ? +y[0] : 0; };
 
-function cmpKeys(a, b) {
-  for (let i = 0; i < a.length && i < b.length; i++) {
-    const x = a[i], y = b[i];
-    const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
-    if (c) return c;
+// The phone ranks and filters every result list with the rules the phone
+// app uses (5.2 R3): the page sends what the user picked and draws the rows
+// it gets back, in that order. Nothing is sorted or filtered here.
+function refineWire(src = SR.source) {
+  const r = RF[src] || RF_DEFAULT;
+  const w = {sort: r.sort, text: SR.filterText.trim()};
+  if (src === 'soulseek') {
+    Object.assign(w, {lossless_only: !!r.lossless, free_slot_only: !!r.freeSlot, formats: r.format ? [r.format] : [], min_bitrate: r.minBr || 0});
+  } else {
+    w.hide_owned = !!r.hideOwned;
   }
-  return a.length - b.length;
+  return w;
 }
 
-function sortBy(list, keyFn) {
-  const keyed = list.map((m, i) => ({m, i, k: keyFn(m)}));
-  keyed.sort((a, b) => cmpKeys(a.k, b.k) || a.i - b.i);
-  return keyed.map(e => e.m);
-}
+const rowsView = () => SR.source === 'soulseek'
+  ? (RF.soulseek.view === 'folders' ? 'folders' : 'files')
+  : (SR.mediaFilter || 'all');
+const rowsKey = () => JSON.stringify([rowsView(), refineWire()]);
 
-function onlineKey(m, sort) {
-  const title = m.ui_title || m.name;
-  switch (sort) {
-    case 'title': return txt(title);
-    case 'artist': return [...txt(m.artist || m.ui_subtitle), ...txt(title)];
-    case 'newest': return [-yearOf(m)];
-    case 'oldest': return yearOf(m) ? [0, yearOf(m)] : [1, 0];
-    default: return [];
+let rowsSeq = 0;
+async function refreshRows() {
+  const id = SR.rowsFor;
+  if (!id || !rpcCan(app.S, 'search.rows')) { if (app.S) drawSearch(app.S); return; }
+  const seq = ++rowsSeq;
+  try {
+    const res = await rpcCall('search.rows', {searchId: id, source: SR.source, view: rowsView(), refine: refineWire()}, {timeoutMs: 15000});
+    if (seq !== rowsSeq || SR.rowsFor !== id) return;
+    SR.rows = res;
+    SR.rowsKey = rowsKey();
+  } catch (e) {
+    if (seq !== rowsSeq) return;
+    if (e.code === 'not_found') { SR.rows = null; SR.rowsFor = null; }
+    SR.onlineError = e.message || 'Could not load the results';
   }
+  if (app.S) drawSearch(app.S);
 }
 
-const qualityKey = f => f ? [f.isLossless ? 0 : 1, -(f.bitDepth || 0), -(f.sampleRate || 0), -(f.bitRate || 0)] : [1, 0, 0, 0];
-
-function slskKey(e, sort) {
-  const p = e.peer;
-  const f = e.file || e.best;
-  switch (sort) {
-    case 'quality': return qualityKey(f);
-    case 'size': return [-(e.file ? e.file.size || 0 : e.size || 0)];
-    case 'speed': return [-(p.uploadSpeed || 0)];
-    case 'queue': return [p.hasFreeUploadSlot ? 0 : 1, p.queueLength || 0, -(p.uploadSpeed || 0)];
-    case 'title': return txt(e.file ? e.file.basename : e.name);
-    case 'peer': return [...txt(p.username), ...txt(e.file ? e.file.filename : e.folder)];
-    // Best match: free slot → lossless → queue → speed (the phone's order).
-    default: return [p.hasFreeUploadSlot ? 0 : 1, f && f.isLossless ? 0 : 1, p.queueLength || 0, -(p.uploadSpeed || 0)];
-  }
-}
-
-function fileMatches(f) {
-  const r = RF.soulseek;
-  if (r.lossless && !f.isLossless) return false;
-  if (r.format && !(FORMATS[r.format] || []).includes(String(f.extension || '').toLowerCase())) return false;
-  if (r.minBr > 0 && !f.isLossless && (f.bitRate == null || f.bitRate < r.minBr)) return false;
-  return true;
-}
+const peerOf = row => ({username: row.username, hasFreeUploadSlot: !!row.free_slot, queueLength: row.queue_length || 0, uploadSpeed: row.upload_speed || 0});
 
 function refineActive() {
   const r = rf();
@@ -310,7 +289,8 @@ function setSource(src) {
   stopActiveSearch();
   stopPreview(false);
   SR.source = src;
-  SR.onlineItems = [];
+  SR.rows = null;
+  SR.rowsFor = null;
   SR.onlineError = null;
   SR.onlineStage = '';
   SR.selecting = false;
@@ -363,9 +343,9 @@ export function leaveSearch() {
   // External search is picked each time: leaving Search goes back to Library.
   if (external(SR.source)) {
     SR.source = 'local';
-    SR.onlineItems = [];
+    SR.rows = null;
+    SR.rowsFor = null;
     SR.onlineError = null;
-    SR.slskResponses = [];
     SR.selecting = false;
     SR.picked.clear();
     if (SR.q.trim()) runLocalSearch(SR.q);
@@ -564,7 +544,8 @@ async function runOnlineSearch() {
   resetResultView();
   const id = uid('srch');
   SR.searchId = id;
-  SR.onlineItems = [];
+  SR.rows = null;
+  SR.rowsFor = null;
   SR.onlineError = null;
   SR.onlineStage = 'Searching ' + SR.source + '…';
 
@@ -573,9 +554,6 @@ async function runOnlineSearch() {
       if (SR.searchId !== id || !ev) return;
       if (ev.kind === 'progress') {
         SR.onlineStage = [ev.stage, ev.detail].filter(Boolean).join(' · ');
-        drawSearch(app.S);
-      } else if (ev.kind === 'items' && Array.isArray(ev.items)) {
-        SR.onlineItems = SR.onlineItems.concat(ev.items);
         drawSearch(app.S);
       }
     });
@@ -591,7 +569,7 @@ async function runOnlineSearch() {
       limit: 50,
     }, {timeoutMs: 60000, id});
     if (SR.searchId === id) {
-      SR.onlineItems = (res && res.items) || SR.onlineItems;
+      SR.rowsFor = (res && res.searchId) || id;
       SR.onlineError = (res && res.error) || null;
       SR.onlineStage = '';
       if (SR.landing) SR.landingAt = 0; // recent searches changed
@@ -611,6 +589,7 @@ async function runOnlineSearch() {
       drawSearch(app.S);
     }
   }
+  if (SR.rowsFor === id) refreshRows();
 }
 
 async function runSoulseekSearch() {
@@ -634,16 +613,20 @@ async function runSoulseekSearch() {
   resetResultView();
   const id = uid('slsk');
   SR.searchId = id;
-  SR.slskResponses = [];
+  SR.rows = null;
+  SR.rowsFor = id;
   SR.onlineError = null;
   SR.onlineStage = 'Listening for Soulseek peers…';
 
+  const startKey = SR.rowsKey = rowsKey();
   if (app.events) {
     SR.searchUnsub = app.events.onRpcEvent(id, ev => {
       if (SR.searchId !== id || !ev) return;
-      if (ev.kind === 'peer' && ev.response) {
-        SR.slskResponses.push(ev.response);
-        drawSearch(app.S);
+      if (ev.kind === 'rows') {
+        // Rows ranked with the choices the search started with; after a
+        // change ask the phone for rows with the new ones.
+        if (ev.view === rowsView() && SR.rowsKey === startKey) { SR.rows = ev; drawSearch(app.S); }
+        else refreshRows();
       } else if (ev.kind === 'error') {
         SR.onlineError = ev.message || 'Soulseek search error';
         drawSearch(app.S);
@@ -653,7 +636,7 @@ async function runSoulseekSearch() {
   drawSearch(app.S);
 
   try {
-    const res = await rpcCall('soulseek.search', {query: q}, {timeoutMs: 55000, id});
+    const res = await rpcCall('soulseek.search', {query: q, rows: true, view: rowsView(), refine: refineWire('soulseek')}, {timeoutMs: 55000, id});
     if (res && res.soulseek) SR.slskState = res.soulseek;
     if (SR.searchId === id) SR.onlineStage = '';
   } catch (e) {
@@ -923,7 +906,7 @@ function syncRefineBar() {
   const src = SR.source;
   const online = src === 'qobuz' || src === 'deezer';
   const slsk = src === 'soulseek';
-  const show = (online && (SR.onlineItems.length || SR.searchId)) || (slsk && (SR.slskResponses.length || SR.searchId));
+  const show = (online || slsk) && !!(SR.rows || SR.searchId);
   $('searchRefine').hidden = !show;
   if (!show) return;
   const r = rf();
@@ -953,7 +936,7 @@ function clearRefine() {
   $('searchFilter').value = '';
   Object.assign(r, {sort: 'relevance', hideOwned: false, lossless: false, freeSlot: false, format: '', minBr: 0});
   saveRf();
-  drawSearch(app.S);
+  refreshRows();
 }
 
 // ── Drawing ──
@@ -1037,35 +1020,23 @@ function drawOnline(s, src, searching) {
   if (SR.onlineError) {
     kids.push(notice('bad', 'alert', SR.onlineError));
   }
-  const r = rf();
-  const needle = fold(SR.filterText.trim());
-  const typed = SR.onlineItems.filter(it => {
-    const mt = it.media_type || 'track';
-    if (mt === 'load_more_artist' || mt === 'search_exhausted') return false;
-    return SR.mediaFilter === 'all' || mt === SR.mediaFilter;
-  });
-  let visible = typed.filter(it => {
-    if (r.hideOwned && it.is_in_library === true) return false;
-    if (needle) {
-      const hay = it._hay || (it._hay = fold([it.ui_title, it.name, it.ui_subtitle, it.artist, it.album].filter(Boolean).join(' ')));
-      if (!hay.includes(needle)) return false;
-    }
-    return true;
-  });
-  if (r.sort !== 'relevance') visible = sortBy(visible, m => onlineKey(m, r.sort));
+  if (SR.rowsFor && !rpcCan(s, 'search.rows')) kids.push(updatePhoneNotice());
+  // Rows as the phone ranked and filtered them (search.rows).
+  const total = SR.rows ? SR.rows.total || 0 : 0;
+  const visible = SR.rows ? SR.rows.rows || [] : [];
 
-  if (!typed.length && !searching) {
+  if (!total && !searching) {
     kids.push(el('div', {class: 'card'}, empty('search',
       SR.q.trim() ? 'No results on ' + src : 'Search ' + src.charAt(0).toUpperCase() + src.slice(1),
       SR.q.trim() ? 'Try another query or check your account in Settings → Phone.' : 'Press Enter or click Search. Downloads enter the phone\'s queue and show on Transfers.')));
     if (!SR.q.trim()) kids.push(...landingCards());
-  } else if (typed.length && !visible.length) {
-    kids.push(el('div', {class: 'card'}, empty('search', 'Every result is filtered out', 'Clear the filters to see all ' + typed.length + '.'),
+  } else if (total && !visible.length) {
+    kids.push(el('div', {class: 'card'}, empty('search', 'Every result is filtered out', 'Clear the filters to see all ' + total + '.'),
       el('div', {class: 'row', style: 'justify-content:center'}, btn('Clear filters', clearRefine, 'ghost'))));
   } else if (visible.length) {
     const keyOf = it => (it.source || src) + ':' + (it.media_type || 'track') + ':' + it.id;
     const pickable = visible.filter(it => (it.media_type || 'track') !== 'artist');
-    const hidden = typed.length - visible.length;
+    const hidden = total - visible.length;
     const head = SR.selecting
       ? el('div', {class: 'head'},
           el('h2', {}, SR.picked.size + ' selected'),
@@ -1167,7 +1138,7 @@ function drawSoulseek(s, searching) {
   if (SR.onlineStage) {
     kids.push(el('div', {class: 'card', style: 'margin-top:12px'},
       el('div', {class: 'row between'},
-        el('span', {class: 'small strong'}, SR.onlineStage + ' (' + SR.slskResponses.length + ' peers)'),
+        el('span', {class: 'small strong'}, SR.onlineStage + ' (' + ((SR.rows && SR.rows.responses) || 0) + ' peers)'),
         btn('Stop search', stopActiveSearch, 'ghost danger'),
       ),
       el('div', {class: 'bar blue indet', style: 'margin-top:8px'}, el('i', {})),
@@ -1177,37 +1148,28 @@ function drawSoulseek(s, searching) {
     kids.push(el('div', {style: 'margin-top:12px'}, notice('bad', 'alert', SR.onlineError)));
   }
 
+  if (SR.rowsFor && !rpcCan(s, 'search.rows')) kids.push(updatePhoneNotice());
+  // Rows as the phone ranked and filtered them (search.rows): folders carry
+  // their files that pass the file filters, files carry their peer.
   const r = RF.soulseek;
-  const needle = fold(SR.filterText.trim());
-  const peers = SR.slskResponses.filter(p => !r.freeSlot || p.hasFreeUploadSlot);
+  const data = SR.rows && SR.rows.source === 'soulseek' ? SR.rows : null;
+  const peersAnswered = data ? data.responses || 0 : 0;
+  const rows = data ? data.rows || [] : [];
   const transfersBtn = btn('Transfers (' + ((st.activeCount || 0) + (st.waitingCount || 0)) + ')', () => go('devices/transfers'), 'ghost');
   const wishBtn = SR.q.trim() && canWish ? btn('Add search to wishlist', addCurrentToWishlist, 'ghost', 'plus') : null;
 
   if (r.view === 'folders') {
-    let groups = [];
-    for (const p of peers) {
-      const by = new Map();
-      for (const f of (p.files || [])) {
-        if (!fileMatches(f)) continue;
-        const k = f.folder || '';
-        if (!by.has(k)) by.set(k, []);
-        by.get(k).push(f);
-      }
-      for (const [folder, files] of by) {
-        const g = {peer: p, folder, name: folderName(folder), files, size: files.reduce((n, f) => n + (f.size || 0), 0)};
-        g.best = sortBy(files, qualityKey)[0];
-        if (needle && !fold([folder, p.username, ...files.map(f => f.basename)].join(' ')).includes(needle)) continue;
-        groups.push(g);
-      }
-    }
-    groups = sortBy(groups, g => slskKey(g, r.sort));
+    const groups = data && data.view === 'folders' ? rows.map(row => {
+      const files = (row.files || []).map(f => f.file).filter(Boolean);
+      return {peer: peerOf(row), folder: row.folder, name: row.ui_title || folderName(row.folder), files, best: row.best ? row.best.file : null, size: files.reduce((n, f) => n + (f.size || 0), 0)};
+    }) : [];
     if (!groups.length) {
       kids.push(el('div', {class: 'card', style: 'margin-top:12px'}, empty('folder',
-        SR.slskResponses.length ? 'No folders match your filters' : SR.q.trim() ? 'No matching Soulseek folders yet' : 'Search the Soulseek network',
+        peersAnswered ? 'No folders match your filters' : SR.q.trim() ? 'No matching Soulseek folders yet' : 'Search the Soulseek network',
         'Type an artist, album, or track and press Enter. Results stream live from peers.')));
     } else {
       kids.push(el('div', {class: 'card', style: 'margin-top:12px'},
-        el('div', {class: 'head'}, el('h2', {}, groups.length + ' folder' + (groups.length === 1 ? '' : 's') + ' from ' + SR.slskResponses.length + ' peers'),
+        el('div', {class: 'head'}, el('h2', {}, groups.length + ' folder' + (groups.length === 1 ? '' : 's') + ' from ' + peersAnswered + ' peers'),
           el('div', {class: 'right'}, wishBtn, transfersBtn)),
         el('div', {class: 'list'}, groups.slice(0, 120).map(g => {
           const spec = g.best ? fileSpecs(g.best).slice(0, 2) : [];
@@ -1222,26 +1184,27 @@ function drawSoulseek(s, searching) {
     return;
   }
 
-  let flat = [];
-  for (const p of peers) {
-    for (const f of (p.files || [])) {
-      if (!fileMatches(f)) continue;
-      if (needle && !fold([f.filename, p.username].join(' ')).includes(needle)) continue;
-      flat.push({peer: p, file: f});
-    }
+  const flat = data && data.view === 'files'
+    ? rows.filter(row => row.file).map(row => ({peer: peerOf(row), file: row.file}))
+    : [];
+  // A file's folder-mates among the rows shown (same peer, same folder).
+  const mates = new Map();
+  for (const e of flat) {
+    const k = e.peer.username + '\u0000' + e.file.folder;
+    if (!mates.has(k)) mates.set(k, []);
+    mates.get(k).push(e.file);
   }
-  flat = sortBy(flat, e => slskKey(e, r.sort));
 
   if (!flat.length) {
     kids.push(el('div', {class: 'card', style: 'margin-top:12px'},
-      empty('search', SR.slskResponses.length ? 'No files match your filters' : SR.q.trim() ? 'No matching Soulseek files yet' : 'Search the Soulseek network',
+      empty('search', peersAnswered ? 'No files match your filters' : SR.q.trim() ? 'No matching Soulseek files yet' : 'Search the Soulseek network',
         'Type an artist, album, or track and press Enter. Results stream live from peers.')));
   } else {
     kids.push(el('div', {class: 'card', style: 'margin-top:12px'},
-      el('div', {class: 'head'}, el('h2', {}, flat.length + ' file' + (flat.length === 1 ? '' : 's') + ' from ' + SR.slskResponses.length + ' peers'),
+      el('div', {class: 'head'}, el('h2', {}, flat.length + ' file' + (flat.length === 1 ? '' : 's') + ' from ' + peersAnswered + ' peers'),
         el('div', {class: 'right'}, wishBtn, transfersBtn)),
       el('div', {class: 'list'}, flat.slice(0, 150).map(({peer, file}) => {
-        const folderFiles = (peer.files || []).filter(x => x.folder === file.folder && fileMatches(x));
+        const folderFiles = mates.get(peer.username + '\u0000' + file.folder) || [];
         return item(file.isLossless ? 'ok' : '', 'note', file.basename || file.filename, [...fileSpecs(file), ...peerSpecs(peer)].join(' · '),
           folderFiles.length > 1 ? btn('Folder (' + folderFiles.length + ')', () => soulseekDownloadFiles(peer.username, folderFiles, folderFiles.length + ' files'), 'ghost') : null,
           btn('Download', () => soulseekDownloadFiles(peer.username, [file], '“' + (file.basename || 'file') + '”'), 'primary', 'down'));
@@ -1249,6 +1212,12 @@ function drawSoulseek(s, searching) {
     ));
   }
   fill('searchBody', ...kids);
+}
+
+// An older phone app has no search.rows: say what to update rather than
+// draw results this page would have to rank itself.
+function updatePhoneNotice() {
+  return el('div', {style: 'margin-bottom:12px'}, notice('warn', 'alert', 'Update Mai-An on the phone to see these results here. This page now shows results in the order the phone ranks them.'));
 }
 
 function submitSearch() {
@@ -1326,19 +1295,19 @@ export function initSearch() {
   $('searchStop').addEventListener('click', stopActiveSearch);
   $('searchMediaType').addEventListener('change', e => {
     SR.mediaFilter = e.target.value;
-    if (app.S) drawSearch(app.S);
+    refreshRows();
   });
   $('searchQuality').addEventListener('change', e => {
     SR.quality = e.target.value;
   });
 
   // Refine bar
-  const redraw = () => { saveRf(); if (app.S) drawSearch(app.S); };
+  const redraw = () => { saveRf(); refreshRows(); };
   $('searchSort').addEventListener('change', e => { rf().sort = e.target.value; redraw(); });
   $('searchFilter').addEventListener('input', e => {
     SR.filterText = e.target.value;
     clearTimeout(filterTimer);
-    filterTimer = setTimeout(() => app.S && drawSearch(app.S), 120);
+    filterTimer = setTimeout(refreshRows, 200);
   });
   $('searchHideOwned').addEventListener('change', e => { rf().hideOwned = e.target.checked; redraw(); });
   $('slskView').addEventListener('click', e => {
