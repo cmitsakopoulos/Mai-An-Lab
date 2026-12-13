@@ -1,0 +1,33 @@
+# Asks the portfolio site to rebuild when a release is published, so its
+# Mai An page (docs/site.json, screenshots, release notes) follows at once
+# instead of at its next scheduled build. Needs the SITE_DISPATCH_TOKEN
+# secret: a fine-grained token with Contents: read and write on
+# cmitsakopoulos.github.io only. Without it, this job does nothing.
+name: notify-site
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch a rebuild to the portfolio site
+        env:
+          TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "SITE_DISPATCH_TOKEN is not set; skipping."
+            exit 0
+          fi
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/cmitsakopoulos/cmitsakopoulos.github.io/dispatches \
+            -d "{\"event_type\":\"mai-an-release\",\"client_payload\":{\"tag\":\"${TAG:-manual}\"}}"
+          echo "Rebuild requested."
