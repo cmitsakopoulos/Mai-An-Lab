@@ -1,5 +1,8 @@
 // Opt-in 5.1.1 before captures. All searches and transfers use synthetic data.
 // Run from mai_an_flutter with flutter test tool/search_s0_capture.dart.
+// A test driver kept under tool/ so the normal suite doesn't run it; it
+// uses the same test-only hooks the widget tests use.
+// ignore_for_file: invalid_use_of_visible_for_testing_member, invalid_use_of_protected_member
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -104,8 +107,7 @@ class _Client extends Fake implements SourceClient {
           'album': {
             'id': 21,
             'title': 'Frequency Studies',
-            if (i != 2)
-              'release_date_original': (2010 + i).toString() + '-05-12',
+            if (i != 2) 'release_date_original': '${2010 + i}-05-12',
           },
         },
     ];
@@ -225,7 +227,7 @@ void main() {
       }))!;
       final lib = LibraryController(
         () => LibraryRepository.open(
-          tmp.path + '/library.db',
+          '${tmp.path}/library.db',
           writable: true,
           fletSeed: [
             ("INSERT INTO artists (id,name) VALUES (1,'Tone Ensemble')", []),
@@ -325,7 +327,7 @@ void main() {
           final img = await boundary.toImage();
           final png = await img.toByteData(format: ui.ImageByteFormat.png);
           File(
-            path.path + '/$name.png',
+            '${path.path}/$name.png',
           ).writeAsBytesSync(png!.buffer.asUint8List());
           img.dispose();
         });
