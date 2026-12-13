@@ -441,7 +441,8 @@
         "steps": [
           "At home, the phone sees both computers on the same Wi-Fi. It ranks a server before the Companion, so it uses the server.",
           "The Companion and the server sync between themselves over the network: on a change, on a poke and every few minutes."
-        ]
+        ],
+        "line": "At home, it picks the best device on its own."
       },
       {
         "id": "stream",
@@ -449,7 +450,8 @@
         "steps": [
           "Tap a song that isn't on the phone and it plays at once, streamed in its original quality from a computer that holds it: the server if it's on, otherwise the Companion.",
           "It stays in the phone's cache (2 GB by default), so it plays again without the network. Keep on this device turns it into a real file."
-        ]
+        ],
+        "line": "Not on your phone? It plays anyway."
       },
       {
         "id": "cable",
@@ -457,7 +459,8 @@
         "steps": [
           "At home, on Wi-Fi, the phone uses the server.",
           "A USB cable goes into the Companion. The phone uses the cable and stays on it: plugging it in was your choice, so it does not move to the server."
-        ]
+        ],
+        "line": "Plug in a cable, and the cable wins."
       },
       {
         "id": "leave",
@@ -467,7 +470,8 @@
           "Out of the door, Wi-Fi is gone. The session moves to a direct route across the internet and the send carries on.",
           "This network blocks the direct route. The same session goes through a relay, named by its region.",
           "Home again. Once a minute the phone looks for a server on the home network, and moves to it when it answers, never mid-round."
-        ]
+        ],
+        "line": "Leave the house. The music carries on."
       },
       {
         "id": "failover",
@@ -475,7 +479,8 @@
         "steps": [
           "A song that is only on the server and the Companion plays on the phone, streamed from the server in its original quality.",
           "The server goes off mid-song. The Companion holds a copy with the same content hash, so the stream carries on from the same byte."
-        ]
+        ],
+        "line": "A computer goes off mid-song. The song doesn't stop."
       },
       {
         "id": "wake",
@@ -484,7 +489,8 @@
           "The phone is asleep in a pocket, away from home, with no link open.",
           "You queue songs for it on the Companion. The Companion sends a small, contentless push through a stateless gateway; it needs Google Play services.",
           "The phone wakes and connects by itself."
-        ]
+        ],
+        "line": "A sleeping phone, woken when it's needed."
       }
     ],
     "sync": "An edit made on one device reaches the others through any device: device records and catalogue changes are passed on, so a device the phone never meets still gets the edit.",
@@ -504,9 +510,19 @@
           "name": "Each device its own"
         }
       ],
-      "rule": "Remove from this device removes a file only when another device holds an identical copy."
+      "rule": "Remove from this device removes a file only when another device holds an identical copy.",
+      "line": "Every device knows every song. You choose where the files live."
     },
-    "alone": "Every other device is optional. On its own, the phone plays your library, analyses every track itself, runs auto-play and stations, and searches your music and the sources you set up. A Companion or a server adds sync, streaming between devices and faster analysis."
+    "alone": "Every other device is optional. On its own, the phone plays your library, analyses every track itself, runs auto-play and stations, and searches your music and the sources you set up. A Companion or a server adds sync, streaming between devices and faster analysis.",
+    "aloneLine": "Or skip all of it. The phone is enough.",
+    "story": [
+      "home",
+      "stream",
+      "leave",
+      "wake",
+      "alone"
+    ],
+    "syncLine": "Change it on one device. Every device agrees."
   },
   "docs": [
     {
@@ -561,5 +577,22 @@
       }
     ],
     "note": "Turning auto-play off brings back the queue it set aside. Shuffle and auto-play share one switch: in order, shuffle or auto-play."
+  },
+  "reel": {
+    "title": "Search, play, and it keeps going",
+    "beats": [
+      {
+        "line": "One search.",
+        "sub": "Your library and every source you set up, in one list."
+      },
+      {
+        "line": "Play it.",
+        "sub": "In its original quality, from wherever the file is."
+      },
+      {
+        "line": "Then it keeps going.",
+        "sub": "Auto-play picks what comes next from how your music sounds."
+      }
+    ]
   }
 }
