@@ -569,19 +569,31 @@
     "note": "Turning auto-play off brings back the queue it set aside. Shuffle and auto-play share one switch: in order, shuffle or auto-play."
   },
   "reel": {
-    "title": "Search, play, and it keeps going",
+    "title": "Search, keep, play, and it keeps going",
     "beats": [
       {
         "line": "Search.",
         "sub": "Pick a source, Qobuz, Deezer or Soulseek. What you already own shows first, under “In your library”."
       },
       {
+        "line": "Keep it.",
+        "sub": "Choose the quality for each download. It arrives tagged, with artwork, and joins the library on every device."
+      },
+      {
         "line": "Play it.",
-        "sub": "Tap a result to hear a preview, or play your own files in their original quality."
+        "sub": "Tap a result to hear a preview. Your own songs play in their original quality, streamed from your computer when they aren’t on the phone."
+      },
+      {
+        "line": "It listens.",
+        "sub": "The phone works out the tempo, key and sound of every song, and places it on a map of your library."
       },
       {
         "line": "Then it keeps going.",
-        "sub": "Auto-play picks what comes next from how your music sounds."
+        "sub": "Auto-play walks outward from the song you start, without leaving its genre. Your picks always come first."
+      },
+      {
+        "line": "See where it’s heading.",
+        "sub": "The Queue Roadmap draws the path ahead on that map."
       }
     ]
   }

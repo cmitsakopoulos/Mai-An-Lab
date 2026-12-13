@@ -1,8 +1,8 @@
 # Web demo
 
 The phone app's Flutter code, adapted to run in a web page over a made-up
-backend. It is the "Web demo" on the Mai An project page. It is not the app
-itself: what the browser can't do is stood in, as listed below.
+backend. It is not on the project page, which shows a drawn tour instead.
+It is not the app itself: what the browser can't do is stood in, as listed below.
 
 Nothing in it talks to a network. The library, the search results and the
 artwork are invented, the database is SQLite in WebAssembly, and the files live
