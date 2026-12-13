@@ -107,6 +107,8 @@ Committed in the commit after `d633ff8`. Unit and widget tests pass (Flutter Sea
 
 **Done when:** every row is ✅ or has a fix or a note under "Still open". Afterwards, tell the user the results, `adb shell svc power stayon false`, and remove the extra test files from the share if you added them.
 
+**Still open, 2026-12-14.** Rows 1–18 await Pixel access. The Mac fixture ran the Search interactions at 412 and 340 logical px, including the mixed-folder download request. The baseline records the observation and outstanding device action for each row. [§5a outcomes and before screenshots](../../docs/images/search-5.1/README.md)
+
 ## 6. Step 10: Search results without the bloat (user's request 2026-12-01)
 
 After the real-network test the user wants bugs ironed out and the Search UI simplified:

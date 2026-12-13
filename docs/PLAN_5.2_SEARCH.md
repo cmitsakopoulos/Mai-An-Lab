@@ -134,6 +134,8 @@ the one Search results already imitate.
 | U17 | **Ranking and filters exist twice** (Dart and JS) and can disagree | `search_refine.dart`, `page_search.dart` | The phone (or a host) sends results already grouped, scored and filtered; the page only draws (R3) |
 | U18 | **Results are untyped maps** (`Map<String, Object?>` with `ui_title`, `ui_detail`, `slsk_file`…) | everywhere in `search/` | A typed `SearchResult` (source, kind, title, subtitle, quality, size, sources, owned…) with a map adapter while migrating (R1); also what jobs serialise (O2) |
 
+**Still open on the Pixel (S0, 2026-12-14).** All 18 §5a device checks, the before captures and the timed album hunt await USB device access. The Mac fixture reproduced the source views and showed that a light OS request still renders the app’s dark theme. [Per-check outcomes and screenshots](images/search-5.1/README.md)
+
 ## 5. Rules
 
 1. **Every download runs behind a VPN, fail-closed, on whichever device runs
