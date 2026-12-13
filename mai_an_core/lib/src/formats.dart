@@ -1,0 +1,514 @@
+/// One format table shared by download tiers, host conversion profiles,
+/// transfers, labels and per-device format rules (5.2 C6).
+///
+/// Replaces scattered label maps (`_qualityLabels`, `qLabel`), download tier
+/// subtitles (`kQualityTiers`) and per-caller ffmpeg encoder tables with one
+/// pure-Dart source of truth.
+library;
+
+import 'search_result.dart';
+
+/// Every audio format profile Mai-An names across download tiers, host
+/// conversions, transfers and per-device storage rules.
+enum FormatProfile {
+  /// Keep the source file unchanged.
+  original(
+    wire: 'original',
+    label: 'Original',
+    shortLabel: 'Original',
+    tierLabel: 'Original',
+    transferLabel: 'Original',
+    subtitle: 'Keep the original file',
+    isLossy: false,
+    transcodes: false,
+  ),
+
+  /// Best available lossless copy, never upsampled or re-encoded.
+  hiRes(
+    wire: 'hires',
+    tierKey: 'hires',
+    label: 'Hi-Res',
+    shortLabel: 'Hi-Res',
+    tierLabel: 'Hi-Res',
+    transferLabel: 'Hi-Res',
+    subtitle: '24-bit FLAC',
+    isLossy: false,
+    transcodes: false,
+    bitDepth: 24,
+  ),
+
+  /// Red Book CD quality: 16-bit / 44.1 kHz FLAC.
+  cd(
+    wire: 'flac_16',
+    tierKey: 'cd',
+    label: 'CD (16-bit FLAC)',
+    shortLabel: 'CD',
+    tierLabel: 'CD Quality',
+    transferLabel: 'FLAC 16-bit',
+    subtitle: '16-bit FLAC',
+    extension: 'flac',
+    mimeType: 'audio/flac',
+    isLossy: false,
+    transcodes: true,
+    bitDepth: 16,
+    sampleRate: 44100,
+    maxSampleRate: 44100,
+  ),
+
+  /// High lossy tier: 320 kbps MP3 from Qobuz/Deezer, or AAC 320 when
+  /// converting from lossless.
+  high(
+    wire: 'aac_320k',
+    tierKey: 'mp3',
+    label: 'High (AAC 320)',
+    shortLabel: 'High',
+    tierLabel: 'High',
+    transferLabel: 'AAC 320',
+    subtitle: 'MP3 / AAC 320 kbps',
+    extension: 'm4a',
+    mimeType: 'audio/mp4',
+    isLossy: true,
+    transcodes: true,
+    bitrateKbps: 320,
+    maxSampleRate: 48000,
+  ),
+
+  /// AAC 256 kbps in M4A.
+  aac256(
+    wire: 'aac_256k',
+    label: 'AAC 256',
+    shortLabel: 'AAC 256',
+    tierLabel: 'AAC 256',
+    transferLabel: 'AAC 256',
+    subtitle: 'AAC 256 kbps',
+    extension: 'm4a',
+    mimeType: 'audio/mp4',
+    isLossy: true,
+    transcodes: true,
+    bitrateKbps: 256,
+    maxSampleRate: 48000,
+  ),
+
+  /// AAC 192 kbps in M4A.
+  aac192(
+    wire: 'aac_192k',
+    label: 'AAC 192',
+    shortLabel: 'AAC 192',
+    tierLabel: 'AAC 192',
+    transferLabel: 'AAC 192',
+    subtitle: 'AAC 192 kbps',
+    extension: 'm4a',
+    mimeType: 'audio/mp4',
+    isLossy: true,
+    transcodes: true,
+    bitrateKbps: 192,
+    maxSampleRate: 48000,
+  ),
+
+  /// Highest-quality VBR AAC in M4A (CoreAudio `aac_at` VBR mode on macOS,
+  /// 320 kbps fallback with ffmpeg's built-in AAC encoder).
+  aacVbr(
+    wire: 'aac_vbr_max',
+    label: 'AAC VBR',
+    shortLabel: 'AAC VBR',
+    tierLabel: 'AAC VBR',
+    transferLabel: 'AAC VBR',
+    subtitle: 'AAC VBR (highest)',
+    extension: 'm4a',
+    mimeType: 'audio/mp4',
+    isLossy: true,
+    transcodes: true,
+    vbr: true,
+    maxSampleRate: 48000,
+  );
+
+  const FormatProfile({
+    required this.wire,
+    this.tierKey,
+    required this.label,
+    required this.shortLabel,
+    required this.tierLabel,
+    required this.transferLabel,
+    required this.subtitle,
+    this.extension,
+    this.mimeType,
+    required this.isLossy,
+    required this.transcodes,
+    this.bitDepth,
+    this.sampleRate,
+    this.maxSampleRate,
+    this.bitrateKbps,
+    this.vbr = false,
+  });
+
+  /// Canonical wire identifier used in transfers, jobs, host conversion and
+  /// per-device format settings.
+  final String wire;
+
+  /// Download tier key persisted in `general.default_quality` and used by
+  /// download queues (`'mp3'`, `'cd'`, `'hires'`), or `null` if this profile
+  /// is not a download tier.
+  final String? tierKey;
+
+  /// Descriptive display label (`CD (16-bit FLAC)`, `High (AAC 320)`…).
+  final String label;
+
+  /// Compact choice label for pickers and per-device settings (`Original`,
+  /// `CD`, `High`, `AAC 256`, `AAC 192`, `AAC VBR`, `Hi-Res`).
+  final String shortLabel;
+
+  /// Download tier title (`High`, `CD Quality`, `Hi-Res`).
+  final String tierLabel;
+
+  /// Short format badge/notification label (`AAC 320`, `FLAC 16-bit`, …).
+  final String transferLabel;
+
+  /// Default explanatory subtitle (`16-bit FLAC`, `MP3 / AAC 320 kbps`…).
+  final String subtitle;
+
+  /// Output file extension without dot when [transcodes] is true (`flac` or
+  /// `m4a`), or `null` when the source file is kept as-is.
+  final String? extension;
+
+  /// Output MIME type when [transcodes] is true, or `null` when source-bound.
+  final String? mimeType;
+
+  /// True for lossy profiles (AAC). Under 5.2 C7, a lossy copy never counts
+  /// as a copy of a lossless file for the last-copy rule.
+  final bool isLossy;
+
+  /// True when a host can transcode audio into this profile via ffmpeg.
+  final bool transcodes;
+
+  /// Target bit depth in bits, when lossless-scoped (`16` for CD, `24` for
+  /// Hi-Res).
+  final int? bitDepth;
+
+  /// Fixed output sample rate in Hz (`44100` for CD), or `null` when
+  /// source-dependent.
+  final int? sampleRate;
+
+  /// Maximum output sample rate in Hz (`44100` for CD, `48000` for AAC), or
+  /// `null` when unconstrained.
+  final int? maxSampleRate;
+
+  /// Target CBR bitrate in kbps (`320`, `256`, `192`), or `null` for lossless
+  /// or VBR profiles.
+  final int? bitrateKbps;
+
+  /// True for variable-bitrate profiles ([aacVbr]).
+  final bool vbr;
+
+  /// Whether this profile preserves lossless audio (never converts lossless
+  /// to lossy).
+  bool get preservesLossless => !isLossy;
+
+  /// Whether this profile is one of the three download tiers.
+  bool get isDownloadTier => tierKey != null;
+
+  /// Default transfer profile (preserves existing Companion `'aac_vbr_max'`).
+  static const FormatProfile defaultTransfer = FormatProfile.aacVbr;
+
+  /// Default per-device storage format (5.2 C7).
+  static const FormatProfile defaultDevice = FormatProfile.original;
+
+  /// Default explicit conversion target.
+  static const FormatProfile defaultConversion = FormatProfile.high;
+
+  /// Default `general.default_quality` setting value (`""` = ask every time).
+  static const String defaultDownloadTierSetting = '';
+
+  /// Download tiers in sheet order: High, CD Quality, Hi-Res.
+  static const List<FormatProfile> downloadTiers = [high, cd, hiRes];
+
+  /// Valid `general.default_quality` / tier keys (`'mp3'`, `'cd'`, `'hires'`).
+  static const Set<String> downloadTierKeys = {'mp3', 'cd', 'hires'};
+
+  /// Per-device "Keep files here as" choices (5.2 C7).
+  static const List<FormatProfile> deviceFormats = [
+    original,
+    cd,
+    high,
+    aac256,
+    aac192,
+  ];
+
+  /// Profiles selectable for host transfers.
+  static const List<FormatProfile> transferProfiles = [
+    original,
+    cd,
+    high,
+    aac256,
+    aac192,
+    aacVbr,
+  ];
+
+  /// Profiles that perform ffmpeg transcoding.
+  static const List<FormatProfile> conversionProfiles = [
+    cd,
+    high,
+    aac256,
+    aac192,
+    aacVbr,
+  ];
+
+  /// Wire-key to transfer-badge label map for all transcoding profiles
+  /// (direct replacement for `_qualityLabels` in `sync_manager.dart`).
+  static const Map<String, String> qualityLabels = {
+    'flac_16': 'FLAC 16-bit',
+    'aac_320k': 'AAC 320',
+    'aac_256k': 'AAC 256',
+    'aac_192k': 'AAC 192',
+    'aac_vbr_max': 'AAC VBR',
+  };
+
+  /// Parse a wire key, download tier key, or common alias. Returns `null`
+  /// when empty or unrecognised.
+  static FormatProfile? tryParse(Object? raw) {
+    if (raw is FormatProfile) return raw;
+    if (raw is! String) return null;
+    final key = raw.trim().toLowerCase();
+    if (key.isEmpty) return null;
+    return switch (key) {
+      'original' => original,
+      'hires' || 'hi_res' || 'hi-res' => hiRes,
+      'flac_16' || 'cd' || 'flac_16_44' || 'cd_flac' => cd,
+      'aac_320k' || 'mp3' || 'high' => high,
+      'aac_256k' => aac256,
+      'aac_192k' => aac192,
+      'aac_vbr_max' || 'aac_vbr' => aacVbr,
+      _ => null,
+    };
+  }
+
+  /// Parse [raw] into a [FormatProfile], returning [fallback] (default
+  /// [original]) when null, empty or unrecognised.
+  static FormatProfile parse(
+    Object? raw, {
+    FormatProfile fallback = FormatProfile.original,
+  }) => tryParse(raw) ?? fallback;
+
+  /// Strictly parse a download tier key (`'mp3'`, `'cd'`, `'hires'`). Returns
+  /// `null` for `""` ("Ask every time") or non-tier values.
+  static FormatProfile? tryParseTier(Object? raw) {
+    if (raw is FormatProfile) return raw.isDownloadTier ? raw : null;
+    if (raw is! String) return null;
+    final key = raw.trim().toLowerCase();
+    return switch (key) {
+      'mp3' => high,
+      'cd' => cd,
+      'hires' => hiRes,
+      _ => null,
+    };
+  }
+
+  /// Normalise `general.default_quality` into `'mp3'`, `'cd'`, `'hires'`, or
+  /// `null` ("Ask every time").
+  static String? normalizedDownloadTierKey(String? raw) =>
+      tryParseTier(raw)?.tierKey;
+
+  /// Human-readable label for a transfer quality key; falls back to the
+  /// uppercased [sourceExtension] (or [originalFallback]) for non-transcoding
+  /// transfers.
+  static String transferLabelFor(
+    Object? rawQuality, {
+    String? sourceExtension,
+    String originalFallback = 'Original',
+  }) {
+    final p = tryParse(rawQuality);
+    if (p != null && p.transcodes) return p.transferLabel;
+    final ext = _cleanExtension(sourceExtension);
+    if (ext.isNotEmpty) return ext.toUpperCase();
+    if (p == hiRes) return hiRes.transferLabel;
+    return originalFallback;
+  }
+
+  /// Source-aware subtitle for the download quality sheet (5.2 C1 / C6).
+  ///
+  /// - [hiRes]: Deezer caps at 16-bit FLAC; Soulseek keeps the best copy as-is.
+  /// - [high]: Soulseek converts lossless to AAC 320 when needed.
+  /// - All other profiles return [subtitle].
+  String subtitleForSources(Iterable<String> sources) {
+    final norm = {
+      for (final s in sources)
+        if (s.trim().isNotEmpty) s.trim().toLowerCase(),
+    };
+    if (this == hiRes) {
+      if (norm.length == 1 && norm.contains('deezer')) {
+        return "16-bit FLAC (Deezer's best)";
+      }
+      if (norm.contains('deezer')) {
+        return '24-bit FLAC (Deezer items: 16-bit)';
+      }
+      if (norm.length == 1 && norm.contains('soulseek')) {
+        return 'Best available, as it is';
+      }
+      return subtitle;
+    }
+    if (this == high) {
+      if (norm.contains('soulseek')) {
+        return 'MP3 / AAC 320 kbps (converted if needed)';
+      }
+      return subtitle;
+    }
+    return subtitle;
+  }
+
+  /// Output file extension (without leading dot) for a source whose extension
+  /// is [sourceExtension].
+  String outputExtensionFor(String sourceExtension) =>
+      extension ?? _cleanExtension(sourceExtension);
+
+  /// Whether [source] should be converted to satisfy this profile under 5.2
+  /// rule 5 ("converting never makes a file better than its source").
+  ///
+  /// - [original] and [hiRes] never convert.
+  /// - [cd] converts lossless files that are not already <= 16-bit / 44.1 kHz
+  ///   FLAC (e.g. 24-bit or > 44.1 kHz FLAC, WAV, ALAC), and never upsamples
+  ///   lossy files.
+  /// - Fixed-bitrate AAC profiles ([high], [aac256], [aac192]) convert
+  ///   lossless files and lossy files whose bitrate exceeds [bitrateKbps],
+  ///   leaving lower-or-equal bitrate lossy files (e.g. 256 kbps MP3 under
+  ///   High) untouched.
+  /// - [aacVbr] converts lossless files only.
+  bool needsConversion(AudioQuality source) {
+    if (!transcodes) return false;
+    if (this == cd) {
+      if (!source.lossless) return false;
+      final alreadyCdFlac =
+          source.extension.toLowerCase() == 'flac' &&
+          source.bitDepth != null &&
+          source.bitDepth! <= 16 &&
+          source.sampleRate != null &&
+          source.sampleRate! <= 44100;
+      return !alreadyCdFlac;
+    }
+    if (source.lossless) return true;
+    final targetKbps = bitrateKbps;
+    if (targetKbps != null &&
+        source.bitRate != null &&
+        source.bitRate! > targetKbps) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Whether storing [source] under this profile yields a lossless copy that
+  /// can satisfy the last-copy rule for a lossless song (5.2 C7).
+  ///
+  /// Strictly `false` whenever [isLossy] is true or [source] is not lossless
+  /// (including [AudioQuality.unknown]): a lossy copy never counts as a copy
+  /// of a lossless file, and converting a lossy source never makes it lossless.
+  bool countsAsLosslessCopyOf(AudioQuality source) =>
+      source.lossless && !isLossy;
+
+  /// Audio codec/rate/bitrate arguments for ffmpeg (excluding input/output
+  /// paths, stream mapping and container flags).
+  ///
+  /// Returns an empty list when [transcodes] is false.
+  List<String> ffmpegEncoderArgs({
+    bool hasAacAt = false,
+    int? sourceSampleRate,
+  }) {
+    if (!transcodes) return const [];
+    if (this == cd) {
+      return const ['-c:a', 'flac', '-sample_fmt', 's16', '-ar', '44100'];
+    }
+    final encoder = hasAacAt ? 'aac_at' : 'aac';
+    final cap = maxSampleRate;
+    return [
+      '-c:a',
+      encoder,
+      if (cap != null && (sourceSampleRate ?? 0) > cap) ...['-ar', '$cap'],
+      ...switch ((hasAacAt, this)) {
+        (true, aacVbr) => const [
+          '-aac_at_mode',
+          '3',
+          '-q:a',
+          '0',
+          '-aac_at_quality',
+          '0',
+        ],
+        (false, aacVbr) || (_, high) => const ['-b:a', '320k'],
+        (_, aac256) => const ['-b:a', '256k'],
+        (_, aac192) => const ['-b:a', '192k'],
+        _ => const <String>[],
+      },
+    ];
+  }
+
+  /// Muxer/container flags for ffmpeg (MP4 `+faststart` for M4A; empty for
+  /// FLAC or non-transcoding profiles).
+  List<String> ffmpegContainerArgs() =>
+      extension == 'm4a' ? const ['-movflags', '+faststart'] : const [];
+
+  /// Complete ffmpeg argument list to convert [src] into [out].
+  ///
+  /// Throws [StateError] when [transcodes] is false ([original], [hiRes]).
+  List<String> ffmpegArgs(
+    String src,
+    String out, {
+    bool hasAacAt = false,
+    int? sourceSampleRate,
+    bool includeArt = true,
+  }) {
+    if (!transcodes) {
+      throw StateError('FormatProfile.$name does not transcode');
+    }
+    return [
+      '-y',
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-i',
+      src,
+      ...ffmpegEncoderArgs(
+        hasAacAt: hasAacAt,
+        sourceSampleRate: sourceSampleRate,
+      ),
+      '-map',
+      '0:a:0',
+      if (includeArt) ...const [
+        '-map',
+        '0:v:0?',
+        '-c:v',
+        'copy',
+        '-disposition:v:0',
+        'attached_pic',
+      ],
+      '-map_metadata',
+      '0',
+      ...ffmpegContainerArgs(),
+      out,
+    ];
+  }
+
+  /// JSON representation for RPC responses and Companion UI consumption.
+  Map<String, Object?> toJson() => {
+    'wire': wire,
+    'tier_key': ?tierKey,
+    'label': label,
+    'short_label': shortLabel,
+    'tier_label': tierLabel,
+    'transfer_label': transferLabel,
+    'subtitle': subtitle,
+    'extension': ?extension,
+    'mime_type': ?mimeType,
+    'lossy': isLossy,
+    'transcodes': transcodes,
+    'bit_depth': ?bitDepth,
+    'sample_rate': ?sampleRate,
+    'max_sample_rate': ?maxSampleRate,
+    'bitrate_kbps': ?bitrateKbps,
+    if (vbr) 'vbr': true,
+  };
+}
+
+String _cleanExtension(String? ext) {
+  if (ext == null) return '';
+  var s = ext.trim();
+  while (s.startsWith('.')) {
+    s = s.substring(1);
+  }
+  return s.toLowerCase();
+}
