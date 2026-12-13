@@ -14,6 +14,7 @@ import '../player/ui/mini_player.dart';
 import '../settings/settings_search.dart';
 import '../sync/send.dart';
 import '../sync/sync_manager.dart';
+import '../ui/progress_banner.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart';
@@ -247,7 +248,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     grouped: true,
                   ),
                 ),
-              if (controller.scanning) _ScanBanner(controller: controller),
+              if (controller.scanning)
+                ProgressBanner(
+                  value: controller.scanProgress,
+                  status: controller.scanStatus,
+                ),
             ],
             child: Builder(builder: _body),
           );
@@ -915,43 +920,6 @@ class _ErrorView extends StatelessWidget {
           textAlign: TextAlign.center,
           style: const TextStyle(color: Tokens.dim),
         ),
-      ),
-    );
-  }
-}
-
-/// library.py `_scan_progress_container`: the bar and the status line,
-/// under the view bar while a scan runs.
-class _ScanBanner extends StatelessWidget {
-  const _ScanBanner({required this.controller});
-  final LibraryController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(Tokens.radiusCard),
-        border: Border.all(color: Tokens.tintEdge(accent)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          LinearProgressIndicator(
-            value: controller.scanProgress,
-            color: accent,
-            backgroundColor: Tokens.surface2,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            controller.scanStatus,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Tokens.dim, fontSize: 11),
-          ),
-        ],
       ),
     );
   }

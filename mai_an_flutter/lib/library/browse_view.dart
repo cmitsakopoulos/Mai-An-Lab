@@ -5,6 +5,7 @@ import '../data/browse_queries.dart';
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
 import '../ui/sliding_segmented.dart';
+import '../ui/expandable_tile.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'genre_colors.dart';
@@ -241,98 +242,6 @@ class BrowseList extends StatelessWidget {
       };
 }
 
-/// The chevron that turns a quarter when its row opens (Flet: 200 ms,
-/// decelerate).
-class _Chevron extends StatelessWidget {
-  const _Chevron({required this.expanded, required this.accent});
-  final bool expanded;
-  final Color accent;
-
-  @override
-  Widget build(BuildContext context) => AnimatedRotation(
-    turns: expanded ? 0.25 : 0,
-    duration: const Duration(milliseconds: 200),
-    curve: Curves.decelerate,
-    child: Icon(
-      Icons.chevron_right_rounded,
-      size: 18,
-      color: expanded ? accent : Tokens.dim,
-    ),
-  );
-}
-
-class _Tile extends StatelessWidget {
-  const _Tile({
-    required this.icon,
-    required this.accent,
-    required this.indent,
-    required this.title,
-    required this.titleLines,
-    required this.subtitle,
-    required this.expanded,
-    required this.tint,
-    required this.trailing,
-    required this.onTap,
-    this.onLongPress,
-  });
-
-  final IconData icon;
-  final Color accent;
-  final double indent;
-  final String title;
-  final int titleLines;
-  final String subtitle;
-  final bool expanded;
-
-  /// Background opacity of the accent while open (artist, genre 0.07;
-  /// album 0.06).
-  final double tint;
-  final List<Widget> trailing;
-  final VoidCallback onTap;
-  final VoidCallback? onLongPress;
-
-  @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.only(left: 16 + indent, right: 12),
-    tileColor: expanded ? accent.withValues(alpha: tint) : null,
-    // Neutral at rest, the category colour once open: a long list stays
-    // calm and the open branch stands out.
-    leading: AnimatedSwitcher(
-      duration: Tokens.motionFast,
-      child: Icon(
-        icon,
-        key: ValueKey(expanded),
-        color: expanded ? accent : Tokens.dim,
-      ),
-    ),
-    title: Text(
-      title,
-      maxLines: titleLines,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(
-        color: Tokens.text,
-        fontSize: 14,
-        fontWeight: FontWeight.w600,
-      ),
-    ),
-    subtitle: Text(
-      subtitle,
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(color: Tokens.dim, fontSize: 12),
-    ),
-    trailing: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ...trailing,
-        _Chevron(expanded: expanded, accent: accent),
-      ],
-    ),
-    onTap: onTap,
-    onLongPress: onLongPress,
-  );
-}
-
 /// "… · 5 not on this phone", or "… · not on this phone" when none of it is.
 String _withGrey(String text, int grey, int here) => grey == 0
     ? text
@@ -363,7 +272,7 @@ class _GenreTile extends StatelessWidget {
     final accent = palette.style == CategoryStyle.multi
         ? genreColor(genre.name)
         : palette.genre;
-    return _Tile(
+    return ExpandableTile(
       icon: CategoryIcons.genre,
       accent: accent,
       indent: 0,
@@ -421,7 +330,7 @@ class _ArtistTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CategoryPalette.of(context);
-    return _Tile(
+    return ExpandableTile(
       icon: CategoryIcons.artist,
       accent: palette.artist,
       indent: depth * 16.0,
@@ -473,7 +382,7 @@ class _AlbumTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CategoryPalette.of(context);
-    return _Tile(
+    return ExpandableTile(
       icon: CategoryIcons.album,
       accent: palette.album,
       indent: depth * 20.0,

@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../data/library_repository.dart';
-import '../ui/format_badge.dart';
+import '../ui/media_row.dart';
 import '../ui/tokens.dart';
 
-/// library.py `_track_row`: format badge, title, "artist · album", duration.
-/// The playing row is tinted and drawn in the accent. Kept light: one
-/// InkWell, one Row.
+/// library.py `_track_row`: format badge, title, "artist · album", duration,
+/// drawn by the shared [MediaRow].
 class TrackRow extends StatelessWidget {
   const TrackRow({
     super.key,
@@ -21,7 +20,7 @@ class TrackRow extends StatelessWidget {
   });
 
   /// library.py ROW_H.
-  static const height = 64.0;
+  static const height = MediaRow.height;
   final Track track;
   final bool playing;
 
@@ -66,84 +65,42 @@ class TrackRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
     final grey = !track.onPhone;
-    final row = Material(
-      color: playing ? accent.withValues(alpha: 0.1) : Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Padding(
-          padding: EdgeInsets.only(left: 16.0 + depth * 16, right: 16),
-          child: Row(
-            children: [
-              if (selected case final ticked?)
-                SizedBox(
-                  width: 42,
-                  child: Checkbox(
-                    value: ticked,
-                    onChanged: onTap == null ? null : (_) => onTap!(),
-                  ),
-                )
-              else
-                FormatBadge(label: track.formatBadge, highlighted: playing),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: playing ? accent : Tokens.text,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      grey
-                          ? greySubtitle(track)
-                          : subtitle(track, inAlbum: inAlbum),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: playing ? accent : Tokens.dim,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (trailing case final t?)
-                t
-              else if (grey && track.canGet) ...[
-                const SizedBox(width: 12),
-                const Icon(
-                  Icons.cloud_download_outlined,
-                  size: 20,
-                  color: Tokens.dim,
-                ),
-              ] else if (track.duration > 0) ...[
-                const SizedBox(width: 12),
-                Text(
-                  track.durationLabel,
-                  style: TextStyle(
-                    color: playing ? accent : Tokens.textTertiary,
-                    fontSize: 12,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ],
+    final Widget? end;
+    if (trailing case final t?) {
+      end = t;
+    } else if (grey && track.canGet) {
+      end = const Padding(
+        padding: EdgeInsets.only(left: 12),
+        child: Icon(Icons.cloud_download_outlined, size: 20, color: Tokens.dim),
+      );
+    } else if (track.duration > 0) {
+      final accent = Theme.of(context).colorScheme.primary;
+      end = Padding(
+        padding: const EdgeInsets.only(left: 12),
+        child: Text(
+          track.durationLabel,
+          style: TextStyle(
+            color: playing ? accent : Tokens.textTertiary,
+            fontSize: 12,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
-      ),
+      );
+    } else {
+      end = null;
+    }
+    return MediaRow(
+      badge: track.formatBadge,
+      title: track.title,
+      subtitle: grey ? greySubtitle(track) : subtitle(track, inAlbum: inAlbum),
+      playing: playing,
+      depth: depth,
+      dimmed: grey,
+      selected: selected,
+      trailing: end,
+      onTap: onTap,
+      onLongPress: onLongPress,
     );
-    // Not here: the row is there but dimmed, until the file is.
-    return grey ? Opacity(opacity: 0.55, child: row) : row;
   }
 }
