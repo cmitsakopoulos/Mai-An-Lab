@@ -263,8 +263,8 @@
   ],
   "notice": "Released under GPL-3.0. Qobuz and Deezer need your own subscription; Soulseek runs only behind a VPN, is offline by default and always visible.",
   "sources": {
-    "title": "One search: your library, Qobuz, Deezer and Soulseek",
-    "body": "Type once. Your own library answers instantly, and the services you pick answer beside it. You choose the quality for each download, and it arrives tagged, with artwork, and joins the catalogue on every device.",
+    "title": "Search your library, and Qobuz, Deezer or Soulseek",
+    "body": "Type once. Your own library answers instantly, and the source you pick answers beside it. You choose the quality for each download, and it arrives tagged, with artwork, and joins the catalogue on every device.",
     "items": [
       {
         "name": "Your library",
@@ -572,12 +572,12 @@
     "title": "Search, play, and it keeps going",
     "beats": [
       {
-        "line": "One search.",
-        "sub": "Your library and every source you set up, in one list."
+        "line": "Search.",
+        "sub": "Pick a source, Qobuz, Deezer or Soulseek. What you already own shows first, under “In your library”."
       },
       {
         "line": "Play it.",
-        "sub": "In its original quality, from wherever the file is."
+        "sub": "Tap a result to hear a preview, or play your own files in their original quality."
       },
       {
         "line": "Then it keeps going.",

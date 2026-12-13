@@ -37,8 +37,8 @@ for speed. The analysis measures tempo, key, energy and timbre. Your library
 becomes a map of how it sounds. **Auto-play** and **stations** keep playing
 similar music from your own collection once your queue runs out.
 
-**Search and downloads.** One search covers your library, Qobuz, Deezer and
-Soulseek. You choose the quality for each download, and downloads arrive
+**Search and downloads.** Each search covers your library and the source you
+pick: Qobuz, Deezer or Soulseek. You choose the quality for each download, and downloads arrive
 tagged, with artwork. Qobuz and Deezer need **your own subscription**, and
 Mai An signs in with your account.
 
