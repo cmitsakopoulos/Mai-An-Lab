@@ -65,6 +65,19 @@ yet tried on the Pixel and the Mac together.
 - **Downloads keep the Mac awake** until they end, like analysis and
   sending.
 
+### Fixed
+
+- **To review lists real questions only.** A file that knows a tag the
+  library lacks (ISRC, album artist, disc number, composer) fills it in
+  without asking, and a file that names only some of a field's values
+  ("Hip Hop" for "Hip Hop;Trap") isn't a disagreement. The hundreds of
+  items this left in the list are settled once, on the first start; the
+  filled-in tags then reach every copy.
+- **Two copies of one song no longer split silently.** Same artist, title
+  and album within 5% of each other in length (an AAC copy a few seconds
+  shorter than the FLAC) now asks in To review instead of becoming a second
+  song; pairs already split are listed there once.
+
 ## [5.1.1] - 2026-12-12
 
 Messages move to the operating system: the phone and the Companion stop

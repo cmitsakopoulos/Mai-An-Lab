@@ -98,7 +98,7 @@ import 'lyrics_service.dart';
 import 'matching.dart';
 import 'mcp.dart';
 
-const appVersion = '5.2.0';
+const appVersion = '5.2.1';
 
 /// The phone ↔ Mac link protocol (the phone's lib/sync/link_protocol.dart
 /// has the mirror pair). Bump [linkProtocol] when a change to the endpoints

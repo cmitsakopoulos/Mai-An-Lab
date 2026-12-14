@@ -22,8 +22,9 @@ import 'schema.dart';
 ///   song revision its tags were last written from. A file behind its song
 ///   is *stale*, and the device holding it rewrites it.
 /// - Tags that a file shows but the song doesn't, when the file is not
-///   stale, were changed by another program. They become **proposals**,
-///   never silent edits.
+///   stale, were changed by another program. Where they differ they become
+///   **proposals**, never silent edits; where the song is blank they fill
+///   it.
 /// - A new file joins the song it surely matches (same fingerprint, or same
 ///   ISRC, or same artist, title and length). An unsure match makes a new
 ///   song plus a **match review** row; merging is the person's call.
@@ -33,6 +34,7 @@ class Catalogue {
     db.execute('PRAGMA foreign_keys = ON');
     ensureSchema(db);
     normalised = schemaVersionOf(db) >= kSchemaVersion;
+    settleFillIns();
   }
 
   final Database db;
@@ -969,7 +971,13 @@ class Catalogue {
           c['duration'] != null &&
           near(c['duration'], sureSeconds)) {
         sure.add(c['id'] as int);
-      } else if (near(c['duration'], unsureSeconds)) {
+      } else if (near(c['duration'], unsureSeconds) ||
+          (sameAlbum &&
+              album.isNotEmpty &&
+              near(c['duration'], _albumSlack(d)))) {
+        // Same album and close in length: an edit or a cut copy is the
+        // listener's call, never a silent second song (5.2.1). A take
+        // much longer than that is simply another song.
         maybe.add(c['id'] as int);
       }
     }
@@ -991,10 +999,28 @@ class Catalogue {
     return (sure: null, maybe: null, reason: '');
   }
 
-  /// Proposes each field where [tags] say something other than the song,
-  /// including a field the song lacks (a copy that knows the composer). An
-  /// empty tag never proposes clearing a field. Returns how many fields
-  /// disagree.
+  /// Fields that hold several values joined with `;` ("Hip Hop;Trap").
+  static const _listFields = {'artist', 'album_artist', 'genre', 'composer'};
+
+  /// Whether [file]'s value says nothing the song's [current] doesn't: a
+  /// reader that keeps only the first of several values ("Hip Hop" for
+  /// "Hip Hop;Trap") isn't a disagreement.
+  static bool _within(String field, Object? current, Object file) {
+    if (!_listFields.contains(field) || current == null) return false;
+    Set<String> parts(Object v) => {
+      for (final x in '$v'.split(';'))
+        if (x.trim().isNotEmpty) x.trim().toLowerCase(),
+    };
+    final have = parts(current);
+    return parts(file).every(have.contains);
+  }
+
+  /// Compares a file's [tags] with its song (5.2.1). A field the song lacks
+  /// is filled from the file at once: a blank isn't a disagreement, and
+  /// the copies were asked about one at a time before, by the hundred.
+  /// A field the song holds differently becomes a proposal, unless the
+  /// file only names some of the song's values. An empty tag never clears
+  /// a field. Returns how many fields disagree.
   int _propose(
     int songId,
     int fileId,
@@ -1004,11 +1030,17 @@ class Catalogue {
     final s = song(songId)!;
     final t = now();
     var n = 0;
+    final fills = <String, Object?>{};
     for (final f in songFields) {
       if (!tags.containsKey(f) || f == 'artwork') continue;
       final v = _clean(f, tags[f]);
       if (v == null) continue;
       if ('${s[f]}' == '$v') continue;
+      if (s[f] == null || '${s[f]}'.trim().isEmpty) {
+        fills[f] = v;
+        continue;
+      }
+      if (_within(f, s[f], v)) continue;
       final open = db.select(
         "SELECT 1 FROM proposals WHERE song_id = ? AND field = ? AND value = ? AND state = 'open'",
         [songId, f, '$v'],
@@ -1022,7 +1054,102 @@ class Catalogue {
       }
       n++;
     }
+    if (fills.isNotEmpty) {
+      final before = s['meta_rev'] as int;
+      final rev = editSong(songId, fills, author: source);
+      // This file already says what was filled: it is as current as it
+      // was, not behind.
+      db.execute(
+        'UPDATE files SET written_rev = ? WHERE id = ? AND written_rev >= ?',
+        [rev, fileId, before],
+      );
+    }
     return n;
+  }
+
+  /// How far apart two copies on the same album may be and still be asked
+  /// about: [unsureSeconds], or 5% of the length when that is more.
+  static double _albumSlack(double? d) => d == null
+      ? unsureSeconds
+      : (d * 0.05 > unsureSeconds ? d * 0.05 : unsureSeconds);
+
+  /// Songs made apart before 5.2.1 only because their lengths differ by
+  /// more than [unsureSeconds]: same artist, title and album, never
+  /// reviewed. Each pair goes to review. Returns how many.
+  int _reviewSplitPairs() {
+    var n = 0;
+    final t = now();
+    for (final r in db.select(
+      'SELECT a.id AS keep, b.id AS newer, '
+      '(SELECT MIN(f.id) FROM files f WHERE f.song_id = b.id) AS file '
+      'FROM songs a JOIN songs b ON b.match_key = a.match_key AND b.id > a.id '
+      'WHERE substr(a.match_key, 1, 1) != char(0) '
+      'AND substr(a.match_key, -1) != char(0) '
+      "AND a.album IS NOT NULL AND a.album != '' "
+      'AND lower(trim(a.album)) = lower(trim(b.album)) '
+      'AND a.duration IS NOT NULL AND b.duration IS NOT NULL '
+      'AND abs(a.duration - b.duration) <= '
+      'max($unsureSeconds, 0.05 * max(a.duration, b.duration)) '
+      'AND NOT EXISTS (SELECT 1 FROM match_review m WHERE '
+      '(m.song_id = a.id AND m.file_id IN (SELECT id FROM files WHERE song_id = b.id)) OR '
+      '(m.song_id = b.id AND m.file_id IN (SELECT id FROM files WHERE song_id = a.id)))',
+    )) {
+      if (r['file'] == null) continue;
+      db.execute(
+        'INSERT INTO match_review (${_uidCol}file_id, song_id, at, reason) '
+        'VALUES ($_uidArg?, ?, ?, ?)',
+        [
+          if (normalised) newUid(),
+          r['file'],
+          r['keep'],
+          t,
+          'same artist, title and album, other length',
+        ],
+      );
+      n++;
+    }
+    return n;
+  }
+
+  /// Settles the proposals made before 5.2.1 that only fill a blank, or
+  /// that name some of a field's values: blanks are filled, the rest
+  /// closed. Runs once per catalogue. Returns how many were settled.
+  int settleFillIns() {
+    if (!normalised) return 0;
+    const key = 'fill_ins_settled';
+    final done = db.select('SELECT 1 FROM catalogue_meta WHERE key = ?', [key]);
+    if (done.isNotEmpty) return 0;
+    return _tx(() {
+      var settled = 0;
+      final open = db.select(
+        // From a file only: a tool's suggestion stays the listener's call.
+        "SELECT id, song_id, field, value, source FROM proposals "
+        "WHERE state = 'open' AND file_id IS NOT NULL ORDER BY id",
+      );
+      for (final p in open) {
+        final id = p['id'] as int, sid = p['song_id'] as int;
+        final field = p['field'] as String;
+        final s = song(sid);
+        if (s == null || p['value'] == null) continue;
+        final cur = s[field];
+        if (cur == null || '$cur'.trim().isEmpty) {
+          editSong(sid, {field: p['value']}, author: '${p['source']}');
+          db.execute("UPDATE proposals SET state = 'accepted' WHERE id = ?", [
+            id,
+          ]);
+          settled++;
+        } else if (_within(field, cur, p['value']!)) {
+          closeProposal(id, 'superseded');
+          settled++;
+        }
+      }
+      settled += _reviewSplitPairs();
+      db.execute('INSERT INTO catalogue_meta (key, value) VALUES (?, ?)', [
+        key,
+        '${now()}',
+      ]);
+      return settled;
+    });
   }
 
   /// The SQL condition on `files f JOIN songs s` for a stale file: behind
