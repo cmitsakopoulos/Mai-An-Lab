@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/search/ranked_searches.dart';
 import 'package:mai_an_lab/search/search_refine.dart';
+import 'package:mai_an_lab/search/result_list.dart';
+import 'package:mai_an_lab/search/local_search.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 
 SoulseekResponse peer(
@@ -68,6 +70,94 @@ void main() {
     expect(((f['best']! as Map)['file']! as Map)['extension'], 'flac');
     expect(() => jsonEncode(folders), returnsNormally);
   });
+
+  test(
+    'phone and wire keep exact peer paths and reject filtered near-misses',
+    () {
+      final ranked = RankedSearches();
+      final answers = ranked.putSoulseek('tone');
+      final list = ResultList(
+        source: () => 'soulseek',
+        soulseekResults: () => answers,
+        soulseekTier: () => 'cd',
+      );
+      addTearDown(list.dispose);
+      void publish() {
+        list.put('soulseek', {
+          'track': answers.ungrouped(folders: false),
+          'album': answers.ungrouped(folders: true),
+          'artist': [],
+        });
+      }
+
+      const a = SoulseekFile(filename: r'one\Tone\01 - Sine.flac', size: 10000);
+      const b = SoulseekFile(filename: r'two\Tone\1. Sine.flac', size: 10100);
+      answers.add(peer('queued', [a], free: false, queue: 3));
+      publish();
+      final first = list.tracks.single['id'];
+      answers
+        ..add(peer('free', [b]))
+        ..add(
+          peer(
+            'bonus',
+            const [
+              SoulseekFile(filename: r'other\Tone\Sine.flac', size: 10200),
+              SoulseekFile(filename: r'other\Tone\Bonus.mp3', size: 3000),
+            ],
+            free: false,
+            queue: 7,
+          ),
+        );
+      publish();
+      list.setRefine(const SearchRefine(losslessOnly: true));
+      expect(list.tracks.single['id'], first);
+      expect(list.tracks.single['username'], 'free');
+      final tracks = ranked.rows(
+        'tone',
+        list.refine,
+        view: 'files',
+        tier: 'cd',
+      )!;
+      final wire = (tracks['rows']! as List).single as Map;
+      expect(wire['id'], first);
+      expect(wire['source_count'], 3);
+      expect(
+        ((wire['sources'] as List)[1]['file'] as Map)['filename'],
+        a.filename,
+      );
+      list.chooseSource(list.tracks.single, 1);
+      expect(list.tracks.single['slsk_file'], same(a));
+      expect(list.tracks.single['username'], 'queued');
+
+      list.setViewMode(SearchViewMode.albums);
+      expect(list.counts, (shown: 2, total: 2));
+      final album = list.albums.first;
+      expect(album['source_count'], 2);
+      final folders = ranked.rows(
+        'tone',
+        list.refine,
+        view: 'folders',
+        tier: 'cd',
+      )!;
+      final wireFolder = (folders['rows']! as List).first as Map;
+      expect(wireFolder['id'], album['id']);
+      expect(wireFolder['source_count'], 2);
+      expect(() => jsonEncode(folders), returnsNormally);
+      final alternate = (wireFolder['sources'] as List)[1] as Map;
+      expect(
+        (alternate['files'] as List).single['file']['filename'],
+        a.filename,
+      );
+      list.expand(ResultList.nodeId(album));
+      expect(list.visibleRows()[1].item['slsk_file'], same(b));
+      list.chooseSource(album, 1);
+      expect(list.visibleRows()[1].item['slsk_file'], same(a));
+      expect(
+        list.soulseekFolderFiles(list.albums.first).single['slsk_file'],
+        same(a),
+      );
+    },
+  );
 
   test('online rows: view, refine, and Load more rows left out', () {
     final ranked = RankedSearches()

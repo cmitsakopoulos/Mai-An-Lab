@@ -3,8 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:mai_an_core/search_palette.dart';
+
 import '../data/library_repository.dart';
 import '../downloads/download_queue.dart';
+import '../downloads/quality_selector.dart' show normalizedDefaultTier;
 import '../search/landing_controller.dart';
 import '../search/local_search.dart';
 import '../search/new_releases.dart';
@@ -18,6 +21,7 @@ import '../soulseek/soulseek_session.dart';
 import '../soulseek/soulseek_shares.dart';
 import '../soulseek/soulseek_store.dart';
 import '../sources/streamrip_search.dart';
+import '../ui/tokens.dart';
 import 'rpc.dart';
 
 /// What the library already holds for one online result (`is_in_library`
@@ -145,6 +149,7 @@ class RemoteSearchService {
   static const rpcMethodNames = [
     'search.online',
     'search.rows',
+    'search.palette',
     'search.album_tracks',
     'search.artist_albums',
     'search.landing',
@@ -184,6 +189,25 @@ class RemoteSearchService {
         version: 1,
         mutates: false,
         handler: (p, _) async => searchRows(p),
+      ),
+      RpcMethod(
+        name: 'search.palette',
+        version: 1,
+        mutates: false,
+        handler: (_, _) async {
+          final settings = config.config;
+          final palette = CategoryPalette.resolve(
+            accent: Tokens.legibleAccent(settings.accent ?? Tokens.accent),
+            style: settings.libraryTabs.categoryStyle,
+          );
+          return {
+            'sources': {
+              for (final source in searchSourceColors.keys)
+                source:
+                    '#${palette.source(source).toARGB32().toRadixString(16).substring(2)}',
+            },
+          };
+        },
       ),
       RpcMethod(
         name: 'search.album_tracks',
@@ -474,6 +498,14 @@ class RemoteSearchService {
     };
   }
 
+  String _searchTier(Map<String, Object?> params) {
+    final requested = params['tier'];
+    final tier = requested is String
+        ? requested
+        : config.config.sources.defaultQuality;
+    return normalizedDefaultTier(tier) ?? '';
+  }
+
   /// Rows of a recent Mac search ([RankedSearches.rows]), ordered and
   /// filtered on the phone by the shared rules, so the page only draws.
   Map<String, Object?> searchRows(Map<String, Object?> params) {
@@ -491,6 +523,7 @@ class RemoteSearchService {
       id,
       refineFromWire(params['refine'], source: source),
       view: view,
+      tier: _searchTier(params),
     )!;
   }
 
@@ -1036,7 +1069,10 @@ class RemoteSearchService {
     void emitRows() {
       rowsTimer = null;
       if (ctx.cancelled) return;
-      ctx.emit({'kind': 'rows', ...?ranked.rows(ctx.id, refine, view: view)});
+      ctx.emit({
+        'kind': 'rows',
+        ...?ranked.rows(ctx.id, refine, view: view, tier: _searchTier(params)),
+      });
     }
 
     void finish() {

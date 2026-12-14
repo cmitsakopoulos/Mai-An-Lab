@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/search_groups.dart';
 
 import '../player/queue_store.dart';
 import '../soulseek/soulseek_results.dart';
@@ -26,7 +27,12 @@ ResultBuckets emptyBuckets() => {'track': [], 'album': [], 'artist': []};
 /// view (Tracks / Albums / Artists), what's opened inline, and the visible
 /// rows.
 class ResultList extends ChangeNotifier {
-  ResultList({required this.source, this.prefs, this.soulseekResults}) {
+  ResultList({
+    required this.source,
+    this.prefs,
+    this.soulseekResults,
+    this.soulseekTier,
+  }) {
     for (final src in kSearchSources) {
       final r = SearchRefine.fromJson(
         prefs?['search_refine_$src'],
@@ -43,6 +49,8 @@ class ResultList extends ChangeNotifier {
   /// The running Soulseek search's answers (folder files for the filters).
   final SoulseekResultSet? Function()? soulseekResults;
 
+  final String Function()? soulseekTier;
+
   bool get _isSoulseek => source() == 'soulseek';
 
   // ── Per-source answers ─────────────────────────────────────────────────
@@ -56,6 +64,9 @@ class ResultList extends ChangeNotifier {
   /// Replaces [src]'s answers; [query] marks them as complete for it (a
   /// later switch back reuses them).
   void put(String src, ResultBuckets buckets, {String? query}) {
+    if (src == 'soulseek' && buckets.values.every((list) => list.isEmpty)) {
+      _chosenMembers.clear();
+    }
     _cache[src] = buckets;
     if (query != null) {
       _cacheQuery[src] = query;
@@ -80,11 +91,13 @@ class ResultList extends ChangeNotifier {
     }
     _stableMemo.clear();
     _hold = false;
+    _refinedMemo.clear();
     _cache.clear();
     _cacheQuery.clear();
     _expanded.clear();
     _loadingNodes.clear();
     _nodeCache.clear();
+    _chosenMembers.clear();
     notifyListeners();
   }
 
@@ -96,7 +109,7 @@ class ResultList extends ChangeNotifier {
     (
       List<Map<String, Object?>>,
       SearchRefine,
-      Object?,
+      String,
       List<Map<String, Object?>>,
     )
   >
@@ -196,7 +209,10 @@ class ResultList extends ChangeNotifier {
     if (memo != null && identical(memo.$1, ranked) && memo.$2 == _hold) {
       return memo.$3;
     }
-    final out = stable.arrange(ranked, hold: _hold);
+    final arranged = stable.arrange(ranked, hold: _hold);
+    final out = _chosenMembers.isEmpty
+        ? arranged
+        : [for (final row in arranged) _withChosenMember(row)];
     _stableMemo[type] = (ranked, _hold, out);
     return out;
   }
@@ -204,20 +220,65 @@ class ResultList extends ChangeNotifier {
   List<Map<String, Object?>> _ranked(String type) {
     final list = raw[type]!;
     final r = refine;
-    if (r.isDefault || list.isEmpty) return list;
-    // A Soulseek folder's files change as answers arrive: the result set is
-    // part of the key, and each publish makes new lists anyway.
-    final results = soulseekResults?.call();
-    final memo = _refinedMemo[type];
+    if (list.isEmpty) return list;
+    final results = _isSoulseek ? soulseekResults?.call() : null;
+    if (r.isDefault && results == null) return list;
+    return _rank(
+      list,
+      r,
+      results,
+      folders: type == 'album',
+      cacheKey: '${source()}:$type',
+    );
+  }
+
+  List<Map<String, Object?>> _rank(
+    List<Map<String, Object?>> list,
+    SearchRefine r,
+    SoulseekResultSet? results, {
+    required bool folders,
+    required String cacheKey,
+  }) {
+    // Each Soulseek publish supplies a fresh list as the files change.
+    final tier = results == null ? '' : soulseekTier?.call() ?? '';
+    final memo = _refinedMemo[cacheKey];
     if (memo != null &&
         identical(memo.$1, list) &&
         identical(memo.$2, r) &&
-        identical(memo.$3, results)) {
+        memo.$3 == tier) {
       return memo.$4;
     }
-    final out = r.apply(list, folderFiles: results?.filesIn);
-    _refinedMemo[type] = (list, r, results, out);
+    final out =
+        results?.grouped(list, r, folders: folders, tier: tier) ??
+        r.apply(list);
+    _refinedMemo[cacheKey] = (list, r, tier, out);
     return out;
+  }
+
+  final _chosenMembers = <String, String>{};
+
+  void chooseSource(Map<String, Object?> row, int index) {
+    final picked = selectGroupSource(row, index);
+    _chosenMembers['${row['id']}'] = activeMemberId(picked);
+    _stableMemo.clear();
+    notifyListeners();
+  }
+
+  Map<String, Object?> soulseekSource(Map<String, Object?> row, int index) {
+    final picked = selectGroupSource(row, index);
+    if (picked['media_type'] == 'album') return picked;
+    final file = soulseekResults?.call()?.trackById(activeMemberId(picked));
+    return file == null ? picked : {...picked, ...file, 'id': row['id']};
+  }
+
+  Map<String, Object?> _withChosenMember(Map<String, Object?> row) {
+    final chosen = _chosenMembers[row['id']];
+    final sources = row['sources'];
+    if (chosen == null || sources is! List) return row;
+    final index = sources.indexWhere(
+      (s) => s is Map && s['member_id'] == chosen,
+    );
+    return index < 0 ? row : soulseekSource(row, index);
   }
 
   /// A Soulseek folder's files that pass the file filters (what opening or
@@ -272,7 +333,20 @@ class ResultList extends ChangeNotifier {
 
   /// Shown / found for the current view, e.g. "120 of 3,400".
   ({int shown, int total}) get counts {
-    int n(String t) => raw[t]!.length;
+    final results = _isSoulseek ? soulseekResults?.call() : null;
+    int n(String type) {
+      final list = raw[type]!;
+      if (results == null) return list.length;
+      if (!refine.hasFilters) return _ranked(type).length;
+      return _rank(
+        list,
+        SearchRefine.none,
+        results,
+        folders: type == 'album',
+        cacheKey: 'total:$type',
+      ).length;
+    }
+
     return switch (_viewMode) {
       SearchViewMode.tracks => (shown: tracks.length, total: n('track')),
       SearchViewMode.albums => (shown: albums.length, total: n('album')),
@@ -340,7 +414,7 @@ class ResultList extends ChangeNotifier {
 
   /// Every row of the current view, with anything opened inline under its
   /// row: one list, drawn lazily (5.2 P1, no pages).
-  List<SearchTreeRow> visibleRows() {
+  List<SearchTreeRow> visibleRows({bool withGet = false}) {
     final list = activeList;
     if (list.isEmpty) return const [];
     final out = <SearchTreeRow>[];
@@ -351,10 +425,20 @@ class ResultList extends ChangeNotifier {
       if (mType != 'artist' && mType != 'album') return;
       final nid = nodeId(item);
       if (!_expanded.contains(nid)) return;
-      final children = _nodeCache[nid];
+      final children = item['source'] == 'soulseek'
+          ? soulseekFolderFiles(item)
+          : _nodeCache[nid];
       if (children == null) return;
       for (final child in children) {
         appendWithChildren(child, depth + 1);
+      }
+      if (withGet && mType == 'album' && children.isNotEmpty) {
+        out.add(
+          SearchTreeRow(
+            item: {...item, 'media_type': 'get_album', 'album_result': item},
+            depth: depth + 1,
+          ),
+        );
       }
     }
 

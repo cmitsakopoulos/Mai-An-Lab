@@ -84,6 +84,7 @@ class SearchTabController extends ChangeNotifier {
       source: () => sources.selected,
       prefs: prefs,
       soulseekResults: () => _soulseekResults,
+      soulseekTier: () => sourceConfig.defaultQuality,
     );
     selection = ResultSelection(fallbackSource: () => sources.selected);
     preview = PreviewPlayer(
@@ -186,7 +187,8 @@ class SearchTabController extends ChangeNotifier {
   void setViewMode(SearchViewMode mode) => results.setViewMode(mode);
 
   /// Every row of the current view (one lazy list, 5.2 P1).
-  List<SearchTreeRow> visibleRows() => results.visibleRows();
+  List<SearchTreeRow> visibleRows({bool withGet = false}) =>
+      results.visibleRows(withGet: withGet);
 
   /// Soulseek: better matches held back so shown rows stay put (P3).
   int get betterMatches => results.betterPending;
@@ -622,7 +624,6 @@ class SearchTabController extends ChangeNotifier {
     }
     if (item['source'] == 'soulseek') {
       // A peer folder's files came with the search: nothing to fetch.
-      results.setChildren(nid, soulseekFolderFiles(item));
       _notify();
       return;
     }
@@ -854,8 +855,8 @@ class SearchTabController extends ChangeNotifier {
       _soulseekPublish = null;
       if (_disposed || _searchId != id) return;
       results.put('soulseek', {
-        'track': answers.tracks,
-        'album': answers.albums,
+        'track': answers.ungrouped(folders: false),
+        'album': answers.ungrouped(folders: true),
         'artist': [],
       });
       if (answers.fileCount > 0) _remotePending = false;

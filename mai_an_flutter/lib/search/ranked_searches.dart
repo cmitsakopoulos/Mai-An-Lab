@@ -1,3 +1,5 @@
+import 'package:mai_an_core/search_groups.dart';
+
 import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_results.dart';
 import 'search_refine.dart';
@@ -65,24 +67,28 @@ class RankedSearches {
     String id,
     SearchRefine refine, {
     String view = 'all',
+    String tier = '',
   }) {
     final e = _entries[id];
     if (e == null) return null;
     final slsk = e.soulseek;
     if (slsk != null) {
       final folders = view == 'folders';
-      final raw = folders ? slsk.albums : slsk.tracks;
-      final shown = refine.apply(raw, folderFiles: slsk.filesIn);
+      final raw = slsk.ungrouped(folders: folders);
+      final grouped = slsk.grouped(raw, refine, folders: folders, tier: tier);
+      final allGroups = refine.hasFilters
+          ? slsk.grouped(raw, SearchRefine.none, folders: folders, tier: tier)
+          : grouped;
       return {
         'source': 'soulseek',
         'view': folders ? 'folders' : 'files',
-        'total': raw.length,
-        'shown': shown.length,
+        'total': allGroups.length,
+        'shown': grouped.length,
         'responses': slsk.responseCount,
         'files': slsk.fileCount,
         'rows': [
-          for (final m in shown)
-            if (folders) _folderRow(m, slsk, refine) else wireRow(m),
+          for (final m in grouped)
+            if (folders) _folderRow(m, slsk, refine) else _trackRow(m, slsk),
         ],
       };
     }
@@ -100,22 +106,80 @@ class RankedSearches {
     };
   }
 
-  /// A folder with its files that pass the file filters (track order) and
-  /// its best one (for the row's quality line).
+  /// A grouped track row with each source enriched with its exact
+  /// `soulseek.download` wire `file` map (5.2 E1/G10).
+  static Map<String, Object?> _trackRow(
+    Map<String, Object?> m,
+    SoulseekResultSet slsk,
+  ) {
+    final base = wireRow(m);
+    final rawSources = m['sources'];
+    if (rawSources is List && rawSources.isNotEmpty) {
+      base['sources'] = [
+        for (final s in rawSources)
+          if (s is Map) _wireTrackSource(s, slsk),
+      ];
+    }
+    return base;
+  }
+
+  static Map<String, Object?> _wireTrackSource(
+    Map<Object?, Object?> s,
+    SoulseekResultSet slsk,
+  ) {
+    final out = <String, Object?>{
+      for (final e in s.entries) '${e.key}': e.value,
+    };
+    final memberId = out['member_id'];
+    if (memberId is String) {
+      final member = slsk.trackById(memberId);
+      if (member != null) {
+        final w = wireRow(member);
+        if (w['file'] != null) out['file'] = w['file'];
+      }
+    }
+    return out;
+  }
+
+  /// A grouped folder with its active source's filtered `files` (and each
+  /// alternate source's filtered `files` so G10's "Choose source" can submit
+  /// the exact peer file paths) plus its `best` file.
   static Map<String, Object?> _folderRow(
     Map<String, Object?> m,
     SoulseekResultSet slsk,
     SearchRefine refine,
   ) {
-    final files = [
-      for (final f in slsk.filesOf(m))
-        if (refine.fileMatches(f)) f,
-    ];
+    List<Map<String, Object?>> filteredFor(String memberId) {
+      final fs = slsk.filesByMemberId(memberId);
+      if (!refine.hasFileFilters) return fs;
+      return [
+        for (final f in fs)
+          if (refine.fileMatches(f)) f,
+      ];
+    }
+
+    final files = filteredFor(activeMemberId(m));
     final best = files.isEmpty
         ? null
         : const SearchRefine(sort: SearchSort.quality).apply(files).first;
+    final base = wireRow(m);
+    final rawSources = m['sources'];
+    if (rawSources is List && rawSources.isNotEmpty) {
+      base['sources'] = [
+        for (final s in rawSources)
+          if (s is Map)
+            {
+              for (final e in s.entries) '${e.key}': e.value,
+              if (s['member_id'] is String)
+                'files': [
+                  for (final f in filteredFor(s['member_id'] as String))
+                    wireRow(f),
+                ],
+            },
+      ];
+    }
     return {
-      ...wireRow(m),
+      ...base,
       'files': [for (final f in files) wireRow(f)],
       if (best != null) 'best': wireRow(best),
     };

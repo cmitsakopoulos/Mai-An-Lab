@@ -1,3 +1,4 @@
+import 'package:mai_an_core/search_palette.dart';
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
@@ -415,6 +416,13 @@ class CategoryPalette extends ThemeExtension<CategoryPalette> {
     ).withAlpha((c.a * 255).round());
   }
 
+  Color source(String name) => decor(switch (name.toLowerCase()) {
+    'tidal' => const Color(0xFF0A84FF),
+    'soundcloud' => const Color(0xFFFF5500),
+    'companion' => const Color(0xFF30D158),
+    final key => Color(searchSourceColors[key] ?? Tokens.text.toARGB32()),
+  });
+
   Color get danger => status(Tokens.accentRed);
   Color get success => status(Tokens.accentGreen);
   Color get warning => status(Tokens.amber);
@@ -464,6 +472,7 @@ extension PaletteColors on BuildContext {
   Color get success => palette.success;
   Color get warning => palette.warning;
   Color decor(Color c) => palette.decor(c);
+  Color source(String name) => palette.source(name);
   Color status(Color c) => palette.status(c);
 }
 

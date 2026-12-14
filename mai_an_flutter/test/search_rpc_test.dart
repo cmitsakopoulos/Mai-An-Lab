@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/app_config.dart';
+import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/downloads/companion_download.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart';
@@ -525,6 +526,33 @@ listen_port = 50300
       expect(rpc.subscriptionCount, 0);
     },
   );
+
+  test('Companion gets the same source roles as the phone', () async {
+    Future<Map<Object?, Object?>> colors() async {
+      final reply = await callRpc('search.palette');
+      return (reply['data']! as Map)['sources']! as Map<Object?, Object?>;
+    }
+
+    final palette = CategoryPalette.resolve(
+      accent: Tokens.legibleAccent(config.config.accent ?? Tokens.accent),
+      style: config.config.libraryTabs.categoryStyle,
+    );
+    final harmonised = await colors();
+    for (final source in ['qobuz', 'deezer', 'soulseek']) {
+      expect(
+        harmonised[source],
+        '#${palette.source(source).toARGB32().toRadixString(16).substring(2)}',
+      );
+    }
+    await config.update({
+      'appearance': {'pill_style': 'category'},
+    });
+    expect(await colors(), {
+      'qobuz': '#f3b675',
+      'deezer': '#d6a9ef',
+      'soulseek': '#9ddabb',
+    });
+  });
 
   test(
     'search.rows ranks and filters a Mac search on the phone (R3)',

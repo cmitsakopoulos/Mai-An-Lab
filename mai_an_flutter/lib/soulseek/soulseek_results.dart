@@ -1,3 +1,5 @@
+import 'package:mai_an_core/search_groups.dart';
+
 import '../search/search_refine.dart';
 import '../search/search_result_adapter.dart';
 import 'soulseek_models.dart';
@@ -77,17 +79,49 @@ class SoulseekResultSet {
   List<Map<String, Object?>> get albums =>
       List.of(_sortedAlbums ??= _sorted(_folders.values));
 
-  /// A folder's files as they arrived (no copy, no sort: the filters ask
-  /// for every folder on each redraw).
-  List<Map<String, Object?>> filesIn(Map<String, Object?> folder) =>
-      _folderFiles['${folder['id']}'] ?? const [];
+  /// Peers in arrival order so a later answer cannot rename an existing group.
+  List<Map<String, Object?>> ungrouped({required bool folders}) =>
+      List.of(folders ? _folders.values : _tracks.values);
 
-  /// A folder's files in track order (its expanded children).
-  List<Map<String, Object?>> filesOf(Map<String, Object?> folder) {
-    final files = [...?_folderFiles['${folder['id']}']];
+  /// Phone and Companion use the same filtering, grouping and ranking.
+  List<Map<String, Object?>> grouped(
+    List<Map<String, Object?>> raw,
+    SearchRefine refine, {
+    required bool folders,
+    required String tier,
+  }) {
+    final matches = refine.hasFilters
+        ? refine
+              .copyWith(sort: SearchSort.relevance)
+              .apply(raw, folderFiles: filesIn)
+        : raw;
+    // Compare the full shares, even when some tracks are hidden by a filter.
+    final groups = folders
+        ? groupFolders(matches, filesOf: filesIn, tier: tier)
+        : groupTracks(matches, tier: tier);
+    if (refine.sort == SearchSort.relevance) return groups;
+    return SearchRefine(sort: refine.sort).apply(groups, folderFiles: filesIn);
+  }
+
+  /// Look up a single raw track map by its peer-scoped id (`user|filename`).
+  Map<String, Object?>? trackById(String id) => _tracks[id];
+
+  /// A folder's files as they arrived (no copy, no sort: the filters ask
+  /// for every folder on each redraw). Resolves grouped folders via their
+  /// active source's `member_id`.
+  List<Map<String, Object?>> filesIn(Map<String, Object?> folder) =>
+      _folderFiles[activeMemberId(folder)] ?? const [];
+
+  /// A folder's files in track order by its raw `member_id` (`user|folder`).
+  List<Map<String, Object?>> filesByMemberId(String memberId) {
+    final files = [...?_folderFiles[memberId]];
     files.sort((a, b) => '${a['filename']}'.compareTo('${b['filename']}'));
     return files;
   }
+
+  /// A folder's files in track order (its expanded children).
+  List<Map<String, Object?>> filesOf(Map<String, Object?> folder) =>
+      filesByMemberId(activeMemberId(folder));
 
   // ── Mapping ──────────────────────────────────────────────────────────
 
@@ -113,6 +147,7 @@ class SoulseekResultSet {
           '${peerLabel(r)}',
       // Ownership matching (search_controller `_annotateOne`) reads these.
       'artist': artist,
+      'album': album,
       'name': titleFromFilename(f.basename),
       'previewable': false,
       'username': r.username,
