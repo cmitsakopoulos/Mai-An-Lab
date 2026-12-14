@@ -2,29 +2,117 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:mai_an_core/formats.dart';
+import 'package:mai_an_core/search_result.dart';
+
 import 'shared.dart';
 
-/// Quality profiles, by the names the phone sends (transcoder.py).
+export 'package:mai_an_core/formats.dart' show FormatProfile;
+
+/// Quality profiles, by the names the phone and hosts send (5.2 C4/C6).
 enum Quality {
-  original('original'),
-  aacVbrMax('aac_vbr_max'),
-  aac320('aac_320k'),
-  aac256('aac_256k'),
-  aac192('aac_192k');
+  original(FormatProfile.original),
+  flac16(FormatProfile.cd),
+  aacVbrMax(FormatProfile.aacVbr),
+  aac320(FormatProfile.high),
+  aac256(FormatProfile.aac256),
+  aac192(FormatProfile.aac192);
 
-  const Quality(this.wire);
-  final String wire;
+  const Quality(this.profile);
 
-  static Quality parse(String? s) =>
-      values.firstWhere((q) => q.wire == s, orElse: () => original);
+  /// Backing shared format definition from `mai_an_core`.
+  final FormatProfile profile;
+
+  /// Canonical wire key (`original`, `flac_16`, `aac_vbr_max`, `aac_320k`…).
+  String get wire => profile.wire;
+
+  /// Output file extension when transcoding (`flac` or `m4a`), or `null` for
+  /// [original].
+  String? get extension => profile.extension;
+
+  /// Map a shared [FormatProfile] to a host [Quality] profile.
+  static Quality fromProfile(FormatProfile p) => switch (p) {
+    FormatProfile.original || FormatProfile.hiRes => original,
+    FormatProfile.cd => flac16,
+    FormatProfile.high => aac320,
+    FormatProfile.aac256 => aac256,
+    FormatProfile.aac192 => aac192,
+    FormatProfile.aacVbr => aacVbrMax,
+  };
+
+  /// Parse a wire key or download tier key (`cd`, `mp3`, `hires`, `flac_16`,
+  /// `aac_320k`…), falling back to [original].
+  static Quality parse(String? s) {
+    final p = FormatProfile.tryParse(s);
+    return p == null ? original : fromProfile(p);
+  }
+}
+
+/// Audio stream facts reported by `ffprobe`.
+class AudioProbe {
+  const AudioProbe({
+    required this.codec,
+    this.sampleRate,
+    this.bitDepth,
+    this.bitRate,
+    this.channels,
+    this.durationSeconds,
+    this.sampleFormat,
+  });
+
+  /// Codec name in lowercase (`flac`, `aac`, `mp3`, `pcm_s16le`…).
+  final String codec;
+
+  /// Sample rate in Hz (`44100`, `48000`, `96000`…).
+  final int? sampleRate;
+
+  /// Sample bit depth (`16`, `24`…), when applicable.
+  final int? bitDepth;
+
+  /// Audio bitrate in bits per second.
+  final int? bitRate;
+
+  /// Channel count (`1`, `2`…).
+  final int? channels;
+
+  /// Duration in seconds.
+  final double? durationSeconds;
+
+  /// Raw ffmpeg sample format (`s16`, `s32`, `fltp`…).
+  final String? sampleFormat;
+
+  /// Rounded bitrate in kbps.
+  int? get bitRateKbps => bitRate == null ? null : (bitRate! / 1000).round();
+
+  /// Convert probed audio facts into `mai_an_core`'s [AudioQuality].
+  AudioQuality toAudioQuality(String path) {
+    final base = path.split('/').last;
+    final dot = base.lastIndexOf('.');
+    final ext = dot >= 0 && dot < base.length - 1
+        ? base.substring(dot + 1).toLowerCase()
+        : codec;
+    return AudioQuality.fromExtension(
+      ext,
+      bitDepth: bitDepth,
+      sampleRate: sampleRate,
+      bitRate: bitRateKbps,
+    );
+  }
 }
 
 /// The one external program the Mac side needs. Everything else is Dart.
 class Ffmpeg {
   Ffmpeg._(this.path, this.probe, this.hasAacAt);
+
+  /// Construct an [Ffmpeg] bound to explicit executable paths and capabilities
+  /// (useful for tests exercising both `aac_at` and fallback `aac`).
+  Ffmpeg.forExecutable(this.path, {this.probe, this.hasAacAt = false});
+
   final String path;
   final String? probe;
   final bool hasAacAt;
+
+  static int _tempSeq = 0;
 
   /// `find_tool`: PATH, then Homebrew's prefixes.
   static String? which(String name) {
@@ -111,6 +199,61 @@ class Ffmpeg {
     }
   }
 
+  /// Probe the primary audio stream of [src] using `ffprobe`. Returns `null`
+  /// when `ffprobe` is missing or [src] has no readable audio stream.
+  Future<AudioProbe?> probeAudio(String src) async {
+    final fp = probe;
+    if (fp == null) return null;
+    try {
+      final r = await Process.run(fp, [
+        '-v',
+        'error',
+        '-select_streams',
+        'a:0',
+        '-show_entries',
+        'stream=codec_name,sample_fmt,sample_rate,bits_per_raw_sample,'
+            'bits_per_sample,channels,duration,bit_rate',
+        '-show_entries',
+        'format=duration,bit_rate',
+        '-of',
+        'json',
+        src,
+      ]);
+      if (r.exitCode != 0) return null;
+      final j = jsonDecode('${r.stdout}') as Map;
+      final streams = j['streams'];
+      if (streams is! List || streams.isEmpty || streams.first is! Map) {
+        return null;
+      }
+      final stream = streams.first as Map;
+      final format = (j['format'] as Map?) ?? const {};
+      final codec = '${stream['codec_name'] ?? ''}'.trim().toLowerCase();
+      if (codec.isEmpty) return null;
+      final sampleFmt = stream['sample_fmt'] is String
+          ? (stream['sample_fmt'] as String).trim().toLowerCase()
+          : null;
+      final bitDepth =
+          _posInt(stream['bits_per_raw_sample']) ??
+          _posInt(stream['bits_per_sample']) ??
+          _bitDepthFromSampleFmt(sampleFmt);
+      final bitRate =
+          _posInt(stream['bit_rate']) ?? _posInt(format['bit_rate']);
+      final duration =
+          _posDouble(stream['duration']) ?? _posDouble(format['duration']);
+      return AudioProbe(
+        codec: codec,
+        sampleRate: _posInt(stream['sample_rate']),
+        bitDepth: bitDepth,
+        bitRate: bitRate,
+        channels: _posInt(stream['channels']),
+        durationSeconds: duration,
+        sampleFormat: sampleFmt,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// A JPEG of the image [src] at most [max] px on its longer side (never
   /// enlarged), written to [out]. False when ffmpeg can't read it.
   Future<bool> coverJpeg(String src, String out, {int max = 320}) async {
@@ -125,114 +268,176 @@ class Ffmpeg {
     return false;
   }
 
-  Future<int> _sampleRate(String src) async {
-    final fp = probe;
-    if (fp == null) return 44100;
-    try {
-      final r = await Process.run(fp, [
-        '-v',
-        'error',
-        '-select_streams',
-        'a:0',
-        '-show_entries',
-        'stream=sample_rate',
-        '-of',
-        'default=noprint_wrappers=1:nokey=1',
-        src,
-      ]);
-      return int.parse('${r.stdout}'.trim());
-    } catch (_) {
-      return 44100;
-    }
-  }
-
-  /// transcoder.py `transcode_audio`: an .m4a of [src] in [cacheDir], reused
-  /// while newer than the source. Cover art rides along when it can.
-  Future<String> transcode(
+  /// Convert [src] to [profile] at [outPath] via an atomic sibling temp file.
+  ///
+  /// When [profile] does not transcode (`original`, `hiRes`), returns [src]
+  /// unchanged. When [verify] is true and `ffprobe` is available, checks that
+  /// the output decodes, matches the source duration within
+  /// [durationTolerance], and satisfies the target profile's codec/rate/depth
+  /// before committing [outPath]. On any failure, deletes the temporary output
+  /// and leaves [outPath] untouched.
+  Future<String> convert(
     String src,
-    Quality q,
-    Directory cacheDir,
-    String digest,
-  ) async {
-    if (q == Quality.original) return src;
-    final stem = src.split('/').last.replaceFirst(RegExp(r'\.[^.]*$'), '');
-    final short = stem.length > 60 ? stem.substring(0, 60) : stem;
-    final out = '${cacheDir.path}/$short.$digest.transcode_${q.wire}.m4a';
-    final outFile = File(out);
-    final srcFile = File(src);
-    if (outFile.existsSync() &&
-        outFile.lengthSync() > 0 &&
-        !outFile.lastModifiedSync().isBefore(srcFile.lastModifiedSync())) {
-      return out;
+    FormatProfile profile,
+    String outPath, {
+    bool verify = true,
+    Duration durationTolerance = const Duration(milliseconds: 500),
+  }) async {
+    if (!profile.transcodes) return src;
+    if (!File(src).existsSync()) {
+      throw StateError('ffmpeg source not found: $src');
     }
-    final encoder = hasAacAt ? 'aac_at' : 'aac';
-    final sr = await _sampleRate(src);
-    final enc = <String>[
-      '-c:a',
-      encoder,
-      if (sr > 48000) ...['-ar', '48000'],
-      ...switch ((hasAacAt, q)) {
-        (true, Quality.aacVbrMax) => [
-          '-aac_at_mode',
-          '3',
-          '-q:a',
-          '0',
-          '-aac_at_quality',
-          '0',
-        ],
-        (false, Quality.aacVbrMax) || (_, Quality.aac320) => ['-b:a', '320k'],
-        (_, Quality.aac256) => ['-b:a', '256k'],
-        (_, Quality.aac192) => ['-b:a', '192k'],
-        _ => const <String>[],
-      },
-    ];
-    // Written under a temp name and renamed: a second request must never be
-    // handed a half-written file.
-    final tmp = '$out.$pid.part.m4a';
-    Future<ProcessResult> run(List<String> extra) => Process.run(path, [
-      '-y',
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-i',
-      src,
-      ...enc,
-      ...extra,
-      '-map_metadata',
-      '0',
-      '-movflags',
-      '+faststart',
-      tmp,
-    ]);
+    final srcProbe = await probeAudio(src);
+    final ext = profile.extension ?? 'm4a';
+    // Written under a unique temp name and renamed: a second request or a
+    // failed run must never leave a half-written output file at [outPath].
+    final tmp = '$outPath.$pid.${_tempSeq++}.part.$ext';
+
+    Future<ProcessResult> run(bool includeArt) => Process.run(
+      path,
+      profile.ffmpegArgs(
+        src,
+        tmp,
+        hasAacAt: hasAacAt,
+        sourceSampleRate: srcProbe?.sampleRate,
+        includeArt: includeArt,
+      ),
+    );
     bool ok(ProcessResult r) =>
         r.exitCode == 0 && File(tmp).existsSync() && File(tmp).lengthSync() > 0;
+    void deleteTmp() {
+      try {
+        final f = File(tmp);
+        if (f.existsSync()) f.deleteSync();
+      } catch (_) {}
+    }
+
     try {
-      var r = await run([
-        '-map',
-        '0:a:0',
-        '-map',
-        '0:v:0?',
-        '-c:v',
-        'copy',
-        '-disposition:v:0',
-        'attached_pic',
-      ]);
+      var r = await run(true);
       if (!ok(r)) {
-        // Some art streams won't mux into MP4; the audio matters more.
-        r = await run(['-map', '0:a:0']);
+        // Some art streams won't mux cleanly; the audio matters more.
+        deleteTmp();
+        r = await run(false);
         if (!ok(r)) {
           throw StateError('ffmpeg transcode failed: ${'${r.stderr}'.trim()}');
         }
       }
-      File(tmp).renameSync(out);
-      return out;
+      if (verify && probe != null) {
+        final outProbe = await probeAudio(tmp);
+        _verifyOutput(
+          profile: profile,
+          srcProbe: srcProbe,
+          outProbe: outProbe,
+          durationTolerance: durationTolerance,
+        );
+      }
+      File(tmp).renameSync(outPath);
+      return outPath;
     } finally {
-      try {
-        File(tmp).deleteSync();
-      } catch (_) {}
+      deleteTmp();
+    }
+  }
+
+  /// transcoder.py `transcode_audio`: convert [src] into [cacheDir] for [q],
+  /// reused while newer than the source. Cover art rides along when it can.
+  Future<String> transcode(
+    String src,
+    Quality q,
+    Directory cacheDir,
+    String digest, {
+    bool verify = true,
+  }) async {
+    if (q == Quality.original || !q.profile.transcodes) return src;
+    final stem = src.split('/').last.replaceFirst(RegExp(r'\.[^.]*$'), '');
+    final short = stem.length > 60 ? stem.substring(0, 60) : stem;
+    final ext = q.profile.extension ?? 'm4a';
+    final out = '${cacheDir.path}/$short.$digest.transcode_${q.wire}.$ext';
+    final outFile = File(out);
+    final srcFile = File(src);
+    if (outFile.existsSync() &&
+        outFile.lengthSync() > 0 &&
+        srcFile.existsSync() &&
+        !outFile.lastModifiedSync().isBefore(srcFile.lastModifiedSync())) {
+      return out;
+    }
+    return convert(src, q.profile, out, verify: verify);
+  }
+}
+
+void _verifyOutput({
+  required FormatProfile profile,
+  required AudioProbe? srcProbe,
+  required AudioProbe? outProbe,
+  required Duration durationTolerance,
+}) {
+  if (outProbe == null || outProbe.codec.isEmpty) {
+    throw StateError('ffmpeg output verification failed: unreadable audio');
+  }
+  final srcDur = srcProbe?.durationSeconds;
+  final outDur = outProbe.durationSeconds;
+  if (srcDur != null && srcDur > 0) {
+    final maxDrift = durationTolerance.inMilliseconds / 1000.0;
+    if (outDur == null || outDur <= 0 || (outDur - srcDur).abs() > maxDrift) {
+      throw StateError(
+        'ffmpeg output verification failed: duration mismatch '
+        '(source=${srcDur.toStringAsFixed(3)}s, '
+        'output=${outDur?.toStringAsFixed(3) ?? 'null'}s)',
+      );
+    }
+  }
+  if (profile == FormatProfile.cd) {
+    if (outProbe.codec != 'flac' ||
+        outProbe.sampleRate != 44100 ||
+        outProbe.bitDepth != 16) {
+      throw StateError(
+        'ffmpeg output verification failed: expected 16-bit/44.1kHz FLAC, '
+        'got ${outProbe.codec} ${outProbe.bitDepth ?? '?'}-bit/'
+        '${outProbe.sampleRate ?? '?'}Hz',
+      );
+    }
+  } else if (profile.extension == 'm4a') {
+    if (outProbe.codec != 'aac') {
+      throw StateError(
+        'ffmpeg output verification failed: expected aac, got ${outProbe.codec}',
+      );
+    }
+    final cap = profile.maxSampleRate;
+    if (cap != null &&
+        outProbe.sampleRate != null &&
+        outProbe.sampleRate! > cap) {
+      throw StateError(
+        'ffmpeg output verification failed: sample rate '
+        '${outProbe.sampleRate}Hz exceeds ${cap}Hz cap',
+      );
     }
   }
 }
+
+int? _posInt(Object? v) {
+  final n = switch (v) {
+    int i => i,
+    num d => d.round(),
+    String s => int.tryParse(s.trim()),
+    _ => null,
+  };
+  return (n != null && n > 0) ? n : null;
+}
+
+double? _posDouble(Object? v) {
+  final n = switch (v) {
+    num d => d.toDouble(),
+    String s => double.tryParse(s.trim()),
+    _ => null,
+  };
+  return (n != null && n.isFinite && n > 0) ? n : null;
+}
+
+int? _bitDepthFromSampleFmt(String? fmt) => switch (fmt) {
+  'u8' || 'u8p' => 8,
+  's16' || 's16p' => 16,
+  's32' || 's32p' => 32,
+  _ => null,
+};
 
 /// ffmpeg's arguments for [Ffmpeg.coverJpeg]: fit inside [max]×[max]
 /// keeping the aspect, never larger than the original, one frame, a good
