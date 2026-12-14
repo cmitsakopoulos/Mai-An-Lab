@@ -68,6 +68,10 @@ jobs:
           done
           cat "$RUNNER_TEMP/serve.log"
           grep -q '"headless":true' "$RUNNER_TEMP/state.json"
+          # 5.2 D17/D18: Linux is the server, and never downloads.
+          grep -q '"server_only":true' "$RUNNER_TEMP/state.json"
+          grep -q '"providers":false' "$RUNNER_TEMP/state.json"
+          test ! -e bin/soulseek && test ! -e bin/maian-vpn
           bin/maian quit --ui-port 18946 || kill %1
 
       # The Docker image builds from the bundle and starts (5.0 B.7); not

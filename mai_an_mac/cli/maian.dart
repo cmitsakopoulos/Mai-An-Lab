@@ -191,6 +191,9 @@ Future<int> _serve(_Args a) async {
     p2p: !a.flags.contains('no-remote'),
     beaconUdpPort: a.intOpt('udp-port') ?? udpPort,
     beaconTargets: a.flags.contains('no-announce') ? const [] : null,
+    // 5.2 D17/D18: Linux is the server, always; only macOS checks its VPN.
+    serverOnly: Platform.isLinux,
+    vpnCheck: Platform.isMacOS,
     log: _log,
   );
   if (a.flags.contains('no-notify')) server.notifier = (_, _) {};

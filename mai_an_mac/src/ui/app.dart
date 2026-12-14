@@ -96,6 +96,10 @@ function render(s) {
   app.S = s;
   app.live = liveClient(s);
   document.body.classList.remove('stopped');
+  // 5.2 D19: a server doesn't search or download, so no Search page.
+  const searchLink = document.querySelector('nav.menu a[data-page="search"]');
+  if (searchLink) searchLink.hidden = s.role === 'server';
+  if (s.role === 'server' && document.body.dataset.page === 'search') { showPage('library'); return; }
   const p = document.body.dataset.page;
   // One part failing must not take the others (or the whole page) with it.
   for (const [name, fn] of [['sidebar', renderSide], ['player', renderMini], ['queue', renderQueue],
@@ -120,6 +124,7 @@ function renderFailed(name, e) {
 function showPage(p, sub = '') {
   if (p.includes('/')) [p, sub] = [p.slice(0, p.indexOf('/')), p.slice(p.indexOf('/') + 1)];
   if (!PAGES[p]) { p = 'home'; sub = ''; }
+  if (p === 'search' && app.S && app.S.role === 'server') { p = 'library'; sub = ''; }
   const prev = document.body.dataset.page;
   if (prev === 'audio' && p !== 'audio') leaveAudio();
   if (prev === 'search' && p !== 'search') leaveSearch();

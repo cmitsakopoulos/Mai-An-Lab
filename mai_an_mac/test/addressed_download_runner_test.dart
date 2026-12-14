@@ -78,6 +78,56 @@ void main() {
       expect(starts, 2);
     },
   );
+  test(
+    'a role switch fails the running provider job loudly (5.2 F1)',
+    () async {
+      final catalogue = Catalogue(sqlite3.openInMemory());
+      addTearDown(catalogue.db.close);
+      SyncEngine.attach(catalogue, deviceUid: 'mac');
+      final jobs = DownloadJobs(catalogue);
+      final uid = jobs
+          .enqueue(
+            source: 'qobuz',
+            tier: 'cd',
+            targetDevice: 'mac',
+            items: const [
+              SearchResult(source: 'qobuz', kind: SearchKind.track, id: '1'),
+            ],
+          )
+          .uid;
+      final started = Completer<void>(), ended = Completer<DownloadJob>();
+      final runner = AddressedDownloadRunner(
+        jobs: jobs,
+        device: 'mac',
+        workers: {
+          'qobuz': (job) async {
+            job.transferring(0, received: 2, total: 10);
+            started.complete();
+            await job.whenStopped;
+          },
+        },
+        onChange: (job) {
+          if (job != null && !ended.isCompleted) ended.complete(job);
+        },
+      );
+      addTearDown(runner.close);
+      runner.tick();
+      await started.future;
+      runner.stopActive(
+        const DownloadFailure('serverRole', "Servers don't download."),
+        sources: const {'library'},
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(jobs.get(uid)!.phase, DownloadJobPhase.transferring);
+      runner.stopActive(
+        const DownloadFailure('serverRole', "Servers don't download."),
+        sources: const {'qobuz'},
+      );
+      final job = await ended.future;
+      expect(job.phase, DownloadJobPhase.failed);
+      expect(job.progress.message, "Servers don't download.");
+    },
+  );
   for (final stop in ['queued', 'transferring', 'after completion']) {
     test('Stop while requester still sees queued, host $stop', () async {
       final phone = Catalogue(sqlite3.openInMemory());

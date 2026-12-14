@@ -13,6 +13,9 @@ import 'device_keys.dart';
 abstract interface class DownloadCredentialVault {
   String? read(String source);
   void write(String source, String value);
+
+  /// Removes the stored login; nothing stored is not an error.
+  void delete(String source);
 }
 
 /// The host's current provider logins. Revoking the pairing that supplied a
@@ -47,6 +50,38 @@ class DownloadCredentials {
       return null;
     }
     return parseProviderCredentials(source, decoded['credentials']);
+  }
+
+  /// Deletes every stored login (5.2 D19: this computer became the server).
+  void forgetAll() {
+    for (final source in providerCredentialKeys.keys) {
+      _vault.delete(source);
+    }
+  }
+
+  /// Deletes the logins whose phone is no longer paired (5.2 review gap 3).
+  /// A login that can't be read is deleted too: nobody can use it.
+  void forgetUnpaired() {
+    for (final source in providerCredentialKeys.keys) {
+      String? raw;
+      try {
+        raw = _vault.read(source);
+      } catch (_) {
+        _vault.delete(source);
+        continue;
+      }
+      if (raw == null) continue;
+      Object? owner;
+      try {
+        final decoded = jsonDecode(raw);
+        owner = decoded is Map ? decoded['owner'] : null;
+      } on FormatException {
+        owner = null;
+      }
+      if (!_keys.list().any((k) => k['id'] == owner && k['kind'] == 'phone')) {
+        _vault.delete(source);
+      }
+    }
   }
 
   void replace(String source, String owner, Map<String, Object?> credentials) {
@@ -117,6 +152,16 @@ class OwnerCredentialFiles implements DownloadCredentialVault {
       aad: utf8.encode(source),
     );
     _writePrivate('$source.sealed', box.concatenation());
+  }
+
+  @override
+  void delete(String source) {
+    if (!providerCredentialKeys.containsKey(source)) return;
+    final file = File('${_dir.path}/$source.sealed');
+    if (FileSystemEntity.typeSync(file.path, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      file.deleteSync();
+    }
   }
 
   SecretKeyData _key({bool create = false}) {

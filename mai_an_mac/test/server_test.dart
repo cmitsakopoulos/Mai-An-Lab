@@ -10,6 +10,7 @@ import 'package:test/test.dart';
 
 import '../src/ffmpeg.dart';
 import '../src/device_keys.dart';
+import '../src/download_credentials.dart';
 import '../src/home.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
@@ -539,6 +540,66 @@ void main() {
       final st = await s.snapshot();
       expect(st['headless'], true);
       expect((st['install'] as Map)['ffmpeg'], contains('ffmpeg'));
+    });
+
+    test('the role decides; Linux is locked to the server (5.2 F1)', () async {
+      final home = MaiAnHome('${tmp.path}/home-f1');
+      final vault = _MemoryVault();
+      final locked = CompanionServer(
+        home: home,
+        settings: Settings.load(home),
+        port: 0,
+        beaconUdpPort: 0,
+        beaconTargets: const [],
+        serverOnly: true,
+        downloadCredentialVault: vault,
+      );
+      expect(locked.role, DeviceRole.server);
+      expect(locked.providersAllowed, isFalse);
+      expect(
+        () => locked.role = DeviceRole.companion,
+        throwsA(isA<StateError>()),
+      );
+      locked.settings.set('role', 'companion');
+      expect(locked.role, DeviceRole.server);
+      final st = await locked.snapshot();
+      expect(st['server_only'], true);
+      expect(st['providers'], false);
+
+      final home2 = MaiAnHome('${tmp.path}/home-f1b');
+      final noVpn = CompanionServer(
+        home: home2,
+        settings: Settings.load(home2),
+        port: 0,
+        beaconUdpPort: 0,
+        beaconTargets: const [],
+        vpnCheck: false,
+        downloadCredentialVault: vault,
+      );
+      expect(noVpn.role, DeviceRole.companion);
+      expect(noVpn.providersAllowed, isFalse);
+
+      final home3 = MaiAnHome('${tmp.path}/home-f1c');
+      final mac = CompanionServer(
+        home: home3,
+        settings: Settings.load(home3),
+        port: 0,
+        beaconUdpPort: 0,
+        beaconTargets: const [],
+        downloadCredentialVault: vault,
+      );
+      mac.notifier = (_, _) {};
+      expect(mac.providersAllowed, isTrue);
+      final phone = mac.keys.check(mac.keys.issue(name: 'Pixel'))!['id'];
+      mac.downloadCredentials.replace('deezer', phone as String, const {
+        'arl': 'fixture-arl',
+      });
+      expect(vault.stored, contains('deezer'));
+      mac.role = DeviceRole.server;
+      expect(mac.providersAllowed, isFalse);
+      expect(vault.stored, isEmpty);
+      mac.role = DeviceRole.companion;
+      expect(mac.providersAllowed, isTrue);
     });
 
     test('unpair revokes the old token', () async {
@@ -1865,4 +1926,14 @@ void main() {
       expect(r.json['error'], CompanionServer.serverNoPlay);
     });
   });
+}
+
+class _MemoryVault implements DownloadCredentialVault {
+  final stored = <String, String>{};
+  @override
+  String? read(String source) => stored[source];
+  @override
+  void write(String source, String value) => stored[source] = value;
+  @override
+  void delete(String source) => stored.remove(source);
 }

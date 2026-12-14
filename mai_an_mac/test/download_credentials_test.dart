@@ -51,4 +51,34 @@ void main() {
     expect(() => credentials.replace('qobuz', owner, login), throwsStateError);
     expect(keys.check(token), isNull);
   });
+
+  test('logins are deleted on unpair and when the role leaves (5.2 F1)', () {
+    final temp = Directory.systemTemp.createTempSync('provider-vault');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final keys = DeviceKeys(Settings.load(MaiAnHome(temp.path)));
+    final dir = Directory('${temp.path}/provider-credentials');
+    final credentials = DownloadCredentials(keys, OwnerCredentialFiles(dir));
+    final one = keys.check(keys.issue(name: 'Phone one'))!['id'] as String;
+    final two = keys.check(keys.issue(name: 'Phone two'))!['id'] as String;
+    const qobuz = {
+      'use_auth_token': true,
+      'email_or_userid': 'fixture-account',
+      'password_or_token': 'fixture-token',
+      'secrets': ['fixture-app-secret'],
+    };
+    credentials.replace('qobuz', one, qobuz);
+    credentials.replace('deezer', two, const {'arl': 'fixture-arl'});
+    expect(credentials.read('deezer'), isNotNull);
+
+    credentials.forgetUnpaired();
+    expect(File('${dir.path}/qobuz.sealed').existsSync(), isTrue);
+    keys.remove(one);
+    credentials.forgetUnpaired();
+    expect(File('${dir.path}/qobuz.sealed').existsSync(), isFalse);
+    expect(File('${dir.path}/deezer.sealed').existsSync(), isTrue);
+
+    credentials.forgetAll();
+    expect(File('${dir.path}/deezer.sealed').existsSync(), isFalse);
+    credentials.forgetAll();
+  });
 }

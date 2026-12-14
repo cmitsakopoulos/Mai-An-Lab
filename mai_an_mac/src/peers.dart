@@ -630,7 +630,10 @@ class Peers {
       part = null;
       return File(dest);
     } on HttpException {
-      throw PeerError('The copy from ${p.name} was interrupted', linkLost: true);
+      throw PeerError(
+        'The copy from ${p.name} was interrupted',
+        linkLost: true,
+      );
     } on SocketException {
       throw PeerError(
         '${p.name} is not reachable at ${p.host}:${p.port}',

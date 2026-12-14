@@ -978,7 +978,11 @@ class UiServer {
         if (r != 'companion' && r != 'server') {
           return _bad(req, 'Pick a Companion or the server');
         }
-        server.role = DeviceRole.parse(r);
+        try {
+          server.role = DeviceRole.parse(r);
+        } on StateError catch (e) {
+          return _bad(req, e.message, 409);
+        }
         return _ok(req, {'role': server.role.name});
       // What this computer keeps (5.0 D.3, 5.2 C7).
       case '/api/layout':
@@ -1312,7 +1316,11 @@ class UiServer {
             uid == null ||
             (server.home.catalogueOpen && uid == server.home.sync.deviceUid);
         if (mine) {
-          server.role = DeviceRole.parse(r);
+          try {
+            server.role = DeviceRole.parse(r);
+          } on StateError catch (e) {
+            return _bad(req, e.message, 409);
+          }
         } else {
           final p = server.peers.byUid('$uid');
           if (p == null) return _bad(req, 'No such computer', 404);

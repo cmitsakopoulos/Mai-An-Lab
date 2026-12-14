@@ -222,7 +222,13 @@ class CompanionServer {
     this.p2pLibraries,
     this.downloadCredentialVault,
     this.log,
-  }) : deviceName = deviceName ?? Platform.localHostname,
+    // The real `serve` passes the platform's answers (cli/maian.dart);
+    // tests choose.
+    bool? serverOnly,
+    bool? vpnCheck,
+  }) : serverOnly = serverOnly ?? false,
+       vpnCheck = vpnCheck ?? true,
+       deviceName = deviceName ?? Platform.localHostname,
        pin = pin ?? _newPin(),
        token = settings.token ?? _newToken(),
        cache = FeatureCache(home),
@@ -919,9 +925,22 @@ class CompanionServer {
   /// notifications and no buttons that would open a window here.
   final bool headless;
 
+  /// Locked to the server role whatever the setting says (5.2 D17: Linux).
+  final bool serverOnly;
+
+  /// Whether this platform can check its VPN before a provider login (5.2
+  /// D18: macOS today, through `maian-vpn`).
+  final bool vpnCheck;
+
+  static const serverLocked =
+      'This computer can only be the server: Companions run on macOS.';
+  static const serverNoDownload =
+      "Servers don't download: choose the phone or a Companion.";
+
   /// Companion or the server (5.0 D2.1): Settings → How your library works.
   /// A headless install starts as the server. Nothing plays on a server.
   DeviceRole get role {
+    if (serverOnly) return DeviceRole.server;
     final v = settings.get('role');
     return v == 'server' || v == 'companion'
         ? DeviceRole.parse(v)
@@ -930,14 +949,29 @@ class CompanionServer {
         : DeviceRole.companion;
   }
 
+  /// 5.2 D18, the one gate: Qobuz, Deezer and Soulseek logins and downloads
+  /// run only on a Companion whose platform has a VPN check.
+  bool get providersAllowed => role == DeviceRole.companion && vpnCheck;
+
+  /// Throws [StateError] with [serverLocked] when this computer can't leave
+  /// the server role.
   set role(DeviceRole r) {
     if (r == DeviceRole.phone || r == role) return;
+    if (serverOnly) throw StateError(serverLocked);
     settings.set('role', r.name);
     _note(
       r == DeviceRole.server
           ? 'This computer is now the server: nothing plays here'
           : 'This computer is now a Companion: songs can play here',
     );
+    if (r == DeviceRole.server) {
+      // 5.2 D19: a server holds no provider logins and runs no downloads.
+      _downloadRunner?.stopActive(
+        const DownloadFailure('serverRole', serverNoDownload),
+        sources: _providerSources,
+      );
+      downloadCredentials.forgetAll();
+    }
     // The others learn it from the record and the ping; a round now.
     unawaited(sayRecord(force: true));
     peers.changed();
@@ -1004,8 +1038,18 @@ class CompanionServer {
     }
   }
 
+  static const _providerSources = {'qobuz', 'deezer', 'soulseek'};
+
+  /// A provider worker behind D18's gate, checked when the job starts.
+  AddressedDownloadWork _gated(AddressedDownloadWork work) => (job) {
+    if (!providersAllowed) {
+      throw const DownloadFailure('serverRole', serverNoDownload);
+    }
+    return work(job);
+  };
+
   Set<String> get _downloadCapabilities => {
-    if (ffmpeg?.probe != null) ...{
+    if (ffmpeg?.probe != null && providersAllowed) ...{
       'download:qobuz',
       'download:deezer',
       if (_engineReady) 'download:soulseek',
@@ -1043,9 +1087,9 @@ class CompanionServer {
       jobs: DownloadJobs(home.catalogue),
       device: home.sync.deviceUid,
       workers: {
-        'qobuz': provider.run,
-        'deezer': provider.run,
-        'soulseek': peer.run,
+        'qobuz': _gated(provider.run),
+        'deezer': _gated(provider.run),
+        'soulseek': _gated(peer.run),
         'library': _conversions.run,
       },
       onChange: (finished) {
@@ -2188,7 +2232,11 @@ class CompanionServer {
     if (r != 'companion' && r != 'server') {
       return _json(req, {'error': 'Pick a Companion or the server'}, 400);
     }
-    role = DeviceRole.parse(r);
+    try {
+      role = DeviceRole.parse(r);
+    } on StateError catch (e) {
+      return _json(req, {'error': e.message}, 409);
+    }
     await _json(req, {'role': role.name});
   }
 
@@ -2244,6 +2292,7 @@ class CompanionServer {
     token = _newToken();
     settings.set('token', token);
     keys.removeAll();
+    downloadCredentials.forgetUnpaired();
     peers.removeAll();
     settings.set('last_client', null);
     away.back();
@@ -2522,6 +2571,8 @@ class CompanionServer {
 
   /// Drop the removed pairing's telemetry and any sockets it still owns.
   Future<void> forgetClient(Map<String, Object?> key) async {
+    // Gap 3 of the 5.2 review: an unpaired phone's logins go with it.
+    downloadCredentials.forgetUnpaired();
     final id = _pairedId(key)!;
     clients.remove(id);
     final sockets = live.peers.where((p) => p.deviceId == id).toList();
@@ -2691,6 +2742,10 @@ class CompanionServer {
     if (req.contentLength < 1 || req.contentLength > 16 * 1024) {
       req.response.persistentConnection = false;
       return _json(req, {'error': 'Invalid credential request size'}, 400);
+    }
+    if (!providersAllowed) {
+      await req.drain<void>().timeout(const Duration(seconds: 5));
+      return _json(req, {'error': serverNoDownload}, 403);
     }
     if (!remote.carried(req)) {
       await req.drain<void>().timeout(const Duration(seconds: 5));
@@ -4308,6 +4363,8 @@ class CompanionServer {
       'in_app': HostOs.current.inApp,
       'headless': headless,
       'role': role.name,
+      'server_only': serverOnly,
+      'providers': providersAllowed,
       'container': Platform.environment.containsKey('MAIAN_CONTAINER'),
       'file_manager': HostOs.current.fileManager,
       'install': {
