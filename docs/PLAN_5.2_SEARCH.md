@@ -53,6 +53,9 @@ user chooses, is what 5.2 keeps.
 | D14 | Who downloads | **The phone or a Companion**, chosen per download ("On:") with a default per source in Settings. Supersedes D4/D7/D8 for the server; D8 stands for the Mac Companion |
 | D15 | Who searches | **Only the phone.** A Companion never runs Qobuz, Deezer or Soulseek searches itself; its Search page keeps asking the phone (D10 unchanged) |
 | D16 | Linux | The Linux build ships **no Soulseek engine and no VPN helper**; the host engine is built for `osx-arm64` only |
+| D17 | How many products | **Two: the Android app and the Companion.** They mirror each other's features; the Mac does more of the heavy work (ffmpeg, conversion, bulk transfers). **The server is a Companion with features switched off** by the role, not a third product. Linux is the same Companion code compiled for Linux, **locked to the server role** at start-up (the switch can't change it there). Playback and provider code stay compiled in on Linux, unused and untested there |
+| D18 | Hard edge for providers | A plain setting isn't enough for Qobuz, Deezer and Soulseek, because only macOS has a VPN check (`maian-vpn`). **One gate**: a provider download or login starts only if the role is Companion **and** the platform has a VPN check (macOS today); otherwise it fails loudly. Linux also ships without the engine and the helper (D16), so its Soulseek code has nothing to start |
+| D19 | A Mac as the server | Allowed, with the same role switch, both ways. As the server it stores, relays, streams and runs library jobs (C5 conversion); it **stops playing and downloading**, hides Search and playback, and **deletes the provider logins it holds**. Switching back is one tap; logins come back with the next job the phone hands over. On switching it says: "As the server, this Mac won't play or download. Downloads will run on your phone or another Companion." No exceptions: a Mac that should store *and* download stays a Companion (a Companion already stores, relays and streams) |
 
 ## 3. Code map
 
@@ -355,7 +358,7 @@ missing in practice, and no device checks.
 
 | # | What | Done when |
 |---|---|---|
-| F1 | **Server never touches a provider** (D13): with the server role, `_downloadCapabilities` is empty; provider and Soulseek jobs addressed to it fail loudly ("Servers don't download: choose the phone or a Companion"); credentials sent to it are refused and any stored ones deleted when a computer switches to the server role; the Linux bundle and the Docker image drop `soulseek/` and `maian-vpn` (D16). Library conversion jobs (C5) stay allowed: they touch no provider | Tests per rule; `make_linux.sh` output has neither file |
+| F1 | **The role decides, Linux is locked** (D13, D17–D19): `role` returns server on Linux whatever the setting says (today headless only *defaults* to server, `server.dart` `get role`); D18's gate in one place in front of the download runners and the credential vault; with the server role `_downloadCapabilities` is empty, provider/Soulseek jobs addressed to it fail loudly ("Servers don't download: choose the phone or a Companion"), credentials sent to it are refused, stored ones deleted on the switch; a job **running** when the role flips stops loudly and the Soulseek login is released; the Mac's page hides Search and playback in the server role and shows D19's line on switching; the Linux bundle and Docker image drop `soulseek/` and `maian-vpn`; CI drops the Linux engine builds and the Linux namespace VPN tests (code stays). Library conversion jobs (C5) stay allowed | One unit test per rule, on any OS; `make_linux.sh` output has neither file |
 | F2 | **Soulseek on the Mac for real**: an Ed25519 key for the host engine, kept beside the APK release key (never in the repo); `make_app.sh` builds and signs the `osx-arm64` engine on every build; `--release` fails if the engine is missing instead of skipping it; `build-host.sh` defaults to `osx-arm64`. The Companion says why Soulseek isn't offered ("engine missing", "VPN off") rather than dropping it from the list | The installed app has `Resources/soulseek`; the Mac's record lists `download:soulseek` |
 | F3 | **The choice is visible**: the Get button and the end of an open album read "Get · High · on *Mac*"; "On:" lists only the phone and Companions; the Settings default likewise; the M strings say the device's name, never "Server" | Widget tests; the Companion page matches |
 | F4 | **Credentials reach the Companion on any link**: today they go only over the remote (iroh) tunnel, so a Mac reached on Wi-Fi or USB without it fails. Either start the tunnel for the hand-over or allow the paired, authenticated LAN/USB link; the failure names what's missing | A Qobuz job from the Pixel on Wi-Fi with Stay reachable off |
@@ -401,6 +404,92 @@ user and the Pixel. 5.2.0 when F7 passes.
 
 From the 2026-12-14 review (recommendation first):
 
-- Q1. A Mac set to the **server** role: no downloads either (D13 follows the role). *Recommended: yes.*
+- ~~Q1. A Mac set to the server role~~ → D19.
 - Q2. A Companion's download lands in **its own library**, then is copied to the server like any other song under the household's layout. *Recommended: yes, no special path.*
-- Q3. The Linux host-engine and namespace-VPN code: **remove** it, or keep it parked unbuilt. *Recommended: remove the Linux build targets and tests; the shared engine Core stays.*
+- ~~Q3. The Linux host-engine and VPN code~~ → D17: compiled in, unused; only the Linux engine builds and Linux-only VPN tests leave CI.
+
+## Review of this plan (2026-12-14)
+
+A critical read of D13–D19 and stage F, for the next session. Each item
+says what's missing and what to do; Q-items need the user.
+
+**Contradictions to settle first**
+
+- **Q4. "Mirror each other" vs "only the phone searches" (D15 vs D17).**
+  The Mac parity rule says the Mac may do anything the phone can; D17 says
+  the two mirror each other's features. D15 says a Companion never
+  searches Qobuz, Deezer or Soulseek, so the Mac's Search page is dead
+  without the phone. A Mac in the Companion role has the VPN check (D18),
+  so searching there is technically as safe as downloading. Options:
+  (a) keep D15: simpler, one Soulseek login to manage, the Mac's Search
+  needs the phone; (b) let the Companion search too, behind D18's gate:
+  true parity, but two places that may log in to Soulseek (Q5).
+  *Recommended: (a) for 5.2, (b) as a later minor if wanted.*
+- **Q5. Soulseek's one login per account.** While the Mac runs a
+  Soulseek job the phone must stay logged out (O10), so **the phone can't
+  search Soulseek during a Mac download**. Fine for "send an album to the
+  Mac and walk away", annoying for "keep browsing while the Mac
+  downloads". Accept for 5.2 and say it plainly in the UI ("Soulseek is in
+  use on *Mac* until its job ends · Stop")? *Recommended: accept, say it.*
+
+**Gaps in stage F**
+
+1. **Jobs waiting on an offline Companion.** A job addressed to a Mac
+   that is asleep or off sits in the catalogue. D9 says fail loudly, but
+   nothing says when a *waiting* job becomes a failure. Add: "Waiting for
+   *Mac*" on the row and in the pill from the start, with Stop and
+   "Download on this phone instead"; no silent expiry. Check what the code
+   does today (`addressed_download_runner.dart`, `household_downloads.dart`).
+2. **The Mac sleeping mid-job.** Lid closed or idle sleep stops a
+   download. Check whether the Companion holds a power assertion
+   (`caffeinate`-style) while a job runs; if not, add one, released when
+   the job ends.
+3. **Unpairing and lost devices.** F1 deletes logins when the role
+   changes, but not when a Companion is **unpaired or removed from the
+   household**. Add: unpair = delete that Companion's provider logins, and
+   the phone stops sending them.
+4. **Logins kept on the Mac at all.** They are stored (Keychain on macOS,
+   owner-only files elsewhere, `download_credentials.dart`) although the
+   phone sends them with every job. Decide: keep them for the job only and
+   delete at the end (safer, nothing to wipe later), or keep them (needed
+   only if a job resumes after the phone is gone). *Recommended: keep only
+   while that Companion has unfinished jobs.*
+5. **One Qobuz/Deezer account from two places** (PLAN_5.0 Q4) was never
+   tested. If Qobuz ends the phone's session while the Mac downloads, the
+   phone's playback or search breaks. Add to F7, and the message to show if
+   it happens.
+6. **The Mac's VPN check against real VPN apps.** Verified only with
+   fixtures and a simulated revocation. F7 must cover ProtonVPN's app (its
+   split tunnelling and kill switch both on and off), a WireGuard app, and
+   IPv6: sockets are IPv4-only, but check that DNS can't go out over IPv6.
+7. **The server itself has never run for real.** Linux and Docker have
+   only been smoke-tested in CI (PLAN_5.0 memory: "never run"). D17 makes
+   the server the place the library lives, so before 5.2.0: one real Linux
+   box (or VM) as the household's server, the Pixel and the Mac syncing,
+   streaming and relaying through it. Not provider features, by design.
+8. **Signing key for the Mac's engine** (F2). Losing it means no engine
+   updates; the other developer needs to build without it. Add: a dev key
+   for local builds (auto-generated, accepted only by dev builds), the
+   release key beside the APK key, and both written into
+   `docs/RELEASING.md`.
+9. **"No logins re-entered" depends on the phone.** If the phone is lost
+   or reset, Companions have nothing to download with until the logins are
+   entered on the new phone. That's acceptable, but Settings on the Mac
+   should say where logins live ("Entered on your phone; sent to this Mac
+   for each download").
+10. **The verification doc still lists server jobs** as acceptance checks
+    (`SEARCH_5.2_VERIFICATION.md`, "server and Mac jobs"). Rewrite it to
+    F7's list when F starts.
+11. **Older plans still say the server downloads**: PLAN_5.0 stage E,
+    SOULSEEK_INVESTIGATION D1, HOST.md, the O section above. Add a
+    one-line "superseded by PLAN_5.2 D13" at the top of each, so the other
+    developer doesn't build from them.
+12. **Size of the release.** 5.2 already carries a new look, conversion,
+    grouping and offload. If F7 drags, a natural cut is: ship 5.2.0 with
+    Qobuz/Deezer on the Mac, Soulseek on the Mac as 5.2.1 once F2 and its
+    Pixel checks pass. Decide when F7 starts, not now.
+
+**Suggested order for the next session:** settle Q4 and Q5 with the user;
+then F1 (with gaps 3, 4), F2 (with 8), F3, F4, gaps 1–2 and 11, F6; then
+F5, F7 (with 5, 6, 7) with the user.
+
