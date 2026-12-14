@@ -29,7 +29,7 @@ class SoulseekChatSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final chat = session.chat;
     return ListenableBuilder(
-      listenable: Listenable.merge([session, chat]),
+      listenable: Listenable.merge([session.listenable, chat.listenable]),
       builder: (context, _) {
         final unread = chat.store.unreadCount;
         final wishes = chat.store.wishlist.length;
@@ -365,7 +365,7 @@ class SoulseekMessagesPage extends StatelessWidget {
         ),
       ],
       child: ListenableBuilder(
-        listenable: store,
+        listenable: store.listenable,
         builder: (context, _) {
           final convs = store.conversations;
           if (convs.isEmpty) {
@@ -522,7 +522,7 @@ class _ThreadPageState extends State<SoulseekThreadPage> {
   Widget build(BuildContext context) {
     final s = widget.session;
     return ListenableBuilder(
-      listenable: Listenable.merge([s, _store]),
+      listenable: Listenable.merge([s.listenable, _store.listenable]),
       builder: (context, _) {
         final msgs = _store.thread(widget.username).reversed.toList();
         final now = DateTime.now();
@@ -661,7 +661,7 @@ class _RoomsPageState extends State<SoulseekRoomsPage> {
   Widget build(BuildContext context) {
     final s = widget.session;
     return ListenableBuilder(
-      listenable: Listenable.merge([s, _chat, _filter]),
+      listenable: Listenable.merge([s.listenable, _chat.listenable, _filter]),
       builder: (context, _) {
         final q = _filter.text.trim().toLowerCase();
         final rooms = _chat.rooms
@@ -784,7 +784,7 @@ class _RoomPageState extends State<SoulseekRoomPage> {
   Widget build(BuildContext context) {
     final s = widget.session;
     return ListenableBuilder(
-      listenable: Listenable.merge([s, _chat]),
+      listenable: Listenable.merge([s.listenable, _chat.listenable]),
       builder: (context, _) {
         final room = _chat.joinedRoom;
         final lines = _chat.roomLines.reversed.toList();
@@ -913,7 +913,7 @@ class _WishlistPageState extends State<SoulseekWishlistPage> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _chat,
+      listenable: _chat.listenable,
       builder: (context, _) {
         final terms = _chat.store.wishlist;
         return _Page(

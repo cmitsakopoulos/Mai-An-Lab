@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:mai_an_core/soulseek/notifier.dart' show soulseekLog;
 import 'package:maian_native/maian_native.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -136,6 +137,7 @@ void Function(String text, {IconData? icon, Color? color}) _snackAs(
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  soulseekLog = (message) => debugPrint(message);
   SoulseekLegal.register();
   P2pLegal.register();
   final dataDir = await resolveDataDir();

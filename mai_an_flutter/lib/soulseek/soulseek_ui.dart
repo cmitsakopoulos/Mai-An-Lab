@@ -46,7 +46,7 @@ class SoulseekDockPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([session, session.chat]),
+      listenable: Listenable.merge([session.listenable, session.chat.listenable]),
       builder: (context, _) {
         if (!isVisible(session)) return const SizedBox.shrink();
         final s = session;
@@ -171,7 +171,7 @@ class _SoulseekSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: session,
+      listenable: session.listenable,
       builder: (context, _) {
         final s = session;
         final connected = s.isConnected;

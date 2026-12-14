@@ -287,7 +287,7 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget build(BuildContext context) {
     final hasHistory = (widget.searchHistory ?? _ctrl.searchHistory) != null;
     return ListenableBuilder(
-      listenable: Listenable.merge([_ctrl, _ctrl.soulseek, widget.downloads]),
+      listenable: Listenable.merge([_ctrl, _ctrl.soulseek?.listenable, widget.downloads]),
       builder: (context, _) {
         final ctrl = _ctrl;
         if (ctrl.hasActiveQuery) _restorePlace(ctrl);

@@ -313,8 +313,6 @@ class NativeSoulseekEngine implements SoulseekEngine {
     }
   }
 
-  // ── the contract's JSON ─────────────────────────────────────────────────
-
   static Map<String, Object?>? _object(Object? json) {
     try {
       final v = json is String ? jsonDecode(json) : json;
@@ -324,58 +322,13 @@ class NativeSoulseekEngine implements SoulseekEngine {
     }
   }
 
-  static int? _int(Object? v) => v is num ? v.toInt() : null;
+  // ── the contract's JSON: shared with the Companion since 5.2 F8 ──────
 
   /// One peer's answer, or null when it isn't one.
-  static SoulseekResponse? parseResponse(Object? json) {
-    final m = _object(json);
-    final user = m?['username'];
-    final files = m?['files'];
-    if (m == null || user is! String || user.isEmpty || files is! List) {
-      return null;
-    }
-    return SoulseekResponse(
-      username: user,
-      files: [
-        for (final f in files)
-          if (f is Map && f['filename'] is String && f['size'] is num)
-            SoulseekFile(
-              filename: f['filename'] as String,
-              size: (f['size'] as num).toInt(),
-              bitRate: _int(f['bitRate']),
-              bitDepth: _int(f['bitDepth']),
-              sampleRate: _int(f['sampleRate']),
-              lengthSeconds: _int(f['length']),
-              isVbr: f['isVbr'] == true,
-            ),
-      ],
-      hasFreeUploadSlot: m['hasFreeUploadSlot'] == true,
-      uploadSpeed: _int(m['uploadSpeed']) ?? 0,
-      queueLength: _int(m['queueLength']) ?? 0,
-    );
-  }
+  static SoulseekResponse? parseResponse(Object? json) =>
+      parseSoulseekResponse(json);
 
-  /// One download update, or null when it isn't one. `paused` is
-  /// Mai-An's own state and never comes from the engine.
-  static TransferUpdate? parseTransfer(Object? json) {
-    final m = _object(json);
-    if (m == null) return null;
-    final state = switch (m['state']) {
-      'requested' => TransferState.requested,
-      'queuedRemotely' => TransferState.queuedRemotely,
-      'transferring' => TransferState.transferring,
-      'completed' => TransferState.completed,
-      'failed' => TransferState.failed,
-      'cancelled' => TransferState.cancelled,
-      _ => null,
-    };
-    if (state == null) return null;
-    return TransferUpdate(
-      state,
-      bytes: _int(m['bytes']) ?? 0,
-      queuePosition: _int(m['queuePosition']),
-      message: m['message'] as String?,
-      localPath: m['localPath'] as String?,
-    );
-  }
+  /// One download update, or null when it isn't one.
+  static TransferUpdate? parseTransfer(Object? json) =>
+      parseSoulseekTransfer(json);
 }
