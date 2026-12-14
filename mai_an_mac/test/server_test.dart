@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:mai_an_core/catalogue.dart'
     show DeviceRole, FileFacts, sayWhoIAm, songUidOf;
 import 'package:mai_an_core/tinytag.dart';
+import 'package:mai_an_core/household_logins.dart';
 import 'package:test/test.dart';
 
 import '../src/ffmpeg.dart';
@@ -614,11 +615,8 @@ void main() {
       expect(mac.providersAllowed, isTrue);
       // No ffmpeg and no engine in a test: it still says why, never blank.
       expect(mac.soulseekUnavailable, isNotNull);
-      final phone = mac.keys.check(mac.keys.issue(name: 'Pixel'))!['id'];
-      mac.downloadCredentials.replace('deezer', phone as String, const {
-        'arl': 'fixture-arl',
-      });
-      expect(vault.stored, contains('deezer'));
+      mac.downloadCredentials.meet(HouseholdKey.generate());
+      expect(vault.stored, contains(householdKeyName));
       mac.role = DeviceRole.server;
       expect(mac.providersAllowed, isFalse);
       expect(vault.stored, isEmpty);
@@ -929,67 +927,86 @@ void main() {
       expect(saved.readAsBytesSync(), [80, 75, 3, 4, 9, 9]);
     });
 
-    test(
-      'even a paired phone cannot send credentials over Wi-Fi (plain HTTP)',
-      () async {
-        final token = await pair();
-        // Any address but loopback is Wi-Fi to the server (5.2 F4).
-        final lan = [
-          for (final i in await NetworkInterface.list(
-            type: InternetAddressType.IPv4,
-          ))
-            for (final a in i.addresses)
-              if (!a.isLoopback && !a.isLinkLocal) a.address,
-        ].firstOrNull;
-        if (lan == null) {
-          markTestSkipped('no non-loopback address on this computer');
-          return;
-        }
-        for (final key in [token, 'unpaired', null]) {
-          final reply = await call(
-            'PUT',
-            '/api/v1/download-credentials',
-            token: key,
-            baseUrl: 'http://$lan:${srv.port}',
-            json: {
-              'source': 'deezer',
-              'credentials': {'arl': 'test-arl'},
-            },
-          );
-          expect(reply.status, 403);
-          expect(reply.text, isNot(contains('test-arl')));
-        }
-      },
-    );
-
-    test(
-      'a paired phone on the USB cable (loopback) can send its login',
-      () async {
-        final token = await pair();
-        final reply = await call(
-          'PUT',
-          '/api/v1/download-credentials',
-          token: token,
-          json: {
-            'source': 'deezer',
-            'credentials': {'arl': 'test-arl'},
-          },
+    test('a paired device trades household keys; the older wins (F11)', () async {
+      final token = await pair();
+      for (final key in ['unpaired', null]) {
+        final refused = await call(
+          'POST',
+          '/api/v1/household-key',
+          token: key,
+          json: const {},
         );
-        expect(reply.status, 200, reason: reply.text);
-        for (final key in ['unpaired', null]) {
-          final refused = await call(
-            'PUT',
-            '/api/v1/download-credentials',
-            token: key,
-            json: {
-              'source': 'deezer',
-              'credentials': {'arl': 'test-arl'},
-            },
-          );
-          expect(refused.status, 401);
-        }
-      },
-    );
+        expect(refused.status, 401);
+      }
+      // Neither has one yet: nothing to trade.
+      var reply = await call(
+        'POST',
+        '/api/v1/household-key',
+        token: token,
+        json: const {},
+      );
+      expect(reply.status, 200, reason: reply.text);
+      expect(reply.json['key'], isNull);
+
+      final phoneKey = HouseholdKey.generate(
+        now: DateTime.fromMillisecondsSinceEpoch(1000),
+      );
+      reply = await call(
+        'POST',
+        '/api/v1/household-key',
+        token: token,
+        json: {'key': phoneKey.wrapFor(token)},
+      );
+      expect(reply.status, 200, reason: reply.text);
+      expect(HouseholdKey.unwrap(reply.json['key'], token)!.id, phoneKey.id);
+      expect(srv.downloadCredentials.key!.id, phoneKey.id);
+
+      // A newer key loses; the answer carries the kept one.
+      final newer = HouseholdKey.generate();
+      reply = await call(
+        'POST',
+        '/api/v1/household-key',
+        token: token,
+        json: {'key': newer.wrapFor(token)},
+      );
+      expect(HouseholdKey.unwrap(reply.json['key'], token)!.id, phoneKey.id);
+      // Wrapped for another token: refused, nothing changes.
+      reply = await call(
+        'POST',
+        '/api/v1/household-key',
+        token: token,
+        json: {'key': newer.wrapFor('someone else')},
+      );
+      expect(reply.status, 400);
+      expect(srv.downloadCredentials.key!.id, phoneKey.id);
+      // The page shows the household's logins, never the secrets.
+      srv.downloadCredentials.save('deezer', const {'arl': 'fixture-arl'});
+      final status = srv.loginStatus()!;
+      expect((status['deezer'] as Map)['set'], isTrue);
+      expect(jsonEncode(status), isNot(contains('fixture-arl')));
+
+      // Found on this Mac, queued by this Mac: no phone needed.
+      final item = {'source': 'deezer', 'kind': 'track', 'id': '1', 'title': 'T'};
+      final queued = await srv.rpcCall(
+        'downloads.enqueue',
+        {
+          'items': [item],
+          'qualityTier': 'cd',
+        },
+        const Duration(seconds: 5),
+        CompanionServer.hereDevice,
+      );
+      expect(queued.data, containsPair('queued', 1), reason: queued.error);
+      final mixed = await srv.rpcCall(
+        'downloads.enqueue',
+        {
+          'items': [item, {...item, 'source': 'soulseek'}],
+        },
+        const Duration(seconds: 5),
+        CompanionServer.hereDevice,
+      );
+      expect(mixed.code, 'bad_args');
+    });
   });
 
   group('files to the phone', () {

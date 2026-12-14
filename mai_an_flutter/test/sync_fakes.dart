@@ -61,7 +61,9 @@ class FakeMac {
   Map<String, Object?>? p2p;
 
   /// Logins the phone sent it (5.2 F4), by source.
-  final credentials = <String, Map<String, Object?>>{};
+  /// What phones sent to `POST /api/v1/household-key`, and its answer.
+  final householdKeys = <String?>[];
+  String? householdKey;
   bool reachable(String h, int p) =>
       up && ((h == host && p == port) || also.contains((h, p)));
 }
@@ -101,15 +103,10 @@ class FakeCompanionClient extends CompanionClient {
   }
 
   @override
-  Future<void> putDownloadCredentials(
-    String source,
-    Map<String, Object?> credentials,
-  ) async {
+  Future<String?> householdKey(String? wrapped) async {
     _reach();
-    if (!const {'127.0.0.1', '::1', 'localhost'}.contains(host)) {
-      throw StateError('not over loopback');
-    }
-    mac.credentials[source] = credentials;
+    mac.householdKeys.add(wrapped);
+    return mac.householdKey;
   }
 
   @override

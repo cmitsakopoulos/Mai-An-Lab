@@ -241,7 +241,7 @@ const uiHtml = r'''<!doctype html>
   <!-- ── Search (4.2.0: your library; Qobuz, Deezer, Soulseek only when picked) ── -->
   <section class="page" data-page="search" hidden>
     <div class="page-head">
-      <div><h1>Search</h1><p id="searchCaption" aria-live="polite">Your library, instantly. Qobuz, Deezer and Soulseek only when you pick them, through the phone and its VPN.</p></div>
+      <div><h1>Search</h1><p id="searchCaption" aria-live="polite">Your library, instantly. Qobuz, Deezer and Soulseek only when you pick them, on this computer or the phone, always through a VPN.</p></div>
       <div class="right" id="searchActions" hidden>
         <select class="dsp-select" id="searchSort" aria-label="Sort results"></select>
         <button class="ghost" id="searchFilters" aria-expanded="false" aria-controls="searchRefine">Filters <span class="count acc" id="searchFilterCount"></span></button>
@@ -396,6 +396,10 @@ const uiHtml = r'''<!doctype html>
       </div>
       <div class="card danger-zone" data-block="unpair" data-group="sync" data-device="both" data-keywords="unpair forget reset danger">
         <div class="head"><h2>Unpair</h2></div><div id="dangerCard"></div>
+      </div>
+      <div class="card" data-block="logins" data-group="downloads" data-device="both" data-keywords="qobuz deezer soulseek login logins account accounts password arl token username email sign in credentials household">
+        <div class="head"><div><h2>Logins</h2><div class="sub">One Qobuz, Deezer and Soulseek login for the whole household: set it here or on any phone or computer, and every one uses it. The server only passes it on, sealed.</div></div><div class="right" id="loginsRight"></div></div>
+        <div id="loginsCard"></div>
       </div>
       <div class="card" data-block="artistpics" data-group="discovery" data-device="mac" data-keywords="artist artists picture pictures photo photos image images deezer avatar">
         <div class="head"><div><h2>Artist pictures</h2><div class="sub">For the Companion's artist tiles. The phone's own screens don't change.</div></div></div>

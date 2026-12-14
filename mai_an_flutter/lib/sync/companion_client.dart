@@ -249,26 +249,23 @@ class CompanionClient {
     return r.json();
   }
 
-  /// Provision only through the loopback port owned by RemoteLink.
-  Future<void> putDownloadCredentials(
-    String source,
-    Map<String, Object?> credentials,
-  ) async {
-    // Loopback only: the encrypted tunnel or the USB cable (5.2 F4).
-    if (!const {'127.0.0.1', '::1', 'localhost'}.contains(host) ||
-        (authToken?.isEmpty ?? true)) {
-      throw StateError(
-        'Logins go only over the USB cable or the encrypted remote link',
-      );
-    }
+  /// Trades household keys with this Companion (5.2 F11): sends this
+  /// phone's ([wrapped] under the token, or none) and returns the one both
+  /// keep, wrapped the same way. Null when it has none, is the server, or
+  /// is older than 5.2 F11.
+  Future<String?> householdKey(String? wrapped) async {
+    if (authToken?.isEmpty ?? true) return null;
     final r = await _request(
-      'PUT',
-      '/api/v1/download-credentials',
-      total: const Duration(seconds: 15),
-      json: {'source': source, 'credentials': credentials},
+      'POST',
+      '/api/v1/household-key',
+      total: const Duration(seconds: 10),
+      json: {'key': ?wrapped},
       redirects: false,
     );
-    _check(r, 'Sharing provider credentials');
+    if (r.status == 403 || r.status == 404) return null;
+    _check(r, 'Household key');
+    final key = r.json()['key'];
+    return key is String ? key : null;
   }
 
   /// Pair with the Mac's 4-digit PIN for a persistent token.

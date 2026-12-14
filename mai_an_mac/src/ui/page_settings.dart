@@ -63,6 +63,107 @@ const showsDev = d => !device || d === 'both' || d === device;
 const deviceOf = (f, sec) => f.device || (groupOf(f, sec) === 'sync' ? 'both' : 'phone');
 const groupOf = (f, sec) => f.group || (f.key === 'storage.library_folder' ? 'library' : SECTION_GROUP[sec.id]) || 'advanced';
 
+// The phone's rows that are the household's logins, shown in the Logins card.
+const LOGIN_KEYS = new Set([
+  'qobuz.use_auth_token', 'qobuz.email_or_userid', 'qobuz.password_or_token',
+  'qobuz.app_id', 'qobuz.app_secret', 'deezer.arl', 'soulseek.username', 'soulseek.password',
+]);
+
+// ── Logins (5.2 F11): one per service for the household ──
+const LOGIN_FORMS = {
+  qobuz: {title: 'Qobuz', fields: [
+    ['email_or_userid', 'Email or user id', 'text'],
+    ['password_or_token', 'Password or token', 'password'],
+    ['use_auth_token', 'It\'s a token, not a password', 'checkbox'],
+  ]},
+  deezer: {title: 'Deezer', fields: [['arl', 'ARL cookie', 'password']]},
+  soulseek: {title: 'Soulseek', fields: [
+    ['username', 'Username', 'text'],
+    ['password', 'Password', 'password'],
+  ]},
+};
+let loginsSig = '', loginEditing = null, loginBusy = false;
+
+function loginLine(st) {
+  if (!st || !st.set) return 'Not set';
+  const who = st.by ? ' by ' + st.by : '';
+  const when = st.at ? ' · ' + agoMs(st.at) : '';
+  if (st.locked) return 'Set' + who + when + ' · opens here once this computer meets a phone or computer that has the household key';
+  const name = st.account || st.username;
+  return 'Set' + (name ? ' as ' + name : '') + who + when;
+}
+
+function renderLogins(s) {
+  const box = $('loginsCard');
+  if (!box) return;
+  const L = s.logins;
+  const sig = JSON.stringify([L, loginEditing, loginBusy, s.providers]);
+  if (sig === loginsSig) return;
+  // Don't redraw under someone typing a login.
+  if (loginEditing && box.contains(document.activeElement)) return;
+  loginsSig = sig;
+  if (!s.providers || !L) {
+    fill('loginsRight', null);
+    fill(box, el('div', {class: 'small mute'}, s.role === 'server'
+      ? 'The server keeps no logins and downloads nothing: set them on a phone or a Companion.'
+      : 'Logins show once the library is open.'));
+    return;
+  }
+  const n = Object.keys(LOGIN_FORMS).filter(k => L[k] && L[k].set).length;
+  fill('loginsRight', badge(n + ' of 3 set', n ? 'ok' : ''));
+  fill(box, ...Object.entries(LOGIN_FORMS).map(([src, form], i) => {
+    const st = L[src] || {};
+    if (loginEditing !== src) {
+      return el('div', {class: 'opt', style: i ? '' : 'border-top:0'},
+        el('div', {}, el('div', {class: 't'}, form.title), el('div', {class: 'x'}, loginLine(st))),
+        el('div', {class: 'btns'},
+          btn(st.set ? 'Change…' : 'Add…', () => { loginEditing = src; renderLogins(app.S); }, '', st.set ? null : 'plus'),
+          st.set ? btn('Remove…', () => removeLogin(src, form.title), 'danger', 'trash') : null));
+    }
+    const inputs = {};
+    const rows = form.fields.map(([k, label, type]) => {
+      const input = el('input', type === 'checkbox'
+        ? {type, id: 'login-' + src + '-' + k}
+        : {type, id: 'login-' + src + '-' + k, autocomplete: 'off', spellcheck: 'false', placeholder: label,
+            value: k === 'username' && st.username ? st.username : k === 'email_or_userid' && st.account ? st.account : ''});
+      inputs[k] = input;
+      return type === 'checkbox'
+        ? el('label', {class: 'small', style: 'display:flex;gap:8px;align-items:center;cursor:pointer'}, input, label)
+        : el('label', {class: 'small', style: 'display:grid;gap:4px'}, label, input);
+    });
+    const save = async () => {
+      const login = {};
+      for (const [k, , type] of form.fields) login[k] = type === 'checkbox' ? inputs[k].checked : inputs[k].value;
+      loginBusy = true; renderLogins(app.S);
+      try {
+        const r = await post('/api/logins/set', {source: src, login});
+        if (r._ok) {
+          app.S.logins = r.logins; loginEditing = null;
+          notify(form.title + ' login saved for the household');
+        }
+      } finally { loginBusy = false; loginsSig = ''; renderLogins(app.S); }
+    };
+    return el('div', {class: 'opt', style: 'display:grid;gap:10px' + (i ? '' : ';border-top:0')},
+      el('div', {class: 't'}, form.title),
+      ...rows,
+      el('div', {class: 'x'}, 'Every phone and Companion in the household uses this login after their next sync.'),
+      el('div', {class: 'btns'},
+        btn(loginBusy ? 'Saving…' : 'Save', save, 'primary', 'check'),
+        btn('Cancel', () => { loginEditing = null; loginsSig = ''; renderLogins(app.S); })));
+  }));
+}
+
+async function removeLogin(src, title) {
+  const ok = await confirmPrompt({
+    title: 'Remove the ' + title + ' login?',
+    message: 'Every phone and Companion in the household stops using it after their next sync. Downloads from ' + title + ' stop until a login is added again.',
+    confirm: 'Remove', danger: true,
+  });
+  if (!ok) return;
+  const r = await post('/api/logins/set', {source: src, login: null});
+  if (r._ok) { app.S.logins = r.logins; loginsSig = ''; renderLogins(app.S); notify(title + ' login removed for the household'); }
+}
+
 let relayUi = null;
 let manifest = null, loading = false, loadError = null, wasLive = false;
 let query = '', device = '', showAdvanced = false, systemOpen = false;
@@ -82,6 +183,7 @@ export function renderSettings(s) {
   wasLive = can;
   if (can && !manifest && !loading && !loadError) loadManifest();
   renderMacBlocks(s);
+  renderLogins(s);
   renderLibraryFiles(s); // folders and drives (To review is in Library)
   renderMcp(s);
   renderPageAccess(s);
@@ -152,6 +254,8 @@ function draw(force = false) {
       const f = f0.key === 'assistant.gemini_model' && geminiModels ? {...f0, type: 'enum', options: geminiModels} : f0;
       const g = groupOf(f, sec);
       if (!showsDev(deviceOf(f, sec))) continue;
+      // The household's logins live in the Logins card (5.2 F11).
+      if (LOGIN_KEYS.has(f.key)) continue;
       if (ts.length && !matches([f.label, f.help, f.key, sec.title, TITLE[g], ...(f.keywords || [])].join(' ').toLowerCase(), ts)) continue;
       const fam = familyOf(f, sec);
       ((byGroup[g] = byGroup[g] || {})[fam] = byGroup[g][fam] || {title: fam, dev: deviceOf(f, sec), fields: []}).fields.push(f);
@@ -195,7 +299,7 @@ function draw(force = false) {
         if (!right) head.append(right = el('div', {class: 'right'}));
         right.prepend(badge(DEV_SAYS[b.dataset.device] || 'Phone', 'dev'));
       }
-      parts.push({order: {locations: 10, sound: 10, pair: 10, general: 10, services: 20, remote: 60, unpair: 90, rawcfg: 90}[b.dataset.block] || 70, node: b});
+      parts.push({order: {logins: 5, locations: 10, sound: 10, pair: 10, general: 10, services: 20, remote: 60, unpair: 90, rawcfg: 90}[b.dataset.block] || 70, node: b});
       rows++;
     }
     parts.sort((a, b) => a.order - b.order);

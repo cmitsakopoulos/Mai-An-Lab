@@ -80,6 +80,7 @@ import 'sync/update_check.dart';
 import 'sync/art_rpc.dart';
 import 'sync/assistant_rpc.dart';
 import 'sync/p2p_link.dart';
+import 'sync/household_login_bridge.dart';
 import 'sync/remote_link.dart';
 import 'sync/problem_reports.dart';
 import 'sync/state_bundles.dart';
@@ -412,27 +413,16 @@ Future<void> main() async {
     requireSecureStorage: Platform.isIOS,
     vault: mobileVault,
   );
-  sync.providerCredentials = (source) {
-    final credentials = settings.config.sources;
-    return switch (source) {
-      'qobuz' => {
-        'use_auth_token': credentials.qobuz.useAuthToken,
-        'email_or_userid': credentials.qobuz.emailOrUserid,
-        'password_or_token': credentials.qobuz.passwordOrToken,
-        'app_id': credentials.qobuz.appId,
-        'secrets': credentials.qobuz.secrets,
-      },
-      'deezer' => {'arl': credentials.deezer.arl},
-      'soulseek' when credentials.soulseek.enabled => {
-        'username': credentials.soulseek.username,
-        'password': credentials.soulseek.password,
-        'listen_port': credentials.soulseek.listenPort,
-        'upload_slots_wifi': credentials.soulseek.uploadSlotsWifi,
-        'upload_slots_cellular': credentials.soulseek.uploadSlotsCellular,
-      },
-      _ => null,
-    };
-  };
+  // One login per service for the household (5.2 F11).
+  final householdLogins = HouseholdLoginBridge(
+    repository: () => sync.librarySync?.repository(),
+    settings: settings,
+    pref: syncHost.pref,
+    savePref: syncHost.savePref,
+    vault: mobileVault,
+  );
+  sync.householdLogins = householdLogins;
+  settings.addListener(() => unawaited(householdLogins.reconcile()));
   // Heavy jobs away from home (A5): what a transfer costs, and asking.
   if (Platform.isAndroid || Platform.isIOS) {
     const ch = MethodChannel('mai_an/app');
@@ -745,9 +735,12 @@ Future<void> main() async {
       await library.reload();
       await householdDownloads.refresh();
       library.playlistsChangedElsewhere();
+      // A login changed elsewhere may have come with it (5.2 F11).
+      unawaited(householdLogins.reconcile());
     },
   );
   unawaited(householdDownloads.refresh());
+  unawaited(householdLogins.reconcile());
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,
     onPlaylistsChanged: library.playlistsChangedElsewhere,

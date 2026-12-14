@@ -649,7 +649,7 @@ function rowMenu(b, i) {
     away.length ? {label: (many ? 'Get ' + nTracks(away.length) + ' here' : 'Get it here') + (names.length === 1 ? ' from ' + names[0] : ''), icon: 'down', title: 'Copy it from another computer in the household; this one does not have a file of it', run: () => getHere(away.map(r => r.p), many ? null : what)} : null,
     needHere.length ? {label: many ? 'Download ' + nTracks(needHere.length) + ' to this computer' : 'Download to this computer', icon: 'down', disabled: !rpcCan(app.S, 'library.send_to_mac'), title: 'Copy it from the phone; this computer does not have a file of it', run: () => pullToMac(needHere, what)} : null,
     !many && t.al && !t.mac ? {label: 'Download the album “' + t.al + '” to this computer', icon: 'folder', disabled: !rpcCan(app.S, 'library.send_to_mac'), run: () => pullAlbumToMac(t.al, t.a)} : null,
-    many ? null : {label: 'Redownload in Search…', icon: 'search', disabled: !rpcCan(app.S, 'search.online'), run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '), 'qobuz')},
+    many ? null : {label: 'Redownload in Search…', icon: 'search', disabled: !rpcCan(app.S, 'search.online') && !(app.S?.online_here?.available && app.S.online_here.qobuz), run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '), 'qobuz')},
     many || t.mac ? null : {label: 'Start Radio from this track', icon: 'spark', disabled: !rpcCan(app.S, 'player.start_radio'), run: () => app.startRadio(t.p, t.t || 'track')},
     many || t.mac ? null : {label: 'Seed walk playlist from this…', icon: 'spark', run: () => app.smartPop(b, t)},
     '-',

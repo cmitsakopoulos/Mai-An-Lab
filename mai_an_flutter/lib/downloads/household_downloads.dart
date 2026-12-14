@@ -140,11 +140,19 @@ class HouseholdDownloads extends ChangeNotifier {
           throw StateError('Finish or stop the other Soulseek job first.');
         }
       }
-      await sync.shareDownloadCredentials(
-        source,
-        target,
-        computer: name(target),
-      );
+      // The login is the household's (5.2 F11): make sure this phone's is
+      // in, and that the computer holds the key to open it. The job waits
+      // there for it otherwise and says so.
+      final logins = sync.householdLogins;
+      final c = sync.client;
+      if (logins != null) {
+        await logins.reconcile();
+        if (c != null) {
+          try {
+            await logins.meet(c);
+          } catch (_) {}
+        }
+      }
       Future<String> submit() =>
           repo.delegateDownload(target, source, items, tier);
       final uid = source == 'soulseek'
@@ -159,7 +167,7 @@ class HouseholdDownloads extends ChangeNotifier {
         RpcException.unavailable,
         e is StateError
             ? e.message
-            : 'Cannot reach ${name(target)} over the encrypted link.',
+            : 'Cannot reach ${name(target)}.',
         details: {'action': 'downloadOnThisPhone', 'on': target},
       );
     } finally {

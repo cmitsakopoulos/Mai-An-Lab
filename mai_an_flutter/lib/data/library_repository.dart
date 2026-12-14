@@ -365,6 +365,21 @@ class LibraryRepository {
   Future<bool> setDeviceKeepFormat(String keepFormat) =>
       _writeR((db) => setDeviceKeepFormatJob(db, keepFormat));
 
+  /// The household's logins (5.2 F11), opened with [key] where it can.
+  Future<Map<String, Object?>> householdLoginCells(String? key) =>
+      _db.run((db) => householdLoginCellsJob(db, key));
+
+  /// Sets the household's login for [source]; null removes it everywhere.
+  Future<String?> householdLoginWrite(
+    String source,
+    Map<String, Object?>? login,
+    String key,
+  ) => _writeR((db) => householdLoginWriteJob(db, source, login, key));
+
+  /// Seals what [from] opens under [to] (the household's older key).
+  Future<int> householdLoginReseal(String from, String to) =>
+      _writeR((db) => householdLoginResealJob(db, from, to));
+
   /// Every device of the household, as the catalogue knows them (5.0 D2.2).
   Future<List<Map<String, Object?>>> householdDevices() =>
       _db.run(householdDevicesJob);

@@ -27,20 +27,16 @@ class SoulseekDownloadRunner {
   final String deviceName;
   final MacSoulseek soulseek;
 
-  /// This Mac's device id: a job it asked of itself (5.2 F9, its own
-  /// Search page) uses the login any paired phone handed it.
+  /// This Mac's device id (5.2 F9, its own Search page).
   final String? selfDevice;
 
   Future<void> run(ActiveDownload work) async {
     final job = work.request;
-    final login = credentials.read(
-      'soulseek',
-      requester: job.requestedBy == selfDevice ? null : job.requestedBy,
-    );
+    final login = credentials.read('soulseek');
     if (login == null)
       throw const DownloadFailure(
         'credentialsMissing',
-        'Pair the phone and share the Soulseek login again.',
+        'Add the Soulseek login in Settings (on any phone or computer).',
       );
     final files = await hostShares(Directory(soulseek.shareFolder));
     if (files.isEmpty)

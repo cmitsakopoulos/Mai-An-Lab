@@ -31,15 +31,25 @@ function slskVia() {
 const slskSt = () => slskVia() === 'mac' ? slskHere() : SR.slskPhone;
 function slskCan(s, method) {
   const ours = method.startsWith('soulseek.') || SR.source === 'soulseek';
+  if (method === 'search.rows' && onlineVia() === 'mac') return true;
   return (ours && slskVia() === 'mac') || rpcCan(s, method);
 }
 const slskCall = (method, params = {}, opts = {}) =>
   rpcCall(method, params, slskVia() === 'mac' ? {...opts, device: 'this'} : opts);
 const slskWhere = () => slskVia() === 'mac' ? 'on this Mac' : 'through your phone';
 
+// Qobuz and Deezer run on this Mac when it may download (Companion) and the
+// household has a login for the service (5.2 F11); the phone is optional.
+const onHere = () => app.S?.online_here || {};
+const onlineVia = (src = SR.source) =>
+  (src === 'qobuz' || src === 'deezer') && onHere().available && onHere()[src] ? 'mac' : 'phone';
+const onlineCan = (s, method, src = SR.source) => onlineVia(src) === 'mac' || rpcCan(s, method);
+const onlineCall = (method, params = {}, opts = {}, src = SR.source) =>
+  rpcCall(method, params, onlineVia(src) === 'mac' ? {...opts, device: 'this'} : opts);
+
 // Where a query goes. Library is the default; the others are picked on the
-// glass each time (never restored on their own) and run on the phone, which
-// refuses Qobuz and Deezer while its VPN is off.
+// glass each time (never restored on their own). Each runs on this Mac when it
+// can, else on the phone; both refuse Qobuz and Deezer while their VPN is off.
 const SOURCES = {
   local: {name: 'Library', color: null, sub: 'Instant, in this computer\'s copy of the phone\'s library'},
   qobuz: {name: 'Qobuz', color: 'var(--search-qobuz)'},
@@ -263,7 +273,7 @@ async function loadMoreOnline() {
   SR.onlineLoadingMore = true;
   drawSearch(app.S);
   try {
-    const res = await rpcCall('search.online', {
+    const res = await onlineCall('search.online', {
       query: SR.q.trim(), source: SR.source, mediaTypes: ['track', 'album', 'artist'],
       limit: ONLINE_PAGE, offset: SR.onlineOffset, record: false, appendTo: id,
     }, {timeoutMs: 60000});
@@ -326,9 +336,9 @@ async function togglePreview(it) {
   PV.state = 'loading';
   pvChanged();
   try {
-    // The phone fetches the preview behind its VPN and sends the bytes: this
-    // Mac never contacts Qobuz or Deezer.
-    const res = await rpcCall('search.preview_audio', {source: it.source || SR.source, id: String(it.id)}, {timeoutMs: 30000});
+    // Fetched behind the VPN by whichever device ran the search.
+    const src = it.source || SR.source;
+    const res = await onlineCall('search.preview_audio', {source: src, id: String(it.id)}, {timeoutMs: 30000}, src);
     if (PV.key !== key) return;
     const raw = atob(res.data || '');
     const buf = new Uint8Array(raw.length);
@@ -376,7 +386,7 @@ function withArtist(row, name) {
 
 function relCover(r) {
   const ph = el('span', {class: 'ph'}, icon('disc'));
-  if (!r.cover || !rpcCan(app.S, 'search.image')) return ph;
+  if (!r.cover || !(rpcCan(app.S, 'search.image') || onHere().available)) return ph;
   const im = el('img', {src: extCover(r.cover), alt: '', loading: 'lazy'});
   im.addEventListener('error', () => im.replaceWith(ph));
   return im;
@@ -386,13 +396,16 @@ function relCover(r) {
 
 // ── Source picker (the glass) and the phone's VPN ──
 
-/// Asks the phone whether its VPN is up (at most every 8 s unless [force]).
+/// Asks whichever device searches whether its VPN is up (at most every 8 s
+/// unless [force]).
 async function checkVpn(force) {
-  if (!rpcCan(app.S, 'search.vpn')) { SR.vpn = rpcCan(app.S, 'search.online') || app.S && app.S.live && app.S.live.up ? 'old' : null; return SR.vpn; }
+  const mac = onlineVia() === 'mac';
+  if (mac !== SR.vpnMac) { SR.vpnMac = mac; SR.vpnAt = 0; }
+  if (!mac && !rpcCan(app.S, 'search.vpn')) { SR.vpn = rpcCan(app.S, 'search.online') || app.S && app.S.live && app.S.live.up ? 'old' : null; return SR.vpn; }
   if (!force && Date.now() - SR.vpnAt < 8000) return SR.vpn;
   SR.vpnAt = Date.now();
   try {
-    const r = await rpcCall('search.vpn', {}, {timeoutMs: 6000});
+    const r = await onlineCall('search.vpn', {}, {timeoutMs: 6000});
     SR.vpn = r && r.vpnUp ? 'on' : 'off';
   } catch (_) {
     SR.vpn = 'off';
@@ -409,6 +422,13 @@ function vpnLine(src) {
     const here = slskHere();
     return [here.connected ? 'On this Mac · online through its VPN' : 'On this Mac, only through its VPN', here.connected ? 'ok' : ''];
   }
+  if (onlineVia(src) === 'mac') {
+    if (SR.vpn === 'off') return ['This computer\'s VPN is off: turn it on to search', 'bad'];
+    if (SR.vpn === 'on') return ['On this computer · VPN on', 'ok'];
+    return ['On this computer · checking its VPN…', ''];
+  }
+  if (!live && external(src) && src !== 'soulseek' && onHere().available)
+    return ['Add the ' + SOURCES[src].name + ' login in Settings → Logins to search here', 'bad'];
   if (!live) return [src === 'soulseek' && slskHere().unavailable ? slskHere().unavailable : 'The phone is not connected', 'bad'];
   if (src === 'soulseek') return ['Through the phone, only through its VPN', SR.vpn === 'on' ? 'ok' : ''];
   if (SR.vpn === 'old') return ['Update the phone to search ' + SOURCES[src].name + ' from this computer', 'bad'];
@@ -772,7 +792,7 @@ async function runOnlineSearch() {
 
   let rowsId;
   try {
-    const res = await rpcCall('search.online', {
+    const res = await onlineCall('search.online', {
       query: q,
       source: SR.source,
       mediaTypes: ['track', 'album', 'artist'],
@@ -877,7 +897,7 @@ const resultKey = it => `${resultSource(it)}:${resultKind(it)}:${rowKey(it)}`;
 const sourceEntries = it => it.sources?.length ? it.sources : [it];
 const sourceChoice = it => sourceEntries(it).find(peer => peer.username === SR.sourceChoices.get(resultKey(it)))
   || sourceEntries(it)[it.best_source ?? 0] || it;
-const canPreview = it => resultKind(it) === 'track' && resultSource(it) !== 'soulseek' && !!it.id && rpcCan(app.S, 'search.preview_audio');
+const canPreview = it => resultKind(it) === 'track' && resultSource(it) !== 'soulseek' && !!it.id && onlineCan(app.S, 'search.preview_audio', resultSource(it));
 
 function filesFor(it, peer = sourceChoice(it)) {
   if (resultKind(it) === 'track') return peer.file ? [peer.file] : [];
@@ -918,7 +938,11 @@ const thisMac = () => ({uid: 'this', name: app.S?.name || 'this Mac', kind: 'mac
 
 function downloadOptions(source) {
   const targets = (SR.targets?.targets || []).filter(device => device.can?.includes(source) && device.reachable);
-  const devices = source === 'soulseek' && slskVia() === 'mac' ? [thisMac()] : SR.targets ? targets : [phoneTarget];
+  const self = app.S?.self_uid;
+  const macOnline = source !== 'soulseek' && onlineVia(source) === 'mac';
+  const devices = source === 'soulseek' && slskVia() === 'mac' ? [thisMac()]
+    : macOnline ? [thisMac(), ...targets.filter(device => device.uid && device.uid !== self)]
+    : SR.targets ? targets : [phoneTarget];
   const tiers = SR.targets?.tiers?.length ? SR.targets.tiers : fallbackTiers;
   const device = devices.find(it => it.uid === (SR.selectedTarget ?? SR.targets?.defaults?.[source])) || devices[0];
   const tier = tiers.find(it => it.key === (SR.selectedTier || SR.targets?.defaultTier || SR.quality)) || tiers[0];
@@ -973,7 +997,9 @@ async function openGet(rows, onQueued = () => {}) {
         // the user selects every result in a long list (P5).
         for (let i = 0; i < rows.length; i += SHOW_STEP) {
           const items = rows.slice(i, i + SHOW_STEP);
-          await rpcCall('downloads.enqueue', {items, ...params}, {timeoutMs: 12000});
+          // Found on this Mac: this Mac writes the job, for itself or for
+          // the chosen device; the phone needn't be there.
+          await rpcCall('downloads.enqueue', {items, ...params}, onlineVia(source) === 'mac' ? {timeoutMs: 12000, device: 'this'} : {timeoutMs: 12000});
           queued.push(...items);
         }
       }
@@ -1032,9 +1058,9 @@ async function toggleBranch(it) {
   children.set(key, {loading: true});
   drawSearch(app.S);
   try {
-    const res = await rpcCall(artist ? 'search.artist_albums' : 'search.album_tracks', {
+    const res = await onlineCall(artist ? 'search.artist_albums' : 'search.album_tracks', {
       source: resultSource(it), [artist ? 'artistId' : 'albumId']: String(it.id),
-    }, {timeoutMs: 20000});
+    }, {timeoutMs: 20000}, resultSource(it));
     const rows = res?.items || [];
     children.set(key, {rows: artist ? rows.filter(row => resultKind(row) === 'album') : rows});
   } catch (e) {
@@ -1541,7 +1567,7 @@ function clearRefine() {
   refreshRows();
 }
 
-const landingCaption = 'Your library, instantly. Qobuz, Deezer and Soulseek only when you pick them, through the phone and its VPN.';
+const landingCaption = 'Your library, instantly. Qobuz, Deezer and Soulseek only when you pick them, on this computer or the phone, always through a VPN.';
 
 function progressBanner(text, onStop, fraction) {
   return el('div', {class: 'search-banner'},
@@ -1605,7 +1631,7 @@ function drawSearch(s) {
   $('searchGo').disabled = vpnBlocks(src) && SR.vpn !== null;
   $('searchQ').placeholder = src === 'local'
     ? 'Search your library…'
-    : 'Search ' + SOURCES[src].name + ' through the phone…';
+    : 'Search ' + SOURCES[src].name + ((src === 'soulseek' ? slskVia() : onlineVia(src)) === 'mac' ? '…' : ' through the phone…');
   syncRefineBar();
   const data = currentRows();
   const rows = visibleRows(data);
@@ -1688,8 +1714,12 @@ function filteredEmpty() {
 }
 
 function drawOnline(s, src, searching) {
-  if (!rpcCan(s, 'search.online')) {
-    fill('searchBody', el('div', {class: 'card'}, phoneAway(s, 'Phone is offline', 'Connect the phone (or turn on Stay reachable) to search ' + src + ' and queue downloads.', 'search')));
+  if (!onlineCan(s, 'search.online', src)) {
+    fill('searchBody', onHere().available
+      ? resultEmpty('lock', 'Add the ' + SOURCES[src].name + ' login',
+          'Add it once in Settings → Logins and every device in the household can use it. Or connect a phone that has it.',
+          btn('Open Logins', () => { location.hash = '#settings'; setTimeout(() => document.querySelector('[data-block="logins"]')?.scrollIntoView({block: 'start'}), 120); }, 'primary small'))
+      : el('div', {class: 'card'}, phoneAway(s, 'Phone is offline', 'Connect the phone (or turn on Stay reachable) to search ' + src + ' and queue downloads.', 'search')));
     return;
   }
   const kids = [];
@@ -1701,11 +1731,11 @@ function drawOnline(s, src, searching) {
   const sourceName = SOURCES[src].name;
   if (!SR.q.trim()) {
     kids.push(el('div', {class: 'card'}, empty('search', 'Search ' + sourceName,
-      'Press Enter or click Search. Downloads enter the phone\'s queue and show on Transfers.')), ...landingCards());
+      'Press Enter or click Search. Downloads show on Transfers.')), ...landingCards());
   } else if (data?.total && !visible.length) {
     kids.push(filteredEmpty());
   } else if (data && !visible.length && !searching && !SR.onlineError) {
-    kids.push(resultEmpty('search', 'No results on ' + sourceName, 'Try another query or check your account in Settings → Phone.'));
+    kids.push(resultEmpty('search', 'No results on ' + sourceName, 'Try another query or check the login in Settings → Logins.'));
   }
   if (visible.length) kids.push(el('div', {class: 'card search-list'}, capped(visible, 'online:' + rowsView(), it => renderResult(it))));
   if (data && SR.onlineMore) {
@@ -1732,7 +1762,7 @@ function sessionControls(s) {
   return [notice(phaseTone, st.connected ? 'wave' : 'lock',
     el('div', {}, el('b', {}, phaseLabel),
       el('div', {class: 'tiny mute'}, st.note || (mac
-        ? (st.enabled === false ? 'Open Mai An on your phone once while it is linked: it sends the Soulseek login here. ' : '') + 'Online only while you search or a download runs; it logs out by itself.'
+        ? (st.enabled === false ? 'Add the Soulseek login in Settings → Logins. ' : '') + 'Online only while you search or a download runs; it logs out by itself.'
         : 'The phone enforces the VPN check and keeps its foreground notification visible while online. Peer chat stays on the phone.')),
       shareLine ? el('div', {class: 'tiny mute'}, shareLine) : null),
     slskCan(s, 'soulseek.wishlist') ? btn(wishLabel, openWishlist, 'ghost', 'list') : null,

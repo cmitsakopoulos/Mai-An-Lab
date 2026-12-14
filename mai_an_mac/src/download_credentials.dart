@@ -5,10 +5,11 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:cryptography/dart.dart';
+import 'package:mai_an_core/catalogue.dart';
+import 'package:mai_an_core/household_logins.dart';
 import 'package:mai_an_core/provider_credentials.dart';
 
 import 'credential_keychain.dart';
-import 'device_keys.dart';
 
 abstract interface class DownloadCredentialVault {
   String? read(String source);
@@ -18,50 +19,77 @@ abstract interface class DownloadCredentialVault {
   void delete(String source);
 }
 
-/// The host's current provider logins. Revoking the pairing that supplied a
-/// login also makes it unavailable to the runner.
-class DownloadCredentials {
-  DownloadCredentials(this._keys, this._vault);
+/// The vault name the household key is kept under (5.2 F11).
+const householdKeyName = 'household';
 
-  final DeviceKeys _keys;
+/// The names a vault keeps: the household key, and the logins sent here
+/// before 5.2 F11 (moved into the catalogue on first use).
+bool vaultNameAllowed(String name) =>
+    name == householdKeyName || providerCredentialKeys.containsKey(name);
+
+/// The household's Qobuz, Deezer and Soulseek logins as this Companion
+/// sees them (5.2 F11, D26): one entry per source in the catalogue, sealed
+/// under the household key, which this vault keeps. Set here or on any
+/// phone or Companion, the same everywhere.
+class DownloadCredentials {
+  DownloadCredentials(this._vault, {required this.catalogue});
+
   final DownloadCredentialVault _vault;
 
-  factory DownloadCredentials.forHome(Directory root, DeviceKeys keys) {
+  /// The catalogue, when it is open.
+  final Catalogue? Function() catalogue;
+
+  factory DownloadCredentials.forHome(
+    Directory root, {
+    required Catalogue? Function() catalogue,
+  }) {
     final vault = Platform.isMacOS
         ? CredentialKeychain(
             sha256.convert(utf8.encode(root.absolute.path)).toString(),
           )
         : OwnerCredentialFiles(Directory('${root.path}/provider-credentials'));
-    return DownloadCredentials(keys, vault);
+    return DownloadCredentials(vault, catalogue: catalogue);
   }
 
-  Map<String, Object?>? read(String source, {String? requester}) {
-    if (!providerCredentialKeys.containsKey(source)) return null;
-    final raw = _vault.read(source);
-    if (raw == null) return null;
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map ||
-        !_keys.list().any(
-          (k) =>
-              k['id'] == decoded['owner'] &&
-              k['kind'] == 'phone' &&
-              (requester == null || k['uid'] == requester),
-        )) {
-      return null;
+  HouseholdKey? _key;
+  bool _keyRead = false;
+  bool _migrated = false;
+
+  /// The household key this computer holds, if any.
+  HouseholdKey? get key {
+    if (!_keyRead) {
+      _key = HouseholdKey.decode(_vault.read(householdKeyName));
+      _keyRead = true;
     }
-    return parseProviderCredentials(source, decoded['credentials']);
+    return _key;
   }
 
-  /// Deletes every stored login (5.2 D19: this computer became the server).
-  void forgetAll() {
-    for (final source in providerCredentialKeys.keys) {
-      _vault.delete(source);
-    }
+  void _keep(HouseholdKey k) {
+    _vault.write(householdKeyName, k.encode());
+    _key = k;
+    _keyRead = true;
   }
 
-  /// Deletes the logins whose phone is no longer paired (5.2 review gap 3).
-  /// A login that can't be read is deleted too: nobody can use it.
-  void forgetUnpaired() {
+  HouseholdKey _keyOrNew() {
+    final k = key;
+    if (k != null) return k;
+    final made = HouseholdKey.generate();
+    _keep(made);
+    return made;
+  }
+
+  HouseholdLogins? get _logins {
+    final cat = catalogue();
+    if (cat == null || cat.sync == null) return null;
+    final logins = HouseholdLogins(cat);
+    _migrate(logins);
+    return logins;
+  }
+
+  /// Logins a phone sent here before 5.2 F11 become the household's, once.
+  void _migrate(HouseholdLogins logins) {
+    if (_migrated) return;
+    _migrated = true;
     for (final source in providerCredentialKeys.keys) {
       String? raw;
       try {
@@ -71,28 +99,95 @@ class DownloadCredentials {
         continue;
       }
       if (raw == null) continue;
-      Object? owner;
       try {
         final decoded = jsonDecode(raw);
-        owner = decoded is Map ? decoded['owner'] : null;
-      } on FormatException {
-        owner = null;
-      }
-      if (!_keys.list().any((k) => k['id'] == owner && k['kind'] == 'phone')) {
-        _vault.delete(source);
-      }
+        final login = decoded is Map
+            ? parseProviderCredentials(source, decoded['credentials'])
+            : null;
+        if (login != null && logins.cell(source) == null) {
+          logins.write(source, login, _keyOrNew());
+        }
+      } catch (_) {}
+      _vault.delete(source);
     }
   }
 
-  void replace(String source, String owner, Map<String, Object?> credentials) {
-    final value = parseProviderCredentials(source, credentials);
-    if (value == null)
-      throw const FormatException('Invalid provider credentials');
-    if (!_keys.list().any((k) => k['id'] == owner && k['kind'] == 'phone')) {
-      throw StateError('Provider credentials require a paired phone');
+  /// The household's login for [source]. [requester] is not needed since
+  /// 5.2 F11 (one login for the household) and kept for the runners.
+  Map<String, Object?>? read(String source, {String? requester}) {
+    if (!providerCredentialKeys.containsKey(source)) return null;
+    return _logins?.read(source, key);
+  }
+
+  /// Sets the household's login for [source]; null removes it everywhere.
+  /// Throws [FormatException] for a login that isn't complete.
+  void save(String source, Map<String, Object?>? login) {
+    final logins = _logins;
+    if (logins == null) throw StateError('The library is not open');
+    if (login == null) {
+      logins.write(source, null, key ?? HouseholdKey.generate());
+    } else {
+      logins.write(source, login, _keyOrNew());
     }
-    final encoded = jsonEncode({'owner': owner, 'credentials': value});
-    if (_vault.read(source) != encoded) _vault.write(source, encoded);
+  }
+
+  /// What the page shows: per source whether a login is set, and which
+  /// device set or removed it and when. Never the login itself.
+  Map<String, Object?> status({String Function(String uid)? nameOf}) {
+    final logins = _logins;
+    final k = key;
+    return {
+      'key': k != null,
+      for (final s in providerCredentialKeys.keys)
+        s: () {
+          final c = logins?.cell(s);
+          if (c == null) return {'set': false};
+          final readable = logins!.read(s, k) != null;
+          return {
+            'set': !c.removed,
+            // Set somewhere, but sealed with a key this computer hasn't got
+            // yet: it arrives with the next phone or computer it meets.
+            'locked': !c.removed && !readable,
+            'by': nameOf?.call(c.origin) ?? c.origin,
+            'at': c.when?.millisecondsSinceEpoch,
+            if (s == 'soulseek' && readable)
+              'username': logins.read(s, k)!['username'],
+            if (s == 'qobuz' && readable)
+              'account': logins.read(s, k)!['email_or_userid'],
+          };
+        }(),
+    };
+  }
+
+  /// Meets another device's household key (`POST /api/v1/household-key`
+  /// either way): keeps the older of the two, re-seals what this computer
+  /// could open with the one it gives up, and returns the key both now
+  /// hold (null when neither has one).
+  HouseholdKey? meet(HouseholdKey? theirs) {
+    final mine = key;
+    if (theirs == null) return mine;
+    if (mine == null) {
+      _keep(theirs);
+      return theirs;
+    }
+    if (mine.id == theirs.id) return mine;
+    final kept = HouseholdKey.keep(mine, theirs);
+    if (kept.id != mine.id) {
+      _logins?.reseal(mine, kept);
+      _keep(kept);
+    }
+    return kept;
+  }
+
+  /// Deletes the household key and any old login here (5.2 D19: this
+  /// computer became the server). The catalogue keeps only sealed text.
+  void forgetAll() {
+    for (final source in providerCredentialKeys.keys) {
+      _vault.delete(source);
+    }
+    _vault.delete(householdKeyName);
+    _key = null;
+    _keyRead = true;
   }
 }
 
@@ -118,7 +213,7 @@ class OwnerCredentialFiles implements DownloadCredentialVault {
 
   @override
   String? read(String source) {
-    if (!providerCredentialKeys.containsKey(source)) return null;
+    if (!vaultNameAllowed(source)) return null;
     final path = '${_dir.path}/$source.sealed';
     if (FileSystemEntity.typeSync(path, followLinks: false) ==
         FileSystemEntityType.notFound)
@@ -137,7 +232,7 @@ class OwnerCredentialFiles implements DownloadCredentialVault {
 
   @override
   void write(String source, String value) {
-    if (!providerCredentialKeys.containsKey(source)) {
+    if (!vaultNameAllowed(source)) {
       throw ArgumentError('Unknown credential provider');
     }
     if (FileSystemEntity.typeSync(_dir.path, followLinks: false) ==
@@ -156,7 +251,7 @@ class OwnerCredentialFiles implements DownloadCredentialVault {
 
   @override
   void delete(String source) {
-    if (!providerCredentialKeys.containsKey(source)) return;
+    if (!vaultNameAllowed(source)) return;
     final file = File('${_dir.path}/$source.sealed');
     if (FileSystemEntity.typeSync(file.path, followLinks: false) !=
         FileSystemEntityType.notFound) {

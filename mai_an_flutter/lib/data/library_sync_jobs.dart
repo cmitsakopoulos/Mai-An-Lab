@@ -1,4 +1,5 @@
 import 'package:mai_an_core/catalogue.dart';
+import 'package:mai_an_core/household_logins.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'catalogue_sync.dart';
@@ -255,4 +256,44 @@ bool storeLyricsJob(Database db, String uid, SongLyrics l) {
   syncEngineOf(db); // the triggers, before the write they log
   storeLyrics(db, id, l);
   return true;
+}
+
+/// The household's logins as this phone sees them (5.2 F11): per source the
+/// cell's clock, whether it was removed, and the login when [key] (encoded)
+/// opens it.
+Map<String, Object?> householdLoginCellsJob(Database db, String? key) {
+  final logins = HouseholdLogins(syncEngineOf(db).cat);
+  final k = HouseholdKey.decode(key);
+  return {
+    for (final s in HouseholdLogins.sources)
+      if (logins.cell(s) case final c?)
+        s: {
+          'clock': c.clock,
+          'origin': c.origin,
+          'removed': c.removed,
+          'login': ?logins.read(s, k),
+        },
+  };
+}
+
+/// Sets the household's login for [source] (null removes it), sealed under
+/// [key]. Returns the cell's clock after.
+String? householdLoginWriteJob(
+  Database db,
+  String source,
+  Map<String, Object?>? login,
+  String key,
+) {
+  final logins = HouseholdLogins(syncEngineOf(db).cat);
+  final k = HouseholdKey.decode(key);
+  if (k == null) throw StateError('No household key');
+  logins.write(source, login, k);
+  return logins.cell(source)?.clock;
+}
+
+/// Seals again under [to] what [from] could open (both encoded keys).
+int householdLoginResealJob(Database db, String from, String to) {
+  final a = HouseholdKey.decode(from), b = HouseholdKey.decode(to);
+  if (a == null || b == null) return 0;
+  return HouseholdLogins(syncEngineOf(db).cat).reseal(a, b);
 }

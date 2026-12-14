@@ -51,11 +51,17 @@ yet tried on the Pixel and the Mac together.
   that one or take over. A session kicked off by another login stays off.
 - **The server never searches or downloads.** Qobuz, Deezer and Soulseek
   run on the phone and on Companions only, by role; a Linux computer is
-  always the server. The server holds no logins.
-- **Logins travel only over the cable or the encrypted link.** Handing a
-  Qobuz, Deezer or Soulseek login to a Companion uses the USB cable or the
-  encrypted remote link, never plain Wi-Fi; if neither is there, the
-  message says what to turn on.
+  always the server. The server only passes logins on sealed and cannot
+  read them.
+- **One login per household.** A Qobuz, Deezer or Soulseek login entered
+  on the phone or in the Companion's Settings → Logins works on every phone
+  and Companion of the household; changing or removing it anywhere changes
+  it everywhere. Logins are kept in the shared library, sealed with a
+  household key that only paired phones and Companions hold. Logins already
+  on a phone move over by themselves.
+- **The Companion searches Qobuz and Deezer itself.** With its own login
+  and VPN, the Mac's Search page no longer needs the phone; the phone is
+  used only when the Mac can't search.
 - **Downloads keep the Mac awake** until they end, like analysis and
   sending.
 

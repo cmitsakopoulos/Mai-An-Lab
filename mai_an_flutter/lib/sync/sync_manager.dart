@@ -12,7 +12,6 @@ import 'package:mai_an_core/catalogue.dart'
         SongCopy,
         StreamDevice,
         parseDeviceKeepFormat;
-import 'package:mai_an_core/provider_credentials.dart';
 
 import '../core/progress_notify.dart';
 import '../downloads/household_downloads.dart';
@@ -20,6 +19,7 @@ import '../stream/streamer.dart' show SongStreamer;
 import 'app_update.dart';
 import 'update_check.dart';
 import 'companion_client.dart';
+import 'household_login_bridge.dart';
 import 'companion_library.dart';
 import 'keep_here.dart';
 import 'known_computers.dart';
@@ -670,6 +670,19 @@ class CompanionSyncManager extends ChangeNotifier {
     }
   }
 
+  /// Trades household keys with [c] and brings the logins together (5.2
+  /// F11). Quiet: a failure waits for the next round.
+  Future<void> _meetLogins(CompanionClient c) async {
+    final bridge = householdLogins;
+    if (bridge == null || !identical(client, c)) return;
+    try {
+      await bridge.meet(c);
+    } catch (e) {
+      debugPrint('household key: ${e.runtimeType}');
+      await bridge.reconcile();
+    }
+  }
+
   /// Songs asked of the computer on their own this session ([fillKeep]):
   /// each is asked once.
   final _keepAsked = <String>{};
@@ -1082,81 +1095,9 @@ class CompanionSyncManager extends ChangeNotifier {
     return x != null && (remote?.carries(x.host, x.port) ?? false);
   }
 
-  Map<String, Object?>? Function(String source)? providerCredentials;
-
-  /// Provision the currently paired target before posting delegated work.
-  /// The credentials travel on the authenticated tunnel only, even when
-  /// the regular catalogue connection is on Wi-Fi or USB.
-  /// Sends this phone's login for [source] to [targetDevice] (5.2 F4) over a
-  /// path nobody else can read: the USB cable (the Companion sees it on
-  /// loopback), or the encrypted remote link, enrolled and started here for
-  /// the hand-over when it isn't running. Never over plain Wi-Fi: that link
-  /// is unencrypted HTTP. A failure names what's missing.
-  Future<void> shareDownloadCredentials(
-    String source,
-    String targetDevice, {
-    String computer = 'the computer',
-  }) async {
-    final connected = client;
-    final token = connected?.authToken;
-    if (connected == null || token == null || token.isEmpty) {
-      throw StateError('Pair with $computer first.');
-    }
-    final credentials = parseProviderCredentials(
-      source,
-      providerCredentials?.call(source),
-    );
-    if (credentials == null) {
-      throw StateError('Add your $source login on this phone first.');
-    }
-    final cable = !viaRemote(connected) && _loopback.contains(connected.host);
-    if (cable) {
-      final info = await connected.ping(timeout: const Duration(seconds: 10));
-      if (info['uid'] != targetDevice || !identical(connected, client)) {
-        throw StateError('The cable is connected to another computer.');
-      }
-      await connected.putDownloadCredentials(source, credentials);
-      return;
-    }
-    final link = remote;
-    final missing =
-        "$computer takes your $source login only over the USB cable or the "
-        'encrypted remote link. Plug in the cable, or turn on Remote access '
-        'on $computer.';
-    if (link == null || !link.available) throw StateError(missing);
-    if (!viaRemote(connected)) {
-      // Enroll with this computer now, not at the next connection: the
-      // tunnel may still point at another one.
-      final info = await connected.ping(timeout: const Duration(seconds: 10));
-      if (info['p2p'] is! Map) throw StateError(missing);
-      await link.enrollIfNeeded(connected, info);
-    }
-    final port = await link.ensureRunning();
-    if (port == null) {
-      throw StateError(
-        "Couldn't start the encrypted link to $computer"
-        '${link.lastError == null ? '' : ': ${link.lastError}'}. '
-        'Plug in the USB cable instead, or try again.',
-      );
-    }
-    final encrypted = CompanionClient(
-      '127.0.0.1',
-      port: port,
-      authToken: token,
-      deviceName: connected.deviceName,
-    );
-    final info = await encrypted.ping(timeout: const Duration(seconds: 15));
-    if (info['authorized'] != true ||
-        info['uid'] != targetDevice ||
-        !identical(connected, client) ||
-        connected.authToken != token ||
-        !link.carries(encrypted.host, encrypted.port)) {
-      throw StateError(
-        'The encrypted link reached another computer, not $computer.',
-      );
-    }
-    await encrypted.putDownloadCredentials(source, credentials);
-  }
+  /// The household's logins (5.2 F11): traded keys and reconciled after
+  /// each round with a Companion. Null in tests that don't need it.
+  HouseholdLoginBridge? householdLogins;
 
   /// What this phone shares with a v2 Mac (health, playlists) and the
   /// playlist edits it applies from there. Null in tests that don't need it.
@@ -2230,7 +2171,8 @@ class CompanionSyncManager extends ChangeNotifier {
               keepFormat: keepHere.format,
             )
             .then((_) => refreshHousehold())
-            .then((_) => fillKeep()),
+            .then((_) => fillKeep())
+            .then((_) => _meetLogins(c)),
       );
     }
     final lib = companionLibrary;
