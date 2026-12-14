@@ -183,7 +183,7 @@ class Backups {
         home.backups
             .listSync()
             .whereType<File>()
-            .where((f) => f.path.endsWith('.zip'))
+            .where((f) => f.path.endsWith('_portable.zip'))
             .toList()
           ..sort(
             (a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()),

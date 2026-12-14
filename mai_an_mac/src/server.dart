@@ -1,4 +1,5 @@
 import 'package:mai_an_core/link_journal.dart';
+import 'package:mai_an_core/provider_credentials.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
@@ -46,6 +47,7 @@ import 'hasher.dart';
 import 'health.dart';
 import 'layout_here.dart';
 import 'device_keys.dart';
+import 'download_credentials.dart';
 import 'wake.dart';
 import 'home.dart';
 import 'page_access.dart';
@@ -206,6 +208,7 @@ class CompanionServer {
     this.p2p = false,
     this.headless = false,
     this.p2pLibraries,
+    this.downloadCredentialVault,
     this.log,
   }) : deviceName = deviceName ?? Platform.localHostname,
        pin = pin ?? _newPin(),
@@ -1573,6 +1576,12 @@ class CompanionServer {
   /// One key per paired device (5.0 C.1).
   late final keys = DeviceKeys(settings);
 
+  final DownloadCredentialVault? downloadCredentialVault;
+  late final downloadCredentials = switch (downloadCredentialVault) {
+    final vault? => DownloadCredentials(keys, vault),
+    null => DownloadCredentials.forHome(home.root, keys),
+  };
+
   /// The other computers in the household (5.0 C.2–C.3).
   late final Peers peers = Peers(
     settings: settings,
@@ -2133,6 +2142,8 @@ class CompanionServer {
           return await _pair(req);
         case 'POST /api/v1/p2p/enroll':
           return await _p2pEnroll(req);
+        case 'PUT /api/v1/download-credentials':
+          return await _receiveDownloadCredentials(req);
         case 'POST /api/v1/dsp/match':
           return await _dspMatch(req);
         case 'POST /api/v1/dsp/extract':
@@ -2481,6 +2492,39 @@ class CompanionServer {
     final r = await remote.enroll('${body['id'] ?? ''}'.trim().toLowerCase());
     _note('Remote access enrolled for ${_deviceOf(req)}');
     await _json(req, {'status': 'ok', ...r});
+  }
+
+  Future<void> _receiveDownloadCredentials(HttpRequest req) async {
+    if (req.contentLength < 1 || req.contentLength > 16 * 1024) {
+      req.response.persistentConnection = false;
+      return _json(req, {'error': 'Invalid credential request size'}, 400);
+    }
+    if (!remote.carried(req)) {
+      await req.drain<void>().timeout(const Duration(seconds: 5));
+      return _json(req, {'error': 'An encrypted remote link is required'}, 403);
+    }
+    final key = _keyOf(req);
+    if (key == null || key['kind'] != 'phone') {
+      await req.drain<void>().timeout(const Duration(seconds: 5));
+      return _json(req, {'error': 'A paired phone is required'}, 401);
+    }
+    final body = await _readJson(req).timeout(const Duration(seconds: 5));
+    final source = body?['source'];
+    final credentials = source is String
+        ? parseProviderCredentials(source, body?['credentials'])
+        : null;
+    if (source is! String || credentials == null) {
+      return _json(req, {'error': 'Invalid provider credentials'}, 400);
+    }
+    if (_keyOf(req)?['id'] != key['id']) {
+      return _json(req, {'error': 'A paired phone is required'}, 401);
+    }
+    try {
+      downloadCredentials.replace(source, key['id'] as String, credentials);
+    } catch (_) {
+      return _json(req, {'error': 'Could not store provider credentials'}, 503);
+    }
+    return _json(req, {'ok': true});
   }
 
   /// The playing track's cover (v3): stored by key, shrunk for the page.
@@ -2894,11 +2938,21 @@ class CompanionServer {
 
   Future<void> _bundleUpload(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
+    // Older phone builds put provider secrets directly in config.toml.
+    // Accept only uploads made by a client using the portable exporter.
+    if (req.headers.value('x-maian-portable-bundle') != '1') {
+      await req.drain<void>();
+      return _json(req, {
+        'error': 'Update the phone to upload a portable backup',
+      }, 426);
+    }
     final t = DateTime.now();
     String two(int n) => n.toString().padLeft(2, '0');
     final ts =
         '${t.year}${two(t.month)}${two(t.day)}_${two(t.hour)}${two(t.minute)}${two(t.second)}';
-    final dest = File('${home.backups.path}/mai_an_lab_state_$ts.zip');
+    final dest = File(
+      '${home.backups.path}/mai_an_lab_state_${ts}_portable.zip',
+    );
     int? n;
     await for (final p in multipartParts(req)) {
       if (n == null) {

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:toml/toml.dart';
 
 import 'app_config.dart';
+import 'provider_config_vault.dart';
 import 'py_num.dart';
 
 /// config.toml's writer: utils/streamrip_api.py `ensure_config_exists` (the
@@ -19,11 +20,22 @@ import 'py_num.dart';
 /// (`[dsp] custom_presets`, kept in whatever form the file has it: an inline
 /// table, a `[dsp.custom_presets]` table, or a new table when absent).
 class ConfigStore {
-  ConfigStore(this.dataDir, {Future<String> Function()? template})
-    : _template = template ?? _bundledTemplate;
+  ConfigStore(
+    this.dataDir, {
+    Future<String> Function()? template,
+    this.providerVault,
+  }) : _template = template ?? _bundledTemplate;
 
   final String dataDir;
   final Future<String> Function() _template;
+  final ProviderConfigVault? providerVault;
+  Future<void> _pending = Future.value();
+
+  Future<T> _serialize<T>(Future<T> Function() action) {
+    final result = _pending.then((_) => action());
+    _pending = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
 
   static Future<String> _bundledTemplate() =>
       rootBundle.loadString('assets/config_template.toml');
@@ -42,27 +54,60 @@ class ConfigStore {
   }
 
   /// The file as Python's text mode reads it (universal newlines).
-  Future<String> read() async {
+  Future<String> read() => _serialize(_read);
+
+  Future<String> _read() async {
     await ensureExists();
-    return normalizeNewlines(await File(path).readAsString());
+    final text = normalizeNewlines(await File(path).readAsString());
+    final vault = providerVault;
+    if (vault == null) return text;
+    final split = splitProviderConfig(text);
+    final saved = await vault.read();
+    if (split.credentials.isNotEmpty) {
+      // Legacy defaults are empty and must not replace a saved phone login
+      // when an old-format config is restored.
+      for (final MapEntry(:key, :value) in split.credentials.entries) {
+        final login = value[key == 'qobuz' ? 'password_or_token' : 'arl'];
+        final hasLogin = login is String && login.isNotEmpty;
+        if (hasLogin || !saved.containsKey(key)) saved[key] = value;
+      }
+      if (saved.isNotEmpty) await vault.write(saved);
+      await _write(split.config);
+    }
+    return saved.isEmpty ? split.config : updateConfigText(split.config, saved);
   }
 
   /// `update_config_params`: false (and the file untouched) when it does not
   /// parse, as tomlkit's parse error is caught and logged there.
-  Future<bool> update(Map<String, Map<String, Object?>> params) async {
-    try {
-      final text = await read();
-      final out = updateConfigText(text, params);
-      await _write(out);
-      return true;
-    } catch (e) {
-      debugPrint('ConfigStore: failed to update config: $e');
-      return false;
-    }
-  }
+  Future<bool> update(Map<String, Map<String, Object?>> params) =>
+      _serialize(() async {
+        try {
+          final text = await _read();
+          final out = updateConfigText(text, params);
+          await _writeRaw(out);
+          return true;
+        } catch (e) {
+          debugPrint('ConfigStore: failed to update config (${e.runtimeType})');
+          return false;
+        }
+      });
 
   /// Settings → Advanced's SAVE CONFIG FILE: the editor's text, as is.
-  Future<void> writeRaw(String text) => _write(text);
+  Future<void> writeRaw(String text) => _serialize(() => _writeRaw(text));
+
+  Future<void> _writeRaw(String text) async {
+    final vault = providerVault;
+    if (vault == null) return _write(text);
+    final split = splitProviderConfig(text);
+    if (split.credentials.isNotEmpty) {
+      final saved = await vault.read();
+      for (final MapEntry(:key, :value) in split.credentials.entries) {
+        saved[key] = {...?saved[key], ...value};
+      }
+      await vault.write(saved);
+    }
+    await _write(split.config);
+  }
 
   Future<void> _write(String text) async {
     final file = File(path);

@@ -164,6 +164,7 @@ research_mode = "hybrid"
 
       // None of the stored secret values may ever appear in the manifest payload.
       expect(wire, isNot(contains('super-secret-qobuz-token')));
+      expect(wire, isNot(contains('user123')));
       expect(wire, isNot(contains('qobuz-app-secret-xyz')));
       expect(wire, isNot(contains('deezer-secret-arl-cookie')));
       expect(wire, isNot(contains('soulseek-secret-password')));
@@ -258,16 +259,15 @@ research_mode = "hybrid"
       expect((setRes['data'] as Map)['isSet'], isTrue);
       expect(config.config.assistant.geminiApiKey, 'new-brand-secret-999');
 
-      // Clear Deezer ARL.
+      // Provider credentials are edited locally, not sent through settings RPC.
       final rev2 = (setRes['data'] as Map)['rev'] as int;
       final clearRes = await callRpc('settings.set', {
         'key': 'deezer.arl',
         'value': null,
         'baseRev': rev2,
       });
-      expect(clearRes['ok'], isTrue);
-      expect((clearRes['data'] as Map)['isSet'], isFalse);
-      expect(config.config.sources.deezer.arl, isEmpty);
+      expect(clearRes['ok'], isFalse);
+      expect(config.config.sources.deezer.arl, 'deezer-secret-arl-cookie');
 
       // Audit log recorded the keys, never the secret values.
       final auditWire = jsonEncode(rpc.audit.recent());

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:toml/toml.dart';
 
+import '../core/provider_config_vault.dart';
 import '../library/library_controller.dart';
 import '../settings/config_controller.dart';
 import '../settings/maintenance_jobs.dart';
@@ -276,14 +277,19 @@ class RemoteMaintenanceService {
     return {'message': r.text, 'totalTracks': library.total};
   }
 
-  Future<Map<String, Object?>> rawRead() async => {
-    'text': await config.readText(),
-  };
+  Future<Map<String, Object?>> rawRead() async {
+    try {
+      return {'text': splitProviderConfig(await config.readText()).config};
+    } catch (_) {
+      throw const RpcException(
+        RpcException.internal,
+        'Could not read portable TOML',
+      );
+    }
+  }
 
-  /// Settings → Advanced → Save Configuration: saved exactly as typed, as
-  /// on the phone. Text that doesn't parse is still saved (the phone does
-  /// the same) and the answer says so: the phone keeps the settings it
-  /// had until the file is fixed.
+  /// Edits the portable configuration. Provider credentials are entered
+  /// through the dedicated settings and are never part of the raw RPC.
   Future<Map<String, Object?>> rawSave(Map<String, Object?> p) async {
     final text = p['text'];
     if (text is! String) {
@@ -295,15 +301,22 @@ class RemoteMaintenanceService {
         'config.toml is too large (256 KB at most)',
       );
     }
-    String? warning;
     try {
-      TomlDocument.parse(text);
-    } catch (e) {
-      warning =
-          'Saved, but it is not valid TOML: the phone keeps its current '
-          'settings until the file is fixed. ($e)';
+      final portable = splitProviderConfig(text);
+      if (portable.credentials.isNotEmpty) {
+        throw const RpcException(
+          RpcException.badArgs,
+          'Use Authentication settings to change provider credentials',
+        );
+      }
+      await config.saveText(portable.config);
+    } on TomlException {
+      if (config.store.providerVault != null) {
+        throw const RpcException(RpcException.badArgs, 'Invalid TOML');
+      }
+      await config.saveText(text);
+      return {'saved': true, 'warning': 'Saved, but it is not valid TOML.'};
     }
-    await config.saveText(text);
-    return {'saved': true, 'warning': ?warning};
+    return {'saved': true};
   }
 }

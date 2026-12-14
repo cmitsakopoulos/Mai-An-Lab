@@ -54,8 +54,11 @@ void main() {
       await expectLater(b.now(), throwsStateError, reason: 'drive away');
 
       File(
-        '${home.backups.path}/mai_an_lab_state_1.zip',
+        '${home.backups.path}/mai_an_lab_state_1_portable.zip',
       ).writeAsStringSync('z');
+      File(
+        '${home.backups.path}/mai_an_lab_state_2.zip',
+      ).writeAsStringSync('legacy bundle with provider credentials');
       b.configure(dir: dest);
       final e = await b.now();
       expect(e['has'], ['catalogue.db', 'companion.db']);
@@ -69,6 +72,34 @@ void main() {
         Directory(dest).listSync().where((x) => x.path.endsWith('.part')),
         isEmpty,
       );
+    },
+  );
+
+  test(
+    'a backup excludes credential storage and unfiltered phone bundles',
+    () async {
+      final stored = Directory('${home.root.path}/provider-credentials')
+        ..createSync();
+      File('${stored.path}/deezer.sealed').writeAsStringSync('test-arl');
+      File('${stored.path}/vault.key').writeAsStringSync('test-arl');
+      File(
+        '${home.backups.path}/mai_an_lab_state_legacy.zip',
+      ).writeAsStringSync('test-arl');
+      b.configure(dir: dest);
+      final out = await b.now();
+      final files = Directory(out['path'] as String).listSync();
+      expect(
+        files.map((file) => file.uri.pathSegments.last),
+        unorderedEquals(['catalogue.db', 'companion.db', 'manifest.json']),
+      );
+      final marker = 'test-arl'.codeUnits;
+      for (final file in files.whereType<File>()) {
+        final content = file.readAsBytesSync();
+        expect(
+          String.fromCharCodes(content),
+          isNot(contains(String.fromCharCodes(marker))),
+        );
+      }
     },
   );
 

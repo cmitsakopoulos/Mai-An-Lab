@@ -6,6 +6,7 @@ import 'package:mai_an_core/catalogue.dart' show renewSyncDevice;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/zip_archive.dart';
+import '../core/provider_config_vault.dart';
 
 /// utils/state_export.py: the state bundle, a ZIP of library.db (an online
 /// backup, consistent while the app writes), config.toml,
@@ -108,7 +109,24 @@ void _writeBundle({
     }
 
     add('library.db', tmpDb);
-    add('config.toml', configPath);
+    if (configPath != null &&
+        configPath.isNotEmpty &&
+        File(configPath).existsSync()) {
+      final text = File(configPath).readAsStringSync();
+      // Older installs may still have credentials in TOML because the vault
+      // migration hasn't run. Never copy the raw file into a bundle.
+      String? portable;
+      try {
+        portable = splitProviderConfig(text).config;
+      } catch (_) {
+        // An unparseable configuration cannot be reliably filtered.
+      }
+      if (portable != null) {
+        final bytes = utf8.encode(portable);
+        zip.addBytes('config.toml', bytes);
+        contents['config.toml'] = {'bytes': bytes.length};
+      }
+    }
     add('recent_searches.json', searchHistoryPath);
     if (dataDir != null) {
       for (final name in kBundleDataFiles) {

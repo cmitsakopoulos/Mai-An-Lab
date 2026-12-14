@@ -10,6 +10,7 @@ dependencies:
   mai_an_core:
     path: ../mai_an_core
   crypto: ^3.0.6
+  cryptography: ^2.9.0
   ffi: ^2.1.4
   mime: ^2.0.0
   path: ^1.9.0

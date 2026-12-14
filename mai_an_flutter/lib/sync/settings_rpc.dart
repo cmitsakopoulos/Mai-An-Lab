@@ -527,18 +527,21 @@ class RemoteSettingsService {
           },
           {
             'key': 'qobuz.email_or_userid',
-            'type': 'string',
+            'type': 'secret',
             'label': 'Qobuz user ID or email',
-            'value': q.emailOrUserid,
+            'isSet': q.emailOrUserid.isNotEmpty,
+            'phoneOnly': true,
+            'phoneOnlyReason': 'Enter provider credentials on the phone.',
             'constraints': {'maxLength': 200},
           },
           {
             'key': 'qobuz.password_or_token',
             'type': 'secret',
             'label': 'Qobuz password or session token',
-            'help':
-                'Pre-hashed MD5 password string or session token. Stored on the phone only.',
+            'help': 'Pre-hashed MD5 password string or session token.',
             'isSet': q.passwordOrToken.isNotEmpty,
+            'phoneOnly': true,
+            'phoneOnlyReason': 'Enter provider credentials on the phone.',
           },
           {
             'key': 'qobuz.app_id',
@@ -553,6 +556,8 @@ class RemoteSettingsService {
             'label': 'Qobuz App Secret',
             'help': 'Application Secret key paired with your App ID.',
             'isSet': q.secrets.any((s) => s.trim().isNotEmpty),
+            'phoneOnly': true,
+            'phoneOnlyReason': 'Enter provider credentials on the phone.',
           },
           {
             'key': 'deezer.arl',
@@ -560,6 +565,8 @@ class RemoteSettingsService {
             'label': 'Deezer ARL cookie',
             'help': 'Cookies → deezer.com → copy the \'arl\' value.',
             'isSet': dz.arl.isNotEmpty,
+            'phoneOnly': true,
+            'phoneOnlyReason': 'Enter provider credentials on the phone.',
           },
           {
             'key': 'soulseek.enabled',

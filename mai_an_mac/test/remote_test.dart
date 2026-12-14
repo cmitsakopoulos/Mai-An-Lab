@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../src/download_credentials.dart';
 import '../src/home.dart';
 import '../src/os/os.dart';
 import '../src/p2p_host.dart';
@@ -33,8 +34,10 @@ Future<({int status, Map<String, Object?> json})> call(
     r.headers.set('x-link-protocol', '$linkProtocol');
     if (token != null) r.headers.set('authorization', 'Bearer $token');
     if (body != null) {
+      final bytes = utf8.encode(jsonEncode(body));
       r.headers.contentType = ContentType.json;
-      r.write(jsonEncode(body));
+      r.contentLength = bytes.length;
+      r.add(bytes);
     }
     final resp = await r.close().timeout(const Duration(seconds: 30));
     final text = await resp.transform(utf8.decoder).join();
@@ -78,6 +81,9 @@ void main() {
       beaconTargets: const [],
       p2p: true,
       p2pLibraries: [lib],
+      downloadCredentialVault: OwnerCredentialFiles(
+        Directory('${home.root.path}/fixture-vault'),
+      ),
     );
     srv.notifier = (_, _) {};
     await srv.start();
@@ -101,6 +107,37 @@ void main() {
     tunnels.add(t);
     return t;
   }
+
+  test(
+    'provider credentials need the tunnel and a current phone key',
+    () async {
+      final phone = p2p.keygen();
+      final token = srv.keys.issue(name: 'fixture phone');
+      final owner = srv.keys.check(token)!['id'] as String;
+      final enroll = await call(
+        'POST',
+        'http://127.0.0.1:${srv.port}/api/v1/p2p/enroll',
+        token: token,
+        body: {'id': phone['id']},
+      );
+      expect(enroll.status, 200);
+      final tunnel = await dial(phone['secret'] as String);
+      final url = 'http://${tunnel.local}/api/v1/download-credentials';
+      const login = {'arl': 'fixture-arl'};
+      const body = {'source': 'deezer', 'credentials': login};
+      for (final key in [null, srv.token, 'never-paired']) {
+        expect((await call('PUT', url, token: key, body: body)).status, 401);
+      }
+      final accepted = await call('PUT', url, token: token, body: body);
+      expect(accepted.status, 200);
+      expect(accepted.json, {'ok': true});
+      expect(srv.downloadCredentials.read('deezer'), login);
+      srv.keys.remove(owner);
+      expect((await call('PUT', url, token: token, body: body)).status, 401);
+      expect(srv.downloadCredentials.read('deezer'), isNull);
+    },
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   test('nothing listens remotely until a phone enrolls', () async {
     expect(srv.remote.available, isTrue);

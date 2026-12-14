@@ -218,7 +218,12 @@ class CompanionClient {
   Future<Map<String, Object?>> ping({
     Duration timeout = const Duration(milliseconds: 1500),
   }) async {
-    final r = await _request('GET', '/api/v1/ping', total: timeout);
+    final r = await _request(
+      'GET',
+      '/api/v1/ping',
+      total: timeout,
+      redirects: false,
+    );
     if (r.status == 200) {
       final info = r.json();
       linkBlocked = linkMismatch(info);
@@ -242,6 +247,24 @@ class CompanionClient {
     );
     _check(r, 'Remote link');
     return r.json();
+  }
+
+  /// Provision only through the loopback port owned by RemoteLink.
+  Future<void> putDownloadCredentials(
+    String source,
+    Map<String, Object?> credentials,
+  ) async {
+    if (host != '127.0.0.1' || (authToken?.isEmpty ?? true)) {
+      throw StateError('Provider credentials require a paired remote link');
+    }
+    final r = await _request(
+      'PUT',
+      '/api/v1/download-credentials',
+      total: const Duration(seconds: 15),
+      json: {'source': source, 'credentials': credentials},
+      redirects: false,
+    );
+    _check(r, 'Sharing provider credentials');
   }
 
   /// Pair with the Mac's 4-digit PIN for a persistent token.
@@ -412,6 +435,7 @@ class CompanionClient {
           contentType: 'application/zip',
         ),
       ]),
+      extraHeaders: const {'X-MaiAn-Portable-Bundle': '1'},
     );
     _check(r, 'Upload');
     return r.json();
@@ -969,6 +993,7 @@ class CompanionClient {
     Duration? total,
     Object? json,
     bool auth = true,
+    bool redirects = true,
   }) {
     try {
       _gate(path);
@@ -978,6 +1003,7 @@ class CompanionClient {
     final http = HttpClient()..connectionTimeout = total ?? _transferConnect;
     Future<_Reply> run() async {
       final req = await http.openUrl(method, Uri.parse('$baseUrl$path'));
+      req.followRedirects = redirects;
       if (auth) headers().forEach(req.headers.set);
       if (json != null) {
         final body = utf8.encode(jsonEncode(json));
@@ -995,12 +1021,17 @@ class CompanionClient {
     return f.whenComplete(() => http.close(force: true));
   }
 
-  Future<_Reply> _upload(String path, MultipartBody body) async {
+  Future<_Reply> _upload(
+    String path,
+    MultipartBody body, {
+    Map<String, String> extraHeaders = const {},
+  }) async {
     _gate(path);
     final http = HttpClient()..connectionTimeout = _transferConnect;
     try {
       final req = await http.postUrl(Uri.parse('$baseUrl$path'));
       headers().forEach(req.headers.set);
+      extraHeaders.forEach(req.headers.set);
       req.headers.set(HttpHeaders.contentTypeHeader, body.contentType);
       req.contentLength = await body.length();
       await req.addStream(body.stream());

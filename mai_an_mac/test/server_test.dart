@@ -821,18 +821,48 @@ void main() {
           type: 'application/zip',
         ),
       ]);
-      final r = await call(
+      final legacy = await call(
         'POST',
         '/api/v1/bundle/upload',
         token: token,
         body: mp.body,
         contentType: mp.type,
       );
+      expect(legacy.status, 426);
+      final r = await call(
+        'POST',
+        '/api/v1/bundle/upload',
+        token: token,
+        body: mp.body,
+        contentType: mp.type,
+        headers: {'X-MaiAn-Portable-Bundle': '1'},
+      );
       expect(r.status, 200);
       final saved = File(r.json['saved_path']! as String);
       expect(saved.path, contains('state_backups/mai_an_lab_state_'));
+      expect(saved.path, endsWith('_portable.zip'));
       expect(saved.readAsBytesSync(), [80, 75, 3, 4, 9, 9]);
     });
+
+    test(
+      'even a paired phone cannot send credentials over ordinary HTTP',
+      () async {
+        final token = await pair();
+        for (final key in [token, 'unpaired', null]) {
+          final reply = await call(
+            'PUT',
+            '/api/v1/download-credentials',
+            token: key,
+            json: {
+              'source': 'deezer',
+              'credentials': {'arl': 'test-arl'},
+            },
+          );
+          expect(reply.status, 403);
+          expect(reply.text, isNot(contains('test-arl')));
+        }
+      },
+    );
   });
 
   group('files to the phone', () {

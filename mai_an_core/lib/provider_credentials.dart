@@ -1,0 +1,39 @@
+/// The credential fields the phone may provision to a paired download host.
+/// These values belong to the private settings transport and local vaults.
+library;
+
+const providerCredentialKeys = {
+  'qobuz': {
+    'use_auth_token',
+    'email_or_userid',
+    'password_or_token',
+    'app_id',
+    'secrets',
+  },
+  'deezer': {'arl'},
+};
+
+/// Validates a complete provider login without retaining any unknown fields.
+Map<String, Object?>? parseProviderCredentials(String source, Object? value) {
+  final keys = providerCredentialKeys[source];
+  if (keys == null || value is! Map || !value.keys.every(keys.contains)) {
+    return null;
+  }
+  bool supplied(String key) => switch (value[key]) {
+    final String s => s.trim().isNotEmpty,
+    _ => false,
+  };
+  if (source == 'deezer') {
+    return supplied('arl') ? {'arl': value['arl']} : null;
+  }
+  final secrets = value['secrets'];
+  if (!supplied('email_or_userid') ||
+      !supplied('password_or_token') ||
+      value['use_auth_token'] is! bool ||
+      (value.containsKey('app_id') && value['app_id'] is! String) ||
+      (secrets != null &&
+          (secrets is! List || secrets.any((s) => s is! String)))) {
+    return null;
+  }
+  return Map<String, Object?>.from(value);
+}

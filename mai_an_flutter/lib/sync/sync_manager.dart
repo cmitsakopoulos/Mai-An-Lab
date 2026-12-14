@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:mai_an_core/catalogue.dart'
     show DeviceRecord, DeviceRole, KeepMode, SongCopy, StreamDevice;
+import 'package:mai_an_core/provider_credentials.dart';
 
 import '../core/progress_notify.dart';
 import '../stream/streamer.dart' show SongStreamer;
@@ -1044,6 +1045,53 @@ class CompanionSyncManager extends ChangeNotifier {
   bool viaRemote([CompanionClient? c]) {
     final x = c ?? client;
     return x != null && (remote?.carries(x.host, x.port) ?? false);
+  }
+
+  Map<String, Object?>? Function(String source)? providerCredentials;
+
+  /// Provision the currently paired target before posting delegated work.
+  /// The credentials travel on the authenticated tunnel only, even when
+  /// the regular catalogue connection is on Wi-Fi or USB.
+  Future<void> shareDownloadCredentials(
+    String source,
+    String targetDevice,
+  ) async {
+    final connected = client;
+    final token = connected?.authToken;
+    final link = remote;
+    if (connected == null || token == null || token.isEmpty || link == null) {
+      throw StateError(
+        'Pair with the download host over the remote link first',
+      );
+    }
+    final credentials = parseProviderCredentials(
+      source,
+      providerCredentials?.call(source),
+    );
+    if (credentials == null) {
+      throw StateError('Add credentials for $source first');
+    }
+    final port = await link.ensureRunning();
+    if (port == null) {
+      throw StateError('The encrypted link to the host is unavailable');
+    }
+    final encrypted = CompanionClient(
+      '127.0.0.1',
+      port: port,
+      authToken: token,
+      deviceName: connected.deviceName,
+    );
+    final info = await encrypted.ping(timeout: const Duration(seconds: 15));
+    if (info['authorized'] != true ||
+        info['uid'] != targetDevice ||
+        !identical(connected, client) ||
+        connected.authToken != token ||
+        !link.carries(encrypted.host, encrypted.port)) {
+      throw StateError(
+        'The encrypted link is not connected to the selected host',
+      );
+    }
+    await encrypted.putDownloadCredentials(source, credentials);
   }
 
   /// What this phone shares with a v2 Mac (health, playlists) and the

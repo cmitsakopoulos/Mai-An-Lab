@@ -16,6 +16,7 @@ import 'assistant/voice_service.dart';
 import 'core/app_config.dart';
 import 'core/cache_pruner.dart';
 import 'core/config_file.dart';
+import 'core/provider_config_vault.dart';
 import 'core/haptics.dart';
 import 'core/notification_health.dart';
 import 'core/notification_router.dart';
@@ -151,7 +152,20 @@ Future<void> main() async {
       await StateBundles.bootImport(dataDir: dataDir, dbPath: dbPath);
   // main.py loads config.toml first, creating it from the template when
   // missing (ensure_config_exists).
-  final settings = await ConfigController.load(ConfigStore(dataDir));
+  final mobileVault = Platform.isAndroid || Platform.isIOS
+      ? MobileSecretVault()
+      : null;
+  final settings = await ConfigController.load(
+    ConfigStore(
+      dataDir,
+      providerVault: mobileVault == null
+          ? null
+          : ProviderConfigVault(
+              File('$dataDir/provider_credentials.sealed'),
+              mobileVault,
+            ),
+    ),
+  );
   final config = settings.config;
   // Whether the Songs tab lists songs not on this phone, as it was left.
   final scopeFile = File('$dataDir${Platform.pathSeparator}library_scope');
@@ -338,8 +352,22 @@ Future<void> main() async {
     pref: syncHost.pref,
     savePref: syncHost.savePref,
     requireSecureStorage: Platform.isIOS,
-    vault: Platform.isAndroid || Platform.isIOS ? MobileSecretVault() : null,
+    vault: mobileVault,
   );
+  sync.providerCredentials = (source) {
+    final credentials = settings.config.sources;
+    return switch (source) {
+      'qobuz' => {
+        'use_auth_token': credentials.qobuz.useAuthToken,
+        'email_or_userid': credentials.qobuz.emailOrUserid,
+        'password_or_token': credentials.qobuz.passwordOrToken,
+        'app_id': credentials.qobuz.appId,
+        'secrets': credentials.qobuz.secrets,
+      },
+      'deezer' => {'arl': credentials.deezer.arl},
+      _ => null,
+    };
+  };
   // Heavy jobs away from home (A5): what a transfer costs, and asking.
   if (Platform.isAndroid || Platform.isIOS) {
     const ch = MethodChannel('mai_an/app');

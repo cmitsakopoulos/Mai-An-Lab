@@ -34,7 +34,7 @@ class ConfigController extends ChangeNotifier {
       raw = TomlDocument.parse(text).toMap();
       config = AppConfig.parse(text);
     } catch (e) {
-      debugPrint('ConfigController: unreadable config.toml: $e');
+      debugPrint('ConfigController: unreadable config.toml (${e.runtimeType})');
     }
     notifyListeners();
   }
@@ -53,8 +53,9 @@ class ConfigController extends ChangeNotifier {
   /// Settings → Advanced's SAVE CONFIG FILE.
   Future<void> saveText(String text) {
     final done = _writes.then((_) => store.writeRaw(text));
-    _writes = done.then((_) => reload());
-    return _writes;
+    final reloaded = done.then((_) => reload());
+    _writes = reloaded.catchError((_) {});
+    return reloaded;
   }
 
   /// `cfg.get(section, {}).get(key, fallback)`.

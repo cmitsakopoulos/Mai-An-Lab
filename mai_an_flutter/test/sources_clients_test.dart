@@ -95,6 +95,44 @@ void main() {
     if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
   });
 
+  test('Q4 fixture: Qobuz sessions keep their own refreshed token', () async {
+    const account = SourceConfig(
+      qobuz: QobuzConfig(
+        useAuthToken: true,
+        emailOrUserid: '42',
+        passwordOrToken: 'fixture-token',
+      ),
+      downloads: DownloadsClientConfig(requestsPerMinute: 0),
+    );
+    QobuzClient onDevice(String session, {bool denied = false}) => QobuzClient(
+      account,
+      http: _FakeHttpClient((request) async {
+        if (request.uri.path.endsWith('/user/get')) {
+          expect(request.headers['X-User-Auth-Token'], 'fixture-token');
+          return denied
+              ? _jsonResp({}, status: 401)
+              : _jsonResp({
+                  'user': {'id': 42},
+                  'user_auth_token': session,
+                });
+        }
+        expect(request.headers['X-User-Auth-Token'], session);
+        return _jsonResp({'id': 99, 'title': 'Fixture track'});
+      }),
+    );
+    final phone = onDevice('phone-session'), host = onDevice('host-session');
+    await Future.wait([phone.login(), host.login()]);
+    await Future.wait([
+      phone.getMetadata('99', 'track'),
+      host.getMetadata('99', 'track'),
+    ]);
+    final denied = onDevice('rejected-host-session', denied: true);
+    await denied.login();
+    expect(denied.guestMode, isTrue);
+    expect(phone.guestMode, isFalse);
+    await phone.getMetadata('99', 'track');
+  });
+
   group('QobuzClient', () {
     test(
       'login without credentials enables guest signed catalog mode',
@@ -385,6 +423,36 @@ void main() {
         throwsA(isA<MissingCredentialsError>()),
       );
     });
+
+    test(
+      'Q4 fixture: shared Deezer ARL does not couple local sessions',
+      () async {
+        const account = SourceConfig(
+          deezer: DeezerConfig(arl: 'valid_arl'),
+          downloads: DownloadsClientConfig(requestsPerMinute: 0),
+        );
+        final phoneHttp = makeDeezerHttp(canHq: true, canLossless: true);
+        final hostHttp = makeDeezerHttp(canHq: true, canLossless: true);
+        final phone = DeezerClient(account, http: phoneHttp);
+        final host = DeezerClient(account, http: hostHttp);
+        await Future.wait([phone.login(), host.login()]);
+        expect(phone.loggedIn, isTrue);
+        expect(host.loggedIn, isTrue);
+        expect(phoneHttp.requests.first.headers['Cookie'], 'arl=valid_arl');
+        expect(hostHttp.requests.first.headers['Cookie'], 'arl=valid_arl');
+        final rejected = DeezerClient(
+          account,
+          http: _FakeHttpClient(
+            (_) async => _jsonResp({'results': <String, Object?>{}}),
+          ),
+        );
+        await expectLater(
+          rejected.login(),
+          throwsA(isA<AuthenticationError>()),
+        );
+        expect(phone.loggedIn, isTrue);
+      },
+    );
 
     test(
       'FLAC on lossy paid plan falls back to MP3_320 with .mp3 extension',
