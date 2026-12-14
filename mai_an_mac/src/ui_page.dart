@@ -241,7 +241,12 @@ const uiHtml = r'''<!doctype html>
   <!-- ── Search (4.2.0: your library; Qobuz, Deezer, Soulseek only when picked) ── -->
   <section class="page" data-page="search" hidden>
     <div class="page-head">
-      <div><h1>Search</h1><p>Your library, instantly. Qobuz, Deezer and Soulseek only when you pick them, through the phone and its VPN.</p></div>
+      <div><h1>Search</h1><p id="searchCaption" aria-live="polite">Your library, instantly. Qobuz, Deezer and Soulseek only when you pick them, through the phone and its VPN.</p></div>
+      <div class="right" id="searchActions" hidden>
+        <select class="dsp-select" id="searchSort" aria-label="Sort results"></select>
+        <button class="ghost" id="searchFilters" aria-expanded="false" aria-controls="searchRefine">Filters <span class="count acc" id="searchFilterCount"></span></button>
+        <button class="ghost icon" id="searchSettings" title="Search settings" aria-label="Search settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
+      </div>
     </div>
     <div class="lib-bar toolbar">
       <div class="sbox" id="searchBox" data-src="local">
@@ -249,11 +254,8 @@ const uiHtml = r'''<!doctype html>
         <input type="search" id="searchQ" placeholder="Search your library…" aria-label="Search">
         <div class="omni-drop omni-list sug-drop" id="searchSug" role="listbox" hidden></div>
       </div>
-      <select class="dsp-select" id="searchMediaType" hidden aria-label="Result type">
-        <option value="all">All types</option>
-        <option value="track">Tracks</option>
-        <option value="album">Albums</option>
-        <option value="artist">Artists</option>
+      <select class="dsp-select" id="searchLandingType" hidden aria-label="Result type">
+        <option value="all">All types</option><option value="track">Tracks</option><option value="album">Albums</option><option value="artist">Artists</option>
       </select>
       <select class="dsp-select" id="searchQuality" hidden aria-label="Download quality">
         <option value="mp3">MP3 320</option>
@@ -261,13 +263,15 @@ const uiHtml = r'''<!doctype html>
         <option value="hires">Hi-Res</option>
       </select>
       <button class="primary" id="searchGo" hidden>Search</button>
-      <button class="danger" id="searchStop" hidden>Stop</button>
     </div>
-    <div class="lib-bar" id="searchRefine" hidden>
-      <select class="dsp-select" id="searchSort" aria-label="Sort results"></select>
+    <div id="searchViewBar" class="lib-bar" hidden>
+      <div class="seg" id="searchMediaType" aria-label="Result type"><button data-v="all">All</button><button data-v="track">Tracks</button><button data-v="album">Albums</button><button data-v="artist">Artists</button></div>
+      <div class="seg" id="slskView" hidden aria-label="Soulseek view"><button data-v="folders">Folders</button><button data-v="files">Tracks</button></div>
+      <button class="ghost small" id="searchSelect" hidden>Select</button>
+    </div>
+    <div class="lib-bar card" id="searchRefine" hidden>
       <input type="search" id="searchFilter" placeholder="Filter these results" aria-label="Filter these results" style="max-width:220px">
       <label class="row small" id="searchOwnedWrap" style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="searchHideOwned"><span></span></span>Hide owned</label>
-      <div class="seg" id="slskView" hidden aria-label="Soulseek view"><button data-v="files" class="on">Files</button><button data-v="folders">Folders</button></div>
       <select class="dsp-select" id="slskFormat" hidden aria-label="Format">
         <option value="">Any format</option>
         <option value="flac">FLAC</option>
@@ -286,9 +290,11 @@ const uiHtml = r'''<!doctype html>
       <label class="row small" id="slskFreeWrap" hidden style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="slskFree"><span></span></span>Free slot only</label>
       <span class="grow"></span>
       <button class="ghost small" id="searchRefineClear" hidden>Clear filters</button>
-      <button class="ghost small" id="searchSelect" hidden>Select</button>
     </div>
+    <div id="searchProgress" class="stack" aria-label="Search progress" hidden></div>
     <div id="searchBody"></div>
+    <div id="searchSelection" class="selbar" aria-label="Search selection" hidden></div>
+    <div id="searchActivity" class="row" hidden></div>
   </section>
 
 
