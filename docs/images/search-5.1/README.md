@@ -76,4 +76,3 @@ No live hunt ran. Elapsed seconds, taps and dead ends are all **unmeasured**. Fo
 The physical Pixel was unavailable for this handoff. All three Pixel S0 steps remain open. After completing S0, the next build step on `search/5.2` is R1, the typed `SearchResult` with map adapters and round-trip tests.
 
 The opt-in fixture driver runs from `mai_an_flutter` with `flutter test --no-pub tool/search_s0_capture.dart`. It writes to `.dart_tool/search-s0/` by default. The archived PNGs were rendered with Roboto and Material Icons, with the headless engine’s Ahem test-font substitution disabled so the tab labels remain readable. [Capture driver](../../../mai_an_flutter/tool/search_s0_capture.dart)
-

@@ -1,8 +1,7 @@
 # 5.2: Search that is easy to use (plan)
 
-Status: plan, revised 2026-12-13 (second pass: code map and UI review
-added). Nothing built. Follows 5.1.1. Decisions D1–D7 are the user's; open
-questions are at the end.
+Status: Search 5.2 review candidate on `search/5.2`. The code map and UI
+review describe the 5.1.1 starting point. [Verification and open acceptance checks](SEARCH_5.2_VERIFICATION.md).
 
 ## Contents
 
