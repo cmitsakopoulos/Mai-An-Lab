@@ -1173,7 +1173,10 @@ void main() {
           await tap(row);
           expect(tester.widget<CheckboxListTile>(checkbox).value, false);
           await tap(find.widgetWithText(FilledButton, 'Download'));
+          expect(phone.transfers, isEmpty);
+          await tap(find.text('High'));
           expect(phone.transfers, hasLength(1));
+          expect(phone.transfers.single.requestedTier, FormatProfile.high);
           expect(asksOnRestart(), isTrue);
           await finishTransfer();
 
@@ -1187,7 +1190,7 @@ void main() {
           );
           offer(['02 - Two.flac', '03 - Three.flac']);
           // Keep the production 5.2 streaming banner live until Stop.
-          final search=ctrl.search('new tracks');
+          final search = ctrl.search('new tracks');
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 400));
           expect(ctrl.iphoneMatches, hasLength(2));
@@ -1213,7 +1216,9 @@ void main() {
           expect(phone.transfers, hasLength(3));
           await tap(row);
           expect(find.text('Download from Soulseek?'), findsNothing);
+          await tap(find.text('Hi-Res'));
           expect(phone.transfers, hasLength(4));
+          expect(phone.transfers.first.requestedTier, FormatProfile.hiRes);
         },
       );
     }

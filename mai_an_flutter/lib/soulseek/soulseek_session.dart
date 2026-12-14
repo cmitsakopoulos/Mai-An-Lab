@@ -602,7 +602,7 @@ class SoulseekSession extends ChangeNotifier {
 
   final _transfers = <String, SoulseekTransfer>{};
   final _staging = <(SoulseekEngine, String)>{};
-  final _confirmedFiles = <String, SoulseekFile>{};
+  final _confirmedFiles = <(SoulseekEngine, String), SoulseekFile>{};
   final _transferSubs = <String, StreamSubscription<TransferUpdate>>{};
 
   /// Other users' downloads from us, this session only (they ask again
@@ -1579,13 +1579,16 @@ class SoulseekSession extends ChangeNotifier {
     if (selected.isEmpty) return 0;
     // Keep the confirmed rows' own metadata (bit rate, length) for display.
     for (final t in selected.values) {
-      _confirmedFiles[t.id] = t.file;
+      _confirmedFiles[(engine, t.id)] = t.file;
     }
     final Map<String, Object?> reply;
     try {
       reply = await engine.call('queueAdd', {
         'files': selected.values.map(_directFile).toList(),
       });
+      // Consume the reply while the confirmed rows are still available.
+      // The native event may arrive before or after the command returns.
+      if (identical(engine, _engine)) _applyQueue(reply);
     } on DirectRouteException catch (e) {
       _note = e.message;
       notifyListeners();
@@ -1593,13 +1596,12 @@ class SoulseekSession extends ChangeNotifier {
     } finally {
       for (final id in selected.keys) {
         _staging.remove((engine, id));
-        _confirmedFiles.remove(id);
+        _confirmedFiles.remove((engine, id));
       }
     }
     // A change of account or route leaves the durable queue with its owner.
     final added = (reply['added'] as num?)?.toInt() ?? 0;
     if (!identical(engine, _engine)) return added;
-    _applyQueue(reply);
     await _requestExecution(engine);
     return added;
   }
@@ -1719,7 +1721,9 @@ class SoulseekSession extends ChangeNotifier {
       if (username is! String || filename is! String || size is! num) continue;
       final id = '$username|$filename';
       var t = _transfers[id];
-      final confirmed = _confirmedFiles[id];
+      final confirmed = _engine == null
+          ? null
+          : _confirmedFiles[(_engine!, id)];
       if (t == null ||
           confirmed != null &&
               !identical(t.file, confirmed) &&
