@@ -265,6 +265,15 @@ class _SearchScreenState extends State<SearchScreen> {
         queue: queue,
         defaultQuality: _ctrl.sourceConfig.defaultQuality,
         onSnack: _snack,
+        delegatedFiles: peer
+            ? [
+                for (final row in records)
+                  if (row['media_type'] == 'album')
+                    ..._ctrl.soulseekFolderFiles(row)
+                  else
+                    row,
+              ]
+            : null,
         submit: peer
             ? (tier) => _ctrl.downloadSoulseek(records, tier: tier)
             : null,
@@ -848,6 +857,10 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   String _getLabel(Map<String, Object?> item) {
+    final household = widget.downloads?.household;
+    final destination =
+        household?.name(household.defaults[item['source']] ?? '') ??
+        'This phone';
     if (item['source'] == 'soulseek' &&
         normalizedDefaultTier(_ctrl.sourceConfig.defaultQuality) == null) {
       final quality = readResult(item).quality;
@@ -858,14 +871,14 @@ class _SearchScreenState extends State<SearchScreen> {
           : quality.label.isEmpty
           ? 'Original'
           : quality.label;
-      return 'Get · $tier · on This phone';
+      return 'Get · $tier · on $destination';
     }
     final tier = normalizedDefaultTier(_ctrl.sourceConfig.defaultQuality);
     return [
       'Get',
       for (final option in kQualityTiers)
         if (option.tier == tier) option.title,
-      'on This phone',
+      'on $destination',
     ].join(' · ');
   }
 
@@ -874,8 +887,9 @@ class _SearchScreenState extends State<SearchScreen> {
     final tier = FormatProfile.tryParseTier(_ctrl.sourceConfig.defaultQuality);
     if (tier == null ||
         !tier.isLossy ||
-        !tier.needsConversion(readResult(item).quality))
+        !tier.needsConversion(readResult(item).quality)) {
       return null;
+    }
     return 'Will be converted to ${tier.transferLabel}';
   }
 

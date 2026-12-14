@@ -15,6 +15,7 @@ import 'package:mai_an_core/catalogue.dart'
 import 'package:mai_an_core/provider_credentials.dart';
 
 import '../core/progress_notify.dart';
+import '../downloads/household_downloads.dart';
 import '../stream/streamer.dart' show SongStreamer;
 import 'app_update.dart';
 import 'update_check.dart';
@@ -1128,6 +1129,7 @@ class CompanionSyncManager extends ChangeNotifier {
   /// when the link comes up, when something changed here and when the Mac
   /// pokes, is a round of it.
   LibrarySyncer? librarySync;
+  HouseholdDownloads? householdDownloads;
 
   CompanionLibrary? get companionLibrary => _companionLibrary;
   CompanionLibrary? _companionLibrary;

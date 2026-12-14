@@ -1,3 +1,7 @@
+import 'package:mai_an_lab/downloads/download_destinations.dart';
+import 'package:mai_an_core/catalogue.dart' as cat;
+import 'package:mai_an_core/download_jobs.dart' as jobs;
+import 'package:sqlite3/sqlite3.dart' as sql;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -524,6 +528,93 @@ listen_port = 50300
 
       rpc.handleCancel({'t': 'cancel', 'id': subId}, frames.add);
       expect(rpc.subscriptionCount, 0);
+    },
+  );
+
+  test(
+    'delegated RPC returns the uid carried to a second catalogue without local enqueue',
+    () async {
+      final a = cat.Catalogue(sql.sqlite3.openInMemory());
+      final b = cat.Catalogue(sql.sqlite3.openInMemory());
+      addTearDown(a.db.close);
+      addTearDown(b.db.close);
+      final phone = cat.SyncEngine.attach(a, deviceUid: 'phone');
+      final host = cat.SyncEngine.attach(b, deviceUid: 'host');
+      final remote = RemoteSearchService(
+        searcher: searcher,
+        downloads: downloads,
+        config: config,
+        soulseek: soulseek,
+        destinations: DownloadDestinations(
+          targets: () async => const [
+            DownloadDestination(
+              uid: 'host',
+              name: 'Server',
+              kind: 'mac',
+              sources: {'qobuz', 'soulseek'},
+              reachable: true,
+            ),
+          ],
+          defaults: () async => {'qobuz': 'host'},
+          enqueue:
+              ({
+                required target,
+                required source,
+                required items,
+                required tier,
+              }) async => jobs.DownloadJobs(a)
+                  .enqueue(
+                    targetDevice: target,
+                    source: source,
+                    items: items,
+                    tier: tier,
+                  )
+                  .uid,
+        ),
+      );
+      expect((await remote.downloadTargets())['defaults'], {'qobuz': 'host'});
+      final q = await remote.enqueueDownloads({
+        'on': 'host',
+        'qualityTier': 'cd',
+        'items': [
+          {'source': 'qobuz', 'media_type': 'track', 'id': '1'},
+        ],
+      });
+      final s = await remote.soulseekDownload({
+        'on': 'host',
+        'username': 'peer',
+        'qualityTier': 'mp3',
+        'files': [
+          {'filename': r'Music.flac', 'size': 523},
+        ],
+      });
+      host.apply(phone.pull({}));
+      final received = jobs.DownloadJobs(b);
+      expect(received.get(q['jobId']! as String)!.source, 'qobuz');
+      final peer = received.get(s['jobId']! as String)!;
+      expect(peer.tier, 'mp3');
+      expect(peer.items.single.filename, r'Music.flac');
+      expect(downloads.jobs, isEmpty);
+    },
+  );
+
+  test(
+    'handover waits for logout and prevents a competing phone login',
+    () async {
+      await soulseek.goOnline();
+      await soulseek.handOver(() async {
+        expect(soulseek.isConnected, isFalse);
+        await expectLater(
+          soulseek.goOnline(),
+          throwsA(isA<SoulseekBlockedException>()),
+        );
+      });
+      var released = false;
+      soulseek.beforeLogin = () async {
+        released = true;
+      };
+      await soulseek.goOnline();
+      expect(released, isTrue);
     },
   );
 

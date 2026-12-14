@@ -2,6 +2,8 @@ import 'package:mai_an_core/formats.dart';
 import 'package:flutter/material.dart';
 
 import '../ui/tokens.dart';
+import '../sync/rpc.dart';
+import '../search/search_result_adapter.dart';
 import 'download_queue.dart';
 import '../ui/frost.dart';
 
@@ -97,8 +99,53 @@ Future<String?> showQualitySelectorBatch(
   String? defaultQuality,
   VoidCallback? onDone,
   Future<void> Function(String tier)? submit,
+  List<Map<String, Object?>>? delegatedFiles,
 }) async {
+  if (records.isEmpty) return null;
+  final source = '${records.first['source'] ?? 'qobuz'}';
+  final household = queue.household;
+  final choices =
+      household?.devices.where((d) => d.sources.contains(source)).toList() ??
+      [];
+  var target = household?.defaults[source] ?? '';
+  final preset = normalizedDefaultTier(defaultQuality);
   Future<void> dispatch(String tier) async {
+    if (target.isNotEmpty && household != null) {
+      try {
+        await household.destinations.submit(
+          uid: target,
+          source: source,
+          items: (delegatedFiles ?? records).map(readResult).toList(),
+          tier: tier,
+        );
+        onSnack(
+          'Queued on ${household.name(target)}.',
+          icon: Icons.download_rounded,
+        );
+        onDone?.call();
+        return;
+      } on RpcException catch (e) {
+        if (!context.mounted) return;
+        final local = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Couldn’t start download'),
+            content: Text(e.message),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Download on this phone instead'),
+              ),
+            ],
+          ),
+        );
+        if (local != true) return;
+      }
+    }
     if (submit != null) {
       await submit(tier);
       onDone?.call();
@@ -107,10 +154,7 @@ Future<String?> showQualitySelectorBatch(
     }
   }
 
-  if (records.isEmpty) return null;
-
-  final preset = normalizedDefaultTier(defaultQuality);
-  if (preset != null) {
+  if (preset != null && choices.length <= 1) {
     await dispatch(preset);
     return preset;
   }
@@ -126,54 +170,83 @@ Future<String?> showQualitySelectorBatch(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
     ),
+    isScrollControlled: true,
     builder: (ctx) {
       final accent = Theme.of(ctx).colorScheme.primary;
       return SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Select Quality',
-                style: TextStyle(
-                  color: Tokens.text,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Select Quality',
+                  style: TextStyle(
+                    color: Tokens.text,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-              if (subheading.isNotEmpty) ...[
-                const SizedBox(height: 2),
-                Text(
-                  subheading,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Tokens.dim, fontSize: 12),
-                ),
+                if (subheading.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subheading,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                  ),
+                ],
+                if (choices.length > 1 || target.isNotEmpty)
+                  StatefulBuilder(
+                    builder: (ctx, update) => DropdownButton<String>(
+                      isExpanded: true,
+                      value: target,
+                      items: [
+                        for (final option in choices)
+                          DropdownMenuItem(
+                            value: option.uid,
+                            child: Text(
+                              'On: ${option.name}${option.reachable ? '' : ' · offline'}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        if (!choices.any((d) => d.uid == target))
+                          DropdownMenuItem(
+                            value: target,
+                            child: const Text('On: Computer · offline'),
+                          ),
+                      ],
+                      onChanged: (uid) {
+                        if (uid != null) update(() => target = uid);
+                      },
+                    ),
+                  ),
+                const Divider(color: Tokens.border),
+                for (final opt in kQualityTiers)
+                  ListTile(
+                    selected: preset == opt.tier,
+                    leading: Icon(opt.icon, color: accent),
+                    title: Text(
+                      opt.title,
+                      style: const TextStyle(color: Tokens.text),
+                    ),
+                    subtitle: Text(
+                      records.first['source'] == 'soulseek'
+                          ? FormatProfile.tryParseTier(
+                              opt.tier,
+                            )!.subtitleForSources(['soulseek'])
+                          : opt.tier == 'hires'
+                          ? hiResSub
+                          : opt.subtitle,
+                      style: const TextStyle(color: Tokens.dim),
+                    ),
+                    onTap: () => Navigator.of(ctx).pop(opt.tier),
+                  ),
               ],
-              const Divider(color: Tokens.border),
-              for (final opt in kQualityTiers)
-                ListTile(
-                  leading: Icon(opt.icon, color: accent),
-                  title: Text(
-                    opt.title,
-                    style: const TextStyle(color: Tokens.text),
-                  ),
-                  subtitle: Text(
-                    records.first['source'] == 'soulseek'
-                        ? FormatProfile.tryParseTier(
-                            opt.tier,
-                          )!.subtitleForSources(['soulseek'])
-                        : opt.tier == 'hires'
-                        ? hiResSub
-                        : opt.subtitle,
-                    style: const TextStyle(color: Tokens.dim),
-                  ),
-                  onTap: () => Navigator.of(ctx).pop(opt.tier),
-                ),
-            ],
+            ),
           ),
         ),
       );

@@ -5,6 +5,7 @@ import 'package:mai_an_core/download_workflow.dart';
 
 import '../core/progress_notify.dart';
 import '../soulseek/soulseek_session.dart';
+import 'household_downloads.dart';
 import '../sync/sync_manager.dart' show TransferQueue;
 import 'file_names.dart';
 
@@ -198,6 +199,14 @@ class DownloadQueue implements Listenable, TransferQueue {
   /// Jobs that have not reached a terminal state.
   int get activeCount => _pending.length + (currentJob != null ? 1 : 0);
 
+  HouseholdDownloads? _household;
+  HouseholdDownloads? get household => _household;
+  set household(HouseholdDownloads value) {
+    _household?.removeListener(_notify);
+    _household = value..addListener(_notify);
+    _notify();
+  }
+
   SoulseekSession? _soulseek;
   SoulseekSession? get soulseek => _soulseek;
   set soulseek(SoulseekSession? session) {
@@ -209,8 +218,11 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   /// Service queue counters also drive the foreground worker and its
   /// batch notification. Include peer transfers only in the shared UI.
-  int get visibleActiveCount => activeCount +
-      (soulseek?.activeCount ?? 0) + (soulseek?.waitingCount ?? 0);
+  int get visibleActiveCount =>
+      activeCount +
+      (household?.jobs.where((j) => !j.phase.terminal).length ?? 0) +
+      (soulseek?.activeCount ?? 0) +
+      (soulseek?.waitingCount ?? 0);
 
   bool get isIdle => activeCount == 0;
 

@@ -205,6 +205,32 @@ class _StorageGroupState extends State<StorageGroup> {
             ),
           ],
         ),
+        if (d.sync?.householdDownloads case final household?)
+          ListenableBuilder(
+            listenable: household,
+            builder: (ctx, _) => SettingsSection(
+              header: 'Search',
+              children: [
+                for (final source in const ['qobuz', 'deezer', 'soulseek'])
+                  if (household.devices.any(
+                    (d) => d.uid.isNotEmpty && d.sources.contains(source),
+                  ))
+                    SettingsPickerTile<String>(
+                      leading: const SettingsIcon(Icons.devices_rounded),
+                      title:
+                          '${source[0].toUpperCase()}${source.substring(1)} downloads',
+                      sheetTitle: 'Download on',
+                      value: household.defaults[source] ?? '',
+                      options: [
+                        for (final d in household.devices)
+                          if (d.sources.contains(source))
+                            SettingsOption(d.uid, d.name),
+                      ],
+                      onChanged: (uid) => household.setDefault(source, uid),
+                    ),
+              ],
+            ),
+          ),
         SettingsSection(
           header: 'Downloads',
           info:

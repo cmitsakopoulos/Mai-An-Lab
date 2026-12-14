@@ -1,4 +1,7 @@
 import '../soulseek/soulseek_ui.dart';
+import 'package:mai_an_core/download_jobs.dart' as remote;
+import 'package:mai_an_core/formats.dart';
+import '../soulseek/soulseek_models.dart';
 import 'package:flutter/material.dart';
 
 import '../search/search_messages.dart';
@@ -184,7 +187,9 @@ class DownloadSheet extends StatelessWidget {
           final jobs = queue.jobs;
           final transfers = queue.soulseek?.transfers ?? const [];
           final active = queue.visibleActiveCount;
-          final countAll = jobs.length + transfers.length;
+          final addressed =
+              queue.household?.jobs ?? const <remote.DownloadJob>[];
+          final countAll = jobs.length + transfers.length + addressed.length;
           final finished = countAll - active;
           final count = active > 0
               ? '$active in progress'
@@ -255,13 +260,22 @@ class DownloadSheet extends StatelessWidget {
                           ),
                           itemCount: countAll,
                           separatorBuilder: (_, _) => const SizedBox(height: 8),
-                          itemBuilder: (context, i) => i < transfers.length
-                              ? SoulseekDownloadRow(transfer: transfers[i], session: queue.soulseek!)
-                              : _JobRow(
-                            job: jobs[i - transfers.length],
-                            queue: queue,
-                            onSnack: onSnack,
-                          ),
+                          itemBuilder: (context, i) {
+                            if (i < addressed.length) {
+                              return _RemoteJob(queue, addressed[i]);
+                            }
+                            i -= addressed.length;
+                            return i < transfers.length
+                                ? SoulseekDownloadRow(
+                                    transfer: transfers[i],
+                                    session: queue.soulseek!,
+                                  )
+                                : _JobRow(
+                                    job: jobs[i - transfers.length],
+                                    queue: queue,
+                                    onSnack: onSnack,
+                                  );
+                          },
                         ),
                       ),
               ),
@@ -419,6 +433,100 @@ class _JobRow extends StatelessWidget {
             const SizedBox(height: 3),
         ],
       ),
+    );
+  }
+}
+
+class _RemoteJob extends StatelessWidget {
+  const _RemoteJob(this.queue, this.job);
+  final DownloadQueue queue;
+  final remote.DownloadJob job;
+
+  Future<void> _local(BuildContext context) async {
+    try {
+      for (final (i, item) in job.items.indexed) {
+        if (job.progress.items[i].state == remote.DownloadItemState.done) {
+          continue;
+        }
+        if (!item.isSoulseek) {
+          queue.enqueue(item.toMap(), qualityTier: job.tier);
+        } else {
+          final session = queue.soulseek;
+          if (session == null) throw StateError('Soulseek is unavailable.');
+          await session.download(
+            item.peer!.username,
+            SoulseekFile(
+              filename: item.filename,
+              size: item.size,
+              bitRate: item.quality.bitRate,
+              bitDepth: item.quality.bitDepth,
+              sampleRate: item.quality.sampleRate,
+            ),
+            requestedTier: FormatProfile.tryParseTier(job.tier),
+          );
+        }
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Couldn’t start the download on this phone. $e'),
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final household = queue.household!;
+    return ListTile(
+      leading: Icon(
+        job.phase == remote.DownloadJobPhase.failed
+            ? Icons.error_outline
+            : Icons.devices,
+      ),
+      title: Text(
+        '${job.source} · ${job.items.first.title}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(household.line(job)),
+          if (job.phase == remote.DownloadJobPhase.failed &&
+              job.requestedBy == household.self)
+            TextButton(
+              onPressed: () => _local(context),
+              child: const Text('Download on this phone instead'),
+            ),
+          if (job.phase == remote.DownloadJobPhase.pausedInUse &&
+              job.requestedBy == household.self &&
+              !job.cancelRequested)
+            TextButton(
+              onPressed: () async {
+                try {
+                  await household.resume(job);
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(
+                      context,
+                    ).showSnackBar(SnackBar(content: Text('$e')));
+                  }
+                }
+              },
+              child: const Text('Hand back to computer'),
+            ),
+        ],
+      ),
+      trailing: job.phase.terminal || job.cancelRequested
+          ? null
+          : IconButton(
+              tooltip: 'Stop',
+              icon: const Icon(Icons.stop_rounded),
+              onPressed: () => household.stop(job.uid),
+            ),
     );
   }
 }

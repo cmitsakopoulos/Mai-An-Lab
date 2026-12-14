@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'app_shell.dart';
+import 'downloads/household_downloads.dart';
 import 'assistant/assistant_controller.dart';
 import 'assistant/chat_memory.dart';
 import 'assistant/metadata_tools.dart';
@@ -410,6 +411,13 @@ Future<void> main() async {
         'secrets': credentials.qobuz.secrets,
       },
       'deezer' => {'arl': credentials.deezer.arl},
+      'soulseek' when credentials.soulseek.enabled => {
+        'username': credentials.soulseek.username,
+        'password': credentials.soulseek.password,
+        'listen_port': credentials.soulseek.listenPort,
+        'upload_slots_wifi': credentials.soulseek.uploadSlotsWifi,
+        'upload_slots_cellular': credentials.soulseek.uploadSlotsCellular,
+      },
       _ => null,
     };
   };
@@ -608,7 +616,15 @@ Future<void> main() async {
       await library.repository?.keepJoin(path, uid, copy, size, sha);
     }
     ..scan = Platform.isAndroid ? AppDownloadHost.mediaScan : null;
+  final householdDownloads = HouseholdDownloads(
+    sync,
+    () => library.repository,
+    downloads.soulseek,
+  );
+  sync.householdDownloads = householdDownloads;
+  downloads.household = householdDownloads;
   RemoteSearchService(
+    destinations: householdDownloads.destinations,
     searcher: searcher,
     downloads: downloads,
     config: settings,
@@ -618,7 +634,8 @@ Future<void> main() async {
     landing: ({required bool refresh}) =>
         RemoteSearchService.landingJson(landing, refresh: refresh),
     refreshReleases: landing.triggerManualReleasesRefresh,
-    ownedTracks: () async => await library.repository?.ownedSearchTracks() ?? const {},
+    ownedTracks: () async =>
+        await library.repository?.ownedSearchTracks() ?? const {},
     ownership: (item) =>
         RemoteSearchService.ownershipFor(library.repository, item),
     // Qobuz and Deezer answer the Mac only behind the VPN (4.2.0).
@@ -699,9 +716,11 @@ Future<void> main() async {
     deviceName: deviceName,
     onChanged: () async {
       await library.reload();
+      await householdDownloads.refresh();
       library.playlistsChangedElsewhere();
     },
   );
+  unawaited(householdDownloads.refresh());
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,
     onPlaylistsChanged: library.playlistsChangedElsewhere,

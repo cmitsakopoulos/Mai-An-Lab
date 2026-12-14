@@ -198,7 +198,34 @@ class SoulseekSession extends ChangeNotifier {
 
   /// Every gate, in order; then log in. Throws [SoulseekBlockedException]
   /// with a message for the user when a gate is shut.
+  Future<void> Function()? beforeLogin;
+  bool _handingOver = false;
+  bool _disconnectFailed = false;
+
+  /// Do not expose an addressed request until the engine confirms logout.
+  Future<T> handOver<T>(Future<T> Function() submit) async {
+    if (_handingOver || _connecting != null || activeCount + waitingCount > 0) {
+      throw StateError('Finish or stop the downloads on this phone first.');
+    }
+    _handingOver = true;
+    try {
+      await goOffline(OfflineReason.user);
+      if (_disconnectFailed) {
+        throw StateError('Could not confirm Soulseek logout.');
+      }
+      return await submit();
+    } finally {
+      _handingOver = false;
+    }
+  }
+
   Future<void> goOnline() async {
+    if (_handingOver) {
+      throw SoulseekBlockedException(
+        SoulseekBlock.loginFailed,
+        'Handing Soulseek to the download device. Try again in a moment.',
+      );
+    }
     if (_phase == SoulseekPhase.online) return;
     if (_phase == SoulseekPhase.draining) {
       // Still connected; the user is back, so stop winding down.
@@ -220,6 +247,7 @@ class SoulseekSession extends ChangeNotifier {
     }
     final done = _connecting = Completer<bool>();
     try {
+      await beforeLogin?.call();
       await _connect();
       _lastFailure = null;
       done.complete(true);
@@ -421,7 +449,9 @@ class SoulseekSession extends ChangeNotifier {
   Future<void> _quietDisconnect(SoulseekEngine engine) async {
     try {
       await engine.disconnect();
+      _disconnectFailed = false;
     } catch (e) {
+      _disconnectFailed = true;
       debugPrint('Soulseek disconnect: $e');
     }
   }

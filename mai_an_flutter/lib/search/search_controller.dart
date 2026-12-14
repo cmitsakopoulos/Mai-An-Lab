@@ -1036,8 +1036,9 @@ class SearchTabController extends ChangeNotifier {
 
   @override
   void dispose() {
-    if (soulseek?.trySomeoneElse == _trySomeoneElse)
+    if (soulseek?.trySomeoneElse == _trySomeoneElse) {
       soulseek?.trySomeoneElse = null;
+    }
     _disposed = true;
     _cancelSoulseekSearch();
     config?.removeListener(_onConfigChanged);
