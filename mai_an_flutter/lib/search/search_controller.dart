@@ -338,6 +338,7 @@ class SearchTabController extends ChangeNotifier {
   ) {
     _activeQuery = query;
     results.put(_selectedSource, buckets, query: query);
+    _notify();
   }
 
   /// Entry point from Library → Long-press → Redownload.

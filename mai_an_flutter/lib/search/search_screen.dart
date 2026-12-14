@@ -93,11 +93,51 @@ class _SearchScreenState extends State<SearchScreen> {
     _resultsScroll.addListener(_onResultsScroll);
   }
 
-  // Scrolled away from the top: Soulseek rows keep their place (P3).
+  // Scrolled away from the top: Soulseek rows keep their place (P3), the
+  // position is remembered for this source and view (P4), and far down a
+  // button goes back to the top.
   void _onResultsScroll() {
-    if (_resultsScroll.hasClients) {
-      _ctrl.noteScrolled(_resultsScroll.offset > 24);
+    if (!_resultsScroll.hasClients) return;
+    final pos = _resultsScroll.position;
+    _ctrl.noteScrolled(pos.pixels > 24);
+    _offsets[_placeKey] = pos.pixels;
+    _showTop.value = pos.pixels > pos.viewportDimension * 1.5;
+  }
+
+  /// Where each source and view was scrolled to, for the current query.
+  final _offsets = <String, double>{};
+  String _placeKey = '';
+  final _showTop = ValueNotifier(false);
+
+  String _keyOf(SearchTabController c) =>
+      '${c.activeQuery}\u0000${c.selectedSource}\u0000${c.viewMode.name}';
+
+  /// After a source or view switch: back to where that list was left.
+  void _restorePlace(SearchTabController c) {
+    final key = _keyOf(c);
+    if (key == _placeKey) return;
+    if (!key.startsWith('${c.activeQuery}\u0000') ||
+        !_placeKey.startsWith('${c.activeQuery}\u0000')) {
+      _offsets.clear(); // a new search starts at the top everywhere
     }
+    _placeKey = key;
+    final to = _offsets[key] ?? 0;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_resultsScroll.hasClients) return;
+      final max = _resultsScroll.position.maxScrollExtent;
+      _resultsScroll.jumpTo(to.clamp(0, max));
+    });
+  }
+
+  void _scrollToTop() {
+    if (!_resultsScroll.hasClients) return;
+    unawaited(
+      _resultsScroll.animateTo(
+        0,
+        duration: Tokens.motionBase,
+        curve: Curves.easeOutCubic,
+      ),
+    );
   }
 
   void _showBetter() {
@@ -147,6 +187,7 @@ class _SearchScreenState extends State<SearchScreen> {
     _ownedController?.dispose();
     _queryController.dispose();
     _resultsScroll.dispose();
+    _showTop.dispose();
     super.dispose();
   }
 
@@ -256,6 +297,7 @@ class _SearchScreenState extends State<SearchScreen> {
       listenable: _ctrl,
       builder: (context, _) {
         final ctrl = _ctrl;
+        if (ctrl.hasActiveQuery) _restorePlace(ctrl);
         final hPad = Tokens.pagePad(context);
         final showModeBar = ctrl.hasActiveQuery || ctrl.selectionMode;
         return Column(
@@ -357,6 +399,23 @@ class _SearchScreenState extends State<SearchScreen> {
                                   ),
                                 ),
                         ),
+                        if (ctrl.hasActiveQuery)
+                          Positioned(
+                            right: hPad,
+                            bottom: 16 + ShellInsets.bottomOf(context),
+                            child: ValueListenableBuilder(
+                              valueListenable: _showTop,
+                              builder: (context, show, _) => AnimatedScale(
+                                scale: show ? 1 : 0,
+                                duration: Tokens.motionFast,
+                                child: IconButton.filledTonal(
+                                  tooltip: 'Back to the top',
+                                  icon: const Icon(Icons.arrow_upward_rounded),
+                                  onPressed: show ? _scrollToTop : null,
+                                ),
+                              ),
+                            ),
+                          ),
                         if (ctrl.searchProgressVisible ||
                             ctrl.previewCardVisible)
                           Positioned(
