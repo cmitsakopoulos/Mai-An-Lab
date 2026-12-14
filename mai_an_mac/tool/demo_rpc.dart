@@ -5,6 +5,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../../mai_an_flutter/lib/search/ranked_searches.dart';
+import '../../mai_an_flutter/lib/soulseek/soulseek_models.dart';
+
 class DemoRpc {
   DemoRpc({this.coverOf, this.artBytes, this.trackOf});
 
@@ -27,6 +30,18 @@ class DemoRpc {
   void Function(String path)? onRadio;
 
   final List<Map<String, Object?>> _chat = [];
+  final _searches = RankedSearches();
+  bool _soulseekOnline = false;
+
+  Map<String, Object?> get _soulseek => {
+    'available': true,
+    'enabled': true,
+    'connected': _soulseekOnline,
+    'phase': _soulseekOnline ? 'online' : 'offline',
+    'vpnUp': vpnUp,
+    'transfers': const [],
+    'uploads': const [],
+  };
 
   int _rev = 1;
   String _toml =
@@ -53,6 +68,14 @@ class DemoRpc {
     'meta.cover_options': 1,
     'search.image': 1,
     'search.online': 1,
+    'search.rows': 1,
+    'search.album_tracks': 1,
+    'downloads.targets': 1,
+    'downloads.state': 1,
+    'soulseek.state': 1,
+    'soulseek.connect': 1,
+    'soulseek.disconnect': 1,
+    'soulseek.search': 1,
     'search.preview_audio': 1,
     'player.autoplay': 1,
     'player.start_radio': 1,
@@ -801,7 +824,8 @@ class DemoRpc {
         final paths = [for (final e in edits) '${(e as Map)['path']}'];
         final cover = edits.any((e) {
           final s = (e as Map)['set'];
-          return s is Map && (s['coverBlob'] != null || s['coverRemove'] == true);
+          return s is Map &&
+              (s['coverBlob'] != null || s['coverRemove'] == true);
         });
         return ok({
           'applied': paths,
@@ -849,10 +873,9 @@ class DemoRpc {
         }
         final q = '${p['query'] ?? ''}';
         final src = '${p['source'] ?? 'qobuz'}';
-        return ok({
-          'source': src,
-          'query': q,
-          'items': [
+        final id = '${p['appendTo'] ?? f['id']}';
+        final items = <Map<String, Object?>>[
+          if (p['appendTo'] == null)
             for (var i = 1; i <= 6; i++)
               {
                 'id': '$src$i',
@@ -868,8 +891,94 @@ class DemoRpc {
                 'duration': 200 + i * 7,
                 'quality': i.isEven ? 'Hi-Res 24/96' : 'CD 16/44.1',
               },
+        ];
+        if (p['appendTo'] == null) _searches.putOnline(id, src, items);
+        return ok({
+          'source': src,
+          'query': q,
+          'searchId': id,
+          'items': items,
+          'added': items.length,
+        });
+      case 'search.rows':
+        final source = '${p['source'] ?? ''}';
+        final rows = _searches.rows(
+          '${p['searchId']}',
+          refineFromWire(p['refine'], source: source),
+          view: '${p['view'] ?? 'all'}',
+        );
+        return rows == null ? err('not_found', 'Search again') : ok(rows);
+      case 'search.album_tracks':
+        final source = '${p['source']}';
+        return ok({
+          'source': source,
+          'items': [
+            for (var i = 1; i <= 3; i++)
+              {
+                'id': '${p['albumId']}-$i',
+                'source': source,
+                'media_type': 'track',
+                'ui_title': 'Demo track $i',
+                'artist': 'Demo Artist',
+                'quality': 'CD 16/44.1',
+              },
           ],
         });
+      case 'downloads.targets':
+        return ok({
+          'defaultTier': 'cd',
+          'targets': [
+            for (final (uid, name, kind) in [
+              ('', 'This phone', 'phone'),
+              ('demo-server', 'Demo Server', 'server'),
+            ])
+              {
+                'uid': uid,
+                'name': name,
+                'kind': kind,
+                'reachable': true,
+                'can': ['qobuz', 'deezer', 'soulseek'],
+                'vpn': vpnUp,
+              },
+          ],
+        });
+      case 'downloads.state':
+        return ok({'jobs': const [], 'activeCount': 0, 'soulseek': _soulseek});
+      case 'soulseek.state':
+        return ok(_soulseek);
+      case 'soulseek.connect':
+        if (!vpnUp) return err('denied', 'The demo phone’s VPN is off.');
+        _soulseekOnline = true;
+        return ok(_soulseek);
+      case 'soulseek.disconnect':
+        _soulseekOnline = false;
+        return ok(_soulseek);
+      case 'soulseek.search':
+        if (!vpnUp) return err('denied', 'The demo phone’s VPN is off.');
+        _soulseekOnline = true;
+        final id = '${f['id']}';
+        final set = _searches.putSoulseek(id);
+        for (final (peer, free) in [('demo-one', true), ('demo-two', false)]) {
+          set.add(
+            SoulseekResponse(
+              username: peer,
+              hasFreeUploadSlot: free,
+              uploadSpeed: 1000000,
+              queueLength: free ? 0 : 3,
+              files: [
+                for (var i = 1; i <= 3; i++)
+                  SoulseekFile(
+                    filename:
+                        'Demo Artist - ${p['query']}\\0$i - Demo track $i.flac',
+                    size: 10000000 + i,
+                    bitDepth: 16,
+                    sampleRate: 44100,
+                  ),
+              ],
+            ),
+          );
+        }
+        return ok({'searchId': id, 'soulseek': _soulseek});
       case 'search.refresh_releases':
         _checking = true;
         Future.delayed(const Duration(seconds: 6), () => _checking = false);
@@ -915,5 +1024,22 @@ class DemoRpc {
     return err('not_found', 'The demo phone has no ${f['m']}');
   }
 
-  String frame(Map f) => jsonEncode(handle(f));
+  Iterable<String> frames(Map f) sync* {
+    final result = handle(f);
+    if (f['m'] == 'soulseek.search' && result['ok'] == true) {
+      final params = f['p'] as Map;
+      final id = '${f['id']}';
+      final rows = _searches.rows(
+        id,
+        refineFromWire(params['refine'], source: 'soulseek'),
+        view: '${params['view'] ?? 'files'}',
+      );
+      yield jsonEncode({
+        't': 'event',
+        'sub': id,
+        'data': {'kind': 'rows', ...?rows},
+      });
+    }
+    yield jsonEncode(result);
+  }
 }

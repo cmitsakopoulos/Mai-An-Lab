@@ -570,7 +570,7 @@ Future<void> _livePhone(
       // A beat of latency, as over Wi-Fi, so loading states show.
       Future.delayed(
         const Duration(milliseconds: 250),
-        () => ws.add(rpc.frame(f)),
+        () => rpc.frames(f).forEach(ws.add),
       );
       return;
     }
