@@ -2,96 +2,25 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../downloads/download_dock.dart' show sourceColor;
 import '../ui/app_switch.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
-import 'search_cards.dart';
+import '../ui/page_header.dart';
 import 'search_controller.dart';
 import 'search_refine.dart';
 import 'search_screen.dart' show thousands;
 
-/// The row above the search bar: the source picker (a compact chip that
-/// opens an animated menu), the connection signal, and, once there are
-/// results, how many show, the sort and the filters.
+/// The source chip stays above the search field.
 class SearchToolbar extends StatelessWidget {
   const SearchToolbar({super.key, required this.ctrl});
 
   final SearchTabController ctrl;
 
   @override
-  Widget build(BuildContext context) {
-    final showRefine =
-        ctrl.hasActiveQuery &&
-        !ctrl.remotePending &&
-        (ctrl.hasRemoteResults || !ctrl.refine.isDefault);
-    final counts = ctrl.resultCounts;
-    return SizedBox(
-      height: 36,
-      child: Row(
-        children: [
-          // The chip may shrink (its name ellipsizes) only after the count.
-          Flexible(flex: 4, child: SourcePickerChip(ctrl: ctrl)),
-          const SizedBox(width: 8),
-          ConnectionSignal(state: ctrl.signal),
-          // The count gives way first on a narrow phone.
-          Expanded(
-            flex: 1,
-            child: AnimatedOpacity(
-              opacity: showRefine && counts.total > 0 ? 1 : 0,
-              duration: Tokens.motionBase,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerRight,
-                  child: Text(
-                    counts.shown == counts.total
-                        ? thousands(counts.total)
-                        : '${thousands(counts.shown)} of '
-                              '${thousands(counts.total)}',
-                    key: const ValueKey('result-count'),
-                    maxLines: 1,
-                    style: const TextStyle(
-                      color: Tokens.dim,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          AnimatedSwitcher(
-            duration: Tokens.motionBase,
-            switchInCurve: Tokens.curveIn,
-            transitionBuilder: (child, a) => FadeTransition(
-              opacity: a,
-              child: SlideTransition(
-                position: Tween(
-                  begin: const Offset(0.15, 0),
-                  end: Offset.zero,
-                ).animate(a),
-                child: child,
-              ),
-            ),
-            child: showRefine
-                ? Row(
-                    key: const ValueKey('refine'),
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SortChip(ctrl: ctrl),
-                      const SizedBox(width: 6),
-                      FilterButton(ctrl: ctrl),
-                    ],
-                  )
-                : const SizedBox.shrink(key: ValueKey('none')),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.centerLeft,
+    child: SourcePickerChip(ctrl: ctrl),
+  );
 }
 
 // ── Source picker ──────────────────────────────────────────────────────────
@@ -121,10 +50,7 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
             label: sourceDisplayName(src),
             subtitle: ctrl.sourceStatus(src).text,
             dimmed: !ctrl.sourceStatus(src).ready,
-            leading: _SourceDot(
-              color: context.decor(sourceColor(src)),
-              size: 10,
-            ),
+            leading: _SourceDot(color: context.source(src), size: 10),
           ),
       ],
     );
@@ -136,7 +62,7 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
   @override
   Widget build(BuildContext context) {
     final src = widget.ctrl.selectedSource;
-    final color = context.decor(sourceColor(src));
+    final color = context.source(src);
     return Semantics(
       button: true,
       label: 'Search source: ${sourceDisplayName(src)}',
@@ -233,165 +159,54 @@ class _SourceDot extends StatelessWidget {
 
 // ── Sort & filter ──────────────────────────────────────────────────────────
 
-class SortChip extends StatelessWidget {
-  const SortChip({super.key, required this.ctrl});
-
-  final SearchTabController ctrl;
-
-  Future<void> _pick(BuildContext context) async {
-    final picked = await showAnchoredMenu<SearchSort>(
-      context,
-      selected: ctrl.refine.sort,
-      items: [
-        for (final s in ctrl.sortOptions)
-          AnchoredMenuItem(value: s, label: s.label, subtitle: s.hint),
-      ],
-    );
-    if (picked != null) ctrl.setSort(picked);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final sort = ctrl.refine.sort;
-    final on = sort != SearchSort.relevance;
-    final accent = Theme.of(context).colorScheme.primary;
-    return _ToolbarPill(
-      tooltip: 'Sort',
-      active: on,
-      onTap: () => _pick(context),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.swap_vert_rounded,
-            size: 16,
-            color: on ? accent : Tokens.dim,
-          ),
-          // Just the icon until a sort is chosen; then its name.
-          AnimatedSize(
-            duration: Tokens.motionBase,
-            curve: Tokens.curveIn,
-            child: on
-                ? Padding(
-                    padding: const EdgeInsets.only(left: 4),
-                    child: Text(
-                      sort.label,
-                      maxLines: 1,
-                      style: TextStyle(
-                        color: accent,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class FilterButton extends StatelessWidget {
-  const FilterButton({super.key, required this.ctrl});
+class SearchSortAction extends StatelessWidget {
+  const SearchSortAction({super.key, required this.ctrl});
 
   final SearchTabController ctrl;
 
   @override
-  Widget build(BuildContext context) {
-    final n = ctrl.refine.filterCount;
-    final accent = Theme.of(context).colorScheme.primary;
-    return _ToolbarPill(
-      tooltip: 'Filter results',
-      active: n > 0,
-      onTap: () => showRefineSheet(context, ctrl),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.tune_rounded,
-            size: 16,
-            color: n > 0 ? accent : Tokens.dim,
-          ),
-          AnimatedSize(
-            duration: Tokens.motionBase,
-            curve: Tokens.curveIn,
-            child: n == 0
-                ? const SizedBox.shrink()
-                : Padding(
-                    padding: const EdgeInsets.only(left: 5),
-                    child: Container(
-                      constraints: const BoxConstraints(minWidth: 16),
-                      height: 16,
-                      alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      decoration: BoxDecoration(
-                        color: accent,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        '$n',
-                        style: const TextStyle(
-                          color: Tokens.bg,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ToolbarPill extends StatelessWidget {
-  const _ToolbarPill({
-    required this.tooltip,
-    required this.active,
-    required this.onTap,
-    required this.child,
-  });
-
-  final String tooltip;
-  final bool active;
-  final VoidCallback onTap;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(Tokens.radiusPill),
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: Tokens.motionFast,
-            height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: active
-                  ? accent.withValues(alpha: 0.14)
-                  : Tokens.surface2.withValues(alpha: 0.8),
-              borderRadius: BorderRadius.circular(Tokens.radiusPill),
-              border: Border.all(
-                color: active ? Tokens.tintEdge(accent) : Tokens.edge,
-              ),
-            ),
-            child: Center(child: child),
-          ),
+  Widget build(BuildContext context) => PopupMenuButton<SearchSort>(
+    icon: const Icon(Icons.sort_rounded, size: HeaderAction.iconSize),
+    iconColor: Tokens.dim,
+    style: HeaderAction.style,
+    tooltip: 'Sort',
+    initialValue: ctrl.refine.sort,
+    onSelected: ctrl.setSort,
+    itemBuilder: (_) => [
+      for (final sort in ctrl.sortOptions)
+        CheckedPopupMenuItem(
+          value: sort,
+          checked: sort == ctrl.refine.sort,
+          child: Text(sort.label),
         ),
+    ],
+  );
+}
+
+class SearchFilterAction extends StatelessWidget {
+  const SearchFilterAction({super.key, required this.ctrl});
+
+  final SearchTabController ctrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = ctrl.refine.filterCount;
+    return Badge(
+      isLabelVisible: count > 0,
+      label: Text('$count'),
+      offset: const Offset(-5, 5),
+      backgroundColor: Theme.of(context).colorScheme.primary,
+      textColor: Tokens.bg,
+      child: HeaderAction(
+        icon: Icons.tune_rounded,
+        tooltip: 'Filter results',
+        accent: count > 0,
+        onPressed: () => showRefineSheet(context, ctrl),
       ),
     );
   }
 }
 
-/// Sort and filters in one sheet. Everything applies as it changes; the
-/// page behind updates live.
 Future<void> showRefineSheet(BuildContext context, SearchTabController ctrl) =>
     showFrostedSheet<void>(
       context: context,

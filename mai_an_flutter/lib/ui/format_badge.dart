@@ -38,21 +38,30 @@ Color _fallbackColor(String key) {
 }
 
 /// Colour-coded pill badge for a track's audio format (FLAC, MP3, ALAC, ...).
+enum FormatBadgeTone { hiRes, lossless, lossy }
+
 class FormatBadge extends StatelessWidget {
   const FormatBadge({
     super.key,
     required this.label,
     this.highlighted = false,
     this.compact = false,
+    this.tone,
   });
 
   final String label;
   final bool highlighted;
   final bool compact;
+  final FormatBadgeTone? tone;
 
   @override
   Widget build(BuildContext context) {
-    final color = context.decor(formatBadgeColor(label));
+    final color = context.decor(switch (tone) {
+      FormatBadgeTone.hiRes => const Color(0xFFBF5AF2),
+      FormatBadgeTone.lossless => const Color(0xFF32D2F2),
+      FormatBadgeTone.lossy => const Color(0xFFFF9F0A),
+      null => formatBadgeColor(label),
+    });
     return Container(
       width: compact ? null : 42,
       height: compact ? null : 21,

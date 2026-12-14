@@ -13,10 +13,6 @@ import 'soulseek_models.dart';
 import 'soulseek_session.dart';
 import 'soulseek_store.dart';
 
-/// Soulseek's yellow (soulseek_ui.dart's kSoulseekColor; kept here so the
-/// two files don't import each other).
-const _yellow = Color(0xFFFFD60A);
-
 /// Where privileges are bought: the Soulseek website. Mai-An never takes
 /// payments itself.
 final _privilegesUrl = Uri.parse('https://www.slsknet.org/donate.php');
@@ -142,7 +138,7 @@ class _Badge extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
     decoration: BoxDecoration(
-      color: context.decor(_yellow),
+      color: context.source('soulseek'),
       borderRadius: BorderRadius.circular(10),
     ),
     child: Text(
@@ -337,7 +333,7 @@ class _ComposerState extends State<_Composer> {
             ),
             IconButton(
               icon: const Icon(Icons.send_rounded),
-              color: context.decor(_yellow),
+              color: context.source('soulseek'),
               tooltip: 'Send',
               onPressed: widget.enabled && !_sending
                   ? () => unawaited(_send())
@@ -582,7 +578,7 @@ class _Bubble extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
           decoration: BoxDecoration(
             color: mine
-                ? context.decor(_yellow).withValues(alpha: 0.18)
+                ? context.source('soulseek').withValues(alpha: 0.18)
                 : Tokens.surface2,
             borderRadius: BorderRadius.circular(14),
           ),
@@ -704,12 +700,12 @@ class _RoomsPageState extends State<SoulseekRoomsPage> {
                         contentPadding: EdgeInsets.zero,
                         leading: Icon(
                           Icons.forum_rounded,
-                          color: context.decor(_yellow),
+                          color: context.source('soulseek'),
                         ),
                         title: Text(
                           joined,
                           style: TextStyle(
-                            color: context.decor(_yellow),
+                            color: context.source('soulseek'),
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -856,7 +852,7 @@ class _RoomPageState extends State<SoulseekRoomPage> {
                             TextSpan(
                               text: '${l.username}  ',
                               style: TextStyle(
-                                color: context.decor(_yellow),
+                                color: context.source('soulseek'),
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -950,7 +946,7 @@ class _WishlistPageState extends State<SoulseekWishlistPage> {
                   IconButton(
                     icon: const Icon(Icons.add_rounded),
                     tooltip: 'Add to wishlist',
-                    color: context.decor(_yellow),
+                    color: context.source('soulseek'),
                     onPressed: () => unawaited(_add()),
                   ),
                 ],
@@ -1106,7 +1102,8 @@ class _FilesPageState extends State<SoulseekFilesPage> {
       child: ListView(
         padding: _listPad(context),
         children: [
-          if (_loading) LinearProgressIndicator(color: context.decor(_yellow)),
+          if (_loading)
+            LinearProgressIndicator(color: context.source('soulseek')),
           if (_error case final why?)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -1150,7 +1147,7 @@ class _FilesPageState extends State<SoulseekFilesPage> {
         ),
         trailing: IconButton(
           icon: const Icon(Icons.download_rounded),
-          color: context.decor(_yellow),
+          color: context.source('soulseek'),
           tooltip: 'Download folder',
           onPressed: () => unawaited(_download(user, files)),
         ),
@@ -1281,7 +1278,7 @@ class _UserSheetState extends State<_UserSheet> {
         children: [
           Row(
             children: [
-              Icon(Icons.person_rounded, color: context.decor(_yellow)),
+              Icon(Icons.person_rounded, color: context.source('soulseek')),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
@@ -1298,14 +1295,14 @@ class _UserSheetState extends State<_UserSheet> {
                   message: 'Privileged',
                   child: Icon(
                     Icons.workspace_premium_rounded,
-                    color: context.decor(_yellow),
+                    color: context.source('soulseek'),
                   ),
                 ),
             ],
           ),
           const SizedBox(height: 8),
           if (i == null && _error == null)
-            LinearProgressIndicator(color: context.decor(_yellow)),
+            LinearProgressIndicator(color: context.source('soulseek')),
           if (_error case final why?)
             Text(why, style: const TextStyle(color: Tokens.dim, fontSize: 13)),
           if (i != null) ...[

@@ -3,19 +3,15 @@ import 'package:flutter/material.dart';
 import '../core/notification_health.dart';
 
 import '../soulseek/soulseek_models.dart';
+import '../soulseek/soulseek_results.dart';
 import '../ui/format_badge.dart';
+import '../ui/expandable_tile.dart';
+import '../ui/media_row.dart';
+import '../ui/selection_bar.dart';
 import '../ui/tokens.dart';
 import 'local_search.dart';
 import 'search_result_adapter.dart';
 import 'search_controller.dart';
-
-/// UI building blocks for `SearchScreen` (`StreamripApp/ui/views/search.py`):
-/// 4-bar connection signal (the source picker, sort and filters are in
-/// search_toolbar.dart), floating search/preview
-/// status cards, skeleton rows, expandable result rows (drawn like the
-/// Library's rows; details live in the long-press sheet,
-/// search_result_menu.dart), selection bar, pagination bar, and
-/// credentials/error banners.
 
 Color searchRowAccent(
   String mediaType,
@@ -34,40 +30,6 @@ IconData searchTypeIcon(String mediaType) => switch (mediaType) {
   'track' => CategoryIcons.track,
   _ => CategoryIcons.track,
 };
-
-/// `search.py` `ConnectionSignal`: 4 bars with heights 4, 7, 10, 13.
-class ConnectionSignal extends StatelessWidget {
-  const ConnectionSignal({super.key, required this.state});
-
-  final SignalState state;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!state.visible) return const SizedBox.shrink();
-    final activeColor = state.connected
-        ? context.decor(const Color(0xFF00E676))
-        : Theme.of(context).colorScheme.primary;
-    final inactiveColor = activeColor.withValues(alpha: 0.2);
-    const heights = [4.0, 7.0, 10.0, 13.0];
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        for (var i = 0; i < 4; i++) ...[
-          if (i > 0) const SizedBox(width: 1.5),
-          Container(
-            width: 3,
-            height: heights[i],
-            decoration: BoxDecoration(
-              color: i < state.level ? activeColor : inactiveColor,
-              borderRadius: BorderRadius.circular(1),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
 
 /// Compact skeleton placeholder row shown while remote search runs.
 class SearchSkeletonRow extends StatelessWidget {
@@ -366,7 +328,7 @@ class SearchEmptyState extends StatelessWidget {
   }
 }
 
-/// Selection action bar swapping into the mode-bar slot during multi-select.
+/// Batch actions on the same surface as Library selection.
 class SearchSelectionBar extends StatelessWidget {
   const SearchSelectionBar({
     super.key,
@@ -383,92 +345,29 @@ class SearchSelectionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    return Container(
-      height: 40,
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(4, 2, 6, 2),
-      decoration: BoxDecoration(
-        color: Tokens.surface,
-        border: Border.all(color: Tokens.tintEdge(accent)),
-        borderRadius: BorderRadius.circular(Tokens.radiusPill),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            icon: const Icon(Icons.close_rounded, size: 18),
-            color: Tokens.dim,
-            tooltip: 'Exit selection',
+    return SelectionBar(
+      count: count,
+      onExit: onExit,
+      actions: [
+        TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(44, 44),
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            style: IconButton.styleFrom(
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            onPressed: onExit,
           ),
-          const SizedBox(width: 2),
-          Expanded(
-            child: Text(
-              count > 0 ? '$count selected' : 'Select items',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Tokens.text,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
+          onPressed: onSelectAll,
+          child: const Text('All'),
+        ),
+        SizedBox(
+          width: 114,
+          child: TextButton(
+            onPressed: count == 0 ? null : onDownload,
+            child: const FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text('Get selected'),
             ),
           ),
-          TextButton(
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            onPressed: onSelectAll,
-            child: Text(
-              'Select all',
-              style: TextStyle(
-                color: accent,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          if (count > 0) ...[
-            const SizedBox(width: 4),
-            InkWell(
-              borderRadius: BorderRadius.circular(Tokens.radiusPill),
-              onTap: onDownload,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 11,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: accent,
-                  borderRadius: BorderRadius.circular(Tokens.radiusPill),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.download_rounded, color: Tokens.bg, size: 15),
-                    SizedBox(width: 4),
-                    Text(
-                      'Download',
-                      style: TextStyle(
-                        color: Tokens.bg,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -501,11 +400,6 @@ int? resultSeconds(Map<String, Object?> item) {
   return d is num && d > 0 ? d.round() : null;
 }
 
-String _clock(int seconds) {
-  final m = seconds ~/ 60, s = seconds % 60;
-  return '$m:${s.toString().padLeft(2, '0')}';
-}
-
 /// The row's second line, Library style: "artist · album" for a track,
 /// "artist · 12 tracks" for an album or folder.
 String resultSubtitle(Map<String, Object?> item) {
@@ -535,17 +429,16 @@ String resultSubtitle(Map<String, Object?> item) {
         stripMarkup('${item['artist'] ?? item['ui_subtitle'] ?? ''}'),
         if (!soulseek && year.isNotEmpty && year != 'N/A') year,
         if (n > 0) '$n ${soulseek ? 'file' : 'track'}${n == 1 ? '' : 's'}',
+        if (resultFormat(item) case final format? when soulseek) format,
+        if (item['missing'] case final List<Object?> missing)
+          'Missing track ${missing.join(', ')}',
       ].where(keep).join('  ·  ');
     default:
       return stripMarkup('${item['ui_subtitle'] ?? ''}');
   }
 }
 
-/// One search result, drawn like the Library's rows (track_row.dart,
-/// browse_view.dart): a track is a format badge, title, "artist · album"
-/// and its length; an album, folder or artist is an icon, title, a short
-/// line and a chevron. Everything else (quality, size, who shares it, their
-/// queue, preview, select, the user) is in the long-press sheet.
+/// The Library’s [MediaRow] and [ExpandableTile] with Search actions.
 class SearchResultRow extends StatelessWidget {
   const SearchResultRow({
     super.key,
@@ -562,6 +455,9 @@ class SearchResultRow extends StatelessWidget {
     required this.onLongPress,
     required this.onDownload,
     required this.onLoadMore,
+    this.downloadProgress,
+    this.online = true,
+    this.onRetry,
   });
 
   final Map<String, Object?> item;
@@ -577,6 +473,9 @@ class SearchResultRow extends StatelessWidget {
   final VoidCallback onLongPress;
   final VoidCallback onDownload;
   final VoidCallback onLoadMore;
+  final double? downloadProgress;
+  final bool online;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -615,180 +514,150 @@ class SearchResultRow extends StatelessWidget {
       );
     }
 
-    final palette = CategoryPalette.of(context);
-    final accent = searchRowAccent(mType, primary, palette: palette);
-    final selectable = SearchTabController.isSelectable(item);
-    final previewing = playing || previewState != 'idle';
+    final accent = searchRowAccent(mType, primary, palette: context.palette);
     final title = stripMarkup(
       '${item['ui_title'] ?? item['name'] ?? 'Unknown'}',
     );
-    final subtitle = resultSubtitle(item);
+    final file = item['slsk_file'];
+    final subtitle = depth > 0 && file is SoulseekFile
+        ? [
+            if (file.lengthSeconds case final seconds? when seconds > 0)
+              fmtTime(Duration(seconds: seconds)),
+            SoulseekResultSet.formatSize(file.size),
+          ].join(' · ')
+        : resultSubtitle(item);
+    final soulseek = item['source'] == 'soulseek';
+    final sourceCount = item['source_count'] as int? ?? 1;
     final owned = ownershipFromResult(item).isInLibrary;
-    final isTrack = mType == 'track';
-    final downloadable = isTrack || mType == 'album';
-    final format = isTrack ? resultFormat(item) : null;
-
-    // Leading: a checkbox while selecting, else the format badge (tracks)
-    // or the kind's icon, neutral at rest and coloured when open, like the
-    // Library.
-    final Widget leading;
-    if (selectionMode && selectable) {
-      leading = SizedBox(
-        width: 42,
-        child: Checkbox(value: selected, onChanged: (_) => onTap()),
-      );
-    } else if (isTrack && previewState == 'loading') {
-      leading = SizedBox(
-        width: 42,
-        child: Center(
-          child: SizedBox(
-            width: 16,
-            height: 16,
-            child: CircularProgressIndicator(strokeWidth: 2, color: primary),
-          ),
+    final selecting = selectionMode && SearchTabController.isSelectable(item);
+    final available = online && item['offline'] != true;
+    final free = item['free_slot'] == true;
+    final availability = !available
+        ? 'Offline'
+        : free
+        ? 'Free slot'
+        : 'Queue · ${item['queue_length'] ?? 0} waiting';
+    final sourceWidgets = [
+      Tooltip(
+        message: '$sourceCount ${sourceCount == 1 ? 'source' : 'sources'}',
+        child: Text(
+          '$sourceCount',
+          style: const TextStyle(color: Tokens.dim, fontSize: 12),
         ),
-      );
-    } else if (isTrack && previewing) {
-      leading = SizedBox(
-        width: 42,
-        child: Icon(Icons.graphic_eq_rounded, color: primary, size: 20),
-      );
-    } else if (format != null) {
-      leading = FormatBadge(label: format);
-    } else {
-      leading = SizedBox(
-        width: 42,
-        child: Icon(
-          searchTypeIcon(mType),
-          size: 20,
-          color: expanded
-              ? accent
-              : selectionMode
-              ? Tokens.dim.withValues(alpha: 0.4)
-              : Tokens.dim,
-        ),
-      );
-    }
-
-    final seconds = isTrack ? resultSeconds(item) : null;
-    final titleColor = previewing ? primary : Tokens.text;
-    final bg = selected
-        ? primary.withValues(alpha: 0.16)
-        : previewing
-        ? primary.withValues(alpha: 0.1)
-        : expanded
-        ? accent.withValues(alpha: 0.06)
-        : Colors.transparent;
-
-    return Material(
-      color: bg,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 60),
+      ),
+      if (soulseek)
+        Tooltip(
+          message: availability,
           child: Padding(
-            padding: EdgeInsets.only(left: 16.0 + depth * 16, right: 6),
-            child: Row(
-              children: [
-                leading,
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 9),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          maxLines: isTrack ? 1 : 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: titleColor,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (subtitle.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: previewing ? primary : Tokens.dim,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-                if (seconds != null && seconds > 0) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    _clock(seconds),
-                    style: TextStyle(
-                      color: previewing ? primary : Tokens.textTertiary,
-                      fontSize: 12,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-                if (!selectionMode && downloadable)
-                  IconButton(
-                    icon: Icon(
-                      owned
-                          ? Icons.check_circle_rounded
-                          : Icons.arrow_circle_down_rounded,
-                      size: 20,
-                    ),
-                    color: owned ? primary : Tokens.dim,
-                    tooltip: owned
-                        ? 'In your library · Redownload'
-                        : 'Download',
-                    constraints: const BoxConstraints(
-                      minWidth: 40,
-                      minHeight: 40,
-                    ),
-                    padding: EdgeInsets.zero,
-                    onPressed: onDownload,
-                  )
-                else if (!isTrack)
-                  const SizedBox(width: 10),
-                if (mType == 'artist' || mType == 'album')
-                  SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: Center(
-                      child: loadingChildren
-                          ? SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: accent,
-                              ),
-                            )
-                          : AnimatedRotation(
-                              turns: expanded ? 0.25 : 0,
-                              duration: Tokens.motionFast,
-                              child: Icon(
-                                Icons.chevron_right_rounded,
-                                color: expanded ? accent : Tokens.dim,
-                                size: 20,
-                              ),
-                            ),
-                    ),
-                  )
-                else if (selectionMode || !downloadable)
-                  const SizedBox(width: 10),
-              ],
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Icon(
+              Icons.circle,
+              size: 8,
+              color: available
+                  ? (free ? context.success : context.warning)
+                  : Tokens.dim,
             ),
           ),
         ),
+    ];
+    final loading = SizedBox.square(
+      dimension: 15,
+      child: CircularProgressIndicator(strokeWidth: 2, color: primary),
+    );
+
+    if (mType == 'album' || mType == 'artist') {
+      return ExpandableTile(
+        icon: searchTypeIcon(mType),
+        accent: accent,
+        indent: depth * 16.0,
+        title: title,
+        titleLines: 2,
+        subtitle: subtitle,
+        expanded: expanded,
+        leading: selecting
+            ? Checkbox(value: selected, onChanged: (_) => onTap())
+            : null,
+        trailing: [
+          if (loadingChildren) loading,
+          if (!selectionMode && soulseek) ...sourceWidgets,
+        ],
+        onTap: onTap,
+        onLongPress: onLongPress,
+      );
+    }
+
+    final quality = readResult(item).quality;
+    final progress = downloadProgress;
+    return SizedBox(
+      height: MediaRow.height,
+      child: MediaRow(
+        badge:
+            resultFormat(item) ?? sourceDisplayName('${item['source'] ?? ''}'),
+        badgeTone: quality.hiRes
+            ? FormatBadgeTone.hiRes
+            : (quality.lossless ||
+                  item['source'] == 'qobuz' ||
+                  item['source'] == 'deezer')
+            ? FormatBadgeTone.lossless
+            : FormatBadgeTone.lossy,
+        title: title,
+        subtitle: subtitle,
+        playing: playing || previewState != 'idle',
+        depth: depth,
+        selected: selecting ? selected : null,
+        trailing: selectionMode
+            ? null
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (playing)
+                    Icon(Icons.graphic_eq_rounded, color: primary, size: 18)
+                  else if (previewState != 'idle')
+                    loading,
+                  if (owned)
+                    Tooltip(
+                      message: 'In your library',
+                      child: Icon(
+                        Icons.check_rounded,
+                        size: 16,
+                        color: context.success,
+                      ),
+                    ),
+                  ...sourceWidgets,
+                  if (progress != null)
+                    Tooltip(
+                      message: 'Downloading · ${(progress * 100).round()}%',
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(
+                            value: progress,
+                            strokeWidth: 2,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    IconButton(
+                      icon: Icon(
+                        onRetry == null
+                            ? Icons.arrow_circle_down_rounded
+                            : Icons.refresh_rounded,
+                        size: 20,
+                      ),
+                      color: onRetry == null ? Tokens.dim : context.warning,
+                      tooltip: onRetry != null
+                          ? 'Try someone else'
+                          : owned
+                          ? 'In your library · Redownload'
+                          : 'Get $title',
+                      onPressed: onRetry ?? onDownload,
+                    ),
+                ],
+              ),
+        onTap: onTap,
+        onLongPress: onLongPress,
       ),
     );
   }

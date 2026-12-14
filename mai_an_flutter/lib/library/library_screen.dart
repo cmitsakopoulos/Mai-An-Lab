@@ -27,6 +27,7 @@ import 'track_menu.dart';
 import 'track_query.dart';
 import 'track_row.dart';
 import '../ui/frost.dart';
+import '../ui/selection_bar.dart';
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
 
@@ -843,63 +844,43 @@ class _SelectionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
     final some = selection.tracks.isNotEmpty;
-    final hPad = Tokens.dockPad(context);
-    return GlassSurface(
-      radius: Tokens.radiusPill,
-      margin: EdgeInsets.symmetric(horizontal: hPad),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      child: Row(
-        children: [
+    return SelectionBar(
+      count: selection.count,
+      onExit: selection.exit,
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.play_arrow_rounded),
+          color: accent,
+          tooltip: 'Play',
+          onPressed: some ? onPlay : null,
+        ),
+        IconButton(
+          icon: const Icon(Icons.playlist_add_check_rounded),
+          color: accent,
+          tooltip: 'Add to Queue',
+          onPressed: some ? onQueue : null,
+        ),
+        IconButton(
+          icon: const Icon(Icons.playlist_add_rounded),
+          color: CategoryPalette.of(context).playlist,
+          tooltip: 'Add to Playlist',
+          onPressed: some && canWritePlaylists ? onAddToPlaylist : null,
+        ),
+        if (sendTarget case final target?)
           IconButton(
-            icon: const Icon(Icons.close_rounded),
-            color: Tokens.dim,
-            tooltip: 'Cancel Selection',
-            onPressed: selection.exit,
+            icon: Icon(target.icon),
+            color: context.success,
+            tooltip: target.label,
+            onPressed: some ? onSend : null,
           ),
-          Expanded(
-            child: Text(
-              '${selection.count} selected',
-              style: const TextStyle(
-                color: Tokens.text,
-                fontWeight: FontWeight.w600,
-                fontSize: 13,
-              ),
-            ),
-          ),
+        if (greyCount > 0)
           IconButton(
-            icon: const Icon(Icons.play_arrow_rounded),
+            icon: const Icon(Icons.download_rounded),
             color: accent,
-            tooltip: 'Play',
-            onPressed: some ? onPlay : null,
+            tooltip: 'Download $greyCount not on this phone',
+            onPressed: onDownload,
           ),
-          IconButton(
-            icon: const Icon(Icons.playlist_add_check_rounded),
-            color: accent,
-            tooltip: 'Add to Queue',
-            onPressed: some ? onQueue : null,
-          ),
-          IconButton(
-            icon: const Icon(Icons.playlist_add_rounded),
-            color: CategoryPalette.of(context).playlist,
-            tooltip: 'Add to Playlist',
-            onPressed: some && canWritePlaylists ? onAddToPlaylist : null,
-          ),
-          if (sendTarget case final target?)
-            IconButton(
-              icon: Icon(target.icon),
-              color: context.success,
-              tooltip: target.label,
-              onPressed: some ? onSend : null,
-            ),
-          if (greyCount > 0)
-            IconButton(
-              icon: const Icon(Icons.download_rounded),
-              color: accent,
-              tooltip: 'Download $greyCount not on this phone',
-              onPressed: onDownload,
-            ),
-        ],
-      ),
+      ],
     );
   }
 }

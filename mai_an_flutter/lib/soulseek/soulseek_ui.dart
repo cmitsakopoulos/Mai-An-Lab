@@ -11,9 +11,6 @@ import 'soulseek_models.dart';
 import 'soulseek_results.dart';
 import 'soulseek_session.dart';
 
-/// Soulseek's colour everywhere (source pill, dock pill, cards).
-const kSoulseekColor = Color(0xFFFFD60A);
-
 /// D4's in-app half: a small capsule in the dock, above every tab, for as
 /// long as a session is up (and once after it ends, saying why, until
 /// tapped). Compact on purpose so it doesn't sit over results: the controls
@@ -54,7 +51,7 @@ class SoulseekDockPill extends StatelessWidget {
         if (!isVisible(session)) return const SizedBox.shrink();
         final s = session;
         final ended = s.phase == SoulseekPhase.offline;
-        final color = ended ? Tokens.dim : context.decor(kSoulseekColor);
+        final color = ended ? Tokens.dim : context.source('soulseek');
         final unread = s.chat.badgeCount;
         return Padding(
           padding: const EdgeInsets.only(bottom: 6),
@@ -196,9 +193,7 @@ class _SoulseekSheet extends StatelessWidget {
                     connected
                         ? Icons.cloud_done_rounded
                         : Icons.cloud_off_rounded,
-                    color: connected
-                        ? context.decor(kSoulseekColor)
-                        : Tokens.dim,
+                    color: connected ? context.source('soulseek') : Tokens.dim,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -217,7 +212,7 @@ class _SoulseekSheet extends StatelessWidget {
               Text(
                 s.statusLine,
                 style: TextStyle(
-                  color: connected ? context.decor(kSoulseekColor) : Tokens.dim,
+                  color: connected ? context.source('soulseek') : Tokens.dim,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
                 ),
@@ -243,7 +238,7 @@ class _SoulseekSheet extends StatelessWidget {
                       )
                     : FilledButton.icon(
                         style: FilledButton.styleFrom(
-                          backgroundColor: context.decor(kSoulseekColor),
+                          backgroundColor: context.source('soulseek'),
                           foregroundColor: Colors.black,
                         ),
                         icon: const Icon(Icons.vpn_lock_rounded),
@@ -261,7 +256,7 @@ class _SoulseekSheet extends StatelessWidget {
                   contentPadding: EdgeInsets.zero,
                   value: s.stayOnline,
                   onChanged: s.setStayOnline,
-                  activeThumbColor: context.decor(kSoulseekColor),
+                  activeThumbColor: context.source('soulseek'),
                   title: const Text(
                     'Stay online when I leave',
                     style: TextStyle(color: Tokens.text, fontSize: 14),
@@ -390,7 +385,7 @@ class SoulseekDownloadRow extends StatelessWidget {
       lastBytesAt: t.lastBytesAt,
     );
     final color = switch (m.tone) {
-      MessageTone.working => context.decor(kSoulseekColor),
+      MessageTone.working => context.source('soulseek'),
       MessageTone.done => context.success,
       MessageTone.problem => context.status(const Color(0xFFFF453A)),
       _ => Tokens.dim,
@@ -436,9 +431,9 @@ class SoulseekDownloadRow extends StatelessWidget {
                   LinearProgressIndicator(
                     value: t.progress,
                     minHeight: 3,
-                    color: context.decor(kSoulseekColor),
+                    color: context.source('soulseek'),
                     backgroundColor: context
-                        .decor(kSoulseekColor)
+                        .source('soulseek')
                         .withValues(alpha: 0.15),
                   ),
                 ],
@@ -495,7 +490,7 @@ class _UploadRow extends StatelessWidget {
       UploadState.cancelled => 'Cancelled',
     };
     final color = switch (u.state) {
-      UploadState.transferring => context.decor(kSoulseekColor),
+      UploadState.transferring => context.source('soulseek'),
       UploadState.completed => context.success,
       UploadState.failed => context.status(const Color(0xFFFF453A)),
       _ => Tokens.dim,
@@ -530,9 +525,9 @@ class _UploadRow extends StatelessWidget {
                   LinearProgressIndicator(
                     value: u.progress,
                     minHeight: 3,
-                    color: context.decor(kSoulseekColor),
+                    color: context.source('soulseek'),
                     backgroundColor: context
-                        .decor(kSoulseekColor)
+                        .source('soulseek')
                         .withValues(alpha: 0.15),
                   ),
                 ],

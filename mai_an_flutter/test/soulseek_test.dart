@@ -14,6 +14,12 @@ import 'package:mai_an_lab/search/local_search.dart';
 import 'package:mai_an_lab/search/search_screen.dart';
 import 'package:mai_an_lab/sources/streamrip_search.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
+import 'package:mai_an_lab/ui/choice_menu.dart';
+import 'package:mai_an_lab/ui/expandable_tile.dart';
+import 'package:mai_an_lab/ui/format_badge.dart';
+import 'package:mai_an_lab/ui/media_row.dart';
+import 'package:mai_an_lab/ui/selection_bar.dart';
+import 'package:mai_an_lab/library/browse_view.dart' show ViewBar;
 import 'package:mai_an_lab/search/search_controller.dart';
 import 'package:mai_an_lab/search/search_refine.dart';
 import 'package:mai_an_lab/search/search_cards.dart';
@@ -984,28 +990,7 @@ void main() {
     expect(details['Folder'], '@@x\\Artist\\Album');
   });
 
-  testWidgets('Search on a narrow phone: toolbar, sort menu, filter sheet', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(340 * 3, 760 * 3);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
-    engine.responses = [
-      for (final (i, name) in ['a.flac', 'b.mp3', 'c.mp3'].indexed)
-        SoulseekResponse(
-          username: 'someone_with_a_long_name_$i',
-          files: [
-            SoulseekFile(
-              filename: '@@x\\Artist\\Album $i\\$name',
-              size: 1000 * (i + 1),
-              bitRate: name.endsWith('mp3') ? 320 : null,
-            ),
-          ],
-          hasFreeUploadSlot: i == 0,
-          uploadSpeed: 10,
-          queueLength: i,
-        ),
-    ];
+  Future<SearchTabController> pumpSearch(WidgetTester tester) async {
     final dir = (await tester.runAsync(
       () => Directory.systemTemp.createTemp('slsk_ui'),
     ))!;
@@ -1040,6 +1025,7 @@ void main() {
           body: SearchScreen(
             landing: LandingController(lib),
             controller: ctrl,
+            onOpenSettings: ([_]) {},
             onPlayTrack: (_) {},
             onOpenInLibrary: (_, _) {},
           ),
@@ -1047,13 +1033,133 @@ void main() {
       ),
     );
     await tester.pump();
+    return ctrl;
+  }
+
+  testWidgets(
+    'matching releases share a tile and the chosen peer supplies Get',
+    (tester) async {
+      tester.view.physicalSize = const Size(340, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      engine.responses = [
+        for (final (user, depth, free) in [
+          ('archive', 16, true),
+          ('alternate', 16, false),
+          ('studio', 24, false),
+        ])
+          SoulseekResponse(
+            username: user,
+            files: [
+              SoulseekFile(
+                filename: '$user/Artist/Studies/01 - Sine.flac',
+                size: 10000,
+                bitDepth: depth,
+                sampleRate: depth == 16 ? 44100 : 96000,
+                lengthSeconds: 125,
+              ),
+            ],
+            hasFreeUploadSlot: free,
+            uploadSpeed: 1000,
+            queueLength: free ? 0 : 3,
+          ),
+      ];
+      final ctrl = await pumpSearch(tester);
+      expect(find.text('2 results'), findsOneWidget);
+      expect(find.byType(ViewBar), findsOneWidget);
+      expect(find.byType(MediaRow), findsNWidgets(2));
+      expect(
+        tester
+            .widgetList<FormatBadge>(find.byType(FormatBadge))
+            .map((b) => b.tone),
+        [FormatBadgeTone.lossless, FormatBadgeTone.hiRes],
+      );
+      expect(find.byTooltip('2 sources'), findsOneWidget);
+      expect(find.byTooltip('Free slot'), findsOneWidget);
+      await tester.tap(find.text('Folders'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ExpandableTile), findsNWidgets(2));
+      await tester.tap(find.text('Studies').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(MediaRow), findsOneWidget);
+      expect(find.text('Get · CD Quality · on This phone'), findsOneWidget);
+      await tester.longPress(find.text('Studies').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(MediaMenuCard), findsOneWidget);
+      expect(find.widgetWithText(MenuRow, 'Save to wishlist'), findsOneWidget);
+      await tester.tap(find.widgetWithText(MenuRow, 'Choose source…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('alternate'));
+      await tester.pumpAndSettle();
+      expect(ctrl.albums.first['username'], 'alternate');
+      expect(ctrl.visibleRows()[1].item['username'], 'alternate');
+      await tester.tap(find.text('Get · CD Quality · on This phone'));
+      await tester.pumpAndSettle();
+      expect(engine.downloads.keys.single, startsWith('alternate/'));
+      engine.downloads.values.single.add(
+        const TransferUpdate(TransferState.transferring, bytes: 4200),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Downloading · 42%'), findsOneWidget);
+      engine.downloads.values.single.add(
+        const TransferUpdate(TransferState.failed, message: 'Declined'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Try someone else'));
+      await tester.pumpAndSettle();
+      expect(engine.downloads, hasLength(1), reason: 'retry requires a choice');
+      await tester.tap(find.text('Get from archive'));
+      await tester.pumpAndSettle();
+      expect(engine.downloads.keys.last, startsWith('archive/'));
+      await tester.tap(find.text('Tracks'));
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Sine').first);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Select…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select…'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SelectionBar), findsOneWidget);
+      expect(find.byType(Checkbox), findsNWidgets(2));
+      expect(find.text('1 selected'), findsOneWidget);
+      await tester.tap(find.text('All'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 selected'), findsOneWidget);
+    },
+  );
+
+  testWidgets('Search on a narrow phone: toolbar, sort menu, filter sheet', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(340 * 3, 760 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    engine.responses = [
+      for (final (i, name) in ['a.flac', 'b.mp3', 'c.mp3'].indexed)
+        SoulseekResponse(
+          username: 'someone_with_a_long_name_$i',
+          files: [
+            SoulseekFile(
+              filename: '@@x\\Artist\\Album $i\\$name',
+              size: 1000 * (i + 1),
+              bitRate: name.endsWith('mp3') ? 320 : null,
+            ),
+          ],
+          hasFreeUploadSlot: i == 0,
+          uploadSpeed: 10,
+          queueLength: i,
+        ),
+    ];
+    final ctrl = await pumpSearch(tester);
     expect(tester.takeException(), isNull);
     expect(find.text('Folders'), findsWidgets);
     expect(find.text('Artists'), findsNothing);
 
     await tester.tap(find.byTooltip('Sort'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Size'));
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<SearchSort>, 'Size'),
+    );
     await tester.pumpAndSettle();
     expect(ctrl.refine.sort, SearchSort.size);
     expect(ctrl.tracks.first['size'], 3000);
@@ -1066,7 +1172,7 @@ void main() {
     expect(find.text('Show 1 result'), findsOneWidget); // the Tracks tab
     await tester.tap(find.text('Show 1 result'));
     await tester.pumpAndSettle();
-    expect(find.text('1 of 3'), findsOneWidget);
+    expect(find.text('1 of 3 results'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -3,17 +3,23 @@ import 'package:flutter/material.dart';
 import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_results.dart';
 import '../ui/format_badge.dart';
+import '../ui/choice_menu.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import '../settings/settings_kit.dart';
 import 'local_search.dart';
 import 'search_cards.dart';
 import 'search_messages.dart';
+import 'search_result_adapter.dart';
 
 /// What the long-press sheet can do; a null action isn't shown.
 typedef SearchResultActions = ({
   VoidCallback? preview,
   VoidCallback? download,
+  String getLabel,
+  VoidCallback? choose,
+  VoidCallback? retry,
+  VoidCallback? wishlist,
   VoidCallback? select,
   VoidCallback? user,
 });
@@ -27,9 +33,7 @@ Future<void> showSearchResultMenu(
   Map<String, Object?> item,
   SearchResultActions a,
 ) async {
-  final accent = Theme.of(context).colorScheme.primary;
   final owned = ownershipFromResult(item).isInLibrary;
-  final mType = '${item['media_type'] ?? 'track'}';
   final user = '${item['username'] ?? ''}';
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
@@ -43,15 +47,11 @@ Future<void> showSearchResultMenu(
         VoidCallback? run, {
         String? subtitle,
         Color? iconColor,
-      }) => ListTile(
-        leading: Icon(icon, color: iconColor ?? accent),
-        title: Text(title),
-        subtitle: subtitle == null
-            ? null
-            : Text(
-                subtitle,
-                style: const TextStyle(color: Tokens.dim, fontSize: 12),
-              ),
+      }) => MenuRow(
+        icon: icon,
+        iconColor: iconColor,
+        title: title,
+        subtitle: subtitle,
         onTap: run == null ? null : () => Navigator.pop(sheet, run),
       );
       return SafeArea(
@@ -67,14 +67,16 @@ Future<void> showSearchResultMenu(
               if (a.download case final run?)
                 action(
                   owned ? Icons.download_done_rounded : Icons.download_rounded,
-                  owned
-                      ? 'Download again'
-                      : mType == 'album' && item['source'] == 'soulseek'
-                      ? 'Download folder'
-                      : 'Download',
+                  a.getLabel,
                   run,
                   subtitle: owned ? 'Already in your library' : null,
                 ),
+              if (a.choose case final run?)
+                action(Icons.group_outlined, 'Choose source…', run),
+              if (a.retry case final run?)
+                action(Icons.refresh_rounded, 'Try someone else', run),
+              if (a.wishlist case final run?)
+                action(Icons.bookmark_add_outlined, 'Save to wishlist', run),
               if (a.select case final run?)
                 action(
                   Icons.checklist_rounded,
@@ -112,6 +114,9 @@ class SearchResultCard extends StatelessWidget {
     if (item['source'] == 'soulseek') {
       if (item['slsk_file'] case final SoulseekFile f) {
         out.add(('Quality', _quality(f)));
+      } else if (readResult(item).quality.label case final label
+          when label.isNotEmpty) {
+        out.add(('Quality', label));
       }
       if (mType == 'album') {
         final n = (item['num_tracks'] as num?)?.toInt() ?? 0;
@@ -125,6 +130,9 @@ class SearchResultCard extends StatelessWidget {
           'Length',
           '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}',
         ));
+      }
+      if (item['source_count'] case final int count when count > 1) {
+        out.add(('Sources', '$count matching peers'));
       }
       out.add(('Shared by', '${item['username'] ?? ''}'));
       out.add((
@@ -190,15 +198,7 @@ class SearchResultCard extends StatelessWidget {
     final sub = resultSubtitle(item);
     final format = mType == 'track' ? resultFormat(item) : null;
     final lines = details(item);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      // Translucent so the sheet's glass shows through, like the rows.
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.06),
-        border: Border.all(color: Tokens.edge),
-        borderRadius: BorderRadius.circular(Tokens.radiusCard),
-      ),
+    return MediaMenuCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

@@ -33,6 +33,7 @@ class PageHeader extends StatefulWidget {
     required this.title,
     this.leading,
     this.caption,
+    this.captionBelow = false,
     this.actions = const [],
     this.bottom = const [],
     required this.child,
@@ -48,6 +49,7 @@ class PageHeader extends StatefulWidget {
 
   /// Short secondary text shown on the title's baseline (e.g. a count).
   final String? caption;
+  final bool captionBelow;
 
   /// Trailing controls; use [HeaderAction] (or [HeaderAction.style] for
   /// other buttons) so sizes and spacing match across tabs. Settings last.
@@ -114,6 +116,7 @@ class _PageHeaderState extends State<PageHeader> {
                               child: _Title(
                                 title: widget.title,
                                 caption: widget.caption,
+                                below: widget.captionBelow,
                               ),
                             ),
                             ...widget.actions,
@@ -145,45 +148,54 @@ class _PageHeaderState extends State<PageHeader> {
 const kPageHeaderGap = 4.0;
 
 class _Title extends StatelessWidget {
-  const _Title({required this.title, this.caption});
+  const _Title({required this.title, this.caption, required this.below});
+  final bool below;
   final String title;
   final String? caption;
 
   @override
   Widget build(BuildContext context) {
+    final heading = Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        color: Tokens.text,
+        fontSize: 24,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.4,
+      ),
+    );
+    final detail = caption == null
+        ? null
+        : Text(
+            caption!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Tokens.dim,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+            ),
+          );
+    if (below && detail != null) {
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [heading, detail],
+        ),
+      );
+    }
     return Row(
       crossAxisAlignment: CrossAxisAlignment.baseline,
       textBaseline: TextBaseline.alphabetic,
       children: [
-        Flexible(
-          flex: 3,
-          child: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Tokens.text,
-              fontSize: 24,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.4,
-            ),
-          ),
-        ),
-        if (caption case final c?) ...[
+        Flexible(flex: 3, child: heading),
+        if (detail != null) ...[
           const SizedBox(width: 8),
-          Flexible(
-            flex: 2,
-            child: Text(
-              c,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Tokens.dim,
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
+          Flexible(flex: 2, child: detail),
         ],
       ],
     );

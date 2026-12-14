@@ -34,6 +34,7 @@ class ExpandableTile extends StatelessWidget {
   const ExpandableTile({
     super.key,
     required this.icon,
+    this.leading,
     required this.accent,
     required this.indent,
     required this.title,
@@ -47,6 +48,7 @@ class ExpandableTile extends StatelessWidget {
   });
 
   final IconData icon;
+  final Widget? leading;
   final Color accent;
   final double indent;
   final String title;
@@ -67,14 +69,16 @@ class ExpandableTile extends StatelessWidget {
     tileColor: expanded ? accent.withValues(alpha: tint) : null,
     // Neutral at rest, the category colour once open: a long list stays
     // calm and the open branch stands out.
-    leading: AnimatedSwitcher(
-      duration: Tokens.motionFast,
-      child: Icon(
-        icon,
-        key: ValueKey(expanded),
-        color: expanded ? accent : Tokens.dim,
-      ),
-    ),
+    leading:
+        leading ??
+        AnimatedSwitcher(
+          duration: Tokens.motionFast,
+          child: Icon(
+            icon,
+            key: ValueKey(expanded),
+            color: expanded ? accent : Tokens.dim,
+          ),
+        ),
     title: Text(
       title,
       maxLines: titleLines,

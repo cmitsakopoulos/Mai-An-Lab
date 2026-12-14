@@ -150,14 +150,7 @@ class TrackMenuCard extends StatelessWidget {
     final t = track;
     final sub = TrackRow.subtitle(t);
     final bitrate = t.bitrate;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      // Translucent so the sheet's glass shows through, like the rows.
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.06),
-        border: Border.all(color: Tokens.edge),
-        borderRadius: BorderRadius.circular(Tokens.radiusCard),
-      ),
+    return MediaMenuCard(
       child: Row(
         children: [
           Container(

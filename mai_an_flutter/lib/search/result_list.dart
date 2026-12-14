@@ -64,8 +64,9 @@ class ResultList extends ChangeNotifier {
   /// Replaces [src]'s answers; [query] marks them as complete for it (a
   /// later switch back reuses them).
   void put(String src, ResultBuckets buckets, {String? query}) {
-    if (src == 'soulseek' && buckets.values.every((list) => list.isEmpty)) {
-      _chosenMembers.clear();
+    if (src == 'soulseek') {
+      _nodeCache.clear();
+      if (buckets.values.every((list) => list.isEmpty)) _chosenMembers.clear();
     }
     _cache[src] = buckets;
     if (query != null) {
@@ -260,6 +261,7 @@ class ResultList extends ChangeNotifier {
   void chooseSource(Map<String, Object?> row, int index) {
     final picked = selectGroupSource(row, index);
     _chosenMembers['${row['id']}'] = activeMemberId(picked);
+    _nodeCache.clear();
     _stableMemo.clear();
     notifyListeners();
   }
@@ -291,6 +293,31 @@ class ResultList extends ChangeNotifier {
       for (final f in files)
         if ((!r.hideOwned || f['is_in_library'] != true) && r.fileMatches(f)) f,
     ];
+  }
+
+  /// Keep the selected folder's track order and file paths. Give each
+  /// visible file only the alternates from copies of this same release.
+  List<Map<String, Object?>> _folderChildren(Map<String, Object?> folder) {
+    final files = soulseekFolderFiles(folder);
+    final sources = folder['sources'];
+    final results = soulseekResults?.call();
+    if (sources is! List || sources.length < 2 || results == null) return files;
+    final groups = groupTracks([
+      for (final peer in sources)
+        if (peer is Map && peer['member_id'] is String)
+          ...results.filesByMemberId(peer['member_id'] as String),
+    ], tier: soulseekTier?.call() ?? '');
+    final byId = <String, Map<String, Object?>>{};
+    for (final group in groups) {
+      final members = group['sources']! as List;
+      final index = members.indexWhere(
+        (m) => m['username'] == folder['username'],
+      );
+      if (index < 0) continue;
+      final chosen = soulseekSource(group, index);
+      byId[activeMemberId(chosen)] = _withChosenMember(chosen);
+    }
+    return [for (final file in files) byId[file['id']] ?? file];
   }
 
   // ── View ───────────────────────────────────────────────────────────────
@@ -426,7 +453,7 @@ class ResultList extends ChangeNotifier {
       final nid = nodeId(item);
       if (!_expanded.contains(nid)) return;
       final children = item['source'] == 'soulseek'
-          ? soulseekFolderFiles(item)
+          ? _nodeCache.putIfAbsent(nid, () => _folderChildren(item))
           : _nodeCache[nid];
       if (children == null) return;
       for (final child in children) {

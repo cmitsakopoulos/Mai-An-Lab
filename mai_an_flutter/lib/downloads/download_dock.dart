@@ -11,17 +11,6 @@ import '../ui/frost.dart';
 /// sheet with every job. Both read the same [DownloadQueue], so they can't
 /// disagree.
 
-/// tokens.py `SOURCE_COLORS` (widgets.py `src_color`).
-Color sourceColor(String source) => switch (source.toLowerCase()) {
-  'qobuz' => const Color(0xFFFF9F0A),
-  'deezer' => const Color(0xFFBF5AF2),
-  'tidal' => const Color(0xFF0A84FF),
-  'soundcloud' => const Color(0xFFFF5500),
-  'companion' => const Color(0xFF30D158),
-  'soulseek' => const Color(0xFFFFD60A),
-  _ => Tokens.text,
-};
-
 /// `STATE_VISUALS`: one row per state.
 (IconData, Color) _stateVisual(BuildContext context, JobState s, Color cyan) =>
     switch (s) {
@@ -301,7 +290,7 @@ class _JobRow extends StatelessWidget {
     final state = job.state;
     final (icon, tint) = _stateVisual(context, state, cyan);
     final downloading = state == JobState.downloading;
-    final accent = context.decor(sourceColor(job.source));
+    final accent = context.source(job.source);
     final thumb = Container(
       width: 44,
       height: 44,

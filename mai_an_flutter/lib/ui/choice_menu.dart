@@ -43,6 +43,25 @@ class MenuRow extends StatelessWidget {
   }
 }
 
+/// A media summary at the top of a long-press sheet.
+class MediaMenuCard extends StatelessWidget {
+  const MediaMenuCard({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: 0.06),
+      border: Border.all(color: Tokens.edge),
+      borderRadius: BorderRadius.circular(Tokens.radiusCard),
+    ),
+    child: child,
+  );
+}
+
 /// An entry of [showChoiceMenu]: a [title], a [detail] line ("112 MB ·
 /// Studio Mac · streams"), a tick when [chosen], and greyed with [why]
 /// when it can't be chosen.

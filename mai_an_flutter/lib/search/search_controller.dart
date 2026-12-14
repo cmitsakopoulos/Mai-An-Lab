@@ -218,6 +218,14 @@ class SearchTabController extends ChangeNotifier {
   LocalMatches _localMatches = LocalMatches.empty;
   LocalMatches get localMatches => _localMatches;
 
+  // The local search already reads the library. Reuse its matches so
+  // displaying a peer track never issues an individual database query.
+  Set<(String, String)> _ownedTracks = const {};
+  bool ownsTrack(Map<String, Object?> item) => _ownedTracks.contains((
+    '${item['name'] ?? ''}'.toLowerCase(),
+    '${item['artist'] ?? ''}'.toLowerCase(),
+  ));
+
   bool _localExpanded = false;
   bool get localExpanded => _localExpanded;
 
@@ -391,6 +399,7 @@ class SearchTabController extends ChangeNotifier {
     exitSelection();
     _activeQuery = '';
     _localMatches = LocalMatches.empty;
+    _ownedTracks = const {};
     _localExpanded = false;
     _searchingLocal = false;
     _remotePending = false;
@@ -419,6 +428,7 @@ class SearchTabController extends ChangeNotifier {
     // The text filter belongs to the last search's results.
     results.clearTextFilters();
     _localMatches = LocalMatches.empty;
+    _ownedTracks = const {};
     _localExpanded = searcher == null; // collapsed by default when remote runs
     _searchingLocal = true;
     _remoteError = null;
@@ -548,6 +558,10 @@ class SearchTabController extends ChangeNotifier {
       final matches = await loadLocalMatches(repo, query);
       if (_disposed || _searchId != id) return;
       _localMatches = matches;
+      _ownedTracks = {
+        for (final track in matches.tracks)
+          (track.title.toLowerCase(), track.artist.toLowerCase()),
+      };
       _searchingLocal = false;
       _notify();
     } catch (e) {

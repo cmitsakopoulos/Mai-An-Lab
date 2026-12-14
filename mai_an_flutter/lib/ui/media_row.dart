@@ -19,6 +19,7 @@ class MediaRow extends StatelessWidget {
     required this.title,
     required this.subtitle,
     this.badgeHighlighted,
+    this.badgeTone,
     this.playing = false,
     this.depth = 0,
     this.dimmed = false,
@@ -36,6 +37,7 @@ class MediaRow extends StatelessWidget {
 
   /// Draws the badge in the accent; defaults to [playing].
   final bool? badgeHighlighted;
+  final FormatBadgeTone? badgeTone;
   final String title;
   final String subtitle;
   final bool playing;
@@ -74,6 +76,7 @@ class MediaRow extends StatelessWidget {
               else
                 FormatBadge(
                   label: badge,
+                  tone: badgeTone,
                   highlighted: badgeHighlighted ?? playing,
                 ),
               const SizedBox(width: 16),

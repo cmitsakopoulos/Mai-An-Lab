@@ -1,18 +1,20 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:mai_an_core/search_groups.dart';
 
 import '../core/notify.dart';
 import '../data/library_repository.dart';
 import '../downloads/download_queue.dart';
 import '../downloads/quality_selector.dart';
 import '../library/browse_controller.dart';
+import '../library/browse_view.dart' show ViewBar;
 import '../player/ui/artwork.dart';
 import '../settings/settings_search.dart';
 import '../ui/frost.dart';
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
-import '../ui/sliding_segmented.dart';
+import '../ui/choice_menu.dart';
 import '../ui/progress_banner.dart';
 import '../ui/tokens.dart';
 import 'landing_controller.dart';
@@ -21,17 +23,15 @@ import 'new_releases.dart';
 import 'search_cards.dart';
 import 'search_controller.dart';
 import 'search_messages.dart';
+import 'search_result_adapter.dart';
 import 'search_result_menu.dart';
 import 'search_history.dart';
 import 'search_toolbar.dart';
 import '../soulseek/soulseek_chat_ui.dart';
 import '../soulseek/soulseek_session.dart';
+import '../soulseek/soulseek_models.dart';
 
-/// ui/views/search.py: Qobuz / Deezer source switch, connection signal, search
-/// bar with local-library hits & ownership badges, unified All view (hero,
-/// top songs, album/artist shelves), paginated typed views with expandable
-/// artist/album trees, multi-select batch download, stream previews, recent
-/// searches sheet, and the landing page.
+/// Search the library and connected sources, preview and get results.
 class SearchScreen extends StatefulWidget {
   const SearchScreen({
     super.key,
@@ -296,28 +296,35 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget build(BuildContext context) {
     final hasHistory = (widget.searchHistory ?? _ctrl.searchHistory) != null;
     return ListenableBuilder(
-      listenable: _ctrl,
+      listenable: Listenable.merge([_ctrl, _ctrl.soulseek, widget.downloads]),
       builder: (context, _) {
         final ctrl = _ctrl;
         if (ctrl.hasActiveQuery) _restorePlace(ctrl);
         final hPad = Tokens.pagePad(context);
-        final showModeBar = ctrl.hasActiveQuery || ctrl.selectionMode;
+        final counts = ctrl.hasActiveQuery && ctrl.remoteEnabled
+            ? ctrl.resultCounts
+            : null;
+        final caption = switch (counts) {
+          null => null,
+          (:final shown, :final total) when shown != total =>
+            '${thousands(shown)} of ${thousands(total)} results',
+          (:final shown, total: _) =>
+            '${thousands(shown)} ${shown == 1 ? 'result' : 'results'}',
+        };
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
               child: PageHeader(
                 title: 'Search',
+                caption: caption,
+                captionBelow: true,
                 actions: [
-                  if (ctrl.isSoulseek &&
-                      ctrl.hasActiveQuery &&
-                      ctrl.soulseek != null)
-                    HeaderAction(
-                      icon: Icons.bookmark_add_outlined,
-                      tooltip: 'Save to Soulseek wishlist',
-                      onPressed: () => unawaited(_saveWish(ctrl)),
-                    ),
-                  if (hasHistory)
+                  if (counts != null) ...[
+                    SearchSortAction(ctrl: ctrl),
+                    SearchFilterAction(ctrl: ctrl),
+                  ],
+                  if (hasHistory && !ctrl.hasActiveQuery)
                     HeaderAction(
                       icon: Icons.history_rounded,
                       tooltip: 'Recent Searches',
@@ -350,28 +357,14 @@ class _SearchScreenState extends State<SearchScreen> {
                     onSubmitted: _submitSearch,
                     onClear: _clearSearch,
                   ),
-                  if (showModeBar)
+                  if (ctrl.hasActiveQuery)
                     Padding(
                       padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 160),
-                        child: ctrl.selectionMode
-                            ? SearchSelectionBar(
-                                key: const ValueKey('sel_bar'),
-                                count: ctrl.selectedCount,
-                                onExit: ctrl.exitSelection,
-                                onSelectAll: ctrl.selectAllShown,
-                                onDownload: _downloadSelection,
-                              )
-                            : _SearchModeBar(
-                                key: ValueKey(
-                                  'mode_bar_${ctrl.viewModes.length}',
-                                ),
-                                modes: ctrl.viewModes,
-                                labelFor: ctrl.viewModeLabel,
-                                selected: ctrl.viewMode,
-                                onSelect: ctrl.setViewMode,
-                              ),
+                      child: _SearchModeBar(
+                        modes: ctrl.viewModes,
+                        labelFor: ctrl.viewModeLabel,
+                        selected: ctrl.viewMode,
+                        onSelect: ctrl.setViewMode,
                       ),
                     ),
                   // Long work as a banner under the bar, like the
@@ -428,7 +421,10 @@ class _SearchScreenState extends State<SearchScreen> {
                         if (ctrl.hasActiveQuery)
                           Positioned(
                             right: hPad,
-                            bottom: 16 + ShellInsets.bottomOf(context),
+                            bottom:
+                                16 +
+                                ShellInsets.bottomOf(context) +
+                                (ctrl.selectionMode ? 60 : 0),
                             child: ValueListenableBuilder(
                               valueListenable: _showTop,
                               builder: (context, show, _) => AnimatedScale(
@@ -440,6 +436,18 @@ class _SearchScreenState extends State<SearchScreen> {
                                   onPressed: show ? _scrollToTop : null,
                                 ),
                               ),
+                            ),
+                          ),
+                        if (ctrl.selectionMode)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: ShellInsets.bottomOf(context) + 6,
+                            child: SearchSelectionBar(
+                              count: ctrl.selectedCount,
+                              onExit: ctrl.exitSelection,
+                              onSelectAll: ctrl.selectAllShown,
+                              onDownload: _downloadSelection,
                             ),
                           ),
                       ],
@@ -572,7 +580,13 @@ class _SearchScreenState extends State<SearchScreen> {
 
     // One list, no pages (5.2 P1): the rows are built lazily as they
     // scroll in, so 2,000 results cost what's on screen.
-    final rows = ctrl.visibleRows();
+    final rows = ctrl.visibleRows(withGet: !ctrl.selectionMode);
+    final transfers = {
+      for (final transfer
+          in ctrl.soulseek?.transfers ?? const <SoulseekTransfer>[])
+        transfer.id: transfer,
+    };
+    final job = widget.downloads?.currentJob;
     if (rows.isEmpty) _appendEmpty(ctrl, children, hasLocal: hasLocalForMode);
 
     final hPad = Tokens.pagePad(context);
@@ -588,9 +602,10 @@ class _SearchScreenState extends State<SearchScreen> {
             hPad,
             0,
             hPad,
-            24 + ShellInsets.bottomOf(context),
+            24 + ShellInsets.bottomOf(context) + (ctrl.selectionMode ? 60 : 0),
           ),
           sliver: SliverList.builder(
+            key: ValueKey(_placeKey),
             itemCount: rows.length + 1,
             itemBuilder: (context, i) {
               if (i == rows.length) return _moreFooter(ctrl);
@@ -609,7 +624,14 @@ class _SearchScreenState extends State<SearchScreen> {
                   (_) => ctrl.autoLoadArtistAlbums(row.item),
                 );
               }
-              return _buildResultRow(ctrl, i, row.item, depth: row.depth);
+              return _buildResultRow(
+                ctrl,
+                i,
+                row.item,
+                depth: row.depth,
+                transfers: transfers,
+                job: job,
+              );
             },
           ),
         ),
@@ -746,9 +768,54 @@ class _SearchScreenState extends State<SearchScreen> {
     int index,
     Map<String, Object?> item, {
     required int depth,
+    required Map<String, SoulseekTransfer> transfers,
+    required DownloadJob? job,
   }) {
     final mType = '${item['media_type'] ?? 'track'}';
+    if (mType == 'track' &&
+        item['source'] == 'soulseek' &&
+        ctrl.ownsTrack(item)) {
+      item = {...item, 'is_in_library': true};
+    }
     final previewable = mType == 'track' && item['previewable'] != false;
+    if (mType == 'get_album') {
+      final album = item['album_result']! as Map<String, Object?>;
+      return Padding(
+        padding: EdgeInsets.only(left: depth * 16.0, right: 12, bottom: 6),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            IconButton(
+              tooltip: album['source'] == 'soulseek'
+                  ? 'Folder details'
+                  : 'Album details',
+              icon: const Icon(Icons.more_horiz_rounded),
+              onPressed: () => _openResultMenu(ctrl, index, album),
+            ),
+            Flexible(
+              child: FilledButton(
+                onPressed: () => _downloadOne(album),
+                child: Text(_getLabel(album), textAlign: TextAlign.center),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    final soulseek = item['source'] == 'soulseek';
+    final transfer = soulseek ? transfers[activeMemberId(item)] : null;
+    final failed = transfer?.state == TransferState.failed;
+    final progress = switch (transfer?.state) {
+      TransferState.transferring => transfer!.progress,
+      _
+          when !soulseek &&
+              job?.state == JobState.downloading &&
+              job?.source == item['source'] &&
+              job?.metadata['id'] == item['id'] &&
+              job?.mediaType == mType =>
+        (job!.percent / 100).clamp(0.0, 1.0),
+      _ => null,
+    };
     return SearchResultRow(
       item: item,
       depth: depth,
@@ -759,8 +826,13 @@ class _SearchScreenState extends State<SearchScreen> {
       loadingMore: ctrl.isLoadingMore(item),
       playing: mType == 'track' && ctrl.isRowPlaying(item),
       previewState: ctrl.previewStateFor(item),
+      downloadProgress: progress,
+      online: !soulseek || ctrl.soulseek?.isConnected != false,
+      onRetry: failed && _hasAlternates(item)
+          ? () => unawaited(_chooseSource(ctrl, item, retry: true))
+          : null,
       onTap: () {
-        if (ctrl.selectionMode) {
+        if (ctrl.selectionMode && SearchTabController.isSelectable(item)) {
           ctrl.toggleSelection(item);
         } else if (previewable) {
           unawaited(ctrl.togglePreview(index, item));
@@ -776,6 +848,63 @@ class _SearchScreenState extends State<SearchScreen> {
           : _openResultMenu(ctrl, index, item),
       onDownload: () => _downloadOne(item),
       onLoadMore: () => unawaited(ctrl.loadMoreArtistAlbums(item)),
+    );
+  }
+
+  String _getLabel(Map<String, Object?> item) {
+    if (item['source'] == 'soulseek') {
+      final quality = readResult(item).quality;
+      final tier = quality.hiRes
+          ? 'Hi-Res'
+          : quality.lossless && quality.bitDepth == 16
+          ? 'CD Quality'
+          : quality.label.isEmpty
+          ? 'Original'
+          : quality.label;
+      return 'Get · $tier · on This phone';
+    }
+    final tier = normalizedDefaultTier(_ctrl.sourceConfig.defaultQuality);
+    return [
+      'Get',
+      for (final option in kQualityTiers)
+        if (option.tier == tier) option.title,
+      'on This phone',
+    ].join(' · ');
+  }
+
+  bool _hasAlternates(Map<String, Object?> item) =>
+      (item['source_count'] as int? ?? 0) > 1;
+
+  Future<void> _chooseSource(
+    SearchTabController ctrl,
+    Map<String, Object?> item, {
+    bool retry = false,
+  }) async {
+    final sources = item['sources'];
+    if (sources is! List) return;
+    await showChoiceMenu(
+      context,
+      title: retry ? 'Try someone else' : 'Choose source',
+      entries: [
+        for (final (index, source) in sources.indexed)
+          if (source is Map &&
+              (!retry || source['member_id'] != activeMemberId(item)))
+            ChoiceEntry(
+              title: '${retry ? 'Get from ' : ''}${source['username']}',
+              detail: source['free_slot'] == true
+                  ? 'Free slot'
+                  : 'Queue · ${source['queue_length']} waiting',
+              icon: Icons.person_outline_rounded,
+              chosen: !retry && index == item['best_source'],
+              onChoose: () {
+                if (!mounted) return;
+                ctrl.results.chooseSource(item, index);
+                if (retry) {
+                  _downloadOne(ctrl.results.soulseekSource(item, index));
+                }
+              },
+            ),
+      ],
     );
   }
 
@@ -795,6 +924,23 @@ class _SearchScreenState extends State<SearchScreen> {
             : null,
         download: mType == 'track' || mType == 'album'
             ? () => _downloadOne(item)
+            : null,
+        getLabel: _getLabel(item),
+        choose: _hasAlternates(item)
+            ? () => unawaited(_chooseSource(ctrl, item))
+            : null,
+        retry:
+            _hasAlternates(item) &&
+                ctrl.soulseek?.transfers.any(
+                      (t) =>
+                          t.id == activeMemberId(item) &&
+                          t.state == TransferState.failed,
+                    ) ==
+                    true
+            ? () => unawaited(_chooseSource(ctrl, item, retry: true))
+            : null,
+        wishlist: item['source'] == 'soulseek' && ctrl.soulseek != null
+            ? () => unawaited(_saveWish(ctrl))
             : null,
         select: SearchTabController.isSelectable(item)
             ? () => ctrl.enterSelection(item)
@@ -1114,7 +1260,6 @@ Future<String?> showRecentSearchesSheet(
 
 class _SearchModeBar extends StatelessWidget {
   const _SearchModeBar({
-    super.key,
     required this.modes,
     required this.labelFor,
     required this.selected,
@@ -1126,36 +1271,20 @@ class _SearchModeBar extends StatelessWidget {
   final SearchViewMode selected;
   final ValueChanged<SearchViewMode> onSelect;
 
-  Color _accentFor(
-    SearchViewMode mode,
-    Color primary,
-    CategoryPalette palette,
-  ) {
-    return switch (mode) {
-      SearchViewMode.artists => palette.artist,
-      SearchViewMode.albums => palette.album,
-      SearchViewMode.tracks => palette.track,
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
-    final palette = CategoryPalette.of(context);
-    return SlidingSegmented<SearchViewMode>(
-      segments: [
-        for (final mode in modes)
-          Segment(
-            value: mode,
-            label: labelFor(mode),
-            color: _accentFor(mode, primary, palette),
-          ),
-      ],
-      selected: selected,
-      onSelect: onSelect,
-      accent: primary,
-      height: 38,
-      fontSize: 12,
+    const views = {
+      SearchViewMode.tracks: LibraryView.tracks,
+      SearchViewMode.albums: LibraryView.albums,
+      SearchViewMode.artists: LibraryView.artists,
+    };
+    final byView = {for (final mode in modes) views[mode]!: mode};
+    return ViewBar(
+      views: byView.keys.toList(),
+      selected: views[selected]!,
+      onSelect: (view) => onSelect(byView[view]!),
+      labelFor: (view) => labelFor(byView[view]!),
+      grouped: true,
     );
   }
 }

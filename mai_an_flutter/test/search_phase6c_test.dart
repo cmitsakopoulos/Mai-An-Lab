@@ -847,10 +847,10 @@ void main() {
         await tester.tap(find.text('Select…'));
         await tester.pumpAndSettle();
         expect(find.text('1 selected'), findsOneWidget);
-        await tester.tap(find.text('Select all'));
+        await tester.tap(find.text('All'));
         await tester.pumpAndSettle();
         expect(find.text('40 selected'), findsOneWidget); // every track shown
-        await tester.tap(find.text('Download'));
+        await tester.tap(find.text('Get selected'));
         await tester.pumpAndSettle();
         expect(find.text('Select Quality'), findsOneWidget);
         expect(find.text('40 items'), findsOneWidget);

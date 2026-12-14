@@ -568,12 +568,14 @@ class ViewBar extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     this.grouped = false,
+    this.labelFor,
   });
 
   final List<LibraryView> views;
   final LibraryView selected;
   final ValueChanged<LibraryView> onSelect;
   final bool grouped;
+  final String Function(LibraryView)? labelFor;
 
   static IconData icon(LibraryView v) => switch (v) {
     LibraryView.playlists => CategoryIcons.playlist,
@@ -600,17 +602,17 @@ class ViewBar extends StatelessWidget {
         for (final v in views)
           Segment(
             value: v,
-            label: v.label,
-            icon: icon(v),
+            label: labelFor?.call(v) ?? v.label,
+            icon: labelFor == null ? icon(v) : null,
             color: color(palette, v),
           ),
       ],
       selected: selected,
       onSelect: onSelect,
       accent: cyan,
-      height: 42,
+      height: labelFor == null ? 42 : 38,
       iconSize: 20,
-      iconOnly: true,
+      iconOnly: labelFor == null,
       grouped: grouped,
     );
   }
