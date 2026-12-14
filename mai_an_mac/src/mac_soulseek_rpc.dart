@@ -21,6 +21,7 @@ class MacSoulseekRpc {
     required this.addressSelf,
     required this.defaultTier,
     required this.emit,
+    this.requeue,
     this.ownedTracks,
     this.searchTimeout = const Duration(seconds: 40),
     this.maxResponses = 250,
@@ -40,6 +41,10 @@ class MacSoulseekRpc {
 
   /// Sends one streamed `event {sub, data}` to the page.
   final void Function(String sub, Object? data) emit;
+
+  /// Queues again what a job paused by a kick or a take-over did not get
+  /// (D24); returns the new job's id, or null when there is no such job.
+  final String? Function(String jobId)? requeue;
   final Future<Set<(String, String)>> Function()? ownedTracks;
   final Duration searchTimeout;
   final int maxResponses;
@@ -57,6 +62,7 @@ class MacSoulseekRpc {
     'soulseek.wishlist_remove',
     'soulseek.wishlist_hits',
     'soulseek.share_rescan',
+    'soulseek.resume_job',
   };
 
   final ranked = RankedSearches();
@@ -112,8 +118,16 @@ class MacSoulseekRpc {
     soulseek.touch();
     switch (method) {
       case 'soulseek.connect':
-        await _online();
+        await _online(takeOver: p['takeOver'] == true);
         return state();
+      case 'soulseek.resume_job':
+        // Through the check like any login (D24 → D22), then queued again.
+        await _online(takeOver: p['takeOver'] == true);
+        final uid = requeue?.call('${p['jobId'] ?? ''}');
+        if (uid == null) {
+          throw const _Fail('not_found', 'That download is no longer paused');
+        }
+        return {'jobId': uid};
       case 'soulseek.disconnect':
         await _s.goOffline(OfflineReason.user);
         return state();
@@ -158,7 +172,7 @@ class MacSoulseekRpc {
   }
 
   /// The login first, then the shared session's own gates.
-  Future<void> _online() async {
+  Future<void> _online({bool takeOver = false}) async {
     if (_s.isConnected) return;
     final l = login();
     if (l == null) {
@@ -169,7 +183,7 @@ class MacSoulseekRpc {
       );
     }
     await soulseek.useLogin(l);
-    await _s.goOnline();
+    await _s.goOnline(resume: true, takeOver: takeOver);
   }
 
   Future<void> rescanShare() async {
@@ -430,6 +444,15 @@ class MacSoulseekRpc {
   ) async {
     _dropOldPhoneSearches();
     if (method == 'state') return phoneState();
+    if (method == 'release') {
+      // The phone takes over (D22): log out here, pausing what was running.
+      final by = '${p['by'] ?? ''}'.trim();
+      await _s.goOffline(
+        OfflineReason.tookOver,
+        detail: by.isEmpty ? 'Your phone' : by,
+      );
+      return phoneState();
+    }
     final why = blocked();
     if (why != null) throw _Fail('unavailable', why);
     switch (method) {

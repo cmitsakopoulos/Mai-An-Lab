@@ -50,6 +50,7 @@ class SoulseekDownloadRunner {
       );
     if (work.stopped) return;
     await soulseek.useLogin(login);
+    soulseek.jobStarted();
     try {
       for (final (index, item) in job.items.indexed) {
         if (job.progress.items[index].state == DownloadItemState.done) continue;

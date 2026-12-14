@@ -1,4 +1,5 @@
-import 'package:mai_an_core/soulseek.dart' show OfflineReason;
+import 'package:mai_an_core/soulseek.dart'
+    show OfflineReason, SoulseekBlock, SoulseekBlockedException, SoulseekPhase;
 import 'package:mai_an_core/search_result.dart' show SearchResult;
 import 'package:mai_an_core/link_journal.dart';
 import 'package:crypto/crypto.dart' show sha256;
@@ -75,6 +76,7 @@ import 'link_watch.dart';
 import 'live_link.dart';
 import 'locations.dart';
 import 'os/os.dart';
+import 'os/power_watch.dart';
 import 'p2p_host.dart';
 import 'page_player.dart';
 import 'phone_away.dart';
@@ -631,6 +633,8 @@ class CompanionServer {
 
   void pageOpened() {
     _pages++;
+    _windowGone?.cancel();
+    _windowGone = null;
     _unwatch?.cancel();
     _unwatch = null;
     live.watched = true;
@@ -645,6 +649,12 @@ class CompanionServer {
     _unwatch = Timer(unwatchDelay, () {
       _unwatch = null;
       if (_pages == 0) live.watched = false;
+    });
+    if (!_soulseekMade) return;
+    _windowGone?.cancel();
+    _windowGone = Timer(soulseekWindowGrace, () {
+      _windowGone = null;
+      if (_pages == 0) unawaited(_soulseek.windowClosed());
     });
   }
 
@@ -1084,19 +1094,110 @@ class CompanionServer {
 
   /// 5.2 F8: the one Soulseek session this computer runs, the phone's own
   /// code over the signed host engine; online only while a job needs it.
-  late final _soulseek = MacSoulseek(
-    package: _enginePackage,
-    minimumVersion: () => _minimumEngine,
-    rememberVersion: (version) {
-      if (version > _minimumEngine) {
-        settings.set('host_engine_version', version);
-      }
-    },
-    musicRoot: () => receiveDir,
-    storePath: '${home.root.path}/soulseek.json',
-    onAlert: notify,
-  );
+  late final _soulseek =
+      MacSoulseek(
+          package: _enginePackage,
+          minimumVersion: () => _minimumEngine,
+          rememberVersion: (version) {
+            if (version > _minimumEngine) {
+              settings.set('host_engine_version', version);
+            }
+          },
+          musicRoot: () => receiveDir,
+          storePath: '${home.root.path}/soulseek.json',
+          onAlert: notify,
+        )
+        ..session.beforeLogin = _beforeSoulseekLogin
+        ..session.addListener(_watchPower);
   bool _soulseekMade = false;
+
+  /// Sleep, lock and user switch as they happen; null: the app bundle's
+  /// `MaiAnPower` helper, when there is one (tests pass their own).
+  Stream<PowerEvent> Function()? powerEvents;
+  PowerWatch? _power;
+  StreamSubscription<PowerEvent>? _powerSub;
+
+  /// The first time Soulseek goes online, watch for sleep, lock and user
+  /// switch: each logs it out (D21).
+  void _watchPower() {
+    if (_powerSub != null || _soulseek.session.phase == SoulseekPhase.offline)
+      return;
+    Stream<PowerEvent>? events = powerEvents?.call();
+    if (events == null && Platform.isMacOS) {
+      final w = _power = PowerWatch.find();
+      if (w != null) {
+        unawaited(w.start());
+        events = w.events;
+      }
+    }
+    _powerSub = (events ?? const Stream<PowerEvent>.empty()).listen(
+      (e) => unawaited(_soulseek.computerAway(sleeping: e == PowerEvent.sleep)),
+    );
+  }
+
+  /// How long the Companion's window stays closed before Soulseek logs out
+  /// (D21; a reload doesn't count).
+  Duration soulseekWindowGrace = const Duration(seconds: 30);
+  Timer? _windowGone;
+
+  /// How long the other app gets to say whether it is on Soulseek (D22).
+  Duration otherAppAnswer = const Duration(seconds: 2);
+
+  /// D22: one account, one login. Before this Mac logs in it asks each
+  /// live phone whether it is on Soulseek. Yes → refuse, unless the user
+  /// chose to take over: then the phone logs out (pausing its transfers)
+  /// and this Mac waits out the reconnect floor. No, or no answer → log in.
+  Future<void> _beforeSoulseekLogin() {
+    final s = _soulseek.session;
+    return checkPhonesBeforeLogin(
+      takeOver: s.takingOver,
+      waitFloor: s.waitOutFloor,
+    );
+  }
+
+  /// The check itself: throws when a phone is online and [takeOver] is
+  /// false; with it, has that phone log out, then runs [waitFloor].
+  Future<void> checkPhonesBeforeLogin({
+    required bool takeOver,
+    required Future<void> Function() waitFloor,
+  }) async {
+    for (final phone in [...live.peers]) {
+      if (!phone.can.containsKey('soulseek.state')) continue;
+      final RpcResult r;
+      try {
+        r = await live
+            .call(phone.device, 'soulseek.state', const {}, otherAppAnswer)
+            .timeout(otherAppAnswer);
+      } on TimeoutException {
+        continue;
+      }
+      if (!r.ok || (r.data as Map?)?['connected'] != true) continue;
+      if (!takeOver) {
+        throw SoulseekBlockedException(
+          SoulseekBlock.inUseElsewhere,
+          'Soulseek is online on ${phone.device}. Use it there, or take '
+          'over: ${phone.device} logs out and this Mac logs in.',
+        );
+      }
+      if (!phone.can.containsKey('soulseek.release')) {
+        throw SoulseekBlockedException(
+          SoulseekBlock.inUseElsewhere,
+          'Go offline on ${phone.device} first: its Mai An is too old to '
+          'hand Soulseek over.',
+        );
+      }
+      final gone = await live.call(phone.device, 'soulseek.release', {
+        'by': deviceName,
+      });
+      if (!gone.ok) {
+        throw SoulseekBlockedException(
+          SoulseekBlock.loginFailed,
+          '${phone.device} did not log out of Soulseek. Try again.',
+        );
+      }
+      await waitFloor();
+    }
+  }
 
   /// The page's name for this Mac in an RPC call (`device: 'this'`).
   static const hereDevice = 'this';
@@ -1113,6 +1214,7 @@ class CompanionServer {
       defaultTier: () => 'cd',
       emit: (sub, data) =>
           _localRpcEvents.add({'device': hereDevice, 'sub': sub, 'data': data}),
+      requeue: _requeuePaused,
     );
     Timer? pending;
     _soulseek.session.addListener(() {
@@ -1124,6 +1226,29 @@ class CompanionServer {
     return rpc;
   }();
   bool _soulseekRpcMade = false;
+
+  /// The id a resumed job gets: one Resume, however often it is pressed.
+  static String resumedUid(String uid) => '$uid-r';
+
+  /// A job paused by a kick or a take-over, queued again here with the files
+  /// it did not get (D24); null when [uid] is no such job.
+  String? _requeuePaused(String uid) {
+    if (!home.catalogueOpen) return null;
+    final jobs = DownloadJobs(home.catalogue);
+    final job = jobs.get(uid);
+    if (job == null || !job.waitsForResume) return null;
+    final again = jobs.enqueue(
+      uid: resumedUid(uid),
+      targetDevice: home.sync.deviceUid,
+      source: 'soulseek',
+      tier: job.tier,
+      items: job.notDone(),
+    );
+    _tickDownloads();
+    peers.changed();
+    _changed();
+    return again.uid;
+  }
 
   /// A Soulseek job this Mac asked of itself, run by the job runner.
   String _addressSelf(List<SearchResult> items, String tier) {
@@ -1775,6 +1900,9 @@ class CompanionServer {
     artistPics.flush();
     _tick?.cancel();
     await _downloadRunner?.close();
+    _windowGone?.cancel();
+    await _powerSub?.cancel();
+    await _power?.close();
     if (_soulseekMade) await _soulseek.close();
     linkWatch.stop();
     _unwatch?.cancel();
@@ -4460,11 +4588,13 @@ class CompanionServer {
       },
       'download_jobs': [
         if (home.catalogueOpen)
-          for (final job in DownloadJobs(home.catalogue).list())
-            downloadJobPage(
-              job,
-              names[job.targetDevice] ?? 'a household device',
-            ),
+          for (final jobs in [DownloadJobs(home.catalogue).list()])
+            for (final job in jobs)
+              downloadJobPage(
+                job,
+                names[job.targetDevice] ?? 'a household device',
+                resumed: jobs.any((j) => j.uid == resumedUid(job.uid)),
+              ),
       ],
       // Songs being fetched from the other computers (5.0 D.2).
       'fetch': fetches.toPage(),

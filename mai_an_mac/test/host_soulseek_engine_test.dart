@@ -7,6 +7,7 @@ import 'package:mai_an_core/src/host_vpn.dart'
     show HostVpnGuard, testHostVpnGuard;
 import 'package:test/test.dart';
 
+import '../src/addressed_download_runner.dart' show DownloadFailure;
 import '../src/host_engine_package.dart';
 import '../src/host_soulseek_engine.dart';
 import '../src/mac_soulseek.dart';
@@ -279,6 +280,192 @@ void main() {
     expect(File(landed).existsSync(), isFalse);
     expect(music.listSync(), isEmpty);
     await mac.close();
+  });
+
+  group('online only while working, check, kick (5.2 F10)', () {
+    late List<String> alerts;
+    MacSoulseek mac({
+      Duration idle = const Duration(minutes: 5),
+      bool moves = false,
+    }) {
+      alerts = [];
+      final m = MacSoulseek(
+        package: HostEnginePackage(Directory('${tmp.path}/none')),
+        minimumVersion: () => 1,
+        rememberVersion: (_) {},
+        musicRoot: () => tmp.path,
+        storePath: '${tmp.path}/store.json',
+        serverHost: null,
+        reconnectFloor: Duration.zero,
+        idle: idle,
+        // The routine "online" notice isn't an alert about an ending.
+        onAlert: (title, _) {
+          if (title != 'Soulseek is online') alerts.add(title);
+        },
+        identity: () async =>
+            const EngineIdentity(installed: true, trusted: true),
+        newGuard: guard,
+        launch: (_) async {
+          final link = FakeLink(
+            onDownload: (link, args) {
+              if (!moves) return;
+              link.push({
+                'cb': 'onTransfer',
+                'id': args['id'],
+                'json': {'state': 'transferring', 'bytes': 1},
+              });
+            },
+          );
+          links.add(link);
+          return link;
+        },
+      );
+      addTearDown(m.close);
+      return m;
+    }
+
+    Future<void> login(MacSoulseek m) =>
+        m.useLogin({'username': 'me', 'password': 'pw', 'listen_port': 50000});
+
+    Future<Object?> fetchError(MacSoulseek m, String name) async {
+      try {
+        await m.fetch(
+          'peer',
+          SoulseekFile(filename: '@@music\\A\\B\\$name', size: 5),
+          progress: (_) {},
+          stopped: Completer<void>().future,
+        );
+        return null;
+      } catch (e) {
+        return e;
+      }
+    }
+
+    test('a kick fails the job as a kick, and its next file logs in no '
+        'more (D24)', () async {
+      final m = mac(moves: true);
+      await login(m);
+      m.jobStarted();
+      final first = fetchError(m, '01 - C.flac');
+      await pumpUntil(() => m.session.activeCount == 1);
+      expect(links, hasLength(1));
+      links.single.push({
+        'cb': 'onEnded',
+        'reason': 'kicked',
+        'message': 'Logged in from another place.',
+      });
+      final e = await first;
+      expect(e, isA<DownloadFailure>().having((f) => f.code, 'code', 'kicked'));
+      expect((e as DownloadFailure).message, contains('somewhere else'));
+      expect(m.session.lastOffline, OfflineReason.kicked);
+      expect(alerts, contains('Soulseek signed in somewhere else'));
+
+      // The job goes on to its next file: refused, no second login.
+      final next = await fetchError(m, '02 - D.flac');
+      expect(
+        next,
+        isA<DownloadFailure>().having((f) => f.code, 'code', 'kicked'),
+      );
+      expect(links, hasLength(1), reason: 'nothing logs in after a kick');
+      await m.jobDone();
+      expect(m.session.phase, SoulseekPhase.offline);
+      expect(links, hasLength(1));
+
+      // Resume is the user's: through the page's Go online it logs in.
+      final rpc = MacSoulseekRpc(
+        soulseek: m,
+        blocked: () => null,
+        login: () => {'username': 'me', 'password': 'pw', 'listen_port': 50000},
+        addressSelf: (_, _) => 'job',
+        defaultTier: () => 'cd',
+        emit: (_, _) {},
+        requeue: (id) => id == 'old' ? 'old-r' : null,
+      );
+      final r = await rpc.call('soulseek.resume_job', {'jobId': 'old'});
+      expect(r.ok, isTrue, reason: '${r.error}');
+      expect((r.data as Map)['jobId'], 'old-r');
+      expect(m.session.isConnected, isTrue);
+      expect(m.session.kicked, isFalse);
+      expect(links, hasLength(2));
+    });
+
+    test('idle: logged out with its own quiet reason', () async {
+      final m = mac(idle: const Duration(milliseconds: 30));
+      await login(m);
+      await m.session.goOnline(resume: true);
+      m.touch();
+      await pumpUntil(() => m.session.phase == SoulseekPhase.offline);
+      expect(m.session.lastOffline, OfflineReason.idle);
+      expect(alerts, isEmpty);
+      expect(links.single.closed, isTrue);
+    });
+
+    test('window closed: out when no job runs, kept while one does', () async {
+      final m = mac();
+      await login(m);
+      await m.session.goOnline(resume: true);
+      m.jobStarted();
+      await m.windowClosed();
+      expect(m.session.isConnected, isTrue, reason: 'a job is running');
+      m.session.setStayOnline(false);
+      // The job ends; with the window gone, the session goes too.
+      await m.jobDone();
+      expect(m.session.phase, SoulseekPhase.offline);
+
+      await m.session.goOnline(resume: true);
+      await m.windowClosed();
+      expect(m.session.phase, SoulseekPhase.offline);
+      expect(m.session.lastOffline, OfflineReason.windowClosed);
+      expect(alerts, isEmpty);
+    });
+
+    test(
+      'sleep, lock and user switch log out and pause the job loudly',
+      () async {
+        final m = mac(moves: true);
+        await login(m);
+        final got = fetchError(m, '01 - C.flac');
+        await pumpUntil(() => m.session.activeCount == 1);
+        await m.computerAway(sleeping: false);
+        expect(
+          await got,
+          isA<DownloadFailure>().having((f) => f.code, 'code', 'computerAway'),
+        );
+        expect(m.session.lastOffline, OfflineReason.computerAway);
+        expect(alerts, isNotEmpty);
+
+        // Stay online keeps it through a lock, never through sleep.
+        await m.session.goOnline(resume: true);
+        m.session.setStayOnline(true);
+        await m.computerAway(sleeping: false);
+        expect(m.session.isConnected, isTrue);
+        await m.computerAway(sleeping: true);
+        expect(m.session.phase, SoulseekPhase.offline);
+      },
+    );
+
+    test(
+      'the computer took over from the phone: release logs out quietly',
+      () async {
+        final m = mac();
+        await login(m);
+        await m.session.goOnline(resume: true);
+        final rpc = MacSoulseekRpc(
+          soulseek: m,
+          blocked: () => null,
+          login: () => null,
+          addressSelf: (_, _) => 'job',
+          defaultTier: () => 'cd',
+          emit: (_, _) {},
+        );
+        final r = await rpc.callForPhone('release', {'by': 'Pixel'});
+        expect(r.ok, isTrue);
+        expect((r.data as Map)['connected'], isFalse);
+        expect(m.session.lastOffline, OfflineReason.tookOver);
+        expect(m.session.note, contains('Pixel took over Soulseek'));
+        expect(alerts, isEmpty);
+      },
+    );
   });
 
   test('the Search page searches and queues downloads on this Mac '

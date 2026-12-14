@@ -639,6 +639,17 @@ Future<void> main() async {
   );
   sync.householdDownloads = householdDownloads;
   downloads.household = householdDownloads;
+  // D22: ask the computer whether it is on Soulseek before logging in here.
+  if (downloads.soulseek case final slsk?) {
+    final pauseJobs = slsk.beforeLogin;
+    slsk.beforeLogin = () async {
+      await searchController.throughMac?.call()?.checkBeforeLogin(
+        slsk,
+        by: sync.client?.deviceName ?? 'Your phone',
+      );
+      await pauseJobs?.call();
+    };
+  }
   RemoteSearchService(
     destinations: householdDownloads.destinations,
     searcher: searcher,

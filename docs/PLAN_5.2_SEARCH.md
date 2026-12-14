@@ -524,3 +524,10 @@ says what's missing and what to do; Q-items need the user.
 F1 (with gaps 3, 4), F2 (with 8), F8, F9, F10, F3, F4, gaps 1–2 and 11, F6;
 then F5, F7 (with 5, 6, 7) with the user.
 
+**Done (2026-12-14):** F1, F2, F8, F9, F10. Choices made in F10: Stay online
+keeps Soulseek through a screen lock or user switch, never through sleep; a
+kicked, taken-over or asleep job ends as a failed job with Resume, which queues
+its unfinished files as a new job `<uid>-r` after the D22 check; "Use it there"
+only closes the dialog, since searches already go through the online app (F9).
+Next: F3.
+

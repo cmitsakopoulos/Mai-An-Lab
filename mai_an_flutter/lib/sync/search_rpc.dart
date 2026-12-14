@@ -177,6 +177,7 @@ class RemoteSearchService {
     'soulseek.state',
     'soulseek.connect',
     'soulseek.disconnect',
+    'soulseek.release',
     'soulseek.search',
     'soulseek.download',
     'soulseek.try_else',
@@ -382,7 +383,7 @@ class RemoteSearchService {
         version: 1,
         mutates: true,
         summarize: (_) => 'go_online',
-        handler: (_, _) => soulseekConnect(),
+        handler: (p, _) => soulseekConnect(takeOver: p['takeOver'] == true),
       ),
       RpcMethod(
         name: 'soulseek.disconnect',
@@ -390,6 +391,13 @@ class RemoteSearchService {
         mutates: true,
         summarize: (_) => 'go_offline',
         handler: (_, _) => soulseekDisconnect(),
+      ),
+      RpcMethod(
+        name: 'soulseek.release',
+        version: 1,
+        mutates: true,
+        summarize: (_) => 'take_over',
+        handler: (p, _) => soulseekRelease('${p['by'] ?? ''}'),
       ),
       RpcMethod(
         name: 'soulseek.search',
@@ -1200,10 +1208,10 @@ class RemoteSearchService {
     };
   }
 
-  Future<Map<String, Object?>> soulseekConnect() async {
+  Future<Map<String, Object?>> soulseekConnect({bool takeOver = false}) async {
     final s = _requireSoulseek();
     try {
-      await s.goOnline();
+      await s.goOnline(resume: true, takeOver: takeOver);
       return soulseekState();
     } on SoulseekBlockedException catch (e) {
       throw RpcException(
@@ -1212,6 +1220,17 @@ class RemoteSearchService {
         details: {'block': e.block.name},
       );
     }
+  }
+
+  /// The computer takes over Soulseek (D22): log out here, pausing what
+  /// was running; the user resumes it.
+  Future<Map<String, Object?>> soulseekRelease(String by) async {
+    final s = _requireSoulseek();
+    await s.goOffline(
+      OfflineReason.tookOver,
+      detail: by.trim().isEmpty ? 'Your computer' : by.trim(),
+    );
+    return soulseekState();
   }
 
   Future<Map<String, Object?>> soulseekDisconnect() async {

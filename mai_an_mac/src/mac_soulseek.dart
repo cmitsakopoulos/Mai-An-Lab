@@ -197,12 +197,15 @@ class MacSoulseek {
     required Future<void> stopped,
   }) async {
     try {
-      await session.download(username, file);
+      // A job never logs in after a kick: only a Resume does (D24).
+      await session.download(username, file, resume: false);
     } on SoulseekBlockedException catch (e) {
-      throw DownloadFailure(
-        e.block == SoulseekBlock.noVpn ? 'vpnRequired' : 'soulseek',
-        e.message,
-      );
+      throw DownloadFailure(switch (e.block) {
+        SoulseekBlock.noVpn => 'vpnRequired',
+        SoulseekBlock.kicked => 'kicked',
+        SoulseekBlock.inUseElsewhere => 'inUseElsewhere',
+        _ => 'soulseek',
+      }, e.message);
     }
     final id = '$username|${file.filename}';
     final t = session.transfers.firstWhere((t) => t.id == id);
@@ -226,10 +229,12 @@ class MacSoulseek {
           );
         case TransferState.paused:
           done.completeError(
-            DownloadFailure(
-              'sessionEnded',
-              session.note ?? 'Soulseek went offline.',
-            ),
+            DownloadFailure(switch (session.lastOffline) {
+              OfflineReason.kicked => 'kicked',
+              OfflineReason.tookOver => 'tookOver',
+              OfflineReason.computerAway => 'computerAway',
+              _ => 'sessionEnded',
+            }, session.note ?? 'Soulseek went offline.'),
           );
         default:
       }
@@ -261,18 +266,47 @@ class MacSoulseek {
 
   Future<void> _idleOut() async {
     if (session.phase == SoulseekPhase.offline) return _sweep();
-    if (session.stayOnline || session.activeCount + session.waitingCount > 0)
-      return;
-    await session.goOffline(OfflineReason.user);
+    if (session.stayOnline || _busy) return;
+    await session.goOffline(OfflineReason.idle);
     await _sweep();
   }
 
   /// What this Mac shares, as the engine would be told.
   Future<List<ShareEntry>> shareFiles() => hostShares(Directory(shareFolder));
 
+  /// A job is running or a transfer is under way.
+  bool get _busy => _jobs > 0 || session.activeCount + session.waitingCount > 0;
+  int _jobs = 0;
+
+  /// A job started: the session stays up between its files.
+  void jobStarted() => _jobs++;
+
+  /// The Companion's window closed (D21): log out unless a job is running
+  /// or Stay online is on.
+  Future<void> windowClosed() async {
+    if (session.phase == SoulseekPhase.offline) return;
+    if (session.stayOnline || _busy) return;
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    await session.goOffline(OfflineReason.windowClosed);
+    await _sweep();
+  }
+
+  /// The Mac slept, locked or switched user (D21): log out, pausing any
+  /// job loudly (it resumes from its row). Stay online keeps it through a
+  /// lock or a switch, never through sleep: the network goes anyway.
+  Future<void> computerAway({required bool sleeping}) async {
+    if (session.phase == SoulseekPhase.offline) return;
+    if (session.stayOnline && !sleeping) return;
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    await session.goOffline(OfflineReason.computerAway);
+  }
+
   /// A job ended: forget its finished rows, and log out unless something
   /// else still needs the session (D21: online only while working).
   Future<void> jobDone() async {
+    if (_jobs > 0) _jobs--;
     session.clearFinished();
     // The page is still searching: its idle clock logs out.
     if (_idleTimer != null) return;

@@ -10,6 +10,68 @@ import '../src/addressed_download_runner.dart';
 import '../src/download_jobs_page.dart';
 
 void main() {
+  test('a kicked Soulseek job is paused loudly, never resumed by itself, '
+      'and offers Resume once (5.2 F10, D24)', () async {
+    final host = Catalogue(sqlite3.openInMemory());
+    addTearDown(host.db.close);
+    SyncEngine.attach(host, deviceUid: 'mac');
+    final jobs = DownloadJobs(host);
+    SearchResult song(String n) => SearchResult(
+      source: 'soulseek',
+      kind: SearchKind.track,
+      id: 'p|$n',
+      filename: n,
+      peer: const PeerOffer(username: 'p'),
+      size: 10,
+    );
+    jobs.enqueue(
+      source: 'soulseek',
+      tier: 'mp3',
+      targetDevice: 'mac',
+      items: [song('one'), song('two')],
+    );
+    var starts = 0;
+    final ended = Completer<DownloadJob>();
+    final runner = AddressedDownloadRunner(
+      jobs: jobs,
+      device: 'mac',
+      onChange: (job) {
+        if (job != null && !ended.isCompleted) ended.complete(job);
+      },
+      workers: {
+        'soulseek': (active) async {
+          starts++;
+          active.transferring(0, total: 10, received: 10);
+          active.complete(0, 'MP3', 'Mac');
+          active.transferring(1, received: 3, total: 10);
+          throw const DownloadFailure(
+            'kicked',
+            'Soulseek signed this account in somewhere else.',
+          );
+        },
+      },
+    );
+    addTearDown(runner.close);
+    runner.tick();
+    final job = await ended.future.timeout(const Duration(seconds: 2));
+    expect(job.phase, DownloadJobPhase.failed);
+    expect(job.waitsForResume, isTrue);
+    expect(job.notDone().map((i) => i.filename), ['two']);
+    for (var i = 0; i < 3; i++) {
+      runner.tick();
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(starts, 1, reason: 'a kicked job never runs again by itself');
+
+    final say = downloadJobPage(job, 'Mac')['say'] as Map;
+    expect(say['line'], 'Soulseek signed in elsewhere: this job is paused');
+    expect(say['tone'], 'problem');
+    expect(say['action'], 'resume');
+    final after = downloadJobPage(job, 'Mac', resumed: true)['say'] as Map;
+    expect(after.containsKey('action'), isFalse);
+    expect(after['line'], 'Resumed');
+  });
+
   test(
     'phone pauses the engine, waits for logout and explicitly resumes the remaining files',
     () async {

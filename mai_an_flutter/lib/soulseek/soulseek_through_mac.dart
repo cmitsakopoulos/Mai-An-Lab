@@ -38,6 +38,30 @@ class SoulseekThroughMac {
     }
   }
 
+  /// D22 before this phone logs in: the computer online on Soulseek means
+  /// refuse, unless the user chose to take over: then the computer logs out
+  /// (pausing its jobs) and this phone waits out the reconnect floor. No
+  /// answer is a no: log in.
+  Future<void> checkBeforeLogin(SoulseekSession s, {required String by}) async {
+    if (!await online()) return;
+    if (!s.takingOver) {
+      throw SoulseekBlockedException(
+        SoulseekBlock.inUseElsewhere,
+        'Soulseek is online on $name. Use it there, or take over: $name '
+        'logs out and this phone logs in.',
+      );
+    }
+    try {
+      await call('release', {'by': by});
+    } catch (_) {
+      throw SoulseekBlockedException(
+        SoulseekBlock.loginFailed,
+        '$name did not log out of Soulseek. Try again.',
+      );
+    }
+    await s.waitOutFloor();
+  }
+
   /// Starts a search on the computer; its peer answers arrive on the
   /// stream until it is done. Cancelling the subscription stops it there.
   Future<(String, Stream<SoulseekResponse>)> search(String query) async {

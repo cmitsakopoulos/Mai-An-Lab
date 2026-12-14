@@ -14,7 +14,7 @@ import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {artistArt} from '/js/covers.js';
 import {recentSearches, rememberSearch, completionFor, matchingRecent, ghostText, recentRow} from '/js/suggest.js';
 import {confirmAction, confirmPrompt, openSheet} from '/js/components.js';
-import {addressedActive, addressedJobRow, addressedJobs} from '/js/download_jobs.js';
+import {addressedActive, addressedJobRow, addressedJobs, withTakeOver} from '/js/download_jobs.js';
 
 // ── Where Soulseek runs (5.2 F9, D20/D23) ──
 // This Mac searches and downloads with its own Soulseek; the page goes
@@ -1062,8 +1062,11 @@ async function soulseekToggle(goOnline) {
     const ok = await confirmSlskOnline();
     if (!ok) return;
     try {
-      setSoulseekDownloads(await slskCall('soulseek.connect', {}, {timeoutMs: 25000}));
-      notify('Soulseek is online ' + slskWhere());
+      const where = slskWhere();
+      const st = await withTakeOver(extra => slskCall('soulseek.connect', extra, {timeoutMs: extra.takeOver ? 70000 : 25000}));
+      if (!st) { drawSearch(app.S); return; }
+      setSoulseekDownloads(st);
+      notify('Soulseek is online ' + where);
     } catch (e) {
       notify(e.message || 'Soulseek refused connection', {kind: 'problem'});
     }

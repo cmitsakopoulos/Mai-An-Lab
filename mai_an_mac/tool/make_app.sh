@@ -157,6 +157,17 @@ elif ((release)); then
 else
   echo "Note: MaiAnNotify did not build: notifications fall back to AppleScript" >&2
 fi
+# MaiAnPower (tool/power): sleep, screen lock and user switch, so Soulseek
+# logs out then (5.2 D21). Without it only idle and the window close it.
+if clang -fobjc-arc -O2 -mmacosx-version-min=11.0 -framework AppKit \
+    tool/power/MaiAnPower.m -o "$APP/Contents/MacOS/MaiAnPower" 2>/dev/null; then
+  codesign --force --sign - "$APP/Contents/MacOS/MaiAnPower" >/dev/null 2>&1 || true
+elif ((release)); then
+  echo "MaiAnPower did not build (xcode-select --install): a release needs it" >&2
+  exit 1
+else
+  echo "Note: MaiAnPower did not build: Soulseek won't log out on sleep or lock" >&2
+fi
 cp ../LICENSE "$APP/Contents/Resources/LICENSE.txt"
 
 cat > "$APP/Contents/Info.plist" <<PLIST

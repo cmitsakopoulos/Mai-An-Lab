@@ -2,7 +2,11 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/soulseek.dart';
+import 'package:mai_an_core/sources/source_config.dart' show SoulseekConfig;
 import 'package:mai_an_lab/soulseek/soulseek_through_mac.dart';
+
+import 'support/fake_soulseek_platform.dart';
+import 'support/simulated_soulseek_engine.dart';
 
 Map<String, Object?> answer(String user) => {
   'username': user,
@@ -15,6 +19,81 @@ Map<String, Object?> answer(String user) => {
 };
 
 void main() {
+  group('the check before this phone logs in (5.2 F10, D22)', () {
+    late SimulatedSoulseekEngine engine;
+    late SoulseekSession session;
+    late bool macOnline;
+    late List<(String, Map<String, Object?>)> calls;
+    late SoulseekThroughMac mac;
+
+    setUp(() {
+      engine = SimulatedSoulseekEngine(speed: 0.01);
+      macOnline = true;
+      calls = [];
+      session = SoulseekSession(
+        platform: FakePlatform(),
+        config: () => const SoulseekConfig(
+          enabled: true,
+          username: 'me',
+          password: 'pw',
+          listenPort: 50300,
+        ),
+        engineFor: (_) => engine,
+        reconnectFloor: const Duration(milliseconds: 10),
+      );
+      mac = SoulseekThroughMac(
+        name: 'Studio',
+        askFor: const Duration(milliseconds: 50),
+        call: (method, params) async {
+          calls.add((method, params));
+          if (method == 'release') macOnline = false;
+          if (method == 'state') return {'connected': macOnline};
+          return {};
+        },
+      );
+      session.beforeLogin = () => mac.checkBeforeLogin(session, by: 'Pixel');
+    });
+    tearDown(() => session.dispose());
+
+    test('the computer online: refused, nothing logs in', () async {
+      await expectLater(
+        session.goOnline(resume: true),
+        throwsA(
+          isA<SoulseekBlockedException>()
+              .having((e) => e.block, 'block', SoulseekBlock.inUseElsewhere)
+              .having((e) => e.message, 'message', contains('Studio')),
+        ),
+      );
+      expect(engine.boundNetworkId, isNull);
+      expect(calls.map((c) => c.$1), ['state']);
+    });
+
+    test('take over: the computer logs out, then this phone logs in',
+        () async {
+      await session.goOnline(resume: true, takeOver: true);
+      expect(session.isConnected, isTrue);
+      expect(calls.map((c) => c.$1), ['state', 'release']);
+      expect(calls.last.$2['by'], 'Pixel');
+    });
+
+    test('the computer offline or silent: log in', () async {
+      macOnline = false;
+      await session.goOnline(resume: true);
+      expect(session.isConnected, isTrue);
+      await session.goOffline(OfflineReason.user);
+
+      final silent = SoulseekThroughMac(
+        name: 'Studio',
+        askFor: const Duration(milliseconds: 30),
+        call: (_, _) => Completer<Map<String, Object?>>().future,
+      );
+      session.beforeLogin = () => silent.checkBeforeLogin(session, by: 'P');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await session.goOnline(resume: true);
+      expect(session.isConnected, isTrue);
+    });
+  });
+
   test('a search through the computer pages its answers until done '
       '(5.2 F9, D23)', () async {
     final calls = <(String, Map<String, Object?>)>[];

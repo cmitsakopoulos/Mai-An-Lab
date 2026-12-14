@@ -283,6 +283,10 @@ await using (var e = await EngineProcess.Start(enginePath, work.FullName, "job",
     var kicked = await e.WaitCallback(n => (string?)n["cb"] == "onEnded" && (string?)n["reason"] == "kicked", TimeSpan.FromSeconds(10));
     Check(kicked != null, $"a login elsewhere ends the session: kicked ({kicked?["message"]})");
     other.Dispose();
+    // Kicked means offline until asked (5.2 F10, D24): the engine never logs back in by itself.
+    await WaitUntil(() => !server.IsOnline("hostjob"), TimeSpan.FromSeconds(5));
+    await Task.Delay(TimeSpan.FromSeconds(3));
+    Check(!server.IsOnline("hostjob"), "after a kick the engine does not log back in by itself");
 
     // Disconnect sends the finals.
     c = await e.Call("connect", new { username = "hostjob", password = "fixture", listenPort = FreePort(), networkId = "loopback-test" });

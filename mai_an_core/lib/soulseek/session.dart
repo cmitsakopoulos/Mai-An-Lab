@@ -29,6 +29,13 @@ enum SoulseekBlock {
   cooldown,
   loginFailed,
   vpnChangedWhileConnecting,
+
+  /// Signed out because the account logged in elsewhere (D24): nothing
+  /// logs in again until someone asks to.
+  kicked,
+
+  /// The other app is online on this account (D22): use it, or take over.
+  inUseElsewhere,
 }
 
 /// Why a session ended.
@@ -41,6 +48,21 @@ enum OfflineReason {
   notifications,
   engine,
   error,
+
+  /// The account logged in elsewhere (D24).
+  kicked,
+
+  /// Nothing searched or downloaded for a while (D21).
+  idle,
+
+  /// The computer slept, locked or switched user (D21).
+  computerAway,
+
+  /// The Companion's window closed with nothing downloading (D21).
+  windowClosed,
+
+  /// The other app took over the login (D22).
+  tookOver,
 }
 
 class SoulseekBlockedException implements Exception {
@@ -219,7 +241,34 @@ class SoulseekSession extends Notifier {
     }
   }
 
-  Future<void> goOnline() async {
+  /// Signed out by a login elsewhere (D24) and not back online since.
+  bool get kicked => _kicked;
+  bool _kicked = false;
+
+  /// Why the session last went offline, or null before the first time.
+  OfflineReason? get lastOffline => _lastOffline;
+  OfflineReason? _lastOffline;
+
+  /// The login under way was asked to take over from the other app (D22):
+  /// [beforeLogin] asks that app to log out instead of refusing.
+  bool get takingOver => _takingOver;
+  bool _takingOver = false;
+
+  /// Waits out the reconnect floor after the other app logged this account
+  /// out for a take-over (D22): the server sees one account, two clients.
+  Future<void> waitOutFloor() => Future<void>.delayed(reconnectFloor);
+
+  /// After a kick only a deliberate act ([resume]: the user's Go online, a
+  /// search they typed, a Resume) logs in again; a job never does (D24).
+  /// [takeOver] is the user's answer to "Soulseek is online on your other
+  /// device" (D22).
+  Future<void> goOnline({bool resume = false, bool takeOver = false}) async {
+    if (_kicked && !resume) {
+      throw SoulseekBlockedException(
+        SoulseekBlock.kicked,
+        _note ?? _kickedText,
+      );
+    }
     if (_handingOver) {
       throw SoulseekBlockedException(
         SoulseekBlock.loginFailed,
@@ -246,9 +295,11 @@ class SoulseekSession extends Notifier {
           );
     }
     final done = _connecting = Completer<bool>();
+    _takingOver = takeOver;
     try {
       await beforeLogin?.call();
       await _connect();
+      _kicked = false;
       _lastFailure = null;
       done.complete(true);
     } on SoulseekBlockedException catch (e) {
@@ -265,6 +316,7 @@ class SoulseekSession extends Notifier {
       if (_phase != SoulseekPhase.offline) await _teardown();
       throw failure;
     } finally {
+      _takingOver = false;
       if (identical(_connecting, done)) _connecting = null;
     }
   }
@@ -469,17 +521,21 @@ class SoulseekSession extends Notifier {
     if (_phase == SoulseekPhase.offline) return;
     final wasConnected = isConnected;
     final paused = await _teardown();
+    if (reason == OfflineReason.kicked) _kicked = true;
+    _lastOffline = reason;
     _note = _offlineText(reason, paused, detail);
-    // The user's own Go offline needs no reminder.
-    _endedUnseen = wasConnected && reason != OfflineReason.user;
+    // The user's own Go offline, and the quiet wind-downs, need no reminder.
+    _endedUnseen = wasConnected && !_quietReasons.contains(reason);
     notifyListeners();
-    if (wasConnected || reason == OfflineReason.vpnLost) {
+    if ((wasConnected && !_quietReasons.contains(reason)) ||
+        reason == OfflineReason.vpnLost) {
       unawaited(
         platform.alert(
           title: switch (reason) {
             OfflineReason.vpnLost => 'VPN lost: Soulseek is offline',
             OfflineReason.engine => 'Soulseek engine stopped',
             OfflineReason.vpnChanged => 'VPN changed: Soulseek is offline',
+            OfflineReason.kicked => 'Soulseek signed in somewhere else',
             _ => 'Soulseek is offline',
           },
           content: _note!,
@@ -546,6 +602,19 @@ class SoulseekSession extends Notifier {
     return paused;
   }
 
+  /// Routine ends: the user's own, or the wind-downs D21 asks for.
+  static const _quietReasons = {
+    OfflineReason.user,
+    OfflineReason.idle,
+    OfflineReason.windowClosed,
+    OfflineReason.tookOver,
+  };
+
+  static const _kickedText =
+      'Soulseek signed this account in somewhere else, so Mai-An went '
+      'offline here. It does not reconnect by itself: go online again when '
+      'you are ready.';
+
   String _offlineText(OfflineReason reason, int paused, [String? detail]) {
     final lead = switch (reason) {
       OfflineReason.user => 'You went offline.',
@@ -563,6 +632,21 @@ class SoulseekSession extends Notifier {
         'The Soulseek engine stopped${detail == null ? '' : ' ($detail)'}, '
             'so Mai-An is offline.',
       OfflineReason.error => 'The connection ended.',
+      OfflineReason.kicked =>
+        detail == null || detail.trim().isEmpty
+            ? _kickedText
+            : '$_kickedText The server said: ${detail.trim()}',
+      OfflineReason.idle =>
+        'Nothing was searched or downloaded for a few minutes, so Mai-An '
+            'went offline.',
+      OfflineReason.computerAway =>
+        'This computer slept, locked or switched user, so Mai-An went '
+            'offline.',
+      OfflineReason.windowClosed =>
+        'The window closed with nothing downloading, so Mai-An went offline.',
+      OfflineReason.tookOver =>
+        '${detail ?? 'Your other device'} took over Soulseek, so Mai-An went '
+            'offline here.',
     };
     if (paused == 0) return lead;
     return '$lead $paused download${paused == 1 ? ' is' : 's are'} paused '
@@ -592,7 +676,8 @@ class SoulseekSession extends Notifier {
       goOffline(switch (end.reason) {
         EngineEndReason.network => OfflineReason.vpnLost,
         EngineEndReason.drained => OfflineReason.drained,
-        EngineEndReason.died || EngineEndReason.kicked => OfflineReason.engine,
+        EngineEndReason.died => OfflineReason.engine,
+        EngineEndReason.kicked => OfflineReason.kicked,
       }, detail: end.message),
     );
   }
@@ -709,7 +794,7 @@ class SoulseekSession extends Notifier {
   /// Goes online if needed (a Soulseek search is consent), then streams
   /// peer responses until the search window closes.
   Future<Stream<SoulseekResponse>> search(String query) async {
-    await goOnline();
+    await goOnline(resume: true);
     final engine = _engine;
     if (engine == null || !isConnected) {
       throw SoulseekBlockedException(
@@ -754,6 +839,9 @@ class SoulseekSession extends Notifier {
     String? groupId,
     List<SoulseekPeerFile>? alternatives,
     Set<String>? triedPeers,
+
+    /// False for a job running by itself: it never logs in after a kick.
+    bool resume = true,
   }) async {
     final id = '$username|${file.filename}';
     final existing = _transfers[id];
@@ -773,7 +861,7 @@ class SoulseekSession extends Notifier {
       }
       _unfiled[existing] = null;
     }
-    await goOnline();
+    await goOnline(resume: resume);
     final t = existing ?? SoulseekTransfer(username: username, file: file);
     t.requestedTier = requestedTier ?? t.requestedTier;
     if (alternatives != null) {
