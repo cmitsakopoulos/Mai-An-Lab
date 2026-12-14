@@ -161,6 +161,7 @@ class SearchTabController extends ChangeNotifier {
   }
 
   void _onIPhoneModeChanged() {
+    if (!soulseek!.appVisible && soulseek!.retainsMacConnection) return;
     final mode = soulseek!.iphoneMode;
     final route = soulseek!.connectedRoute;
     if (_lastIPhoneMode == mode && _lastRoute == route) return;

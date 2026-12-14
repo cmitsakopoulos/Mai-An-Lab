@@ -43,10 +43,20 @@ void main() {
         ..usePrivateKey(key);
       final server = await HttpServer.bindSecure(
         InternetAddress.loopbackIPv4,
-        47380,
+        0,
         context,
       );
       addTearDown(() => server.close(force: true));
+      final testZone = Zone.current;
+      Future<T> withFixture<T>(Future<T> Function() action) =>
+          IOOverrides.runZoned(
+            action,
+            socketStartConnect: (host, port, {sourceAddress, sourcePort = 0}) {
+              expect(host, '127.0.0.1');
+              expect(port, 47380);
+              return testZone.run(() => Socket.startConnect(host, server.port));
+            },
+          );
       final operations = <String>[];
       var attempts = 0;
       final cancelled = Completer<void>();
@@ -125,7 +135,7 @@ void main() {
       );
       addTearDown(wrong.dispose);
       await expectLater(
-        wrong.open(live: true),
+        withFixture(() => wrong.open(live: true)),
         throwsA(isA<HandshakeException>()),
       );
       final pair = CompanionLabPairing(
@@ -140,11 +150,13 @@ void main() {
         live: true,
       );
       addTearDown(engine.disconnect);
-      await engine.connect(
-        username: '',
-        password: '',
-        listenPort: 0,
-        networkId: 'companion',
+      await withFixture(
+        () => engine.connect(
+          username: '',
+          password: '',
+          listenPort: 0,
+          networkId: 'companion',
+        ),
       );
       // Build 27's public helper uses API 2 without a community capability.
       expect(engine.communityScope, isNull);

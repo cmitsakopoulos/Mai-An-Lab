@@ -177,14 +177,110 @@ final class DirectDownloads {
   }
 }
 
+@MainActor
+protocol CompanionDownloadApplication: AnyObject {
+  var isIdleTimerDisabled: Bool { get set }
+  func beginBackgroundTask(withName taskName: String?,
+                           expirationHandler handler: (@MainActor @Sendable () -> Void)?) -> UIBackgroundTaskIdentifier
+  func endBackgroundTask(_ identifier: UIBackgroundTaskIdentifier)
+}
+
+extension UIApplication: CompanionDownloadApplication {}
+
+@MainActor
+final class CompanionDownloadExecution {
+  private let application: CompanionDownloadApplication
+  private var transferActive = false
+  private var sceneState = UIScene.ActivationState.unattached
+  private var ownsIdleTimer = false
+  private var grace = UIBackgroundTaskIdentifier.invalid
+  private var graceAttempt: UUID?
+
+  init(application: CompanionDownloadApplication) {
+    self.application = application
+  }
+
+  func handle(_ call: FlutterMethodCall, result: FlutterResult) {
+    guard call.method == "setActive" else { result(FlutterMethodNotImplemented); return }
+    guard let active = call.arguments as? NSNumber, CFGetTypeID(active) == CFBooleanGetTypeID() else {
+      result(FlutterError(code: "invalid_argument", message: "setActive requires a boolean", details: nil))
+      return
+    }
+    transferActive = active.boolValue
+    update()
+    result(nil)
+  }
+
+  func sceneChanged(to state: UIScene.ActivationState) {
+    sceneState = state
+    if state == .unattached { transferActive = false }
+    if state == .foregroundActive || state == .unattached { graceAttempt = nil }
+    update()
+  }
+
+  private func update() {
+    if transferActive && sceneState == .foregroundActive {
+      if !application.isIdleTimerDisabled {
+        application.isIdleTimerDisabled = true
+        ownsIdleTimer = true
+      }
+    } else if ownsIdleTimer {
+      application.isIdleTimerDisabled = false
+      ownsIdleTimer = false
+    }
+
+    guard transferActive && (sceneState == .foregroundInactive || sceneState == .background) else {
+      endGrace()
+      return
+    }
+    // UIKit grants one finite opportunity to finish when leaving the foreground.
+    // Repeated queue or scene updates must not renew an expired assertion.
+    guard graceAttempt == nil else { return }
+    let attempt = UUID()
+    graceAttempt = attempt
+    grace = application.beginBackgroundTask(withName: "Finish Companion download") { [weak self] in
+      guard let self, self.graceAttempt == attempt else { return }
+      self.endGrace()
+    }
+  }
+
+  private func endGrace() {
+    guard grace != .invalid else { return }
+    let identifier = grace
+    grace = .invalid
+    application.endBackgroundTask(identifier)
+  }
+}
+
 class SceneDelegate: FlutterSceneDelegate {
+  private let companionDownloads = CompanionDownloadExecution(application: UIApplication.shared)
+  private var companionChannel: FlutterMethodChannel?
+
   override func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                       options connectionOptions: UIScene.ConnectionOptions) {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
+    if let controller = window?.rootViewController as? FlutterViewController {
+      let channel = FlutterMethodChannel(name: "mai_an/companion_downloads", binaryMessenger: controller.binaryMessenger)
+      channel.setMethodCallHandler { [companionDownloads] call, result in
+        companionDownloads.handle(call, result: result)
+      }
+      companionChannel = channel
+    }
     if let response = connectionOptions.notificationResponse { MaianNotifications.shared.receive(response, launching: true) }
   }
 
+  override func sceneDidBecomeActive(_ scene: UIScene) {
+    companionDownloads.sceneChanged(to: .foregroundActive)
+    super.sceneDidBecomeActive(scene)
+  }
+
+  override func sceneWillResignActive(_ scene: UIScene) {
+    companionDownloads.sceneChanged(to: .foregroundInactive)
+    super.sceneWillResignActive(scene)
+  }
+
   override func sceneDidEnterBackground(_ scene: UIScene) {
+    companionDownloads.sceneChanged(to: .background)
     DirectDownloads.shared.background()
     super.sceneDidEnterBackground(scene)
   }
@@ -193,5 +289,12 @@ class SceneDelegate: FlutterSceneDelegate {
     MaianNotifications.shared.discardExpired()
     DirectEngine.visibility(hidden: false)
     super.sceneWillEnterForeground(scene)
+  }
+
+  override func sceneDidDisconnect(_ scene: UIScene) {
+    companionChannel?.setMethodCallHandler(nil)
+    companionChannel = nil
+    companionDownloads.sceneChanged(to: .unattached)
+    super.sceneDidDisconnect(scene)
   }
 }

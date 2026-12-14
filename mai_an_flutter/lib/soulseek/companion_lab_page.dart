@@ -72,7 +72,7 @@ class _CompanionLabPageState extends State<CompanionLabPage> {
   void _sessionChanged() {
     if (!mounted) return;
     setState(() {
-      if (!online) {
+      if (!online && !session.retainsMacConnection) {
         results = SoulseekResultSet(includeAllFiles: true);
         status = '';
       }
@@ -151,9 +151,16 @@ class _CompanionLabPageState extends State<CompanionLabPage> {
   Future<void> start() async {
     final directory = await widget.music();
     if (!mounted) return;
-    final e = CompanionLabEngine(pairing, directory, live: live);
+    final mac = pairing;
+    final publicNetwork = live;
+    CompanionLabEngine makeEngine() =>
+        CompanionLabEngine(mac, directory, live: publicNetwork);
     try {
-      await session.startCompanion(e, publicNetwork: live);
+      await session.startCompanion(
+        makeEngine(),
+        publicNetwork: publicNetwork,
+        reopen: makeEngine,
+      );
       if (mounted && online) {
         setState(() {
           status = live
@@ -310,7 +317,9 @@ class _CompanionLabPageState extends State<CompanionLabPage> {
                                             ? 'Online · Mac VPN'
                                             : 'Online · WireGuard')
                                       : paired
-                                      ? 'Paired · Offline'
+                                      ? (session.macReconnectPending
+                                            ? session.statusLine
+                                            : 'Paired · Offline')
                                       : restoring
                                       ? 'Checking pairing…'
                                       : 'Ready to pair',
@@ -423,6 +432,18 @@ class _CompanionLabPageState extends State<CompanionLabPage> {
                                   textInputAction: TextInputAction.search,
                                   onSubmitted: (_) => run(search),
                                 ),
+                              if (live)
+                                SwitchListTile.adaptive(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text(
+                                    'Keep Mac session when locked',
+                                  ),
+                                  subtitle: const Text(
+                                    'Keep the session when you switch apps or lock your iPhone. If Wi-Fi drops, Mai An can reconnect when open.',
+                                  ),
+                                  value: session.keepMacSession,
+                                  onChanged: session.setKeepMacSession,
+                                ),
                               const SizedBox(height: 14),
                               FilledButton.icon(
                                 style: primary,
@@ -488,7 +509,7 @@ class _CompanionLabPageState extends State<CompanionLabPage> {
                                 library: widget.library,
                                 play: widget.play,
                               ),
-                              if (online)
+                              if (online || session.macReconnectPending)
                                 TextButton(
                                   onPressed: stop,
                                   child: const Text('Go offline'),

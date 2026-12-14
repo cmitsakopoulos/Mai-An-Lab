@@ -352,6 +352,13 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     saveIPhoneMode: iphonePreference?.save,
     initialAskBeforeDownloading: iphonePreference?.askBeforeDownloading ?? true,
     saveAskBeforeDownloading: iphonePreference?.saveAskBeforeDownloading,
+    keepMacSession: iphonePreference?.keepMacSession ?? false,
+    saveKeepMacSession: iphonePreference?.saveKeepMacSession,
+    macDownloadActivity: Platform.isIOS && companionLabConfigured
+        ? (active) => const MethodChannel(
+            'mai_an/companion_downloads',
+          ).invokeMethod<void>('setActive', active)
+        : null,
     iphoneCompanion: Platform.isIOS && companionLabConfigured
         ? companionSelectorRoute(_navigator, () => settingsDeps)
         : null,

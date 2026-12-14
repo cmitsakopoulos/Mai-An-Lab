@@ -253,6 +253,7 @@ void main() {
     late SoulseekSession phone;
     late Completer<void> controllerClosed;
     late Directory phoneDir;
+    final macActivity = <bool>[];
     var phoneConfigReads = 0;
     setUp(() {
       phoneDir = Directory.systemTemp.createTempSync('iphone_preferences');
@@ -260,6 +261,7 @@ void main() {
       final preference = IPhoneSoulseekPreference(phoneDir.path);
       controllerClosed = Completer<void>();
       phoneConfigReads = 0;
+      macActivity.clear();
       direct = ManualEngine();
       companion = ManualEngine();
       platform.net = NetworkStatus.unknown;
@@ -272,6 +274,9 @@ void main() {
         engineFor: (_) => throw StateError('Android engine requested'),
         initialAskBeforeDownloading: preference.askBeforeDownloading,
         saveAskBeforeDownloading: preference.saveAskBeforeDownloading,
+        keepMacSession: preference.keepMacSession,
+        saveKeepMacSession: preference.saveKeepMacSession,
+        macDownloadActivity: (active) async => macActivity.add(active),
         iphoneDirectEngine: () => direct,
         iphoneCompanion: IPhoneCompanionRoute(
           open: () async {
@@ -293,6 +298,162 @@ void main() {
       );
     });
     tearDown(() => phone.dispose());
+
+    test(
+      'Mac lock preference survives relaunch and defaults to disconnect',
+      () async {
+        final prefs = IPhoneSoulseekPreference(phoneDir.path);
+        expect(prefs.keepMacSession, isFalse);
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.companion);
+        await phone.startCompanion(
+          companion,
+          publicNetwork: true,
+          reopen: () => companion,
+        );
+        phone.appHidden();
+        await pump();
+        await phone.appShown();
+        expect(phone.phase, SoulseekPhase.offline);
+        expect(companion.connects, 1);
+        phone.setKeepMacSession(true);
+        expect(IPhoneSoulseekPreference(phoneDir.path).keepMacSession, isTrue);
+        phone.setKeepMacSession(false);
+        expect(prefs.keepMacSession, isFalse);
+      },
+    );
+
+    test(
+      'Mac download survives hiding; idle timing follows the transfer',
+      () async {
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.companion);
+        phone.setKeepMacSession(true);
+        await phone.startCompanion(companion, publicNetwork: true);
+        final search = SearchTabController(
+          repository: () => null,
+          soulseek: phone,
+        );
+        addTearDown(search.dispose);
+        await search.setSource('qobuz');
+        await search.search('controlled');
+        await pump();
+        expect(search.iphoneMatches, hasLength(1));
+        const name = 'controlled.flac';
+        await phone.download('fixture', file(name));
+        expect(macActivity, [true]);
+        phone.appHidden();
+        await pump();
+        expect(phone.isConnected, isTrue);
+        expect(phone.connectedRoute, isNull);
+        companion.downloads[file(name).filename]!.add(
+          const TransferUpdate(TransferState.completed, bytes: 1000),
+        );
+        await pump();
+        expect(phone.transfers.single.state, TransferState.completed);
+        expect(macActivity, [true, false]);
+        await phone.appShown();
+        expect(phone.connectedRoute, isNotNull);
+        expect(companion.connects, 1);
+        expect(search.iphoneMatches, hasLength(1));
+        expect(companion.queries, ['controlled']);
+      },
+    );
+
+    test(
+      'turning off reconnection cancels an already pending LAN login',
+      () async {
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.companion);
+        phone.setKeepMacSession(true);
+        final next = ManualEngine()..hold = Completer<void>();
+        await phone.startCompanion(
+          companion,
+          publicNetwork: true,
+          reopen: () => next,
+        );
+        companion.endedCtl.add(const EngineEnd(EngineEndReason.network));
+        await pump();
+        await pump();
+        expect(next.connects, 1);
+        phone.setKeepMacSession(false);
+        next.hold!.complete();
+        await pump();
+        expect(next.connected, isFalse);
+        expect(phone.macReconnectPending, isFalse);
+        expect(phone.phase, SoulseekPhase.offline);
+      },
+    );
+
+    test(
+      'lost Mac link retries only in foreground; a partial file can be restarted',
+      () async {
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.companion);
+        phone.setKeepMacSession(true);
+        final next = ManualEngine();
+        await phone.startCompanion(
+          companion,
+          publicNetwork: true,
+          reopen: () => next,
+        );
+        const name = 'fixture.flac';
+        await phone.download('fixture', file(name));
+        companion.downloads[file(name).filename]!.add(
+          const TransferUpdate(TransferState.transferring, bytes: 271),
+        );
+        await pump();
+        phone.appHidden();
+        companion.endedCtl.add(const EngineEnd(EngineEndReason.network));
+        await pump();
+        expect(next.connects, 0);
+        expect(phone.macReconnectPending, isTrue);
+        final paused = phone.transfers.single;
+        expect(paused.state, TransferState.paused);
+        expect(paused.bytes, 271);
+        expect(macActivity, [true, false]);
+        await phone.appShown();
+        await phone.appShown();
+        await pump();
+        expect(next.connects, 1);
+        expect(next.downloads, isEmpty);
+        phone.resume(paused);
+        expect(next.downloads.keys, contains(file(name).filename));
+        expect(paused.bytes, 0);
+        phone.cancel(paused);
+        expect(macActivity, [true, false, true, false]);
+        next.endedCtl.add(const EngineEnd(EngineEndReason.kicked, 'VPN lost'));
+        await pump();
+        await phone.appShown();
+        await pump();
+        expect(next.connects, 1);
+        expect(phone.macReconnectPending, isFalse);
+      },
+    );
+
+    test(
+      'going offline or changing mode cancels a pending Mac reconnect',
+      () async {
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.companion);
+        phone.setKeepMacSession(true);
+        for (final changeMode in [false, true]) {
+          await phone.startCompanion(
+            companion,
+            publicNetwork: true,
+            reopen: () => fail('stale retry'),
+          );
+          phone.appHidden();
+          companion.endedCtl.add(const EngineEnd(EngineEndReason.network));
+          await pump();
+          expect(phone.macReconnectPending, isTrue);
+          if (changeMode) {
+            await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+          } else {
+            await phone.goOffline(OfflineReason.user);
+          }
+          await phone.appShown();
+          await pump();
+          expect(phone.macReconnectPending, isFalse);
+          expect(phone.phase, SoulseekPhase.offline);
+        }
+      },
+    );
 
     test(
       'iPhone inboxes and wishlists follow the authenticated account and route',

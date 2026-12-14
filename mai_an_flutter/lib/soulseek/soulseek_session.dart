@@ -89,6 +89,9 @@ class SoulseekSession extends ChangeNotifier {
     this.saveIPhoneMode,
     bool initialAskBeforeDownloading = true,
     this.saveAskBeforeDownloading,
+    bool keepMacSession = false,
+    this.saveKeepMacSession,
+    this.macDownloadActivity,
     this.iphoneDirectEngine,
     this.iphoneAccount,
     this.openDirectSearch,
@@ -100,6 +103,7 @@ class SoulseekSession extends ChangeNotifier {
     this.stayOnlineReminder = const Duration(minutes: 15),
   }) : _storePath = store?.path,
        _askBeforeDownloading = initialAskBeforeDownloading,
+       _keepMacSession = keepMacSession,
        _now = now ?? DateTime.now {
     if (initialIPhoneMode != null && supportsMode(initialIPhoneMode)) {
       _iphoneMode = initialIPhoneMode;
@@ -150,6 +154,7 @@ class SoulseekSession extends ChangeNotifier {
       return;
     }
     _changingMode = true;
+    _cancelMacReconnect();
     notifyListeners();
     try {
       if (_companionVisit case final visit?) {
@@ -179,6 +184,95 @@ class SoulseekSession extends ChangeNotifier {
 
   bool _publicCompanion = false;
   bool get publicCompanion => _publicCompanion;
+  final ValueChanged<bool>? saveKeepMacSession;
+  final Future<void> Function(bool)? macDownloadActivity;
+  bool _macDownloadActive = false;
+  bool _keepMacSession;
+  bool get keepMacSession => _keepMacSession;
+  SoulseekEngine Function()? _macEngineFactory;
+  DateTime? _macReconnectAt;
+  Timer? _macReconnectTimer;
+  Object? _macRetryAttempt;
+  bool get macReconnectPending =>
+      _macReconnectAt != null || _macRetryAttempt != null;
+  bool get retainsMacConnection =>
+      _iphoneMode == IPhoneSoulseekMode.companion &&
+      _publicCompanion &&
+      _keepMacSession &&
+      _phase == SoulseekPhase.online;
+
+  void setKeepMacSession(bool value) {
+    if (_keepMacSession == value) return;
+    saveKeepMacSession?.call(value);
+    _keepMacSession = value;
+    if (!value) {
+      _cancelMacReconnect();
+      if (_macRetryAttempt != null ||
+          (!_appVisible && _iphoneMode == IPhoneSoulseekMode.companion)) {
+        unawaited(goOffline(OfflineReason.user));
+      }
+    }
+    notifyListeners();
+  }
+
+  void _cancelMacReconnect() {
+    _macReconnectTimer?.cancel();
+    _macReconnectTimer = null;
+    _macReconnectAt = null;
+  }
+
+  void _scheduleMacReconnect() {
+    final when = _macReconnectAt;
+    final factory = _macEngineFactory;
+    if (when == null ||
+        factory == null ||
+        !_appVisible ||
+        _disposed ||
+        _closing != null ||
+        _connecting != null ||
+        _macReconnectTimer != null) {
+      return;
+    }
+    _macReconnectTimer = Timer(when.difference(_now()), () async {
+      _macReconnectTimer = null;
+      if (!_appVisible) return; // appShown schedules the remaining delay.
+      _cancelMacReconnect();
+      final attempt = _macRetryAttempt = Object();
+      try {
+        await startCompanion(factory(), publicNetwork: true, reopen: factory);
+      } catch (_) {
+        if (!identical(attempt, _macRetryAttempt) ||
+            _disposed ||
+            _changingMode ||
+            _iphoneMode != IPhoneSoulseekMode.companion ||
+            _phase != SoulseekPhase.offline) {
+          return;
+        }
+        _note =
+            'Could not reconnect. Check the Mac helper and its VPN, then start the Mac session again.';
+      } finally {
+        if (identical(attempt, _macRetryAttempt)) {
+          _macRetryAttempt = null;
+          notifyListeners();
+        }
+      }
+    });
+  }
+
+  void _updateMacDownloadActivity() {
+    final active =
+        _iphoneMode == IPhoneSoulseekMode.companion &&
+        isConnected &&
+        activeCount + waitingCount > 0;
+    if (_macDownloadActive == active) return;
+    _macDownloadActive = active;
+    unawaited(
+      macDownloadActivity?.call(active).catchError((Object e) {
+        debugPrint('Companion download activity: $e');
+      }),
+    );
+  }
+
   Object? get connectedRoute => canChooseMode && isConnected && appVisible
       ? (isIPhone ? chat : _engine)
       : null;
@@ -187,6 +281,7 @@ class SoulseekSession extends ChangeNotifier {
   Future<void> startCompanion(
     SoulseekEngine engine, {
     required bool publicNetwork,
+    SoulseekEngine Function()? reopen,
   }) async {
     _block(
       _iphoneMode == IPhoneSoulseekMode.companion &&
@@ -199,6 +294,8 @@ class SoulseekSession extends ChangeNotifier {
       'Choose Via Mac Companion and start a session.',
     );
     final done = _connecting = Completer<bool>();
+    _cancelMacReconnect();
+    _macEngineFactory = publicNetwork ? reopen : null;
     if (_publicCompanion != publicNetwork) _transfers.clear();
     _publicCompanion = publicNetwork;
     _engine = engine;
@@ -244,7 +341,10 @@ class SoulseekSession extends ChangeNotifier {
       }
       done.complete(true);
     } catch (_) {
-      if (_engine == engine) await goOffline(OfflineReason.error);
+      if (_engine == engine) {
+        _macEngineFactory = null;
+        await _disconnect(OfflineReason.error);
+      }
       done.complete(false);
       rethrow;
     } finally {
@@ -797,7 +897,19 @@ class SoulseekSession extends ChangeNotifier {
 
   // ── Going offline ────────────────────────────────────────────────────
 
-  Future<void> goOffline(OfflineReason reason, {String? detail}) async {
+  Future<void> goOffline(OfflineReason reason, {String? detail}) {
+    final pending = macReconnectPending;
+    _macRetryAttempt = null;
+    _cancelMacReconnect();
+    _macEngineFactory = null;
+    if (pending && _phase == SoulseekPhase.offline) {
+      _note = 'You went offline.';
+      notifyListeners();
+    }
+    return _disconnect(reason, detail: detail);
+  }
+
+  Future<void> _disconnect(OfflineReason reason, {String? detail}) async {
     if (_phase == SoulseekPhase.offline) return;
     final wasConnected = isConnected;
     final paused = await (_closing ??= _teardown()).whenComplete(
@@ -863,6 +975,9 @@ class SoulseekSession extends ChangeNotifier {
         t.state = TransferState.paused;
         if (_iphoneMode == IPhoneSoulseekMode.direct) {
           t.message = 'Paused at ${t.bytes} bytes. Start a session to resume.';
+        } else if (_iphoneMode == IPhoneSoulseekMode.companion) {
+          t.message =
+              'Interrupted at ${t.bytes} bytes. Retry to download this file again.';
         }
         t.queuePosition = null;
         paused++;
@@ -904,6 +1019,9 @@ class SoulseekSession extends ChangeNotifier {
       OfflineReason.error => 'The connection ended.',
     };
     if (paused == 0) return lead;
+    if (_iphoneMode == IPhoneSoulseekMode.companion) {
+      return '$lead Open the Mac session and tap Retry for interrupted downloads.';
+    }
     if (_iphoneMode == IPhoneSoulseekMode.direct) {
       return '$lead Open a session and tap Resume for paused downloads.';
     }
@@ -930,6 +1048,21 @@ class SoulseekSession extends ChangeNotifier {
   /// the VPN go, the server dropped it, or it drained.
   void _onEngineEnded(EngineEnd end) {
     if (_phase == SoulseekPhase.offline) return;
+    if (_iphoneMode == IPhoneSoulseekMode.companion &&
+        _publicCompanion &&
+        _phase == SoulseekPhase.online &&
+        _keepMacSession &&
+        _macEngineFactory != null &&
+        end.reason == EngineEndReason.network) {
+      _macReconnectAt = _now().add(reconnectFloor);
+      unawaited(
+        _disconnect(
+          OfflineReason.engine,
+          detail: end.message,
+        ).whenComplete(_scheduleMacReconnect),
+      );
+      return;
+    }
     unawaited(
       goOffline(switch (end.reason) {
         EngineEndReason.network =>
@@ -950,6 +1083,10 @@ class SoulseekSession extends ChangeNotifier {
     _appVisible = false;
     if (_phase == SoulseekPhase.offline) return;
     if (isIPhone) {
+      if (retainsMacConnection) {
+        notifyListeners();
+        return;
+      }
       if (_iphoneMode == IPhoneSoulseekMode.direct &&
           activeCount + waitingCount > 0) {
         notifyListeners();
@@ -965,6 +1102,7 @@ class SoulseekSession extends ChangeNotifier {
   Future<void> appShown() async {
     _appVisible = true;
     if (isIPhone) {
+      _scheduleMacReconnect();
       if (communityAvailable) chat.sessionOnline();
       notifyListeners();
       return;
@@ -1351,7 +1489,8 @@ class SoulseekSession extends ChangeNotifier {
 
   /// Asks again for a stopped or failed download (the user's tap; nothing
   /// is retried on its own, D9).
-  Future<bool> retry(SoulseekTransfer t) => download(t.username, t.file);
+  Future<bool> retry(SoulseekTransfer t) =>
+      download(t.username, t.file, requestedTier: t.requestedTier);
 
   /// Removes one finished row from the list.
   void dismiss(SoulseekTransfer t) {
@@ -1366,11 +1505,15 @@ class SoulseekSession extends ChangeNotifier {
   void Function(SoulseekTransfer t)? trySomeoneElse;
 
   void resume(SoulseekTransfer t) {
-    if (identical(_transfers[t.id], t) &&
-        connectedRoute != null &&
-        t.state == TransferState.paused) {
-      _start(t);
+    if (!identical(_transfers[t.id], t) ||
+        connectedRoute == null ||
+        t.state != TransferState.paused)
+      return;
+    if (_iphoneMode == IPhoneSoulseekMode.companion) {
+      if (activeCount + waitingCount > 0) return;
+      t.bytes = 0; // The Mac restarts interrupted files at the beginning.
     }
+    _start(t);
   }
 
   void clearFinished() {
@@ -1535,6 +1678,7 @@ class SoulseekSession extends ChangeNotifier {
   int _lastCardWaiting = -1;
 
   void _afterTransferChange() {
+    _updateMacDownloadActivity();
     if (_iphoneMode == IPhoneSoulseekMode.direct &&
         isConnected &&
         !_appVisible &&
@@ -1620,6 +1764,8 @@ class SoulseekSession extends ChangeNotifier {
     if (uploadingCount > 0) parts.add('$uploadingCount uploading');
     final counts = parts.isEmpty ? '' : ' · ${parts.join(' · ')}';
     return switch (_phase) {
+      SoulseekPhase.offline when macReconnectPending =>
+        'Waiting to reconnect to Mac',
       SoulseekPhase.offline => 'Offline',
       SoulseekPhase.connecting =>
         isIPhone ? 'Connecting…' : 'Connecting through VPN…',
@@ -1659,6 +1805,7 @@ class SoulseekSession extends ChangeNotifier {
     if (_phase == p) return;
     final was = _phase;
     _phase = p;
+    _updateMacDownloadActivity();
     // Tell the engine to stop by itself once nothing moves: Android may
     // freeze Mai-An in the background and it can't say so then.
     final engine = _engine;
@@ -1684,6 +1831,8 @@ class SoulseekSession extends ChangeNotifier {
     _failedTimer?.cancel();
     _stallTicker?.cancel();
     _disposed = true;
+    _cancelMacReconnect();
+    _macEngineFactory = null;
     unawaited(_actionsSub?.cancel());
     unawaited(_teardown().whenComplete(chat.dispose));
     super.dispose();

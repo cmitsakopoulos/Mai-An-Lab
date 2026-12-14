@@ -16,6 +16,7 @@ import socket
 import sqlite3
 import ssl
 import struct
+import subprocess
 import sys
 import tempfile
 import wave
@@ -33,6 +34,10 @@ DLL = (
     / "soulseek_engine/tools/CompanionLive/bin/Release/net10.0/CompanionLive.dll"
 )
 LAB = Path.home() / "Library/Application Support/MaiAn-Companion-Lab"
+
+
+class SessionRefused(Exception):
+    """A Mac-side check ended the session and requires manual intervention."""
 
 
 def phone_authorized(bearer):
@@ -155,18 +160,41 @@ async def host(tunnel, server_ip, gateway, status_file=None, share_folder=None):
         if active is not None:
             await ws.close(1013)
             return
-        active = ws
         process = None
         work = set()
-        try:
-            bearer = ws.request.headers["Authorization"]
-            if not phone_authorized(bearer):
-                return
-            await gateway.prove()
-            if ws.close_code is not None or not phone_authorized(bearer):
-                return
-            gateway.online = True
-            with tempfile.TemporaryDirectory(prefix="maian-public-share-") as directory:
+        refusal = None
+        bearer = ws.request.headers["Authorization"]
+
+        def require_pairing():
+            try:
+                if phone_authorized(bearer):
+                    return
+            except (sqlite3.Error, OSError, ValueError):
+                pass
+            raise SessionRefused("Check this iPhone's pairing on the Mac.")
+
+        def require_vpn():
+            try:
+                if (tunnel.current_address() == tunnel.address
+                        and socket.if_nametoindex(tunnel.interface) == tunnel.index):
+                    return
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+            raise SessionRefused("The Mac VPN disconnected or changed.")
+
+        with tempfile.TemporaryDirectory(prefix="maian-public-share-") as directory:
+            active = ws
+            try:
+                require_pairing()
+                try:
+                    await gateway.prove()
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    raise SessionRefused("Check the VPN on the Mac.") from error
+                if ws.close_code is not None:
+                    return
+                require_pairing()
+                require_vpn()
+                gateway.online = True
                 generated = Path(directory) / "Mai An original preview tone.wav"
                 if share_folder is None:
                     tone(generated)
@@ -177,12 +205,13 @@ async def host(tunnel, server_ip, gateway, status_file=None, share_folder=None):
                         count = await asyncio.to_thread(stage_audio, share_folder, staged, share_identity)
                     except (OSError, ValueError) as error:
                         print(f"Could not prepare the selected Mac share: {error}", flush=True)
-                        await ws.send(json.dumps({"kind": "ended", "message": "Check the selected share folder on the Mac."}))
-                        return
+                        raise SessionRefused("Check the selected share folder on the Mac.") from error
                     print(f"Sharing {count} audio files from the folder selected on this Mac.", flush=True)
                     share = {"stagedShare": str(staged)}
-                if ws.close_code is not None or not phone_authorized(bearer) or tunnel.current_address() != tunnel.address:
+                if ws.close_code is not None:
                     return
+                require_pairing()
+                require_vpn()
                 process = await asyncio.create_subprocess_exec(
                     shutil.which("dotnet") or "dotnet",
                     str(DLL),
@@ -217,7 +246,8 @@ async def host(tunnel, server_ip, gateway, status_file=None, share_folder=None):
                 async def to_engine():
                     async for line in ws:
                         q = json.loads(line)
-                        if not isinstance(q, dict) or not phone_authorized(bearer):
+                        require_pairing()
+                        if not isinstance(q, dict):
                             return
                         if q.get("method") == "call":
                             if (q.get("name") not in {"roomList", "joinRoom", "leaveRoom", "sayInRoom",
@@ -252,8 +282,7 @@ async def host(tunnel, server_ip, gateway, status_file=None, share_folder=None):
                                 "Soulseek rejected the account. Close this launcher and enter your account again.",
                                 flush=True,
                             )
-                        if not phone_authorized(bearer):
-                            return
+                        require_pairing()
                         if kind == "event" and show_events:
                             print(json.dumps(event, ensure_ascii=True), flush=True)
                         if kind == "reply" and event.get("id") == 0:
@@ -299,11 +328,9 @@ async def host(tunnel, server_ip, gateway, status_file=None, share_folder=None):
                             print("Enter help for Mac session commands.", flush=True)
 
                 async def guard():
-                    while (
-                        phone_authorized(bearer)
-                        and tunnel.current_address() == tunnel.address
-                        and socket.if_nametoindex(tunnel.interface) == tunnel.index
-                    ):
+                    while True:
+                        require_pairing()
+                        require_vpn()
                         await asyncio.sleep(1)
 
                 work = {
@@ -313,19 +340,27 @@ async def host(tunnel, server_ip, gateway, status_file=None, share_folder=None):
                 completed, _ = await asyncio.wait(work, return_when=asyncio.FIRST_COMPLETED)
                 for task in completed:
                     task.result()
-        finally:
-            gateway.online = False
-            gateway.generation = os.urandom(32).hex()
-            for task in list(gateway.tasks):
-                task.cancel()
-            if process and process.returncode is None:
-                with contextlib.suppress(ProcessLookupError):
-                    process.kill()
-                await process.wait()
-            for task in work:
-                task.cancel()
-            await asyncio.gather(*work, return_exceptions=True)
-            active = None
+            except SessionRefused as error:
+                refusal = str(error)
+            finally:
+                # Stop public traffic before waiting on the phone or removing
+                # the staged share. A stalled LAN must never delay a VPN stop.
+                gateway.online = False
+                gateway.generation = os.urandom(32).hex()
+                for task in list(gateway.tasks):
+                    task.cancel()
+                for task in work:
+                    task.cancel()
+                if process and process.returncode is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        process.kill()
+                await asyncio.gather(*work, return_exceptions=True)
+                if process:
+                    # Reap the child even if stdout filled up while the LAN stalled.
+                    await process.communicate()
+                active = None
+                if refusal is not None:
+                    await ws.close(1008, refusal)
 
     stage("waiting for paired iPhone")
     print(
@@ -340,8 +375,10 @@ async def host(tunnel, server_ip, gateway, status_file=None, share_folder=None):
         process_request=check_request,
         max_size=65536,
         compression=None,
-        ping_interval=3,
-        ping_timeout=6,
+        # A delayed LAN pong must not end a healthy public session. Pairing
+        # and the VPN interface are still checked independently every second.
+        ping_interval=20,
+        ping_timeout=30,
     ):
         await asyncio.Future()
 

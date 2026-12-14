@@ -5,7 +5,110 @@ import Network
 import UIKit
 import UserNotifications
 import XCTest
+@testable import Runner
 @testable import maian_native
+
+@MainActor
+private final class CompanionTestApplication: CompanionDownloadApplication {
+  var isIdleTimerDisabled = false
+  var grantsGrace = true
+  var expirations: [@MainActor @Sendable () -> Void] = []
+  var ended: [UIBackgroundTaskIdentifier] = []
+
+  func beginBackgroundTask(withName taskName: String?,
+                           expirationHandler handler: (@MainActor @Sendable () -> Void)?) -> UIBackgroundTaskIdentifier {
+    expirations.append(handler!)
+    return grantsGrace ? UIBackgroundTaskIdentifier(rawValue: expirations.count) : .invalid
+  }
+
+  func endBackgroundTask(_ identifier: UIBackgroundTaskIdentifier) {
+    ended.append(identifier)
+  }
+}
+
+final class CompanionDownloadPowerTests: XCTestCase {
+  @MainActor private func setActive(_ active: Bool, on execution: CompanionDownloadExecution) {
+    execution.handle(FlutterMethodCall(methodName: "setActive", arguments: active)) {
+      XCTAssertNil($0)
+    }
+  }
+
+  @MainActor func testFinishCancelAndDisconnectReleaseTheResources() {
+    let app = CompanionTestApplication()
+    let execution = CompanionDownloadExecution(application: app)
+    execution.sceneChanged(to: .foregroundActive)
+    XCTAssertFalse(app.isIdleTimerDisabled)
+    setActive(true, on: execution)
+    XCTAssertTrue(app.isIdleTimerDisabled)
+    XCTAssertTrue(app.expirations.isEmpty)
+    setActive(false, on: execution)
+    XCTAssertFalse(app.isIdleTimerDisabled)
+
+    setActive(true, on: execution)
+    execution.sceneChanged(to: .foregroundInactive)
+    XCTAssertFalse(app.isIdleTimerDisabled)
+    execution.sceneChanged(to: .background)
+    XCTAssertEqual(app.expirations.count, 1)
+    setActive(false, on: execution)
+    XCTAssertEqual(app.ended.map(\.rawValue), [1])
+    execution.sceneChanged(to: .foregroundActive)
+    XCTAssertFalse(app.isIdleTimerDisabled)
+
+    setActive(true, on: execution)
+    execution.sceneChanged(to: .background)
+    execution.sceneChanged(to: .unattached)
+    XCTAssertFalse(app.isIdleTimerDisabled)
+    XCTAssertEqual(app.ended.map(\.rawValue), [1, 2])
+    execution.sceneChanged(to: .foregroundActive)
+    XCTAssertFalse(app.isIdleTimerDisabled)
+  }
+
+  @MainActor func testExpirationIsFiniteAndReturningToForegroundRestoresActiveTransfer() {
+    let app = CompanionTestApplication()
+    let execution = CompanionDownloadExecution(application: app)
+    execution.sceneChanged(to: .foregroundActive)
+    setActive(true, on: execution)
+    execution.sceneChanged(to: .foregroundInactive)
+    app.expirations[0]()
+    execution.sceneChanged(to: .background)
+    setActive(true, on: execution)
+    XCTAssertFalse(app.isIdleTimerDisabled)
+    XCTAssertEqual(app.expirations.count, 1)
+    XCTAssertEqual(app.ended.map(\.rawValue), [1])
+
+    execution.sceneChanged(to: .foregroundActive)
+    XCTAssertTrue(app.isIdleTimerDisabled)
+    execution.sceneChanged(to: .foregroundInactive)
+    XCTAssertEqual(app.expirations.count, 2)
+    app.expirations[0]()
+    XCTAssertEqual(app.ended.map(\.rawValue), [1])
+    execution.sceneChanged(to: .foregroundActive)
+    XCTAssertEqual(app.ended.map(\.rawValue), [1, 2])
+    XCTAssertTrue(app.isIdleTimerDisabled)
+  }
+
+  @MainActor func testDeniedGraceAndExistingIdleTimerOwner() {
+    let app = CompanionTestApplication()
+    let execution = CompanionDownloadExecution(application: app)
+    app.isIdleTimerDisabled = true
+    app.grantsGrace = false
+    execution.sceneChanged(to: .foregroundActive)
+    execution.handle(FlutterMethodCall(methodName: "setActive", arguments: 1)) {
+      XCTAssertEqual(($0 as? FlutterError)?.code, "invalid_argument")
+    }
+    execution.sceneChanged(to: .foregroundInactive)
+    XCTAssertTrue(app.expirations.isEmpty)
+    setActive(true, on: execution)
+    execution.sceneChanged(to: .background)
+    setActive(false, on: execution)
+    XCTAssertEqual(app.expirations.count, 1)
+    XCTAssertTrue(app.ended.isEmpty)
+    execution.sceneChanged(to: .foregroundActive)
+    setActive(true, on: execution)
+    setActive(false, on: execution)
+    XCTAssertTrue(app.isIdleTimerDisabled)
+  }
+}
 
 final class RunnerTests: XCTestCase {
   func testCompanionLabelUsesTheCurrentDeviceModel() {

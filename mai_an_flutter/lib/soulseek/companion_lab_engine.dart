@@ -233,14 +233,44 @@ class _LabWire implements EngineWire {
       throw StateError('Session cancelled.');
     }
     _socket = socket;
-    socket.pingInterval = const Duration(seconds: 3);
+    // dart:io allows one interval for the pong after sending a ping.
+    socket.pingInterval = Duration(seconds: live ? 30 : 3);
     final ready = Completer<void>();
-    void lost() {
+    void finish(String reason, String message) {
       if (!ready.isCompleted) {
-        ready.completeError(StateError('Mac engine unavailable.'));
+        ready.completeError(
+          live
+              ? SoulseekEngineException(message)
+              : StateError('Mac engine unavailable.'),
+        );
       }
       if (generation != _generation) return;
-      _end('network', 'Mac session ended. Start a new session to reconnect.');
+      if (live) {
+        _end(reason, message);
+      } else {
+        _end('network', 'Mac session ended. Start a new session to reconnect.');
+      }
+    }
+
+    void lost() => finish('network', 'Lost the local connection to the Mac.');
+    void closed() {
+      final code = socket.closeCode;
+      final detail = socket.closeReason;
+      // dart:io sets a local goingAway with a null reason on pong timeout.
+      // A received close frame has a decoded reason (possibly empty).
+      if (code == WebSocketStatus.abnormalClosure ||
+          (code == WebSocketStatus.goingAway && detail == null) ||
+          (code == WebSocketStatus.internalServerError &&
+              detail == 'keepalive ping timeout')) {
+        lost();
+      } else {
+        finish(
+          'kicked',
+          detail == null || detail.isEmpty
+              ? 'The Mac ended the session.'
+              : detail,
+        );
+      }
     }
 
     socket.listen(
@@ -266,7 +296,15 @@ class _LabWire implements EngineWire {
               e['kind'] == 'media') {
             _receive(e);
           } else if (e['kind'] == 'ended') {
-            lost();
+            // The helper reports its own protected Soulseek session here.
+            // Only a failure of the phone-to-Mac socket permits a LAN retry.
+            final message = e['message'];
+            finish(
+              e['reason'] == 'drained' ? 'drained' : 'kicked',
+              message is String && message.isNotEmpty
+                  ? message
+                  : 'The Mac ended the session.',
+            );
           } else {
             _events.add(e);
             if (e['kind'] == 'transfer' &&
@@ -279,11 +317,17 @@ class _LabWire implements EngineWire {
             }
           }
         } catch (_) {
-          lost();
+          finish('kicked', 'The Mac sent an invalid session response.');
         }
       },
-      onDone: lost,
-      onError: (Object _) => lost(),
+      onDone: closed,
+      onError: (Object error) {
+        if (error is SocketException) {
+          lost();
+        } else {
+          finish('kicked', 'The connection to the Mac could not be verified.');
+        }
+      },
     );
     await ready.future.timeout(Duration(seconds: live ? 45 : 12));
   }
