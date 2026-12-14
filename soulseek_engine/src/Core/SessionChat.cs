@@ -273,7 +273,7 @@ sealed partial class Session
                 var files = b.Directories
                     .SelectMany(d => d.Files.Select(f => new SFile(
                         f.Code, $"{d.Name}\\{f.Filename}", f.Size, f.Extension, f.Attributes)))
-                    .Where(f => f.Filename.Length <= MaxFilenameLength && MusicSink.IsAudioName(f.Filename))
+                    .Where(f => f.Filename.Length <= MaxFilenameLength && _platform.IsAudioName(f.Filename))
                     .Take(MaxBrowseFiles)
                     .ToList();
                 foreach (var json in Json.Responses(user, false, 0, 0, files, w => w.WriteNumber("id", id)))
@@ -494,7 +494,7 @@ sealed partial class Session
                 if (_wishlist.Next() is not string term) continue;
                 var options = new SearchOptions(
                     responseFilter: r => r.Username.Length is > 0 and <= MaxUsernameLength,
-                    fileFilter: f => f.Filename.Length <= MaxFilenameLength && MusicSink.IsAudioName(f.Filename));
+                    fileFilter: f => f.Filename.Length <= MaxFilenameLength && _platform.IsAudioName(f.Filename));
                 try
                 {
                     await client.SearchAsync(

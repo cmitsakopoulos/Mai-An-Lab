@@ -24,7 +24,7 @@ public sealed class EngineService : Service
     public const string BindPermission = "com.maian.soulseek_engine.permission.BIND_ENGINE";
 
     /// <summary>The contract version (ISoulseekEngine.aidl, Mai-An's SoulseekEngineLink.API_VERSION).</summary>
-    public const int ApiVersion = 2;
+    public const int ApiVersion = EngineInfo.ApiVersion;
 
     const string Channel = "soulseek_engine_status";
     const int NotificationId = 1;
@@ -39,7 +39,7 @@ public sealed class EngineService : Service
     public override void OnCreate()
     {
         base.OnCreate();
-        _session = new Session(this, EnterForeground, LeaveForeground);
+        _session = new Session(new AndroidPlatform(this, EnterForeground, LeaveForeground));
         _binder = new EngineBinder(this, _session);
         var nm = (NotificationManager)GetSystemService(NotificationService)!;
         nm.CreateNotificationChannel(new NotificationChannel(
@@ -171,11 +171,13 @@ sealed class EngineBinder : ISoulseekEngineStub
 {
     readonly EngineService _service;
     readonly Session _session;
+    readonly AndroidCaller _caller;
 
     public EngineBinder(EngineService service, Session session)
     {
         _service = service;
         _session = session;
+        _caller = new AndroidCaller(session);
     }
 
     T Guarded<T>(string name, T fallback, Func<T> body)
@@ -203,7 +205,7 @@ sealed class EngineBinder : ISoulseekEngineStub
     public override void Attach(ISoulseekEngineCallback? callback) =>
         Guarded("attach", () =>
         {
-            if (callback?.AsBinder() is IBinder b) _session.Attach(b);
+            if (callback?.AsBinder() is IBinder b) _caller.Attach(b);
         });
 
     // "" is success, as the contract allows.

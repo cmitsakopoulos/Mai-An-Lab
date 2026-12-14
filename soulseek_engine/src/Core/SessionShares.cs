@@ -1,7 +1,5 @@
 using System.Net;
 using System.Text.Json;
-using Android.Content.PM;
-using Android.Net;
 using Soulseek;
 using SDirectory = Soulseek.Directory;
 using SFile = Soulseek.File;
@@ -17,8 +15,6 @@ namespace MaiAn.SoulseekEngine;
 /// </summary>
 sealed partial class Session
 {
-    const string UserDescription = "Mai-An for Android";
-
     /// <summary>Upload progress goes to Mai-An at most this often per upload.</summary>
     static readonly TimeSpan UploadProgressEvery = TimeSpan.FromMilliseconds(250);
 
@@ -104,10 +100,9 @@ sealed partial class Session
 
     bool CanReadShares()
     {
-        var permission = OperatingSystem.IsAndroidVersionAtLeast(33)
-            ? Android.Manifest.Permission.ReadMediaAudio
-            : Android.Manifest.Permission.ReadExternalStorage;
-        return _ctx.CheckSelfPermission(permission) == Permission.Granted;
+        ShareIndex shares;
+        lock (_lock) shares = _shares;
+        return _platform.CanReadShares(shares.Root);
     }
 
     // ── At login ─────────────────────────────────────────────────────────
@@ -160,7 +155,7 @@ sealed partial class Session
     /// <summary>Wi-Fi or mobile data under the VPN picks the limit (Q2).</summary>
     void ApplySlotLimit()
     {
-        VpnGate? gate;
+        INetworkGate? gate;
         int wifi, cellular;
         lock (_lock)
         {
@@ -168,7 +163,7 @@ sealed partial class Session
             wifi = _slotsWifi;
             cellular = _slotsCellular;
         }
-        _slots.SetLimit(gate?.CarriedBy(TransportType.Cellular) == true ? cellular : wifi);
+        _slots.SetLimit(gate?.OverCellular == true ? cellular : wifi);
     }
 
     // ── Answering other users ────────────────────────────────────────────
@@ -217,7 +212,7 @@ sealed partial class Session
 
     Task<UserInfo> ResolveUserInfo(string username, IPEndPoint endpoint) =>
         Task.FromResult(new UserInfo(
-            description: UserDescription,
+            description: _platform.UserDescription,
             uploadSlots: _slots.Limit,
             queueLength: _slots.QueueLength,
             hasFreeUploadSlot: _slots.HasFreeSlot));
@@ -288,7 +283,7 @@ sealed partial class Session
                     disposeInputStreamOnCompletion: true);
                 var t = await client.UploadAsync(
                     username, filename, entry.Size,
-                    offset => Task.FromResult(OpenShared(shares, entry, offset)),
+                    offset => Task.FromResult(_platform.OpenShared(shares, entry, offset)),
                     options: options,
                     cancellationToken: u.Cts.Token);
                 FinishUpload(u, "completed");
@@ -318,33 +313,6 @@ sealed partial class Session
         for (; e != null; e = e.InnerException)
             if (e is UploadRefusedException r) return r.Message;
         return null;
-    }
-
-    /// <summary>
-    /// The shared file, checked again now: it still exists, is still the
-    /// size Mai-An listed, and with every link resolved is still inside the
-    /// share folder (the list checked paths as text only).
-    /// </summary>
-    static Stream OpenShared(ShareIndex shares, ShareIndex.Entry entry, long offset)
-    {
-        var real = new Java.IO.File(entry.RealPath);
-        string canonical, root;
-        try
-        {
-            canonical = real.CanonicalPath;
-            root = new Java.IO.File(shares.Root).CanonicalPath.TrimEnd('/') + "/";
-        }
-        catch (Java.IO.IOException)
-        {
-            throw new UploadRefusedException("The file is no longer there.");
-        }
-        if (!canonical.StartsWith(root, StringComparison.Ordinal))
-            throw new UploadRefusedException("The file is no longer in the shared folder.");
-        if (!real.IsFile || real.Length() != entry.Size)
-            throw new UploadRefusedException("The file changed since Mai-An listed it. Rescan the shared folder.");
-        var stream = new FileStream(canonical, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (offset > 0) stream.Seek(offset, SeekOrigin.Begin);
-        return stream;
     }
 
     void OnUploadState(Upload u, Transfer t)

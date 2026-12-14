@@ -1,8 +1,6 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using Android.Content;
-using Android.OS;
 using OperationCanceledException = System.OperationCanceledException;
 using Soulseek;
 using Soulseek.Diagnostics;
@@ -11,13 +9,16 @@ namespace MaiAn.SoulseekEngine;
 
 /// <summary>
 /// One Soulseek session at a time, driven by Mai-An over the binder
-/// (SOULSEEK_ENGINE_CONTRACT.md §4). Offline by default. A session starts
+/// (SOULSEEK_ENGINE_CONTRACT.md §4) or by the Companion over the host's
+/// local socket (HOST.md). Offline by default. A session starts
 /// only with <see cref="Connect"/> and ends with <see cref="Disconnect"/>,
 /// the VPN changing, the server dropping it, a drain finishing, or Mai-An
 /// dying. Nothing reconnects by itself.
 ///
-/// Binder calls arrive on binder threads, Soulseek.NET events on its own;
-/// state is guarded by <c>_lock</c>, and nothing slow runs under it.
+/// Calls arrive on the caller's threads (binder or socket), Soulseek.NET
+/// events on its own; state is guarded by <c>_lock</c>, and nothing slow
+/// runs under it. Everything platform-specific goes through
+/// <see cref="IEnginePlatform"/>.
 /// </summary>
 sealed partial class Session
 {
@@ -39,15 +40,13 @@ sealed partial class Session
     const long MaxDownloadBytes = 4L << 30;
 
     /// <summary>Storage left free after a download, whatever it claims.</summary>
-    const long KeepFreeBytes = 256L << 20;
+    public const long KeepFreeBytes = 256L << 20;
 
     /// <summary>Peer strings Mai-An would drop anyway (SoulseekResultSet) aren't sent.</summary>
     const int MaxUsernameLength = 64;
     const int MaxFilenameLength = 1024;
 
-    readonly Context _ctx;
-    readonly Func<string?> _enterForeground;
-    readonly Action _leaveForeground;
+    readonly IEnginePlatform _platform;
     readonly object _lock = new();
 
     /// <summary>One <see cref="Connect"/> at a time: a second one waits.</summary>
@@ -60,11 +59,10 @@ sealed partial class Session
     /// </summary>
     int _epoch;
 
-    CallbackProxy? _cb;
-    DeathWatch? _cbDeath;
+    IEngineEvents? _cb;
 
     SoulseekClient? _client;
-    VpnGate? _gate;
+    INetworkGate? _gate;
     CancellationTokenSource? _login;
     string? _loginEndedBy;
     bool _online;
@@ -73,33 +71,30 @@ sealed partial class Session
     readonly Dictionary<int, CancellationTokenSource> _searches = new();
     readonly Dictionary<int, Download> _downloads = new();
 
-    public Session(Context ctx, Func<string?> enterForeground, Action leaveForeground)
-    {
-        _ctx = ctx;
-        _enterForeground = enterForeground;
-        _leaveForeground = leaveForeground;
-    }
+    public Session(IEnginePlatform platform) => _platform = platform;
 
     // ── Mai-An ────────────────────────────────────────────────────────────
 
-    /// <summary>Mai-An's callback; the session ends at once if Mai-An dies.</summary>
-    public void Attach(IBinder binder)
+    /// <summary>
+    /// Mai-An's callbacks, replacing any earlier ones. The platform calls
+    /// <see cref="CallerDied"/> when that caller goes (binder death, socket
+    /// closed): the session then ends at once.
+    /// </summary>
+    public void Attach(IEngineEvents callbacks)
     {
-        lock (_lock)
-        {
-            _cbDeath?.Unlink();
-            _cb = new CallbackProxy(binder);
-            _cbDeath = new DeathWatch(binder, () => OnMaiAnDied(binder));
-        }
+        lock (_lock) _cb = callbacks;
     }
 
-    void OnMaiAnDied(IBinder binder)
+    /// <summary>
+    /// The caller behind <paramref name="callbacks"/> died. Ignored when a
+    /// newer caller has attached since.
+    /// </summary>
+    public void CallerDied(IEngineEvents callbacks)
     {
         lock (_lock)
         {
-            if (_cb?.Binder != binder) return;
+            if (_cb != callbacks) return;
             _cb = null;
-            _cbDeath = null;
         }
         // No Mai-An, nothing can show the session or stop it: fail closed,
         // no draining.
@@ -139,13 +134,13 @@ sealed partial class Session
         lock (_lock) epoch = _epoch;
 
         if (ShareProblem(host) is string shareWhy) return shareWhy;
-        if (_enterForeground() is string fgWhy) return fgWhy;
+        if (_platform.EnterForeground() is string fgWhy) return fgWhy;
 
         var isName = !IPAddress.TryParse(host, out var serverIp);
-        var gate = VpnGate.Open(_ctx, networkId, isName, w => EndFromEngine("network", w), out why);
+        var gate = _platform.OpenGate(networkId, isName, w => EndFromEngine("network", w), out why);
         if (gate == null)
         {
-            _leaveForeground();
+            _platform.LeaveForeground();
             return why;
         }
 
@@ -170,14 +165,14 @@ sealed partial class Session
             {
                 // Not in the fields yet, so Teardown wouldn't see it.
                 gate.Close();
-                _leaveForeground();
+                _platform.LeaveForeground();
                 return $"Couldn't find the Soulseek server {host} over the VPN.";
             }
         }
         if (serverIp!.AddressFamily != AddressFamily.InterNetwork)
         {
             gate.Close();
-            _leaveForeground();
+            _platform.LeaveForeground();
             return "The Soulseek server must have an IPv4 address.";
         }
 
@@ -315,7 +310,7 @@ sealed partial class Session
     /// <summary>The engine ends the session itself, then tells Mai-An why.</summary>
     void EndFromEngine(string reason, string? message)
     {
-        CallbackProxy? cb;
+        IEngineEvents? cb;
         lock (_lock)
         {
             if (!_online)
@@ -342,11 +337,11 @@ sealed partial class Session
     bool Teardown(bool sendFinals)
     {
         SoulseekClient? client;
-        VpnGate? gate;
+        INetworkGate? gate;
         CancellationTokenSource? login;
         List<(int Id, CancellationTokenSource Cts)> searches;
         List<Download> downloads;
-        CallbackProxy? cb;
+        IEngineEvents? cb;
         bool wasOnline;
         lock (_lock)
         {
@@ -399,7 +394,7 @@ sealed partial class Session
             }
         }
         gate?.Close();
-        _leaveForeground();
+        _platform.LeaveForeground();
         Log.Info("offline");
         return wasOnline;
     }
@@ -453,7 +448,7 @@ sealed partial class Session
     public void Search(int id, string query)
     {
         SoulseekClient? client;
-        CallbackProxy? cb;
+        IEngineEvents? cb;
         var cts = new CancellationTokenSource();
         CancellationTokenSource? replaced = null;
         lock (_lock)
@@ -477,7 +472,7 @@ sealed partial class Session
         // limits count those, and the rest never crosses the binder.
         var options = new SearchOptions(
             responseFilter: r => r.Username.Length is > 0 and <= MaxUsernameLength,
-            fileFilter: f => f.Filename.Length <= MaxFilenameLength && MusicSink.IsAudioName(f.Filename));
+            fileFilter: f => f.Filename.Length <= MaxFilenameLength && _platform.IsAudioName(f.Filename));
         _ = Task.Run(async () =>
         {
             string? error = null;
@@ -544,7 +539,7 @@ sealed partial class Session
     public void StartDownload(int id, string username, string filename, long size)
     {
         SoulseekClient? client;
-        CallbackProxy? cb;
+        IEngineEvents? cb;
         lock (_lock)
         {
             client = _online ? _client : null;
@@ -555,12 +550,12 @@ sealed partial class Session
             cb?.OnTransfer(id, Json.Transfer("failed", 0, message: "Not connected to Soulseek."));
             return;
         }
-        if (SizeProblem(size) is string tooBig)
+        if ((SizeProblem(size) ?? _platform.StorageProblem(size)) is string tooBig)
         {
             cb?.OnTransfer(id, Json.Transfer("failed", 0, message: tooBig));
             return;
         }
-        var sink = MusicSink.Create(_ctx, filename, out var why);
+        var sink = _platform.CreateSink(filename, out var why);
         if (sink == null)
         {
             cb?.OnTransfer(id, Json.Transfer("failed", 0, message: why));
@@ -614,23 +609,14 @@ sealed partial class Session
         });
     }
 
-    /// <summary>Why a download of <paramref name="size"/> bytes can't start, or null.</summary>
+    /// <summary>
+    /// Why a download of <paramref name="size"/> bytes can't start, or null.
+    /// Free space is the platform's (<see cref="IEnginePlatform.StorageProblem"/>).
+    /// </summary>
     static string? SizeProblem(long size)
     {
         if (size <= 0) return "The peer didn't say how big the file is.";
         if (size > MaxDownloadBytes) return "The file is bigger than Mai-An downloads (4 GB).";
-        try
-        {
-#pragma warning disable CA1422 // Deprecated, but still the volume MediaStore writes Music/ to.
-            var root = Android.OS.Environment.ExternalStorageDirectory?.AbsolutePath;
-#pragma warning restore CA1422
-            if (root != null && new StatFs(root).AvailableBytes - KeepFreeBytes < size)
-                return "Not enough free storage on the phone for this file.";
-        }
-        catch (Exception e)
-        {
-            Log.Warn($"free space: {e.Message}");
-        }
         return null;
     }
 
@@ -667,7 +653,7 @@ sealed partial class Session
 
     void Emit(Download d, bool force)
     {
-        CallbackProxy? cb;
+        IEngineEvents? cb;
         lock (_lock)
         {
             if (!_downloads.TryGetValue(d.Id, out var cur) || cur != d) return;
@@ -680,7 +666,7 @@ sealed partial class Session
 
     void Finish(Download d, string state, long bytes, string? message = null, string? localPath = null)
     {
-        CallbackProxy? cb;
+        IEngineEvents? cb;
         lock (_lock)
         {
             // Cancelled by Mai-An or torn down: it's no longer ours to report.
@@ -701,27 +687,5 @@ sealed partial class Session
             if (!_downloads.Remove(id, out d)) return;
         }
         d.Cts.Cancel();
-    }
-
-    // ── Death notices ────────────────────────────────────────────────────
-
-    sealed class DeathWatch : Java.Lang.Object, IBinderDeathRecipient
-    {
-        readonly IBinder _binder;
-        readonly Action _died;
-
-        public DeathWatch(IBinder binder, Action died)
-        {
-            _binder = binder;
-            _died = died;
-            binder.LinkToDeath(this, 0);
-        }
-
-        public void BinderDied() => _died();
-
-        public void Unlink()
-        {
-            try { _binder.UnlinkToDeath(this, 0); } catch (Exception) { }
-        }
     }
 }

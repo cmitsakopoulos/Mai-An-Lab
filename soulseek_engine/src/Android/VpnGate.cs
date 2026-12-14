@@ -26,7 +26,7 @@ namespace MaiAn.SoulseekEngine;
 /// </list>
 /// There is no code path that connects without a bound VPN.
 /// </summary>
-sealed class VpnGate : ConnectivityManager.NetworkCallback
+sealed class VpnGate : ConnectivityManager.NetworkCallback, INetworkGate
 {
     readonly ConnectivityManager _cm;
     readonly Action<string> _lost;
@@ -164,6 +164,9 @@ sealed class VpnGate : ConnectivityManager.NetworkCallback
             }
         }
     }
+
+    /// <summary>Does the VPN run over mobile data? (<see cref="INetworkGate"/>.)</summary>
+    public bool OverCellular => CarriedBy(TransportType.Cellular);
 
     /// <summary>Does the VPN run over this kind of network (Wi-Fi, mobile data)?</summary>
     public bool CarriedBy(TransportType transport)

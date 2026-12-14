@@ -1,0 +1,28 @@
+<Project>
+  <!--
+    Build-time constants of the protocol half, imported by the Android app
+    (SoulseekEngine.csproj) and the host build (host/SoulseekEngine.Host.csproj):
+
+    - ServerBuild.Value: $(SoulseekServer), host:port. Empty means the engine
+      refuses to connect (src/Core/ServerConfig.cs). A compiled constant,
+      which trimming can't remove.
+    - EngineBuild.Version: the build number, $(EngineVersion) or else the
+      Android $(ApplicationVersion) (minutes since 2026-01-01 UTC), so the
+      Companion can version-check a running host engine against its manifest.
+  -->
+  <Target Name="WriteServerConstant" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <_ServerFile>$(IntermediateOutputPath)ServerBuild.g.cs</_ServerFile>
+      <_ServerValue>$(SoulseekServer.Replace('\', '').Replace('"', ''))</_ServerValue>
+      <_EngineVersionValue>$(EngineVersion)</_EngineVersionValue>
+      <_EngineVersionValue Condition="'$(_EngineVersionValue)' == ''">$(ApplicationVersion)</_EngineVersionValue>
+      <_EngineVersionValue Condition="'$(_EngineVersionValue)' == ''">0</_EngineVersionValue>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_ServerFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+        Lines="namespace MaiAn.SoulseekEngine%3B static class ServerBuild { public const string Value = &quot;$(_ServerValue)&quot;%3B }%3B static class EngineBuild { public const long Version = $(_EngineVersionValue)%3B }" />
+    <ItemGroup>
+      <Compile Include="$(_ServerFile)" />
+      <FileWrites Include="$(_ServerFile)" />
+    </ItemGroup>
+  </Target>
+</Project>

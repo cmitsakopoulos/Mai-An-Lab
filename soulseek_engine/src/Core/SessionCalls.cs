@@ -62,7 +62,7 @@ sealed partial class Session
             Log.Warn($"event {type}: {json.Length} chars is over the limit; dropped");
             return;
         }
-        CallbackProxy? cb;
+        IEngineEvents? cb;
         lock (_lock) cb = _cb;
         cb?.OnEvent(type, json);
     }

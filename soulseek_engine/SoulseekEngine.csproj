@@ -57,9 +57,13 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- tools/ holds Mac-side dev tools with their own projects. -->
-    <Compile Remove="tools/**" />
-    <None Remove="tools/**" />
+    <!--
+      src/Core is the protocol half, shared with the host build (host/);
+      src/Android is this app's half (O9). tools/ holds Mac-side dev tools
+      and host/ the host engine, each with their own projects.
+    -->
+    <Compile Remove="tools/**;host/**;dist/**" />
+    <None Remove="tools/**;host/**;dist/**" />
   </ItemGroup>
 
   <ItemGroup>
@@ -78,19 +82,8 @@
     <PackageReference Include="Soulseek" Version="10.0.2" />
   </ItemGroup>
 
-  <!-- $(SoulseekServer) as a compiled constant, which trimming can't remove. -->
-  <Target Name="WriteServerConstant" BeforeTargets="CoreCompile">
-    <PropertyGroup>
-      <_ServerFile>$(IntermediateOutputPath)ServerBuild.g.cs</_ServerFile>
-      <_ServerValue>$(SoulseekServer.Replace('\', '').Replace('"', ''))</_ServerValue>
-    </PropertyGroup>
-    <WriteLinesToFile File="$(_ServerFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
-        Lines="namespace MaiAn.SoulseekEngine%3B static class ServerBuild { public const string Value = &quot;$(_ServerValue)&quot;%3B }" />
-    <ItemGroup>
-      <Compile Include="$(_ServerFile)" />
-      <FileWrites Include="$(_ServerFile)" />
-    </ItemGroup>
-  </Target>
+  <!-- $(SoulseekServer) as a compiled constant, shared with the host build. -->
+  <Import Project="src/Core/ServerConstant.targets" />
 
   <ItemGroup>
     <!-- The contract, compiled from Mai-An's copy so the two can't drift. -->

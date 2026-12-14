@@ -14,7 +14,7 @@ namespace MaiAn.SoulseekEngine;
 /// stays pending (hidden from other apps) until <see cref="Complete"/>, and
 /// is deleted if the download fails or is cancelled.
 /// </summary>
-sealed class MusicSink
+sealed class MusicSink : IDownloadSink
 {
     public const string Folder = "Music/Soulseek";
 

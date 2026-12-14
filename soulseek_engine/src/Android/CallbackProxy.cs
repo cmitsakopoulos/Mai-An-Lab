@@ -10,7 +10,7 @@ namespace MaiAn.SoulseekEngine;
 /// says. The parcel layout and transaction codes match the AIDL's
 /// (methods numbered from FIRST_CALL_TRANSACTION in declaration order).
 /// </summary>
-sealed class CallbackProxy
+sealed class CallbackProxy : IEngineEvents
 {
     const string Descriptor = "com.maian.soulseek_engine.api.ISoulseekEngineCallback";
     const int First = 1; // IBinder.FIRST_CALL_TRANSACTION
