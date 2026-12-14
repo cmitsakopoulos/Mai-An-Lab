@@ -811,8 +811,7 @@ class SearchTabController extends ChangeNotifier {
       await _annotateAll(more);
       if (!current()) return;
 
-      final node = {'media_type': 'artist', 'id': artistId, 'source': source};
-      results.replaceSentinel(ResultList.nodeId(node), sentinel, more);
+      results.replaceSentinel('artist_$artistId', sentinel, more);
     } catch (e) {
       if (!current()) return;
       debugPrint('Load more albums failed: $e');

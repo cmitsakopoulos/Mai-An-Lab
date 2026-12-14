@@ -389,7 +389,7 @@ class ResultList extends ChangeNotifier {
   final Set<String> _loadingMore = {};
 
   static String nodeId(Map<String, Object?> item) =>
-      '${item['source'] == null ? '' : '${item['source']}:'}${item['media_type'] ?? 'track'}_${item['id'] ?? ''}';
+      '${item['media_type'] ?? 'track'}_${item['id'] ?? ''}';
 
   bool isExpanded(Map<String, Object?> item) =>
       _expanded.contains(nodeId(item));

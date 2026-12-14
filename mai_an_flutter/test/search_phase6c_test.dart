@@ -873,26 +873,40 @@ void main() {
         // 8. Artists tab: expand artist -> Kindred EP + Load More Albums -> expand album -> Loner.
         await tester.tap(find.text('Artists'));
         await tester.pumpAndSettle();
-        await tester.runAsync(
-          () => searchCtrl.toggleNode(searchCtrl.artists.first),
-        );
-        // The "More albums" row loads on its own once it's on screen (P2);
-        // let that request finish on the real event loop.
-        await tester.pump();
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 200)),
-        );
-        await tester.pump();
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 200)),
-        );
+        // Automatic pagination starts from a frame callback. Pump the widget
+        // clock and allow repository I/O to complete on the real event loop.
+        Future<void> waitForRows(bool Function() ready) async {
+          for (var i = 0; i < 50 && !ready(); i++) {
+            await tester.pump();
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 10)),
+            );
+          }
+          expect(ready(), isTrue);
+        }
+
+        await tester.runAsync(() async {
+          unawaited(searchCtrl.toggleNode(searchCtrl.artists.first));
+        });
+        await waitForRows(() {
+          final rows = searchCtrl.visibleRows();
+          return rows.any((r) => r.item['ui_title'] == 'Kindred EP') &&
+              rows.every((r) => r.item['media_type'] != 'load_more_artist');
+        });
         await tester.pumpAndSettle();
         expect(find.text('Kindred EP'), findsOneWidget);
         expect(find.text('More albums'), findsNothing);
         final kindred = searchCtrl.visibleRows().firstWhere(
           (r) => r.item['ui_title'] == 'Kindred EP',
         );
-        await tester.runAsync(() => searchCtrl.toggleNode(kindred.item));
+        await tester.runAsync(() async {
+          unawaited(searchCtrl.toggleNode(kindred.item));
+        });
+        await waitForRows(
+          () => searchCtrl.visibleRows().any(
+            (r) => r.item['ui_title'] == 'Loner',
+          ),
+        );
         await tester.pumpAndSettle();
         expect(find.text('Loner'), findsOneWidget);
 
