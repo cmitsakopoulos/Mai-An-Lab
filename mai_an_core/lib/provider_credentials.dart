@@ -40,8 +40,9 @@ Map<String, Object?>? parseProviderCredentials(String source, Object? value) {
         !supplied('password') ||
         !inRange('listen_port', 1024, 65535) ||
         !inRange('upload_slots_wifi', 1, 10) ||
-        !inRange('upload_slots_cellular', 1, 10))
+        !inRange('upload_slots_cellular', 1, 10)) {
       return null;
+    }
     return Map<String, Object?>.from(value);
   }
   if (source == 'deezer') {

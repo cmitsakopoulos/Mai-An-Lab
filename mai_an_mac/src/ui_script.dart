@@ -35,7 +35,7 @@ import 'ui/state.dart';
 
 /// Native ES modules for the Mac Companion control page (no JS build step).
 /// Served by `UiServer` under `/js/...` with `text/javascript; charset=utf-8`.
-const Map<String, String> uiModules = {
+final Map<String, String> uiModules = Map.unmodifiable({
   '/js/app.js': uiAppJs,
   '/js/state.js': uiStateJs,
   '/js/rpc.js': uiRpcJs,
@@ -70,7 +70,7 @@ const Map<String, String> uiModules = {
   '/js/pages/transfers.js': uiPageTransfersJs,
   '/js/pages/updates.js': uiPageUpdatesJs,
   '/js/pages/settings.js': uiPageSettingsJs,
-};
+});
 
 /// Backwards-compatible shim for any caller requesting `/app.js`.
 const uiJs = "import '/js/app.js';\n";

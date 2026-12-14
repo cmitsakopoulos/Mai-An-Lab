@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -18,6 +19,7 @@ import '../ui/progress_banner.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart';
+import 'convert_copies.dart';
 import 'grey_actions.dart';
 import 'library_controller.dart';
 import 'library_dialogs.dart';
@@ -87,6 +89,26 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryScreenState extends State<LibraryScreen> {
   LibraryController get controller => widget.controller;
   BrowseController get browse => widget.browse;
+  late final _conversion = ConvertCopies(controller, (message) {
+    if (mounted) _snack(message);
+  });
+
+  bool get _canConvert =>
+      controller.canWrite &&
+      (Platform.isAndroid || widget.sync?.isConnected == true);
+
+  void _convert(List<Track> tracks) {
+    final sync = widget.sync;
+    unawaited(
+      _conversion.show(
+        context,
+        tracks,
+        host: sync?.isConnected == true ? sync?.client : null,
+        hostName: sync?.macName('Connected computer'),
+      ),
+    );
+  }
+
   StreamSubscription<String>? _messages;
   StreamSubscription<String>? _libraryMessages;
 
@@ -350,6 +372,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ? null
                   : companionTarget(widget.sync!),
               onSend: () => _send(selection.tracks),
+              onConvert: _canConvert
+                  ? () => _convert([...selection.tracks, ...selection.grey])
+                  : null,
               greyCount: selection.grey.length,
               onDownload: () {
                 final songs = selection.grey;
@@ -579,6 +604,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   }
                 },
               ),
+            if (_canConvert)
+              ListTile(
+                leading: const Icon(Icons.autorenew_rounded),
+                title: const Text('Convert…'),
+                onTap: () async {
+                  Navigator.pop(sheet);
+                  final tracks = await browse.albumTracks(a);
+                  if (mounted) _convert([...tracks, ...grey]);
+                },
+              ),
           ],
         ),
       ),
@@ -594,6 +629,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       title: a.displayName,
       songs: grey,
       download: () => _downloadGrey(grey),
+      convert: _canConvert
+          ? () => _convert([...controller.localOfArtist(a.id), ...grey])
+          : null,
     );
   }
 
@@ -612,6 +650,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       keep: _keepAction(t),
       play: _streamAction(t),
       playNext: _streamAction(t, next: true),
+      convert: _canConvert && widget.sync?.isConnected == true
+          ? () => _convert([t])
+          : null,
     );
   }
 
@@ -712,6 +753,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       send: widget.sync == null ? null : () => _send([t]),
       kept: widget.sync?.keepHere.isKept(t.songUid) ?? false,
       keep: _keepAction(t),
+      convert: _canConvert ? () => _convert([t]) : null,
     );
   }
 
@@ -824,6 +866,7 @@ class _SelectionBar extends StatelessWidget {
     required this.onSend,
     required this.greyCount,
     required this.onDownload,
+    this.onConvert,
     this.sendTarget,
   });
 
@@ -838,12 +881,14 @@ class _SelectionBar extends StatelessWidget {
   /// downloaded.
   final int greyCount;
   final VoidCallback onDownload;
+  final VoidCallback? onConvert;
   final CompanionTarget? sendTarget;
 
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
     final some = selection.tracks.isNotEmpty;
+    final compact = MediaQuery.sizeOf(context).width < 400 && onConvert != null;
     return SelectionBar(
       count: selection.count,
       onExit: selection.exit,
@@ -866,19 +911,48 @@ class _SelectionBar extends StatelessWidget {
           tooltip: 'Add to Playlist',
           onPressed: some && canWritePlaylists ? onAddToPlaylist : null,
         ),
-        if (sendTarget case final target?)
+        if (!compact && sendTarget != null)
           IconButton(
-            icon: Icon(target.icon),
+            icon: Icon(sendTarget!.icon),
             color: context.success,
-            tooltip: target.label,
+            tooltip: sendTarget!.label,
             onPressed: some ? onSend : null,
           ),
-        if (greyCount > 0)
+        if (!compact && greyCount > 0)
           IconButton(
             icon: const Icon(Icons.download_rounded),
             color: accent,
             tooltip: 'Download $greyCount not on this phone',
             onPressed: onDownload,
+          ),
+        if (compact)
+          PopupMenuButton<VoidCallback>(
+            tooltip: 'More selection actions',
+            onSelected: (run) => run(),
+            itemBuilder: (_) => [
+              if (sendTarget case final target?)
+                PopupMenuItem(
+                  value: onSend,
+                  enabled: some,
+                  child: Text(target.label),
+                ),
+              if (greyCount > 0)
+                PopupMenuItem(
+                  value: onDownload,
+                  child: Text('Download $greyCount not on this phone'),
+                ),
+              PopupMenuItem(
+                value: onConvert,
+                enabled: selection.count > 0,
+                child: const Text('Convert…'),
+              ),
+            ],
+          )
+        else if (onConvert != null)
+          IconButton(
+            icon: const Icon(Icons.autorenew_rounded),
+            tooltip: 'Convert…',
+            onPressed: selection.count > 0 ? onConvert : null,
           ),
       ],
     );

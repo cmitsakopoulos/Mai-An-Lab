@@ -224,7 +224,7 @@ DbJob<List<AlbumRow>> albumsByArtistJob(String? artist, String? genre) {
 
 const _trackColumns = '''
   SELECT t.id, t.path, t.title, t.duration, t.format, t.track_num,
-         t.added_date, t.album_id, al.artist_id,
+         t.added_date, t.album_id, al.artist_id, t.bitrate,
          al.title AS album, ar.name AS artist
   FROM tracks t JOIN albums al ON t.album_id = al.id JOIN artists ar ON al.artist_id = ar.id
 ''';

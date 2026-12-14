@@ -195,6 +195,11 @@ class LibraryController extends ChangeNotifier
       if (t.artistId == artistId) t,
   ];
 
+  List<Track> localOfArtist(int artistId) => [
+    for (final (track, _) in _sorted)
+      if (track.artistId == artistId) track,
+  ];
+
   /// Albums of an artist that have songs but none here: they are not in the
   /// artist's own album count, which counts files at this phone.
   int greyOnlyAlbums(int artistId) {

@@ -16,8 +16,9 @@ class DownloadVpn {
   bool _closed = false;
 
   Future<void> start() async {
-    if (!Platform.isAndroid)
+    if (!Platform.isAndroid) {
       throw StateError('A verified VPN is required on the download device.');
+    }
     await _channel.invokeMethod<void>('start', {'id': _id});
   }
 

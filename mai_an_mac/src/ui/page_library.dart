@@ -1,5 +1,13 @@
+import 'dart:convert';
+
+import 'package:mai_an_core/formats.dart';
+
 /// Library catalogue page module (`/js/pages/library.js`).
-const uiPageLibraryJs = r'''
+final uiPageLibraryJs =
+    'const conversionFormats = ${jsonEncode([
+      for (final format in FormatProfile.conversionProfiles) {'wire': format.wire, 'label': format.shortLabel, 'subtitle': format.subtitle},
+    ])};\n'
+    r'''
 import {coverArt} from '/js/covers.js';
 import {app} from '/js/state.js';
 import {
@@ -586,6 +594,39 @@ export function libPlayFrom(i) {
   app.playPaths(paths, at, LB.view === 'tracks' && (LB.album || LB.artist) ? '“' + (LB.album || LB.artist) + '”' : null);
 }
 
+function convertCopies(button, paths) {
+  openPicker(button,{placeholder:'Convert to', items: conversionFormats.map(({wire:format,label,subtitle}) => ({
+    label, sub:subtitle, run: async () => {
+      const check = await post('/api/library/convert', {paths,format});
+      if (!check._ok) return;
+      const ok = await confirmPrompt({
+        title:'Convert ' + nTracks(check.count) + ' to ' + label + '?',
+        message:'Replace the files on this computer after checking each conversion.' +
+          (check.last ? ' This removes the only lossless copy of ' + nTracks(check.last) + '.' : ''),
+        danger:!!check.last, confirm:'Convert',cancel:'Cancel',
+      });
+      if (!ok) return;
+      const result = await post('/api/library/convert',{paths,format,confirm:true,allowLast:check.lastSongs});
+      if (result._ok) notify(result.jobId ? 'Conversion queued in Downloads.' : 'The library changed. Review the copies again.');
+    }
+  }))});
+}
+
+async function convertGroup(button, filters) {
+  const paths = [];
+  let offset = 0;
+  while (true) {
+    const query = new URLSearchParams({...filters, offset, limit:300});
+    const page = await get('/api/library/tracks?' + query);
+    if (!page.rows?.length) break;
+    paths.push(...page.rows.filter(macHas).map(row => row.p));
+    offset += page.rows.length;
+    if (offset >= page.total) break;
+  }
+  if (paths.length) convertCopies(button, paths);
+  else notify('There are no copies to convert on this computer.', {kind:'problem'});
+}
+
 function rowMenu(b, i) {
   const t = LB.rows[i];
   const many = LB.sel.has(t.p) && LB.sel.size > 1;
@@ -617,6 +658,9 @@ function rowMenu(b, i) {
     !many && t.g ? {label: 'Genre: ' + t.g.split(/[,;/]/)[0].trim(), icon: 'spark', run: () => setFilter('genre', t.g.split(/[,;/]/)[0].trim())} : null,
     '-',
     keepItem(paths, many),
+    paths.some(p => macHas(LB.rows.find(x => x.p === p) || {})) ? {label:'Convert…',icon:'file',run:()=>convertCopies(b,paths)} : null,
+    !many && t.al ? {label:'Convert album…',icon:'disc',run:()=>convertGroup(b,{album:t.al,artist:t.a})} : null,
+    !many && t.a ? {label:'Convert artist…',icon:'user',run:()=>convertGroup(b,{artist:t.a})} : null,
     paths.some(p => macHas(LB.rows.find(x => x.p === p) || {})) ? {label: 'Remove from this computer…', icon: 'trash', title: 'Delete the file from this computer; the song stays in your library', run: () => removeFromMac(paths, what)} : null,
     off ? null : {label: many ? 'Delete ' + nTracks(onPhone.length) + ' from phone…' : 'Delete from phone…', icon: 'trash', danger: true, disabled: !rpcCan(app.S, 'library.delete_tracks'), title: 'Delete the file from the phone; the song stays in your library', run: () => deleteTracksFromPhone(onPhone)},
     {label: 'Delete from library…', icon: 'trash', danger: true, title: 'Remove the song on every linked device', run: () => deleteFromLibrary(paths, what)},

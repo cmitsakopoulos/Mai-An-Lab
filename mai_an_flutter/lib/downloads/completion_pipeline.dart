@@ -54,6 +54,7 @@ class DownloadCompletionRequest {
     this.onPauseChanged,
     this.cancel,
     this.isCancelled,
+    this.replaceCopy,
   });
 
   /// Raw downloaded file on disk (e.g. `Music/Soulseek/...` or downloaded
@@ -61,7 +62,7 @@ class DownloadCompletionRequest {
   /// path differs from [sourcePath].
   final String sourcePath;
 
-  /// `'qobuz'`, `'deezer'`, `'soulseek'`, or `'companion'`.
+  /// `'qobuz'`, `'deezer'`, `'soulseek'`, `'companion'`, or `'library'`.
   final String source;
 
   /// Target library / download directory where the finished file lands.
@@ -91,6 +92,7 @@ class DownloadCompletionRequest {
   final void Function(bool paused, String? reason)? onPauseChanged;
   final TranscodeCancel? cancel;
   final bool Function()? isCancelled;
+  final Future<void> Function(ScannedTrack, AudioQuality)? replaceCopy;
 }
 
 /// Verified outcome of [DownloadCompletionPipeline.complete].
@@ -215,6 +217,9 @@ class DownloadCompletionPipeline {
         'Downloaded source file is missing or empty: ${request.sourcePath}',
       );
     }
+    final originalStat = request.replaceCopy == null
+        ? null
+        : srcFile.statSync();
 
     final srcExt = _extOf(request.sourcePath);
     if (srcExt.isEmpty || !kScanExtensions.contains('.$srcExt')) {
@@ -296,6 +301,12 @@ class DownloadCompletionPipeline {
         isPhone: isPhone,
       );
 
+      if (request.source == 'library' && !plan.convertLocally) {
+        throw DownloadCompletionException(
+          'unchanged',
+          plan.reason ?? 'The original already meets this format.',
+        );
+      }
       checkCancelled();
       final effectiveCoverPath = await _resolveCover(
         explicitCoverPath: request.coverPath,
@@ -428,6 +439,18 @@ class DownloadCompletionPipeline {
         converted: converted,
       );
       final verified = _buildScannedTrack(currentPath, resolvedMeta, finalPath);
+      if (originalStat != null) {
+        final currentStat = srcFile.statSync();
+        if (currentStat.type != FileSystemEntityType.file ||
+            currentStat.size != originalStat.size ||
+            currentStat.modified != originalStat.modified ||
+            FileSystemEntity.isLinkSync(srcFile.path)) {
+          throw const DownloadCompletionException(
+            'changed',
+            'The original file changed during conversion.',
+          );
+        }
+      }
       if (_canonicalPath(finalPath) == _canonicalPath(srcFile.path)) {
         backupPath = srcFile
             .renameSync('${scratch.path}/original.$srcExt')
@@ -436,7 +459,14 @@ class DownloadCompletionPipeline {
       File(currentPath).renameSync(finalPath);
       publishedPath = finalPath;
 
-      final catalogued = await _catalogue(verified);
+      final replaceCopy = request.replaceCopy;
+      final bool catalogued;
+      if (replaceCopy != null) {
+        await replaceCopy(verified, sourceQuality);
+        catalogued = true;
+      } else {
+        catalogued = await _catalogue(verified);
+      }
       committed = true;
 
       // Preserve the source until the verified output is filed and catalogued.
@@ -510,7 +540,7 @@ class DownloadCompletionPipeline {
     }
 
     final String baseName;
-    if (request.source == 'companion') {
+    if (request.source == 'companion' || request.source == 'library') {
       final parts = pyPathParts(request.sourcePath);
       baseName = '${parts.stem}.$finalExt';
     } else {
@@ -528,7 +558,7 @@ class DownloadCompletionPipeline {
     return availableDownloadPath(
       request.targetDir,
       baseName,
-      sourcePath: request.sourcePath,
+      sourcePath: request.source == 'library' ? null : request.sourcePath,
     );
   }
 

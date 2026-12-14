@@ -48,6 +48,7 @@ import 'ffmpeg.dart';
 import 'addressed_download_runner.dart';
 import 'provider_download_runner.dart';
 import 'host_engine_package.dart';
+import 'library_conversion.dart';
 import 'soulseek_download_runner.dart';
 import 'playback.dart';
 import 'hasher.dart';
@@ -921,6 +922,48 @@ class CompanionServer {
   DateTime _saidAt = DateTime(0);
 
   AddressedDownloadRunner? _downloadRunner;
+  late final _conversions = LibraryConversion(
+    home.catalogue,
+    locations,
+    ffmpeg!,
+    deviceName,
+  );
+
+  Map<String, Object?> convertLibrary(
+    Iterable<String> songs,
+    Map<String, dynamic> options,
+  ) {
+    if (ffmpeg?.probe == null || !home.catalogueOpen)
+      throw StateError('Conversion needs ffmpeg and an open library.');
+    final result = _conversions.request(
+      songs,
+      options['format'],
+      confirm: options['confirm'] == true,
+      allowLast: (options['allowLast'] is List
+          ? (options['allowLast'] as List).whereType<String>().toSet()
+          : const <String>{}),
+    );
+    if (result.containsKey('jobId')) _tickDownloads();
+    return result;
+  }
+
+  Future<void> _convertRequest(HttpRequest req) async {
+    if (_keyOf(req)?['kind'] != 'phone')
+      return _json(req, {'error': 'A paired phone is required.'}, 403);
+    final body = await _readJson(req);
+    if (body == null || body['songs'] is! List)
+      return _json(req, {'error': 'Choose songs to convert.'}, 400);
+    try {
+      return _json(
+        req,
+        convertLibrary((body['songs'] as List).whereType<String>(), body),
+      );
+    } on StateError catch (e) {
+      return _json(req, {'error': e.message}, 400);
+    } on ArgumentError {
+      return _json(req, {'error': 'Choose a format.'}, 400);
+    }
+  }
 
   late final _enginePackage = HostEnginePackage(
     Directory('${File(Platform.resolvedExecutable).parent.path}/soulseek'),
@@ -978,8 +1021,10 @@ class CompanionServer {
         'qobuz': provider.run,
         'deezer': provider.run,
         'soulseek': peer.run,
+        'library': _conversions.run,
       },
       onChange: (finished) {
+        if (finished?.source == 'library') _conversions.clear(finished!.uid);
         if (finished?.phase == DownloadJobPhase.failed) {
           post(
             Notice(
@@ -2253,6 +2298,8 @@ class CompanionServer {
           return await _pair(req);
         case 'POST /api/v1/p2p/enroll':
           return await _p2pEnroll(req);
+        case 'POST /api/v1/library/convert':
+          return await _convertRequest(req);
         case 'PUT /api/v1/download-credentials':
           return await _receiveDownloadCredentials(req);
         case 'POST /api/v1/dsp/match':

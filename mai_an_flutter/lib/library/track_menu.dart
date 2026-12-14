@@ -35,6 +35,7 @@ Future<void> showTrackMenu(
   VoidCallback? send,
   bool kept = false,
   VoidCallback? keep,
+  VoidCallback? convert,
 }) async {
   final accent = Theme.of(context).colorScheme.primary;
   final picked = await showFrostedSheet<VoidCallback>(
@@ -98,6 +99,8 @@ Future<void> showTrackMenu(
                   subtitle: 'Select alternate quality tier',
                   iconColor: Tokens.dim,
                 ),
+              if (convert != null)
+                item(Icons.autorenew_rounded, 'Convert…', convert),
               if (send != null)
                 item(
                   Icons.computer_rounded,

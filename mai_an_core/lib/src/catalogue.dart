@@ -1083,6 +1083,39 @@ class Catalogue {
         [rev, size, mtime, fileId],
       );
 
+  /// Replacing an audio file changes its path key on sync. Insert the
+  /// verified copy first so the song, its plays and playlists never vanish.
+  void replaceAudioCopy({
+    required int locationId,
+    required String oldPath,
+    required String newPath,
+    required String songUid,
+    required FileFacts facts,
+  }) => _tx(() {
+    final old = fileAt(locationId, oldPath);
+    if (old == null ||
+        songIdByUid(songUid) != old.songId ||
+        fileAt(locationId, newPath) != null) {
+      throw StateError('The library changed during conversion.');
+    }
+    final added =
+        db.select('SELECT added FROM files WHERE id = ?', [
+              old.fileId,
+            ]).single['added']
+            as num?;
+    final next = addFile(
+      locationId,
+      newPath,
+      facts: facts,
+      songUid: songUid,
+      added: added?.toDouble(),
+    );
+    if (next.songId != old.songId) {
+      throw StateError('The converted song does not match.');
+    }
+    removeFile(old.fileId);
+  });
+
   void removeFile(int fileId) => _tx(() {
     // Closed first: deleting the file takes its reviews with it.
     db.execute(

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'catalogue.dart';
+import 'formats.dart';
 import 'search_result.dart';
 import 'sync.dart' show SyncEngine;
 
@@ -196,8 +197,9 @@ class DownloadJobs {
 
   void setDefault(String source, String target) {
     if (!_sources.contains(source)) throw ArgumentError.value(source);
-    if ((defaults[source] ?? '') != target)
+    if ((defaults[source] ?? '') != target) {
       _setCell('download_default', source, target);
+    }
   }
 
   bool pauseRequested(DownloadJob job) => _db.select(
@@ -211,8 +213,9 @@ class DownloadJobs {
     if (job == null ||
         job.source != 'soulseek' ||
         job.requestedBy != _device ||
-        job.phase.terminal)
+        job.phase.terminal) {
       return;
+    }
     if (pauseRequested(job) != pause) {
       _setCell('download_pause', uid, pause ? 'pause' : 'resume');
     }
@@ -370,11 +373,14 @@ bool _validRequest(
   List<SearchResult> items,
 ) =>
     _hasText(targetDevice) &&
-    const {'qobuz', 'deezer', 'soulseek'}.contains(source) &&
-    const {'mp3', 'cd', 'hires'}.contains(tier) &&
+    (source == 'library'
+        ? FormatProfile.conversionProfiles.any((format) => format.wire == tier)
+        : const {'qobuz', 'deezer', 'soulseek'}.contains(source) &&
+              const {'mp3', 'cd', 'hires'}.contains(tier)) &&
     items.isNotEmpty &&
     items.every((item) {
       if (item.source != source || !_hasText(item.id)) return false;
+      if (source == 'library') return item.kind == SearchKind.track;
       if (item.isSoulseek) {
         return item.kind == SearchKind.track &&
             _hasText(item.peer?.username) &&

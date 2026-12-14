@@ -1099,6 +1099,21 @@ class UiServer {
           _freeing = false;
         }
         return _ok(req, result);
+      case '/api/library/convert':
+        final args = await _body(req);
+        final songs = <String>{
+          for (final p in (args['paths'] as List? ?? const []))
+            if (server.where.songIdOfRow('$p') case final int id)
+              if (server.home.catalogue.song(id)?['uid'] case final String uid)
+                uid,
+        };
+        try {
+          return _ok(req, server.convertLibrary(songs, args));
+        } on StateError catch (e) {
+          return _bad(req, e.message);
+        } on ArgumentError {
+          return _bad(req, 'Select a conversion format.');
+        }
       case '/api/library/remove_here':
       case '/api/library/delete_songs':
         // Remove from this Mac (the files go, the songs stay) and Delete

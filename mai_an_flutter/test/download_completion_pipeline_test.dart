@@ -217,6 +217,54 @@ void main() {
       .map((f) => f.path)
       .toList();
 
+  test(
+    'library conversion needs consent to replace the only lossless copy',
+    () async {
+      final original = File('${libraryDir.path}/Test.flac');
+      original.writeAsBytesSync(_minimalFlac());
+      final pipeline = DownloadCompletionPipeline(
+        transcoder: Transcoder(backend: _m4aFakeBackend()),
+        catalogueInsert: library.catalogueTracks,
+      );
+      await pipeline.complete(
+        DownloadCompletionRequest(
+          sourcePath: original.path,
+          source: 'companion',
+          targetDir: libraryDir.path,
+          alreadyPresent: true,
+        ),
+      );
+      final uid = (await repo.songUidAt(original.path))!;
+      DownloadCompletionRequest convert(bool allowLast) =>
+          DownloadCompletionRequest(
+            sourcePath: original.path,
+            source: 'library',
+            targetDir: libraryDir.path,
+            requestedTier: FormatProfile.high,
+            replaceCopy: (output, input) => repo.replaceConverted(
+              uid,
+              original.path,
+              output,
+              losslessToLossy: input.lossless,
+              allowLast: allowLast,
+            ),
+          );
+
+      await expectLater(pipeline.complete(convert(false)), throwsStateError);
+      expect(original.existsSync(), isTrue);
+      expect(await repo.songUidAt(original.path), uid);
+      expect(libraryDir.listSync().map((file) => file.path), [original.path]);
+
+      final result = await pipeline.complete(convert(true));
+      expect(result.converted, isTrue);
+      expect(result.sourceRemoved, isTrue);
+      expect(original.existsSync(), isFalse);
+      expect(await repo.songUidAt(result.finalPath), uid);
+      expect(await repo.songUidAt(original.path), isNull);
+      expect((await repo.allTracks()).single.path, result.finalPath);
+    },
+  );
+
   group('Soulseek completion pipeline (C2 / U12 / D1 / D2)', () {
     test(
       'converts raw untagged Soulseek FLAC under High tier, applies folder fallback tags + sidecar cover, names cleanly, inserts into catalogue and removes raw original',

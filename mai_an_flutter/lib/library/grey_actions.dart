@@ -9,6 +9,7 @@ import '../sync/sync_manager.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'track_menu.dart';
+import '../ui/choice_menu.dart';
 
 /// Songs this phone lacks (4.5): what a tap on a grey row offers, and the
 /// download it starts. The sheet says where the song is and what it costs;
@@ -210,6 +211,7 @@ Future<void> showGreySheet(
   VoidCallback? keep,
   VoidCallback? play,
   VoidCallback? playNext,
+  VoidCallback? convert,
 }) async {
   final accent = Theme.of(context).colorScheme.primary;
   final danger = context.status(const Color(0xFFFF4444));
@@ -230,6 +232,12 @@ Future<void> showGreySheet(
           mainAxisSize: MainAxisSize.min,
           children: [
             TrackMenuCard(track: t),
+            if (convert != null)
+              MenuRow(
+                icon: Icons.autorenew_rounded,
+                title: 'Convert…',
+                onTap: () => Navigator.pop(sheet, convert),
+              ),
             const SizedBox(height: 6),
             ListTile(
               leading: const Icon(Icons.cloud_outlined, color: Tokens.dim),
@@ -326,6 +334,7 @@ Future<void> showGreyGroupSheet(
   required String title,
   required List<Track> songs,
   required VoidCallback? download,
+  VoidCallback? convert,
 }) async {
   final accent = Theme.of(context).colorScheme.primary;
   final can = [
@@ -355,6 +364,12 @@ Future<void> showGreyGroupSheet(
             ),
           ),
           const Divider(height: 1, color: Tokens.borderSubtle),
+          if (convert != null)
+            MenuRow(
+              icon: Icons.autorenew_rounded,
+              title: 'Convert…',
+              onTap: () => Navigator.pop(sheet, convert),
+            ),
           ListTile(
             leading: Icon(Icons.download_rounded, color: accent),
             title: Text(

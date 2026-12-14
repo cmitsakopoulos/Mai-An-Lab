@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
-import 'package:mai_an_core/catalogue.dart' show SongCopy, SongLyrics;
+import 'package:mai_an_core/catalogue.dart'
+    show SongCopy, SongLyrics, FileFacts, hasLosslessCopyElsewhere;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:mai_an_core/download_jobs.dart' as remote;
 import 'package:mai_an_core/search_result.dart' show SearchResult;
@@ -505,6 +506,48 @@ class LibraryRepository {
   }) {
     if (!writable) throw StateError('library opened read-only');
     return _db.run(logReleaseSyncStartJob(triggerType: triggerType, now: now));
+  }
+
+  Future<void> replaceConverted(
+    String uid,
+    String old,
+    ScannedTrack track, {
+    required bool losslessToLossy,
+    required bool allowLast,
+  }) async {
+    final replaced = await _writeR((db) {
+      final cat = catalogueOf(db);
+      final song = cat.songIdByUid(uid);
+      if (song == null ||
+          (losslessToLossy &&
+              !allowLast &&
+              !hasLosslessCopyElsewhere(
+                cat,
+                song,
+                here: syncEngineOf(db).deviceUid,
+              ))) {
+        return false;
+      }
+      cat.replaceAudioCopy(
+        locationId: phoneLocation(db),
+        oldPath: old,
+        newPath: track.path,
+        songUid: uid,
+        facts:
+            track.facts ??
+            FileFacts(
+              codec: track.format,
+              bitrate: track.bitrate.round(),
+              duration: track.duration,
+            ),
+      );
+      return true;
+    });
+    if (!replaced) {
+      throw StateError(
+        'Check the remaining lossless copies before converting.',
+      );
+    }
   }
 
   Future<List<remote.DownloadJob>> addressedDownloads() =>

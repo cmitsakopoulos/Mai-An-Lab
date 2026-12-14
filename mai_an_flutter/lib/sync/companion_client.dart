@@ -491,6 +491,28 @@ class CompanionClient {
     return r.json();
   }
 
+  Future<Map<String, Object?>> convertLibrary(
+    List<String> songs,
+    String format, {
+    bool confirm = false,
+    List<String> allowLast = const [],
+  }) async {
+    final response = await _request(
+      'POST',
+      '/api/v1/library/convert',
+      total: const Duration(seconds: 30),
+      json: {
+        'songs': songs,
+        'format': format,
+        'confirm': confirm,
+        'allowLast': allowLast,
+      },
+    );
+    if (response.status == 400) throw StateError('${response.json()['error']}');
+    _check(response, 'Convert songs');
+    return response.json();
+  }
+
   /// Acknowledge received transfers so the Mac drops them from its queue.
   Future<bool> ackTransfers(List<String> ids) async {
     final r = await _request(
