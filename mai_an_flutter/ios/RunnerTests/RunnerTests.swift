@@ -1492,3 +1492,51 @@ final class TranscodeBridgeTests: XCTestCase {
     base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII="
   )!
 }
+
+// A second confirmation on the same album shares the existing execution request.
+final class DirectGrantTests: XCTestCase {
+  private final class Messenger: NSObject, FlutterBinaryMessenger {
+    var handlers: [String: FlutterBinaryMessageHandler] = [:]
+    func send(onChannel channel: String, message: Data?) {}
+    func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply? = nil) {}
+    func setMessageHandlerOnChannel(_ channel: String, binaryMessageHandler handler: FlutterBinaryMessageHandler? = nil) -> FlutterBinaryMessengerConnection {
+      handlers[channel] = handler
+      return 1
+    }
+    func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) {}
+  }
+
+  @MainActor func testSecondConfirmationJoinsTheRunningAlbumGrant() throws {
+    let messenger = Messenger()
+    let downloads = DirectDownloads()
+    downloads.install(on: messenger)
+    let handler = try XCTUnwrap(messenger.handlers["mai_an/direct_downloads"])
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    var replies: [Int: Bool] = [:]
+    let replied = expectation(description: "every start replies")
+    replied.expectedFulfillmentCount = 4
+    func start(_ job: Int, handle: Int, queue: Bool) {
+      let call = FlutterMethodCall(methodName: "start",
+        arguments: ["handle": handle, "id": job, "size": 8_041_737, "queue": queue])
+      handler(codec.encode(call)) { data in
+        replies[job] = data.flatMap { codec.decodeEnvelope($0) as? Bool }
+        replied.fulfill()
+      }
+    }
+    func executions() -> Int {
+      let jobs = Mirror(reflecting: downloads).children.first { $0.label == "jobs" }?.value
+      return (jobs as? [String: Any])?.count ?? -1
+    }
+    start(1, handle: 9_001, queue: true)
+    XCTAssertEqual(executions(), 1, "the first album confirmation requests execution")
+    start(2, handle: 9_001, queue: true)
+    XCTAssertEqual(executions(), 1, "a second confirmation for the running album joins its request")
+    start(3, handle: 9_002, queue: true)
+    XCTAssertEqual(executions(), 2, "another engine session gets its own request")
+    start(4, handle: 9_001, queue: false)
+    XCTAssertEqual(executions(), 3, "a single-file request stays separate")
+    wait(for: [replied], timeout: 10)
+    XCTAssertEqual(replies.count, 4, "every start replies once")
+    print("DirectGrantTests replies \(replies.sorted { $0.key < $1.key }) executions=\(executions())")
+  }
+}
