@@ -4,6 +4,7 @@ import 'package:mai_an_core/download_jobs.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
+        canFor,
         LyricsLookupError,
         SongCopy,
         StreamActivity,
@@ -44,6 +45,8 @@ import 'beacon.dart';
 import 'covers.dart';
 import 'features.dart';
 import 'ffmpeg.dart';
+import 'addressed_download_runner.dart';
+import 'provider_download_runner.dart';
 import 'playback.dart';
 import 'hasher.dart';
 import 'health.dart';
@@ -915,6 +918,48 @@ class CompanionServer {
 
   DateTime _saidAt = DateTime(0);
 
+  AddressedDownloadRunner? _downloadRunner;
+
+  Set<String> get _downloadCapabilities => {
+    if (ffmpeg?.probe != null) ...{'download:qobuz', 'download:deezer'},
+  };
+
+  void _tickDownloads() {
+    if (ffmpeg?.probe == null || !home.catalogueOpen) return;
+    final completion = HostDownloadCompletion(
+      root: () => receiveDir,
+      encoder: ffmpeg!,
+      deviceFormat: () => FormatProfile.parse(settings.get('keep_format')),
+      catalogue: (path) {
+        locations.ensureFolder(receiveDir);
+        locations.fileLanded(path);
+      },
+    );
+    final provider = ProviderDownloadRunner(
+      credentials: downloadCredentials.read,
+      completion: completion,
+      deviceName: deviceName,
+    );
+    (_downloadRunner ??= AddressedDownloadRunner(
+      jobs: DownloadJobs(home.catalogue),
+      device: home.sync.deviceUid,
+      workers: {'qobuz': provider.run, 'deezer': provider.run},
+      onChange: (finished) {
+        if (finished?.phase == DownloadJobPhase.failed) {
+          post(Notice(
+            'Download failed',
+            finished!.progress.message ?? 'The download failed on $deviceName.',
+            kind: NoticeKind.problem,
+            route: '#transfers',
+          ));
+        }
+        _changed();
+        if (live.up) live.poke('library');
+        peers.changed();
+      },
+    )).tick();
+  }
+
   /// This computer's record in the household (5.0 D2.2): name, role, where
   /// it is reached, its remote-link id, what it can do. It syncs with the
   /// catalogue, so every device keeps every record; written only when
@@ -944,6 +989,7 @@ class CompanionServer {
       name: deviceName,
       kind: 'mac',
       role: role,
+      can: {...canFor(role), ..._downloadCapabilities},
       addrs: addrs,
       remote: remote.available ? remote.id : null,
       keepFormat: layout.format,
@@ -1378,6 +1424,7 @@ class CompanionServer {
       }
       _pokeOwnChanges();
       _peersWatch();
+      _tickDownloads();
       final ended = health.tick();
       if (ended || changes.hasListener) _changed();
       unawaited(backups.tick());
@@ -1468,6 +1515,7 @@ class CompanionServer {
     covers.flush();
     artistPics.flush();
     _tick?.cancel();
+    await _downloadRunner?.close();
     linkWatch.stop();
     _unwatch?.cancel();
     updates.stop();
