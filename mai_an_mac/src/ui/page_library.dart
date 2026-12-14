@@ -8,7 +8,7 @@ final uiPageLibraryJs =
       for (final format in FormatProfile.conversionProfiles) {'wire': format.wire, 'label': format.shortLabel, 'subtitle': format.subtitle},
     ])};\n'
     r'''
-import {coverArt} from '/js/covers.js';
+import {coverArt, forgetCover} from '/js/covers.js';
 import {app} from '/js/state.js';
 import {
   $, get, el, icon, compact, agoMs, dur, mmss, day, nTracks, fill, empty, btn, go,
@@ -194,6 +194,12 @@ async function libLoad(moreRows) {
   LB.total = d.total; LB.seconds = d.seconds;
   const have = new Set(LB.rows.map(r => r.p));
   for (const p of [...LB.sel]) if (!have.has(p)) LB.sel.delete(p);
+  // The library's rev moves with any write to the catalogue (a play, a
+  // sync round, a device seen), most of which change nothing here: the
+  // same rows are not drawn again.
+  const sig = JSON.stringify([LB.total, LB.seconds, LB.sort, LB.desc, [...LB.sel], LB.rows]);
+  if (sig === LB.sig) { paintNowRow(); return; }
+  LB.sig = sig;
   drawLib();
 }
 
@@ -240,6 +246,17 @@ function drawLib() {
       el('td', {class: 'x'}, more(b => rowMenu(b, i), 'Actions for ' + name)));
     tb.append(tr);
   });
+  // Rows that are still shown keep their cover box, picture and all, so a
+  // redraw does not flash every cover back to its placeholder.
+  const was = new Map();
+  for (const c of $('libTable').querySelectorAll('.cover[data-pic]')) if (!was.has(c.dataset.pic)) was.set(c.dataset.pic, c);
+  for (const c of tb.querySelectorAll('.cover[data-pic]')) {
+    const o = was.get(c.dataset.pic);
+    if (!o) continue;
+    was.delete(c.dataset.pic);
+    forgetCover(c);
+    c.replaceWith(o);
+  }
   fill('libTable', head, tb);
   if (!rows.length) fill('libTable', el('tbody', {}, el('tr', {}, el('td', {colspan: 8}, empty('search', 'No tracks match', 'Try fewer words, or clear filters.')))));
   const left = LB.total - rows.length;
