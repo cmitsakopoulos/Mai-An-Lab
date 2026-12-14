@@ -1,4 +1,6 @@
 import 'dart:io';
+
+import '../convert/transcoder.dart';
 import 'package:mai_an_core/formats.dart';
 import 'package:flutter/material.dart';
 
@@ -248,9 +250,15 @@ Future<String?> showQualitySelectorBatch(
                     ),
                     subtitle: Text(
                       records.first['source'] == 'soulseek'
-                          ? FormatProfile.tryParseTier(
-                              opt.tier,
-                            )!.subtitleForSources(['soulseek'])
+                          ? Platform.isIOS
+                                ? TranscodeCapabilities.forPlatform()
+                                      .localConversionSubtitle(
+                                        FormatProfile.tryParseTier(opt.tier)!,
+                                        sources: const ['soulseek'],
+                                      )
+                                : FormatProfile.tryParseTier(
+                                    opt.tier,
+                                  )!.subtitleForSources(['soulseek'])
                           : opt.tier == 'hires'
                           ? hiResSub
                           : opt.subtitle,

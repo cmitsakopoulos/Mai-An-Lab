@@ -414,7 +414,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
             transfer.requestedTier ??
             FormatProfile.tryParseTier(settings.config.sources.defaultQuality),
       );
-      if (!target.transcodes) {
+      // The local iOS encoder only produces AAC. Preserve peer bytes and
+      // the original receipt for every pass-through format.
+      if (!target.transcodes || target == FormatProfile.cd) {
         await library.importDownloadedFile(path);
         return path;
       }

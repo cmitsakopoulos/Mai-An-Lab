@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +18,7 @@ import '../ui/progress_banner.dart';
 import '../ui/tokens.dart';
 import 'browse_controller.dart';
 import 'browse_view.dart';
+import '../convert/transcoder.dart';
 import 'convert_copies.dart';
 import 'grey_actions.dart';
 import 'library_controller.dart';
@@ -95,7 +95,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   bool get _canConvert =>
       controller.canWrite &&
-      (Platform.isAndroid || widget.sync?.isConnected == true);
+      (isLocalPhoneTranscoderSupported || widget.sync?.isConnected == true);
 
   void _convert(List<Track> tracks) {
     final sync = widget.sync;

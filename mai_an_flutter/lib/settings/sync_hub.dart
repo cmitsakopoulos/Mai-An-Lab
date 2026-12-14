@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+
+import '../convert/transcoder.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -1131,11 +1133,20 @@ class SyncHubGroupState extends State<SyncHubGroup> {
         SettingsPickerTile<FormatProfile>(
           leading: const SettingsIcon(Icons.high_quality_rounded),
           title: 'Keep files here as',
-          subtitle: '${format.shortLabel} · ${format.subtitle}',
+          subtitle:
+              '${format.shortLabel} · ${Platform.isIOS ? TranscodeCapabilities.forPlatform().deviceOptionSubtitle(format) : format.subtitle}',
           value: format,
           options: [
             for (final f in FormatProfile.deviceFormats)
-              SettingsOption(f, f.shortLabel, subtitle: f.subtitle),
+              SettingsOption(
+                f,
+                f.shortLabel,
+                subtitle: Platform.isIOS
+                    ? TranscodeCapabilities.forPlatform().deviceOptionSubtitle(
+                        f,
+                      )
+                    : f.subtitle,
+              ),
           ],
           onChanged: (f) async {
             await m.setKeepFormat(f);

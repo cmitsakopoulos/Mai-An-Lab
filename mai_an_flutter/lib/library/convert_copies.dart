@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/formats.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:mai_an_core/search_result.dart';
 
 import '../convert/convert.dart';
@@ -42,7 +43,8 @@ class ConvertCopies {
       return;
     }
 
-    final local = Platform.isAndroid && songs.values.any((t) => t.onPhone);
+    final local =
+        isLocalPhoneTranscoderSupported && songs.values.any((t) => t.onPhone);
     if (!local && host == null) return;
     final on = hostName ?? 'Connected computer';
     await showChoiceMenu(
@@ -79,9 +81,10 @@ class ConvertCopies {
         ChoiceEntry(
           title: format.shortLabel,
           detail: format.subtitle,
-          why: host == null && format.bitrateKbps == null
-              ? 'Available on a computer'
-              : null,
+          why: TranscodeCapabilities.forPlatform().libraryConversionWhy(
+            format,
+            hasHost: host != null,
+          ),
           onChoose: () => _request(context, repo, songs, device, format, host),
         ),
     ],
@@ -102,8 +105,22 @@ class ConvertCopies {
       final last = <String>{};
       final int count;
       if (host == null) {
+        // Replacing a Files provider original is outside the scope of a
+        // phone conversion. Resolve symlinks before comparing the paths.
+        final root = Platform.isIOS
+            ? await (await getApplicationDocumentsDirectory())
+                  .resolveSymbolicLinks()
+            : null;
+        var external = 0;
         for (final entry in songs.entries) {
           if (!entry.value.onPhone || entry.value.path.isEmpty) continue;
+          if (root != null &&
+              !(await File(
+                entry.value.path,
+              ).resolveSymbolicLinks()).startsWith('$root/')) {
+            external++;
+            continue;
+          }
           final copies = await repo.songCopies(entry.key);
           final copy = copies
               .where((c) => c.here && c.path == entry.value.path)
@@ -125,6 +142,12 @@ class ConvertCopies {
               !copies.any((c) => !c.here && c.lossless)) {
             last.add(entry.key);
           }
+        }
+        if (external > 0) {
+          say(
+            'Skipped $external external copies. Import them into Mai An to convert them here.',
+          );
+          if (local.isEmpty) return;
         }
         count = local.length;
       } else {
@@ -201,7 +224,7 @@ class ConvertCopies {
       onTimeout: cancel.cancel,
     );
     final completion = DownloadCompletionPipeline(
-      mediaScan: AppDownloadHost.mediaScan,
+      mediaScan: Platform.isAndroid ? AppDownloadHost.mediaScan : null,
     );
     var converted = 0;
     String? failure;

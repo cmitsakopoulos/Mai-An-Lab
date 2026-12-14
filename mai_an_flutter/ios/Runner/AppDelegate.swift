@@ -16,6 +16,7 @@ import Security
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    TranscodeBridge.install(on: engineBridge.applicationRegistrar.messenger())
     DirectDownloads.shared.install(on: engineBridge.applicationRegistrar.messenger())
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     // The build 28 app channel owns a single iroh.identity Keychain entry.
