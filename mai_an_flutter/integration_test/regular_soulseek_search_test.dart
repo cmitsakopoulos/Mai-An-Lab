@@ -234,6 +234,76 @@ void main() {
         await frames();
       }
 
+      Future<void> encodedAlbum() async {
+        final sizes =
+            (jsonDecode(const String.fromEnvironment('TEST_ALBUM')) as Map)
+                .cast<String, int>();
+        expect(sizes.length, 2);
+        await submit('Conversion fixture');
+        List<Map<String, Object?>> confirmed() => [
+          for (final row in ctrl.iphoneMatches)
+            if (row['username'] == 'localtestpeer' &&
+                sizes.containsKey(
+                  (row['slsk_file'] as SoulseekFile?)?.basename,
+                ))
+              row,
+        ];
+        await wait(
+          () => confirmed().length == sizes.length,
+          'two album tracks',
+        );
+        await ctrl.downloadSoulseek(
+          confirmed(),
+          tier: 'mp3',
+          confirmedFolder: true,
+        );
+        await wait(
+          () =>
+              session.transfers.length == 2 &&
+              session.transfers.every((f) => f.state.isFinished),
+          'album complete',
+        );
+        for (final transfer in session.transfers) {
+          expect(
+            transfer.state,
+            TransferState.completed,
+            reason: transfer.message,
+          );
+          expect(transfer.bytes, sizes[transfer.file.basename]);
+          final saved = transfer.localPath!;
+          expect(saved, endsWith('.m4a'));
+          final stored = File(saved).lengthSync();
+          expect(stored, greaterThan(0));
+          expect(stored, isNot(transfer.bytes));
+          await wait(
+            () => deps.library.allTracks.any((track) => track.path == saved),
+            'catalogued AAC',
+          );
+          final track = deps.library.allTracks.firstWhere(
+            (track) => track.path == saved,
+          );
+          expect(track.title, transfer.file.basename.split('.').first);
+          expect(track.artist, 'Fixture artist');
+          expect(track.album, 'Conversion fixture');
+          expect(track.trackNum, int.parse(track.title.split(' ').last));
+          final player = deps.player.value!;
+          await player.playTrack(track, context: [track]);
+          await wait(
+            () =>
+                player.playing &&
+                player.currentPath == saved &&
+                player.backend.position.inMilliseconds > 400,
+            'AAC playback',
+          );
+          expect(player.backend.duration!.inMilliseconds, closeTo(12000, 300));
+          debugPrint(
+            'Verified ${session.iphoneMode} ${track.title} · ${transfer.bytes} FLAC bytes transferred · $stored AAC bytes stored · ${player.backend.duration} playing',
+          );
+        }
+        session.clearFinished();
+        await frames();
+      }
+
       await connection();
       await label('Via Mac Companion');
       await label('Open Mac Companion');
@@ -253,6 +323,7 @@ void main() {
       for (final file in files.keys.toList()..sort()) {
         await takeResult(file);
       }
+      await encodedAlbum();
       await connection();
       await label('On this iPhone');
       expect(ctrl.iphoneMatches, isEmpty);
@@ -265,6 +336,7 @@ void main() {
       for (final file in files.keys.toList()..sort()) {
         await takeResult(file);
       }
+      await encodedAlbum();
       await connection();
       await label('Turn off Soulseek');
       await returnToSearch();

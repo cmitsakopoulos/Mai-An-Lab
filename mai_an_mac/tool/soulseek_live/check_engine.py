@@ -114,6 +114,18 @@ def generate_files(share):
             ],
             check=True,
         )
+    if os.environ.get("MAIAN_SEARCH_UI_SIMULATOR"):
+        album = share / "Conversion fixture"
+        album.mkdir()
+        for track in (1, 2):
+            subprocess.run([
+                "ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
+                "-i", f"sine=frequency={440 * track}:duration=12",
+                "-ac", "2", "-ar", "44100",
+                "-metadata", f"title=Trial {track}", "-metadata", "artist=Fixture artist",
+                "-metadata", "album=Conversion fixture", "-metadata", f"track={track}",
+                str(album / f"Trial {track}.flac"),
+            ], check=True)
     (share / "File trial notes.txt").write_bytes(
         b"Original non-audio file\n" + bytes(range(256))
     )
@@ -148,6 +160,10 @@ async def run_search_ui(simulator, root, certificate, token, wav):
                 "REGULAR_SEARCH_TEST_KEY": token,
                 "MAIAN_SOULFIND_HOST": "127.0.0.1",
                 "MAIAN_SOULFIND_PORT": str(PORT),
+                "TEST_ALBUM": json.dumps({
+                    f.name: f.stat().st_size
+                    for f in (wav.parent / "Conversion fixture").glob("*.flac")
+                }),
                 "TEST_FILES": json.dumps(
                     {
                         f.name: file_hash(f)
