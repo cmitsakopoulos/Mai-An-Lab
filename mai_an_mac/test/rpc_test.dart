@@ -3,6 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:mai_an_core/catalogue.dart';
+import 'package:mai_an_core/download_jobs.dart';
+import 'package:mai_an_core/search_result.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import '../src/home.dart';
@@ -124,6 +128,85 @@ void main() {
     await srv.stop();
     tmp.deleteSync(recursive: true);
   });
+
+  test(
+    'a phone job appears in the browser and Stop syncs to its remote host',
+    () async {
+      final token = await pair();
+      final phone = Catalogue(sqlite3.openInMemory());
+      addTearDown(phone.db.close);
+      final phoneEngine = SyncEngine.attach(phone, deviceUid: 'phone-fixture');
+      final jobs = DownloadJobs(phone);
+      final host = Catalogue(sqlite3.openInMemory());
+      addTearDown(host.db.close);
+      final hostEngine = SyncEngine.attach(host, deviceUid: 'linux-fixture');
+      final hostJobs = DownloadJobs(host);
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+
+      final companion = RemoteStore((op, body) async {
+        final request = await client.postUrl(
+          Uri.parse('$base/api/v1/sync/$op'),
+        );
+        request.headers.set('authorization', 'Bearer $token');
+        request.headers.set('x-link-protocol', '3');
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+        final response = await request.close();
+        expect(response.statusCode, 200);
+        return (jsonDecode(await utf8.decodeStream(response)) as Map)
+            .cast<String, Object?>();
+      });
+
+      final job = jobs.enqueue(
+        source: 'soulseek',
+        targetDevice: 'linux-fixture',
+        tier: 'mp3',
+        items: const [
+          SearchResult(
+            source: 'soulseek',
+            kind: SearchKind.track,
+            id: 'peer|track',
+            title: 'Fixture song',
+            filename: 'peer/share/private.flac',
+            peer: PeerOffer(username: 'fixture-peer'),
+            size: 100,
+          ),
+        ],
+      );
+      await syncWith(EngineStore(phoneEngine), companion);
+
+      Future<Map<String, Object?>> pageJob() async {
+        final request = await client.getUrl(Uri.parse('$uiBase/api/state'));
+        final response = await request.close();
+        expect(response.statusCode, 200);
+        final state = jsonDecode(await utf8.decodeStream(response)) as Map;
+        return (state['download_jobs'] as List)
+            .cast<Map<String, Object?>>()
+            .singleWhere((j) => j['jobId'] == job.uid);
+      }
+
+      final shown = await pageJob();
+      expect(shown, containsPair('phase', 'queued'));
+      expect(shown, containsPair('title', 'Fixture song'));
+      expect(shown['say'], containsPair('actionLabel', 'Stop'));
+      expect(jsonEncode(shown), isNot(contains('peer/share/private.flac')));
+
+      final (status, _) = await uiPost('/api/download-jobs/stop', {
+        'jobId': job.uid,
+      });
+      expect(status, 200);
+      expect(await pageJob(), containsPair('cancelRequested', true));
+
+      hostEngine.apply(srv.home.sync.pull({}));
+      expect(hostJobs.get(job.uid)?.cancelRequested, isTrue);
+      expect(hostJobs.tryStart(job.uid), isFalse);
+      srv.home.sync.apply(hostEngine.pull(srv.home.sync.vector()));
+      await syncWith(EngineStore(phoneEngine), companion);
+      expect(jobs.get(job.uid)?.phase, DownloadJobPhase.cancelled);
+      expect(await pageJob(), containsPair('phase', 'cancelled'));
+    },
+  );
 
   test(
     'advertised capabilities appear in snapshot and update via can frame',
