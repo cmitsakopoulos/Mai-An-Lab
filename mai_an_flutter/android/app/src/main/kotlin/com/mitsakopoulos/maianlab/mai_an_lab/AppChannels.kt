@@ -49,6 +49,7 @@ object AppChannels {
         LinkWatch.attach(messenger, app)
         Wake.attach(messenger, app)
         TranscodeBridge.attach(messenger, app)
+        DownloadVpn.attach(messenger, app)
 
         val channel = MethodChannel(messenger, "mai_an/app")
         // Install results arrive on a receiver; Dart hears them here.

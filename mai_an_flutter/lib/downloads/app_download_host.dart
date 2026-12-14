@@ -19,6 +19,7 @@ import 'companion_download.dart';
 import 'completion_pipeline.dart';
 import 'download_history.dart';
 import 'download_queue.dart';
+import 'download_vpn.dart';
 import 'file_names.dart';
 
 const _appChannel = MethodChannel('mai_an/app');
@@ -206,7 +207,9 @@ class AppDownloadHost implements DownloadHost {
     // Isolate this attempt so a matching library name cannot be truncated.
     final destination = await Directory(dir).create(recursive: true);
     final incoming = await destination.createTemp('.maian-incoming-');
+    final vpn = clientFactory == null ? DownloadVpn() : null;
     try {
+      await vpn?.start();
       await downloadFromSource(
         url: job.url,
         downloadDir: incoming.path,
@@ -219,7 +222,7 @@ class AppDownloadHost implements DownloadHost {
           }
         },
         isCancelled: isCancelled,
-        clientFactory: clientFactory,
+        clientFactory: clientFactory ?? vpn!.client,
         completeTrack: (path, metadata, cover) async {
           final raw = availableDownloadPath(dir, pyPathParts(path).name);
           File(path).renameSync(raw);
@@ -237,6 +240,7 @@ class AppDownloadHost implements DownloadHost {
         },
       );
     } finally {
+      if (vpn != null && Platform.isAndroid) await vpn.close();
       // Never remove an acquired original that could not be relocated.
       if (incoming.listSync().isEmpty) incoming.deleteSync();
     }
