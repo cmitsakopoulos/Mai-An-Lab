@@ -138,13 +138,10 @@ class DownloadJob {
 
   /// Sticky across sync and replay. The runner checks this before each item
   /// and during transfers, then reports cancellation after releasing its
-  /// session. A job cancelled before it starts needs no acknowledgement.
+  /// session. Even a queued job awaits the target’s acknowledgement.
   final bool cancelRequested;
 
-  DownloadJobPhase get phase =>
-      cancelRequested && progress.phase == DownloadJobPhase.queued
-      ? DownloadJobPhase.cancelled
-      : progress.phase;
+  DownloadJobPhase get phase => progress.phase;
 }
 
 /// Durable snapshots for display and addressed work for the local runner.
@@ -234,6 +231,15 @@ class DownloadJobs {
         phase != DownloadJobPhase.waitingForHandover) {
       throw ArgumentError.value(phase, 'phase', 'Invalid initial phase');
     }
+    // Only the addressed host can know that a queued job never started.
+    // A requester may still be looking at its initial snapshot during Stop.
+    final cancelled = _db.select(
+      "UPDATE download_jobs SET progress = json_set(progress, '\$.phase', 'cancelled') "
+      'WHERE uid = ? AND target_device = ? AND cancel_requested = 1 '
+      "AND json_extract(progress, '\$.phase') = 'queued' RETURNING uid",
+      [uid, _device],
+    );
+    if (cancelled.isNotEmpty) return false;
     return _db.select(
       "UPDATE download_jobs SET progress = json_set(progress, '\$.phase', ?) "
       'WHERE uid = ? AND target_device = ? AND cancel_requested = 0 '

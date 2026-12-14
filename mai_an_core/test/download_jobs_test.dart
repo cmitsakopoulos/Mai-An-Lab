@@ -113,7 +113,7 @@ void main() {
     expect(jobs.reportProgress(uid, paused), isFalse);
     final stopping = DownloadJobs(stop.cat);
     expect(stopping.requestCancel(uid), isTrue);
-    expect(stopping.get(uid)!.phase, DownloadJobPhase.cancelled);
+    expect(stopping.get(uid)!.phase, DownloadJobPhase.queued);
     expect(stopping.requestCancel(uid), isFalse);
 
     final rows = host.engine.pull({}).where((r) => r.key == uid).toList();
@@ -160,6 +160,8 @@ void main() {
     pull(host, stop, page: 1);
     expect(jobs.tryStart(preflight.uid), isFalse);
     expect(jobs.get(preflight.uid)!.phase, DownloadJobPhase.cancelled);
+    pull(stop, host);
+    expect(stopping.get(preflight.uid)!.phase, DownloadJobPhase.cancelled);
 
     final finished = DownloadJobs(phone.cat).enqueue(
       targetDevice: host.uid,
