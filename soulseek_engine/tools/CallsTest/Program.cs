@@ -36,6 +36,8 @@ Check("too long", Err(D("echo", """{"text":"123456789"}""")), "Argument \"text\"
 Check("number in range", D("slots", """{"n":3}"""), """{"n":3}""");
 Check("number out of range", Err(D("slots", """{"n":11}""")), "Argument \"n\" is out of range.");
 Check("fraction refused", Err(D("slots", """{"n":2.5}""")), "Missing whole-number argument \"n\".");
+Check("number as string refused", Err(D("slots", """{"n":"3"}""")), "Missing whole-number argument \"n\".");
+Check("number as null refused", Err(D("slots", """{"n":null}""")), "Missing whole-number argument \"n\".");
 Check("bool", D("flag", """{"on":false}"""), """{"on":false}""");
 Check("bool as string refused", Err(D("flag", """{"on":"true"}""")), "Missing true/false argument \"on\".");
 Check("handler crash hides internals", Err(D("boom", "{}")), "The Soulseek engine couldn't do that.");

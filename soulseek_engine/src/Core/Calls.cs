@@ -87,7 +87,8 @@ static class Calls
 
     public static long Num(JsonElement args, string name, long min, long max)
     {
-        if (!args.TryGetProperty(name, out var v) || !v.TryGetInt64(out var n))
+        // TryGetInt64 throws on a non-number, which would hide the reason.
+        if (!args.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetInt64(out var n))
             throw new CallException($"Missing whole-number argument \"{name}\".");
         if (n < min || n > max) throw new CallException($"Argument \"{name}\" is out of range.");
         return n;
