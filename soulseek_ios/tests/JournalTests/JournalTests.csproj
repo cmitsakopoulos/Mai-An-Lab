@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../DownloadJournal.cs" />
+    <Compile Include="../../AlbumQueue.cs" />
     <Compile Include="../../../soulseek_engine/src/SafePath.cs" />
   </ItemGroup>
 </Project>

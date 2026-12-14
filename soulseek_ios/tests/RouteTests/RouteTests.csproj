@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);ROUTE_TESTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../RouteGuard.cs" />
+    <Compile Include="../../AlbumQueue.cs" />
+    <Compile Include="../../DownloadJournal.cs" />
+    <Compile Include="../../../soulseek_engine/src/SafePath.cs" />
+  </ItemGroup>
+</Project>
