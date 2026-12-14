@@ -9,6 +9,7 @@ import {
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {choosePath} from '/js/components.js';
 import {revealItem, remote} from '/js/core.js';
+import {addressedJobRow, addressedJobs} from '/js/download_jobs.js';
 
 const SENDABLE = ['flac', 'mp3', 'm4a', 'aac', 'wav', 'aif', 'aiff', 'ogg', 'opus', 'wv', 'ape'];  // as the server's sendableAudio, and AUDIO below
 
@@ -70,19 +71,17 @@ async function slskTxAction(params) {
 function drawPhoneDownloads() {
   const card = $('phoneDownloadsCard');
   if (!card) return;
+  const addressed = addressedJobs();
+  const localIds = new Set(addressed.map(job => job.jobId));
   const canDl = rpcCan(app.S, 'downloads.state');
-  card.hidden = !canDl;
-  if (!canDl) return;
-  const d = phoneDownloads;
-  if (!d) {
-    fill('phoneDownloadsRight');
-    fill('phoneDownloadsBody', empty('down', 'Loading phone downloads…', ''));
-    return;
-  }
-  const jobs = (d.jobs || []).filter(j => !j.isCompanionTransfer);
-  const slsk = d.soulseek || {};
+  card.hidden = !canDl && !addressed.length;
+  if (card.hidden) return;
+  const d = canDl ? phoneDownloads : null;
+  const jobs = (d?.jobs || []).filter(j => !j.isCompanionTransfer && !localIds.has(j.jobId));
+  const slsk = d?.soulseek || {};
   const slskTxs = slsk.transfers || [];
-  const rows = [];
+  const rows = addressed.map(job => addressedJobRow(job));
+  if (canDl && !d) rows.push(empty('down', 'Loading phone downloads…', ''));
 
   if (slsk.connected || slsk.note) {
     rows.push(notice(slsk.connected ? 'acc' : 'warn', slsk.connected ? 'wave' : 'info',
@@ -155,7 +154,7 @@ function drawPhoneDownloads() {
       if (upsFinished) slskTxAction({action: 'clear_finished_uploads'});
     }, 'ghost') : null,
   );
-  fill('phoneDownloadsBody', rows.length ? el('div', {class: 'list'}, rows) : empty('down', 'No phone downloads', 'Downloads queued from Search (Qobuz, Deezer, Soulseek) appear here live.'));
+  fill('phoneDownloadsBody', rows.length ? el('div', {class: 'list'}, rows) : empty('down', 'No downloads', 'Downloads queued from Search appear here live.'));
 }
 
 export function renderTransfers(s) {

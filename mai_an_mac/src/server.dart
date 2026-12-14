@@ -1,5 +1,6 @@
 import 'package:mai_an_core/link_journal.dart';
 import 'package:mai_an_core/provider_credentials.dart';
+import 'package:mai_an_core/download_jobs.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
@@ -49,6 +50,7 @@ import 'health.dart';
 import 'layout_here.dart';
 import 'device_keys.dart';
 import 'download_credentials.dart';
+import 'download_jobs_page.dart';
 import 'wake.dart';
 import 'home.dart';
 import 'page_access.dart';
@@ -3826,6 +3828,21 @@ class CompanionServer {
 
   // ── what the UI shows ────────────────────────────────────────────────────
 
+  /// Records the same sticky Stop request that the runner receives through
+  /// household sync. A browser connected to this Companion can stop a job
+  /// even while the phone that requested it is away.
+  bool stopAddressedDownload(String id) {
+    if (!home.catalogueOpen) return false;
+    final jobs = DownloadJobs(home.catalogue);
+    if (jobs.get(id) == null) return false;
+    if (jobs.requestCancel(id)) {
+      peers.changed();
+      live.poke('library');
+      _changed();
+    }
+    return true;
+  }
+
   Future<Map<String, Object?>> snapshot() async {
     final ifaces = await localInterfaces();
     final now = DateTime.now();
@@ -3836,6 +3853,10 @@ class CompanionServer {
         : <File>[];
     final cl = clients.values.toList()
       ..sort((a, b) => b.lastSeen.compareTo(a.lastSeen));
+    final devices = home.catalogueOpen
+        ? householdDevices(home.catalogue)
+        : const <DeviceRecord>[];
+    final names = {for (final device in devices) device.uid: device.name};
     return {
       'version': appVersion,
       'notifications': ?notificationsState(),
@@ -3904,9 +3925,7 @@ class CompanionServer {
         'computers': [for (final p in peers.all) p.toPage()],
         // Every device's record (5.0 D2.2), including those paired only
         // with another member: the catalogue keeps them all.
-        'devices': home.catalogueOpen
-            ? [for (final d in householdDevices(home.catalogue)) d.toJson()]
-            : const [],
+        'devices': [for (final d in devices) d.toJson()],
         'me': home.catalogueOpen ? home.sync.deviceUid : null,
         'phones': [
           for (final d in keys.list())
@@ -3919,6 +3938,14 @@ class CompanionServer {
               },
         ],
       },
+      'download_jobs': [
+        if (home.catalogueOpen)
+          for (final job in DownloadJobs(home.catalogue).list())
+            downloadJobPage(
+              job,
+              names[job.targetDevice] ?? 'a household device',
+            ),
+      ],
       // Songs being fetched from the other computers (5.0 D.2).
       'fetch': fetches.toPage(),
       // What this computer keeps (5.0 D.3).

@@ -2,6 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:mai_an_core/catalogue.dart';
+import 'package:mai_an_core/download_jobs.dart';
+import 'package:mai_an_core/search_result.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import '../src/home.dart';
@@ -11,10 +15,16 @@ import '../src/ui_server.dart';
 const _chromeEnv = 'MAIAN_TEST_CHROME';
 typedef Json = Map<String, Object?>;
 
-Future<Object?> _json(HttpClient client, Uri url, [Json? body]) async {
+Future<Object?> _json(
+  HttpClient client,
+  Uri url, [
+  Json? body,
+  Map<String, String> headers = const {},
+]) async {
   final request = body == null
       ? await client.getUrl(url)
       : await client.postUrl(url);
+  headers.forEach(request.headers.set);
   if (body != null) {
     request.headers.contentType = ContentType.json;
     request.write(jsonEncode(body));
@@ -80,8 +90,8 @@ class _Browser {
 }
 
 class _Phone {
-  _Phone(this.socket) {
-    socket.listen((data) {
+  _Phone(this.socket, {required this.hostUid, required this.submit}) {
+    socket.listen((data) async {
       final call = jsonDecode(data as String) as Json;
       if (call['t'] != 'call') return;
       final method = call['m'];
@@ -118,7 +128,7 @@ class _Phone {
                 'vpn': 'on',
               },
               {
-                'uid': 's',
+                'uid': hostUid,
                 'name': 'Server',
                 'kind': 'server',
                 'can': ['soulseek', 'qobuz'],
@@ -126,9 +136,13 @@ class _Phone {
                 'vpn': 'on',
               },
             ],
-            'defaults': {'soulseek': 's', 'qobuz': 'p'},
+            'defaults': {'soulseek': hostUid, 'qobuz': 'p'},
             'defaultTier': 'mp3',
           });
+        case 'downloads.enqueue':
+          submissions.add(params);
+          final job = await submit(params);
+          reply(call, {'queued': job.items.length, 'jobId': job.uid});
         case 'soulseek.search':
           search = call;
           emitRows([_track], view: params['view'] as String);
@@ -197,9 +211,12 @@ class _Phone {
   }
 
   final WebSocket socket;
+  final String hostUid;
+  final Future<DownloadJob> Function(Json) submit;
   final downloads = <Json>[];
   final retries = <Json>[];
   final handovers = <Json>[];
+  final submissions = <Json>[];
   Json? search;
 
   void send(Json value) => socket.add(jsonEncode(value));
@@ -333,7 +350,7 @@ Json _failed(String searchId) => {
 void main() {
   final chrome = Platform.environment[_chromeEnv];
   test(
-    'real Companion Search renders grouped rows and only recovers after confirmation',
+    'real Companion Search renders shared rows and controls a synced household download',
     () async {
       final tmp = await Directory.systemTemp.createTemp('maian_search_page_');
       addTearDown(() => tmp.deleteSync(recursive: true));
@@ -357,6 +374,51 @@ void main() {
       addTearDown(ui.stop);
       final http = HttpClient();
       addTearDown(() => http.close(force: true));
+      final remoteHome = MaiAnHome('${tmp.path}/server');
+      final remote = CompanionServer(
+        home: remoteHome,
+        settings: Settings.load(remoteHome)
+          ..set('receive_dir', '${tmp.path}/server-in'),
+        port: 0,
+        pin: '7291',
+        deviceName: 'Server',
+        headless: true,
+        trustLoopback: false,
+        beaconUdpPort: 0,
+        beaconTargets: const [],
+      )..notifier = (_, _) {};
+      await remote.start();
+      addTearDown(remote.stop);
+      final hostPeer = await remote.peers.add(
+        '127.0.0.1:${server.port}',
+        server.pin,
+      );
+      final hostUid = remoteHome.sync.deviceUid;
+      final hostJobs = DownloadJobs(remoteHome.catalogue);
+      RemoteStore macLink(String token, String device) => RemoteStore(
+        (op, body) async =>
+            await _json(
+                  http,
+                  Uri.parse('http://127.0.0.1:${server.port}/api/v1/sync/$op'),
+                  body,
+                  {
+                    'authorization': 'Bearer $token',
+                    'x-link-protocol': '3',
+                    'x-device-name': Uri.encodeComponent(device),
+                  },
+                )
+                as Json,
+      );
+      final hostLink = macLink(hostPeer.key, 'Server');
+      Future<void> syncHost() async {
+        final report = await syncWith(
+          EngineStore(remoteHome.sync, name: 'Server', kind: 'mac'),
+          hostLink,
+        );
+        expect(report.complete, isTrue);
+      }
+
+      await syncHost();
       final paired =
           await _json(
                 http,
@@ -364,6 +426,20 @@ void main() {
                 {'pin': server.pin, 'device_name': 'Fixture phone'},
               )
               as Json;
+      final phoneDb = sqlite3.openInMemory();
+      addTearDown(phoneDb.close);
+      final phoneCat = Catalogue(phoneDb);
+      final phoneSync = SyncEngine.attach(
+        phoneCat,
+        deviceUid: 'fixture-phone',
+        deviceName: 'Fixture phone',
+        deviceKind: 'phone',
+      );
+      final phoneJobs = DownloadJobs(phoneCat);
+      final phoneLink = macLink(paired['token'] as String, 'Fixture phone');
+      // The fixture supplies the phone's O1 RPC replies. The job it enqueues
+      // and all subsequent progress and cancellation travel through real
+      // catalogue sync on the phone and the paired host ports.
       final phone = _Phone(
         await WebSocket.connect(
           'ws://127.0.0.1:${server.port}/api/v1/live',
@@ -373,6 +449,24 @@ void main() {
             'x-link-protocol': '3',
           },
         ),
+        hostUid: hostUid,
+        submit: (params) async {
+          final job = phoneJobs.enqueue(
+            source: 'qobuz',
+            targetDevice: params['on'] as String,
+            tier: params['qualityTier'] as String,
+            items: [
+              for (final row in params['items'] as List)
+                SearchResult.fromMap(row as Json),
+            ],
+          );
+          final report = await syncWith(
+            EngineStore(phoneSync, name: 'Fixture phone', kind: 'phone'),
+            phoneLink,
+          );
+          expect(report.complete, isTrue);
+          return job;
+        },
       );
       addTearDown(phone.socket.close);
       phone.send({
@@ -393,6 +487,7 @@ void main() {
             'soulseek.try_else',
             'downloads.subscribe',
             'downloads.targets',
+            'downloads.enqueue',
             'jobs.run_here',
           ])
             name: 1,
@@ -508,7 +603,7 @@ void main() {
       expect(phone.downloads.single, {
         'username': 'tone_archive',
         'files': [_file],
-        'on': 's',
+        'on': hostUid,
         'qualityTier': 'mp3',
         'groupId': 'g:folder',
         'searchId': phone.search!['id'],
@@ -603,6 +698,82 @@ void main() {
           'document.documentElement.scrollWidth <= innerWidth',
         ),
         true,
+      );
+      await browser.click('.search-get button');
+      await browser.text('.sheet.open', 'Get · High · on this phone');
+      await browser.click(
+        '.sheet.open fieldset:nth-of-type(2) label:nth-of-type(2) input',
+      );
+      await browser.click(
+        '.sheet.open fieldset:nth-of-type(1) label:nth-of-type(2) input',
+      );
+      await browser.text('.sheet.open', 'Get · CD Quality · on Server');
+      await browser.click('.sheet.open .primary');
+      await browser.text('#searchActivity', 'Queued on Server');
+      expect(phone.submissions.single, {
+        'items': [_onlineAlbum],
+        'qualityTier': 'cd',
+        'on': hostUid,
+      });
+      final job = phoneJobs.list().single;
+      await syncHost();
+      expect(hostJobs.tryStart(job.uid), isTrue);
+      expect(
+        hostJobs.reportProgress(
+          job.uid,
+          DownloadJobProgress(
+            phase: DownloadJobPhase.transferring,
+            items: const [
+              DownloadItemProgress(
+                state: DownloadItemState.transferring,
+                bytesReceived: 42,
+                bytesTotal: 100,
+              ),
+            ],
+          ),
+        ),
+        isTrue,
+      );
+      await syncHost();
+      await browser.text('#searchActivity', 'Downloading on Server — 0 of 1');
+      await browser.click('#searchActivity button:last-child');
+      final selector = '.sheet.open [data-download-job="${job.uid}"]';
+      await browser.text(selector, 'Downloading on Server');
+      await browser.waitFor(
+        'document.querySelector(${jsonEncode('$selector [role="progressbar"]')})?.getAttribute("aria-valuenow") === "42"',
+      );
+
+      await phone.socket.close();
+      await browser.waitFor(
+        "!document.querySelector('#whoSub')?.textContent.startsWith('Live')",
+      );
+      await browser.click('$selector .end button');
+      await browser.text(selector, 'Stop requested on Server');
+      expect(
+        await browser.eval(
+          'document.querySelector(${jsonEncode('$selector .end button')}) === null',
+        ),
+        isTrue,
+      );
+      await syncHost();
+      final stopping = hostJobs.get(job.uid)!;
+      expect(stopping.cancelRequested, isTrue);
+      expect(
+        hostJobs.reportProgress(
+          job.uid,
+          DownloadJobProgress(
+            phase: DownloadJobPhase.cancelled,
+            items: stopping.progress.items,
+          ),
+        ),
+        isTrue,
+      );
+      await syncHost();
+      await browser.text(selector, 'Stopped on Server');
+      await browser.click('.sheet.open .sheet-foot button');
+      await browser.text(
+        '#phoneDownloadsBody [data-download-job="${job.uid}"]',
+        'Stopped on Server',
       );
     },
     timeout: const Timeout(Duration(seconds: 70)),

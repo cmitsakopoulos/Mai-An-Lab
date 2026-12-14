@@ -191,7 +191,7 @@ const uiHtml = r'''<!doctype html>
       </div>
     </div>
     <div class="card" style="margin-top:16px"><div class="head"><h2>In progress</h2><div class="right" id="queueRight"></div></div><div id="moving"></div></div>
-    <div class="card" id="phoneDownloadsCard" hidden style="margin-top:16px"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></div><div><h2>Phone downloads</h2><div class="sub">Qobuz, Deezer, and Soulseek downloads running on the phone.</div></div><div class="right" id="phoneDownloadsRight"></div></div><div id="phoneDownloadsBody"></div></div>
+    <div class="card" id="phoneDownloadsCard" hidden style="margin-top:16px"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></div><div><h2>Downloads</h2><div class="sub">Qobuz, Deezer, and Soulseek downloads across your household.</div></div><div class="right" id="phoneDownloadsRight"></div></div><div id="phoneDownloadsBody"></div></div>
     <div class="card" style="margin-top:16px"><div class="head"><h2>History</h2><div class="right"><div class="seg" id="histTabs"><button data-h="sent" class="on">Sent</button><button data-h="received">Received</button><button data-h="backups">Backups</button></div></div></div><div id="history"></div></div>
     </div>
     </div>

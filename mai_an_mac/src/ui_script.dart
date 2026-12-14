@@ -1,6 +1,7 @@
 import 'ui/app.dart';
 import 'ui/components.dart';
 import 'ui/core.dart';
+import 'ui/download_jobs.dart';
 import 'ui/mac_player.dart';
 import 'ui/morph.dart';
 import 'ui/net_graph.dart';
@@ -39,6 +40,7 @@ const Map<String, String> uiModules = {
   '/js/state.js': uiStateJs,
   '/js/rpc.js': uiRpcJs,
   '/js/core.js': uiCoreJs,
+  '/js/download_jobs.js': uiDownloadJobsJs,
   '/js/components.js': uiComponentsJs,
   '/js/covers.js': uiCoversJs,
   '/js/library_files.js': uiLibraryFilesJs,

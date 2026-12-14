@@ -1153,6 +1153,15 @@ class UiServer {
         return r['ok'] == true
             ? _ok(req)
             : _bad(req, '${r['error'] ?? 'The phone refused'}', 409);
+      case '/api/download-jobs/stop':
+        final body = await _body(req);
+        final id = body['jobId'];
+        if (id is! String || id.trim().isEmpty) {
+          return _bad(req, 'Missing download job ID');
+        }
+        return server.stopAddressedDownload(id)
+            ? _ok(req)
+            : _bad(req, 'No such download job', 404);
       // ── RPC over live link (link protocol 2) ──
       case '/api/rpc/call':
         final b = await _body(req);

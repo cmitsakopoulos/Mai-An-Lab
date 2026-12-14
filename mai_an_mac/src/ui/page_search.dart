@@ -14,6 +14,7 @@ import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {artistArt} from '/js/covers.js';
 import {recentSearches, rememberSearch, completionFor, matchingRecent, ghostText, recentRow} from '/js/suggest.js';
 import {confirmAction, confirmPrompt, openSheet} from '/js/components.js';
+import {addressedActive, addressedJobRow, addressedJobs} from '/js/download_jobs.js';
 
 // Where a query goes. Library is the default; the others are picked on the
 // glass each time (never restored on their own) and run on the phone, which
@@ -104,6 +105,7 @@ const SR = {
   subPending: false,
   downloads: null,
   downloadsSheet: null,
+  addressedSnapshot: '',
   sessionSheet: null,
   targets: null,
   targetsPending: null,
@@ -460,6 +462,14 @@ export function renderSearch(s) {
   }
   if (external(SR.source) && SR.q.trim()) loadTargets();
   if (SR.source !== 'soulseek' && !SR.q.trim()) wantLanding();
+
+  if (SR.downloadsSheet) {
+    const snapshot = JSON.stringify(addressedJobs());
+    if (snapshot !== SR.addressedSnapshot) {
+      SR.addressedSnapshot = snapshot;
+      SR.downloadsSheet.setBody(downloadsBody());
+    }
+  }
 
   drawSearch(s);
 }
@@ -865,7 +875,10 @@ const fallbackTiers = [
 const phoneTarget = {uid: '', name: 'This phone', kind: 'phone'};
 
 function loadTargets(force = false) {
-  if (!rpcCan(app.S, 'downloads.targets')) return Promise.resolve(null);
+  if (!rpcCan(app.S, 'downloads.targets')) {
+    SR.targets = null;
+    return Promise.resolve(null);
+  }
   if (SR.targetsPending) return SR.targetsPending;
   if (!force && SR.targets) return Promise.resolve(SR.targets);
   SR.targetsPending = rpcCall('downloads.targets', {}, {timeoutMs: 8000})
@@ -894,7 +907,11 @@ const getLabel = (tier, device) => device ? `Get · ${tier.label} · on ${device
 async function openGet(rows, onQueued = () => {}) {
   const source = resultSource(rows[0]);
   const searchId = SR.rowsFor;
-  await loadTargets(true);
+  const canLoadTargets = rpcCan(app.S, 'downloads.targets');
+  if (!await loadTargets(true) && canLoadTargets) {
+    notify('Could not check which devices can download. Try Get again.', {kind: 'problem'});
+    return;
+  }
   const options = downloadOptions(source);
   let {device, tier} = options;
   const title = rows.length === 1 ? resultTitle(rows[0]) : rows.length + ' selected';
@@ -1136,8 +1153,9 @@ function downloadActions(it, soulseek) {
   if (it.jobId) {
     const params = {jobId: it.jobId};
     return [
-      action === 'downloadHere' ? call('jobs.run_here', params, actionLabel) : null,
-      ['queued', 'waiting_for_handover', 'running', 'paused_in_use'].includes(it.phase) ? call('jobs.stop', params, label('stop', 'Stop')) : null,
+      runHereButton(it),
+      !it.cancelRequested && ['queued', 'waiting_for_handover', 'running', 'transferring', 'paused_in_use'].includes(it.phase)
+        ? call('jobs.stop', params, label('stop', 'Stop')) : null,
       ['failed', 'done'].includes(it.phase) ? call('jobs.dismiss', params, label('dismiss', 'Dismiss')) : null,
     ];
   }
@@ -1158,8 +1176,17 @@ function downloadActions(it, soulseek) {
   ];
 }
 
+function runHereButton(job) {
+  const say = job?.say;
+  return say?.action === 'downloadHere' && rpcCan(app.S, 'jobs.run_here')
+    ? btn(say.actionLabel, () => applyDownloadAction('jobs.run_here', {jobId: job.jobId}), 'ghost small') : null;
+}
+
 function downloadsBody() {
   const jobs = (SR.downloads?.jobs || []).filter(job => !job.isCompanionTransfer);
+  const addressed = addressedJobs();
+  const localIds = new Set(addressed.map(job => job.jobId));
+  const phoneById = new Map(jobs.filter(job => job.jobId).map(job => [job.jobId, job]));
   const transfers = (SR.slskState?.transfers || []).filter(transfer => !SR.dismissals.has(transfer.id));
   const row = (it, soulseek) => {
     const message = transferMessage(it);
@@ -1168,11 +1195,16 @@ function downloadsBody() {
     return item(tone, 'down', it.title || it.basename || it.filename || 'Download',
       [src, message.line || it.detail].filter(Boolean).join(' · '), ...downloadActions(it, soulseek));
   };
-  const rows = [...jobs.map(it => row(it, false)), ...transfers.map(it => row(it, true))];
+  const rows = [
+    ...addressed.map(job => addressedJobRow(job, job.phase === 'failed' ? runHereButton(phoneById.get(job.jobId)) : null)),
+    ...jobs.filter(job => !localIds.has(job.jobId)).map(it => row(it, false)),
+    ...transfers.map(it => row(it, true)),
+  ];
   return rows.length ? el('div', {class: 'list'}, rows) : empty('down', 'No downloads', 'Downloads from Search appear here.');
 }
 
 function openDownloads() {
+  SR.addressedSnapshot = JSON.stringify(addressedJobs());
   SR.downloadsSheet = openSheet({title: 'Downloads', body: downloadsBody(),
     actions: [btn('View Transfers', () => { SR.downloadsSheet?.close(); go('devices/transfers'); }, 'ghost', 'arrow')],
     onClose: () => { SR.downloadsSheet = null; }});
@@ -1472,11 +1504,16 @@ function drawActivity(s, show) {
   const bar = $('searchActivity');
   bar.hidden = !show;
   if (!show) return;
-  const failures = [...(SR.slskState?.transfers || []), ...(SR.downloads?.jobs || [])]
+  const jobs = addressedJobs();
+  const localIds = new Set(jobs.map(job => job.jobId));
+  const activeJobs = jobs.filter(addressedActive);
+  const failures = [...jobs, ...(SR.slskState?.transfers || []), ...(SR.downloads?.jobs || []).filter(job => !localIds.has(job.jobId))]
     .filter(it => !SR.dismissals.has(it.id) && transferMessage(it).tone === 'problem').length;
   const active = (SR.downloads?.activeCount || 0) + (SR.slskState?.activeCount || 0) + (SR.slskState?.waitingCount || 0);
+  const label = activeJobs.length === 1 ? activeJobs[0].say.line : activeJobs.length ? `Downloads · ${activeJobs.length} household jobs`
+    : failures ? `Downloads · ${failures} failed` : active ? `Downloads · ${active} active` : 'Downloads';
   fill(bar, SR.source === 'soulseek' ? btn(SR.slskState?.connected ? 'Soulseek · Online' : 'Soulseek · Offline', () => openSession(s), 'ghost small', 'wave') : null,
-    btn(failures ? `Downloads · ${failures} failed` : active ? `Downloads · ${active} active` : 'Downloads', openDownloads, 'ghost small', 'down'));
+    btn(label, openDownloads, 'ghost small', 'down'));
 }
 
 // ── Drawing ──
@@ -1504,7 +1541,7 @@ function drawSearch(s) {
   if ($('searchCaption').textContent !== caption) $('searchCaption').textContent = caption;
   drawProgress();
   drawSelection(engaged ? rows : []);
-  drawActivity(s, engaged);
+  drawActivity(s, engaged || addressedJobs().length);
 
   // Local mirror search
   if (src === 'local') {
