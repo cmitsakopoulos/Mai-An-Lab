@@ -11,6 +11,7 @@ import 'package:mai_an_lab/ui/progress_banner.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/search/search_controller.dart';
+import 'package:mai_an_lab/search/result_list.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/sources/downloadable.dart';
 import 'package:mai_an_lab/sources/source_client.dart';
@@ -80,6 +81,59 @@ class _PagedClient implements SourceClient {
   Future<List<int>?> fetchBytes(String url) async => null;
   @override
   Future<void> close() async {}
+}
+
+class _HeldSearch extends StreamripSearcher {
+  _HeldSearch({required super.readConfig});
+
+  final albumReplies = <String, Completer<List<Map<String, Object?>>>>{};
+  final artistReplies = <String, Completer<List<Map<String, Object?>>>>{};
+  final pages = <Completer<List<Map<String, Object?>>>>[];
+
+  static Map<String, Object?> row(String source, String type, String id) => {
+    'source': source,
+    'media_type': type,
+    'id': id,
+    'ui_title': '$source $id',
+  };
+
+  @override
+  Future<({List<Map<String, Object?>> items, String? error})> search(
+    String query, {
+    String source = 'qobuz',
+    List<String> mediaTypes = const ['track', 'album'],
+    int limit = 50,
+    int offset = 0,
+    ProgressStageCallback? progressCallback,
+  }) async {
+    if (offset == 0) {
+      return (
+        items: [
+          row(source, 'album', '123'),
+          row(source, 'artist', '123'),
+          row(source, 'track', 'first'),
+        ],
+        error: null,
+      );
+    }
+    final page = Completer<List<Map<String, Object?>>>();
+    pages.add(page);
+    return (items: await page.future, error: null);
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> getAlbumTracks(
+    String id, {
+    String source = 'qobuz',
+  }) => (albumReplies[source] = Completer()).future;
+
+  @override
+  Future<List<Map<String, Object?>>> getArtistAlbums(
+    String id, {
+    String source = 'qobuz',
+    int offset = 0,
+    int limit = 30,
+  }) => (artistReplies[source] = Completer()).future;
 }
 
 void main() {
@@ -154,6 +208,97 @@ void main() {
     await ctrl.search('tone again');
     expect(ctrl.canLoadMore, isTrue);
   });
+
+  test(
+    'old provider album and artist pages cannot touch new lookups with the same ID',
+    () async {
+      await config.update({
+        'deezer': {'arl': 'fixture'},
+      });
+      final held = _HeldSearch(readConfig: () async => config.config.sources);
+      final messages = <String>[];
+      final ctrl = SearchTabController(
+        repository: () => null,
+        config: config,
+        searcher: held,
+        onSnack: messages.add,
+      );
+      addTearDown(ctrl.dispose);
+      await ctrl.search('tone');
+      final oldAlbum = ctrl.albums.single;
+      final old = ctrl.toggleNode(oldAlbum);
+      Map<String, Object?> sentinel(String source) => {
+        ..._HeldSearch.row(source, 'load_more_artist', '123'),
+        'offset': 30,
+      };
+      final previous = sentinel('qobuz');
+      ctrl.results.setChildren(ResultList.nodeId(ctrl.artists.single), [
+        previous,
+      ]);
+      final oldPage = ctrl.loadMoreArtistAlbums(previous);
+      await ctrl.setSource('deezer');
+      final album = ctrl.albums.single;
+      final artist = ctrl.artists.single;
+      final current = ctrl.toggleNode(album);
+      final more = sentinel('deezer');
+      ctrl.results.setChildren(ResultList.nodeId(artist), [more]);
+      final currentPage = ctrl.loadMoreArtistAlbums(more);
+      held.albumReplies['qobuz']!.complete([
+        _HeldSearch.row('qobuz', 'track', 'old track'),
+      ]);
+      held.artistReplies['qobuz']!.completeError(StateError('stale failure'));
+      await Future.wait([old, oldPage]);
+      expect(ctrl.results.isLoading(album), isTrue);
+      expect(ctrl.isLoadingMore(more), isTrue);
+      expect(messages, isEmpty);
+      expect(ctrl.results.childrenOf(ResultList.nodeId(album)), isNull);
+      held.albumReplies['deezer']!.complete([
+        _HeldSearch.row('deezer', 'track', 'new track'),
+      ]);
+      held.artistReplies['deezer']!.complete([
+        _HeldSearch.row('deezer', 'album', 'new album'),
+      ]);
+      await Future.wait([current, currentPage]);
+      expect(
+        ctrl.results.childrenOf(ResultList.nodeId(album))!.single['id'],
+        'new track',
+      );
+      expect(
+        ctrl.results.childrenOf(ResultList.nodeId(artist))!.single['id'],
+        'new album',
+      );
+    },
+  );
+
+  test(
+    'switching away and back to cached results releases the old pagination marker',
+    () async {
+      await config.update({
+        'deezer': {'arl': 'fixture'},
+      });
+      final held = _HeldSearch(readConfig: () async => config.config.sources);
+      final ctrl = SearchTabController(
+        repository: () => null,
+        config: config,
+        searcher: held,
+      );
+      addTearDown(ctrl.dispose);
+      await ctrl.search('tone');
+      final first = ctrl.loadMoreResults();
+      await ctrl.setSource('deezer');
+      await ctrl.setSource('qobuz');
+      expect(ctrl.loadingMoreResults, isFalse);
+      final second = ctrl.loadMoreResults();
+      expect(held.pages, hasLength(2));
+      held.pages.first.complete([_HeldSearch.row('qobuz', 'track', 'stale')]);
+      await first;
+      expect(ctrl.loadingMoreResults, isTrue);
+      held.pages.last.complete([_HeldSearch.row('qobuz', 'track', 'current')]);
+      await second;
+      expect(ctrl.loadingMoreResults, isFalse);
+      expect(ctrl.tracks.map((r) => r['id']), ['first', 'current']);
+    },
+  );
 
   testWidgets('scrolling near the end asks for the next page', (tester) async {
     tester.view.physicalSize = const Size(412 * 2, 900 * 2);

@@ -357,6 +357,9 @@ class SearchTabController extends ChangeNotifier {
 
     exitSelection();
     _searchId++;
+    _loadingMoreOf.clear();
+    _artistMoreFailed.clear();
+    _moreError = null;
     results.resetTree();
     preview.reset();
     _remoteError = null;
@@ -626,6 +629,10 @@ class SearchTabController extends ChangeNotifier {
   Future<void> toggleNode(Map<String, Object?> item) async {
     final mType = '${item['media_type'] ?? ''}';
     if (mType != 'artist' && mType != 'album') return;
+    final source = '${item['source'] ?? _selectedSource}';
+    if (_disposed || source != _selectedSource) return;
+    final generation = _searchId;
+    bool current() => !_disposed && _searchId == generation;
     final nid = ResultList.nodeId(item);
     if (results.isExpanded(item)) {
       // Collapses any expanded descendants too.
@@ -635,7 +642,7 @@ class SearchTabController extends ChangeNotifier {
     }
 
     results.expand(nid);
-    if (results.hasChildren(nid)) {
+    if (results.hasChildren(nid) || results.isLoading(item)) {
       _notify();
       return;
     }
@@ -652,25 +659,28 @@ class SearchTabController extends ChangeNotifier {
 
     results.setLoading(nid, true);
     _notify();
-    final source = '${item['source'] ?? _selectedSource}';
     final id = '${item['id'] ?? ''}';
     try {
       final rawChildren = mType == 'artist'
           ? await remote.getArtistAlbums(id, source: source)
           : await remote.getAlbumTracks(id, source: source);
+      if (!current()) return;
       final children = [
         for (final c in rawChildren) Map<String, Object?>.of(c),
       ];
       await _annotateAll(children);
-      if (_disposed) return;
+      if (!current()) return;
       results.setChildren(nid, children);
     } catch (e) {
+      if (!current()) return;
       debugPrint('Node expansion failed for $nid: $e');
       results.collapse(nid);
       onSnack?.call('Could not load details: $e');
     } finally {
-      results.setLoading(nid, false);
-      _notify();
+      if (current()) {
+        results.setLoading(nid, false);
+        _notify();
+      }
     }
   }
 
@@ -751,14 +761,17 @@ class SearchTabController extends ChangeNotifier {
         type: [...have, ...fresh],
       }, query: query);
     } finally {
-      _loadingMoreOf[source]?.remove(type);
-      _notify();
+      if (!_disposed && _searchId == id) {
+        _loadingMoreOf[source]?.remove(type);
+        _notify();
+      }
     }
   }
 
   void _resetMore() {
     _exhausted.clear();
     _loadingMoreOf.clear();
+    _artistMoreFailed.clear();
     _moreError = null;
   }
 
@@ -780,6 +793,9 @@ class SearchTabController extends ChangeNotifier {
     final offset = (sentinel['offset'] as num?)?.toInt() ?? 30;
     final limit = (sentinel['limit'] as num?)?.toInt() ?? 30;
     final source = '${sentinel['source'] ?? _selectedSource}';
+    if (_disposed || source != _selectedSource) return;
+    final generation = _searchId;
+    bool current() => !_disposed && _searchId == generation;
     final loadKey = '$artistId:$offset';
     if (!results.startLoadingMore(loadKey)) return;
     _notify();
@@ -790,18 +806,23 @@ class SearchTabController extends ChangeNotifier {
         offset: offset,
         source: source,
       );
+      if (!current()) return;
       final more = [for (final c in rawMore) Map<String, Object?>.of(c)];
       await _annotateAll(more);
-      if (_disposed) return;
+      if (!current()) return;
 
-      results.replaceSentinel('artist_$artistId', sentinel, more);
+      final node = {'media_type': 'artist', 'id': artistId, 'source': source};
+      results.replaceSentinel(ResultList.nodeId(node), sentinel, more);
     } catch (e) {
+      if (!current()) return;
       debugPrint('Load more albums failed: $e');
       _artistMoreFailed.add(loadKey);
       onSnack?.call('Could not load more albums: $e');
     } finally {
-      results.endLoadingMore(loadKey);
-      _notify();
+      if (current()) {
+        results.endLoadingMore(loadKey);
+        _notify();
+      }
     }
   }
 

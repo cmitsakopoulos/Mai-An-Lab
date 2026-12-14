@@ -389,7 +389,7 @@ class ResultList extends ChangeNotifier {
   final Set<String> _loadingMore = {};
 
   static String nodeId(Map<String, Object?> item) =>
-      '${item['media_type'] ?? 'track'}_${item['id'] ?? ''}';
+      '${item['source'] == null ? '' : '${item['source']}:'}${item['media_type'] ?? 'track'}_${item['id'] ?? ''}';
 
   bool isExpanded(Map<String, Object?> item) =>
       _expanded.contains(nodeId(item));
@@ -405,6 +405,7 @@ class ResultList extends ChangeNotifier {
     _expanded.clear();
     _loadingNodes.clear();
     _nodeCache.clear();
+    _loadingMore.clear();
   }
 
   void expand(String nid) => _expanded.add(nid);
