@@ -42,8 +42,8 @@ void main() async {
   NativeSoulseekEngine engine() => NativeSoulseekEngine(
     wire: IPhoneDirectWire.simulatorFixture(
       music: () async => music.path,
-      fixture: (host: '127.0.0.1', port: 37652),
-      fixtureDns: (name: 'server.fixture.test', port: 37653),
+      fixture: (host: '127.0.0.1', port: 38652),
+      fixtureDns: (name: 'server.fixture.test', port: 38653),
     ),
   );
   final session = SoulseekSession(
@@ -51,7 +51,7 @@ void main() async {
       enabled: true,
       username: user,
       password: 'fixture-only',
-      listenPort: 37654,
+      listenPort: 38654,
     ),
     initialIPhoneMode: IPhoneSoulseekMode.direct,
     initialDirectLeavePolicy: policy,

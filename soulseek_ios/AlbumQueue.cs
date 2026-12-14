@@ -218,6 +218,8 @@ sealed class AlbumQueue
             row["batch"] = item["batch"]?.DeepClone();
             row["queueState"] = state;
             if (item["message"] is JsonNode message) row["queueMessage"] = message.DeepClone();
+            // The active file's live transfer state (requested, queuedRemotely, transferring).
+            if (state == States.Active && item["transfer"] is JsonNode transfer) row["transfer"] = transfer.DeepClone();
             var bytes = row["bytes"] is JsonNode b ? (long)b : 0;
             if (state == States.Active && liveBytes != null) row["bytes"] = bytes = Math.Max(bytes, liveBytes(key));
             if (state != States.Cancelled && state != States.Refused && state != States.Failed)

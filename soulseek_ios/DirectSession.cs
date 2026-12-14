@@ -425,6 +425,13 @@ sealed class DirectSession
         }
     }
 
+    string BackgroundEnd() => queue?.State switch
+    {
+        "finished" => "The album finished in the background.",
+        "paused" => (string?)QueueView()["pause"]?["message"] ?? "The album paused in the background.",
+        _ => "No download is running in the background.",
+    };
+
     void EndBackground(string message = "No download is running in the background.")
     {
         Emit(new JsonObject { ["kind"] = "ended", ["message"] = message });
@@ -601,7 +608,7 @@ sealed class DirectSession
                 limited.TryRemove(id, out _);
                 writers.TryRemove(entry.Metadata, out _);
                 downloads.TryRemove(id, out _);
-                if (hidden && downloads.IsEmpty && !QueueRunning) EndBackground();
+                if (hidden && downloads.IsEmpty && !QueueRunning) EndBackground(BackgroundEnd());
             }
         }
     }
@@ -770,6 +777,7 @@ sealed class DirectSession
                     activeJob = id;
                     activeProgress = progress;
                     downloads[id] = entry;
+                    item.Remove("transfer");
                     q.Set(item, AlbumQueue.States.Active);
                 }
                 EmitQueue();
@@ -843,8 +851,7 @@ sealed class DirectSession
         finally
         {
             lock (gate)
-                if (hidden && downloads.IsEmpty)
-                    EndBackground(queue?.State == "finished" ? "The album finished in the background." : "The album paused in the background.");
+                if (hidden && downloads.IsEmpty) EndBackground(BackgroundEnd());
         }
     }
 

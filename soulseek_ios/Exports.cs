@@ -59,14 +59,10 @@ static class Exports
             if (method == "inspectQueue")
             {
                 // Cold launch: read the saved queue without a session or login.
-                var host = arg.TryGetProperty("fixtureHost", out var f) ? f.GetString()! : "server.slsknet.org";
-                var directory = Path.Combine(arg.GetProperty("queueRoot").GetString()!,
-                    DownloadJournal.Key(host, arg.GetProperty("username").GetString()!));
-                var journal = new DownloadJournal(directory, Path.GetFullPath(arg.GetProperty("music").GetString()!),
-                    arg.GetProperty("downloadsRoot").GetString()!);
-                reply = System.IO.File.Exists(AlbumQueue.FileIn(directory))
-                    ? AlbumQueue.Load(journal, directory, persist: false).Snapshot().ToJsonString()
-                    : "{\"state\":\"none\",\"items\":[]}";
+                reply = InspectForHost(arg.GetProperty("queueRoot").GetString()!,
+                    arg.TryGetProperty("fixtureHost", out var f) ? f.GetString()! : "server.slsknet.org",
+                    arg.GetProperty("username").GetString()!, arg.GetProperty("music").GetString()!,
+                    arg.GetProperty("downloadsRoot").GetString()!).ToJsonString();
             }
             else if (method == "verifyRoute")
             {
@@ -118,6 +114,15 @@ static class Exports
     {
         Status.TryRemove((handle, job), out _);
         if (Sessions.TryGetValue(handle, out var s)) s.Pause(job);
+    }
+
+    internal static JsonObject InspectForHost(string queueRoot, string host, string user, string music, string downloads)
+    {
+        var directory = Path.Combine(queueRoot, DownloadJournal.Key(host, user));
+        var journal = new DownloadJournal(directory, Path.GetFullPath(music), downloads);
+        return System.IO.File.Exists(AlbumQueue.FileIn(directory))
+            ? AlbumQueue.Load(journal, directory, persist: false).Snapshot()
+            : new JsonObject { ["state"] = "none", ["items"] = new JsonArray() };
     }
 
     // The album queue's system activity. Bytes so far, -1 paused or stopped, -2 finished.
