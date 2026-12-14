@@ -1,8 +1,12 @@
 // 5.2 F3: the choice is visible. A Get goes where Settings says while that
 // device can still download from the source, else to this phone, and every
 // device is named, never "Server" or "Computer".
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart' show DeviceRecord, DeviceRole;
+import 'package:mai_an_core/search_result.dart';
+import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/downloads/household_downloads.dart';
 import 'package:mai_an_lab/sync/sync_manager.dart';
 
@@ -97,5 +101,32 @@ void main() {
   test('jobs on a device that can no longer download keep its name', () {
     expect(h.name('nas'), 'Attic NAS');
     expect(h.name('gone'), 'Computer');
+  });
+
+  test('a job for a computer that is away waits, says so, and can come '
+      'back to this phone (5.2 gap 1)', () async {
+    final tmp = Directory.systemTemp.createTempSync('maian_wait_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final repo = await LibraryRepository.open(
+      '${tmp.path}/library.db',
+      writable: true,
+    );
+    addTearDown(repo.close);
+    h = HouseholdDownloads(sync, () => repo, null);
+    final uid = await repo.delegateDownload('mac', 'qobuz', const [
+      SearchResult(source: 'qobuz', kind: SearchKind.album, id: 'a-42'),
+    ], 'cd');
+    await h.refresh();
+    final job = h.jobs.single;
+    expect(job.uid, uid);
+    expect(h.waiting(job), isTrue);
+    expect(h.line(job), 'Waiting for Studio Mac to come online');
+
+    expect(await h.cancelWaiting(uid), isTrue);
+    final stopped = h.jobs.single;
+    expect(h.waiting(stopped), isFalse);
+    expect(h.line(stopped), 'Stop requested on Studio Mac');
+    // Never twice: a second move finds nothing left to stop.
+    expect(await h.cancelWaiting(uid), isFalse);
   });
 }

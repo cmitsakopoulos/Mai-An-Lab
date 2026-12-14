@@ -167,6 +167,14 @@ class HouseholdDownloads extends ChangeNotifier {
     }
   }
 
+  /// Asks the target to drop a job it hasn't started; false when it can't.
+  Future<bool> cancelWaiting(String uid) async {
+    final ok = await repository()?.stopAddressed(uid) ?? false;
+    await refresh();
+    unawaited(_sync());
+    return ok;
+  }
+
   Future<void> stop(String uid) async {
     await repository()?.stopAddressed(uid);
     await refresh();
@@ -234,6 +242,15 @@ class HouseholdDownloads extends ChangeNotifier {
     });
   }
 
+  /// A job sitting in the catalogue for a computer this phone can't see
+  /// right now, asleep or off (5.2 gap 1). It waits, never expires on its
+  /// own; the row says so and offers Stop and "Download on this phone
+  /// instead".
+  bool waiting(DownloadJob j) =>
+      j.phase == DownloadJobPhase.queued &&
+      !j.cancelRequested &&
+      !(sync.isConnected && current == j.targetDevice);
+
   String line(DownloadJob j) {
     final host = name(j.targetDevice);
     if (j.cancelRequested && !j.phase.terminal) {
@@ -243,7 +260,8 @@ class HouseholdDownloads extends ChangeNotifier {
         .where((i) => i.state == DownloadItemState.done)
         .length;
     return switch (j.phase) {
-      DownloadJobPhase.queued => 'Queued on $host',
+      DownloadJobPhase.queued =>
+        waiting(j) ? 'Waiting for $host to come online' : 'Queued on $host',
       DownloadJobPhase.waitingForHandover => 'Waiting for Soulseek on $host',
       DownloadJobPhase.transferring =>
         '$host is downloading · $done of ${j.items.length}',

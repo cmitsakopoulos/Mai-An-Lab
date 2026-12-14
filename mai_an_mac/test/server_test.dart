@@ -11,6 +11,7 @@ import 'package:test/test.dart';
 import '../src/ffmpeg.dart';
 import '../src/device_keys.dart';
 import '../src/download_credentials.dart';
+import '../src/addressed_download_runner.dart' show ActiveDownload;
 import '../src/home.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
@@ -541,6 +542,25 @@ void main() {
       expect(st['headless'], true);
       expect((st['install'] as Map)['ffmpeg'], contains('ffmpeg'));
     });
+
+    test(
+      'a download job keeps the Mac awake until it ends (5.2 gap 2)',
+      () async {
+        srv.settings.set('svc_awake', false); // no real caffeinate in tests
+        final release = Completer<void>();
+        final work = srv.gatedWork((_) => release.future);
+        expect(srv.awakeHolders, 0);
+        final running = work(_noJob);
+        await Future<void>.delayed(Duration.zero);
+        expect(srv.awakeHolders, 1);
+        release.complete();
+        await running;
+        expect(srv.awakeHolders, 0);
+        final failing = srv.gatedWork((_) async => throw StateError('cut'));
+        await expectLater(failing(_noJob), throwsStateError);
+        expect(srv.awakeHolders, 0);
+      },
+    );
 
     test('the role decides; Linux is locked to the server (5.2 F1)', () async {
       final home = MaiAnHome('${tmp.path}/home-f1');
@@ -1983,3 +2003,11 @@ class _MemoryVault implements DownloadCredentialVault {
   @override
   void delete(String source) => stored.remove(source);
 }
+
+/// A job nobody looks at: the gate and the sleep lock never read it.
+class _NoJob implements ActiveDownload {
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+final _noJob = _NoJob();

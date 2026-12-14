@@ -213,11 +213,19 @@ class DownloadQueue implements Listenable, TransferQueue {
   Future<int> runAddressedHere(String uid) async {
     final household = _household;
     final job = household?.jobs.where((job) => job.uid == uid).firstOrNull;
+    final waiting = job != null && household!.waiting(job);
     if (job == null ||
         job.requestedBy != household?.self ||
-        job.phase != addressed.DownloadJobPhase.failed ||
+        (job.phase != addressed.DownloadJobPhase.failed && !waiting) ||
         job.source == 'library') {
       throw StateError('That download cannot be moved to this phone.');
+    }
+    // Waiting for a computer that's away (5.2 gap 1): stop its copy first,
+    // so it doesn't download the same files when it wakes.
+    if (waiting && !await household.cancelWaiting(uid)) {
+      throw StateError(
+        '${household.name(job.targetDevice)} already started it.',
+      );
     }
     var queued = 0;
     for (final (i, item) in job.items.indexed) {

@@ -1275,12 +1275,20 @@ class CompanionServer {
 
   static const _providerSources = {'qobuz', 'deezer', 'soulseek'};
 
-  /// A provider worker behind D18's gate, checked when the job starts.
+  /// Jobs holding the Mac awake right now (tests).
+  int get awakeHolders => _sleepHolders;
+
+  /// [_gated] for tests: the same gate and the same sleep lock.
+  AddressedDownloadWork gatedWork(AddressedDownloadWork work) => _gated(work);
+
+  /// A provider worker behind D18's gate, checked when the job starts. The
+  /// Mac stays awake while it runs (5.2 gap 2): idle sleep would cut the
+  /// download; a lid closed on battery still sleeps, and F10 pauses the job.
   AddressedDownloadWork _gated(AddressedDownloadWork work) => (job) {
     if (!providersAllowed) {
       throw const DownloadFailure('serverRole', serverNoDownload);
     }
-    return work(job);
+    return awake(() => work(job));
   };
 
   Set<String> get _downloadCapabilities => {

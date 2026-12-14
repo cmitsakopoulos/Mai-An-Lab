@@ -497,7 +497,8 @@ class _RemoteJob extends StatelessWidget {
               },
               child: const Text('Try someone else'),
             ),
-          if (job.phase == remote.DownloadJobPhase.failed &&
+          if ((job.phase == remote.DownloadJobPhase.failed ||
+                  household.waiting(job)) &&
               job.source != 'library' &&
               job.requestedBy == household.self)
             TextButton(
