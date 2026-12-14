@@ -228,13 +228,6 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  void _changePage(int newPage) {
-    _ctrl.setPage(newPage);
-    if (_resultsScroll.hasClients) {
-      _resultsScroll.jumpTo(0);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final hasHistory = (widget.searchHistory ?? _ctrl.searchHistory) != null;
@@ -302,7 +295,7 @@ class _SearchScreenState extends State<SearchScreen> {
                                 key: const ValueKey('sel_bar'),
                                 count: ctrl.selectedCount,
                                 onExit: ctrl.exitSelection,
-                                onSelectAll: ctrl.selectAllOnPage,
+                                onSelectAll: ctrl.selectAllShown,
                                 onDownload: _downloadSelection,
                               )
                             : _SearchModeBar(
@@ -378,15 +371,6 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
               ),
             ),
-            if (ctrl.hasActiveQuery && ctrl.totalPages > 1)
-              Padding(
-                padding: EdgeInsets.only(bottom: ShellInsets.bottomOf(context)),
-                child: SearchPaginationBar(
-                  currentPage: ctrl.currentPage,
-                  totalPages: ctrl.totalPages,
-                  onChangePage: _changePage,
-                ),
-              ),
           ],
         );
       },
@@ -490,28 +474,43 @@ class _SearchScreenState extends State<SearchScreen> {
       );
     }
 
-    _appendTypedResults(context, ctrl, children, hasLocal: hasLocalForMode);
+    // One list, no pages (5.2 P1): the rows are built lazily as they
+    // scroll in, so 2,000 results cost what's on screen.
+    final rows = ctrl.visibleRows();
+    if (rows.isEmpty) _appendEmpty(ctrl, children, hasLocal: hasLocalForMode);
 
-    return ListView(
+    final hPad = Tokens.pagePad(context);
+    return CustomScrollView(
       controller: _resultsScroll,
-      padding: EdgeInsets.fromLTRB(
-        Tokens.pagePad(context),
-        topPadding + 6,
-        Tokens.pagePad(context),
-        24 + ShellInsets.bottomOf(context),
-      ),
-      children: children,
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(hPad, topPadding + 6, hPad, 0),
+          sliver: SliverList.list(children: children),
+        ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            hPad,
+            0,
+            hPad,
+            24 + ShellInsets.bottomOf(context),
+          ),
+          sliver: SliverList.builder(
+            itemCount: rows.length,
+            itemBuilder: (context, i) =>
+                _buildResultRow(ctrl, i, rows[i].item, depth: rows[i].depth),
+          ),
+        ),
+      ],
     );
   }
 
-  void _appendTypedResults(
-    BuildContext context,
+  /// Nothing to list: every result filtered out, or nothing found.
+  void _appendEmpty(
     SearchTabController ctrl,
     List<Widget> out, {
     required bool hasLocal,
   }) {
-    final rows = ctrl.currentPageRows();
-    if (rows.isEmpty && ctrl.resultCounts.total > 0) {
+    if (ctrl.resultCounts.total > 0) {
       out.add(
         FilteredEmptyState(
           total: ctrl.resultCounts.total,
@@ -520,30 +519,20 @@ class _SearchScreenState extends State<SearchScreen> {
       );
       return;
     }
-    if (rows.isEmpty) {
-      if (ctrl.remoteError == null && !ctrl.searchingLocal) {
-        out.add(
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
-            child: Text(
-              hasLocal
-                  ? 'No ${ctrl.sourceLabel} results for this search.'
-                  : ctrl.remoteEnabled
-                  ? 'No results found for "${ctrl.activeQuery}".'
-                  : 'No matches in your library for "${ctrl.activeQuery}".',
-              textAlign: hasLocal ? TextAlign.start : TextAlign.center,
-              style: const TextStyle(color: Tokens.dim, fontSize: 12),
-            ),
-          ),
-        );
-      }
-      return;
-    }
-
-    final startIndex = ctrl.currentPage * kSearchItemsPerPage;
-    for (final (i, row) in rows.indexed) {
+    if (ctrl.remoteError == null && !ctrl.searchingLocal) {
       out.add(
-        _buildResultRow(ctrl, startIndex + i, row.item, depth: row.depth),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
+          child: Text(
+            hasLocal
+                ? 'No ${ctrl.sourceLabel} results for this search.'
+                : ctrl.remoteEnabled
+                ? 'No results found for "${ctrl.activeQuery}".'
+                : 'No matches in your library for "${ctrl.activeQuery}".',
+            textAlign: hasLocal ? TextAlign.start : TextAlign.center,
+            style: const TextStyle(color: Tokens.dim, fontSize: 12),
+          ),
+        ),
       );
     }
   }

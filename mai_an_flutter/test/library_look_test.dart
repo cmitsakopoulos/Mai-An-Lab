@@ -77,9 +77,7 @@ void main() {
     );
   });
 
-  testWidgets('artists view with an artist and its album open', (
-    tester,
-  ) async {
+  testWidgets('artists view with an artist and its album open', (tester) async {
     await pumpLibrary(tester);
     await tester.tap(find.byTooltip('Artists'));
     await settle(tester);

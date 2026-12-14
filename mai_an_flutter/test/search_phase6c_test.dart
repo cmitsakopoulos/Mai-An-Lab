@@ -806,7 +806,8 @@ void main() {
         expect(searchCtrl.remoteError, isNull);
         expect(find.text('TOP RESULT · ARTIST'), findsNothing);
         expect(searchCtrl.viewMode, SearchViewMode.tracks);
-        expect(find.text('Page 1 of 2'), findsOneWidget);
+        // One list, no page bar (5.2 P1).
+        expect(find.textContaining('Page 1 of'), findsNothing);
         expect(find.byTooltip('In your library · Redownload'), findsWidgets);
 
         // 4. Switch to Deezer and back to Qobuz (Qobuz served from cache!).
@@ -818,15 +819,23 @@ void main() {
         await tester.runAsync(() => searchCtrl.setSource('qobuz'));
         await tester.pumpAndSettle();
         expect(qobuzClient.searchCalls, qCallsBefore); // cached!
-        expect(find.text('Page 1 of 2'), findsOneWidget);
 
-        // 5. Switch to Tracks mode -> 2-page pagination bar appears.
+        // 5. Tracks: all 40 in one list; scrolling reaches the 36th.
         await tester.tap(find.text('Tracks'));
         await tester.pumpAndSettle();
-        expect(find.text('Page 1 of 2'), findsOneWidget);
-        await tester.tap(find.byTooltip('Next Page'));
+        expect(find.byTooltip('Next Page'), findsNothing);
+        expect(searchCtrl.visibleRows(), hasLength(40));
+        await tester.scrollUntilVisible(
+          find.text('Track 36'),
+          300,
+          scrollable: find
+              .descendant(
+                of: find.byType(CustomScrollView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
         await tester.pumpAndSettle();
-        expect(find.text('Page 2 of 2'), findsOneWidget);
         expect(find.text('Track 36'), findsOneWidget);
 
         // 6. Long press -> details sheet -> Select… -> Select all -> Download batch -> Quality sheet.
@@ -838,14 +847,14 @@ void main() {
         expect(find.text('1 selected'), findsOneWidget);
         await tester.tap(find.text('Select all'));
         await tester.pumpAndSettle();
-        expect(find.text('5 selected'), findsOneWidget); // 5 items on page 2
+        expect(find.text('40 selected'), findsOneWidget); // every track shown
         await tester.tap(find.text('Download'));
         await tester.pumpAndSettle();
         expect(find.text('Select Quality'), findsOneWidget);
-        expect(find.text('5 items'), findsOneWidget);
+        expect(find.text('40 items'), findsOneWidget);
         await tester.tap(find.text('CD Quality'));
         await tester.pumpAndSettle();
-        expect(queue.pending.length, 5);
+        expect(queue.pending.length, 40);
         expect(searchCtrl.selectionMode, isFalse);
 
         // 7. Stream preview playback (direct Qobuz URL) and stop.
@@ -868,7 +877,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Kindred EP'), findsOneWidget);
         expect(find.text('More albums'), findsOneWidget);
-        final kindred = searchCtrl.currentPageRows().firstWhere(
+        final kindred = searchCtrl.visibleRows().firstWhere(
           (r) => r.item['ui_title'] == 'Kindred EP',
         );
         await tester.runAsync(() => searchCtrl.toggleNode(kindred.item));

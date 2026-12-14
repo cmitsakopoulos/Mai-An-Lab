@@ -201,25 +201,20 @@ void main() {
       expect(list.viewMode, SearchViewMode.albums);
     });
 
-    test('pages of 35; opening a row puts its children under it', () {
+    test('one list, no pages; opening a row puts its children under it', () {
       list.put('qobuz', {...emptyBuckets(), 'album': rows('album', 80)});
       list.setViewMode(SearchViewMode.albums);
-      expect(list.totalPages, 3);
-      expect(list.pageRows().length, 35);
+      expect(list.visibleRows().length, 80);
       final first = list.activeList.first;
       final nid = ResultList.nodeId(first);
       list.expand(nid);
       list.setChildren(nid, rows('track', 4));
-      final page = list.pageRows();
-      expect(page.length, 39);
-      expect(page[1].depth, 1);
+      final shown = list.visibleRows();
+      expect(shown.length, 84);
+      expect(shown[1].depth, 1);
       expect(list.isExpanded(first), isTrue);
       list.collapse(nid);
-      expect(list.pageRows().length, 35);
-      list.setPage(2);
-      expect(list.pageRows().length, 10);
-      list.setPage(99);
-      expect(list.page, 2);
+      expect(list.visibleRows().length, 80);
     });
 
     test('Load more replaces its row; repeats are refused', () {

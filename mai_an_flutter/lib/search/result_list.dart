@@ -8,8 +8,6 @@ import 'local_search.dart';
 import 'search_refine.dart';
 import 'search_sources.dart';
 
-const kSearchItemsPerPage = 35;
-
 /// Flattened visible tree row (used by typed Artists/Albums/Tracks pages).
 class SearchTreeRow {
   const SearchTreeRow({required this.item, required this.depth});
@@ -81,7 +79,6 @@ class ResultList extends ChangeNotifier {
     _expanded.clear();
     _loadingNodes.clear();
     _nodeCache.clear();
-    _page = 0;
     notifyListeners();
   }
 
@@ -108,7 +105,6 @@ class ResultList extends ChangeNotifier {
     if (identical(prev, next)) return;
     final src = source();
     _refine[src] = next;
-    _page = 0;
     _expanded.clear();
     // Folder children were thinned by the old file filters.
     if (_isSoulseek) _nodeCache.clear();
@@ -189,7 +185,6 @@ class ResultList extends ChangeNotifier {
     if (_viewMode == mode) return;
     _viewMode = mode;
     _expanded.clear();
-    _page = 0;
     notifyListeners();
   }
 
@@ -215,28 +210,6 @@ class ResultList extends ChangeNotifier {
       SearchViewMode.artists => (shown: artists.length, total: n('artist')),
     };
   }
-
-  // ── Pages (until P1) ───────────────────────────────────────────────────
-
-  int _page = 0;
-  int get page => _page;
-
-  int get totalPages {
-    final len = activeList.length;
-    return len == 0
-        ? 1
-        : (len + kSearchItemsPerPage - 1) ~/ kSearchItemsPerPage;
-  }
-
-  void setPage(int page) {
-    final clamped = page.clamp(0, totalPages - 1);
-    if (clamped == _page) return;
-    _page = clamped;
-    _expanded.clear();
-    notifyListeners();
-  }
-
-  void resetPage() => _page = 0;
 
   // ── Opened inline ──────────────────────────────────────────────────────
 
@@ -296,13 +269,11 @@ class ResultList extends ChangeNotifier {
     if (idx >= 0) existing.replaceRange(idx, idx + 1, more);
   }
 
-  /// The current page's rows, with anything opened inline under its row.
-  List<SearchTreeRow> pageRows() {
+  /// Every row of the current view, with anything opened inline under its
+  /// row: one list, drawn lazily (5.2 P1, no pages).
+  List<SearchTreeRow> visibleRows() {
     final list = activeList;
     if (list.isEmpty) return const [];
-    final safePage = _page.clamp(0, totalPages - 1);
-    final start = safePage * kSearchItemsPerPage;
-    final end = (start + kSearchItemsPerPage).clamp(start, list.length);
     final out = <SearchTreeRow>[];
 
     void appendWithChildren(Map<String, Object?> item, int depth) {
@@ -318,8 +289,8 @@ class ResultList extends ChangeNotifier {
       }
     }
 
-    for (var i = start; i < end; i++) {
-      appendWithChildren(list[i], 0);
+    for (final item in list) {
+      appendWithChildren(item, 0);
     }
     return out;
   }

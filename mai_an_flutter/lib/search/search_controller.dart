@@ -21,7 +21,7 @@ import 'search_refine.dart';
 import 'search_sources.dart';
 
 export 'preview_player.dart' show PreviewDownloader, kProgressConnecting;
-export 'result_list.dart' show SearchTreeRow, kSearchItemsPerPage;
+export 'result_list.dart' show SearchTreeRow;
 export 'search_sources.dart'
     show
         kMissingCredsHint,
@@ -180,10 +180,8 @@ class SearchTabController extends ChangeNotifier {
   String viewModeLabel(SearchViewMode mode) => results.viewModeLabel(mode);
   void setViewMode(SearchViewMode mode) => results.setViewMode(mode);
 
-  int get currentPage => results.page;
-  int get totalPages => results.totalPages;
-  void setPage(int page) => results.setPage(page);
-  List<SearchTreeRow> currentPageRows() => results.pageRows();
+  /// Every row of the current view (one lazy list, 5.2 P1).
+  List<SearchTreeRow> visibleRows() => results.visibleRows();
 
   bool isNodeExpanded(Map<String, Object?> item) => results.isExpanded(item);
   bool isNodeLoading(Map<String, Object?> item) => results.isLoading(item);
@@ -244,11 +242,9 @@ class SearchTabController extends ChangeNotifier {
     if (selection.toggle(r)) haptics?.trigger('selection');
   }
 
-  /// Select every selectable item on the current page.
-  void selectAllOnPage() {
-    final added = selection.addAll([
-      for (final row in currentPageRows()) row.item,
-    ]);
+  /// Select every selectable result shown.
+  void selectAllShown() {
+    final added = selection.addAll([for (final row in visibleRows()) row.item]);
     if (added > 0) haptics?.trigger('selection');
   }
 
@@ -304,12 +300,22 @@ class SearchTabController extends ChangeNotifier {
     }
 
     if (results.isFresh(src, _activeQuery)) {
-      results.resetPage();
       _notify();
       return;
     }
 
     await search(_activeQuery);
+  }
+
+  /// Shows [buckets] as the current source's answers to [query], as if a
+  /// search had returned them.
+  @visibleForTesting
+  void debugShowResults(
+    String query,
+    Map<String, List<Map<String, Object?>>> buckets,
+  ) {
+    _activeQuery = query;
+    results.put(_selectedSource, buckets, query: query);
   }
 
   /// Entry point from Library → Long-press → Redownload.
@@ -351,7 +357,6 @@ class SearchTabController extends ChangeNotifier {
     _searchingLocal = true;
     _remoteError = null;
     results.resetTree();
-    results.resetPage();
     preview.reset();
 
     unawaited(searchHistory?.add(query));
@@ -459,7 +464,6 @@ class SearchTabController extends ChangeNotifier {
       final mType = '${item['media_type'] ?? 'track'}';
       buckets[mType]?.add(item);
     }
-    results.resetPage();
     results.put(_selectedSource, buckets, query: query);
     _notify();
   }
