@@ -269,6 +269,12 @@ Future<List<String>> downloadFromSource({
       throw Exception('No tracks could be resolved for download$reason');
     }
 
+    if (activeJobs.length != tracks.length) {
+      throw StateError(
+        'Could not resolve all tracks in this release. Check the source and try again.',
+      );
+    }
+
     var downloadedBytes = 0;
     var completedTracks = 0;
     var lastUpdateMs = 0;

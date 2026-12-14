@@ -420,19 +420,17 @@ void main() {
       });
     });
 
-    test('cancel during the retry wait', () {
+    test('a failed provider request waits for an explicit retry', () {
       fakeAsync((async) {
         final host = _Host();
         final q = DownloadQueue(host, bridge: _Bridge());
         host.onDownload = (_, _, _) async => throw StateError('offline');
         q.enqueue(_item(1));
         async.elapse(const Duration(seconds: 2));
-        expect(q.currentJob?.status, 'Retrying');
-        q.cancelCurrent();
-        async.elapse(const Duration(seconds: 1));
+        async.elapse(const Duration(seconds: 20));
         final job = q.history.single;
-        expect(job.state, JobState.cancelled);
-        expect(job.detail, 'Aborted by user');
+        expect(job.state, JobState.failed);
+        expect(job.detail, contains('offline'));
         expect(host.downloads, 1);
       });
     });

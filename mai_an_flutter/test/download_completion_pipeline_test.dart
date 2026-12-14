@@ -603,7 +603,11 @@ void main() {
         }, qualityTier: 'hires');
         await queue.worker;
 
-        expect(job.state, JobState.done, reason: job.detail);
+        expect(job.state, JobState.failed);
+        expect(encodeAttempts, 1);
+        final manual = queue.retry(job.id)!;
+        await queue.worker;
+        expect(manual.state, JobState.done, reason: manual.detail);
         expect(encodeAttempts, 2);
         expect(dl.acquisitions, 1);
         final finalM4a = '${libraryDir.path}/04. Weird Fishes.m4a';
@@ -614,7 +618,7 @@ void main() {
         final rows = await library.repository!.trackMetadataByPaths([finalM4a]);
         expect(rows[finalM4a]?['format'], 'M4A');
 
-        // Case B: persistent conversion failure across all 3 attempts retains raw FLAC.
+        // Case B: persistent conversion failure with no automatic retry retains raw FLAC.
         final alwaysFail = _m4aFakeBackend(
           encoder:
               ({
@@ -662,7 +666,7 @@ void main() {
         await failQueue.worker;
 
         expect(failedJob.state, JobState.failed);
-        expect(alwaysFail.calls, hasLength(3));
+        expect(alwaysFail.calls, hasLength(1));
         expect(failedJob.detail, contains('Codec unavailable'));
         expect(
           File(

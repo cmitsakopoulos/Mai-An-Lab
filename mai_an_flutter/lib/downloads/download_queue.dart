@@ -545,6 +545,7 @@ class DownloadQueue implements Listenable, TransferQueue {
           detail: detail,
         ),
         isCancelled: () => _cancel,
+        maxAttempts: job.source == 'companion' ? 3 : 1,
         retryDelay: retryDelay,
         clock: _clock,
         download: (target, {required progress, required isCancelled}) async {
