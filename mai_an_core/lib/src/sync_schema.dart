@@ -189,8 +189,8 @@ const aliasSyncFields = ['alias', 'canonical', 'enrichment', 'created'];
 const artworkSyncFields = ['type', 'size', 'width', 'height', 'thumb'];
 
 /// A device's record (5.0 D2.2 adds role, addresses as JSON `host:port`,
-/// its remote-link id, when it last said so, and what it can do as JSON):
-/// written by itself only. Keys are never here.
+/// its remote-link id, when it last said so, and what it can do as JSON;
+/// 5.2 C7 adds `keep_format`): written by itself only. Keys are never here.
 const deviceSyncFields = [
   'name',
   'kind',
@@ -200,6 +200,7 @@ const deviceSyncFields = [
   'remote',
   'seen',
   'can',
+  'keep_format',
 ];
 
 const playlistSyncFields = ['name', 'color', 'smart', 'created'];

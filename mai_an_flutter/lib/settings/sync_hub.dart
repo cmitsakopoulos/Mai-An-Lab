@@ -4,7 +4,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show ActiveStream, DeviceRole, KeepMode;
+    show
+        ActiveStream,
+        DeviceRole,
+        FormatProfile,
+        KeepMode,
+        parseDeviceKeepFormat;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notify.dart';
@@ -253,6 +258,10 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           : '$days days ago'}';
     }
 
+    String? formatNote(Object? raw) => raw is String && raw.isNotEmpty
+        ? 'Keeps ${parseDeviceKeepFormat(raw).shortLabel}'
+        : null;
+
     Widget dotIcon(IconData i, bool on) =>
         SettingsIcon(i, color: on ? context.success : Tokens.dim);
     // 5.1 N6: the household as a graph, which takes the place of a row per
@@ -273,6 +282,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           subtitle: [
             _roleOf(me),
             'Connected',
+            ?formatNote(me['keep_format']),
             if (_amounts(me).isNotEmpty) _amounts(me),
           ].join(' · '),
           trailing: _netLoading
@@ -300,6 +310,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                   : [
                           _roleOf(c),
                           c['online'] == true ? 'Online' : 'Not synced lately',
+                          ?formatNote(c['keep_format']),
                           if (_amounts(c).isNotEmpty) _amounts(c),
                         ].join(' · ') +
                         _ms(c['rtt']),
@@ -312,6 +323,9 @@ class SyncHubGroupState extends State<SyncHubGroup> {
                   '${p['name'] ?? 'Phone'}${isSelf(p) ? ' (this phone)' : ''}',
               subtitle: [
                 phoneLine(p),
+                ?formatNote(
+                  isSelf(p) ? m.keepHere.format.wire : p['keep_format'],
+                ),
                 if ((isSelf(p) && m.streamer != null
                         ? m.client?.streamCacheBytes
                         : p['cache'])
@@ -1058,6 +1072,7 @@ class SyncHubGroupState extends State<SyncHubGroup> {
   Widget? _keepSection() {
     if (m.known.all.isEmpty && !m.isConnected) return null;
     final mode = m.keepHere.mode;
+    final format = m.keepHere.format;
     final kept = m.keepHere.keep.length;
     Widget choice(KeepMode k, IconData icon, String title, String line) =>
         SettingsTile(
@@ -1104,6 +1119,20 @@ class SyncHubGroupState extends State<SyncHubGroup> {
           Icons.library_music_rounded,
           'Everything',
           'Every song in the library comes to this phone.',
+        ),
+        SettingsPickerTile<FormatProfile>(
+          leading: const SettingsIcon(Icons.high_quality_rounded),
+          title: 'Keep files here as',
+          subtitle: '${format.shortLabel} · ${format.subtitle}',
+          value: format,
+          options: [
+            for (final f in FormatProfile.deviceFormats)
+              SettingsOption(f, f.shortLabel, subtitle: f.subtitle),
+          ],
+          onChanged: (f) async {
+            await m.setKeepFormat(f);
+            if (mounted) setState(() {});
+          },
         ),
         if (widget.freeUp case final lib?)
           SettingsTile(

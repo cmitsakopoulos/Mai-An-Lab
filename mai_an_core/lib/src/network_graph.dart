@@ -1,4 +1,5 @@
 import 'catalogue.dart';
+import 'formats.dart';
 import 'household.dart';
 import 'roles.dart';
 
@@ -168,6 +169,7 @@ class GraphNode {
     this.onlyHere,
     this.behind,
     this.syncedAt,
+    this.keepFormat = FormatProfile.original,
   });
 
   final String uid, name;
@@ -189,6 +191,9 @@ class GraphNode {
   final int? behind;
   final DateTime? syncedAt;
 
+  /// Per-device storage format preference (5.2 C7).
+  final FormatProfile keepFormat;
+
   /// `here`, `up`, `asleep` (wakeable) or `away`.
   String get state => here
       ? 'here'
@@ -205,6 +210,7 @@ class GraphNode {
     'here': here,
     'state': state,
     'wakeable': wakeable,
+    'keep_format': keepFormat.wire,
     'seen': ?seen?.millisecondsSinceEpoch,
     'songs': ?songs,
     'only_here': ?onlyHere,
@@ -320,6 +326,7 @@ NetworkGraph buildGraph({
         onlyHere: music?.onlyHere[d.uid] ?? (music == null ? null : 0),
         behind: s?.behind,
         syncedAt: s?.at,
+        keepFormat: d.keepFormat,
       ),
     );
     if (me) continue;

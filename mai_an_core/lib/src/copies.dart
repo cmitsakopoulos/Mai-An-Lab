@@ -172,6 +172,47 @@ List<SongCopy> copiesOf(Catalogue cat, int songId, {required String here}) {
   return out;
 }
 
+/// Lossless copies of [songId] held by devices other than [here] (5.2 C7: a
+/// lossy copy never counts as a copy of a lossless file for the last-copy
+/// rule).
+List<SongCopy> losslessCopiesElsewhere(
+  Catalogue cat,
+  int songId, {
+  required String here,
+}) => [
+  for (final c in copiesOf(cat, songId, here: here))
+    if (!c.here && c.lossless) c,
+];
+
+/// True when another device holds at least one lossless copy of [songId].
+bool hasLosslessCopyElsewhere(
+  Catalogue cat,
+  int songId, {
+  required String here,
+}) => losslessCopiesElsewhere(cat, songId, here: here).isNotEmpty;
+
+/// True when [here] holds a lossless copy of [songId] and no other device
+/// holds a lossless copy (5.2 C5 / C7).
+bool isOnlyLosslessCopy(Catalogue cat, int songId, {required String here}) {
+  final all = copiesOf(cat, songId, here: here);
+  final losslessHere = all.any((c) => c.here && c.lossless);
+  if (!losslessHere) return false;
+  return !all.any((c) => !c.here && c.lossless);
+}
+
+/// Whether [candidate] on another device can satisfy the last-copy rule for
+/// [source] (5.2 C7): a lossy candidate never satisfies last-copy protection
+/// for a lossless source, and byte-exact equality ([SongCopy.sha]) is still
+/// required for removal.
+bool copySatisfiesLastCopy({
+  required SongCopy source,
+  required SongCopy candidate,
+}) {
+  if (source.lossless && !candidate.lossless) return false;
+  final s = source.sha, c = candidate.sha;
+  return s != null && s.isNotEmpty && c == s;
+}
+
 /// How a copy is chosen.
 enum CopyRule {
   /// The best quality any reachable device holds (the default).

@@ -18,6 +18,7 @@ class LibraryLayout {
     this.phonePaths,
     this.askPhone,
     this.onChange,
+    this.onFormatChange,
   });
 
   final Settings settings;
@@ -31,8 +32,9 @@ class LibraryLayout {
   /// Asks the phone to send these paths here (`library.send_to_mac`).
   final Future<bool> Function(List<String> paths)? askPhone;
   final void Function()? onChange;
+  final void Function(FormatProfile format)? onFormatChange;
 
-  static const _mode = 'layout', _keep = 'keep';
+  static const _mode = 'layout', _keep = 'keep', _format = 'keep_format';
 
   KeepMode get mode => KeepMode.parse(settings.get(_mode));
   set mode(KeepMode m) {
@@ -40,6 +42,17 @@ class LibraryLayout {
     _rev++;
     onChange?.call();
     unawaited(fill());
+  }
+
+  /// What format this computer keeps its files in (5.2 C7). Defaults to
+  /// [FormatProfile.original] for existing installations.
+  FormatProfile get format => parseDeviceKeepFormat(settings.get(_format));
+  set format(FormatProfile f) {
+    final clean = parseDeviceKeepFormat(f);
+    settings.set(_format, clean.wire);
+    _rev++;
+    onFormatChange?.call(clean);
+    onChange?.call();
   }
 
   Set<String> get keep => {
@@ -125,6 +138,12 @@ class LibraryLayout {
 
   Map<String, Object?> toPage() => {
     'mode': mode.name,
+    'format': format.wire,
+    'format_label': format.shortLabel,
+    'formats': [
+      for (final f in FormatProfile.deviceFormats)
+        {'wire': f.wire, 'label': f.shortLabel, 'subtitle': f.subtitle},
+    ],
     'kept': keep.length,
     'missing': missing,
     'rev': _rev,

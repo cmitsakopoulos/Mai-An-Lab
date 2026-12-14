@@ -157,6 +157,11 @@ void _createNew(Database db) {
       db.execute('ALTER TABLE devices ADD COLUMN $col $type');
     }
   }
+  // 5.2 C7: per-device storage format preference, synced across the household.
+  // NULL/missing defaults to FormatProfile.original so existing installs stay unchanged.
+  if (!have.contains('keep_format')) {
+    db.execute('ALTER TABLE devices ADD COLUMN keep_format TEXT');
+  }
   db.execute('''
     CREATE TABLE IF NOT EXISTS artists (
       id        INTEGER PRIMARY KEY AUTOINCREMENT,

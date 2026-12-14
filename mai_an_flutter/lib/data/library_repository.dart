@@ -355,8 +355,12 @@ class LibraryRepository {
       _db.run((db) => storeLyricsJob(db, uid, l));
 
   /// Who this phone is to the other device, and what it has seen.
-  Future<Map<String, Object?>> syncHello(String name) =>
-      _db.run((db) => syncHelloJob(db, name));
+  Future<Map<String, Object?>> syncHello(String name, {String? keepFormat}) =>
+      _db.run((db) => syncHelloJob(db, name, keepFormat: keepFormat));
+
+  /// Updates this phone's synced `keep_format` device preference (5.2 C7).
+  Future<bool> setDeviceKeepFormat(String keepFormat) =>
+      _writeR((db) => setDeviceKeepFormatJob(db, keepFormat));
 
   /// Every device of the household, as the catalogue knows them (5.0 D2.2).
   Future<List<Map<String, Object?>>> householdDevices() =>

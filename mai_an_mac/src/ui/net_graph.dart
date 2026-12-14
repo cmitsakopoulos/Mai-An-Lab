@@ -29,6 +29,7 @@ export function relayPlace(host) {
 
 export const msText = v => v == null ? '' : v < 1 ? '<1 ms' : Math.round(v) + ' ms';
 export const rateText = r => r == null || r <= 0 ? '' : size(r) + '/s';
+export const keepFormatLabel = w => ({original: 'Original', flac_16: 'CD', cd: 'CD', aac_320k: 'High', mp3: 'High', aac_256k: 'AAC 256', aac_192k: 'AAC 192'}[w] || 'Original');
 
 const W = 760, H = 360, CX = W / 2, CY = H / 2 - 6;
 const ROLE_ICON = {phone: 'phone', companion: 'chip', server: 'disk'};
@@ -73,8 +74,10 @@ function nodeLine(n, e, lens) {
     return n.behind === 0 ? 'In sync' : compact(n.behind) + ' change' + (n.behind === 1 ? '' : 's') + ' behind';
   }
   if (lens === 'music') {
-    if (n.songs == null) return '';
-    return compact(n.songs) + ' songs';
+    const parts = [];
+    if (n.songs != null) parts.push(compact(n.songs) + ' songs');
+    if (n.keep_format) parts.push(keepFormatLabel(n.keep_format));
+    return parts.join(' · ');
   }
   if (lens === 'activity') {
     const f = (e && e.flows) || [];

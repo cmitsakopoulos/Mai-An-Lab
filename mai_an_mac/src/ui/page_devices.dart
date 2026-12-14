@@ -18,7 +18,7 @@ import {clearCacheButton, cacheSize} from '/js/household.js';
 import {renderPhone} from '/js/pages/phone.js';
 import {renderUpdates} from '/js/pages/updates.js';
 import {renderTransfers, leaveTransfers} from '/js/pages/transfers.js';
-import {drawGraph, LENSES, pathWord, msText, rateText, relayPlace} from '/js/netgraph.js';
+import {drawGraph, LENSES, pathWord, msText, rateText, relayPlace, keepFormatLabel} from '/js/netgraph.js';
 
 // ── Tabs ── `#devices/<tab>` picks one; a section link such as
 // `#devices/care` opens the tab that holds it. The last tab is remembered.
@@ -202,6 +202,7 @@ function nodeSummary(n, e) {
   const parts = [];
   if (!n.here) parts.push(e ? pathWord(e.path, n.role !== 'phone') + (e.rtt_ms != null ? ' · ' + msText(e.rtt_ms) : '') : '');
   if (n.songs != null) parts.push(compact(n.songs) + ' songs' + (n.only_here ? ', ' + compact(n.only_here) + ' only here' : ''));
+  if (n.keep_format) parts.push('Keeps ' + keepFormatLabel(n.keep_format));
   if (!n.here && n.behind != null) parts.push(n.behind === 0 ? 'in sync' : compact(n.behind) + ' changes behind');
   return parts.filter(Boolean).join(' · ');
 }
@@ -259,7 +260,7 @@ export function renderNet(s, fromGraph) {
   if (graph && nodeOf(graph.here)) return renderGraph(s);
   $('netMap').className = 'card net';
   const m = s.mac || {};
-  const me = [s.stream_cache?.used > 0 ? cacheSize(s.stream_cache.used) + ' cached' : null, s.songs != null ? compact(s.songs) + ' songs' : null, m.free != null ? size(m.free) + ' free' : null].filter(Boolean).join(' · ');
+  const me = [s.layout?.format ? 'Keeps ' + keepFormatLabel(s.layout.format) : null, s.stream_cache?.used > 0 ? cacheSize(s.stream_cache.used) + ' cached' : null, s.songs != null ? compact(s.songs) + ' songs' : null, m.free != null ? size(m.free) + ' free' : null].filter(Boolean).join(' · ');
   const hub = node('chip', 'mac', s.name, 'This computer · ' + roleOf(s.role) + (me ? ' · ' + me : ''), e => openMenu(e.currentTarget, hubItems(s)));
   const phones = phonesOf(s), computers = (s.household && s.household.computers) || [];
   const spokes = [...phones.map(p => phoneSpoke(s, p)), ...computers.map(computerSpoke), ...elsewhere(s, phones, computers)];
@@ -304,7 +305,7 @@ function elsewhere(s, phones, computers) {
   const near = new Set([h.me, ...computers.map(c => c.uid)]);
   const names = new Set(phones.map(p => p.name));
   return (h.devices || []).filter(d => !near.has(d.uid) && !(d.kind === 'phone' && names.has(d.name))).map(d => {
-    const sub = roleOf(d.role) + (d.seen ? ' · said hello ' + agoMs(d.seen) : '');
+    const sub = [roleOf(d.role), d.keep_format ? 'Keeps ' + keepFormatLabel(d.keep_format) : null, d.seen ? 'said hello ' + agoMs(d.seen) : null].filter(Boolean).join(' · ');
     return spoke('off', 'through the others', node(d.kind === 'phone' ? 'phone' : 'chip', '', d.name, sub, e => openMenu(e.currentTarget, [
       {note: d.name + ' shares the library through another device. Pair it here to reach it directly.'},
       {label: 'Pair a phone or computer', icon: 'plus', run: () => go('settings/household')},

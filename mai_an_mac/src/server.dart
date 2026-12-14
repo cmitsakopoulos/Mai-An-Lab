@@ -13,6 +13,7 @@ import 'package:mai_an_core/catalogue.dart'
         Catalogue,
         deviceRecord,
         householdDevices,
+        keepFormatFor,
         sayWhoIAm,
         DeviceRecord,
         Flow,
@@ -630,6 +631,7 @@ class CompanionServer {
       'paths': paths,
     }, const Duration(seconds: 20))).ok,
     onChange: _changed,
+    onFormatChange: (_) => unawaited(sayRecord(force: true)),
   );
 
   /// The last-copy rule (5.0 D.4): the phone hashes its files only when a
@@ -942,6 +944,7 @@ class CompanionServer {
       role: role,
       addrs: addrs,
       remote: remote.available ? remote.id : null,
+      keepFormat: layout.format,
     );
   }
 
@@ -1749,6 +1752,22 @@ class CompanionServer {
         () => {'name': name, 'online': false, 'self': id == requester},
       );
       phone['seen'] = d['seen'];
+      if (home.catalogueOpen) {
+        final uid = (d['uid'] as String?) ?? _phoneUid(name);
+        if (uid != null && uid.isNotEmpty) {
+          phone['keep_format'] = keepFormatFor(home.catalogue, uid).wire;
+        }
+      }
+    }
+    if (home.catalogueOpen) {
+      for (final p in phones.values) {
+        if (p['keep_format'] == null && p['name'] is String) {
+          final uid = _phoneUid(p['name']! as String);
+          if (uid != null) {
+            p['keep_format'] = keepFormatFor(home.catalogue, uid).wire;
+          }
+        }
+      }
     }
     final myCache = await playback.streamUsage();
     await _json(req, {
@@ -1757,6 +1776,7 @@ class CompanionServer {
         'uid': ?(home.catalogueOpen ? home.sync.deviceUid : null),
         'os': HostOs.current.name,
         'role': role.name,
+        'keep_format': layout.format.wire,
         'songs': home.catalogueOpen ? _songCount() : null,
         'free': mac['free'],
         'cache': myCache,
@@ -1768,6 +1788,8 @@ class CompanionServer {
             'name': p.name,
             'uid': p.uid,
             'role': p.role.name,
+            if (home.catalogueOpen)
+              'keep_format': keepFormatFor(home.catalogue, p.uid).wire,
             'online':
                 p.lastError == null &&
                 p.lastSync != null &&

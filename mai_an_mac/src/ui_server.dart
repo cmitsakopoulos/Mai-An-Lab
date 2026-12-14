@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
+        FormatProfile,
         KeepMode,
         LyricsLookupError,
         freeUpOrder,
@@ -979,14 +980,37 @@ class UiServer {
         }
         server.role = DeviceRole.parse(r);
         return _ok(req, {'role': server.role.name});
-      // What this computer keeps (5.0 D.3).
+      // What this computer keeps (5.0 D.3, 5.2 C7).
       case '/api/layout':
         final b = await _body(req);
         final m = b['mode'];
-        if (m is! String || !KeepMode.values.any((k) => k.name == m)) {
+        final rawFmt = b['format'];
+        if (m == null && rawFmt == null) {
           return _bad(req, 'Pick how the library works here');
         }
-        server.layout.mode = KeepMode.parse(m);
+        if (m != null) {
+          if (m is! String || !KeepMode.values.any((k) => k.name == m)) {
+            return _bad(req, 'Pick how the library works here');
+          }
+          server.layout.mode = KeepMode.parse(m);
+        }
+        if (rawFmt != null) {
+          final parsed = FormatProfile.tryParse(rawFmt);
+          if (parsed == null || !FormatProfile.deviceFormats.contains(parsed)) {
+            return _bad(req, 'Pick a valid storage format');
+          }
+          server.layout.format = parsed;
+          await server.sayRecord(force: true);
+        }
+        return _ok(req, server.layout.toPage());
+      case '/api/layout/format':
+        final b = await _body(req);
+        final parsed = FormatProfile.tryParse(b['format']);
+        if (parsed == null || !FormatProfile.deviceFormats.contains(parsed)) {
+          return _bad(req, 'Pick a valid storage format');
+        }
+        server.layout.format = parsed;
+        await server.sayRecord(force: true);
         return _ok(req, server.layout.toPage());
       // This computer's stream cache limit and Clear (5.0 D2.10).
       case '/api/stream-cache/limit':

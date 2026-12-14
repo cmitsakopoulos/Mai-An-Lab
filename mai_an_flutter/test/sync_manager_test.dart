@@ -1608,7 +1608,11 @@ void main() {
 
   group('texts', () {
     test('quality labels', () {
+      expect(transferQualityLabel({'quality': 'flac_16'}), 'FLAC 16-bit');
+      expect(transferQualityLabel({'quality': 'aac_320k'}), 'AAC 320');
       expect(transferQualityLabel({'quality': 'aac_256k'}), 'AAC 256');
+      expect(transferQualityLabel({'quality': 'aac_192k'}), 'AAC 192');
+      expect(transferQualityLabel({'quality': 'aac_vbr_max'}), 'AAC VBR');
       expect(
         transferQualityLabel({'quality': 'original', 'extension': 'mp3'}),
         'MP3',

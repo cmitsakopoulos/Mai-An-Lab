@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'catalogue.dart';
+import 'formats.dart';
 import 'roles.dart';
 
 /// What a device can do for the others (5.0 D2.2).
@@ -32,6 +33,7 @@ class DeviceRecord {
     this.remote,
     this.seen,
     this.can = const {},
+    this.keepFormat = FormatProfile.original,
   });
 
   factory DeviceRecord.fromRow(Map<String, Object?> r) {
@@ -53,6 +55,7 @@ class DeviceRecord {
             )
           : null,
       can: _strings(r['can']).toSet(),
+      keepFormat: parseDeviceKeepFormat(r['keep_format']),
     );
   }
 
@@ -82,6 +85,10 @@ class DeviceRecord {
   final DateTime? seen;
   final Set<String> can;
 
+  /// What format this device keeps its music files in (5.2 C7).
+  /// Defaults to [FormatProfile.original] for existing installations.
+  final FormatProfile keepFormat;
+
   bool get isPhone => role == DeviceRole.phone;
   bool get plays => role.plays && can.contains(DeviceCan.play);
 
@@ -94,6 +101,7 @@ class DeviceRecord {
     'remote': ?remote,
     'seen': seen?.millisecondsSinceEpoch,
     'can': can.toList()..sort(),
+    'keep_format': keepFormat.wire,
   };
 
   static List<String> _strings(Object? v) {
@@ -132,10 +140,46 @@ DeviceRecord? deviceRecord(Catalogue cat, String uid) {
   return r.isEmpty ? null : DeviceRecord.fromRow(r.first);
 }
 
+/// Effective per-device storage format for [deviceUid] (5.2 C7).
+/// Returns [FormatProfile.original] when the device is unknown or has not
+/// selected a format.
+FormatProfile keepFormatFor(Catalogue cat, String deviceUid) =>
+    deviceRecord(cat, deviceUid)?.keepFormat ?? FormatProfile.defaultDevice;
+
+/// Updates this device's own `keep_format` preference in the catalogue
+/// (5.2 C7). Logs a sync change only when the effective choice changed.
+/// Returns true if the row was updated.
+bool setDeviceKeepFormat(
+  Catalogue cat, {
+  required String uid,
+  required FormatProfile format,
+  DateTime? now,
+}) {
+  final wire = parseDeviceKeepFormat(format).wire;
+  final old = cat.db.select('SELECT keep_format FROM devices WHERE uid = ?', [
+    uid,
+  ]);
+  if (old.isEmpty) return false;
+  final existing = old.first['keep_format'];
+  if (existing == wire ||
+      (existing == null && wire == FormatProfile.defaultDevice.wire)) {
+    return false;
+  }
+  final t = (now ?? DateTime.now()).millisecondsSinceEpoch / 1000;
+  cat.db.execute('UPDATE devices SET keep_format = ?, seen = ? WHERE uid = ?', [
+    wire,
+    t,
+    uid,
+  ]);
+  return true;
+}
+
 /// Writes this device's own record ([uid] must be this catalogue's device):
 /// only what changed, so a record that says the same thing logs nothing.
 /// `seen` is refreshed when anything else changed, or when it is older
-/// than [refresh]. Returns whether anything was written (and so syncs).
+/// than [refresh]. When [keepFormat] is omitted (`null`), an existing saved
+/// `keep_format` is preserved untouched. Returns whether anything was written
+/// (and so syncs).
 bool sayWhoIAm(
   Catalogue cat, {
   required String uid,
@@ -145,10 +189,14 @@ bool sayWhoIAm(
   List<String> addrs = const [],
   String? remote,
   Set<String>? can,
+  FormatProfile? keepFormat,
   DateTime? now,
   Duration refresh = const Duration(hours: 1),
 }) {
   final t = (now ?? DateTime.now()).millisecondsSinceEpoch / 1000;
+  final formatWire = keepFormat == null
+      ? null
+      : parseDeviceKeepFormat(keepFormat).wire;
   final want = <String, Object?>{
     'name': name,
     'kind': kind,
@@ -156,13 +204,25 @@ bool sayWhoIAm(
     'addrs': jsonEncode(addrs),
     'remote': remote,
     'can': jsonEncode((can ?? canFor(role)).toList()..sort()),
+    'keep_format': ?formatWire,
   };
   final old = cat.db.select('SELECT * FROM devices WHERE uid = ?', [uid]);
   if (old.isEmpty) {
     cat.db.execute(
       'INSERT INTO devices (uid, name, kind, created, role, addrs, remote, '
-      'seen, can) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [uid, name, kind, t, want['role'], want['addrs'], remote, t, want['can']],
+      'seen, can, keep_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        uid,
+        name,
+        kind,
+        t,
+        want['role'],
+        want['addrs'],
+        remote,
+        t,
+        want['can'],
+        formatWire,
+      ],
     );
     return true;
   }

@@ -512,3 +512,207 @@ String _cleanExtension(String? ext) {
   }
   return s.toLowerCase();
 }
+
+/// Normalise a per-device "Keep files here as" choice to
+/// [FormatProfile.deviceFormats], defaulting to [FormatProfile.original] for
+/// null, empty or unsupported values (5.2 C7).
+FormatProfile parseDeviceKeepFormat(Object? raw) {
+  final p = FormatProfile.tryParse(raw);
+  return (p != null && FormatProfile.deviceFormats.contains(p))
+      ? p
+      : FormatProfile.defaultDevice;
+}
+
+/// Where conversion for a transfer or download runs (5.2 C7).
+enum ConversionSite {
+  /// No conversion needed (source already satisfies target format or rule 5).
+  none,
+
+  /// Sender host converts before transmitting (sender has ffmpeg).
+  sender,
+
+  /// Receiving device converts after receiving (e.g. phone via MediaCodec when
+  /// sender has no ffmpeg).
+  receiver,
+
+  /// Local device converts after downloading into its library.
+  local,
+}
+
+/// Resolved conversion decision for one file under 5.2 D1, rule 5, C3 and C7.
+class ConversionPlan {
+  const ConversionPlan({required this.target, required this.site, this.reason});
+
+  /// Effective format target ([FormatProfile.original] when kept as-is under
+  /// rule 5, or the requested target when [site] is [ConversionSite.none] due
+  /// to a platform capability limit such as no FLAC resampler on Android).
+  final FormatProfile target;
+
+  /// Where conversion runs ([ConversionSite.none] when no conversion runs).
+  final ConversionSite site;
+
+  /// Plain-language explanation when conversion is skipped for a capability
+  /// reason (e.g. phone keeping 24-bit FLAC because it has no resampler).
+  final String? reason;
+
+  bool get shouldConvert => site != ConversionSite.none;
+  bool get convertOnSender => site == ConversionSite.sender;
+  bool get convertOnReceiver => site == ConversionSite.receiver;
+  bool get convertLocally => site == ConversionSite.local;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ConversionPlan &&
+      other.target == target &&
+      other.site == site &&
+      other.reason == reason;
+
+  @override
+  int get hashCode => Object.hash(target, site, reason);
+
+  @override
+  String toString() =>
+      'ConversionPlan(target: ${target.wire}, site: ${site.name}'
+      '${reason != null ? ', reason: $reason' : ''})';
+}
+
+const _phoneNoFlacResamplerReason =
+    'Kept lossless as-is: this phone has no FLAC resampler';
+
+int _formatCeilingRank(FormatProfile p) => switch (p) {
+  FormatProfile.original => 100,
+  FormatProfile.hiRes => 90,
+  FormatProfile.cd => 80,
+  FormatProfile.aacVbr => 75,
+  FormatProfile.high => 70,
+  FormatProfile.aac256 => 60,
+  FormatProfile.aac192 => 50,
+};
+
+/// Resolve the effective download target from a device's "Keep files here as"
+/// rule ([deviceFormat]) and an optional [requestedTier] (5.2 D1 / C7 / rule 5).
+///
+/// - [FormatProfile.original] means no limit.
+/// - When both are constrained, returns the lower of the two (e.g. Hi-Res tier
+///   on a device keeping High yields High; High tier on a device keeping
+///   Original yields High).
+/// - When [source] is provided, never returns anything better than [source]:
+///   if [source] would not be converted under the combined target (e.g. a
+///   256 kbps MP3 under High, or a 16-bit/44.1 kHz FLAC under CD), returns
+///   [FormatProfile.original].
+FormatProfile effectiveDownloadFormat({
+  required FormatProfile deviceFormat,
+  FormatProfile? requestedTier,
+  AudioQuality? source,
+}) {
+  final FormatProfile combined;
+  if (requestedTier == null || requestedTier == FormatProfile.original) {
+    combined = deviceFormat;
+  } else if (deviceFormat == FormatProfile.original) {
+    combined = requestedTier;
+  } else {
+    combined =
+        _formatCeilingRank(deviceFormat) <= _formatCeilingRank(requestedTier)
+        ? deviceFormat
+        : requestedTier;
+  }
+  if (source == null) return combined;
+  if (combined == FormatProfile.hiRes && !source.lossless) {
+    return FormatProfile.original;
+  }
+  if (combined.transcodes && !combined.needsConversion(source)) {
+    return FormatProfile.original;
+  }
+  return combined;
+}
+
+/// Resolve C7's conversion policy for a copy sent from one device to another:
+/// converted by the sender when it has ffmpeg, else by the receiving device
+/// (receiving phone via MediaCodec for AAC; keeping 24-bit FLAC as-is when no
+/// FLAC resampler is available).
+ConversionPlan planTransferConversion({
+  required AudioQuality source,
+  required FormatProfile targetFormat,
+  required bool senderHasFfmpeg,
+  bool receiverIsPhone = true,
+  bool receiverHasFfmpeg = false,
+}) {
+  if (!targetFormat.needsConversion(source)) {
+    return const ConversionPlan(
+      target: FormatProfile.original,
+      site: ConversionSite.none,
+    );
+  }
+  if (senderHasFfmpeg) {
+    return ConversionPlan(target: targetFormat, site: ConversionSite.sender);
+  }
+  if (receiverHasFfmpeg) {
+    return ConversionPlan(target: targetFormat, site: ConversionSite.receiver);
+  }
+  if (receiverIsPhone) {
+    if (targetFormat.isLossy) {
+      return ConversionPlan(
+        target: targetFormat,
+        site: ConversionSite.receiver,
+      );
+    }
+    if (targetFormat == FormatProfile.cd) {
+      return const ConversionPlan(
+        target: FormatProfile.cd,
+        site: ConversionSite.none,
+        reason: _phoneNoFlacResamplerReason,
+      );
+    }
+  }
+  return ConversionPlan(
+    target: targetFormat,
+    site: ConversionSite.none,
+    reason: 'No converter available on sender or receiver',
+  );
+}
+
+/// Resolve C7's conversion policy for a download made directly on a device.
+///
+/// Combines [deviceFormat] and [requestedTier] via [effectiveDownloadFormat].
+/// On a phone (`isPhone == true`, without ffmpeg), AAC targets run locally via
+/// MediaCodec (C3) while 16-bit FLAC stays unconverted with an explanation
+/// because Android has no FLAC resampler.
+ConversionPlan planLocalDownloadConversion({
+  required AudioQuality source,
+  required FormatProfile deviceFormat,
+  FormatProfile? requestedTier,
+  required bool hasFfmpeg,
+  bool isPhone = false,
+}) {
+  final target = effectiveDownloadFormat(
+    deviceFormat: deviceFormat,
+    requestedTier: requestedTier,
+    source: source,
+  );
+  if (!target.needsConversion(source)) {
+    return const ConversionPlan(
+      target: FormatProfile.original,
+      site: ConversionSite.none,
+    );
+  }
+  if (hasFfmpeg) {
+    return ConversionPlan(target: target, site: ConversionSite.local);
+  }
+  if (isPhone) {
+    if (target.isLossy) {
+      return ConversionPlan(target: target, site: ConversionSite.local);
+    }
+    if (target == FormatProfile.cd) {
+      return const ConversionPlan(
+        target: FormatProfile.cd,
+        site: ConversionSite.none,
+        reason: _phoneNoFlacResamplerReason,
+      );
+    }
+  }
+  return ConversionPlan(
+    target: target,
+    site: ConversionSite.none,
+    reason: 'No converter available on this device',
+  );
+}

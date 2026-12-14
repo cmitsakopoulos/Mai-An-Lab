@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/formats.dart' show FormatProfile;
 import 'package:mai_an_lab/network/household_graph.dart';
 
 /// The graph as the Companion serves it (core's NetworkGraph JSON).
@@ -13,6 +14,7 @@ Map<String, Object?> sample({bool moving = false}) => {
       'role': 'companion',
       'here': true,
       'state': 'here',
+      'keep_format': 'flac_16',
       'songs': 0,
       'only_here': 0,
     },
@@ -22,6 +24,7 @@ Map<String, Object?> sample({bool moving = false}) => {
       'role': 'phone',
       'here': false,
       'state': 'up',
+      'keep_format': 'aac_320k',
       'wakeable': true,
       'songs': 1224,
       'only_here': 1224,
@@ -69,6 +72,11 @@ void main() {
     expect(edgeLabel(e, pix, GraphLens.sync), '2 to send');
     expect(nodeLine(pix, e, GraphLens.sync), '2 changes behind');
     expect(nodeLine(pix, e, GraphLens.links, self: true), 'This phone');
+    expect(nodeLine(pix, e, GraphLens.music), '1224 songs · High');
+    expect(nodeLine(g.nodes[0], null, GraphLens.music), '0 songs · CD');
+    expect(g.nodes[0].keepFormat, FormatProfile.cd);
+    expect(pix.keepFormat, FormatProfile.high);
+    expect(srv.keepFormat, FormatProfile.original);
     expect(nodeLine(pix, e, GraphLens.activity), 'Streaming');
     expect(nodeLine(srv, g.edgeTo('srv'), GraphLens.links), 'Seen 3 h ago');
     expect(edgeLabel(g.edgeTo('srv')!, srv, GraphLens.links), '');
@@ -136,6 +144,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('This phone'), findsOneWidget);
     expect(find.text('1224 songs, 1224 only here'), findsOneWidget);
+    expect(find.text('Keeps files as: High'), findsOneWidget);
     expect(find.text('Use this computer'), findsNothing);
   });
 }

@@ -4,7 +4,14 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRecord, DeviceRole, KeepMode, SongCopy, StreamDevice;
+    show
+        DeviceRecord,
+        DeviceRole,
+        FormatProfile,
+        KeepMode,
+        SongCopy,
+        StreamDevice,
+        parseDeviceKeepFormat;
 import 'package:mai_an_core/provider_credentials.dart';
 
 import '../core/progress_notify.dart';
@@ -93,21 +100,15 @@ const _autoAcceptMaxFailures = 2;
 /// Consecutive network failures before a Send to Mac batch gives up.
 const _maxSendNetFailures = 3;
 
-const _qualityLabels = {
-  'aac_vbr_max': 'AAC VBR',
-  'aac_320k': 'AAC 320',
-  'aac_256k': 'AAC 256',
-  'aac_192k': 'AAC 192',
-};
-
-/// `transfer_quality_label`: the AAC profile the Mac encodes to, or for
-/// "original" the source file's format (FLAC, MP3…).
-String transferQualityLabel(Map<String, Object?> t) {
-  final q = _pyStr(t['quality'], 'original');
-  if (_qualityLabels[q] case final label?) return label;
-  final ext = _pyStr(t['extension'], '').toUpperCase();
-  return ext.isEmpty ? 'ORIGINAL' : ext;
-}
+/// `transfer_quality_label`: the format profile the Mac encodes to (from the
+/// shared C6 format table), or for "original" the source file's format
+/// (FLAC, MP3…).
+String transferQualityLabel(Map<String, Object?> t) =>
+    FormatProfile.transferLabelFor(
+      _pyStr(t['quality'], 'original'),
+      sourceExtension: _pyStr(t['extension'], ''),
+      originalFallback: 'ORIGINAL',
+    );
 
 /// Python's `str(x or default)`.
 String _pyStr(Object? v, String fallback) {
@@ -634,8 +635,34 @@ class CompanionSyncManager extends ChangeNotifier {
     (v) => _savePref(KnownComputers.pref, v),
   );
 
-  /// What this phone keeps of the library (5.0 D.3).
+  /// What this phone keeps of the library (5.0 D.3, 5.2 C7).
   late final KeepHere keepHere = KeepHere(_pref, _savePref);
+
+  /// Updates this phone's "Keep files here as" choice (5.2 C7), writes it to
+  /// this phone's catalogue device record so it syncs across the household,
+  /// and starts a sync round when connected.
+  Future<void> setKeepFormat(FormatProfile format) async {
+    final clean = parseDeviceKeepFormat(format);
+    await keepHere.setFormat(clean);
+    final repo = librarySync?.repository();
+    if (repo != null && repo.writable) {
+      try {
+        await repo.setDeviceKeepFormat(clean.wire);
+      } catch (e) {
+        debugPrint('keep format: $e');
+      }
+      await refreshHousehold();
+    }
+    notifyListeners();
+    final c = client;
+    if (_macSyncs && c != null && librarySync != null) {
+      unawaited(
+        librarySync!
+            .run(c, stop: () => !identical(client, c), keepFormat: clean)
+            .then((_) => refreshHousehold()),
+      );
+    }
+  }
 
   /// Songs asked of the computer on their own this session ([fillKeep]):
   /// each is asked once.
@@ -2159,7 +2186,11 @@ class CompanionSyncManager extends ChangeNotifier {
     if (_macSyncs) {
       unawaited(
         librarySync!
-            .run(c, stop: () => !identical(client, c))
+            .run(
+              c,
+              stop: () => !identical(client, c),
+              keepFormat: keepHere.format,
+            )
             .then((_) => refreshHousehold())
             .then((_) => fillKeep()),
       );
@@ -2189,7 +2220,13 @@ class CompanionSyncManager extends ChangeNotifier {
           await c.ackLibraryOps(results);
           // What it made is the library's now: the Mac gets it by sync.
           if (_macSyncs) {
-            unawaited(librarySync!.run(c, stop: () => !identical(client, c)));
+            unawaited(
+              librarySync!.run(
+                c,
+                stop: () => !identical(client, c),
+                keepFormat: keepHere.format,
+              ),
+            );
           }
           final ok = results.where((r) => r['ok'] == true).length;
           if (ok > 0) {

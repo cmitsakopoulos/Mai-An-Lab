@@ -220,6 +220,28 @@ class SyncEngine implements SyncHooks {
         rethrow;
       }
     }
+    if (state('device_keep_format_read') == null) {
+      // 5.2 C7: an older build may already have accepted and relayed device
+      // keep_format cells before the column existed.
+      db.execute('SAVEPOINT sync_device_keep_format');
+      try {
+        e.quiet(() {
+          for (final r in db.select(
+            "SELECT DISTINCT key FROM sync_log WHERE entity = 'device' AND "
+            "(field = 'keep_format' OR "
+            "(field = '' AND json_extract(value, '\$.keep_format') IS NOT NULL))",
+          )) {
+            e._readable(() => e._device(r['key'] as String));
+          }
+        });
+        init('device_keep_format_read', 1);
+        db.execute('RELEASE sync_device_keep_format');
+      } catch (_) {
+        db.execute('ROLLBACK TO sync_device_keep_format');
+        db.execute('RELEASE sync_device_keep_format');
+        rethrow;
+      }
+    }
     cat.sync = e;
     if (deviceName != null) {
       // What this device is called, said once and again if it changes.
@@ -575,11 +597,12 @@ class SyncEngine implements SyncHooks {
     if (f == null) return;
     db.execute(
       'INSERT INTO devices (uid, name, kind, created, role, addrs, remote, '
-      'seen, can) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) '
+      'seen, can, keep_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) '
       'ON CONFLICT (uid) DO UPDATE SET name = excluded.name, '
       'kind = excluded.kind, created = excluded.created, '
       'role = excluded.role, addrs = excluded.addrs, '
-      'remote = excluded.remote, seen = excluded.seen, can = excluded.can',
+      'remote = excluded.remote, seen = excluded.seen, can = excluded.can, '
+      'keep_format = COALESCE(excluded.keep_format, devices.keep_format)',
       [
         uid,
         f['name'],
@@ -590,6 +613,7 @@ class SyncEngine implements SyncHooks {
         f['remote'],
         f['seen'],
         f['can'],
+        f['keep_format'],
       ],
     );
   }

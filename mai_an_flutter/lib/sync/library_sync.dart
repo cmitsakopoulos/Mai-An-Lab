@@ -18,6 +18,7 @@ class LibrarySyncer {
   LibrarySyncer({
     required this.repository,
     required this.deviceName,
+    this.keepFormat,
     this.onChanged,
     this.page = kSyncDefaultLimit,
   });
@@ -27,6 +28,10 @@ class LibrarySyncer {
 
   /// What this phone is called on the Mac.
   final Future<String> Function() deviceName;
+
+  /// Optional per-device storage format to advertise in the phone's record
+  /// (5.2 C7).
+  final FormatProfile Function()? keepFormat;
 
   /// Something arrived from the Mac: the screens read the library again.
   final Future<void> Function()? onChanged;
@@ -62,7 +67,11 @@ class LibrarySyncer {
   /// makes it go once more when it ends (what changed meanwhile). Null when
   /// there is nothing to sync with (no library open, or a Mac that does not
   /// sync) or the round failed (see [lastError]).
-  Future<SyncReport?> run(CompanionClient c, {bool Function()? stop}) async {
+  Future<SyncReport?> run(
+    CompanionClient c, {
+    bool Function()? stop,
+    FormatProfile? keepFormat,
+  }) async {
     if (_running) {
       _again = true;
       return null;
@@ -75,8 +84,9 @@ class LibrarySyncer {
         final repo = repository();
         if (repo == null || !repo.writable) break;
         final name = await deviceName();
+        final fmt = keepFormat ?? this.keepFormat?.call();
         report = await syncWith(
-          _PhoneStore(repo, name),
+          _PhoneStore(repo, name, keepFormat: fmt?.wire),
           RemoteStore((op, body) => c.syncCall(op, body)),
           page: page,
           stop: stop,
@@ -105,10 +115,11 @@ class LibrarySyncer {
 
 /// The phone's database as one side of a sync.
 class _PhoneStore implements SyncStore {
-  _PhoneStore(this.repo, this.name);
+  _PhoneStore(this.repo, this.name, {this.keepFormat});
 
   final LibraryRepository repo;
   final String name;
+  final String? keepFormat;
 
   static Map<String, int> _vec(Object? v) => {
     if (v is Map)
@@ -117,7 +128,7 @@ class _PhoneStore implements SyncStore {
 
   @override
   Future<SyncHello> hello() async =>
-      SyncHello.fromJson(await repo.syncHello(name));
+      SyncHello.fromJson(await repo.syncHello(name, keepFormat: keepFormat));
 
   @override
   Future<SyncPage> pull(Map<String, int> theirs, int limit) async =>

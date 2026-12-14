@@ -111,6 +111,13 @@ const MODES = [
   ['picked', 'What I mark', 'Songs you mark “Keep on this computer” come here on their own, from whichever device has them.'],
   ['all', 'Everything', 'Every song in the library comes here, from the other computers and from the phone while it is connected. Right for a server.'],
 ];
+const KEEP_FORMATS = [
+  {wire: 'original', label: 'Original', subtitle: 'Keep the original file'},
+  {wire: 'flac_16', label: 'CD', subtitle: '16-bit FLAC'},
+  {wire: 'aac_320k', label: 'High', subtitle: 'MP3 / AAC 320 kbps'},
+  {wire: 'aac_256k', label: 'AAC 256', subtitle: 'AAC 256 kbps'},
+  {wire: 'aac_192k', label: 'AAC 192', subtitle: 'AAC 192 kbps'},
+];
 let layoutKey = null;
 
 export const cacheSize = bytes => bytes < 1024 ? bytes + ' B' : size(bytes);
@@ -140,12 +147,17 @@ function cacheSetting(cache) {
 function renderLayout(s) {
   const L = s.layout;
   if (!L || !$('layBody')) return;
-  const key = [s.stream_cache?.used, s.stream_cache?.limit, s.role, L.mode, L.kept, L.missing, (s.fetch || {}).left].join('|');
+  const fmt = L.format || 'original';
+  const formats = Array.isArray(L.formats) && L.formats.length ? L.formats : KEEP_FORMATS;
+  const key = [s.stream_cache?.used, s.stream_cache?.limit, s.role, L.mode, fmt, L.kept, L.missing, (s.fetch || {}).left].join('|');
   if (key === layoutKey) return;
   layoutKey = key;
   const cur = MODES.find(m => m[0] === L.mode) || MODES[0];
+  const curFmt = formats.find(f => f.wire === fmt) || formats[0];
   const seg = el('div', {class: 'seg', role: 'group', 'aria-label': 'What this computer keeps'},
     ...MODES.map(([k, label]) => el('button', {class: L.mode === k ? 'on' : '', 'aria-pressed': String(L.mode === k), onclick: () => setMode(k)}, label)));
+  const fmtSeg = el('div', {class: 'seg', role: 'group', 'aria-label': 'Keep files here as'},
+    ...formats.map(f => el('button', {class: fmt === f.wire ? 'on' : '', 'aria-pressed': String(fmt === f.wire), onclick: () => setKeepFormat(f.wire, f.label)}, f.label)));
   const left = (s.fetch || {}).left || 0;
   fill('layRight', L.mode === 'own' ? null : badge(L.missing ? L.missing + ' to come' : 'All here', L.missing ? '' : 'ok'));
   const server = s.role === 'server';
@@ -158,6 +170,9 @@ function renderLayout(s) {
     el('div', {class: 'opt'},
       el('div', {}, el('div', {class: 't'}, 'This computer keeps'), el('div', {class: 'x'}, cur[2])),
       seg),
+    el('div', {class: 'opt'},
+      el('div', {}, el('div', {class: 't'}, 'Keep files here as'), el('div', {class: 'x'}, curFmt.subtitle + '. Synced to the household; downloads and copies sent here follow this rule.')),
+      fmtSeg),
     s.stream_cache ? cacheSetting(s.stream_cache) : null,
     server && L.mode !== 'all' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'}, 'A server usually keeps Everything, so the other devices can stream any song from it.') : null,
     L.mode === 'picked' ? el('div', {class: 'tiny mute', style: 'padding:6px 0'},
@@ -191,6 +206,11 @@ async function setRole(k) {
 async function setMode(k) {
   const r = await post('/api/layout', {mode: k});
   if (r._ok) { layoutKey = null; notify(k === 'own' ? 'Only what you put here stays here' : k === 'picked' ? 'Marked songs come here on their own' : 'Every song comes here'); }
+}
+
+async function setKeepFormat(wire, label) {
+  const r = await post('/api/layout/format', {format: wire});
+  if (r._ok) { layoutKey = null; notify('Files kept here as ' + (label || wire)); }
 }
 
 // ── Free up space (5.0 D.5) ──

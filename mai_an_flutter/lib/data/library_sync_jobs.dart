@@ -10,7 +10,11 @@ import 'catalogue_sync.dart';
 
 /// Who this phone is to the other device, and what it has seen. [name] is
 /// what the other device shows for it (said again if it changed).
-Map<String, Object?> syncHelloJob(Database db, String name) {
+Map<String, Object?> syncHelloJob(
+  Database db,
+  String name, {
+  String? keepFormat,
+}) {
   var e = syncEngineOf(db);
   if (name.isNotEmpty) {
     final known = db.select('SELECT name FROM devices WHERE uid = ?', [
@@ -25,13 +29,14 @@ Map<String, Object?> syncHelloJob(Database db, String name) {
     }
   }
   if (name.isNotEmpty) {
-    // Its own record (5.0 D2.2): what the others know of this phone.
+    // Its own record (5.0 D2.2, 5.2 C7): what the others know of this phone.
     sayWhoIAm(
       e.cat,
       uid: e.deviceUid,
       name: name,
       kind: 'phone',
       role: DeviceRole.phone,
+      keepFormat: keepFormat != null ? parseDeviceKeepFormat(keepFormat) : null,
     );
   }
   return SyncHello(
@@ -40,6 +45,17 @@ Map<String, Object?> syncHelloJob(Database db, String name) {
     kind: 'phone',
     vector: e.vector(),
   ).toJson();
+}
+
+/// Updates this phone's `keep_format` preference in its own device record
+/// (5.2 C7) so the choice syncs across the household.
+bool setDeviceKeepFormatJob(Database db, String keepFormat) {
+  final e = syncEngineOf(db);
+  return setDeviceKeepFormat(
+    e.cat,
+    uid: e.deviceUid,
+    format: parseDeviceKeepFormat(keepFormat),
+  );
 }
 
 /// Every device of the household (5.0 D2.2), as JSON records.

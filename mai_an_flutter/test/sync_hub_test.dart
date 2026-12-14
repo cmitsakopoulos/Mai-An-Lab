@@ -8,7 +8,7 @@ import 'notice_log.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRole, KeepMode, StreamCache;
+    show DeviceRole, FormatProfile, KeepMode, StreamCache;
 import 'package:mai_an_lab/app_shell.dart';
 import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/core/config_file.dart';
@@ -471,6 +471,27 @@ void main() {
       find.text('2 songs marked: they come on their own.'),
       findsOneWidget,
     );
+
+    // Keep files here as (5.2 C7): defaults to Original, changes via picker.
+    expect(m.keepHere.format, FormatProfile.original);
+    final keepFormatTile = find.text('Keep files here as');
+    await tester.ensureVisible(keepFormatTile);
+    expect(keepFormatTile, findsOneWidget);
+    expect(find.text('Original · Keep the original file'), findsOneWidget);
+    await tester.tap(keepFormatTile);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AAC 256'));
+    await tester.pumpAndSettle();
+    expect(m.keepHere.format, FormatProfile.aac256);
+    expect(host.prefs[KeepHere.formatPref], 'aac_256k');
+    expect(find.text('AAC 256 · AAC 256 kbps'), findsOneWidget);
+
+    await tester.tap(find.text('Keep files here as'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CD'));
+    await tester.pumpAndSettle();
+    expect(m.keepHere.format, FormatProfile.cd);
+    expect(host.prefs[KeepHere.formatPref], 'flac_16');
 
     // Free up space (5.0 D.5): how much, then the run, marks kept.
     final tile = find.text('Free up space');

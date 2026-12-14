@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:mai_an_core/formats.dart'
+    show FormatProfile, parseDeviceKeepFormat;
 
 import '../library/grey_actions.dart' show sizeLabel;
 import '../ui/tokens.dart';
@@ -42,11 +44,13 @@ class GNode {
     this.onlyHere,
     this.behind,
     this.syncedAt,
+    this.keepFormat = FormatProfile.original,
   });
   final String uid, name, role, state;
   final bool here, wakeable;
   final DateTime? seen, syncedAt;
   final int? songs, onlyHere, behind;
+  final FormatProfile keepFormat;
   bool get isPhone => role == 'phone';
 }
 
@@ -96,6 +100,7 @@ class HouseholdModel {
             onlyHere: n(x['only_here']),
             behind: n(x['behind']),
             syncedAt: at(x['synced_at']),
+            keepFormat: parseDeviceKeepFormat(x['keep_format']),
           ),
     ];
     if (nodes.isEmpty) return null;
@@ -199,7 +204,8 @@ String nodeLine(GNode n, GEdge? e, GraphLens lens, {bool self = false}) {
           ? 'In sync'
           : '${compactCount(b)} change${b == 1 ? '' : 's'} behind';
     case GraphLens.music:
-      return n.songs == null ? '' : '${compactCount(n.songs!)} songs';
+      if (n.songs == null) return n.keepFormat.shortLabel;
+      return '${compactCount(n.songs!)} songs · ${n.keepFormat.shortLabel}';
     case GraphLens.activity:
       if (n.here) return '';
       final f = e?.flows ?? const [];
@@ -478,6 +484,7 @@ class _HouseholdGraphState extends State<HouseholdGraph>
     if (n.songs != null)
       '${compactCount(n.songs!)} songs'
           '${(n.onlyHere ?? 0) > 0 ? ', ${compactCount(n.onlyHere!)} only here' : ''}',
+    'Keeps files as: ${n.keepFormat.shortLabel}',
     if (!n.here && n.behind != null)
       n.behind == 0 ? 'In sync' : '${compactCount(n.behind!)} changes behind',
     if (n.state != 'up' && !n.here && n.seen != null) 'Seen ${_ago(n.seen!)}',

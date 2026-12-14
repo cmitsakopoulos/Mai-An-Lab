@@ -1,4 +1,5 @@
 import 'catalogue.dart';
+import 'copies.dart';
 
 /// Where your music lives (5.0 D.3): what one device keeps of the shared
 /// library. Each device has its own, kept on the device (not synced).
@@ -122,17 +123,28 @@ class CopiesElsewhere {
 /// the same). [device] is this device's catalogue id. [known] adds hashes
 /// learnt just now, by device id, for files whose hash hasn't come by sync
 /// yet (a phone asked over the link).
+///
+/// Under 5.2 C7, a lossy copy on another device never counts as a copy of a
+/// lossless file for the last-copy rule: when the local file is lossless
+/// ([lossless], or inferred from this device's file rows), remote files with
+/// a lossy codec are never treated as [CopiesElsewhere.same] or
+/// [CopiesElsewhere.unchecked].
 CopiesElsewhere copiesElsewhere(
   Catalogue cat,
   int songId,
   String? sha256, {
   required String device,
   Map<String, Set<String>> known = const {},
+  bool? lossless,
 }) {
-  final byDevice = <String, ({String name, List<String?> shas})>{};
+  final localLossless =
+      lossless ?? _localFileIsLossless(cat, songId, sha256, device: device);
+  final byDevice =
+      <String, ({String name, List<({String? sha, bool knownLossy})> files})>{};
   for (final r in cat.db.select(
     'SELECT COALESCE(l.device, l.uid) AS dev, '
-    'COALESCE(d.name, l.name) AS name, f.sha256 AS sha '
+    'COALESCE(d.name, l.name) AS name, f.sha256 AS sha, '
+    'f.codec AS codec, f.bit_depth AS bit_depth '
     'FROM files f JOIN locations l ON l.id = f.location_id '
     'LEFT JOIN devices d ON d.uid = l.device '
     'WHERE f.song_id = ? AND COALESCE(l.device, l.uid) != ? '
@@ -140,18 +152,30 @@ CopiesElsewhere copiesElsewhere(
     [songId, device],
   )) {
     final dev = r['dev'] as String;
+    final codec = '${r['codec'] ?? ''}'.trim();
+    final knownLossy = codec.isNotEmpty && !isLosslessFile(r);
     byDevice
-        .putIfAbsent(dev, () => (name: r['name'] as String, shas: []))
-        .shas
-        .add(r['sha'] as String?);
+        .putIfAbsent(dev, () => (name: r['name'] as String, files: []))
+        .files
+        .add((sha: r['sha'] as String?, knownLossy: knownLossy));
   }
   final same = <String>[], unchecked = <String>[], other = <String>[];
   for (final MapEntry(key: dev, value: v) in byDevice.entries) {
+    final eligible = localLossless
+        ? [
+            for (final f in v.files)
+              if (!f.knownLossy) f,
+          ]
+        : v.files;
+    if (eligible.isEmpty) {
+      other.add(v.name);
+      continue;
+    }
     final learnt = known[dev] ?? const <String>{};
-    if (sha256 != null &&
-        (v.shas.contains(sha256) || learnt.contains(sha256))) {
+    final shas = [for (final f in eligible) f.sha];
+    if (sha256 != null && (shas.contains(sha256) || learnt.contains(sha256))) {
       same.add(v.name);
-    } else if (v.shas.contains(null) && learnt.isEmpty) {
+    } else if (shas.contains(null) && learnt.isEmpty) {
       unchecked.add(v.name);
     } else {
       other.add(v.name);
@@ -159,6 +183,36 @@ CopiesElsewhere copiesElsewhere(
   }
   return CopiesElsewhere(same: same, unchecked: unchecked, other: other);
 }
+
+bool _localFileIsLossless(
+  Catalogue cat,
+  int songId,
+  String? sha256, {
+  required String device,
+}) {
+  final rows = cat.db.select(
+    'SELECT f.sha256, f.codec, f.bit_depth FROM files f '
+    'JOIN locations l ON l.id = f.location_id '
+    'WHERE f.song_id = ? AND COALESCE(l.device, l.uid) = ?',
+    [songId, device],
+  );
+  if (rows.isEmpty) return false;
+  if (sha256 != null) {
+    final matched = [
+      for (final r in rows)
+        if (r['sha256'] == sha256) r,
+    ];
+    if (matched.isNotEmpty) return matched.any(isLosslessFile);
+  }
+  return rows.any(isLosslessFile);
+}
+
+const _sqlLosslessRow =
+    "(UPPER(COALESCE({r}.codec, '')) IN ('FLAC', 'WAV', 'AIFF', 'AIF', 'ALAC', 'APE', 'WV') "
+    "OR (UPPER(COALESCE({r}.codec, '')) IN ('M4A', 'MP4') AND {r}.bit_depth IS NOT NULL))";
+
+String _sqlNotKnownLossy(String r) =>
+    "(COALESCE(TRIM($r.codec), '') = '' OR ${_sqlLosslessRow.replaceAll('{r}', r)})";
 
 /// One of this device's files, as Free up space (5.0 D.5) would take it.
 typedef FreeUpFile = ({
@@ -173,9 +227,10 @@ typedef FreeUpFile = ({
 /// also holds, in the order they would go: the song played longest ago
 /// first (a play on any device counts; a song never played goes by when
 /// its file came here). Songs in [keep] (marked "Keep on this device") are
-/// passed over. Whether a file may really go is the last-copy rule's
-/// ([copiesElsewhere]), asked file by file when it is removed. [device] is
-/// this device's catalogue id; at most [limit] files.
+/// passed over. Lossless files here are skipped when other devices only hold
+/// lossy copies (5.2 C7). Whether a file may really go is the last-copy
+/// rule's ([copiesElsewhere]), asked file by file when it is removed.
+/// [device] is this device's catalogue id; at most [limit] files.
 List<FreeUpFile> freeUpOrder(
   Catalogue cat, {
   required String device,
@@ -190,7 +245,8 @@ List<FreeUpFile> freeUpOrder(
     'JOIN songs s ON s.id = f.song_id '
     'WHERE COALESCE(l.device, l.uid) = ? AND EXISTS ('
     'SELECT 1 FROM files g JOIN locations m ON m.id = g.location_id '
-    'WHERE g.song_id = f.song_id AND COALESCE(m.device, m.uid) != ?) '
+    'WHERE g.song_id = f.song_id AND COALESCE(m.device, m.uid) != ? '
+    'AND (NOT ${_sqlLosslessRow.replaceAll('{r}', 'f')} OR ${_sqlNotKnownLossy('g')})) '
     'ORDER BY last, f.id LIMIT ?',
     [device, device, limit + keep.length],
   ))
