@@ -495,13 +495,68 @@ class _SearchScreenState extends State<SearchScreen> {
             24 + ShellInsets.bottomOf(context),
           ),
           sliver: SliverList.builder(
-            itemCount: rows.length,
-            itemBuilder: (context, i) =>
-                _buildResultRow(ctrl, i, rows[i].item, depth: rows[i].depth),
+            itemCount: rows.length + 1,
+            itemBuilder: (context, i) {
+              if (i == rows.length) return _moreFooter(ctrl);
+              // Near the end: ask Qobuz/Deezer for the next page (P2).
+              if (i >= rows.length - 10 &&
+                  ctrl.canLoadMore &&
+                  !ctrl.loadingMoreResults &&
+                  ctrl.loadMoreError == null) {
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => unawaited(ctrl.loadMoreResults()),
+                );
+              }
+              final row = rows[i];
+              if (row.item['media_type'] == 'load_more_artist') {
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => ctrl.autoLoadArtistAlbums(row.item),
+                );
+              }
+              return _buildResultRow(ctrl, i, row.item, depth: row.depth);
+            },
           ),
         ),
       ],
     );
+  }
+
+  /// Under the last row: loading more, or why more couldn't load.
+  Widget _moreFooter(SearchTabController ctrl) {
+    if (ctrl.loadingMoreResults) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 16),
+        child: Center(
+          child: SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      );
+    }
+    if (ctrl.loadMoreError case final why?) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                "Couldn't load more: $why",
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Tokens.dim, fontSize: 12),
+              ),
+            ),
+            TextButton(
+              onPressed: ctrl.retryLoadMore,
+              child: const Text('Try again'),
+            ),
+          ],
+        ),
+      );
+    }
+    return const SizedBox.shrink();
   }
 
   /// Nothing to list: every result filtered out, or nothing found.

@@ -874,9 +874,19 @@ void main() {
         await tester.runAsync(
           () => searchCtrl.toggleNode(searchCtrl.artists.first),
         );
+        // The "More albums" row loads on its own once it's on screen (P2);
+        // let that request finish on the real event loop.
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 200)),
+        );
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 200)),
+        );
         await tester.pumpAndSettle();
         expect(find.text('Kindred EP'), findsOneWidget);
-        expect(find.text('More albums'), findsOneWidget);
+        expect(find.text('More albums'), findsNothing);
         final kindred = searchCtrl.visibleRows().firstWhere(
           (r) => r.item['ui_title'] == 'Kindred EP',
         );

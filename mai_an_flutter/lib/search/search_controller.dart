@@ -46,6 +46,10 @@ export 'search_sources.dart'
 const kProgressSearching = 'Searching…';
 const kProgressContacting = 'Contacting API…';
 
+/// Qobuz/Deezer results asked for at a time, per kind; more are asked for
+/// as the list nears its end (5.2 P2).
+const kSearchPageSize = 100;
+
 /// Connection progress shown by the toolbar's signal bars.
 class SignalState {
   const SignalState({
@@ -324,6 +328,7 @@ class SearchTabController extends ChangeNotifier {
 
   void clearSearch() {
     _searchId++;
+    _resetMore();
     _cancelSoulseekSearch();
     _soulseekResults = null;
     exitSelection();
@@ -348,6 +353,7 @@ class SearchTabController extends ChangeNotifier {
 
     final id = ++_searchId;
     exitSelection();
+    _resetMore();
     _activeQuery = query;
     results.fitViewMode(mode);
     // The text filter belongs to the last search's results.
@@ -425,7 +431,7 @@ class SearchTabController extends ChangeNotifier {
       query,
       source: _selectedSource,
       mediaTypes: const ['track', 'album', 'artist'],
-      limit: 250,
+      limit: kSearchPageSize,
       offset: 0,
       progressCallback: (status, detail) {
         if (_disposed || _searchId != id) return;
@@ -592,6 +598,104 @@ class SearchTabController extends ChangeNotifier {
     }
   }
 
+  // ── More results as the list nears its end (P2) ─────────────────────────
+
+  /// Per source and kind: no more to ask for, or a request running.
+  final Map<String, Set<String>> _exhausted = {};
+  final Map<String, Set<String>> _loadingMoreOf = {};
+
+  String get _viewType => switch (viewMode) {
+    SearchViewMode.tracks => 'track',
+    SearchViewMode.albums => 'album',
+    SearchViewMode.artists => 'artist',
+  };
+
+  /// Qobuz/Deezer may have more of the current kind.
+  bool get canLoadMore =>
+      !isSoulseek &&
+      searcher != null &&
+      _activeQuery.isNotEmpty &&
+      !_remotePending &&
+      _remoteError == null &&
+      cachedResults[_viewType]!.isNotEmpty &&
+      !(_exhausted[_selectedSource]?.contains(_viewType) ?? false);
+
+  bool get loadingMoreResults =>
+      _loadingMoreOf[_selectedSource]?.contains(_viewType) ?? false;
+
+  /// The last request for more failed; nothing is asked again on its own
+  /// until [retryLoadMore].
+  String? _moreError;
+  String? get loadMoreError => _moreError;
+
+  void retryLoadMore() {
+    _moreError = null;
+    unawaited(loadMoreResults());
+  }
+
+  /// Asks the source for the next [kSearchPageSize] results of the current
+  /// kind and appends the new ones. Stops asking once a page brings
+  /// nothing new.
+  Future<void> loadMoreResults() async {
+    if (!canLoadMore || loadingMoreResults || _moreError != null) return;
+    final remote = searcher!;
+    final source = _selectedSource, type = _viewType, query = _activeQuery;
+    final id = _searchId;
+    final have = cachedResults[type]!;
+    (_loadingMoreOf[source] ??= {}).add(type);
+    _notify();
+    try {
+      final res = await remote.search(
+        query,
+        source: source,
+        mediaTypes: [type],
+        limit: kSearchPageSize,
+        offset: have.length,
+      );
+      if (_disposed || _searchId != id || _selectedSource != source) return;
+      if (res.error != null) {
+        _moreError = res.error;
+        return;
+      }
+      final known = {for (final m in have) '${m['id']}'};
+      final fresh = [
+        for (final r in res.items)
+          if ('${r['media_type'] ?? 'track'}' == type &&
+              known.add('${r['id']}'))
+            Map<String, Object?>.of(r),
+      ];
+      if (fresh.isEmpty) {
+        (_exhausted[source] ??= {}).add(type);
+        return;
+      }
+      await _annotateAll(fresh);
+      if (_disposed || _searchId != id) return;
+      results.put(source, {
+        ...cachedResults,
+        type: [...have, ...fresh],
+      }, query: query);
+    } finally {
+      _loadingMoreOf[source]?.remove(type);
+      _notify();
+    }
+  }
+
+  void _resetMore() {
+    _exhausted.clear();
+    _loadingMoreOf.clear();
+    _moreError = null;
+  }
+
+  // "More albums" rows that failed: not asked again on their own.
+  final Set<String> _artistMoreFailed = {};
+
+  /// An artist's "More albums" row came into view: load it, once.
+  void autoLoadArtistAlbums(Map<String, Object?> sentinel) {
+    final key = '${sentinel['id']}:${sentinel['offset']}';
+    if (_artistMoreFailed.contains(key) || isLoadingMore(sentinel)) return;
+    unawaited(loadMoreArtistAlbums(sentinel));
+  }
+
   /// Fetch the next page of albums under an expanded artist node.
   Future<void> loadMoreArtistAlbums(Map<String, Object?> sentinel) async {
     final remote = searcher;
@@ -617,6 +721,7 @@ class SearchTabController extends ChangeNotifier {
       results.replaceSentinel('artist_$artistId', sentinel, more);
     } catch (e) {
       debugPrint('Load more albums failed: $e');
+      _artistMoreFailed.add(loadKey);
       onSnack?.call('Could not load more albums: $e');
     } finally {
       results.endLoadingMore(loadKey);
