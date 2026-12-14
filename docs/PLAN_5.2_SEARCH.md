@@ -531,3 +531,9 @@ its unfinished files as a new job `<uid>-r` after the D22 check; "Use it there"
 only closes the dialog, since searches already go through the online app (F9).
 Next: F3.
 
+**Done (2026-12-14, later):** F3 (96c0bed), F4 (3d65f20: logins only over
+the cable, which reaches the Mac on loopback, or the encrypted link; the
+phone enrolls for the link when the Mac offers it), gaps 1–2 (e79e12e:
+waiting jobs say so and move to the phone after a stop; download jobs hold
+the sleep lock), gap 11 (superseded notes in PLAN_5.0, SOULSEEK_INVESTIGATION
+and HOST.md), F6 (CHANGELOG `[Unreleased]`). Left: F5 and F7, with the user.

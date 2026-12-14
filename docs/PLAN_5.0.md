@@ -1,5 +1,7 @@
 # 5.0: the home server
 
+> **Superseded in part (2026-12-14):** stages E and G are replaced by `docs/PLAN_5.2_SEARCH.md` D13: the server never searches or downloads (Qobuz, Deezer or Soulseek) and never holds their logins; a Companion does, as its role says.
+
 Draft, 2026-12-07; stages A–D built on `server/5.0`, D2 broken down 2026-12-10. Released only when every stage is tested
 on real machines (5.0.x fixes after that). Steps are logged here as in
 PLAN_4.5.md.

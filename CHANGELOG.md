@@ -8,6 +8,57 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+5.2 is Search: one list that looks like the Library, one quality choice
+for every source, and downloads that can run on a Companion instead of the
+phone, Soulseek included. Plan and step log: docs/PLAN_5.2_SEARCH.md. Not
+yet tried on the Pixel and the Mac together.
+
+### Added
+
+- **Download on a Companion.** The quality sheet and the Get button say
+  where a download goes ("Get · High · on Studio Mac"). "On:" lists this
+  phone and the Companions that can download from that source; Settings →
+  Search keeps a default per source. The job is kept in the library, so the
+  phone may leave; the songs arrive like any other and sync back. A job for
+  a computer that is away says "Waiting for <name> to come online" and can
+  be moved to this phone in one tap.
+- **Soulseek on the Mac.** The Companion's Search page searches Soulseek
+  with its own engine and downloads into its library, through the Mac's VPN
+  (checked before every job and on every network change). When the Mac is
+  online, the phone searches through it.
+- **One quality choice for every source.** Soulseek gets the same tiers
+  as Qobuz and Deezer. Whatever a source gives is converted to the tier, on
+  the phone or the Companion, checked, tagged and named like every other
+  download. Each device can keep its files in its own format (Keep files
+  here as, under Sync), and Convert… turns library songs into another
+  format.
+- **Fewer taps for an album.** The same release shared by several people
+  is one result ("Album · FLAC · 7 sources"); the best source is picked for
+  you, Choose source… and Try someone else are in the long press.
+
+### Changed
+
+- **Search looks like the Library.** The same header, rows, selection,
+  long-press menu and inline albums and folders. No more pages: the list
+  loads more as you scroll, and Soulseek results stop jumping while they
+  arrive. One downloads list for every source and device. Messages say
+  what is happening and what to do.
+- **Soulseek is online only while it works.** On the phone and the Mac it
+  logs in for a search or a download and out soon after, and it goes off
+  when the Mac sleeps, locks, changes user, closes its window with nothing
+  to do, or loses the VPN. Before logging in, each app asks the others
+  whether they are already on Soulseek with the account, and offers to use
+  that one or take over. A session kicked off by another login stays off.
+- **The server never searches or downloads.** Qobuz, Deezer and Soulseek
+  run on the phone and on Companions only, by role; a Linux computer is
+  always the server. The server holds no logins.
+- **Logins travel only over the cable or the encrypted link.** Handing a
+  Qobuz, Deezer or Soulseek login to a Companion uses the USB cable or the
+  encrypted remote link, never plain Wi-Fi; if neither is there, the
+  message says what to turn on.
+- **Downloads keep the Mac awake** until they end, like analysis and
+  sending.
+
 ## [5.1.1] - 2026-12-12
 
 Messages move to the operating system: the phone and the Companion stop
