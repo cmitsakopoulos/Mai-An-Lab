@@ -749,6 +749,9 @@ void main() {
       await settle();
       expect(c2.tracks.map((t) => t['username']), ['queued']);
       expect(c2.betterMatches, 1);
+      // The header banner counts who answered (M2), with Stop.
+      expect(c2.searchBanner!.line, 'Asking Soulseek… 2 people, 2 files');
+      expect(c2.searchSummary, isNull);
 
       // The user scrolled: the end of the search doesn't re-sort.
       c2.noteScrolled(true);
@@ -756,6 +759,8 @@ void main() {
       await running.timeout(const Duration(seconds: 2));
       expect(c2.tracks.map((t) => t['username']), ['queued']);
       expect(c2.betterMatches, 1);
+      expect(c2.searchBanner, isNull);
+      expect(c2.searchSummary!.line, 'Done: 2 people answered');
 
       // "1 better match — show".
       c2.showBetterMatches();

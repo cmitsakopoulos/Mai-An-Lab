@@ -13,6 +13,7 @@ import '../ui/frost.dart';
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
 import '../ui/sliding_segmented.dart';
+import '../ui/progress_banner.dart';
 import '../ui/tokens.dart';
 import 'landing_controller.dart';
 import 'local_search.dart';
@@ -372,6 +373,30 @@ class _SearchScreenState extends State<SearchScreen> {
                               ),
                       ),
                     ),
+                  // Long work as a banner under the bar, like the
+                  // Library's scan (5.2 M2, U4): no card over the results.
+                  if (ctrl.searchBanner case final m?)
+                    ProgressBanner(
+                      value: null,
+                      status: m.line,
+                      action: ctrl.soulseekSearching
+                          ? TextButton(
+                              onPressed: ctrl.stopSoulseekSearch,
+                              child: const Text('Stop'),
+                            )
+                          : null,
+                    ),
+                  if (ctrl.previewCardVisible)
+                    ProgressBanner(
+                      value: null,
+                      status: ctrl.previewDetail.trim().isEmpty
+                          ? ctrl.previewStatus
+                          : '${ctrl.previewStatus} · ${ctrl.previewDetail}',
+                      action: TextButton(
+                        onPressed: ctrl.cancelPreview,
+                        child: const Text('Stop'),
+                      ),
+                    ),
                 ],
                 child: Builder(
                   builder: (context) {
@@ -416,35 +441,6 @@ class _SearchScreenState extends State<SearchScreen> {
                               ),
                             ),
                           ),
-                        if (ctrl.searchProgressVisible ||
-                            ctrl.previewCardVisible)
-                          Positioned(
-                            top: topChromeHeight + 4,
-                            left: 0,
-                            right: 0,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (ctrl.searchProgressVisible)
-                                  SearchOverlayCard(
-                                    status: ctrl.searchProgressStatus,
-                                    detail: ctrl.searchProgressDetail,
-                                    // Soulseek answers trickle in for a
-                                    // while: keep what came and stop.
-                                    onCancel: ctrl.soulseekSearching
-                                        ? ctrl.stopSoulseekSearch
-                                        : null,
-                                    cancelLabel: 'Stop',
-                                  ),
-                                if (ctrl.previewCardVisible)
-                                  SearchOverlayCard(
-                                    status: ctrl.previewStatus,
-                                    detail: ctrl.previewDetail,
-                                    onCancel: ctrl.cancelPreview,
-                                  ),
-                              ],
-                            ),
-                          ),
                       ],
                     );
                   },
@@ -478,7 +474,7 @@ class _SearchScreenState extends State<SearchScreen> {
         controller: _resultsScroll,
         padding: EdgeInsets.fromLTRB(
           Tokens.pagePad(context),
-          topPadding + 68,
+          topPadding + 6,
           Tokens.pagePad(context),
           24 + ShellInsets.bottomOf(context),
         ),
@@ -511,9 +507,16 @@ class _SearchScreenState extends State<SearchScreen> {
     }
 
     final children = <Widget>[];
-    if (ctrl.previewCardVisible || ctrl.searchProgressVisible) {
-      // Soulseek results stream in under its progress card.
-      children.add(const SizedBox(height: 68));
+    if (ctrl.searchSummary case final done?) {
+      children.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+          child: Text(
+            done.line,
+            style: const TextStyle(color: Tokens.dim, fontSize: 12),
+          ),
+        ),
+      );
     }
 
     if (ctrl.betterMatches case final n when n > 0) {

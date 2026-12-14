@@ -1,4 +1,5 @@
 // 5.2 P2: Qobuz/Deezer results load more as the list nears its end.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/search/search_screen.dart';
+import 'package:mai_an_lab/ui/progress_banner.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/search/search_controller.dart';
@@ -20,6 +22,7 @@ class _PagedClient implements SourceClient {
   _PagedClient(this.total);
   final int total;
   bool failing = false;
+  Completer<void>? hold;
   final asked = <(int, int)>[];
 
   @override
@@ -42,6 +45,7 @@ class _PagedClient implements SourceClient {
     ProgressStageCallback? progressCallback,
   }) async {
     if (failing) throw const SocketException('offline');
+    await hold?.future;
     asked.add((offset, limit));
     if (mediaType != 'track') return const [];
     final end = (offset + limit).clamp(0, total);
@@ -192,5 +196,40 @@ void main() {
     );
     await tester.pump();
     expect(ctrl.tracks, hasLength(200));
+  });
+
+  testWidgets('a running search is a banner under the bar, not a card '
+      'over the results (M2)', (tester) async {
+    final client = _PagedClient(10)..hold = Completer<void>();
+    final ctrl = controller(client);
+    addTearDown(ctrl.dispose);
+    final lib = LibraryController(() async => throw UnimplementedError());
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: Scaffold(
+          body: SearchScreen(
+            landing: LandingController(lib),
+            controller: ctrl,
+            onPlayTrack: (_) {},
+            onOpenInLibrary: (_, _) {},
+          ),
+        ),
+      ),
+    );
+    late Future<void> running;
+    await tester.runAsync(() async {
+      running = ctrl.search('tone');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+    expect(find.byType(ProgressBanner), findsOneWidget);
+    expect(ctrl.searchBanner!.line, startsWith('Searching'));
+    client.hold!.complete();
+    await tester.runAsync(() => running);
+    await tester.pump();
+    expect(find.byType(ProgressBanner), findsNothing);
+    expect(ctrl.tracks, hasLength(10));
+    await tester.runAsync(() => ctrl.searcher!.closeAll());
   });
 }

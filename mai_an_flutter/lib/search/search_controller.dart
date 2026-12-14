@@ -17,6 +17,7 @@ import 'preview_player.dart';
 import 'result_list.dart';
 import 'result_selection.dart';
 import 'search_history.dart';
+import 'search_messages.dart';
 import 'search_refine.dart';
 import 'search_sources.dart';
 
@@ -242,6 +243,31 @@ class SearchTabController extends ChangeNotifier {
   SignalState _signal = const SignalState();
   SignalState get signal => _signal;
 
+  /// The header banner while a search runs (5.2 M2): null when idle.
+  SearchMessage? get searchBanner {
+    if (!_searchProgressVisible) return null;
+    final r = _soulseekResults;
+    if (isSoulseek && r != null && soulseekSearching) {
+      return soulseekSearchMessage(
+        running: true,
+        people: r.responseCount,
+        files: r.fileCount,
+      );
+    }
+    final detail = _searchProgressDetail.trim();
+    return SearchMessage(
+      detail.isEmpty
+          ? _searchProgressStatus
+          : '$_searchProgressStatus · $detail',
+      MessageTone.working,
+    );
+  }
+
+  /// After a Soulseek search: "Done: 34 people answered" until the next
+  /// search (M2).
+  SearchMessage? _searchSummary;
+  SearchMessage? get searchSummary => _searchSummary;
+
   // ── Multi-select ─────────────────────────────────────────────────────────
 
   bool get selectionMode => selection.active;
@@ -347,6 +373,7 @@ class SearchTabController extends ChangeNotifier {
 
   void clearSearch() {
     _searchId++;
+    _searchSummary = null;
     _resetMore();
     _cancelSoulseekSearch();
     _soulseekResults = null;
@@ -371,6 +398,7 @@ class SearchTabController extends ChangeNotifier {
     }
 
     final id = ++_searchId;
+    _searchSummary = null;
     exitSelection();
     _resetMore();
     _activeQuery = query;
@@ -802,6 +830,7 @@ class SearchTabController extends ChangeNotifier {
     }
 
     final answers = _soulseekResults = SoulseekResultSet();
+    _searchSummary = null;
     results.showBetterMatches(); // a new search starts from its own ranking
     results.put('soulseek', emptyBuckets());
     _searchProgressStatus = 'Searching Soulseek\u2026';
@@ -862,6 +891,11 @@ class SearchTabController extends ChangeNotifier {
         ? const SignalState(visible: true, level: 4, connected: true)
         : const SignalState();
     results.markComplete('soulseek', query);
+    _searchSummary = soulseekSearchMessage(
+      running: false,
+      people: answers.responseCount,
+      files: answers.fileCount,
+    );
     _notify();
   }
 
