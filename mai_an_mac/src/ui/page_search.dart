@@ -912,16 +912,22 @@ function loadTargets(force = false) {
   return SR.targetsPending;
 }
 
+// Soulseek files found on this Mac download on this Mac: the rows and the
+// peers live here, so the label names it and offers nothing else (5.2 F3).
+const thisMac = () => ({uid: 'this', name: app.S?.name || 'this Mac', kind: 'mac'});
+
 function downloadOptions(source) {
   const targets = (SR.targets?.targets || []).filter(device => device.can?.includes(source) && device.reachable);
-  const devices = SR.targets ? targets : [phoneTarget];
+  const devices = source === 'soulseek' && slskVia() === 'mac' ? [thisMac()] : SR.targets ? targets : [phoneTarget];
   const tiers = SR.targets?.tiers?.length ? SR.targets.tiers : fallbackTiers;
   const device = devices.find(it => it.uid === (SR.selectedTarget ?? SR.targets?.defaults?.[source])) || devices[0];
   const tier = tiers.find(it => it.key === (SR.selectedTier || SR.targets?.defaultTier || SR.quality)) || tiers[0];
   return {devices, tiers, device, tier};
 }
 
-const deviceName = it => it.kind === 'phone' ? 'this phone' : it.name;
+// Every device by its name, never "Server" or "this phone" (5.2 F3): the
+// phone's own entry is the linked phone.
+const deviceName = it => it.kind === 'phone' && !it.uid ? (app.S?.live?.devices?.[0] || 'your phone') : it.name;
 const getLabel = (tier, device) => device ? `Get · ${tier.label} · on ${deviceName(device)}` : 'Get';
 
 async function openGet(rows, onQueued = () => {}) {
@@ -980,7 +986,7 @@ async function openGet(rows, onQueued = () => {}) {
       const phone = options.devices.find(target => !target.uid);
       if (phone && device.uid && !queued.length && e.details?.action === 'downloadOnThisPhone') {
         retryHere = await confirmPrompt({title: 'Could not queue download', message: e.message,
-          confirm: 'Download on this phone instead'});
+          confirm: 'Download on ' + deviceName(phone) + ' instead'});
         if (retryHere) {
           device = phone;
           busy = false;
@@ -1012,7 +1018,7 @@ async function openGet(rows, onQueued = () => {}) {
       choices('Quality', 'search-tier', options.tiers, tier, value => { tier = value; },
         value => el('span', {}, el('b', {}, value.label), ' · ' + (source === 'soulseek' && value.key === 'mp3' ? 'MP3 / AAC 320 kbps (converted if needed)' : value.subtitle || ''))),
       choices('On', 'search-device', options.devices, device, value => { device = value; },
-        value => value.kind === 'phone' ? 'This phone' : value.name), conversion), actions: [submit]});
+        value => deviceName(value)), conversion), actions: [submit]});
   update();
 }
 

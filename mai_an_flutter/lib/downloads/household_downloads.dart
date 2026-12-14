@@ -64,8 +64,23 @@ class HouseholdDownloads extends ChangeNotifier {
         ),
   ];
 
+  /// A device by its name, never "Server" or "Computer" when the household
+  /// knows it (5.2 F3).
   String name(String uid) =>
-      devices.where((d) => d.uid == uid).firstOrNull?.name ?? 'Computer';
+      devices.where((d) => d.uid == uid).firstOrNull?.name ??
+      sync.household.where((d) => d.uid == uid).firstOrNull?.name ??
+      'Computer';
+
+  /// Where a Get on [source] goes: the Settings default while that device can
+  /// still download from it, else this phone (5.2 F3). A default naming a
+  /// server, or a Companion that lost the source, never hides the phone.
+  String targetFor(String source) {
+    final uid = defaults[source] ?? '';
+    return devices.any((d) => d.uid == uid && d.sources.contains(source))
+        ? uid
+        : '';
+  }
+
   late final destinations = DownloadDestinations(
     targets: () async => devices,
     defaults: () async => await repository()?.downloadDefaults() ?? defaults,
