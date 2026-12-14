@@ -96,14 +96,14 @@ class ProviderDownloadRunner {
     this.vpn = HostVpnGuard.new,
   });
 
-  final Map<String, Object?>? Function(String) credentials;
+  final Map<String, Object?>? Function(String, {String? requester}) credentials;
   final HostDownloadCompletion completion;
   final String deviceName;
   final HostVpnGuard Function() vpn;
 
   Future<void> run(ActiveDownload work) async {
     final job = work.request;
-    final login = credentials(job.source);
+    final login = credentials(job.source, requester: job.requestedBy);
     if (login == null) {
       throw const DownloadFailure(
         'credentialsMissing',

@@ -101,4 +101,3 @@ List<Map<String, Object?>> shareParts(String root, List<ShareEntry> entries) {
       {'part': i, 'parts': chunks.length, 'root': root, 'files': chunks[i]},
   ];
 }
-

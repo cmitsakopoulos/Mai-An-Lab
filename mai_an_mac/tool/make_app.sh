@@ -54,6 +54,7 @@ if ((release)); then
   rsync -a --exclude build --exclude .dart_tool ./ "$SRC/mai_an_mac/"
   rsync -a --exclude build --exclude .dart_tool ../mai_an_core/ "$SRC/mai_an_core/"
   rsync -a ../mai_an_flutter/lib "$SRC/mai_an_flutter/"
+  sh tool/stage_engine.sh key "$SRC/mai_an_mac/src/host_engine_key.dart"
   (cd "$SRC/mai_an_mac" && dart pub get >/dev/null &&
     dart build cli -t bin/maian.dart -o build/cli >/dev/null)
   cp "$SRC/mai_an_mac/build/cli/bundle/bin/maian" build/maian
@@ -79,6 +80,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp build/maian "$APP/Contents/Resources/maian"
 # Ship the guarded download transport beside maian. End users need neither
 # Python nor the compiler used here.
+sh tool/stage_engine.sh bundle "$APP/Contents/Resources/soulseek" "osx-arm64"
 sh tool/vpn/build.sh "$APP/Contents/Resources/maian-vpn"
 codesign --force --sign - "$APP/Contents/Resources/maian-vpn"
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"

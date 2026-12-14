@@ -46,6 +46,7 @@ rm -rf /tmp/maian-release && mkdir -p "$SRC/mai_an_flutter"
 rsync -a --exclude build --exclude .dart_tool ./ "$SRC/mai_an_mac/"
 rsync -a --exclude build --exclude .dart_tool ../mai_an_core/ "$SRC/mai_an_core/"
 rsync -a ../mai_an_flutter/lib "$SRC/mai_an_flutter/"
+sh tool/stage_engine.sh key "$SRC/mai_an_mac/src/host_engine_key.dart"
 (cd "$SRC/mai_an_mac" && dart pub get >/dev/null &&
   dart build cli -t bin/maian.dart -o build/cli >/dev/null)
 
@@ -56,6 +57,7 @@ if [[ -d "$SRC/mai_an_mac/build/cli/bundle/lib" ]]; then
   cp -R "$SRC/mai_an_mac/build/cli/bundle/lib/." "$OUT/lib/"
 fi
 rm -rf /tmp/maian-release
+sh tool/stage_engine.sh bundle "$OUT/bin/soulseek" "linux-$ARCH"
 sh tool/vpn/build.sh "$OUT/bin/maian-vpn"
 cp "$P2P" "$OUT/lib/libmaian_p2p.so"
 strip --strip-unneeded "$OUT/lib/libmaian_p2p.so" 2>/dev/null || true

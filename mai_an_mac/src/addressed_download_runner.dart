@@ -34,6 +34,7 @@ class AddressedDownloadRunner {
     if (_closed) return;
     if (_active case final active?) {
       if (jobs.get(active.request.uid)?.cancelRequested == true) active.stop();
+      if (jobs.pauseRequested(active.request)) active.pause();
       return;
     }
     final own = jobs.list(targetDevice: device).reversed;
@@ -41,7 +42,8 @@ class AddressedDownloadRunner {
       _checkedInterrupted = true;
       for (final job in own) {
         if (!job.phase.terminal &&
-            job.progress.phase != DownloadJobPhase.queued) {
+            job.progress.phase != DownloadJobPhase.queued &&
+            job.phase != DownloadJobPhase.pausedInUse) {
           final active = ActiveDownload(jobs, job, onChange);
           active.finish(
             failure: const DownloadFailure(
@@ -53,10 +55,24 @@ class AddressedDownloadRunner {
       }
     }
     for (final job in own) {
-      if (job.phase != DownloadJobPhase.queued) continue;
+      final resuming = job.phase == DownloadJobPhase.pausedInUse;
+      if (job.phase != DownloadJobPhase.queued && !resuming) continue;
       final work = workers[job.source];
-      if (!jobs.tryStart(job.uid)) {
+      if (resuming && job.cancelRequested) {
+        ActiveDownload(jobs, job, onChange)
+          ..stop()
+          ..finish();
+        continue;
+      }
+      if (!resuming && !jobs.tryStart(job.uid)) {
         if (job.cancelRequested) onChange(jobs.get(job.uid));
+        continue;
+      }
+      if (jobs.pauseRequested(job)) {
+        if (!resuming)
+          ActiveDownload(jobs, job, onChange)
+            ..pause()
+            ..finish();
         continue;
       }
       if (work == null) {
@@ -68,6 +84,15 @@ class AddressedDownloadRunner {
         );
         continue;
       }
+      if (resuming &&
+          !jobs.reportProgress(
+            job.uid,
+            DownloadJobProgress(
+              phase: DownloadJobPhase.transferring,
+              items: job.progress.items,
+            ),
+          ))
+        continue;
       final active = _active = ActiveDownload(jobs, job, onChange);
       _running = _run(active, work);
       break;
@@ -110,6 +135,13 @@ class ActiveDownload {
   final _stop = Completer<void>();
   int _current = 0;
 
+  bool _pause = false;
+  void pause() {
+    if (request.source != 'soulseek') return;
+    _pause = true;
+    stop();
+  }
+
   bool get stopped => _stop.isCompleted;
   Future<void> get whenStopped => _stop.future;
   void stop() {
@@ -120,6 +152,7 @@ class ActiveDownload {
 
   void transferring(int index, {int received = 0, int? total}) {
     _current = index;
+    if (received < _items[index].bytesReceived) return;
     _items[index] = DownloadItemProgress(
       state: DownloadItemState.transferring,
       bytesReceived: received,
@@ -141,7 +174,20 @@ class ActiveDownload {
   }
 
   void finish({DownloadFailure? failure}) {
-    if (stopped || _jobs.get(request.uid)?.cancelRequested == true) {
+    final cancelled = _jobs.get(request.uid)?.cancelRequested == true;
+    if (_pause &&
+        !cancelled &&
+        !_items.every((i) => i.state == DownloadItemState.done)) {
+      _report(
+        DownloadJobPhase.pausedInUse,
+        failure: const DownloadFailure(
+          'phoneOnline',
+          'Soulseek is in use on your phone.',
+        ),
+      );
+      return;
+    }
+    if ((stopped && !_pause) || cancelled) {
       _report(DownloadJobPhase.cancelled);
       return;
     }

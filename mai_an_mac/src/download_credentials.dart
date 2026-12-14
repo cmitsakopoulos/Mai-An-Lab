@@ -32,14 +32,17 @@ class DownloadCredentials {
     return DownloadCredentials(keys, vault);
   }
 
-  Map<String, Object?>? read(String source) {
+  Map<String, Object?>? read(String source, {String? requester}) {
     if (!providerCredentialKeys.containsKey(source)) return null;
     final raw = _vault.read(source);
     if (raw == null) return null;
     final decoded = jsonDecode(raw);
     if (decoded is! Map ||
         !_keys.list().any(
-          (k) => k['id'] == decoded['owner'] && k['kind'] == 'phone',
+          (k) =>
+              k['id'] == decoded['owner'] &&
+              k['kind'] == 'phone' &&
+              (requester == null || k['uid'] == requester),
         )) {
       return null;
     }

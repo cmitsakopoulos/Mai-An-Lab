@@ -10,6 +10,74 @@ import '../src/addressed_download_runner.dart';
 import '../src/download_jobs_page.dart';
 
 void main() {
+  test(
+    'phone pauses the engine, waits for logout and explicitly resumes the remaining files',
+    () async {
+      final phone = Catalogue(sqlite3.openInMemory()),
+          host = Catalogue(sqlite3.openInMemory());
+      addTearDown(phone.db.close);
+      addTearDown(host.db.close);
+      final a = SyncEngine.attach(phone, deviceUid: 'a'),
+          b = SyncEngine.attach(host, deviceUid: 'b');
+      final here = DownloadJobs(phone), there = DownloadJobs(host);
+      final uid = here
+          .enqueue(
+            source: 'soulseek',
+            tier: 'mp3',
+            targetDevice: 'b',
+            items: const [
+              SearchResult(
+                source: 'soulseek',
+                kind: SearchKind.track,
+                id: 'p|song',
+                filename: 'song',
+                peer: PeerOffer(username: 'p'),
+                size: 10,
+              ),
+            ],
+          )
+          .uid;
+      b.apply(a.pull({}));
+      final logout = Completer<void>();
+      var starts = 0;
+      final runner = AddressedDownloadRunner(
+        jobs: there,
+        device: 'b',
+        onChange: (_) {},
+        workers: {
+          'soulseek': (active) async {
+            if (++starts == 1) {
+              active.transferring(0, received: 4, total: 10);
+              await active.whenStopped;
+              await logout.future;
+            } else {
+              active.transferring(0, total: 10);
+              active.transferring(0, total: 10, received: 10);
+              active.complete(0, 'AAC 320', 'Server');
+            }
+          },
+        },
+      );
+      addTearDown(runner.close);
+      runner.tick();
+      here.handover(uid, pause: true);
+      b.apply(a.pull({}));
+      runner.tick();
+      expect(there.get(uid)!.phase, DownloadJobPhase.transferring);
+      logout.complete();
+      await Future<void>.delayed(Duration.zero);
+      runner.tick();
+      a.apply(b.pull({}));
+      expect(here.get(uid)!.phase, DownloadJobPhase.pausedInUse);
+      expect(starts, 1);
+      here.handover(uid, pause: false);
+      b.apply(a.pull({}));
+      runner.tick();
+      await Future<void>.delayed(Duration.zero);
+      expect(there.get(uid)!.phase, DownloadJobPhase.done);
+      expect(starts, 2);
+    },
+  );
   for (final stop in ['queued', 'transferring', 'after completion']) {
     test('Stop while requester still sees queued, host $stop', () async {
       final phone = Catalogue(sqlite3.openInMemory());

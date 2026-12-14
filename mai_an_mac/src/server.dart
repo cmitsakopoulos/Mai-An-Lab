@@ -47,6 +47,8 @@ import 'features.dart';
 import 'ffmpeg.dart';
 import 'addressed_download_runner.dart';
 import 'provider_download_runner.dart';
+import 'host_engine_package.dart';
+import 'soulseek_download_runner.dart';
 import 'playback.dart';
 import 'hasher.dart';
 import 'health.dart';
@@ -920,8 +922,26 @@ class CompanionServer {
 
   AddressedDownloadRunner? _downloadRunner;
 
+  late final _enginePackage = HostEnginePackage(
+    Directory('${File(Platform.resolvedExecutable).parent.path}/soulseek'),
+  );
+  int get _minimumEngine => (settings.get('host_engine_version') as int?) ?? 1;
+  bool _engineReady = false;
+  Future<void> _checkHostEngine() async {
+    try {
+      await _enginePackage.verify(minimumVersion: _minimumEngine);
+      _engineReady = true;
+    } on DownloadFailure {
+      _engineReady = false;
+    }
+  }
+
   Set<String> get _downloadCapabilities => {
-    if (ffmpeg?.probe != null) ...{'download:qobuz', 'download:deezer'},
+    if (ffmpeg?.probe != null) ...{
+      'download:qobuz',
+      'download:deezer',
+      if (_engineReady) 'download:soulseek',
+    },
   };
 
   void _tickDownloads() {
@@ -940,18 +960,36 @@ class CompanionServer {
       completion: completion,
       deviceName: deviceName,
     );
+    final peer = SoulseekDownloadRunner(
+      credentials: downloadCredentials,
+      completion: completion,
+      deviceName: deviceName,
+      engine: _enginePackage,
+      minimumVersion: () => _minimumEngine,
+      rememberVersion: (version) {
+        if (version > _minimumEngine)
+          settings.set('host_engine_version', version);
+      },
+    );
     (_downloadRunner ??= AddressedDownloadRunner(
       jobs: DownloadJobs(home.catalogue),
       device: home.sync.deviceUid,
-      workers: {'qobuz': provider.run, 'deezer': provider.run},
+      workers: {
+        'qobuz': provider.run,
+        'deezer': provider.run,
+        'soulseek': peer.run,
+      },
       onChange: (finished) {
         if (finished?.phase == DownloadJobPhase.failed) {
-          post(Notice(
-            'Download failed',
-            finished!.progress.message ?? 'The download failed on $deviceName.',
-            kind: NoticeKind.problem,
-            route: '#transfers',
-          ));
+          post(
+            Notice(
+              'Download failed',
+              finished!.progress.message ??
+                  'The download failed on $deviceName.',
+              kind: NoticeKind.problem,
+              route: '#transfers',
+            ),
+          );
         }
         _changed();
         if (live.up) live.poke('library');
@@ -1409,6 +1447,7 @@ class CompanionServer {
   // ── lifecycle ────────────────────────────────────────────────────────────
 
   Future<int> start() async {
+    await _checkHostEngine();
     cache.load();
     queue.load();
     _loadReceived();
