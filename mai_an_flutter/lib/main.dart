@@ -53,7 +53,7 @@ import 'package:mai_an_core/catalogue.dart'
         effectiveDownloadFormat,
         StreamCache,
         parseDeviceKeepFormat;
-import 'library/grey_actions.dart' show playCopy, songOfRow;
+import 'library/grey_actions.dart' show allowGreyStream, playCopy, songOfRow;
 import 'player/lyrics_source.dart';
 import 'stream/streamer.dart';
 import 'player/computer_remote.dart';
@@ -94,7 +94,7 @@ import 'sync/remote_link.dart';
 import 'sync/problem_reports.dart';
 import 'sync/state_bundles.dart';
 import 'sync/companion_library.dart';
-import 'sync/companion_client.dart' show defaultCompanionPort;
+import 'sync/companion_client.dart' show CompanionClient, defaultCompanionPort;
 import 'sync/library_sync.dart';
 import 'sync/dsp_offload.dart';
 import 'sync/maintenance_rpc.dart';
@@ -1011,7 +1011,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   }
   // The database open may have repaired paths in the saved iPhone queue.
   if (iphoneDocuments != null && library.repository == null) await loaded;
-  final p = player.value = await _startPlayer(dataDir, library, ledger);
+  final p = await _startPlayer(dataDir, library, ledger);
   if (p.backend case final AudioPlayerHandler h) {
     h.streamSource = (uid, item) => SongAudioSource(streamer, uid, tag: item);
     h.streamAhead = (uid) => unawaited(streamer.prefetch(uid));
@@ -1052,20 +1052,29 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   final computer = ComputerRemote(
     p,
     phoneName: await deviceName(),
+    allowReturnStream: (uid, title) =>
+        allowGreyStream(sync, uid, title, say: p.say),
     prefs: p.prefs,
     link: () {
       final c = sync.client;
-      if (c == null || connectedUid() == null) return null;
-      return (name: sync.macName(), state: c.getPlayer, send: c.sendPlayer);
+      final uid = connectedUid();
+      if (c == null || uid == null) return null;
+      return (
+        uid: uid,
+        name: sync.macName(),
+        state: c.getPlayer,
+        send: c.sendPlayer,
+      );
     },
   );
   // A handover made before a restart or a dropped link: taken back in hand
   // each time the link comes up (5.1).
-  var linkWasUp = false;
+  CompanionClient? lastPlayerClient;
   sync.addListener(() {
-    final up = sync.isConnected;
-    if (up && !linkWasUp) unawaited(computer.resume());
-    linkWasUp = up;
+    final client = sync.isConnected ? sync.client : null;
+    if (identical(client, lastPlayerClient)) return;
+    lastPlayerClient = client;
+    unawaited(computer.linkChanged());
   });
   p
     ..computer = computer
@@ -1087,6 +1096,16 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   // from the Mac's remote no longer cuts the remote off.
   var held = p.playing;
   sync.isPlaying = () => held;
+  bool remoteInUse() =>
+      computer.active && (!syncHost.inBackground || !computer.reconnecting);
+  sync.isControllingComputer = remoteInUse;
+  var controlling = remoteInUse();
+  computer.addListener(() {
+    final inUse = remoteInUse();
+    if (controlling == inUse) return;
+    controlling = inUse;
+    sync.playbackChanged();
+  });
   // Now playing on the Mac, and its remote control.
   sync.nowShare =
       NowShare(
@@ -1108,6 +1127,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     held = now;
     sync.playbackChanged();
   });
+  p.setForeground(!syncHost.inBackground);
+  if (sync.enabled) unawaited(computer.resume());
+  player.value = p;
   // on_native_ready: listens logged while the app was closed.
   await loaded;
   ledger?.schedule(Duration.zero);

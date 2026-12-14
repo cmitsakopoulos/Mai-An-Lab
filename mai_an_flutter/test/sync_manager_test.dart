@@ -423,6 +423,61 @@ void main() {
       });
     });
 
+    test('the remote keeps the tunnel on lock until the Mac handover ends', () {
+      fakeAsync((async) {
+        final remote = _FakeRemote(45555);
+        host.prefs['companion_paired_token'] = 'tok';
+        mac
+          ..host = '127.0.0.1'
+          ..port = 45555;
+        var controlling = true;
+        final m = make(async)
+          ..remote = remote
+          ..isControllingComputer = () => controlling;
+        m.start();
+        async.flushMicrotasks();
+        expect(m.viaRemote(), isTrue);
+        host.background = true;
+        m.handleAppBackground();
+        async.elapse(const Duration(minutes: 2));
+        expect(remote.running, isTrue);
+        expect(m.isConnected, isTrue);
+        controlling = false;
+        m.playbackChanged();
+        async.flushMicrotasks();
+        expect(remote.running, isFalse);
+        expect(m.isConnected, isFalse);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
+    test(
+      'unlock rechecks a dead Mac route and starts discovery immediately',
+      () {
+        fakeAsync((async) {
+          pair();
+          final m = make(async)..isControllingComputer = () => true;
+          m.start();
+          async.flushMicrotasks();
+          expect(m.isConnected, isTrue);
+          host.background = true;
+          m.handleAppBackground();
+          // The radio changed while the phone was suspended.
+          mac.up = false;
+          host.background = false;
+          m.handleAppResume();
+          async.flushMicrotasks();
+          expect(m.isConnected, isFalse);
+          mac.up = true;
+          async.elapse(const Duration(seconds: 5));
+          expect(m.isConnected, isTrue);
+          m.stop();
+          async.flushTimers();
+        });
+      },
+    );
+
     test('a send to the computer keeps the link with the app closed', () {
       fakeAsync((async) {
         final remote = _FakeRemote(45555);

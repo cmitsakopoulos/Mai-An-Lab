@@ -17,6 +17,7 @@ import '../playback_backend.dart';
 import '../player_controller.dart';
 import 'artwork.dart';
 import 'lyrics_panel.dart';
+import 'player_transport.dart';
 import 'queue_sheet.dart';
 import 'art_tint.dart';
 
@@ -70,7 +71,7 @@ class _NowPlayingState extends State<NowPlaying> {
   bool _lyrics = false;
 
   void _tapArt() {
-    p.toggle();
+    PlayerTransport(p).toggle();
     setState(() => _overlay = true);
     Future.delayed(const Duration(milliseconds: 600), () {
       if (mounted) setState(() => _overlay = false);
@@ -90,24 +91,29 @@ class _NowPlayingState extends State<NowPlaying> {
           }
         },
         child: ListenableBuilder(
-          listenable: Listenable.merge([p, ?p.autoplay, ?p.autoplay?.library]),
+          listenable: Listenable.merge([
+            p,
+            ?p.computer,
+            ?p.autoplay,
+            ?p.autoplay?.library,
+          ]),
           builder: (context, _) {
-            final row = p.nowPlaying;
+            final transport = PlayerTransport(p);
             final ap = p.autoplay;
             final similar = ap?.enabled ?? false;
             // update_meta: `value or "Unknown"`.
             String or(String? v) => (v == null || v.isEmpty) ? 'Unknown' : v;
-            final title = or(row?.title);
-            final artist = or(row?.artist);
-            final album = or(row?.album);
+            final title = or(transport.title);
+            final artist = or(transport.artist);
+            final album = transport.album;
             return ArtTint(
-              path: p.art,
+              path: transport.art,
               fallback: accent,
               builder: (context, tint) => Stack(
                 fit: StackFit.expand,
                 children: [
                   Positioned.fill(
-                    child: BlurredArtBackdrop(path: p.art, tint: tint),
+                    child: BlurredArtBackdrop(path: transport.art, tint: tint),
                   ),
                   LayoutBuilder(
                     builder: (context, box) {
@@ -200,9 +206,9 @@ class _NowPlayingState extends State<NowPlaying> {
                                     onHorizontalDragEnd: (d) {
                                       final v = d.primaryVelocity ?? 0;
                                       if (v < -250) {
-                                        p.next();
+                                        transport.next();
                                       } else if (v > 250) {
-                                        p.previous();
+                                        transport.previous();
                                       }
                                     },
                                     child: Hero(
@@ -240,7 +246,7 @@ class _NowPlayingState extends State<NowPlaying> {
                                             fit: StackFit.expand,
                                             children: [
                                               Artwork(
-                                                path: p.art,
+                                                path: transport.art,
                                                 size: null,
                                                 radius: 22,
                                                 placeholder:
@@ -255,7 +261,7 @@ class _NowPlayingState extends State<NowPlaying> {
                                                     milliseconds: 400,
                                                   ),
                                                   child: Icon(
-                                                    p.playing
+                                                    transport.playing
                                                         ? Icons.pause
                                                         : Icons.play_arrow,
                                                     size: 64,
@@ -298,7 +304,9 @@ class _NowPlayingState extends State<NowPlaying> {
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
-                                      '$artist  ·  $album',
+                                      album == null || album.isEmpty
+                                          ? artist
+                                          : '$artist  ·  $album',
                                       textAlign: TextAlign.center,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
@@ -340,12 +348,12 @@ class _NowPlayingState extends State<NowPlaying> {
                               Padding(
                                 padding: EdgeInsets.symmetric(horizontal: hPad),
                                 child: _Scrubber(
-                                  player: p,
+                                  transport: transport,
                                   scrub: _scrub,
                                   onScrub: (v) => setState(() => _scrub = v),
                                   onCommit: (v) {
                                     setState(() => _scrub = null);
-                                    p.seek(p.duration * v);
+                                    transport.seek(transport.duration * v);
                                   },
                                 ),
                               ),
@@ -416,8 +424,9 @@ class _NowPlayingState extends State<NowPlaying> {
                                       icon: const Icon(Icons.replay_10_rounded),
                                       color: accent,
                                       iconSize: 26,
-                                      onPressed: () => p.seekBy(
-                                        const Duration(seconds: -10),
+                                      onPressed: () => transport.seek(
+                                        transport.position -
+                                            const Duration(seconds: 10),
                                       ),
                                     ),
                                     IconButton(
@@ -426,7 +435,7 @@ class _NowPlayingState extends State<NowPlaying> {
                                       ),
                                       color: Tokens.text,
                                       iconSize: 34,
-                                      onPressed: p.previous,
+                                      onPressed: transport.previous,
                                     ),
                                     Container(
                                       width: 68,
@@ -437,20 +446,20 @@ class _NowPlayingState extends State<NowPlaying> {
                                       ),
                                       child: IconButton(
                                         icon: Icon(
-                                          p.playing
+                                          transport.playing
                                               ? Icons.pause_rounded
                                               : Icons.play_arrow_rounded,
                                         ),
                                         color: Tokens.text,
                                         iconSize: 38,
-                                        onPressed: p.toggle,
+                                        onPressed: transport.toggle,
                                       ),
                                     ),
                                     IconButton(
                                       icon: const Icon(Icons.skip_next_rounded),
                                       color: Tokens.text,
                                       iconSize: 34,
-                                      onPressed: p.next,
+                                      onPressed: transport.next,
                                     ),
                                     IconButton(
                                       icon: const Icon(
@@ -458,8 +467,10 @@ class _NowPlayingState extends State<NowPlaying> {
                                       ),
                                       color: accent,
                                       iconSize: 26,
-                                      onPressed: () =>
-                                          p.seekBy(const Duration(seconds: 10)),
+                                      onPressed: () => transport.seek(
+                                        transport.position +
+                                            const Duration(seconds: 10),
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -482,13 +493,13 @@ class _NowPlayingState extends State<NowPlaying> {
 
 class _Scrubber extends StatelessWidget {
   const _Scrubber({
-    required this.player,
+    required this.transport,
     required this.scrub,
     required this.onScrub,
     required this.onCommit,
   });
 
-  final PlayerController player;
+  final PlayerTransport transport;
   final double? scrub;
   final ValueChanged<double> onScrub;
   final ValueChanged<double> onCommit;
@@ -496,9 +507,10 @@ class _Scrubber extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder(
-      valueListenable: player.position,
-      builder: (context, pos, _) {
-        final dur = player.duration;
+      valueListenable: transport.player.position,
+      builder: (context, _, _) {
+        final pos = transport.position;
+        final dur = transport.duration;
         final frac =
             scrub ??
             (dur.inMilliseconds > 0
@@ -899,7 +911,9 @@ class ComputerCard extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Playing on $on',
+                      remote.reconnecting
+                          ? 'Reconnecting to $on'
+                          : 'Playing on $on',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

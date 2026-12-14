@@ -6,6 +6,7 @@ import '../player_controller.dart';
 import 'art_tint.dart';
 import 'artwork.dart';
 import 'now_playing.dart';
+import 'player_transport.dart';
 
 /// ui/player/mini_player.py: the floating frosted glass pill above the bottom
 /// tab bar. Hidden until something has played; dimmed when playback stopped.
@@ -20,22 +21,27 @@ class MiniPlayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([player, ?player.autoplay]),
+      listenable: Listenable.merge([
+        player,
+        ?player.computer,
+        ?player.autoplay,
+      ]),
       builder: (context, _) {
-        final row = player.nowPlaying;
-        if (!player.hasEverPlayed || row == null) {
+        final transport = PlayerTransport(player);
+        if (transport.remote == null &&
+            (!player.hasEverPlayed || player.nowPlaying == null)) {
           return const SizedBox.shrink();
         }
         final base = Theme.of(context).colorScheme.primary;
         final similar = player.autoplay?.enabled ?? false;
         final hPad = Tokens.dockPad(context);
         return ArtTint(
-          path: player.art,
+          path: transport.art,
           fallback: base,
           builder: (context, accent) => AnimatedOpacity(
             duration: Tokens.motionBase,
             curve: Tokens.curveIn,
-            opacity: player.stopped ? 0.55 : 1,
+            opacity: transport.remote == null && player.stopped ? 0.55 : 1,
             child: GlassSurface(
               radius: 20,
               grouped: grouped,
@@ -53,9 +59,9 @@ class MiniPlayer extends StatelessWidget {
                     onHorizontalDragEnd: (d) {
                       final v = d.primaryVelocity ?? 0;
                       if (v < -250) {
-                        player.next();
+                        transport.next();
                       } else if (v > 250) {
-                        player.previous();
+                        transport.previous();
                       }
                     },
                     child: Padding(
@@ -75,7 +81,7 @@ class MiniPlayer extends StatelessWidget {
                                     : null,
                               ),
                               child: Artwork(
-                                path: player.art,
+                                path: transport.art,
                                 size: 42,
                                 radius: Tokens.radiusThumb,
                                 placeholder: Icons.music_note_rounded,
@@ -91,7 +97,7 @@ class MiniPlayer extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  row.title,
+                                  transport.title ?? 'Unknown',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -102,7 +108,7 @@ class MiniPlayer extends StatelessWidget {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  row.artist,
+                                  transport.artist ?? '',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -117,23 +123,23 @@ class MiniPlayer extends StatelessWidget {
                             icon: const Icon(Icons.skip_previous_rounded),
                             color: Tokens.dim,
                             iconSize: 22,
-                            onPressed: player.previous,
+                            onPressed: transport.previous,
                           ),
                           IconButton(
                             icon: Icon(
-                              player.playing
+                              transport.playing
                                   ? Icons.pause_rounded
                                   : Icons.play_arrow_rounded,
                             ),
                             color: accent,
                             iconSize: 28,
-                            onPressed: player.toggle,
+                            onPressed: transport.toggle,
                           ),
                           IconButton(
                             icon: const Icon(Icons.skip_next_rounded),
                             color: Tokens.dim,
                             iconSize: 22,
-                            onPressed: player.next,
+                            onPressed: transport.next,
                           ),
                         ],
                       ),
@@ -147,8 +153,9 @@ class MiniPlayer extends StatelessWidget {
                     right: 16,
                     child: ValueListenableBuilder(
                       valueListenable: player.position,
-                      builder: (context, pos, _) {
-                        final d = player.duration.inMilliseconds;
+                      builder: (context, _, _) {
+                        final pos = transport.position;
+                        final d = transport.duration.inMilliseconds;
                         return ClipRRect(
                           borderRadius: BorderRadius.circular(2),
                           child: LinearProgressIndicator(

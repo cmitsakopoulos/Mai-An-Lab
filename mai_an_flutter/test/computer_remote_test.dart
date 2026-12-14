@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -7,7 +8,7 @@ import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/player/computer_remote.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
-import 'package:mai_an_lab/player/ui/now_playing.dart';
+import 'package:mai_an_lab/player/ui/mini_player.dart';
 import 'package:mai_an_lab/sync/companion_client.dart';
 
 import 'fake_backend.dart';
@@ -19,12 +20,18 @@ class FakeComputer {
   String? refuse;
   final sent = <Map<String, Object?>>[];
 
+  String uid = 'studio';
+  Future<Map<String, Object?>> Function()? read;
+  Future<void> Function(Map<String, Object?>)? write;
+
   ComputerPlayerLink link() => (
+    uid: uid,
     name: 'Studio Mac',
-    state: () async => {'open': open, 'now': now},
+    state: read ?? () async => {'open': open, 'now': now},
     send: (cmd) async {
       if (refuse case final r?) throw ComputerPlayerRefused(r);
       sent.add(cmd);
+      await write?.call(cmd);
     },
   );
 }
@@ -208,13 +215,101 @@ void main() {
       expect(remote.active, true);
       clock = clock.add(const Duration(seconds: 21));
       await remote.cmd('toggle');
-      expect(remote.active, false, reason: 'gone past the grace');
+      expect(
+        remote.active,
+        true,
+        reason: 'keep the Mac selected until it answers',
+      );
+      expect(remote.reconnecting, true);
       expect(
         prefs[ComputerRemote.key],
         isNotNull,
         reason: 'kept for when the link is back',
       );
     });
+
+    test(
+      'lock pauses polling and unlock refreshes the Mac that kept playing',
+      () async {
+        expect(await remote.handOver(), isNull);
+        final lateReply = Completer<Map<String, Object?>>();
+        mac.read = () => lateReply.future;
+        final polling = remote.refresh();
+        remote.setForeground(false);
+        linkUp = false;
+        clock = clock.add(const Duration(minutes: 10));
+        await remote.linkChanged();
+        expect(remote.active, isTrue);
+        remote.setForeground(true);
+        expect(remote.active, isTrue);
+        linkUp = true;
+        mac.read = null;
+        mac.now = {'title': 'Song 2', 'playing': true, 'i': 1};
+        await remote.linkChanged();
+        lateReply.complete({'open': false});
+        await polling;
+        expect(remote.now?['title'], 'Song 2');
+        expect(remote.open, isTrue);
+        expect(mac.sent.map((c) => c['op']), ['play_paths']);
+        await remote.cmd('previous');
+        expect(mac.sent.last['op'], 'previous');
+      },
+    );
+
+    test(
+      'ordered taps bypass an older state request and ignore its reply',
+      () async {
+        expect(await remote.handOver(), isNull);
+        final lateReply = Completer<Map<String, Object?>>();
+        mac.read = () => lateReply.future;
+        final polling = remote.refresh();
+        final sentFirst = Completer<void>();
+        final allowNext = Completer<void>();
+        mac.write = (c) async {
+          if (c['op'] == 'next') {
+            sentFirst.complete();
+            await allowNext.future;
+          }
+        };
+        final first = remote.cmd('next');
+        final second = remote.cmd('previous');
+        await sentFirst.future;
+        expect(mac.sent.map((c) => c['op']), ['play_paths', 'next']);
+        mac.read = null;
+        mac.now = {'title': 'Current on the Mac', 'i': 0};
+        allowNext.complete();
+        await Future.wait([first, second]);
+        lateReply.complete({
+          'open': true,
+          'now': {'title': 'Stale'},
+        });
+        await polling;
+        expect(mac.sent.map((c) => c['op']), [
+          'play_paths',
+          'next',
+          'previous',
+        ]);
+        expect(remote.now?['title'], 'Current on the Mac');
+      },
+    );
+
+    test(
+      'a different paired Mac with the same name cannot receive a skip',
+      () async {
+        expect(await remote.handOver(), isNull);
+        mac.uid = 'other';
+        await remote.cmd('next');
+        expect(mac.sent.map((c) => c['op']), ['play_paths']);
+        remote.dispose();
+        remote = newRemote();
+        mac.now = {'i': 0, 'playing': true};
+        await remote.resume();
+        expect(remote.active, isFalse);
+        mac.uid = 'studio';
+        await remote.resume();
+        expect(remote.active, isTrue);
+      },
+    );
 
     test('5.1: after a restart the phone takes it back in hand', () async {
       expect(await remote.handOver(), isNull);
@@ -235,6 +330,28 @@ void main() {
       expect(prefs[ComputerRemote.key], isNull);
     });
 
+    test(
+      'cold unlock restores the output while discovery is still offline',
+      () async {
+        expect(await remote.handOver(), isNull);
+        await prefs.flush();
+        remote.dispose();
+        remote = newRemote();
+        linkUp = false;
+        await remote.resume();
+        expect(remote.on, 'Studio Mac');
+        expect(remote.reconnecting, isTrue);
+        await remote.cmd('next');
+        expect(mac.sent.map((e) => e['op']), ['play_paths']);
+        linkUp = true;
+        mac.now = {'i': 1, 'title': 'Advanced while locked', 'pos': 12300};
+        await remote.linkChanged();
+        expect(remote.now?['title'], 'Advanced while locked');
+        expect(remote.reconnecting, isFalse);
+        expect(mac.sent.map((e) => e['op']), ['play_paths']);
+      },
+    );
+
     test('5.1: one the computer no longer plays is forgotten', () async {
       expect(await remote.handOver(), isNull);
       remote.dispose();
@@ -247,7 +364,7 @@ void main() {
     });
   });
 
-  testWidgets('the card: what plays there, its controls, back here', (
+  testWidgets('phone and Mac transport on Now Playing and the mini-player', (
     tester,
   ) async {
     final dir = Directory.systemTemp.createTempSync('mai_an_cc');
@@ -263,7 +380,7 @@ void main() {
         libraryTracks: () async => const [],
       );
       await p.init();
-      final all = [track(0), track(1)];
+      final all = [track(0), track(1), track(2)];
       await p.playTrack(all[0], context: all);
       await p.settled;
       remote = ComputerRemote(
@@ -287,7 +404,15 @@ void main() {
     });
     await tester.binding.setSurfaceSize(const Size(400, 860));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(MaterialApp(home: NowPlaying(player: p)));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(child: MiniPlayer(player: p)),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Song 0'));
+    await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('PHONE'), findsOneWidget);
     expect(find.textContaining('Playing on'), findsNothing);
@@ -307,17 +432,110 @@ void main() {
     expect(find.text('Playing on Studio Mac'), findsOneWidget);
     expect(find.text('COMPUTER'), findsOneWidget);
 
+    Future<void> settleCommand() async {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+    }
+
+    mac.now = {
+      'path': '/m/1.mp3',
+      'title': 'Song 1',
+      'artist': 'Björk',
+      'album': 'Post',
+      'pos': 65000,
+      'dur': 300000,
+      'playing': true,
+      'i': 1,
+    };
+    await tester.tap(find.byIcon(Icons.skip_next_rounded).last);
+    await settleCommand();
+    expect(mac.sent.last, {'op': 'next'});
+    expect(find.text('Song 1'), findsNWidgets(2));
+    expect(find.text('1:05'), findsOneWidget);
+    expect(find.byIcon(Icons.pause_rounded), findsNWidgets(2));
+
+    await tester.tap(find.byIcon(Icons.forward_10_rounded));
+    await settleCommand();
+    expect(mac.sent.last, {'op': 'seek', 'ms': 75000});
+    final art = tester.getCenter(find.byIcon(Icons.album_rounded));
+    await tester.flingFrom(art, const Offset(150, 0), 850);
+    await settleCommand();
+    expect(mac.sent.last, {'op': 'previous'});
+    await tester.tapAt(art);
+    await settleCommand();
+    expect(mac.sent.last, {'op': 'toggle'});
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(p.playing, isFalse);
+    expect(p.queue.currentIndex, 0);
+
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Song 1'), findsOneWidget);
+    expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_previous_rounded));
+    await settleCommand();
+    expect(mac.sent.last, {'op': 'previous'});
+    await tester.fling(find.text('Song 1'), const Offset(-100, 0), 850);
+    await settleCommand();
+    expect(mac.sent.last, {'op': 'next'});
+    await tester.tap(find.byIcon(Icons.pause_rounded));
+    await settleCommand();
+    expect(mac.sent.last, {'op': 'toggle'});
+    expect(p.playing, isFalse);
+    expect(p.queue.currentIndex, 0);
+    await tester.tap(find.text('Song 1'));
+    await tester.pumpAndSettle();
+
     await tester.tap(find.byTooltip('Pause on Studio Mac'));
-    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-    await tester.pump();
+    await settleCommand();
     expect(mac.sent.last, {'op': 'toggle'});
 
-    await tester.tap(find.byTooltip('Back to this phone'));
-    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    mac.read = () async => throw const SocketException('offline');
+    await tester.runAsync(remote.refresh);
+    await tester.pumpAndSettle();
+    expect(find.text('Reconnecting to Studio Mac'), findsOneWidget);
+    mac.read = null;
+    await tester.runAsync(remote.refresh);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Playback Queue'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 track remaining'), findsOneWidget);
+    mac.now = {
+      ...mac.now!,
+      'path': '/m/2.mp3',
+      'title': 'Song 2',
+      'i': 0,
+      'pos': 0,
+    };
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Song 2'));
+      await p.store.flush();
+    });
+    await settleCommand();
+    expect(mac.sent.last['op'], 'play_paths');
+    expect(mac.sent.last['paths'], ['/m/2.mp3']);
+    expect(p.backend.currentIndex, 0);
+    expect(p.playing, isFalse);
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(() async {
+      final stopped = Completer<void>();
+      mac.write = (cmd) async {
+        if (cmd['op'] == 'stop') stopped.complete();
+      };
+      await tester.tap(find.byTooltip('Back to this phone'));
+      await stopped.future.timeout(const Duration(seconds: 5));
+    });
     await tester.pumpAndSettle();
     expect(mac.sent.last, {'op': 'stop'});
     expect(find.textContaining('Playing on'), findsNothing);
     expect(find.text('PHONE'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_previous_rounded));
+    await settleCommand();
+    expect(p.queue.currentIndex, 1);
+    expect(mac.sent.last, {'op': 'stop'});
     await tester.runAsync(() async {
       remote.dispose();
       await p.flush();

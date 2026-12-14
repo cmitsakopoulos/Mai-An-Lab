@@ -654,6 +654,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           : null,
       kept: widget.sync?.keepHere.isKept(t.songUid) ?? false,
       keep: _keepAction(t),
+      playsOn: widget.player.value?.computer?.on,
       play: _streamAction(t),
       playNext: _streamAction(t, next: true),
       convert: _canConvert && widget.sync?.isConnected == true
@@ -664,7 +665,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   /// Play or Play next on a grey song: it streams (5.0 D2.5).
   VoidCallback? _streamAction(Track t, {bool next = false}) {
-    if (widget.sync?.streamer == null || t.songUid == null) return null;
+    if (t.songUid == null) return null;
+    final onMac = widget.player.value?.computer?.active == true;
+    if ((next || !onMac) && widget.sync?.streamer == null) return null;
     return () => streamGrey(
       widget.sync,
       widget.player.value,

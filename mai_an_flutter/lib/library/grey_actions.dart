@@ -4,6 +4,7 @@ import 'package:mai_an_core/catalogue.dart'
 
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
+import '../player/queue_entry.dart';
 import '../stream/stream_path.dart';
 import '../sync/sync_manager.dart';
 import '../ui/frost.dart';
@@ -122,29 +123,53 @@ Future<void> streamGrey(
   bool next = false,
   required void Function(String) say,
 }) async {
-  final streamer = sync?.streamer, uid = t.songUid;
-  if (sync == null || streamer == null || player == null || uid == null) {
+  final uid = t.songUid;
+  if (player == null || uid == null || uid.isEmpty) {
     say('Pair with your computer to play songs this phone hasn\'t got.');
     return;
   }
-  final StreamPlan plan;
-  final bool cached;
-  try {
-    (:plan, :cached) = await streamer.prepare(uid);
-  } on StreamFailed catch (e) {
-    say(e.message);
+  // The Mac resolves the song itself. Only a request for playback on the
+  // phone needs a streaming plan and data-cost approval here.
+  if ((next || player.computer?.active != true) &&
+      !await allowGreyStream(sync, uid, t.title, say: say)) {
     return;
   }
-  if (plan.localPath == null && !cached) {
-    final ok = await sync.okToMove(
-      'Stream ${t.title}?',
-      () => plan.copy?.size,
-      go: 'Stream',
-    );
-    if (!ok) return;
+  final remote = player.computer;
+  if (remote != null && remote.active) {
+    final row = QueueEntry.fromTrack(t).withTags({'path': streamPath(uid)});
+    if (next) {
+      remote.queueNextOnPhone(row);
+      say('Plays next when playback returns to this phone');
+    } else {
+      await remote.select([row], 0);
+    }
+    return;
   }
   player.playStreamed(t, next: next);
   if (next) say('Plays next');
+}
+
+/// Check whether this phone may load a missing song before starting its
+/// stream, including when bringing playback back from a Companion.
+Future<bool> allowGreyStream(
+  CompanionSyncManager? sync,
+  String uid,
+  String title, {
+  required void Function(String) say,
+}) async {
+  final streamer = sync?.streamer;
+  if (sync == null || streamer == null) {
+    say('Pair with your computer to play songs this phone hasn\'t got.');
+    return false;
+  }
+  try {
+    final (:plan, :cached) = await streamer.prepare(uid);
+    if (plan.localPath != null || cached) return true;
+    return sync.okToMove('Stream $title?', () => plan.copy?.size, go: 'Stream');
+  } on StreamFailed catch (e) {
+    say(e.message);
+    return false;
+  }
 }
 
 /// The song of a queue row: a streamed row names it, a row of this
@@ -210,6 +235,7 @@ Future<void> showGreySheet(
   bool kept = false,
   VoidCallback? keep,
   VoidCallback? play,
+  String? playsOn,
   VoidCallback? playNext,
   VoidCallback? convert,
 }) async {
@@ -252,7 +278,9 @@ Future<void> showGreySheet(
                 leading: Icon(Icons.play_arrow_rounded, color: accent),
                 title: const Text('Play'),
                 subtitle: Text(
-                  'Streams it${(t.place ?? '').isEmpty ? '' : ' from ${t.place}'}',
+                  playsOn == null
+                      ? 'Streams it${(t.place ?? '').isEmpty ? '' : ' from ${t.place}'}'
+                      : 'Plays on $playsOn',
                   style: const TextStyle(color: Tokens.dim, fontSize: 12),
                 ),
                 onTap: () => Navigator.pop(sheet, play),
@@ -260,7 +288,9 @@ Future<void> showGreySheet(
             if (playNext != null)
               ListTile(
                 leading: Icon(Icons.queue_play_next_rounded, color: accent),
-                title: const Text('Play next'),
+                title: Text(
+                  playsOn == null ? 'Play next' : 'Play next on this phone',
+                ),
                 onTap: () => Navigator.pop(sheet, playNext),
               ),
             ListTile(

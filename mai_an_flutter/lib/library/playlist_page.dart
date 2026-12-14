@@ -383,6 +383,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                             t,
                             download: () => _downloadGrey([t]),
                             select: null,
+                            playsOn: actions.player.value?.computer?.on,
                             play: _streamAction(t),
                             playNext: _streamAction(t, next: true),
                           ),
@@ -432,7 +433,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
 
   /// Play or Play next on a grey song: it streams (5.0 D2.5).
   VoidCallback? _streamAction(Track t, {bool next = false}) {
-    if (actions.sync?.streamer == null || t.songUid == null) return null;
+    if (t.songUid == null) return null;
+    final onMac = actions.player.value?.computer?.active == true;
+    if ((next || !onMac) && actions.sync?.streamer == null) return null;
     return () => streamGrey(
       actions.sync,
       actions.player.value,
