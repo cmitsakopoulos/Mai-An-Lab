@@ -8,7 +8,7 @@ final uiPageLibraryJs =
       for (final format in FormatProfile.conversionProfiles) {'wire': format.wire, 'label': format.shortLabel, 'subtitle': format.subtitle},
     ])};\n'
     r'''
-import {coverArt} from '/js/covers.js';
+import {coverArt, forgetCover} from '/js/covers.js';
 import {app} from '/js/state.js';
 import {
   $, get, el, icon, compact, agoMs, dur, mmss, day, nTracks, fill, empty, btn, go,
@@ -194,6 +194,12 @@ async function libLoad(moreRows) {
   LB.total = d.total; LB.seconds = d.seconds;
   const have = new Set(LB.rows.map(r => r.p));
   for (const p of [...LB.sel]) if (!have.has(p)) LB.sel.delete(p);
+  // The library's rev moves with any write to the catalogue (a play, a
+  // sync round, a device seen), most of which change nothing here: the
+  // same rows are not drawn again.
+  const sig = JSON.stringify([LB.total, LB.seconds, LB.sort, LB.desc, [...LB.sel], LB.rows]);
+  if (sig === LB.sig) { paintNowRow(); return; }
+  LB.sig = sig;
   drawLib();
 }
 
@@ -240,6 +246,17 @@ function drawLib() {
       el('td', {class: 'x'}, more(b => rowMenu(b, i), 'Actions for ' + name)));
     tb.append(tr);
   });
+  // Rows that are still shown keep their cover box, picture and all, so a
+  // redraw does not flash every cover back to its placeholder.
+  const was = new Map();
+  for (const c of $('libTable').querySelectorAll('.cover[data-pic]')) if (!was.has(c.dataset.pic)) was.set(c.dataset.pic, c);
+  for (const c of tb.querySelectorAll('.cover[data-pic]')) {
+    const o = was.get(c.dataset.pic);
+    if (!o) continue;
+    was.delete(c.dataset.pic);
+    forgetCover(c);
+    c.replaceWith(o);
+  }
   fill('libTable', head, tb);
   if (!rows.length) fill('libTable', el('tbody', {}, el('tr', {}, el('td', {colspan: 8}, empty('search', 'No tracks match', 'Try fewer words, or clear filters.')))));
   const left = LB.total - rows.length;
@@ -649,7 +666,7 @@ function rowMenu(b, i) {
     away.length ? {label: (many ? 'Get ' + nTracks(away.length) + ' here' : 'Get it here') + (names.length === 1 ? ' from ' + names[0] : ''), icon: 'down', title: 'Copy it from another computer in the household; this one does not have a file of it', run: () => getHere(away.map(r => r.p), many ? null : what)} : null,
     needHere.length ? {label: many ? 'Download ' + nTracks(needHere.length) + ' to this computer' : 'Download to this computer', icon: 'down', disabled: !rpcCan(app.S, 'library.send_to_mac'), title: 'Copy it from the phone; this computer does not have a file of it', run: () => pullToMac(needHere, what)} : null,
     !many && t.al && !t.mac ? {label: 'Download the album “' + t.al + '” to this computer', icon: 'folder', disabled: !rpcCan(app.S, 'library.send_to_mac'), run: () => pullAlbumToMac(t.al, t.a)} : null,
-    many ? null : {label: 'Redownload in Search…', icon: 'search', disabled: !rpcCan(app.S, 'search.online'), run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '), 'qobuz')},
+    many ? null : {label: 'Redownload in Search…', icon: 'search', disabled: !rpcCan(app.S, 'search.online') && !(app.S?.online_here?.available && app.S.online_here.qobuz), run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '), 'qobuz')},
     many || t.mac ? null : {label: 'Start Radio from this track', icon: 'spark', disabled: !rpcCan(app.S, 'player.start_radio'), run: () => app.startRadio(t.p, t.t || 'track')},
     many || t.mac ? null : {label: 'Seed walk playlist from this…', icon: 'spark', run: () => app.smartPop(b, t)},
     '-',
@@ -715,7 +732,6 @@ export function initLibrary() {
   $('libQ').addEventListener('input', e => { clearTimeout(libT); libT = setTimeout(() => { LB.q = e.target.value; LB.sel.clear(); if (app.S) renderLibrary(app.S); }, 180); });
   $('libTabs').addEventListener('click', e => { const t = e.target.closest('[data-v]'), v = t && t.dataset.v; if (!v || v === LB.view) return; LB.view = libSub = app.sub = v; history.replaceState(null, '', '#library/' + v); LB.rows = []; LB.sel.clear(); LB.anchor = LB.cursor = null; if (app.S) renderLibrary(app.S); });
   if ($('libArtwork')) $('libArtwork').addEventListener('click', () => changeAlbumArtwork(LB.album, LB.artist));
-  $('libFolders').addEventListener('click', () => go('settings/locations'));
   if ($('libClear')) {
     $('libClear').addEventListener('click', () => {
       LB.q = '';

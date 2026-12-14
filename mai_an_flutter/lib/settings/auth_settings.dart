@@ -542,7 +542,7 @@ class _AuthGroupState extends State<AuthGroup> {
               SettingsAnchor(
                 id: 'account.soulseek_download_confirmation',
                 child: ListenableBuilder(
-                  listenable: session,
+                  listenable: session.listenable,
                   builder: (context, _) => SettingsTile.toggle(
                     title: 'Ask before downloading',
                     value: session.askBeforeDownloading,

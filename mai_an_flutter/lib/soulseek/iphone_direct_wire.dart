@@ -11,17 +11,11 @@ import 'package:path_provider/path_provider.dart';
 
 import 'soulseek_engine.dart';
 import 'soulseek_native_engine.dart';
+import 'soulseek_session.dart'
+    show DirectRouteException, directVerifiedVpnNetwork;
 
 /// The protocol engine runs inside Runner. Each Dart isolate opens the same
 /// embedded dylib. Handles isolate callbacks and cancellation between logins.
-/// The engine refused because the VPN route is unverified (fail closed).
-class DirectRouteException extends SoulseekEngineException {
-  DirectRouteException(super.message);
-}
-
-/// Sent as `networkId` to bind the whole session to the verified tunnel.
-const directVerifiedVpnNetwork = 'ios-verified-tunnel';
-
 class IPhoneDirectWire implements EngineWire {
   IPhoneDirectWire({required this.music}) : fixture = null, fixtureDns = null;
 

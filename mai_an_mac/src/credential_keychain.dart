@@ -40,6 +40,11 @@ class CredentialKeychain implements DownloadCredentialVault {
         Int32 Function(Pointer<Void>, Pointer<Void>, Uint32, Pointer<Void>),
         int Function(Pointer<Void>, Pointer<Void>, int, Pointer<Void>)
       >('SecKeychainItemModifyAttributesAndData');
+  static final _delete = _security
+      .lookupFunction<
+        Int32 Function(Pointer<Void>),
+        int Function(Pointer<Void>)
+      >('SecKeychainItemDelete');
   static final _freeContent = _security
       .lookupFunction<
         Int32 Function(Pointer<Void>, Pointer<Void>),
@@ -94,6 +99,29 @@ class CredentialKeychain implements DownloadCredentialVault {
       _freeContent(nullptr, data.value);
     }
   });
+
+  @override
+  void delete(String source) =>
+      _withAccount(source, (arena, keychain, service, account) {
+        final item = arena<Pointer<Void>>();
+        final status = _find(
+          keychain,
+          service.length,
+          service,
+          account.length,
+          account,
+          nullptr,
+          nullptr,
+          item,
+        );
+        if (status == _notFound) return;
+        _check(status);
+        try {
+          _check(_delete(item.value));
+        } finally {
+          _cfRelease(item.value);
+        }
+      });
 
   @override
   void write(String source, String value) =>

@@ -100,6 +100,7 @@ class Peers {
     this.myRole,
     this.addrsOf,
     this.onPulled,
+    this.onRound,
     this.onChange,
     this.log,
   });
@@ -119,6 +120,9 @@ class Peers {
   /// answer.
   final List<String> Function(String uid)? addrsOf;
   final Future<void> Function(String uid)? onPulled;
+
+  /// After each good round with a computer (5.2 F11: the household key).
+  final Future<void> Function(Peer p)? onRound;
   final void Function()? onChange;
   final void Function(String)? log;
 
@@ -319,6 +323,11 @@ class Peers {
         ..lastSync = DateTime.now()
         ..lastError = null;
       if (r.pulled > 0) await onPulled?.call(p.uid);
+      try {
+        await onRound?.call(p);
+      } catch (_) {
+        // Best effort: the next round tries again.
+      }
       return r;
     } catch (e) {
       final was = p.lastError;
@@ -630,7 +639,10 @@ class Peers {
       part = null;
       return File(dest);
     } on HttpException {
-      throw PeerError('The copy from ${p.name} was interrupted', linkLost: true);
+      throw PeerError(
+        'The copy from ${p.name} was interrupted',
+        linkLost: true,
+      );
     } on SocketException {
       throw PeerError(
         '${p.name} is not reachable at ${p.host}:${p.port}',
@@ -646,6 +658,16 @@ class Peers {
         } catch (_) {}
       }
     }
+  }
+
+  /// [body] to [p]'s [path]; its answer when it says 200, else null.
+  Future<Map<String, Object?>?> post(
+    Peer p,
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    final (status, json) = await _post(p.host, p.port, path, p.key, body);
+    return status == 200 ? json : null;
   }
 
   Future<(int, Map<String, Object?>)> _post(

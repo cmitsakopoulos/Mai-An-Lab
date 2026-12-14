@@ -1,3 +1,5 @@
+import 'package:mai_an_core/soulseek.dart'
+    show SoulseekBlock, SoulseekBlockedException;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -207,6 +209,74 @@ void main() {
       expect(await pageJob(), containsPair('phase', 'cancelled'));
     },
   );
+
+  test('before the Mac logs in to Soulseek it asks the phone; take over '
+      'has the phone log out first (5.2 F10, D22)', () async {
+    // No phone: nothing to ask, log in.
+    var waited = 0;
+    Future<void> floor() async => waited++;
+    await srv.checkPhonesBeforeLogin(takeOver: false, waitFloor: floor);
+
+    final token = await pair();
+    final p = await _PhoneWs.connect(token);
+    await p.next(); // Mac hello
+    p.send({
+      't': 'hello',
+      'v': 2,
+      'device': 'Pixel 8',
+      'can': {'soulseek.state': 1, 'soulseek.release': 1},
+    });
+    await until(() => srv.live.supports('Pixel 8', 'soulseek.release'));
+    srv.otherAppAnswer = const Duration(milliseconds: 300);
+
+    // The phone is online: refused, nothing else asked.
+    var check = srv.checkPhonesBeforeLogin(takeOver: false, waitFloor: floor);
+    var req = await p.next();
+    expect(req['m'], 'soulseek.state');
+    p.send({
+      't': 'result',
+      'id': req['id'],
+      'ok': true,
+      'data': {'connected': true},
+    });
+    await expectLater(
+      check,
+      throwsA(
+        isA<SoulseekBlockedException>()
+            .having((e) => e.block, 'block', SoulseekBlock.inUseElsewhere)
+            .having((e) => e.message, 'message', contains('Pixel 8')),
+      ),
+    );
+    expect(waited, 0);
+
+    // Take over: the phone is asked to log out, then the floor is waited.
+    check = srv.checkPhonesBeforeLogin(takeOver: true, waitFloor: floor);
+    req = await p.next();
+    p.send({
+      't': 'result',
+      'id': req['id'],
+      'ok': true,
+      'data': {'connected': true},
+    });
+    req = await p.next();
+    expect(req['m'], 'soulseek.release');
+    expect(req['p'], {'by': 'Mac'});
+    p.send({
+      't': 'result',
+      'id': req['id'],
+      'ok': true,
+      'data': {'connected': false},
+    });
+    await check;
+    expect(waited, 1);
+
+    // No answer in time is a no: log in.
+    check = srv.checkPhonesBeforeLogin(takeOver: false, waitFloor: floor);
+    req = await p.next();
+    expect(req['m'], 'soulseek.state');
+    await check;
+    await p.ws.close();
+  });
 
   test(
     'advertised capabilities appear in snapshot and update via can frame',

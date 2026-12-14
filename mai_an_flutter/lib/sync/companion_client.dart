@@ -249,22 +249,23 @@ class CompanionClient {
     return r.json();
   }
 
-  /// Provision only through the loopback port owned by RemoteLink.
-  Future<void> putDownloadCredentials(
-    String source,
-    Map<String, Object?> credentials,
-  ) async {
-    if (host != '127.0.0.1' || (authToken?.isEmpty ?? true)) {
-      throw StateError('Provider credentials require a paired remote link');
-    }
+  /// Trades household keys with this Companion (5.2 F11): sends this
+  /// phone's ([wrapped] under the token, or none) and returns the one both
+  /// keep, wrapped the same way. Null when it has none, is the server, or
+  /// is older than 5.2 F11.
+  Future<String?> householdKey(String? wrapped) async {
+    if (authToken?.isEmpty ?? true) return null;
     final r = await _request(
-      'PUT',
-      '/api/v1/download-credentials',
-      total: const Duration(seconds: 15),
-      json: {'source': source, 'credentials': credentials},
+      'POST',
+      '/api/v1/household-key',
+      total: const Duration(seconds: 10),
+      json: {'key': ?wrapped},
       redirects: false,
     );
-    _check(r, 'Sharing provider credentials');
+    if (r.status == 403 || r.status == 404) return null;
+    _check(r, 'Household key');
+    final key = r.json()['key'];
+    return key is String ? key : null;
   }
 
   /// Pair with the Mac's 4-digit PIN for a persistent token.
@@ -1015,6 +1016,31 @@ class CompanionClient {
     } finally {
       http.close(force: true);
     }
+  }
+
+  /// One call to the computer's Soulseek (5.2 F9, D23): `state`, `search`,
+  /// `poll`, `stop` or `download`. Used only while the computer is already
+  /// online on Soulseek; it never logs the computer in.
+  Future<Map<String, Object?>> soulseek(
+    String method, [
+    Map<String, Object?> params = const {},
+  ]) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/soulseek',
+      total: const Duration(seconds: 10),
+      json: {'method': method, 'params': params},
+    );
+    if (r.status == 404 && method == 'state') return const {};
+    if (r.status != 200 && r.status != 401 && r.status != 426) {
+      var msg = 'Soulseek on the computer: HTTP ${r.status}';
+      try {
+        if (r.json()['error'] case final String e) msg = e;
+      } catch (_) {}
+      throw CompanionHttpError(msg, status: r.status);
+    }
+    _check(r, 'Soulseek on the computer');
+    return r.json();
   }
 
   // ── transport ─────────────────────────────────────────────────────────────

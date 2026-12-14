@@ -635,7 +635,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
       [
         IPhoneSoulseekChoices(session: session),
         ListenableBuilder(
-          listenable: session,
+          listenable: session.listenable,
           builder: (context, _) =>
               session.iphoneMode == IPhoneSoulseekMode.companion
               ? TextButton(

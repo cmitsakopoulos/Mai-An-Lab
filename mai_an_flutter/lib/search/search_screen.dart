@@ -373,7 +373,11 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget build(BuildContext context) {
     final hasHistory = (widget.searchHistory ?? _ctrl.searchHistory) != null;
     return ListenableBuilder(
-      listenable: Listenable.merge([_ctrl, _ctrl.soulseek, widget.downloads]),
+      listenable: Listenable.merge([
+        _ctrl,
+        _ctrl.soulseek?.listenable,
+        widget.downloads,
+      ]),
       builder: (context, _) {
         final ctrl = _ctrl;
         if (ctrl.hasActiveQuery) _restorePlace(ctrl);
@@ -1024,7 +1028,7 @@ class _SearchScreenState extends State<SearchScreen> {
   String _getLabel(Map<String, Object?> item) {
     final household = widget.downloads?.household;
     final destination =
-        household?.name(household.defaults[item['source']] ?? '') ??
+        household?.name(household.targetFor('${item['source']}')) ??
         'This phone';
     if (item['source'] == 'soulseek' &&
         normalizedDefaultTier(_ctrl.sourceConfig.defaultQuality) == null) {

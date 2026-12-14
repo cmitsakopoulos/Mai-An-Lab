@@ -249,7 +249,7 @@ class _StorageGroupState extends State<StorageGroup> {
                       title:
                           '${source[0].toUpperCase()}${source.substring(1)} downloads',
                       sheetTitle: 'Download on',
-                      value: household.defaults[source] ?? '',
+                      value: household.targetFor(source),
                       options: [
                         for (final d in household.devices)
                           if (d.sources.contains(source))

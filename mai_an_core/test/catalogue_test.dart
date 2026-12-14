@@ -116,25 +116,52 @@ void main() {
       expect(cat.openProposals(), isEmpty);
     });
 
-    test('a copy that knows more proposes filling the gap', () {
+    test('a copy that knows more fills the gap without asking', () {
       final a = cat.addFile(
         mac,
         '/a.flac',
         tags: song,
         facts: const FileFacts(duration: 200),
       );
+      final b = cat.addFile(
+        phone,
+        '/a.m4a',
+        tags: {...song, 'composer': 'Ryan Tedder', 'disc_no': '1'},
+        facts: const FileFacts(duration: 200),
+      );
+      expect(b.outcome, 'matched');
+      expect(cat.openProposals(), isEmpty);
+      expect(cat.song(a.songId)!['composer'], 'Ryan Tedder');
+      expect(cat.song(a.songId)!['disc_no'], 1);
+      // The copy that knew is current; the other learns it when rewritten.
+      expect(cat.staleCount(locationId: phone), 0);
+      expect(cat.staleCount(locationId: mac), 1);
+    });
+
+    test('a file naming some of a field\'s values is no disagreement', () {
+      final a = cat.addFile(
+        mac,
+        '/a.flac',
+        tags: {...song, 'genre': 'Hip Hop;Trap', 'composer': 'A;B'},
+        facts: const FileFacts(duration: 200),
+      );
+      final b = cat.addFile(
+        phone,
+        '/a.m4a',
+        tags: {...song, 'genre': 'hip hop', 'composer': 'B'},
+        facts: const FileFacts(duration: 200),
+      );
+      expect(b.songId, a.songId);
+      expect(cat.openProposals(), isEmpty);
+      expect(cat.song(a.songId)!['genre'], 'Hip Hop;Trap');
+      // A value the song doesn't hold still asks.
       cat.addFile(
         phone,
         '/a.m4a',
-        tags: {...song, 'composer': 'Ryan Tedder'},
+        tags: {...song, 'genre': 'Drill'},
         facts: const FileFacts(duration: 200),
       );
-      final p = cat.openProposals(songId: a.songId);
-      expect(p, hasLength(1));
-      expect(p.first['field'], 'composer');
-      expect(p.first['value'], 'Ryan Tedder');
-      // Nothing changes until it's accepted.
-      expect(cat.song(a.songId)!['composer'], isNull);
+      expect(cat.openProposals().single['value'], 'Drill');
     });
 
     test('same ISRC matches even with other tags', () {
@@ -241,10 +268,10 @@ void main() {
     });
 
     test('a tag changed by another program becomes a proposal', () {
-      final a = cat.addFile(mac, '/a.flac', tags: song);
+      final a = cat.addFile(mac, '/a.flac', tags: {...song, 'genre': 'Rock'});
       final b = cat.addFile(mac, '/a.flac', tags: {...song, 'genre': 'Pop'});
       expect(b.outcome, 'proposed');
-      expect(cat.song(a.songId)!['genre'], isNull);
+      expect(cat.song(a.songId)!['genre'], 'Rock');
       // Seen again: still one proposal.
       cat.addFile(mac, '/a.flac', tags: {...song, 'genre': 'Pop'});
       expect(cat.openProposals(), hasLength(1));
@@ -361,8 +388,80 @@ void main() {
   });
 
   group('proposals', () {
+    test('same album, lengths far apart: review, not a silent second song', () {
+      final a = cat.addFile(
+        mac,
+        '/speak.flac',
+        tags: song,
+        facts: const FileFacts(duration: 263.6),
+      );
+      final b = cat.addFile(
+        phone,
+        '/speak.m4a',
+        tags: song,
+        facts: const FileFacts(duration: 256.7),
+      );
+      expect(b.outcome, 'review');
+      expect(cat.openReviews().single['song_id'], a.songId);
+    });
+
+    test('pairs split before 5.2.1 are sent to review once', () {
+      final a = cat.addFile(
+        mac,
+        '/speak.flac',
+        tags: song,
+        facts: const FileFacts(duration: 263.6),
+      );
+      // A second song made the old way, with no review.
+      final b = cat.addFile(
+        phone,
+        '/speak.m4a',
+        tags: song,
+        facts: const FileFacts(duration: 256.7),
+      );
+      db.execute('DELETE FROM match_review');
+      db.execute("DELETE FROM catalogue_meta WHERE key = 'fill_ins_settled'");
+      final c = Catalogue(db);
+      final r = c.openReviews().single;
+      expect(r['song_id'], a.songId);
+      expect(r['file_id'], b.fileId);
+      db.execute("DELETE FROM catalogue_meta WHERE key = 'fill_ins_settled'");
+      Catalogue(db);
+      expect(c.openReviews(), hasLength(1)); // not twice
+    });
+
+    test('proposals from before 5.2.1 that fill a blank are settled once', () {
+      final a = cat.addFile(
+        mac,
+        '/a.flac',
+        tags: {...song, 'genre': 'Hip Hop;Trap', 'year': '2007'},
+      );
+      void open(
+        String field,
+        String value, {
+        bool fromFile = true,
+      }) => db.execute(
+        'INSERT INTO proposals (uid, song_id, file_id, at, source, field, value) '
+        "VALUES (lower(hex(randomblob(16))), ?, ?, 0, 'file-tags', ?, ?)",
+        [a.songId, fromFile ? a.fileId : null, field, value],
+      );
+      open('isrc', 'USSM10804554');
+      open('genre', 'Hip Hop');
+      open('year', '2008');
+      open('composer', 'Ryan Tedder', fromFile: false); // a tool's: kept
+      db.execute("DELETE FROM catalogue_meta WHERE key = 'fill_ins_settled'");
+      final c = Catalogue(db);
+      expect(c.song(a.songId)!['isrc'], 'USSM10804554');
+      expect(c.song(a.songId)!['genre'], 'Hip Hop;Trap');
+      expect([for (final p in c.openProposals()) p['field']]..sort(), [
+        'composer',
+        'year',
+      ]);
+      expect(c.settleFillIns(), 0); // once
+    });
+
     test('accepting edits the song and stales every copy', () {
-      final a = cat.addFile(mac, '/a.flac', tags: song);
+      final a = cat.addFile(mac, '/a.flac', tags: {...song, 'year': '2007'});
       cat.addFile(mac, '/a.flac', tags: {...song, 'year': '2008'});
       final p = cat.openProposals().single;
       final rev = cat.acceptProposal(p['id'] as int);
@@ -373,16 +472,16 @@ void main() {
     });
 
     test('rejecting rewrites the file it came from', () {
-      final a = cat.addFile(mac, '/a.flac', tags: song);
+      final a = cat.addFile(mac, '/a.flac', tags: {...song, 'year': '2007'});
       cat.addFile(mac, '/a.flac', tags: {...song, 'year': '2008'});
       cat.rejectProposal(cat.openProposals().single['id'] as int);
-      expect(cat.song(a.songId)!['year'], isNull);
+      expect(cat.song(a.songId)!['year'], '2007');
       expect(cat.staleFiles().single['id'], a.fileId);
       expect(() => cat.rejectProposal(1), throwsStateError);
     });
 
     test('an edit of the same field supersedes the proposal', () {
-      final a = cat.addFile(mac, '/a.flac', tags: song);
+      final a = cat.addFile(mac, '/a.flac', tags: {...song, 'year': '2007'});
       cat.addFile(mac, '/a.flac', tags: {...song, 'year': '2008'});
       cat.editSong(a.songId, {'year': '2009'}, author: 'mac');
       expect(cat.openProposals(), isEmpty);

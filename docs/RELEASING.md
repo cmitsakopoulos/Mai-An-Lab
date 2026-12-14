@@ -95,7 +95,19 @@ two places that mirror each other:
    - app: `flutter build apk --release --target-platform android-arm64` (signed with the release key, see
      the [app README](../mai_an_flutter/README.md));
    - engine: `./build.sh --release` in `soulseek_engine`;
-   - Mac: `./make_app.sh --release` in `mai_an_mac`;
+   - Mac: `./make_app.sh --release` in `mai_an_mac`. Since 5.2 this also
+     builds the Mac's Soulseek engine (`tool/host_engine.sh`) and signs
+     its manifest with the **host engine key**,
+     `~/Documents/MaiAn-Signing/maian-host-engine.pem` (or
+     `MAIAN_HOST_SIGNING_KEY`). A release build stops if the key is
+     missing. Make it once with
+     `openssl genpkey -algorithm ed25519 -out maian-host-engine.pem`
+     and back it up beside the APK `.jks`: a Companion only runs an
+     engine signed by the key it was built with, so losing it means a
+     new key in the next release. Don't re-sign the engine binary after
+     the build; the manifest pins its bytes. A dev build signs with a
+     throwaway key it makes in `~/.config/mai-an/host-engine-dev.pem`;
+     without dotnet it builds with no engine, and Soulseek says so;
    - Linux (since 5.0): built by CI, not here. Each push runs the
      `linux-bundle` workflow, which runs `tool/make_linux.sh` on an x64
      and an arm64 runner, starts the bundle headless as a smoke test, and

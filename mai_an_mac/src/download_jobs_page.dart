@@ -2,7 +2,11 @@ import 'package:mai_an_core/download_jobs.dart';
 
 /// Browser projection of a synced job. Its immutable requests, source paths,
 /// and per-peer data stay in the catalogue.
-Map<String, Object?> downloadJobPage(DownloadJob job, String deviceName) {
+Map<String, Object?> downloadJobPage(
+  DownloadJob job,
+  String deviceName, {
+  bool resumed = false,
+}) {
   final items = job.progress.items;
   final done = items
       .where((item) => item.state == DownloadItemState.done)
@@ -38,6 +42,17 @@ Map<String, Object?> downloadJobPage(DownloadJob job, String deviceName) {
       'Saved on $deviceName${formats.length == 1 ? ' · ${formats.single}' : ''}',
       'done',
     ),
+    DownloadJobPhase.failed when job.waitsForResume && resumed => (
+      'Resumed',
+      'quiet',
+    ),
+    DownloadJobPhase.failed when job.waitsForResume => (
+      progress.failureCode == 'kicked'
+          ? 'Soulseek signed in elsewhere: this job is paused'
+          : '${progress.message ?? 'Soulseek moved to another device'} · '
+                'this job is paused',
+      'problem',
+    ),
     DownloadJobPhase.failed => (
       progress.message ??
           items
@@ -65,6 +80,8 @@ Map<String, Object?> downloadJobPage(DownloadJob job, String deviceName) {
       'tone': stopping ? 'waiting' : tone,
       if (!phase.terminal && !stopping) 'action': 'stop',
       if (!phase.terminal && !stopping) 'actionLabel': 'Stop',
+      if (job.waitsForResume && !resumed) 'action': 'resume',
+      if (job.waitsForResume && !resumed) 'actionLabel': 'Resume',
     },
   };
 }

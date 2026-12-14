@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:mai_an_core/household_logins.dart';
 import 'package:test/test.dart';
 
 import '../src/download_credentials.dart';
@@ -109,7 +110,7 @@ void main() {
   }
 
   test(
-    'provider credentials need the tunnel and a current phone key',
+    'the household key trades over the tunnel with a current key only',
     () async {
       final phone = p2p.keygen();
       final token = srv.keys.issue(name: 'fixture phone');
@@ -122,19 +123,24 @@ void main() {
       );
       expect(enroll.status, 200);
       final tunnel = await dial(phone['secret'] as String);
-      final url = 'http://${tunnel.local}/api/v1/download-credentials';
-      const login = {'arl': 'fixture-arl'};
-      const body = {'source': 'deezer', 'credentials': login};
+      final url = 'http://${tunnel.local}/api/v1/household-key';
+      final mine = HouseholdKey.generate();
+      final body = {'key': mine.wrapFor(token)};
       for (final key in [null, srv.token, 'never-paired']) {
-        expect((await call('PUT', url, token: key, body: body)).status, 401);
+        expect((await call('POST', url, token: key, body: body)).status, 401);
       }
-      final accepted = await call('PUT', url, token: token, body: body);
-      expect(accepted.status, 200);
-      expect(accepted.json, {'ok': true});
-      expect(srv.downloadCredentials.read('deezer'), login);
+      final accepted = await call('POST', url, token: token, body: body);
+      if (!srv.providersAllowed) {
+        expect(accepted.status, 403);
+      } else {
+        expect(accepted.status, 200);
+        expect(
+          HouseholdKey.unwrap(accepted.json['key'], token)!.id,
+          mine.id,
+        );
+      }
       srv.keys.remove(owner);
-      expect((await call('PUT', url, token: token, body: body)).status, 401);
-      expect(srv.downloadCredentials.read('deezer'), isNull);
+      expect((await call('POST', url, token: token, body: body)).status, 401);
     },
     timeout: const Timeout(Duration(seconds: 90)),
   );

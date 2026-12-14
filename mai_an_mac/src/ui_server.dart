@@ -16,6 +16,7 @@ import 'package:mai_an_core/catalogue.dart'
         songIdForRef,
         storedLyrics;
 import 'package:mai_an_core/song_graph.dart';
+import 'package:mai_an_core/provider_credentials.dart';
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'home.dart';
@@ -978,7 +979,11 @@ class UiServer {
         if (r != 'companion' && r != 'server') {
           return _bad(req, 'Pick a Companion or the server');
         }
-        server.role = DeviceRole.parse(r);
+        try {
+          server.role = DeviceRole.parse(r);
+        } on StateError catch (e) {
+          return _bad(req, e.message, 409);
+        }
         return _ok(req, {'role': server.role.name});
       // What this computer keeps (5.0 D.3, 5.2 C7).
       case '/api/layout':
@@ -1312,7 +1317,11 @@ class UiServer {
             uid == null ||
             (server.home.catalogueOpen && uid == server.home.sync.deviceUid);
         if (mine) {
-          server.role = DeviceRole.parse(r);
+          try {
+            server.role = DeviceRole.parse(r);
+          } on StateError catch (e) {
+            return _bad(req, e.message, 409);
+          }
         } else {
           final p = server.peers.byUid('$uid');
           if (p == null) return _bad(req, 'No such computer', 404);
@@ -1328,6 +1337,36 @@ class UiServer {
           200,
           'application/json',
           jsonEncode(await _household()),
+        );
+      // The household's logins (5.2 F11): one per service, set here and
+      // the same on every phone and Companion.
+      case '/api/logins/set':
+        final b = await _body(req);
+        final source = b['source'];
+        if (!server.providersAllowed) {
+          return _bad(req, CompanionServer.serverNoDownload, 403);
+        }
+        if (source is! String ||
+            !const ['qobuz', 'deezer', 'soulseek'].contains(source)) {
+          return _bad(req, 'Unknown service');
+        }
+        final login = b['login'];
+        try {
+          server.downloadCredentials.save(
+            source,
+            login == null ? null : _completeLogin(source, login),
+          );
+        } on FormatException {
+          return _bad(req, 'Fill in every field');
+        } on StateError catch (e) {
+          return _bad(req, e.message, 409);
+        }
+        server.changed();
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode({'logins': server.loginStatus()}),
         );
       case '/api/household/sync':
         await server.peers.syncAll();
@@ -2229,6 +2268,35 @@ class UiServer {
     await rpcSub.cancel();
     _streams.remove(sock);
     sock.destroy();
+  }
+
+  /// A login from the page, completed with what the page doesn't ask for:
+  /// Qobuz's app id and secrets are found when it signs in; Soulseek keeps
+  /// the port and upload slots it had (else the usual ones).
+  Map<String, Object?> _completeLogin(String source, Object? login) {
+    if (login is! Map) throw const FormatException('Invalid login');
+    final had = server.downloadCredentials.read(source) ?? const {};
+    final out = switch (source) {
+      'qobuz' => <String, Object?>{
+        'use_auth_token': login['use_auth_token'] == true,
+        'email_or_userid': '${login['email_or_userid'] ?? ''}'.trim(),
+        'password_or_token': '${login['password_or_token'] ?? ''}',
+        'app_id': had['app_id'] ?? '',
+        'secrets': had['secrets'] ?? const <String>[],
+      },
+      'deezer' => <String, Object?>{'arl': '${login['arl'] ?? ''}'.trim()},
+      _ => <String, Object?>{
+        'username': '${login['username'] ?? ''}'.trim(),
+        'password': '${login['password'] ?? ''}',
+        'listen_port': had['listen_port'] ?? 50300,
+        'upload_slots_wifi': had['upload_slots_wifi'] ?? 3,
+        'upload_slots_cellular': had['upload_slots_cellular'] ?? 1,
+      },
+    };
+    if (parseProviderCredentials(source, out) == null) {
+      throw const FormatException('Invalid login');
+    }
+    return out;
   }
 }
 

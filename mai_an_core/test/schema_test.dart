@@ -456,7 +456,8 @@ void main() {
       ]) {
         expect(
           old.select('SELECT COUNT(*) AS n FROM $t').first['n'],
-          anyOf(1, 2, 3),
+          // 4: the open proposal that filled a blank was settled (5.2.1).
+          t == 'song_revisions' ? anyOf(1, 2, 3, 4) : anyOf(1, 2, 3),
           reason: t,
         );
       }

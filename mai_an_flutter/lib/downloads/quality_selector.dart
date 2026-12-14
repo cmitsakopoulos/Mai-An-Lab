@@ -114,7 +114,7 @@ Future<String?> showQualitySelectorBatch(
   final choices =
       household?.devices.where((d) => d.sources.contains(source)).toList() ??
       [];
-  var target = household?.defaults[source] ?? '';
+  var target = household?.targetFor(source) ?? '';
   final preset = normalizedDefaultTier(defaultQuality);
   Future<void> dispatch(String tier) async {
     if (target.isNotEmpty && household != null) {
@@ -227,11 +227,6 @@ Future<String?> showQualitySelectorBatch(
                               'On: ${option.name}${option.reachable ? '' : ' · offline'}',
                               overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                        if (!choices.any((d) => d.uid == target))
-                          DropdownMenuItem(
-                            value: target,
-                            child: const Text('On: Computer · offline'),
                           ),
                       ],
                       onChanged: (uid) {

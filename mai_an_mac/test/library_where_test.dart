@@ -154,9 +154,11 @@ void main() {
     // written.
     final jid = int.parse((joga['p']! as String).substring(5));
     home.catalogue.editSong(jid, {'year': '1997'}, author: 'mac');
-    expect(titles('stale'), isEmpty);
+    // The phone's Hyperballad learnt the FLAC's tags (5.2.1): its copy
+    // there is behind until the phone rewrites it.
+    expect(titles('stale'), ['Hyperballad']);
     home.catalogue.db.execute('UPDATE locations SET write_tags = 1');
-    expect(titles('stale'), ['Jóga']);
+    expect(titles('stale'), ['Hyperballad', 'Jóga']);
 
     // The phone away, the folder gone: their copies show greyed.
     live = false;
@@ -172,7 +174,8 @@ void main() {
     final phone = page.describe('/sdcard/Hyperballad.m4a')!;
     expect(phone['editable'], isTrue, reason: 'one library: edited anywhere');
     expect(phone['owner'], isNull);
-    expect(phone['history'], isEmpty);
+    // The FLAC filled what the phone's song lacked (5.2.1).
+    expect((phone['history']! as List).single['author'], 'file-tags');
     final files = (phone['files']! as List).cast<Map>();
     expect(files.map((f) => f['kind']), ['phone', 'folder']);
     expect(files[1]['codec'], 'FLAC');

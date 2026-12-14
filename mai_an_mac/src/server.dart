@@ -1,6 +1,10 @@
+import 'package:mai_an_core/soulseek.dart'
+    show OfflineReason, SoulseekBlock, SoulseekBlockedException, SoulseekPhase;
+import 'package:mai_an_core/search_result.dart' show SearchResult;
 import 'package:mai_an_core/link_journal.dart';
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:mai_an_core/provider_credentials.dart';
+import 'package:mai_an_core/host_vpn.dart';
+import 'package:mai_an_core/household_logins.dart';
 import 'package:mai_an_core/download_jobs.dart';
 import 'package:mai_an_core/formats.dart' show effectiveDownloadFormat;
 import 'package:mai_an_core/catalogue.dart'
@@ -52,6 +56,9 @@ import 'addressed_download_runner.dart';
 import 'provider_download_runner.dart';
 import 'host_engine_package.dart';
 import 'library_conversion.dart';
+import 'mac_soulseek.dart';
+import 'mac_online_search_rpc.dart';
+import 'mac_soulseek_rpc.dart';
 import 'soulseek_download_runner.dart';
 import 'playback.dart';
 import 'hasher.dart';
@@ -71,6 +78,7 @@ import 'link_watch.dart';
 import 'live_link.dart';
 import 'locations.dart';
 import 'os/os.dart';
+import 'os/power_watch.dart';
 import 'p2p_host.dart';
 import 'page_player.dart';
 import 'phone_away.dart';
@@ -90,7 +98,7 @@ import 'lyrics_service.dart';
 import 'matching.dart';
 import 'mcp.dart';
 
-const appVersion = '5.1.1';
+const appVersion = '5.2.1';
 
 /// The phone ↔ Mac link protocol (the phone's lib/sync/link_protocol.dart
 /// has the mirror pair). Bump [linkProtocol] when a change to the endpoints
@@ -222,7 +230,13 @@ class CompanionServer {
     this.p2pLibraries,
     this.downloadCredentialVault,
     this.log,
-  }) : deviceName = deviceName ?? Platform.localHostname,
+    // The real `serve` passes the platform's answers (cli/maian.dart);
+    // tests choose.
+    bool? serverOnly,
+    bool? vpnCheck,
+  }) : serverOnly = serverOnly ?? false,
+       vpnCheck = vpnCheck ?? true,
+       deviceName = deviceName ?? Platform.localHostname,
        pin = pin ?? _newPin(),
        token = settings.token ?? _newToken(),
        cache = FeatureCache(home),
@@ -444,7 +458,16 @@ class CompanionServer {
   final blobs = RpcBlobStore();
 
   /// Streamed RPC `event {sub, data}` frames from the live phone.
-  Stream<Map<String, Object?>> get rpcEvents => live.events;
+  /// The phone's streamed RPC events and this Mac's own (5.2 F9: its
+  /// Soulseek searches), as one stream for the page.
+  Stream<Map<String, Object?>> get rpcEvents => _rpcEvents;
+  final _localRpcEvents = StreamController<Map<String, Object?>>.broadcast();
+  late final Stream<Map<String, Object?>> _rpcEvents = () {
+    final out = StreamController<Map<String, Object?>>.broadcast();
+    live.events.listen(out.add);
+    _localRpcEvents.stream.listen(out.add);
+    return out.stream;
+  }();
 
   String? _activeDevice([String? preferred]) {
     if (preferred != null && preferred.isNotEmpty) return preferred;
@@ -463,6 +486,27 @@ class CompanionServer {
   ]) async {
     if (method.isEmpty) {
       return const RpcResult.err('bad_args', 'Missing method name');
+    }
+    // 5.2 F9: this Mac's own Soulseek, and the rows of searches it ran.
+    if (device == hereDevice && MacSoulseekRpc.methods.contains(method)) {
+      return _soulseekRpc.call(method, params, id: id);
+    }
+    if (method == 'search.rows' &&
+        _soulseekRpcMade &&
+        _soulseekRpc.owns('${params['searchId'] ?? ''}')) {
+      return _soulseekRpc.call(method, params);
+    }
+    // 5.2 F11: this Mac's own Qobuz and Deezer, with the household logins.
+    if (device == hereDevice && MacOnlineSearchRpc.methods.contains(method)) {
+      return onlineRpc.call(method, params, id: id);
+    }
+    if (method == 'search.rows' &&
+        _onlineRpcMade &&
+        onlineRpc.owns('${params['searchId'] ?? ''}')) {
+      return onlineRpc.call(method, params);
+    }
+    if (device == hereDevice && method == 'downloads.enqueue') {
+      return _enqueueHere(params);
     }
     var target = _activeDevice(device);
     if (target == null && wakesPhone(method)) {
@@ -483,7 +527,11 @@ class CompanionServer {
     if (url.isEmpty || url.length > 2048) return null;
     final hit = _releaseCovers.remove(url);
     if (hit != null) return _releaseCovers[url] = hit;
-    final r = await rpcCall('search.image', {'url': url});
+    // This Mac fetches it itself when it can (5.2 F11), else the phone.
+    var r = providersAllowed
+        ? await onlineRpc.call('search.image', {'url': url})
+        : const RpcResult.err('offline', '');
+    if (!r.ok) r = await rpcCall('search.image', {'url': url});
     final d = r.data;
     if (!r.ok || d is! Map || d['data'] is! String) return null;
     final type = '${d['type'] ?? ''}';
@@ -504,6 +552,8 @@ class CompanionServer {
 
   /// Cancel an in-flight RPC call or subscription on the live phone.
   bool rpcCancel(String id, {String? device}) {
+    if (_soulseekRpcMade && _soulseekRpc.cancel(id)) return true;
+    if (_onlineRpcMade && onlineRpc.cancel(id)) return true;
     final target = _activeDevice(device);
     if (target == null) return false;
     return live.cancel(target, id);
@@ -602,6 +652,8 @@ class CompanionServer {
 
   void pageOpened() {
     _pages++;
+    _windowGone?.cancel();
+    _windowGone = null;
     _unwatch?.cancel();
     _unwatch = null;
     live.watched = true;
@@ -616,6 +668,12 @@ class CompanionServer {
     _unwatch = Timer(unwatchDelay, () {
       _unwatch = null;
       if (_pages == 0) live.watched = false;
+    });
+    if (!_soulseekMade) return;
+    _windowGone?.cancel();
+    _windowGone = Timer(soulseekWindowGrace, () {
+      _windowGone = null;
+      if (_pages == 0) unawaited(_soulseek.windowClosed());
     });
   }
 
@@ -919,9 +977,22 @@ class CompanionServer {
   /// notifications and no buttons that would open a window here.
   final bool headless;
 
+  /// Locked to the server role whatever the setting says (5.2 D17: Linux).
+  final bool serverOnly;
+
+  /// Whether this platform can check its VPN before a provider login (5.2
+  /// D18: macOS today, through `maian-vpn`).
+  final bool vpnCheck;
+
+  static const serverLocked =
+      'This computer can only be the server: Companions run on macOS.';
+  static const serverNoDownload =
+      "Servers don't download: choose the phone or a Companion.";
+
   /// Companion or the server (5.0 D2.1): Settings → How your library works.
   /// A headless install starts as the server. Nothing plays on a server.
   DeviceRole get role {
+    if (serverOnly) return DeviceRole.server;
     final v = settings.get('role');
     return v == 'server' || v == 'companion'
         ? DeviceRole.parse(v)
@@ -930,14 +1001,32 @@ class CompanionServer {
         : DeviceRole.companion;
   }
 
+  /// 5.2 D18, the one gate: Qobuz, Deezer and Soulseek logins and downloads
+  /// run only on a Companion whose platform has a VPN check.
+  bool get providersAllowed => role == DeviceRole.companion && vpnCheck;
+
+  /// Throws [StateError] with [serverLocked] when this computer can't leave
+  /// the server role.
   set role(DeviceRole r) {
     if (r == DeviceRole.phone || r == role) return;
+    if (serverOnly) throw StateError(serverLocked);
     settings.set('role', r.name);
     _note(
       r == DeviceRole.server
           ? 'This computer is now the server: nothing plays here'
           : 'This computer is now a Companion: songs can play here',
     );
+    if (r == DeviceRole.server) {
+      // 5.2 D19: a server holds no provider logins and runs no downloads.
+      _downloadRunner?.stopActive(
+        const DownloadFailure('serverRole', serverNoDownload),
+        sources: _providerSources,
+      );
+      downloadCredentials.forgetAll();
+      if (_soulseekMade) {
+        unawaited(_soulseek.session.goOffline(OfflineReason.user));
+      }
+    }
     // The others learn it from the record and the ping; a round now.
     unawaited(sayRecord(force: true));
     peers.changed();
@@ -995,7 +1084,11 @@ class CompanionServer {
   );
   int get _minimumEngine => (settings.get('host_engine_version') as int?) ?? 1;
   bool _engineReady = false;
+  bool _engineFound = false;
   Future<void> _checkHostEngine() async {
+    _engineFound = await File(
+      '${_enginePackage.directory.path}/manifest.json',
+    ).exists();
     try {
       await _enginePackage.verify(minimumVersion: _minimumEngine);
       _engineReady = true;
@@ -1004,8 +1097,308 @@ class CompanionServer {
     }
   }
 
+  /// Why Soulseek isn't offered here, in plain words, or null when it is
+  /// (5.2 F2: say why rather than drop it from the list).
+  String? get soulseekUnavailable => role == DeviceRole.server
+      ? serverNoDownload
+      : !vpnCheck
+      ? 'This computer has no VPN check, so it never logs in to Soulseek.'
+      : ffmpeg?.probe == null
+      ? 'Downloads here need ffmpeg.'
+      : !_engineFound
+      ? 'The Soulseek engine is missing from this build.'
+      : !_engineReady
+      ? 'The Soulseek engine here is not signed for this build.'
+      : null;
+
+  /// 5.2 F8: the one Soulseek session this computer runs, the phone's own
+  /// code over the signed host engine; online only while a job needs it.
+  late final _soulseek =
+      MacSoulseek(
+          package: _enginePackage,
+          minimumVersion: () => _minimumEngine,
+          rememberVersion: (version) {
+            if (version > _minimumEngine) {
+              settings.set('host_engine_version', version);
+            }
+          },
+          musicRoot: () => receiveDir,
+          storePath: '${home.root.path}/soulseek.json',
+          onAlert: notify,
+        )
+        ..session.beforeLogin = _beforeSoulseekLogin
+        ..session.addListener(_watchPower);
+  bool _soulseekMade = false;
+
+  /// Sleep, lock and user switch as they happen; null: the app bundle's
+  /// `MaiAnPower` helper, when there is one (tests pass their own).
+  Stream<PowerEvent> Function()? powerEvents;
+  PowerWatch? _power;
+  StreamSubscription<PowerEvent>? _powerSub;
+
+  /// The first time Soulseek goes online, watch for sleep, lock and user
+  /// switch: each logs it out (D21).
+  void _watchPower() {
+    if (_powerSub != null || _soulseek.session.phase == SoulseekPhase.offline)
+      return;
+    Stream<PowerEvent>? events = powerEvents?.call();
+    if (events == null && Platform.isMacOS) {
+      final w = _power = PowerWatch.find();
+      if (w != null) {
+        unawaited(w.start());
+        events = w.events;
+      }
+    }
+    _powerSub = (events ?? const Stream<PowerEvent>.empty()).listen(
+      (e) => unawaited(_soulseek.computerAway(sleeping: e == PowerEvent.sleep)),
+    );
+  }
+
+  /// How long the Companion's window stays closed before Soulseek logs out
+  /// (D21; a reload doesn't count).
+  Duration soulseekWindowGrace = const Duration(seconds: 30);
+  Timer? _windowGone;
+
+  /// How long the other app gets to say whether it is on Soulseek (D22).
+  Duration otherAppAnswer = const Duration(seconds: 2);
+
+  /// D22: one account, one login. Before this Mac logs in it asks each
+  /// live phone whether it is on Soulseek. Yes → refuse, unless the user
+  /// chose to take over: then the phone logs out (pausing its transfers)
+  /// and this Mac waits out the reconnect floor. No, or no answer → log in.
+  Future<void> _beforeSoulseekLogin() {
+    final s = _soulseek.session;
+    return checkPhonesBeforeLogin(
+      takeOver: s.takingOver,
+      waitFloor: s.waitOutFloor,
+    );
+  }
+
+  /// The check itself: throws when a phone is online and [takeOver] is
+  /// false; with it, has that phone log out, then runs [waitFloor].
+  Future<void> checkPhonesBeforeLogin({
+    required bool takeOver,
+    required Future<void> Function() waitFloor,
+  }) async {
+    for (final phone in [...live.peers]) {
+      if (!phone.can.containsKey('soulseek.state')) continue;
+      final RpcResult r;
+      try {
+        r = await live
+            .call(phone.device, 'soulseek.state', const {}, otherAppAnswer)
+            .timeout(otherAppAnswer);
+      } on TimeoutException {
+        continue;
+      }
+      if (!r.ok || (r.data as Map?)?['connected'] != true) continue;
+      if (!takeOver) {
+        throw SoulseekBlockedException(
+          SoulseekBlock.inUseElsewhere,
+          'Soulseek is online on ${phone.device}. Use it there, or take '
+          'over: ${phone.device} logs out and this Mac logs in.',
+        );
+      }
+      if (!phone.can.containsKey('soulseek.release')) {
+        throw SoulseekBlockedException(
+          SoulseekBlock.inUseElsewhere,
+          'Go offline on ${phone.device} first: its Mai An is too old to '
+          'hand Soulseek over.',
+        );
+      }
+      final gone = await live.call(phone.device, 'soulseek.release', {
+        'by': deviceName,
+      });
+      if (!gone.ok) {
+        throw SoulseekBlockedException(
+          SoulseekBlock.loginFailed,
+          '${phone.device} did not log out of Soulseek. Try again.',
+        );
+      }
+      await waitFloor();
+    }
+  }
+
+  /// The page's name for this Mac in an RPC call (`device: 'this'`).
+  static const hereDevice = 'this';
+
+  /// The page's Soulseek calls answered here (5.2 F9, D20).
+  late final _soulseekRpc = () {
+    _soulseekRpcMade = true;
+    final rpc = MacSoulseekRpc(
+      soulseek: _soulseekLive,
+      blocked: () =>
+          soulseekUnavailable ?? (providersAllowed ? null : serverNoDownload),
+      login: () => downloadCredentials.read('soulseek'),
+      addressSelf: _addressSelf,
+      defaultTier: () => 'cd',
+      emit: (sub, data) =>
+          _localRpcEvents.add({'device': hereDevice, 'sub': sub, 'data': data}),
+      requeue: _requeuePaused,
+    );
+    Timer? pending;
+    _soulseek.session.addListener(() {
+      pending ??= Timer(const Duration(milliseconds: 500), () {
+        pending = null;
+        _changed();
+      });
+    });
+    return rpc;
+  }();
+  bool _soulseekRpcMade = false;
+
+  /// The page's Qobuz and Deezer calls answered here (5.2 F11, D20).
+  late final MacOnlineSearchRpc onlineRpc = () {
+    _onlineRpcMade = true;
+    return MacOnlineSearchRpc(
+      login: (source) => downloadCredentials.read(source),
+      blocked: () => providersAllowed ? null : serverNoDownload,
+      vpnUp: hostVpnUp,
+      emit: (sub, data) =>
+          _localRpcEvents.add({'device': hereDevice, 'sub': sub, 'data': data}),
+      defaultTier: () => 'cd',
+    );
+  }();
+  bool _onlineRpcMade = false;
+
+  /// Whether this computer's VPN covers it now (the same check downloads
+  /// make). Tests replace it.
+  Future<bool> Function() hostVpnUp = () async {
+    final guard = HostVpnGuard();
+    try {
+      return (await guard.check()).ok;
+    } catch (_) {
+      return false;
+    } finally {
+      await guard.close();
+    }
+  };
+
+  /// The id a resumed job gets: one Resume, however often it is pressed.
+  static String resumedUid(String uid) => '$uid-r';
+
+  /// A job paused by a kick or a take-over, queued again here with the files
+  /// it did not get (D24); null when [uid] is no such job.
+  String? _requeuePaused(String uid) {
+    if (!home.catalogueOpen) return null;
+    final jobs = DownloadJobs(home.catalogue);
+    final job = jobs.get(uid);
+    if (job == null || !job.waitsForResume) return null;
+    final again = jobs.enqueue(
+      uid: resumedUid(uid),
+      targetDevice: home.sync.deviceUid,
+      source: 'soulseek',
+      tier: job.tier,
+      items: job.notDone(),
+    );
+    _tickDownloads();
+    peers.changed();
+    _changed();
+    return again.uid;
+  }
+
+  /// A Soulseek job this Mac asked of itself, run by the job runner.
+  String _addressSelf(List<SearchResult> items, String tier) {
+    final job = DownloadJobs(home.catalogue).enqueue(
+      targetDevice: home.sync.deviceUid,
+      source: 'soulseek',
+      tier: tier,
+      items: items,
+    );
+    _tickDownloads();
+    _changed();
+    return job.uid;
+  }
+
+  /// Qobuz or Deezer results found on this Mac, queued from its page (5.2
+  /// F11): a job for this Mac, or for the device named by `on`. The phone
+  /// is not needed.
+  RpcResult _enqueueHere(Map<String, Object?> params) {
+    if (!home.catalogueOpen) {
+      return const RpcResult.err('unavailable', 'The library is not open yet.');
+    }
+    final raw = params['items'];
+    if (raw is! List || raw.isEmpty) {
+      return const RpcResult.err('bad_args', 'Missing items list');
+    }
+    if (raw.length > 200) {
+      return const RpcResult.err(
+        'bad_args',
+        'At most 200 items can be queued at once',
+      );
+    }
+    final items = <SearchResult>[];
+    for (final m in raw) {
+      if (m is! Map) {
+        return const RpcResult.err('bad_args', 'Each item must be an object');
+      }
+      items.add(SearchResult.fromJson(m.cast<String, Object?>()));
+    }
+    final source = items.first.source;
+    if (source != 'qobuz' && source != 'deezer') {
+      return RpcResult.err(
+        'bad_args',
+        'Unsupported download source "$source"',
+      );
+    }
+    if (items.any((it) => it.source != source)) {
+      return const RpcResult.err(
+        'bad_args',
+        'Choose one source for each job.',
+      );
+    }
+    final self = home.sync.deviceUid;
+    final on = '${params['on'] ?? ''}'.trim();
+    final target = on.isEmpty || on == 'this' ? self : on;
+    if (target == self && !providersAllowed) {
+      return const RpcResult.err('forbidden', serverNoDownload);
+    }
+    final tier = '${params['qualityTier'] ?? ''}'.trim();
+    final job = DownloadJobs(home.catalogue).enqueue(
+      targetDevice: target,
+      source: source,
+      tier: tier.isEmpty ? 'cd' : tier,
+      items: items,
+    );
+    _tickDownloads();
+    peers.changed();
+    _changed();
+    return RpcResult.ok({
+      'queued': items.length,
+      'qualityTier': job.tier,
+      'jobId': job.uid,
+    });
+  }
+
+  /// This Mac's Soulseek for the page: its state, or why it can't be used.
+  Map<String, Object?> get soulseekHere =>
+      role == DeviceRole.companion && ffmpeg?.probe != null
+      ? _soulseekRpc.state()
+      : {'available': false, 'unavailable': soulseekUnavailable};
+  MacSoulseek get _soulseekLive {
+    _soulseekMade = true;
+    return _soulseek;
+  }
+
+  static const _providerSources = {'qobuz', 'deezer', 'soulseek'};
+
+  /// Jobs holding the Mac awake right now (tests).
+  int get awakeHolders => _sleepHolders;
+
+  /// [_gated] for tests: the same gate and the same sleep lock.
+  AddressedDownloadWork gatedWork(AddressedDownloadWork work) => _gated(work);
+
+  /// A provider worker behind D18's gate, checked when the job starts. The
+  /// Mac stays awake while it runs (5.2 gap 2): idle sleep would cut the
+  /// download; a lid closed on battery still sleeps, and F10 pauses the job.
+  AddressedDownloadWork _gated(AddressedDownloadWork work) => (job) {
+    if (!providersAllowed) {
+      throw const DownloadFailure('serverRole', serverNoDownload);
+    }
+    return awake(() => work(job));
+  };
+
   Set<String> get _downloadCapabilities => {
-    if (ffmpeg?.probe != null) ...{
+    if (ffmpeg?.probe != null && providersAllowed) ...{
       'download:qobuz',
       'download:deezer',
       if (_engineReady) 'download:soulseek',
@@ -1032,20 +1425,16 @@ class CompanionServer {
       credentials: downloadCredentials,
       completion: completion,
       deviceName: deviceName,
-      engine: _enginePackage,
-      minimumVersion: () => _minimumEngine,
-      rememberVersion: (version) {
-        if (version > _minimumEngine)
-          settings.set('host_engine_version', version);
-      },
+      soulseek: _soulseekLive,
+      selfDevice: home.sync.deviceUid,
     );
     (_downloadRunner ??= AddressedDownloadRunner(
       jobs: DownloadJobs(home.catalogue),
       device: home.sync.deviceUid,
       workers: {
-        'qobuz': provider.run,
-        'deezer': provider.run,
-        'soulseek': peer.run,
+        'qobuz': _gated(provider.run),
+        'deezer': _gated(provider.run),
+        'soulseek': _gated(peer.run),
         'library': _conversions.run,
       },
       onChange: (finished) {
@@ -1625,6 +2014,11 @@ class CompanionServer {
     artistPics.flush();
     _tick?.cancel();
     await _downloadRunner?.close();
+    if (_onlineRpcMade) await onlineRpc.close();
+    _windowGone?.cancel();
+    await _powerSub?.cancel();
+    await _power?.close();
+    if (_soulseekMade) await _soulseek.close();
     linkWatch.stop();
     _unwatch?.cancel();
     updates.stop();
@@ -1740,9 +2134,14 @@ class CompanionServer {
 
   final DownloadCredentialVault? downloadCredentialVault;
   late final downloadCredentials = switch (downloadCredentialVault) {
-    final vault? => DownloadCredentials(keys, vault),
-    null => DownloadCredentials.forHome(home.root, keys),
+    final vault? => DownloadCredentials(vault, catalogue: _catalogueIfOpen),
+    null => DownloadCredentials.forHome(
+      home.root,
+      catalogue: _catalogueIfOpen,
+    ),
   };
+
+  Catalogue? _catalogueIfOpen() => home.catalogueOpen ? home.catalogue : null;
 
   /// The other computers in the household (5.0 C.2–C.3).
   late final Peers peers = Peers(
@@ -1758,6 +2157,7 @@ class CompanionServer {
         ? deviceRecord(home.catalogue, uid)?.addrs ?? const []
         : const [],
     onPulled: (uid) => _syncAccepted(peers.byUid(uid)?.name ?? '', peer: uid),
+    onRound: _meetPeerKey,
     onChange: _changed,
     log: _note,
   );
@@ -1884,6 +2284,31 @@ class CompanionServer {
 
   /// The household as this computer sees it, for a paired phone's Network
   /// screen (5.0 C2.3): itself, the other computers, and the phones.
+  /// The phone searching and downloading through this Mac's Soulseek
+  /// while this Mac is online on it (5.2 F9, D23): `{method, params}`.
+  Future<void> _soulseekForPhone(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    if (_keyOf(req)?['kind'] != 'phone') {
+      await req.drain<void>().timeout(const Duration(seconds: 5));
+      return _json(req, {'error': 'A paired phone is required'}, 401);
+    }
+    final body = await _readJson(req).timeout(const Duration(seconds: 5));
+    final method = body?['method'];
+    final params = body?['params'];
+    if (method is! String || (params != null && params is! Map)) {
+      return _json(req, {'error': 'Bad request'}, 400);
+    }
+    final r = await _soulseekRpc.callForPhone(method, {
+      for (final e in ((params as Map?) ?? const {}).entries)
+        '${e.key}': e.value,
+    });
+    return _json(
+      req,
+      r.ok ? r.data ?? const {} : {'error': r.error, 'code': r.code},
+      r.httpStatus,
+    );
+  }
+
   Future<void> _network(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
     final key = _keyOf(req);
@@ -2188,7 +2613,11 @@ class CompanionServer {
     if (r != 'companion' && r != 'server') {
       return _json(req, {'error': 'Pick a Companion or the server'}, 400);
     }
-    role = DeviceRole.parse(r);
+    try {
+      role = DeviceRole.parse(r);
+    } on StateError catch (e) {
+      return _json(req, {'error': e.message}, 409);
+    }
     await _json(req, {'role': role.name});
   }
 
@@ -2335,8 +2764,8 @@ class CompanionServer {
           return await _p2pEnroll(req);
         case 'POST /api/v1/library/convert':
           return await _convertRequest(req);
-        case 'PUT /api/v1/download-credentials':
-          return await _receiveDownloadCredentials(req);
+        case 'POST /api/v1/household-key':
+          return await _householdKey(req);
         case 'POST /api/v1/dsp/match':
           return await _dspMatch(req);
         case 'POST /api/v1/dsp/extract':
@@ -2379,6 +2808,8 @@ class CompanionServer {
           return await _network(req);
         case 'GET /api/v1/lyrics':
           return await _lyricsForPhone(req);
+        case 'POST /api/v1/soulseek':
+          return await _soulseekForPhone(req);
         case 'GET /api/v1/song/file':
           return await _songFile(req);
         case 'GET /api/v1/file':
@@ -2690,37 +3121,66 @@ class CompanionServer {
     await _json(req, {'status': 'ok', ...r});
   }
 
-  Future<void> _receiveDownloadCredentials(HttpRequest req) async {
-    if (req.contentLength < 1 || req.contentLength > 16 * 1024) {
+  /// Two devices meet their household keys (5.2 F11, D26): the caller
+  /// sends its key, if it has one, wrapped under the token it paired with;
+  /// both keep the older; the answer is the kept key, wrapped the same way.
+  /// A server holds no key (D13, D19): it relays only sealed logins.
+  Future<void> _householdKey(HttpRequest req) async {
+    if (req.contentLength > 16 * 1024) {
       req.response.persistentConnection = false;
-      return _json(req, {'error': 'Invalid credential request size'}, 400);
-    }
-    if (!remote.carried(req)) {
-      await req.drain<void>().timeout(const Duration(seconds: 5));
-      return _json(req, {'error': 'An encrypted remote link is required'}, 403);
+      return _json(req, {'error': 'Too large'}, 400);
     }
     final key = _keyOf(req);
-    if (key == null || key['kind'] != 'phone') {
+    if (key == null) {
       await req.drain<void>().timeout(const Duration(seconds: 5));
-      return _json(req, {'error': 'A paired phone is required'}, 401);
+      return _json(req, {'error': 'A paired device is required'}, 401);
     }
+    if (!providersAllowed) {
+      await req.drain<void>().timeout(const Duration(seconds: 5));
+      return _json(req, {'error': serverNoDownload}, 403);
+    }
+    final auth = req.headers.value('authorization')!.substring(7).trim();
     final body = await _readJson(req).timeout(const Duration(seconds: 5));
-    final source = body?['source'];
-    final credentials = source is String
-        ? parseProviderCredentials(source, body?['credentials'])
-        : null;
-    if (source is! String || credentials == null) {
-      return _json(req, {'error': 'Invalid provider credentials'}, 400);
+    final theirs = HouseholdKey.unwrap(body?['key'], auth);
+    if (body?['key'] != null && theirs == null) {
+      return _json(req, {'error': 'Not a household key'}, 400);
     }
-    if (_keyOf(req)?['id'] != key['id']) {
-      return _json(req, {'error': 'A paired phone is required'}, 401);
-    }
+    final HouseholdKey? kept;
     try {
-      downloadCredentials.replace(source, key['id'] as String, credentials);
+      kept = downloadCredentials.meet(theirs);
     } catch (_) {
-      return _json(req, {'error': 'Could not store provider credentials'}, 503);
+      return _json(req, {'error': 'Could not keep the household key'}, 503);
     }
-    return _json(req, {'ok': true});
+    if (kept != null && kept.id != theirs?.id) {
+      _note('Logins: the household key now matches ${_deviceOf(req)}');
+    }
+    return _json(req, {if (kept != null) 'key': kept.wrapFor(auth)});
+  }
+
+  /// The household's logins for the page (5.2 F11): set or not, by whom
+  /// and when, never the secrets. Null on the server, which has none.
+  Map<String, Object?>? loginStatus() {
+    if (!providersAllowed || !home.catalogueOpen) return null;
+    try {
+      return downloadCredentials.status(
+        nameOf: (uid) => uid == home.sync.deviceUid
+            ? 'this computer'
+            : deviceRecord(home.catalogue, uid)?.name ?? 'another device',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// After a round with another computer, meet its household key too.
+  Future<void> _meetPeerKey(Peer p) async {
+    if (!providersAllowed || p.role == DeviceRole.server) return;
+    final mine = downloadCredentials.key;
+    final reply = await peers.post(p, '/api/v1/household-key', {
+      if (mine != null) 'key': mine.wrapFor(p.key),
+    });
+    final theirs = HouseholdKey.unwrap(reply?['key'], p.key);
+    if (theirs != null) downloadCredentials.meet(theirs);
   }
 
   /// The playing track's cover (v3): stored by key, shrunk for the page.
@@ -4274,11 +4734,13 @@ class CompanionServer {
       },
       'download_jobs': [
         if (home.catalogueOpen)
-          for (final job in DownloadJobs(home.catalogue).list())
-            downloadJobPage(
-              job,
-              names[job.targetDevice] ?? 'a household device',
-            ),
+          for (final jobs in [DownloadJobs(home.catalogue).list()])
+            for (final job in jobs)
+              downloadJobPage(
+                job,
+                names[job.targetDevice] ?? 'a household device',
+                resumed: jobs.any((j) => j.uid == resumedUid(job.uid)),
+              ),
       ],
       // Songs being fetched from the other computers (5.0 D.2).
       'fetch': fetches.toPage(),
@@ -4311,6 +4773,15 @@ class CompanionServer {
       'in_app': HostOs.current.inApp,
       'headless': headless,
       'role': role.name,
+      'server_only': serverOnly,
+      'providers': providersAllowed,
+      'logins': loginStatus(),
+      'soulseek_unavailable': soulseekUnavailable,
+      'soulseek_here': soulseekHere,
+      'online_here': providersAllowed && home.catalogueOpen
+          ? onlineRpc.state()
+          : null,
+      'self_uid': home.catalogueOpen ? home.sync.deviceUid : null,
       'container': Platform.environment.containsKey('MAIAN_CONTAINER'),
       'file_manager': HostOs.current.fileManager,
       'install': {

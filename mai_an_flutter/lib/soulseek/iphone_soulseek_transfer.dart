@@ -144,7 +144,7 @@ class IPhoneSoulseekTransfers extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([session, library]),
+    listenable: Listenable.merge([session.listenable, library]),
     builder: (context, _) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

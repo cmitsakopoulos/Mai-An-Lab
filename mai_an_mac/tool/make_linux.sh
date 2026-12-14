@@ -8,7 +8,6 @@
 # The archive holds one folder, mai-an-companion/:
 #
 #   bin/maian                    the Companion (`maian serve`)
-#   bin/maian-vpn                the native VPN monitor and bound socket relay
 #   lib/                         its libraries: SQLite (the sqlite3
 #                                package's own build) and libmaian_p2p.so,
 #                                the remote link. libusb is the system's.
@@ -17,6 +16,9 @@
 #
 # install.sh unpacks it into ~/.local/share/mai-an-companion and links
 # ~/.local/bin/maian to it; the page's Update swaps the folder (B.5).
+#
+# No Soulseek engine and no VPN helper (5.2 D16): Linux is always the
+# server, and a server never logs in to Qobuz, Deezer or Soulseek.
 #
 # No paths from this checkout are left in it: the code is compiled from a
 # copy in a neutral folder, as tool/make_app.sh --release does.
@@ -57,8 +59,6 @@ if [[ -d "$SRC/mai_an_mac/build/cli/bundle/lib" ]]; then
   cp -R "$SRC/mai_an_mac/build/cli/bundle/lib/." "$OUT/lib/"
 fi
 rm -rf /tmp/maian-release
-sh tool/stage_engine.sh bundle "$OUT/bin/soulseek" "linux-$ARCH"
-sh tool/vpn/build.sh "$OUT/bin/maian-vpn"
 cp "$P2P" "$OUT/lib/libmaian_p2p.so"
 strip --strip-unneeded "$OUT/lib/libmaian_p2p.so" 2>/dev/null || true
 cp tool/linux/70-maian-phone.rules "$OUT/share/"
@@ -66,6 +66,10 @@ cp ../LICENSE "$OUT/LICENSE.txt"
 [[ -f ../maian_p2p/THIRD_PARTY_LICENSES.txt ]] &&
   cp ../maian_p2p/THIRD_PARTY_LICENSES.txt "$OUT/maian_p2p-LICENSES.txt"
 echo "$VERSION" >"$OUT/VERSION"
+
+for f in "$OUT/bin/soulseek" "$OUT/bin/maian-vpn"; do
+  [[ ! -e $f ]] || { echo "The Linux bundle must not ship $f (5.2 D16)" >&2; exit 1; }
+done
 
 # The bundle must not name this machine's home or checkout.
 if grep -rlF "$HOME" "$OUT" >/dev/null 2>&1; then

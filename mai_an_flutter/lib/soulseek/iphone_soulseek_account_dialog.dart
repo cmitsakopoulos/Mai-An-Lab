@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'iphone_soulseek_account.dart';
+import 'soulseek_session.dart' show SoulseekAccountStore;
 
 class IPhoneSoulseekAccountDialog extends StatefulWidget {
   const IPhoneSoulseekAccountDialog({super.key, required this.store});
-  final IPhoneSoulseekAccount store;
+  final SoulseekAccountStore store;
 
   @override
   State<IPhoneSoulseekAccountDialog> createState() => _AccountDialogState();

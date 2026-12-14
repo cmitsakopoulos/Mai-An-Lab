@@ -160,13 +160,9 @@ const uiHtml = r'''<!doctype html>
     <div class="dev-panel" data-tab="activity" role="tabpanel" hidden>
     <div class="sec" id="sec-activity">
       <div class="sec-head"><div><h2>Activity</h2><p>What this computer and the phone did, as it happened.</p></div><div class="right"></div></div>
-      <div class="grid g2" style="margin-bottom:16px">
-        <div class="card"><div class="head"><h2>Streaming now</h2></div><div id="streamsList"></div></div>
-        <div class="card"><div class="head"><h2>Stream cache</h2></div><div id="cacheList"></div></div>
-      </div>
+      <div class="card" style="margin-bottom:16px"><div class="head"><h2>Stream cache</h2></div><div id="cacheList"></div></div>
       <div class="card"><div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div><h2>Connections</h2><div class="right"><span class="sub" id="connWeek"></span></div></div><div id="sessions"></div></div>
-      <div class="card" style="margin-top:16px"><div class="head"><h2>Log</h2><div class="right"><button class="ghost" id="logClear">Clear</button></div></div><div class="log" id="log"></div></div>
-      <div class="card" style="margin-top:16px"><div class="head"><h2>Link journal</h2><div class="right"><select id="jrnDev" aria-label="Which device"><option value="all">All devices</option></select><button class="ghost" id="jrnCopy">Copy</button></div></div><p class="small mute" style="margin:0 0 8px">What happened to the link, from both sides: connections, paths, networks, the phone's screen, Doze and battery.</p><div class="log" id="jrn"></div></div>
+      <div class="card" style="margin-top:16px"><div class="head"><h2>Log</h2><div class="right"><select id="logType" aria-label="Which kind"><option value="all">Everything</option><option value="app">Activity</option><option value="link">Link logs</option></select><select id="logDev" aria-label="Which device"><option value="all">All devices</option></select><button class="ghost" id="logCopy">Copy</button><button class="ghost" id="logClear">Clear</button></div></div><div class="log" id="log"></div></div>
     </div>
     </div>
     <div class="dev-panel" data-tab="transfers" role="tabpanel" hidden>
@@ -214,7 +210,6 @@ const uiHtml = r'''<!doctype html>
         <button class="ghost small" id="libClear" hidden>Clear filters</button>
         <span class="grow"></span>
         <span class="small mute num" id="libCount"></span>
-        <button class="ghost small" id="libFolders" title="This computer's music folders and drives: add, scan or take out">Folders…</button>
       </div>
       <div class="card lib-card"><table class="tracks lib" id="libTable"></table><div id="libMore"></div></div>
     </div>
@@ -241,7 +236,7 @@ const uiHtml = r'''<!doctype html>
   <!-- ── Search (4.2.0: your library; Qobuz, Deezer, Soulseek only when picked) ── -->
   <section class="page" data-page="search" hidden>
     <div class="page-head">
-      <div><h1>Search</h1><p id="searchCaption" aria-live="polite">Your library, instantly. Qobuz, Deezer and Soulseek only when you pick them, through the phone and its VPN.</p></div>
+      <div><h1>Search</h1><p id="searchCaption" aria-live="polite">Your library, instantly. Qobuz, Deezer and Soulseek only when you pick them, on this computer or the phone, always through a VPN.</p></div>
       <div class="right" id="searchActions" hidden>
         <select class="dsp-select" id="searchSort" aria-label="Sort results"></select>
         <button class="ghost" id="searchFilters" aria-expanded="false" aria-controls="searchRefine">Filters <span class="count acc" id="searchFilterCount"></span></button>
@@ -396,6 +391,10 @@ const uiHtml = r'''<!doctype html>
       </div>
       <div class="card danger-zone" data-block="unpair" data-group="sync" data-device="both" data-keywords="unpair forget reset danger">
         <div class="head"><h2>Unpair</h2></div><div id="dangerCard"></div>
+      </div>
+      <div class="card" data-block="logins" data-group="downloads" data-device="both" data-keywords="qobuz deezer soulseek login logins account accounts password arl token username email sign in credentials household">
+        <div class="head"><div><h2>Logins</h2><div class="sub">One Qobuz, Deezer and Soulseek login for the whole household: set it here or on any phone or computer, and every one uses it. The server only passes it on, sealed.</div></div><div class="right" id="loginsRight"></div></div>
+        <div id="loginsCard"></div>
       </div>
       <div class="card" data-block="artistpics" data-group="discovery" data-device="mac" data-keywords="artist artists picture pictures photo photos image images deezer avatar">
         <div class="head"><div><h2>Artist pictures</h2><div class="sub">For the Companion's artist tiles. The phone's own screens don't change.</div></div></div>

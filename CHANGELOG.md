@@ -8,6 +8,87 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+## [5.2.1] - 2026-12-14
+
+5.2 is Search: one list that looks like the Library, one quality choice
+for every source, and downloads that can run on a Companion instead of the
+phone, Soulseek included. 5.2.0 was never published; 5.2.1 is the first
+5.2 release. Plan and step log: docs/PLAN_5.2_SEARCH.md.
+
+### Added
+
+- **Download on a Companion.** The quality sheet and the Get button say
+  where a download goes ("Get · High · on Studio Mac"). "On:" lists this
+  phone and the Companions that can download from that source; Settings →
+  Search keeps a default per source. The job is kept in the library, so the
+  phone may leave; the songs arrive like any other and sync back. A job for
+  a computer that is away says "Waiting for <name> to come online" and can
+  be moved to this phone in one tap.
+- **Soulseek on the Mac.** The Companion's Search page searches Soulseek
+  with its own engine and downloads into its library, through the Mac's VPN
+  (checked before every job and on every network change). When the Mac is
+  online, the phone searches through it.
+- **One quality choice for every source.** Soulseek gets the same tiers
+  as Qobuz and Deezer. Whatever a source gives is converted to the tier, on
+  the phone or the Companion, checked, tagged and named like every other
+  download. Each device can keep its files in its own format (Keep files
+  here as, under Sync), and Convert… turns library songs into another
+  format.
+- **Fewer taps for an album.** The same release shared by several people
+  is one result ("Album · FLAC · 7 sources"); the best source is picked for
+  you, Choose source… and Try someone else are in the long press.
+
+### Changed
+
+- **Search looks like the Library.** The same header, rows, selection,
+  long-press menu and inline albums and folders. No more pages: the list
+  loads more as you scroll, and Soulseek results stop jumping while they
+  arrive. One downloads list for every source and device. Messages say
+  what is happening and what to do.
+- **Soulseek is online only while it works.** On the phone and the Mac it
+  logs in for a search or a download and out soon after, and it goes off
+  when the Mac sleeps, locks, changes user, closes its window with nothing
+  to do, or loses the VPN. Before logging in, each app asks the others
+  whether they are already on Soulseek with the account, and offers to use
+  that one or take over. A session kicked off by another login stays off.
+- **The server never searches or downloads.** Qobuz, Deezer and Soulseek
+  run on the phone and on Companions only, by role; a Linux computer is
+  always the server. The server only passes logins on sealed and cannot
+  read them.
+- **One login per household.** A Qobuz, Deezer or Soulseek login entered
+  on the phone or in the Companion's Settings → Logins works on every phone
+  and Companion of the household; changing or removing it anywhere changes
+  it everywhere. Logins are kept in the shared library, sealed with a
+  household key that only paired phones and Companions hold. Logins already
+  on a phone move over by themselves.
+- **The Companion searches Qobuz and Deezer itself.** With its own login
+  and VPN, the Mac's Search page no longer needs the phone; the phone is
+  used only when the Mac can't search.
+- **Downloads keep the Mac awake** until they end, like analysis and
+  sending.
+
+### Fixed
+
+- **The Companion's Library toolbar loses its Folders… button.** Folders
+  and drives stay in Settings.
+- **The Companion's Library no longer flashes its covers.** It redrew
+  every row, covers included, whenever anything was written to the library,
+  about once a minute even when idle. It now redraws only when the rows
+  change, and rows that stay keep their cover.
+- **To review lists real questions only.** A file that knows a tag the
+  library lacks (ISRC, album artist, disc number, composer) fills it in
+  without asking, and a file that names only some of a field's values
+  ("Hip Hop" for "Hip Hop;Trap") isn't a disagreement. The hundreds of
+  items this left in the list are settled once, on the first start; the
+  filled-in tags then reach every copy.
+- **Two copies of one song no longer split silently.** Same artist, title
+  and album within 5% of each other in length (an AAC copy a few seconds
+  shorter than the FLAC) now asks in To review instead of becoming a second
+  song; pairs already split are listed there once.
+- **One Log on the Companion's Activity tab.** "Streaming now" is gone,
+  and the Link journal is part of the Log: filter by kind (Activity or Link
+  logs) and by device, then copy or clear what's shown.
+
 ## [5.1.1] - 2026-12-12
 
 Messages move to the operating system: the phone and the Companion stop

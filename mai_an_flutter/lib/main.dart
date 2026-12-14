@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:mai_an_core/soulseek/notifier.dart' show soulseekLog;
 import 'package:maian_native/maian_native.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -74,6 +75,7 @@ import 'soulseek/soulseek_native_engine.dart';
 import 'soulseek/soulseek_platform.dart';
 import 'soulseek/soulseek_engine.dart';
 import 'soulseek/soulseek_session.dart';
+import 'soulseek/soulseek_through_mac.dart';
 import 'soulseek/soulseek_shares.dart';
 import 'soulseek/soulseek_store.dart';
 import 'search/landing_controller.dart';
@@ -91,6 +93,7 @@ import 'sync/update_check.dart';
 import 'sync/art_rpc.dart';
 import 'sync/assistant_rpc.dart';
 import 'sync/p2p_link.dart';
+import 'sync/household_login_bridge.dart';
 import 'sync/remote_link.dart';
 import 'sync/problem_reports.dart';
 import 'sync/state_bundles.dart';
@@ -151,6 +154,7 @@ Future<void> main() => startApp();
 
 Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   WidgetsFlutterBinding.ensureInitialized();
+  soulseekLog = (message) => debugPrint(message);
   SoulseekLegal.register();
   P2pLegal.register();
   final dataDir = await resolveDataDir();
@@ -524,6 +528,15 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     usbPort: Platform.isIOS ? null : defaultCompanionPort,
     cablePort: Platform.isAndroid ? UsbCableLink.instance.port : null,
   );
+  searchController.throughMac = () {
+    final c = sync.isConnected ? sync.client : null;
+    return c == null
+        ? null
+        : SoulseekThroughMac(
+            call: c.soulseek,
+            name: sync.macName('your computer'),
+          );
+  };
   sync.auditLog = RemoteAuditLog(file: File('$dataDir/remote_audit.jsonl'));
   sync.reporter = reporter;
   // The Mac from anywhere, once enrolled at home (null library: off).
@@ -534,27 +547,16 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     requireSecureStorage: Platform.isIOS,
     vault: mobileVault,
   );
-  sync.providerCredentials = (source) {
-    final credentials = settings.config.sources;
-    return switch (source) {
-      'qobuz' => {
-        'use_auth_token': credentials.qobuz.useAuthToken,
-        'email_or_userid': credentials.qobuz.emailOrUserid,
-        'password_or_token': credentials.qobuz.passwordOrToken,
-        'app_id': credentials.qobuz.appId,
-        'secrets': credentials.qobuz.secrets,
-      },
-      'deezer' => {'arl': credentials.deezer.arl},
-      'soulseek' when credentials.soulseek.enabled => {
-        'username': credentials.soulseek.username,
-        'password': credentials.soulseek.password,
-        'listen_port': credentials.soulseek.listenPort,
-        'upload_slots_wifi': credentials.soulseek.uploadSlotsWifi,
-        'upload_slots_cellular': credentials.soulseek.uploadSlotsCellular,
-      },
-      _ => null,
-    };
-  };
+  // One login per service for the household (5.2 F11).
+  final householdLogins = HouseholdLoginBridge(
+    repository: () => sync.librarySync?.repository(),
+    settings: settings,
+    pref: syncHost.pref,
+    savePref: syncHost.savePref,
+    vault: mobileVault,
+  );
+  sync.householdLogins = householdLogins;
+  settings.addListener(() => unawaited(householdLogins.reconcile()));
   // Heavy jobs away from home (A5): what a transfer costs, and asking.
   if (Platform.isAndroid || Platform.isIOS) {
     const ch = MethodChannel('mai_an/app');
@@ -783,6 +785,17 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   );
   sync.householdDownloads = householdDownloads;
   downloads.household = householdDownloads;
+  // D22: ask the computer whether it is on Soulseek before logging in here.
+  if (downloads.soulseek case final slsk?) {
+    final pauseJobs = slsk.beforeLogin;
+    slsk.beforeLogin = () async {
+      await searchController.throughMac?.call()?.checkBeforeLogin(
+        slsk,
+        by: sync.client?.deviceName ?? 'Your phone',
+      );
+      await pauseJobs?.call();
+    };
+  }
   RemoteSearchService(
     destinations: householdDownloads.destinations,
     searcher: searcher,
@@ -878,9 +891,12 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       await library.reload();
       await householdDownloads.refresh();
       library.playlistsChangedElsewhere();
+      // A login changed elsewhere may have come with it (5.2 F11).
+      unawaited(householdLogins.reconcile());
     },
   );
   unawaited(householdDownloads.refresh());
+  unawaited(householdLogins.reconcile());
   sync.companionLibrary = RepoCompanionLibrary(
     repository: () => library.repository,
     onPlaylistsChanged: library.playlistsChangedElsewhere,

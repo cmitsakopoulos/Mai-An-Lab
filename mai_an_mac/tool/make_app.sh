@@ -41,6 +41,14 @@ HOME_DIR="${MAIAN_HOME:-$HOME/Library/Application Support/MaiAn}"
 
 dart pub get >/dev/null
 mkdir -p build
+
+# The Soulseek engine for this Mac (5.2 F2), built and signed on every
+# build: a dev key for developer builds, the release key for --release
+# (missing anything fails a release; a dev build without .NET ships none).
+HOST_ENV=$(bash tool/host_engine.sh "$( ((release)) && echo release || echo dev)")
+while IFS= read -r line; do
+  [[ -n $line ]] && export "${line?}"
+done <<<"$HOST_ENV"
 # `dart build cli`, not `dart compile exe`: package:sqlite3 has a build hook,
 # which `compile exe` refuses. The hook links macOS's own libsqlite3
 # (pubspec.yaml), so the bundle is the one binary.
@@ -60,7 +68,13 @@ if ((release)); then
   cp "$SRC/mai_an_mac/build/cli/bundle/bin/maian" build/maian
   rm -rf /tmp/maian-release
 else
+  # The engine's public key goes into the binary for this build only.
+  KEY_FILE=src/host_engine_key.dart
+  cp "$KEY_FILE" build/host_engine_key.dart.orig
+  trap 'cp build/host_engine_key.dart.orig "$KEY_FILE"' EXIT
+  sh tool/stage_engine.sh key "$KEY_FILE"
   dart build cli -t bin/maian.dart -o build/cli >/dev/null
+  cp build/host_engine_key.dart.orig "$KEY_FILE"
   cp build/cli/bundle/bin/maian build/maian
 fi
 
@@ -81,6 +95,12 @@ cp build/maian "$APP/Contents/Resources/maian"
 # Ship the guarded download transport beside maian. End users need neither
 # Python nor the compiler used here.
 sh tool/stage_engine.sh bundle "$APP/Contents/Resources/soulseek" "osx-arm64"
+# Not re-signed here: the manifest pins the engine's exact bytes (dotnet
+# publish already signs it ad hoc on macOS).
+if [[ ! -f "$APP/Contents/Resources/soulseek/osx-arm64/maian-soulseek-engine" ]] && ((release)); then
+  echo "The Soulseek engine is missing: a release needs it (5.2 F2)" >&2
+  exit 1
+fi
 sh tool/vpn/build.sh "$APP/Contents/Resources/maian-vpn"
 codesign --force --sign - "$APP/Contents/Resources/maian-vpn"
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
@@ -136,6 +156,17 @@ elif ((release)); then
   exit 1
 else
   echo "Note: MaiAnNotify did not build: notifications fall back to AppleScript" >&2
+fi
+# MaiAnPower (tool/power): sleep, screen lock and user switch, so Soulseek
+# logs out then (5.2 D21). Without it only idle and the window close it.
+if clang -fobjc-arc -O2 -mmacosx-version-min=11.0 -framework AppKit \
+    tool/power/MaiAnPower.m -o "$APP/Contents/MacOS/MaiAnPower" 2>/dev/null; then
+  codesign --force --sign - "$APP/Contents/MacOS/MaiAnPower" >/dev/null 2>&1 || true
+elif ((release)); then
+  echo "MaiAnPower did not build (xcode-select --install): a release needs it" >&2
+  exit 1
+else
+  echo "Note: MaiAnPower did not build: Soulseek won't log out on sleep or lock" >&2
 fi
 cp ../LICENSE "$APP/Contents/Resources/LICENSE.txt"
 

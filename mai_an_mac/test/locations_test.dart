@@ -255,36 +255,34 @@ void main() {
         (locs.list()['locations'] as List).firstWhere((l) => l['id'] == id)
             as Map;
     expect(at()['write_tags'], isFalse);
-    // The genre is a proposal for the phone's song; until it's settled the
-    // copy isn't rewritten.
-    final props = home.catalogue.openProposals();
-    expect(props.map((p) => p['value']), contains('Trip hop'));
+    // The genre fills the phone's song, which had none (5.2.1): nothing
+    // to ask, and the copy already says it.
+    expect(home.catalogue.openProposals(), isEmpty);
+    expect(
+      q("SELECT * FROM songs WHERE uid = 's1'").single['genre'],
+      'Trip hop',
+    );
     expect(at()['stale'], 0);
-    for (final p in props) {
-      home.catalogue.rejectProposal(p['id'] as int);
-    }
+
+    // The phone renames the song: the copy is behind, but isn't rewritten
+    // without being asked.
+    home.catalogue.db.execute(
+      "UPDATE songs SET title = 'Hyperballad (Live)', meta_rev = meta_rev + 1 "
+      "WHERE uid = 's1'",
+    );
     expect(at()['stale'], 1);
-    expect(TinyTag.get(p).genre, 'Trip hop'); // not without being asked
+    expect(TinyTag.get(p).title, 'Hyperballad');
 
     // The listener says yes: the scan rewrites it from the phone's song.
     locs.setWriteTags(id, true);
     await settle(id);
-    expect(TinyTag.get(p).genre, isNull);
+    expect(TinyTag.get(p).title, 'Hyperballad (Live)');
+    expect(TinyTag.get(p).genre, 'Trip hop');
     expect(at()['stale'], 0);
     expect(
       ((at()['scan'] as Map)['result'] as Map)['tags'],
       containsPair('written', 1),
     );
-
-    // The phone renames the song: the copy follows on its own.
-    home.catalogue.db.execute(
-      "UPDATE songs SET title = 'Hyperballad (Live)', meta_rev = 2 "
-      "WHERE uid = 's1'",
-    );
-    locs.projectSoon(after: Duration.zero);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    await settle(id);
-    expect(TinyTag.get(p).title, 'Hyperballad (Live)');
     expect(locs.reviews(), isEmpty);
     expect(() => locs.setWriteTags(1, true), throwsArgumentError); // the phone
   });
@@ -337,13 +335,11 @@ void main() {
     expect(army['genre'], 'Pop');
 
     // The phone's song is the same song here: the Mac's copy says year 1995,
-    // the song has none. Accepting edits it (and the change travels).
-    final yr = locs.proposals().firstWhere((p) => p['field'] == 'year');
-    expect(yr.containsKey('phone_path'), isFalse);
-    expect(locs.settle([yr['id'] as int], accept: true), 1);
+    // the song had none. It was filled without asking (5.2.1).
     final hb = q("SELECT * FROM songs WHERE uid = 's1'").single;
     expect(hb['year'], '1995');
-    expect(locs.proposals().map((p) => p['id']), isNot(contains(yr['id'])));
+    expect(locs.proposals().where((p) => p['field'] == 'year'), isEmpty);
+    home.catalogue.suggest(hb['id'] as int, {'year': '1996'}, source: 'mcp');
 
     // Turning one down is never an edit.
     final rest = [for (final p in locs.proposals()) p['id'] as int];

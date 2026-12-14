@@ -64,8 +64,23 @@ class HouseholdDownloads extends ChangeNotifier {
         ),
   ];
 
+  /// A device by its name, never "Server" or "Computer" when the household
+  /// knows it (5.2 F3).
   String name(String uid) =>
-      devices.where((d) => d.uid == uid).firstOrNull?.name ?? 'Computer';
+      devices.where((d) => d.uid == uid).firstOrNull?.name ??
+      sync.household.where((d) => d.uid == uid).firstOrNull?.name ??
+      'Computer';
+
+  /// Where a Get on [source] goes: the Settings default while that device can
+  /// still download from it, else this phone (5.2 F3). A default naming a
+  /// server, or a Companion that lost the source, never hides the phone.
+  String targetFor(String source) {
+    final uid = defaults[source] ?? '';
+    return devices.any((d) => d.uid == uid && d.sources.contains(source))
+        ? uid
+        : '';
+  }
+
   late final destinations = DownloadDestinations(
     targets: () async => devices,
     defaults: () async => await repository()?.downloadDefaults() ?? defaults,
@@ -125,7 +140,19 @@ class HouseholdDownloads extends ChangeNotifier {
           throw StateError('Finish or stop the other Soulseek job first.');
         }
       }
-      await sync.shareDownloadCredentials(source, target);
+      // The login is the household's (5.2 F11): make sure this phone's is
+      // in, and that the computer holds the key to open it. The job waits
+      // there for it otherwise and says so.
+      final logins = sync.householdLogins;
+      final c = sync.client;
+      if (logins != null) {
+        await logins.reconcile();
+        if (c != null) {
+          try {
+            await logins.meet(c);
+          } catch (_) {}
+        }
+      }
       Future<String> submit() =>
           repo.delegateDownload(target, source, items, tier);
       final uid = source == 'soulseek'
@@ -140,12 +167,20 @@ class HouseholdDownloads extends ChangeNotifier {
         RpcException.unavailable,
         e is StateError
             ? e.message
-            : 'Cannot reach ${name(target)} over the encrypted link.',
+            : 'Cannot reach ${name(target)}.',
         details: {'action': 'downloadOnThisPhone', 'on': target},
       );
     } finally {
       _submitting = false;
     }
+  }
+
+  /// Asks the target to drop a job it hasn't started; false when it can't.
+  Future<bool> cancelWaiting(String uid) async {
+    final ok = await repository()?.stopAddressed(uid) ?? false;
+    await refresh();
+    unawaited(_sync());
+    return ok;
   }
 
   Future<void> stop(String uid) async {
@@ -215,6 +250,15 @@ class HouseholdDownloads extends ChangeNotifier {
     });
   }
 
+  /// A job sitting in the catalogue for a computer this phone can't see
+  /// right now, asleep or off (5.2 gap 1). It waits, never expires on its
+  /// own; the row says so and offers Stop and "Download on this phone
+  /// instead".
+  bool waiting(DownloadJob j) =>
+      j.phase == DownloadJobPhase.queued &&
+      !j.cancelRequested &&
+      !(sync.isConnected && current == j.targetDevice);
+
   String line(DownloadJob j) {
     final host = name(j.targetDevice);
     if (j.cancelRequested && !j.phase.terminal) {
@@ -224,7 +268,8 @@ class HouseholdDownloads extends ChangeNotifier {
         .where((i) => i.state == DownloadItemState.done)
         .length;
     return switch (j.phase) {
-      DownloadJobPhase.queued => 'Queued on $host',
+      DownloadJobPhase.queued =>
+        waiting(j) ? 'Waiting for $host to come online' : 'Queued on $host',
       DownloadJobPhase.waitingForHandover => 'Waiting for Soulseek on $host',
       DownloadJobPhase.transferring =>
         '$host is downloading · $done of ${j.items.length}',

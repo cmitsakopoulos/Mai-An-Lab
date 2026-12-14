@@ -224,20 +224,17 @@ void main() {
       final p = put('covered.flac', 'a.flac');
       scanLocation(cat, loc);
       // Another program retags it.
-      await tagFile(
-        p,
-        trackFromSong({'title': 'Isobel', 'genre': 'Pop'}),
-        null,
-        {'genre'},
-      );
+      await tagFile(p, trackFromSong({'title': 'Isobel (live)'}), null, {
+        'title',
+      });
       File(p).setLastModifiedSync(DateTime(2031));
       scanLocation(cat, loc);
       final prop = cat.openProposals().single;
-      expect(prop['value'], 'Pop');
+      expect(prop['value'], 'Isobel (live)');
       cat.rejectProposal(prop['id'] as int);
       final r = projectStale(cat, loc, fullPath: (x) => pathAt(root, x));
       expect(r.written, 1);
-      expect(TinyTag.get(p).genre, isNull);
+      expect(TinyTag.get(p).title, 'Isobel');
       expect(scanLocation(cat, loc).read, 0);
     });
 

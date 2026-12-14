@@ -117,6 +117,15 @@ class AddressedDownloadRunner {
     }
   }
 
+  /// Stops the running job, if its source is one of [sources], and records
+  /// [failure] as the reason: it is failed loudly, never resumed.
+  void stopActive(DownloadFailure failure, {required Set<String> sources}) {
+    final active = _active;
+    if (active != null && sources.contains(active.request.source)) {
+      active.stopWith(failure);
+    }
+  }
+
   Future<void> close() async {
     _closed = true;
     _active?.stop();
@@ -139,6 +148,15 @@ class ActiveDownload {
   void pause() {
     if (request.source != 'soulseek') return;
     _pause = true;
+    stop();
+  }
+
+  DownloadFailure? _stopFailure;
+
+  /// Stops and fails the job with [failure], instead of cancelling it.
+  void stopWith(DownloadFailure failure) {
+    _stopFailure ??= failure;
+    _pause = false;
     stop();
   }
 
@@ -175,6 +193,11 @@ class ActiveDownload {
 
   void finish({DownloadFailure? failure}) {
     final cancelled = _jobs.get(request.uid)?.cancelRequested == true;
+    if (_stopFailure case final reason?
+        when !cancelled &&
+            !_items.every((i) => i.state == DownloadItemState.done)) {
+      failure = reason;
+    }
     if (_pause &&
         !cancelled &&
         !_items.every((i) => i.state == DownloadItemState.done)) {
@@ -187,7 +210,7 @@ class ActiveDownload {
       );
       return;
     }
-    if ((stopped && !_pause) || cancelled) {
+    if ((stopped && !_pause && _stopFailure == null) || cancelled) {
       _report(DownloadJobPhase.cancelled);
       return;
     }

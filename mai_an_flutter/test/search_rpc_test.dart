@@ -986,6 +986,8 @@ listen_port = 50300
         'soulseek.state',
         'soulseek.search',
         'soulseek.disconnect',
+        // 5.2.1 D22: the computer may take over; the phone only logs out.
+        'soulseek.release',
       });
       final offline = await callRpc('soulseek.search', {'query': 'test'});
       expect((offline['err'] as Map)['code'], RpcException.denied);

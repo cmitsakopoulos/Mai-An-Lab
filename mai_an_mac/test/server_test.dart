@@ -6,10 +6,13 @@ import 'dart:typed_data';
 import 'package:mai_an_core/catalogue.dart'
     show DeviceRole, FileFacts, sayWhoIAm, songUidOf;
 import 'package:mai_an_core/tinytag.dart';
+import 'package:mai_an_core/household_logins.dart';
 import 'package:test/test.dart';
 
 import '../src/ffmpeg.dart';
 import '../src/device_keys.dart';
+import '../src/download_credentials.dart';
+import '../src/addressed_download_runner.dart' show ActiveDownload;
 import '../src/home.dart';
 import '../src/server.dart';
 import '../src/ui_server.dart';
@@ -543,6 +546,86 @@ void main() {
       expect((st['install'] as Map)['ffmpeg'], contains('ffmpeg'));
     });
 
+    test(
+      'a download job keeps the Mac awake until it ends (5.2 gap 2)',
+      () async {
+        srv.settings.set('svc_awake', false); // no real caffeinate in tests
+        final release = Completer<void>();
+        final work = srv.gatedWork((_) => release.future);
+        expect(srv.awakeHolders, 0);
+        final running = work(_noJob);
+        await Future<void>.delayed(Duration.zero);
+        expect(srv.awakeHolders, 1);
+        release.complete();
+        await running;
+        expect(srv.awakeHolders, 0);
+        final failing = srv.gatedWork((_) async => throw StateError('cut'));
+        await expectLater(failing(_noJob), throwsStateError);
+        expect(srv.awakeHolders, 0);
+      },
+    );
+
+    test('the role decides; Linux is locked to the server (5.2 F1)', () async {
+      final home = MaiAnHome('${tmp.path}/home-f1');
+      final vault = _MemoryVault();
+      final locked = CompanionServer(
+        home: home,
+        settings: Settings.load(home),
+        port: 0,
+        beaconUdpPort: 0,
+        beaconTargets: const [],
+        serverOnly: true,
+        downloadCredentialVault: vault,
+      );
+      expect(locked.role, DeviceRole.server);
+      expect(locked.providersAllowed, isFalse);
+      expect(
+        () => locked.role = DeviceRole.companion,
+        throwsA(isA<StateError>()),
+      );
+      locked.settings.set('role', 'companion');
+      expect(locked.role, DeviceRole.server);
+      final st = await locked.snapshot();
+      expect(st['server_only'], true);
+      expect(st['providers'], false);
+      expect(locked.soulseekUnavailable, CompanionServer.serverNoDownload);
+
+      final home2 = MaiAnHome('${tmp.path}/home-f1b');
+      final noVpn = CompanionServer(
+        home: home2,
+        settings: Settings.load(home2),
+        port: 0,
+        beaconUdpPort: 0,
+        beaconTargets: const [],
+        vpnCheck: false,
+        downloadCredentialVault: vault,
+      );
+      expect(noVpn.role, DeviceRole.companion);
+      expect(noVpn.providersAllowed, isFalse);
+      expect(noVpn.soulseekUnavailable, contains('no VPN check'));
+
+      final home3 = MaiAnHome('${tmp.path}/home-f1c');
+      final mac = CompanionServer(
+        home: home3,
+        settings: Settings.load(home3),
+        port: 0,
+        beaconUdpPort: 0,
+        beaconTargets: const [],
+        downloadCredentialVault: vault,
+      );
+      mac.notifier = (_, _) {};
+      expect(mac.providersAllowed, isTrue);
+      // No ffmpeg and no engine in a test: it still says why, never blank.
+      expect(mac.soulseekUnavailable, isNotNull);
+      mac.downloadCredentials.meet(HouseholdKey.generate());
+      expect(vault.stored, contains(householdKeyName));
+      mac.role = DeviceRole.server;
+      expect(mac.providersAllowed, isFalse);
+      expect(vault.stored, isEmpty);
+      mac.role = DeviceRole.companion;
+      expect(mac.providersAllowed, isTrue);
+    });
+
     test('unpair revokes the old token', () async {
       final token = await pair();
       srv.resetPairing();
@@ -846,25 +929,86 @@ void main() {
       expect(saved.readAsBytesSync(), [80, 75, 3, 4, 9, 9]);
     });
 
-    test(
-      'even a paired phone cannot send credentials over ordinary HTTP',
-      () async {
-        final token = await pair();
-        for (final key in [token, 'unpaired', null]) {
-          final reply = await call(
-            'PUT',
-            '/api/v1/download-credentials',
-            token: key,
-            json: {
-              'source': 'deezer',
-              'credentials': {'arl': 'test-arl'},
-            },
-          );
-          expect(reply.status, 403);
-          expect(reply.text, isNot(contains('test-arl')));
-        }
-      },
-    );
+    test('a paired device trades household keys; the older wins (F11)', () async {
+      final token = await pair();
+      for (final key in ['unpaired', null]) {
+        final refused = await call(
+          'POST',
+          '/api/v1/household-key',
+          token: key,
+          json: const {},
+        );
+        expect(refused.status, 401);
+      }
+      // Neither has one yet: nothing to trade.
+      var reply = await call(
+        'POST',
+        '/api/v1/household-key',
+        token: token,
+        json: const {},
+      );
+      expect(reply.status, 200, reason: reply.text);
+      expect(reply.json['key'], isNull);
+
+      final phoneKey = HouseholdKey.generate(
+        now: DateTime.fromMillisecondsSinceEpoch(1000),
+      );
+      reply = await call(
+        'POST',
+        '/api/v1/household-key',
+        token: token,
+        json: {'key': phoneKey.wrapFor(token)},
+      );
+      expect(reply.status, 200, reason: reply.text);
+      expect(HouseholdKey.unwrap(reply.json['key'], token)!.id, phoneKey.id);
+      expect(srv.downloadCredentials.key!.id, phoneKey.id);
+
+      // A newer key loses; the answer carries the kept one.
+      final newer = HouseholdKey.generate();
+      reply = await call(
+        'POST',
+        '/api/v1/household-key',
+        token: token,
+        json: {'key': newer.wrapFor(token)},
+      );
+      expect(HouseholdKey.unwrap(reply.json['key'], token)!.id, phoneKey.id);
+      // Wrapped for another token: refused, nothing changes.
+      reply = await call(
+        'POST',
+        '/api/v1/household-key',
+        token: token,
+        json: {'key': newer.wrapFor('someone else')},
+      );
+      expect(reply.status, 400);
+      expect(srv.downloadCredentials.key!.id, phoneKey.id);
+      // The page shows the household's logins, never the secrets.
+      srv.downloadCredentials.save('deezer', const {'arl': 'fixture-arl'});
+      final status = srv.loginStatus()!;
+      expect((status['deezer'] as Map)['set'], isTrue);
+      expect(jsonEncode(status), isNot(contains('fixture-arl')));
+
+      // Found on this Mac, queued by this Mac: no phone needed.
+      final item = {'source': 'deezer', 'kind': 'track', 'id': '1', 'title': 'T'};
+      final queued = await srv.rpcCall(
+        'downloads.enqueue',
+        {
+          'items': [item],
+          'qualityTier': 'cd',
+        },
+        const Duration(seconds: 5),
+        CompanionServer.hereDevice,
+      );
+      expect(queued.data, containsPair('queued', 1), reason: queued.error);
+      final mixed = await srv.rpcCall(
+        'downloads.enqueue',
+        {
+          'items': [item, {...item, 'source': 'soulseek'}],
+        },
+        const Duration(seconds: 5),
+        CompanionServer.hereDevice,
+      );
+      expect(mixed.code, 'bad_args');
+    });
   });
 
   group('files to the phone', () {
@@ -1913,3 +2057,21 @@ void main() {
     });
   });
 }
+
+class _MemoryVault implements DownloadCredentialVault {
+  final stored = <String, String>{};
+  @override
+  String? read(String source) => stored[source];
+  @override
+  void write(String source, String value) => stored[source] = value;
+  @override
+  void delete(String source) => stored.remove(source);
+}
+
+/// A job nobody looks at: the gate and the sleep lock never read it.
+class _NoJob implements ActiveDownload {
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+final _noJob = _NoJob();

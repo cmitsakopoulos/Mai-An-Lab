@@ -55,6 +55,15 @@ class FakeMac {
 
   /// Its LAN addresses, as its ping names them over the tunnel.
   List<String>? lan;
+
+  /// Its catalogue uid and remote-link offer, as its ping says them.
+  String? uid;
+  Map<String, Object?>? p2p;
+
+  /// Logins the phone sent it (5.2 F4), by source.
+  /// What phones sent to `POST /api/v1/household-key`, and its answer.
+  final householdKeys = <String?>[];
+  String? householdKey;
   bool reachable(String h, int p) =>
       up && ((h == host && p == port) || also.contains((h, p)));
 }
@@ -88,7 +97,16 @@ class FakeCompanionClient extends CompanionClient {
       'features_version': 5,
       'authorized': authToken == mac.token,
       'lan': ?mac.lan,
+      'uid': ?mac.uid,
+      'p2p': ?mac.p2p,
     };
+  }
+
+  @override
+  Future<String?> householdKey(String? wrapped) async {
+    _reach();
+    mac.householdKeys.add(wrapped);
+    return mac.householdKey;
   }
 
   @override

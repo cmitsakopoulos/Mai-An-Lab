@@ -109,7 +109,7 @@ class ProviderDownloadRunner {
     if (login == null) {
       throw const DownloadFailure(
         'credentialsMissing',
-        'Set up this music service on your paired phone.',
+        'Add this service\'s login in Settings (on any phone or computer).',
       );
     }
     final config = SourceConfig.fromTomlMap({job.source: login});

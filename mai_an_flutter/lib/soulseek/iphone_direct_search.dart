@@ -94,7 +94,7 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
     appBar: AppBar(title: const Text('Soulseek on this iPhone')),
     body: SafeArea(
       child: ListenableBuilder(
-        listenable: widget.session,
+        listenable: widget.session.listenable,
         builder: (context, _) {
           final online =
               route != null && widget.session.connectedRoute == route;

@@ -151,6 +151,20 @@ class DownloadJob {
           ?item.tryAnotherPeer(),
   ];
 
+  /// Ended because Soulseek signed in elsewhere (D24), the other app took
+  /// over (D22) or the computer slept or locked (D21): paused, never
+  /// retried by itself, resumed by the user.
+  bool get waitsForResume =>
+      source == 'soulseek' &&
+      phase == DownloadJobPhase.failed &&
+      const {'kicked', 'tookOver', 'computerAway'}.contains(progress.failureCode);
+
+  /// The files a Resume asks for again: every one not yet filed.
+  List<SearchResult> notDone() => [
+    for (final (index, item) in items.indexed)
+      if (progress.items[index].state != DownloadItemState.done) item,
+  ];
+
   /// Sticky across sync and replay. The runner checks this before each item
   /// and during transfers, then reports cancellation after releasing its
   /// session. Even a queued job awaits the target’s acknowledgement.

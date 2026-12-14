@@ -161,11 +161,13 @@ function renderLayout(s) {
   const left = (s.fetch || {}).left || 0;
   fill('layRight', L.mode === 'own' ? null : badge(L.missing ? L.missing + ' to come' : 'All here', L.missing ? '' : 'ok'));
   const server = s.role === 'server';
-  const roleSeg = el('div', {class: 'seg', role: 'group', 'aria-label': 'This computer is'},
+  // 5.2 D17: Linux is always the server; the switch is shown, not offered.
+  const roleSeg = s.server_only ? badge('The server') : el('div', {class: 'seg', role: 'group', 'aria-label': 'This computer is'},
     ...ROLES.map(([k, label]) => el('button', {class: s.role === k ? 'on' : '', 'aria-pressed': String(s.role === k), onclick: () => setRole(k)}, label)));
+  const roleText = (ROLES.find(r => r[0] === s.role) || ROLES[0])[2] + (s.server_only ? ' On Linux, Mai An is always the server.' : '');
   fill('layBody',
     el('div', {class: 'opt', style: 'border-top:0'},
-      el('div', {}, el('div', {class: 't'}, 'This computer is'), el('div', {class: 'x'}, (ROLES.find(r => r[0] === s.role) || ROLES[0])[2])),
+      el('div', {}, el('div', {class: 't'}, 'This computer is'), el('div', {class: 'x'}, roleText)),
       roleSeg),
     el('div', {class: 'opt'},
       el('div', {}, el('div', {class: 't'}, 'This computer keeps'), el('div', {class: 'x'}, cur[2])),
@@ -190,13 +192,13 @@ function renderLayout(s) {
 // ── Companion or the server (5.0 D2.1) ──
 
 const ROLES = [
-  ['companion', 'A Companion', 'A full player, like a bigger phone: songs play here, and it sends and streams songs.'],
-  ['server', 'The server', 'Keeps music, sends it to the other devices and works for them. Nothing plays here.'],
+  ['companion', 'A Companion', 'A full player, like a bigger phone: songs play and download here, and it sends and streams songs.'],
+  ['server', 'The server', 'Keeps music, sends it to the other devices and streams it. Nothing plays or downloads here.'],
 ];
 
 async function setRole(k) {
   if (k === 'server') {
-    const ok = await confirmPrompt({title: 'Make this computer the server?', message: 'Nothing will play on it: its player turns off, and it no longer shows as a place to play. Your phone and any Companion can still stream songs from it.', confirm: 'Make it the server'});
+    const ok = await confirmPrompt({title: 'Make this computer the server?', message: "As the server, this Mac won't play or download. Downloads will run on your phone or another Companion. A download running here stops, and the Qobuz, Deezer and Soulseek logins kept here are deleted. Your phone and any Companion can still stream songs from it.", confirm: 'Make it the server'});
     if (!ok) return;
   }
   const r = await post('/api/role', {role: k});

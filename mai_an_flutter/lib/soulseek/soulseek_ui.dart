@@ -48,7 +48,10 @@ class SoulseekDockPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: session,
+      listenable: Listenable.merge([
+        session.listenable,
+        session.chat.listenable,
+      ]),
       builder: (context, _) {
         if (!isVisible(session)) return const SizedBox.shrink();
         final s = session;
@@ -359,7 +362,7 @@ class IPhoneSoulseekChoices extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: session,
+    listenable: session.listenable,
     builder: (context, _) => Material(
       type: MaterialType.transparency,
       child: Column(
@@ -437,7 +440,7 @@ class _SoulseekSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: session,
+      listenable: session.listenable,
       builder: (context, _) {
         final s = session;
         final connected = s.isConnected;
@@ -660,10 +663,44 @@ class _SoulseekSheet extends StatelessWidget {
     );
   }
 
-  Future<void> _goOnline(BuildContext context, SoulseekSession s) async {
+  Future<void> _goOnline(
+    BuildContext context,
+    SoulseekSession s, {
+    bool takeOver = false,
+  }) async {
     try {
-      await s.goOnline(explicitStart: true);
+      await s.goOnline(explicitStart: true, resume: true, takeOver: takeOver);
     } on SoulseekBlockedException catch (e) {
+      if (e.block == SoulseekBlock.inUseElsewhere && !takeOver) {
+        // D22: one login per account. Searches already go through the
+        // computer while it is online, so "use it there" is just closing.
+        if (!context.mounted) return;
+        final take = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('Soulseek is online elsewhere'),
+            content: Text(
+              '${e.message} Taking over waits 30 s after it logs out, so '
+              'the server sees one login at a time.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: const Text('Use it there'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: const Text('Take over'),
+              ),
+            ],
+          ),
+        );
+        if (take == true && context.mounted) {
+          notify('Soulseek', 'Taking over: logging in here in about 30 s');
+          return _goOnline(context, s, takeOver: true);
+        }
+        return;
+      }
       if (e.block == SoulseekBlock.notifications) {
         // A notification couldn't be seen: straight to the setting instead.
         unawaited(s.platform.openNotificationSettings());
@@ -752,7 +789,9 @@ class SoulseekDownloadRow extends StatelessWidget {
         : switch (m.action) {
             MessageAction.stop => () => session.cancel(t),
             MessageAction.getAgain => () => unawaited(session.retry(t)),
-            MessageAction.goOnline => () => unawaited(session.goOnline()),
+            MessageAction.goOnline => () => unawaited(
+              session.goOnline(resume: true),
+            ),
             MessageAction.dismiss => () => session.dismiss(t),
             MessageAction.trySomeoneElse =>
               session.trySomeoneElse == null
