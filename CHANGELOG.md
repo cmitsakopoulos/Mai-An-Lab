@@ -67,6 +67,10 @@ yet tried on the Pixel and the Mac together.
 
 ### Fixed
 
+- **The Companion's Library no longer flashes its covers.** It redrew
+  every row, covers included, whenever anything was written to the library,
+  about once a minute even when idle. It now redraws only when the rows
+  change, and rows that stay keep their cover.
 - **To review lists real questions only.** A file that knows a tag the
   library lacks (ISRC, album artist, disc number, composer) fills it in
   without asking, and a file that names only some of a field's values
