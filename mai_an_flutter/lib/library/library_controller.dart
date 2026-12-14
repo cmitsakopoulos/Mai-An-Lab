@@ -375,6 +375,25 @@ class LibraryController extends ChangeNotifier
     return graph;
   }
 
+  /// Inserts completed downloads directly into the catalogue (5.2 C2) and
+  /// refreshes library views without walking the whole library folder.
+  Future<bool> catalogueTracks(List<ScannedTrack> tracks) async {
+    final repo = _repo;
+    if (tracks.isEmpty || repo == null || !repo.writable) return false;
+    await repo.insertTracksBatch(tracks, const {});
+    // The transaction committed. A view refresh error must not make the
+    // caller roll back a file already referenced by the catalogue.
+    try {
+      scanGeneration++;
+      await reload();
+      onIndexed?.call();
+      await refreshDspCoverage();
+    } catch (error) {
+      debugPrint('Refreshing downloaded tracks failed: $error');
+    }
+    return true;
+  }
+
   /// library.py `start_scan` (a scan the user asked for): index the library
   /// folder, then reload every view. `_on_scan_complete`'s snackbar says
   /// how it went.

@@ -156,7 +156,7 @@ class _FakeSourceClient implements SourceClient {
     return _StubDownloadable(
       url: 'https://cdn.example/$source/$itemId.mp3',
       extension: 'mp3',
-      payload: List<int>.filled(417, 0xFF),
+      payload: File('test/goldens/tags/plain_cbr.mp3').readAsBytesSync(),
     );
   }
 
@@ -547,6 +547,7 @@ void main() {
       final lib = LibraryController(
         () => LibraryRepository.open('${dir.path}/library.db', writable: true),
       );
+      await lib.load();
       final history = DownloadHistoryStore(dir.path);
       var tagged = false;
 
@@ -604,6 +605,7 @@ void main() {
       expect(hist.length, 1);
       expect(hist.first['url'], 'https://www.qobuz.com/track/42');
 
+      await lib.repository!.close();
       lib.dispose();
     });
   });

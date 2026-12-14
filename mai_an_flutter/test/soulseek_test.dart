@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_core/download_workflow.dart' show JobCancelled;
+import 'package:mai_an_core/formats.dart' show FormatProfile;
 import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart';
@@ -154,6 +156,73 @@ void main() {
       return e.block;
     }
   }
+
+  test(
+    'failed filing retries offline from the original and keeps the tier',
+    () async {
+      final incoming = file('Track.flac');
+      final raw = File('test/goldens/tags/untagged.flac');
+      var attempts = 0;
+      session.onCompleted = (transfer, progress) async {
+        expect(transfer.localPath, raw.path);
+        expect(transfer.requestedTier, FormatProfile.high);
+        if (++attempts == 1) throw StateError('Codec unavailable');
+        return 'Library/Track.m4a';
+      };
+      await session.download(
+        'peer',
+        incoming,
+        requestedTier: FormatProfile.high,
+      );
+      final stream = engine.downloads[incoming.filename]!;
+      stream.add(TransferUpdate(TransferState.completed, localPath: raw.path));
+      await stream.close();
+      await pump();
+      final transfer = session.transfers.single;
+      expect(transfer.state, TransferState.failed);
+      expect(transfer.message, contains('Codec unavailable'));
+      await session.goOffline(OfflineReason.user);
+      expect(await session.retry(transfer), isTrue);
+      await pump();
+      expect(transfer.localPath, 'Library/Track.m4a');
+      expect(transfer.state, TransferState.completed);
+      expect(attempts, 2);
+      expect(engine.connects, 1);
+      expect(session.phase, SoulseekPhase.offline);
+    },
+  );
+
+  test(
+    'Stop during filing cancels before a download can show as saved',
+    () async {
+      final incoming = file('Track.flac');
+      final started = Completer<void>();
+      final release = Completer<void>();
+      session.onCompleted = (transfer, progress) async {
+        progress('Converting', 12, 'Converting to AAC');
+        started.complete();
+        await release.future;
+        if (transfer.state == TransferState.cancelled) {
+          throw const JobCancelled();
+        }
+        return 'Library/Track.m4a';
+      };
+      await session.download('peer', incoming);
+      final stream = engine.downloads[incoming.filename]!;
+      stream.add(
+        const TransferUpdate(TransferState.completed, localPath: 'Track.flac'),
+      );
+      await started.future;
+      await stream.close();
+      final transfer = session.transfers.single;
+      expect(transfer.state.isFinished, isFalse);
+      session.cancel(transfer);
+      release.complete();
+      await pump();
+      expect(transfer.state, TransferState.cancelled);
+      expect(transfer.localPath, 'Track.flac');
+    },
+  );
 
   group('gates (fail closed)', () {
     test('no VPN: refused, nothing connects', () async {

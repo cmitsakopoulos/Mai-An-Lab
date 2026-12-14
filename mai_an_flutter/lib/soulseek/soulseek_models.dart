@@ -4,6 +4,8 @@
 /// map them one to one.
 library;
 
+import 'package:mai_an_core/formats.dart' show FormatProfile;
+
 /// One shared file in a peer's search response.
 class SoulseekFile {
   const SoulseekFile({
@@ -163,6 +165,7 @@ class SoulseekTransfer {
 
   final String username;
   final SoulseekFile file;
+  FormatProfile? requestedTier;
   TransferState state;
   int bytes = 0;
   int? queuePosition;

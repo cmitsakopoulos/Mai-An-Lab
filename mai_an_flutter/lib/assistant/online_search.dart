@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:mai_an_core/formats.dart' show FormatProfile;
 
 import '../core/py_values.dart';
+import '../downloads/completion_pipeline.dart';
 import '../sources/source_config.dart';
 import '../sources/streamrip_api.dart';
 import '../sources/streamrip_search.dart';
-import '../sources/tagger.dart';
 import 'runner.dart';
 import 'tool_executor.dart';
 
@@ -22,6 +25,7 @@ ToolHandler buildOnlineSearchHandler({
   bool Function(String path)? isAppPrivate,
   Future<void> Function(String path)? onFileSaved,
   OnlineDownloadTrigger? onDownloadItem,
+  DownloadCompletionPipeline? completion,
   Duration searchTimeout = const Duration(seconds: 25),
 }) {
   return (
@@ -86,6 +90,7 @@ ToolHandler buildOnlineSearchHandler({
           isAppPrivate: isAppPrivate,
           onFileSaved: onFileSaved,
           onDownloadItem: onDownloadItem,
+          completion: completion,
         ),
       );
     }
@@ -101,6 +106,7 @@ Future<AssistantResponse> _executeDownloadItem(
   bool Function(String path)? isAppPrivate,
   Future<void> Function(String path)? onFileSaved,
   OnlineDownloadTrigger? onDownloadItem,
+  DownloadCompletionPipeline? completion,
 }) async {
   final url = '${item['url'] ?? ''}'.trim();
   if (url.isEmpty) {
@@ -119,13 +125,29 @@ Future<AssistantResponse> _executeDownloadItem(
         throw StateError('No download directory configured.');
       }
       final cfg = await readConfig();
+      final pipeline =
+          completion ??
+          DownloadCompletionPipeline(
+            isPhone: Platform.isAndroid,
+            isAppPrivate: isAppPrivate,
+          );
       await downloadFromSource(
         url: url,
         downloadDir: dir,
         config: cfg,
         isAppPrivate: isAppPrivate,
-        tagWriter: tagFile,
-        onFileSaved: onFileSaved,
+        completeTrack: (path, metadata, cover) async {
+          final saved = await pipeline.completeTrack(
+            path,
+            metadata,
+            cover,
+            source: 'qobuz',
+            targetDir: dir,
+            requestedTier: FormatProfile.tryParseTier(cfg.defaultQuality),
+          );
+          await onFileSaved?.call(saved);
+          return saved;
+        },
       );
     }
     return AssistantResponse(

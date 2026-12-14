@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/download_workflow.dart';
+import 'package:mai_an_core/formats.dart' show FormatProfile;
 
 import '../search/search_messages.dart';
 import '../sources/source_config.dart';
@@ -176,15 +179,18 @@ class SoulseekSession extends ChangeNotifier {
   /// Newest first.
   List<SoulseekTransfer> get transfers =>
       _transfers.values.toList().reversed.toList();
-  int get activeCount =>
-      _transfers.values.where((t) => t.state.isActive).length;
+  int get activeCount => _transfers.values
+      .where((t) => t.state.isActive && !_filing.contains(t))
+      .length;
   int get waitingCount =>
       _transfers.values.where((t) => t.state.isWaiting).length;
   int get pausedCount =>
       _transfers.values.where((t) => t.state == TransferState.paused).length;
 
-  /// A finished download (the host files it into the library).
-  void Function(SoulseekTransfer)? onCompleted;
+  /// Files the engine's finished download and returns the published path.
+  Future<String> Function(SoulseekTransfer, DownloadProgress)? onCompleted;
+  final _filing = <SoulseekTransfer>{};
+  final _unfiled = Expando<String>();
 
   bool _disposed = false;
 
@@ -489,7 +495,7 @@ class SoulseekSession extends ChangeNotifier {
     _searchOuts.clear();
     var paused = 0;
     for (final t in _transfers.values) {
-      if (!t.state.isFinished) {
+      if (!t.state.isFinished && !_filing.contains(t)) {
         t.state = TransferState.paused;
         t.queuePosition = null;
         paused++;
@@ -710,17 +716,32 @@ class SoulseekSession extends ChangeNotifier {
 
   /// Queue [file] from [username]. Goes online if needed (a download tap is
   /// consent). Returns false when it was already queued.
-  Future<bool> download(String username, SoulseekFile file) async {
+  Future<bool> download(
+    String username,
+    SoulseekFile file, {
+    FormatProfile? requestedTier,
+  }) async {
     final id = '$username|${file.filename}';
     final existing = _transfers[id];
+    if (existing != null && _filing.contains(existing)) return false;
     if (existing != null &&
         existing.state != TransferState.failed &&
         existing.state != TransferState.cancelled &&
         existing.state != TransferState.paused) {
       return false;
     }
+    if (existing != null) {
+      existing.requestedTier = requestedTier ?? existing.requestedTier;
+      final raw = _unfiled[existing];
+      if (raw != null && File(raw).existsSync()) {
+        unawaited(_finishDownload(existing));
+        return true;
+      }
+      _unfiled[existing] = null;
+    }
     await goOnline();
     final t = existing ?? SoulseekTransfer(username: username, file: file);
+    t.requestedTier = requestedTier ?? t.requestedTier;
     _transfers.remove(id);
     _transfers[id] = t;
     _start(t);
@@ -761,6 +782,7 @@ class SoulseekSession extends ChangeNotifier {
     if (engine == null || !isConnected) return;
     t
       ..state = TransferState.requested
+      ..localPath = null
       ..message = null
       ..queuePosition = null;
     _transferSubs[t.id]?.cancel();
@@ -787,7 +809,10 @@ class SoulseekSession extends ChangeNotifier {
               ..queuePosition = u.queuePosition
               ..message = u.message
               ..localPath = u.localPath ?? t.localPath;
-            if (u.state == TransferState.completed) onCompleted?.call(t);
+            if (u.state == TransferState.completed && onCompleted != null) {
+              unawaited(_finishDownload(t));
+              return;
+            }
             if (failedNow) _failedLoudly(t);
             if (news) {
               _afterTransferChange();
@@ -810,6 +835,38 @@ class SoulseekSession extends ChangeNotifier {
           },
         );
     _afterTransferChange();
+  }
+
+  Future<void> _finishDownload(SoulseekTransfer transfer) async {
+    final file = onCompleted;
+    if (file == null || !_filing.add(transfer)) return;
+    _unfiled[transfer] = transfer.localPath;
+    transfer
+      ..state = TransferState.transferring
+      ..lastBytesAt = _now()
+      ..message = 'Checking downloaded file…';
+    _afterTransferChange();
+    try {
+      transfer.localPath = await file(transfer, (_, _, detail) {
+        if (transfer.state == TransferState.cancelled) return;
+        transfer
+          ..lastBytesAt = _now()
+          ..message = detail;
+        _progressSoon();
+      });
+      _unfiled[transfer] = null;
+      transfer.state = TransferState.completed;
+    } on JobCancelled {
+      transfer.state = TransferState.cancelled;
+    } catch (error) {
+      transfer
+        ..state = TransferState.failed
+        ..message = '$error';
+      _failedLoudly(transfer);
+    } finally {
+      _filing.remove(transfer);
+      if (!_disposed) _afterTransferChange();
+    }
   }
 
   // ── Failing loudly (D9) ─────────────────────────────────────────────

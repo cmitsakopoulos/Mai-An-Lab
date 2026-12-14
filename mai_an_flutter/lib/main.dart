@@ -21,9 +21,11 @@ import 'core/haptics.dart';
 import 'core/notification_health.dart';
 import 'core/notification_router.dart';
 import 'core/notify.dart';
+import 'core/progress_notify.dart' show ProgressNotifier;
 import 'data/library_repository.dart';
 import 'data/play_ledger.dart';
 import 'downloads/app_download_host.dart';
+import 'downloads/completion_pipeline.dart';
 import 'downloads/download_history.dart';
 import 'downloads/download_queue.dart';
 import 'library/browse_controller.dart';
@@ -41,7 +43,8 @@ import 'player/autoplay.dart';
 import 'player/punch.dart';
 import 'player/playback_backend.dart' show Processing;
 import 'stream/song_audio_source.dart';
-import 'package:mai_an_core/catalogue.dart' show StreamCache;
+import 'package:mai_an_core/catalogue.dart'
+    show FormatProfile, StreamCache, parseDeviceKeepFormat;
 import 'library/grey_actions.dart' show playCopy, songOfRow;
 import 'player/lyrics_source.dart';
 import 'stream/streamer.dart';
@@ -49,7 +52,9 @@ import 'player/computer_remote.dart';
 import 'player/player_controller.dart';
 import 'player/queue_store.dart';
 import 'scan/library_folder.dart';
+import 'soulseek/soulseek_models.dart' show TransferState;
 import 'soulseek/soulseek_legal.dart';
+import 'sync/keep_here.dart' show KeepHere;
 import 'sync/p2p_legal.dart';
 import 'soulseek/soulseek_native_engine.dart';
 import 'soulseek/soulseek_platform.dart';
@@ -206,6 +211,18 @@ Future<void> main() async {
   final searcher = StreamripSearcher(
     readConfig: () async => settings.config.sources,
   );
+  // main.py `initialize`: Companion auto-discovery (get_sync_manager, then
+  // start when the user left it on). Desktop runs act as the phone until
+  // the Mac side is ported (phase 8).
+  final syncPrefs = Prefs(dataDir);
+  await syncPrefs.load();
+  FormatProfile currentDeviceFormat() =>
+      parseDeviceKeepFormat(syncPrefs[KeepHere.formatPref]);
+  final downloadCompletion = DownloadCompletionPipeline(
+    isPhone: Platform.isAndroid,
+    catalogueInsert: library.catalogueTracks,
+    mediaScan: Platform.isAndroid ? AppDownloadHost.mediaScan : null,
+  );
   final downloadHost = AppDownloadHost(
     dataDir: dataDir,
     library: library,
@@ -213,13 +230,10 @@ Future<void> main() async {
     onSnack: _snackAs('Downloads'),
     config: settings,
     history: downloadHistory,
+    completion: downloadCompletion,
+    deviceFormat: currentDeviceFormat,
   );
   final downloads = DownloadQueue(downloadHost);
-  // main.py `initialize`: Companion auto-discovery (get_sync_manager, then
-  // start when the user left it on). Desktop runs act as the phone until
-  // the Mac side is ported (phase 8).
-  final syncPrefs = Prefs(dataDir);
-  await syncPrefs.load();
   // Notifications off: a card on Home says so (PLAN_NOTIFICATIONS.md, N6).
   AppNotifications.instance.attach(syncPrefs);
   Notices.onPost = AppNotifications.instance.missed;
@@ -275,15 +289,46 @@ Future<void> main() async {
       );
     },
   );
-  // The engine saves finished downloads to Music/Soulseek (inside the
-  // default library folder); one quiet scan picks up a burst of them.
-  Timer? soulseekScan;
-  soulseek.onCompleted = (_) {
-    soulseekScan?.cancel();
-    soulseekScan = Timer(
-      const Duration(seconds: 3),
-      () => unawaited(library.scan(quiet: true)),
+  // The engine owns the peer transfer. Filing can outlive the connection,
+  // including a low-battery pause while Android converts the file.
+  soulseek.onCompleted = (transfer, progress) async {
+    void cancel() => soulseek.cancel(transfer);
+    final notifier = ProgressNotifier(
+      'soulseek-file-${identityHashCode(transfer)}',
+      transfer.file.basename,
+      onCancel: cancel,
+      onTimeout: cancel,
     );
+    String? conversionNote;
+    try {
+      final result = await downloadCompletion.complete(
+        DownloadCompletionRequest(
+          sourcePath: transfer.localPath ?? '',
+          source: 'soulseek',
+          targetDir: await resolveLibraryFolder(dataDir),
+          requestedTier:
+              transfer.requestedTier ??
+              FormatProfile.tryParseTier(
+                settings.config.sources.defaultQuality,
+              ),
+          deviceFormat: currentDeviceFormat(),
+          fallbackHintPath: transfer.file.filename,
+          onProgress: (stage, percent, detail) {
+            progress(stage, percent, detail);
+            if (percent == null) {
+              notifier.stage(detail);
+            } else {
+              notifier.update(percent, 100, detail);
+            }
+          },
+          isCancelled: () => transfer.state == TransferState.cancelled,
+        ),
+      );
+      conversionNote = result.conversionNote;
+      return result.finalPath;
+    } finally {
+      notifier.finish(conversionNote ?? '');
+    }
   };
   settings.addListener(() {
     // Turned off: end the session.
