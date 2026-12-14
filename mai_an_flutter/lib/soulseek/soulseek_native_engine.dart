@@ -227,6 +227,16 @@ class NativeSoulseekEngine implements SoulseekEngine {
       // The private iPhone queue uses in-process FFI. A confirmed folder can
       // be larger than the Android binder payload limit.
       reply = await wire.call('soulseekEngineStageDownloads', args);
+    } else if (method == 'queueAdd') {
+      reply = await wire.call('soulseekEngineQueueAdd', args);
+    } else if (method == 'verifyRoute') {
+      reply = await wire.call('soulseekEngineVerifyRoute', args);
+    } else if (method == 'inspectQueue') {
+      reply = await wire.call('soulseekEngineInspectQueue', args);
+    } else if (method == 'queueExecution') {
+      reply = {
+        'granted': await wire.call('soulseekEngineQueueExecution', args),
+      };
     } else {
       final json = jsonEncode(args);
       if (utf8.encode(json).length > maxCallArgsBytes) {

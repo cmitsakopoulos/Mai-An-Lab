@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../sources/source_config.dart';
+import 'iphone_direct_wire.dart';
 import 'iphone_soulseek_account.dart';
 import 'iphone_file_destination.dart';
 import 'soulseek_chat.dart';
@@ -54,6 +55,110 @@ enum OfflineReason {
   error,
 }
 
+/// What a direct iPhone session does with a running album when you leave.
+enum DirectLeavePolicy {
+  /// Pause the album, save every partial and disconnect (the default).
+  disconnect,
+
+  /// Keep downloading one track at a time while iOS grants execution, only
+  /// over a verified VPN route. Any unverified route pauses at once.
+  continueOverVpn,
+}
+
+/// Why the album queue is paused.
+enum DirectQueuePause {
+  user,
+  leftApp,
+  executionEnded,
+  relaunch,
+  connection,
+  vpnLost,
+  vpnChanged,
+  vpnUnverified,
+  sessionEnded,
+}
+
+/// The engine's proof that every socket and DNS query is bound to one
+/// tunnel. Public iOS APIs cannot name the VPN app or server behind it.
+class DirectRouteEvidence {
+  const DirectRouteEvidence({
+    required this.interface,
+    required this.index,
+    required this.local,
+    required this.dns,
+    required this.server,
+    required this.verifiedAt,
+  });
+  final String interface;
+  final int index;
+  final String local;
+  final String dns;
+  final List<String> server;
+  final DateTime verifiedAt;
+
+  static DirectRouteEvidence? fromJson(Object? json) {
+    if (json is! Map) return null;
+    try {
+      return DirectRouteEvidence(
+        interface: json['interface'] as String,
+        index: (json['index'] as num).toInt(),
+        local: json['local'] as String,
+        dns: json['dns'] as String,
+        server: [for (final a in json['server'] as List) '$a'],
+        verifiedAt: DateTime.parse(json['verifiedAt'] as String),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// The result of an explicit route check, for the settings screen.
+class DirectRouteReport {
+  const DirectRouteReport({required this.verified, this.evidence, this.reason});
+  final bool verified;
+  final DirectRouteEvidence? evidence;
+  final String? reason;
+}
+
+/// The one confirmed album queue: ordered, one active peer file at most.
+class DirectAlbumQueue {
+  const DirectAlbumQueue({
+    required this.state,
+    required this.items,
+    this.policy,
+    this.pause,
+    this.message,
+    this.bytesDone = 0,
+    this.bytesTotal = 0,
+    this.route,
+    this.routeVerified = false,
+    this.routeLost,
+  });
+
+  /// running, paused, finished or none.
+  final String state;
+  final List<SoulseekTransfer> items;
+  final DirectLeavePolicy? policy;
+  final DirectQueuePause? pause;
+  final String? message;
+  final int bytesDone;
+  final int bytesTotal;
+  final DirectRouteEvidence? route;
+  final bool routeVerified;
+  final String? routeLost;
+
+  bool get running => state == 'running';
+  bool get paused => state == 'paused';
+
+  /// Tracks Resume album would still request.
+  int get remaining => items
+      .where((t) => t.queueState == 'pending' || t.queueState == 'active')
+      .length;
+  SoulseekTransfer? get active =>
+      items.where((t) => t.queueState == 'active').firstOrNull;
+}
+
 class SoulseekBlockedException implements Exception {
   SoulseekBlockedException(this.block, this.message);
   final SoulseekBlock block;
@@ -85,6 +190,8 @@ class SoulseekSession extends ChangeNotifier {
     this.saveIPhoneMode,
     bool initialAskBeforeDownloading = true,
     this.saveAskBeforeDownloading,
+    DirectLeavePolicy initialDirectLeavePolicy = DirectLeavePolicy.disconnect,
+    this.saveDirectLeavePolicy,
     this.iphoneDirectEngine,
     this.iphoneAccount,
     this.openDirectSearch,
@@ -96,6 +203,7 @@ class SoulseekSession extends ChangeNotifier {
     this.stayOnlineReminder = const Duration(minutes: 15),
   }) : _storePath = store?.path,
        _askBeforeDownloading = initialAskBeforeDownloading,
+       _leavePolicy = initialDirectLeavePolicy,
        _now = now ?? DateTime.now {
     if (initialIPhoneMode != null && supportsMode(initialIPhoneMode)) {
       _iphoneMode = initialIPhoneMode;
@@ -106,7 +214,35 @@ class SoulseekSession extends ChangeNotifier {
     _actionsSub = platform.actions.listen(_onAction);
     // A card left behind by a previous process is stale.
     unawaited(platform.clearStatus());
+    // Cold launch: show a saved album before any session starts.
+    if (_iphoneMode == IPhoneSoulseekMode.direct) {
+      unawaited(loadSavedDirectQueue());
+    }
   }
+
+  final ValueChanged<DirectLeavePolicy>? saveDirectLeavePolicy;
+  DirectLeavePolicy _leavePolicy;
+  DirectLeavePolicy get directLeavePolicy => _leavePolicy;
+
+  /// Takes effect at the next Start session: sockets are bound when created.
+  void setDirectLeavePolicy(DirectLeavePolicy policy) {
+    if (policy == _leavePolicy) return;
+    saveDirectLeavePolicy?.call(policy);
+    _leavePolicy = policy;
+    notifyListeners();
+  }
+
+  /// The policy the open direct session was started with, if any.
+  DirectLeavePolicy? _sessionPolicy;
+  DirectLeavePolicy? get directSessionPolicy => _sessionPolicy;
+
+  DirectAlbumQueue? _directQueue;
+  DirectAlbumQueue? get directQueue => _directQueue;
+
+  /// False when iOS granted no continued processing for the running album:
+  /// it then continues only while Mai-An is open and pauses safely after.
+  bool? _executionGranted;
+  bool? get directExecutionGranted => _executionGranted;
 
   final SoulseekPlatform platform;
 
@@ -362,6 +498,7 @@ class SoulseekSession extends ChangeNotifier {
 
   final _transfers = <String, SoulseekTransfer>{};
   final _staging = <(SoulseekEngine, String)>{};
+  final _confirmedFiles = <String, SoulseekFile>{};
   final _transferSubs = <String, StreamSubscription<TransferUpdate>>{};
 
   /// Other users' downloads from us, this session only (they ask again
@@ -652,14 +789,30 @@ class SoulseekSession extends ChangeNotifier {
     );
 
     if (isIPhone) await _checkStillBound(engine);
+    final direct = _iphoneMode == IPhoneSoulseekMode.direct;
+    final sessionPolicy = direct ? _leavePolicy : null;
     try {
       await engine.connect(
         username: username,
         password: password,
         listenPort: cfg.listenPort,
-        networkId: _boundNetworkId,
+        // Public Direct is always bound to the verified tunnel and refuses
+        // to log in when the route is unverified; this carries the leave
+        // choice, which only changes the lifecycle.
+        networkId: sessionPolicy == DirectLeavePolicy.continueOverVpn
+            ? directVerifiedVpnNetwork
+            : _boundNetworkId,
         setup: setupNow,
       );
+    } on DirectRouteException catch (e) {
+      if (_phase == SoulseekPhase.connecting) {
+        await _teardown();
+      } else {
+        await _quietDisconnect(engine);
+      }
+      _note = e.message;
+      notifyListeners();
+      throw SoulseekBlockedException(SoulseekBlock.noVpn, e.message);
     } catch (e) {
       if (_phase == SoulseekPhase.connecting) {
         await _teardown();
@@ -690,6 +843,10 @@ class SoulseekSession extends ChangeNotifier {
       final saved = await engine.call('savedDownloads');
       await _checkStillBound(engine);
       if (saved['rows'] case final List<Object?> rows) _restoreDirect(rows);
+      _sessionPolicy = sessionPolicy;
+      final queue = await engine.call('queueStatus');
+      await _checkStillBound(engine);
+      _applyQueue(queue);
     }
     _onlineSince = _now();
     _setPhase(SoulseekPhase.online);
@@ -843,6 +1000,24 @@ class SoulseekSession extends ChangeNotifier {
     _netSub = null;
     await platform.watchNetwork(false);
     if (engine != null) await _quietDisconnect(engine);
+    if (_iphoneMode == IPhoneSoulseekMode.direct) {
+      _sessionPolicy = null;
+      _executionGranted = null;
+      // The engine paused a running album when its session stopped.
+      if (_directQueue case final q? when q.running) {
+        _directQueue = DirectAlbumQueue(
+          state: 'paused',
+          items: q.items,
+          policy: q.policy,
+          pause: DirectQueuePause.sessionEnded,
+          message: 'The Soulseek session ended. Progress is saved.',
+          bytesDone: q.bytesDone,
+          bytesTotal: q.bytesTotal,
+        );
+      }
+      // The engine saved the paused album; show it as saved on disk.
+      unawaited(loadSavedDirectQueue());
+    }
     return paused;
   }
 
@@ -868,7 +1043,7 @@ class SoulseekSession extends ChangeNotifier {
     };
     if (paused == 0) return lead;
     if (_iphoneMode == IPhoneSoulseekMode.direct) {
-      return '$lead Open a session and tap Resume for paused downloads.';
+      return '$lead Tap Resume album to continue the saved tracks.';
     }
     return '$lead $paused download${paused == 1 ? ' is' : 's are'} paused '
         'and will be asked for again next time you go online.';
@@ -914,7 +1089,9 @@ class SoulseekSession extends ChangeNotifier {
     if (_phase == SoulseekPhase.offline) return;
     if (isIPhone) {
       if (_iphoneMode == IPhoneSoulseekMode.direct &&
-          activeCount + waitingCount > 0) {
+          _sessionPolicy == DirectLeavePolicy.continueOverVpn &&
+          _directQueue?.running == true) {
+        // The engine re-verifies the route and pauses at once if it cannot.
         notifyListeners();
         return;
       }
@@ -929,6 +1106,9 @@ class SoulseekSession extends ChangeNotifier {
     _appVisible = true;
     if (isIPhone) {
       if (communityAvailable) chat.sessionOnline();
+      if (_iphoneMode == IPhoneSoulseekMode.direct && !isConnected) {
+        unawaited(loadSavedDirectQueue());
+      }
       notifyListeners();
       return;
     }
@@ -1112,6 +1292,10 @@ class SoulseekSession extends ChangeNotifier {
       );
     }
     if (alreadyQueued()) return false;
+    if (_iphoneMode == IPhoneSoulseekMode.direct) {
+      // One active peer file: a single tap joins the album queue too.
+      return await queueDirectSelection([(peer: username, file: file)]) > 0;
+    }
     final existing = _transfers[id];
     final t = existing != null && identical(existing.file, file)
         ? existing
@@ -1122,9 +1306,10 @@ class SoulseekSession extends ChangeNotifier {
     return true;
   }
 
-  /// Persist every file the user confirmed before starting any of the sockets.
-  /// Already visible jobs, including a peer refusal or cancellation, keep their
-  /// state. Paused jobs have a separate explicit Resume action.
+  /// Appends exactly the files the user confirmed, as one frozen batch, to
+  /// the one album queue. The engine commits the batch to disk before any
+  /// socket opens and downloads one file at a time. Rows that arrive after
+  /// the confirmation are never added. Returns how many files were added.
   Future<int> queueDirectSelection(
     Iterable<({String peer, SoulseekFile file})> files,
   ) async {
@@ -1138,39 +1323,246 @@ class SoulseekSession extends ChangeNotifier {
     final selected = <String, SoulseekTransfer>{};
     for (final item in files) {
       final t = SoulseekTransfer(username: item.peer, file: item.file);
-      if (!_transfers.containsKey(t.id) && _staging.add((engine, t.id)))
-        selected[t.id] = t;
+      if (_staging.add((engine, t.id))) selected[t.id] = t;
     }
     if (selected.isEmpty) return 0;
+    // Keep the confirmed rows' own metadata (bit rate, length) for display.
+    for (final t in selected.values) {
+      _confirmedFiles[t.id] = t.file;
+    }
+    final Map<String, Object?> reply;
     try {
-      await engine.call('stageDirectDownloads', {
+      reply = await engine.call('queueAdd', {
         'files': selected.values.map(_directFile).toList(),
       });
+    } on DirectRouteException catch (e) {
+      _note = e.message;
+      notifyListeners();
+      throw SoulseekBlockedException(SoulseekBlock.noVpn, e.message);
     } finally {
       for (final id in selected.keys) {
         _staging.remove((engine, id));
+        _confirmedFiles.remove(id);
       }
     }
-    // A change of account or route leaves the durable selection with its owner.
-    if (!identical(engine, _engine)) return selected.length;
-    for (final t in selected.values) {
-      if (_transfers.containsKey(t.id)) continue;
-      _transfers[t.id] = t;
-      if (connectedRoute == route) {
-        _start(t);
-      } else {
-        t.state = TransferState.paused;
-        t.message = 'Queued on this iPhone. Resume when you return.';
-      }
-    }
-    _afterTransferChange();
-    return selected.length;
+    // A change of account or route leaves the durable queue with its owner.
+    final added = (reply['added'] as num?)?.toInt() ?? 0;
+    if (!identical(engine, _engine)) return added;
+    _applyQueue(reply);
+    await _requestExecution(engine);
+    return added;
   }
 
-  void resumeDirectQueue() {
-    if (_iphoneMode == IPhoneSoulseekMode.direct && connectedRoute != null) {
-      _resumePaused();
+  /// The single recovery action after leaving, suspension, relaunch or VPN
+  /// loss: starts the session when needed (verifying the VPN when the
+  /// choice is Continue over VPN), then resumes every pending track in
+  /// order. Completed, refused and cancelled tracks are never requested
+  /// again. Throws [SoulseekBlockedException] when it cannot.
+  Future<void> resumeDirectQueue() async {
+    if (_iphoneMode != IPhoneSoulseekMode.direct) return;
+    // A leave choice changed during an open session applies at the next
+    // Start session (sockets are bound when created); see directSessionPolicy.
+    if (connectedRoute == null) await goOnline(explicitStart: true);
+    final engine = _engine;
+    if (engine == null || connectedRoute == null) return;
+    try {
+      _applyQueue(await engine.call('queueResume'));
+    } on DirectRouteException catch (e) {
+      _note = e.message;
+      notifyListeners();
+      throw SoulseekBlockedException(SoulseekBlock.noVpn, e.message);
     }
+    await _requestExecution(engine);
+  }
+
+  /// Pause the album now; partials are kept for Resume album.
+  Future<void> pauseDirectQueue() async {
+    final engine = _engine;
+    if (_iphoneMode != IPhoneSoulseekMode.direct || engine == null) return;
+    _applyQueue(await engine.call('queuePause'));
+  }
+
+  /// Cancel every track that has not finished. Completed files stay.
+  Future<void> cancelDirectQueue() async {
+    final engine = _engine;
+    if (_iphoneMode != IPhoneSoulseekMode.direct || engine == null) return;
+    _applyQueue(await engine.call('queueCancelAll'));
+  }
+
+  /// An explicit check for the settings screen. While a session is open it
+  /// reports that session's binding; otherwise it verifies the live route
+  /// (one DNS query through the tunnel) without logging in.
+  Future<DirectRouteReport> checkDirectVpnRoute() async {
+    final engine = _engine ?? iphoneDirectEngine?.call();
+    if (engine == null) {
+      return const DirectRouteReport(
+        verified: false,
+        reason: 'Soulseek on this iPhone is unavailable.',
+      );
+    }
+    try {
+      final r = await engine.call(
+        identical(engine, _engine) && isConnected
+            ? 'routeStatus'
+            : 'verifyRoute',
+      );
+      final evidence = DirectRouteEvidence.fromJson(r['evidence']);
+      return DirectRouteReport(
+        verified: r['verified'] == true && evidence != null,
+        evidence: evidence,
+        reason: (r['lost'] ?? r['reason']) as String?,
+      );
+    } on SoulseekEngineException catch (e) {
+      return DirectRouteReport(verified: false, reason: e.message);
+    }
+  }
+
+  /// Reads the saved queue for the saved account without logging in.
+  Future<void> loadSavedDirectQueue() async {
+    final store = iphoneAccount;
+    final make = iphoneDirectEngine;
+    if (store == null || make == null || _disposed) return;
+    if (_iphoneMode != IPhoneSoulseekMode.direct || isConnected) return;
+    try {
+      final saved = await store.read();
+      if (saved == null || isConnected || _disposed) return;
+      final snapshot = await make().call('inspectQueue', {
+        'username': saved.username,
+      });
+      if (!isConnected && !_disposed) _applyQueue(snapshot, offline: true);
+    } catch (e) {
+      debugPrint('Soulseek saved queue: $e');
+    }
+  }
+
+  Future<void> _requestExecution(SoulseekEngine engine) async {
+    final queue = _directQueue;
+    if (_sessionPolicy != DirectLeavePolicy.continueOverVpn ||
+        queue == null ||
+        !queue.running ||
+        !_appVisible) {
+      return;
+    }
+    try {
+      final r = await engine.call('queueExecution', {'size': queue.bytesTotal});
+      _executionGranted = r['granted'] == true;
+    } catch (e) {
+      _executionGranted = false;
+    }
+    notifyListeners();
+  }
+
+  void _applyQueue(Map<String, Object?> json, {bool offline = false}) {
+    final rows = json['items'];
+    if (json['state'] == 'none' || rows is! List) {
+      _directQueue = null;
+      notifyListeners();
+      return;
+    }
+    final running = json['state'] == 'running' && !offline;
+    final items = <SoulseekTransfer>[];
+    for (final row in rows.whereType<Map<String, Object?>>()) {
+      final username = row['username'];
+      final filename = row['filename'];
+      final size = row['size'];
+      if (username is! String || filename is! String || size is! num) continue;
+      final id = '$username|$filename';
+      var t = _transfers[id];
+      final confirmed = _confirmedFiles[id];
+      if (t == null ||
+          confirmed != null &&
+              !identical(t.file, confirmed) &&
+              (t.state == TransferState.cancelled ||
+                  t.state == TransferState.failed)) {
+        _transfers.remove(id);
+        t = _transfers[id] = SoulseekTransfer(
+          username: username,
+          file:
+              confirmed ??
+              SoulseekFile(
+                filename: filename,
+                size: size.toInt(),
+                latin1Filename: row['latin1Filename'] == true,
+              ),
+        );
+      }
+      final was = t.state;
+      final queueState = row['queueState'] as String?;
+      final message = (row['queueMessage'] ?? row['failure']) as String?;
+      t
+        ..queueKey = row['key'] as String?
+        ..queueState = queueState
+        ..bytes = (row['bytes'] as num?)?.toInt() ?? t.bytes
+        ..queuePosition = null;
+      switch (queueState) {
+        case 'completed':
+          t
+            ..state = TransferState.completed
+            ..message = null
+            ..localPath = (row['localPath'] as String?) ?? t.localPath;
+          if (was != TransferState.completed &&
+              !offline &&
+              row['imported'] != true &&
+              t.localPath != null) {
+            _importCompleted(t);
+          }
+        case 'refused' || 'failed':
+          t
+            ..state = TransferState.failed
+            ..message = message;
+        case 'cancelled':
+          t
+            ..state = TransferState.cancelled
+            ..message = message ?? 'Cancelled';
+        case 'active' when running:
+          t
+            ..state = switch (row['transfer']) {
+              'transferring' => TransferState.transferring,
+              'queuedRemotely' => TransferState.queuedRemotely,
+              _ => TransferState.requested,
+            }
+            ..message = message;
+        case _ when running:
+          t
+            ..state = TransferState.requested
+            ..message = 'Waiting in the album queue';
+        case _:
+          t
+            ..state = TransferState.paused
+            ..message = 'Paused at ${t.bytes} of ${t.file.size} bytes.';
+      }
+      items.add(t);
+    }
+    final route = json['route'];
+    _directQueue = DirectAlbumQueue(
+      state: offline && json['state'] == 'running'
+          ? 'paused'
+          : json['state'] as String,
+      items: items,
+      policy: DirectLeavePolicy.values
+          .where((p) => p.name == json['policy'])
+          .firstOrNull,
+      pause: DirectQueuePause.values
+          .where(
+            (p) =>
+                p.name ==
+                (json['pause'] is Map<String, Object?>
+                    ? (json['pause'] as Map<String, Object?>)['reason']
+                    : null),
+          )
+          .firstOrNull,
+      message: json['pause'] is Map
+          ? (json['pause'] as Map)['message'] as String?
+          : null,
+      bytesDone: (json['bytesDone'] as num?)?.toInt() ?? 0,
+      bytesTotal: (json['bytesTotal'] as num?)?.toInt() ?? 0,
+      route: route is Map
+          ? DirectRouteEvidence.fromJson(route['evidence'])
+          : null,
+      routeVerified: route is Map && route['verified'] == true,
+      routeLost: route is Map ? route['lost'] as String? : null,
+    );
+    _afterTransferChange();
   }
 
   void _restoreDirect(List<Object?> rows) {
@@ -1250,6 +1642,24 @@ class SoulseekSession extends ChangeNotifier {
 
   void cancel(SoulseekTransfer t) {
     if (!identical(_transfers[t.id], t)) return;
+    if (t.queueKey case final key?
+        when _iphoneMode == IPhoneSoulseekMode.direct) {
+      final engine = _engine;
+      if (engine == null) {
+        _note = 'Start a session to cancel tracks of the saved album.';
+        notifyListeners();
+        return;
+      }
+      unawaited(
+        engine.call('queueCancel', {'key': key}).then(_applyQueue).catchError((
+          Object error,
+        ) {
+          _note = 'Could not cancel this track: $error';
+          notifyListeners();
+        }),
+      );
+      return;
+    }
     _transferSubs.remove(t.id)?.cancel();
     _discardDirect(t);
     if (!t.state.isFinished) t.state = TransferState.cancelled;
@@ -1257,6 +1667,15 @@ class SoulseekSession extends ChangeNotifier {
   }
 
   void resume(SoulseekTransfer t) {
+    if (t.queueKey != null && _iphoneMode == IPhoneSoulseekMode.direct) {
+      unawaited(
+        resumeDirectQueue().catchError((Object e) {
+          _note = '$e';
+          notifyListeners();
+        }),
+      );
+      return;
+    }
     if (identical(_transfers[t.id], t) &&
         connectedRoute != null &&
         t.state == TransferState.paused) {
@@ -1266,6 +1685,15 @@ class SoulseekSession extends ChangeNotifier {
 
   void clearFinished() {
     if (_iphoneMode == IPhoneSoulseekMode.direct) {
+      final engine = _engine;
+      if (engine != null) {
+        unawaited(
+          engine
+              .call('queueClearFinished')
+              .then(_applyQueue)
+              .catchError((Object e) => debugPrint('Soulseek clear: $e')),
+        );
+      }
       for (final t in _transfers.values.where((t) => t.state.isFinished)) {
         _discardDirect(t);
       }
@@ -1369,6 +1797,17 @@ class SoulseekSession extends ChangeNotifier {
   // ── Uploads (M3) ─────────────────────────────────────────────────────
 
   void _onEngineEvent(EngineEvent e) {
+    if (_iphoneMode == IPhoneSoulseekMode.direct) {
+      if (e.type == 'queue') {
+        if (isConnected) _applyQueue(e.data);
+        return;
+      }
+      if (e.type == 'route') {
+        _note = e.data['message'] as String? ?? _note;
+        notifyListeners();
+        return;
+      }
+    }
     // Messages the server replays at login may come before Mai-An sees
     // the login finish: stored now, acknowledged once online.
     if (e.type == 'message' || e.type == 'privileges') {

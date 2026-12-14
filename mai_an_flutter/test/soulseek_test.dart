@@ -19,6 +19,8 @@ import 'package:mai_an_lab/settings/config_controller.dart';
 import 'package:mai_an_lab/soulseek/companion_lab_engine.dart';
 import 'package:mai_an_lab/soulseek/companion_lab_page.dart';
 import 'package:mai_an_lab/soulseek/iphone_direct_search.dart';
+import 'package:mai_an_lab/soulseek/iphone_direct_wire.dart';
+import 'package:mai_an_lab/soulseek/iphone_soulseek_account.dart';
 import 'package:mai_an_lab/soulseek/iphone_soulseek_preference.dart';
 import 'package:mai_an_lab/soulseek/soulseek_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
@@ -45,6 +47,9 @@ class ManualEngine implements SoulseekEngine {
   /// Holds connect() open until completed, when set.
   Completer<void>? hold;
 
+  /// The iPhone engine's refusal of an unverified VPN route, when set.
+  String? routeRefusal;
+
   @override
   Future<void> connect({
     required String username,
@@ -53,6 +58,7 @@ class ManualEngine implements SoulseekEngine {
     required String networkId,
     EngineSetup setup = const EngineSetup(),
   }) async {
+    if (routeRefusal case final why?) throw DirectRouteException(why);
     connects++;
     lastSetup = setup;
     boundTo = networkId;
@@ -62,7 +68,11 @@ class ManualEngine implements SoulseekEngine {
   }
 
   @override
-  Future<void> disconnect() async => connected = false;
+  Future<void> disconnect() async {
+    connected = false;
+    // The engine saves and pauses a running album when its session stops.
+    if (queueState == 'running') _pause('sessionEnded', 'The session ended.');
+  }
 
   @override
   Stream<EngineEnd> get ended => endedCtl.stream;
@@ -110,7 +120,125 @@ class ManualEngine implements SoulseekEngine {
     Map<String, Object?> args = const {},
   ]) async {
     engineCalls.add((method, args));
+    switch (method) {
+      case 'queueAdd':
+        var added = 0;
+        for (final f in (args['files'] as List).cast<Map<String, Object?>>()) {
+          final key = '${f['username']}|${f['filename']}';
+          final old = queue.where((i) => i['key'] == key).firstOrNull;
+          if (old != null && old['queueState'] != 'cancelled') continue;
+          queue.remove(old);
+          queue.add({...f, 'key': key, 'queueState': 'pending', 'bytes': 0});
+          added++;
+        }
+        if (added > 0) {
+          queueState = 'running';
+          pause = null;
+        }
+        _activate();
+        return {...snapshot(), 'added': added};
+      case 'queueStatus' || 'inspectQueue':
+        return snapshot();
+      case 'queueResume':
+        if (routeRefusal case final why?) throw DirectRouteException(why);
+        if (queue.any((i) => i['queueState'] == 'pending')) {
+          queueState = 'running';
+          pause = null;
+          _activate();
+        }
+        return snapshot();
+      case 'queuePause':
+        _pause('user', 'You paused the album.');
+        return snapshot();
+      case 'queueCancel':
+        final item = queue.firstWhere((i) => i['key'] == args['key']);
+        final wasActive = item['queueState'] == 'active';
+        item['queueState'] = 'cancelled';
+        if (wasActive) {
+          unawaited(downloads[item['filename']]?.close());
+          _activate();
+        }
+        _emit();
+        return snapshot();
+      case 'queueExecution':
+        return {'granted': executionGranted};
+      case 'routeStatus':
+        return {'verified': routeRefusal == null, 'lost': routeRefusal};
+    }
     return const {};
+  }
+
+  // ── A stand-in for the iPhone engine's album queue ────────────────────
+  final queue = <Map<String, Object?>>[];
+  String queueState = 'none';
+  Map<String, Object?>? pause;
+  bool executionGranted = true;
+
+  Map<String, Object?> snapshot() => {
+    'state': queueState,
+    'pause': pause,
+    'items': [for (final i in queue) Map.of(i)],
+    'bytesDone': 0,
+    'bytesTotal': queue.fold<int>(0, (a, i) => a + (i['size'] as int)),
+  };
+
+  void _emit() => eventsCtl.add(EngineEvent('queue', snapshot()));
+
+  void _pause(String reason, String message) {
+    queueState = 'paused';
+    pause = {'reason': reason, 'message': message};
+    for (final i in queue.where((i) => i['queueState'] == 'active')) {
+      i['queueState'] = 'pending';
+    }
+    _emit();
+  }
+
+  /// One active peer file: the next pending item, its updates driven by
+  /// the test through [downloads] like any other download.
+  void _activate() {
+    if (queueState != 'running' ||
+        queue.any((i) => i['queueState'] == 'active')) {
+      return;
+    }
+    final next = queue.where((i) => i['queueState'] == 'pending').firstOrNull;
+    if (next == null) {
+      if (queue.isNotEmpty) queueState = 'finished';
+      _emit();
+      return;
+    }
+    next['queueState'] = 'active';
+    final c = StreamController<TransferUpdate>();
+    downloads[next['filename'] as String] = c;
+    c.stream.listen((u) {
+      if (next['queueState'] != 'active') return;
+      next['bytes'] = u.bytes;
+      next['transfer'] = u.state.name;
+      switch (u.state) {
+        case TransferState.completed:
+          next['queueState'] = 'completed';
+          next['localPath'] = u.localPath ?? '/fixture/${next['filename']}';
+        case TransferState.failed:
+          next['queueState'] = 'refused';
+          next['queueMessage'] = u.message;
+        case TransferState.paused:
+          _pause('connection', u.message ?? 'Interrupted.');
+          return;
+        default:
+          _emit();
+          return;
+      }
+      _activate();
+      _emit();
+    });
+    _emit();
+  }
+
+  /// The engine's guard firing: pause and save, then end the session.
+  void loseRoute(String why) {
+    routeRefusal = why;
+    _pause('vpnLost', why);
+    eventsCtl.add(EngineEvent('route', {'verified': false, 'message': why}));
+    endedCtl.add(EngineEnd(EngineEndReason.network, why));
   }
 
   @override
@@ -128,6 +256,13 @@ const _on = SoulseekConfig(
 );
 
 Future<void> pump() => Future<void>.delayed(Duration.zero);
+
+class _SavedAccount extends IPhoneSoulseekAccount {
+  const _SavedAccount();
+  @override
+  Future<({String username, String password})?> read() async =>
+      (username: 'me', password: 'secret');
+}
 
 class _CommunityEngine extends ManualEngine implements CompanionCommunity {
   _CommunityEngine(this.communityScope);
@@ -275,33 +410,73 @@ void main() {
     );
 
     test(
-      'switch and lock keep a requested direct file, then drain the idle session',
+      'Disconnect when leaving pauses the album; one Resume album recovers it',
       () async {
         await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
         await phone.goOnline(explicitStart: true);
-        final track = file('direct.flac');
-        await phone.download('peer', track);
-        phone.appHidden();
+        expect(direct.boundTo, isNot(directVerifiedVpnNetwork));
+        final files = [for (var i = 0; i < 3; i++) file('track-$i.flac')];
+        expect(
+          await phone.queueDirectSelection(
+            files.map((f) => (peer: 'peer', file: f)),
+          ),
+          3,
+        );
         await pump();
-        expect(direct.connected, isTrue);
-        final updates = direct.downloads[track.filename]!;
-        updates.add(
+        expect(phone.directQueue!.running, isTrue);
+        expect(phone.directQueue!.active!.file, files[0]);
+        expect(phone.activeCount + phone.waitingCount, 3);
+        // No continued-processing request without Continue over VPN.
+        expect(
+          direct.engineCalls.map((c) => c.$1),
+          isNot(contains('queueExecution')),
+        );
+        direct.downloads[files[0].filename]!.add(
           const TransferUpdate(TransferState.transferring, bytes: 280),
         );
         await pump();
-        await phone.appShown();
-        expect(phone.transfers.single.bytes, 280);
-        expect(direct.connects, 1);
         phone.appHidden();
-        updates.add(
-          const TransferUpdate(
-            TransferState.completed,
-            bytes: 1000,
-            localPath: '/fixture/direct.flac',
-          ),
+        await pump();
+        expect(direct.connected, isFalse);
+        expect(phone.directQueue!.paused, isTrue);
+        expect(phone.pausedCount, 3);
+        await phone.appShown();
+        await phone.resumeDirectQueue();
+        await pump();
+        expect(direct.connects, 2);
+        expect(phone.directQueue!.running, isTrue);
+        expect(phone.directQueue!.active!.file, files[0]);
+      },
+    );
+
+    test(
+      'Continue over VPN keeps an explicitly started album while hidden, then drains',
+      () async {
+        phone.setDirectLeavePolicy(DirectLeavePolicy.continueOverVpn);
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+        await phone.goOnline(explicitStart: true);
+        expect(direct.boundTo, directVerifiedVpnNetwork);
+        expect(phone.directSessionPolicy, DirectLeavePolicy.continueOverVpn);
+        final files = [file('a.flac'), file('b.flac')];
+        await phone.queueDirectSelection(
+          files.map((f) => (peer: 'peer', file: f)),
         );
         await pump();
-        expect(phone.transfers.single.state, TransferState.completed);
+        expect(
+          direct.engineCalls.singleWhere((c) => c.$1 == 'queueExecution').$2,
+          {'size': 2000},
+        );
+        expect(phone.directExecutionGranted, isTrue);
+        phone.appHidden();
+        await pump();
+        expect(direct.connected, isTrue);
+        for (final f in files) {
+          direct.downloads[f.filename]!.add(
+            const TransferUpdate(TransferState.completed, bytes: 1000),
+          );
+          await pump();
+        }
+        expect(phone.directQueue!.state, 'finished');
         expect(direct.connected, isFalse);
         await phone.appShown();
         expect(direct.connects, 1);
@@ -309,80 +484,186 @@ void main() {
     );
 
     test(
-      'confirmed folder is staged together and resume acts only on paused jobs',
+      'one active file; refused and cancelled tracks are never resumed',
       () async {
         await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
         await phone.goOnline(explicitStart: true);
-        final files = [for (var i = 0; i < 7; i++) file('track-$i.flac')];
+        final files = [for (var i = 0; i < 5; i++) file('track-$i.flac')];
         final selection = files.map((f) => (peer: 'fixture', file: f));
-        expect(await phone.queueDirectSelection(selection), 7);
-        final staged =
+        expect(await phone.queueDirectSelection(selection), 5);
+        final added =
             direct.engineCalls
-                    .singleWhere((c) => c.$1 == 'stageDirectDownloads')
+                    .singleWhere((c) => c.$1 == 'queueAdd')
                     .$2['files']
                 as List;
-        expect(staged.map((m) => m['filename']), files.map((f) => f.filename));
-        final first = Map.of(direct.downloads);
-        first[files[0].filename]!.add(
+        expect(added.map((m) => m['filename']), files.map((f) => f.filename));
+        expect(direct.downloads.keys, [files[0].filename]);
+        direct.downloads[files[0].filename]!.add(
           const TransferUpdate(
             TransferState.completed,
             bytes: 1000,
             localPath: '/fixture/0',
           ),
         );
-        first[files[1].filename]!.add(
+        await pump();
+        direct.downloads[files[1].filename]!.add(
           const TransferUpdate(
             TransferState.failed,
-            message: 'File not shared',
+            message: 'fixture declined the download. File not shared.',
           ),
         );
-        final cancelled = phone.transfers.singleWhere(
-          (t) => t.file == files[2],
-        );
-        phone.cancel(cancelled);
-        for (final f in files.skip(3)) {
-          first[f.filename]!.add(
-            const TransferUpdate(TransferState.paused, bytes: 123),
-          );
-        }
         await pump();
-        expect(await phone.queueDirectSelection(selection), 0);
-        expect(phone.pausedCount, 4);
-        phone.resumeDirectQueue();
-        expect(phone.pausedCount, 0);
-        for (final f in files.take(3)) {
-          expect(direct.downloads[f.filename], same(first[f.filename]));
-        }
-        for (final f in files.skip(3)) {
-          expect(direct.downloads[f.filename], isNot(same(first[f.filename])));
-        }
+        final pending = phone.transfers.singleWhere((t) => t.file == files[4]);
+        phone.cancel(pending);
+        await pump();
+        expect(
+          direct.engineCalls.last.$2['key'],
+          'fixture|${files[4].filename}',
+        );
+        direct.downloads[files[2].filename]!.add(
+          const TransferUpdate(
+            TransferState.paused,
+            bytes: 640,
+            message: 'Connection interrupted.',
+          ),
+        );
+        await pump();
+        final queue = phone.directQueue!;
+        expect(queue.pause, DirectQueuePause.connection);
+        expect(queue.remaining, 2);
+        final byFile = {for (final t in queue.items) t.file: t};
+        expect(byFile[files[0]]!.state, TransferState.completed);
+        expect(byFile[files[1]]!.refused, isTrue);
+        expect(byFile[files[1]]!.message, contains('declined'));
+        expect(byFile[files[4]]!.state, TransferState.cancelled);
+        expect(byFile[files[2]]!.state, TransferState.paused);
+        // Re-confirming the same rows adds nothing to the queue.
+        expect(await phone.queueDirectSelection(selection.take(3)), 0);
+        final interrupted = direct.downloads[files[2].filename];
+        await phone.resumeDirectQueue();
+        await pump();
+        expect(direct.downloads[files[2].filename], isNot(same(interrupted)));
+        expect(phone.directQueue!.active!.file, files[2]);
+        expect(direct.downloads.keys, isNot(contains(files[4].filename)));
       },
     );
 
     test(
-      'a direct peer interruption waits for Resume and cancellation stops the retry',
+      'an unverified VPN refuses the start; a lost route pauses until one Resume',
       () async {
         await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+        direct.routeRefusal =
+            'This iPhone’s traffic does not go through a VPN tunnel.';
+        await expectLater(
+          phone.goOnline(explicitStart: true),
+          throwsA(
+            isA<SoulseekBlockedException>().having(
+              (e) => e.block,
+              'block',
+              SoulseekBlock.noVpn,
+            ),
+          ),
+        );
+        expect(phone.phase, SoulseekPhase.offline);
+        expect(direct.connects, 0);
+        direct.routeRefusal = null;
         await phone.goOnline(explicitStart: true);
-        final track = file('interrupted.flac');
-        await phone.download('peer', track);
-        final first = direct.downloads[track.filename]!;
-        first.add(const TransferUpdate(TransferState.paused, bytes: 640));
-        await first.close();
+        final files = [file('a.flac'), file('b.flac')];
+        await phone.queueDirectSelection(
+          files.map((f) => (peer: 'peer', file: f)),
+        );
         await pump();
-        expect(phone.transfers.single.state, TransferState.paused);
-        await phone.appShown();
-        expect(direct.downloads[track.filename], same(first));
-        phone.resume(phone.transfers.single);
-        expect(direct.downloads[track.filename], isNot(same(first)));
-        phone.cancel(phone.transfers.single);
-        expect(phone.transfers.single.state, TransferState.cancelled);
-        expect(direct.engineCalls.last.$1, 'discardDownload');
-        phone.appHidden();
+        direct.loseRoute(
+          'The VPN dropped, so Mai-An stopped the album at once.',
+        );
         await pump();
-        expect(direct.connected, isFalse);
+        await pump();
+        expect(phone.phase, SoulseekPhase.offline);
+        expect(phone.directQueue!.pause, DirectQueuePause.vpnLost);
+        expect(phone.note, contains('VPN'));
+        await expectLater(
+          phone.resumeDirectQueue(),
+          throwsA(isA<SoulseekBlockedException>()),
+        );
+        direct.routeRefusal = null;
+        await phone.resumeDirectQueue();
+        await pump();
+        expect(phone.directQueue!.running, isTrue);
+        expect(phone.directQueue!.active!.file, files[0]);
       },
     );
+
+    testWidgets('Resume album is one tap from offline after a VPN loss', (
+      tester,
+    ) async {
+      await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+      await tester.runAsync(() => phone.goOnline(explicitStart: true));
+      final files = [file('a.flac'), file('b.flac')];
+      await tester.runAsync(() async {
+        await phone.queueDirectSelection(
+          files.map((f) => (peer: 'peer', file: f)),
+        );
+        await pump();
+        direct.loseRoute(
+          'The VPN dropped, so Mai-An stopped the album at once.',
+        );
+        await pump();
+        await pump();
+      });
+      direct.routeRefusal = null;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListenableBuilder(
+              listenable: phone,
+              builder: (_, _) => ResumeDirectDownloads(session: phone),
+            ),
+          ),
+        ),
+      );
+      expect(phone.phase, SoulseekPhase.offline);
+      expect(find.text('Resume album (2 tracks)'), findsOneWidget);
+      await tester.tap(find.text('Resume album (2 tracks)'));
+      await tester.runAsync(pump);
+      await tester.runAsync(pump);
+      await tester.pump();
+      expect(direct.connects, 2);
+      expect(phone.directQueue!.running, isTrue);
+      expect(find.textContaining('Resume album'), findsNothing);
+    });
+
+    test('a saved album is shown on cold launch before any login', () async {
+      direct.queue.add({
+        'username': 'peer',
+        'filename': file('saved.flac').filename,
+        'size': 1000,
+        'key': 'k',
+        'queueState': 'pending',
+        'bytes': 400,
+      });
+      direct.queueState = 'paused';
+      direct.pause = {'reason': 'relaunch', 'message': 'Mai-An was closed.'};
+      final relaunched = SoulseekSession(
+        platform: platform,
+        config: () => cfg,
+        engineFor: (_) => null,
+        initialIPhoneMode: IPhoneSoulseekMode.direct,
+        iphoneAccount: const _SavedAccount(),
+        iphoneDirectEngine: () => direct,
+        reconnectFloor: Duration.zero,
+      );
+      addTearDown(relaunched.dispose);
+      await pump();
+      await pump();
+      expect(direct.connects, 0);
+      expect(relaunched.directQueue!.pause, DirectQueuePause.relaunch);
+      expect(relaunched.pausedCount, 1);
+      expect(relaunched.directQueue!.items.single.bytes, 400);
+      await relaunched.resumeDirectQueue();
+      await pump();
+      expect(direct.connects, 1);
+      expect(relaunched.directQueue!.running, isTrue);
+    });
 
     testWidgets('the selector explains IP exposure before an explicit start', (
       tester,

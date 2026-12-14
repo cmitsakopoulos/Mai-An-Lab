@@ -167,22 +167,44 @@ Future<void> showSoulseekSheet(BuildContext context, SoulseekSession session) =>
       builder: (context) => _SoulseekSheet(session: session),
     );
 
+/// The single recovery action for a paused album, also while offline: it
+/// starts the session (verifying the VPN) and resumes the pending tracks.
 class ResumeDirectDownloads extends StatelessWidget {
   const ResumeDirectDownloads({super.key, required this.session});
   final SoulseekSession session;
 
   @override
   Widget build(BuildContext context) {
-    final count = session.pausedCount;
+    final queue = session.directQueue;
+    final count = queue == null || queue.running ? 0 : queue.remaining;
     if (count == 0 ||
         session.iphoneMode != IPhoneSoulseekMode.direct ||
-        session.connectedRoute == null) {
+        !session.appVisible) {
       return const SizedBox.shrink();
     }
-    return TextButton.icon(
-      icon: const Icon(Icons.play_arrow),
-      label: Text('Resume $count paused download${count == 1 ? "" : "s"}'),
-      onPressed: session.resumeDirectQueue,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (queue!.message case final why?)
+          Text(why, style: Theme.of(context).textTheme.bodySmall),
+        TextButton.icon(
+          icon: const Icon(Icons.play_arrow),
+          label: Text('Resume album ($count track${count == 1 ? "" : "s"})'),
+          onPressed: () async {
+            try {
+              await session.resumeDirectQueue();
+            } on SoulseekBlockedException catch (e) {
+              notify('Soulseek', e.message, kind: NoticeKind.problem);
+            } catch (e) {
+              notify(
+                'Soulseek',
+                'Could not resume: $e',
+                kind: NoticeKind.problem,
+              );
+            }
+          },
+        ),
+      ],
     );
   }
 }

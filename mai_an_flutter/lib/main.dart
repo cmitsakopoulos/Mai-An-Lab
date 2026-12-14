@@ -311,6 +311,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     saveIPhoneMode: iphonePreference?.save,
     initialAskBeforeDownloading: iphonePreference?.askBeforeDownloading ?? true,
     saveAskBeforeDownloading: iphonePreference?.saveAskBeforeDownloading,
+    initialDirectLeavePolicy:
+        iphonePreference?.directLeavePolicy ?? DirectLeavePolicy.disconnect,
+    saveDirectLeavePolicy: iphonePreference?.saveDirectLeavePolicy,
     iphoneCompanion: Platform.isIOS && companionLabConfigured
         ? companionSelectorRoute(_navigator, () => settingsDeps)
         : null,

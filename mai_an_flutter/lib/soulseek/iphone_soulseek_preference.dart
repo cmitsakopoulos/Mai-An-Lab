@@ -7,9 +7,24 @@ class IPhoneSoulseekPreference {
     : file = File('$dataDir/iphone-soulseek-mode'),
       _skipConfirmation = File(
         '$dataDir/iphone-soulseek-skip-download-confirmation',
-      );
+      ),
+      _continueOverVpn = File('$dataDir/iphone-soulseek-continue-over-vpn');
   final File file;
   final File _skipConfirmation;
+  final File _continueOverVpn;
+
+  // A missing marker disconnects when leaving: continuing needs an explicit choice.
+  DirectLeavePolicy get directLeavePolicy => _continueOverVpn.existsSync()
+      ? DirectLeavePolicy.continueOverVpn
+      : DirectLeavePolicy.disconnect;
+
+  void saveDirectLeavePolicy(DirectLeavePolicy policy) {
+    if (policy == DirectLeavePolicy.continueOverVpn) {
+      _continueOverVpn.createSync();
+    } else if (_continueOverVpn.existsSync()) {
+      _continueOverVpn.deleteSync();
+    }
+  }
 
   // A missing marker asks on both new installs and upgrades from build 25.
   bool get askBeforeDownloading => !_skipConfirmation.existsSync();
