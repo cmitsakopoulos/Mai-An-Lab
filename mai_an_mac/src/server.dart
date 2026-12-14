@@ -1029,7 +1029,11 @@ class CompanionServer {
   );
   int get _minimumEngine => (settings.get('host_engine_version') as int?) ?? 1;
   bool _engineReady = false;
+  bool _engineFound = false;
   Future<void> _checkHostEngine() async {
+    _engineFound = await File(
+      '${_enginePackage.directory.path}/manifest.json',
+    ).exists();
     try {
       await _enginePackage.verify(minimumVersion: _minimumEngine);
       _engineReady = true;
@@ -1037,6 +1041,20 @@ class CompanionServer {
       _engineReady = false;
     }
   }
+
+  /// Why Soulseek isn't offered here, in plain words, or null when it is
+  /// (5.2 F2: say why rather than drop it from the list).
+  String? get soulseekUnavailable => role == DeviceRole.server
+      ? serverNoDownload
+      : !vpnCheck
+      ? 'This computer has no VPN check, so it never logs in to Soulseek.'
+      : ffmpeg?.probe == null
+      ? 'Downloads here need ffmpeg.'
+      : !_engineFound
+      ? 'The Soulseek engine is missing from this build.'
+      : !_engineReady
+      ? 'The Soulseek engine here is not signed for this build.'
+      : null;
 
   static const _providerSources = {'qobuz', 'deezer', 'soulseek'};
 
@@ -4365,6 +4383,7 @@ class CompanionServer {
       'role': role.name,
       'server_only': serverOnly,
       'providers': providersAllowed,
+      'soulseek_unavailable': soulseekUnavailable,
       'container': Platform.environment.containsKey('MAIAN_CONTAINER'),
       'file_manager': HostOs.current.fileManager,
       'install': {

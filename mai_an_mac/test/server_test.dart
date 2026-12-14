@@ -565,6 +565,7 @@ void main() {
       final st = await locked.snapshot();
       expect(st['server_only'], true);
       expect(st['providers'], false);
+      expect(locked.soulseekUnavailable, CompanionServer.serverNoDownload);
 
       final home2 = MaiAnHome('${tmp.path}/home-f1b');
       final noVpn = CompanionServer(
@@ -578,6 +579,7 @@ void main() {
       );
       expect(noVpn.role, DeviceRole.companion);
       expect(noVpn.providersAllowed, isFalse);
+      expect(noVpn.soulseekUnavailable, contains('no VPN check'));
 
       final home3 = MaiAnHome('${tmp.path}/home-f1c');
       final mac = CompanionServer(
@@ -590,6 +592,8 @@ void main() {
       );
       mac.notifier = (_, _) {};
       expect(mac.providersAllowed, isTrue);
+      // No ffmpeg and no engine in a test: it still says why, never blank.
+      expect(mac.soulseekUnavailable, isNotNull);
       final phone = mac.keys.check(mac.keys.issue(name: 'Pixel'))!['id'];
       mac.downloadCredentials.replace('deezer', phone as String, const {
         'arl': 'fixture-arl',
