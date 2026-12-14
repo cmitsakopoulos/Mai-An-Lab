@@ -59,7 +59,7 @@ if [[ -n $latest && -f $latest/manifest.json.sig && -f $latest/osx-arm64/maian-s
   openssl base64 -d -A -in "$latest/manifest.json.sig" -out "$sig"
   if openssl pkeyutl -verify -rawin -inkey "$key" -in "$latest/manifest.json" -sigfile "$sig" >/dev/null 2>&1 &&
     grep -q '"server":"server.slsknet.org:2271"' "$latest/manifest.json" &&
-    [[ -z $(find src/Core host/src host/*.csproj deps -newer "$latest/manifest.json" -type f 2>/dev/null | head -1) ]]; then
+    [[ -z $(find src/Core host/src host/*.csproj deps Directory.Build.props -newer "$latest/manifest.json" -type f 2>/dev/null | head -1) ]]; then
     fresh=1
   fi
 fi

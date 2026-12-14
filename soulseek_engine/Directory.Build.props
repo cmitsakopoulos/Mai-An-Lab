@@ -1,0 +1,8 @@
+<Project>
+  <!-- Release builds must not carry the builder's home folder: map source
+       paths (embedded in PDB paths and stack traces) to /src. -->
+  <PropertyGroup>
+    <PathMap>$(MSBuildThisFileDirectory)=/src/</PathMap>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+</Project>
