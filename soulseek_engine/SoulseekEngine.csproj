@@ -62,8 +62,8 @@
       src/Android is this app's half (O9). tools/ holds Mac-side dev tools
       and host/ the host engine, each with their own projects.
     -->
-    <Compile Remove="tools/**;host/**;dist/**" />
-    <None Remove="tools/**;host/**;dist/**" />
+    <Compile Remove="tools/**;host/**;deps/**;dist/**" />
+    <None Remove="tools/**;host/**;deps/**;dist/**" />
   </ItemGroup>
 
   <ItemGroup>

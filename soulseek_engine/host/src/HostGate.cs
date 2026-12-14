@@ -8,7 +8,9 @@ namespace MaiAn.SoulseekEngine;
 /// <param name="InterfaceName">The VPN interface, for example <c>utun4</c> or <c>wg0</c>.</param>
 /// <param name="Address">The interface's IPv4 address: the engine listens only there.</param>
 /// <param name="OverCellular">Does the VPN run over mobile data? Picks the upload limit.</param>
-sealed record HostVpnLink(string NetworkId, string InterfaceName, IPAddress Address, bool OverCellular = false);
+/// <param name="InterfaceIndex">The interface's index (macOS binds sockets by index).</param>
+sealed record HostVpnLink(string NetworkId, string InterfaceName, IPAddress Address, bool OverCellular = false,
+    int InterfaceIndex = 0);
 
 /// <summary>
 /// The host's VPN check: plan O3 (D11, rule 1), the contract between O9 (this
@@ -18,7 +20,7 @@ sealed record HostVpnLink(string NetworkId, string InterfaceName, IPAddress Addr
 /// <item><see cref="Check"/> before logging in,</item>
 /// <item><see cref="Watch"/> right after, then <see cref="Check"/> once more
 /// (closing the gap between the two),</item>
-/// <item><see cref="Bind"/> on every outgoing socket before it connects,</item>
+/// <item><see cref="Bind"/> before any socket connects or starts listening,</item>
 /// <item>the watch's <c>Dispose</c> when the session ends.</item>
 /// </list>
 /// Everything fails closed: a throw from <see cref="Bind"/> aborts that
@@ -32,10 +34,9 @@ interface IHostVpn
 
     /// <summary>
     /// Checks now that <paramref name="networkId"/> is an up VPN interface
-    /// with an IPv4 address, that it carries every public IPv4 route, and
-    /// (<paramref name="needDns"/>: the server is a name) that the system's
-    /// DNS servers are reached through it. The link, or null and why, in
-    /// words for the user ("The server's VPN is down").
+    /// with an IPv4 address and that the Companion's VPN verdict is current.
+    /// Hosts refuse <paramref name="needDns"/> because the Companion does DNS.
+    /// Returns the link or a user-facing reason.
     /// </summary>
     HostVpnLink? Check(string networkId, bool needDns, out string? why);
 
@@ -46,35 +47,11 @@ interface IHostVpn
     void Bind(Socket socket, HostVpnLink link);
 
     /// <summary>
-    /// Re-runs the check on every network change (interfaces, routes, DNS).
+    /// Watches the interface and the Companion's VPN verdict.
     /// Calls <paramref name="lost"/> at most once, from any thread, on the
     /// first failure. Dispose stops watching.
     /// </summary>
     IDisposable Watch(HostVpnLink link, bool needDns, Action<string> lost);
-}
-
-/// <summary>
-/// The default until O3 lands: no check, so no session. Fail closed (rule 1):
-/// a host engine without O3 can't go online anywhere.
-/// </summary>
-sealed class NoHostVpn : IHostVpn
-{
-    public const string Refusal =
-        "This computer's Soulseek engine can't check its VPN yet, so it won't go online.";
-
-    public string Name => "none";
-
-    public HostVpnLink? Check(string networkId, bool needDns, out string? why)
-    {
-        why = Refusal;
-        return null;
-    }
-
-    public void Bind(Socket socket, HostVpnLink link) => throw new SocketException((int)SocketError.NetworkUnreachable);
-
-    public IDisposable Watch(HostVpnLink link, bool needDns, Action<string> lost) => new Nothing();
-
-    sealed class Nothing : IDisposable { public void Dispose() { } }
 }
 
 /// <summary>
@@ -109,10 +86,11 @@ sealed class LoopbackTestVpn : IHostVpn
             why = "The loopback test network only reaches a test server on this computer's 127.0.0.1.";
             return null;
         }
-        return new HostVpnLink(NetworkId, "lo", IPAddress.Loopback);
+        return GuardedVpn.ReadLink(NetworkId, OperatingSystem.IsMacOS() ? "lo0" : "lo", IPAddress.Loopback, out why);
     }
 
-    public void Bind(Socket socket, HostVpnLink link) => socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+    public void Bind(Socket socket, HostVpnLink link) =>
+        SocketBinding.Bind(socket, link.InterfaceName, link.InterfaceIndex);
 
     public IDisposable Watch(HostVpnLink link, bool needDns, Action<string> lost) => new Nothing();
 
@@ -188,32 +166,22 @@ sealed class HostGate : INetworkGate
 
     public void BindSocket(Socket socket, bool strict)
     {
-        if (socket.Connected)
+        if (Volatile.Read(ref _fired) != 0)
+            throw new SocketException((int)SocketError.NetworkUnreachable);
+
+        if (!socket.Connected)
         {
-            // Accepted by our listener (Soulseek.NET hands inbound sockets
-            // to configureSocket too): it must have arrived at the VPN's
-            // own address. Anything else is refused.
-            var local = (socket.LocalEndPoint as IPEndPoint)?.Address;
-            if (local is { IsIPv4MappedToIPv6: true }) local = local.MapToIPv4();
-            if (local == null || !local.Equals(_link.Address))
-            {
-                Log.Warn($"connected socket not on the VPN's address ({local}), refusing it");
-                throw new SocketException((int)SocketError.NetworkUnreachable);
-            }
+            // The host builds also call this from Listener, before Start().
+            _vpn.Bind(socket, _link);
             return;
         }
-        try
+        var local = (socket.LocalEndPoint as IPEndPoint)?.Address;
+        if (local is { IsIPv4MappedToIPv6: true }) local = local.MapToIPv4();
+        if (!Equals(local, _link.Address) ||
+            !SocketBinding.IsBoundTo(socket, _link.InterfaceName, _link.InterfaceIndex))
         {
-            if (_lostWhy != null) throw new InvalidOperationException("the VPN is gone");
-            _vpn.Bind(socket, _link);
-        }
-        catch (Exception e)
-        {
-            if (strict)
-            {
-                Log.Warn($"socket not bound to the VPN, refusing it: {e.Message}");
-                throw new SocketException((int)SocketError.NetworkUnreachable);
-            }
+            Log.Warn($"accepted socket not on the VPN ({local}), refusing it");
+            throw new SocketException((int)SocketError.NetworkUnreachable);
         }
     }
 

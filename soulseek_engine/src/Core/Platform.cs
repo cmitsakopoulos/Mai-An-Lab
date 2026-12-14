@@ -60,6 +60,13 @@ interface IEnginePlatform
 
     /// <summary>Our user description, as other users see it.</summary>
     string UserDescription { get; }
+
+    /// <summary>
+    /// May the engine resolve the server's name itself? Only where its
+    /// lookups go through the VPN (Android: the process is bound to it).
+    /// Otherwise <c>connect</c> must bring the checked address.
+    /// </summary>
+    bool ResolvesNames { get; }
 }
 
 /// <summary>The VPN lock a session runs behind (Android: <c>VpnGate</c>; host: <c>HostGate</c> over O3).</summary>

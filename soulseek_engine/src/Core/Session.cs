@@ -105,18 +105,27 @@ sealed partial class Session
 
     // ── Connect / disconnect ─────────────────────────────────────────────
 
-    /// <summary>Blocks until logged in. Null on success, else why not.</summary>
-    public string? Connect(string username, string password, int listenPort, string networkId)
+    /// <summary>
+    /// Blocks until logged in. Null on success, else why not.
+    /// <paramref name="serverAddress"/>: the server's IPv4 address as the
+    /// caller resolved it through its own VPN-bound DNS (a host, O10/O13),
+    /// so the engine does no lookup of its own. Null: the engine resolves the
+    /// build's server name itself, which only a platform whose lookups go
+    /// through the VPN allows (<see cref="IEnginePlatform.ResolvesNames"/>).
+    /// </summary>
+    public string? Connect(string username, string password, int listenPort, string networkId,
+        IPAddress? serverAddress = null)
     {
         if (username.Length == 0 || password.Length == 0) return "Missing username or password.";
         if (listenPort is < 1024 or > 65535) return "The listen port must be between 1024 and 65535.";
         if (ServerConfig.Resolve(out var why) is not var (host, port)) return why;
+        if (EndpointProblem(host, serverAddress) is string endpointWhy) return endpointWhy;
 
         // Overlapping connects would tear down each other's clients.
         if (!_connecting.Wait(TimeSpan.FromSeconds(30))) return "The engine is busy logging in. Try again.";
         try
         {
-            return ConnectSerialized(username, password, listenPort, networkId, host, port);
+            return ConnectSerialized(username, password, listenPort, networkId, host, port, serverAddress);
         }
         finally
         {
@@ -124,8 +133,25 @@ sealed partial class Session
         }
     }
 
+    /// <summary>Why <paramref name="serverAddress"/> can't stand for the build's server, or null.</summary>
+    string? EndpointProblem(string host, IPAddress? serverAddress)
+    {
+        var literal = IPAddress.TryParse(host, out var hostIp);
+        if (serverAddress == null)
+        {
+            return literal || _platform.ResolvesNames
+                ? null
+                : $"This computer's Soulseek engine needs the address of {host} checked through the VPN.";
+        }
+        if (serverAddress.AddressFamily != AddressFamily.InterNetwork)
+            return "The Soulseek server must have an IPv4 address.";
+        if (literal && !serverAddress.Equals(hostIp))
+            return $"That isn't the address of this engine's server ({host}).";
+        return null;
+    }
+
     string? ConnectSerialized(string username, string password, int listenPort, string networkId,
-        string host, int port)
+        string host, int port, IPAddress? serverAddress)
     {
         string? why;
         // A connect while a session is up starts over, quietly.
@@ -136,7 +162,9 @@ sealed partial class Session
         if (ShareProblem(host) is string shareWhy) return shareWhy;
         if (_platform.EnterForeground() is string fgWhy) return fgWhy;
 
-        var isName = !IPAddress.TryParse(host, out var serverIp);
+        var serverIp = serverAddress;
+        // A name the engine must look up itself: the VPN must cover DNS too.
+        var isName = serverIp == null && !IPAddress.TryParse(host, out serverIp);
         var gate = _platform.OpenGate(networkId, isName, w => EndFromEngine("network", w), out why);
         if (gate == null)
         {
@@ -227,7 +255,7 @@ sealed partial class Session
         bool cancelled;
         lock (_lock)
         {
-            cancelled = _epoch != epoch;
+            cancelled = _epoch != epoch || _cb == null;
             _client = client;
             _gate = gate;
             _login = login;
@@ -370,7 +398,8 @@ sealed partial class Session
         }
         foreach (var d in downloads)
         {
-            d.Cts.Cancel(); // its task discards the partial file
+            d.Cts.Cancel();
+            d.Sink.Discard();
             if (sendFinals) cb?.OnTransfer(d.Id, Json.Transfer("cancelled", d.Bytes));
         }
         // Uploads end with the session (Q4); Mai-An drops its list itself.
@@ -530,6 +559,7 @@ sealed partial class Session
     {
         public required int Id;
         public required CancellationTokenSource Cts;
+        public required IDownloadSink Sink;
         public string State = "requested";
         public long Bytes;
         public bool Moving;
@@ -561,7 +591,7 @@ sealed partial class Session
             cb?.OnTransfer(id, Json.Transfer("failed", 0, message: why));
             return;
         }
-        var d = new Download { Id = id, Cts = new CancellationTokenSource() };
+        var d = new Download { Id = id, Cts = new CancellationTokenSource(), Sink = sink };
         string? refused = null;
         lock (_lock)
         {
@@ -592,6 +622,7 @@ sealed partial class Session
                     size: size,
                     options: options,
                     cancellationToken: d.Cts.Token);
+                d.Cts.Token.ThrowIfCancellationRequested();
                 var path = sink.Complete();
                 Finish(d, "completed", t.BytesTransferred, localPath: path);
             }

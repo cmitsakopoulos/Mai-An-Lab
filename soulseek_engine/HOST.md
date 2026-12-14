@@ -14,7 +14,8 @@ in a folder instead of MediaStore.
 |---|---|
 | `src/Core/` | The protocol half: `Session*.cs`, `Calls.cs`, `Chat.cs`, `ShareIndex.cs`, `UploadSlots.cs`, `ServerConfig.cs`, `SafePath.cs`, `Json.cs`, `RouteCoverage.cs`, and `Platform.cs`: the seam (`IEnginePlatform`, `INetworkGate`, `IDownloadSink`, `IEngineEvents`, `EngineInfo.ApiVersion`). `ServerConstant.targets` writes the build-time server and version constants for both builds. |
 | `src/Android/` | The Android half, unchanged in behaviour: `EngineService` (binder), `AndroidPlatform` + `AndroidCaller` (death watch), `CallbackProxy`, `VpnGate`/`VpnRoutes`, `MusicSink`, `PermissionActivity`, `Log`. Built by `SoulseekEngine.csproj` / `build.sh` as before. |
-| `host/` | The host half: `LocalApi` (the socket), `HostPlatform`, `FileSink`, `HostGate` (+ the O3 contract `IHostVpn`), `Log` (stderr), `Program`. |
+| `host/` | The host local API, file sink, VPN interface checks and socket binding. |
+| `deps/` | The pinned Soulseek.NET source build for hosts, including the small listener patch. Android uses its existing NuGet package. |
 | `build-host.sh` | Publishes the host builds and their manifest (§5). |
 | `tools/FixtureServer/` | A loopback-only Soulseek server for tests (no real network, no real accounts). |
 | `tools/HostInteropTest/` | Drives a host build over its socket against the fixture server and a fixture peer (§6). |
@@ -36,12 +37,10 @@ maian-soulseek-engine --version
   caller per process**.
 - `--downloads`: absolute; created if missing. Files land at
   `<downloads>/<folder>/<file>` (§4).
-- `--network vpn` (default): the host's VPN check, O3 (§3). Until O3 is built
-  in, every `connect` is refused with "This computer's Soulseek engine can't
-  check its VPN yet, so it won't go online." (fail closed, rule 1).
-  `--network loopback-test`: fixtures only, see §3.
+- `--network vpn` (default) requires the Companion's O3 guard (§4).
+  `--network loopback-test` is available only for loopback fixtures (§3).
 - stdout: exactly one line once the socket listens:
-  `{"ready":{"socket":"…","apiVersion":2,"engineVersion":N,"platform":"osx-arm64","pid":N,"network":"none"}}`.
+  `{"ready":{"socket":"…","apiVersion":2,"engineVersion":N,"platform":"osx-arm64","pid":N,"network":"guarded"}}`.
   The log is on stderr. Never a password in either.
 - `--version` prints `{"apiVersion":2,"engineVersion":N,"platform":"…","server":"host:port"|null}` and exits.
 - Exit codes: `0` the caller's connection closed (or SIGTERM/SIGINT); `2`
@@ -82,8 +81,9 @@ then every API v2 `call` method (contract §6) by its own name:
 
 | Method | Args | Result |
 |---|---|---|
-| `apiVersion` | – | `{"apiVersion": 2, "engineVersion": N, "platform": "<rid>"}` |
-| `connect` | `{"username", "password", "listenPort", "networkId"}` | `{}` once logged in, else `{"error"}`. Blocks like the binder's. `networkId` is the VPN O3 checked (or `loopback-test`). |
+| `apiVersion` | – | `{"apiVersion": 2, "engineVersion": N, "platform": "<rid>", "network": "guarded", "guardLeaseSeconds": 15}` in VPN mode. Loopback reports `network: "loopback-test"` and omits `guardLeaseSeconds`. |
+| `connect` | `{"username", "password", "listenPort", "networkId", "serverAddress"}` | `{}` once logged in or `{"error"}`. In VPN mode, use the guard's `interfaceName/IPv4` as `networkId` and its numeric IPv4 DNS answer as `serverAddress`. A build with an IPv4 literal can omit `serverAddress`. |
+| `vpnGuard` | `{"ok": bool, "message"?: string}` | `{}` in VPN mode. Send `ok: true` before login and renew while the check holds. Send `ok: false` immediately on loss, optionally with a user-facing message. |
 | `disconnect` | – | `{}`. Ends every search (`onSearchDone`) and download (`onTransfer` `cancelled`). |
 | `setDraining` | `{"on": bool}` | `{}` |
 | `search` / `cancelSearch` | `{"id", "query"}` / `{"id"}` | `{}` |
@@ -109,14 +109,13 @@ strings carried as objects:
 Same rules as on Android: each `json` under 64 KB; when the engine ends the
 session itself (`network`, `kicked`, `drained`, `shares`) only `onEnded` is
 sent. Callbacks never block the engine: if the caller stops reading and 64 MB
-are queued, further callbacks are dropped (logged), as a full binder buffer
-would; replies are never dropped.
+are queued, ordinary callbacks are dropped (logged), as a full binder buffer
+would. Replies and `onEnded` still queue.
 
 ### Fixtures: `--network loopback-test`
 
 For tests only. `connect` must name `"networkId": "loopback-test"`, the
-build's server must be a 127.x IPv4 literal, and every socket is bound to
-127.0.0.1, so nothing leaves the computer. A release build (official server)
+build's server must be a 127.x IPv4 literal, and every IP socket is bound to the loopback interface. A release build (official server)
 can never pass it.
 
 ## 4. Host behaviour that differs from Android
@@ -131,48 +130,38 @@ can never pass it.
 | Shares | read permission (`storageAccess`) | the share root must be listable; uploads resolve links with `realpath` and must stay inside the root |
 | User description | "Mai-An for Android" | "Mai-An" |
 
-### The O3 contract (`host/src/HostGate.cs`)
+### The O3 contract
 
-O3 implements `IHostVpn` and plugs it in at `--network vpn` (`Program.cs`,
-where `NoHostVpn` stands today). The engine's `HostGate` calls:
+1. Start a fresh `HostVpnGuard` for the job. Await `check()` and use the
+   verdict's interface name and address. The guard verifies all public IPv4
+   routes and DNS and keeps monitoring until the job ends. Subscribe to
+   failure before sending any credentials.
+2. Get the server name from the engine's `--version` response. If it is a
+   hostname, call `HostVpnGuard.resolveIPv4(host)` and pass the answer as
+   `connect.serverAddress`. The engine uses that literal and the port baked
+   into the build. It performs no DNS lookups on the host.
+3. Start the engine with `--network vpn`, check its versions, and send
+   `vpnGuard {"ok": true}` before `connect`. Send `networkId` as
+   `interfaceName/IPv4`, for example `utun4/10.2.0.2`. Renew with a current
+   successful guard check well inside `guardLeaseSeconds` (every three
+   seconds fits the current 15-second lease).
+4. On guard failure, send `vpnGuard {"ok": false, "message": "..."}` or close
+   the local socket. Keep the guard running until the socket closes. On
+   normal completion, disconnect and close the socket. Treat an unexpected
+   `onEnded` or control socket closure as a failed session.
 
-1. `Check(networkId, needDns, out why)` before logging in: the interface is an
-   up VPN with an IPv4 address, it carries every public IPv4 route
-   (`RouteCoverage` is pure and portable), and when the server is a name
-   (`needDns`) the DNS servers are reached through it. Returns a
-   `HostVpnLink(NetworkId, InterfaceName, Address, OverCellular)` or null and a
-   reason written for the user.
-2. `Watch(link, needDns, lost)` right after, then `Check` once more; a
-   different link fails the connect ("The VPN changed while connecting").
-   `lost(why)` at most once, from any thread, on the first failed re-check
-   after any network change; the session ends at once with
-   `onEnded("network", why)`.
-3. `Bind(socket, link)` on every outgoing socket before it connects: macOS
-   `IP_BOUND_IF`, Linux `SO_BINDTODEVICE`. A throw aborts that connection.
-   Accepted sockets are checked by the gate itself (they must have arrived at
-   `link.Address`, the only address the engine listens on).
-4. `Dispose` of the watch when the session ends.
-
-The Companion runs O3's check too before starting a job (as Mai-An checks
-before the phone's engine does) and passes the `networkId` it checked;
-the engine checks again itself and holds the line.
-
-### Who checks what (rule 1 on a host)
-
-O3's guard (`mai_an_core/lib/src/host_vpn*.dart`, Dart) covers the
-Companion's own connections (Qobuz/Deezer, its DNS). It can't reach the
-engine's: Soulseek.NET opens those inside the engine process.
-
-| Connection | Covered by O9 (this build) | Still owed, and by which step |
-|---|---|---|
-| Server, peer, transfer, distributed (outgoing) | Every Soulseek.NET `Connection` calls `configureSocket` (checked in its source), which goes through `HostGate.BindSocket(strict)` → `IHostVpn.Bind`; a throw aborts the connection | A real `Bind`: Linux `SO_BINDTODEVICE` (`SOL_SOCKET` 1, option 25, any family); macOS `IP_BOUND_IF` (`IPPROTO_IP` 0, option 25) for AF_INET and `IPV6_BOUND_IF` (`IPPROTO_IPV6` 41, option 125) for the dual-mode AF_INET6 sockets `new TcpClient()` makes; read back with `getsockopt`. **O10** (Linux), **O13** (macOS) |
-| Inbound (peers connecting to us) | The listener binds to `link.Address` only; an accepted socket that arrived elsewhere is refused | An address alone doesn't prove the interface (O3): the listening socket must get the interface option, read back, **before `listen`**. Soulseek.NET 10.0.2 makes its `TcpListener` internally in `ConnectAsync` with no hook, so this needs one of: no listener on hosts (`enableListener: false`, peers reach us through server-relayed connections we open, all bound), an upstream option, or a replaced listener. **O10/O13** decide and prove it |
-| VPN up, all public IPv4 through it | `Check` before login, `Watch` + `Check` again, `lost` → `onEnded("network")`, no reconnect; `NoHostVpn` refuses every connect until a real check exists | A real `Check`/`Watch` for the engine process (agreed, model B: the Companion's `HostVpnGuard` verifies and passes `VpnVerdict.interfaceName`/`localAddress` as `networkId`; the engine re-verifies the interface still has it and watches it; the Companion holds the guard for the whole job and kills the engine on a failed verdict **or** if the control socket drops). **O10/O13** |
-| DNS for the server's name | Not covered on a host: `Session` resolves with the system resolver (on Android the process is bound to the VPN) | Agreed: the Companion resolves with O3's `HostVpnGuard.resolveIPv4(host)` (being added by O3: the packaged bound resolver, cancelled on verdict loss) and passes the numeric address (a new `connect` argument); a host build refuses a bare name otherwise. **O10/O13** |
-| Proof | Loopback fixtures only (`--network loopback-test`) | Every engine socket checked under the real process, dual-stack and inbound included: O3's Linux namespace socket-table check rerun against the engine; a fixture job on the Mac and in a Linux VM with the VPN off, split, and dropped mid-job. **O10/O13** |
-
-Agreed with the O3 worker (model B) and reported to the lead. Until O10/O13
-have that evidence, `--network vpn` stays closed (`NoHostVpn`).
+The engine checks the selected tunnel's interface identity and IPv4 address
+before login and while online. It observes address changes and rechecks the
+interface and lease every second. Linux recognizes WireGuard and TUN
+interfaces through iproute2. macOS recognizes `utun` interfaces. O3 checks the
+host's public routing and DNS, and the engine enforces the selected interface
+on its sockets with `SO_BINDTODEVICE` on Linux and `IP_BOUND_IF` or
+`IPV6_BOUND_IF` on macOS. Soulseek.NET uses dual-mode IPv6 sockets for its
+outgoing IPv4 connections. The engine reads the binding back before each
+connect and before listening, and checks the binding and local address on
+accept. Revocation ends the session and reports `onEnded` while the
+controller is attached. A failure or expired lease requires a fresh process.
+Closing the controller socket also exits the process.
 
 ## 5. Building and shipping
 
@@ -181,8 +170,9 @@ have that evidence, `--network vpn` stays closed (`NoHostVpn`).
 ./build-host.sh 127.0.0.1:22420 osx-arm64 # a test server, one platform
 ```
 
-Needs the .NET SDK (10 or newer) and network access to nuget.org for the
-runtime packs. Output in `dist/host/<engineVersion>/`:
+Needs the .NET SDK (10 or newer), curl, tar, patch, a SHA-256 utility,
+and access to NuGet and GitHub. The host build fetches the pinned upstream
+source, verifies its SHA-256, and applies the listener patch under `deps/obj`. Output in `dist/host/<engineVersion>/`:
 
 - `<rid>/maian-soulseek-engine` (self-contained, single file, trimmed with
   `Trimming.xml`) and `<rid>/LICENSE` (Soulseek.NET's Additional Terms 2(d));
@@ -218,17 +208,14 @@ leaving nothing behind, `disconnect` finals, and the process exiting when the
 caller goes. It never touches the real network and uses throwaway fixture
 accounts only.
 
-### Verified (2026-12-14, O9)
+The guarded fixture also exercises the production socket binding, checks
+that the engine requires a live VPN lease before login, and verifies
+termination and partial-file cleanup when the guard fails, its lease
+expires, or the controller closes the socket.
 
-| Platform | How | Result |
-|---|---|---|
-| osx-arm64 | Mac, framework-dependent build on .NET 11 (roll-forward) | interop 56 ok |
-| osx-arm64 | published single file (16 MB, trimmed, ad hoc signed) | interop 56 ok |
-| linux-arm64 | published single file in ubuntu:24.04, Docker on the Mac, no network | interop 56 ok |
-| linux-x64 | the same under Docker's x86-64 emulation (not native hardware) | interop 56 ok |
-| release build | `--release` osx-arm64: `--version` names server.slsknet.org:2271; `--network loopback-test` refuses connect; manifest signed with a throwaway Ed25519 key verifies, a changed manifest doesn't | ok |
-| Android | APK build not run (no Android workload or SDK on this Mac); `src/Core` + `src/Android` compiled against Mono.Android 36.1.135 reference assemblies with AIDL stand-ins | 0 errors |
-
-Not verified here: the APK on a device, native linux-x64 hardware, a real
-VPN (no `IHostVpn` yet; §4), Developer ID signing and notarization.
-
+```sh
+./tools/host-guard.sh                      # guarded loopback fixture
+./tools/host-guard.sh --published FILE     # guarded fixture, standalone binary
+./tools/host-guard-linux.sh                # isolated containers and live interface removal
+./tools/socket-binding-linux.sh            # kernel interface enforcement, both socket families
+```

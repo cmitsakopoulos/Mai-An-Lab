@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -32,15 +33,17 @@ sealed class LocalApi : IEngineEvents
     const long MaxPendingBytes = 64L << 20;
 
     readonly Session _session;
+    readonly IHostVpn _vpn;
     readonly Stream _stream;
     readonly IReadOnlyDictionary<string, Calls.Handler> _table;
     readonly BlockingCollection<byte[]> _out = new();
     long _pending;
     int _closed;
 
-    public LocalApi(Session session, Stream stream)
+    public LocalApi(Session session, IHostVpn vpn, Stream stream)
     {
         _session = session;
+        _vpn = vpn;
         _stream = stream;
         _table = BuildTable();
     }
@@ -70,6 +73,8 @@ sealed class LocalApi : IEngineEvents
         if (Interlocked.Exchange(ref _closed, 1) != 0) return;
         _out.CompleteAdding();
         try { _stream.Dispose(); } catch (Exception) { }
+        // Revoke a login queued by the reader but not yet in Session.
+        if (_vpn is GuardedVpn guarded) guarded.Revoke("The Companion disconnected.");
     }
 
     // ── Reading ──────────────────────────────────────────────────────────
@@ -88,6 +93,7 @@ sealed class LocalApi : IEngineEvents
                 if (buffer[i] != (byte)'\n') continue;
                 line.Write(buffer, start, i - start);
                 start = i + 1;
+                if (line.Length > MaxLineBytes) return;
                 if (line.Length > 0) Handle(line.ToArray());
                 line.SetLength(0);
             }
@@ -110,7 +116,8 @@ sealed class LocalApi : IEngineEvents
             using var doc = JsonDocument.Parse(line);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) throw new CallException("A request must be a JSON object.");
-            if (root.TryGetProperty("seq", out var s) && s.TryGetInt64(out var sv)) seq = sv;
+            if (root.TryGetProperty("seq", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt64(out var sv))
+                seq = sv;
             else throw new CallException("A request needs a whole-number \"seq\".");
             if (!root.TryGetProperty("method", out var m) || m.ValueKind != JsonValueKind.String)
                 throw new CallException("A request needs a \"method\".");
@@ -159,13 +166,32 @@ sealed class LocalApi : IEngineEvents
             w.WriteNumber("apiVersion", EngineInfo.ApiVersion);
             w.WriteNumber("engineVersion", EngineBuild.Version);
             w.WriteString("platform", RuntimeInformation.RuntimeIdentifier);
+            w.WriteString("network", _vpn.Name);
+            if (_vpn is GuardedVpn) w.WriteNumber("guardLeaseSeconds", (int)GuardedVpn.LeaseTimeout.TotalSeconds);
         }),
         ["connect"] = a =>
         {
+            IPAddress? server = null;
+            if (a.TryGetProperty("serverAddress", out var sa) && sa.ValueKind != JsonValueKind.Null)
+            {
+                if (sa.ValueKind != JsonValueKind.String || !IPAddress.TryParse(sa.GetString(), out server))
+                    throw new CallException("Argument \"serverAddress\" isn't an IP address.");
+            }
             var why = _session.Connect(
                 Calls.Str(a, "username"), Calls.Str(a, "password"),
-                (int)Calls.Num(a, "listenPort", 0, 65535), Calls.Str(a, "networkId"));
+                (int)Calls.Num(a, "listenPort", 0, 65535), Calls.Str(a, "networkId"), server);
             return why == null ? Calls.Ok : Calls.Error(why);
+        },
+        // The Companion's VPN guard (O3), renewed while it holds: HOST.md §4.
+        ["vpnGuard"] = a =>
+        {
+            if (_vpn is not GuardedVpn guarded) throw new CallException("This engine isn't running behind the VPN guard.");
+            var ok = Calls.Bool(a, "ok");
+            string? message = a.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String
+                ? m.GetString() : null;
+            if (message is { Length: > 300 }) message = message[..300];
+            guarded.Verdict(ok, message);
+            return Calls.Ok;
         },
         ["disconnect"] = _ =>
         {
@@ -240,7 +266,7 @@ sealed class LocalApi : IEngineEvents
         w.WriteString("cb", "onEnded");
         w.WriteString("reason", reason);
         w.WriteString("message", message);
-    });
+    }, droppable: false);
 
     public void OnEvent(string type, string json) => Send(w =>
     {

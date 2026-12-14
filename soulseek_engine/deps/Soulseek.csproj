@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Host-only build of the Soulseek 10.0.2 source pinned in prepare.sh. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Version>10.0.2</Version>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CSharp" Version="4.7.0" />
+    <PackageReference Include="System.Memory" Version="4.6.0" />
+  </ItemGroup>
+  <Target Name="PrepareSoulseekSource" BeforeTargets="BeforeBuild">
+    <Exec Command="sh &quot;$(MSBuildProjectDirectory)/prepare.sh&quot; &quot;$(IntermediateOutputPath)soulseek-source&quot;" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)soulseek-source/src/**/*.cs" />
+    </ItemGroup>
+  </Target>
+</Project>

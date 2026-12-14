@@ -90,6 +90,9 @@ sealed class HostPlatform(string downloadsRoot, IHostVpn vpn) : IEnginePlatform
 
     public string UserDescription => "Mai-An";
 
+    /// <summary>Never: the system resolver isn't bound to the VPN. <c>connect</c> brings the checked address.</summary>
+    public bool ResolvesNames => false;
+
     /// <summary>
     /// <paramref name="path"/> with every link resolved (libc <c>realpath</c>,
     /// on Linux and macOS alike), or null when it doesn't exist.

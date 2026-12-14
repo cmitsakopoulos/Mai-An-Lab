@@ -7,11 +7,13 @@ using System.Text;
 namespace MaiAn.Fixtures;
 
 /// <summary>
-/// A Soulseek server for tests, on 127.0.0.1 only: just enough of the
-/// server protocol for login, search and downloads between clients on this
-/// computer. Accounts are made on first login (like Soulfind) and live in
-/// memory; a second login with the same name kicks the first (code 41), as
-/// the real server does. It never talks to anything but loopback clients.
+/// A Soulseek server for tests: just enough of the server protocol for
+/// login, search and downloads between clients on this computer (127.0.0.1,
+/// the default: loopback clients only) or, for the host engine's container
+/// tests, on one private test network (<c>bind</c> = that address).
+/// Accounts are made on first login (like Soulfind) and live in memory; a
+/// second login with the same name kicks the first (code 41), as the real
+/// server does. Peers are given each other's real addresses.
 ///
 /// Handles: Login (1), SetListenPort (2), GetPeerAddress (3),
 /// ConnectToPeer (18, relayed), FileSearch (26, sent to every other user).
@@ -29,14 +31,29 @@ sealed class FixtureServer : IDisposable
     {
         public string Name { get; } = name;
         public TcpClient Tcp { get; } = tcp;
+        public IPAddress Address { get; } = ((IPEndPoint)tcp.Client.RemoteEndPoint!).Address.MapToIPv4();
         public int ListenPort;
         public readonly SemaphoreSlim WriteLock = new(1, 1);
     }
 
-    public FixtureServer(int port, Action<string>? log = null)
+    readonly bool _loopbackOnly;
+
+    public FixtureServer(int port, Action<string>? log = null, IPAddress? bind = null)
     {
         _log = log ?? (_ => { });
-        _listener = new TcpListener(IPAddress.Loopback, port);
+        bind ??= IPAddress.Loopback;
+        // Any: inside a throwaway container on an internal network; clients are still checked below.
+        if (!IPAddress.IsLoopback(bind) && !IsPrivate(bind) && !bind.Equals(IPAddress.Any))
+            throw new ArgumentException("A fixture server listens on loopback or a private test network only.");
+        _loopbackOnly = IPAddress.IsLoopback(bind);
+        _listener = new TcpListener(bind, port);
+    }
+
+    /// <summary>RFC 1918: a container network, never the internet.</summary>
+    static bool IsPrivate(IPAddress ip)
+    {
+        var b = ip.MapToIPv4().GetAddressBytes();
+        return b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168);
     }
 
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -62,7 +79,8 @@ sealed class FixtureServer : IDisposable
             TcpClient tcp;
             try { tcp = await _listener.AcceptTcpClientAsync(_stop.Token); }
             catch (Exception) { return; }
-            if (tcp.Client.RemoteEndPoint is not IPEndPoint { } ep || !IPAddress.IsLoopback(ep.Address))
+            if (tcp.Client.RemoteEndPoint is not IPEndPoint { } ep ||
+                !(IPAddress.IsLoopback(ep.Address) || (!_loopbackOnly && IsPrivate(ep.Address))))
             {
                 tcp.Dispose();
                 continue;
@@ -112,7 +130,7 @@ sealed class FixtureServer : IDisposable
                         Logins.AddOrUpdate(name, 1, (_, n) => n + 1);
                         _log($"fixture server: {name} logged in");
                         await Send(tcp, me, w => w.Int(1).Byte(1).Str("Welcome to the fixture server")
-                            .Ip(IPAddress.Loopback).Str(Md5(pass)).Byte(0));
+                            .Ip(me.Address).Str(Md5(pass)).Byte(0));
                         break;
                     }
                     case 2: // SetListenPort
@@ -122,7 +140,7 @@ sealed class FixtureServer : IDisposable
                     {
                         var name = r.Str();
                         var port = _online.TryGetValue(name, out var u) ? u.ListenPort : 0;
-                        var ip = port > 0 ? IPAddress.Loopback : IPAddress.Any;
+                        var ip = port > 0 ? u!.Address : IPAddress.Any;
                         await Send(tcp, me, w => w.Int(3).Str(name).Ip(ip).Int(port));
                         break;
                     }
@@ -134,7 +152,7 @@ sealed class FixtureServer : IDisposable
                         var type = r.Str();
                         if (_online.TryGetValue(name, out var target))
                             await Send(target.Tcp, target, w => w.Int(18).Str(me.Name).Str(type)
-                                .Ip(IPAddress.Loopback).Int(me.ListenPort).Int(token).Byte(0));
+                                .Ip(me.Address).Int(me.ListenPort).Int(token).Byte(0));
                         break;
                     }
                     case 26: // FileSearch: to every other user, as the server does

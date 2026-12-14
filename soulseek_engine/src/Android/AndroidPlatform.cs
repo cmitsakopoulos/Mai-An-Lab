@@ -74,6 +74,9 @@ sealed class AndroidPlatform(Context ctx, Func<string?> enterForeground, Action 
     }
 
     public string UserDescription => "Mai-An for Android";
+
+    /// <summary>The process is bound to the VPN, so its lookups go through it.</summary>
+    public bool ResolvesNames => true;
 }
 
 /// <summary>

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The host engine in its guarded VPN mode (HOST.md §4, O10/O13): see Program.cs. -->
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><InvariantGlobalization>true</InvariantGlobalization></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../FixtureServer/FixtureServer.cs" />
+    <Compile Include="../FixtureServer/FixturePeer.cs" />
+    <Compile Include="../FixtureServer/SlowStream.cs" />
+    <Compile Include="../HostInteropTest/EngineProcess.cs" />
+  </ItemGroup>
+  <ItemGroup><PackageReference Include="Soulseek" Version="10.0.2" /></ItemGroup>
+</Project>

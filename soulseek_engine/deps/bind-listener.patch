@@ -1,0 +1,41 @@
+--- a/src/Network/Tcp/Listener.cs
++++ b/src/Network/Tcp/Listener.cs
+@@ -53,5 +53,19 @@
+             IPAddress = ipAddress;
+             Port = port;
+             ConnectionOptions = connectionOptions ?? new ConnectionOptions();
+-            TcpListener = tcpListener ?? new TcpListenerAdapter(new TcpListener(ipAddress, port));
++            if (tcpListener == null)
++            {
++                var listener = new TcpListener(ipAddress, port);
++                try
++                {
++                    ConnectionOptions.ConfigureSocket(listener.Server);
++                    tcpListener = new TcpListenerAdapter(listener);
++                }
++                catch
++                {
++                    listener.Stop();
++                    throw;
++                }
++            }
++            TcpListener = tcpListener;
+         }
+@@ -111,7 +125,16 @@
+                 Task.Run(() =>
+                 {
+                     var endPoint = (IPEndPoint)client.Client.RemoteEndPoint;
+-                    var eventArgs = new Connection(endPoint, ConnectionOptions, new TcpClientAdapter(client));
++                    Connection eventArgs;
++                    try
++                    {
++                        eventArgs = new Connection(endPoint, ConnectionOptions, new TcpClientAdapter(client));
++                    }
++                    catch
++                    {
++                        client.Dispose();
++                        throw;
++                    }
+                     Accepted?.Invoke(this, eventArgs);
+                 }).Forget();
+             }

@@ -57,8 +57,8 @@ static class HostMain
         }
         IHostVpn vpn = network switch
         {
-            // O3 plugs the host's VPN check in here (HOST.md §4). Until then: no session.
-            "vpn" => new NoHostVpn(),
+            // The Companion's O3 guard drives it; the engine checks and binds itself (HOST.md §4).
+            "vpn" => new GuardedVpn(),
             "loopback-test" => new LoopbackTestVpn(),
             _ => null!,
         };
@@ -138,7 +138,7 @@ static class HostMain
         Log.Info("caller attached");
         await using (var stream = new NetworkStream(conn, ownsSocket: true))
         {
-            await new LocalApi(session, stream).RunAsync(stop.Token);
+            await new LocalApi(session, vpn, stream).RunAsync(stop.Token);
         }
         Log.Info("caller gone: exiting");
         return 0;
