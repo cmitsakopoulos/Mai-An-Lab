@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/haptics.dart';
+import 'search_result_adapter.dart';
 import '../data/library_repository.dart';
 import '../player/player_controller.dart';
 import '../player/queue_store.dart';
@@ -938,6 +939,21 @@ class SearchTabController extends ChangeNotifier {
   final _alternatives = <String, List<Map<String, Object?>>>{};
 
   void _trySomeoneElse(SoulseekTransfer transfer) {
+    if (transfer.alternatives.isNotEmpty && soulseek != null) {
+      unawaited(() async {
+        try {
+          final from = await soulseek!.retryAlternative(transfer);
+          onSnack?.call(
+            from == null
+                ? 'No other source for this file. Search again to find more people.'
+                : 'Queued from $from',
+          );
+        } on SoulseekBlockedException catch (e) {
+          onSnack?.call(e.message);
+        }
+      }());
+      return;
+    }
     final candidates = _alternatives[transfer.id] ?? const [];
     final next = candidates
         .where((row) => row['username'] != transfer.username)
@@ -975,6 +991,27 @@ class SearchTabController extends ChangeNotifier {
       }
     }
     return byId;
+  }
+
+  List<SearchResult> delegatedSoulseekFiles(
+    List<Map<String, Object?>> records,
+  ) {
+    final sources = _groupedFiles();
+    return [
+      for (final record in records)
+        for (final file
+            in record['media_type'] == 'album'
+                ? soulseekFolderFiles(record)
+                : [record])
+          readResult(file).copyWith(
+            peerFiles: otherPeerOffers([
+              for (final row
+                  in sources[file['id']] ?? const <Map<String, Object?>>[])
+                if (row['slsk_file'] case final SoulseekFile offered)
+                  (username: '${row['username']}', file: offered),
+            ], '${file['username']}'),
+          ),
+    ];
   }
 
   /// Download Soulseek tracks, or every file of peer folders.

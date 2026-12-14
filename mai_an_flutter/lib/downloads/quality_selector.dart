@@ -99,7 +99,7 @@ Future<String?> showQualitySelectorBatch(
   String? defaultQuality,
   VoidCallback? onDone,
   Future<void> Function(String tier)? submit,
-  List<Map<String, Object?>>? delegatedFiles,
+  List<SearchResult>? delegatedFiles,
 }) async {
   if (records.isEmpty) return null;
   final source = '${records.first['source'] ?? 'qobuz'}';
@@ -115,7 +115,7 @@ Future<String?> showQualitySelectorBatch(
         await household.destinations.submit(
           uid: target,
           source: source,
-          items: (delegatedFiles ?? records).map(readResult).toList(),
+          items: delegatedFiles ?? records.map(readResult).toList(),
           tier: tier,
         );
         onSnack(

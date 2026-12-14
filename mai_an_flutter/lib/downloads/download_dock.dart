@@ -1,7 +1,5 @@
 import '../soulseek/soulseek_ui.dart';
 import 'package:mai_an_core/download_jobs.dart' as remote;
-import 'package:mai_an_core/formats.dart';
-import '../soulseek/soulseek_models.dart';
 import 'package:flutter/material.dart';
 
 import '../search/search_messages.dart';
@@ -444,28 +442,7 @@ class _RemoteJob extends StatelessWidget {
 
   Future<void> _local(BuildContext context) async {
     try {
-      for (final (i, item) in job.items.indexed) {
-        if (job.progress.items[i].state == remote.DownloadItemState.done) {
-          continue;
-        }
-        if (!item.isSoulseek) {
-          queue.enqueue(item.toMap(), qualityTier: job.tier);
-        } else {
-          final session = queue.soulseek;
-          if (session == null) throw StateError('Soulseek is unavailable.');
-          await session.download(
-            item.peer!.username,
-            SoulseekFile(
-              filename: item.filename,
-              size: item.size,
-              bitRate: item.quality.bitRate,
-              bitDepth: item.quality.bitDepth,
-              sampleRate: item.quality.sampleRate,
-            ),
-            requestedTier: FormatProfile.tryParseTier(job.tier),
-          );
-        }
-      }
+      await queue.runAddressedHere(job.uid);
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -495,7 +472,33 @@ class _RemoteJob extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(household.line(job)),
+          if (job.requestedBy == household.self &&
+              job.otherPeerFiles().isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                try {
+                  await household.tryOtherPeer(job.uid);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Queued on ${household.name(job.targetDevice)}.',
+                        ),
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(
+                      context,
+                    ).showSnackBar(SnackBar(content: Text('$e')));
+                  }
+                }
+              },
+              child: const Text('Try someone else'),
+            ),
           if (job.phase == remote.DownloadJobPhase.failed &&
+              job.source != 'library' &&
               job.requestedBy == household.self)
             TextButton(
               onPressed: () => _local(context),

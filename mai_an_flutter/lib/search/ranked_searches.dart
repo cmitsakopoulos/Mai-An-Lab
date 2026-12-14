@@ -17,6 +17,39 @@ class RankedSearches {
 
   bool has(String id) => _entries.containsKey(id);
 
+  /// Exact-file alternatives for a track sent from the Companion. A folder
+  /// can contain several tracks, each with its own matching peers.
+  Map<String, List<SoulseekPeerFile>> peerFiles(
+    String id, {
+    required String tier,
+  }) {
+    final set = _entries[id]?.soulseek;
+    if (set == null) return const {};
+    final index = <String, List<SoulseekPeerFile>>{};
+    for (final group in set.grouped(
+      set.ungrouped(folders: false),
+      SearchRefine.none,
+      folders: false,
+      tier: tier,
+    )) {
+      final rows = group['sources'];
+      if (rows is! List || rows.length < 2) continue;
+      final files = <SoulseekPeerFile>[];
+      for (final row in rows.whereType<Map<Object?, Object?>>()) {
+        final match = set.trackById('${row['member_id']}');
+        final file = match?['slsk_file'];
+        final username = match?['username'];
+        if (file is SoulseekFile && username is String) {
+          files.add((username: username, file: file));
+        }
+      }
+      for (final offer in files) {
+        index['${offer.username}|${offer.file.filename}'] = files;
+      }
+    }
+    return index;
+  }
+
   /// Qobuz/Deezer results of one search.
   void putOnline(String id, String source, List<Map<String, Object?>> items) =>
       _put(id, _Ranked.online(source, items));

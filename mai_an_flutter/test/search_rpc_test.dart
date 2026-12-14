@@ -532,6 +532,69 @@ listen_port = 50300
   );
 
   test(
+    'Companion retry uses a grouped peer only after an explicit RPC',
+    () async {
+      final search = callRpc(
+        'soulseek.search',
+        {'query': 'Roygbiv', 'rows': true},
+        null,
+        'grouped',
+      );
+      for (var i = 0; i < 100 && engine.lastSearch == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      engine.lastSearch!.add(
+        const SoulseekResponse(
+          username: 'peer_bob',
+          hasFreeUploadSlot: false,
+          uploadSpeed: 250000,
+          queueLength: 2,
+          files: [
+            SoulseekFile(
+              filename: r'@@other\Boards\01 - Roygbiv.flac',
+              size: 18000000,
+              bitDepth: 16,
+              sampleRate: 44100,
+              lengthSeconds: 151,
+            ),
+          ],
+        ),
+      );
+      expect((await search)['ok'], isTrue);
+      final queued = await callRpc('soulseek.download', {
+        'searchId': 'grouped',
+        'groupId': 'result-group',
+        'username': 'peer_alice',
+        'qualityTier': 'mp3',
+        'files': [
+          {'filename': r'@@music\Boards\01 - Roygbiv.flac', 'size': 18000000},
+        ],
+      });
+      expect(queued['ok'], isTrue);
+      final first = soulseek.transfers.single;
+      expect(first.username, 'peer_alice');
+      first.state = TransferState.failed;
+      expect(soulseek.transfers, hasLength(1));
+
+      final retry = await callRpc('soulseek.try_else', {
+        'transferId': first.id,
+      });
+      expect(retry['ok'], isTrue);
+      expect(retry['data'], containsPair('from', 'peer_bob'));
+      final second = soulseek.transfers.first;
+      expect(second.file.filename, r'@@other\Boards\01 - Roygbiv.flac');
+      expect(second.requestedTier?.tierKey, 'mp3');
+      expect(second.groupId, 'result-group');
+      second.state = TransferState.failed;
+      expect(
+        (await callRpc('soulseek.try_else', {'transferId': second.id}))['ok'],
+        isFalse,
+      );
+      expect(soulseek.transfers, hasLength(2));
+    },
+  );
+
+  test(
     'delegated RPC returns the uid carried to a second catalogue without local enqueue',
     () async {
       final a = cat.Catalogue(sql.sqlite3.openInMemory());

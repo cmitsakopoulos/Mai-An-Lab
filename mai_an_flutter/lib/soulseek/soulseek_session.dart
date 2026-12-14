@@ -750,6 +750,10 @@ class SoulseekSession extends ChangeNotifier {
     String username,
     SoulseekFile file, {
     FormatProfile? requestedTier,
+    String? searchId,
+    String? groupId,
+    List<SoulseekPeerFile>? alternatives,
+    Set<String>? triedPeers,
   }) async {
     final id = '$username|${file.filename}';
     final existing = _transfers[id];
@@ -772,10 +776,54 @@ class SoulseekSession extends ChangeNotifier {
     await goOnline();
     final t = existing ?? SoulseekTransfer(username: username, file: file);
     t.requestedTier = requestedTier ?? t.requestedTier;
+    if (alternatives != null) {
+      t.searchId = searchId;
+      t.groupId = groupId;
+      t.alternatives = alternatives;
+      t.triedPeers = {...?triedPeers, username};
+    }
     _transfers.remove(id);
     _transfers[id] = t;
     _start(t);
     return true;
+  }
+
+  /// Runs only in response to an explicit retry action. Each peer is tried
+  /// at most once as that action moves through the same result group.
+  final _retryingAlternatives = <SoulseekTransfer>{};
+
+  Future<String?> retryAlternative(SoulseekTransfer transfer) async {
+    final message = transferMessage(
+      transfer,
+      now: now(),
+      lastBytesAt: transfer.lastBytesAt,
+    );
+    if (message.action != MessageAction.trySomeoneElse) return null;
+    final next = transfer.alternatives
+        .where(
+          (offer) =>
+              offer.username != transfer.username &&
+              !transfer.triedPeers.contains(offer.username),
+        )
+        .firstOrNull;
+    if (next == null || !_retryingAlternatives.add(transfer)) return null;
+    try {
+      final queued = await download(
+        next.username,
+        next.file,
+        requestedTier: transfer.requestedTier,
+        searchId: transfer.searchId,
+        groupId: transfer.groupId,
+        alternatives: transfer.alternatives,
+        triedPeers: transfer.triedPeers,
+      );
+      if (!queued) return null;
+      transfer.triedPeers = {...transfer.triedPeers, next.username};
+      if (!transfer.state.isFinished) cancel(transfer);
+      return next.username;
+    } finally {
+      _retryingAlternatives.remove(transfer);
+    }
   }
 
   void cancel(SoulseekTransfer t) {

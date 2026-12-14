@@ -155,6 +155,8 @@ class TransferUpdate {
   final String? localPath;
 }
 
+typedef SoulseekPeerFile = ({String username, SoulseekFile file});
+
 /// A download as the session tracks it.
 class SoulseekTransfer {
   SoulseekTransfer({
@@ -166,6 +168,10 @@ class SoulseekTransfer {
   final String username;
   final SoulseekFile file;
   FormatProfile? requestedTier;
+  String? searchId;
+  String? groupId;
+  List<SoulseekPeerFile> alternatives = const [];
+  Set<String> triedPeers = const {};
   TransferState state;
   int bytes = 0;
   int? queuePosition;

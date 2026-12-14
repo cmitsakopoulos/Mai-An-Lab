@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:mai_an_core/search_palette.dart';
+import 'package:mai_an_core/download_jobs.dart' show DownloadJobPhase;
 
 import '../data/library_repository.dart';
 import '../downloads/download_queue.dart';
@@ -170,11 +171,15 @@ class RemoteSearchService {
     'downloads.enqueue',
     'downloads.action',
     'downloads.subscribe',
+    'jobs.run_here',
+    'jobs.stop',
+    'jobs.try_else',
     'soulseek.state',
     'soulseek.connect',
     'soulseek.disconnect',
     'soulseek.search',
     'soulseek.download',
+    'soulseek.try_else',
     'soulseek.transfer_action',
     'soulseek.stay_online',
     'soulseek.wishlist',
@@ -308,6 +313,61 @@ class RemoteSearchService {
         mutates: false,
         handler: (p, ctx) => subscribeDownloads(p, ctx),
       ),
+      RpcMethod(
+        name: 'jobs.run_here',
+        version: 1,
+        mutates: true,
+        summarize: (_) => 'download_on_phone',
+        handler: (p, _) async {
+          await requireVpn();
+          try {
+            final count = await downloads.runAddressedHere(
+              '${p['jobId'] ?? ''}',
+            );
+            return {'queued': count, 'soulseek': soulseekState()};
+          } on StateError catch (e) {
+            throw RpcException(RpcException.notFound, e.message);
+          } on SoulseekBlockedException catch (e) {
+            throw RpcException(RpcException.denied, e.message);
+          }
+        },
+      ),
+      RpcMethod(
+        name: 'jobs.stop',
+        version: 1,
+        mutates: true,
+        summarize: (_) => 'stop_delegated_job',
+        handler: (p, _) async {
+          final id = p['jobId'];
+          final household = downloads.household;
+          if (id is! String ||
+              household == null ||
+              !household.jobs.any((j) => j.uid == id)) {
+            throw const RpcException(
+              RpcException.notFound,
+              'That download is no longer listed.',
+            );
+          }
+          await household.stop(id);
+          return {'ok': true};
+        },
+      ),
+      RpcMethod(
+        name: 'jobs.try_else',
+        version: 1,
+        mutates: true,
+        summarize: (_) => 'retry_delegated_peer',
+        handler: (p, _) async {
+          final household = downloads.household;
+          if (household == null) {
+            throw const RpcException(
+              RpcException.unavailable,
+              'The download list is unavailable.',
+            );
+          }
+          return {'jobId': await household.tryOtherPeer('${p['jobId'] ?? ''}')};
+        },
+      ),
     ]);
     if (soulseek == null) return;
     rpc.registerAll([
@@ -344,6 +404,13 @@ class RemoteSearchService {
         summarize: (p) =>
             'user=${p['username']} files=${p['files'] is List ? (p['files']! as List).length : 0}',
         handler: (p, _) => soulseekDownload(p),
+      ),
+      RpcMethod(
+        name: 'soulseek.try_else',
+        version: 1,
+        mutates: true,
+        summarize: (_) => 'retry_peer',
+        handler: (p, _) => soulseekTryElse(p),
       ),
       RpcMethod(
         name: 'soulseek.transfer_action',
@@ -848,10 +915,37 @@ class RemoteSearchService {
 
   Map<String, Object?> downloadsState() {
     final rawQuality = config.config.sources.defaultQuality;
+    final household = downloads.household;
     return {
       'defaultQuality': _normalizeTier(rawQuality),
       'activeCount': downloads.activeCount,
-      'jobs': [for (final j in downloads.jobs) _jobJson(j)],
+      'jobs': [
+        for (final j in downloads.jobs) _jobJson(j),
+        if (household != null)
+          for (final job in household.jobs)
+            {
+              'jobId': job.uid,
+              'source': job.source,
+              'phase': job.phase.wire,
+              'title': job.items.first.title,
+              'canRetryPeer':
+                  job.requestedBy == household.self &&
+                  job.otherPeerFiles().isNotEmpty,
+              'say': SearchMessage(
+                household.line(job),
+                job.phase == DownloadJobPhase.failed
+                    ? MessageTone.problem
+                    : MessageTone.working,
+                job.phase == DownloadJobPhase.failed &&
+                        job.requestedBy == household.self &&
+                        job.source != 'library'
+                    ? MessageAction.downloadHere
+                    : !job.phase.terminal && !job.cancelRequested
+                    ? MessageAction.stop
+                    : MessageAction.none,
+              ).toJson(),
+            },
+      ],
       'soulseek': soulseekState(),
     };
   }
@@ -1259,6 +1353,16 @@ class RemoteSearchService {
     var queued = 0;
     var skipped = 0;
     final addressed = <SearchResult>[];
+    final searchId = params['searchId'] is String
+        ? params['searchId'] as String
+        : null;
+    final groupId = params['groupId'] is String
+        ? params['groupId'] as String
+        : null;
+    final tier = _searchTier({'tier': params['qualityTier']});
+    final alternatives = searchId == null
+        ? const <String, List<SoulseekPeerFile>>{}
+        : ranked.peerFiles(searchId, tier: tier);
     try {
       for (final raw in rawFiles.take(100)) {
         if (raw is! Map) continue;
@@ -1285,6 +1389,10 @@ class RemoteSearchService {
               peer: PeerOffer(username: username),
               size: file.size,
               quality: qualityOfFile(file),
+              peerFiles: otherPeerOffers(
+                alternatives['$username|$filename'] ?? const [],
+                username,
+              ),
             ),
           );
           continue;
@@ -1292,9 +1400,10 @@ class RemoteSearchService {
         final added = await s!.download(
           username,
           file,
-          requestedTier: FormatProfile.tryParseTier(
-            params['qualityTier'] ?? config.config.sources.defaultQuality,
-          ),
+          requestedTier: FormatProfile.tryParseTier(tier),
+          searchId: searchId,
+          groupId: groupId,
+          alternatives: alternatives['$username|$filename'],
         );
         if (added) {
           queued++;
@@ -1327,6 +1436,37 @@ class RemoteSearchService {
       );
     }
     return {'queued': queued, 'skipped': skipped, 'soulseek': soulseekState()};
+  }
+
+  Future<Map<String, Object?>> soulseekTryElse(
+    Map<String, Object?> params,
+  ) async {
+    final session = _requireSoulseek();
+    final transfer = session.transfers
+        .where((t) => t.id == params['transferId'])
+        .firstOrNull;
+    if (transfer == null) {
+      throw const RpcException(
+        RpcException.notFound,
+        'That transfer is no longer in Downloads.',
+      );
+    }
+    try {
+      final from = await session.retryAlternative(transfer);
+      if (from == null) {
+        throw const RpcException(
+          RpcException.notFound,
+          'No other source for this file. Search again to find more people.',
+        );
+      }
+      return {'from': from, 'soulseek': soulseekState()};
+    } on SoulseekBlockedException catch (e) {
+      throw RpcException(
+        RpcException.denied,
+        e.message,
+        details: {'block': e.block.name},
+      );
+    }
   }
 
   Future<Map<String, Object?>> soulseekTransferAction(
@@ -1496,6 +1636,8 @@ class RemoteSearchService {
     'state': t.state.name,
     'queuePosition': t.queuePosition,
     'message': t.message,
+    'searchId': ?t.searchId,
+    'groupId': ?t.groupId,
     'say': transferMessage(
       t,
       now: DateTime.now(),

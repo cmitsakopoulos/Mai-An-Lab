@@ -188,6 +188,29 @@ class PeerOffer {
   int get hashCode => Object.hash(username, freeSlot, queueLength, uploadSpeed);
 }
 
+/// The exact alternate file offered by a peer for the same grouped result.
+class PeerFileOffer {
+  const PeerFileOffer(this.username, this.filename, this.size, this.quality);
+
+  final String username, filename;
+  final int size;
+  final AudioQuality quality;
+
+  Map<String, Object?> toJson() => {
+    'username': username,
+    'filename': filename,
+    'size': size,
+    'quality': quality.toJson(),
+  };
+
+  factory PeerFileOffer.fromJson(Map<String, Object?> json) => PeerFileOffer(
+    _str(json['username']),
+    _str(json['filename']),
+    _intOrNull(json['size']) ?? 0,
+    AudioQuality.fromJson((json['quality'] as Map).cast<String, Object?>()),
+  );
+}
+
 /// One row of search results: a track, an album (or a Soulseek folder),
 /// an artist or a playlist from Qobuz, Deezer or Soulseek.
 class SearchResult {
@@ -213,6 +236,7 @@ class SearchResult {
     this.previewable,
     this.isInLibrary = false,
     this.ownedTracks = 0,
+    this.peerFiles = const [],
     this.extra = const {},
   }) : _mapKeys = null,
        _mapValues = null;
@@ -263,6 +287,7 @@ class SearchResult {
 
   final bool isInLibrary;
   final int ownedTracks;
+  final List<PeerFileOffer> peerFiles;
 
   /// Map keys this class doesn't model, kept as they were.
   final Map<String, Object?> extra;
@@ -364,6 +389,7 @@ class SearchResult {
       previewable = r.previewable,
       isInLibrary = r.isInLibrary,
       ownedTracks = r.ownedTracks,
+      peerFiles = r.peerFiles,
       extra = r.extra;
 
   // Set by [fromMap]: the map's keys in order, and its modelled values as
@@ -485,6 +511,8 @@ class SearchResult {
     'previewable': ?previewable,
     if (isInLibrary) 'is_in_library': true,
     if (ownedTracks != 0) 'owned_tracks': ownedTracks,
+    if (peerFiles.isNotEmpty)
+      'peer_files': [for (final offer in peerFiles) offer.toJson()],
   };
 
   factory SearchResult.fromJson(Map<String, Object?> m) {
@@ -514,6 +542,11 @@ class SearchResult {
       previewable: m['previewable'] is bool ? m['previewable'] as bool : null,
       isInLibrary: m['is_in_library'] == true,
       ownedTracks: _intOrNull(m['owned_tracks']) ?? 0,
+      peerFiles: [
+        for (final offer
+            in (m['peer_files'] as List? ?? const []).whereType<Map>())
+          PeerFileOffer.fromJson(offer.cast<String, Object?>()),
+      ],
     );
   }
 
@@ -525,6 +558,7 @@ class SearchResult {
     int? ownedTracks,
     AudioQuality? quality,
     PeerOffer? peer,
+    List<PeerFileOffer>? peerFiles,
   }) {
     final r = SearchResult(
       source: source,
@@ -548,10 +582,30 @@ class SearchResult {
       previewable: previewable,
       isInLibrary: isInLibrary ?? this.isInLibrary,
       ownedTracks: ownedTracks ?? this.ownedTracks,
+      peerFiles: peerFiles ?? this.peerFiles,
       extra: extra,
     );
     final keys = _mapKeys;
     return keys == null ? r : SearchResult._shaped(r, keys, _mapValues);
+  }
+
+  SearchResult? tryAnotherPeer() {
+    if (!isSoulseek || peerFiles.isEmpty) return null;
+    final offer = peerFiles.first;
+    return SearchResult(
+      source: source,
+      kind: kind,
+      id: '${offer.username}|${offer.filename}',
+      title: title,
+      peer: PeerOffer(username: offer.username),
+      filename: offer.filename,
+      size: offer.size,
+      quality: offer.quality,
+      peerFiles: peerFiles
+          .skip(1)
+          .where((candidate) => candidate.username != offer.username)
+          .toList(),
+    );
   }
 
   @override

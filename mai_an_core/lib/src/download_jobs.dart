@@ -138,6 +138,19 @@ class DownloadJob {
   /// The target's last reported snapshot.
   final DownloadJobProgress progress;
 
+  /// Retry only files that reached a peer failure. Copies already filed and
+  /// later files that the failed job never requested are left alone.
+  List<SearchResult> otherPeerFiles() => [
+    if (source == 'soulseek' && phase == DownloadJobPhase.failed)
+      for (final (index, item) in items.indexed)
+        if (progress.items[index].state == DownloadItemState.failed &&
+            const {
+              'peer',
+              'incomplete',
+            }.contains(progress.items[index].failureCode))
+          ?item.tryAnotherPeer(),
+  ];
+
   /// Sticky across sync and replay. The runner checks this before each item
   /// and during transfers, then reports cancellation after releasing its
   /// session. Even a queued job awaits the target’s acknowledgement.
@@ -385,7 +398,13 @@ bool _validRequest(
         return item.kind == SearchKind.track &&
             _hasText(item.peer?.username) &&
             _hasText(item.filename) &&
-            item.size > 0;
+            item.size > 0 &&
+            item.peerFiles.every(
+              (offer) =>
+                  _hasText(offer.username) &&
+                  _hasText(offer.filename) &&
+                  offer.size > 0,
+            );
       }
       return const {
         SearchKind.track,

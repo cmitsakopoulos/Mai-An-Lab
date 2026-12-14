@@ -154,6 +154,23 @@ class HouseholdDownloads extends ChangeNotifier {
     await _sync();
   }
 
+  Future<String> tryOtherPeer(String uid) async {
+    final job = jobs.where((job) => job.uid == uid).firstOrNull;
+    final items = job?.otherPeerFiles() ?? const <SearchResult>[];
+    if (job == null || job.requestedBy != self || items.isEmpty) {
+      throw const RpcException(
+        RpcException.notFound,
+        'No other source for this file. Search again to find more people.',
+      );
+    }
+    return destinations.submit(
+      uid: job.targetDevice,
+      source: 'soulseek',
+      items: items,
+      tier: job.tier,
+    );
+  }
+
   Future<void> takeLogin() async {
     final repo = repository();
     if (repo == null) return;

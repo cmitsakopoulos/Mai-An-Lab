@@ -921,12 +921,13 @@ async function openGet(rows, onQueued = () => {}) {
     return;
   }
   let busy = false;
-  const submit = btn(getLabel(tier, device), async () => {
+  async function send() {
     if (busy) return;
     busy = true;
     submit.disabled = true;
     const params = {...(device.uid ? {on: device.uid} : {}), qualityTier: tier.key};
     const queued = [];
+    let retryHere = false;
     try {
       if (source === 'soulseek') {
         const submitted = new Map();
@@ -936,7 +937,7 @@ async function openGet(rows, onQueued = () => {}) {
           if (!peer.username || !files.length) continue;
           const known = submitted.get(peer.username) || new Set();
           const newFiles = files.filter(file => !known.has(file.filename));
-          if (newFiles.length) await soulseekDownloadFiles(peer.username, newFiles, {...params, ...(row.group_id ? {searchId, groupId: row.group_id} : {})});
+          if (newFiles.length) await soulseekDownloadFiles(peer.username, newFiles, {...params, searchId, groupId: row.group_id});
           for (const file of newFiles) known.add(file.filename);
           submitted.set(peer.username, known);
           queued.push(row);
@@ -956,12 +957,25 @@ async function openGet(rows, onQueued = () => {}) {
       notify('Queued ' + title + ' on ' + deviceName(device));
     } catch (e) {
       notify(e.message || 'Could not queue download', {kind: 'problem'});
+      const phone = options.devices.find(target => !target.uid);
+      if (phone && device.uid && !queued.length && e.details?.action === 'downloadOnThisPhone') {
+        retryHere = await confirmPrompt({title: 'Could not queue download', message: e.message,
+          confirm: 'Download on this phone instead'});
+        if (retryHere) {
+          device = phone;
+          busy = false;
+          return send();
+        }
+      }
     } finally {
-      onQueued(queued);
-      sheet.close();
-      if (app.S) drawSearch(app.S);
+      if (!retryHere) {
+        onQueued(queued);
+        sheet.close();
+        if (app.S) drawSearch(app.S);
+      }
     }
-  }, 'primary');
+  }
+  const submit = btn(getLabel(tier, device), send, 'primary');
   const conversion = el('p', {class: 'small mute'});
   function update() {
     submit.textContent = getLabel(tier, device);
@@ -1130,7 +1144,7 @@ async function tryElse(transfer) {
 
 function recoveryButton(transfer) {
   const message = transferMessage(transfer);
-  return transfer?.groupId && message.actionLabel && rpcCan(app.S, 'soulseek.try_else') &&
+  return transfer && message.actionLabel && rpcCan(app.S, 'soulseek.try_else') &&
     message.action === 'trySomeoneElse'
     ? btn(message.actionLabel, () => tryElse(transfer), 'ghost small', 'refresh') : null;
 }
@@ -1182,6 +1196,21 @@ function runHereButton(job) {
     ? btn(say.actionLabel, () => applyDownloadAction('jobs.run_here', {jobId: job.jobId}), 'ghost small') : null;
 }
 
+function retryHostPeerButton(job) {
+  if (!job?.canRetryPeer || !rpcCan(app.S, 'jobs.try_else')) return null;
+  return btn('Try someone else', async event => {
+    const control = event.currentTarget;
+    control.disabled = true;
+    try {
+      await rpcCall('jobs.try_else', {jobId: job.jobId});
+      notify('Queued with another peer');
+    } catch (error) {
+      control.disabled = false;
+      notify(error.message || 'Could not request another peer', {kind: 'problem'});
+    }
+  }, 'ghost small');
+}
+
 function downloadsBody() {
   const jobs = (SR.downloads?.jobs || []).filter(job => !job.isCompanionTransfer);
   const addressed = addressedJobs();
@@ -1196,7 +1225,7 @@ function downloadsBody() {
       [src, message.line || it.detail].filter(Boolean).join(' · '), ...downloadActions(it, soulseek));
   };
   const rows = [
-    ...addressed.map(job => addressedJobRow(job, job.phase === 'failed' ? runHereButton(phoneById.get(job.jobId)) : null)),
+    ...addressed.map(job => addressedJobRow(job, runHereButton(phoneById.get(job.jobId)), retryHostPeerButton(phoneById.get(job.jobId)))),
     ...jobs.filter(job => !localIds.has(job.jobId)).map(it => row(it, false)),
     ...transfers.map(it => row(it, true)),
   ];

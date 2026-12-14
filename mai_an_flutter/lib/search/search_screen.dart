@@ -265,15 +265,7 @@ class _SearchScreenState extends State<SearchScreen> {
         queue: queue,
         defaultQuality: _ctrl.sourceConfig.defaultQuality,
         onSnack: _snack,
-        delegatedFiles: peer
-            ? [
-                for (final row in records)
-                  if (row['media_type'] == 'album')
-                    ..._ctrl.soulseekFolderFiles(row)
-                  else
-                    row,
-              ]
-            : null,
+        delegatedFiles: peer ? _ctrl.delegatedSoulseekFiles(records) : null,
         submit: peer
             ? (tier) => _ctrl.downloadSoulseek(records, tier: tier)
             : null,

@@ -167,6 +167,58 @@ void main() {
     }
   });
 
+  test('a synced peer failure can retry its exact alternate file only', () {
+    final phone = device('a'), host = device('b');
+    final here = DownloadJobs(phone.cat), there = DownloadJobs(host.cat);
+    final job = here.enqueue(
+      targetDevice: host.uid,
+      source: 'soulseek',
+      tier: 'mp3',
+      items: [
+        files.first,
+        files.last.copyWith(
+          peerFiles: const [
+            PeerFileOffer(
+              'cara',
+              r'Other\02 – Next.flac',
+              505,
+              AudioQuality.unknown,
+            ),
+          ],
+        ),
+      ],
+    );
+    pull(host, phone);
+    expect(there.tryStart(job.uid), isTrue);
+    expect(
+      there.reportProgress(
+        job.uid,
+        DownloadJobProgress(
+          phase: DownloadJobPhase.failed,
+          items: const [
+            DownloadItemProgress(
+              state: DownloadItemState.done,
+              resultFormat: 'AAC 320',
+              resultDevice: 'Host',
+            ),
+            DownloadItemProgress(
+              state: DownloadItemState.failed,
+              failureCode: 'peer',
+              message: 'The peer went offline.',
+            ),
+          ],
+        ),
+      ),
+      isTrue,
+    );
+    pull(phone, host);
+    final alternative = here.get(job.uid)!.otherPeerFiles().single;
+    expect(alternative.peer?.username, 'cara');
+    expect(alternative.filename, r'Other\02 – Next.flac');
+    expect(alternative.size, 505);
+    expect(alternative.tryAnotherPeer(), isNull);
+  });
+
   test('Stop before claim skips the job and a concurrent finish stands', () {
     final phone = device('a'), host = device('b'), stop = device('c');
     final jobs = DownloadJobs(host.cat);

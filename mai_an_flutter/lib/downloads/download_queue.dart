@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/download_jobs.dart' as addressed;
 import 'package:mai_an_core/download_workflow.dart';
+import 'package:mai_an_core/formats.dart';
 
 import '../core/progress_notify.dart';
 import '../soulseek/soulseek_session.dart';
+import '../soulseek/soulseek_models.dart';
 import 'household_downloads.dart';
 import '../sync/sync_manager.dart' show TransferQueue;
 import 'file_names.dart';
@@ -205,6 +208,44 @@ class DownloadQueue implements Listenable, TransferQueue {
     _household?.removeListener(_notify);
     _household = value..addListener(_notify);
     _notify();
+  }
+
+  Future<int> runAddressedHere(String uid) async {
+    final household = _household;
+    final job = household?.jobs.where((job) => job.uid == uid).firstOrNull;
+    if (job == null ||
+        job.requestedBy != household?.self ||
+        job.phase != addressed.DownloadJobPhase.failed ||
+        job.source == 'library') {
+      throw StateError('That download cannot be moved to this phone.');
+    }
+    var queued = 0;
+    for (final (i, item) in job.items.indexed) {
+      if (job.progress.items[i].state == addressed.DownloadItemState.done) {
+        continue;
+      }
+      if (!item.isSoulseek) {
+        enqueue(item.toMap(), qualityTier: job.tier);
+        queued++;
+        continue;
+      }
+      final session = _soulseek;
+      if (session == null) throw StateError('Soulseek is unavailable.');
+      final added = await session.download(
+        item.peer!.username,
+        SoulseekFile(
+          filename: item.filename,
+          size: item.size,
+          bitRate: item.quality.bitRate,
+          bitDepth: item.quality.bitDepth,
+          sampleRate: item.quality.sampleRate,
+          isVbr: item.quality.vbr,
+        ),
+        requestedTier: FormatProfile.tryParseTier(job.tier),
+      );
+      if (added) queued++;
+    }
+    return queued;
   }
 
   SoulseekSession? _soulseek;

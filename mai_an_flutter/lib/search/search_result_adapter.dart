@@ -24,3 +24,17 @@ AudioQuality qualityOfFile(SoulseekFile f) => AudioQuality.fromExtension(
   bitRate: f.bitRate,
   vbr: f.isVbr,
 );
+
+List<PeerFileOffer> otherPeerOffers(
+  Iterable<SoulseekPeerFile> files,
+  String selected,
+) => [
+  for (final offer in files)
+    if (offer.username != selected && offer.file.size > 0)
+      PeerFileOffer(
+        offer.username,
+        offer.file.filename,
+        offer.file.size,
+        qualityOfFile(offer.file),
+      ),
+];
