@@ -1,3 +1,4 @@
+import 'package:mai_an_core/formats.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -241,22 +242,33 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   void _downloadOne(Map<String, Object?> record) {
-    if (record['source'] == 'soulseek') {
-      unawaited(_ctrl.downloadSoulseek([record]));
-      return;
-    }
+    _get([record]);
+  }
+
+  void _get(List<Map<String, Object?>> records, {bool selection = false}) {
+    if (records.isEmpty) return;
+    final peer = records.first['source'] == 'soulseek';
     final queue = widget.downloads;
     if (queue == null) {
+      if (peer) {
+        unawaited(_ctrl.downloadSoulseek(records));
+        if (selection) _ctrl.exitSelection();
+        return;
+      }
       _snack('Downloads are unavailable right now.');
       return;
     }
     unawaited(
-      showQualitySelector(
+      showQualitySelectorBatch(
         context,
-        record: record,
+        records: records,
         queue: queue,
         defaultQuality: _ctrl.sourceConfig.defaultQuality,
         onSnack: _snack,
+        submit: peer
+            ? (tier) => _ctrl.downloadSoulseek(records, tier: tier)
+            : null,
+        onDone: selection ? _ctrl.exitSelection : null,
       ),
     );
   }
@@ -268,29 +280,7 @@ class _SearchScreenState extends State<SearchScreen> {
     _snack(why ?? 'Saved "$term" to your Soulseek wishlist.');
   }
 
-  void _downloadSelection() {
-    final queue = widget.downloads;
-    final records = _ctrl.selectedRecords;
-    if (records.isEmpty) return;
-    if (_ctrl.isSoulseek) {
-      unawaited(_ctrl.downloadSoulseekSelection());
-      return;
-    }
-    if (queue == null) {
-      _snack('Downloads are unavailable right now.');
-      return;
-    }
-    unawaited(
-      showQualitySelectorBatch(
-        context,
-        records: records,
-        queue: queue,
-        defaultQuality: _ctrl.sourceConfig.defaultQuality,
-        onSnack: _snack,
-        onDone: _ctrl.exitSelection,
-      ),
-    );
-  }
+  void _downloadSelection() => _get(_ctrl.selectedRecords, selection: true);
 
   @override
   Widget build(BuildContext context) {
@@ -747,6 +737,12 @@ class _SearchScreenState extends State<SearchScreen> {
         'Open Settings',
         openAuth,
       ),
+      _
+          when ctrl.isSoulseek &&
+              soulseek != null &&
+              !soulseek.isConnected &&
+              block != SoulseekBlock.noVpn =>
+        ('Go online', () => unawaited(ctrl.search(ctrl.activeQuery))),
       _ => ('Try again', () => unawaited(ctrl.search(ctrl.activeQuery))),
     };
     return SearchEmptyState(
@@ -852,7 +848,8 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   String _getLabel(Map<String, Object?> item) {
-    if (item['source'] == 'soulseek') {
+    if (item['source'] == 'soulseek' &&
+        normalizedDefaultTier(_ctrl.sourceConfig.defaultQuality) == null) {
       final quality = readResult(item).quality;
       final tier = quality.hiRes
           ? 'Hi-Res'
@@ -870,6 +867,16 @@ class _SearchScreenState extends State<SearchScreen> {
         if (option.tier == tier) option.title,
       'on This phone',
     ].join(' · ');
+  }
+
+  String? _conversion(Map<String, Object?> item) {
+    if (item['source'] != 'soulseek') return null;
+    final tier = FormatProfile.tryParseTier(_ctrl.sourceConfig.defaultQuality);
+    if (tier == null ||
+        !tier.isLossy ||
+        !tier.needsConversion(readResult(item).quality))
+      return null;
+    return 'Will be converted to ${tier.transferLabel}';
   }
 
   bool _hasAlternates(Map<String, Object?> item) =>
@@ -926,6 +933,7 @@ class _SearchScreenState extends State<SearchScreen> {
             ? () => _downloadOne(item)
             : null,
         getLabel: _getLabel(item),
+        conversion: _conversion(item),
         choose: _hasAlternates(item)
             ? () => unawaited(_chooseSource(ctrl, item))
             : null,

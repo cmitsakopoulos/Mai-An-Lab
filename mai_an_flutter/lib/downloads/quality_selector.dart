@@ -1,3 +1,4 @@
+import 'package:mai_an_core/formats.dart';
 import 'package:flutter/material.dart';
 
 import '../ui/tokens.dart';
@@ -95,12 +96,22 @@ Future<String?> showQualitySelectorBatch(
   required void Function(String message, {IconData? icon}) onSnack,
   String? defaultQuality,
   VoidCallback? onDone,
+  Future<void> Function(String tier)? submit,
 }) async {
+  Future<void> dispatch(String tier) async {
+    if (submit != null) {
+      await submit(tier);
+      onDone?.call();
+    } else {
+      _submitRecords(records, tier, queue, onSnack, onDone);
+    }
+  }
+
   if (records.isEmpty) return null;
 
   final preset = normalizedDefaultTier(defaultQuality);
   if (preset != null) {
-    _submitRecords(records, preset, queue, onSnack, onDone);
+    await dispatch(preset);
     return preset;
   }
 
@@ -151,7 +162,13 @@ Future<String?> showQualitySelectorBatch(
                     style: const TextStyle(color: Tokens.text),
                   ),
                   subtitle: Text(
-                    opt.tier == 'hires' ? hiResSub : opt.subtitle,
+                    records.first['source'] == 'soulseek'
+                        ? FormatProfile.tryParseTier(
+                            opt.tier,
+                          )!.subtitleForSources(['soulseek'])
+                        : opt.tier == 'hires'
+                        ? hiResSub
+                        : opt.subtitle,
                     style: const TextStyle(color: Tokens.dim),
                   ),
                   onTap: () => Navigator.of(ctx).pop(opt.tier),
@@ -164,7 +181,7 @@ Future<String?> showQualitySelectorBatch(
   );
 
   if (picked == null) return null;
-  _submitRecords(records, picked, queue, onSnack, onDone);
+  await dispatch(picked);
   return picked;
 }
 

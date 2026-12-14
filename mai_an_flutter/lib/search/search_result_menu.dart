@@ -17,6 +17,7 @@ typedef SearchResultActions = ({
   VoidCallback? preview,
   VoidCallback? download,
   String getLabel,
+  String? conversion,
   VoidCallback? choose,
   VoidCallback? retry,
   VoidCallback? wishlist,
@@ -69,7 +70,7 @@ Future<void> showSearchResultMenu(
                   owned ? Icons.download_done_rounded : Icons.download_rounded,
                   a.getLabel,
                   run,
-                  subtitle: owned ? 'Already in your library' : null,
+                  subtitle: a.conversion ?? (owned ? 'Already in your library' : null),
                 ),
               if (a.choose case final run?)
                 action(Icons.group_outlined, 'Choose source…', run),

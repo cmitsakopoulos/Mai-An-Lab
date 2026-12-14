@@ -1,3 +1,4 @@
+import 'package:mai_an_core/formats.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -858,7 +859,9 @@ class SearchTabController extends ChangeNotifier {
     }
 
     final answers = _soulseekResults = SoulseekResultSet();
-    final ownership = repository()?.ownedSearchTracks().then(answers.markOwned)
+    final ownership = repository()
+        ?.ownedSearchTracks()
+        .then(answers.markOwned)
         .catchError((Object _) {});
     _searchSummary = null;
     results.showBetterMatches(); // a new search starts from its own ranking
@@ -936,27 +939,36 @@ class SearchTabController extends ChangeNotifier {
 
   void _trySomeoneElse(SoulseekTransfer transfer) {
     final candidates = _alternatives[transfer.id] ?? const [];
-    final next = candidates.where((row) => row['username'] != transfer.username).firstOrNull;
+    final next = candidates
+        .where((row) => row['username'] != transfer.username)
+        .firstOrNull;
     if (next == null) {
-      onSnack?.call('No other source for this file. Search again to find more people.');
+      onSnack?.call(
+        'No other source for this file. Search again to find more people.',
+      );
       return;
     }
     if (!transfer.state.isFinished) soulseek?.cancel(transfer);
-    unawaited(downloadSoulseek([next]));
+    _alternatives['${next['id']}'] = candidates;
+    unawaited(downloadSoulseek([next], tier: transfer.requestedTier?.tierKey));
   }
 
   Map<String, List<Map<String, Object?>>> _groupedFiles() {
     final set = _soulseekResults;
     if (set == null) return const {};
-    final groups = set.grouped(set.ungrouped(folders: false), SearchRefine.none,
-      folders: false, tier: sourceConfig.defaultQuality);
+    final groups = set.grouped(
+      set.ungrouped(folders: false),
+      SearchRefine.none,
+      folders: false,
+      tier: sourceConfig.defaultQuality,
+    );
     final byId = <String, List<Map<String, Object?>>>{};
     for (final group in groups) {
       final sources = group['sources'];
       if (sources is! List || sources.length < 2) continue;
       final members = <Map<String, Object?>>[
-        for (final member in sources.whereType<Map>())
-          if (set.trackById('${member['member_id']}') case final row?) row,
+        for (final member in sources.whereType<Map<Object?, Object?>>())
+          ?set.trackById('${member['member_id']}'),
       ];
       for (final member in members) {
         byId['${member['id']}'] = members;
@@ -966,7 +978,10 @@ class SearchTabController extends ChangeNotifier {
   }
 
   /// Download Soulseek tracks, or every file of peer folders.
-  Future<void> downloadSoulseek(List<Map<String, Object?>> records) async {
+  Future<void> downloadSoulseek(
+    List<Map<String, Object?>> records, {
+    String? tier,
+  }) async {
     final session = soulseek;
     if (session == null || records.isEmpty) return;
     var queued = 0;
@@ -982,7 +997,13 @@ class SearchTabController extends ChangeNotifier {
         for (final f in files) {
           final file = f['slsk_file'];
           if (file is! SoulseekFile) continue;
-          if (await session.download('${f['username']}', file)) {
+          if (await session.download(
+            '${f['username']}',
+            file,
+            requestedTier: FormatProfile.tryParseTier(
+              tier ?? sourceConfig.defaultQuality,
+            ),
+          )) {
             final id = '${f['username']}|${file.filename}';
             if (candidates[id] case final group?) _alternatives[id] = group;
             queued++;
@@ -1015,7 +1036,8 @@ class SearchTabController extends ChangeNotifier {
 
   @override
   void dispose() {
-    if (soulseek?.trySomeoneElse == _trySomeoneElse) soulseek?.trySomeoneElse = null;
+    if (soulseek?.trySomeoneElse == _trySomeoneElse)
+      soulseek?.trySomeoneElse = null;
     _disposed = true;
     _cancelSoulseekSearch();
     config?.removeListener(_onConfigChanged);

@@ -370,7 +370,11 @@ class _VpnLine extends StatelessWidget {
 }
 
 class SoulseekDownloadRow extends StatelessWidget {
-  const SoulseekDownloadRow({required this.transfer, required this.session});
+  const SoulseekDownloadRow({
+    super.key,
+    required this.transfer,
+    required this.session,
+  });
 
   final SoulseekTransfer transfer;
   final SoulseekSession session;
