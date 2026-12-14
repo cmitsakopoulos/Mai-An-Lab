@@ -449,6 +449,19 @@ class RemoteSearchService {
       ctx.emit({'kind': 'items', 'items': res.items.sublist(i, end)});
     }
 
+    // The next page of an earlier search joins its rows (5.2 P5).
+    final appendTo = params['appendTo'];
+    if (appendTo is String && ranked.has(appendTo)) {
+      final added = ranked.appendOnline(appendTo, res.items);
+      return {
+        'source': source,
+        'query': query,
+        'items': res.items,
+        'error': res.error,
+        'searchId': appendTo,
+        'added': added,
+      };
+    }
     ranked.putOnline(ctx.id, source, res.items);
     return {
       'source': source,
@@ -456,6 +469,7 @@ class RemoteSearchService {
       'items': res.items,
       'error': res.error,
       'searchId': ctx.id,
+      'added': res.items.length,
     };
   }
 

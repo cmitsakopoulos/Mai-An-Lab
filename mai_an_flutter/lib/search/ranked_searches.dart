@@ -19,6 +19,23 @@ class RankedSearches {
   void putOnline(String id, String source, List<Map<String, Object?>> items) =>
       _put(id, _Ranked.online(source, items));
 
+  /// More Qobuz/Deezer results for search [id] (the next page): appended
+  /// after the ones it has, skipping any it has already. Returns how many
+  /// were new; -1 when the search is unknown.
+  int appendOnline(String id, List<Map<String, Object?>> items) {
+    final e = _entries[id];
+    if (e == null || e.soulseek != null) return -1;
+    final known = {for (final m in e.items) '${m['media_type']}|${m['id']}'};
+    var added = 0;
+    for (final m in items) {
+      if (known.add('${m['media_type']}|${m['id']}')) {
+        e.items.add(m);
+        added++;
+      }
+    }
+    return added;
+  }
+
   /// A new Soulseek search: answers are added to the returned set as they
   /// arrive.
   SoulseekResultSet putSoulseek(String id) {
@@ -137,7 +154,9 @@ class RankedSearches {
 }
 
 class _Ranked {
-  _Ranked.online(this.source, this.items) : soulseek = null;
+  _Ranked.online(this.source, List<Map<String, Object?>> items)
+    : items = [...items],
+      soulseek = null;
   _Ranked.soulseek(SoulseekResultSet this.soulseek)
     : source = 'soulseek',
       items = const [];

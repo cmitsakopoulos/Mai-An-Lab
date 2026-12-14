@@ -556,7 +556,19 @@ listen_port = 50300
       final text = await rows({'text': 'zzz'});
       expect(text['shown'], 0);
 
-      final gone = await callRpc('search.rows', {'searchId': 'nope'});
+      // The next page joins the same search (5.2 P5).
+    final more = await callRpc('search.online', {
+      'query': 'Roygbiv',
+      'source': 'qobuz',
+      'mediaTypes': ['track'],
+      'offset': 100,
+      'record': false,
+      'appendTo': 'q-rows',
+    });
+    expect((more['data']! as Map)['searchId'], 'q-rows');
+    expect((more['data']! as Map)['added'], 0, reason: 'the same track again');
+
+    final gone = await callRpc('search.rows', {'searchId': 'nope'});
       expect(gone['ok'], isFalse);
       expect((gone['err']! as Map)['code'], RpcException.notFound);
     },

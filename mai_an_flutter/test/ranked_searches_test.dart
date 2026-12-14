@@ -107,4 +107,21 @@ void main() {
     expect(r.minBitrate, 256);
     expect(refineFromWire(null, source: 'qobuz').isDefault, isTrue);
   });
+
+  test('the next online page joins its search, skipping repeats', () {
+    final ranked = RankedSearches()
+      ..putOnline('q', 'qobuz', [
+        {'media_type': 'track', 'id': '1'},
+      ]);
+    expect(
+      ranked.appendOnline('q', [
+        {'media_type': 'track', 'id': '1'},
+        {'media_type': 'track', 'id': '2'},
+        {'media_type': 'album', 'id': '1'},
+      ]),
+      2,
+    );
+    expect(ranked.rows('q', SearchRefine.none)!['total'], 3);
+    expect(ranked.appendOnline('gone', const []), -1);
+  });
 }

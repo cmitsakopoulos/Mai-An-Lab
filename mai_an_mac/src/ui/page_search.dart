@@ -35,6 +35,10 @@ const SR = {
   mediaFilter: 'all', // 'all' | 'track' | 'album' | 'artist'
   quality: 'cd',
   localRows: [],
+  showN: {},         // rows shown per list before "Show more" (P5)
+  onlineOffset: 0,
+  onlineMore: false,
+  onlineLoadingMore: false,
   rows: null,        // the phone's ranked rows for the last search (search.rows)
   rowsFor: null,     // that search's id
   rowsKey: '',
@@ -114,6 +118,46 @@ async function refreshRows() {
     SR.onlineError = e.message || 'Could not load the results';
   }
   if (app.S) drawSearch(app.S);
+}
+
+// No silent caps (5.2 P5): a long list shows its first rows and says how
+// many more there are, with a button for the next ones.
+const SHOW_STEP = 200;
+function capped(list, key, render) {
+  const n = SR.showN[key] || SHOW_STEP;
+  const out = list.slice(0, n).map(render);
+  const left = list.length - n;
+  if (left > 0) {
+    out.push(el('div', {class: 'row', style: 'justify-content:center;padding:10px'},
+      btn('Show ' + Math.min(SHOW_STEP, left) + ' more · ' + left.toLocaleString() + ' not shown yet',
+        () => { SR.showN[key] = n + SHOW_STEP; drawSearch(app.S); }, 'ghost')));
+  }
+  return out;
+}
+
+const ONLINE_PAGE = 100;
+
+// The next page of Qobuz/Deezer results for the current search.
+async function loadMoreOnline() {
+  const id = SR.rowsFor;
+  if (!id || SR.onlineLoadingMore || !SR.onlineMore) return;
+  SR.onlineLoadingMore = true;
+  drawSearch(app.S);
+  const types = SR.mediaFilter === 'all' ? ['track', 'album', 'artist'] : [SR.mediaFilter];
+  try {
+    const res = await rpcCall('search.online', {
+      query: SR.q.trim(), source: SR.source, mediaTypes: types,
+      limit: ONLINE_PAGE, offset: SR.onlineOffset, record: false, appendTo: id,
+    }, {timeoutMs: 60000});
+    if (SR.rowsFor !== id) return;
+    SR.onlineOffset += ONLINE_PAGE;
+    SR.onlineMore = (res && res.added) > 0;
+  } catch (e) {
+    notify(e.message || 'Could not load more', {kind: 'problem'});
+  } finally {
+    SR.onlineLoadingMore = false;
+  }
+  refreshRows();
 }
 
 const peerOf = row => ({username: row.username, hasFreeUploadSlot: !!row.free_slot, queueLength: row.queue_length || 0, uploadSpeed: row.upload_speed || 0});
@@ -391,6 +435,7 @@ function stopActiveSearch() {
 }
 
 function resetResultView() {
+  SR.showN = {};
   SR.filterText = '';
   if ($('searchFilter')) $('searchFilter').value = '';
   SR.picked.clear();
@@ -566,10 +611,12 @@ async function runOnlineSearch() {
       query: q,
       source: SR.source,
       mediaTypes: types,
-      limit: 50,
+      limit: ONLINE_PAGE,
     }, {timeoutMs: 60000, id});
     if (SR.searchId === id) {
       SR.rowsFor = (res && res.searchId) || id;
+      SR.onlineOffset = ONLINE_PAGE;
+      SR.onlineMore = ((res && res.items) || []).length > 0;
       SR.onlineError = (res && res.error) || null;
       SR.onlineStage = '';
       if (SR.landing) SR.landingAt = 0; // recent searches changed
@@ -880,7 +927,7 @@ async function openWishlist() {
       const res = await rpcCall('soulseek.wishlist_hits', {term}, {timeoutMs: 10000});
       const rows = [];
       for (const r of (res && res.responses) || []) rows.push(...fileRows(r, r.files || []));
-      sheet.setBody(rows.length ? el('div', {class: 'list'}, rows.slice(0, 200)) : empty('search', 'No matches right now', ''));
+      sheet.setBody(rows.length ? el('div', {class: 'list'}, rows) : empty('search', 'No matches right now', ''));
     } catch (e) {
       sheet.setBody(notice('bad', 'alert', e.message || 'Could not load matches'));
     }
@@ -979,7 +1026,7 @@ function drawSearch(s) {
           btn('Play all', () => app.playPaths(paths, 0, 'search results'), 'primary', 'play'),
         ),
       ),
-      el('div', {class: 'list'}, SR.localRows.slice(0, 120).map((t, i) =>
+      el('div', {class: 'list'}, capped(SR.localRows, 'local', (t, i) =>
         item('', 'note', t.t || t.p.split('/').pop(),
           [t.a, t.al, t.f ? t.f.toUpperCase() : null, t.d ? mmss(t.d) : null].filter(Boolean).join(' · '),
           btn('Play', () => app.playPaths(paths, i, '“' + (t.t || 'Track') + '”'), 'ghost', 'play'),
@@ -1057,7 +1104,7 @@ function drawOnline(s, src, searching) {
           el('h2', {}, visible.length + ' result' + (visible.length === 1 ? '' : 's') + (hidden ? ' (' + hidden + ' hidden)' : '')),
           el('div', {class: 'right'}, btn('View Transfers', () => go('devices/transfers'), 'ghost', 'arrow')));
     kids.push(el('div', {class: 'card'}, head,
-      el('div', {class: 'list'}, visible.map(it => {
+      el('div', {class: 'list'}, capped(visible, 'online', it => {
         const mt = it.media_type || 'track';
         const title = it.ui_title || it.title || it.name || 'Unknown';
         const sub = [it.ui_subtitle || it.artist, mt.toUpperCase(), yearOf(it) || null, it.duration ? mmss(it.duration) : null, it.quality_badge || null].filter(Boolean).join(' · ');
@@ -1082,6 +1129,10 @@ function drawOnline(s, src, searching) {
         }
         return row;
       })),
+      SR.onlineMore
+        ? el('div', {class: 'row', style: 'justify-content:center;padding:10px'},
+            btn(SR.onlineLoadingMore ? 'Loading…' : 'More from ' + src.charAt(0).toUpperCase() + src.slice(1), loadMoreOnline, 'ghost', 'down'))
+        : null,
     ));
   }
   fill('searchBody', ...kids);
@@ -1171,7 +1222,7 @@ function drawSoulseek(s, searching) {
       kids.push(el('div', {class: 'card', style: 'margin-top:12px'},
         el('div', {class: 'head'}, el('h2', {}, groups.length + ' folder' + (groups.length === 1 ? '' : 's') + ' from ' + peersAnswered + ' peers'),
           el('div', {class: 'right'}, wishBtn, transfersBtn)),
-        el('div', {class: 'list'}, groups.slice(0, 120).map(g => {
+        el('div', {class: 'list'}, capped(groups, 'folders', g => {
           const spec = g.best ? fileSpecs(g.best).slice(0, 2) : [];
           return item(g.best && g.best.isLossless ? 'ok' : '', 'folder', g.name,
             [g.files.length + ' file' + (g.files.length === 1 ? '' : 's'), size(g.size), ...spec, ...peerSpecs(g.peer)].join(' · '),
@@ -1203,7 +1254,7 @@ function drawSoulseek(s, searching) {
     kids.push(el('div', {class: 'card', style: 'margin-top:12px'},
       el('div', {class: 'head'}, el('h2', {}, flat.length + ' file' + (flat.length === 1 ? '' : 's') + ' from ' + peersAnswered + ' peers'),
         el('div', {class: 'right'}, wishBtn, transfersBtn)),
-      el('div', {class: 'list'}, flat.slice(0, 150).map(({peer, file}) => {
+      el('div', {class: 'list'}, capped(flat, 'files', ({peer, file}) => {
         const folderFiles = mates.get(peer.username + '\u0000' + file.folder) || [];
         return item(file.isLossless ? 'ok' : '', 'note', file.basename || file.filename, [...fileSpecs(file), ...peerSpecs(peer)].join(' · '),
           folderFiles.length > 1 ? btn('Folder (' + folderFiles.length + ')', () => soulseekDownloadFiles(peer.username, folderFiles, folderFiles.length + ' files'), 'ghost') : null,
