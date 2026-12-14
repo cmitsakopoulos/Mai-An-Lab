@@ -77,6 +77,9 @@ yet tried on the Pixel and the Mac together.
   and album within 5% of each other in length (an AAC copy a few seconds
   shorter than the FLAC) now asks in To review instead of becoming a second
   song; pairs already split are listed there once.
+- **One Log on the Companion's Activity tab.** "Streaming now" is gone,
+  and the Link journal is part of the Log: filter by kind (Activity or Link
+  logs) and by device, then copy or clear what's shown.
 
 ## [5.1.1] - 2026-12-12
 

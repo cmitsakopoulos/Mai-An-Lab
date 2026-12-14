@@ -160,13 +160,9 @@ const uiHtml = r'''<!doctype html>
     <div class="dev-panel" data-tab="activity" role="tabpanel" hidden>
     <div class="sec" id="sec-activity">
       <div class="sec-head"><div><h2>Activity</h2><p>What this computer and the phone did, as it happened.</p></div><div class="right"></div></div>
-      <div class="grid g2" style="margin-bottom:16px">
-        <div class="card"><div class="head"><h2>Streaming now</h2></div><div id="streamsList"></div></div>
-        <div class="card"><div class="head"><h2>Stream cache</h2></div><div id="cacheList"></div></div>
-      </div>
+      <div class="card" style="margin-bottom:16px"><div class="head"><h2>Stream cache</h2></div><div id="cacheList"></div></div>
       <div class="card"><div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div><h2>Connections</h2><div class="right"><span class="sub" id="connWeek"></span></div></div><div id="sessions"></div></div>
-      <div class="card" style="margin-top:16px"><div class="head"><h2>Log</h2><div class="right"><button class="ghost" id="logClear">Clear</button></div></div><div class="log" id="log"></div></div>
-      <div class="card" style="margin-top:16px"><div class="head"><h2>Link journal</h2><div class="right"><select id="jrnDev" aria-label="Which device"><option value="all">All devices</option></select><button class="ghost" id="jrnCopy">Copy</button></div></div><p class="small mute" style="margin:0 0 8px">What happened to the link, from both sides: connections, paths, networks, the phone's screen, Doze and battery.</p><div class="log" id="jrn"></div></div>
+      <div class="card" style="margin-top:16px"><div class="head"><h2>Log</h2><div class="right"><select id="logType" aria-label="Which kind"><option value="all">Everything</option><option value="app">Activity</option><option value="link">Link logs</option></select><select id="logDev" aria-label="Which device"><option value="all">All devices</option></select><button class="ghost" id="logCopy">Copy</button><button class="ghost" id="logClear">Clear</button></div></div><div class="log" id="log"></div></div>
     </div>
     </div>
     <div class="dev-panel" data-tab="transfers" role="tabpanel" hidden>

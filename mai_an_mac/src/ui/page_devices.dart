@@ -63,7 +63,7 @@ export function renderDevices(s) {
   renderReports(s);
   // Only the open Transfers tab follows the phone's downloads live.
   if (devTab === 'transfers') renderTransfers(s); else leaveTransfers();
-  if (devTab === 'activity') { renderStreaming(s); pullJournal(true); }
+  if (devTab === 'activity') { renderCache(s); pullJournal(true); }
   renderLog(s);
 }
 
@@ -269,13 +269,7 @@ export function renderNet(s, fromGraph) {
     el('div', {class: 'net-spokes'}, spokes.length ? spokes : el('div', {class: 'net-empty'}, 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.')));
 }
 
-function renderStreaming(s) {
-  const streams = s.streams || [];
-  fill('streamsList', streams.length ? streams.map(r => {
-    const detail = [r.artist, r.from + ' → ' + r.to, r.format, cacheSize(r.rate) + '/s'].filter(Boolean).join(' · ');
-    return el('div', {}, item('blue', 'wave', r.song, detail),
-      r.total > 0 ? meter([[pctOf(r.bytes, r.total), '']], 'thin') : null);
-  }) : el('div', {class: 'small mute'}, 'Nothing is streaming.'));
+function renderCache(s) {
   const cache = s.stream_cache;
   const row = (ic, name, used, action) => item('', ic, name, used == null ? 'Usage unavailable' : cacheSize(used) + ' cached', action);
   fill('cacheList', row('chip', s.name + ' (this computer)', cache?.used, cache && clearCacheButton(cache.used)),
@@ -463,24 +457,44 @@ export function renderAttention(s) {
   return out.length;
 }
 
-let logCount = -1, logLast = 0, logSince = 0;
+// ── Log ── One box: what this computer did (Activity) and the link
+// journal from both sides (Link logs), filtered by kind and device.
+let logSince = 0, logSig = '';
+const logFmt = t => new Date(t).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'});
+
+function logLines(s) {
+  const type = $('logType').value, dev = $('logDev').value;
+  const out = [];
+  if (type !== 'link') for (const l of (s ? s.log : [])) out.push({at: l.at, dev: HERE, kind: 'app', text: l.text, bad: false});
+  if (type !== 'app') for (const e of jrn) out.push({at: e.at, dev: e.dev || HERE, kind: e.kind, text: journalText(e), bad: /down|miss|lost|sleep/.test(e.kind), seq: e.seq, data: e.data});
+  return out.filter(l => l.at > logSince && (dev === 'all' || l.dev === dev))
+    .sort((a, b) => a.at - b.at || (a.seq || 0) - (b.seq || 0));
+}
+
 export function renderLog(s) {
-  const L = $('log');
-  const last = s.log.length ? s.log[s.log.length - 1].at : 0;
-  if (s.log.length === logCount && last === logLast) return;
-  logCount = s.log.length;
-  logLast = last;
-  const lines = s.log.filter(l => l.at > logSince);
-  const stick = L.scrollTop + L.clientHeight >= L.scrollHeight - 8;
-  const fmt = t => new Date(t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
-  L.replaceChildren(...lines.map(l => el('div', {}, el('time', {}, fmt(l.at)), l.text)));
+  const pick = $('logDev'), have = [...pick.options].map(o => o.value);
+  for (const d of [HERE, ...new Set(jrn.map(e => e.dev || HERE))]) if (!have.includes(d)) { pick.append(el('option', {value: d}, d)); have.push(d); }
+  const lines = logLines(s);
+  const last = lines.length ? lines[lines.length - 1] : null;
+  const sig = $('logType').value + '|' + pick.value + '|' + logSince + '|' + lines.length + '|' + (last ? last.at + ':' + (last.seq || '') : '');
+  if (sig === logSig) return;
+  logSig = sig;
+  const L = $('log'), stick = L.scrollTop + L.clientHeight >= L.scrollHeight - 8;
+  const many = pick.value === 'all';
+  L.replaceChildren(...lines.slice(-800).map(l => el('div', {class: l.bad ? 'bad' : ''},
+    el('time', {}, logFmt(l.at)), many ? el('b', {style: 'flex:none'}, l.dev) : null, l.text)));
   if (!lines.length) L.append(el('div', {class: 'faint'}, 'Nothing yet.'));
   if (stick) L.scrollTop = L.scrollHeight;
 }
 
+function copyLog() {
+  const lines = logLines(app.S).map(l => new Date(l.at).toISOString() + '\t' + l.dev + '\t' + l.kind + '\t' + (l.data ? JSON.stringify(l.data) : l.text));
+  copyText(lines.join('\n'), lines.length + ' log lines copied');
+}
+
 // ── Link journal (5.1 N0) ── Both sides of each drop on one time line,
 // pulled while the Activity tab is open.
-let jrn = [], jrnLast = 0, jrnBusy = false, jrnSig = '';
+let jrn = [], jrnLast = 0, jrnBusy = false;
 const HERE = 'This computer';
 
 // [now]: drawing the tab (even in a window not shown yet); the timer
@@ -494,7 +508,7 @@ async function pullJournal(now) {
       if (r.last < jrnLast) jrn = [];
       jrn = jrn.concat(r.events).slice(-2000);
       jrnLast = r.last;
-      renderJournal();
+      renderLog(app.S);
     }
   } catch (_) {
   } finally { jrnBusy = false; }
@@ -536,30 +550,6 @@ export function journalText(e) {
   }
   const rest = Object.entries(d).filter(([k]) => k !== 'rseq').map(([k, v]) => k + '=' + (typeof v === 'object' ? JSON.stringify(v) : v)).join(' ');
   return e.kind + (rest ? ' ' + rest : '');
-}
-
-function renderJournal() {
-  const pick = $('jrnDev'), devs = [...new Set(jrn.map(e => e.dev || HERE))];
-  const have = [...pick.options].map(o => o.value);
-  for (const d of devs) if (!have.includes(d)) pick.append(el('option', {value: d}, d));
-  const want = pick.value, list = jrn.filter(e => want === 'all' || (e.dev || HERE) === want);
-  const sig = want + '|' + list.length + '|' + (list.length ? list[list.length - 1].seq : 0);
-  if (sig === jrnSig) return;
-  jrnSig = sig;
-  const L = $('jrn'), stick = L.scrollTop + L.clientHeight >= L.scrollHeight - 8;
-  const fmt = t => new Date(t).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'});
-  const shown = list.slice(-500).sort((a, b) => a.at - b.at || a.seq - b.seq);
-  L.replaceChildren(...shown.map(e => el('div', {class: /down|miss|lost|sleep/.test(e.kind) ? 'bad' : ''},
-    el('time', {}, fmt(e.at)), el('b', {style: 'flex:none'}, e.dev || HERE), journalText(e))));
-  if (!shown.length) L.append(el('div', {class: 'faint'}, 'Nothing yet. Events appear as devices connect, change paths and sleep.'));
-  if (stick) L.scrollTop = L.scrollHeight;
-}
-
-function copyJournal() {
-  const want = $('jrnDev').value;
-  const lines = jrn.filter(e => want === 'all' || (e.dev || HERE) === want).sort((a, b) => a.at - b.at)
-    .map(e => new Date(e.at).toISOString() + '\t' + (e.dev || HERE) + '\t' + e.kind + '\t' + JSON.stringify(e.data || {}));
-  copyText(lines.join('\n'), lines.length + ' journal lines copied');
 }
 
 // ── Problem reports ──
@@ -625,19 +615,16 @@ export function initDevices() {
     if (b) showTab(b.dataset.tab);
   });
   $('logClear').addEventListener('click', () => {
-    if (app.S && app.S.log.length) {
-      logSince = app.S.log[app.S.log.length - 1].at;
-      logCount = -1;
-      renderLog(app.S);
-    }
+    const lines = logLines(app.S);
+    if (lines.length) { logSince = lines[lines.length - 1].at; renderLog(app.S); }
   });
+  for (const id of ['logType', 'logDev']) $(id).addEventListener('change', () => renderLog(app.S));
+  $('logCopy').addEventListener('click', copyLog);
   new IntersectionObserver(es => {
     repInView = es.some(e => e.isIntersecting);
     if (repInView && app.S) renderReportsSeen(app.S);
   }, {threshold: 0.25}).observe($('repCard'));
   setInterval(() => app.S && renderLog(app.S), 30000);
-  $('jrnDev').addEventListener('change', () => { jrnSig = ''; renderJournal(); });
-  $('jrnCopy').addEventListener('click', copyJournal);
   setInterval(() => pullJournal(false), 3000);
 }
 ''';
