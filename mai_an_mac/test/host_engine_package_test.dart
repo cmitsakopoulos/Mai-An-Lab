@@ -7,8 +7,8 @@ import 'package:test/test.dart';
 
 import '../src/addressed_download_runner.dart';
 import '../src/host_engine_package.dart';
-import '../src/host_soulseek.dart';
-import '../src/soulseek_download_runner.dart';
+import '../src/host_soulseek_engine.dart';
+import '../src/mac_soulseek.dart';
 
 void main() {
   late Directory scratch;
@@ -76,24 +76,37 @@ void main() {
   test(
     'real guarded binary uses private API v2, refuses unguarded connect and exits',
     () async {
-      final engine = await HostSoulseek.start(binary!, scratch, 7);
+      final link = await ProcessEngineLink.start(
+        binary!,
+        scratch,
+        int.parse(Platform.environment['MAIAN_TEST_HOST_ENGINE_VERSION']!),
+      );
+      final replies = link.frames.where((f) => f.containsKey('seq'));
+      Future<Map<String, Object?>> call(
+        int seq,
+        String method, [
+        Map<String, Object?> args = const {},
+      ]) {
+        final reply = replies.firstWhere((f) => f['seq'] == seq);
+        link.send({'seq': seq, 'method': method, 'args': args});
+        return reply.then((f) => (f['result'] as Map).cast<String, Object?>());
+      }
+
       try {
-        final result = await engine.call('apiVersion');
+        final result = await call(1, 'apiVersion');
         expect(result['guardLeaseSeconds'], 15);
-        await expectLater(
-          engine.call('connect', {
-            'username': 'fixture',
-            'password': 'unused',
-            'listenPort': 50000,
-          }),
-          throwsA(isA<DownloadFailure>()),
-        );
+        final refused = await call(2, 'connect', {
+          'username': 'fixture',
+          'password': 'unused',
+          'listenPort': 50000,
+        });
+        expect(refused['error'], isNotNull);
       } finally {
-        await engine.close();
+        await link.close();
       }
     },
     skip: binary == null
-        ? 'Supply MAIAN_TEST_HOST_ENGINE for guarded package smoke test'
+        ? 'Supply MAIAN_TEST_HOST_ENGINE (and _VERSION) for the smoke test'
         : false,
   );
 }

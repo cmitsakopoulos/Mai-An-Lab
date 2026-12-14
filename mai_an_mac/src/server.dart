@@ -1,3 +1,4 @@
+import 'package:mai_an_core/soulseek.dart' show OfflineReason;
 import 'package:mai_an_core/link_journal.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:mai_an_core/provider_credentials.dart';
@@ -52,6 +53,7 @@ import 'addressed_download_runner.dart';
 import 'provider_download_runner.dart';
 import 'host_engine_package.dart';
 import 'library_conversion.dart';
+import 'mac_soulseek.dart';
 import 'soulseek_download_runner.dart';
 import 'playback.dart';
 import 'hasher.dart';
@@ -971,6 +973,9 @@ class CompanionServer {
         sources: _providerSources,
       );
       downloadCredentials.forgetAll();
+      if (_soulseekMade) {
+        unawaited(_soulseek.session.goOffline(OfflineReason.user));
+      }
     }
     // The others learn it from the record and the ping; a round now.
     unawaited(sayRecord(force: true));
@@ -1056,6 +1061,26 @@ class CompanionServer {
       ? 'The Soulseek engine here is not signed for this build.'
       : null;
 
+  /// 5.2 F8: the one Soulseek session this computer runs, the phone's own
+  /// code over the signed host engine; online only while a job needs it.
+  late final _soulseek = MacSoulseek(
+    package: _enginePackage,
+    minimumVersion: () => _minimumEngine,
+    rememberVersion: (version) {
+      if (version > _minimumEngine) {
+        settings.set('host_engine_version', version);
+      }
+    },
+    musicRoot: () => receiveDir,
+    storePath: '${home.root.path}/soulseek.json',
+    onAlert: notify,
+  );
+  bool _soulseekMade = false;
+  MacSoulseek get _soulseekLive {
+    _soulseekMade = true;
+    return _soulseek;
+  }
+
   static const _providerSources = {'qobuz', 'deezer', 'soulseek'};
 
   /// A provider worker behind D18's gate, checked when the job starts.
@@ -1094,12 +1119,7 @@ class CompanionServer {
       credentials: downloadCredentials,
       completion: completion,
       deviceName: deviceName,
-      engine: _enginePackage,
-      minimumVersion: () => _minimumEngine,
-      rememberVersion: (version) {
-        if (version > _minimumEngine)
-          settings.set('host_engine_version', version);
-      },
+      soulseek: _soulseekLive,
     );
     (_downloadRunner ??= AddressedDownloadRunner(
       jobs: DownloadJobs(home.catalogue),
@@ -1687,6 +1707,7 @@ class CompanionServer {
     artistPics.flush();
     _tick?.cancel();
     await _downloadRunner?.close();
+    if (_soulseekMade) await _soulseek.close();
     linkWatch.stop();
     _unwatch?.cancel();
     updates.stop();

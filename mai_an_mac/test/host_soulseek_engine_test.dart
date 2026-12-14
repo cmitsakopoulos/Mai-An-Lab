@@ -1,0 +1,289 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:mai_an_core/soulseek.dart';
+import 'package:mai_an_core/sources/source_config.dart';
+import 'package:mai_an_core/src/host_vpn.dart'
+    show HostVpnGuard, testHostVpnGuard;
+import 'package:test/test.dart';
+
+import '../src/host_engine_package.dart';
+import '../src/host_soulseek_engine.dart';
+import '../src/mac_soulseek.dart';
+
+/// The host engine's side of the socket, in memory: answers calls the way
+/// LocalApi.cs does and lets a test push callbacks.
+class FakeLink implements HostEngineLink {
+  FakeLink({this.connectError, this.onDownload});
+  final String? connectError;
+
+  /// Called after a `download` call is answered, to push its transfers.
+  final void Function(FakeLink link, Map<String, Object?> args)? onDownload;
+  final _frames = StreamController<Map<String, Object?>>();
+  final sent = <Map<String, Object?>>[];
+  bool closed = false;
+
+  Iterable<String> get methods => sent.map((f) => f['method'] as String);
+
+  @override
+  Stream<Map<String, Object?>> get frames => _frames.stream;
+
+  void push(Map<String, Object?> frame) => _frames.add(frame);
+
+  @override
+  void send(Map<String, Object?> frame) {
+    if (closed) return;
+    sent.add(frame);
+    final args = (frame['args'] as Map).cast<String, Object?>();
+    final Map<String, Object?> result = switch (frame['method']) {
+      'apiVersion' => {
+        'apiVersion': 2,
+        'network': 'guarded',
+        'guardLeaseSeconds': 15,
+      },
+      'connect' when connectError != null => {'error': connectError},
+      _ => {},
+    };
+    scheduleMicrotask(() {
+      if (closed) return;
+      push({'seq': frame['seq'], 'result': result});
+      if (frame['method'] == 'search') {
+        push({
+          'cb': 'onSearchResponse',
+          'id': args['id'],
+          'json': {
+            'username': 'peer',
+            'files': [
+              {'filename': r'@@music\A\B\01 - C.flac', 'size': 1000},
+            ],
+            'hasFreeUploadSlot': true,
+            'uploadSpeed': 100,
+            'queueLength': 0,
+          },
+        });
+        push({'cb': 'onSearchDone', 'id': args['id'], 'error': null});
+      }
+      if (frame['method'] == 'download') onDownload?.call(this, args);
+    });
+  }
+
+  @override
+  Future<void> close() async {
+    if (closed) return;
+    closed = true;
+    await _frames.close();
+  }
+}
+
+void main() {
+  late Directory tmp;
+  late Process monitor;
+  late List<FakeLink> links;
+
+  setUp(() async {
+    tmp = await Directory.systemTemp.createTemp('host-slsk-');
+    links = [];
+  });
+  tearDown(() async {
+    await tmp.delete(recursive: true);
+  });
+
+  /// A VPN guard over a fixture monitor: writing a line to [monitor]
+  /// makes it report the network changed.
+  HostVpnGuard guard() => testHostVpnGuard(
+    () async => (name: 'utun9', index: 9, address: '10.8.0.2', dns: ''),
+    helper: '/usr/bin/true',
+    interval: const Duration(hours: 1),
+    startMonitor: () async => monitor = await Process.start('/bin/sh', [
+      '-c',
+      'echo READY; read line; echo CHANGED; read keep',
+    ]),
+  );
+
+  HostSoulseekPlatform platform() => HostSoulseekPlatform(
+    identity: () async => const EngineIdentity(installed: true, trusted: true),
+    newGuard: guard,
+  );
+
+  (SoulseekSession, HostSoulseekPlatform) session({String? connectError}) {
+    final plat = platform();
+    final s = SoulseekSession(
+      platform: plat,
+      config: () => const SoulseekConfig(
+        enabled: true,
+        username: 'me',
+        password: 'pw',
+        listenPort: 50000,
+      ),
+      engineFor: (_) => HostSoulseekEngine(
+        launch: () async {
+          final link = FakeLink(connectError: connectError);
+          links.add(link);
+          return link;
+        },
+        guard: () => plat.guard,
+        serverHost: null,
+      ),
+      store: SoulseekStore('${tmp.path}/store.json'),
+      reconnectFloor: Duration.zero,
+    );
+    return (s, plat);
+  }
+
+  test('the shared session goes online, searches and goes offline over '
+      'the host socket (5.2 F8)', () async {
+    final (s, _) = session();
+    await s.goOnline();
+    expect(s.phase, SoulseekPhase.online);
+    final link = links.single;
+    expect(
+      link.methods,
+      containsAllInOrder([
+        'apiVersion',
+        'vpnGuard',
+        'setClientVersion',
+        'setUploadLimits',
+        'connect',
+      ]),
+    );
+    final connect = link.sent.firstWhere((f) => f['method'] == 'connect');
+    expect((connect['args'] as Map)['networkId'], 'utun9/10.8.0.2');
+    expect((connect['args'] as Map).containsKey('serverAddress'), isFalse);
+
+    final answers = await (await s.search('B')).toList();
+    expect(answers.single.username, 'peer');
+    expect(answers.single.files.single.basename, '01 - C.flac');
+
+    await s.goOffline(OfflineReason.user);
+    expect(link.methods.last, 'disconnect');
+    expect(link.closed, isTrue);
+    s.dispose();
+  });
+
+  test('a login the engine refuses leaves nothing running', () async {
+    final (s, _) = session(connectError: 'Wrong password.');
+    await expectLater(
+      s.goOnline(),
+      throwsA(
+        isA<SoulseekBlockedException>().having(
+          (e) => e.message,
+          'message',
+          contains('Wrong password.'),
+        ),
+      ),
+    );
+    expect(s.phase, SoulseekPhase.offline);
+    expect(links.single.closed, isTrue);
+    s.dispose();
+  });
+
+  test(
+    'the engine ending the login ends the session and the process',
+    () async {
+      final (s, _) = session();
+      await s.goOnline();
+      links.single.push({
+        'cb': 'onEnded',
+        'reason': 'kicked',
+        'message': 'Logged in from another place.',
+      });
+      await pumpUntil(() => s.phase == SoulseekPhase.offline);
+      expect(s.note, contains('Logged in from another place.'));
+      await pumpUntil(() => links.single.closed);
+      s.dispose();
+    },
+  );
+
+  test('the VPN changing ends the session and revokes the lease', () async {
+    final (s, _) = session();
+    await s.goOnline();
+    monitor.stdin.writeln('go');
+    await pumpUntil(() => s.phase == SoulseekPhase.offline);
+    final link = links.single;
+    await pumpUntil(() => link.closed);
+    final revoke = link.sent.lastWhere((f) => f['method'] == 'vpnGuard');
+    expect((revoke['args'] as Map)['ok'], isFalse);
+
+    // The next session gets a fresh guard, not the failed one.
+    await s.goOnline();
+    expect(s.phase, SoulseekPhase.online);
+    expect(links, hasLength(2));
+    await s.goOffline(OfflineReason.user);
+    s.dispose();
+  });
+
+  test('the engine process vanishing ends the session', () async {
+    final (s, _) = session();
+    await s.goOnline();
+    await links.single.close();
+    await pumpUntil(() => s.phase == SoulseekPhase.offline);
+    s.dispose();
+  });
+
+  test('a job logs in, gets its file into a private folder, then logs out '
+      'and the folder goes (5.2 F8, D21)', () async {
+    final music = Directory('${tmp.path}/Music')..createSync();
+    late String landed;
+    final mac = MacSoulseek(
+      package: HostEnginePackage(Directory('${tmp.path}/none')),
+      minimumVersion: () => 1,
+      rememberVersion: (_) {},
+      musicRoot: () => music.path,
+      storePath: '${tmp.path}/store.json',
+      serverHost: null,
+      reconnectFloor: Duration.zero,
+      identity: () async =>
+          const EngineIdentity(installed: true, trusted: true),
+      newGuard: guard,
+      launch: (dir) async {
+        final link = FakeLink(
+          onDownload: (link, args) {
+            landed = '${dir.path}/01 - C.flac';
+            File(landed).writeAsStringSync('audio');
+            link.push({
+              'cb': 'onTransfer',
+              'id': args['id'],
+              'json': {'state': 'transferring', 'bytes': 2},
+            });
+            link.push({
+              'cb': 'onTransfer',
+              'id': args['id'],
+              'json': {'state': 'completed', 'bytes': 5, 'localPath': landed},
+            });
+          },
+        );
+        links.add(link);
+        return link;
+      },
+    );
+    await mac.useLogin({
+      'username': 'me',
+      'password': 'pw',
+      'listen_port': 50000,
+    });
+    final seen = <int>[];
+    final path = await mac.fetch(
+      'peer',
+      const SoulseekFile(filename: r'@@music\A\B\01 - C.flac', size: 5),
+      progress: seen.add,
+      stopped: Completer<void>().future,
+    );
+    expect(path, landed);
+    expect(await mac.wrote(path), isTrue);
+    expect(await mac.wrote('${music.path}/elsewhere.flac'), isFalse);
+    expect(mac.session.phase, SoulseekPhase.online);
+
+    await mac.jobDone();
+    expect(mac.session.phase, SoulseekPhase.offline);
+    expect(File(landed).existsSync(), isFalse);
+    expect(music.listSync(), isEmpty);
+    await mac.close();
+  });
+}
+
+Future<void> pumpUntil(bool Function() done) async {
+  for (var i = 0; i < 200 && !done(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  expect(done(), isTrue);
+}
