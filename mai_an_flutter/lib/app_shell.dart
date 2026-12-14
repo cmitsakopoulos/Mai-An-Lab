@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 
 import 'analysis/library_analysis.dart';
@@ -20,6 +21,7 @@ import 'library/selection.dart';
 import 'onboarding/onboarding.dart';
 import 'player/player_controller.dart';
 import 'player/ui/mini_player.dart';
+import 'player/ui/mini_player_presence.dart';
 import 'search/landing_controller.dart';
 import 'search/search_controller.dart';
 import 'search/search_history.dart';
@@ -27,6 +29,7 @@ import 'search/search_screen.dart';
 import 'settings/settings_page.dart';
 import 'soulseek/soulseek_ui.dart';
 import 'ui/activity_pill.dart';
+import 'ui/dock_material.dart';
 import 'ui/frost.dart';
 import 'ui/keyboard_guard.dart';
 import 'ui/size_reporter.dart';
@@ -72,6 +75,7 @@ class AppShell extends StatefulWidget {
     this.searchTheme,
     this.searchHistory,
     this.onboarding,
+    this.iphoneDock,
   });
 
   final LibraryController library;
@@ -103,13 +107,31 @@ class AppShell extends StatefulWidget {
   /// shell after its first frame. Null when the install is set up.
   final OnboardingFlow? onboarding;
 
+  /// The iPhone dock: the compact player shows while the selected output
+  /// plays and hides when it is paused or idle; a pull up from the tab bar
+  /// shows it paused ([MiniPlayerPresence]). The dock's material follows
+  /// Reduce Transparency, Increase Contrast and Reduce Motion. Null: on iOS.
+  final bool? iphoneDock;
+
   @override
   State<AppShell> createState() => AppShellState();
 }
 
 @visibleForTesting
-class AppShellState extends State<AppShell> {
+class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late AppTab tab = _effectiveTab(widget.startTab);
+
+  late final bool _iphoneDock =
+      widget.iphoneDock ?? defaultTargetPlatform == TargetPlatform.iOS;
+
+  /// When the iPhone's compact player is on screen; null elsewhere.
+  @visibleForTesting
+  late final MiniPlayerPresence? presence = _iphoneDock
+      ? MiniPlayerPresence(widget.player)
+      : null;
+
+  /// iOS Reduce Motion (Flutter's MediaQuery doesn't carry it).
+  bool _reduceMotion = false;
 
   /// The bottom dock's real height, measured each layout ([ShellInsets]).
   final _dockHeight = ValueNotifier<double?>(null);
@@ -136,6 +158,11 @@ class AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    if (_iphoneDock) {
+      WidgetsBinding.instance.addObserver(this);
+      DockMaterial.listen();
+      _readReduceMotion();
+    }
     _tabShown(tab);
     // main.py "library": library.py's "n tracks not analysed yet" card opens
     // the Library; its Analyse button ("library:analyse") also starts the
@@ -264,8 +291,36 @@ class AppShellState extends State<AppShell> {
     }
   }
 
+  void _readReduceMotion() => _reduceMotion = WidgetsBinding
+      .instance
+      .platformDispatcher
+      .accessibilityFeatures
+      .reduceMotion;
+
+  @override
+  void didChangeAccessibilityFeatures() {
+    if (mounted) setState(_readReduceMotion);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // VoiceOver and Switch Control can't rely on the pull: the player stays.
+    presence?.pinned = MediaQuery.accessibleNavigationOf(context);
+  }
+
+  /// The pull up from the tab bar (or its VoiceOver action): the paused
+  /// player, without playing it.
+  void revealPlayer() {
+    if (presence?.reveal() ?? false) {
+      widget.haptics.trigger('selection').ignore();
+    }
+  }
+
   @override
   void dispose() {
+    if (_iphoneDock) WidgetsBinding.instance.removeObserver(this);
+    presence?.dispose();
     _dockHeight.dispose();
     widget.router?.unregister('home');
     widget.router?.unregister('library');
@@ -407,6 +462,25 @@ class AppShellState extends State<AppShell> {
       opacity: light ? 1 : GlassScope.opacityOf(context),
       child: child,
     );
+    // iPhone: the player and tab bar as one thick material, so the rows
+    // scrolling behind never read through their labels.
+    final highContrast = MediaQuery.highContrastOf(context);
+    Widget dockMaterial({required bool solid, required Widget child}) =>
+        ValueListenableBuilder<bool>(
+          valueListenable: DockMaterial.reduceTransparency,
+          builder: (context, reduce, child) => GlassScope(
+            opacity: solid
+                ? 1
+                : DockMaterial.opacity(
+                    user: GlassScope.opacityOf(context),
+                    light: light,
+                    highContrast: highContrast,
+                    reduceTransparency: reduce,
+                  ),
+            child: child!,
+          ),
+          child: child,
+        );
     // Back on a main tab sends the app to the background (like Home)
     // instead of finishing it; playback carries on either way.
     final shell = PopScope(
@@ -431,6 +505,7 @@ class AppShellState extends State<AppShell> {
         body: _ShellInsetsProvider(
           dockHeight: _dockHeight,
           player: widget.player,
+          presence: presence,
           downloads: widget.downloads,
           analysis: widget.library.analysis,
           child: Stack(
@@ -516,19 +591,42 @@ class AppShellState extends State<AppShell> {
                       ),
                       ValueListenableBuilder(
                         valueListenable: widget.player,
-                        builder: (context, player, _) => player == null
-                            ? const SizedBox.shrink()
-                            : darkOverlay(
-                                MiniPlayer(player: player, grouped: true),
+                        builder: (context, player, _) =>
+                            switch ((player, presence)) {
+                              (null, _) => const SizedBox.shrink(),
+                              (final p?, null) => darkOverlay(
+                                MiniPlayer(player: p, grouped: true),
                               ),
+                              (final p?, final presence?) => dockMaterial(
+                                // Light Search keeps the dark player solid.
+                                solid: light,
+                                child: _DockPlayer(
+                                  presence: presence,
+                                  player: p,
+                                  reduceMotion: _reduceMotion,
+                                ),
+                              ),
+                            },
                       ),
                       Theme(
                         data: dockTheme,
-                        child: _TabBar(
-                          tab: tab,
-                          showJarvis: _hasJarvis,
-                          onSelect: switchTab,
-                        ),
+                        child: presence == null
+                            ? _TabBar(
+                                tab: tab,
+                                showJarvis: _hasJarvis,
+                                onSelect: switchTab,
+                              )
+                            : dockMaterial(
+                                solid: false,
+                                child: _TabBar(
+                                  tab: tab,
+                                  showJarvis: _hasJarvis,
+                                  onSelect: switchTab,
+                                  presence: presence,
+                                  onReveal: revealPlayer,
+                                  highContrast: highContrast,
+                                ),
+                              ),
                       ),
                     ],
                   ),
@@ -553,6 +651,7 @@ class _ShellInsetsProvider extends StatelessWidget {
   const _ShellInsetsProvider({
     required this.dockHeight,
     required this.player,
+    required this.presence,
     required this.downloads,
     required this.analysis,
     required this.child,
@@ -562,6 +661,7 @@ class _ShellInsetsProvider extends StatelessWidget {
   /// gesture bar); null until its first layout, when the estimate is used.
   final ValueListenable<double?> dockHeight;
   final ValueListenable<PlayerController?> player;
+  final MiniPlayerPresence? presence;
   final DownloadQueue? downloads;
   final DspAnalysis analysis;
   final Widget child;
@@ -592,12 +692,13 @@ class _ShellInsetsProvider extends StatelessWidget {
     return ValueListenableBuilder<PlayerController?>(
       valueListenable: player,
       builder: (context, p, _) {
-        final listenables = <Listenable>[?p, ?downloads, analysis];
+        final listenables = <Listenable>[?p, ?presence, ?downloads, analysis];
         return ListenableBuilder(
           listenable: Listenable.merge(listenables),
           builder: (context, _) {
             final hasMini =
-                p != null && p.hasEverPlayed && p.nowPlaying != null;
+                presence?.visible ??
+                (p != null && p.hasEverPlayed && p.nowPlaying != null);
             final hasActivity = ActivityPill.isVisible(analysis, downloads);
             final bottom =
                 safeBottom +
@@ -618,48 +719,216 @@ class _TabBar extends StatelessWidget {
     required this.tab,
     required this.showJarvis,
     required this.onSelect,
+    this.presence,
+    this.onReveal,
+    this.highContrast = false,
   });
 
   final AppTab tab;
   final bool showJarvis;
   final ValueChanged<AppTab> onSelect;
 
+  /// iPhone: a pull up from the bar shows the paused player ([onReveal]).
+  final MiniPlayerPresence? presence;
+  final VoidCallback? onReveal;
+  final bool highContrast;
+
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
     final hPad = Tokens.dockPad(context);
     final tabs = [if (showJarvis) AppTab.jarvis, AppTab.search, AppTab.library];
+    final light = context.tones.isLight;
+    Widget bar = SlidingSegmented<AppTab>(
+      segments: [
+        for (final t in tabs)
+          Segment(
+            value: t,
+            label: switch (t) {
+              AppTab.jarvis => 'Jarvis',
+              AppTab.search => 'Search',
+              AppTab.library => 'Library',
+            },
+            icon: switch (t) {
+              AppTab.jarvis => Icons.auto_awesome_rounded,
+              AppTab.search => Icons.search_rounded,
+              AppTab.library => Icons.library_music_rounded,
+            },
+          ),
+      ],
+      selected: tab,
+      onSelect: onSelect,
+      accent: accent,
+      height: 48,
+      fontSize: 12,
+      iconSize: 20,
+      hPad: 10,
+      grouped: true,
+      edgeColor: DockMaterial.edge(light: light, highContrast: highContrast),
+      inactiveInk: highContrast ? context.tones.text : null,
+    );
+    if (presence case final presence?) {
+      // Only the bar itself takes the pull: the home indicator's strip
+      // below it stays the system's.
+      bar = _PullToReveal(onReveal: onReveal!, child: bar);
+      bar = ListenableBuilder(
+        listenable: presence,
+        builder: (context, child) => Semantics(
+          customSemanticsActions: presence.canReveal
+              ? {const CustomSemanticsAction(label: 'Show player'): onReveal!}
+              : null,
+          child: child,
+        ),
+        child: bar,
+      );
+    }
     return SafeArea(
       top: false,
       child: Padding(
         padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 10),
-        child: SlidingSegmented<AppTab>(
-          segments: [
-            for (final t in tabs)
-              Segment(
-                value: t,
-                label: switch (t) {
-                  AppTab.jarvis => 'Jarvis',
-                  AppTab.search => 'Search',
-                  AppTab.library => 'Library',
-                },
-                icon: switch (t) {
-                  AppTab.jarvis => Icons.auto_awesome_rounded,
-                  AppTab.search => Icons.search_rounded,
-                  AppTab.library => Icons.library_music_rounded,
-                },
-              ),
-          ],
-          selected: tab,
-          onSelect: onSelect,
-          accent: accent,
-          height: 48,
-          fontSize: 12,
-          iconSize: 20,
-          hPad: 10,
-          grouped: true,
-        ),
+        child: bar,
       ),
+    );
+  }
+}
+
+/// A deliberate pull up on the tab bar: past the touch slop and then
+/// [distance] more, or a quick flick. A tap still selects a tab.
+class _PullToReveal extends StatefulWidget {
+  const _PullToReveal({required this.onReveal, required this.child});
+
+  final VoidCallback onReveal;
+  final Widget child;
+
+  static const distance = 28.0;
+  static const flick = 600.0;
+
+  @override
+  State<_PullToReveal> createState() => _PullToRevealState();
+}
+
+class _PullToRevealState extends State<_PullToReveal> {
+  double _pull = 0;
+  bool _done = false;
+
+  void _reveal() {
+    _done = true;
+    widget.onReveal();
+  }
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    onVerticalDragStart: (_) {
+      _pull = 0;
+      _done = false;
+    },
+    onVerticalDragUpdate: (d) {
+      _pull += d.delta.dy;
+      if (!_done && _pull <= -_PullToReveal.distance) _reveal();
+    },
+    onVerticalDragEnd: (d) {
+      if (!_done &&
+          _pull <= -12 &&
+          (d.primaryVelocity ?? 0) <= -_PullToReveal.flick) {
+        _reveal();
+      }
+    },
+    child: widget.child,
+  );
+}
+
+/// The iPhone's compact player slot: in while [MiniPlayerPresence.visible],
+/// sliding down behind the tab bar as it goes (a fade with Reduce Motion).
+/// Once out it leaves nothing behind: no space, hit area or VoiceOver stop.
+class _DockPlayer extends StatefulWidget {
+  const _DockPlayer({
+    required this.presence,
+    required this.player,
+    required this.reduceMotion,
+  });
+
+  final MiniPlayerPresence presence;
+  final PlayerController player;
+  final bool reduceMotion;
+
+  @override
+  State<_DockPlayer> createState() => _DockPlayerState();
+}
+
+class _DockPlayerState extends State<_DockPlayer>
+    with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(
+    vsync: this,
+    duration: Tokens.motionBase,
+    reverseDuration: Tokens.motionFast,
+    value: widget.presence.visible ? 1 : 0,
+  )..addStatusListener(_onStatus);
+  late final _curve = CurvedAnimation(
+    parent: _c,
+    curve: Tokens.curveIn,
+    reverseCurve: Tokens.curveOut,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    widget.presence.addListener(_sync);
+  }
+
+  @override
+  void didUpdateWidget(_DockPlayer old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.presence, widget.presence)) {
+      old.presence.removeListener(_sync);
+      widget.presence.addListener(_sync);
+      _sync();
+    }
+  }
+
+  void _onStatus(AnimationStatus s) {
+    if (s.isDismissed && mounted) setState(() {});
+  }
+
+  void _sync() {
+    if (!mounted) return;
+    if (widget.presence.visible) {
+      _c.forward();
+    } else {
+      _c.reverse();
+    }
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.presence.removeListener(_sync);
+    _curve.dispose();
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = widget.presence.visible;
+    if (!shown && _c.isDismissed) return const SizedBox.shrink();
+    Widget child = MiniPlayer(
+      player: widget.player,
+      grouped: true,
+      dock: true,
+      onHold: widget.presence.hold,
+      onRelease: widget.presence.release,
+    );
+    child = FadeTransition(opacity: _curve, child: child);
+    if (!widget.reduceMotion) {
+      child = SizeTransition(
+        sizeFactor: _curve,
+        alignment: Alignment.topCenter,
+        child: child,
+      );
+    }
+    return IgnorePointer(
+      ignoring: !shown,
+      child: ExcludeSemantics(excluding: !shown, child: child),
     );
   }
 }

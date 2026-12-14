@@ -19,6 +19,24 @@ import Security
     TranscodeBridge.install(on: engineBridge.applicationRegistrar.messenger())
     DirectDownloads.shared.install(on: engineBridge.applicationRegistrar.messenger())
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    // Flutter reports Increase Contrast and Reduce Motion but not Reduce
+    // Transparency; the dock's material (DockMaterial) turns opaque with it.
+    let look = FlutterMethodChannel(
+      name: "mai_an/accessibility", binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    look.setMethodCallHandler { call, result in
+      if call.method == "reduceTransparency" {
+        result(UIAccessibility.isReduceTransparencyEnabled)
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    NotificationCenter.default.addObserver(
+      forName: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+      object: nil, queue: .main
+    ) { _ in
+      look.invokeMethod(
+        "reduceTransparency", arguments: UIAccessibility.isReduceTransparencyEnabled)
+    }
     // The build 28 app channel owns a single iroh.identity Keychain entry.
     // Keep provider ciphertext on its own channel and independent AES key.
     FlutterMethodChannel(
