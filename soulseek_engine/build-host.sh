@@ -64,9 +64,12 @@ EOF
 if [ -n "${MAIAN_HOST_SIGNING_KEY:-}" ]; then
   passin=""
   [ -n "${MAIAN_HOST_SIGNING_PASS:-}" ] && passin="-passin env:MAIAN_HOST_SIGNING_PASS"
+  raw_signature="$(mktemp "$out/.manifest-signature.XXXXXX")"
+  trap 'unlink "$raw_signature"' EXIT
   # shellcheck disable=SC2086
   openssl pkeyutl -sign -rawin -inkey "$MAIAN_HOST_SIGNING_KEY" $passin \
-    -in "$out/manifest.json" | openssl base64 -A > "$out/manifest.json.sig"
+    -in "$out/manifest.json" -out "$raw_signature"
+  openssl base64 -A -in "$raw_signature" -out "$out/manifest.json.sig"
   echo "Signed $out/manifest.json"
 else
   echo "Not signed: set MAIAN_HOST_SIGNING_KEY to sign the manifest."
