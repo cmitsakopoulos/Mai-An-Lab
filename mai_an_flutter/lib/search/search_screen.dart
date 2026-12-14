@@ -90,6 +90,27 @@ class _SearchScreenState extends State<SearchScreen> {
     }
     _ctrl.addListener(_syncQueryText);
     _syncQueryText();
+    _resultsScroll.addListener(_onResultsScroll);
+  }
+
+  // Scrolled away from the top: Soulseek rows keep their place (P3).
+  void _onResultsScroll() {
+    if (_resultsScroll.hasClients) {
+      _ctrl.noteScrolled(_resultsScroll.offset > 24);
+    }
+  }
+
+  void _showBetter() {
+    _ctrl.showBetterMatches();
+    if (_resultsScroll.hasClients) {
+      unawaited(
+        _resultsScroll.animateTo(
+          0,
+          duration: Tokens.motionFast,
+          curve: Curves.easeOut,
+        ),
+      );
+    }
   }
 
   @override
@@ -434,6 +455,22 @@ class _SearchScreenState extends State<SearchScreen> {
     if (ctrl.previewCardVisible || ctrl.searchProgressVisible) {
       // Soulseek results stream in under its progress card.
       children.add(const SizedBox(height: 68));
+    }
+
+    if (ctrl.betterMatches case final n when n > 0) {
+      children.add(
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: ActionChip(
+              avatar: const Icon(Icons.arrow_upward_rounded, size: 16),
+              label: Text('$n better match${n == 1 ? '' : 'es'} — show'),
+              onPressed: _showBetter,
+            ),
+          ),
+        ),
+      );
     }
 
     if (ctrl.remoteError != null) {

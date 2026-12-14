@@ -187,6 +187,23 @@ class SearchTabController extends ChangeNotifier {
   /// Every row of the current view (one lazy list, 5.2 P1).
   List<SearchTreeRow> visibleRows() => results.visibleRows();
 
+  /// Soulseek: better matches held back so shown rows stay put (P3).
+  int get betterMatches => results.betterPending;
+  void showBetterMatches() => results.showBetterMatches();
+
+  bool _userScrolled = false;
+
+  /// The page reports whether the results are scrolled away from the top:
+  /// then Soulseek rows keep their place even after the search ends.
+  void noteScrolled(bool scrolled) {
+    if (_userScrolled == scrolled) return;
+    _userScrolled = scrolled;
+    _syncHold();
+  }
+
+  void _syncHold() =>
+      results.holdOrder = isSoulseek && (soulseekSearching || _userScrolled);
+
   bool isNodeExpanded(Map<String, Object?> item) => results.isExpanded(item);
   bool isNodeLoading(Map<String, Object?> item) => results.isLoading(item);
   bool isLoadingMore(Map<String, Object?> sentinel) =>
@@ -289,6 +306,7 @@ class SearchTabController extends ChangeNotifier {
     _cancelSoulseekSearch();
     sources.select(src);
     results.fitViewMode();
+    _syncHold();
 
     exitSelection();
     _searchId++;
@@ -745,6 +763,7 @@ class SearchTabController extends ChangeNotifier {
     final done = _soulseekDone;
     _soulseekDone = null;
     if (done != null && !done.isCompleted) done.complete();
+    _syncHold();
   }
 
   /// True while Soulseek answers are still arriving.
@@ -782,6 +801,7 @@ class SearchTabController extends ChangeNotifier {
     }
 
     final answers = _soulseekResults = SoulseekResultSet();
+    results.showBetterMatches(); // a new search starts from its own ranking
     results.put('soulseek', emptyBuckets());
     _searchProgressStatus = 'Searching Soulseek\u2026';
     _searchProgressDetail = 'Waiting for peers to answer';
@@ -804,6 +824,7 @@ class SearchTabController extends ChangeNotifier {
     }
 
     final done = _soulseekDone = Completer<void>();
+    _syncHold();
     _soulseekSub = stream.listen(
       (r) {
         if (_disposed || _searchId != id) return;
@@ -831,6 +852,8 @@ class SearchTabController extends ChangeNotifier {
     _soulseekSub = null;
     _soulseekDone = null;
     _soulseekPublish?.cancel();
+    // Done: one re-sort, unless the user has scrolled (P3).
+    _syncHold();
     publish();
     _remotePending = false;
     _searchProgressVisible = false;

@@ -657,6 +657,117 @@ void main() {
       s2.dispose();
     });
 
+    test('answers streaming in never move shown rows (P3)', () async {
+      final eng = _StreamingEngine();
+      final s2 = SoulseekSession(
+        platform: platform,
+        config: () => cfg,
+        engineFor: (_) => eng,
+      );
+      final c2 = SearchTabController(
+        repository: () => null,
+        config: config,
+        soulseek: s2,
+      );
+      await config.update({
+        'soulseek': {'enabled': true},
+      });
+      await c2.setSource('soulseek');
+      c2.setViewMode(SearchViewMode.tracks);
+      SoulseekResponse peer(String user, String name, {bool free = true}) =>
+          SoulseekResponse(
+            username: user,
+            files: [file(name)],
+            hasFreeUploadSlot: free,
+            uploadSpeed: 1,
+            queueLength: free ? 0 : 9,
+          );
+      Future<void> settle() async {
+        // The page publishes at most every 350 ms.
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      }
+
+      final running = c2.search('album');
+      for (var i = 0; i < 5 && !c2.soulseekSearching; i++) {
+        await pump();
+      }
+      eng.answers.add(peer('queued', '01 - Slow.mp3', free: false));
+      await settle();
+      expect(c2.tracks.map((t) => t['username']), ['queued']);
+
+      // A better answer (free slot, lossless) arrives: it waits.
+      eng.answers.add(peer('free', '01 - Best.flac'));
+      await settle();
+      expect(c2.tracks.map((t) => t['username']), ['queued']);
+      expect(c2.betterMatches, 1);
+
+      // The user scrolled: the end of the search doesn't re-sort.
+      c2.noteScrolled(true);
+      await eng.answers.close();
+      await running.timeout(const Duration(seconds: 2));
+      expect(c2.tracks.map((t) => t['username']), ['queued']);
+      expect(c2.betterMatches, 1);
+
+      // "1 better match — show".
+      c2.showBetterMatches();
+      expect(c2.tracks.map((t) => t['username']), ['free', 'queued']);
+      expect(c2.betterMatches, 0);
+      c2.dispose();
+      s2.dispose();
+    });
+
+    test('not scrolled: one re-sort when the search ends (P3)', () async {
+      final eng = _StreamingEngine();
+      final s2 = SoulseekSession(
+        platform: platform,
+        config: () => cfg,
+        engineFor: (_) => eng,
+      );
+      final c2 = SearchTabController(
+        repository: () => null,
+        config: config,
+        soulseek: s2,
+      );
+      await config.update({
+        'soulseek': {'enabled': true},
+      });
+      await c2.setSource('soulseek');
+      c2.setViewMode(SearchViewMode.tracks);
+      final running = c2.search('album');
+      for (var i = 0; i < 5 && !c2.soulseekSearching; i++) {
+        await pump();
+      }
+      eng.answers.add(
+        SoulseekResponse(
+          username: 'queued',
+          files: [file('01 - Slow.mp3')],
+          hasFreeUploadSlot: false,
+          uploadSpeed: 1,
+          queueLength: 9,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      // The page draws what has come (rows count as shown once drawn).
+      expect(c2.tracks.single['username'], 'queued');
+      eng.answers.add(
+        SoulseekResponse(
+          username: 'free',
+          files: [file('01 - Best.flac')],
+          hasFreeUploadSlot: true,
+          uploadSpeed: 1,
+          queueLength: 0,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(c2.tracks.first['username'], 'queued');
+      await eng.answers.close();
+      await running.timeout(const Duration(seconds: 2));
+      expect(c2.tracks.map((t) => t['username']), ['free', 'queued']);
+      expect(c2.betterMatches, 0);
+      c2.dispose();
+      s2.dispose();
+    });
+
     test('VPN drops mid-search: the search ends and says why', () async {
       final slow = _SlowSearchEngine();
       final s2 = SoulseekSession(
@@ -1195,6 +1306,13 @@ void main() {
 }
 
 /// A search that never ends by itself.
+/// Answers arrive when the test adds them.
+class _StreamingEngine extends ManualEngine {
+  final answers = StreamController<SoulseekResponse>();
+  @override
+  Stream<SoulseekResponse> search(String query) => answers.stream;
+}
+
 class _SlowSearchEngine extends ManualEngine {
   @override
   Stream<SoulseekResponse> search(String query) =>

@@ -7,6 +7,7 @@ import '../soulseek/soulseek_results.dart';
 import 'local_search.dart';
 import 'search_refine.dart';
 import 'search_sources.dart';
+import 'stable_order.dart';
 
 /// Flattened visible tree row (used by typed Artists/Albums/Tracks pages).
 class SearchTreeRow {
@@ -74,6 +75,11 @@ class ResultList extends ChangeNotifier {
   }
 
   void clearAll() {
+    for (final s in _stable.values) {
+      s.release();
+    }
+    _stableMemo.clear();
+    _hold = false;
     _cache.clear();
     _cacheQuery.clear();
     _expanded.clear();
@@ -106,6 +112,11 @@ class ResultList extends ChangeNotifier {
     final src = source();
     _refine[src] = next;
     _expanded.clear();
+    // The user changed the order or filters: show it as asked.
+    for (final s in _stable.values) {
+      s.release();
+    }
+    _stableMemo.clear();
     // Folder children were thinned by the old file filters.
     if (_isSoulseek) _nodeCache.clear();
     final keep = next.toJson();
@@ -132,7 +143,65 @@ class ResultList extends ChangeNotifier {
   bool get filteredToNothing =>
       hasAnswers && tracks.isEmpty && albums.isEmpty && artists.isEmpty;
 
+  // ── Soulseek rows that stay put (P3) ─────────────────────────────────
+
+  final Map<String, StableOrder> _stable = {
+    'track': StableOrder(),
+    'album': StableOrder(),
+  };
+  bool _hold = false;
+  final Map<
+    String,
+    (List<Map<String, Object?>>, bool, List<Map<String, Object?>>)
+  >
+  _stableMemo = {};
+
+  /// While true, Soulseek rows already shown keep their place and better
+  /// matches wait behind [betterPending] (the search is running, or the
+  /// user has scrolled).
+  bool get holdOrder => _hold;
+  set holdOrder(bool on) {
+    if (_hold == on) return;
+    _hold = on;
+    notifyListeners();
+  }
+
+  /// Better Soulseek matches held back in the current view.
+  int get betterPending {
+    if (!_isSoulseek) return 0;
+    activeList; // arranges the current answers first
+    return _stable[_viewType]?.pending ?? 0;
+  }
+
+  /// "N better matches — show": the plain ranking again.
+  void showBetterMatches() {
+    for (final s in _stable.values) {
+      s.release();
+    }
+    _stableMemo.clear();
+    notifyListeners();
+  }
+
+  String get _viewType => switch (_viewMode) {
+    SearchViewMode.tracks => 'track',
+    SearchViewMode.albums => 'album',
+    SearchViewMode.artists => 'artist',
+  };
+
   List<Map<String, Object?>> _refined(String type) {
+    final ranked = _ranked(type);
+    final stable = _stable[type];
+    if (!_isSoulseek || stable == null) return ranked;
+    final memo = _stableMemo[type];
+    if (memo != null && identical(memo.$1, ranked) && memo.$2 == _hold) {
+      return memo.$3;
+    }
+    final out = stable.arrange(ranked, hold: _hold);
+    _stableMemo[type] = (ranked, _hold, out);
+    return out;
+  }
+
+  List<Map<String, Object?>> _ranked(String type) {
     final list = raw[type]!;
     final r = refine;
     if (r.isDefault || list.isEmpty) return list;
