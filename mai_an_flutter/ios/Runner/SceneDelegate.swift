@@ -1,6 +1,7 @@
 import BackgroundTasks
 import Darwin
 import Flutter
+import Network
 import OSLog
 import UIKit
 import maian_native
@@ -22,6 +23,8 @@ private enum DirectEngine {
 
 private final class DownloadExecution {
   let handle: Int32, job: Int32, size: Int64
+  /// One continued-processing task for a whole album run, not per file.
+  let queue: Bool
   let identifier = Bundle.main.bundleIdentifier! + ".download." + UUID().uuidString
   private let log = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "DirectDownload")
   private var grace = UIBackgroundTaskIdentifier.invalid
@@ -31,10 +34,11 @@ private final class DownloadExecution {
   private var timer: Timer?
   var onFinish: (() -> Void)?
 
-  init(handle: Int32, job: Int32, size: Int64) {
+  init(handle: Int32, job: Int32, size: Int64, queue: Bool = false) {
     self.handle = handle
     self.job = job
     self.size = size
+    self.queue = queue
   }
 
   func start(reply: @escaping (Bool) -> Void) {
@@ -58,7 +62,7 @@ private final class DownloadExecution {
     }
     guard registered else { log.error("Download task registration refused"); reply(false); return }
     let request = BGContinuedProcessingTaskRequest(identifier: identifier,
-      title: "Soulseek download", subtitle: "Waiting for the peer")
+      title: queue ? "Soulseek album" : "Soulseek download", subtitle: "Waiting for the peer")
     request.strategy = .fail
     submitted = true
     // The iOS 27 completion API reports scheduler denials which the legacy
@@ -109,7 +113,11 @@ private final class DownloadExecution {
     // Return UIKit's assertion before touching peer socket cleanup. The
     // checkpoint and request identity are already on disk.
     finish(success: false)
-    if let fn = DirectEngine.symbol("maian_direct_pause_download") {
+    if queue {
+      if let fn = DirectEngine.symbol("maian_direct_pause_queue") {
+        unsafeBitCast(fn, to: (@convention(c) (Int32) -> Void).self)(handle)
+      }
+    } else if let fn = DirectEngine.symbol("maian_direct_pause_download") {
       unsafeBitCast(fn, to: (@convention(c) (Int32, Int32) -> Void).self)(handle, job)
     }
   }
@@ -122,12 +130,22 @@ private final class DownloadExecution {
       expire()
       return
     }
-    guard let fn = DirectEngine.symbol("maian_direct_download_status") else { finish(success: false); return }
-    let bytes = unsafeBitCast(fn, to: (@convention(c) (Int32, Int32) -> Int64).self)(handle, job)
+    let bytes: Int64
+    var total = size
+    if queue {
+      guard let fn = DirectEngine.symbol("maian_direct_queue_status"),
+            let totalFn = DirectEngine.symbol("maian_direct_queue_total") else { finish(success: false); return }
+      bytes = unsafeBitCast(fn, to: (@convention(c) (Int32) -> Int64).self)(handle)
+      total = max(1, unsafeBitCast(totalFn, to: (@convention(c) (Int32) -> Int64).self)(handle))
+    } else {
+      guard let fn = DirectEngine.symbol("maian_direct_download_status") else { finish(success: false); return }
+      bytes = unsafeBitCast(fn, to: (@convention(c) (Int32, Int32) -> Int64).self)(handle, job)
+    }
     if bytes < 0 { finish(success: bytes == -2); return }
     if #available(iOS 26.0, *), let task = continued as? BGContinuedProcessingTask {
+      if task.progress.totalUnitCount != total { task.progress.totalUnitCount = total }
       if bytes != task.progress.completedUnitCount {
-        task.progress.completedUnitCount = min(size, bytes)
+        task.progress.completedUnitCount = min(total, bytes)
         task.updateTitle(task.title, subtitle: ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) + " received")
       }
     }
@@ -154,16 +172,43 @@ private final class DownloadExecution {
 final class DirectDownloads {
   static let shared = DirectDownloads()
   private var jobs: [String: DownloadExecution] = [:]
+  private let paths = NWPathMonitor()
+  private var path: NWPath?
+  private let log = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "DirectRoute")
 
   func install(on messenger: FlutterBinaryMessenger) {
+    // A hint only: the engine re-verifies the route from the kernel itself.
+    paths.pathUpdateHandler = { [weak self] update in
+      DispatchQueue.main.async {
+        self?.path = update
+        self?.log.notice("Path \(String(describing: update.status), privacy: .public) interfaces \(update.availableInterfaces.map { "\($0.name):\($0.type)" }.joined(separator: ","), privacy: .public)")
+      }
+      if let fn = DirectEngine.symbol("maian_direct_network_changed") {
+        unsafeBitCast(fn, to: (@convention(c) () -> Void).self)()
+      }
+    }
+    paths.start(queue: DispatchQueue(label: "lab.maian.direct.path"))
     FlutterMethodChannel(name: "mai_an/direct_downloads", binaryMessenger: messenger)
       .setMethodCallHandler { [weak self] call, reply in
-        guard let self, call.method == "start", let args = call.arguments as? [String: NSNumber],
+        guard let self else { reply(FlutterMethodNotImplemented); return }
+        if call.method == "path" {
+          // Diagnostics for the settings screen. Never used as VPN evidence.
+          let p = self.path
+          reply([
+            "status": p.map { String(describing: $0.status) } ?? "unknown",
+            "interfaces": p?.availableInterfaces.map { ["name": $0.name, "type": String(describing: $0.type), "index": $0.index] } ?? [],
+            "other": p?.usesInterfaceType(.other) ?? false,
+            "continuedProcessing": { if #available(iOS 26.0, *) { return true } else { return false } }(),
+          ] as [String: Any])
+          return
+        }
+        guard call.method == "start", let args = call.arguments as? [String: NSNumber],
               let handle = args["handle"], let id = args["id"], let size = args["size"] else {
           reply(FlutterMethodNotImplemented)
           return
         }
-        let job = DownloadExecution(handle: handle.int32Value, job: id.int32Value, size: size.int64Value)
+        let job = DownloadExecution(handle: handle.int32Value, job: id.int32Value, size: size.int64Value,
+          queue: args["queue"]?.boolValue ?? false)
         let key = job.identifier
         self.jobs[key] = job
         job.onFinish = { [weak self] in self?.jobs.removeValue(forKey: key) }

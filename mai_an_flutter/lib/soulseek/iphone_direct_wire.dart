@@ -14,13 +14,26 @@ import 'soulseek_native_engine.dart';
 
 /// The protocol engine runs inside Runner. Each Dart isolate opens the same
 /// embedded dylib. Handles isolate callbacks and cancellation between logins.
+/// The engine refused because the VPN route is unverified (fail closed).
+class DirectRouteException extends SoulseekEngineException {
+  DirectRouteException(super.message);
+}
+
+/// Sent as `networkId` to bind the whole session to the verified tunnel.
+const directVerifiedVpnNetwork = 'ios-verified-tunnel';
+
 class IPhoneDirectWire implements EngineWire {
-  IPhoneDirectWire({required this.music}) : fixture = null;
+  IPhoneDirectWire({required this.music}) : fixture = null, fixtureDns = null;
 
   IPhoneDirectWire.simulatorFixture({
     required this.music,
     required this.fixture,
+    this.fixtureDns,
   });
+
+  /// Simulator only: a loopback resolver and the name it answers, so the
+  /// verified-VPN mode runs its bound DNS query against the fixture.
+  final ({String name, int port})? fixtureDns;
 
   static bool get available {
     try {
@@ -48,6 +61,32 @@ class IPhoneDirectWire implements EngineWire {
           'command': 'stageDownloads',
           'files': args!['files'],
         });
+      case 'soulseekEngineQueueAdd':
+        return _runNative(_handle, {
+          'command': 'queueAdd',
+          'files': args!['files'],
+        });
+      case 'soulseekEngineQueueExecution':
+        // One continued-processing request per explicitly started album run.
+        // iOS only admits it while the app is in the foreground.
+        const execution = MethodChannel('mai_an/direct_downloads');
+        return await execution.invokeMethod<bool>('start', {
+              'handle': _handle,
+              'id': 0,
+              'size': args?['size'] ?? 1,
+              'queue': true,
+            }) ==
+            true;
+      case 'soulseekEngineVerifyRoute':
+        return _runNative(0, {'command': 'verifyRoute'});
+      case 'soulseekEngineInspectQueue':
+        return _runNative(0, {
+          'command': 'inspectQueue',
+          'username': args!['username'],
+          if (fixture case final endpoint?) 'fixtureHost': endpoint.host,
+          'music': await music(),
+          ...await _roots(),
+        });
       case 'soulseekEngineBind':
         _handle = _library.lookupFunction<Int32 Function(), int Function()>(
           'maian_direct_open',
@@ -72,11 +111,15 @@ class IPhoneDirectWire implements EngineWire {
             'fixtureHost': endpoint.host,
             'fixturePort': endpoint.port,
           },
+          if (fixtureDns case final dns?) ...{
+            'fixtureName': dns.name,
+            'fixtureDnsPort': dns.port,
+          },
+          'routePolicy': args?['networkId'] == directVerifiedVpnNetwork
+              ? 'continueOverVpn'
+              : 'disconnect',
           'music': await music(),
-          'queueRoot':
-              '${(await getApplicationSupportDirectory()).path}/Soulseek Queue',
-          'downloadsRoot':
-              '${(await getApplicationDocumentsDirectory()).path}/Downloads',
+          ...await _roots(),
         };
         await _runNative(id, request);
         if (_handle != id) {
@@ -146,6 +189,13 @@ class IPhoneDirectWire implements EngineWire {
   }
 }
 
+Future<Map<String, String>> _roots() async => {
+  'queueRoot':
+      '${(await getApplicationSupportDirectory()).path}/Soulseek Queue',
+  'downloadsRoot':
+      '${(await getApplicationDocumentsDirectory()).path}/Downloads',
+};
+
 final _library = DynamicLibrary.open('MaianDirect.framework/MaianDirect');
 final _command = _library
     .lookupFunction<
@@ -170,7 +220,9 @@ Object? _invoke(int handle, Map<String, Object?> args) {
     try {
       final result = jsonDecode(output.toDartString());
       if (result is Map && result['error'] is String) {
-        throw SoulseekEngineException(result['error'] as String);
+        throw result['code'] == 'vpn'
+            ? DirectRouteException(result['error'] as String)
+            : SoulseekEngineException(result['error'] as String);
       }
       return result;
     } finally {

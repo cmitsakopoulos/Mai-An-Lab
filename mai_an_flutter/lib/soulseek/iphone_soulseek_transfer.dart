@@ -111,25 +111,19 @@ class IPhoneSoulseekTransfers extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            trailing: t.state == TransferState.paused
+            trailing:
+                t.state == TransferState.paused &&
+                    session.iphoneMode == IPhoneSoulseekMode.companion
                 ? Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       TextButton(
                         onPressed:
                             session.connectedRoute != null &&
-                                (session.iphoneMode ==
-                                        IPhoneSoulseekMode.direct ||
-                                    session.activeCount +
-                                            session.waitingCount ==
-                                        0)
+                                session.activeCount + session.waitingCount == 0
                             ? () => session.resume(t)
                             : null,
-                        child: Text(
-                          session.iphoneMode == IPhoneSoulseekMode.companion
-                              ? 'Retry'
-                              : 'Resume',
-                        ),
+                        child: const Text('Retry'),
                       ),
                       IconButton(
                         tooltip: 'Cancel download',
@@ -138,7 +132,9 @@ class IPhoneSoulseekTransfers extends StatelessWidget {
                       ),
                     ],
                   )
-                : !t.state.isFinished && t.state != TransferState.paused
+                : !t.state.isFinished &&
+                      (t.state != TransferState.paused ||
+                          session.connectedRoute != null)
                 ? IconButton(
                     tooltip: 'Cancel download',
                     icon: const Icon(Icons.close),

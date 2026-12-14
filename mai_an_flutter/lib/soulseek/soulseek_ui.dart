@@ -165,28 +165,196 @@ Future<void> showSoulseekSheet(BuildContext context, SoulseekSession session) =>
       builder: (context) => _SoulseekSheet(session: session),
     );
 
-class ResumeDirectDownloads extends StatelessWidget {
+/// The single recovery action for a paused album, also while offline: it
+/// starts the session (verifying the VPN) and resumes the pending tracks.
+class ResumeDirectDownloads extends StatefulWidget {
   const ResumeDirectDownloads({super.key, required this.session});
   final SoulseekSession session;
+  @override
+  State<ResumeDirectDownloads> createState() => _ResumeDirectDownloadsState();
+}
+
+class _ResumeDirectDownloadsState extends State<ResumeDirectDownloads> {
+  bool _busy = false;
+
+  Future<void> _perform(Future<void> Function() command) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await command();
+    } catch (e) {
+      if (mounted) notifyText('Soulseek', '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final count = session.pausedCount;
-    if (count == 0 ||
-        session.iphoneMode != IPhoneSoulseekMode.direct ||
-        session.connectedRoute == null) {
+    final session = widget.session;
+    if (session.iphoneMode != IPhoneSoulseekMode.direct) {
       return const SizedBox.shrink();
     }
-    return TextButton.icon(
-      icon: const Icon(Icons.play_arrow),
-      label: Text('Resume $count paused download${count == 1 ? "" : "s"}'),
-      onPressed: session.resumeDirectQueue,
+    final queue = session.directQueue;
+    final running = queue?.running == true;
+    final count = queue?.remaining ?? session.pausedCount;
+    if (count == 0 || (!running && queue != null && !queue.paused)) {
+      return const SizedBox.shrink();
+    }
+    final album = (queue?.items.length ?? count) > 1;
+    final action = running ? 'Pause' : 'Resume';
+    final label = album ? 'album' : 'download';
+    final canAct = !_busy && session.phase != SoulseekPhase.connecting;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (queue?.message case final String message when !running)
+          Text(message, style: const TextStyle(fontSize: 12)),
+        if (running &&
+            session.directSessionPolicy == DirectLeavePolicy.continueOverVpn &&
+            session.directExecutionGranted == false)
+          const Text(
+            'Keep Mai An open. iOS has not granted extra time.',
+            style: TextStyle(fontSize: 12),
+          ),
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            TextButton.icon(
+              icon: Icon(running ? Icons.pause : Icons.play_arrow),
+              label: Text(
+                !running && album
+                    ? 'Resume album ($count track${count == 1 ? "" : "s"})'
+                    : '$action $label',
+              ),
+              onPressed: canAct
+                  ? () => _perform(
+                      running
+                          ? session.pauseDirectQueue
+                          : session.resumeDirectQueue,
+                    )
+                  : null,
+            ),
+            if (running && album)
+              Text('$count left', style: const TextStyle(fontSize: 12)),
+            if (session.connectedRoute != null && album)
+              TextButton(
+                onPressed: !canAct
+                    ? null
+                    : () async {
+                        final yes = await showDialog<bool>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            title: const Text('Cancel remaining downloads?'),
+                            content: const Text(
+                              'Completed files will stay on this iPhone.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text('Keep'),
+                              ),
+                              TextButton(
+                                onPressed: () => Navigator.pop(context, true),
+                                child: const Text('Cancel album'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (mounted && yes == true) {
+                          await _perform(session.cancelDirectQueue);
+                        }
+                      },
+                child: const Text('Cancel album'),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _DirectOptions extends StatefulWidget {
+  const _DirectOptions(this.session);
+  final SoulseekSession session;
+  @override
+  State<_DirectOptions> createState() => _DirectOptionsState();
+}
+
+class _DirectOptionsState extends State<_DirectOptions> {
+  bool _checking = false;
+
+  Future<void> _check() async {
+    setState(() => _checking = true);
+    try {
+      final report = await widget.session.checkDirectVpnRoute();
+      if (!mounted) return;
+      final proof = report.evidence;
+      notifyText(
+        'VPN route',
+        report.verified && proof != null
+            ? 'Verified via ${proof.interface} at ${TimeOfDay.fromDateTime(proof.verifiedAt.toLocal()).format(context)}. DNS uses the same tunnel.'
+            : report.reason ??
+                  'Route unverified. Direct connections are blocked.',
+      );
+    } catch (_) {
+      if (mounted) notifyText('VPN route', 'Unable to verify the VPN route.');
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = widget.session;
+    final keep = session.directLeavePolicy == DirectLeavePolicy.continueOverVpn;
+    final next =
+        session.directSessionPolicy != null &&
+        session.directSessionPolicy != session.directLeavePolicy;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Continue downloads when I leave'),
+          subtitle: Text(
+            [
+              keep
+                  ? 'One track at a time while iOS allows. Pauses if the VPN changes or iOS stops the task.'
+                  : 'Saves partial files and disconnects when you leave.',
+              if (next) 'This change applies to your next session.',
+            ].join(' '),
+          ),
+          value: keep,
+          onChanged: (v) {
+            try {
+              session.setDirectLeavePolicy(
+                v
+                    ? DirectLeavePolicy.continueOverVpn
+                    : DirectLeavePolicy.disconnect,
+              );
+            } catch (_) {
+              notifyText('Soulseek', 'Could not save the setting.');
+            }
+          },
+        ),
+        TextButton.icon(
+          icon: const Icon(Icons.vpn_lock_outlined),
+          onPressed: _checking ? null : _check,
+          label: Text(_checking ? 'Checking VPN…' : 'Check VPN route'),
+        ),
+      ],
     );
   }
 }
 
 class IPhoneSoulseekChoices extends StatelessWidget {
-  const IPhoneSoulseekChoices({super.key, required this.session});
+  const IPhoneSoulseekChoices({
+    super.key,
+    required this.session,
+    this.showLeaveOptions = true,
+  });
+  final bool showLeaveOptions;
   final SoulseekSession session;
 
   @override
@@ -215,11 +383,14 @@ class IPhoneSoulseekChoices extends StatelessWidget {
               ),
               subtitle: Text(
                 m == IPhoneSoulseekMode.direct
-                    ? 'Connects to public Soulseek over cellular or Wi-Fi. A VPN is optional. Peers may see the public IP address of your phone’s connection.'
+                    ? 'Requires a verified VPN route and protected DNS. Peers may see the public IP address of your VPN.'
                     : 'Uses your paired Mac and its VPN. Your Mac must be reachable.',
               ),
               onTap: () => unawaited(session.chooseIPhoneMode(m)),
             ),
+          if (showLeaveOptions &&
+              session.iphoneMode == IPhoneSoulseekMode.direct)
+            _DirectOptions(session),
           if (session.iphoneMode == IPhoneSoulseekMode.direct &&
               session.iphoneAccount != null)
             ListTile(
@@ -326,7 +497,7 @@ class _SoulseekSheet extends StatelessWidget {
               ],
               const SizedBox(height: 14),
               if (s.isIPhone) ...[
-                IPhoneSoulseekChoices(session: s),
+                IPhoneSoulseekChoices(session: s, showLeaveOptions: false),
                 if (s.iphoneMode == IPhoneSoulseekMode.direct)
                   const Text(
                     SoulseekLegal.directNotice,

@@ -8,5 +8,6 @@
   <ItemGroup>
     <Compile Include="../../DownloadJournal.cs" />
     <Compile Include="../../../soulseek_engine/src/Core/SafePath.cs" />
+    <Compile Include="../../AlbumQueue.cs" />
   </ItemGroup>
 </Project>

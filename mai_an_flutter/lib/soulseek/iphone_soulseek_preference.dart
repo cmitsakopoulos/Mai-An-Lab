@@ -8,7 +8,8 @@ class IPhoneSoulseekPreference {
       _keepMacSession = File('$dataDir/iphone-soulseek-keep-mac-session'),
       _skipConfirmation = File(
         '$dataDir/iphone-soulseek-skip-download-confirmation',
-      );
+      ),
+      _continueOverVpn = File('$dataDir/iphone-soulseek-continue-over-vpn');
   final File file;
   final File _skipConfirmation;
   final File _keepMacSession;
@@ -20,6 +21,21 @@ class IPhoneSoulseekPreference {
       _keepMacSession.createSync();
     } else if (_keepMacSession.existsSync()) {
       _keepMacSession.deleteSync();
+    }
+  }
+
+  final File _continueOverVpn;
+
+  // A missing marker disconnects when leaving: continuing needs an explicit choice.
+  DirectLeavePolicy get directLeavePolicy => _continueOverVpn.existsSync()
+      ? DirectLeavePolicy.continueOverVpn
+      : DirectLeavePolicy.disconnect;
+
+  void saveDirectLeavePolicy(DirectLeavePolicy policy) {
+    if (policy == DirectLeavePolicy.continueOverVpn) {
+      _continueOverVpn.createSync();
+    } else if (_continueOverVpn.existsSync()) {
+      _continueOverVpn.deleteSync();
     }
   }
 

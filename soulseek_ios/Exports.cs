@@ -56,7 +56,28 @@ static class Exports
             using var doc = JsonDocument.Parse(Marshal.PtrToStringUTF8(raw)!);
             var arg = doc.RootElement;
             var method = arg.GetProperty("command").GetString();
-            if (method == "close")
+            if (method == "inspectQueue")
+            {
+                // Cold launch: read the saved queue without a session or login.
+                var host = arg.TryGetProperty("fixtureHost", out var f) ? f.GetString()! : "server.slsknet.org";
+                var directory = Path.Combine(arg.GetProperty("queueRoot").GetString()!,
+                    DownloadJournal.Key(host, arg.GetProperty("username").GetString()!));
+                var journal = new DownloadJournal(directory, Path.GetFullPath(arg.GetProperty("music").GetString()!),
+                    arg.GetProperty("downloadsRoot").GetString()!);
+                reply = System.IO.File.Exists(AlbumQueue.FileIn(directory))
+                    ? AlbumQueue.Load(journal, directory, persist: false).Snapshot().ToJsonString()
+                    : "{\"state\":\"none\",\"items\":[]}";
+            }
+            else if (method == "verifyRoute")
+            {
+                // An explicit check from Settings, without a session or login.
+                var (guard, why) = RouteGuard.OpenAsync(new SystemNetView(), "server.slsknet.org",
+                    (_, _) => { }, CancellationToken.None).GetAwaiter().GetResult();
+                using (guard)
+                    reply = new System.Text.Json.Nodes.JsonObject { ["verified"] = guard != null,
+                        ["evidence"] = guard?.Evidence.Json(), ["reason"] = why }.ToJsonString();
+            }
+            else if (method == "close")
             {
                 if (Sessions.TryRemove(id, out var old)) old.Stop().GetAwaiter().GetResult();
                 reply = "{}";
@@ -66,6 +87,11 @@ static class Exports
                 if (!Sessions.TryGetValue(id, out var session)) throw new InvalidOperationException("Session ended.");
                 reply = session.Command(method, arg)?.ToJsonString() ?? "{}";
             }
+        }
+        catch (Exception e) when (e.GetBaseException() is RouteRefusedException refused)
+        {
+            // Dart tells an unverified VPN route apart from other failures.
+            reply = Calls.Write(w => { w.WriteString("error", refused.Message); w.WriteString("code", "vpn"); });
         }
         catch (Exception e) { reply = Calls.Error(e.GetBaseException().Message); }
         return Marshal.StringToCoTaskMemUTF8(reply);
@@ -92,6 +118,28 @@ static class Exports
     {
         Status.TryRemove((handle, job), out _);
         if (Sessions.TryGetValue(handle, out var s)) s.Pause(job);
+    }
+
+    // The album queue's system activity. Bytes so far, -1 paused or stopped, -2 finished.
+    [UnmanagedCallersOnly(EntryPoint = "maian_direct_queue_status")]
+    public static long QueueStatus(int handle) =>
+        Sessions.TryGetValue(handle, out var s) ? s.QueueBytes() : -1;
+
+    [UnmanagedCallersOnly(EntryPoint = "maian_direct_queue_total")]
+    public static long QueueTotal(int handle) =>
+        Sessions.TryGetValue(handle, out var s) ? s.QueueTotal() : 0;
+
+    [UnmanagedCallersOnly(EntryPoint = "maian_direct_pause_queue")]
+    public static void PauseQueue(int handle)
+    {
+        if (Sessions.TryGetValue(handle, out var s)) s.PauseForExecution();
+    }
+
+    // NWPathMonitor: re-verify the VPN route of every session now.
+    [UnmanagedCallersOnly(EntryPoint = "maian_direct_network_changed")]
+    public static void NetworkChanged()
+    {
+        foreach (var session in Sessions.Values) session.NetworkChanged();
     }
 
     [UnmanagedCallersOnly(EntryPoint = "maian_direct_free")]

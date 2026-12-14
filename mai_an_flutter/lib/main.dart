@@ -361,6 +361,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
             'mai_an/companion_downloads',
           ).invokeMethod<void>('setActive', active)
         : null,
+    initialDirectLeavePolicy:
+        iphonePreference?.directLeavePolicy ?? DirectLeavePolicy.disconnect,
+    saveDirectLeavePolicy: iphonePreference?.saveDirectLeavePolicy,
     iphoneCompanion: Platform.isIOS && companionLabConfigured
         ? companionSelectorRoute(_navigator, () => settingsDeps)
         : null,

@@ -38,6 +38,11 @@ sealed class DownloadJournal(string directory, string music, string downloads)
         return EntryFor(data);
     }
 
+    public string Root => directory;
+
+    // A queued identity, exactly as it was confirmed.
+    public Entry Reopen(JsonObject identity) => EntryFor(identity.DeepClone().AsObject());
+
     Entry EntryFor(JsonObject data)
     {
         var name = (string)data["filename"]!;
@@ -87,6 +92,7 @@ sealed class DownloadJournal(string directory, string music, string downloads)
         if (!System.IO.Directory.Exists(directory)) return rows;
         foreach (var path in System.IO.Directory.EnumerateFiles(directory, "*.json"))
         {
+            if (path == AlbumQueue.FileIn(directory)) continue;
             CheckPath(directory, path);
             var row = JsonNode.Parse(Disk.ReadAllText(path))!.AsObject();
             var entry = EntryFor(row);
@@ -150,8 +156,15 @@ sealed class DownloadJournal(string directory, string music, string downloads)
             return path;
         }
 
-        public JsonObject View()
+        public JsonObject View(bool refresh = false)
         {
+            // AlbumQueue holds a frozen peer identity, not the mutable
+            // publication record. A snapshot must not prepare or alter files.
+            if (refresh)
+            {
+                CheckPath(directory, Metadata);
+                data = JsonNode.Parse(Disk.ReadAllText(Metadata))!.AsObject();
+            }
             var row = data.DeepClone().AsObject();
             if (data["destination"] is JsonValue destination && !Disk.Exists(Partial))
             {

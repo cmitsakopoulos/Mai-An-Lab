@@ -186,6 +186,14 @@ class SoulseekTransfer {
   /// without any is "Stalled" (5.2 M1).
   DateTime? lastBytesAt;
 
+  /// iPhone album queue only: the engine's receipt key and the item's
+  /// queue state (pending, active, completed, refused, failed, cancelled).
+  String? queueKey;
+  String? queueState;
+
+  /// The peer declined this file. Never retried by Resume album.
+  bool get refused => queueState == 'refused';
+
   String get id => '$username|${file.filename}';
 
   double get progress =>

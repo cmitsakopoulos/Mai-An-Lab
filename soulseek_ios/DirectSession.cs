@@ -24,6 +24,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using System.Text.Json;
@@ -32,6 +33,8 @@ using Soulseek;
 using IODirectory = System.IO.Directory;
 
 namespace MaiAn.SoulseekEngine;
+
+sealed class RouteRefusedException(string message) : InvalidOperationException(message);
 
 sealed class DirectSession
 {
@@ -63,6 +66,20 @@ sealed class DirectSession
     string music = "";
     string documents = "";
     volatile string[] excluded = [];
+    // The one confirmed queue: at most one active peer file.
+    AlbumQueue? queue;
+    RouteGuard? guard;
+    string policy = Policies.Disconnect;
+    Task? runner;
+    string? activeKey;
+    int activeJob;
+    Exports.Progress? activeProgress;
+    int nextQueueJob = 1 << 30;
+
+    public static class Policies
+    {
+        public const string Disconnect = "disconnect", ContinueOverVpn = "continueOverVpn";
+    }
 
     public JsonNode? Command(string? method, JsonElement a)
     {
@@ -87,6 +104,30 @@ sealed class DirectSession
                             lock (gate) ReadEntry(p).MarkImported(p.GetProperty("path").GetString()!,
                                 p.TryGetProperty("published", out var resultPath) ? resultPath.GetString() : null);
                             break;
+                        case "queueStatus":
+                            lock (gate) return QueueView();
+                        case "queuePause":
+                            lock (gate) PauseQueue(AlbumQueue.Reasons.User, "You paused the album. Tap Resume album to continue.");
+                            return QueueView();
+                        case "queueResume":
+                            return ResumeQueue();
+                        case "queueCancel":
+                            lock (gate) CancelQueued(p.GetProperty("key").GetString()!);
+                            return QueueView();
+                        case "queueCancelAll":
+                            lock (gate)
+                            {
+                                var all = queue ?? throw new InvalidOperationException("Start a session first.");
+                                foreach (var row in QueueKeys()) CancelQueued(row);
+                            }
+                            return QueueView();
+                        case "queueClearFinished":
+                            lock (gate) { queue?.ClearTerminal(); EmitQueue(); }
+                            return QueueView();
+                        case "routeStatus":
+                            lock (gate) return new JsonObject { ["policy"] = policy,
+                                ["verified"] = guard != null && guard.LostWhy == null,
+                                ["evidence"] = guard?.Evidence.Json(), ["lost"] = guard?.LostWhy };
                         case "discardDownload":
                             lock (gate)
                             {
@@ -131,6 +172,22 @@ sealed class DirectSession
                     journal.Stage(a.GetProperty("files").EnumerateArray().Select(ReadEntry));
                 }
                 return null;
+            case "queueAdd":
+                lock (gate)
+                {
+                    lifetime.Token.ThrowIfCancellationRequested();
+                    if (hidden) throw new InvalidOperationException("Open Mai-An to confirm downloads.");
+                    var q = queue ?? throw new InvalidOperationException("Start a session first.");
+                    if (guard?.Recheck() is string unverified) throw new InvalidOperationException(unverified);
+                    var entries = a.GetProperty("files").EnumerateArray().Select(ReadEntry).ToList();
+                    var added = q.Append(entries, policy);
+                    if (added > 0) q.Run(policy);
+                    EnsureRunner();
+                    EmitQueue();
+                    var view = QueueView();
+                    view["added"] = added;
+                    return view;
+                }
             case "download":
                 var entry = ReadEntry(a);
                 var id = Id();
@@ -147,7 +204,15 @@ sealed class DirectSession
                         var status = new Exports.Progress(entry.Bytes);
                         Exports.Status[(handle, id)] = status;
                         var request = a.Clone();
-                        StartJob(id, (ct, _) => Download(id, request, entry, status, ct));
+                        StartJob(id, async (ct, _) =>
+                        {
+                            await Download(id, request.GetProperty("username").GetString()!,
+                                request.GetProperty("filename").GetString()!,
+                                request.TryGetProperty("latin1Filename", out var latin) && latin.GetBoolean(),
+                                entry, status, (state, bytes, message, path) => Emit(new JsonObject {
+                                    ["kind"] = "transfer", ["id"] = id,
+                                    ["json"] = Json.Transfer(state, bytes, message: message, localPath: path) }), ct);
+                        });
                     }
                     catch
                     {
@@ -177,6 +242,8 @@ sealed class DirectSession
         var host = "server.slsknet.org";
         var port = 2271;
         var fixture = args.TryGetProperty("fixtureHost", out var fixtureHost);
+        INetView net = new SystemNetView();
+        var journalHost = host;
         if (fixture)
         {
 #if DIRECT_SIMULATOR
@@ -184,8 +251,16 @@ sealed class DirectSession
             if (bytes.Length != 4 || !(bytes[0] == 127 || bytes[0] == 10 || bytes[0] == 192 && bytes[1] == 168 ||
                 bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31))
                 throw new InvalidOperationException("The simulator fixture needs a private IPv4 address.");
-            host = fixtureHost.GetString()!;
+            host = journalHost = fixtureHost.GetString()!;
             port = args.GetProperty("fixturePort").GetInt32();
+            // The simulator fixture treats loopback as its tunnel: the same
+            // kernel binding, bound DNS and route checks, on a local network.
+            if (args.TryGetProperty("fixtureDnsPort", out var dnsPort))
+            {
+                net = new FixtureNetView(new IPEndPoint(IPAddress.Loopback, dnsPort.GetInt32()),
+                    args.GetProperty("queueRoot").GetString()!);
+                host = args.GetProperty("fixtureName").GetString()!;
+            }
 #else
             throw new InvalidOperationException("Fixture connections are unavailable on this device.");
 #endif
@@ -194,8 +269,35 @@ sealed class DirectSession
         music = Path.GetFullPath(args.GetProperty("music").GetString()!);
         documents = Path.GetDirectoryName(Path.GetFullPath(args.GetProperty("downloadsRoot").GetString()!))!;
         journal = new DownloadJournal(Path.Combine(args.GetProperty("queueRoot").GetString()!,
-            DownloadJournal.Key(host, user)), music, args.GetProperty("downloadsRoot").GetString()!);
+            DownloadJournal.Key(journalHost, user)), music, args.GetProperty("downloadsRoot").GetString()!);
+        policy = args.TryGetProperty("routePolicy", out var requested) && requested.GetString() == Policies.ContinueOverVpn
+            ? Policies.ContinueOverVpn : Policies.Disconnect;
+        lock (gate)
+        {
+            // Relaunch: a queue that was running comes back paused, with its partials.
+            queue = AlbumQueue.Load(journal, journal.Root);
+            AdoptSaved();
+        }
         var listenPort = fixture ? args.GetProperty("listenPort").GetInt32() : 0;
+        IPAddress? serverAddress = null;
+        // Public Direct always needs the verified VPN; the leave choice only
+        // changes the lifecycle. Simulator fixtures without a fixture
+        // resolver keep their plain loopback transport.
+        if (!fixture || net is not SystemNetView)
+        {
+            // Fail closed: no socket, DNS query or login before the route is verified.
+            var (opened, why) = await RouteGuard.OpenAsync(net, host, OnRouteLost, lifetime.Token,
+                probes: net.FixtureProbes);
+            if (opened == null) throw new RouteRefusedException(why ?? "The VPN route could not be verified.");
+            lock (gate)
+            {
+                if (lifetime.IsCancellationRequested) { opened.Dispose(); throw new OperationCanceledException(); }
+                guard = opened;
+            }
+            serverAddress = opened.Evidence.Server[0];
+        }
+        ConnectionOptions Bound(int connectTimeout = 10000) => new(connectTimeout: connectTimeout,
+            configureSocket: s => guard!.Bind(s));
         Soulseek.Directory DirectoryEntry(string folder, IEnumerable<ShareIndex.Entry> entries) =>
             new(folder, entries.Select(e => new Soulseek.File(1,
                 e.VirtualPath[(e.VirtualPath.LastIndexOf('\\') + 1)..], e.Size, Path.GetExtension(e.RealPath).TrimStart('.'))));
@@ -211,6 +313,12 @@ sealed class DirectSession
             enableListener: listenPort > 0, enableDistributedNetwork: shares.FileCount > 0,
             acceptDistributedChildren: false, distributedChildLimit: 0, messageTimeout: 12000,
             maximumConcurrentUploads: slots,
+            serverConnectionOptions: guard == null ? null : Bound(),
+            peerConnectionOptions: guard == null ? null : Bound(),
+            transferConnectionOptions: guard == null ? null : Bound(),
+            distributedConnectionOptions: guard == null ? null : Bound(),
+            incomingConnectionOptions: guard == null ? null : new ConnectionOptions(configureSocket: AcceptBound),
+            listenIPAddress: guard?.Evidence.Local,
             searchResponseResolver: (_, token, query) =>
             {
                 if (hidden) return Task.FromResult<SearchResponse>(null!);
@@ -227,14 +335,23 @@ sealed class DirectSession
             community.Attach(c);
         }
         c.ExcludedSearchPhrasesReceived += (_, phrases) => excluded = phrases.Where(p => p.Length > 0).ToArray();
-        c.Disconnected += (_, e) => Emit(new JsonObject { ["kind"] = "ended", ["message"] =
-            e.Exception is KickedFromServerException ? "Another client signed in with this account. Start a session here to reconnect."
-                : "The Soulseek connection ended. Check the iPhone’s connection and start a session again." });
+        c.Disconnected += (_, e) =>
+        {
+            var message = guard?.LostWhy ?? (e.Exception is KickedFromServerException
+                ? "Another client signed in with this account. Start a session here to reconnect."
+                : "The Soulseek connection ended. Check the iPhone’s connection and start a session again.");
+            lock (gate)
+            {
+                PauseQueue(guard?.LostWhy != null ? guard.LostCode : AlbumQueue.Reasons.SessionEnded,
+                    message + " Tap Resume album to continue.");
+            }
+            Emit(new JsonObject { ["kind"] = "ended", ["message"] = message });
+        };
         using var login = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         login.CancelAfter(TimeSpan.FromSeconds(30));
         try
         {
-            var address = (await Dns.GetHostAddressesAsync(host, login.Token)).First();
+            var address = serverAddress ?? (await Dns.GetHostAddressesAsync(host, login.Token)).First();
             await c.ConnectAsync(address.ToString(), port, user, args.GetProperty("password").GetString()!, login.Token);
             lock (gate) if (!hidden && !lifetime.IsCancellationRequested) community.Online(c, () => !hidden);
             await c.SetSharedCountsAsync(shares.FolderCount, shares.FileCount, login.Token);
@@ -245,11 +362,46 @@ sealed class DirectSession
         }
         catch (Exception) when (!lifetime.IsCancellationRequested)
         {
-            throw new InvalidOperationException("Could not reach the Soulseek server. Check cellular data or Wi-Fi on this iPhone and try again.");
+            throw new InvalidOperationException(guard?.LostWhy ?? (guard != null
+                ? "Could not reach the Soulseek server through the verified VPN. Check the VPN and try again."
+                : "Could not reach the Soulseek server. Check cellular data or Wi-Fi on this iPhone and try again."));
         }
     }
 
+    // Accepted connections must have arrived at the tunnel's own address.
+    void AcceptBound(Socket socket)
+    {
+        var g = guard ?? throw new SocketException((int)SocketError.NetworkUnreachable);
+        if (!socket.Connected) { g.Bind(socket); return; }
+        var local = (socket.LocalEndPoint as IPEndPoint)?.Address;
+        if (local is { IsIPv4MappedToIPv6: true }) local = local.MapToIPv4();
+        if (g.LostWhy != null || local == null || !local.Equals(g.Evidence.Local))
+            throw new SocketException((int)SocketError.NetworkUnreachable);
+    }
+
+    void OnRouteLost(string code, string why)
+    {
+        // Fail closed at once: pause and save, then close every socket.
+        lock (gate) PauseQueue(code, why + " Tap Resume album once the VPN is back.");
+        Emit(new JsonObject { ["kind"] = "event", ["type"] = "route", ["json"] = new JsonObject {
+            ["verified"] = false, ["reason"] = code, ["message"] = why }.ToJsonString() });
+        Emit(new JsonObject { ["kind"] = "ended", ["message"] = why });
+        _ = Stop();
+    }
+
+    /// <summary>Called by the app's NWPathMonitor on every path change.</summary>
+    public void NetworkChanged() => guard?.Poke();
+
     public void Pause(int id) => Cancel(id);
+
+    /// <summary>UIKit's execution grant for the queue ended.</summary>
+    public void PauseForExecution()
+    {
+        lock (gate) PauseQueue(AlbumQueue.Reasons.ExecutionEnded,
+            "iOS stopped background time for Mai-An. Progress is saved. Tap Resume album to continue.");
+    }
+
+    bool QueueRunning => queue?.State == "running" && runner is { IsCompleted: false };
 
     public void Visibility(bool background)
     {
@@ -259,13 +411,23 @@ sealed class DirectSession
             if (!background) return;
             foreach (var id in jobs.Keys)
                 if (!downloads.ContainsKey(id)) Cancel(id);
-            if (downloads.IsEmpty) EndBackground();
+            // Continue only an explicitly started queue, only over the verified VPN.
+            var work = QueueRunning || !downloads.IsEmpty;
+            var keep = work && policy == Policies.ContinueOverVpn && guard is { LostWhy: null } && guard.Recheck() == null;
+            if (keep) return;
+            var message = !work ? "No download is running in the background."
+                : policy == Policies.ContinueOverVpn
+                ? "The VPN could not be verified when you left, so Mai-An paused the album and disconnected. Tap Resume album to continue."
+                : "You left Mai-An, so it paused the album and disconnected. Tap Resume album to continue.";
+            if (queue?.State == "running") PauseQueue(AlbumQueue.Reasons.LeftApp, message);
+            foreach (var id in downloads.Keys) Cancel(id);
+            EndBackground(message);
         }
     }
 
-    void EndBackground()
+    void EndBackground(string message = "No download is running in the background.")
     {
-        Emit(new JsonObject { ["kind"] = "ended", ["message"] = "No download is running in the background." });
+        Emit(new JsonObject { ["kind"] = "ended", ["message"] = message });
         _ = Stop();
     }
 
@@ -274,10 +436,12 @@ sealed class DirectSession
         lock (gate)
         {
             if (stopping != null) return stopping;
+            PauseQueue(AlbumQueue.Reasons.SessionEnded, "The Soulseek session ended. Progress is saved. Tap Resume album to continue.");
             // Cancellation is marked immediately. Never wait for a socket's
             // teardown callbacks on the UIKit expiration or scene thread.
             var cancelling = lifetime.CancelAsync();
             var c = client;
+            guard?.Dispose();
             return stopping = Task.WhenAll(cancelling, Task.Run(() => {
                 community.End();
                 c?.Dispose();
@@ -334,21 +498,19 @@ sealed class DirectSession
         finally { Emit(new JsonObject { ["kind"] = "searchDone", ["id"] = id, ["error"] = error }); }
     }
 
-    async Task Download(int id, JsonElement request, DownloadJournal.Entry entry, Exports.Progress status, CancellationToken ct)
+    /// <summary>One file. Returns completed, refused, failed or interrupted.</summary>
+    async Task<(string State, string? Message)> Download(int id, string peer, string name, bool latin1,
+        DownloadJournal.Entry entry, Exports.Progress status, Action<string, long, string?, string?> report,
+        CancellationToken ct)
     {
-        var peer = request.GetProperty("username").GetString()!;
-        var name = request.GetProperty("filename").GetString()!;
-        var encoding = request.TryGetProperty("latin1Filename", out var latin) && latin.GetBoolean()
-            ? CharacterEncoding.ISO88591 : CharacterEncoding.UTF8;
+        var encoding = latin1 ? CharacterEncoding.ISO88591 : CharacterEncoding.UTF8;
         var size = entry.Size;
         var bytes = entry.Bytes;
         var progress = new Stopwatch();
         var succeeded = false;
         void Report(string state, string? error = null, string? path = null) =>
-            Emit(new JsonObject { ["kind"] = "transfer", ["id"] = id,
-                ["json"] = Json.Transfer(state, bytes, message: error ??
-                    (limited.ContainsKey(id) && state is "transferring" or "queuedRemotely"
-                    ? "iOS granted limited background time. Progress is saved if it pauses." : null), localPath: path) });
+            report(state, bytes, error ?? (limited.ContainsKey(id) && state is "transferring" or "queuedRemotely"
+                    ? "iOS granted limited background time. Progress is saved if it pauses." : null), path);
         async Task<Transfer> Receive()
         {
             var previous = entry.Bytes;
@@ -408,6 +570,7 @@ sealed class DirectSession
             bytes = size;
             succeeded = true;
             Report("completed", path: completed);
+            return ("completed", null);
         }
         catch (Exception e)
         {
@@ -422,12 +585,12 @@ sealed class DirectSession
                         : "The peer's file changed or the saved offset did not match. Choose a fresh copy.";
                     entry.Fail(message);
                     Report("failed", message);
+                    return (refusal ? "refused" : "failed", message);
                 }
-                else
-                {
-                    var reason = ct.IsCancellationRequested ? "Execution stopped" : e.GetBaseException().Message;
-                    Report("interrupted", $"{reason}. Paused at {bytes:N0} bytes. Tap Resume to continue.");
-                }
+                var reason = ct.IsCancellationRequested ? "Execution stopped" : e.GetBaseException().Message;
+                var paused = $"{reason}. Paused at {bytes:N0} bytes. Tap Resume to continue.";
+                Report("interrupted", paused);
+                return ("interrupted", paused);
             }
         }
         finally
@@ -438,9 +601,267 @@ sealed class DirectSession
                 limited.TryRemove(id, out _);
                 writers.TryRemove(entry.Metadata, out _);
                 downloads.TryRemove(id, out _);
-                if (hidden && downloads.IsEmpty) EndBackground();
+                if (hidden && downloads.IsEmpty && !QueueRunning) EndBackground();
             }
         }
+    }
+
+    // ── The confirmed queue ─────────────────────────────────────────────
+
+    JsonObject QueueView()
+    {
+        var q = queue;
+        if (q == null) return new JsonObject { ["state"] = "none", ["items"] = new JsonArray() };
+        var view = q.Snapshot(key => key == activeKey && activeProgress is { } live
+            ? Math.Max(0, Interlocked.Read(ref live.Bytes)) : 0);
+        view["route"] = guard == null ? null : new JsonObject {
+            ["verified"] = guard.LostWhy == null, ["evidence"] = guard.Evidence.Json(), ["lost"] = guard.LostWhy };
+        view["sessionPolicy"] = policy;
+        return view;
+    }
+
+    long lastQueueEmit;
+
+    void EmitQueue(bool progress = false)
+    {
+        var now = Environment.TickCount64;
+        if (progress && now - Interlocked.Read(ref lastQueueEmit) < 250) return;
+        Interlocked.Exchange(ref lastQueueEmit, now);
+        JsonObject view;
+        lock (gate) view = QueueView();
+        Emit(new JsonObject { ["kind"] = "event", ["type"] = "queue", ["json"] = view.ToJsonString() });
+    }
+
+    List<string> QueueKeys() => queue == null ? [] :
+        QueueView()["items"]!.AsArray().Select(r => (string)r!["key"]!).ToList();
+
+    /// <summary>Under gate. Saves the reason before closing the active file's socket.</summary>
+    void PauseQueue(string reason, string message)
+    {
+        var q = queue;
+        if (q == null || q.State != "running") return;
+        q.Pause(reason, message);
+        if (activeJob != 0) Cancel(activeJob);
+        EmitQueue();
+    }
+
+    void CancelQueued(string key)
+    {
+        var q = queue ?? throw new InvalidOperationException("Start a session first.");
+        var item = q.Find(key);
+        if (item == null || AlbumQueue.States.Terminal((string)item["state"]!)) return;
+        var entry = q.EntryOf(item);
+        // Intent first, so a crash cannot resurrect a cancellation.
+        q.Set(item, AlbumQueue.States.Cancelled, "You cancelled this track.");
+        if (key == activeKey && activeJob != 0) Cancel(activeJob);
+        else entry.Discard();
+        if (!q.HasUnfinished && q.State == "running") q.Finish();
+        EmitQueue();
+    }
+
+    JsonObject ResumeQueue()
+    {
+        lock (gate)
+        {
+            lifetime.Token.ThrowIfCancellationRequested();
+            if (hidden) throw new InvalidOperationException("Open Mai-An to resume the album.");
+            var q = queue ?? throw new InvalidOperationException("Start a session first.");
+            if (guard?.Recheck() is string why) throw new RouteRefusedException(why);
+            if (q.HasUnfinished)
+            {
+                q.Run(policy);
+                EnsureRunner();
+            }
+            EmitQueue();
+            return QueueView();
+        }
+    }
+
+    /// <summary>Build 28 receipts outside any queue join it paused, so one Resume covers them.</summary>
+    void AdoptSaved()
+    {
+        var q = queue!;
+        var orphans = new List<DownloadJournal.Entry>();
+        foreach (var row in journal.List().Select(n => n!.AsObject()))
+        {
+            if (row["localPath"] != null || row["failure"] != null) continue;
+            var identity = row.DeepClone().AsObject();
+            foreach (var field in new[] { "bytes", "localPath", "destination", "imported", "failure" }) identity.Remove(field);
+            var entry = journal.Reopen(identity);
+            if (q.Find(Path.GetFileNameWithoutExtension(entry.Metadata)) == null) orphans.Add(entry);
+        }
+        if (orphans.Count == 0) return;
+        q.Append(orphans, policy);
+        q.Pause(AlbumQueue.Reasons.Relaunch, "Saved downloads from an earlier session are waiting. Tap Resume album to continue.");
+    }
+
+    /// <summary>Bytes received for the running queue, -1 when paused or stopped, -2 when finished.</summary>
+    public long QueueBytes()
+    {
+        lock (gate)
+        {
+            var q = queue;
+            if (q == null || lifetime.IsCancellationRequested) return -1;
+            if (q.State == "finished") return -2;
+            if (q.State != "running") return -1;
+            return Math.Max(0, (long)QueueView()["bytesDone"]!);
+        }
+    }
+
+    public long QueueTotal()
+    {
+        lock (gate) return queue == null ? 0 : (long)QueueView()["bytesTotal"]!;
+    }
+
+    void EnsureRunner()
+    {
+        if (runner is { IsCompleted: false } || queue?.State != "running") return;
+        var token = lifetime.Token;
+        runner = Task.Run(() => RunQueue(token));
+    }
+
+    async Task RunQueue(CancellationToken lifetimeToken)
+    {
+        try
+        {
+            while (true)
+            {
+                int id;
+                JsonObject item;
+                DownloadJournal.Entry entry;
+                Exports.Progress progress;
+                string key;
+                lock (gate)
+                {
+                    var q = queue;
+                    if (q == null || q.State != "running" || lifetimeToken.IsCancellationRequested) return;
+                    // Before every file: the route must still be the verified one.
+                    if (guard?.Recheck() is string) return; // OnRouteLost paused and saved
+                    var next = q.Next();
+                    if (next == null)
+                    {
+                        q.Finish();
+                        EmitQueue();
+                        return;
+                    }
+                    item = next;
+                    key = (string)item["key"]!;
+                    entry = q.EntryOf(item);
+                    try
+                    {
+                        entry.Prepare();
+                        entry.Retry();
+                    }
+                    catch (InvalidDataException e)
+                    {
+                        q.Set(item, AlbumQueue.States.Failed, e.Message);
+                        EmitQueue();
+                        continue;
+                    }
+                    if (!writers.TryAdd(entry.Metadata, -1))
+                    {
+                        q.Pause(AlbumQueue.Reasons.Connection, "A previous transfer of this file is still closing. Tap Resume album in a moment.");
+                        EmitQueue();
+                        return;
+                    }
+                    id = ++nextQueueJob;
+                    progress = new Exports.Progress(entry.Bytes);
+                    activeKey = key;
+                    activeJob = id;
+                    activeProgress = progress;
+                    downloads[id] = entry;
+                    q.Set(item, AlbumQueue.States.Active);
+                }
+                EmitQueue();
+                var done = new TaskCompletionSource<(string, string?)>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var file = item["file"]!;
+                try
+                {
+                    StartQueueJob(id, async ct =>
+                    {
+                        try
+                        {
+                            done.TrySetResult(await Download(id, (string)file["username"]!, (string)file["filename"]!,
+                                (bool?)file["latin1Filename"] == true, entry, progress,
+                                (state, bytes, message, _) =>
+                                {
+                                    lock (gate)
+                                        if (queue?.Find(key) is { } live && (string)live["state"]! == AlbumQueue.States.Active)
+                                        {
+                                            if (message != null) live["message"] = message; else live.Remove("message");
+                                            live["transfer"] = state;
+                                        }
+                                    EmitQueue(progress: state == "transferring");
+                                }, ct));
+                        }
+                        catch (Exception e) { done.TrySetResult(("interrupted", e.Message)); }
+                    });
+                }
+                catch (Exception e)
+                {
+                    lock (gate)
+                    {
+                        writers.TryRemove(entry.Metadata, out _);
+                        downloads.TryRemove(id, out _);
+                        activeKey = null;
+                        activeJob = 0;
+                        PauseQueue(AlbumQueue.Reasons.Connection, $"{e.Message} Tap Resume album to continue.");
+                    }
+                    return;
+                }
+                var (state, message) = await done.Task;
+                lock (gate)
+                {
+                    activeKey = null;
+                    activeJob = 0;
+                    activeProgress = null;
+                    var q = queue!;
+                    var current = q.Find(key);
+                    if (current == null) continue;
+                    var now = (string)current["state"]!;
+                    if (now == AlbumQueue.States.Cancelled)
+                    {
+                        entry.Discard();
+                    }
+                    else if (state == "completed") q.Set(current, AlbumQueue.States.Completed);
+                    else if (state == "refused") q.Set(current, AlbumQueue.States.Refused, message);
+                    else if (state == "failed") q.Set(current, AlbumQueue.States.Failed, message);
+                    else
+                    {
+                        // Interrupted: someone already saved why (user, app left,
+                        // execution, VPN). Otherwise it was the connection.
+                        if (q.State == "running")
+                            q.Pause(AlbumQueue.Reasons.Connection, $"{message} Tap Resume album to continue.");
+                        else if (now == AlbumQueue.States.Active) q.Set(current, AlbumQueue.States.Pending, message);
+                        else current["message"] = message;
+                    }
+                    if (!q.HasUnfinished && q.State == "running") q.Finish();
+                }
+                EmitQueue();
+            }
+        }
+        finally
+        {
+            lock (gate)
+                if (hidden && downloads.IsEmpty)
+                    EndBackground(queue?.State == "finished" ? "The album finished in the background." : "The album paused in the background.");
+        }
+    }
+
+    void StartQueueJob(int id, Func<CancellationToken, Task> work)
+    {
+        CancellationTokenSource source;
+        lock (gate)
+        {
+            lifetime.Token.ThrowIfCancellationRequested();
+            source = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            if (!jobs.TryAdd(id, source)) { source.Dispose(); throw new InvalidOperationException("Duplicate transfer."); }
+        }
+        _ = Task.Run(async () =>
+        {
+            try { await work(source.Token); }
+            finally { jobs.TryRemove(id, out _); source.Dispose(); }
+        });
     }
 
     // Darwin sys/fcntl.h. openat confines the kernel lookup to this app's

@@ -60,8 +60,9 @@ class Artwork extends StatelessWidget {
     );
     Widget imageFor(String src) {
       if (isNetworkUrl(src)) {
-        if (Platform.isIOS && needsProviderRoute(src))
+        if (Platform.isIOS && needsProviderRoute(src)) {
           return const SizedBox.shrink();
+        }
         return Image.network(
           src,
           key: ValueKey(src),
