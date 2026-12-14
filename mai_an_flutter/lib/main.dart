@@ -294,8 +294,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     autoEnrichEnabled: () => settings.config.autoEnrichMetadata,
     preferredProvider: () =>
         syncPrefs.getString('sync_provider', 'musicbrainz'),
-    qobuzClient: () async =>
-        buildSourceClient('qobuz', settings.config.sources),
+    qobuzClient: Platform.isIOS
+        ? null
+        : () async => buildSourceClient('qobuz', settings.config.sources),
   );
   if (writable) {
     library.onIndexed = metadata.schedule;
@@ -313,8 +314,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
           service: metadata,
           researcher: researcherFor,
           prefs: syncPrefs,
-          qobuzClient: () async =>
-              buildSourceClient('qobuz', settings.config.sources),
+          qobuzClient: Platform.isIOS
+              ? null
+              : () async => buildSourceClient('qobuz', settings.config.sources),
         )
       : null;
   // Soulseek (docs/SOULSEEK_INVESTIGATION.md): offline until the user

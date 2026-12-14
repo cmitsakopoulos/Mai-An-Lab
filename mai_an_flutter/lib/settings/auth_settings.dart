@@ -405,6 +405,10 @@ class _AuthGroupState extends State<AuthGroup> {
     return GroupBody(
       spacing: 26,
       children: [
+        if (Platform.isIOS)
+          const Text(
+            'Qobuz and Deezer account searches, previews and downloads are unavailable here. This iPhone cannot verify a protected connection to these services. Saved credentials are kept.',
+          ),
         SettingsAnchor(
           id: 'account.qobuz',
           child: SettingsSection(

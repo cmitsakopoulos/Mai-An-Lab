@@ -1,3 +1,5 @@
+import 'dart:io';
+import '../player/ui/artwork.dart';
 import '../soulseek/soulseek_ui.dart';
 import 'package:mai_an_core/download_jobs.dart' as remote;
 import 'package:flutter/material.dart';
@@ -320,7 +322,9 @@ class _JobRow extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       // Mac transfers carry no artwork URL; remote art comes with the
       // sources (phase 6).
-      child: job.image.startsWith('http')
+      child:
+          job.image.startsWith('http') &&
+              !(Platform.isIOS && Artwork.needsProviderRoute(job.image))
           ? Image.network(
               job.image,
               fit: BoxFit.cover,
