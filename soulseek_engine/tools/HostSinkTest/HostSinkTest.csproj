@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Core/SafePath.cs" />
+    <Compile Include="../../src/Core/Platform.cs" />
+    <Compile Include="../../host/src/FileSink.cs" />
+    <Compile Include="../../host/src/Log.cs" />
+  </ItemGroup>
+</Project>

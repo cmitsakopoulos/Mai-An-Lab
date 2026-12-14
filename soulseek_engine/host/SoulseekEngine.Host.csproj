@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Mai-An's Soulseek engine for a computer (plan 5.2, O9): the protocol half
+    shared with the Android app (../src/Core) plus the host half (src/), as one
+    self-contained executable per platform: linux-x64, linux-arm64, osx-arm64.
+    The Companion starts it for a job and drives it over a local socket with
+    API version 2 (../HOST.md). Build with ../build-host.sh.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>MaiAn.SoulseekEngine</RootNamespace>
+    <AssemblyName>maian-soulseek-engine</AssemblyName>
+    <!--
+      Minutes since 2026-01-01 UTC, like the APK's version code: each build is
+      newer than the last. Override with -p:EngineVersion=N.
+    -->
+    <EngineVersion Condition="'$(EngineVersion)' == ''">$([System.Math]::Floor($([MSBuild]::Divide($([MSBuild]::Subtract($([System.DateTime]::UtcNow.Ticks), 639028224000000000)), 600000000))))</EngineVersion>
+    <!-- The server, host:port, fixed at build time as on Android. Empty refuses to connect. -->
+    <SoulseekServer Condition="'$(SoulseekServer)' == ''"></SoulseekServer>
+    <!-- No ICU on minimal Linux servers; the engine compares ordinally. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!--
+      Published self-contained, one file. Trimmed as partially as the APK, with
+      its descriptor: Soulseek.NET binds through `dynamic` (../Trimming.xml).
+      No AOT: Soulseek.NET needs the runtime binder.
+    -->
+    <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The protocol half, compiled from the same files as the APK (O9). -->
+    <Compile Include="../src/Core/**/*.cs" Link="Core/%(RecursiveDir)%(Filename)%(Extension)" />
+    <TrimmerRootDescriptor Include="../Trimming.xml" />
+    <!-- Soulseek.NET's Additional Terms 2(d): the licence goes with every copy. -->
+    <None Include="../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- GPL-3.0 (with section 7 terms): the engine is GPL-3.0 too. -->
+    <PackageReference Include="Soulseek" Version="10.0.2" />
+  </ItemGroup>
+
+  <Import Project="../src/Core/ServerConstant.targets" />
+</Project>
