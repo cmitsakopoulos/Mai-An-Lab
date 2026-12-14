@@ -1017,6 +1017,31 @@ class CompanionClient {
     }
   }
 
+  /// One call to the computer's Soulseek (5.2 F9, D23): `state`, `search`,
+  /// `poll`, `stop` or `download`. Used only while the computer is already
+  /// online on Soulseek; it never logs the computer in.
+  Future<Map<String, Object?>> soulseek(
+    String method, [
+    Map<String, Object?> params = const {},
+  ]) async {
+    final r = await _request(
+      'POST',
+      '/api/v1/soulseek',
+      total: const Duration(seconds: 10),
+      json: {'method': method, 'params': params},
+    );
+    if (r.status == 404 && method == 'state') return const {};
+    if (r.status != 200 && r.status != 401 && r.status != 426) {
+      var msg = 'Soulseek on the computer: HTTP ${r.status}';
+      try {
+        if (r.json()['error'] case final String e) msg = e;
+      } catch (_) {}
+      throw CompanionHttpError(msg, status: r.status);
+    }
+    _check(r, 'Soulseek on the computer');
+    return r.json();
+  }
+
   // ── transport ─────────────────────────────────────────────────────────────
 
   /// A JSON (or empty) request. [total] bounds the whole exchange, as an

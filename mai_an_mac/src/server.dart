@@ -1111,11 +1111,8 @@ class CompanionServer {
       login: () => downloadCredentials.read('soulseek'),
       addressSelf: _addressSelf,
       defaultTier: () => 'cd',
-      emit: (sub, data) => _localRpcEvents.add({
-        'device': hereDevice,
-        'sub': sub,
-        'data': data,
-      }),
+      emit: (sub, data) =>
+          _localRpcEvents.add({'device': hereDevice, 'sub': sub, 'data': data}),
     );
     Timer? pending;
     _soulseek.session.addListener(() {
@@ -2038,6 +2035,31 @@ class CompanionServer {
 
   /// The household as this computer sees it, for a paired phone's Network
   /// screen (5.0 C2.3): itself, the other computers, and the phones.
+  /// The phone searching and downloading through this Mac's Soulseek
+  /// while this Mac is online on it (5.2 F9, D23): `{method, params}`.
+  Future<void> _soulseekForPhone(HttpRequest req) async {
+    if (!await _requireAuth(req)) return;
+    if (_keyOf(req)?['kind'] != 'phone') {
+      await req.drain<void>().timeout(const Duration(seconds: 5));
+      return _json(req, {'error': 'A paired phone is required'}, 401);
+    }
+    final body = await _readJson(req).timeout(const Duration(seconds: 5));
+    final method = body?['method'];
+    final params = body?['params'];
+    if (method is! String || (params != null && params is! Map)) {
+      return _json(req, {'error': 'Bad request'}, 400);
+    }
+    final r = await _soulseekRpc.callForPhone(method, {
+      for (final e in ((params as Map?) ?? const {}).entries)
+        '${e.key}': e.value,
+    });
+    return _json(
+      req,
+      r.ok ? r.data ?? const {} : {'error': r.error, 'code': r.code},
+      r.httpStatus,
+    );
+  }
+
   Future<void> _network(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
     final key = _keyOf(req);
@@ -2538,6 +2560,8 @@ class CompanionServer {
           return await _network(req);
         case 'GET /api/v1/lyrics':
           return await _lyricsForPhone(req);
+        case 'POST /api/v1/soulseek':
+          return await _soulseekForPhone(req);
         case 'GET /api/v1/song/file':
           return await _songFile(req);
         case 'GET /api/v1/file':

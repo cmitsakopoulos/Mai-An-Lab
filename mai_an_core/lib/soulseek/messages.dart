@@ -245,20 +245,26 @@ SearchMessage soulseekSearchMessage({
   required bool running,
   required int people,
   required int files,
+
+  /// The other app the search ran through (5.2 D23), e.g. the Mac's name.
+  String? through,
 }) {
   String n(int v, String one) => '$v ${v == 1 ? one : '${one}s'}';
   final peopleWord = people == 1 ? '1 person' : '$people people';
+  final via = through == null ? '' : ' through $through';
   if (running) {
     return SearchMessage(
       people == 0
-          ? 'Asking Soulseek…'
-          : 'Asking Soulseek… $peopleWord, ${n(files, 'file')}',
+          ? 'Asking Soulseek$via…'
+          : 'Asking Soulseek$via… $peopleWord, ${n(files, 'file')}',
       MessageTone.working,
       MessageAction.stop,
     );
   }
   return SearchMessage(
-    people == 0 ? 'Done: nobody answered' : 'Done: $peopleWord answered',
+    people == 0
+        ? 'Done$via: nobody answered'
+        : 'Done$via: $peopleWord answered',
     MessageTone.done,
   );
 }

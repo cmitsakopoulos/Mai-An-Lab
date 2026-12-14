@@ -370,8 +370,39 @@ void main() {
     });
     expect(r.code, 'bad_args');
 
+    // The phone through this Mac (D23): only while it is online.
+    r = await rpc.callForPhone('state', {});
+    expect((r.data as Map)['connected'], isTrue);
+    r = await rpc.callForPhone('search', {'query': 'c'});
+    final phoneId = (r.data as Map)['searchId'] as String;
+    for (var i = 0; i < 100; i++) {
+      r = await rpc.callForPhone('poll', {'searchId': phoneId, 'from': 0});
+      if ((r.data as Map)['done'] == true) break;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect((r.data as Map)['done'], isTrue);
+    r = await rpc.callForPhone('poll', {'searchId': phoneId, 'from': 0});
+    final answers = (r.data as Map)['responses'] as List;
+    expect(answers, hasLength(1));
+    final parsed = parseSoulseekResponse(answers.single)!;
+    expect(parsed.username, 'peer');
+    expect(parsed.files.single.size, 1000);
+    r = await rpc.callForPhone('poll', {'searchId': phoneId, 'from': 1});
+    expect((r.data as Map)['responses'], isEmpty);
+    r = await rpc.callForPhone('download', {
+      'username': 'peer',
+      'searchId': phoneId,
+      'files': [
+        {'filename': parsed.files.single.filename, 'size': 1000},
+      ],
+    });
+    expect(r.ok, isTrue, reason: r.error);
+    expect(queued, hasLength(2));
+
     r = await rpc.call('soulseek.disconnect', {});
     expect((r.data as Map)['connected'], isFalse);
+    r = await rpc.callForPhone('search', {'query': 'c'});
+    expect(r.code, 'offline', reason: 'the phone never logs this Mac in');
     await mac.close();
   });
 }

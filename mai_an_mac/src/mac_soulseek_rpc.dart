@@ -403,6 +403,146 @@ class MacSoulseekRpc {
     return {'ok': true, 'soulseek': state()};
   }
 
+  // ── The phone through this Mac (D23) ──
+  //
+  // The phone searches and downloads through this Mac only while this Mac
+  // is already online: it never logs this Mac in. Its answers are the raw
+  // peer answers (the phone ranks them itself); its downloads are jobs for
+  // this Mac, which reach the phone through the one library.
+
+  final _phoneSearches = <String, _PhoneSearch>{};
+  int _phoneSeq = 0;
+
+  /// One phone call: `state`, `search`, `poll`, `stop` or `download`.
+  Future<RpcResult> callForPhone(String method, Map<String, Object?> p) async {
+    try {
+      return RpcResult.ok(await _forPhone(method, p));
+    } on _Fail catch (e) {
+      return RpcResult.err(e.code, e.message);
+    } on SoulseekBlockedException catch (e) {
+      return RpcResult.err('denied', e.message);
+    }
+  }
+
+  Future<Map<String, Object?>> _forPhone(
+    String method,
+    Map<String, Object?> p,
+  ) async {
+    _dropOldPhoneSearches();
+    if (method == 'state') return phoneState();
+    final why = blocked();
+    if (why != null) throw _Fail('unavailable', why);
+    switch (method) {
+      case 'search':
+        if (!_s.isConnected) {
+          throw const _Fail('offline', 'Soulseek is not online on this Mac');
+        }
+        final query = '${p['query'] ?? ''}'.trim();
+        if (query.isEmpty) throw const _Fail('bad_args', 'Missing query');
+        soulseek.touch();
+        final stream = await _s.search(query);
+        final id =
+            'phone-${++_phoneSeq}-${DateTime.now().millisecondsSinceEpoch}';
+        final run = _phoneSearches[id] = _PhoneSearch();
+        // Kept by the Mac too, so its own page could show them.
+        final answers = ranked.putSoulseek(id);
+        late StreamSubscription<SoulseekResponse> sub;
+        void finish() {
+          if (run.done) return;
+          run.done = true;
+          unawaited(sub.cancel());
+          soulseek.touch();
+        }
+
+        sub = stream.listen(
+          (r) {
+            run.responses.add(r);
+            answers.add(r);
+            if (run.responses.length >= maxResponses) finish();
+          },
+          onError: (Object _) => finish(),
+          onDone: finish,
+        );
+        unawaited(
+          Future.any([
+            run.stop.future,
+            Future<void>.delayed(searchTimeout),
+          ]).then((_) => finish()),
+        );
+        return {'searchId': id};
+      case 'poll':
+        final run = _phoneSearches['${p['searchId'] ?? ''}'];
+        if (run == null) {
+          throw const _Fail('not_found', 'That search is no longer on the Mac');
+        }
+        run.touched = DateTime.now();
+        final from = ((p['from'] as num?)?.toInt() ?? 0).clamp(
+          0,
+          run.responses.length,
+        );
+        return {
+          'responses': [
+            for (final r in run.responses.skip(from)) phoneResponseJson(r),
+          ],
+          'next': run.responses.length,
+          'done': run.done,
+        };
+      case 'stop':
+        final run = _phoneSearches['${p['searchId'] ?? ''}'];
+        if (run != null && !run.stop.isCompleted) run.stop.complete();
+        return {'ok': true};
+      case 'download':
+        if (!_s.isConnected) {
+          throw const _Fail('offline', 'Soulseek is not online on this Mac');
+        }
+        soulseek.touch();
+        return _download(p);
+    }
+    throw _Fail('not_found', 'Unknown method $method');
+  }
+
+  void _dropOldPhoneSearches() {
+    final old = DateTime.now().subtract(const Duration(minutes: 10));
+    _phoneSearches.removeWhere((_, r) {
+      if (!r.touched.isBefore(old)) return false;
+      if (!r.stop.isCompleted) r.stop.complete();
+      return true;
+    });
+  }
+
+  /// What the phone needs to choose between itself and this Mac.
+  Map<String, Object?> phoneState() {
+    final why = blocked();
+    return {
+      'available': why == null,
+      'unavailable': why,
+      'phase': _s.phase.name,
+      'connected': why == null && _s.isConnected,
+      'activeCount': _s.activeCount,
+      'waitingCount': _s.waitingCount,
+    };
+  }
+
+  /// A peer answer in the engine's own JSON ([parseSoulseekResponse]).
+  static Map<String, Object?> phoneResponseJson(SoulseekResponse r) => {
+    'username': r.username,
+    'hasFreeUploadSlot': r.hasFreeUploadSlot,
+    'uploadSpeed': r.uploadSpeed,
+    'queueLength': r.queueLength,
+    'files': [
+      for (final f in r.files)
+        {
+          'filename': f.filename,
+          'size': f.size,
+          'bitRate': f.bitRate,
+          'bitDepth': f.bitDepth,
+          'sampleRate': f.sampleRate,
+          'length': f.lengthSeconds,
+          'isVbr': f.isVbr,
+        },
+    ],
+  };
+
   Future<Map<String, Object?>> _wishlist() async {
     final s = _s;
     await s.chat.store.load();
@@ -468,6 +608,14 @@ class MacSoulseekRpc {
     'bytes': u.bytes,
     'state': u.state.name,
   };
+}
+
+/// A search run for the phone: the raw answers, read in pages.
+class _PhoneSearch {
+  final responses = <SoulseekResponse>[];
+  final stop = Completer<void>();
+  bool done = false;
+  DateTime touched = DateTime.now();
 }
 
 class _Fail implements Exception {

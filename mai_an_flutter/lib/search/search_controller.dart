@@ -14,6 +14,7 @@ import '../sources/streamrip_search.dart';
 import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_results.dart';
 import '../soulseek/soulseek_session.dart';
+import '../soulseek/soulseek_through_mac.dart';
 import 'local_search.dart';
 import 'preview_player.dart';
 import 'result_list.dart';
@@ -122,6 +123,15 @@ class SearchTabController extends ChangeNotifier {
 
   /// The Soulseek session; null leaves Soulseek out of the switch.
   final SoulseekSession? soulseek;
+
+  /// The computer, while linked (5.2 D23): searches go through it when it
+  /// is already online on Soulseek and this phone isn't.
+  SoulseekThroughMac? Function()? throughMac;
+
+  /// The computer the current Soulseek search runs through, or null.
+  SoulseekThroughMac? _via;
+  String? _viaSearchId;
+  String? get soulseekThrough => _via?.name;
 
   late final SearchSources sources;
   late final ResultList results;
@@ -273,6 +283,7 @@ class SearchTabController extends ChangeNotifier {
         running: true,
         people: r.responseCount,
         files: r.fileCount,
+        through: _via?.name,
       );
     }
     final detail = _searchProgressDetail.trim();
@@ -861,8 +872,20 @@ class SearchTabController extends ChangeNotifier {
   Future<void> _runSoulseekSearch(String query, int id) async {
     final session = soulseek!;
     final Stream<SoulseekResponse> stream;
+    _via = null;
+    _viaSearchId = null;
     try {
-      stream = await session.search(query);
+      // D22/D23: logged in here, or the computer isn't → search here.
+      final mac = session.isConnected ? null : throughMac?.call();
+      if (mac != null && await mac.online()) {
+        if (_disposed || _searchId != id) return;
+        final (macId, macStream) = await mac.search(query);
+        _via = mac;
+        _viaSearchId = macId;
+        stream = macStream;
+      } else {
+        stream = await session.search(query);
+      }
     } catch (e) {
       if (_disposed || _searchId != id) return;
       _remotePending = false;
@@ -887,7 +910,9 @@ class SearchTabController extends ChangeNotifier {
     _searchSummary = null;
     results.showBetterMatches(); // a new search starts from its own ranking
     results.put('soulseek', emptyBuckets());
-    _searchProgressStatus = 'Searching Soulseek\u2026';
+    _searchProgressStatus = _via == null
+        ? 'Searching Soulseek\u2026'
+        : 'Searching Soulseek through ${_via!.name}\u2026';
     _searchProgressDetail = 'Waiting for peers to answer';
     _signal = const SignalState(visible: true, level: 3);
     _notify();
@@ -950,6 +975,7 @@ class SearchTabController extends ChangeNotifier {
       running: false,
       people: answers.responseCount,
       files: answers.fileCount,
+      through: _via?.name,
     );
     _notify();
   }
@@ -1039,6 +1065,9 @@ class SearchTabController extends ChangeNotifier {
     List<Map<String, Object?>> records, {
     String? tier,
   }) async {
+    if (_via case final mac? when records.isNotEmpty) {
+      return _downloadThroughMac(mac, records, tier: tier);
+    }
     final session = soulseek;
     if (session == null || records.isEmpty) return;
     var queued = 0;
@@ -1077,6 +1106,45 @@ class SearchTabController extends ChangeNotifier {
       queued == 0
           ? 'Already in your Soulseek downloads.'
           : 'Queued $queued file${queued == 1 ? '' : 's'} from $from.',
+    );
+  }
+
+  /// D23: the files are a job on the computer that found them; they land
+  /// there and reach this phone through the one library.
+  Future<void> _downloadThroughMac(
+    SoulseekThroughMac mac,
+    List<Map<String, Object?>> records, {
+    String? tier,
+  }) async {
+    final byPeer = <String, List<SoulseekFile>>{};
+    for (final record in records) {
+      final files = record['media_type'] == 'album'
+          ? soulseekFolderFiles(record)
+          : [record];
+      for (final f in files) {
+        if (f['slsk_file'] case final SoulseekFile file) {
+          (byPeer['${f['username']}'] ??= []).add(file);
+        }
+      }
+    }
+    var queued = 0;
+    try {
+      for (final MapEntry(key: user, value: files) in byPeer.entries) {
+        queued += await mac.download(
+          user,
+          files,
+          searchId: _viaSearchId,
+          tier: tier ?? sourceConfig.defaultQuality,
+        );
+      }
+    } catch (e) {
+      onSnack?.call('${mac.name} could not queue that: $e');
+      return;
+    }
+    if (queued == 0) return;
+    onSnack?.call(
+      'Queued $queued file${queued == 1 ? '' : 's'} on ${mac.name}. '
+      'They reach this phone through your library.',
     );
   }
 

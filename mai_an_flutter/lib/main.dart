@@ -62,6 +62,7 @@ import 'soulseek/soulseek_native_engine.dart';
 import 'soulseek/soulseek_platform.dart';
 import 'soulseek/soulseek_engine.dart';
 import 'soulseek/soulseek_session.dart';
+import 'soulseek/soulseek_through_mac.dart';
 import 'soulseek/soulseek_shares.dart';
 import 'soulseek/soulseek_store.dart';
 import 'search/landing_controller.dart';
@@ -392,6 +393,15 @@ Future<void> main() async {
     usbPort: Platform.isIOS ? null : defaultCompanionPort,
     cablePort: Platform.isAndroid ? UsbCableLink.instance.port : null,
   );
+  searchController.throughMac = () {
+    final c = sync.isConnected ? sync.client : null;
+    return c == null
+        ? null
+        : SoulseekThroughMac(
+            call: c.soulseek,
+            name: sync.macName('your computer'),
+          );
+  };
   sync.auditLog = RemoteAuditLog(file: File('$dataDir/remote_audit.jsonl'));
   sync.reporter = reporter;
   // The Mac from anywhere, once enrolled at home (null library: off).
