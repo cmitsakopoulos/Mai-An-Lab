@@ -254,8 +254,12 @@ class CompanionClient {
     String source,
     Map<String, Object?> credentials,
   ) async {
-    if (host != '127.0.0.1' || (authToken?.isEmpty ?? true)) {
-      throw StateError('Provider credentials require a paired remote link');
+    // Loopback only: the encrypted tunnel or the USB cable (5.2 F4).
+    if (!const {'127.0.0.1', '::1', 'localhost'}.contains(host) ||
+        (authToken?.isEmpty ?? true)) {
+      throw StateError(
+        'Logins go only over the USB cable or the encrypted remote link',
+      );
     }
     final r = await _request(
       'PUT',

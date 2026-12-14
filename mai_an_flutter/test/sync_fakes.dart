@@ -55,6 +55,13 @@ class FakeMac {
 
   /// Its LAN addresses, as its ping names them over the tunnel.
   List<String>? lan;
+
+  /// Its catalogue uid and remote-link offer, as its ping says them.
+  String? uid;
+  Map<String, Object?>? p2p;
+
+  /// Logins the phone sent it (5.2 F4), by source.
+  final credentials = <String, Map<String, Object?>>{};
   bool reachable(String h, int p) =>
       up && ((h == host && p == port) || also.contains((h, p)));
 }
@@ -88,7 +95,21 @@ class FakeCompanionClient extends CompanionClient {
       'features_version': 5,
       'authorized': authToken == mac.token,
       'lan': ?mac.lan,
+      'uid': ?mac.uid,
+      'p2p': ?mac.p2p,
     };
+  }
+
+  @override
+  Future<void> putDownloadCredentials(
+    String source,
+    Map<String, Object?> credentials,
+  ) async {
+    _reach();
+    if (!const {'127.0.0.1', '::1', 'localhost'}.contains(host)) {
+      throw StateError('not over loopback');
+    }
+    mac.credentials[source] = credentials;
   }
 
   @override

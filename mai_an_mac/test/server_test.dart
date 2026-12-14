@@ -910,11 +910,54 @@ void main() {
     });
 
     test(
-      'even a paired phone cannot send credentials over ordinary HTTP',
+      'even a paired phone cannot send credentials over Wi-Fi (plain HTTP)',
       () async {
         final token = await pair();
+        // Any address but loopback is Wi-Fi to the server (5.2 F4).
+        final lan = [
+          for (final i in await NetworkInterface.list(
+            type: InternetAddressType.IPv4,
+          ))
+            for (final a in i.addresses)
+              if (!a.isLoopback && !a.isLinkLocal) a.address,
+        ].firstOrNull;
+        if (lan == null) {
+          markTestSkipped('no non-loopback address on this computer');
+          return;
+        }
         for (final key in [token, 'unpaired', null]) {
           final reply = await call(
+            'PUT',
+            '/api/v1/download-credentials',
+            token: key,
+            baseUrl: 'http://$lan:${srv.port}',
+            json: {
+              'source': 'deezer',
+              'credentials': {'arl': 'test-arl'},
+            },
+          );
+          expect(reply.status, 403);
+          expect(reply.text, isNot(contains('test-arl')));
+        }
+      },
+    );
+
+    test(
+      'a paired phone on the USB cable (loopback) can send its login',
+      () async {
+        final token = await pair();
+        final reply = await call(
+          'PUT',
+          '/api/v1/download-credentials',
+          token: token,
+          json: {
+            'source': 'deezer',
+            'credentials': {'arl': 'test-arl'},
+          },
+        );
+        expect(reply.status, 200, reason: reply.text);
+        for (final key in ['unpaired', null]) {
+          final refused = await call(
             'PUT',
             '/api/v1/download-credentials',
             token: key,
@@ -923,8 +966,7 @@ void main() {
               'credentials': {'arl': 'test-arl'},
             },
           );
-          expect(reply.status, 403);
-          expect(reply.text, isNot(contains('test-arl')));
+          expect(refused.status, 401);
         }
       },
     );

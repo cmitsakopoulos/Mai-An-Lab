@@ -140,7 +140,11 @@ class HouseholdDownloads extends ChangeNotifier {
           throw StateError('Finish or stop the other Soulseek job first.');
         }
       }
-      await sync.shareDownloadCredentials(source, target);
+      await sync.shareDownloadCredentials(
+        source,
+        target,
+        computer: name(target),
+      );
       Future<String> submit() =>
           repo.delegateDownload(target, source, items, tier);
       final uid = source == 'soulseek'

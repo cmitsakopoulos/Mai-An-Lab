@@ -3000,6 +3000,13 @@ class CompanionServer {
     await _json(req, {'status': 'ok', ...r});
   }
 
+  /// A path nobody else can read (5.2 F4): the remote link's tunnel, or
+  /// loopback on the phone port, which is the USB cable (UsbLink and adb
+  /// both arrive there). Wi-Fi is plain HTTP and never qualifies.
+  bool credentialPathSafe(HttpRequest req) =>
+      remote.carried(req) ||
+      (req.connectionInfo?.remoteAddress.isLoopback ?? false);
+
   Future<void> _receiveDownloadCredentials(HttpRequest req) async {
     if (req.contentLength < 1 || req.contentLength > 16 * 1024) {
       req.response.persistentConnection = false;
@@ -3009,9 +3016,13 @@ class CompanionServer {
       await req.drain<void>().timeout(const Duration(seconds: 5));
       return _json(req, {'error': serverNoDownload}, 403);
     }
-    if (!remote.carried(req)) {
+    if (!credentialPathSafe(req)) {
       await req.drain<void>().timeout(const Duration(seconds: 5));
-      return _json(req, {'error': 'An encrypted remote link is required'}, 403);
+      return _json(req, {
+        'error':
+            'Logins come only over the USB cable or the encrypted remote '
+            'link, never plain Wi-Fi',
+      }, 403);
     }
     final key = _keyOf(req);
     if (key == null || key['kind'] != 'phone') {

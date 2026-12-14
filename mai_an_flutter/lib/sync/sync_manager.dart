@@ -1087,28 +1087,57 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Provision the currently paired target before posting delegated work.
   /// The credentials travel on the authenticated tunnel only, even when
   /// the regular catalogue connection is on Wi-Fi or USB.
+  /// Sends this phone's login for [source] to [targetDevice] (5.2 F4) over a
+  /// path nobody else can read: the USB cable (the Companion sees it on
+  /// loopback), or the encrypted remote link, enrolled and started here for
+  /// the hand-over when it isn't running. Never over plain Wi-Fi: that link
+  /// is unencrypted HTTP. A failure names what's missing.
   Future<void> shareDownloadCredentials(
     String source,
-    String targetDevice,
-  ) async {
+    String targetDevice, {
+    String computer = 'the computer',
+  }) async {
     final connected = client;
     final token = connected?.authToken;
-    final link = remote;
-    if (connected == null || token == null || token.isEmpty || link == null) {
-      throw StateError(
-        'Pair with the download host over the remote link first',
-      );
+    if (connected == null || token == null || token.isEmpty) {
+      throw StateError('Pair with $computer first.');
     }
     final credentials = parseProviderCredentials(
       source,
       providerCredentials?.call(source),
     );
     if (credentials == null) {
-      throw StateError('Add credentials for $source first');
+      throw StateError('Add your $source login on this phone first.');
+    }
+    final cable = !viaRemote(connected) && _loopback.contains(connected.host);
+    if (cable) {
+      final info = await connected.ping(timeout: const Duration(seconds: 10));
+      if (info['uid'] != targetDevice || !identical(connected, client)) {
+        throw StateError('The cable is connected to another computer.');
+      }
+      await connected.putDownloadCredentials(source, credentials);
+      return;
+    }
+    final link = remote;
+    final missing =
+        "$computer takes your $source login only over the USB cable or the "
+        'encrypted remote link. Plug in the cable, or turn on Remote access '
+        'on $computer.';
+    if (link == null || !link.available) throw StateError(missing);
+    if (!viaRemote(connected)) {
+      // Enroll with this computer now, not at the next connection: the
+      // tunnel may still point at another one.
+      final info = await connected.ping(timeout: const Duration(seconds: 10));
+      if (info['p2p'] is! Map) throw StateError(missing);
+      await link.enrollIfNeeded(connected, info);
     }
     final port = await link.ensureRunning();
     if (port == null) {
-      throw StateError('The encrypted link to the host is unavailable');
+      throw StateError(
+        "Couldn't start the encrypted link to $computer"
+        '${link.lastError == null ? '' : ': ${link.lastError}'}. '
+        'Plug in the USB cable instead, or try again.',
+      );
     }
     final encrypted = CompanionClient(
       '127.0.0.1',
@@ -1123,7 +1152,7 @@ class CompanionSyncManager extends ChangeNotifier {
         connected.authToken != token ||
         !link.carries(encrypted.host, encrypted.port)) {
       throw StateError(
-        'The encrypted link is not connected to the selected host',
+        'The encrypted link reached another computer, not $computer.',
       );
     }
     await encrypted.putDownloadCredentials(source, credentials);

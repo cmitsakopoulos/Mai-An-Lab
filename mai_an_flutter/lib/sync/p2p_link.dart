@@ -65,8 +65,8 @@ class P2pLib {
             void Function(Pointer<Utf8>)
           >('maian_p2p_free'),
       _events = _optional(
-        () => lib
-            .lookupFunction<
+        () =>
+            lib.lookupFunction<
               Pointer<Utf8> Function(Int64, Int64, Int32),
               Pointer<Utf8> Function(int, int, int)
             >('maian_p2p_events'),
