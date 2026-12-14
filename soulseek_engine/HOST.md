@@ -28,7 +28,10 @@ maian-soulseek-engine --version
 ```
 
 - `--socket`: an absolute path that doesn't exist yet, in a folder that exists
-  and is private (mode 700; the engine refuses group/other access). The socket
+  and is private (mode 700; the engine refuses group/other access). Unix
+  socket paths are short: at most 104 bytes on macOS, 108 on Linux (a longer
+  one exits 2), so use a folder like `$TMPDIR/maian-<job>` or
+  `$XDG_RUNTIME_DIR/maian`, not a deep app-support path. The socket
   is made mode 600 and removed as soon as the first caller connects: **one
   caller per process**.
 - `--downloads`: absolute; created if missing. Files land at
@@ -200,8 +203,10 @@ notarization, if wanted, come after.
 
 ```sh
 DOTNET_ROLL_FORWARD=Major dotnet run --project tools/CallsTest   # and the other tools, as before
-./tools/host-interop.sh                    # build + interop against fixtures, this platform
-./tools/host-interop.sh --published DIR    # the same against a published binary
+DOTNET_ROLL_FORWARD=Major dotnet run --project tools/HostSinkTest
+./tools/host-interop.sh                     # build + interop against fixtures, this platform
+./tools/host-interop.sh --published FILE    # the same against a published binary
+./tools/host-interop-linux.sh               # published Linux builds in ubuntu:24.04, --network none
 ```
 
 `tools/HostInteropTest` starts `tools/FixtureServer` (127.0.0.1 only) and an
@@ -212,3 +217,18 @@ byte-for-byte in the downloads folder, a name clash, cancel and failure
 leaving nothing behind, `disconnect` finals, and the process exiting when the
 caller goes. It never touches the real network and uses throwaway fixture
 accounts only.
+
+### Verified (2026-12-14, O9)
+
+| Platform | How | Result |
+|---|---|---|
+| osx-arm64 | Mac, framework-dependent build on .NET 11 (roll-forward) | interop 56 ok |
+| osx-arm64 | published single file (16 MB, trimmed, ad hoc signed) | interop 56 ok |
+| linux-arm64 | published single file in ubuntu:24.04, Docker on the Mac, no network | interop 56 ok |
+| linux-x64 | the same under Docker's x86-64 emulation (not native hardware) | interop 56 ok |
+| release build | `--release` osx-arm64: `--version` names server.slsknet.org:2271; `--network loopback-test` refuses connect; manifest signed with a throwaway Ed25519 key verifies, a changed manifest doesn't | ok |
+| Android | APK build not run (no Android workload or SDK on this Mac); `src/Core` + `src/Android` compiled against Mono.Android 36.1.135 reference assemblies with AIDL stand-ins | 0 errors |
+
+Not verified here: the APK on a device, native linux-x64 hardware, a real
+VPN (no `IHostVpn` yet; §4), Developer ID signing and notarization.
+
