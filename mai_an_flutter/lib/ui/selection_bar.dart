@@ -25,7 +25,7 @@ class SelectionBar extends StatelessWidget {
       children: [
         IconButton(
           icon: const Icon(Icons.close_rounded),
-          color: Tokens.dim,
+          color: context.tones.dim,
           tooltip: 'Cancel Selection',
           onPressed: onExit,
         ),
@@ -34,8 +34,8 @@ class SelectionBar extends StatelessWidget {
             '$count selected',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Tokens.text,
+            style: TextStyle(
+              color: context.tones.text,
               fontWeight: FontWeight.w600,
               fontSize: 13,
             ),

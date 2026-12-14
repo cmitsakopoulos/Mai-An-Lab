@@ -42,9 +42,9 @@ class SearchSkeletonRow extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: Tokens.surface.withValues(alpha: 0.6),
+        color: context.tones.surface.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
-        border: Border.all(color: Tokens.edge),
+        border: Border.all(color: context.tones.edge),
       ),
       child: Row(
         children: [
@@ -52,7 +52,7 @@ class SearchSkeletonRow extends StatelessWidget {
             width: 24,
             height: 24,
             decoration: BoxDecoration(
-              color: Tokens.surface2,
+              color: context.tones.surface2,
               borderRadius: BorderRadius.circular(Tokens.tileRadius(24)),
             ),
           ),
@@ -66,7 +66,7 @@ class SearchSkeletonRow extends StatelessWidget {
                   height: 11,
                   width: 160,
                   decoration: BoxDecoration(
-                    color: Tokens.surface2,
+                    color: context.tones.surface2,
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
@@ -75,7 +75,7 @@ class SearchSkeletonRow extends StatelessWidget {
                   height: 9,
                   width: 100,
                   decoration: BoxDecoration(
-                    color: Tokens.surface2.withValues(alpha: 0.7),
+                    color: context.tones.surface2.withValues(alpha: 0.7),
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
@@ -102,8 +102,8 @@ class MissingCredentialsBanner extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Tokens.surface,
-        border: Border.all(color: Tokens.tintEdge(accent)),
+        color: context.tones.surface,
+        border: Border.all(color: context.tones.tintEdge(accent)),
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
       ),
       child: Row(
@@ -118,14 +118,14 @@ class MissingCredentialsBanner extends StatelessWidget {
             child: Icon(Icons.lock_person_rounded, color: accent, size: 20),
           ),
           const SizedBox(width: 12),
-          const Expanded(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'Streaming Setup',
                   style: TextStyle(
-                    color: Tokens.text,
+                    color: context.tones.text,
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
                   ),
@@ -133,7 +133,7 @@ class MissingCredentialsBanner extends StatelessWidget {
                 SizedBox(height: 2),
                 Text(
                   'Link Qobuz or Deezer in Settings for lossless search & downloads.',
-                  style: TextStyle(color: Tokens.dim, fontSize: 11),
+                  style: TextStyle(color: context.tones.dim, fontSize: 11),
                 ),
               ],
             ),
@@ -142,7 +142,7 @@ class MissingCredentialsBanner extends StatelessWidget {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: accent,
-              foregroundColor: Tokens.bg,
+              foregroundColor: Theme.of(context).colorScheme.onPrimary,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               minimumSize: const Size(0, 34),
               shape: RoundedRectangleBorder(
@@ -177,13 +177,13 @@ class NotificationsOffBanner extends StatelessWidget {
       listenable: h,
       builder: (context, _) {
         if (!h.showCard) return const SizedBox.shrink();
-        const warn = Tokens.amber;
+        final warn = context.tones.isLight ? context.warning : Tokens.amber;
         return Container(
           margin: const EdgeInsets.only(bottom: 16),
           padding: const EdgeInsets.fromLTRB(14, 14, 6, 14),
           decoration: BoxDecoration(
-            color: Tokens.surface,
-            border: Border.all(color: Tokens.tintEdge(warn)),
+            color: context.tones.surface,
+            border: Border.all(color: context.tones.tintEdge(warn)),
             borderRadius: BorderRadius.circular(Tokens.radiusCard),
           ),
           child: Row(
@@ -195,7 +195,7 @@ class NotificationsOffBanner extends StatelessWidget {
                   color: warn.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(Tokens.tileRadius(40)),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.notifications_off_rounded,
                   color: warn,
                   size: 20,
@@ -208,17 +208,17 @@ class NotificationsOffBanner extends StatelessWidget {
                   children: [
                     Text(
                       h.summary,
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: context.tones.text,
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(height: 2),
-                    const Text(
+                    Text(
                       "The app's messages, like finished downloads and "
                       "problems, appear only as notifications.",
-                      style: TextStyle(color: Tokens.dim, fontSize: 11),
+                      style: TextStyle(color: context.tones.dim, fontSize: 11),
                     ),
                   ],
                 ),
@@ -227,7 +227,7 @@ class NotificationsOffBanner extends StatelessWidget {
               FilledButton(
                 style: FilledButton.styleFrom(
                   backgroundColor: warn,
-                  foregroundColor: Tokens.bg,
+                  foregroundColor: Tokens.onAccent(warn),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
                     vertical: 8,
@@ -246,7 +246,7 @@ class NotificationsOffBanner extends StatelessWidget {
               IconButton(
                 tooltip: 'Close',
                 icon: const Icon(Icons.close_rounded, size: 18),
-                color: Tokens.dim,
+                color: context.tones.dim,
                 onPressed: h.close,
               ),
             ],
@@ -282,7 +282,9 @@ class SearchEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tone = problem ? context.status(const Color(0xFFFF6B6B)) : Tokens.dim;
+    final tone = problem
+        ? context.status(const Color(0xFFFF6B6B))
+        : context.tones.dim;
     final action = actionLabel == null || onAction == null
         ? null
         : OutlinedButton(onPressed: onAction, child: Text(actionLabel!));
@@ -290,7 +292,7 @@ class SearchEmptyState extends StatelessWidget {
       message,
       textAlign: compact ? TextAlign.start : TextAlign.center,
       style: TextStyle(
-        color: problem ? Tokens.text : Tokens.dim,
+        color: problem ? context.tones.text : context.tones.dim,
         fontSize: compact ? 12 : 14,
         fontWeight: compact ? FontWeight.w400 : FontWeight.w600,
       ),
@@ -301,7 +303,7 @@ class SearchEmptyState extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
         decoration: BoxDecoration(
           color: problem ? tone.withValues(alpha: 0.08) : null,
-          border: Border.all(color: Tokens.tintEdge(tone)),
+          border: Border.all(color: context.tones.tintEdge(tone)),
           borderRadius: BorderRadius.circular(Tokens.radiusCard),
         ),
         child: Row(
@@ -505,10 +507,10 @@ class SearchResultRow extends StatelessWidget {
     if (mType == 'search_exhausted') {
       return Padding(
         padding: EdgeInsets.only(left: depth * 16.0, top: 12, bottom: 12),
-        child: const Center(
+        child: Center(
           child: Text(
             'End of discography',
-            style: TextStyle(color: Tokens.dim, fontSize: 11),
+            style: TextStyle(color: context.tones.dim, fontSize: 11),
           ),
         ),
       );
@@ -542,7 +544,7 @@ class SearchResultRow extends StatelessWidget {
         message: '$sourceCount ${sourceCount == 1 ? 'source' : 'sources'}',
         child: Text(
           '$sourceCount',
-          style: const TextStyle(color: Tokens.dim, fontSize: 12),
+          style: TextStyle(color: context.tones.dim, fontSize: 12),
         ),
       ),
       if (soulseek)
@@ -555,7 +557,7 @@ class SearchResultRow extends StatelessWidget {
               size: 8,
               color: available
                   ? (free ? context.success : context.warning)
-                  : Tokens.dim,
+                  : context.tones.dim,
             ),
           ),
         ),
@@ -646,7 +648,9 @@ class SearchResultRow extends StatelessWidget {
                             : Icons.refresh_rounded,
                         size: 20,
                       ),
-                      color: onRetry == null ? Tokens.dim : context.warning,
+                      color: onRetry == null
+                          ? context.tones.dim
+                          : context.warning,
                       tooltip: onRetry != null
                           ? 'Try someone else'
                           : owned

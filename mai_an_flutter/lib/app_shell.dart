@@ -69,6 +69,7 @@ class AppShell extends StatefulWidget {
     this.router,
     this.downloads,
     this.searchController,
+    this.searchTheme,
     this.searchHistory,
     this.onboarding,
   });
@@ -93,6 +94,7 @@ class AppShell extends StatefulWidget {
 
   /// Full Search tab controller (Qobuz/Deezer remote search, previews, multi-select).
   final SearchTabController? searchController;
+  final ThemeData? searchTheme;
 
   /// Persisted recent search queries (`recent_searches.json`).
   final SearchHistoryStore? searchHistory;
@@ -390,9 +392,17 @@ class AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    final searchTheme = widget.searchTheme ?? Theme.of(context);
+    final dockTheme = tab == AppTab.search ? searchTheme : Theme.of(context);
+    final light = dockTheme.brightness == Brightness.light;
+    // Player and download overlays still use the app's dark surfaces.
+    Widget darkOverlay(Widget child) => GlassScope(
+      opacity: light ? 1 : GlassScope.opacityOf(context),
+      child: child,
+    );
     // Back on a main tab sends the app to the background (like Home)
     // instead of finishing it; playback carries on either way.
-    return PopScope(
+    final shell = PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
@@ -409,6 +419,7 @@ class AppShellState extends State<AppShell> {
         _appChannel.invokeMethod('moveTaskToBack').ignore();
       },
       child: Scaffold(
+        backgroundColor: dockTheme.scaffoldBackgroundColor,
         extendBody: true,
         body: _ShellInsetsProvider(
           dockHeight: _dockHeight,
@@ -430,15 +441,21 @@ class AppShellState extends State<AppShell> {
                 ),
               _FadeTab(
                 active: tab == AppTab.search,
-                child: SearchScreen(
-                  landing: widget.landing,
-                  controller: widget.searchController,
-                  downloads: widget.downloads,
-                  onPlayTrack: _playPath,
-                  onOpenInLibrary: openInLibrary,
-                  searchHistory: widget.searchHistory,
-                  onOpenSettings: _openSettingsHighlighting(
-                    SettingsPage.account,
+                child: Theme(
+                  data: searchTheme,
+                  child: Material(
+                    color: searchTheme.scaffoldBackgroundColor,
+                    child: SearchScreen(
+                      landing: widget.landing,
+                      controller: widget.searchController,
+                      downloads: widget.downloads,
+                      onPlayTrack: _playPath,
+                      onOpenInLibrary: openInLibrary,
+                      searchHistory: widget.searchHistory,
+                      onOpenSettings: _openSettingsHighlighting(
+                        SettingsPage.account,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -475,32 +492,50 @@ class AppShellState extends State<AppShell> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (widget.searchController?.soulseek case final s?)
-                        SoulseekDockPill(session: s),
-                      ActivityPill(
-                        analysis: widget.library.analysis,
-                        downloads: widget.downloads,
-                        onSnack: (t) => notifyText('Downloads', t),
-                        onOpenAudioSettings: widget.settings == null
-                            ? null
-                            : () => _openSettings?.call(SettingsPage.audio),
-                        grouped: true,
+                        Theme(
+                          data: dockTheme,
+                          child: SoulseekDockPill(session: s),
+                        ),
+                      darkOverlay(
+                        ActivityPill(
+                          analysis: widget.library.analysis,
+                          downloads: widget.downloads,
+                          onSnack: (t) => notifyText('Downloads', t),
+                          onOpenAudioSettings: widget.settings == null
+                              ? null
+                              : () => _openSettings?.call(SettingsPage.audio),
+                          grouped: true,
+                        ),
                       ),
                       ValueListenableBuilder(
                         valueListenable: widget.player,
                         builder: (context, player, _) => player == null
                             ? const SizedBox.shrink()
-                            : MiniPlayer(player: player, grouped: true),
+                            : darkOverlay(
+                                MiniPlayer(player: player, grouped: true),
+                              ),
                       ),
-                      _TabBar(
-                        tab: tab,
-                        showJarvis: _hasJarvis,
-                        onSelect: switchTab,
+                      Theme(
+                        data: dockTheme,
+                        child: _TabBar(
+                          tab: tab,
+                          showJarvis: _hasJarvis,
+                          onSelect: switchTab,
+                        ),
                       ),
                     ],
                   ),
                 ),
               ),
       ),
+    );
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: (light ? SystemUiOverlayStyle.dark : SystemUiOverlayStyle.light)
+          .copyWith(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: dockTheme.scaffoldBackgroundColor,
+          ),
+      child: shell,
     );
   }
 }

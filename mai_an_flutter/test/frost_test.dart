@@ -254,6 +254,52 @@ void main() {
   });
 
   group('accent and category colours', () {
+    test('appearance follows the OS unless a theme was chosen', () {
+      Brightness? choice(String values) =>
+          AppConfig.parse('[appearance]\n$values').themeBrightness;
+      expect(choice(''), isNull);
+      expect(choice('theme_mode="system"'), isNull);
+      expect(choice('theme_mode="unexpected"'), isNull);
+      expect(choice('theme="Dark"'), Brightness.dark);
+      expect(choice('theme_mode="light"\ntheme="dark"'), Brightness.light);
+    });
+
+    test('light category and source inks stay legible for every accent', () {
+      for (final (_, hex) in kAccentChoices) {
+        for (final style in CategoryStyle.values) {
+          final theme = Tokens.theme(
+            brightness: Brightness.light,
+            accentColor: AppConfig.parseAccent(hex)!,
+            categoryStyle: style,
+          );
+          final palette = theme.extension<CategoryPalette>()!;
+          expect(palette.style, style);
+          expect(theme.brightness, Brightness.light);
+          for (final ink in [
+            palette.album,
+            palette.track,
+            palette.artist,
+            palette.danger,
+            palette.success,
+            palette.warning,
+            palette.source('qobuz'),
+            palette.source('deezer'),
+            palette.source('soulseek'),
+          ]) {
+            final fill = Color.alphaBlend(
+              ink.withValues(alpha: .22),
+              theme.scaffoldBackgroundColor,
+            );
+            expect(
+              (fill.computeLuminance() + .05) / (ink.computeLuminance() + .05),
+              greaterThanOrEqualTo(4.5),
+              reason: '$hex $style $ink',
+            );
+          }
+        }
+      }
+    });
+
     double hueGap(double a, double b) {
       final d = (a - b).abs() % 360;
       return d > 180 ? 360 - d : d;

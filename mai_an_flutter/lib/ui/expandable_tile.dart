@@ -20,7 +20,7 @@ class ExpandChevron extends StatelessWidget {
     child: Icon(
       Icons.chevron_right_rounded,
       size: 18,
-      color: expanded ? accent : Tokens.dim,
+      color: expanded ? accent : context.tones.dim,
     ),
   );
 }
@@ -75,15 +75,15 @@ class ExpandableTile extends StatelessWidget {
           child: Icon(
             icon,
             key: ValueKey(expanded),
-            color: expanded ? accent : Tokens.dim,
+            color: expanded ? accent : context.tones.dim,
           ),
         ),
     title: Text(
       title,
       maxLines: titleLines,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(
-        color: Tokens.text,
+      style: TextStyle(
+        color: context.tones.text,
         fontSize: 14,
         fontWeight: FontWeight.w600,
       ),
@@ -92,7 +92,7 @@ class ExpandableTile extends StatelessWidget {
       subtitle,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(color: Tokens.dim, fontSize: 12),
+      style: TextStyle(color: context.tones.dim, fontSize: 12),
     ),
     trailing: Row(
       mainAxisSize: MainAxisSize.min,

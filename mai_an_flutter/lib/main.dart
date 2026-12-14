@@ -1180,6 +1180,18 @@ class _MaiAnAppState extends State<MaiAnApp> {
           child: child ?? const SizedBox.shrink(),
         ),
         home: AppShell(
+          // Only Search has a light palette. Other tabs and pushed routes
+          // keep the app theme until they support light surfaces too.
+          searchTheme:
+              (widget.config.config.themeBrightness ??
+                      MediaQuery.platformBrightnessOf(context)) ==
+                  Brightness.light
+              ? Tokens.theme(
+                  brightness: Brightness.light,
+                  accentColor: widget.config.config.accent ?? Tokens.accent,
+                  categoryStyle: widget.config.config.libraryTabs.categoryStyle,
+                )
+              : null,
           library: widget.library,
           browse: widget.browse,
           landing: widget.landing,

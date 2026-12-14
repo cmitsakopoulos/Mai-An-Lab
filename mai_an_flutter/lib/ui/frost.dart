@@ -7,7 +7,7 @@ import 'tokens.dart';
 /// Provides the user-configured glass opacity (`0.15` ultra-clear to `1.0`
 /// solid / non-glass) to every [GlassSurface] and [showFrostedSheet] in the
 /// tree. Placed above the Navigator so modal sheets pick it up too.
-class GlassScope extends InheritedWidget {
+class GlassScope extends InheritedTheme {
   const GlassScope({super.key, required this.opacity, required super.child});
 
   final double opacity;
@@ -18,6 +18,10 @@ class GlassScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(GlassScope old) => old.opacity != opacity;
+
+  @override
+  Widget wrap(BuildContext context, Widget child) =>
+      GlassScope(opacity: opacity, child: child);
 }
 
 /// Live insets occupied by the shell's floating bottom chrome (tab bar,
@@ -51,7 +55,7 @@ class GlassSurface extends StatelessWidget {
     this.padding,
     this.margin,
     this.opacity,
-    this.tintColor = Tokens.surface,
+    this.tintColor,
     this.borderColor,
     this.sigma,
     this.grouped = false,
@@ -66,7 +70,7 @@ class GlassSurface extends StatelessWidget {
 
   /// Optional override (used by the Appearance live preview).
   final double? opacity;
-  final Color tintColor;
+  final Color? tintColor;
   final Color? borderColor;
 
   /// Optional blur override. When null, blur scales smoothly with opacity:
@@ -100,16 +104,18 @@ class GlassSurface extends StatelessWidget {
       Tokens.maxGlassOpacity,
     );
     final isSolid = op >= 0.99;
+    final tones = context.tones;
+    final tint = tintColor ?? tones.surface;
 
     // Flat tint plus an opaque edge. A translucent white rim or a sheen
     // gradient picks up the colour of whatever is blurred behind and reads
     // as a glow; an opaque edge stays one clean line at every opacity.
     final inner = DecoratedBox(
       decoration: BoxDecoration(
-        color: isSolid ? tintColor : tintColor.withValues(alpha: op),
+        color: isSolid ? tint : tint.withValues(alpha: op),
         borderRadius: r,
         border: Border.all(
-          color: Tokens.solidEdge(borderColor ?? Tokens.glassEdge),
+          color: tones.solidEdge(borderColor ?? tones.glassEdge),
           width: Tokens.edgeWidth,
         ),
       ),
@@ -208,8 +214,8 @@ class GlassCard extends StatelessWidget {
     this.padding = const EdgeInsets.all(16),
     this.margin,
     this.radius = Tokens.radiusCard,
-    this.flat = Tokens.surface,
-    this.flatBorder = Tokens.edge,
+    this.flat,
+    this.flatBorder,
     this.onTap,
   });
 
@@ -217,7 +223,7 @@ class GlassCard extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final EdgeInsetsGeometry? margin;
   final double radius;
-  final Color flat, flatBorder;
+  final Color? flat, flatBorder;
   final VoidCallback? onTap;
 
   @override
@@ -236,8 +242,8 @@ class GlassCard extends StatelessWidget {
       margin: margin,
       decoration: cardDecoration(
         radius: radius,
-        color: flat,
-        border: flatBorder,
+        color: flat ?? context.tones.surface,
+        border: flatBorder ?? context.tones.edge,
       ),
       child: onTap != null ? ClipRRect(borderRadius: r, child: body) : body,
     );
@@ -253,7 +259,8 @@ Future<T?> showFrostedSheet<T>({
   bool isScrollControlled = false,
   bool useSafeArea = false,
   bool showDragHandle = false,
-  Color backgroundColor = Tokens.surface,
+  double minOpacity = 0.22,
+  Color? backgroundColor,
   ShapeBorder? shape,
 }) {
   final radius = switch (shape) {
@@ -271,7 +278,8 @@ Future<T?> showFrostedSheet<T>({
     elevation: 0,
     builder: (ctx) => _GlassSheet(
       radius: radius,
-      tint: backgroundColor,
+      minOpacity: minOpacity,
+      tint: backgroundColor ?? ctx.tones.surface,
       dragHandle: showDragHandle,
       child: builder(ctx),
     ),
@@ -281,6 +289,7 @@ Future<T?> showFrostedSheet<T>({
 class _GlassSheet extends StatelessWidget {
   const _GlassSheet({
     required this.radius,
+    required this.minOpacity,
     required this.tint,
     required this.dragHandle,
     required this.child,
@@ -288,7 +297,7 @@ class _GlassSheet extends StatelessWidget {
 
   /// A sheet is mostly text, so it never goes fully clear: below this the
   /// rows sit on barely-blurred artwork and stop being readable.
-  static const _minSheetOpacity = 0.22;
+  final double minOpacity;
 
   final BorderRadius radius;
   final Color tint;
@@ -298,6 +307,8 @@ class _GlassSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final op = GlassScope.opacityOf(context);
+    // A light sheet also covers the route's dark dismissal barrier.
+    final minimum = minOpacity.clamp(context.tones.isLight ? .82 : 0.0, 1.0);
     final body = SafeArea(
       top: false,
       child: dragHandle
@@ -309,7 +320,7 @@ class _GlassSheet extends StatelessWidget {
                   height: 4,
                   margin: const EdgeInsets.only(top: 10, bottom: 6),
                   decoration: BoxDecoration(
-                    color: Tokens.textTertiary,
+                    color: context.tones.textTertiary,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -321,7 +332,7 @@ class _GlassSheet extends StatelessWidget {
     return GlassSurface(
       borderRadius: radius,
       tintColor: tint,
-      opacity: op < _minSheetOpacity ? _minSheetOpacity : op,
+      opacity: op < minimum ? minimum : op,
       elevated: false,
       child: body,
     );

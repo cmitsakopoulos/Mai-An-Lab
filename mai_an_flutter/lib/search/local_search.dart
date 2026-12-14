@@ -298,13 +298,13 @@ class LocalLibrarySection extends StatelessWidget {
     final toggleIcon = expanded
         ? Icons.keyboard_arrow_up_rounded
         : Icons.keyboard_arrow_down_rounded;
-    final toggleColor = expanded ? Tokens.dim : accent;
+    final toggleColor = expanded ? context.tones.dim : accent;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
-        color: Tokens.surface,
-        border: Border.all(color: Tokens.edge),
+        color: context.tones.surface,
+        border: Border.all(color: context.tones.edge),
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
       ),
       child: Column(
@@ -329,10 +329,10 @@ class LocalLibrarySection extends StatelessWidget {
                         size: 15,
                       ),
                       const SizedBox(width: 7),
-                      const Text(
+                      Text(
                         'In your library',
                         style: TextStyle(
-                          color: Tokens.text,
+                          color: context.tones.text,
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
@@ -381,7 +381,7 @@ class LocalLibrarySection extends StatelessWidget {
             Container(
               height: 1,
               margin: const EdgeInsets.symmetric(horizontal: 12),
-              color: Tokens.borderSubtle,
+              color: context.tones.borderSubtle,
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
@@ -405,6 +405,7 @@ class LocalLibrarySection extends StatelessWidget {
       if (t.album.isNotEmpty) t.album,
     ].join(' · ');
     return _rowShell(
+      context,
       icon: CategoryIcons.track,
       iconColor: palette.track,
       title: t.title.isEmpty ? 'Unknown' : t.title,
@@ -432,6 +433,7 @@ class LocalLibrarySection extends StatelessWidget {
       if (n > 0) '$n track${n != 1 ? 's' : ''}',
     ].join(' · ');
     return _rowShell(
+      context,
       icon: CategoryIcons.album,
       iconColor: CategoryPalette.of(context).album,
       title: title,
@@ -448,6 +450,7 @@ class LocalLibrarySection extends StatelessWidget {
         '$albums album${albums != 1 ? 's' : ''} · '
         '$tracks track${tracks != 1 ? 's' : ''}';
     return _rowShell(
+      context,
       icon: CategoryIcons.artist,
       iconColor: CategoryPalette.of(context).artist,
       title: name,
@@ -456,7 +459,8 @@ class LocalLibrarySection extends StatelessWidget {
     );
   }
 
-  Widget _rowShell({
+  Widget _rowShell(
+    BuildContext context, {
     required IconData icon,
     required Color iconColor,
     required String title,
@@ -480,8 +484,8 @@ class LocalLibrarySection extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
@@ -492,7 +496,7 @@ class LocalLibrarySection extends StatelessWidget {
                     subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Tokens.dim, fontSize: 11),
+                    style: TextStyle(color: context.tones.dim, fontSize: 11),
                   ),
                 ],
               ],

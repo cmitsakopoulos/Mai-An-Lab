@@ -77,7 +77,7 @@ class SlidingSegmented<T> extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: c!.withValues(alpha: 0.22),
                       border: Border.all(
-                        color: Tokens.tintEdge(c),
+                        color: context.tones.tintEdge(c),
                         width: Tokens.edgeWidth,
                       ),
                       borderRadius: BorderRadius.circular(
@@ -124,7 +124,7 @@ class SlidingSegmented<T> extends StatelessWidget {
       padding: const EdgeInsets.all(3),
       decoration: cardDecoration(
         radius: Tokens.radiusPill,
-        color: Tokens.surface,
+        color: context.tones.surface,
       ),
       child: content,
     );
@@ -154,6 +154,11 @@ class _Cell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // A label without an icon normally takes the category colour. On dark
+    // glass a saturated blue can disappear into its own selected fill.
+    final useText =
+        icon != null ||
+        (!context.tones.isLight && color.computeLuminance() < .35);
     final child = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -162,7 +167,7 @@ class _Cell extends StatelessWidget {
         child: Center(
           child: iconOnly && icon != null
               ? TweenAnimationBuilder<Color?>(
-                  tween: ColorTween(end: active ? color : Tokens.dim),
+                  tween: ColorTween(end: active ? color : context.tones.dim),
                   duration: Tokens.motionBase,
                   builder: (_, c, _) => Icon(icon, size: iconSize, color: c),
                 )
@@ -171,7 +176,9 @@ class _Cell extends StatelessWidget {
                   children: [
                     if (icon != null) ...[
                       TweenAnimationBuilder<Color?>(
-                        tween: ColorTween(end: active ? color : Tokens.dim),
+                        tween: ColorTween(
+                          end: active ? color : context.tones.dim,
+                        ),
                         duration: Tokens.motionBase,
                         builder: (_, c, _) =>
                             Icon(icon, size: iconSize, color: c),
@@ -187,8 +194,8 @@ class _Cell extends StatelessWidget {
                               ? FontWeight.w600
                               : FontWeight.w500,
                           color: active
-                              ? (icon != null ? Tokens.text : color)
-                              : Tokens.dim,
+                              ? (useText ? context.tones.text : color)
+                              : context.tones.dim,
                         ),
                         child: Text(
                           label,

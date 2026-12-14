@@ -81,7 +81,7 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
               elevated: false,
               tintColor: Color.alphaBlend(
                 c!.withValues(alpha: _open ? 0.26 : 0.16),
-                Tokens.surface,
+                context.tones.surface,
               ),
               borderColor: c.withValues(alpha: _open ? 0.65 : 0.4),
               padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
@@ -167,7 +167,7 @@ class SearchSortAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) => PopupMenuButton<SearchSort>(
     icon: const Icon(Icons.sort_rounded, size: HeaderAction.iconSize),
-    iconColor: Tokens.dim,
+    iconColor: context.tones.dim,
     style: HeaderAction.style,
     tooltip: 'Sort',
     initialValue: ctrl.refine.sort,
@@ -196,7 +196,7 @@ class SearchFilterAction extends StatelessWidget {
       label: Text('$count'),
       offset: const Offset(-5, 5),
       backgroundColor: Theme.of(context).colorScheme.primary,
-      textColor: Tokens.bg,
+      textColor: Theme.of(context).colorScheme.onPrimary,
       child: HeaderAction(
         icon: Icons.tune_rounded,
         tooltip: 'Filter results',
@@ -262,8 +262,8 @@ class _RefineSheetState extends State<_RefineSheet> {
                   Expanded(
                     child: Text(
                       'Sort & filter · ${ctrl.sourceLabel}',
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: context.tones.text,
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                       ),
@@ -305,7 +305,7 @@ class _RefineSheetState extends State<_RefineSheet> {
                     controller: _text,
                     onChanged: (v) => set(r.copyWith(text: v)),
                     textInputAction: TextInputAction.done,
-                    style: const TextStyle(color: Tokens.text, fontSize: 14),
+                    style: TextStyle(color: context.tones.text, fontSize: 14),
                     decoration: InputDecoration(
                       isDense: true,
                       hintText: ctrl.isSoulseek
@@ -395,7 +395,7 @@ class _RefineSheetState extends State<_RefineSheet> {
               child: FilledButton(
                 style: FilledButton.styleFrom(
                   backgroundColor: accent,
-                  foregroundColor: Tokens.bg,
+                  foregroundColor: Theme.of(context).colorScheme.onPrimary,
                   minimumSize: const Size.fromHeight(44),
                 ),
                 onPressed: () => Navigator.of(context).pop(),
@@ -424,8 +424,8 @@ class _SheetLabel extends StatelessWidget {
     padding: const EdgeInsets.only(bottom: 8),
     child: Text(
       text.toUpperCase(),
-      style: const TextStyle(
-        color: Tokens.dim,
+      style: TextStyle(
+        color: context.tones.dim,
         fontSize: 11,
         fontWeight: FontWeight.w700,
         letterSpacing: 0.4,
@@ -460,16 +460,18 @@ class _Choice extends StatelessWidget {
           decoration: BoxDecoration(
             color: selected
                 ? accent.withValues(alpha: 0.18)
-                : Tokens.surface2.withValues(alpha: 0.7),
+                : context.tones.surface2.withValues(alpha: 0.7),
             borderRadius: BorderRadius.circular(Tokens.radiusPill),
             border: Border.all(
-              color: selected ? Tokens.tintEdge(accent) : Tokens.edge,
+              color: selected
+                  ? context.tones.tintEdge(accent)
+                  : context.tones.edge,
             ),
           ),
           child: Text(
             label,
             style: TextStyle(
-              color: selected ? accent : Tokens.text,
+              color: selected ? accent : context.tones.text,
               fontSize: 12,
               fontWeight: FontWeight.w600,
             ),
@@ -507,8 +509,8 @@ class _SwitchRow extends StatelessWidget {
               children: [
                 Text(
                   label,
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
                   ),
@@ -516,7 +518,7 @@ class _SwitchRow extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   hint,
-                  style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                  style: TextStyle(color: context.tones.dim, fontSize: 12),
                 ),
               ],
             ),
@@ -566,6 +568,7 @@ Future<T?> showAnchoredMenu<T>(
   return Navigator.of(context).push(
     _AnchoredMenuRoute<T>(
       anchor: anchor,
+      theme: Theme.of(context),
       items: items,
       selected: selected,
       accent: Theme.of(context).colorScheme.primary,
@@ -577,6 +580,7 @@ Future<T?> showAnchoredMenu<T>(
 class _AnchoredMenuRoute<T> extends PopupRoute<T> {
   _AnchoredMenuRoute({
     required this.anchor,
+    required this.theme,
     required this.items,
     required this.selected,
     required this.accent,
@@ -584,6 +588,7 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
   });
 
   final Rect anchor;
+  final ThemeData theme;
   final List<AnchoredMenuItem<T>> items;
   final T? selected;
   final Color accent;
@@ -621,7 +626,7 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
       reverseCurve: Tokens.curveOut,
     );
     final n = items.length;
-    return Stack(
+    final menu = Stack(
       children: [
         Positioned(
           left: left,
@@ -637,6 +642,7 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
                 // Frosted like the app's other floating chrome.
                 child: GlassSurface(
                   key: const ValueKey('anchored-menu-glass'),
+                  opacity: GlassScope.opacityOf(context).clamp(.82, 1.0),
                   radius: 18,
                   padding: const EdgeInsets.all(6),
                   // Ink from the rows has to paint above the glass fill.
@@ -673,6 +679,8 @@ class _AnchoredMenuRoute<T> extends PopupRoute<T> {
         ),
       ],
     );
+    // This popup is inserted above the tab's local theme by the Navigator.
+    return Theme(data: theme, child: menu);
   }
 }
 
@@ -730,7 +738,7 @@ class _MenuRow<T> extends StatelessWidget {
                   Text(
                     item.label,
                     style: TextStyle(
-                      color: selected ? accent : Tokens.text,
+                      color: selected ? accent : context.tones.text,
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
                     ),
@@ -741,7 +749,12 @@ class _MenuRow<T> extends StatelessWidget {
                       s,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Tokens.dim, fontSize: 11),
+                      style: TextStyle(
+                        color: selected
+                            ? context.tones.dimOnTint
+                            : context.tones.dim,
+                        fontSize: 11,
+                      ),
                     ),
                   ],
                 ],

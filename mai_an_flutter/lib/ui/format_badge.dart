@@ -57,6 +57,15 @@ class FormatBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = context.decor(switch (tone) {
+      FormatBadgeTone.hiRes when context.tones.isLight => const Color(
+        0xFF165D96,
+      ),
+      FormatBadgeTone.lossless when context.tones.isLight => const Color(
+        0xFF426518,
+      ),
+      FormatBadgeTone.lossy when context.tones.isLight => const Color(
+        0xFF8B450A,
+      ),
       FormatBadgeTone.hiRes => const Color(0xFFBF5AF2),
       FormatBadgeTone.lossless => const Color(0xFF32D2F2),
       FormatBadgeTone.lossy => const Color(0xFFFF9F0A),
@@ -70,11 +79,15 @@ class FormatBadge extends StatelessWidget {
           : null,
       alignment: compact ? null : Alignment.center,
       decoration: BoxDecoration(
-        color: color.withValues(alpha: highlighted ? 0.32 : 0.20),
+        color: color.withValues(
+          alpha: context.tones.isLight
+              ? (highlighted ? 0.17 : 0.10)
+              : (highlighted ? 0.32 : 0.20),
+        ),
         border: Border.all(
           color: highlighted
-              ? Tokens.solidEdge(color.withValues(alpha: 0.85))
-              : Tokens.tintEdge(color),
+              ? context.tones.solidEdge(color.withValues(alpha: 0.85))
+              : context.tones.tintEdge(color),
           width: Tokens.edgeWidth,
         ),
         borderRadius: BorderRadius.circular(compact ? 4 : 5),

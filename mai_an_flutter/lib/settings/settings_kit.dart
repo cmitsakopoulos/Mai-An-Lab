@@ -970,10 +970,14 @@ class SettingsInfoButton extends StatelessWidget {
       radius: 18,
       onTap: () =>
           unawaited(showSettingsInfo(context, title: title, info: info)),
-      child: const SizedBox(
+      child: SizedBox(
         width: 36,
         height: 28,
-        child: Icon(Icons.info_outline_rounded, size: 17, color: Tokens.dim),
+        child: Icon(
+          Icons.info_outline_rounded,
+          size: 17,
+          color: context.tones.dim,
+        ),
       ),
     ),
   );
@@ -1002,8 +1006,8 @@ Future<void> showSettingsInfo(
           children: [
             Text(
               title,
-              style: const TextStyle(
-                color: Tokens.text,
+              style: TextStyle(
+                color: ctx.tones.text,
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
               ),
@@ -1014,7 +1018,7 @@ Future<void> showSettingsInfo(
               Text(
                 p.trim(),
                 style: TextStyle(
-                  color: Tokens.text.withValues(alpha: 0.82),
+                  color: ctx.tones.text.withValues(alpha: 0.82),
                   fontSize: 14,
                   height: 1.45,
                 ),

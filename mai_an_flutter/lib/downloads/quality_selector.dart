@@ -166,7 +166,9 @@ Future<String?> showQualitySelectorBatch(
 
   final picked = await showFrostedSheet<String>(
     context: context,
-    backgroundColor: Tokens.surface,
+    // The filled Get button sits directly behind the first tier's subtitle.
+    minOpacity: .90,
+    backgroundColor: context.tones.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
     ),
@@ -182,10 +184,10 @@ Future<String?> showQualitySelectorBatch(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
+                Text(
                   'Select Quality',
                   style: TextStyle(
-                    color: Tokens.text,
+                    color: ctx.tones.text,
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
                   ),
@@ -196,7 +198,7 @@ Future<String?> showQualitySelectorBatch(
                     subheading,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                    style: TextStyle(color: ctx.tones.dim, fontSize: 12),
                   ),
                 ],
                 if (choices.length > 1 || target.isNotEmpty)
@@ -224,14 +226,14 @@ Future<String?> showQualitySelectorBatch(
                       },
                     ),
                   ),
-                const Divider(color: Tokens.border),
+                Divider(color: ctx.tones.border),
                 for (final opt in kQualityTiers)
                   ListTile(
                     selected: preset == opt.tier,
                     leading: Icon(opt.icon, color: accent),
                     title: Text(
                       opt.title,
-                      style: const TextStyle(color: Tokens.text),
+                      style: TextStyle(color: ctx.tones.text),
                     ),
                     subtitle: Text(
                       records.first['source'] == 'soulseek'
@@ -241,7 +243,7 @@ Future<String?> showQualitySelectorBatch(
                           : opt.tier == 'hires'
                           ? hiResSub
                           : opt.subtitle,
-                      style: const TextStyle(color: Tokens.dim),
+                      style: TextStyle(color: ctx.tones.dim),
                     ),
                     onTap: () => Navigator.of(ctx).pop(opt.tier),
                   ),

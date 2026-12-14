@@ -19,6 +19,7 @@ class AppConfig {
   const AppConfig({
     this.librarySort = LibrarySort.date,
     this.accent,
+    this.themeBrightness,
     this.dsp = const DspConfig(),
     this.haptics = const HapticsConfig(),
     this.libraryTabs = const LibraryTabs(),
@@ -47,6 +48,9 @@ class AppConfig {
 
   /// `appearance.accent_color`, legacy values mapped as in ui/tokens.py.
   final Color? accent;
+
+  /// Missing, unrecognised and system choices follow the device.
+  final Brightness? themeBrightness;
 
   /// `[dsp]`: EQ preset and Dynamism, applied on every track change.
   final DspConfig dsp;
@@ -109,9 +113,17 @@ class AppConfig {
     final appearance = doc['appearance'];
     final sort = general is Map ? general['library_sort'] : null;
     final rawAccent = appearance is Map ? appearance['accent_color'] : null;
+    final theme = appearance is Map
+        ? appearance['theme_mode'] ?? appearance['theme']
+        : null;
     return AppConfig(
       librarySort: LibrarySort.fromConfig(sort is String ? sort : null),
       accent: rawAccent is String ? parseAccent(rawAccent) : null,
+      themeBrightness: switch (theme?.toString().trim().toLowerCase()) {
+        'light' => Brightness.light,
+        'dark' => Brightness.dark,
+        _ => null,
+      },
       dsp: DspConfig.fromToml(doc['dsp']),
       haptics: HapticsConfig.fromToml(doc['haptics']),
       libraryTabs: LibraryTabs.fromToml(appearance),

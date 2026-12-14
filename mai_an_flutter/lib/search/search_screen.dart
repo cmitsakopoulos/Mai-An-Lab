@@ -524,7 +524,7 @@ class _SearchScreenState extends State<SearchScreen> {
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
           child: Text(
             done.line,
-            style: const TextStyle(color: Tokens.dim, fontSize: 12),
+            style: TextStyle(color: context.tones.dim, fontSize: 12),
           ),
         ),
       );
@@ -662,7 +662,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 "Couldn't load more: $why",
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                style: TextStyle(color: context.tones.dim, fontSize: 12),
               ),
             ),
             TextButton(
@@ -1066,10 +1066,10 @@ class _SearchScreenState extends State<SearchScreen> {
               child: CircularProgressIndicator(strokeWidth: 2, color: accent),
             ),
             const SizedBox(width: 10),
-            const Expanded(
+            Expanded(
               child: Text(
                 'Checking your artists for new releases…',
-                style: TextStyle(color: Tokens.dim, fontSize: 12),
+                style: TextStyle(color: context.tones.dim, fontSize: 12),
               ),
             ),
           ],
@@ -1107,9 +1107,9 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
             const SizedBox(height: 8),
           ],
-          const Text(
+          Text(
             'From Deezer and MusicBrainz, checked daily. Tap one to search for it.',
-            style: TextStyle(color: Tokens.dim, fontSize: 10),
+            style: TextStyle(color: context.tones.dim, fontSize: 10),
           ),
         ],
       ),
@@ -1135,7 +1135,9 @@ class _SearchScreenState extends State<SearchScreen> {
             subtitle: subtitle(r),
             trailing: Icon(
               Icons.arrow_forward_ios_rounded,
-              color: Tokens.dim.withValues(alpha: 0.3),
+              color: context.tones.isLight
+                  ? context.tones.dim
+                  : Tokens.dim.withValues(alpha: 0.3),
               size: 11,
             ),
             tooltip: 'View ${r.name ?? ''} in Library',
@@ -1224,7 +1226,7 @@ Future<String?> showRecentSearchesSheet(
   if (searches.isEmpty) return Future<String?>.value(null);
   return showFrostedSheet<String>(
     context: context,
-    backgroundColor: Tokens.surface,
+    backgroundColor: context.tones.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
     ),
@@ -1236,15 +1238,15 @@ Future<String?> showRecentSearchesSheet(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
+            Text(
               'Recent Searches',
               style: TextStyle(
-                color: Tokens.text,
+                color: context.tones.text,
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
               ),
             ),
-            const Divider(color: Tokens.border),
+            Divider(color: context.tones.border),
             SizedBox(
               height: 300,
               child: Scrollbar(
@@ -1256,16 +1258,16 @@ Future<String?> showRecentSearchesSheet(
                     final q = searches[i];
                     return ListTile(
                       dense: true,
-                      leading: const Icon(
+                      leading: Icon(
                         Icons.history_rounded,
-                        color: Tokens.dim,
+                        color: context.tones.dim,
                         size: 18,
                       ),
                       title: Text(
                         q,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Tokens.text),
+                        style: TextStyle(color: context.tones.text),
                       ),
                       onTap: () => Navigator.of(ctx).pop(q),
                     );
@@ -1366,7 +1368,7 @@ class _ReleasesRefreshAction extends StatelessWidget {
     }
     return IconButton(
       icon: const Icon(Icons.refresh_rounded, size: 18),
-      color: Tokens.dim,
+      color: context.tones.dim,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
       tooltip: tooltipFor(latestSync),
@@ -1425,8 +1427,8 @@ class _ReleaseShelfState extends State<_ReleaseShelf> {
           children: [
             Text(
               widget.label,
-              style: const TextStyle(
-                color: Tokens.dim,
+              style: TextStyle(
+                color: context.tones.dim,
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
               ),
@@ -1437,7 +1439,7 @@ class _ReleaseShelfState extends State<_ReleaseShelf> {
                 children: [
                   IconButton(
                     icon: const Icon(Icons.chevron_left_rounded, size: 18),
-                    color: Tokens.dim,
+                    color: context.tones.dim,
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(
                       minWidth: 28,
@@ -1449,7 +1451,7 @@ class _ReleaseShelfState extends State<_ReleaseShelf> {
                   const SizedBox(width: 2),
                   IconButton(
                     icon: const Icon(Icons.chevron_right_rounded, size: 18),
-                    color: Tokens.dim,
+                    color: context.tones.dim,
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(
                       minWidth: 28,
@@ -1519,8 +1521,8 @@ class _ReleaseTile extends StatelessWidget {
                   release.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
@@ -1530,15 +1532,15 @@ class _ReleaseTile extends StatelessWidget {
                   release.artist,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Tokens.dim, fontSize: 11),
+                  style: TextStyle(color: context.tones.dim, fontSize: 11),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   '$kind · ${releaseDateLabel(release.date)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Tokens.textTertiary,
+                  style: TextStyle(
+                    color: context.tones.textTertiary,
                     fontSize: 10,
                   ),
                 ),
@@ -1574,7 +1576,7 @@ class LandingCard extends StatelessWidget {
     final accent = Theme.of(context).colorScheme.primary;
     return GlassCard(
       margin: const EdgeInsets.only(bottom: 16),
-      flat: Tokens.surface,
+      flat: context.tones.surface,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1587,8 +1589,8 @@ class LandingCard extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
                   ),
@@ -1597,7 +1599,7 @@ class LandingCard extends StatelessWidget {
               if (action != null) ...[const SizedBox(width: 8), action!],
             ],
           ),
-          const Divider(color: Tokens.borderSubtle, height: 18),
+          Divider(color: context.tones.borderSubtle, height: 18),
           child,
         ],
       ),
@@ -1659,7 +1661,7 @@ class _RankedRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rankColor = context.status(_rankColors[rank] ?? Tokens.dim);
+    final rankColor = context.status(_rankColors[rank] ?? context.tones.dim);
     return Padding(
       padding: const EdgeInsets.only(bottom: 3),
       child: Tooltip(
@@ -1701,8 +1703,8 @@ class _RankedRow extends StatelessWidget {
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Tokens.text,
+                        style: TextStyle(
+                          color: context.tones.text,
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
                         ),
@@ -1712,7 +1714,10 @@ class _RankedRow extends StatelessWidget {
                         subtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Tokens.dim, fontSize: 11),
+                        style: TextStyle(
+                          color: context.tones.dim,
+                          fontSize: 11,
+                        ),
                       ),
                     ],
                   ),
@@ -1793,8 +1798,8 @@ class _StatCard extends StatelessWidget {
                     label.toUpperCase(),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Tokens.dim,
+                    style: TextStyle(
+                      color: context.tones.dim,
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                     ),
@@ -1802,7 +1807,9 @@ class _StatCard extends StatelessWidget {
                 ),
                 Icon(
                   Icons.arrow_forward_ios_rounded,
-                  color: Tokens.dim.withValues(alpha: 0.35),
+                  color: context.tones.isLight
+                      ? context.tones.dim
+                      : Tokens.dim.withValues(alpha: 0.35),
                   size: 11,
                 ),
               ],
@@ -1810,8 +1817,8 @@ class _StatCard extends StatelessWidget {
             const SizedBox(height: 5),
             Text(
               thousands(count),
-              style: const TextStyle(
-                color: Tokens.text,
+              style: TextStyle(
+                color: context.tones.text,
                 fontSize: 20,
                 fontWeight: FontWeight.bold,
               ),
@@ -1821,7 +1828,7 @@ class _StatCard extends StatelessWidget {
               subtitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Tokens.textTertiary, fontSize: 10),
+              style: TextStyle(color: context.tones.textTertiary, fontSize: 10),
             ),
           ],
         ),

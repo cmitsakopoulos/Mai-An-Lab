@@ -91,7 +91,7 @@ class _PageHeaderState extends State<PageHeader> {
           child: SizeReporter(
             onSize: _onSize,
             child: DecoratedBox(
-              decoration: const BoxDecoration(gradient: Tokens.headerScrim),
+              decoration: BoxDecoration(gradient: context.tones.headerScrim),
               child: Padding(
                 padding: EdgeInsets.only(top: safeTop),
                 child: Column(
@@ -159,8 +159,8 @@ class _Title extends StatelessWidget {
       title,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(
-        color: Tokens.text,
+      style: TextStyle(
+        color: context.tones.text,
         fontSize: 24,
         fontWeight: FontWeight.w800,
         letterSpacing: -0.4,
@@ -172,8 +172,8 @@ class _Title extends StatelessWidget {
             caption!,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Tokens.dim,
+            style: TextStyle(
+              color: context.tones.dim,
               fontSize: 12,
               fontWeight: FontWeight.w500,
             ),
@@ -239,7 +239,7 @@ class HeaderAction extends StatelessWidget {
       icon: Icon(icon, size: iconSize),
       color:
           color ??
-          (accent ? Theme.of(context).colorScheme.primary : Tokens.dim),
+          (accent ? Theme.of(context).colorScheme.primary : context.tones.dim),
       tooltip: tooltip,
       style: style,
       onPressed: onPressed,

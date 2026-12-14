@@ -34,7 +34,7 @@ class MenuRow extends StatelessWidget {
           ? null
           : Text(
               subtitle!,
-              style: const TextStyle(color: Tokens.dim, fontSize: 12),
+              style: TextStyle(color: context.tones.dim, fontSize: 12),
             ),
       trailing: trailing,
       enabled: onTap != null,
@@ -55,7 +55,7 @@ class MediaMenuCard extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     decoration: BoxDecoration(
       color: Colors.white.withValues(alpha: 0.06),
-      border: Border.all(color: Tokens.edge),
+      border: Border.all(color: context.tones.edge),
       borderRadius: BorderRadius.circular(Tokens.radiusCard),
     ),
     child: child,
@@ -96,7 +96,7 @@ Future<void> showChoiceMenu(
 }) async {
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
-    backgroundColor: Tokens.surface,
+    backgroundColor: context.tones.surface,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheet) {
@@ -112,19 +112,19 @@ Future<void> showChoiceMenu(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
                 child: Text(
                   title,
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
               if (entries.isEmpty)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.all(16),
                   child: Text(
                     'Nothing to choose from',
-                    style: TextStyle(color: Tokens.dim),
+                    style: TextStyle(color: context.tones.dim),
                   ),
                 ),
               for (final e in entries)
@@ -132,7 +132,7 @@ Future<void> showChoiceMenu(
                   icon: e.icon,
                   title: e.title,
                   subtitle: [?e.detail, ?e.why].join('\n'),
-                  iconColor: e.enabled || e.chosen ? accent : Tokens.dim,
+                  iconColor: e.enabled || e.chosen ? accent : context.tones.dim,
                   trailing: e.chosen
                       ? Icon(Icons.check_rounded, color: accent)
                       : null,
@@ -147,7 +147,7 @@ Future<void> showChoiceMenu(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
                   child: Text(
                     note,
-                    style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                    style: TextStyle(color: context.tones.dim, fontSize: 12),
                   ),
                 ),
             ],

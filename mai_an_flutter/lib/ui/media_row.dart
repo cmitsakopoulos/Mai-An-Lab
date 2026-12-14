@@ -90,7 +90,7 @@ class MediaRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: playing ? accent : Tokens.text,
+                        color: playing ? accent : context.tones.text,
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                       ),
@@ -101,7 +101,7 @@ class MediaRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: playing ? accent : Tokens.dim,
+                        color: playing ? accent : context.tones.dim,
                         fontSize: 12,
                       ),
                     ),

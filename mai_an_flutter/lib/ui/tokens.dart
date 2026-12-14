@@ -143,9 +143,45 @@ abstract final class Tokens {
   /// a legible tone. Widgets read it as `Theme.of(context).colorScheme.primary`.
   /// [categoryStyle]: config `appearance.pill_style`; see [CategoryStyle].
   static ThemeData theme({
+    Brightness brightness = Brightness.dark,
     Color accentColor = accent,
     CategoryStyle categoryStyle = CategoryStyle.harmonised,
   }) {
+    if (brightness == Brightness.light) {
+      const tones = SurfaceTones.light;
+      final primary = accentColor == accent
+          ? const Color(0xFF795D00)
+          : _lightInk(accentColor);
+      final palette = CategoryPalette.resolve(
+        accent: primary,
+        style: categoryStyle,
+        light: true,
+      );
+      final scheme = ColorScheme.fromSeed(seedColor: primary).copyWith(
+        primary: primary,
+        onPrimary: Colors.white,
+        surface: tones.surface,
+        onSurface: tones.text,
+        onSurfaceVariant: tones.dim,
+        outline: tones.glassEdge,
+        error: palette.danger,
+      );
+      return ThemeData(
+        colorScheme: scheme,
+        scaffoldBackgroundColor: tones.bg,
+        extensions: [palette],
+        dividerColor: tones.edge,
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: tones.surface2,
+          hintStyle: TextStyle(color: tones.dim),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(radiusPill),
+            borderSide: BorderSide.none,
+          ),
+        ),
+      );
+    }
     accentColor = legibleAccent(accentColor);
     final palette = CategoryPalette.resolve(
       accent: accentColor,
@@ -238,6 +274,45 @@ abstract final class Tokens {
   }
 }
 
+/// Search's approved light surfaces and the original dark token values.
+enum SurfaceTones {
+  dark,
+  light;
+
+  bool get isLight => this == light;
+  Color get bg => isLight ? const Color(0xFFFAF9F5) : Tokens.bg;
+  Color get surface => isLight ? Colors.white : Tokens.surface;
+  Color get surface2 => isLight ? const Color(0xFFE9E7E1) : Tokens.surface2;
+  Color get text => isLight ? const Color(0xFF23231E) : Tokens.text;
+  Color get dim => isLight ? const Color(0xFF5B5B53) : Tokens.dim;
+  Color get dimOnTint => isLight ? dim : const Color(0xFFA3A3A8);
+  Color get textTertiary => isLight ? dim : Tokens.textTertiary;
+  Color get edge => isLight ? const Color(0xFFCCC9C0) : Tokens.edge;
+  Color get glassEdge => isLight ? const Color(0xFFA9A69C) : Tokens.glassEdge;
+  Color get border => isLight ? edge : Tokens.border;
+  Color get borderSubtle => isLight ? Colors.black12 : Tokens.borderSubtle;
+  Color solidEdge(Color c) => c.a >= 1 ? c : Color.alphaBlend(c, surface);
+  Color tintEdge(Color c) =>
+      solidEdge(c.withValues(alpha: Tokens.tintEdgeAlpha));
+  LinearGradient get headerScrim => isLight
+      ? LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: Tokens.headerScrim.stops,
+          colors: [bg, bg.withValues(alpha: .95), bg.withValues(alpha: 0)],
+        )
+      : Tokens.headerScrim;
+}
+
+/// Keep user hues but cap tone so small text also works on tinted pills.
+Color _lightInk(Color c) {
+  final hct = Hct.fromInt(c.toARGB32());
+  if (hct.tone <= 34) return c;
+  return Color(
+    Hct.from(hct.hue, hct.chroma, 34).toInt(),
+  ).withValues(alpha: c.a);
+}
+
 /// How the app's colours relate to the accent: config `appearance.pill_style`.
 enum CategoryStyle {
   /// `"category"`: every colour keeps its own fixed value (the five
@@ -275,6 +350,7 @@ enum CategoryStyle {
 @immutable
 class CategoryPalette extends ThemeExtension<CategoryPalette> {
   CategoryPalette({
+    this.light = false,
     required this.style,
     required this.accent,
     required this.artist,
@@ -287,18 +363,30 @@ class CategoryPalette extends ThemeExtension<CategoryPalette> {
   factory CategoryPalette.resolve({
     required Color accent,
     required CategoryStyle style,
-  }) => switch (style) {
-    CategoryStyle.multi => CategoryPalette(
-      style: CategoryStyle.multi,
-      accent: accent,
-      artist: Tokens.libArtist,
-      album: Tokens.libAlbum,
-      track: Tokens.libTrack,
-      playlist: Tokens.libPlaylist,
-      genre: Tokens.libGenre,
-    ),
-    CategoryStyle.harmonised => _harmonised(accent),
-  };
+    bool light = false,
+  }) {
+    final base = switch (style) {
+      CategoryStyle.multi => CategoryPalette(
+        style: CategoryStyle.multi,
+        accent: accent,
+        artist: Tokens.libArtist,
+        album: Tokens.libAlbum,
+        track: Tokens.libTrack,
+        playlist: Tokens.libPlaylist,
+        genre: Tokens.libGenre,
+      ),
+      CategoryStyle.harmonised => _harmonised(accent),
+    };
+    if (!light) return base;
+    return base.copyWith(
+      light: true,
+      artist: _lightInk(base.artist),
+      album: _lightInk(base.album),
+      track: _lightInk(base.track),
+      playlist: _lightInk(base.playlist),
+      genre: _lightInk(base.genre),
+    );
+  }
 
   /// Hue steps (HCT degrees) from the accent, in view-bar order: playlists,
   /// genres, artists, albums, tracks. Artists sit on the accent itself.
@@ -343,6 +431,7 @@ class CategoryPalette extends ThemeExtension<CategoryPalette> {
   }
 
   final CategoryStyle style;
+  final bool light;
 
   /// The (legible) accent the palette was built around.
   final Color accent;
@@ -367,9 +456,11 @@ class CategoryPalette extends ThemeExtension<CategoryPalette> {
   /// distinct and all of them sit in the accent's family. Greys, white
   /// and black are left alone, and [c]'s alpha is kept.
   Color decor(Color c) {
-    if (!harmonised) return c;
+    if (!harmonised && !light) return c;
     final argb = c.toARGB32();
-    return _decorMemo[argb] ??= _decor(c);
+    return _decorMemo[argb] ??= light
+        ? _lightInk(harmonised ? _decor(c) : c)
+        : _decor(c);
   }
 
   Color _decor(Color c) {
@@ -408,15 +499,22 @@ class CategoryPalette extends ThemeExtension<CategoryPalette> {
   /// Material's harmonisation, which turns the hue at most 15 degrees toward
   /// the accent, so red still reads as red.
   Color status(Color c) {
-    if (!harmonised) return c;
-    if (Hct.fromInt(accent.toARGB32()).chroma < _neutralChroma) return c;
     final argb = c.toARGB32();
-    return _statusMemo[argb] ??= Color(
-      Blend.harmonize(c.withAlpha(255).toARGB32(), accent.toARGB32()),
-    ).withAlpha((c.a * 255).round());
+    return _statusMemo.putIfAbsent(argb, () {
+      final color =
+          !harmonised || Hct.fromInt(accent.toARGB32()).chroma < _neutralChroma
+          ? c
+          : Color(
+              Blend.harmonize(c.withAlpha(255).toARGB32(), accent.toARGB32()),
+            ).withAlpha((c.a * 255).round());
+      return light ? _lightInk(color) : color;
+    });
   }
 
   Color source(String name) => decor(switch (name.toLowerCase()) {
+    'qobuz' when light => const Color(0xFF864700),
+    'deezer' when light => const Color(0xFF713D93),
+    'soulseek' when light => const Color(0xFF1C684C),
     'tidal' => const Color(0xFF0A84FF),
     'soundcloud' => const Color(0xFFFF5500),
     'companion' => const Color(0xFF30D158),
@@ -438,6 +536,7 @@ class CategoryPalette extends ThemeExtension<CategoryPalette> {
 
   @override
   CategoryPalette copyWith({
+    bool? light,
     CategoryStyle? style,
     Color? accent,
     Color? artist,
@@ -446,6 +545,7 @@ class CategoryPalette extends ThemeExtension<CategoryPalette> {
     Color? playlist,
     Color? genre,
   }) => CategoryPalette(
+    light: light ?? this.light,
     style: style ?? this.style,
     accent: accent ?? this.accent,
     artist: artist ?? this.artist,
@@ -467,6 +567,10 @@ class CategoryPalette extends ThemeExtension<CategoryPalette> {
 /// a dependency on the theme, so a widget repaints when the accent or the
 /// colour style changes.
 extension PaletteColors on BuildContext {
+  SurfaceTones get tones =>
+      Theme.of(this).extension<CategoryPalette>()?.light == true
+      ? SurfaceTones.light
+      : SurfaceTones.dark;
   CategoryPalette get palette => CategoryPalette.of(this);
   Color get danger => palette.danger;
   Color get success => palette.success;

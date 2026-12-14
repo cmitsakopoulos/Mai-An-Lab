@@ -29,14 +29,14 @@ class ProgressBanner extends StatelessWidget {
       status,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(color: Tokens.dim, fontSize: 11),
+      style: TextStyle(color: context.tones.dim, fontSize: 11),
     );
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
-        border: Border.all(color: Tokens.tintEdge(accent)),
+        border: Border.all(color: context.tones.tintEdge(accent)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -44,7 +44,7 @@ class ProgressBanner extends StatelessWidget {
           LinearProgressIndicator(
             value: value,
             color: accent,
-            backgroundColor: Tokens.surface2,
+            backgroundColor: context.tones.surface2,
           ),
           const SizedBox(height: 8),
           if (action case final a?)

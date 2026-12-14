@@ -51,7 +51,7 @@ class SoulseekDockPill extends StatelessWidget {
         if (!isVisible(session)) return const SizedBox.shrink();
         final s = session;
         final ended = s.phase == SoulseekPhase.offline;
-        final color = ended ? Tokens.dim : context.source('soulseek');
+        final color = ended ? context.tones.dim : context.source('soulseek');
         final unread = s.chat.badgeCount;
         return Padding(
           padding: const EdgeInsets.only(bottom: 6),
@@ -89,7 +89,7 @@ class SoulseekDockPill extends StatelessWidget {
                           Text(
                             'Soulseek',
                             style: TextStyle(
-                              color: ended ? Tokens.text : color,
+                              color: ended ? context.tones.text : color,
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
                             ),
@@ -100,8 +100,8 @@ class SoulseekDockPill extends StatelessWidget {
                               shortStatus(s),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Tokens.dim,
+                              style: TextStyle(
+                                color: context.tones.dim,
                                 fontSize: 12,
                               ),
                             ),
@@ -133,7 +133,7 @@ class SoulseekDockPill extends StatelessWidget {
                               height: 24,
                               child: IconButton(
                                 icon: const Icon(Icons.close_rounded, size: 16),
-                                color: Tokens.dim,
+                                color: context.tones.dim,
                                 tooltip: 'Dismiss',
                                 padding: EdgeInsets.zero,
                                 onPressed: s.acknowledgeEnded,
@@ -193,14 +193,16 @@ class _SoulseekSheet extends StatelessWidget {
                     connected
                         ? Icons.cloud_done_rounded
                         : Icons.cloud_off_rounded,
-                    color: connected ? context.source('soulseek') : Tokens.dim,
+                    color: connected
+                        ? context.source('soulseek')
+                        : context.tones.dim,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       'Soulseek',
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: context.tones.text,
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
                       ),
@@ -212,7 +214,9 @@ class _SoulseekSheet extends StatelessWidget {
               Text(
                 s.statusLine,
                 style: TextStyle(
-                  color: connected ? context.source('soulseek') : Tokens.dim,
+                  color: connected
+                      ? context.source('soulseek')
+                      : context.tones.dim,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
                 ),
@@ -221,7 +225,7 @@ class _SoulseekSheet extends StatelessWidget {
                 const SizedBox(height: 8),
                 Text(
                   note,
-                  style: const TextStyle(color: Tokens.text, fontSize: 13),
+                  style: TextStyle(color: context.tones.text, fontSize: 13),
                 ),
               ],
               const SizedBox(height: 14),
@@ -239,7 +243,9 @@ class _SoulseekSheet extends StatelessWidget {
                     : FilledButton.icon(
                         style: FilledButton.styleFrom(
                           backgroundColor: context.source('soulseek'),
-                          foregroundColor: Colors.black,
+                          foregroundColor: Tokens.onAccent(
+                            context.source('soulseek'),
+                          ),
                         ),
                         icon: const Icon(Icons.vpn_lock_rounded),
                         label: Text(
@@ -257,9 +263,9 @@ class _SoulseekSheet extends StatelessWidget {
                   value: s.stayOnline,
                   onChanged: s.setStayOnline,
                   activeThumbColor: context.source('soulseek'),
-                  title: const Text(
+                  title: Text(
                     'Stay online when I leave',
-                    style: TextStyle(color: Tokens.text, fontSize: 14),
+                    style: TextStyle(color: context.tones.text, fontSize: 14),
                   ),
                   subtitle: Text(
                     s.stayOnline
@@ -267,7 +273,7 @@ class _SoulseekSheet extends StatelessWidget {
                               'You get a reminder every 15 minutes.'
                         : 'Off: leaving Mai-An disconnects as soon as the '
                               'files that are moving finish.',
-                    style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                    style: TextStyle(color: context.tones.dim, fontSize: 12),
                   ),
                 ),
               ],
@@ -280,8 +286,8 @@ class _SoulseekSheet extends StatelessWidget {
                   children: [
                     Text(
                       'Uploads (${uploads.length})',
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: context.tones.text,
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
                       ),
@@ -355,13 +361,13 @@ class _VpnLine extends StatelessWidget {
               ? Icons.vpn_lock_rounded
               : Icons.no_encryption_gmailerrorred_rounded,
           size: 18,
-          color: ok ? context.success : Tokens.dim,
+          color: ok ? context.success : context.tones.dim,
         ),
         const SizedBox(width: 8),
         Expanded(
           child: Text(
             text,
-            style: const TextStyle(color: Tokens.text, fontSize: 13),
+            style: TextStyle(color: context.tones.text, fontSize: 13),
           ),
         ),
       ],
@@ -392,7 +398,7 @@ class SoulseekDownloadRow extends StatelessWidget {
       MessageTone.working => context.source('soulseek'),
       MessageTone.done => context.success,
       MessageTone.problem => context.status(const Color(0xFFFF453A)),
-      _ => Tokens.dim,
+      _ => context.tones.dim,
     };
     final VoidCallback? run = switch (m.action) {
       MessageAction.stop => () => session.cancel(t),
@@ -417,8 +423,8 @@ class SoulseekDownloadRow extends StatelessWidget {
                   'Soulseek · ${SoulseekResultSet.titleFromFilename(t.file.basename)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
@@ -448,7 +454,7 @@ class SoulseekDownloadRow extends StatelessWidget {
             m.action == MessageAction.stop
                 ? IconButton(
                     icon: const Icon(Icons.close_rounded, size: 18),
-                    color: Tokens.dim,
+                    color: context.tones.dim,
                     tooltip: 'Stop',
                     onPressed: run,
                   )
@@ -465,7 +471,7 @@ class SoulseekDownloadRow extends StatelessWidget {
               t.state != TransferState.paused)
             IconButton(
               icon: const Icon(Icons.close_rounded, size: 18),
-              color: Tokens.dim,
+              color: context.tones.dim,
               tooltip: 'Stop',
               onPressed: () => session.cancel(t),
             ),
@@ -497,7 +503,7 @@ class _UploadRow extends StatelessWidget {
       UploadState.transferring => context.source('soulseek'),
       UploadState.completed => context.success,
       UploadState.failed => context.status(const Color(0xFFFF453A)),
-      _ => Tokens.dim,
+      _ => context.tones.dim,
     };
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -511,8 +517,8 @@ class _UploadRow extends StatelessWidget {
                   SoulseekResultSet.titleFromFilename(u.basename),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Tokens.text,
+                  style: TextStyle(
+                    color: context.tones.text,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
@@ -541,7 +547,7 @@ class _UploadRow extends StatelessWidget {
           if (!u.state.isFinished)
             IconButton(
               icon: const Icon(Icons.close_rounded, size: 18),
-              color: Tokens.dim,
+              color: context.tones.dim,
               tooltip: 'Stop sending',
               onPressed: onCancel,
             ),

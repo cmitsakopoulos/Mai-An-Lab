@@ -112,7 +112,7 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
 
-    const focusedBorder = Tokens.textTertiary;
+    final focusedBorder = context.tones.textTertiary;
 
     return GlassSurface(
       radius: 999,
@@ -130,8 +130,8 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
               duration: Tokens.motionFast,
               tween: ColorTween(
                 end: _focused
-                    ? Tokens.text.withValues(alpha: 0.90)
-                    : Tokens.dim,
+                    ? context.tones.text.withValues(alpha: 0.90)
+                    : context.tones.dim,
               ),
               builder: (_, color, _) =>
                   Icon(Icons.search_rounded, color: color, size: 19),
@@ -145,15 +145,15 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
                 cursorColor: accent,
                 onChanged: widget.onChanged,
                 onSubmitted: widget.onSubmitted,
-                style: const TextStyle(
-                  color: Tokens.text,
+                style: TextStyle(
+                  color: context.tones.text,
                   fontSize: 15,
                   height: 1.2,
                 ),
                 decoration: InputDecoration(
                   hintText: widget.hintText,
                   hintStyle: TextStyle(
-                    color: Tokens.dim.withValues(alpha: 0.9),
+                    color: context.tones.dim.withValues(alpha: 0.9),
                     fontSize: 15,
                     height: 1.2,
                   ),
@@ -205,14 +205,14 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
                             width: 19,
                             height: 19,
                             decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.18),
+                              color: context.tones.text.withValues(alpha: 0.18),
                               shape: BoxShape.circle,
                             ),
                             alignment: Alignment.center,
-                            child: const Icon(
+                            child: Icon(
                               Icons.close_rounded,
                               size: 13,
-                              color: Tokens.text,
+                              color: context.tones.text,
                             ),
                           ),
                         )

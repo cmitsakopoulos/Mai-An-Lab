@@ -37,10 +37,10 @@ class SoulseekChatSection extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const SizedBox(height: 10),
-            const Text(
+            Text(
               'Community',
               style: TextStyle(
-                color: Tokens.text,
+                color: context.tones.text,
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
               ),
@@ -108,22 +108,22 @@ class _NavRow extends StatelessWidget {
   Widget build(BuildContext context) => ListTile(
     contentPadding: EdgeInsets.zero,
     dense: true,
-    leading: Icon(icon, color: Tokens.dim),
+    leading: Icon(icon, color: context.tones.dim),
     title: Text(
       title,
-      style: const TextStyle(color: Tokens.text, fontSize: 14),
+      style: TextStyle(color: context.tones.text, fontSize: 14),
     ),
     subtitle: Text(
       subtitle,
-      maxLines: 1,
+      maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(color: Tokens.dim, fontSize: 12),
+      style: TextStyle(color: context.tones.dim, fontSize: 12),
     ),
     trailing: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (badge > 0) _Badge(badge),
-        const Icon(Icons.chevron_right_rounded, color: Tokens.dim),
+        Icon(Icons.chevron_right_rounded, color: context.tones.dim),
       ],
     ),
     onTap: onTap,
@@ -143,8 +143,8 @@ class _Badge extends StatelessWidget {
     ),
     child: Text(
       count > 99 ? '99+' : '$count',
-      style: const TextStyle(
-        color: Colors.black,
+      style: TextStyle(
+        color: Tokens.onAccent(context.source('soulseek')),
         fontSize: 11,
         fontWeight: FontWeight.w700,
       ),
@@ -160,16 +160,16 @@ class _PrivilegesRow extends StatelessWidget {
   Widget build(BuildContext context) => ListTile(
     contentPadding: EdgeInsets.zero,
     dense: true,
-    leading: const Icon(Icons.workspace_premium_outlined, color: Tokens.dim),
+    leading: Icon(Icons.workspace_premium_outlined, color: context.tones.dim),
     title: Text(
       days > 0
           ? '$days day${days == 1 ? '' : 's'} of privileges'
           : 'No privileges',
-      style: const TextStyle(color: Tokens.text, fontSize: 14),
+      style: TextStyle(color: context.tones.text, fontSize: 14),
     ),
-    subtitle: const Text(
+    subtitle: Text(
       'Privileged users go first in upload queues.',
-      style: TextStyle(color: Tokens.dim, fontSize: 12),
+      style: TextStyle(color: context.tones.dim, fontSize: 12),
     ),
     trailing: TextButton(
       onPressed: () => unawaited(

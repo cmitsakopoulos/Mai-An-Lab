@@ -38,7 +38,8 @@ Future<void> showSearchResultMenu(
   final user = '${item['username'] ?? ''}';
   final picked = await showFrostedSheet<VoidCallback>(
     context: context,
-    backgroundColor: Tokens.surface,
+    minOpacity: .90,
+    backgroundColor: context.tones.surface,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheet) {
@@ -70,7 +71,9 @@ Future<void> showSearchResultMenu(
                   owned ? Icons.download_done_rounded : Icons.download_rounded,
                   a.getLabel,
                   run,
-                  subtitle: a.conversion ?? (owned ? 'Already in your library' : null),
+                  subtitle:
+                      a.conversion ??
+                      (owned ? 'Already in your library' : null),
                 ),
               if (a.choose case final run?)
                 action(Icons.group_outlined, 'Choose source…', run),
@@ -91,7 +94,7 @@ Future<void> showSearchResultMenu(
                   user,
                   run,
                   subtitle: 'Their info, their shared files, a message',
-                  iconColor: Tokens.dim,
+                  iconColor: context.tones.dim,
                 ),
             ],
           ),
@@ -231,8 +234,8 @@ class SearchResultCard extends StatelessWidget {
                       title,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: context.tones.text,
                         fontWeight: FontWeight.w700,
                         fontSize: 15,
                       ),
@@ -243,7 +246,10 @@ class SearchResultCard extends StatelessWidget {
                         sub,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Tokens.dim, fontSize: 12),
+                        style: TextStyle(
+                          color: context.tones.dimOnTint,
+                          fontSize: 12,
+                        ),
                       ),
                     ],
                   ],
@@ -263,8 +269,8 @@ class SearchResultCard extends StatelessWidget {
                       width: 84,
                       child: Text(
                         label,
-                        style: const TextStyle(
-                          color: Tokens.textTertiary,
+                        style: TextStyle(
+                          color: context.tones.dimOnTint,
                           fontSize: 12,
                         ),
                       ),
@@ -273,8 +279,8 @@ class SearchResultCard extends StatelessWidget {
                       child: SelectableText(
                         value,
                         maxLines: label == 'Folder' ? 3 : 1,
-                        style: const TextStyle(
-                          color: Tokens.text,
+                        style: TextStyle(
+                          color: context.tones.text,
                           fontSize: 12,
                         ),
                       ),
