@@ -330,6 +330,21 @@ class Ffmpeg {
           outProbe: outProbe,
           durationTolerance: durationTolerance,
         );
+        final decoded = await Process.run(path, [
+          '-v',
+          'error',
+          '-xerror',
+          '-i',
+          tmp,
+          '-map',
+          '0:a:0',
+          '-f',
+          'null',
+          '-',
+        ]);
+        if (decoded.exitCode != 0) {
+          throw StateError('The converted audio could not be decoded.');
+        }
       }
       File(tmp).renameSync(outPath);
       return outPath;

@@ -90,7 +90,9 @@ void main() {
         '-f',
         'lavfi',
         '-i',
-        'anoisesrc=d=$sourceDurationSeconds:c=pink:r=96000:a=0.25',
+        'anoisesrc=d=$sourceDurationSeconds:c=pink:r=96000:a=0.25:s=52[a];'
+            'anoisesrc=d=$sourceDurationSeconds:c=pink:r=96000:a=0.25:s=53[b];'
+            '[a][b]amerge=inputs=2',
         '-i',
         cover,
         '-map',
