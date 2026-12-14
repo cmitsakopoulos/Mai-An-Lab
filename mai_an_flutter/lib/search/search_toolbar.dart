@@ -713,44 +713,6 @@ class _SwitchRow extends StatelessWidget {
   );
 }
 
-/// The results are empty only because of the filters.
-class FilteredEmptyState extends StatelessWidget {
-  const FilteredEmptyState({
-    super.key,
-    required this.total,
-    required this.onClear,
-  });
-
-  final int total;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
-    child: Column(
-      children: [
-        const Icon(Icons.filter_alt_off_rounded, color: Tokens.dim, size: 36),
-        const SizedBox(height: 8),
-        Text(
-          'Your filters hide all ${thousands(total)} results',
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: Tokens.text,
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(height: 10),
-        OutlinedButton.icon(
-          onPressed: onClear,
-          icon: const Icon(Icons.close_rounded, size: 16),
-          label: const Text('Clear filters'),
-        ),
-      ],
-    ),
-  );
-}
-
 // ── Anchored menu ──────────────────────────────────────────────────────────
 
 class AnchoredMenuItem<T> {

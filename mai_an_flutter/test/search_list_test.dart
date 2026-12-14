@@ -1,6 +1,12 @@
 // 5.2 P: one lazy list of results, no pages.
 import 'package:flutter/material.dart';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/core/config_file.dart';
+import 'package:mai_an_lab/search/search_refine.dart';
+import 'package:mai_an_lab/settings/config_controller.dart';
+import 'package:mai_an_lab/sources/streamrip_search.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/search/local_search.dart';
@@ -154,5 +160,102 @@ void main() {
     ctrl.debugShowResults('drone', answers('Drone'));
     await tester.pumpAndSettle();
     expect(pos().pixels, 0);
+  });
+
+  group('one empty state for every cause (M3)', () {
+    Future<void> pumpScreen(
+      WidgetTester tester,
+      SearchTabController ctrl, {
+      VoidCallback? onSettings,
+    }) async {
+      final lib = LibraryController(() async => throw UnimplementedError());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Tokens.theme(),
+          home: Scaffold(
+            body: SearchScreen(
+              landing: LandingController(lib),
+              controller: ctrl,
+              onPlayTrack: (_) {},
+              onOpenInLibrary: (_, _) {},
+              onOpenSettings: onSettings == null ? null : ([_]) => onSettings(),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    testWidgets('filtered out: the count and Clear filters', (tester) async {
+      final ctrl = SearchTabController(repository: () => null);
+      addTearDown(ctrl.dispose);
+      ctrl.debugShowResults('tone', {
+        'track': [
+          for (var i = 0; i < 3; i++)
+            {
+              'source': 'qobuz',
+              'media_type': 'track',
+              'id': '$i',
+              'ui_title': 'Tone $i',
+            },
+        ],
+        'album': [],
+        'artist': [],
+      });
+      ctrl.setRefine(const SearchRefine(text: 'zzz'));
+      await pumpScreen(tester, ctrl);
+      expect(find.byType(SearchEmptyState), findsOneWidget);
+      expect(find.text('Your filters hide all 3 results'), findsOneWidget);
+      await tester.tap(find.text('Clear filters'));
+      await tester.pump();
+      expect(find.text('Tone 0'), findsOneWidget);
+    });
+
+    testWidgets('nothing found: one sentence, no dead end text', (
+      tester,
+    ) async {
+      final ctrl = SearchTabController(repository: () => null);
+      addTearDown(ctrl.dispose);
+      ctrl.debugShowResults('zzq', {'track': [], 'album': [], 'artist': []});
+      await pumpScreen(tester, ctrl);
+      expect(find.byType(SearchEmptyState), findsOneWidget);
+      expect(
+        find.text('Nothing in your library matches “zzq”.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a source with no account: Open Settings', (tester) async {
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('m3'),
+      ))!;
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final config = (await tester.runAsync(
+        () => ConfigController.load(
+          ConfigStore(dir.path, template: () async => ''),
+        ),
+      ))!;
+      final ctrl = SearchTabController(
+        repository: () => null,
+        config: config,
+        searcher: StreamripSearcher(
+          readConfig: () async => config.config.sources,
+          clientFactory: (_, _) => throw UnimplementedError(),
+        ),
+      );
+      addTearDown(ctrl.dispose);
+      var opened = 0;
+      await pumpScreen(tester, ctrl, onSettings: () => opened++);
+      await tester.runAsync(() => ctrl.search('tone'));
+      await tester.pump();
+      expect(ctrl.missingCredentials, isTrue);
+      final state = tester.widget<SearchEmptyState>(
+        find.byType(SearchEmptyState),
+      );
+      expect(state.problem, isTrue);
+      expect(state.message, startsWith("Couldn't search Qobuz:"));
+      await tester.tap(find.text('Open Settings'));
+      expect(opened, 1);
+    });
   });
 }

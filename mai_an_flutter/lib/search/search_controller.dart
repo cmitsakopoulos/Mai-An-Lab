@@ -234,6 +234,14 @@ class SearchTabController extends ChangeNotifier {
   String? _remoteError;
   String? get remoteError => _remoteError;
 
+  /// Why Soulseek refused the search (VPN, notifications…), when it did.
+  SoulseekBlock? _remoteBlock;
+  SoulseekBlock? get remoteBlock => _remoteBlock;
+
+  /// The source has no account set up (the error says what to add).
+  bool _missingCredentials = false;
+  bool get missingCredentials => _missingCredentials;
+
   bool _searchProgressVisible = false;
   bool get searchProgressVisible => _searchProgressVisible;
   String _searchProgressStatus = kProgressSearching;
@@ -399,6 +407,8 @@ class SearchTabController extends ChangeNotifier {
 
     final id = ++_searchId;
     _searchSummary = null;
+    _remoteBlock = null;
+    _missingCredentials = false;
     exitSelection();
     _resetMore();
     _activeQuery = query;
@@ -445,6 +455,7 @@ class SearchTabController extends ChangeNotifier {
       if (missingHint != null) {
         _remotePending = false;
         _remoteError = missingHint;
+        _missingCredentials = true;
         _searchProgressVisible = false;
         _signal = const SignalState();
         results.put(_selectedSource, emptyBuckets());
@@ -820,6 +831,7 @@ class SearchTabController extends ChangeNotifier {
       _searchProgressVisible = false;
       _signal = const SignalState();
       _remoteError = e is SoulseekBlockedException ? e.message : 'Soulseek: $e';
+      _remoteBlock = e is SoulseekBlockedException ? e.block : null;
       results.put('soulseek', emptyBuckets());
       _notify();
       return;

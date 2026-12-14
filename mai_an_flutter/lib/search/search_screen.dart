@@ -20,6 +20,7 @@ import 'local_search.dart';
 import 'new_releases.dart';
 import 'search_cards.dart';
 import 'search_controller.dart';
+import 'search_messages.dart';
 import 'search_result_menu.dart';
 import 'search_history.dart';
 import 'search_toolbar.dart';
@@ -494,15 +495,18 @@ class _SearchScreenState extends State<SearchScreen> {
       );
     }
 
-    // Remote failed and there are no local matches at all: full error view.
+    // Remote failed and there are no local matches at all: the problem
+    // fills the list (one empty-state component for every cause, M3).
     if (ctrl.remoteError != null && !ctrl.localMatches.isNotEmpty) {
-      return Padding(
-        padding: EdgeInsets.only(top: topPadding),
-        child: SearchErrorState(
-          message: ctrl.remoteError!,
-          onSettings: openAuth,
-          onRetry: () => unawaited(ctrl.search(ctrl.activeQuery)),
+      return ListView(
+        controller: _resultsScroll,
+        padding: EdgeInsets.fromLTRB(
+          Tokens.pagePad(context),
+          topPadding + 6,
+          Tokens.pagePad(context),
+          24,
         ),
+        children: [_problemState(ctrl, openAuth: openAuth, compact: false)],
       );
     }
 
@@ -536,14 +540,7 @@ class _SearchScreenState extends State<SearchScreen> {
     }
 
     if (ctrl.remoteError != null) {
-      children.add(
-        SearchErrorBanner(
-          sourceLabel: ctrl.sourceLabel,
-          message: ctrl.remoteError!,
-          onSettings: openAuth,
-          onRetry: () => unawaited(ctrl.search(ctrl.activeQuery)),
-        ),
-      );
+      children.add(_problemState(ctrl, openAuth: openAuth, compact: true));
     }
 
     if (ctrl.searchingLocal && !ctrl.remoteEnabled) {
@@ -666,29 +663,82 @@ class _SearchScreenState extends State<SearchScreen> {
   }) {
     if (ctrl.resultCounts.total > 0) {
       out.add(
-        FilteredEmptyState(
-          total: ctrl.resultCounts.total,
-          onClear: ctrl.clearFilters,
+        SearchEmptyState(
+          icon: Icons.filter_alt_off_rounded,
+          message:
+              'Your filters hide all ${thousands(ctrl.resultCounts.total)} '
+              'results',
+          actionLabel: 'Clear filters',
+          onAction: ctrl.clearFilters,
         ),
       );
       return;
     }
-    if (ctrl.remoteError == null && !ctrl.searchingLocal) {
+    if (ctrl.remoteError != null || ctrl.searchingLocal) return;
+    final q = ctrl.activeQuery;
+    if (ctrl.isSoulseek && ctrl.soulseek != null) {
+      // Nobody shared anything: tips, and the wishlist keeps looking (E7).
+      final m = noAnswersMessage(q);
       out.add(
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
-          child: Text(
-            hasLocal
-                ? 'No ${ctrl.sourceLabel} results for this search.'
-                : ctrl.remoteEnabled
-                ? 'No results found for "${ctrl.activeQuery}".'
-                : 'No matches in your library for "${ctrl.activeQuery}".',
-            textAlign: hasLocal ? TextAlign.start : TextAlign.center,
-            style: const TextStyle(color: Tokens.dim, fontSize: 12),
-          ),
+        SearchEmptyState(
+          icon: Icons.travel_explore_rounded,
+          message: m.line,
+          actionLabel: m.action.label,
+          onAction: () => unawaited(_saveWish(ctrl)),
+          compact: hasLocal,
         ),
       );
+      return;
     }
+    out.add(
+      SearchEmptyState(
+        icon: Icons.search_off_rounded,
+        message: hasLocal
+            ? 'Nothing on ${ctrl.sourceLabel} for this search; your library '
+                  'has the matches above.'
+            : ctrl.remoteEnabled
+            ? 'Nothing on ${ctrl.sourceLabel} matches “$q”. Try fewer words.'
+            : 'Nothing in your library matches “$q”.',
+        compact: hasLocal,
+      ),
+    );
+  }
+
+  /// A source that failed or can't search: what's wrong and the one thing
+  /// that fixes it (Settings, notifications, or try again).
+  Widget _problemState(
+    SearchTabController ctrl, {
+    required VoidCallback? openAuth,
+    required bool compact,
+  }) {
+    final block = ctrl.remoteBlock;
+    final soulseek = ctrl.soulseek;
+    final (String label, VoidCallback run) = switch (block) {
+      SoulseekBlock.notifications when soulseek != null => (
+        'Turn on notifications',
+        () => unawaited(soulseek.platform.openNotificationSettings()),
+      ),
+      SoulseekBlock.disabled ||
+      SoulseekBlock.credentials ||
+      SoulseekBlock.port when openAuth != null => ('Open Settings', openAuth),
+      _ when ctrl.missingCredentials && openAuth != null => (
+        'Open Settings',
+        openAuth,
+      ),
+      _ => ('Try again', () => unawaited(ctrl.search(ctrl.activeQuery))),
+    };
+    return SearchEmptyState(
+      icon: block == SoulseekBlock.noVpn
+          ? Icons.vpn_lock_rounded
+          : Icons.cloud_off_rounded,
+      message: block == SoulseekBlock.noVpn
+          ? "This phone's VPN is off. Turn it on, then try again."
+          : "Couldn't search ${ctrl.sourceLabel}: ${ctrl.remoteError}",
+      actionLabel: label,
+      onAction: run,
+      problem: true,
+      compact: compact,
+    );
   }
 
   Widget _buildResultRow(

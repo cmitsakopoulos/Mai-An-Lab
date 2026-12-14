@@ -861,6 +861,8 @@ void main() {
       await ctrl.search('album');
       expect(engine.connects, 0);
       expect(ctrl.remoteError, contains('VPN'));
+      // The empty state names the VPN and offers Try again (M3).
+      expect(ctrl.remoteBlock, SoulseekBlock.noVpn);
       expect(ctrl.remotePending, isFalse);
       expect(ctrl.hasRemoteResults, isFalse);
     });

@@ -295,134 +295,72 @@ class NotificationsOffBanner extends StatelessWidget {
   }
 }
 
-/// Inline remote-error banner shown above local library matches.
-class SearchErrorBanner extends StatelessWidget {
-  const SearchErrorBanner({
+/// What a list with nothing to show says (5.2 M3, U14): one component for
+/// every cause (nothing found, filtered out, a source that failed or isn't
+/// set up, VPN off): an icon, one sentence and at most one action. A
+/// problem is drawn in the error colour; [compact] sits above other
+/// results (the library matches) instead of filling the list.
+class SearchEmptyState extends StatelessWidget {
+  const SearchEmptyState({
     super.key,
-    required this.sourceLabel,
+    required this.icon,
     required this.message,
-    required this.onSettings,
-    required this.onRetry,
+    this.actionLabel,
+    this.onAction,
+    this.problem = false,
+    this.compact = false,
   });
 
-  final String sourceLabel;
+  final IconData icon;
   final String message;
-  final VoidCallback? onSettings;
-  final VoidCallback onRetry;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  final bool problem;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final errColor = context.status(const Color(0xFFFF6B6B));
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-      decoration: BoxDecoration(
-        color: errColor.withValues(alpha: 0.08),
-        border: Border.all(color: Tokens.tintEdge(errColor)),
-        borderRadius: BorderRadius.circular(Tokens.radiusCard),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.cloud_off_rounded, color: errColor, size: 20),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  "Couldn't search $sourceLabel",
-                  style: const TextStyle(
-                    color: Tokens.text,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  message,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Tokens.dim, fontSize: 11),
-                ),
-              ],
-            ),
-          ),
-          if (onSettings != null)
-            TextButton(onPressed: onSettings, child: const Text('Settings')),
-          TextButton(onPressed: onRetry, child: const Text('Retry')),
-        ],
+    final tone = problem ? context.status(const Color(0xFFFF6B6B)) : Tokens.dim;
+    final action = actionLabel == null || onAction == null
+        ? null
+        : OutlinedButton(onPressed: onAction, child: Text(actionLabel!));
+    final text = Text(
+      message,
+      textAlign: compact ? TextAlign.start : TextAlign.center,
+      style: TextStyle(
+        color: problem ? Tokens.text : Tokens.dim,
+        fontSize: compact ? 12 : 14,
+        fontWeight: compact ? FontWeight.w400 : FontWeight.w600,
       ),
     );
-  }
-}
-
-/// Full-area error view shown when remote search fails and no local hits exist.
-class SearchErrorState extends StatelessWidget {
-  const SearchErrorState({
-    super.key,
-    required this.message,
-    required this.onSettings,
-    required this.onRetry,
-  });
-
-  final String message;
-  final VoidCallback? onSettings;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+    if (compact) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+        decoration: BoxDecoration(
+          color: problem ? tone.withValues(alpha: 0.08) : null,
+          border: Border.all(color: Tokens.tintEdge(tone)),
+          borderRadius: BorderRadius.circular(Tokens.radiusCard),
+        ),
+        child: Row(
           children: [
-            Icon(
-              Icons.cloud_off_rounded,
-              color: context.status(const Color(0xFFFF6B6B)),
-              size: 48,
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              "Search couldn't connect",
-              style: TextStyle(
-                color: Tokens.text,
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 6),
-            SelectableText(
-              message,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Tokens.dim, fontSize: 12),
-            ),
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: [
-                if (onSettings != null)
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: accent,
-                      foregroundColor: Tokens.bg,
-                    ),
-                    onPressed: onSettings,
-                    icon: const Icon(Icons.settings_rounded, size: 16),
-                    label: const Text('Check Settings'),
-                  ),
-                TextButton.icon(
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh_rounded, size: 16),
-                  label: const Text('Retry'),
-                ),
-              ],
-            ),
+            Icon(icon, color: tone, size: 20),
+            const SizedBox(width: 10),
+            Expanded(child: text),
+            if (action != null) ...[const SizedBox(width: 6), action],
           ],
         ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+      child: Column(
+        children: [
+          Icon(icon, color: tone, size: 36),
+          const SizedBox(height: 8),
+          text,
+          if (action != null) ...[const SizedBox(height: 12), action],
+        ],
       ),
     );
   }
