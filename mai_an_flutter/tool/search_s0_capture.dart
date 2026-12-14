@@ -17,6 +17,9 @@ import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/core/haptics.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart';
+import 'package:mai_an_lab/downloads/download_destinations.dart';
+import 'package:mai_an_lab/downloads/household_downloads.dart';
+import 'package:mai_an_lab/main.dart' show MaiAnApp;
 import 'package:mai_an_lab/library/browse_controller.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/player/player_controller.dart';
@@ -35,7 +38,6 @@ import 'package:mai_an_lab/sources/streamrip_search.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
 import 'package:mai_an_lab/soulseek/soulseek_ui.dart';
-import 'package:mai_an_lab/ui/frost.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 import '../test/support/fake_soulseek_platform.dart';
 import '../test/support/simulated_soulseek_engine.dart';
@@ -62,6 +64,26 @@ class _Engine extends SimulatedSoulseekEngine {
 }
 
 class _QueueHost extends Fake implements DownloadHost {}
+
+class _Devices extends Fake with ChangeNotifier implements HouseholdDownloads {
+  @override
+  Map<String, String> defaults = {};
+  @override
+  List<Never> get jobs => const [];
+  @override
+  List<DownloadDestination> get devices => [
+    for (final (uid, label) in [('', 'This phone'), ('test', 'Studio Mac')])
+      DownloadDestination(
+        uid: uid,
+        name: label,
+        kind: uid.isEmpty ? 'phone' : 'mac',
+        sources: {'soulseek'},
+        reachable: true,
+      ),
+  ];
+  @override
+  String name(String uid) => devices.firstWhere((d) => d.uid == uid).name;
+}
 
 class _Client extends Fake implements SourceClient {
   _Client(this.source);
@@ -203,27 +225,20 @@ void main() {
     }
   });
   final g9 = Platform.environment['G9_CAPTURE_DIR'];
-  for (final (width, light, probe, opacity) in [
+  for (final (width, light, preference, opacity) in [
     if (g9 == null)
       for (final w in [412, 340])
-        (w, w == 340, false, Tokens.defaultGlassOpacity)
+        (w, w == 340, 'dark', Tokens.defaultGlassOpacity)
     else
       for (final op in [0.15, 1.0])
-        for (final (light, probe) in [
-          (false, false),
-          (true, false),
-          (true, true),
-        ])
-          (340, light, probe, op),
+        for (final light in [false, true]) (340, light, null, op),
+    if (g9 != null) ...[(340, false, 'light', .15), (340, true, 'dark', .15)],
   ]) {
-    final mode = probe
-        ? 'light-host'
-        : light
-        ? 'os-light'
-        : 'os-dark';
+    final mode = light ? 'os-light' : 'os-dark';
+    final pin = preference == null ? '' : '-pin-$preference';
     final tag = g9 == null
         ? '$width-$mode'
-        : 'G9-$mode-${opacity == 1 ? "solid" : "glass15"}';
+        : 'G9-$mode$pin-${opacity == 1 ? "solid" : "glass15"}';
     testWidgets('capture synthetic Search screens at $tag', (t) async {
       t.platformDispatcher.platformBrightnessTestValue = light
           ? Brightness.light
@@ -234,6 +249,7 @@ void main() {
       final cfg = (await t.runAsync(() async {
         final c = await ConfigController.load(ConfigStore(tmp.path));
         await c.update({
+          'appearance': {'glass_opacity': opacity, 'theme_mode': ?preference},
           'qobuz': {
             'email_or_userid': 'fixture',
             'password_or_token': 'fixture',
@@ -290,6 +306,7 @@ void main() {
       final player = ValueNotifier<PlayerController?>(null);
       final haptics = Haptics(const HapticsConfig(enabled: false));
       final queue = DownloadQueue(_QueueHost())..holdWorker = true;
+      if (g9 != null) queue.household = _Devices();
       final root = GlobalKey();
       final output =
           g9 ??
@@ -299,28 +316,24 @@ void main() {
       await t.pumpWidget(
         RepaintBoundary(
           key: root,
-          child: MaterialApp(
-            debugShowCheckedModeBanner: false,
-            theme: probe ? ThemeData.light() : Tokens.theme(),
-            builder: (_, child) => GlassScope(opacity: opacity, child: child!),
-            home: AppShell(
+          child: MaiAnApp(
+            config: cfg,
+            library: lib,
+            browse: BrowseController(lib, views: const [LibraryView.tracks]),
+            landing: landing,
+            player: player,
+            settings: SettingsDeps(
+              dataDir: tmp.path,
+              config: cfg,
               library: lib,
-              browse: BrowseController(lib, views: const [LibraryView.tracks]),
-              landing: landing,
               player: player,
-              settings: SettingsDeps(
-                dataDir: tmp.path,
-                config: cfg,
-                library: lib,
-                player: player,
-                haptics: haptics,
-              ),
-              searchHistory: SearchHistoryStore(tmp.path),
               haptics: haptics,
-              startTab: AppTab.search,
-              searchController: ctrl,
-              downloads: queue,
             ),
+            searchHistory: SearchHistoryStore(tmp.path),
+            haptics: haptics,
+            startTab: g9 == null ? AppTab.search : AppTab.library,
+            searchController: ctrl,
+            downloads: queue,
           ),
         ),
       );
@@ -344,17 +357,19 @@ void main() {
         await settle();
       }
 
-      Future<void> shot(String name) async {
+      Future<ByteData> shot(String name) async {
         final boundary =
             root.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-        await t.runAsync(() async {
+        return (await t.runAsync(() async {
           final img = await boundary.toImage();
           final png = await img.toByteData(format: ui.ImageByteFormat.png);
           File(
             '${path.path}/$name.png',
           ).writeAsBytesSync(png!.buffer.asUint8List());
+          final rgba = await img.toByteData();
           img.dispose();
-        });
+          return rgba;
+        }))!;
       }
 
       Future<void> tap(Finder f) async {
@@ -387,7 +402,8 @@ void main() {
           await captureG9(
             t,
             ctrl,
-            probe: probe,
+            light: preference == null ? light : preference == 'light',
+            pinned: preference != null,
             opacity: opacity,
             settle: settle,
             tap: tap,
@@ -396,6 +412,11 @@ void main() {
               engine.answers.add(reply('fixture_a', true));
               engine.answers.add(reply('fixture_b', false));
             },
+            enqueue: () => queue.enqueue({
+              'source': 'qobuz',
+              'id': 'fixture-download',
+              'name': 'Fixture download',
+            }),
           );
         } finally {
           await cleanup();
