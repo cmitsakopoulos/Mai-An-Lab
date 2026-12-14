@@ -73,7 +73,7 @@ using var server = new FixtureServer(port, m => Console.WriteLine($"     {m}"));
 server.Start();
 var peerPort = FreePort();
 SoulseekClient? peer = null;
-peer = new SoulseekClient(7602, new SoulseekClientOptions(
+SoulseekClient NewPeer() => new SoulseekClient(7602, new SoulseekClientOptions(
     enableListener: true,
     listenIPAddress: IPAddress.Loopback,
     listenPort: peerPort,
@@ -101,6 +101,7 @@ peer = new SoulseekClient(7602, new SoulseekClientOptions(
         });
         return Task.CompletedTask;
     }));
+peer = NewPeer();
 await peer.ConnectAsync("127.0.0.1", port, "fixturepeer", "fixture");
 Check(server.IsOnline("fixturepeer"), "fixture peer logged in to the fixture server");
 
@@ -289,9 +290,16 @@ await using (var e = await EngineProcess.Start(enginePath, work.FullName, "job",
     Check(Err(await e.Call("connect", new { username = "hostjob", password = "wrong", listenPort = FreePort(), networkId = "loopback-test" }))
         ?.Contains("refused the login") == true, "a wrong password is refused by the server");
     c = await e.Call("connect", new { username = "hostjob", password = "fixture", listenPort = FreePort(), networkId = "loopback-test" });
+    // Start a fresh peer connection so it discovers the engine's new listening
+    // port and has no pending upload from the previous login.
+    peer.Dispose();
+    await WaitUntil(() => !server.IsOnline("fixturepeer"), TimeSpan.FromSeconds(5));
+    peer = NewPeer();
+    await peer.ConnectAsync("127.0.0.1", port, "fixturepeer", "fixture");
     await e.Call("search", new { id = 50, query = "sine" });
     await e.Call("download", new { id = 51, username = "fixturepeer", filename = slow, size = SizeOf(slow) });
-    await e.WaitCallback(n => (string?)n["cb"] == "onTransfer" && (int?)n["id"] == 51 && (long?)n["json"]?["bytes"] > 0, TimeSpan.FromSeconds(30));
+    var moving51 = await e.WaitCallback(n => (string?)n["cb"] == "onTransfer" && (int?)n["id"] == 51 && (long?)n["json"]?["bytes"] > 0, TimeSpan.FromSeconds(30));
+    Check(moving51 != null, "the download is moving before disconnect");
     await e.Call("disconnect", new { });
     var done50 = await e.WaitCallback(n => (string?)n["cb"] == "onSearchDone" && (int?)n["id"] == 50, TimeSpan.FromSeconds(5));
     var final51 = await e.WaitTransferFinal(51, TimeSpan.FromSeconds(5));
