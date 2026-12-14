@@ -483,6 +483,10 @@ class CompanionSyncManager extends ChangeNotifier {
   /// A handed-over queue plays on the computer while this phone is its remote.
   bool Function()? isControllingComputer;
 
+  /// The computer is copying songs only this phone holds for its queue
+  /// (MacCopyHold): the link stays in the background until they are there.
+  bool Function()? isMacCopying;
+
   /// Whether the user chose Stay reachable (plan step A4: the Quick
   /// Settings tile): the link stays up in the background, as when playing,
   /// and never idles out.
@@ -1378,7 +1382,11 @@ class CompanionSyncManager extends ChangeNotifier {
   /// Playing, reachable or transferring: a foreground service keeps the
   /// process, and the link is kept in the background.
   bool get _keepUp =>
-      _playing || _controllingComputer || _reachable || _transferring;
+      _playing ||
+      _controllingComputer ||
+      _reachable ||
+      _transferring ||
+      (isMacCopying?.call() ?? false);
 
   /// In the foreground, playing, or reachable: the Mac is looked for and
   /// kept, not just polled.

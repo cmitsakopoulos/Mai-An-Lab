@@ -452,6 +452,38 @@ void main() {
       });
     });
 
+    test('the Mac copying the queue\'s phone-only songs keeps the tunnel '
+        'on lock until they are there', () {
+      fakeAsync((async) {
+        final remote = _FakeRemote(45555);
+        host.prefs['companion_paired_token'] = 'tok';
+        mac
+          ..host = '127.0.0.1'
+          ..port = 45555;
+        var copying = true;
+        // Build 30: not the remote (it played from the Mac's page), only
+        // the source of what plays there.
+        final m = make(async)
+          ..remote = remote
+          ..isControllingComputer = (() => false)
+          ..isMacCopying = (() => copying);
+        m.start();
+        async.flushMicrotasks();
+        host.background = true;
+        m.handleAppBackground();
+        async.elapse(const Duration(seconds: 30));
+        expect(remote.running, isTrue);
+        expect(m.isConnected, isTrue);
+        copying = false;
+        m.playbackChanged();
+        async.flushMicrotasks();
+        expect(remote.running, isFalse);
+        expect(m.isConnected, isFalse);
+        m.stop();
+        async.flushTimers();
+      });
+    });
+
     test(
       'unlock rechecks a dead Mac route and starts discovery immediately',
       () {

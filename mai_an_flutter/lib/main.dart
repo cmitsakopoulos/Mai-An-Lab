@@ -63,6 +63,7 @@ import 'scan/library_folder.dart';
 import 'soulseek/soulseek_models.dart' show TransferState;
 import 'soulseek/soulseek_legal.dart';
 import 'sync/keep_here.dart' show KeepHere;
+import 'sync/mac_copy_hold.dart';
 import 'soulseek/iphone_direct_wire.dart';
 import 'soulseek/iphone_soulseek_account.dart';
 import 'soulseek/iphone_file_destination.dart';
@@ -713,9 +714,28 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       return (sync.linkCost, sync.heavy(automatic: false));
     },
   ).registerRpc(sync.rpc);
+  // The Mac copying the songs only this phone holds for its queue, so they
+  // play on when this phone locks: the link stays, and on iOS a background
+  // task with its progress keeps the app running until they are there.
+  final macCopy = MacCopyHold(
+    computer: () => sync.macName('your computer'),
+    onChange: sync.playbackChanged,
+    say: (text) => player.value?.say(text),
+    grant: (title, path, paused) async {
+      final job = await FiniteJob.begin(
+        'mac_copy',
+        title,
+        paused,
+        workingPaths: [path],
+      );
+      return job == null ? null : _FiniteCopyGrant(job);
+    },
+  );
+  sync.isMacCopying = () => macCopy.active;
   // Any part of the phone's files, for a device that streams them (5.0
   // D2.4).
   FileRangeService(
+    onKeep: macCopy.served,
     find: ({sha, loc, path}) async =>
         library.repository?.ownFile(sha: sha, loc: loc, path: path),
     upload: () {
@@ -1416,4 +1436,17 @@ class _MaiAnAppState extends State<MaiAnApp> {
       ),
     );
   }
+}
+
+/// A Mac copy's background time on iOS: a finite job of its own.
+class _FiniteCopyGrant implements CopyGrant {
+  _FiniteCopyGrant(this.job);
+  final FiniteJob job;
+
+  @override
+  void progress(int done, int total, String detail) =>
+      job.progress(done, total, detail);
+
+  @override
+  Future<void> end({required bool success}) => job.end(success: success);
 }

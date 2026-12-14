@@ -10,6 +10,7 @@ final class FiniteJobs {
   private var active: [String: Lease] = [:]
   private var awaitingDart: [String: String] = [:]
   private let recoveryKey = "mai_an.interruptedLibraryWork"
+  private static let unmarked: Set<String> = ["catalogue", "mac_copy"]
 
   static func install(on messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "mai_an/finite_jobs", binaryMessenger: messenger)
@@ -52,7 +53,7 @@ final class FiniteJobs {
     switch call.method {
     case "begin":
       guard let kind = args["kind"] as? String, let title = args["title"] as? String,
-            ["catalogue", "analysis", "scan", "metadata", "research"].contains(kind),
+            ["catalogue", "analysis", "scan", "metadata", "research", "mac_copy"].contains(kind),
             active[id] == nil else {
         result(FlutterError(code: "argument", message: "Invalid finite job", details: nil))
         return
@@ -76,7 +77,8 @@ final class FiniteJobs {
         }
       }
       active[id] = lease
-      if kind != "catalogue" { mark(kind, active: true) }
+      // A Mac copy needs no recovery note: the Mac asks again on return.
+      if !Self.unmarked.contains(kind) { mark(kind, active: true) }
       lease.start()
       result(nil)
     case "progress":
@@ -100,7 +102,7 @@ final class FiniteJobs {
     let lease = active.removeValue(forKey: id)
     lease?.finish(success)
     guard let kind = awaitingDart.removeValue(forKey: id) ?? lease?.kind,
-          kind != "catalogue", !active.values.contains(where: { $0.kind == kind }) else { return }
+          !Self.unmarked.contains(kind), !active.values.contains(where: { $0.kind == kind }) else { return }
     mark(kind, active: false)
   }
 }
