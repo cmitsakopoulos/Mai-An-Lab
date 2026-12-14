@@ -8,10 +8,12 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+## [5.2.1] - 2026-12-14
+
 5.2 is Search: one list that looks like the Library, one quality choice
 for every source, and downloads that can run on a Companion instead of the
-phone, Soulseek included. Plan and step log: docs/PLAN_5.2_SEARCH.md. Not
-yet tried on the Pixel and the Mac together.
+phone, Soulseek included. 5.2.0 was never published; 5.2.1 is the first
+5.2 release. Plan and step log: docs/PLAN_5.2_SEARCH.md.
 
 ### Added
 
@@ -67,6 +69,8 @@ yet tried on the Pixel and the Mac together.
 
 ### Fixed
 
+- **The Companion's Library toolbar loses its Folders… button.** Folders
+  and drives stay in Settings.
 - **The Companion's Library no longer flashes its covers.** It redrew
   every row, covers included, whenever anything was written to the library,
   about once a minute even when idle. It now redraws only when the rows

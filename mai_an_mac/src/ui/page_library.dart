@@ -732,7 +732,6 @@ export function initLibrary() {
   $('libQ').addEventListener('input', e => { clearTimeout(libT); libT = setTimeout(() => { LB.q = e.target.value; LB.sel.clear(); if (app.S) renderLibrary(app.S); }, 180); });
   $('libTabs').addEventListener('click', e => { const t = e.target.closest('[data-v]'), v = t && t.dataset.v; if (!v || v === LB.view) return; LB.view = libSub = app.sub = v; history.replaceState(null, '', '#library/' + v); LB.rows = []; LB.sel.clear(); LB.anchor = LB.cursor = null; if (app.S) renderLibrary(app.S); });
   if ($('libArtwork')) $('libArtwork').addEventListener('click', () => changeAlbumArtwork(LB.album, LB.artist));
-  $('libFolders').addEventListener('click', () => go('settings/locations'));
   if ($('libClear')) {
     $('libClear').addEventListener('click', () => {
       LB.q = '';

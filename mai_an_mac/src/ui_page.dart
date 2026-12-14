@@ -210,7 +210,6 @@ const uiHtml = r'''<!doctype html>
         <button class="ghost small" id="libClear" hidden>Clear filters</button>
         <span class="grow"></span>
         <span class="small mute num" id="libCount"></span>
-        <button class="ghost small" id="libFolders" title="This computer's music folders and drives: add, scan or take out">Folders…</button>
       </div>
       <div class="card lib-card"><table class="tracks lib" id="libTable"></table><div id="libMore"></div></div>
     </div>
