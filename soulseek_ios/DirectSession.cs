@@ -75,6 +75,25 @@ sealed class DirectSession
     int activeJob;
     Exports.Progress? activeProgress;
     int nextQueueJob = 1 << 30;
+    // Every pause starts a new run. A worker from an earlier run may still be
+    // closing its socket after an immediate Resume: it records only a terminal
+    // outcome and never pauses or advances the newer run.
+    int runEpoch;
+    int runnerEpoch = -1;
+
+    /// <summary>Tests only: replaces the peer transfer of a queued file.</summary>
+    internal Func<JsonNode, DownloadJournal.Entry, CancellationToken, Task<(string, string?)>>? FetchForTest;
+
+    /// <summary>Tests only: a queue for this journal without a Soulseek login.</summary>
+    internal void OpenForTest(DownloadJournal saved, string leavePolicy)
+    {
+        lock (gate)
+        {
+            journal = saved;
+            policy = leavePolicy;
+            queue = AlbumQueue.Load(journal, journal.Root);
+        }
+    }
 
     public static class Policies
     {
@@ -648,6 +667,7 @@ sealed class DirectSession
         var q = queue;
         if (q == null || q.State != "running") return;
         q.Pause(reason, message);
+        runEpoch++;
         if (activeJob != 0) Cancel(activeJob);
         EmitQueue();
     }
@@ -722,12 +742,22 @@ sealed class DirectSession
 
     void EnsureRunner()
     {
-        if (runner is { IsCompleted: false } || queue?.State != "running") return;
+        if (queue?.State != "running") return;
         var token = lifetime.Token;
-        runner = Task.Run(() => RunQueue(token));
+        var epoch = runEpoch;
+        if (runner is { IsCompleted: false } previous)
+        {
+            if (runnerEpoch == epoch) return;
+            // Resumed while the previous run's file is still closing: start
+            // this run only after that worker has let go of the file.
+            runner = previous.ContinueWith(_ => RunQueue(token, epoch), CancellationToken.None,
+                TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+        }
+        else runner = Task.Run(() => RunQueue(token, epoch));
+        runnerEpoch = epoch;
     }
 
-    async Task RunQueue(CancellationToken lifetimeToken)
+    async Task RunQueue(CancellationToken lifetimeToken, int epoch)
     {
         try
         {
@@ -741,7 +771,8 @@ sealed class DirectSession
                 lock (gate)
                 {
                     var q = queue;
-                    if (q == null || q.State != "running" || lifetimeToken.IsCancellationRequested) return;
+                    if (q == null || q.State != "running" || epoch != runEpoch ||
+                        lifetimeToken.IsCancellationRequested) return;
                     // Before every file: the route must still be the verified one.
                     if (guard?.Recheck() is string) return; // OnRouteLost paused and saved
                     var next = q.Next();
@@ -789,6 +820,11 @@ sealed class DirectSession
                     {
                         try
                         {
+                            if (FetchForTest is { } fetch)
+                            {
+                                done.TrySetResult(await fetch(file, entry, ct));
+                                return;
+                            }
                             done.TrySetResult(await Download(id, (string)file["username"]!, (string)file["filename"]!,
                                 (bool?)file["latin1Filename"] == true, entry, progress,
                                 (state, bytes, message, _) =>
@@ -823,10 +859,13 @@ sealed class DirectSession
                     activeKey = null;
                     activeJob = 0;
                     activeProgress = null;
+                    writers.TryRemove(entry.Metadata, out _);
+                    downloads.TryRemove(id, out _);
                     var q = queue!;
                     var current = q.Find(key);
                     if (current == null) continue;
                     var now = (string)current["state"]!;
+                    var stale = epoch != runEpoch;
                     if (now == AlbumQueue.States.Cancelled)
                     {
                         entry.Discard();
@@ -838,7 +877,13 @@ sealed class DirectSession
                     {
                         // Interrupted: someone already saved why (user, app left,
                         // execution, VPN). Otherwise it was the connection.
-                        if (q.State == "running")
+                        if (stale)
+                        {
+                            // Paused (and perhaps resumed) while this file closed:
+                            // the item is already pending for the newer run.
+                            if (now == AlbumQueue.States.Pending) current["message"] = message;
+                        }
+                        else if (q.State == "running")
                             q.Pause(AlbumQueue.Reasons.Connection, $"{message} Tap Resume album to continue.");
                         else if (now == AlbumQueue.States.Active) q.Set(current, AlbumQueue.States.Pending, message);
                         else current["message"] = message;
@@ -846,12 +891,13 @@ sealed class DirectSession
                     if (!q.HasUnfinished && q.State == "running") q.Finish();
                 }
                 EmitQueue();
+                lock (gate) if (epoch != runEpoch) return;
             }
         }
         finally
         {
             lock (gate)
-                if (hidden && downloads.IsEmpty) EndBackground(BackgroundEnd());
+                if (hidden && downloads.IsEmpty && queue?.State != "running") EndBackground(BackgroundEnd());
         }
     }
 
