@@ -1,5 +1,6 @@
 // Opt-in 5.1.1 before captures. All searches and transfers use synthetic data.
 // Run from mai_an_flutter with flutter test tool/search_s0_capture.dart.
+// Set G9_CAPTURE_DIR and pass --plain-name G9 to reuse the shell for 5.2.
 // A test driver kept under tool/ so the normal suite doesn't run it; it
 // uses the same test-only hooks the widget tests use.
 // ignore_for_file: invalid_use_of_visible_for_testing_member, invalid_use_of_protected_member
@@ -34,9 +35,11 @@ import 'package:mai_an_lab/sources/streamrip_search.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
 import 'package:mai_an_lab/soulseek/soulseek_ui.dart';
+import 'package:mai_an_lab/ui/frost.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 import '../test/support/fake_soulseek_platform.dart';
 import '../test/support/simulated_soulseek_engine.dart';
+import 'search_g9.dart';
 
 class _Engine extends SimulatedSoulseekEngine {
   final answers = StreamController<SoulseekResponse>.broadcast();
@@ -199,9 +202,29 @@ void main() {
       tmp.deleteSync(recursive: true);
     }
   });
-  for (final width in [412, 340]) {
-    testWidgets('capture synthetic Search screens at $width', (t) async {
-      final light = width == 340;
+  final g9 = Platform.environment['G9_CAPTURE_DIR'];
+  for (final (width, light, probe, opacity) in [
+    if (g9 == null)
+      for (final w in [412, 340])
+        (w, w == 340, false, Tokens.defaultGlassOpacity)
+    else
+      for (final op in [0.15, 1.0])
+        for (final (light, probe) in [
+          (false, false),
+          (true, false),
+          (true, true),
+        ])
+          (340, light, probe, op),
+  ]) {
+    final mode = probe
+        ? 'light-host'
+        : light
+        ? 'os-light'
+        : 'os-dark';
+    final tag = g9 == null
+        ? '$width-$mode'
+        : 'G9-$mode-${opacity == 1 ? "solid" : "glass15"}';
+    testWidgets('capture synthetic Search screens at $tag', (t) async {
       t.platformDispatcher.platformBrightnessTestValue = light
           ? Brightness.light
           : Brightness.dark;
@@ -268,17 +291,18 @@ void main() {
       final haptics = Haptics(const HapticsConfig(enabled: false));
       final queue = DownloadQueue(_QueueHost())..holdWorker = true;
       final root = GlobalKey();
-      final mode = light ? 'os-light' : 'os-dark';
       final output =
-          Platform.environment['S0_CAPTURE_DIR'] ?? '.dart_tool/search-s0';
-      final path = Directory('$output/$width-$mode')
-        ..createSync(recursive: true);
+          g9 ??
+          Platform.environment['S0_CAPTURE_DIR'] ??
+          '.dart_tool/search-s0';
+      final path = Directory('$output/$tag')..createSync(recursive: true);
       await t.pumpWidget(
         RepaintBoundary(
           key: root,
           child: MaterialApp(
             debugShowCheckedModeBanner: false,
-            theme: Tokens.theme(),
+            theme: probe ? ThemeData.light() : Tokens.theme(),
+            builder: (_, child) => GlassScope(opacity: opacity, child: child!),
             home: AppShell(
               library: lib,
               browse: BrowseController(lib, views: const [LibraryView.tracks]),
@@ -343,7 +367,41 @@ void main() {
         await settle();
       }
 
+      Future<void> cleanup() async {
+        await t.pumpWidget(const SizedBox());
+        await t.pump();
+        ctrl.dispose();
+        session.dispose();
+        unawaited(engine.answers.close());
+        unawaited(searcher.closeAll());
+        await t.pump();
+        await t.runAsync(() => lib.repository!.close());
+        t.view.reset();
+        t.platformDispatcher.clearPlatformBrightnessTestValue();
+        tmp.deleteSync(recursive: true);
+      }
+
       await settle();
+      if (g9 != null) {
+        try {
+          await captureG9(
+            t,
+            ctrl,
+            probe: probe,
+            opacity: opacity,
+            settle: settle,
+            tap: tap,
+            shot: shot,
+            publish: () {
+              engine.answers.add(reply('fixture_a', true));
+              engine.answers.add(reply('fixture_b', false));
+            },
+          );
+        } finally {
+          await cleanup();
+        }
+        return;
+      }
       expect(find.text('Qobuz'), findsOneWidget);
       await shot('qobuz-idle');
       expect(find.text('Deezer'), findsNothing);
@@ -561,17 +619,7 @@ void main() {
       expect(find.text('Downloads'), findsOneWidget);
       await shot('downloads-sheet');
       await back();
-      await t.pumpWidget(const SizedBox());
-      await t.pump();
-      ctrl.dispose();
-      session.dispose();
-      unawaited(engine.answers.close());
-      unawaited(searcher.closeAll());
-      await t.pump();
-      await t.runAsync(() => lib.repository!.close());
-      t.view.reset();
-      t.platformDispatcher.clearPlatformBrightnessTestValue();
-      tmp.deleteSync(recursive: true);
+      await cleanup();
     });
   }
 }
