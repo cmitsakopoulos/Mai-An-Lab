@@ -2,8 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'tokens.dart';
 
-/// The chevron that turns a quarter when its row opens (Flet: 200 ms,
-/// decelerate). The Library's, shared since 5.2 R4 (U7).
+/// The chevron that turns a quarter when a Library or Search row opens.
 class ExpandChevron extends StatelessWidget {
   const ExpandChevron({
     super.key,
@@ -16,7 +15,7 @@ class ExpandChevron extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnimatedRotation(
     turns: expanded ? 0.25 : 0,
-    duration: const Duration(milliseconds: 200),
+    duration: Tokens.motionBase,
     curve: Curves.decelerate,
     child: Icon(
       Icons.chevron_right_rounded,
