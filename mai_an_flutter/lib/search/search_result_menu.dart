@@ -5,8 +5,10 @@ import '../soulseek/soulseek_results.dart';
 import '../ui/format_badge.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
+import '../settings/settings_kit.dart';
 import 'local_search.dart';
 import 'search_cards.dart';
+import 'search_messages.dart';
 
 /// What the long-press sheet can do; a null action isn't shown.
 typedef SearchResultActions = ({
@@ -276,6 +278,9 @@ class SearchResultCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                    // ⓘ: what the line means (M5).
+                    if (kSearchInfo[label] case (final t, final info))
+                      SettingsInfoButton(title: t, info: info),
                   ],
                 ),
               ),

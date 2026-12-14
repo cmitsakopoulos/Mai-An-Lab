@@ -1,6 +1,11 @@
 // 5.2 M1: every transfer state, failure and engine end → one line, one
 // action.
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/search/search_result_menu.dart';
+import 'package:mai_an_lab/settings/settings_kit.dart';
+import 'package:mai_an_lab/soulseek/soulseek_results.dart';
+import 'package:mai_an_lab/ui/tokens.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart';
 import 'package:mai_an_lab/search/search_messages.dart';
 import 'package:mai_an_lab/soulseek/soulseek_engine.dart';
@@ -296,6 +301,44 @@ void main() {
     expect(jobMessage(j).line, 'Saved · CD');
     queue.set(j, state: JobState.cancelled);
     expect(jobMessage(j).line, 'Stopped');
+  });
+
+  testWidgets('ⓘ next to the details that need explaining (M5)', (
+    tester,
+  ) async {
+    final row =
+        (SoulseekResultSet()..add(
+              const SoulseekResponse(
+                username: 'alice',
+                hasFreeUploadSlot: false,
+                uploadSpeed: 2 << 20,
+                queueLength: 4,
+                files: [
+                  SoulseekFile(
+                    filename: r'm\A\B\01 - x.flac',
+                    size: 3 << 20,
+                    bitDepth: 24,
+                    sampleRate: 96000,
+                  ),
+                ],
+              ),
+            ))
+            .tracks
+            .single;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: Scaffold(body: SearchResultCard(item: row)),
+      ),
+    );
+    // Quality, Their queue, Speed.
+    expect(find.byType(SettingsInfoButton), findsNWidgets(3));
+    await tester.tap(find.bySemanticsLabel('About Queues and free slots'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Try someone else asks another person'),
+      findsOneWidget,
+    );
   });
 }
 

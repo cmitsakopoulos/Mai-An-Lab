@@ -312,3 +312,57 @@ SearchMessage noAnswersMessage(String query) => SearchMessage(
   MessageTone.quiet,
   MessageAction.saveToWishlist,
 );
+
+/// What the ⓘ next to a detail explains (M5), Settings' info pattern:
+/// detail label → (sheet title, paragraphs split on blank lines).
+const kSearchInfo = <String, (String, String)>{
+  'Quality': (
+    'Lossless and bitrate',
+    'Lossless files (FLAC, ALAC, WAV) keep everything the recording has. '
+        'Bit depth and sample rate say how much: 16-bit/44.1 kHz is CD '
+        'quality; more is Hi-Res.\n\n'
+        'Lossy files (MP3, AAC, OGG) are smaller. Their bitrate in kbps says '
+        'how much was kept: 320 is the most an MP3 holds; below 192 you may '
+        'hear it.\n\n'
+        'Converting never makes a file better than its source.',
+  ),
+  'Their queue': (
+    'Queues and free slots',
+    'Each person on Soulseek sends a few files at a time. A free slot means '
+        'yours can start now.\n\n'
+        'Otherwise you wait in their queue; the number is how many are ahead '
+        'of you. A long queue can take hours, and nothing is retried on its '
+        'own: if it stalls or fails, Try someone else asks another person '
+        'who has the same file.',
+  ),
+  'Speed': (
+    'Upload speed',
+    "The speed this person's client says it uploads at. It's a guide, "
+        'not a promise: their connection and everyone else they are sending '
+        'to share it.',
+  ),
+  'Tier': (
+    'Download quality',
+    'High, CD Quality and Hi-Res are what you end up with, whatever the '
+        'source.\n\n'
+        'Qobuz and Deezer send that quality directly. On Soulseek, the best '
+        'copy that matches is picked; if only lossless is found for High, it '
+        'is downloaded and converted to AAC 320, and the converted file is '
+        'the download.',
+  ),
+  'Runs on': (
+    'Where a download runs',
+    'A download can run on this phone, on your computer or on the server. '
+        'Search always stays here; only the download moves.\n\n'
+        'Each device downloads behind the VPN it already runs, and stops at '
+        'once if that VPN drops. A Soulseek download on another device logs '
+        'that device in for the job only, after this phone logs out.',
+  ),
+  'Sources': (
+    'Same release from several people',
+    'Files with the same names, count, sizes (within a few percent) and '
+        'format are one result. The best source is picked: the one that '
+        'matches your quality, then a free slot, a short queue, speed.\n\n'
+        'Choose source lets you pick another one yourself.',
+  ),
+};
