@@ -8,6 +8,7 @@
 # The archive holds one folder, mai-an-companion/:
 #
 #   bin/maian                    the Companion (`maian serve`)
+#   bin/maian-vpn                the native VPN monitor and bound socket relay
 #   lib/                         its libraries: SQLite (the sqlite3
 #                                package's own build) and libmaian_p2p.so,
 #                                the remote link. libusb is the system's.
@@ -55,6 +56,7 @@ if [[ -d "$SRC/mai_an_mac/build/cli/bundle/lib" ]]; then
   cp -R "$SRC/mai_an_mac/build/cli/bundle/lib/." "$OUT/lib/"
 fi
 rm -rf /tmp/maian-release
+sh tool/vpn/build.sh "$OUT/bin/maian-vpn"
 cp "$P2P" "$OUT/lib/libmaian_p2p.so"
 strip --strip-unneeded "$OUT/lib/libmaian_p2p.so" 2>/dev/null || true
 cp tool/linux/70-maian-phone.rules "$OUT/share/"

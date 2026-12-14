@@ -10,7 +10,7 @@ FROM debian:12-slim
 # ffmpeg: analysis and AAC conversion. libusb: the phone on a USB cable
 # (needs the device passed in). curl: the health check.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg libusb-1.0-0 ca-certificates curl \
+ && apt-get install -y --no-install-recommends ffmpeg libusb-1.0-0 ca-certificates curl iproute2 \
  && rm -rf /var/lib/apt/lists/*
 
 COPY mai-an-companion /opt/mai-an-companion

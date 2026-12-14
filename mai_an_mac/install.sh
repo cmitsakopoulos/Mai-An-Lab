@@ -140,9 +140,13 @@ linux_main() {
   say "Installed $dest"
   case ":$PATH:" in *":$bin:"*) ;; *) echo "($bin isn't on your PATH: run it as $bin/maian)" ;; esac
 
-  # ── 3. ffmpeg and libusb ──
+  # ── 3. Linux runtime tools ──
   local need=() names=()
   command -v ffmpeg >/dev/null || { need+=(ffmpeg); names+=("ffmpeg (audio analysis, AAC)"); }
+  if [[ ! -x /usr/sbin/ip && ! -x /sbin/ip && ! -x /usr/bin/ip ]]; then
+    if command -v apt-get >/dev/null; then need+=(iproute2); else need+=(iproute); fi
+    names+=("ip (VPN route verification for downloads)")
+  fi
   if ! { ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null; } | grep -q 'libusb-1\.0\.so\.0'; then
     if command -v apt-get >/dev/null; then need+=(libusb-1.0-0); else need+=(libusb1); fi
     names+=("libusb (the phone on a USB cable)")

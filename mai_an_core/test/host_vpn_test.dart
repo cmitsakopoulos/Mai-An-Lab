@@ -11,7 +11,20 @@ void main() {
     'real IPv4 sockets on loopback with fixture route verdict',
     () {
       late VpnPath path;
-      const monitor = 'import time; print("READY", flush=True); time.sleep(60)';
+      late Directory temp;
+      late String helper;
+      Future<Process> monitor() =>
+          Process.start('/bin/sh', ['-c', 'echo READY; read line']);
+      setUpAll(() async {
+        temp = await Directory.systemTemp.createTemp('vpn-helper-test-');
+        helper = '${temp.path}/maian-vpn';
+        final result = await Process.run('sh', [
+          '../mai_an_mac/tool/vpn/build.sh',
+          helper,
+        ]);
+        expect(result.exitCode, 0, reason: result.stderr.toString());
+      });
+      tearDownAll(() => temp.delete(recursive: true));
       setUp(() async {
         final ifaces = await NetworkInterface.list(
           includeLoopback: true,
@@ -81,18 +94,23 @@ void main() {
               if (!valid) throw StateError('fixture route removed');
               return path;
             },
-            monitor,
+            helper: helper,
+            startMonitor: monitor,
             dnsPort: dns.port,
             interval: const Duration(milliseconds: 100),
           );
           addTearDown(guard.close);
           expect(guard.createBoundClient, throwsStateError);
           expect((await guard.check()).ok, isTrue);
+          expect(
+            (await guard.resolveIPv4('fixture.invalid')).address,
+            '127.0.0.1',
+          );
           final client = guard.createBoundClient();
           final uri = Uri.parse('http://fixture.invalid:${http.port}/ok');
           final req = await client.getUrl(uri);
           expect(await utf8.decodeStream(await req.close()), 'fixture');
-          expect(questions, ['fixture']);
+          expect(questions, ['fixture', 'fixture']);
           final req2 = await client.getUrl(uri.replace(path: '/stream'));
           final transfer = req2.close().then((r) => r.drain<void>());
           final abort = expectLater(transfer, throwsA(anything));
@@ -188,7 +206,11 @@ void main() {
           );
           addTearDown(() => redirect.close(force: true));
           redirect.listen((r) => r.response.redirect(url));
-          final guard = testHostVpnGuard(() async => path, monitor);
+          final guard = testHostVpnGuard(
+            () async => path,
+            helper: helper,
+            startMonitor: monitor,
+          );
           addTearDown(guard.close);
           expect((await guard.check()).ok, isTrue);
           final client = guard.createBoundClient();
@@ -206,6 +228,37 @@ void main() {
           expect(await utf8.decodeStream(await req.close()), 'download');
         },
       );
+      test('a missing packaged helper refuses every VPN entry point', () async {
+        final guard = testHostVpnGuard(
+          () async => path,
+          helper: '${temp.path}/missing',
+        );
+        addTearDown(guard.close);
+        expect((await guard.check()).reason, contains('helper is missing'));
+        expect(guard.createBoundClient, throwsStateError);
+        await expectLater(
+          guard.resolveIPv4('fixture.invalid'),
+          throwsStateError,
+        );
+      });
+      test('losing the helper revokes an already verified job', () async {
+        final copy = await File(helper).copy('${temp.path}/job-helper');
+        final guard = testHostVpnGuard(
+          () async => path,
+          helper: copy.path,
+          startMonitor: monitor,
+        );
+        addTearDown(guard.close);
+        expect((await guard.check()).ok, isTrue);
+        final lost = guard.verdicts.firstWhere((v) => !v.ok);
+        await copy.delete();
+        await expectLater(
+          guard.resolveIPv4('fixture.invalid'),
+          throwsStateError,
+        );
+        expect((await lost).reason, contains('could not start'));
+        expect(guard.createBoundClient, throwsStateError);
+      });
       test('kernel interface mismatch prevents client creation', () async {
         final wrong = (
           name: path.name,
@@ -213,7 +266,11 @@ void main() {
           address: path.address,
           dns: path.dns,
         );
-        final guard = testHostVpnGuard(() async => wrong, monitor);
+        final guard = testHostVpnGuard(
+          () async => wrong,
+          helper: helper,
+          startMonitor: monitor,
+        );
         addTearDown(guard.close);
         final verdict = await guard.check();
         expect(verdict.ok, isFalse);
@@ -223,10 +280,15 @@ void main() {
       test(
         'network event during the initial snapshot revokes the job',
         () async {
-          final guard = testHostVpnGuard(() async {
-            await Future<void>.delayed(const Duration(milliseconds: 80));
-            return path;
-          }, 'print("READY"); print("CHANGED")');
+          final guard = testHostVpnGuard(
+            () async {
+              await Future<void>.delayed(const Duration(milliseconds: 80));
+              return path;
+            },
+            helper: helper,
+            startMonitor: () =>
+                Process.start('/bin/sh', ['-c', 'echo READY; echo CHANGED']),
+          );
           addTearDown(guard.close);
           expect((await guard.check()).ok, isFalse);
           expect(guard.createBoundClient, throwsStateError);

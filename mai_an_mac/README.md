@@ -171,6 +171,10 @@ dart run tool/demo.dart        # the page with made-up data, no phone needed
 
 To build you need the Dart SDK (3.11 or later) and `brew install libusb`.
 `make_app.sh` bundles libusb (LGPL-2.1, whose licence ships in the app).
+The Mac and Linux builds compile `tool/vpn/maian_vpn.c` with the builder’s C
+compiler and ship `maian-vpn` beside `maian`. The guard uses this executable
+for VPN-bound DNS, download sockets and network change notifications. Linux
+also uses `ip` from iproute2 to read the host’s route tables.
 
 - `--release` leaves out this machine's folders. It compiles from a neutral
   path, because Dart keeps source paths for stack traces, and it refuses to

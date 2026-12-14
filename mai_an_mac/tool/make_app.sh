@@ -77,6 +77,10 @@ iconutil -c icns "$ICONSET" -o build/AppIcon.icns
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp build/maian "$APP/Contents/Resources/maian"
+# Ship the guarded download transport beside maian. End users need neither
+# Python nor the compiler used here.
+sh tool/vpn/build.sh "$APP/Contents/Resources/maian-vpn"
+codesign --force --sign - "$APP/Contents/Resources/maian-vpn"
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # libusb, for the phone over a USB cable (src/usb_host.dart looks next to
 # the binary first). It links only macOS's own frameworks, so the copy runs

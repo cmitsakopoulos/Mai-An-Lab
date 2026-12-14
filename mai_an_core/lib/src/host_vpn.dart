@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'host_vpn_native.dart';
 import 'host_vpn_platform.dart';
 
 class VpnVerdict {
@@ -20,18 +19,26 @@ class VpnVerdict {
 /// One guard per job. Loss of coverage or monitoring permanently revokes the
 /// job's clients. A manual retry creates a fresh guard.
 final class HostVpnGuard {
-  HostVpnGuard() : this._(inspectHostVpn, vpnNetworkMonitor);
+  HostVpnGuard() : this._(inspectHostVpn);
+
+  static String get _bundledHelper =>
+      '${File(Platform.resolvedExecutable).parent.path}/maian-vpn';
 
   HostVpnGuard._(
-    this._inspect,
-    this._monitorScript, {
+    this._inspect, {
+    String? helper,
+    Future<Process> Function()? startFixtureMonitor,
     int dnsPort = 53,
     Duration interval = const Duration(seconds: 3),
-  }) : _dnsPort = dnsPort,
+  }) : _startFixtureMonitor = startFixtureMonitor,
+       _helper = helper ?? _bundledHelper,
+       _dnsPort = dnsPort,
        _interval = interval;
 
   final Future<VpnPath> Function() _inspect;
-  final String _monitorScript;
+  final String _helper;
+  final Future<Process> Function()? _startFixtureMonitor;
+  final _commands = <Process>{};
   final int _dnsPort;
   final Duration _interval;
   final _events = StreamController<VpnVerdict>.broadcast();
@@ -58,20 +65,12 @@ final class HostVpnGuard {
         throw StateError('The VPN network changed during the job.');
       }
       if (_path == null) {
-        final probe = await Process.run('/usr/bin/python3', [
-          '-I',
-          '-c',
-          vpnSocketHelper,
+        await _command([
           'probe',
           path.name,
           path.index.toString(),
           path.address,
         ]);
-        if (probe.exitCode != 0) {
-          throw StateError(
-            'VPN socket binding failed: ${probe.stderr.toString().trim()}',
-          );
-        }
       }
       _requireLive();
       final result = VpnVerdict._(true, path.name, path.address, '');
@@ -86,26 +85,26 @@ final class HostVpnGuard {
     }
   }
 
+  Future<Process> _startHelper(List<String> args) async {
+    _requireLive();
+    try {
+      return await Process.start(_helper, args);
+    } on ProcessException catch (error) {
+      final verdict = _invalidate(
+        'The Companion VPN helper could not start: ${error.message}. Reinstall the Companion.',
+      );
+      throw StateError(verdict.reason);
+    }
+  }
+
   Future<void> _startMonitor() async {
-    if (!File('/usr/bin/python3').existsSync()) {
+    if (!File(_helper).existsSync()) {
       throw StateError(
-        'Host VPN downloads require the system Python 3 runtime.',
+        'The Companion VPN helper is missing. Reinstall the Companion.',
       );
     }
-    // On a clean Mac /usr/bin/python3 can be a developer-tools launcher.
-    // Avoid asking the OS to open its installation dialog during a job.
-    if (Platform.isMacOS &&
-        (await Process.run('/usr/bin/xcode-select', ['-p'])).exitCode != 0) {
-      throw StateError(
-        'Host VPN downloads require Python 3 from the Mac command line tools.',
-      );
-    }
-    final process = await Process.start('/usr/bin/python3', [
-      '-I',
-      '-u',
-      '-c',
-      _monitorScript,
-    ]);
+    final process =
+        await (_startFixtureMonitor?.call() ?? _startHelper(['monitor']));
     if (_closed || _failure != null) {
       process.kill(ProcessSignal.sigkill);
       _requireLive();
@@ -162,6 +161,54 @@ final class HostVpnGuard {
     if (_closed) throw StateError('The VPN guard is closed.');
   }
 
+  Future<String> _command(List<String> args) async {
+    _requireLive();
+    final process = await _startHelper(args);
+    _commands.add(process);
+    try {
+      _requireLive();
+      final result = await Future.wait([
+        process.stdout.transform(utf8.decoder).join(),
+        process.stderr.transform(utf8.decoder).join(),
+      ]).timeout(const Duration(seconds: 30));
+      final code = await process.exitCode;
+      _requireLive();
+      if (code != 0) {
+        final reason = result[1].trim();
+        if (code == 2) _invalidate(reason);
+        throw StateError(reason.isEmpty ? 'The VPN helper stopped.' : reason);
+      }
+      return result.first.trim();
+    } finally {
+      _commands.remove(process);
+      process.kill(ProcessSignal.sigkill);
+    }
+  }
+
+  /// Resolves an engine server through this job's verified DNS connection.
+  /// The caller must keep the guard alive while using the numeric answer.
+  Future<InternetAddress> resolveIPv4(String host) async {
+    _requireLive();
+    final path = _path;
+    if (path == null) {
+      throw StateError('Check the host VPN before resolving a server.');
+    }
+    final ip = await _command([
+      'resolve',
+      path.name,
+      path.index.toString(),
+      path.address,
+      path.dns,
+      _dnsPort.toString(),
+      host,
+    ]);
+    final address = InternetAddress.tryParse(ip);
+    if (address == null || address.type != InternetAddressType.IPv4) {
+      throw StateError('The VPN resolver returned no IPv4 address.');
+    }
+    return address;
+  }
+
   HttpClient createBoundClient() {
     _requireLive();
     final path = _path;
@@ -174,7 +221,7 @@ final class HostVpnGuard {
       if (proxy != null || !['https', 'http'].contains(uri.scheme)) {
         throw StateError('VPN downloads require direct HTTP or HTTPS.');
       }
-      final relay = _Relay();
+      final relay = _Relay(_startHelper);
       _relays.add(relay);
       final connection = relay.connect(
         uri,
@@ -201,6 +248,9 @@ final class HostVpnGuard {
   void _stop() {
     _timer?.cancel();
     _monitor?.kill(ProcessSignal.sigkill);
+    for (final process in _commands) {
+      process.kill(ProcessSignal.sigkill);
+    }
     for (final relay in _relays.toList()) {
       relay.stop();
     }
@@ -220,13 +270,22 @@ final class HostVpnGuard {
 
 /// Fixture injection is intentionally outside the exported API.
 HostVpnGuard testHostVpnGuard(
-  Future<VpnPath> Function() inspect,
-  String monitor, {
+  Future<VpnPath> Function() inspect, {
+  String? helper,
+  Future<Process> Function()? startMonitor,
   int dnsPort = 53,
   Duration interval = const Duration(seconds: 3),
-}) => HostVpnGuard._(inspect, monitor, dnsPort: dnsPort, interval: interval);
+}) => HostVpnGuard._(
+  inspect,
+  helper: helper,
+  startFixtureMonitor: startMonitor,
+  dnsPort: dnsPort,
+  interval: interval,
+);
 
 class _Relay {
+  _Relay(this.startHelper);
+  final Future<Process> Function(List<String>) startHelper;
   Process? _process;
   Socket? _socket;
   bool _stopped = false;
@@ -254,11 +313,7 @@ class _Relay {
       directory = await Directory('/tmp').createTemp('maian-vpn-');
       _check();
       final socketPath = '${directory.path}/socket';
-      final process = await Process.start('/usr/bin/python3', [
-        '-I',
-        '-u',
-        '-c',
-        vpnSocketHelper,
+      final process = await startHelper([
         'relay',
         path.name,
         path.index.toString(),
