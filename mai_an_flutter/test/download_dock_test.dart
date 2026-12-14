@@ -152,7 +152,7 @@ void main() {
     expect(find.text('2 in progress'), findsOneWidget);
     expect(find.text('COMPANION'), findsNWidgets(2));
     expect(find.text('Transferring · 0.4/1.0 MB'), findsOneWidget);
-    expect(find.text('Queued'), findsOneWidget);
+    expect(find.text('Waiting to start'), findsOneWidget);
 
     gates.single.complete();
     await tester.pump(const Duration(milliseconds: 500));

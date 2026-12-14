@@ -277,6 +277,7 @@ Future<void> main() async {
       unawaited(soulseek.goOffline(OfflineReason.user));
     }
   });
+  if (Platform.isAndroid) downloads.soulseek = soulseek;
   final searchController = SearchTabController(
     soulseek: Platform.isIOS ? null : soulseek,
     repository: () => library.repository,

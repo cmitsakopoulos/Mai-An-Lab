@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/progress_notify.dart';
+import '../soulseek/soulseek_session.dart';
 import '../sync/sync_manager.dart' show TransferQueue;
 import 'companion_download.dart';
 import 'file_names.dart';
@@ -198,6 +199,20 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   /// Jobs that have not reached a terminal state.
   int get activeCount => _pending.length + (currentJob != null ? 1 : 0);
+
+  SoulseekSession? _soulseek;
+  SoulseekSession? get soulseek => _soulseek;
+  set soulseek(SoulseekSession? session) {
+    _soulseek?.removeListener(_notify);
+    _soulseek = session;
+    session?.addListener(_notify);
+    _notify();
+  }
+
+  /// Service queue counters also drive the foreground worker and its
+  /// batch notification. Include peer transfers only in the shared UI.
+  int get visibleActiveCount => activeCount +
+      (soulseek?.activeCount ?? 0) + (soulseek?.waitingCount ?? 0);
 
   bool get isIdle => activeCount == 0;
 

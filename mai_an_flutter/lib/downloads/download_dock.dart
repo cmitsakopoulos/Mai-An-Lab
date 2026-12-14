@@ -1,3 +1,4 @@
+import '../soulseek/soulseek_ui.dart';
 import 'package:flutter/material.dart';
 
 import '../search/search_messages.dart';
@@ -192,8 +193,10 @@ class DownloadSheet extends StatelessWidget {
         listenable: queue,
         builder: (context, _) {
           final jobs = queue.jobs;
-          final active = queue.activeCount;
-          final finished = jobs.length - active;
+          final transfers = queue.soulseek?.transfers ?? const [];
+          final active = queue.visibleActiveCount;
+          final countAll = jobs.length + transfers.length;
+          final finished = countAll - active;
           final count = active > 0
               ? '$active in progress'
                     '${finished > 0 ? ' · $finished finished' : ''}'
@@ -237,7 +240,7 @@ class DownloadSheet extends StatelessWidget {
               ),
               const Divider(color: Tokens.borderSubtle, height: 1),
               Expanded(
-                child: jobs.isEmpty
+                child: countAll == 0
                     ? const Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -261,10 +264,12 @@ class DownloadSheet extends StatelessWidget {
                             horizontal: 12,
                             vertical: 8,
                           ),
-                          itemCount: jobs.length,
+                          itemCount: countAll,
                           separatorBuilder: (_, _) => const SizedBox(height: 8),
-                          itemBuilder: (context, i) => _JobRow(
-                            job: jobs[i],
+                          itemBuilder: (context, i) => i < transfers.length
+                              ? SoulseekDownloadRow(transfer: transfers[i], session: queue.soulseek!)
+                              : _JobRow(
+                            job: jobs[i - transfers.length],
                             queue: queue,
                             onSnack: onSnack,
                           ),

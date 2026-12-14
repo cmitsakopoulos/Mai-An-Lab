@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
+import 'package:mai_an_lab/downloads/download_queue.dart';
+import 'package:mai_an_lab/downloads/download_dock.dart';
 import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/search/local_search.dart';
 import 'package:mai_an_lab/search/search_screen.dart';
@@ -25,6 +27,11 @@ import 'package:mai_an_lab/sources/source_config.dart';
 
 import 'support/fake_soulseek_platform.dart';
 import 'support/simulated_soulseek_engine.dart';
+
+class _NoProviderDownloads implements DownloadHost {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 /// An engine whose downloads the test drives by hand.
 class ManualEngine implements SoulseekEngine {
@@ -489,15 +496,20 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     expect(find.text('Stay online when I leave'), findsOneWidget);
-    expect(find.text('25% of 4 KB from peer'), findsOneWidget);
+    expect(find.text('25% of 4 KB from peer'), findsNothing);
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.widgetWithText(OutlinedButton, 'Go offline'));
     await tester.runAsync(pump);
     await tester.pumpAndSettle();
     expect(session.phase, SoulseekPhase.offline);
-    expect(find.textContaining('Paused'), findsOneWidget);
     expect(find.textContaining('Go online and resume 1'), findsOneWidget);
+    final queue = DownloadQueue(_NoProviderDownloads())..soulseek = session;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: DownloadSheet(queue: queue, onSnack: (_) {}),
+    )));
+    expect(find.textContaining('Paused'), findsOneWidget);
+    expect(find.textContaining('Soulseek · One'), findsOneWidget);
   });
 
   test('simulated engine: streams responses then closes', () async {

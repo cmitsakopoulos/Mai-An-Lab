@@ -178,7 +178,6 @@ class _SoulseekSheet extends StatelessWidget {
       builder: (context, _) {
         final s = session;
         final connected = s.isConnected;
-        final transfers = s.transfers;
         final maxH = MediaQuery.sizeOf(context).height * 0.8;
         return ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxH),
@@ -278,34 +277,6 @@ class _SoulseekSheet extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 10),
-              Row(
-                children: [
-                  Text(
-                    'Downloads (${transfers.length})',
-                    style: const TextStyle(
-                      color: Tokens.text,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const Spacer(),
-                  if (transfers.any((t) => t.state.isFinished))
-                    TextButton(
-                      onPressed: s.clearFinished,
-                      child: const Text('Clear finished'),
-                    ),
-                ],
-              ),
-              if (transfers.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Text(
-                    'Nothing yet. Pick Soulseek in Search and tap download '
-                    'on a file or folder.',
-                    style: TextStyle(color: Tokens.dim, fontSize: 12),
-                  ),
-                ),
-              for (final t in transfers) _TransferRow(transfer: t, session: s),
               // Only when someone is downloading from us: no empty
               // section for a feature most sessions never see.
               if (s.uploads case final uploads when uploads.isNotEmpty) ...[
@@ -403,8 +374,8 @@ class _VpnLine extends StatelessWidget {
   }
 }
 
-class _TransferRow extends StatelessWidget {
-  const _TransferRow({required this.transfer, required this.session});
+class SoulseekDownloadRow extends StatelessWidget {
+  const SoulseekDownloadRow({required this.transfer, required this.session});
 
   final SoulseekTransfer transfer;
   final SoulseekSession session;
@@ -444,7 +415,7 @@ class _TransferRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  SoulseekResultSet.titleFromFilename(t.file.basename),
+                  'Soulseek · ${SoulseekResultSet.titleFromFilename(t.file.basename)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -483,6 +454,12 @@ class _TransferRow extends StatelessWidget {
                     onPressed: run,
                   )
                 : TextButton(onPressed: run, child: Text(m.action.label)),
+          if (t.state.isFinished && m.action != MessageAction.dismiss)
+            IconButton(
+              tooltip: 'Dismiss',
+              onPressed: () => session.dismiss(t),
+              icon: const Icon(Icons.close_rounded, size: 18),
+            ),
           // Waiting rows can still be stopped while they offer another way.
           if (m.action != MessageAction.stop &&
               !t.state.isFinished &&

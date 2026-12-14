@@ -1,3 +1,4 @@
+import '../search/search_messages.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -37,7 +38,7 @@ class ActivityPill extends StatefulWidget {
 
   /// Whether [ActivityPill] currently occupies space above the mini player.
   static bool isVisible(DspAnalysis analysis, DownloadQueue? downloads) =>
-      analysis.running || (downloads?.activeCount ?? 0) > 0;
+      analysis.running || (downloads?.visibleActiveCount ?? 0) > 0;
 
   @override
   State<ActivityPill> createState() => _ActivityPillState();
@@ -53,7 +54,7 @@ class _ActivityPillState extends State<ActivityPill> {
       listenable: Listenable.merge(listenables),
       builder: (context, _) {
         final q = widget.downloads;
-        final dlActive = (q?.activeCount ?? 0) > 0;
+        final dlActive = (q?.visibleActiveCount ?? 0) > 0;
         final dspActive = widget.analysis.running;
         final bothActive = dlActive && dspActive;
 
@@ -103,12 +104,19 @@ class _ActivityPillState extends State<ActivityPill> {
     required int extraCount,
   }) {
     final accent = Theme.of(context).colorScheme.primary;
-    final active = queue.activeCount;
+    final active = queue.visibleActiveCount;
     final current = queue.currentJob;
     final String headline;
     final String detail;
     final double? fraction;
-    if (current != null) {
+    final peer = queue.soulseek?.transfers
+        .where((t) => t.state.isActive || t.state.isWaiting)
+        .firstOrNull;
+    if (current == null && peer != null) {
+      headline = active > 1 ? '$active downloading' : 'Soulseek · ${peer.file.basename}';
+      detail = transferMessage(peer, now: queue.soulseek!.now(), lastBytesAt: peer.lastBytesAt).line;
+      fraction = peer.state.isActive ? peer.progress : null;
+    } else if (current != null) {
       headline = active > 1 ? '$active downloading' : current.title;
       final status = current.status.isEmpty ? 'Downloading' : current.status;
       detail = active > 1
