@@ -103,6 +103,7 @@ class MacPlayback {
     required int start,
     required int length,
     bool confirmed = true,
+    Map<String, Object?>? keep,
   }) async {
     final ask = askPhone, take = takeBlob;
     if (ask == null || take == null) {
@@ -115,6 +116,9 @@ class MacPlayback {
       'start': start,
       'length': length,
       'confirmed': confirmed,
+      // Fetched whole for the page's queue (keepAhead): the phone holds on
+      // with its screen off while these come.
+      'keep': ?keep,
     }, const Duration(seconds: 30));
     final d = r.data;
     if (!r.ok || d is! Map) {
@@ -231,6 +235,20 @@ class MacPlayback {
               'and converting it needs ffmpeg '
               '(${HostOs.current.installHint('ffmpeg')})',
         });
+      } else if (_wholeHere(all) case final c?) {
+        // Kept whole here already: plays without its device.
+        item.addAll({
+          'from': c.locationKind == 'phone' ? 'phone' : 'computer',
+          'device': c.deviceName,
+          'loc': c.locationUid,
+          'path': c.path,
+          'format': c.format,
+          'lossless': c.lossless,
+          'label': c.label,
+          'dur': c.duration ?? item['dur'],
+          'stream': true,
+          'kept': true,
+        });
       } else if (sid != null) {
         try {
           final plan = _plan(all, can);
@@ -335,6 +353,7 @@ class MacPlayback {
                   start: start,
                   length: length,
                   confirmed: confirmed,
+                  keep: _keepInfo[streamKey(c)],
                 );
                 return (bytes: _bytes(r.bytes), total: r.total);
               } on NeedsConfirm catch (q) {
@@ -438,6 +457,32 @@ class MacPlayback {
         ..._about(pin),
       };
     }
+    // A copy kept whole here plays from the cache, whether or not its
+    // device is still reachable (the phone locked after a handover).
+    final kept = pin == null ? _wholeHere(all) : (_isWhole(pin) ? pin : null);
+    if (kept != null) {
+      final key = streamKey(kept);
+      final e = await streamCache.find(key);
+      if (e != null && e.done) {
+        unawaited(e.touch().catchError((_) {}));
+        final fmt = kept.format;
+        if (can.isNotEmpty && !can.contains(fmt)) {
+          final f = await convert(e.data.path, 'stream-$key');
+          if (f == null) {
+            return {'error': 'This browser can\'t play ${fmt.toUpperCase()}'};
+          }
+          return {
+            'url': '/api/play/cached?k=${f.uri.pathSegments.last}',
+            ..._about(kept),
+          };
+        }
+        return {
+          'url': '/api/play/stream?k=$key',
+          'from': kept.deviceName,
+          ..._about(kept),
+        };
+      }
+    }
     await _wakeIfOnlyOnPhone(all, pin);
     Map<String, Object?>? question;
     final StreamPlan plan;
@@ -501,17 +546,221 @@ class MacPlayback {
   bool cachedSong(String uid) {
     final sid = _cat.songIdByUid(uid);
     if (sid == null) return false;
-    for (final c in copiesOf(_cat, sid, here: _me)) {
-      if (c.here) continue;
-      final f = File('${streamCache.dir.path}/${streamKey(c)}.json');
-      try {
-        if (f.existsSync() &&
-            jsonDecode(f.readAsStringSync())['done'] == true) {
-          return true;
-        }
-      } catch (_) {}
+    return _wholeHere(copiesOf(_cat, sid, here: _me)) != null;
+  }
+
+  /// Whether copy [c], held elsewhere, is whole in the stream cache.
+  bool _isWhole(SongCopy c) {
+    if (c.here) return false;
+    final f = File('${streamCache.dir.path}/${streamKey(c)}.json');
+    try {
+      return f.existsSync() && jsonDecode(f.readAsStringSync())['done'] == true;
+    } catch (_) {
+      return false;
     }
-    return false;
+  }
+
+  /// The first of [all] held elsewhere and whole in the stream cache.
+  SongCopy? _wholeHere(List<SongCopy> all) {
+    for (final c in all) {
+      if (_isWhole(c)) return c;
+    }
+    return null;
+  }
+
+  // ── Kept ahead: the queue's phone songs, whole, while it answers ──
+  //
+  // The page's player streams a song only the phone holds part by part,
+  // as it plays. An iPhone stops answering soon after its screen locks, so
+  // a queue handed over from it would stop at the first part not fetched.
+  // [keepAhead] fetches the queue's songs that only the phone holds whole
+  // into the stream cache, the one playing first, while the phone is
+  // there; [prepare] and [resolve] then play them from the cache whether
+  // or not the phone still answers.
+
+  /// The most songs kept ahead at once, and the most bytes.
+  static const keepSongs = 40;
+  static const keepBytes = 3 << 30;
+
+  int _keepRun = 0;
+  List<String> _keepRefs = const [];
+  bool _keepConfirmed = false;
+  bool _keeping = false;
+
+  /// Cache keys kept for the page's queue: never trimmed while it holds
+  /// them.
+  final _keptKeys = <String>{};
+
+  /// The song a `file.range` call fetches for [keepAhead], by cache key:
+  /// its place among the songs being fetched, so the phone knows the
+  /// computer is copying (and can hold on while its screen is off).
+  final _keepInfo = <String, Map<String, Object?>>{};
+
+  /// What [keepAhead] does now, for the page and the phone: `{state:
+  /// idle|copying|ready|waiting|needs_confirm, songs, done, bytes, total,
+  /// title?, why?}`. `songs` counts those only another device holds.
+  Map<String, Object?> keepStatus = const {'state': 'idle'};
+
+  /// Fetches [refs] (the page's queue from the song playing on) whole when
+  /// only the phone holds them, in order, while it answers. The same list
+  /// again carries on; a new one replaces it. [confirmed]: the listener
+  /// agreed to stream over a costly link.
+  void keepAhead(
+    List<String> refs, {
+    Set<String> can = const {},
+    bool confirmed = false,
+  }) {
+    refs = refs.take(keepSongs).toList();
+    final same =
+        refs.length == _keepRefs.length &&
+        [
+          for (var i = 0; i < refs.length; i++) refs[i] == _keepRefs[i],
+        ].every((x) => x);
+    if (same &&
+        (_keeping || keepStatus['state'] == 'ready') &&
+        (!confirmed || _keepConfirmed)) {
+      return;
+    }
+    final run = ++_keepRun;
+    _keepRefs = refs;
+    _keepConfirmed = confirmed;
+    unawaited(_keepLoop(run, refs, can, confirmed));
+  }
+
+  /// Lets go of what [keepAhead] holds (the page stopped).
+  void keepNone() => keepAhead(const []);
+
+  void _keepSay(Map<String, Object?> s) {
+    keepStatus = s;
+    onStreamChange?.call();
+  }
+
+  Future<void> _keepLoop(
+    int run,
+    List<String> refs,
+    Set<String> can,
+    bool confirmed,
+  ) async {
+    _keeping = true;
+    try {
+      final need = <(SongCopy, List<SongCopy>, String)>[];
+      final keys = <String>{};
+      var total = 0;
+      for (final ref in refs) {
+        final sid = songOf(ref);
+        if (sid == null) continue;
+        final all = copiesOf(_cat, sid, here: _me);
+        if (all.any((c) => c.here && present(c))) continue;
+        final whole = _wholeHere(all);
+        if (whole != null) {
+          keys.add(streamKey(whole));
+          continue;
+        }
+        final phone = [
+          for (final c in all)
+            if (!c.here && c.locationKind == 'phone') c,
+        ];
+        if (phone.isEmpty) continue;
+        // The copy streaming would choose, else the phone's best.
+        SongCopy c = phone.first;
+        try {
+          final p = _plan(all, can, confirmed: confirmed);
+          if (p.copy != null && p.copy!.locationKind == 'phone') c = p.copy!;
+        } on StreamFailed {
+          // Not reachable now: still listed, so the status says so.
+        }
+        if (total + (c.size ?? 0) > keepBytes) break;
+        total += c.size ?? 0;
+        keys.add(streamKey(c));
+        final song = _cat.song(sid);
+        need.add((c, all, '${song?['title'] ?? c.path.split('/').last}'));
+      }
+      // What the queue holds stays; what it no longer holds may go.
+      if (run != _keepRun) return;
+      for (final k in _keptKeys.difference(keys)) {
+        if (!_streams.containsKey(k)) streamCache.busy.remove(k);
+      }
+      _keptKeys
+        ..clear()
+        ..addAll(keys);
+      streamCache.busy.addAll(keys);
+      _keepInfo.clear();
+      if (need.isEmpty) {
+        _keepSay({
+          'state': refs.isEmpty ? 'idle' : 'ready',
+          'songs': 0,
+          'done': 0,
+          'bytes': 0,
+          'total': 0,
+        });
+        return;
+      }
+      var done = 0, bytes = 0;
+      Map<String, Object?> status(String state, [String? title, String? why]) =>
+          {
+            'state': state,
+            'songs': need.length,
+            'done': done,
+            'bytes': bytes,
+            'total': total,
+            'title': ?title,
+            'why': ?why,
+          };
+      for (var i = 0; i < need.length; i++) {
+        if (run != _keepRun) return;
+        final (c, all, title) = need[i];
+        final key = streamKey(c);
+        if (!(phoneLive?.call() ?? false)) {
+          _keepSay(
+            status('waiting', title, '${c.deviceName} isn\'t reachable'),
+          );
+          return;
+        }
+        _keepSay(status('copying', title));
+        _keepInfo[key] = {'i': i, 'n': need.length};
+        Map<String, Object?>? question;
+        try {
+          final plan = _plan(
+            all,
+            can,
+            confirmed: confirmed,
+            asked: (q) => question = q,
+            pin: c,
+          );
+          final st = await (_opening[key] ??= _open(
+            key,
+            c,
+            plan.sources,
+            title: title,
+            artist: _cat.song(c.songId)?['artist'] as String?,
+          ));
+          streamCache.busy.add(key);
+          final before = st.fetched;
+          final whole = await st.fill(stop: () => run != _keepRun);
+          streamed += st.fetched - before;
+          if (run != _keepRun) return;
+          if (!whole) {
+            _keepSay(status('waiting', title, st.lastError));
+            return;
+          }
+          done++;
+          bytes += st.total;
+        } catch (e) {
+          if (run != _keepRun) return;
+          _keepSay(
+            question != null
+                ? status('needs_confirm', title, '${question!['message']}')
+                : status('waiting', title, '$e'),
+          );
+          return;
+        } finally {
+          _keepInfo.remove(key);
+        }
+      }
+      _keepSay(status('ready'));
+    } finally {
+      if (run == _keepRun) _keeping = false;
+    }
   }
 
   /// Moves song [uid]'s cached file into [dir] (the receive folder, its
@@ -634,8 +883,10 @@ class MacPlayback {
       _streams[key] = st;
       streamCache.busy.add(key);
       while (_streams.length > openStreams) {
-        streamCache.busy.remove(_streams.keys.first);
-        _streams.remove(_streams.keys.first)?.stopReadAhead();
+        final old = _streams.keys.first;
+        // A song the queue keeps ahead stays in the cache.
+        if (!_keptKeys.contains(old)) streamCache.busy.remove(old);
+        _streams.remove(old)?.stopReadAhead();
       }
       unawaited(streamCache.trim(streamLimit).catchError((_) => 0));
       return st;

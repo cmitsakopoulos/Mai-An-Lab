@@ -2392,6 +2392,9 @@ class CompanionServer {
           if (!await _requireAuth(req)) return;
           return await _json(req, {
             ...pagePlayer.toJson(),
+            // Songs only the phone holds, fetched whole for the page's
+            // queue: the phone holds on while they come.
+            'keep': playback.keepStatus,
             'role': role.name,
             'name': deviceName,
           });

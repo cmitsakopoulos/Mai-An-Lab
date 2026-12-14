@@ -33,7 +33,21 @@ export const MAC_OPS = new Set(['play', 'pause', 'toggle', 'next', 'previous', '
   'play_paths', 'queue_next', 'queue_last', 'play_at', 'remove', 'move', 'clear_upcoming']);
 
 export function onMacChange(fn) { onChange = fn; }
-const changed = () => { MP.rev++; onChange(); tell(); };
+const changed = () => { MP.rev++; onChange(); tell(); keepAhead(); };
+
+// ── Kept ahead: songs only the phone holds come whole while it answers ──
+// An iPhone stops answering soon after its screen locks; the queue from the
+// song playing on is fetched into this computer's cache first, so it plays
+// on without the phone (`/api/play/keep`).
+let keepSent = '';
+function keepAhead() {
+  if (onServer()) return;
+  const refs = MP.i < 0 ? [] : MP.q.slice(MP.i).filter(x => x.stream).map(x => x.ref);
+  const key = JSON.stringify([refs, MP.streamOk]);
+  if (key === keepSent) return;
+  keepSent = key;
+  post('/api/play/keep', {refs, can: canPlay(), confirmed: MP.streamOk}).catch(() => {});
+}
 
 // ── The phone's Plays on (5.0 D2.9) ──
 // The phone hands its queue here, or works the songs it handed over; the

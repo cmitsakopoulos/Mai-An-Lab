@@ -305,12 +305,95 @@ void main() {
     expect(await pb.streamUsage(), 700000);
     await server.close(force: true);
 
-    // Without the phone it says so.
+    // Whole here, it plays without the phone too (its screen locked).
     final away = phoneWith(data, asked: [], live: () => false);
+    final kept = away.resolve(['/sdcard/Isobel.m4a'], {'aac'}).single;
+    expect(kept['why'], isNull);
+    expect(kept['kept'], isTrue);
+    expect(
+      (await away.prepare('/sdcard/Isobel.m4a', can: {'aac'}))['url'],
+      y['url'],
+    );
+    // A song not here, without the phone, says so.
+    await away.clearStreams();
     expect(
       away.resolve(['/sdcard/Isobel.m4a'], {'aac'}).single['why'],
       contains('Pixel'),
     );
+  });
+
+  test('a handed-over queue is kept whole here and plays on once the phone '
+      'locks', () async {
+    final data = Uint8List.fromList(List.generate(1300000, (i) => i % 241));
+    final asked = <Map<String, Object?>>[];
+    var live = true;
+    final pb = phoneWith(data, asked: asked, live: () => live);
+    // Hyperballad is on this Mac too: nothing to keep for it.
+    await scanned();
+    pb.keepAhead(
+      ['/sdcard/Hyperballad.m4a', '/sdcard/Isobel.m4a'],
+      can: {'aac', 'flac'},
+      confirmed: true,
+    );
+    for (var i = 0; i < 200 && pb.keepStatus['state'] != 'ready'; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(pb.keepStatus['state'], 'ready');
+    expect(pb.keepStatus['songs'], 1);
+    expect(pb.keepStatus['done'], 1);
+    expect(pb.keepStatus['bytes'], data.length);
+    // Every part asked as a keep, so the phone holds on with its screen off.
+    expect(asked, isNotEmpty);
+    expect(asked.every((p) => (p['keep'] as Map?)?['n'] == 1), isTrue);
+    expect(
+      asked.map((p) => p['length'] as int).fold<int>(0, (a, b) => a + b),
+      greaterThanOrEqualTo(data.length),
+    );
+
+    // The phone locks: its link is gone. The song still resolves, opens
+    // and plays whole, from the cache.
+    live = false;
+    final n = asked.length;
+    final r = pb.resolve(['/sdcard/Isobel.m4a'], {'aac'}).single;
+    expect(r['why'], isNull);
+    expect(r['stream'], isTrue);
+    expect(r['kept'], isTrue);
+    final y = await pb.prepare('/sdcard/Isobel.m4a', can: {'aac'});
+    expect(y['url'], startsWith('/api/play/stream?k='));
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen(
+      (req) => pb.serveStream(req, req.uri.queryParameters['k'] ?? ''),
+    );
+    final (s0, _, all) = await fetch(
+      server,
+      Uri.parse(y['url']! as String).replace(path: '/').toString(),
+    );
+    expect(s0, 200);
+    expect(all, data);
+    expect(asked, hasLength(n), reason: 'nothing more asked of the phone');
+    await server.close(force: true);
+
+    // The same queue again: nothing fetched twice. An empty one lets go.
+    pb.keepAhead(
+      ['/sdcard/Hyperballad.m4a', '/sdcard/Isobel.m4a'],
+      can: {'aac', 'flac'},
+      confirmed: true,
+    );
+    expect(asked, hasLength(n));
+    pb.keepNone();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(pb.keepStatus['state'], 'idle');
+  });
+
+  test('keeping waits, and says so, while the phone is away', () async {
+    final data = Uint8List.fromList(List.generate(900000, (i) => i % 239));
+    final asked = <Map<String, Object?>>[];
+    final pb = phoneWith(data, asked: asked, live: () => false);
+    pb.keepAhead(['/sdcard/Isobel.m4a'], can: {'aac'});
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(pb.keepStatus['state'], 'waiting');
+    expect(pb.keepStatus['why'], contains('isn\'t reachable'));
+    expect(asked, isEmpty);
   });
 
   test('a copy on another computer streams; the phone carries on', () async {

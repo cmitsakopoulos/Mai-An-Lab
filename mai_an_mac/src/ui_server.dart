@@ -1692,6 +1692,27 @@ class UiServer {
             ),
           ),
         );
+      case '/api/play/keep':
+        // The page's queue from the song playing on: songs only the phone
+        // holds are fetched whole while it answers (MacPlayback.keepAhead).
+        final b = await _body(req);
+        server.playback.keepAhead(
+          [
+            for (final r in (b['refs'] as List?) ?? const [])
+              if (r is String && r.isNotEmpty) r,
+          ],
+          can: {
+            for (final c in (b['can'] as List?) ?? const [])
+              if (c is String) c,
+          },
+          confirmed: b['confirmed'] == true,
+        );
+        return _send(
+          req,
+          200,
+          'application/json',
+          jsonEncode(server.playback.keepStatus),
+        );
       case '/api/play/now':
         // What the page's player plays, for the phone (D2.9).
         final b = await _body(req);
