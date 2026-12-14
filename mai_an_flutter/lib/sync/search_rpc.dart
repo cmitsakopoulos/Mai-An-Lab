@@ -9,6 +9,7 @@ import '../search/landing_controller.dart';
 import '../search/local_search.dart';
 import '../search/new_releases.dart';
 import '../search/ranked_searches.dart';
+import '../search/search_messages.dart';
 import '../search/search_history.dart';
 import '../settings/config_controller.dart';
 import '../soulseek/soulseek_models.dart';
@@ -1276,6 +1277,8 @@ class RemoteSearchService {
     'status': j.status,
     'detail': j.detail,
     'isCompanionTransfer': j.transferId != null,
+    // The phone's words for it, so the page never writes its own (M4).
+    'say': jobMessage(j).toJson(),
   };
 
   static Map<String, Object?> _slskFileJson(SoulseekFile f) => {
@@ -1310,6 +1313,11 @@ class RemoteSearchService {
     'state': t.state.name,
     'queuePosition': t.queuePosition,
     'message': t.message,
+    'say': transferMessage(
+      t,
+      now: DateTime.now(),
+      lastBytesAt: t.lastBytesAt,
+    ).toJson(),
   };
 
   static Map<String, Object?> _slskUploadJson(SoulseekUpload u) => {

@@ -1,6 +1,7 @@
 // 5.2 M1: every transfer state, failure and engine end → one line, one
 // action.
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/downloads/download_queue.dart';
 import 'package:mai_an_lab/search/search_messages.dart';
 import 'package:mai_an_lab/soulseek/soulseek_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
@@ -263,4 +264,42 @@ void main() {
       'actionLabel': 'Try someone else',
     });
   });
+
+  test('Qobuz/Deezer jobs: the same words everywhere (M4)', () {
+    final queue = DownloadQueue(_Host())..holdWorker = true;
+    final j = queue.enqueue({
+      'source': 'qobuz',
+      'media_type': 'track',
+      'id': '1',
+      'ui_title': 'Blue',
+    }, qualityTier: 'cd');
+    expect(jobMessage(j).line, 'Waiting to start');
+    queue.set(
+      j,
+      state: JobState.downloading,
+      status: 'Downloading',
+      detail: '42%',
+    );
+    expect(jobMessage(j).line, 'Downloading · 42%');
+    expect(jobMessage(j).action, MessageAction.stop);
+    queue.set(
+      j,
+      state: JobState.failed,
+      status: 'Failed',
+      detail: 'Not streamable',
+    );
+    final failed = jobMessage(j);
+    expect(failed.line, "Couldn't download it: Not streamable");
+    expect(failed.loud, isTrue);
+    expect(failed.action, MessageAction.getAgain);
+    queue.set(j, state: JobState.done, detail: '');
+    expect(jobMessage(j).line, 'Saved · CD');
+    queue.set(j, state: JobState.cancelled);
+    expect(jobMessage(j).line, 'Stopped');
+  });
+}
+
+class _Host implements DownloadHost {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

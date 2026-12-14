@@ -419,6 +419,7 @@ listen_port = 50300
       final st = await callRpc('downloads.state');
       final jobs = (st['data']! as Map)['jobs']! as List;
       expect(jobs, hasLength(1));
+      expect(((jobs.single as Map)['say']! as Map)['line'], 'Waiting to start');
       final jobId = (jobs.first as Map)['id']! as String;
 
       final rem = await callRpc('downloads.action', {
@@ -485,6 +486,10 @@ listen_port = 50300
       expect(dl['ok'], isTrue);
       expect((dl['data']! as Map)['queued'], 1);
       expect(soulseek.transfers, hasLength(1));
+      // The phone's words for the row go with it (M4).
+      final st = await callRpc('soulseek.state');
+      final row = ((st['data']! as Map)['transfers']! as List).single as Map;
+      expect((row['say']! as Map)['line'], "In peer_alice's queue, position 2");
 
       // Disconnect
       final off = await callRpc('soulseek.disconnect');
@@ -557,18 +562,22 @@ listen_port = 50300
       expect(text['shown'], 0);
 
       // The next page joins the same search (5.2 P5).
-    final more = await callRpc('search.online', {
-      'query': 'Roygbiv',
-      'source': 'qobuz',
-      'mediaTypes': ['track'],
-      'offset': 100,
-      'record': false,
-      'appendTo': 'q-rows',
-    });
-    expect((more['data']! as Map)['searchId'], 'q-rows');
-    expect((more['data']! as Map)['added'], 0, reason: 'the same track again');
+      final more = await callRpc('search.online', {
+        'query': 'Roygbiv',
+        'source': 'qobuz',
+        'mediaTypes': ['track'],
+        'offset': 100,
+        'record': false,
+        'appendTo': 'q-rows',
+      });
+      expect((more['data']! as Map)['searchId'], 'q-rows');
+      expect(
+        (more['data']! as Map)['added'],
+        0,
+        reason: 'the same track again',
+      );
 
-    final gone = await callRpc('search.rows', {'searchId': 'nope'});
+      final gone = await callRpc('search.rows', {'searchId': 'nope'});
       expect(gone['ok'], isFalse);
       expect((gone['err']! as Map)['code'], RpcException.notFound);
     },

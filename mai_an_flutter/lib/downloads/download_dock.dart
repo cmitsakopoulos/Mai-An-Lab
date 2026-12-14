@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../search/search_messages.dart';
 import '../ui/tokens.dart';
 import 'download_queue.dart';
 import '../ui/frost.dart';
@@ -330,9 +331,8 @@ class _JobRow extends StatelessWidget {
         ),
       ),
     );
-    final statusLine = job.detail.isNotEmpty
-        ? '${job.status} · ${job.detail}'
-        : job.status;
+    // The same line as the notification and the Companion page (M4).
+    final statusLine = jobMessage(job).line;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       decoration: BoxDecoration(
