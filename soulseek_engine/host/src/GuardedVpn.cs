@@ -15,7 +15,7 @@ namespace MaiAn.SoulseekEngine;
 sealed class GuardedVpn : IHostVpn
 {
     public static readonly TimeSpan LeaseTimeout = TimeSpan.FromSeconds(15);
-    static readonly TimeSpan RecheckEvery = TimeSpan.FromSeconds(1);
+    static readonly TimeSpan RecheckEvery = TimeSpan.FromMilliseconds(250);
     const string LeaseExpired = "This computer's VPN check stopped answering, so the engine went offline.";
 
     readonly object _lock = new();
@@ -44,11 +44,14 @@ sealed class GuardedVpn : IHostVpn
         Revoke(LeaseExpired);
     }
 
-    public void Revoke(string why)
+    public void Revoke(string why) => Revoke(why, expected: null);
+
+    void Revoke(string why, Watcher? expected)
     {
         Watcher? watch;
         lock (_lock)
         {
+            if (expected != null && _watch != expected) return;
             _failed ??= why;
             why = _failed;
             watch = _watch;
@@ -199,7 +202,10 @@ sealed class GuardedVpn : IHostVpn
             lock (_lock)
             {
                 if (_stopped) return;
-                NetworkChange.NetworkAddressChanged += OnChanged;
+                // The Companion already watches Linux netlink route and
+                // address notifications. Poll independently here so loss of
+                // that subscription cannot stall the engine watchdog.
+                if (OperatingSystem.IsMacOS()) NetworkChange.NetworkAddressChanged += OnChanged;
                 _timer = new Timer(_ => Recheck(), null, RecheckEvery, RecheckEvery);
             }
         }
@@ -210,23 +216,24 @@ sealed class GuardedVpn : IHostVpn
 
         void Recheck()
         {
+            if (vpn.LeaseProblem() is string lease)
+            {
+                vpn.Revoke(lease, this);
+                return;
+            }
+            // Check this even while a previous full interface read is busy.
+            if ((OperatingSystem.IsLinux() && !File.Exists($"/sys/class/net/{link.InterfaceName}/ifindex")) ||
+                !SocketBinding.InterfaceMatches(link.InterfaceName, link.InterfaceIndex))
+            {
+                vpn.Revoke($"The VPN ({link.InterfaceName}) changed.", this);
+                return;
+            }
             if (Interlocked.Exchange(ref _checking, 1) != 0) return;
             try
             {
-                if (vpn.LeaseProblem() is string lease)
-                {
-                    vpn.Revoke(lease);
-                    return;
-                }
-                string? why = null;
-                var current = SocketBinding.InterfaceMatches(link.InterfaceName, link.InterfaceIndex)
-                    ? ReadLink(link.NetworkId, link.InterfaceName, link.Address, out why)
-                    : null;
+                var current = ReadLink(link.NetworkId, link.InterfaceName, link.Address, out var why);
                 if (current != link)
-                {
-                    lock (_lock) if (_stopped) return;
-                    vpn.Revoke(why ?? $"The VPN ({link.InterfaceName}) changed.");
-                }
+                    vpn.Revoke(why ?? $"The VPN ({link.InterfaceName}) changed.", this);
             }
             finally
             {
@@ -247,7 +254,7 @@ sealed class GuardedVpn : IHostVpn
             {
                 if (_stopped) return false;
                 _stopped = true;
-                NetworkChange.NetworkAddressChanged -= OnChanged;
+                if (OperatingSystem.IsMacOS()) NetworkChange.NetworkAddressChanged -= OnChanged;
                 _timer?.Dispose();
             }
             vpn.Ended(this);

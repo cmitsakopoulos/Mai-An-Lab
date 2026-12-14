@@ -96,6 +96,8 @@ await using (var e = await EngineProcess.Start(enginePath, work.FullName, "guard
     var renew = Renew(e);
     var api = await e.Call("apiVersion", new { });
     Check((string?)api["network"] == "guarded" && (int?)api["guardLeaseSeconds"] == 15, $"apiVersion: {api.ToJsonString()}");
+    var ipv6 = await e.Call("connect", Connect(serverAddress: "::1"));
+    Check(Err(ipv6)?.Contains("IPv4 address") == true, $"a native IPv6 endpoint is refused: {Err(ipv6)}");
 
     if (remote)
     {

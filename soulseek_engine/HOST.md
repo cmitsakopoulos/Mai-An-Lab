@@ -151,15 +151,16 @@ can never pass it.
    `onEnded` or control socket closure as a failed session.
 
 The engine checks the selected tunnel's interface identity and IPv4 address
-before login and while online. It observes address changes and rechecks the
-interface and lease every second. Linux recognizes WireGuard and TUN
+before login and rechecks the interface and lease while online. macOS also
+observes address changes. Linux recognizes WireGuard and TUN
 interfaces through iproute2. macOS recognizes `utun` interfaces. O3 checks the
 host's public routing and DNS, and the engine enforces the selected interface
 on its sockets with `SO_BINDTODEVICE` on Linux and `IP_BOUND_IF` or
 `IPV6_BOUND_IF` on macOS. Soulseek.NET uses dual-mode IPv6 sockets for its
-outgoing IPv4 connections. The engine reads the binding back before each
-connect and before listening, and checks the binding and local address on
-accept. Revocation ends the session and reports `onEnded` while the
+outgoing IPv4 connections. The engine binds those sockets to the VPN's IPv4
+address, which limits dual-mode sockets to IPv4-mapped traffic. It reads the
+interface binding back before each connect and before listening. It checks
+the binding and local address on accept. Revocation ends the session and reports `onEnded` while the
 controller is attached. A failure or expired lease requires a fresh process.
 Closing the controller socket also exits the process.
 

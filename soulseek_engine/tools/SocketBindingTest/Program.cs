@@ -105,5 +105,20 @@ foreach (var dual in new[] { false, true })
     finally { bad.Dispose(); }
 }
 
+using (var ipv6 = new TcpListener(IPAddress.IPv6Loopback, 0))
+{
+    ipv6.Start();
+    var port = ((IPEndPoint)ipv6.LocalEndpoint).Port;
+    var socket = Make(dual: true);
+    SocketBinding.Bind(socket, lo.Name, Index(lo));
+    Check(await Connect(socket, IPAddress.IPv6Loopback, port) == "connected",
+        $"dual-mode AF_INET6 on {lo.Name} reaches ::1");
+    socket = Make(dual: true);
+    SocketBinding.Bind(socket, lo.Name, Index(lo));
+    socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+    Check(await Connect(socket, IPAddress.IPv6Loopback, port) != "connected",
+        "the engine's IPv4-mapped source excludes native IPv6");
+}
+
 Console.WriteLine(failures == 0 ? "all passed" : $"{failures} FAILED");
 return failures;

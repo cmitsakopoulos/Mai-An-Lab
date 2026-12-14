@@ -173,6 +173,10 @@ sealed class HostGate : INetworkGate
         {
             // The host builds also call this from Listener, before Start().
             _vpn.Bind(socket, _link);
+            // Soulseek endpoints are IPv4. On dual-mode outgoing sockets
+            // this binds an IPv4-mapped source and excludes native IPv6.
+            // TcpListener binds its own IPv4 address and port in Start().
+            if (strict) socket.Bind(new IPEndPoint(_link.Address, 0));
             return;
         }
         var local = (socket.LocalEndPoint as IPEndPoint)?.Address;
