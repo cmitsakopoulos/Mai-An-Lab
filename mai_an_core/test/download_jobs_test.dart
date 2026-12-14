@@ -48,6 +48,23 @@ void main() {
     return dev;
   }
 
+  test('destination defaults and job-specific login handover survive sync', () {
+    final phone = device('a'), host = device('b');
+    final here = DownloadJobs(phone.cat), there = DownloadJobs(host.cat);
+    here.setDefault('soulseek', host.uid);
+    there.setDefault('qobuz', host.uid);
+    final request = enqueue(phone, host);
+    here.handover(request.uid, pause: true);
+    settle([phone, host], page: 1);
+    expect(there.defaults, {'soulseek': host.uid, 'qobuz': host.uid});
+    expect(there.pauseRequested(request), isTrue);
+    here.setDefault('soulseek', '');
+    here.handover(request.uid, pause: false);
+    pull(host, phone);
+    expect(there.pauseRequested(request), isFalse);
+    expect(there.defaults['soulseek'], '');
+  });
+
   test('addressing, stable submission and exact typed Soulseek files', () {
     final phone = device('a'), host = device('b'), relay = device('c');
     final job = enqueue(phone, host);

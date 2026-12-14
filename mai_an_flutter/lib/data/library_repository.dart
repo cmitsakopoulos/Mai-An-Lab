@@ -4,6 +4,8 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart' show SongCopy, SongLyrics;
 import 'package:sqlite3/sqlite3.dart';
+import 'package:mai_an_core/download_jobs.dart' as remote;
+import 'package:mai_an_core/search_result.dart' show SearchResult;
 
 import '../analysis/audio_features.dart' show AudioFeatures;
 import '../core/db_worker.dart';
@@ -505,6 +507,34 @@ class LibraryRepository {
     return _db.run(logReleaseSyncStartJob(triggerType: triggerType, now: now));
   }
 
+  Future<List<remote.DownloadJob>> addressedDownloads() =>
+      _db.run((db) => remote.DownloadJobs(catalogueOf(db)).list());
+
+  Future<Map<String, String>> downloadDefaults() =>
+      _db.run((db) => remote.DownloadJobs(catalogueOf(db)).defaults);
+
+  Future<void> setDownloadDefault(String source, String target) => _writeR(
+    (db) => remote.DownloadJobs(catalogueOf(db)).setDefault(source, target),
+  );
+
+  Future<void> requestHandover(String uid, {required bool pause}) => _writeR(
+    (db) => remote.DownloadJobs(catalogueOf(db)).handover(uid, pause: pause),
+  );
+
+  Future<bool> stopAddressed(String uid) =>
+      _writeR((db) => remote.DownloadJobs(catalogueOf(db)).requestCancel(uid));
+
+  Future<String> delegateDownload(
+    String target,
+    String source,
+    List<SearchResult> items,
+    String tier,
+  ) => _writeR(
+    (db) => remote.DownloadJobs(catalogueOf(db))
+        .enqueue(targetDevice: target, source: source, items: items, tier: tier)
+        .uid,
+  );
+
   Future<void> logReleaseSyncFinish(
     int logId, {
     int artistsChecked = 0,
@@ -524,16 +554,22 @@ class LibraryRepository {
       _db.run(latestReleaseSyncJob);
   Future<bool> shouldRunDailyReleaseSync({DateTime? now}) =>
       _db.run(shouldRunDailyReleaseSyncJob(now: now));
+
   /// One database pass per Soulseek search, regardless of how many peers
   /// share the same file. A title by a different artist is a different song.
-  Future<Set<(String, String)>> ownedSearchTracks() => _db.run((db) => {
-    for (final row in db.select(
-      'SELECT t.title, ar.name AS artist FROM tracks t '
-      'JOIN albums al ON t.album_id = al.id '
-      'JOIN artists ar ON al.artist_id = ar.id',
-    ))
-      ('${row['title']}'.trim().toLowerCase(), '${row['artist']}'.trim().toLowerCase()),
-  });
+  Future<Set<(String, String)>> ownedSearchTracks() => _db.run(
+    (db) => {
+      for (final row in db.select(
+        'SELECT t.title, ar.name AS artist FROM tracks t '
+        'JOIN albums al ON t.album_id = al.id '
+        'JOIN artists ar ON al.artist_id = ar.id',
+      ))
+        (
+          '${row['title']}'.trim().toLowerCase(),
+          '${row['artist']}'.trim().toLowerCase(),
+        ),
+    },
+  );
 
   Future<bool> hasTrackByMeta(String title, String artist) =>
       _db.run(hasTrackByMetaJob(title, artist));

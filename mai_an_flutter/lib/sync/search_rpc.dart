@@ -1,3 +1,4 @@
+import 'package:mai_an_core/formats.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -8,12 +9,14 @@ import 'package:mai_an_core/search_palette.dart';
 import '../data/library_repository.dart';
 import '../downloads/download_queue.dart';
 import '../downloads/quality_selector.dart' show normalizedDefaultTier;
+import '../downloads/download_destinations.dart';
 import '../search/landing_controller.dart';
 import '../search/local_search.dart';
 import '../search/new_releases.dart';
 import '../search/ranked_searches.dart';
 import '../search/search_messages.dart';
 import '../search/search_history.dart';
+import '../search/search_result_adapter.dart';
 import '../settings/config_controller.dart';
 import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_platform.dart';
@@ -101,6 +104,7 @@ class RemoteSearchService {
     required this.searcher,
     required this.downloads,
     required this.config,
+    this.destinations,
     this.soulseek,
     this.shares,
     this.history,
@@ -119,6 +123,7 @@ class RemoteSearchService {
   final StreamripSearcher searcher;
   final DownloadQueue downloads;
   final ConfigController config;
+  final DownloadDestinations? destinations;
   final SoulseekSession? soulseek;
 
   /// What Soulseek shares (rescanned from the Mac like Settings → Soulseek).
@@ -161,6 +166,7 @@ class RemoteSearchService {
     'search.image',
     'search.preview_audio',
     'downloads.state',
+    'downloads.targets',
     'downloads.enqueue',
     'downloads.action',
     'downloads.subscribe',
@@ -273,15 +279,18 @@ class RemoteSearchService {
         handler: (_, _) => downloadsState(),
       ),
       RpcMethod(
+        name: 'downloads.targets',
+        version: 1,
+        mutates: false,
+        handler: (_, _) => downloadTargets(),
+      ),
+      RpcMethod(
         name: 'downloads.enqueue',
         version: 1,
         mutates: true,
         summarize: (p) =>
             'items=${p['items'] is List ? (p['items']! as List).length : 0}',
-        handler: (p, _) async {
-          await requireVpn();
-          return enqueueDownloads(p);
-        },
+        handler: (p, _) => enqueueDownloads(p),
       ),
       RpcMethod(
         name: 'downloads.action',
@@ -847,7 +856,73 @@ class RemoteSearchService {
     };
   }
 
-  Map<String, Object?> enqueueDownloads(Map<String, Object?> params) {
+  Future<Map<String, Object?>> downloadTargets() {
+    final picker =
+        destinations ??
+        DownloadDestinations(
+          targets: () async => [
+            DownloadDestination(
+              uid: '',
+              name: 'This phone',
+              kind: 'phone',
+              reachable: true,
+              sources: {...kSupportedSources, if (soulseek != null) 'soulseek'},
+              vpn: (await _network()).isVpnUp,
+            ),
+          ],
+          defaults: () async => const {},
+          enqueue:
+              ({
+                required target,
+                required source,
+                required items,
+                required tier,
+              }) => throw const RpcException(
+                RpcException.unavailable,
+                'Download device unavailable.',
+              ),
+        );
+    return picker.describe(config.config.sources.defaultQuality);
+  }
+
+  String _downloadDestination(Map<String, Object?> params) {
+    final value = params['on'];
+    if (value != null && value is! String) {
+      throw const RpcException(
+        RpcException.badArgs,
+        'Invalid download device.',
+      );
+    }
+    return (value as String?)?.trim() ?? '';
+  }
+
+  Future<Map<String, Object?>> _addressDownload({
+    required String target,
+    required String source,
+    required String tier,
+    required List<SearchResult> items,
+  }) async {
+    final picker = destinations;
+    if (picker == null) {
+      throw const RpcException(
+        RpcException.unavailable,
+        'Download device unavailable.',
+      );
+    }
+    final id = await picker.submit(
+      uid: target,
+      source: source,
+      tier: tier,
+      items: items,
+    );
+    return {'jobId': id, 'queued': items.length, 'qualityTier': tier};
+  }
+
+  Future<Map<String, Object?>> enqueueDownloads(
+    Map<String, Object?> params,
+  ) async {
+    final target = _downloadDestination(params);
+    if (target.isEmpty) await requireVpn();
     final rawItems = params['items'];
     if (rawItems is! List || rawItems.isEmpty) {
       throw const RpcException(RpcException.badArgs, 'Missing items list');
@@ -864,6 +939,7 @@ class RemoteSearchService {
           : config.config.sources.defaultQuality,
     );
     final items = <Map<String, Object?>>[];
+    final addressed = <SearchResult>[];
     for (final raw in rawItems) {
       if (raw is! Map) {
         throw const RpcException(
@@ -880,6 +956,24 @@ class RemoteSearchService {
         );
       }
       items.add(m);
+      if (target.isNotEmpty) {
+        addressed.add(readResult({...m, 'source': source}));
+      }
+    }
+    if (target.isNotEmpty) {
+      final source = addressed.first.source;
+      if (addressed.any((item) => item.source != source)) {
+        throw const RpcException(
+          RpcException.badArgs,
+          'Choose one source for each delegated job.',
+        );
+      }
+      return _addressDownload(
+        target: target,
+        source: source,
+        tier: tier,
+        items: addressed,
+      );
     }
     final jobs = downloads.enqueueMany(items, qualityTier: tier);
     return {
@@ -1064,7 +1158,9 @@ class RemoteSearchService {
     // A page that asks for rows gets them ranked here, at most twice a
     // second; an older page still gets each raw answer.
     final answers = ranked.putSoulseek(ctx.id);
-    final ownershipReady = ownedTracks?.call().then(answers.markOwned)
+    final ownershipReady = ownedTracks
+        ?.call()
+        .then(answers.markOwned)
         .catchError((Object _) {});
     final wantRows = params['rows'] == true;
     final refine = refineFromWire(params['refine'], source: 'soulseek');
@@ -1144,7 +1240,8 @@ class RemoteSearchService {
   Future<Map<String, Object?>> soulseekDownload(
     Map<String, Object?> params,
   ) async {
-    final s = _requireSoulseek();
+    final target = _downloadDestination(params);
+    final s = target.isEmpty ? _requireSoulseek() : null;
     final username = '${params['username'] ?? ''}'.trim();
     if (username.isEmpty) {
       throw const RpcException(RpcException.badArgs, 'Missing username');
@@ -1153,8 +1250,15 @@ class RemoteSearchService {
     if (rawFiles is! List || rawFiles.isEmpty) {
       throw const RpcException(RpcException.badArgs, 'Missing files list');
     }
+    if (target.isNotEmpty && rawFiles.length > 100) {
+      throw const RpcException(
+        RpcException.badArgs,
+        'At most 100 files can be queued at once.',
+      );
+    }
     var queued = 0;
     var skipped = 0;
+    final addressed = <SearchResult>[];
     try {
       for (final raw in rawFiles.take(100)) {
         if (raw is! Map) continue;
@@ -1170,7 +1274,28 @@ class RemoteSearchService {
           lengthSeconds: (m['lengthSeconds'] as num?)?.toInt(),
           isVbr: m['isVbr'] == true,
         );
-        final added = await s.download(username, file);
+        if (target.isNotEmpty) {
+          addressed.add(
+            SearchResult(
+              source: 'soulseek',
+              kind: SearchKind.track,
+              id: '$username|$filename',
+              title: filename.split(RegExp(r'[/\\]')).last,
+              filename: filename,
+              peer: PeerOffer(username: username),
+              size: file.size,
+              quality: qualityOfFile(file),
+            ),
+          );
+          continue;
+        }
+        final added = await s!.download(
+          username,
+          file,
+          requestedTier: FormatProfile.tryParseTier(
+            params['qualityTier'] ?? config.config.sources.defaultQuality,
+          ),
+        );
         if (added) {
           queued++;
         } else {
@@ -1182,6 +1307,23 @@ class RemoteSearchService {
         RpcException.denied,
         e.message,
         details: {'block': e.block.name},
+      );
+    }
+    if (target.isNotEmpty) {
+      if (addressed.length != rawFiles.length ||
+          addressed.any((file) => file.size <= 0)) {
+        throw const RpcException(
+          RpcException.badArgs,
+          'The job needs the exact name and size of each file.',
+        );
+      }
+      return _addressDownload(
+        target: target,
+        source: 'soulseek',
+        items: addressed,
+        tier: _normalizeTier(
+          '${params['qualityTier'] ?? config.config.sources.defaultQuality}',
+        ),
       );
     }
     return {'queued': queued, 'skipped': skipped, 'soulseek': soulseekState()};

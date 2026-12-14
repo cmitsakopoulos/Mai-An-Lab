@@ -4,6 +4,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'catalogue.dart';
 import 'search_result.dart';
+import 'sync.dart' show SyncEngine;
 
 enum DownloadJobPhase {
   queued('queued'),
@@ -157,6 +158,65 @@ class DownloadJobs {
   final Catalogue _catalogue;
   Database get _db => _catalogue.db;
   String get _device => _catalogue.sync!.deviceUid;
+
+  static const _sources = {'qobuz', 'deezer', 'soulseek'};
+
+  // One independently synced cell per preference or handover. Storing
+  // these in the log lets older household members relay them as well.
+  void _setCell(String entity, String key, String value) {
+    _db.execute('SAVEPOINT download_cell');
+    try {
+      final clock = (_catalogue.sync! as SyncEngine).clock();
+      _db.execute("UPDATE sync_state SET v = v + 1 WHERE k = 'seq'");
+      _db.execute(
+        "DELETE FROM sync_log WHERE entity = ? AND key = ? AND field = ''",
+        [entity, key],
+      );
+      _db.execute(
+        'INSERT INTO sync_log (origin,seq,entity,key,field,value,clock) '
+        "SELECT ?,v,?,?,'',?,? FROM sync_state WHERE k = 'seq'",
+        [_device, entity, key, jsonEncode(value), clock],
+      );
+      _db.execute('RELEASE download_cell');
+    } catch (_) {
+      _db.execute('ROLLBACK TO download_cell');
+      _db.execute('RELEASE download_cell');
+      rethrow;
+    }
+  }
+
+  Map<String, String> get defaults => {
+    for (final row in _db.select(
+      "SELECT key,value FROM sync_log WHERE entity='download_default' AND field='' AND json_valid(value)",
+    ))
+      if (_sources.contains(row['key']) &&
+          jsonDecode(row['value'] as String) is String)
+        row['key'] as String: jsonDecode(row['value'] as String) as String,
+  };
+
+  void setDefault(String source, String target) {
+    if (!_sources.contains(source)) throw ArgumentError.value(source);
+    if ((defaults[source] ?? '') != target)
+      _setCell('download_default', source, target);
+  }
+
+  bool pauseRequested(DownloadJob job) => _db.select(
+    "SELECT 1 FROM sync_log WHERE entity='download_pause' AND key=? "
+    "AND origin=? AND field='' AND value=?",
+    [job.uid, job.requestedBy, jsonEncode('pause')],
+  ).isNotEmpty;
+
+  void handover(String uid, {required bool pause}) {
+    final job = get(uid);
+    if (job == null ||
+        job.source != 'soulseek' ||
+        job.requestedBy != _device ||
+        job.phase.terminal)
+      return;
+    if (pauseRequested(job) != pause) {
+      _setCell('download_pause', uid, pause ? 'pause' : 'resume');
+    }
+  }
 
   /// [uid] can be reserved with Catalogue.newUid and reused after an
   /// uncertain submission. Reusing it with different request data fails.
