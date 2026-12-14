@@ -30,6 +30,7 @@ private final class DownloadExecution {
   private var grace = UIBackgroundTaskIdentifier.invalid
   private var continued: BGTask?
   private var submitted = false
+  private(set) var granted = false
   private var ended = false
   private var timer: Timer?
   var onFinish: (() -> Void)?
@@ -74,6 +75,7 @@ private final class DownloadExecution {
             self.log.notice("Download task request denied: \(error.localizedDescription, privacy: .public)")
           }
           if self.ended && error == nil { scheduler.cancel(taskRequestWithIdentifier: self.identifier) }
+          self.granted = error == nil
           reply(error == nil)
         }
       }
@@ -207,8 +209,14 @@ final class DirectDownloads {
           reply(FlutterMethodNotImplemented)
           return
         }
+        let queue = args["queue"]?.boolValue ?? false
+        // One grant follows the whole album: a later confirmation joins it.
+        if queue, let running = self.jobs.values.first(where: { $0.queue && $0.handle == handle.int32Value }) {
+          reply(running.granted)
+          return
+        }
         let job = DownloadExecution(handle: handle.int32Value, job: id.int32Value, size: size.int64Value,
-          queue: args["queue"]?.boolValue ?? false)
+          queue: queue)
         let key = job.identifier
         self.jobs[key] = job
         job.onFinish = { [weak self] in self?.jobs.removeValue(forKey: key) }
