@@ -3925,7 +3925,7 @@ class CompanionServer {
   void removeTransfers(List<String> ids) {
     final gone = [
       for (final t in queue.items)
-        if (ids.contains('${t['id']}')) '${t['path']}',
+        if (ids.contains('${t['id']}')) ..._transferPaths(t),
     ];
     queue.ack(ids);
     _cleanOutbox(gone);
@@ -3933,10 +3933,15 @@ class CompanionServer {
   }
 
   void clearQueue() {
-    final gone = [for (final t in queue.items) '${t['path']}'];
+    final gone = [for (final t in queue.items) ..._transferPaths(t)];
     queue.clear();
     _cleanOutbox(gone);
     _changed();
+  }
+
+  Iterable<String> _transferPaths(Map<String, Object?> transfer) sync* {
+    yield '${transfer['path']}';
+    if (transfer['outbox_input'] case final String input) yield input;
   }
 
   List<Map<String, Object?>> _publishTransfers(
@@ -3970,7 +3975,11 @@ class CompanionServer {
     final box = home.outbox.path;
     for (final p in paths) {
       // Only our own copies: a file sent by path belongs to the user.
-      if (!isInside(box, p) || queue.hasPath(p)) continue;
+      if (!isInside(box, p) ||
+          queue.hasPath(p) ||
+          queue.items.any((t) => t['outbox_input'] == p)) {
+        continue;
+      }
       try {
         File(p).deleteSync();
         // A song asked for has a folder of its own in the outbox.
@@ -4128,6 +4137,7 @@ class CompanionServer {
       'artist': _nonEmpty(t['artist']) ?? tags['artist'] ?? 'Unknown',
       'album': _nonEmpty(t['album']) ?? tags['album'] ?? 'Unknown Album',
       'path': send,
+      if (isInside(home.outbox.path, path)) 'outbox_input': path,
       'quality': prepared.applied.wire,
       'requested_quality': q.wire,
       'prepared': true,
