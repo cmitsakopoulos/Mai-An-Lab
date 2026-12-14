@@ -9,16 +9,21 @@ Built on [Soulseek.NET](https://github.com/jpdillingham/Soulseek.NET), used unmo
 
 ## What's where
 
+Since plan 5.2 (O9) the engine has two halves. `src/Core` is the protocol half, shared with the host build for computers ([`HOST.md`](HOST.md)); `src/Android` is the Android half. `src/Core/Platform.cs` is the seam between them.
+
 | File | What it does |
 |---|---|
-| `src/EngineService.cs` | The bound service and the AIDL stub. It checks every caller's signature, and runs in the foreground only while a session is up. |
-| `src/Session.cs` | One session: login, search, downloads, draining. Ends on disconnect, VPN change, server kick, finished drain, or Mai-An dying. |
-| `src/VpnGate.cs` | The VPN lock. The default network must be the VPN Mai-An checked, and it must route all public IPv4 (`src/VpnRoutes.cs`). The process and every socket are bound to it, and the session ends the moment it changes, routes included. |
-| `src/MusicSink.cs` | Saves downloads to `Music/Soulseek/<folder>/<file>` through MediaStore. |
-| `src/CallbackProxy.cs` | One-way callbacks to Mai-An. .NET's generated proxy ignores `oneway`. |
-| `src/ServerConfig.cs` | The server, fixed at build time. An engine built without one can't connect anywhere. |
-| `src/SafePath.cs`, `src/Json.cs` | The peer filename rules and the contract's JSON. |
+| `src/Android/EngineService.cs` | The bound service and the AIDL stub. It checks every caller's signature, and runs in the foreground only while a session is up. |
+| `src/Android/AndroidPlatform.cs` | The Android side of the seam (foreground, VPN, MediaStore, storage permission) and Mai-An's death watch. |
+| `src/Core/Session.cs` | One session: login, search, downloads, draining. Ends on disconnect, VPN change, server kick, finished drain, or Mai-An dying. |
+| `src/Android/VpnGate.cs` | The VPN lock. The default network must be the VPN Mai-An checked, and it must route all public IPv4 (`src/Android/VpnRoutes.cs`). The process and every socket are bound to it, and the session ends the moment it changes, routes included. |
+| `src/Android/MusicSink.cs` | Saves downloads to `Music/Soulseek/<folder>/<file>` through MediaStore. |
+| `src/Android/CallbackProxy.cs` | One-way callbacks to Mai-An. .NET's generated proxy ignores `oneway`. |
+| `src/Core/ServerConfig.cs`, `src/Core/ServerConstant.targets` | The server, fixed at build time. An engine built without one can't connect anywhere. |
+| `src/Core/SafePath.cs`, `src/Core/Json.cs` | The peer filename rules and the contract's JSON. |
+| `host/` | The host build (linux-x64, linux-arm64, osx-arm64): local socket API, file sink, the O3 VPN seam. See [`HOST.md`](HOST.md). |
 | `tools/TestPeer/` | A Mac-side test peer: it shares a folder, or searches and downloads. |
+| `tools/FixtureServer/`, `tools/HostInteropTest/` | A loopback-only test server and the host build's interop test. |
 
 ## Build
 
@@ -66,5 +71,7 @@ Mai-An is a full client since milestone M4 (chat, rooms, search, downloads, uplo
 
    Check the route rules on the Mac with `dotnet run --project tools/RouteCoverageTest`.
    Check the call dispatch (API version 2) with `dotnet run --project tools/CallsTest`, the share index with `dotnet run --project tools/ShareIndexTest`, and the upload queue with `dotnet run --project tools/UploadSlotsTest`.
+
+   The tools target .NET 10; on a Mac with only a newer runtime, run them with `DOTNET_ROLL_FORWARD=Major`. The host build has its own tests: `dotnet run --project tools/HostSinkTest` and `tools/host-interop.sh` (HOST.md §6).
 
 Logs: `adb logcat -s SoulseekEngine`.
