@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Generates lib/core/nfc_table.dart: the data `unicodedata.normalize("NFC")`
-works from, for lib/core/nfc.dart (filepath_utils.normalize_nfc). Dart has
+"""Generates mai_an_core/lib/src/nfc_table.dart: the data that
+`unicodedata.normalize("NFC")` uses, for filepath_utils.normalize_nfc. Dart has
 no Unicode normaliser.
 
   * canonical combining classes (non-zero), as ranges of equal class;
@@ -15,7 +15,10 @@ import os
 import sys
 import unicodedata as u
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "core", "nfc_table.dart")
+OUT = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "..", "..", "mai_an_core", "lib", "src", "nfc_table.dart",
+)
 
 ccc_ranges = []  # (lo, hi, ccc)
 decomp = {}      # code point -> tuple of code points (one level)

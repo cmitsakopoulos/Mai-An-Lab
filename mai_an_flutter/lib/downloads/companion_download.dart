@@ -2,15 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:mai_an_core/download_workflow.dart';
+
 import '../sync/link_protocol.dart';
 import 'file_names.dart';
 
+export 'package:mai_an_core/download_workflow.dart'
+    show DownloadProgress, JobCancelled, isCompanionUrl;
+
 /// streamrip_api.py `download`, the `companion` branch: one track the Mac
 /// queued for this phone, streamed into the download folder.
-
-/// One progress report: `{"status", "percent", "message"}` in Python.
-typedef DownloadProgress =
-    void Function(String status, int? percent, String message);
 
 /// An error the download dock shows as `str(exc)`; [pyType] is the Python
 /// exception class Flet raises for the same case.
@@ -21,17 +22,6 @@ class DownloadError implements Exception {
   @override
   String toString() => message;
 }
-
-/// `JobCancelledException`: the user cancelled.
-class JobCancelled implements Exception {
-  const JobCancelled();
-  @override
-  String toString() => 'Job cancelled';
-}
-
-/// `_detect_type_and_id`'s companion rule.
-bool isCompanionUrl(String url) =>
-    url.contains('/api/v1/tracks/stream') || url.startsWith('companion://');
 
 const _connectTimeout = Duration(seconds: 10);
 

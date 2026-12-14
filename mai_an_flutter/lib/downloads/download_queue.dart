@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/download_workflow.dart';
 
 import '../core/progress_notify.dart';
 import '../soulseek/soulseek_session.dart';
 import '../sync/sync_manager.dart' show TransferQueue;
-import 'companion_download.dart';
 import 'file_names.dart';
 
 /// queue_controller.py: the download queue (despite the Flet name, not the
@@ -115,7 +115,7 @@ class DownloadQueue implements Listenable, TransferQueue {
     this.host, {
     NotificationBridge? bridge,
     Stopwatch? clock,
-    this.retryDelay = _defaultRetryDelay,
+    this.retryDelay = defaultDownloadRetryDelay,
   }) : _bridge = bridge,
        _clock = clock ?? (Stopwatch()..start());
 
@@ -125,8 +125,6 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   /// `5 * 2 ** attempt` seconds before retry [attempt] + 1.
   final Duration Function(int attempt) retryDelay;
-  static Duration _defaultRetryDelay(int attempt) =>
-      Duration(seconds: 5 * (1 << attempt));
 
   final _pending = <DownloadJob>[];
   final _history = <DownloadJob>[];
@@ -524,48 +522,25 @@ class DownloadQueue implements Listenable, TransferQueue {
     return '${parts.join(' · ')}.';
   }
 
-  Future<void> _sleep(Duration d) => Future<void>.delayed(d);
-
   Future<void> _workflow(DownloadJob job) async {
-    var lastUpdate = const Duration(days: -1);
-    void progressHook(String status, int? pct, String message) {
-      final now = _clock.elapsed;
-      if (pct == null ||
-          pct >= 100 ||
-          now - lastUpdate > const Duration(milliseconds: 250)) {
-        lastUpdate = now;
-        final s = status.isEmpty
-            ? ''
-            : status[0].toUpperCase() + status.substring(1).toLowerCase();
-        set(
-          job,
-          status: s.isEmpty ? 'Downloading' : s,
-          percent: pct?.toDouble(),
-          detail: message,
-        );
-      }
-    }
-
     try {
-      // Falls back to the library folder, then the public Music folder,
-      // when the download folder can't be written; never to app storage.
-      final target = await host.downloadDir();
-      for (var attempt = 0; attempt < 3; attempt++) {
-        try {
-          if (_cancel) throw const JobCancelled();
-          set(
-            job,
-            status: 'Initializing…',
-            percent: 5,
-            detail: attempt == 0
-                ? 'Contacting API…'
-                : 'Contacting API… (attempt ${attempt + 1} of 3)',
-          );
+      await runDownloadWorkflow(
+        downloadDir: host.downloadDir,
+        progress: (status, percent, detail) => set(
+          job,
+          status: status,
+          percent: percent?.toDouble(),
+          detail: detail,
+        ),
+        isCancelled: () => _cancel,
+        retryDelay: retryDelay,
+        clock: _clock,
+        download: (target, {required progress, required isCancelled}) async {
           final paths = await host.download(
             job,
             target,
-            progress: progressHook,
-            isCancelled: () => _cancel,
+            progress: progress,
+            isCancelled: isCancelled,
           );
           final dsp = job.metadata['dsp_features'];
           final persist = host.persistFeatures;
@@ -582,28 +557,9 @@ class DownloadQueue implements Listenable, TransferQueue {
               debugPrint('Failed to persist pre-computed DSP features: $e');
             }
           }
-          break;
-        } on JobCancelled {
-          rethrow;
-        } catch (e) {
-          if (attempt < 2) {
-            final wait = retryDelay(attempt);
-            set(
-              job,
-              status: 'Retrying',
-              percent: 0,
-              detail: '$e. Retrying in ${wait.inSeconds}s…',
-            );
-            final halves = wait.inMilliseconds ~/ 500;
-            for (var i = 0; i < halves; i++) {
-              if (_cancel) throw const JobCancelled();
-              await _sleep(const Duration(milliseconds: 500));
-            }
-          } else {
-            throw _Failed('Failed after 3 attempts: $e');
-          }
-        }
-      }
+          return paths;
+        },
+      );
       set(
         job,
         state: JobState.done,
@@ -647,11 +603,4 @@ class DownloadQueue implements Listenable, TransferQueue {
       debugPrint('companion transfer report failed: $e');
     }
   }
-}
-
-class _Failed implements Exception {
-  const _Failed(this.message);
-  final String message;
-  @override
-  String toString() => message;
 }

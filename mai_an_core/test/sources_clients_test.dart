@@ -5,17 +5,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter_test/flutter_test.dart';
-import 'package:mai_an_lab/sources/deezer_client.dart';
-import 'package:mai_an_lab/sources/deezer_crypto.dart';
-import 'package:mai_an_lab/sources/downloadable.dart';
-import 'package:mai_an_lab/sources/metadata_objects.dart';
-import 'package:mai_an_lab/sources/qobuz_client.dart';
-import 'package:mai_an_lab/sources/source_client.dart';
-import 'package:mai_an_lab/sources/source_config.dart';
-import 'package:mai_an_lab/sources/source_exceptions.dart';
-import 'package:mai_an_lab/sources/streamrip_api.dart';
-import 'package:mai_an_lab/sources/streamrip_search.dart';
+import 'package:mai_an_core/sources.dart';
+import 'package:mai_an_core/sources/deezer_crypto.dart';
+import 'package:test/test.dart';
 
 class _RecordedRequest {
   _RecordedRequest(this.method, this.uri, this.headers, this.body);
@@ -628,6 +620,49 @@ void main() {
   });
 
   group('StreamripSearcher & downloadFromSource', () {
+    test(
+      'a second search page keeps provider offsets and mapped rows',
+      () async {
+        const config = SourceConfig(
+          downloads: DownloadsClientConfig(requestsPerMinute: 0),
+        );
+        final offsets = <int>[];
+        final http = _FakeHttpClient((req) async {
+          final offset = int.parse(req.uri.queryParameters['offset']!);
+          offsets.add(offset);
+          return _jsonResp({
+            'tracks': {
+              'total': 2,
+              'limit': 1,
+              'offset': offset,
+              'items': [
+                {'id': offset + 1, 'title': 'Song ${offset + 1}'},
+              ],
+            },
+          });
+        });
+        final searcher = StreamripSearcher(
+          readConfig: () async => config,
+          clientFactory: (source, config) =>
+              buildSourceClient(source, config, http: http),
+        );
+        addTearDown(searcher.closeAll);
+        for (var offset = 0; offset < 2; offset++) {
+          final result = await searcher.search(
+            'Song',
+            mediaTypes: ['track'],
+            limit: 1,
+            offset: offset,
+          );
+          expect(result.error, isNull);
+          expect(result.items.single['id'], '${offset + 1}');
+          expect(result.items.single['ui_title'], 'Song ${offset + 1}');
+          expect(result.items.single['source'], 'qobuz');
+        }
+        expect(offsets, [0, 1]);
+      },
+    );
+
     test('caches clients and resets when credentials change', () async {
       var cfg = const SourceConfig(
         qobuz: QobuzConfig(emailOrUserid: 'u1', passwordOrToken: 't1'),
@@ -695,89 +730,177 @@ void main() {
       await searcher.closeAll();
     });
 
-    test(
-      'downloadFromSource downloads, passes normalized TrackMetadata to tagWriter, and NFC-normalizes filename',
-      () async {
-        final audioBytes = List<int>.filled(1024, 0x42);
-        final coverBytes = [0xFF, 0xD8, 0xFF, 0xE0];
-        TrackMetadata? taggedMeta;
-        String? taggedCoverPath;
+    for (final typed in [false, true]) {
+      test(
+        typed
+            ? 'typed download hands audio and metadata to completion and returns the published path'
+            : 'URL download calls the tag writer and NFC-normalizes the filename',
+        () async {
+          final audioBytes = List<int>.filled(1024, 0x42);
+          final coverBytes = [0xFF, 0xD8, 0xFF, 0xE0];
+          TrackMetadata? taggedMeta;
+          String? taggedCoverPath;
 
-        final http = _FakeHttpClient((req) async {
-          if (req.uri.path.endsWith('/track/get')) {
-            return _jsonResp({
-              'id': 19512574,
-              'title': 'Cafe\u0301: Night?', // NFD + illegal chars
-              'performer': {'name': 'Artist'},
-              'track_number': 3,
-              'media_number': 1,
-              'isrc': 'ISRC123',
-              'album': {
-                'id': 'alb1',
-                'title': 'Album',
-                'artist': {'name': 'Artist'},
-                'release_date': '2024-02-01',
-                'tracks_count': 10,
-                'media_count': 1,
-                'image': {'large': 'https://img.qobuz.com/cover.jpg'},
-              },
-            });
-          }
-          if (req.uri.path.endsWith('/track/getFileUrl')) {
-            return _jsonResp({
-              'url': 'https://cdn.qobuz.com/19512574.flac',
-              'mime_type': 'audio/flac',
-            });
-          }
-          if (req.uri.toString() == 'https://cdn.qobuz.com/19512574.flac') {
-            if (req.method == 'HEAD') {
+          final http = _FakeHttpClient((req) async {
+            if (req.uri.path.endsWith('/track/get')) {
+              return _jsonResp({
+                'id': 19512574,
+                'title': 'Cafe\u0301: Night?', // NFD + illegal chars
+                'performer': {'name': 'Artist'},
+                'track_number': 3,
+                'media_number': 1,
+                'isrc': 'ISRC123',
+                'album': {
+                  'id': 'alb1',
+                  'title': 'Album',
+                  'artist': {'name': 'Artist'},
+                  'release_date': '2024-02-01',
+                  'tracks_count': 10,
+                  'media_count': 1,
+                  'image': {'large': 'https://img.qobuz.com/cover.jpg'},
+                },
+              });
+            }
+            if (req.uri.path.endsWith('/track/getFileUrl')) {
+              return _jsonResp({
+                'url': 'https://cdn.qobuz.com/19512574.flac',
+                'mime_type': 'audio/flac',
+              });
+            }
+            if (req.uri.toString() == 'https://cdn.qobuz.com/19512574.flac') {
+              if (req.method == 'HEAD') {
+                return SourceHttpResponse(
+                  statusCode: 200,
+                  headers: {'content-length': '${audioBytes.length}'},
+                  bodyBytes: const [],
+                );
+              }
               return SourceHttpResponse(
                 statusCode: 200,
                 headers: {'content-length': '${audioBytes.length}'},
-                bodyBytes: const [],
+                bodyBytes: audioBytes,
               );
             }
-            return SourceHttpResponse(
-              statusCode: 200,
-              headers: {'content-length': '${audioBytes.length}'},
-              bodyBytes: audioBytes,
-            );
-          }
-          if (req.uri.toString() == 'https://img.qobuz.com/cover.jpg') {
-            return SourceHttpResponse(
-              statusCode: 200,
-              headers: const {'content-type': 'image/jpeg'},
-              bodyBytes: coverBytes,
-            );
-          }
-          return _jsonResp({}, status: 404);
-        });
+            if (req.uri.toString() == 'https://img.qobuz.com/cover.jpg') {
+              return SourceHttpResponse(
+                statusCode: 200,
+                headers: const {'content-type': 'image/jpeg'},
+                bodyBytes: coverBytes,
+              );
+            }
+            return _jsonResp({}, status: 404);
+          });
 
-        final saved = await downloadFromSource(
-          url: 'https://www.qobuz.com/track/19512574',
-          downloadDir: tempDir.path,
-          config: const SourceConfig(
-            downloads: DownloadsClientConfig(requestsPerMinute: 0),
-          ),
-          clientFactory: (_, cfg) => QobuzClient(cfg, http: http),
-          tempDir: tempDir,
-          tagWriter: (path, meta, coverPath) async {
+          Future<void> observe(
+            String path,
+            TrackMetadata meta,
+            String? coverPath,
+          ) async {
+            expect(path, endsWith('03. Caf\u00e9 Night.flac'));
             taggedMeta = meta;
             taggedCoverPath = coverPath;
             expect(coverPath, isNotNull);
             expect(File(coverPath!).readAsBytesSync(), coverBytes);
-          },
-        );
+          }
 
-        expect(saved.length, 1);
-        // NFC composed 'é', ':' and '?' stripped by cleanFilename
-        expect(saved.first, endsWith('03. Caf\u00e9 Night.flac'));
-        expect(File(saved.first).readAsBytesSync(), audioBytes);
-        expect(taggedMeta?.title, 'Cafe\u0301: Night?');
-        expect(taggedMeta?.album.year, '2024');
-        expect(taggedMeta?.isrc, 'ISRC123');
-        // Temp cover cleaned up after tagWriter completes
-        expect(File(taggedCoverPath!).existsSync(), isFalse);
+          final publishedPath = '${tempDir.path}/Published.flac';
+          final saved = await downloadFromSource(
+            url: typed ? null : 'https://www.qobuz.com/track/19512574',
+            item: typed
+                ? const ParsedSourceUrl(
+                    source: 'qobuz',
+                    mediaType: 'track',
+                    id: '19512574',
+                  )
+                : null,
+            downloadDir: tempDir.path,
+            config: const SourceConfig(
+              downloads: DownloadsClientConfig(requestsPerMinute: 0),
+            ),
+            clientFactory: (_, cfg) => QobuzClient(cfg, http: http),
+            tempDir: tempDir,
+            tagWriter: typed ? null : observe,
+            completeTrack: typed
+                ? (path, meta, coverPath) async {
+                    await observe(path, meta, coverPath);
+                    return (await File(path).rename(publishedPath)).path;
+                  }
+                : null,
+          );
+
+          expect(saved.length, 1);
+          // NFC composed 'é', ':' and '?' stripped by cleanFilename
+          expect(
+            saved.first,
+            typed ? publishedPath : endsWith('03. Caf\u00e9 Night.flac'),
+          );
+          expect(File(saved.first).readAsBytesSync(), audioBytes);
+          expect(taggedMeta?.title, 'Cafe\u0301: Night?');
+          expect(taggedMeta?.album.year, '2024');
+          expect(taggedMeta?.isrc, 'ISRC123');
+          // Temp cover cleaned up after tagWriter completes
+          expect(File(taggedCoverPath!).existsSync(), isFalse);
+          expect(http.closed, isTrue);
+        },
+      );
+    }
+
+    test(
+      'cancelling a provider stream discards its partial download',
+      () async {
+        final http = _FakeHttpClient(
+          (req) async {
+            if (req.uri.path.endsWith('/track/get')) {
+              return _jsonResp({'id': 42, 'title': 'Fixture'});
+            }
+            if (req.uri.path.endsWith('/track/getFileUrl')) {
+              return _jsonResp({
+                'url': 'https://cdn.qobuz.com/fixture.flac',
+                'mime_type': 'audio/flac',
+              });
+            }
+            expect(req.method, 'HEAD');
+            return const SourceHttpResponse(
+              statusCode: 200,
+              headers: {'content-length': '4'},
+              bodyBytes: [],
+            );
+          },
+          (_) async => SourceStreamResponse(
+            statusCode: 200,
+            headers: const {'content-length': '4'},
+            stream: Stream.fromIterable([
+              [1, 2],
+              [3, 4],
+            ]),
+          ),
+        );
+        var cancelled = false;
+        await expectLater(
+          downloadFromSource(
+            item: const ParsedSourceUrl(
+              source: 'qobuz',
+              mediaType: 'track',
+              id: '42',
+            ),
+            downloadDir: tempDir.path,
+            config: const SourceConfig(
+              downloads: DownloadsClientConfig(requestsPerMinute: 0),
+            ),
+            clientFactory: (source, config) =>
+                buildSourceClient(source, config, http: http),
+            isCancelled: () => cancelled,
+            progressCallback: (stage, percent, _) {
+              if (stage == 'Downloading' && percent == 50) cancelled = true;
+            },
+            completeTrack: (_, _, _) async =>
+                throw StateError('completed after Stop'),
+          ),
+          throwsA(isA<JobCancelled>()),
+        );
+        expect(cancelled, isTrue);
+        expect(http.closed, isTrue);
+        expect(tempDir.listSync(), isEmpty);
       },
     );
   });
