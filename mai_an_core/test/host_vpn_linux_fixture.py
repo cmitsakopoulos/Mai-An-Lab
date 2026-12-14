@@ -2,7 +2,9 @@
 
 DART ENTRY can be dartvm plus a compiled kernel snapshot, or dart plus the
 Dart fixture source. The VM needs iproute2, Python 3, a writable TUN device,
-and mount/unshare capability. Neither namespace has an external interface.
+and mount/unshare capability. Use --release-bin /path/to/compiled/fixture to
+run a staged job with ordinary user privileges and no usable system Python.
+Neither namespace has an external interface.
 """
 import ctypes
 import fcntl
@@ -50,7 +52,14 @@ def serve(control):
                 if query[12:] != b"\x08download\x07invalid\0\0\x01\0\x01":
                     raise ValueError("Unexpected DNS question")
                 control.sendall(b"D")
-                if control.recv(1) != b"R":
+                instruction = control.recv(1)
+                if instruction == b"C":
+                    conn.settimeout(3)
+                    if stream.read(1):
+                        raise RuntimeError("Expected DNS socket closure")
+                    control.sendall(b"E")
+                    continue
+                if instruction != b"R":
                     raise RuntimeError("DNS binding inspection failed")
                 reply = query[:2] + struct.pack("!5H", 0x8180, 1, 1, 0, 0) + query[12:]
                 reply += struct.pack("!HHHIH4s", 0xc00c, 1, 1, 30, 4, socket.inet_aton("10.42.0.2"))
@@ -118,10 +127,16 @@ def main():
         raise RuntimeError("Start this fixture with unshare -mn in a disposable VM")
     run("mount", "--make-rprivate", "/")
     with tempfile.NamedTemporaryFile() as resolvers:
+        os.fchmod(resolvers.fileno(), 0o644)  # Match a system resolv.conf.
         resolvers.write(b"nameserver 10.42.0.2\n")
         resolvers.flush()
         run("mount", "--bind", resolvers.name, "/etc/resolv.conf")
         dart = sys.argv[1:]
+        if dart[0] == "--release-bin":
+            # Only the outside fixture requires Python. The guarded AOT runner
+            # and its native helper execute as nobody inside this mount namespace.
+            run("mount", "--bind", "/dev/null", os.path.realpath(sys.executable))
+            dart = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", dart[1]]
         run(*dart, "No active IPv4 VPN")
         left, right = socket.socketpair()
         child = os.fork()
@@ -157,6 +172,19 @@ def main():
             run("ip", "route", "add", "10.42.0.2/32", "dev", "outside0")
             run(*dart, "DNS server 10.42.0.2 is outside")
             run("ip", "route", "del", "10.42.0.2/32")
+            print("Changing DNS during a pending lookup", flush=True)
+            with subprocess.Popen([*dart, "resolve-drop"]) as lookup:
+                if left.recv(1) != b"D":
+                    raise RuntimeError("Expected a pending DNS lookup")
+                inspect_binding(lookup.pid, 53)
+                resolvers.seek(0)
+                resolvers.truncate()
+                resolvers.write(b"nameserver 192.168.23.2\n")
+                resolvers.flush()
+                left.sendall(b"C")
+                if left.recv(1) != b"E" or lookup.wait(timeout=5) != 0:
+                    raise RuntimeError("DNS peer did not observe revocation")
+
             for change in ("dns", "link"):
                 print(f"Testing {change} change", flush=True)
                 resolvers.seek(0)

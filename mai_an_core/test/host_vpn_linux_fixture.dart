@@ -11,6 +11,19 @@ Future<void> main(List<String> args) async {
     print(
       'VPN ok=${verdict.ok} interface=${verdict.interfaceName} reason=${verdict.reason}',
     );
+    if (args.single == 'resolve-drop') {
+      if (!verdict.ok) throw StateError(verdict.reason);
+      final lost = guard.verdicts.firstWhere((v) => !v.ok);
+      final failed = guard
+          .resolveIPv4('download.invalid')
+          .then((_) => false, onError: (Object _) => true);
+      await lost.timeout(const Duration(seconds: 5));
+      if (!await failed.timeout(const Duration(seconds: 2))) {
+        throw StateError('Revoked lookup returned an address.');
+      }
+      print('Pending VPN DNS lookup interrupted');
+      return;
+    }
     if (args.single != 'full') {
       if (verdict.ok || !verdict.reason.contains(args.single)) {
         throw StateError('Unexpected refusal for ${args.single}.');
