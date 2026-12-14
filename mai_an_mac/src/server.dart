@@ -1,6 +1,8 @@
 import 'package:mai_an_core/link_journal.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:mai_an_core/provider_credentials.dart';
 import 'package:mai_an_core/download_jobs.dart';
+import 'package:mai_an_core/formats.dart' show effectiveDownloadFormat;
 import 'package:mai_an_core/catalogue.dart'
     show
         DeviceRole,
@@ -45,6 +47,7 @@ import 'beacon.dart';
 import 'covers.dart';
 import 'features.dart';
 import 'ffmpeg.dart';
+import 'copy_format.dart';
 import 'addressed_download_runner.dart';
 import 'provider_download_runner.dart';
 import 'host_engine_package.dart';
@@ -704,8 +707,30 @@ class CompanionServer {
     ),
     // 5.0 D2.8: a song streamed here already is kept from the cache.
     cached: playback.cachedSong,
-    fromCache: (uid, dir) => playback.keepCached(uid, dir, locations.placeOf),
+    fromCache: (uid, dir) => playback.keepCached(
+      uid,
+      dir,
+      locations.placeOf,
+      format: layout.format,
+      ffmpeg: ffmpeg,
+      onNote: _copyNote,
+    ),
+    format: () => layout.format,
+    encoder: ffmpeg,
+    onNote: _copyNote,
   );
+
+  void _copyNote(String message) {
+    _note(message);
+    post(
+      Notice(
+        'Library copy',
+        message,
+        kind: NoticeKind.problem,
+        route: '#library',
+      ),
+    );
+  }
 
   /// Where a song fetched from another computer lands: the receive folder,
   /// in its artist's and album's folders, as a song from the phone does.
@@ -1756,7 +1781,11 @@ class CompanionServer {
     if (path == null) {
       return _json(req, {'error': 'No file of that song here'}, 404);
     }
-    final f = File(path);
+    final target =
+        FormatProfile.tryParse(req.uri.queryParameters['format']) ??
+        FormatProfile.original;
+    final prepared = await _sendFormat(path, target, phone: false);
+    final f = File(prepared.path);
     final int size;
     try {
       size = f.lengthSync();
@@ -1765,13 +1794,19 @@ class CompanionServer {
     }
     final r = req.response
       ..statusCode = 200
-      ..headers.contentType = _audioType(path)
+      ..headers.contentType = _audioType(f.path)
       ..headers.contentLength = size
-      ..headers.set('x-file-name', Uri.encodeComponent(_baseName(path)));
+      ..headers.set('x-file-name', Uri.encodeComponent(_copyName(path, f.path)))
+      ..headers.set('x-copy-format', prepared.applied.wire);
+    if (prepared.note case final note?) {
+      r.headers.set('x-copy-note', Uri.encodeComponent(note));
+    }
     final sha = best!.sha;
     // The hash is of the file as the last scan saw it: only said when the
     // size still agrees (the fetching side checks the bytes all the same).
-    if (sha != null && best.size == size) {
+    if (prepared.applied == FormatProfile.original &&
+        sha != null &&
+        best.size == size) {
       r.headers.set('x-sha256', sha);
     }
     try {
@@ -2985,9 +3020,23 @@ class CompanionServer {
     if (!File(path).existsSync()) {
       return _json(req, {'error': 'Audio file not found'}, 404);
     }
-    final q = Quality.parse(req.uri.queryParameters['quality']);
+    final wire = req.uri.queryParameters['quality'];
+    final queued = queue.items
+        .where(
+          (t) => t['path'] == path && (wire == null || t['quality'] == wire),
+        )
+        .firstOrNull;
+    final q = Quality.parse(wire);
+    if (queued == null &&
+        queue.items.any((t) => t['path'] == path && t['prepared'] == true)) {
+      return _json(req, {
+        'error': 'That format is not queued for this track',
+      }, 404);
+    }
     var send = path;
-    if (q != Quality.original && ffmpeg != null) {
+    if (queued?['prepared'] != true &&
+        q != Quality.original &&
+        ffmpeg != null) {
       try {
         send = await awake(() => _transcode(path, q));
       } catch (e) {
@@ -2996,7 +3045,7 @@ class CompanionServer {
     }
     final f = File(send);
     final total = f.lengthSync();
-    final id = transferId(path, req.uri.queryParameters['quality'] ?? '');
+    final id = queued?['id'] as String? ?? transferId(path, wire ?? '');
     final prog = streaming[id] = {
       'sent': 0,
       'total': total,
@@ -3012,6 +3061,7 @@ class CompanionServer {
         type: _audioType(send),
         etag: fileTag(f),
         headers: {
+          'x-file-name': Uri.encodeComponent(_baseName(send)),
           'content-disposition':
               "attachment; filename*=UTF-8''${_rfc5987(_baseName(send))}",
         },
@@ -3094,6 +3144,22 @@ class CompanionServer {
   Future<String> _transcode(String path, Quality q) =>
       ffmpeg!.transcode(path, q, home.cache, pathDigest(path));
 
+  Future<PreparedCopy> _sendFormat(
+    String path,
+    FormatProfile format, {
+    bool phone = true,
+  }) => prepareCopy(
+    source: path,
+    target: format,
+    ffmpeg: ffmpeg,
+    receiverIsPhone: phone,
+    encode: (target) =>
+        awake(() => _transcode(path, Quality.fromProfile(target))),
+  );
+
+  String _copyName(String original, String output) =>
+      '${_stemOf(_baseName(original))}${_extOf(output)}';
+
   Future<void> _bundleUpload(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
     // Older phone builds put provider secrets directly in config.toml.
@@ -3136,6 +3202,7 @@ class CompanionServer {
     var size = 0;
     String? dir;
     File? part;
+    String? conversionNote;
     int? rejectStatus;
     String? rejectMessage;
     void reject(int status, String message) {
@@ -3206,6 +3273,31 @@ class CompanionServer {
         return await _json(req, {'error': 'No file uploaded'}, 400);
       }
       if (size == 0) return await _json(req, {'error': 'Empty file'}, 400);
+      final expected = int.tryParse('${meta['size'] ?? ''}');
+      if (expected != null && expected != size) {
+        return await _json(req, {'error': 'The upload was cut short'}, 400);
+      }
+
+      final raw = part;
+      final prepared = await prepareCopy(
+        source: raw.path,
+        sourceName: name,
+        target: layout.format,
+        ffmpeg: ffmpeg,
+        sending: false,
+        encode: (profile) => ffmpeg!.convert(
+          raw.path,
+          profile,
+          '${raw.path}.${profile.extension}',
+        ),
+      );
+      conversionNote = prepared.note;
+      if (prepared.path != raw.path) {
+        part = File(prepared.path);
+        raw.deleteSync();
+        name = _copyName(name, part.path);
+        size = part.lengthSync();
+      }
 
       var dest = normalizeNfc('$dir/$name');
       // Built from plain names only, so it is inside; checked all the same.
@@ -3213,19 +3305,26 @@ class CompanionServer {
         return await _json(req, {'error': 'Bad file name'}, 400);
       }
       var duplicate = false;
-      if (File(dest).existsSync() && File(dest).lengthSync() == size) {
-        duplicate = true; // sent before
-      } else {
-        if (File(dest).existsSync()) {
-          // A different track with the same file name: never overwrite.
-          final ext = _extOf(dest);
-          final stem = dest.substring(0, dest.length - ext.length);
-          var n = 2;
-          while (File('$stem ($n)$ext').existsSync()) {
-            n++;
-          }
-          dest = '$stem ($n)$ext';
+      final ext = _extOf(dest);
+      final stem = dest.substring(0, dest.length - ext.length);
+      final candidateDigest = await sha256.bind(part.openRead()).first;
+      for (
+        var n = 2;
+        FileSystemEntity.typeSync(dest, followLinks: false) !=
+            FileSystemEntityType.notFound;
+        n++
+      ) {
+        final existing = File(dest);
+        if (!FileSystemEntity.isLinkSync(dest) &&
+            existing.existsSync() &&
+            existing.lengthSync() == size &&
+            candidateDigest == await sha256.bind(existing.openRead()).first) {
+          duplicate = true;
+          break;
         }
+        dest = '$stem ($n)$ext';
+      }
+      if (!duplicate) {
         renameFileRetrying(part, dest);
         part = null;
       }
@@ -3269,7 +3368,13 @@ class CompanionServer {
         _batchReceived = 0;
       }
       _changed();
-      await _json(req, {'status': 'ok', 'path': dest, 'duplicate': duplicate});
+      if (conversionNote != null) _note('Received $name. $conversionNote');
+      await _json(req, {
+        'status': 'ok',
+        'path': dest,
+        'duplicate': duplicate,
+        'conversion_note': ?conversionNote,
+      });
     } finally {
       if (incoming != null) {
         incoming = null;
@@ -3683,9 +3788,15 @@ class CompanionServer {
     if (!await _requireAuth(req)) return;
     final body = await _readJson(req);
     if (body == null) return _json(req, {'error': 'Invalid JSON'}, 400);
-    final r = await sendSongs([
-      for (final u in (body['songs'] as List? ?? const [])) '$u',
-    ]);
+    final r = await sendSongs(
+      [for (final u in (body['songs'] as List? ?? const [])) '$u'],
+      format:
+          FormatProfile.tryParse(body['format']) ??
+          keepFormatFor(
+            home.catalogue,
+            (_keyOf(req)?['uid'] as String?) ?? _phoneUid(_deviceOf(req)) ?? '',
+          ),
+    );
     await _json(req, {
       'status': 'ok',
       'queued': r.queued.length,
@@ -3698,12 +3809,14 @@ class CompanionServer {
   /// Queue [uids] (songs, by uid) for the phone: [queued] are the transfers
   /// made, [missing] the songs with no file on this Mac now.
   Future<({List<Map<String, Object?>> queued, List<String> missing, int bytes})>
-  sendSongs(List<String> uids) async {
+  sendSongs(
+    List<String> uids, {
+    FormatProfile format = FormatProfile.original,
+  }) async {
     final cat = home.catalogue;
     final ip = await lanIp();
     final queued = <Map<String, Object?>>[];
     final missing = <String>[];
-    var bytes = 0;
     for (final uid in uids.toSet()) {
       // The uid names a folder in the outbox: one plain name, nothing more.
       if (!isPlainName(uid)) {
@@ -3724,13 +3837,24 @@ class CompanionServer {
         continue;
       }
       final from = File(at);
-      // One folder to a song, so two songs' "01 Intro.flac" never meet.
-      final dir = Directory('${home.outbox.path}/$uid');
+      final key = transferId('${home.outbox.path}/$uid', format.wire);
+      final existing = queue.items
+          .where((t) => t['id'] == key && File('${t['path']}').existsSync())
+          .firstOrNull;
+      if (existing != null) {
+        queued.add(existing);
+        continue;
+      }
+      // A preparation never overwrites a file already advertised to a phone.
+      final songDir = Directory('${home.outbox.path}/$uid');
+      Directory? dir;
       try {
-        if (dir.existsSync()) dir.deleteSync(recursive: true);
-        dir.createSync(recursive: true);
-        final dest = File('${dir.path}/${_baseName(from.path)}');
-        await from.copy(dest.path);
+        songDir.createSync(recursive: true);
+        dir = songDir.createTempSync('copy-');
+        final prepared = await _sendFormat(from.path, format);
+        final dest = await File(
+          prepared.path,
+        ).copy('${dir.path}/${_copyName(from.path, prepared.path)}');
         try {
           projectFile(dest.path, song);
         } catch (e) {
@@ -3740,16 +3864,18 @@ class CompanionServer {
         }
         final streamPath =
             '/api/v1/tracks/stream?path=${Uri.encodeQueryComponent(dest.path).replaceAll('+', '%20')}'
-            '&quality=original';
+            '&quality=${prepared.applied.wire}';
         final size = dest.lengthSync();
-        bytes += size;
         queued.add({
-          'id': transferId(dest.path, 'original'),
+          'id': key,
           'title': '${song['title'] ?? _stemOf(_baseName(dest.path))}',
           'artist': _nonEmpty(song['artist']) ?? 'Unknown',
           'album': _nonEmpty(song['album']) ?? 'Unknown Album',
           'path': dest.path,
-          'quality': 'original',
+          'quality': prepared.applied.wire,
+          'requested_quality': format.wire,
+          'prepared': true,
+          if (prepared.note != null) 'conversion_note': prepared.note,
           'extension': _extOf(dest.path).replaceFirst('.', ''),
           'stream_url': 'http://$ip:$port$streamPath',
           'stream_path': streamPath,
@@ -3761,20 +3887,21 @@ class CompanionServer {
         _note('Could not prepare ${_baseName(from.path)}: $e');
         missing.add(uid);
         try {
-          if (dir.existsSync()) dir.deleteSync(recursive: true);
+          dir?.deleteSync(recursive: true);
         } catch (_) {}
       }
     }
-    if (queued.isNotEmpty) {
-      queue.addAll(queued);
+    final published = _publishTransfers(queued);
+    final bytes = published.fold<int>(0, (n, t) => n + (t['size'] as int));
+    if (published.isNotEmpty) {
       live.poke('transfers');
       _note(
-        'Queued ${queued.length} song${queued.length == 1 ? '' : 's'} the '
+        'Queued ${published.length} song${published.length == 1 ? '' : 's'} the '
         'phone asked for (${_size(bytes)})',
       );
     }
     _changed();
-    return (queued: queued, missing: missing, bytes: bytes);
+    return (queued: published, missing: missing, bytes: bytes);
   }
 
   Future<void> _ack(HttpRequest req) async {
@@ -3812,6 +3939,33 @@ class CompanionServer {
     _changed();
   }
 
+  List<Map<String, Object?>> _publishTransfers(
+    List<Map<String, Object?>> prepared,
+  ) {
+    final unique = {
+      for (final t in prepared)
+        if (File('${t['path']}').existsSync()) t['id']: t,
+    };
+    if (unique.isEmpty) return const [];
+    // A retry must keep the URL and the bytes already offered to the phone.
+    for (final t in queue.items) {
+      if (unique.containsKey(t['id']) &&
+          t['prepared'] == true &&
+          File('${t['path']}').existsSync()) {
+        unique[t['id']] = t;
+      }
+    }
+    final discarded = [
+      for (final t in [...queue.items, ...prepared])
+        if (unique[t['id']] case final next?)
+          if (next['path'] != t['path']) '${t['path']}',
+    ];
+    final published = unique.values.toList();
+    queue.addAll(published);
+    _cleanOutbox(discarded);
+    return published;
+  }
+
   void _cleanOutbox(Iterable<String> paths) {
     final box = home.outbox.path;
     for (final p in paths) {
@@ -3820,9 +3974,12 @@ class CompanionServer {
       try {
         File(p).deleteSync();
         // A song asked for has a folder of its own in the outbox.
-        final dir = File(p).parent;
-        if (dir.path != home.outbox.path && dir.listSync().isEmpty) {
+        var dir = File(p).parent;
+        while (dir.path != box &&
+            isInside(box, dir.path) &&
+            dir.listSync().isEmpty) {
           dir.deleteSync();
+          dir = dir.parent;
         }
       } catch (_) {}
     }
@@ -3858,7 +4015,20 @@ class CompanionServer {
     String quality = 'aac_vbr_max',
     bool precomputeDsp = true,
   }) async {
-    final q = Quality.parse(quality);
+    final recipient = home.catalogueOpen
+        ? _phoneUid(_activeDevice() ?? settings.lastClient)
+        : null;
+    final stored = recipient == null
+        ? null
+        : home.catalogue.db.select(
+            'SELECT keep_format FROM devices WHERE uid = ?',
+            [recipient],
+          ).firstOrNull?['keep_format'];
+    final profile = effectiveDownloadFormat(
+      deviceFormat: FormatProfile.tryParse(stored) ?? FormatProfile.original,
+      requestedTier: Quality.parse(quality).profile,
+    );
+    final q = Quality.fromProfile(profile);
     final ip = await lanIp();
     final todo = [
       for (final t in tracks)
@@ -3871,27 +4041,27 @@ class CompanionServer {
     _changed();
     try {
       final results = await Future.wait([
-        for (final t in todo)
-          _prepOne(t, q, quality, ip, precomputeDsp, cancel),
+        for (final t in todo) _prepOne(t, q, q.wire, ip, precomputeDsp, cancel),
       ]);
-      if (cancel.set) {
-        _note('Send cancelled');
-        return const [];
-      }
       final queued = [
         for (final r in results)
           if (r != null) r,
       ];
-      queue.addAll(queued);
-      if (queued.isNotEmpty) {
+      if (cancel.set) {
+        _cleanOutbox(queued.map((t) => '${t['path']}'));
+        _note('Send cancelled');
+        return const [];
+      }
+      final published = _publishTransfers(queued);
+      if (published.isNotEmpty) {
         live.poke('transfers');
         _needPhone('songs to send');
       }
       _note(
-        'Queued ${queued.length} track${queued.length == 1 ? '' : 's'} for the phone '
+        'Queued ${published.length} track${published.length == 1 ? '' : 's'} for the phone '
         '(${queue.items.length} waiting)',
       );
-      return queued;
+      return published;
     } finally {
       _prepCancels.remove(cancel);
       _prepTotal -= todo.length;
@@ -3919,32 +4089,49 @@ class CompanionServer {
     if (precompute) dsp = await featuresFor(path);
     // What the phone will fetch: the encode when there is one. Away from
     // home it says how much that is before it downloads (A5).
-    var send = path;
-    if (q != Quality.original && ffmpeg != null) {
+    final id = transferId(path, qualityWire);
+    final existing = queue.items
+        .where(
+          (t) =>
+              t['id'] == id &&
+              t['prepared'] == true &&
+              File('${t['path']}').existsSync(),
+        )
+        .firstOrNull;
+    if (existing != null) return existing;
+    final prepared = await _sendFormat(path, q.profile);
+    final String send;
+    Directory? staging;
+    try {
+      staging = home.outbox.createTempSync('transfer-');
+      send = (await File(
+        prepared.path,
+      ).copy('${staging.path}/${_copyName(path, prepared.path)}')).path;
+    } catch (e) {
+      _note('Could not prepare ${_baseName(path)}: $e');
       try {
-        send = await awake(() => _transcode(path, q));
-      } catch (e) {
-        // The stream handler retries (and falls back to the original).
-        _note('Pre-encode failed for ${_baseName(path)}: $e');
-      }
+        staging?.deleteSync(recursive: true);
+      } on FileSystemException catch (_) {}
+      return null;
     }
     _prepDone++;
     _changed();
-    final ext = (q != Quality.original || path.endsWith('.m4a'))
-        ? 'm4a'
-        : (_extOf(path).isEmpty ? 'flac' : _extOf(path).substring(1));
+    final ext = _extOf(send).replaceFirst('.', '');
     // The phone rebuilds the host part from the address it actually reached
     // us on (USB tunnel vs LAN); stream_path is what it needs.
     final streamPath =
-        '/api/v1/tracks/stream?path=${Uri.encodeQueryComponent(path).replaceAll('+', '%20')}'
-        '&quality=${Uri.encodeQueryComponent(qualityWire)}';
+        '/api/v1/tracks/stream?path=${Uri.encodeQueryComponent(send).replaceAll('+', '%20')}'
+        '&quality=${prepared.applied.wire}';
     return {
-      'id': transferId(path, qualityWire),
+      'id': id,
       'title': title,
       'artist': _nonEmpty(t['artist']) ?? tags['artist'] ?? 'Unknown',
       'album': _nonEmpty(t['album']) ?? tags['album'] ?? 'Unknown Album',
-      'path': path,
-      'quality': qualityWire,
+      'path': send,
+      'quality': prepared.applied.wire,
+      'requested_quality': q.wire,
+      'prepared': true,
+      if (prepared.note != null) 'conversion_note': prepared.note,
       'extension': ext,
       'stream_url': 'http://$ip:$port$streamPath',
       'stream_path': streamPath,

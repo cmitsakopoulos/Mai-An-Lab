@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:mai_an_core/download_workflow.dart';
+import 'package:mai_an_core/formats.dart';
 
 import '../sync/link_protocol.dart';
 import 'file_names.dart';
@@ -61,10 +63,40 @@ String companionFileName(String url) {
   final remote = _queryFirst(url, 'path', 'track.audio');
   final parts = pyPathParts(remote);
   final ext =
-      (url.toLowerCase().contains('quality=aac') || remote.endsWith('.m4a'))
-      ? 'm4a'
-      : (parts.suffix.isEmpty ? 'flac' : parts.suffix.substring(1));
+      FormatProfile.tryParse(_queryFirst(url, 'quality', ''))?.extension ??
+      (parts.suffix.isEmpty ? 'flac' : parts.suffix.substring(1));
   return cleanFilename('${parts.stem}.$ext');
+}
+
+String _receivedName(HttpHeaders headers, String fallback) {
+  final said =
+      headers.value('x-file-name') ??
+      RegExp(
+        r"filename\*=UTF-8''([^;]+)",
+        caseSensitive: false,
+      ).firstMatch(headers.value('content-disposition') ?? '')?.group(1);
+  if (said != null) {
+    try {
+      final name = Uri.decodeComponent(said);
+      if (name.isNotEmpty &&
+          !RegExp(r'[/\\\x00-\x1f]').hasMatch(name) &&
+          pyPathParts(name).suffix.isNotEmpty) {
+        return cleanFilename(name);
+      }
+    } on ArgumentError {
+      // An older host may omit or misencode the name.
+    }
+  }
+  final extension = switch (headers.contentType?.mimeType) {
+    'audio/flac' || 'audio/x-flac' => 'flac',
+    'audio/mp4' || 'audio/x-m4a' => 'm4a',
+    'audio/mpeg' => 'mp3',
+    'audio/wav' || 'audio/x-wav' => 'wav',
+    _ => null,
+  };
+  return extension == null
+      ? fallback
+      : '${pyPathParts(fallback).stem}.$extension';
 }
 
 /// Download [url] into [downloadDir]. Returns the saved file's path (one,
@@ -96,7 +128,7 @@ Future<List<String>> companionDownload(
   }
 
   final filename = companionFileName(url);
-  var destPath = normalizeNfc('${_withSlash(downloadDir)}$filename');
+  late String destPath;
   progress?.call('Transferring', 0, 'Receiving $filename from the computer...');
 
   final dir = _withSlash(downloadDir);
@@ -151,12 +183,16 @@ Future<List<String>> companionDownload(
         "${resp.statusCode}, message='${resp.reasonPhrase}', url='$url'",
       );
     }
+    destPath = normalizeNfc('$dir${_receivedName(resp.headers, filename)}');
     var downloaded = 0;
     int totalBytes;
     final resumed = resp.statusCode == 206;
     if (resumed) {
       final cr = _contentRange(resp.headers.value('content-range'));
-      if (cr == null || cr.first != have || piece == null) {
+      if (cr == null ||
+          cr.first != have ||
+          piece == null ||
+          _safeTag(resp.headers.value('etag')) != piece.tag) {
         await resp.drain<void>().catchError((_) {});
         throw const DownloadError('OSError', 'Transfer restarted');
       }
@@ -168,28 +204,6 @@ Future<List<String>> companionDownload(
       if (piece != null) await _delete(piece.path);
       final tag = _safeTag(resp.headers.value('etag'));
       piece = (path: '$dir$stem.${tag ?? 'whole'}.part', tag: tag ?? '');
-    }
-    final dest = File(destPath);
-    if (!resumed &&
-        totalBytes > 0 &&
-        await dest.exists() &&
-        await dest.length() == totalBytes) {
-      // Same file already received (re-sent from the Mac).
-      await resp.drain<void>().catchError((_) {});
-      await _delete(piece.path);
-      progress?.call('Finished', 100, 'Already on this device.');
-      return [destPath];
-    }
-    if (await dest.exists()) {
-      // A different track with the same file name (two albums' "01.
-      // Intro"): never overwrite it.
-      final dot = _extIndex(destPath);
-      final stem = destPath.substring(0, dot), ext = destPath.substring(dot);
-      var n = 2;
-      while (await File('$stem ($n)$ext').exists()) {
-        n++;
-      }
-      destPath = '$stem ($n)$ext';
     }
     // Only a tagged piece can be picked up again: without the tag the next
     // try couldn't tell whether the Mac still has the same file.
@@ -229,7 +243,31 @@ Future<List<String>> companionDownload(
       keep = false;
       throw const DownloadError('OSError', 'The computer sent an empty file');
     }
-    await File(piece.path).rename(destPath);
+    final input = File(piece.path);
+    final dot = _extIndex(destPath);
+    final base = destPath.substring(0, dot), ext = destPath.substring(dot);
+    Digest? digest;
+    for (
+      var n = 2;
+      FileSystemEntity.typeSync(destPath, followLinks: false) !=
+          FileSystemEntityType.notFound;
+      n++
+    ) {
+      final existing = File(destPath);
+      if (!FileSystemEntity.isLinkSync(destPath) &&
+          existing.existsSync() &&
+          existing.lengthSync() == downloaded) {
+        digest ??= await sha256.bind(input.openRead()).first;
+        if (digest == await sha256.bind(existing.openRead()).first) {
+          await _delete(input.path);
+          piece = null;
+          progress?.call('Finished', 100, 'Already on this device.');
+          return [destPath];
+        }
+      }
+      destPath = '$base ($n)$ext';
+    }
+    input.renameSync(destPath);
     piece = null;
   } catch (e) {
     // A refusal (not paired, no longer queued) or a bad file isn't worth

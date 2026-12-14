@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:mai_an_core/catalogue.dart';
 
 import 'peers.dart';
+import 'ffmpeg.dart';
 
 /// Songs this computer is getting from the other computers (5.0 D.2), one
 /// at a time: each from a computer that holds a file of it and was
@@ -20,6 +21,9 @@ class PeerFetch {
     this.onFailed,
     this.cached,
     this.fromCache,
+    this.format,
+    this.encoder,
+    this.onNote,
     this.backoff = const [
       Duration(seconds: 2),
       Duration(seconds: 5),
@@ -37,6 +41,9 @@ class PeerFetch {
   final void Function(String path, String songUid) landed;
   final void Function()? onChange;
   final void Function(String)? log;
+  final FormatProfile Function()? format;
+  final Ffmpeg? encoder;
+  final void Function(String)? onNote;
 
   /// A song that could not be got: its title and why.
   final void Function(String title, String error)? onFailed;
@@ -174,7 +181,14 @@ class PeerFetch {
       // Each round on the holders as known now (an address may have moved).
       for (final p in holders(uid)) {
         try {
-          final f = await peers.fetchSong(p, uid, destFor(song));
+          final f = await peers.fetchSong(
+            p,
+            uid,
+            destFor(song),
+            format: format?.call() ?? FormatProfile.original,
+            ffmpeg: encoder,
+            onNote: onNote,
+          );
           _got.add(uid);
           landed(f.path, uid);
           done++;

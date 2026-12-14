@@ -866,6 +866,13 @@ void main() {
                 req.uri.queryParameters['path']?.endsWith('.flac') ?? false;
             final body = isFlac ? flacBytes : m4aBytes;
             req.response.headers.set('etag', '"test-etag"');
+            if (isFlac) {
+              req.response.headers.contentType = ContentType('audio', 'flac');
+              req.response.headers.set(
+                'content-disposition',
+                "attachment; filename*=UTF-8''FromHost.flac",
+              );
+            }
             req.response.contentLength = body.length;
             req.response.add(body);
             await req.response.close();
@@ -912,7 +919,7 @@ void main() {
               'media_type': 'track',
               'id': 'c2',
               'url':
-                  'http://127.0.0.1:${server.port}/api/v1/tracks/stream?path=FromHost.flac&quality=original',
+                  'http://127.0.0.1:${server.port}/api/v1/tracks/stream?path=FromHost.flac&quality=aac_256k',
               'ui_title': 'FromHost',
             });
             await queue.worker;

@@ -181,16 +181,35 @@ class StreamCache {
     final f = await finished(key);
     if (f == null) return null;
     await File(dest).parent.create(recursive: true);
-    if (busy.contains(key)) return f.copy(dest);
+    void checkDestination() {
+      if (FileSystemEntity.typeSync(dest, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        throw FileSystemException('A file already exists here', dest);
+      }
+    }
+
+    if (!busy.contains(key)) {
+      checkDestination();
+      File? moved;
+      try {
+        moved = f.renameSync(dest);
+      } on FileSystemException {
+        // Another volume will need a copy.
+      }
+      if (moved != null) {
+        await _delete(key);
+        return moved;
+      }
+    }
+    final scratch = await File(dest).parent.createTemp('.maian-keep-');
     try {
-      final moved = await f.rename(dest);
-      await _delete(key);
-      return moved;
-    } on FileSystemException {
-      // Another volume: copied, then let go.
-      final copied = await f.copy(dest);
-      await _delete(key);
+      final stage = await f.copy('${scratch.path}/audio');
+      checkDestination();
+      final copied = stage.renameSync(dest);
+      if (!busy.contains(key)) await _delete(key);
       return copied;
+    } finally {
+      await scratch.delete(recursive: true);
     }
   }
 

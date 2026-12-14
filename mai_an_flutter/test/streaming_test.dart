@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
+        FormatProfile,
         RangeSource,
         SongCopy,
         SongStream,
@@ -416,4 +417,54 @@ void main() {
     expect(await cache.finished(streamKey(c)), isNull, reason: 'moved out');
     expect(await streamer.keep(['isobel']), isEmpty);
   });
+
+  test(
+    'offline keep applies the phone policy to a cached lossless copy',
+    () async {
+      final raw = bytesOf(4000);
+      final source = copy(
+        file: 1,
+        device: 'mac',
+        sha: shaOf(raw),
+        path: 'Album/Tone.flac',
+      );
+      final stream = await SongStream.open(
+        cache,
+        streamKey(source),
+        sha: source.sha,
+        sources: [RangeSource('mac', 'Studio Mac', FakeHolder(raw).fetch)],
+        chunk: 1000,
+      );
+      expect(await stream.fill(), isTrue);
+      final requests = <(String, String, FormatProfile)>[];
+      final streamer =
+          SongStreamer(
+              cache: cache,
+              copies: (_) async => [source],
+              devices: () => const [],
+              metered: () async => false,
+              pref: (_) => null,
+              savePref: (_, _) async {},
+            )
+            ..receiveDir = (() async => '${dir.path}/Music')
+            ..join = ((_, _, _, _, _) async =>
+                fail('The original should remain cached'))
+            ..convertKept = ((file, uid, destination, format) async {
+              expect(await file.readAsBytes(), raw);
+              requests.add((uid, destination, format));
+            });
+      expect(await streamer.keep(['tone'], format: FormatProfile.aac192), {
+        'tone',
+      });
+      expect(requests.single, (
+        'tone',
+        '${dir.path}/Music/Tone.flac',
+        FormatProfile.aac192,
+      ));
+      expect(
+        await (await cache.finished(streamKey(source)))!.readAsBytes(),
+        raw,
+      );
+    },
+  );
 }

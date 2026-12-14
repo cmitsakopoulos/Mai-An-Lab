@@ -451,11 +451,16 @@ class CompanionClient {
     if (!FileSystemEntity.isFileSync(path)) {
       throw PathNotFoundException(path, const OSError('No such file'));
     }
+    final source = File(path);
     final r = await _upload(
       '/api/v1/tracks/receive',
       MultipartBody([
-        TextPart('meta', jsonEncode(meta), contentType: 'application/json'),
-        FilePart('file', File(path), filename: _basename(path)),
+        TextPart(
+          'meta',
+          jsonEncode({...meta, 'size': source.lengthSync()}),
+          contentType: 'application/json',
+        ),
+        FilePart('file', source, filename: _basename(path)),
       ]),
     );
     _check(r, 'Send to computer');
@@ -479,13 +484,20 @@ class CompanionClient {
   /// tagged copy of its best file for each and queues them as transfers.
   /// Returns `ids` (the transfers made), `missing` (songs it has no file
   /// for now) and `bytes`.
-  Future<Map<String, Object?>> requestSongs(List<String> uids) async {
+  Future<Map<String, Object?>> requestSongs(
+    List<String> uids, {
+    String? format,
+  }) async {
     final r = await _request(
       'POST',
       '/api/v1/songs/request',
       // The Mac copies and tags each file before it answers.
-      total: Duration(seconds: 30 + uids.length * 4),
-      json: {'songs': uids},
+      total: Duration(
+        seconds:
+            30 +
+            uids.length * (format == null || format == 'original' ? 4 : 30),
+      ),
+      json: {'songs': uids, 'format': ?format},
     );
     _check(r, 'Song request');
     return r.json();

@@ -330,6 +330,11 @@ class TransferPrompt {
           ? ' · acoustic features included'
           : ' · features for $withDsp';
     }
+    final notes = transfers
+        .map((t) => t['conversion_note'])
+        .whereType<String>()
+        .toSet();
+    if (notes.isNotEmpty) s += '\n${notes.join('\n')}';
     return s;
   }
 
@@ -682,18 +687,20 @@ class CompanionSyncManager extends ChangeNotifier {
     );
     // Streamed whole already: kept from the cache, no computer needed
     // (5.0 D2.8).
-    final kept = await streamer?.keep(want) ?? const <String>{};
+    final kept =
+        await streamer?.keep(want, format: keepHere.format) ?? const <String>{};
     final c = client;
     if (c == null || !isConnected) return kept.length;
     await refreshLinkCost();
     if (heavy(automatic: true) != HeavyVerdict.go) return kept.length;
     final ask = [
       for (final u in want)
-        if (!kept.contains(u) && _keepAsked.add(u)) u,
+        if (!kept.contains(u) && !_keepAsked.contains(u)) u,
     ].take(50).toList();
     if (ask.isEmpty) return kept.length;
+    _keepAsked.addAll(ask);
     try {
-      final reply = await c.requestSongs(ask);
+      final reply = await c.requestSongs(ask, format: keepHere.format.wire);
       final ids = {for (final i in (reply['ids'] as List? ?? const [])) '$i'};
       if (ids.isEmpty) return kept.length;
       final pending = await c.getPendingTransfers();
@@ -2635,6 +2642,13 @@ class CompanionSyncManager extends ChangeNotifier {
         'media_type': 'track',
         'id': id,
         'companion_transfer_id': id,
+        if (t['song_uid'] != null) 'song_uid': t['song_uid'],
+        if (t['prepared'] == true && t['quality'] != null)
+          'sender_format': t['quality'],
+        if (t['requested_quality'] != null)
+          'requested_format': t['requested_quality'],
+        if (t['conversion_note'] != null)
+          'conversion_note': t['conversion_note'],
         'url': c.streamUrl(t),
         'ui_title': t['title'],
         'ui_subtitle': t['artist'],
@@ -2679,7 +2693,7 @@ class CompanionSyncManager extends ChangeNotifier {
       return const SongRequestResult(declined: true);
     }
     try {
-      final reply = await c.requestSongs(uids);
+      final reply = await c.requestSongs(uids, format: keepHere.format.wire);
       final ids = {for (final i in (reply['ids'] as List? ?? const [])) '$i'};
       final missing = [
         for (final m in (reply['missing'] as List? ?? const [])) '$m',
@@ -2829,6 +2843,7 @@ class CompanionSyncManager extends ChangeNotifier {
       onCancel: cancelSend,
     );
     var sent = 0, dup = 0, failed = 0, netFailures = 0;
+    final conversionNotes = <String>{};
     var error = '';
     final stillOk = pathGuard(automatic: false, what: 'sending to $mac');
     try {
@@ -2877,6 +2892,9 @@ class CompanionSyncManager extends ChangeNotifier {
             } else {
               sent++;
             }
+            if (reply['conversion_note'] case final String note) {
+              conversionNotes.add(note);
+            }
             netFailures = 0;
           } on JobCancelled {
             _sendQueue.insert(0, t);
@@ -2915,6 +2933,7 @@ class CompanionSyncManager extends ChangeNotifier {
         if (dup > 0) '$dup already there',
         if (failed > 0)
           cancelled && error.isEmpty ? 'cancelled' : '$failed failed',
+        ...conversionNotes,
       ];
       final summary = parts.join(' · ') + (error.isNotEmpty ? ' ($error)' : '');
       // The send's own notification is where the outcome is said.

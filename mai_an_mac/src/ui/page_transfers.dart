@@ -169,7 +169,7 @@ export function renderTransfers(s) {
   for (const t of s.pending) {
     const p = s.streaming[t.id];
     if (p && !p.done) continue;
-    rows.push(item('out', p && p.done ? 'check' : 'clock', t.title, [t.artist, qLabel(t.quality), size(t.size)].join(' · '),
+    rows.push(item('out', p && p.done ? 'check' : 'clock', t.title, [t.artist, qLabel(t.quality), size(t.size), t.conversion_note].filter(Boolean).join(' · '),
       p && p.done ? badge('Downloaded, confirming', 'ok') : badge(linked(s) ? 'Offered on the phone' : live ? 'Next check' : s.wake && s.wake.waking ? 'Waking the phone' : 'Goes when the phone is back'),
       more([{label: 'Don\'t send', icon: 'x', danger: true, run: () => post('/api/remove', {id: t.id})}], 'More for ' + t.title)));
   }

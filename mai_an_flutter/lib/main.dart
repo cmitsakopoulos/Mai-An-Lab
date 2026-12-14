@@ -615,6 +615,10 @@ Future<void> main() async {
     ..join = (path, uid, copy, size, sha) async {
       await library.repository?.keepJoin(path, uid, copy, size, sha);
     }
+    ..onKeepNote = _snackAs('Library')
+    ..convertKept = Platform.isAndroid
+        ? downloadCompletion.keepCachedCopy
+        : null
     ..scan = Platform.isAndroid ? AppDownloadHost.mediaScan : null;
   final householdDownloads = HouseholdDownloads(
     sync,

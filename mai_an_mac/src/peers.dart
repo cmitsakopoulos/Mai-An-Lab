@@ -7,6 +7,8 @@ import 'package:crypto/crypto.dart';
 import 'package:mai_an_core/catalogue.dart';
 
 import 'device_keys.dart';
+import 'copy_format.dart';
+import 'ffmpeg.dart';
 import 'home.dart';
 import 'shared.dart' show cleanFilename;
 
@@ -509,7 +511,14 @@ class Peers {
   /// name it gives (made unique here), checking the bytes against the hash
   /// it sends. Returns the file; throws [PeerError] when it has none, can't
   /// be reached, or the bytes are not what it said.
-  Future<File> fetchSong(Peer p, String songUid, String dir) async {
+  Future<File> fetchSong(
+    Peer p,
+    String songUid,
+    String dir, {
+    FormatProfile format = FormatProfile.original,
+    Ffmpeg? ffmpeg,
+    void Function(String)? onNote,
+  }) async {
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     File? part;
     try {
@@ -520,7 +529,10 @@ class Peers {
               host: p.host,
               port: p.port,
               path: '/api/v1/song/file',
-              queryParameters: {'uid': songUid},
+              queryParameters: {
+                'uid': songUid,
+                if (format.transcodes) 'format': format.wire,
+              },
             ),
           )
           .timeout(const Duration(seconds: 8));
@@ -566,7 +578,7 @@ class Peers {
       }
       hasher.close();
       final got = digest.value.toString();
-      if (resp.contentLength >= 0 && n != resp.contentLength) {
+      if (n == 0 || (resp.contentLength >= 0 && n != resp.contentLength)) {
         throw PeerError(
           'The copy from ${p.name} was cut short',
           linkLost: true,
@@ -575,11 +587,43 @@ class Peers {
       if (want != null && want.isNotEmpty && want != got) {
         throw PeerError('The copy from ${p.name} was not what it said');
       }
+      final senderFormat = FormatProfile.tryParse(
+        resp.headers.value('x-copy-format'),
+      );
+      if (senderFormat != format && format.transcodes) {
+        final raw = part;
+        final prepared = await prepareCopy(
+          source: raw.path,
+          sourceName: name,
+          target: format,
+          ffmpeg: ffmpeg,
+          sending: false,
+          encode: (profile) => ffmpeg!.convert(
+            raw.path,
+            profile,
+            '${raw.path}.${profile.extension}',
+          ),
+        );
+        if (prepared.path != raw.path) {
+          part = File(prepared.path);
+          raw.deleteSync();
+          final dot = name.lastIndexOf('.');
+          name =
+              '${dot > 0 ? name.substring(0, dot) : name}.${prepared.applied.extension}';
+        } else if (prepared.note case final note?) {
+          onNote?.call(note);
+        }
+      }
       final dot = name.lastIndexOf('.');
       final stem = dot > 0 ? name.substring(0, dot) : name;
       final ext = dot > 0 ? name.substring(dot) : '';
       var dest = '$dir/$name';
-      for (var i = 2; File(dest).existsSync(); i++) {
+      for (
+        var i = 2;
+        FileSystemEntity.typeSync(dest, followLinks: false) !=
+            FileSystemEntityType.notFound;
+        i++
+      ) {
         dest = '$dir/$stem ($i)$ext';
       }
       renameFileRetrying(part, dest);

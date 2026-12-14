@@ -91,8 +91,13 @@ class AudioProbe {
     final ext = dot >= 0 && dot < base.length - 1
         ? base.substring(dot + 1).toLowerCase()
         : codec;
+    final actual = switch (codec) {
+      'alac' || 'flac' || 'mp3' || 'opus' => codec,
+      'aac' => 'm4a',
+      _ => ext,
+    };
     return AudioQuality.fromExtension(
-      ext,
+      actual,
       bitDepth: bitDepth,
       sampleRate: sampleRate,
       bitRate: bitRateKbps,

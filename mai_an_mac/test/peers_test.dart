@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:mai_an_core/catalogue.dart';
 import 'package:test/test.dart';
 
+import '../src/ffmpeg.dart';
 import '../src/home.dart';
 import '../src/peers.dart';
 import '../src/server.dart';
@@ -15,7 +16,11 @@ void main() {
   setUp(() => tmp = Directory.systemTemp.createTempSync('peers'));
   tearDown(() => tmp.deleteSync(recursive: true));
 
-  Future<CompanionServer> computer(String name, {bool headless = false}) async {
+  Future<CompanionServer> computer(
+    String name, {
+    bool headless = false,
+    Ffmpeg? ffmpeg,
+  }) async {
     final home = MaiAnHome('${tmp.path}/$name');
     final settings = Settings.load(home)
       ..set('receive_dir', '${tmp.path}/$name-in');
@@ -29,6 +34,7 @@ void main() {
       beaconUdpPort: 0,
       beaconTargets: const [],
       headless: headless,
+      ffmpeg: ffmpeg,
     )..notifier = (_, _) {};
     await s.start();
     addTearDown(s.stop);
@@ -267,6 +273,95 @@ void main() {
       req.write('{"role":"server"}');
       expect((await req.close()).statusCode, 403);
       expect(box.role, DeviceRole.companion);
+    },
+  );
+
+  test(
+    'Keep between computers applies the receiver format with either encoder',
+    skip: Ffmpeg.which('ffprobe') == null || Ffmpeg.which('ffmpeg') == null,
+    () async {
+      final ffmpeg = (await Ffmpeg.find())!;
+      final mac = await computer('mac', ffmpeg: ffmpeg);
+      final box = await computer('box');
+      mac.settings.set('keep_format', FormatProfile.aac192.wire);
+      box.settings.set('keep_format', FormatProfile.cd.wire);
+
+      Future<String> seed(CompanionServer host, String title) async {
+        final music = Directory('${tmp.path}/${host.deviceName}-music')
+          ..createSync();
+        final name = '$title.flac';
+        final audio = await Process.run(ffmpeg.path, [
+          '-v',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=frequency=440:sample_rate=96000:duration=1',
+          '-sample_fmt',
+          's32',
+          '${music.path}/$name',
+        ]);
+        expect(audio.exitCode, 0, reason: '${audio.stderr}');
+        final cat = host.home.catalogue;
+        final loc = cat.ensureLocation(
+          uid: '${host.deviceName}-music',
+          kind: 'folder',
+          name: 'Music',
+          root: music.path,
+        );
+        cat.addFile(
+          loc,
+          name,
+          tags: {'title': title, 'artist': 'Transfer test', 'album': 'Sources'},
+          facts: FileFacts(
+            codec: 'flac',
+            duration: 1,
+            size: File('${music.path}/$name').lengthSync(),
+          ),
+        );
+        return '${music.path}/$name';
+      }
+
+      final fromMac = await seed(mac, 'Mac master');
+      final fromBox = await seed(box, 'Box master');
+      final macOriginal = File(fromMac).readAsBytesSync();
+      final boxOriginal = File(fromBox).readAsBytesSync();
+      final peer = await mac.peers.add('127.0.0.1:${box.port}', box.pin);
+      while (peer.running || peer.lastSync == null) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(peer.lastError, isNull);
+
+      Future<File> keep(CompanionServer receiver, String title) async {
+        final uid =
+            receiver.home.catalogue.db.select(
+                  'SELECT uid FROM songs WHERE title = ?',
+                  [title],
+                ).single['uid']
+                as String;
+        expect(receiver.fetches.add([uid]), 1);
+        while (receiver.fetches.toPage()['left'] != 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(receiver.fetches.failed, isEmpty);
+        expect(receiver.fetches.done, 1);
+        return Directory(
+          '${tmp.path}/${receiver.deviceName}-in',
+        ).listSync(recursive: true).whereType<File>().single;
+      }
+
+      final cd = await keep(box, 'Mac master');
+      final aac = await keep(mac, 'Box master');
+      expect(cd.path, endsWith('Mac master.flac'));
+      final cdAudio = await ffmpeg.probeAudio(cd.path);
+      expect(
+        (cdAudio?.codec, cdAudio?.sampleRate, cdAudio?.bitDepth),
+        ('flac', 44100, 16),
+      );
+      expect(aac.path, endsWith('Box master.m4a'));
+      expect((await ffmpeg.probeAudio(aac.path))?.codec, 'aac');
+      expect(File(fromMac).readAsBytesSync(), macOriginal);
+      expect(File(fromBox).readAsBytesSync(), boxOriginal);
     },
   );
 

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/formats.dart';
+import 'package:mai_an_core/search_result.dart' show AudioQuality;
 import 'package:mai_an_core/catalogue.dart'
     show
         CopyChoice,
@@ -129,12 +131,23 @@ class SongStreamer extends ChangeNotifier {
   )?
   join;
   Future<void> Function(String path)? scan;
+  Future<void> Function(
+    File file,
+    String uid,
+    String destination,
+    FormatProfile format,
+  )?
+  convertKept;
+  void Function(String message)? onKeepNote;
 
   /// Keeps on this phone the songs of [uids] whole in the cache: each is
   /// moved into the download folder, under its artist and album, and joins
   /// its song at once with the hash the cache checked, so nothing is
   /// fetched again. The uids kept.
-  Future<Set<String>> keep(Iterable<String> uids) async {
+  Future<Set<String>> keep(
+    Iterable<String> uids, {
+    FormatProfile format = FormatProfile.original,
+  }) async {
     final dirOf = receiveDir, joinIt = join;
     final out = <String>{};
     if (dirOf == null || joinIt == null) return out;
@@ -152,6 +165,24 @@ class SongStreamer extends ChangeNotifier {
         final key = streamKey(hit.copy);
         final sha = (await cache.find(key))?.sha;
         final dest = freeNameFor(dir, hit.copy);
+        final plan = planTransferConversion(
+          source: AudioQuality(
+            extension: hit.copy.format,
+            lossless: hit.copy.lossless,
+            bitDepth: hit.copy.bitDepth,
+            sampleRate: hit.copy.sampleRate,
+            bitRate: hit.copy.bitrate,
+          ),
+          targetFormat: format,
+          senderHasFfmpeg: false,
+          receiverIsPhone: convertKept != null,
+        );
+        if (plan.convertOnReceiver && convertKept != null) {
+          await convertKept!(hit.file, uid, dest, plan.target);
+          out.add(uid);
+          continue;
+        }
+        if (plan.reason != null) onKeepNote?.call(plan.reason!);
         final moved = await cache.take(key, dest);
         if (moved == null) continue;
         await joinIt(dest, uid, hit.copy, await moved.length(), sha);
@@ -159,6 +190,7 @@ class SongStreamer extends ChangeNotifier {
         out.add(uid);
       } catch (e) {
         debugPrint('Keep from the cache: $e');
+        onKeepNote?.call('Could not keep the cached copy: $e');
       }
     }
     if (out.isNotEmpty) notifyListeners();

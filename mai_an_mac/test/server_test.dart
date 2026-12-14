@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart'
-    show DeviceRole, FileFacts, songUidOf;
+    show DeviceRole, FileFacts, sayWhoIAm, songUidOf;
 import 'package:mai_an_core/tinytag.dart';
 import 'package:test/test.dart';
 
@@ -162,6 +162,31 @@ Future<String> pair() async {
   );
   expect(r.status, 200);
   return r.json['token']! as String;
+}
+
+Future<Resp> push(
+  String file,
+  Map<String, Object?> meta,
+  List<int> data,
+  String token,
+) {
+  final mp = multipart([
+    (
+      name: 'meta',
+      file: null,
+      data: utf8.encode(jsonEncode(meta)),
+      type: 'application/json',
+    ),
+    (name: 'file', file: file, data: data, type: null),
+  ]);
+  return call(
+    'POST',
+    '/api/v1/tracks/receive',
+    token: token,
+    body: mp.body,
+    contentType: mp.type,
+    headers: {'x-device-name': 'Pixel%208', 'x-link-protocol': '3'},
+  );
 }
 
 void main() {
@@ -669,31 +694,6 @@ void main() {
   });
 
   group('files from the phone', () {
-    Future<Resp> push(
-      String file,
-      Map<String, Object?> meta,
-      List<int> data,
-      String token,
-    ) {
-      final mp = multipart([
-        (
-          name: 'meta',
-          file: null,
-          data: utf8.encode(jsonEncode(meta)),
-          type: 'application/json',
-        ),
-        (name: 'file', file: file, data: data, type: null),
-      ]);
-      return call(
-        'POST',
-        '/api/v1/tracks/receive',
-        token: token,
-        body: mp.body,
-        contentType: mp.type,
-        headers: {'x-device-name': 'Pixel%208', 'x-link-protocol': '3'},
-      );
-    }
-
     test(
       'lands under Artist/Album, Greek names intact, duplicates noticed',
       () async {
@@ -871,6 +871,207 @@ void main() {
       track = File('${tmp.path}/Song Ω.flac')
         ..writeAsBytesSync(List.generate(3000, (i) => i % 200));
     });
+
+    test(
+      'manual Send keeps its explicit quality within the paired phone ceiling',
+      skip: Ffmpeg.which('ffprobe') == null || Ffmpeg.which('ffmpeg') == null,
+      () async {
+        await pair();
+        final cat = srv.home.catalogue;
+        void keep(FormatProfile format) => sayWhoIAm(
+          cat,
+          uid: 'phone-copy',
+          name: 'Pixel 8',
+          kind: 'phone',
+          role: DeviceRole.phone,
+          keepFormat: format,
+        );
+        final source = File('${tmp.path}/picked.wav')..writeAsBytesSync(wav(1));
+        keep(FormatProfile.original);
+        final explicit = await srv.queueTracks(
+          [
+            {'path': source.path},
+          ],
+          quality: 'aac_192k',
+          precomputeDsp: false,
+        );
+        expect(explicit.single['quality'], 'aac_192k');
+        keep(FormatProfile.aac192);
+        final capped = await srv.queueTracks(
+          [
+            {'path': source.path},
+          ],
+          quality: 'aac_256k',
+          precomputeDsp: false,
+        );
+        expect(capped.single['quality'], 'aac_192k');
+      },
+    );
+
+    test(
+      'queued CD and AAC agree with the response and support byte-range retry',
+      skip: Ffmpeg.which('ffprobe') == null || Ffmpeg.which('ffmpeg') == null,
+      () async {
+        final source = File('${tmp.path}/Suite.wav')..writeAsBytesSync(wav(2));
+        final before = source.readAsBytesSync();
+        final token = await pair();
+        for (final (format, suffix, mime, codec) in [
+          ('flac_16', 'flac', 'audio/flac', 'flac'),
+          ('aac_256k', 'm4a', 'audio/mp4', 'aac'),
+        ]) {
+          final q = await call(
+            'POST',
+            '/api/v1/transfers/queue',
+            token: token,
+            json: {
+              'tracks': [
+                {'path': source.path},
+              ],
+              'quality': format,
+              'precompute_dsp': false,
+            },
+          );
+          expect(q.json['queued'], 1);
+          final row = srv.queue.items.singleWhere(
+            (t) => t['requested_quality'] == format,
+          );
+          expect(row['quality'], format);
+          expect(row['extension'], suffix);
+          final url = '${row['stream_path']}&token=$token';
+          final full = await call('GET', url);
+          expect(full.headers.contentType?.mimeType, mime);
+          expect(full.headers.value('x-file-name'), 'Suite.$suffix');
+          expect(full.bytes.length, row['size']);
+          expect(
+            (await ffmpeg!.probeAudio(row['path'] as String))?.codec,
+            codec,
+          );
+          final piece = await call(
+            'GET',
+            url,
+            headers: {
+              'Range': 'bytes=50-',
+              'If-Range': full.headers.value('etag')!,
+            },
+          );
+          expect(piece.status, 206);
+          expect(piece.bytes, full.bytes.skip(50).toList());
+        }
+        expect(source.readAsBytesSync(), before);
+      },
+    );
+
+    test(
+      'failed sender conversion advertises and delivers the intact original',
+      skip: Ffmpeg.which('ffprobe') == null,
+      () async {
+        final home = MaiAnHome('${tmp.path}/broken');
+        final broken = CompanionServer(
+          home: home,
+          settings: Settings.load(home),
+          ffmpeg: Ffmpeg.forExecutable(
+            '/usr/bin/false',
+            probe: Ffmpeg.which('ffprobe'),
+          ),
+          port: 0,
+          pin: '4821',
+          trustLoopback: false,
+          beaconUdpPort: 0,
+          beaconTargets: const [],
+        );
+        await broken.start();
+        addTearDown(broken.stop);
+        final root = 'http://127.0.0.1:${broken.port}';
+        final paired = await call(
+          'POST',
+          '/api/v1/pair',
+          baseUrl: root,
+          json: {'pin': '4821'},
+        );
+        expect(paired.status, 200);
+        final token = paired.json['token']! as String;
+        final audio = File('${tmp.path}/Original.wav')
+          ..writeAsBytesSync(wav(1));
+        await call(
+          'POST',
+          '/api/v1/transfers/queue',
+          baseUrl: root,
+          token: token,
+          json: {
+            'tracks': [
+              {'path': audio.path},
+            ],
+            'quality': 'aac_256k',
+            'precompute_dsp': false,
+          },
+        );
+        final row = broken.queue.items.single;
+        expect(row, containsPair('quality', 'original'));
+        expect(row, containsPair('requested_quality', 'aac_256k'));
+        expect(row, containsPair('extension', 'wav'));
+        expect(row['conversion_note'], contains('Could not convert'));
+        final downloaded = await call(
+          'GET',
+          '${row['stream_path']}&token=$token',
+          baseUrl: root,
+        );
+        expect(downloaded.headers.contentType?.mimeType, 'audio/wav');
+        expect(downloaded.bytes, audio.readAsBytesSync());
+      },
+    );
+
+    test(
+      'phone uploads follow the host format and keep lower-quality bytes intact',
+      skip: Ffmpeg.which('ffprobe') == null || Ffmpeg.which('ffmpeg') == null,
+      () async {
+        final token = await pair();
+        final bytes = wav(1);
+        srv.layout.format = FormatProfile.cd;
+        final cd = await push(
+          'Suite.wav',
+          {'size': bytes.length},
+          bytes,
+          token,
+        );
+        expect(cd.status, 200);
+        final cdPath = cd.json['path']! as String;
+        expect(cdPath, endsWith('Suite.flac'));
+        final cdProbe = await ffmpeg!.probeAudio(cdPath);
+        expect(cdProbe?.sampleRate, 44100);
+        expect(cdProbe?.bitDepth, 16);
+        srv.layout.format = FormatProfile.aac256;
+        final aac = await push(
+          'Suite.wav',
+          {'size': bytes.length},
+          bytes,
+          token,
+        );
+        expect(aac.status, 200);
+        expect(aac.json['path'], endsWith('Suite.m4a'));
+        final source = File('${tmp.path}/input.wav')..writeAsBytesSync(bytes);
+        final low = '${tmp.path}/low.mp3';
+        final make = await Process.run(ffmpeg!.path, [
+          '-v',
+          'error',
+          '-i',
+          source.path,
+          '-b:a',
+          '96k',
+          low,
+        ]);
+        expect(make.exitCode, 0, reason: '${make.stderr}');
+        final original = File(low).readAsBytesSync();
+        final kept = await push(
+          'Low.mp3',
+          {'size': original.length},
+          original,
+          token,
+        );
+        expect(kept.status, 200);
+        expect(kept.json['path'], endsWith('Low.mp3'));
+        expect(File(kept.json['path']! as String).readAsBytesSync(), original);
+      },
+    );
 
     test('queue, list, download, ack', () async {
       final token = await pair();
@@ -1072,23 +1273,45 @@ void main() {
       expect(past.headers.value('content-range'), 'bytes */3000');
     });
 
-    test('re-queueing a track replaces its entry (stable id)', () async {
-      await srv.queueTracks(
-        [
-          {'path': track.path},
-        ],
-        quality: 'original',
-        precomputeDsp: false,
-      );
-      await srv.queueTracks(
-        [
-          {'path': track.path},
-        ],
-        quality: 'original',
-        precomputeDsp: false,
-      );
-      expect(srv.queue.items, hasLength(1));
-    });
+    test(
+      'concurrent sends and retries reuse the advertised original',
+      () async {
+        final token = await pair();
+        final original = track.readAsBytesSync();
+        Future<List<Map<String, Object?>>> send() => srv.queueTracks(
+          [
+            {'path': track.path},
+          ],
+          quality: 'original',
+          precomputeDsp: false,
+        );
+        final [first, second] = await Future.wait([send(), send()]);
+        expect(first.single['stream_path'], second.single['stream_path']);
+        expect(srv.queue.items, hasLength(1));
+        final files = srv.home.outbox
+            .listSync(recursive: true)
+            .whereType<File>();
+        expect(files, hasLength(1));
+
+        final url = '${first.single['stream_path']}&token=$token';
+        final whole = await call('GET', url);
+        expect(whole.bytes, original);
+        track.writeAsBytesSync([7, 8, 9]);
+        final retried = await send();
+        expect(retried.single['stream_path'], first.single['stream_path']);
+        final rest = await call(
+          'GET',
+          url,
+          headers: {
+            'range': 'bytes=1000-',
+            'if-range': whole.headers.value('etag')!,
+          },
+        );
+        expect(rest.status, 206);
+        expect(rest.bytes, original.sublist(1000));
+        expect(track.readAsBytesSync(), [7, 8, 9]);
+      },
+    );
 
     test('the queue survives a restart', () async {
       await srv.queueTracks(

@@ -124,7 +124,7 @@ class AppDownloadHost implements DownloadHost {
     _acquired[job.metadata] = tracks;
     final pipe = _pipeline(isPrivate);
     final requestedTier = parsed.source == 'companion'
-        ? null
+        ? FormatProfile.tryParse(job.metadata['requested_format'])
         : FormatProfile.tryParse(job.qualityLabel);
     final published = <String>[];
     for (final track in tracks) {
@@ -135,6 +135,10 @@ class AppDownloadHost implements DownloadHost {
           targetDir: dir,
           requestedTier: requestedTier,
           deviceFormat: _currentDeviceFormat(),
+          senderFormat: FormatProfile.tryParse(job.metadata['sender_format']),
+          songUid: job.metadata['song_uid'] as String?,
+          onDegraded: (message) => snack('${job.title}: $message'),
+          senderNote: job.metadata['conversion_note'] as String?,
           onProgress: progress,
           isCancelled: isCancelled,
         ),
@@ -302,6 +306,10 @@ class _AcquiredTrack {
     required String targetDir,
     required FormatProfile? requestedTier,
     required FormatProfile deviceFormat,
+    FormatProfile? senderFormat,
+    String? songUid,
+    String? senderNote,
+    void Function(String)? onDegraded,
     required DownloadProgress onProgress,
     required bool Function() isCancelled,
   }) async {
@@ -312,6 +320,8 @@ class _AcquiredTrack {
         targetDir: targetDir,
         requestedTier: requestedTier,
         deviceFormat: deviceFormat,
+        songUid: songUid,
+        senderFormat: senderFormat,
         metadata: metadata,
         coverBytes: cover,
         alreadyPresent: alreadyPresent,
@@ -319,6 +329,9 @@ class _AcquiredTrack {
         isCancelled: isCancelled,
       ),
     );
+    final note =
+        result.conversionNote ?? (result.converted ? null : senderNote);
+    if (note != null) onDegraded?.call(note);
     cover = null;
     return result.finalPath;
   }

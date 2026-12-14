@@ -7,9 +7,12 @@ import 'package:maian_native/maian_native.dart';
 import 'package:mai_an_core/catalogue.dart'
     show
         ConversionPlan,
+        ConversionSite,
         FormatProfile,
+        effectiveDownloadFormat,
         fileFactsOf,
         planLocalDownloadConversion,
+        planTransferConversion,
         songTagsOf,
         songUidOf;
 import 'package:mai_an_core/search_result.dart' show AudioQuality;
@@ -55,6 +58,8 @@ class DownloadCompletionRequest {
     this.cancel,
     this.isCancelled,
     this.replaceCopy,
+    this.songUid,
+    this.senderFormat,
   });
 
   /// Raw downloaded file on disk (e.g. `Music/Soulseek/...` or downloaded
@@ -93,6 +98,8 @@ class DownloadCompletionRequest {
   final TranscodeCancel? cancel;
   final bool Function()? isCancelled;
   final Future<void> Function(ScannedTrack, AudioQuality)? replaceCopy;
+  final String? songUid;
+  final FormatProfile? senderFormat;
 }
 
 /// Verified outcome of [DownloadCompletionPipeline.complete].
@@ -155,6 +162,34 @@ class DownloadCompletionPipeline {
   final MediaFileScanner? mediaScan;
   final bool Function(String path)? isAppPrivate;
   final bool isPhone;
+
+  /// Encodes a cache hit without consuming the cache's verified original.
+  Future<void> keepCachedCopy(
+    File file,
+    String uid,
+    String destination,
+    FormatProfile format,
+  ) async {
+    final target = File(destination);
+    final scratch = await target.parent.createTemp('.maian-kept-');
+    try {
+      final staged = await file.copy(
+        '${scratch.path}/${target.uri.pathSegments.last}',
+      );
+      final result = await complete(
+        DownloadCompletionRequest(
+          sourcePath: staged.path,
+          source: 'companion',
+          targetDir: target.parent.path,
+          deviceFormat: format,
+          songUid: uid,
+        ),
+      );
+      if (!result.catalogued) throw StateError('The library is unavailable.');
+    } finally {
+      await scratch.delete(recursive: true);
+    }
+  }
 
   /// Adapter matching O6's `downloadFromSource(..., completeTrack: ...)`
   /// closure signature (`Future<String> Function(String, TrackMetadata, String?)`).
@@ -271,6 +306,7 @@ class DownloadCompletionPipeline {
         srcFile.path,
         resolvedMeta,
         srcFile.path,
+        songUid: request.songUid,
       );
       final indexed = await _catalogue(track);
       return DownloadCompletionResult(
@@ -293,13 +329,16 @@ class DownloadCompletionPipeline {
 
     try {
       // ── Stage 2: Plan & optionally convert (C6 + C7 + C3) ────────────────
-      final ConversionPlan plan = planLocalDownloadConversion(
-        source: sourceQuality,
-        deviceFormat: request.deviceFormat,
-        requestedTier: request.requestedTier,
-        hasFfmpeg: false,
-        isPhone: isPhone,
-      );
+      final ConversionPlan plan = request.source == 'companion'
+          ? _receivedCopyPlan(request, sourceQuality)
+          : planLocalDownloadConversion(
+              source: sourceQuality,
+              deviceFormat: request.deviceFormat,
+              requestedTier: request.requestedTier,
+              hasFfmpeg: false,
+              isPhone: isPhone,
+            );
+      final shouldConvert = plan.convertLocally || plan.convertOnReceiver;
 
       if (request.source == 'library' && !plan.convertLocally) {
         throw DownloadCompletionException(
@@ -314,7 +353,7 @@ class DownloadCompletionPipeline {
         sourcePath: request.sourcePath,
         sourceExt: srcExt,
         scratchDir: scratch.path,
-        converting: plan.convertLocally,
+        converting: shouldConvert,
         peerFolder: request.source == 'soulseek',
       );
       checkCancelled();
@@ -326,7 +365,7 @@ class DownloadCompletionPipeline {
       var currentPath = request.sourcePath;
       var currentExt = srcExt;
 
-      if (plan.convertLocally && plan.target.isLossy) {
+      if (shouldConvert && plan.target.isLossy) {
         final kbps = plan.target.bitrateKbps ?? kTranscodeDefaultKbps;
         final stagedConv = '${scratch.path}/converted.m4a';
 
@@ -438,7 +477,12 @@ class DownloadCompletionPipeline {
         finalExt: currentExt,
         converted: converted,
       );
-      final verified = _buildScannedTrack(currentPath, resolvedMeta, finalPath);
+      final verified = _buildScannedTrack(
+        currentPath,
+        resolvedMeta,
+        finalPath,
+        songUid: request.songUid,
+      );
       if (originalStat != null) {
         final currentStat = srcFile.statSync();
         if (currentStat.type != FileSystemEntityType.file ||
@@ -526,6 +570,29 @@ class DownloadCompletionPipeline {
     return true;
   }
 
+  ConversionPlan _receivedCopyPlan(
+    DownloadCompletionRequest request,
+    AudioQuality source,
+  ) {
+    var target = effectiveDownloadFormat(
+      deviceFormat: request.deviceFormat,
+      requestedTier: request.requestedTier,
+    );
+    if (request.senderFormat == target && target.transcodes) {
+      return const ConversionPlan(
+        target: FormatProfile.original,
+        site: ConversionSite.none,
+      );
+    }
+    if (target == FormatProfile.aacVbr && isPhone) target = FormatProfile.high;
+    return planTransferConversion(
+      source: source,
+      targetFormat: target,
+      senderHasFfmpeg: false,
+      receiverIsPhone: isPhone,
+    );
+  }
+
   String _chooseFinalPath({
     required DownloadCompletionRequest request,
     required TrackMetadata meta,
@@ -565,8 +632,9 @@ class DownloadCompletionPipeline {
   ScannedTrack _buildScannedTrack(
     String path,
     TrackMetadata fallbackMeta,
-    String finalPath,
-  ) {
+    String finalPath, {
+    String? songUid,
+  }) {
     final st = FileStat.statSync(path);
     final mtime = st.modified.microsecondsSinceEpoch / 1e6;
     final fmt = formatOf(finalPath);
@@ -614,7 +682,7 @@ class DownloadCompletionPipeline {
         if (fallbackMeta.album.year.isNotEmpty) 'year': fallbackMeta.album.year,
         ...songTagsOf(tag),
       },
-      songUid: songUidOf(tag),
+      songUid: songUid ?? songUidOf(tag),
       facts: fileFactsOf(tag, codec: fmt, mtime: mtime),
     );
   }

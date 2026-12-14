@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:mai_an_core/catalogue.dart';
 
 import 'ffmpeg.dart';
+import 'copy_format.dart';
 import 'home.dart';
 import 'os/os.dart';
 import 'rpc.dart';
@@ -520,14 +521,56 @@ class MacPlayback {
   Future<String?> keepCached(
     String uid,
     String dir,
-    ({int id, String rel})? Function(String path) place,
-  ) async {
+    ({int id, String rel})? Function(String path) place, {
+    FormatProfile format = FormatProfile.original,
+    Ffmpeg? ffmpeg,
+    void Function(String)? onNote,
+  }) async {
     final sid = _cat.songIdByUid(uid);
     if (sid == null) return null;
     final hit = await cachedCopy(streamCache, copiesOf(_cat, sid, here: _me));
     if (hit == null) return null;
     await Directory(dir).create(recursive: true);
     final dest = freeNameFor(dir, hit.copy);
+    if (format.transcodes) {
+      final scratch = await Directory(dir).createTemp('.maian-kept-');
+      try {
+        final prepared = await prepareCopy(
+          source: hit.file.path,
+          sourceName: hit.copy.path,
+          target: format,
+          ffmpeg: ffmpeg,
+          sending: false,
+          encode: (profile) => ffmpeg!.convert(
+            hit.file.path,
+            profile,
+            '${scratch.path}/audio.${profile.extension}',
+          ),
+        );
+        if (prepared.note case final note?) onNote?.call(note);
+        if (prepared.applied != FormatProfile.original) {
+          final dot = dest.lastIndexOf('.');
+          final stem = dot > dest.lastIndexOf('/')
+              ? dest.substring(0, dot)
+              : dest;
+          final ext = prepared.applied.extension;
+          var path = '$stem.$ext';
+          for (
+            var i = 2;
+            FileSystemEntity.typeSync(path, followLinks: false) !=
+                FileSystemEntityType.notFound;
+            i++
+          ) {
+            path = '$stem ($i).$ext';
+          }
+          if (place(path) == null) return null;
+          renameFileRetrying(File(prepared.path), path);
+          return path;
+        }
+      } finally {
+        await scratch.delete(recursive: true);
+      }
+    }
     final at = place(dest);
     if (at == null) return null;
     final id = await keepFromCache(
