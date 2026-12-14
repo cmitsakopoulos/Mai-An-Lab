@@ -154,9 +154,9 @@ void main() {
       const filename = r'@@music\Private\Trial.flac';
       var actual = 0;
       peer.listen((line) {
-        final cmd = jsonDecode(line as String) as Map;
+        final cmd = jsonDecode(line as String) as Map<String, Object?>;
         final id = cmd['id'];
-        void send(Map msg) => peer.add(jsonEncode({'id': id, ...msg}));
+        void send(Map<String, Object?> msg) => peer.add(jsonEncode({'id': id, ...msg}));
         if (cmd['method'] == 'search') {
           send({
             'kind': 'searchResponse',

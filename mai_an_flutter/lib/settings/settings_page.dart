@@ -108,6 +108,7 @@ CompanionLabPage companionLabPageFor(
   CompanionLabPairing pairing,
 ) => CompanionLabPage(
   session: d.iphoneSoulseek!,
+  defaultQuality: d.config.config.sources.defaultQuality,
   pairing: pairing,
   library: d.library,
   music: () async => Directory(d.iphoneSoulseekMusic!),
@@ -119,6 +120,7 @@ Future<void> showDirectSoulseekSearch(NavigatorState nav, SettingsDeps d) =>
       MaterialPageRoute<void>(
         builder: (_) => IPhoneDirectSearch(
           session: d.iphoneSoulseek!,
+          defaultQuality: d.config.config.sources.defaultQuality,
           library: d.library,
           play: (path) => _playSoulseekTrack(d, path),
         ),

@@ -22,9 +22,11 @@ class CompanionLabPage extends StatefulWidget {
     required this.session,
     required this.library,
     required this.play,
+    this.defaultQuality,
   });
   final CompanionLabPairing pairing;
   final SoulseekSession session;
+  final String? defaultQuality;
   final LibraryController library;
   final Future<Directory> Function() music;
   final Future<void> Function(String) play;
@@ -224,15 +226,12 @@ class _CompanionLabPageState extends State<CompanionLabPage> {
   }
 
   Future<void> download(Map<String, Object?> item) async {
-    final file = item['slsk_file'] as SoulseekFile;
-    final peer = item['username'] as String;
-    final route = session.connectedRoute;
-    if (route == null) return;
-    if (!await confirmSoulseekDownload(context, session, [file], peer)) {
-      return;
-    }
-    if (!mounted || session.connectedRoute != route) return;
-    await session.download(peer, file);
+    await downloadIPhoneResult(
+      context,
+      widget.session,
+      item,
+      widget.defaultQuality,
+    );
   }
 
   @override

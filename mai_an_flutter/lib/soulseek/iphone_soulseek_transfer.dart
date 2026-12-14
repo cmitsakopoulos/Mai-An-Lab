@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import 'package:mai_an_core/formats.dart';
+import '../downloads/quality_selector.dart';
 import '../core/notify.dart';
 import '../library/library_controller.dart';
 import 'soulseek_models.dart';
@@ -83,6 +85,49 @@ Future<bool> confirmSoulseekDownload(
         ),
       ) ??
       false;
+}
+
+/// Use the same quality sheet as regular Search, retaining the original
+/// session and selected file while the confirmation and picker are open.
+Future<void> downloadIPhoneResult(
+  BuildContext context,
+  SoulseekSession session,
+  Map<String, Object?> item,
+  String? defaultQuality,
+) async {
+  final file = item['slsk_file'] as SoulseekFile;
+  final peer = item['username'] as String;
+  final route = session.connectedRoute;
+  if (route == null ||
+      !await confirmSoulseekDownload(context, session, [file], peer) ||
+      !context.mounted ||
+      route != session.connectedRoute) {
+    return;
+  }
+  Future<void> submit([String? tier]) async {
+    if (!context.mounted || route != session.connectedRoute) return;
+    try {
+      await session.download(
+        peer,
+        file,
+        requestedTier: FormatProfile.tryParseTier(tier),
+      );
+    } catch (error) {
+      if (context.mounted) notifyText('Soulseek', 'Download ended: $error');
+    }
+  }
+
+  if (!indexesSoulseekFile(file)) return submit();
+  await showQualitySelectorBatch(
+    context,
+    records: [
+      {...item, 'source': 'soulseek'},
+    ],
+    defaultQuality: defaultQuality,
+    queue: null,
+    submit: submit,
+    onSnack: (message, {icon}) => notifyText('Soulseek', message),
+  );
 }
 
 /// Only offer playback once the imported file is present in the library.

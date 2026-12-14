@@ -111,7 +111,7 @@ void main() {
       expect(player.position.inMilliseconds, greaterThanOrEqualTo(3350));
       // ignore: avoid_print
       print(
-        'QR decoded, paired and authenticated. Remote path $pathLabel; online paused at ${remotePausedMs} ms; offline kept copy verified; audio ${hash.toString()}, duration ${duration.inMilliseconds} ms, position ${player.position.inMilliseconds} ms.',
+        'QR decoded, paired and authenticated. Remote path $pathLabel; online paused at $remotePausedMs ms; offline kept copy verified; audio ${hash.toString()}, duration ${duration.inMilliseconds} ms, position ${player.position.inMilliseconds} ms.',
       );
     },
     skip: !const bool.hasEnvironment('COMPANION_QR_FIXTURE_PORT'),

@@ -14,8 +14,10 @@ class IPhoneDirectSearch extends StatefulWidget {
     required this.session,
     required this.library,
     required this.play,
+    this.defaultQuality,
   });
   final SoulseekSession session;
+  final String? defaultQuality;
   final LibraryController library;
   final ValueChanged<String> play;
 
@@ -78,17 +80,13 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
   }
 
   Future<void> download(Map<String, Object?> item) async {
-    final file = item['slsk_file'] as SoulseekFile;
-    final peer = item['username'] as String;
-    if (!await confirmSoulseekDownload(context, widget.session, [file], peer)) {
-      return;
-    }
-    if (!mounted || route != widget.session.connectedRoute) return;
-    try {
-      await widget.session.download(peer, file);
-    } catch (error) {
-      if (mounted) setState(() => status = 'Download ended: $error');
-    }
+    if (route == null || route != widget.session.connectedRoute) return;
+    await downloadIPhoneResult(
+      context,
+      widget.session,
+      item,
+      widget.defaultQuality,
+    );
   }
 
   @override

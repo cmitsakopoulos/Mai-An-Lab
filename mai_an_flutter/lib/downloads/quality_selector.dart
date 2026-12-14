@@ -97,20 +97,20 @@ Future<String?> showQualitySelector(
 Future<String?> showQualitySelectorBatch(
   BuildContext context, {
   required List<Map<String, Object?>> records,
-  required DownloadQueue queue,
+  required DownloadQueue? queue,
   required void Function(String message, {IconData? icon}) onSnack,
   String? defaultQuality,
   VoidCallback? onDone,
   Future<void> Function(String tier)? submit,
   List<SearchResult>? delegatedFiles,
 }) async {
-  if (records.isEmpty) return null;
+  if (records.isEmpty || (queue == null && submit == null)) return null;
   final source = '${records.first['source'] ?? 'qobuz'}';
   // Private Direct and pinned Companion sessions never hand their account
   // to an addressed household job. Both routes use the selected session.
   final household = Platform.isIOS && source == 'soulseek'
       ? null
-      : queue.household;
+      : queue?.household;
   final choices =
       household?.devices.where((d) => d.sources.contains(source)).toList() ??
       [];
@@ -163,7 +163,7 @@ Future<String?> showQualitySelectorBatch(
       await submit(tier);
       onDone?.call();
     } else {
-      _submitRecords(records, tier, queue, onSnack, onDone);
+      _submitRecords(records, tier, queue!, onSnack, onDone);
     }
   }
 
