@@ -155,6 +155,7 @@ Future<List<String>> downloadFromSource({
   int? quality,
   bool Function(String path)? isAppPrivate,
   SourceDownloadProgress? progressCallback,
+  void Function(int received, int? total)? byteProgress,
   bool Function()? isCancelled,
   SourceClientFactory? clientFactory,
   TrackTagWriter? tagWriter,
@@ -257,11 +258,13 @@ Future<List<String>> downloadFromSource({
 
     final activeJobs = <(Map<String, Object?>, Downloadable)>[];
     var totalBytes = 0;
+    var allSizesKnown = true;
     for (var i = 0; i < resolved.length; i++) {
       final d = resolved[i];
       if (d != null) {
         activeJobs.add((tracks[i], d));
         totalBytes += d.cachedSize ?? 0;
+        allSizesKnown = allSizesKnown && (d.cachedSize ?? 0) > 0;
       }
     }
     if (activeJobs.isEmpty) {
@@ -283,6 +286,9 @@ Future<List<String>> downloadFromSource({
         : 6;
     final dlSem = _Semaphore(maxConn);
     final savedPaths = <String>[];
+    final byteClock = Stopwatch()..start();
+    var lastByteUpdate = 0;
+    byteProgress?.call(0, allSizesKnown ? totalBytes : null);
 
     void triggerUpdate([String status = 'Downloading', bool force = false]) {
       final now = DateTime.now().millisecondsSinceEpoch;
@@ -316,15 +322,29 @@ Future<List<String>> downloadFromSource({
             final filename = cleanFilename(
               '$padded. $title.${downloadable.extension}',
             );
-            final destPath = normalizeNfc(
-              '$downloadDir${Platform.pathSeparator}$filename',
-            );
+            final destPath = _reserveDownload(downloadDir, filename);
 
             try {
-              await downloadable.download(destPath, (len) {
-                downloadedBytes += len;
-                triggerUpdate();
-              }, isCancelled: isCancelled);
+              try {
+                await downloadable.download(destPath, (len) {
+                  downloadedBytes += len;
+                  final elapsed = byteClock.elapsedMilliseconds;
+                  if (byteProgress != null && elapsed - lastByteUpdate >= 100) {
+                    lastByteUpdate = elapsed;
+                    byteProgress(
+                      downloadedBytes,
+                      allSizesKnown && totalBytes >= downloadedBytes
+                          ? totalBytes
+                          : null,
+                    );
+                  }
+                  triggerUpdate();
+                }, isCancelled: isCancelled);
+              } catch (_) {
+                final partial = File(destPath);
+                if (partial.existsSync()) partial.deleteSync();
+                rethrow;
+              }
               if (isCancelled != null && isCancelled()) {
                 final partial = File(destPath);
                 if (partial.existsSync()) partial.deleteSync();
@@ -355,10 +375,25 @@ Future<List<String>> downloadFromSource({
         }(),
     ]);
 
+    byteProgress?.call(downloadedBytes, downloadedBytes);
     progressCallback?.call('Finished', 100, 'Download complete.');
     return savedPaths;
   } finally {
     await client.close();
+  }
+}
+
+String _reserveDownload(String dir, String name) {
+  final parts = pyPathParts(name);
+  for (var suffix = 1; ; suffix++) {
+    final leaf = suffix == 1 ? name : '${parts.stem} ($suffix)${parts.suffix}';
+    final path = normalizeNfc('$dir${Platform.pathSeparator}$leaf');
+    try {
+      File(path).createSync(exclusive: true);
+      return path;
+    } on PathExistsException {
+      // Another occurrence already reserved it.
+    }
   }
 }
 

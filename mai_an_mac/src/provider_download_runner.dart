@@ -94,12 +94,14 @@ class ProviderDownloadRunner {
     required this.completion,
     required this.deviceName,
     this.vpn = HostVpnGuard.new,
+    this.clientFactory,
   });
 
   final Map<String, Object?>? Function(String, {String? requester}) credentials;
   final HostDownloadCompletion completion;
   final String deviceName;
   final HostVpnGuard Function() vpn;
+  final SourceClientFactory? clientFactory;
 
   Future<void> run(ActiveDownload work) async {
     final job = work.request;
@@ -148,12 +150,21 @@ class ProviderDownloadRunner {
             config: config,
             quality: _quality(job.source, job.tier),
             tempDir: scratch,
-            clientFactory: (source, config) => buildSourceClient(
-              source,
-              config,
-              http: IoSourceHttpClient(clientFactory: guard.createBoundClient),
-            ),
+            clientFactory:
+                clientFactory ??
+                (source, config) => buildSourceClient(
+                  source,
+                  config,
+                  http: IoSourceHttpClient(
+                    clientFactory: guard.createBoundClient,
+                  ),
+                ),
             isCancelled: () => work.stopped || vpnFailure != null,
+            byteProgress: (received, total) {
+              if (!work.stopped && vpnFailure == null) {
+                work.transferring(index, received: received, total: total);
+              }
+            },
             completeTrack: (path, metadata, cover) async {
               final result = await completion.publish(
                 path,
