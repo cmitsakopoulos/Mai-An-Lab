@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:mai_an_lab/core/app_config.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/main.dart' as app;
 import 'package:mai_an_lab/onboarding/onboarding.dart';
@@ -145,10 +146,12 @@ Future<void> _seed() async {
   );
   await repo.close();
   File(onboardedMarkerPath(data)).writeAsStringSync('synthetic');
-  File('$data/config.toml').writeAsStringSync(
-    '[general]\nstartup_page = "Search"\n\n'
-    '[landing]\nnew_releases = false\n',
-  );
+  File(AppConfig.pathFor(data))
+    ..parent.createSync(recursive: true)
+    ..writeAsStringSync(
+      '[general]\nstartup_page = "Search"\n\n'
+      '[landing]\nnew_releases = false\n',
+    );
 }
 
 Future<void> _host(String step) async {
@@ -178,6 +181,7 @@ void main() {
       i < 60 && find.text('Most Listened Tracks').evaluate().isEmpty;
       i++
     ) {
+      if (i == 10) await t.tap(find.text('Search').last);
       await wait(500);
     }
     expect(find.text('Most Listened Tracks'), findsWidgets);
@@ -206,7 +210,10 @@ void main() {
       matching: find.byIcon(Icons.pause_rounded),
     );
     if (pause.evaluate().isNotEmpty) await t.tap(pause.first);
-    await wait(4000);
+    // Kept 8 s after a touch on it, then 1.5 s of grace and the slide.
+    await wait(3000);
+    await _host('03a-paused-just-tapped');
+    await wait(8500);
     await _host('03-paused');
 
     // The deliberate pull up from the tab bar (does nothing before).
