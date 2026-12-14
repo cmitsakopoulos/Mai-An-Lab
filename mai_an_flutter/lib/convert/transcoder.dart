@@ -240,7 +240,7 @@ class TranscodeCapabilities {
         supportsAlacEncode: true,
         maxAacSampleRate: 48_000,
         flacEncodeConstraint:
-            'iOS AudioToolbox decodes FLAC natively but does not provide a FLAC encoder.',
+            'Local 16-bit FLAC encoding is not enabled on mai_an/transcode; Companion converts CD 16-bit FLAC and iPhone keeps hi-res lossless as-is.',
       );
     }
     if (android) {
@@ -332,7 +332,7 @@ class TranscodeCapabilities {
     if (canEncodeLocally(profile)) return null;
     if (profile == FormatProfile.cd) {
       return platform == 'ios'
-          ? 'Available on a computer (iPhone has no local FLAC encoder)'
+          ? 'Available on a computer (CD 16-bit FLAC converts on Companion)'
           : 'Available on a computer';
     }
     return 'Available on a computer';
@@ -371,7 +371,7 @@ class TranscodeCapabilities {
   String? localSkipNote(FormatProfile profile) {
     if (profile == FormatProfile.cd && !supportsFlacEncode) {
       return platform == 'ios'
-          ? 'Kept lossless as-is: iPhone has no native FLAC encoder'
+          ? 'Kept lossless as-is: CD 16-bit FLAC conversion runs on Companion'
           : 'Kept lossless as-is: this phone has no FLAC resampler';
     }
     if (profile.transcodes && !canEncodeLocally(profile)) {

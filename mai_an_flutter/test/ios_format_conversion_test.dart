@@ -355,10 +355,10 @@ void main() {
       expect(ios.deviceOptionSubtitle(FormatProfile.cd), contains('Companion'));
       expect(
         ios.libraryConversionWhy(FormatProfile.cd, hasHost: false),
-        contains('no local FLAC encoder'),
+        contains('Companion'),
       );
       expect(ios.libraryConversionWhy(FormatProfile.cd, hasHost: true), isNull);
-      expect(ios.localSkipNote(FormatProfile.cd), contains('no native FLAC encoder'));
+      expect(ios.localSkipNote(FormatProfile.cd), contains('Companion'));
 
       // AAC VBR stays computer-only.
       expect(ios.canEncodeLocally(FormatProfile.aacVbr), isFalse);
@@ -537,8 +537,8 @@ void main() {
       expect(cdOutcome.converted, isFalse);
       expect(cdOutcome.appliedFormat, FormatProfile.original);
       expect(cdOutcome.finalPath.endsWith('.flac'), isTrue);
-      expect(cdOutcome.conversionNote, contains('no native FLAC encoder'));
-      expect(notes.last, contains('no native FLAC encoder'));
+      expect(cdOutcome.conversionNote, contains('Companion'));
+      expect(notes.last, contains('Companion'));
       expect(backend.calls, isEmpty);
 
       // Verify bytes are genuinely still 24-bit / 96 kHz FLAC, never relabeled.

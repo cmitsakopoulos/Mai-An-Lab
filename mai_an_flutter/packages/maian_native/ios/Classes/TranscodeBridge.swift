@@ -730,19 +730,13 @@ public final class TranscodeBridge: NSObject, FlutterPlugin {
       }
 
       // Synchronize ExtAudioFile's converter config after mutating AudioConverter properties.
-      var cfg: CFArray?
-      var cfgSize = UInt32(MemoryLayout<CFArray?>.size)
-      if ExtAudioFileGetProperty(
-        outFile,
-        kExtAudioFileProperty_ConverterConfig,
-        &cfgSize,
-        &cfg
-      ) == noErr {
-        _ = ExtAudioFileSetProperty(
+      var nilConfig: UnsafeRawPointer? = nil
+      _ = withUnsafePointer(to: &nilConfig) { ptr in
+        ExtAudioFileSetProperty(
           outFile,
           kExtAudioFileProperty_ConverterConfig,
-          cfgSize,
-          &cfg
+          UInt32(MemoryLayout<UnsafeRawPointer?>.size),
+          ptr
         )
       }
     }
@@ -1110,7 +1104,7 @@ public final class TranscodeBridge: NSObject, FlutterPlugin {
       property: kAudioFormatProperty_Decoders,
       formatID: kAudioFormatFLAC
     )
-    let supportsFlacEncode = hasAudioCodec(
+    let platformHasFlacEncoder = hasAudioCodec(
       property: kAudioFormatProperty_Encoders,
       formatID: kAudioFormatFLAC
     )
@@ -1118,9 +1112,13 @@ public final class TranscodeBridge: NSObject, FlutterPlugin {
       property: kAudioFormatProperty_Encoders,
       formatID: kAudioFormatAppleLossless
     )
-    let flacConstraint: Any = supportsFlacEncode
-      ? NSNull()
-      : "iOS AudioToolbox decodes FLAC natively but does not provide a FLAC encoder."
+    // `mai_an/transcode` implements AAC-LC (192/256/320 kbps) only; CD (16-bit
+    // FLAC) conversion runs on Companion while iPhone keeps hi-res lossless
+    // untouched (never silently relabeled).
+    let supportsFlacEncode = false
+    let flacConstraint =
+      "Local 16-bit FLAC encoding is not enabled on mai_an/transcode; "
+      + "Companion converts CD 16-bit FLAC and iPhone keeps hi-res lossless as-is."
 
     return [
       "platform": "ios",
@@ -1129,6 +1127,7 @@ public final class TranscodeBridge: NSObject, FlutterPlugin {
       "supportsAacVbr": false,
       "supportsFlacDecode": supportsFlacDecode,
       "supportsFlacEncode": supportsFlacEncode,
+      "platformHasFlacEncoder": platformHasFlacEncoder,
       "supportsAlacEncode": supportsAlacEncode,
       "maxAacSampleRate": 48_000,
       "flacEncodeConstraint": flacConstraint,

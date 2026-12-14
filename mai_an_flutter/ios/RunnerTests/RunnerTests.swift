@@ -600,6 +600,7 @@ final class TranscodeBridgeTests: XCTestCase {
     XCTAssertEqual(caps["supportsAacVbr"] as? Bool, false)
     XCTAssertEqual(caps["supportsFlacDecode"] as? Bool, true)
     XCTAssertEqual(caps["supportsFlacEncode"] as? Bool, false)
+    XCTAssertNotNil(caps["platformHasFlacEncoder"] as? Bool)
     XCTAssertEqual(caps["maxAacSampleRate"] as? Int, 48_000)
     let constraint = try XCTUnwrap(caps["flacEncodeConstraint"] as? String)
     XCTAssertFalse(constraint.isEmpty)
@@ -775,9 +776,9 @@ final class TranscodeBridgeTests: XCTestCase {
       expectedChannels: 1
     )
 
-    // ALAC .m4a lossless source -> AAC-LC 192 kbps.
+    // ALAC .m4a lossless source (3.0s realistic broadband stereo) -> AAC-LC 192 kbps.
     let alacURL = workDir.appendingPathComponent("source_alac.m4a")
-    try writeSyntheticAlacM4a(to: alacURL, sampleRate: 44_100, channels: 2, durationSec: 2.0)
+    try writeSyntheticAlacM4a(to: alacURL, sampleRate: 44_100, channels: 2, durationSec: 3.0)
     let alacBytes = try Data(contentsOf: alacURL)
     let alacOut = workDir.appendingPathComponent("alac_out_192.m4a")
     let alacRes = try invokeSync(
@@ -1287,10 +1288,16 @@ final class TranscodeBridgeTests: XCTestCase {
     )
 
     var samples = [Int16](repeating: 0, count: totalFrames * channels)
+    var rng: UInt64 = 0x9E37_79B9_7F4A_7C15
     for f in 0..<totalFrames {
-      let s = Int16(sin(2.0 * Double.pi * 440.0 * Double(f) / Double(sampleRate)) * 12_000.0)
+      let t = Double(f) / Double(sampleRate)
       for ch in 0..<channels {
-        samples[f * channels + ch] = s
+        rng = rng &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        let noise = Double(Int16(bitPattern: UInt16(truncatingIfNeeded: rng >> 48))) / 32_768.0
+        let freq = ch == 0 ? 440.0 : 554.37
+        let tone = sin(2.0 * Double.pi * freq * t) * 0.45
+        let mixed = max(-0.95, min(0.95, tone + noise * 0.45))
+        samples[f * channels + ch] = Int16(mixed * 28_000.0)
       }
     }
     samples.withUnsafeMutableBytes { raw in
