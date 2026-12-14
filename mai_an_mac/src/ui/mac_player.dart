@@ -38,13 +38,27 @@ const changed = () => { MP.rev++; onChange(); tell(); };
 // ── The phone's Plays on (5.0 D2.9) ──
 // The phone hands its queue here, or works the songs it handed over; the
 // computer tells it what plays, so it can show it and take it back.
-let tellTimer = null;
+let tellTimer = null, reports = Promise.resolve(), reportPending = false;
+function reportNow() {
+  clearTimeout(tellTimer);
+  tellTimer = null;
+  // Keep at most one update behind an in-flight report. An older HTTP
+  // request mustn't put the previous title back after the next command.
+  if (!reportPending && !onServer()) {
+    reportPending = true;
+    reports = reports.then(() => {
+      reportPending = false;
+      return post('/api/play/now', {now: macNow()});
+    }).catch(() => {});
+  }
+  return reports;
+}
 function tell() {
   if (tellTimer || onServer()) return;
-  tellTimer = setTimeout(() => { tellTimer = null; post('/api/play/now', {now: macNow()}).catch(() => {}); }, 300);
+  tellTimer = setTimeout(reportNow, 300);
 }
 // Started by the first handover, not on load.
-let telling = null;
+let telling = null, handover = null, selection = 0;
 
 /// A command from the phone, as the computer's event stream brings it.
 export async function fromPhone(cmd) {
@@ -52,14 +66,23 @@ export async function fromPhone(cmd) {
   if (cmd.op === 'play_paths') {
     setOutput('mac');
     telling ??= setInterval(() => { if (MP.handed && macActive()) tell(); }, 2000);
-    const ok = await macPlay(cmd.paths || [], cmd.start || 0, null, {at: cmd.at ?? null, paused: cmd.paused === true, source: 'phone', quiet: true});
-    if (ok) notify('Playing here from ' + (cmd.from || 'the phone') + '.');
+    const pending = macPlay(cmd.paths || [], cmd.start || 0, null, {at: cmd.at ?? null, paused: cmd.paused === true, source: 'phone', quiet: true});
+    handover = pending;
+    try {
+      if (!await pending || handover !== pending) return;
+      if (!cmd.replaceHandover) notify('Playing here from ' + (cmd.from || 'the phone') + '.');
+    } finally {
+      if (handover === pending) handover = null;
+    }
   } else if (cmd.op === 'stop') {
+    handover = null;
     stopMac();
   } else if (MAC_OPS.has(cmd.op)) {
-    macCmd(cmd.op, cmd);
+    const requested = selection;
+    if (handover && (!await handover || selection !== requested)) return;
+    await macCmd(cmd.op, cmd);
   }
-  tell();
+  await reportNow();
 }
 
 // ── Output: where the next song plays ──
@@ -329,9 +352,14 @@ function skipped(items) {
 /// seconds into the first one (a handover).
 export async function macPlay(refs, start = 0, what = null, opts = {}) {
   if (onServer()) { notify(SERVER_NO_PLAY, {kind: 'problem'}); return false; }
+  const requested = ++selection;
   unlock();
   let items;
-  try { items = await resolve(refs); } catch (e) { notify(e.message, {kind: 'problem'}); return false; }
+  try { items = await resolve(refs); } catch (e) {
+    if (requested === selection) notify(e.message, {kind: 'problem'});
+    return false;
+  }
+  if (requested !== selection) return false;
   // Each keeps its place in [refs], so the phone can follow (D2.9).
   items.forEach((x, k) => { x.n = k; });
   MP.handed = opts.source === 'phone';
@@ -416,6 +444,7 @@ export function macTakeOver() {
 }
 
 export function stopMac() {
+  selection++;
   if (!audio) return;
   record(false);
   audio.pause();

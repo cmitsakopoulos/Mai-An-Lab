@@ -66,10 +66,14 @@ class PagePlayer {
       throw const FormatException('Seek where?');
     }
     if (_tabs.isEmpty) throw StateError('No page is open');
-    final to = op == 'play_paths' ? _tabs.last : (_holder ?? _tabs.last);
+    final replacement = op == 'play_paths' && cmd['replaceHandover'] == true;
+    final to = op == 'play_paths' && !replacement
+        ? _tabs.last
+        : (_holder ?? _tabs.last);
     if (op == 'play_paths') _holder = to;
     to({
       'op': op,
+      if (replacement) 'replaceHandover': true,
       if (cmd['paths'] case final List p) 'paths': [for (final r in p) '$r'],
       if (cmd['start'] case final num s) 'start': s.toInt(),
       if (cmd['at'] case final num a) 'at': a.toDouble(),

@@ -2143,8 +2143,36 @@ class UiServer {
             end();
           }
         });
-    Future<void> push() =>
-        send(() async => 'data: ${jsonEncode(await server.snapshot())}\n\n');
+    Future<String> snapshot() async =>
+        'data: ${jsonEncode(await server.snapshot())}\n\n';
+    var preparing = false, refreshAgain = false;
+    Future<void> push({bool first = false}) async {
+      if (preparing) {
+        refreshAgain = true;
+        return;
+      }
+      preparing = true;
+      try {
+        do {
+          refreshAgain = false;
+          if (first) {
+            // The first frame initializes the page before any commands.
+            await send(snapshot);
+            first = false;
+          } else {
+            // Disk or network probes may take time. Keep the socket free
+            // for player and RPC frames while this snapshot is prepared.
+            final frame = await snapshot();
+            if (!closed) await send(() async => frame);
+          }
+        } while (refreshAgain && !closed);
+      } catch (e) {
+        log?.call('Event stream ended: $e');
+        end();
+      } finally {
+        preparing = false;
+      }
+    }
 
     final sub = server.changes.stream.listen((_) {
       // Coalesce bursts (an offload fires several changes a second).
@@ -2170,7 +2198,7 @@ class UiServer {
               send(() async => 'event: player\ndata: ${jsonEncode(cmd)}\n\n'),
             ),
           );
-    unawaited(push());
+    unawaited(push(first: true));
     await gone.future;
     leave?.call();
     server.pageClosed();
