@@ -169,6 +169,10 @@ class SoulseekTransfer {
   String? message;
   String? localPath;
 
+  /// When bytes last moved (or the transfer started moving): a minute
+  /// without any is "Stalled" (5.2 M1).
+  DateTime? lastBytesAt;
+
   String get id => '$username|${file.filename}';
 
   double get progress =>

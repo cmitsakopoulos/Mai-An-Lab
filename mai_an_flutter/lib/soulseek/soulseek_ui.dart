@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/notify.dart';
+import '../search/search_messages.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'soulseek_chat_ui.dart';
@@ -304,8 +305,7 @@ class _SoulseekSheet extends StatelessWidget {
                     style: TextStyle(color: Tokens.dim, fontSize: 12),
                   ),
                 ),
-              for (final t in transfers)
-                _TransferRow(transfer: t, onCancel: () => s.cancel(t)),
+              for (final t in transfers) _TransferRow(transfer: t, session: s),
               // Only when someone is downloading from us: no empty
               // section for a feature most sessions never see.
               if (s.uploads case final uploads when uploads.isNotEmpty) ...[
@@ -404,31 +404,36 @@ class _VpnLine extends StatelessWidget {
 }
 
 class _TransferRow extends StatelessWidget {
-  const _TransferRow({required this.transfer, required this.onCancel});
+  const _TransferRow({required this.transfer, required this.session});
 
   final SoulseekTransfer transfer;
-  final VoidCallback onCancel;
+  final SoulseekSession session;
 
   @override
   Widget build(BuildContext context) {
     final t = transfer;
-    final state = switch (t.state) {
-      TransferState.requested => 'Asking ${t.username}…',
-      TransferState.queuedRemotely =>
-        'In ${t.username}’s queue${t.queuePosition == null ? '' : ' (#${t.queuePosition})'}',
-      TransferState.transferring =>
-        '${(t.progress * 100).toStringAsFixed(0)}% of '
-            '${SoulseekResultSet.formatSize(t.file.size)}',
-      TransferState.completed => 'Done',
-      TransferState.failed => 'Failed: ${t.message ?? 'unknown'}',
-      TransferState.cancelled => 'Cancelled',
-      TransferState.paused => 'Paused: asked for again next session',
-    };
-    final color = switch (t.state) {
-      TransferState.transferring => context.decor(kSoulseekColor),
-      TransferState.completed => context.success,
-      TransferState.failed => context.status(const Color(0xFFFF453A)),
+    // One line and one action per state (5.2 M1, search_messages.dart).
+    final m = transferMessage(
+      t,
+      now: session.now(),
+      lastBytesAt: t.lastBytesAt,
+    );
+    final color = switch (m.tone) {
+      MessageTone.working => context.decor(kSoulseekColor),
+      MessageTone.done => context.success,
+      MessageTone.problem => context.status(const Color(0xFFFF453A)),
       _ => Tokens.dim,
+    };
+    final VoidCallback? run = switch (m.action) {
+      MessageAction.stop => () => session.cancel(t),
+      MessageAction.getAgain => () => unawaited(session.retry(t)),
+      MessageAction.goOnline => () => unawaited(session.goOnline()),
+      MessageAction.dismiss => () => session.dismiss(t),
+      MessageAction.trySomeoneElse =>
+        session.trySomeoneElse == null
+            ? null
+            : () => session.trySomeoneElse!(t),
+      _ => null,
     };
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -450,8 +455,8 @@ class _TransferRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  state,
-                  maxLines: 1,
+                  m.line,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: color, fontSize: 11),
                 ),
@@ -469,12 +474,24 @@ class _TransferRow extends StatelessWidget {
               ],
             ),
           ),
-          if (!t.state.isFinished && t.state != TransferState.paused)
+          if (run != null)
+            m.action == MessageAction.stop
+                ? IconButton(
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    color: Tokens.dim,
+                    tooltip: 'Stop',
+                    onPressed: run,
+                  )
+                : TextButton(onPressed: run, child: Text(m.action.label)),
+          // Waiting rows can still be stopped while they offer another way.
+          if (m.action != MessageAction.stop &&
+              !t.state.isFinished &&
+              t.state != TransferState.paused)
             IconButton(
               icon: const Icon(Icons.close_rounded, size: 18),
               color: Tokens.dim,
-              tooltip: 'Cancel',
-              onPressed: onCancel,
+              tooltip: 'Stop',
+              onPressed: () => session.cancel(t),
             ),
         ],
       ),

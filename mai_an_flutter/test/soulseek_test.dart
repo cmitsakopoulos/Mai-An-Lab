@@ -285,6 +285,55 @@ void main() {
     });
   });
 
+  group('failing loudly (D9, M1)', () {
+    test(
+      'two failures from one peer: one notification, nothing retried',
+      () async {
+        await session.goOnline();
+        await session.download('alice', file('01 - One.flac'));
+        await session.download('alice', file('02 - Two.flac'));
+        final asked = engine.downloads.length;
+        for (final c in engine.downloads.values) {
+          c.add(
+            const TransferUpdate(
+              TransferState.failed,
+              message: 'The peer is offline.',
+            ),
+          );
+        }
+        await pump();
+        final before = platform.alerts.length;
+        await Future<void>.delayed(const Duration(milliseconds: 2100));
+        expect(platform.alerts.length, before + 1);
+        expect(platform.alerts.last, "Couldn't get 2 files from alice");
+        expect(engine.downloads.length, asked, reason: 'no retry on its own');
+        final failed = session.transfers.first;
+        expect(failed.state, TransferState.failed);
+
+        // Get again is the user's tap.
+        expect(await session.retry(failed), isTrue);
+        expect(failed.state, TransferState.requested);
+        session.cancel(failed);
+        session.dismiss(failed);
+        expect(session.transfers.map((t) => t.id), isNot(contains(failed.id)));
+      },
+    );
+
+    test('bytes and the start of moving stamp lastBytesAt', () async {
+      await session.goOnline();
+      await session.download('peer', file('01 - One.flac'));
+      final c = engine.downloads.values.single;
+      c.add(const TransferUpdate(TransferState.transferring, bytes: 0));
+      await pump();
+      final t = session.transfers.single;
+      expect(t.lastBytesAt, now);
+      now = now.add(const Duration(seconds: 30));
+      c.add(const TransferUpdate(TransferState.transferring, bytes: 100));
+      await pump();
+      expect(t.lastBytesAt, now);
+    });
+  });
+
   group('no linger', () {
     test('leaving with nothing moving: offline immediately', () async {
       await session.goOnline();
@@ -440,7 +489,7 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     expect(find.text('Stay online when I leave'), findsOneWidget);
-    expect(find.text('25% of 4 KB'), findsOneWidget);
+    expect(find.text('25% of 4 KB from peer'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.widgetWithText(OutlinedButton, 'Go offline'));

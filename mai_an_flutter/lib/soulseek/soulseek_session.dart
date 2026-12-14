@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../search/search_messages.dart';
 import '../sources/source_config.dart';
 import 'soulseek_chat.dart';
 import 'soulseek_engine.dart';
@@ -732,6 +733,24 @@ class SoulseekSession extends ChangeNotifier {
     _afterTransferChange();
   }
 
+  /// The session's clock (rows tell a stalled transfer by it).
+  DateTime now() => _now();
+
+  /// Asks again for a stopped or failed download (the user's tap; nothing
+  /// is retried on its own, D9).
+  Future<bool> retry(SoulseekTransfer t) => download(t.username, t.file);
+
+  /// Removes one finished row from the list.
+  void dismiss(SoulseekTransfer t) {
+    if (!t.state.isFinished) return;
+    _transfers.remove(t.id);
+    notifyListeners();
+  }
+
+  /// Set by Search (E3): ask another peer in the same result group for
+  /// this file. Null until grouping knows the other sources.
+  void Function(SoulseekTransfer t)? trySomeoneElse;
+
   void clearFinished() {
     _transfers.removeWhere((_, t) => t.state.isFinished);
     notifyListeners();
@@ -754,6 +773,14 @@ class SoulseekSession extends ChangeNotifier {
                 u.state != t.state ||
                 u.queuePosition != t.queuePosition ||
                 u.message != t.message;
+            if (u.bytes != t.bytes ||
+                (u.state == TransferState.transferring &&
+                    t.state != TransferState.transferring)) {
+              t.lastBytesAt = _now();
+            }
+            final failedNow =
+                u.state == TransferState.failed &&
+                t.state != TransferState.failed;
             t
               ..state = u.state
               ..bytes = u.bytes
@@ -761,6 +788,7 @@ class SoulseekSession extends ChangeNotifier {
               ..message = u.message
               ..localPath = u.localPath ?? t.localPath;
             if (u.state == TransferState.completed) onCompleted?.call(t);
+            if (failedNow) _failedLoudly(t);
             if (news) {
               _afterTransferChange();
             } else {
@@ -773,6 +801,7 @@ class SoulseekSession extends ChangeNotifier {
             t
               ..state = TransferState.failed
               ..message = '$e';
+            _failedLoudly(t);
             _afterTransferChange();
           },
           onDone: () {
@@ -781,6 +810,27 @@ class SoulseekSession extends ChangeNotifier {
           },
         );
     _afterTransferChange();
+  }
+
+  // ── Failing loudly (D9) ─────────────────────────────────────────────
+
+  final Map<String, List<SoulseekTransfer>> _failedBatch = {};
+  Timer? _failedTimer;
+
+  /// A download failed: an OS notification per peer (files failing
+  /// together are told once), never a retry on its own. The row and the
+  /// downloads list keep the reason until dismissed.
+  void _failedLoudly(SoulseekTransfer t) {
+    (_failedBatch[t.username] ??= []).add(t);
+    _failedTimer ??= Timer(const Duration(seconds: 2), () {
+      _failedTimer = null;
+      final batch = Map.of(_failedBatch);
+      _failedBatch.clear();
+      for (final MapEntry(key: user, value: failed) in batch.entries) {
+        final n = failureNotice(user, failed);
+        unawaited(platform.alert(title: n.title, content: n.body));
+      }
+    });
   }
 
   void _pause(SoulseekTransfer t) {
@@ -816,7 +866,23 @@ class SoulseekSession extends ChangeNotifier {
     if (activeCount != _lastCardActive || waitingCount != _lastCardWaiting) {
       _refreshStatusCard();
     }
+    _watchStalls();
     notifyListeners();
+  }
+
+  /// While anything is moving, redraw every 10 s so a transfer that stops
+  /// getting bytes shows "Stalled" (M1) without waiting for an event.
+  Timer? _stallTicker;
+  void _watchStalls() {
+    if (activeCount == 0) {
+      _stallTicker?.cancel();
+      _stallTicker = null;
+    } else {
+      _stallTicker ??= Timer.periodic(
+        const Duration(seconds: 10),
+        (_) => notifyListeners(),
+      );
+    }
   }
 
   // ── What the user sees ───────────────────────────────────────────────
@@ -927,6 +993,8 @@ class SoulseekSession extends ChangeNotifier {
 
   @override
   void dispose() {
+    _failedTimer?.cancel();
+    _stallTicker?.cancel();
     _disposed = true;
     unawaited(_actionsSub?.cancel());
     unawaited(_teardown().whenComplete(chat.dispose));
