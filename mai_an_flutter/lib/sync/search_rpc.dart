@@ -107,6 +107,7 @@ class RemoteSearchService {
     this.landing,
     this.refreshReleases,
     this.ownership,
+    this.ownedTracks,
     DeezerPreviewLookup? deezerPreview,
     this.network,
     BytesFetch? fetchBytes,
@@ -128,6 +129,7 @@ class RemoteSearchService {
   final LandingLoader? landing;
   final void Function()? refreshReleases;
   final OwnershipLookup? ownership;
+  final Future<Set<(String, String)>> Function()? ownedTracks;
   final DeezerPreviewLookup deezerPreview;
 
   /// Null (no Android network facts) counts as no VPN: fail closed.
@@ -1062,6 +1064,8 @@ class RemoteSearchService {
     // A page that asks for rows gets them ranked here, at most twice a
     // second; an older page still gets each raw answer.
     final answers = ranked.putSoulseek(ctx.id);
+    final ownershipReady = ownedTracks?.call().then(answers.markOwned)
+        .catchError((Object _) {});
     final wantRows = params['rows'] == true;
     final refine = refineFromWire(params['refine'], source: 'soulseek');
     final view = '${params['view'] ?? 'files'}';
@@ -1123,6 +1127,7 @@ class RemoteSearchService {
 
     await done.future;
     rowsTimer?.cancel();
+    await ownershipReady;
     if (ctx.cancelled) {
       throw const RpcException(RpcException.cancelled, 'Search cancelled');
     }

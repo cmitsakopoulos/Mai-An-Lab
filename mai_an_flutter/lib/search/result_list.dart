@@ -286,10 +286,10 @@ class ResultList extends ChangeNotifier {
   List<Map<String, Object?>> soulseekFolderFiles(Map<String, Object?> folder) {
     final files = soulseekResults?.call()?.filesOf(folder) ?? const [];
     final r = refineFor('soulseek');
-    if (!r.hasFileFilters) return files;
+    if (!r.hasFileFilters && !r.hideOwned) return files;
     return [
       for (final f in files)
-        if (r.fileMatches(f)) f,
+        if ((!r.hideOwned || f['is_in_library'] != true) && r.fileMatches(f)) f,
     ];
   }
 

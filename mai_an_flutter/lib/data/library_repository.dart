@@ -520,6 +520,17 @@ class LibraryRepository {
       _db.run(latestReleaseSyncJob);
   Future<bool> shouldRunDailyReleaseSync({DateTime? now}) =>
       _db.run(shouldRunDailyReleaseSyncJob(now: now));
+  /// One database pass per Soulseek search, regardless of how many peers
+  /// share the same file. A title by a different artist is a different song.
+  Future<Set<(String, String)>> ownedSearchTracks() => _db.run((db) => {
+    for (final row in db.select(
+      'SELECT t.title, ar.name AS artist FROM tracks t '
+      'JOIN albums al ON t.album_id = al.id '
+      'JOIN artists ar ON al.artist_id = ar.id',
+    ))
+      ('${row['title']}'.trim().toLowerCase(), '${row['artist']}'.trim().toLowerCase()),
+  });
+
   Future<bool> hasTrackByMeta(String title, String artist) =>
       _db.run(hasTrackByMetaJob(title, artist));
   Future<int> albumOwnedCount(String title, String artist) =>

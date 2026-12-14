@@ -844,6 +844,8 @@ class SearchTabController extends ChangeNotifier {
     }
 
     final answers = _soulseekResults = SoulseekResultSet();
+    final ownership = repository()?.ownedSearchTracks().then(answers.markOwned)
+        .catchError((Object _) {});
     _searchSummary = null;
     results.showBetterMatches(); // a new search starts from its own ranking
     results.put('soulseek', emptyBuckets());
@@ -892,6 +894,7 @@ class SearchTabController extends ChangeNotifier {
       },
     );
     await done.future;
+    await ownership;
     if (_disposed || _searchId != id) return;
     _soulseekSub = null;
     _soulseekDone = null;

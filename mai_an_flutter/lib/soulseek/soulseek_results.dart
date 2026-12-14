@@ -16,6 +16,27 @@ import 'soulseek_models.dart';
 /// Ranked the way people pick on Soulseek: free slot first, then lossless,
 /// then short queue and fast upload.
 class SoulseekResultSet {
+  Set<(String, String)> _owned = const {};
+
+  void markOwned(Set<(String, String)> owned) {
+    _owned = owned;
+    for (final track in _tracks.values) {
+      _stamp(track);
+    }
+    for (final entry in _folders.entries) {
+      final files = _folderFiles[entry.key]!;
+      final count = files.where((file) => file['is_in_library'] == true).length;
+      entry.value['owned_tracks'] = count;
+      entry.value['is_in_library'] = count > 0 && count == files.length;
+    }
+  }
+
+  void _stamp(Map<String, Object?> track) {
+    final artist = '${track['artist']}'.trim().toLowerCase();
+    final title = '${track['name']}'.trim().toLowerCase();
+    track['is_in_library'] = artist.isNotEmpty && _owned.contains((title, artist));
+  }
+
   final _tracks = <String, Map<String, Object?>>{};
   final _folders = <String, Map<String, Object?>>{};
   final _folderFiles = <String, List<Map<String, Object?>>>{};
@@ -54,11 +75,16 @@ class SoulseekResultSet {
       final id = '${r.username}|${f.filename}';
       if (_tracks.containsKey(id)) continue;
       final track = _track(r, f);
+      _stamp(track);
       _tracks[id] = track;
       final key = '${r.username}|${f.folder}';
       final folder = _folders.putIfAbsent(key, () => _folder(r, f, key));
       final files = _folderFiles.putIfAbsent(key, () => []);
       files.add(track);
+      final owned = (folder['owned_tracks'] as int? ?? 0) +
+          (track['is_in_library'] == true ? 1 : 0);
+      folder['owned_tracks'] = owned;
+      folder['is_in_library'] = owned == files.length;
       folder['num_tracks'] = files.length;
       folder['size'] = ((folder['size'] as int?) ?? 0) + f.size;
       // The folder's best file, for the Quality sort.

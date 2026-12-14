@@ -544,6 +544,7 @@ Future<void> main() async {
     landing: ({required bool refresh}) =>
         RemoteSearchService.landingJson(landing, refresh: refresh),
     refreshReleases: landing.triggerManualReleasesRefresh,
+    ownedTracks: () async => await library.repository?.ownedSearchTracks() ?? const {},
     ownership: (item) =>
         RemoteSearchService.ownershipFor(library.repository, item),
     // Qobuz and Deezer answer the Mac only behind the VPN (4.2.0).
