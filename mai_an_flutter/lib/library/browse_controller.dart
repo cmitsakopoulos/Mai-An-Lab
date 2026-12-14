@@ -8,6 +8,7 @@ import '../data/browse_queries.dart';
 import '../data/library_repository.dart';
 import 'library_controller.dart';
 import 'm3u.dart';
+import 'playlist_undo.dart';
 import 'smart_playlists.dart';
 import 'smart_playlists.dart' as smart show extendWalk;
 import 'track_query.dart';
@@ -173,6 +174,7 @@ class BrowseController extends ChangeNotifier {
   }
 
   final LibraryController library;
+  PlaylistUndo? playlistUndo;
 
   /// The views the bar shows.
   List<LibraryView> views;

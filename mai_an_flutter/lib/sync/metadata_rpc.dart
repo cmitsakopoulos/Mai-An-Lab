@@ -955,7 +955,7 @@ class RemoteMetadataService {
     wb.addListener(onProgress);
     unawaited(ctx.onCancel.then((_) => wb.cancel()));
     try {
-      await wb.startSync();
+      await wb.startSync(userInitiated: false);
       _rev++;
       return {
         'rev': _rev,
@@ -1010,7 +1010,7 @@ class RemoteMetadataService {
     wb.addListener(onProgress);
     unawaited(ctx.onCancel.then((_) => wb.cancel()));
     try {
-      await wb.startResearch(targets);
+      await wb.startResearch(targets, userInitiated: false);
       _rev++;
       return {
         'rev': _rev,

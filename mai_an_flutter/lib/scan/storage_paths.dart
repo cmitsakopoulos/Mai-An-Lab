@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'ios_folders.dart';
 
 /// `utils/storage_paths.py`: where music lives. One resolver for the library
 /// and download folders.
@@ -100,8 +101,9 @@ String absPath(String path, {String? home}) {
 }
 
 class StoragePaths {
-  const StoragePaths(this.platform);
+  const StoragePaths(this.platform, {this.selectedFolders = const {}});
   final StoragePlatform platform;
+  final Map<String, String> selectedFolders;
 
   /// `os.path.expanduser`.
   String _expand(String p) => (p == '~' || p.startsWith('~/'))
@@ -149,7 +151,10 @@ class StoragePaths {
       }
       final canonical =
           _norm(parent.path) + dir.path.substring(parent.path.length);
-      return !_under(normpath(canonical), _norm(root));
+      return ![
+        root,
+        ...selectedFolders.values,
+      ].any((granted) => _under(normpath(canonical), _norm(granted)));
     }
     final p = _norm(path);
     if (platform.isAndroid) {
@@ -192,6 +197,11 @@ class StoragePaths {
   /// else the public Music folder.
   String resolveLibraryDir(String? libraryPref, [String? downloadCfg]) {
     for (final cand in [libraryPref, downloadCfg]) {
+      if (platform.documentsDir != null &&
+          cand != null &&
+          IosFolders.isReference(cand)) {
+        return selectedFolders[cand] ?? cand;
+      }
       if (usable(cand)) return _expand(cand!.trim());
     }
     return defaultMusicDir();
@@ -199,7 +209,15 @@ class StoragePaths {
 
   /// `resolve_download_dir`: the user's choice, else the library folder.
   String resolveDownloadDir(String? downloadCfg, String libraryDir) {
+    if (platform.documentsDir != null &&
+        downloadCfg != null &&
+        IosFolders.isReference(downloadCfg)) {
+      return selectedFolders[downloadCfg] ?? downloadCfg;
+    }
     if (usable(downloadCfg)) return _expand(downloadCfg!.trim());
+    if (platform.documentsDir != null && IosFolders.isReference(libraryDir)) {
+      return libraryDir;
+    }
     return usable(libraryDir) ? libraryDir : defaultMusicDir();
   }
 
@@ -213,6 +231,20 @@ class StoragePaths {
     bool Function(String path)? writable,
   }) {
     final canWrite = writable ?? isWritableDir;
+    if (platform.documentsDir != null && downloadDir != null) {
+      if (IosFolders.isReference(downloadDir)) {
+        throw const FolderAccessException(IosFolders.unavailable);
+      }
+      // Never create or substitute a missing provider root. A coordinated
+      // save will report if the read/write permission has since changed.
+      if (selectedFolders.containsValue(downloadDir) ||
+          (usable(downloadDir) && canWrite(downloadDir))) {
+        return downloadDir;
+      }
+      throw const StoragePermissionError(
+        'Cannot write to the selected folder. Choose a download folder in Settings → Storage.',
+      );
+    }
     final tried = <String>[];
     for (final c in [downloadDir, libraryDir, defaultMusicDir()]) {
       if (!usable(c)) continue;
@@ -234,9 +266,7 @@ class StoragePaths {
 bool isWritableDir(String path) {
   try {
     Directory(path).createSync(recursive: true);
-    final probe = File('$path/.mai_an_lab_probe_$pid');
-    probe.writeAsStringSync('');
-    probe.deleteSync();
+    Directory(path).createTempSync('.mai_an_lab_probe_').deleteSync();
     return true;
   } on FileSystemException catch (e) {
     debugPrint('download folder $path not writable: ${e.osError ?? e}');

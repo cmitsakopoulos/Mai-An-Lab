@@ -11,6 +11,7 @@ import '../player/queue_store.dart';
 import '../settings/config_controller.dart';
 import '../sources/source_config.dart';
 import '../sources/streamrip_search.dart';
+import '../soulseek/soulseek_engine.dart';
 import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_results.dart';
 import '../soulseek/soulseek_session.dart';
@@ -104,8 +105,11 @@ class SearchTabController extends ChangeNotifier {
     for (final piece in [sources, results, selection, preview]) {
       piece.addListener(_notify);
     }
+    _lastIPhoneMode = soulseek?.iphoneMode;
+    _lastRoute = soulseek?.connectedRoute;
     _syncSourceToConfig();
     config?.addListener(_onConfigChanged);
+    if (soulseek?.isIPhone == true) soulseek!.addListener(_onIPhoneModeChanged);
   }
 
   final LibraryRepository? Function() repository;
@@ -142,6 +146,38 @@ class SearchTabController extends ChangeNotifier {
   bool get isSoulseek => sources.isSoulseek;
   ({String text, bool ready}) sourceStatus(String source) =>
       sources.status(source);
+  IPhoneSoulseekMode? _lastIPhoneMode;
+  Object? _lastRoute;
+  bool _draft = false;
+  bool get editingQuery => _draft;
+  static const _initialIPhoneMatches = 5;
+  int _iphoneLimit = _initialIPhoneMatches;
+  List<Map<String, Object?>> get iphoneMatches =>
+      _soulseekResults?.ungrouped(folders: false) ?? const [];
+  int get iphoneLimit => _iphoneLimit;
+  void moreIPhoneMatches() {
+    _iphoneLimit += 20;
+    _notify();
+  }
+
+  void _onIPhoneModeChanged() {
+    final mode = soulseek!.iphoneMode;
+    final route = soulseek!.connectedRoute;
+    if (_lastIPhoneMode == mode && _lastRoute == route) return;
+    _lastIPhoneMode = mode;
+    _lastRoute = route;
+    _cancelSoulseekSearch();
+    _soulseekResults = null;
+    results.put('soulseek', emptyBuckets());
+    if (isSoulseek) {
+      exitSelection();
+      results.resetTree();
+      _remotePending = false;
+      _searchProgressVisible = false;
+      _remoteError = null;
+    }
+    _onConfigChanged();
+  }
 
   /// True when remote search is wired AND at least one source has credentials.
   bool get hasAnyCredentials => configuredSources.isNotEmpty;
@@ -366,7 +402,7 @@ class SearchTabController extends ChangeNotifier {
     _remotePending = false;
     _searchProgressVisible = false;
 
-    if (_activeQuery.isEmpty) {
+    if (_activeQuery.isEmpty || _draft) {
       _notify();
       return;
     }
@@ -403,6 +439,7 @@ class SearchTabController extends ChangeNotifier {
     _soulseekResults = null;
     exitSelection();
     _activeQuery = '';
+    _draft = false;
     _localMatches = LocalMatches.empty;
     _ownedTracks = const {};
     _localExpanded = false;
@@ -413,6 +450,29 @@ class SearchTabController extends ChangeNotifier {
     _signal = const SignalState();
     results.clearAll();
     _notify();
+  }
+
+  /// A draft only searches the device. Editing also invalidates all earlier remote callbacks.
+  Future<void> editQuery(String raw) async {
+    final id = ++_searchId;
+    _activeQuery = raw;
+    _draft = true;
+    _cancelSoulseekSearch();
+    _soulseekResults = null;
+    results.clearAll();
+    preview.reset();
+    _resetMore();
+    _searchSummary = null;
+    _remoteError = null;
+    _remotePending = false;
+    _searchProgressVisible = false;
+    results.resetTree();
+    _localMatches = LocalMatches.empty;
+    _localExpanded = true;
+    _searchingLocal = raw.trim().isNotEmpty;
+    exitSelection();
+    _notify();
+    if (_searchingLocal) await _runLocalSearch(raw.trim(), id);
   }
 
   Future<void> search(String rawQuery, {SearchViewMode? mode}) async {
@@ -430,6 +490,8 @@ class SearchTabController extends ChangeNotifier {
     _resetMore();
     _activeQuery = query;
     results.fitViewMode(mode);
+    _draft = false;
+    _iphoneLimit = _initialIPhoneMatches;
     // The text filter belongs to the last search's results.
     results.clearTextFilters();
     _localMatches = LocalMatches.empty;
@@ -444,12 +506,31 @@ class SearchTabController extends ChangeNotifier {
     preview.cleanDir();
     _cancelSoulseekSearch();
 
+    final iphone = soulseek?.isIPhone == true;
+    if (iphone) {
+      results.put('soulseek', emptyBuckets());
+      _soulseekResults = null;
+      if (!isSoulseek && soulseek!.connectedRoute != null) {
+        unawaited(_runSoulseekSearch(query, id, supplemental: true));
+      }
+      if (isSoulseek && soulseek!.connectedRoute == null) {
+        _localExpanded = true;
+        _remoteError = null;
+        _remotePending = false;
+        _searchProgressVisible = false;
+        _notify();
+        await _runLocalSearch(query, id);
+        return;
+      }
+    }
     if (isSoulseek && soulseek != null) {
       _remotePending = true;
       _remoteError = null;
       _searchProgressVisible = true;
       _searchProgressStatus = 'Connecting to Soulseek\u2026';
-      _searchProgressDetail = 'Checking your VPN';
+      _searchProgressDetail = iphone
+          ? 'Waiting for peers to answer'
+          : 'Checking your VPN';
       _signal = const SignalState(visible: true, level: 1);
       _localExpanded = false;
       _notify();
@@ -833,6 +914,7 @@ class SearchTabController extends ChangeNotifier {
   Completer<void>? _soulseekDone;
 
   void _cancelSoulseekSearch() {
+    _soulseekEpoch++;
     _soulseekPublish?.cancel();
     _soulseekPublish = null;
     final sub = _soulseekSub;
@@ -858,13 +940,24 @@ class SearchTabController extends ChangeNotifier {
   /// Peer responses stream in for the search window; the page redraws at
   /// most a few times a second while they do, and the progress card counts
   /// them. Every gate (VPN, notifications, cool-down) is the session's.
-  Future<void> _runSoulseekSearch(String query, int id) async {
+  int _soulseekEpoch = 0;
+  Future<void> _runSoulseekSearch(
+    String query,
+    int id, {
+    bool supplemental = false,
+  }) async {
+    final epoch = _soulseekEpoch;
+    bool current() => !_disposed && _searchId == id && epoch == _soulseekEpoch;
     final session = soulseek!;
     final Stream<SoulseekResponse> stream;
     try {
       stream = await session.search(query);
     } catch (e) {
-      if (_disposed || _searchId != id) return;
+      if (!current()) return;
+      if (supplemental) {
+        onSnack?.call('Soulseek search ended: $e');
+        return;
+      }
       _remotePending = false;
       _searchProgressVisible = false;
       _signal = const SignalState();
@@ -874,32 +967,39 @@ class SearchTabController extends ChangeNotifier {
       _notify();
       return;
     }
-    if (_disposed || _searchId != id) {
+    if (!current()) {
       unawaited(stream.listen(null).cancel());
       return;
     }
 
-    final answers = _soulseekResults = SoulseekResultSet();
+    final answers = _soulseekResults = SoulseekResultSet(
+      includeAllFiles: session.isIPhone,
+    );
     final ownership = repository()
         ?.ownedSearchTracks()
         .then(answers.markOwned)
         .catchError((Object _) {});
-    _searchSummary = null;
-    results.showBetterMatches(); // a new search starts from its own ranking
-    results.put('soulseek', emptyBuckets());
-    _searchProgressStatus = 'Searching Soulseek\u2026';
-    _searchProgressDetail = 'Waiting for peers to answer';
-    _signal = const SignalState(visible: true, level: 3);
-    _notify();
-
+    if (!supplemental) {
+      _searchSummary = null;
+      results.showBetterMatches(); // a new search starts from its own ranking
+      results.put('soulseek', emptyBuckets());
+      _searchProgressStatus = 'Searching Soulseek\u2026';
+      _searchProgressDetail = 'Waiting for peers to answer';
+      _signal = const SignalState(visible: true, level: 3);
+      _notify();
+    }
     void publish() {
       _soulseekPublish = null;
-      if (_disposed || _searchId != id) return;
+      if (!current()) return;
       results.put('soulseek', {
         'track': answers.ungrouped(folders: false),
         'album': answers.ungrouped(folders: true),
         'artist': [],
       });
+      if (supplemental) {
+        _notify();
+        return;
+      }
       if (answers.fileCount > 0) _remotePending = false;
       _searchProgressDetail =
           '${answers.fileCount} files from ${answers.responseCount} '
@@ -911,7 +1011,7 @@ class SearchTabController extends ChangeNotifier {
     _syncHold();
     _soulseekSub = stream.listen(
       (r) {
-        if (_disposed || _searchId != id) return;
+        if (!current()) return;
         answers.add(r);
         _soulseekPublish ??= Timer(const Duration(milliseconds: 350), publish);
         if (answers.full) {
@@ -920,7 +1020,10 @@ class SearchTabController extends ChangeNotifier {
         }
       },
       onError: (Object e) {
-        if (!_disposed && _searchId == id) {
+        if (current() && supplemental) {
+          onSnack?.call('Soulseek search ended: $e');
+        }
+        if (current() && !supplemental) {
           _remoteError = e is SoulseekBlockedException
               ? e.message
               : 'Soulseek search ended: $e';
@@ -933,24 +1036,26 @@ class SearchTabController extends ChangeNotifier {
     );
     await done.future;
     await ownership;
-    if (_disposed || _searchId != id) return;
+    if (!current()) return;
     _soulseekSub = null;
     _soulseekDone = null;
     _soulseekPublish?.cancel();
     // Done: one re-sort, unless the user has scrolled (P3).
     _syncHold();
     publish();
-    _remotePending = false;
-    _searchProgressVisible = false;
-    _signal = answers.fileCount > 0
-        ? const SignalState(visible: true, level: 4, connected: true)
-        : const SignalState();
-    results.markComplete('soulseek', query);
-    _searchSummary = soulseekSearchMessage(
-      running: false,
-      people: answers.responseCount,
-      files: answers.fileCount,
-    );
+    if (!supplemental) {
+      _remotePending = false;
+      _searchProgressVisible = false;
+      _signal = answers.fileCount > 0
+          ? const SignalState(visible: true, level: 4, connected: true)
+          : const SignalState();
+      results.markComplete('soulseek', query);
+      _searchSummary = soulseekSearchMessage(
+        running: false,
+        people: answers.responseCount,
+        files: answers.fileCount,
+      );
+    }
     _notify();
   }
 
@@ -1038,20 +1143,48 @@ class SearchTabController extends ChangeNotifier {
   Future<void> downloadSoulseek(
     List<Map<String, Object?>> records, {
     String? tier,
+    bool confirmedFolder = false,
   }) async {
     final session = soulseek;
     if (session == null || records.isEmpty) return;
+    final route = session.connectedRoute;
     var queued = 0;
     final peers = <String>{};
     final candidates = _groupedFiles();
     final retained = session.transfers.map((item) => item.id).toSet();
     _alternatives.removeWhere((id, _) => !retained.contains(id));
     try {
-      for (final record in records) {
-        final files = record['media_type'] == 'album'
-            ? soulseekFolderFiles(record)
-            : [record];
-        for (final f in files) {
+      final tracks = [
+        for (final record in records)
+          if (record['media_type'] == 'album')
+            ...soulseekFolderFiles(record)
+          else
+            record,
+      ];
+      if (session.iphoneMode == IPhoneSoulseekMode.direct &&
+          (confirmedFolder || tracks.length > 1)) {
+        final items = [
+          for (final track in tracks)
+            if (track['slsk_file'] case final SoulseekFile file)
+              (peer: track['username'] as String, file: file),
+        ];
+        queued = await session.queueDirectSelection(
+          items,
+          requestedTier: FormatProfile.tryParseTier(
+            tier ?? sourceConfig.defaultQuality,
+          ),
+        );
+        for (final item in items) {
+          final id = '${item.peer}|${item.file.filename}';
+          if (candidates[id] case final group?) _alternatives[id] = group;
+        }
+        peers.addAll(items.map((item) => item.peer));
+      } else {
+        for (final f in tracks) {
+          if (session.isIPhone &&
+              (route == null || session.connectedRoute != route)) {
+            return;
+          }
           final file = f['slsk_file'];
           if (file is! SoulseekFile) continue;
           if (await session.download(
@@ -1070,6 +1203,9 @@ class SearchTabController extends ChangeNotifier {
       }
     } on SoulseekBlockedException catch (e) {
       onSnack?.call(e.message);
+      return;
+    } on SoulseekEngineException catch (e) {
+      onSnack?.call('Could not save the Soulseek queue: $e');
       return;
     }
     final from = peers.length == 1 ? peers.first : '${peers.length} peers';
@@ -1103,6 +1239,9 @@ class SearchTabController extends ChangeNotifier {
       piece.removeListener(_notify);
     }
     preview.dispose();
+    if (soulseek?.isIPhone == true) {
+      soulseek!.removeListener(_onIPhoneModeChanged);
+    }
     super.dispose();
   }
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:maian_native/maian_native.dart';
 
 /// utils/sync/discovery.py, the listener's half (the broadcaster runs on the
 /// Mac, in Flet until phase 8).
@@ -136,7 +137,20 @@ class BeaconListener {
     this.targets,
     this.localIp = resolveLocalIp,
     this.holdMulticastLock = true,
-  });
+    Stream<Map<String, Object?>> Function()? bonjour,
+  }) : bonjour =
+           bonjour ??
+           (!kIsWeb && Platform.isIOS ? MaianNative.bonjourServices : null);
+
+  /// iPhone: Macs found by Bonjour, reported like beacons. iOS drops the
+  /// UDP beacon without Apple's multicast entitlement; the query, its
+  /// unicast replies and Find Mac's sweep still run as fallbacks. Null on
+  /// Android, which hears the beacon.
+  final Stream<Map<String, Object?>> Function()? bonjour;
+  StreamSubscription<Map<String, Object?>>? _bonjourSub;
+
+  /// What Bonjour currently sees, by service name.
+  final Map<String, Map<String, Object?>> _bonjourFound = {};
 
   final DeviceFound? onDeviceFound;
 
@@ -164,6 +178,13 @@ class BeaconListener {
     _running = true;
     discovered.clear();
     _lastReported.clear();
+    _bonjourFound.clear();
+    if (bonjour case final b?) {
+      _bonjourSub = b().listen(
+        _onBonjour,
+        onError: (Object e) => debugPrint('Bonjour browse failed: $e'),
+      );
+    }
     if (holdMulticastLock) {
       _locked = true;
       await MulticastLock.acquire();
@@ -202,6 +223,8 @@ class BeaconListener {
 
   void stop() {
     _running = false;
+    _bonjourSub?.cancel();
+    _bonjourSub = null;
     _queryTimer?.cancel();
     _queryTimer = null;
     _sock?.close();
@@ -234,6 +257,10 @@ class BeaconListener {
   );
 
   Future<void> _query() async {
+    // A Mac Bonjour still sees is heard again, as a repeated beacon is.
+    for (final m in _bonjourFound.values.toList()) {
+      _report(m['ip']! as String, Map.of(m));
+    }
     final sock = _sock;
     if (!_running || sock == null) return;
     final to = targets ?? broadcastTargets(await localIp());
@@ -274,9 +301,39 @@ class BeaconListener {
     } catch (_) {
       return;
     }
+    parsed['port'] = port;
+    _report(host, parsed);
+  }
+
+  void _onBonjour(Map<String, Object?> e) {
+    if (!_running) return;
+    final service = '${e['bonjour'] ?? e['name'] ?? ''}';
+    if (e['event'] == 'lost') {
+      _bonjourFound.remove(service);
+      return;
+    }
+    final host = e['ip'];
+    final int port;
+    try {
+      port = _pyInt(e['port']);
+    } catch (_) {
+      return;
+    }
+    if (host is! String || host.isEmpty) return;
+    final parsed = <String, Object?>{
+      for (final k in e.keys)
+        if (k != 'event') k: e[k],
+      'port': port,
+    };
+    _bonjourFound[service] = parsed;
+    _lastReported.remove('$host:$port'); // just found: report at once
+    _report(host, Map.of(parsed));
+  }
+
+  void _report(String? host, Map<String, Object?> parsed) {
+    final port = parsed['port'];
     final key = '$host:$port';
     parsed['ip'] = host;
-    parsed['port'] = port;
     discovered[key] = parsed;
     final last = _lastReported[key];
     if (last != null && last.elapsed < _reportInterval) return;

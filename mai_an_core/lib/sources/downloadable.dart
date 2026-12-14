@@ -8,6 +8,13 @@ import 'source_exceptions.dart';
 /// Port of `StreamripApp/utils/downloadable.py`.
 typedef BytesProgressCallback = void Function(int byteCount);
 
+bool isAudioResponse(SourceStreamResponse response) {
+  final type = response.header('content-type')?.toLowerCase() ?? '';
+  return !type.startsWith('text/') &&
+      !type.contains('json') &&
+      !type.contains('xml');
+}
+
 /// Streams [url] directly to [path], reporting chunk byte counts.
 Future<void> fastAsyncDownload(
   SourceHttpClient http,
@@ -15,23 +22,37 @@ Future<void> fastAsyncDownload(
   String url,
   BytesProgressCallback callback, {
   bool Function()? isCancelled,
+  bool requireFraming = false,
 }) async {
   final resp = await http.openStream(Uri.parse(url));
-  if (resp.statusCode < 200 || resp.statusCode >= 300) {
-    throw HttpException(
-      'HTTP ${resp.statusCode} downloading $url',
-      uri: Uri.parse(url),
+  if (resp.statusCode != HttpStatus.ok || !isAudioResponse(resp)) {
+    await resp.stream.listen((_) {}).cancel();
+    throw HttpException('HTTP ${resp.statusCode} downloading catalogue audio');
+  }
+  if (requireFraming &&
+      resp.contentLength <= 0 &&
+      resp.header('transfer-encoding')?.toLowerCase() != 'chunked') {
+    await resp.stream.listen((_) {}).cancel();
+    throw const HttpException(
+      'The provider did not supply a verifiable audio length.',
     );
   }
   final sink = File(path).openWrite();
+  var received = 0;
   try {
     await for (final chunk in resp.stream) {
       if (isCancelled != null && isCancelled()) break;
       if (chunk.isEmpty) continue;
       sink.add(chunk);
+      received += chunk.length;
       callback(chunk.length);
     }
     await sink.flush();
+    if (!(isCancelled?.call() ?? false) &&
+        resp.contentLength > 0 &&
+        received != resp.contentLength) {
+      throw const HttpException('Incomplete catalogue response.');
+    }
   } finally {
     await sink.close();
   }
@@ -52,15 +73,21 @@ abstract class Downloadable {
   final String extension;
   final String source;
   int? cachedSize;
+  String? strongEtag;
 
   Future<int> size() async {
     if (cachedSize != null) return cachedSize!;
     final resp = await http.request('HEAD', Uri.parse(url));
+    if (resp.statusCode == HttpStatus.methodNotAllowed ||
+        resp.statusCode == HttpStatus.notImplemented) {
+      return 0;
+    }
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      throw HttpException(
-        'HTTP ${resp.statusCode} probing $url',
-        uri: Uri.parse(url),
-      );
+      throw HttpException('HTTP ${resp.statusCode} probing catalogue audio');
+    }
+    final tag = resp.header('etag');
+    if (tag != null && RegExp(r'^"[\x21\x23-\x7e]*"$').hasMatch(tag)) {
+      strongEtag = tag;
     }
     cachedSize = int.tryParse(resp.header('content-length') ?? '') ?? 0;
     return cachedSize!;
@@ -139,15 +166,16 @@ class DeezerDownloadable extends Downloadable {
     bool Function()? isCancelled,
   }) async {
     final resp = await http.openStream(Uri.parse(url), followRedirects: true);
-    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+    if (resp.statusCode != HttpStatus.ok) {
+      await resp.stream.listen((_) {}).cancel();
       throw HttpException(
-        'HTTP ${resp.statusCode} downloading $url',
-        uri: Uri.parse(url),
+        'HTTP ${resp.statusCode} downloading catalogue audio',
       );
     }
 
-    cachedSize = resp.contentLength;
-    if (cachedSize! < 20000 && !url.endsWith('.jpg')) {
+    if (resp.contentLength > 0 &&
+        resp.contentLength < 20000 &&
+        !url.endsWith('.jpg')) {
       final bytes = <int>[];
       await for (final c in resp.stream) {
         bytes.addAll(c);
@@ -168,6 +196,10 @@ class DeezerDownloadable extends Downloadable {
       throw NonStreamableError('$info');
     }
 
+    if (!isAudioResponse(resp)) {
+      await resp.stream.listen((_) {}).cancel();
+      throw const NonStreamableError('The provider did not return audio.');
+    }
     if (!isEncryptedPattern.hasMatch(url)) {
       final sink = File(path).openWrite();
       try {

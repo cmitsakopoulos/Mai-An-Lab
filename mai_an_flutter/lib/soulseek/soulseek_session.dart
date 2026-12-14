@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/download_workflow.dart';
@@ -7,6 +10,8 @@ import 'package:mai_an_core/formats.dart' show FormatProfile;
 
 import '../search/search_messages.dart';
 import '../sources/source_config.dart';
+import 'iphone_soulseek_account.dart';
+import 'iphone_file_destination.dart';
 import 'soulseek_chat.dart';
 import 'soulseek_engine.dart';
 import 'soulseek_models.dart';
@@ -15,11 +20,21 @@ import 'soulseek_store.dart';
 
 /// docs/SOULSEEK_INVESTIGATION.md §3: Offline → Connecting → Online →
 /// Draining → Offline.
+enum IPhoneSoulseekMode { direct, companion }
+
+/// Presents pairing and explicit network selection for the Mac connection.
+class IPhoneCompanionRoute {
+  const IPhoneCompanionRoute({required this.open, required this.close});
+  final Future<void> Function() open;
+  final Future<void> Function() close;
+}
+
 enum SoulseekPhase { offline, connecting, online, draining }
 
 /// Why going online was refused.
 enum SoulseekBlock {
   disabled,
+  chooseMode,
   engineMissing,
   engineUntrusted,
   credentials,
@@ -70,17 +85,27 @@ class SoulseekSession extends ChangeNotifier {
     required this.config,
     required this.engineFor,
     this.setup,
+    IPhoneSoulseekMode? initialIPhoneMode,
+    this.saveIPhoneMode,
+    bool initialAskBeforeDownloading = true,
+    this.saveAskBeforeDownloading,
+    this.iphoneDirectEngine,
+    this.iphoneAccount,
+    this.openDirectSearch,
+    this.iphoneCompanion,
     SoulseekStore? store,
     DateTime Function()? now,
     this.reconnectFloor = const Duration(seconds: 30),
     this.stayOnlineMax = const Duration(hours: 2),
     this.stayOnlineReminder = const Duration(minutes: 15),
-  }) : _now = now ?? DateTime.now {
-    chat = SoulseekChat(
-      store: store ?? SoulseekStore(null),
-      engine: () => isConnected ? _engine : null,
-      online: () => isConnected,
-      now: _now,
+  }) : _storePath = store?.path,
+       _askBeforeDownloading = initialAskBeforeDownloading,
+       _now = now ?? DateTime.now {
+    if (initialIPhoneMode != null && supportsMode(initialIPhoneMode)) {
+      _iphoneMode = initialIPhoneMode;
+    }
+    chat = _chatFor(
+      isIPhone ? SoulseekStore(null) : store ?? SoulseekStore(null),
     );
     _actionsSub = platform.actions.listen(_onAction);
     // A card left behind by a previous process is stale.
@@ -89,13 +114,190 @@ class SoulseekSession extends ChangeNotifier {
 
   final SoulseekPlatform platform;
 
+  final Future<void> Function(IPhoneSoulseekMode?)? saveIPhoneMode;
+  final ValueChanged<bool>? saveAskBeforeDownloading;
+  bool _askBeforeDownloading;
+  bool get askBeforeDownloading => _askBeforeDownloading;
+
+  void setAskBeforeDownloading(bool ask) {
+    if (ask == _askBeforeDownloading) return;
+    saveAskBeforeDownloading?.call(ask);
+    _askBeforeDownloading = ask;
+    notifyListeners();
+  }
+
+  final SoulseekEngine Function()? iphoneDirectEngine;
+  final IPhoneSoulseekAccount? iphoneAccount;
+  final Future<void> Function()? openDirectSearch;
+  final IPhoneCompanionRoute? iphoneCompanion;
+  bool get isIPhone => iphoneDirectEngine != null || iphoneCompanion != null;
+  IPhoneSoulseekMode? _iphoneMode;
+  IPhoneSoulseekMode? get iphoneMode => _iphoneMode;
+  bool _changingMode = false;
+  Future<void>? _companionVisit;
+  bool get canChooseMode => !_changingMode;
+  bool supportsMode(IPhoneSoulseekMode mode) => switch (mode) {
+    IPhoneSoulseekMode.direct => iphoneDirectEngine != null,
+    IPhoneSoulseekMode.companion => iphoneCompanion != null,
+  };
+  Future<int>? _closing;
+
+  Future<void> chooseIPhoneMode(IPhoneSoulseekMode? mode) async {
+    if (!isIPhone ||
+        !canChooseMode ||
+        (mode != null && !supportsMode(mode)) ||
+        mode == _iphoneMode) {
+      return;
+    }
+    _changingMode = true;
+    notifyListeners();
+    try {
+      if (_companionVisit case final visit?) {
+        await iphoneCompanion!.close();
+        await visit;
+      }
+      if (_phase != SoulseekPhase.offline) await goOffline(OfflineReason.user);
+      if (_closing case final closing?) await closing;
+      // A late login must finish disconnecting before the other route opens.
+      if (_connecting case final pending?) await pending.future;
+      try {
+        await saveIPhoneMode?.call(mode);
+      } catch (_) {
+        _note = 'Could not save your Soulseek choice on this iPhone.';
+        return;
+      }
+      _transfers.clear();
+      _selectCommunity(null);
+      _iphoneMode = mode;
+      _note = null;
+      _endedUnseen = false;
+    } finally {
+      _changingMode = false;
+      notifyListeners();
+    }
+  }
+
+  bool _publicCompanion = false;
+  bool get publicCompanion => _publicCompanion;
+  Object? get connectedRoute => canChooseMode && isConnected && appVisible
+      ? (isIPhone ? chat : _engine)
+      : null;
+
+  /// Called by the paired controller after the user picks a network and starts it.
+  Future<void> startCompanion(
+    SoulseekEngine engine, {
+    required bool publicNetwork,
+  }) async {
+    _block(
+      _iphoneMode == IPhoneSoulseekMode.companion &&
+          canChooseMode &&
+          _appVisible &&
+          _phase == SoulseekPhase.offline &&
+          _closing == null &&
+          _connecting == null,
+      SoulseekBlock.chooseMode,
+      'Choose Via Mac Companion and start a session.',
+    );
+    final done = _connecting = Completer<bool>();
+    if (_publicCompanion != publicNetwork) _transfers.clear();
+    _publicCompanion = publicNetwork;
+    _engine = engine;
+    _note = null;
+    _endedUnseen = false;
+    _engineSub = engine.ended.listen(_onEngineEnded);
+    _setPhase(SoulseekPhase.connecting);
+    final early = <EngineEvent>[];
+    bool initialized = false;
+    _eventSub = engine.events.listen((event) {
+      if (_engine != engine) return;
+      if (initialized) {
+        if (_communityReady) _onEngineEvent(event);
+      } else if (early.length < 512) {
+        early.add(event);
+      }
+    });
+    try {
+      await engine.connect(
+        username: '',
+        password: '',
+        listenPort: 0,
+        networkId: 'companion',
+      );
+      await _checkStillBound(engine);
+      final scope = engine is CompanionCommunity
+          ? (engine as CompanionCommunity).communityScope
+          : null;
+      _selectCommunity(
+        publicNetwork && scope != null ? 'companion/$scope' : null,
+      );
+      if (_communityReady) await chat.store.load();
+      await _checkStillBound(engine);
+      _onlineSince = _now();
+      _setPhase(SoulseekPhase.online);
+      initialized = true;
+      if (_communityReady) {
+        for (final event in early) {
+          _onEngineEvent(event);
+        }
+        chat.sessionOnline();
+        await engine.call('setWishlist', {'terms': chat.store.wishlist});
+      }
+      done.complete(true);
+    } catch (_) {
+      if (_engine == engine) await goOffline(OfflineReason.error);
+      done.complete(false);
+      rethrow;
+    } finally {
+      if (identical(_connecting, done)) _connecting = null;
+    }
+  }
+
   /// Fetches and installs the engine (GitHub's, from Settings → Updates);
   /// null where there's no updater. The "isn't installed" message offers it.
   VoidCallback? installEngine;
   final SoulseekConfig Function() config;
 
   /// M4: messages, the room, the wishlist, privileges, browsing.
-  late final SoulseekChat chat;
+  late SoulseekChat chat;
+  final String? _storePath;
+  final _stores = <String, SoulseekStore>{};
+  bool _communityReady = false;
+  bool get communityAvailable =>
+      !isIPhone || (_communityReady && connectedRoute != null);
+
+  SoulseekChat _chatFor(SoulseekStore store) {
+    late final SoulseekChat owner;
+    bool online() =>
+        identical(chat, owner) &&
+        isConnected &&
+        (!isIPhone || appVisible && _communityReady);
+    owner = SoulseekChat(
+      store: store,
+      engine: () => online() ? _engine : null,
+      online: online,
+      now: _now,
+    );
+    owner.addListener(notifyListeners);
+    return owner;
+  }
+
+  void _selectCommunity(String? identity) {
+    final previous = chat;
+    _communityReady = identity != null;
+    final digest = identity == null
+        ? null
+        : sha256.convert(utf8.encode(identity)).toString();
+    final store = digest == null
+        ? SoulseekStore(null)
+        : _stores.putIfAbsent(
+            digest,
+            () => SoulseekStore(
+              _storePath == null ? null : '$_storePath.$digest',
+            ),
+          );
+    chat = _chatFor(store);
+    previous.dispose();
+  }
 
   /// The engine for these settings: the engine APK's bridge, or null when
   /// there is none.
@@ -163,6 +365,7 @@ class SoulseekSession extends ChangeNotifier {
   final _searchOuts = <StreamController<SoulseekResponse>>{};
 
   final _transfers = <String, SoulseekTransfer>{};
+  final _staging = <(SoulseekEngine, String)>{};
   final _transferSubs = <String, StreamSubscription<TransferUpdate>>{};
 
   /// Other users' downloads from us, this session only (they ask again
@@ -219,12 +422,60 @@ class SoulseekSession extends ChangeNotifier {
     }
   }
 
-  Future<void> goOnline() async {
+  Future<void> goOnline({bool explicitStart = false}) async {
     if (_handingOver) {
       throw SoulseekBlockedException(
         SoulseekBlock.loginFailed,
         'Handing Soulseek to the download device. Try again in a moment.',
       );
+    }
+    if (isIPhone) {
+      _block(
+        !_changingMode,
+        SoulseekBlock.chooseMode,
+        'Wait for the session to close.',
+      );
+      if (_iphoneMode == IPhoneSoulseekMode.companion) {
+        if (!explicitStart && connectedRoute != null) return;
+        _block(
+          explicitStart && _appVisible,
+          SoulseekBlock.chooseMode,
+          'Open Mac Companion to use this connection.',
+        );
+        if (_companionVisit != null) return;
+        try {
+          await (_companionVisit = iphoneCompanion!.open());
+        } catch (error) {
+          _block(
+            false,
+            SoulseekBlock.loginFailed,
+            'Mac controller closed: $error',
+          );
+        } finally {
+          _companionVisit = null;
+        }
+        return;
+      }
+      if (_phase == SoulseekPhase.offline) {
+        _block(
+          explicitStart &&
+              _iphoneMode == IPhoneSoulseekMode.direct &&
+              _appVisible,
+          SoulseekBlock.chooseMode,
+          'Open the Soulseek source menu, choose a connection and tap Start session.',
+        );
+      }
+    }
+    final selectedMode = _iphoneMode;
+    if (_closing case final closing?) {
+      await closing;
+      if (isIPhone) {
+        _block(
+          !_changingMode && selectedMode == _iphoneMode,
+          SoulseekBlock.chooseMode,
+          'Choose a connection and tap Start session.',
+        );
+      }
     }
     if (_phase == SoulseekPhase.online) return;
     if (_phase == SoulseekPhase.draining) {
@@ -272,60 +523,99 @@ class SoulseekSession extends ChangeNotifier {
   Future<void> _connect() async {
     final cfg = config();
     _block(
-      cfg.enabled,
+      isIPhone || cfg.enabled,
       SoulseekBlock.disabled,
       'Soulseek is off. Turn it on in Settings → Account.',
     );
     // The wrong client: any app can take the engine's package name. Only
     // one signed with Mai-An's key gets the password or the session.
-    final id = await platform.engineIdentity();
-    _block(
-      id.installed,
-      SoulseekBlock.engineMissing,
-      "The Soulseek engine isn't installed. Install it from Settings → "
-      'Updates (or from your computer).',
-    );
-    _block(
-      id.trusted,
-      SoulseekBlock.engineUntrusted,
-      "The app installed as the Soulseek engine isn't signed with "
-      "Mai-An's key, so Mai-An won't give it your password or connect "
-      'through it. Uninstall it and install the engine built with Mai-An.',
-    );
-    final found = engineFor(cfg);
+    if (!isIPhone) {
+      final id = await platform.engineIdentity();
+      _block(
+        id.installed,
+        SoulseekBlock.engineMissing,
+        "The Soulseek engine isn't installed. Install it from Settings → "
+        'Updates (or from your computer).',
+      );
+      _block(
+        id.trusted,
+        SoulseekBlock.engineUntrusted,
+        "The app installed as the Soulseek engine isn't signed with "
+        "Mai-An's key, so Mai-An won't give it your password or connect "
+        'through it. Uninstall it and install the engine built with Mai-An.',
+      );
+    }
+    final found = isIPhone ? iphoneDirectEngine?.call() : engineFor(cfg);
     _block(
       found != null,
       SoulseekBlock.engineMissing,
-      'Soulseek runs only on Android.',
+      'The selected Soulseek engine is unavailable.',
     );
     final engine = found!;
+    String username, password;
+    if (iphoneAccount case final store?) {
+      try {
+        final saved = await store.read();
+        _block(
+          saved != null,
+          SoulseekBlock.credentials,
+          'Open Soulseek account and save your username and password on this iPhone.',
+        );
+        username = saved!.username;
+        password = saved.password;
+      } on SoulseekBlockedException {
+        rethrow;
+      } catch (_) {
+        _block(
+          false,
+          SoulseekBlock.credentials,
+          'Unlock this iPhone to read its saved Soulseek account, then start a session again.',
+        );
+        rethrow;
+      }
+      _block(
+        _iphoneMode == IPhoneSoulseekMode.direct &&
+            !_changingMode &&
+            _appVisible,
+        SoulseekBlock.chooseMode,
+        'Open the direct iPhone session and try again.',
+      );
+    } else {
+      _block(
+        cfg.hasCredentials,
+        SoulseekBlock.credentials,
+        'Add your Soulseek username and password in Settings → Account.',
+      );
+      username = cfg.username.trim();
+      password = cfg.password;
+    }
     _block(
-      cfg.hasCredentials,
-      SoulseekBlock.credentials,
-      'Add your Soulseek username and password in Settings → Account.',
-    );
-    _block(
-      cfg.hasValidPort,
+      iphoneAccount != null || cfg.hasValidPort,
       SoulseekBlock.port,
-      'Set the port your VPN forwards to this phone (1024–65535) in '
-      'Settings → Account.',
+      isIPhone
+          ? 'Set a listening port (1024–65535) in Settings → Account.'
+          : 'Set the port your VPN forwards to this phone (1024–65535) in '
+                'Settings → Account.',
     );
-    final health = await platform.notificationHealth();
-    _block(
-      health.ok,
-      SoulseekBlock.notifications,
-      "Turn on Mai-An's notifications, including “Soulseek connection” "
-      'and “Soulseek alerts”. Mai-An only connects while it can show you '
-      "that it's connected.",
-    );
-    final net = await platform.networkStatus();
-    _lastNetwork = net;
-    _block(
-      net.isVpnUp,
-      SoulseekBlock.noVpn,
-      'No VPN. Mai-An only connects to Soulseek through a VPN. Turn yours '
-      'on and try again.',
-    );
+    var net = NetworkStatus.unknown;
+    if (!isIPhone) {
+      final health = await platform.notificationHealth();
+      _block(
+        health.ok,
+        SoulseekBlock.notifications,
+        "Turn on Mai-An's notifications, including “Soulseek connection” "
+        'and “Soulseek alerts”. Mai-An only connects while it can show you '
+        "that it's connected.",
+      );
+      net = await platform.networkStatus();
+      _lastNetwork = net;
+      _block(
+        net.isVpnUp,
+        SoulseekBlock.noVpn,
+        'No VPN. Mai-An only connects to Soulseek through a VPN. Turn yours '
+        'on and try again.',
+      );
+    }
     if (_lastDisconnect case final last?) {
       final wait = reconnectFloor - _now().difference(last);
       _block(
@@ -336,6 +626,13 @@ class SoulseekSession extends ChangeNotifier {
       );
     }
 
+    if (isIPhone) {
+      _block(
+        _appVisible,
+        SoulseekBlock.chooseMode,
+        'Open Mai-An to start a session.',
+      );
+    }
     _engine = engine;
     _boundNetworkId = net.networkId;
     _note = null;
@@ -344,14 +641,23 @@ class SoulseekSession extends ChangeNotifier {
     // Listen, then register the callback, then look again: a VPN that
     // dropped between the check above and the callback going live is
     // caught here, before a single byte goes to Soulseek.
-    _netSub ??= platform.networkChanges.listen(_onNetwork);
-    await platform.watchNetwork(true);
+    if (!isIPhone) {
+      _netSub ??= platform.networkChanges.listen(_onNetwork);
+      await platform.watchNetwork(true);
+    }
     _engineSub = engine.ended.listen(_onEngineEnded);
+    if (isIPhone) {
+      _selectCommunity(
+        'direct/${iphoneAccount?.simulatorFixture == true ? 'fixture' : 'public'}/$username',
+      );
+    }
     _eventSub = engine.events.listen(_onEngineEvent);
     unawaited(
       platform.showStatus(
         title: 'Connecting to Soulseek',
-        content: 'Through your VPN. Tap Go offline to stop.',
+        content: isIPhone
+            ? 'On this iPhone. Tap Go offline to stop.'
+            : 'Through your VPN. Tap Go offline to stop.',
       ),
     );
     await _checkStillBound(engine);
@@ -380,10 +686,11 @@ class SoulseekSession extends ChangeNotifier {
       clientVersion: cfg.clientVersion,
     );
 
+    if (isIPhone) await _checkStillBound(engine);
     try {
       await engine.connect(
-        username: cfg.username.trim(),
-        password: cfg.password,
+        username: username,
+        password: password,
         listenPort: cfg.listenPort,
         networkId: _boundNetworkId,
         setup: setupNow,
@@ -407,6 +714,18 @@ class SoulseekSession extends ChangeNotifier {
     // has already gone offline then. Check the live answer too.
     await _checkStillBound(engine);
 
+    if (_iphoneMode == IPhoneSoulseekMode.direct) {
+      try {
+        final capability = await engine.call('communityInfo');
+        _communityReady = capability['version'] == 1;
+      } on SoulseekEngineException {
+        _communityReady = false;
+      }
+      await _checkStillBound(engine);
+      final saved = await engine.call('savedDownloads');
+      await _checkStillBound(engine);
+      if (saved['rows'] case final List<Object?> rows) _restoreDirect(rows);
+    }
     _onlineSince = _now();
     _setPhase(SoulseekPhase.online);
     chat.sessionOnline();
@@ -414,12 +733,13 @@ class SoulseekSession extends ChangeNotifier {
     unawaited(
       platform.alert(
         title: 'Soulseek is online',
-        content:
-            'Connected through your VPN. You stay online only while '
-            'Mai-An is open or a download is moving.',
+        content: isIPhone
+            ? 'Connected on this iPhone while Mai-An is open.'
+            : 'Connected through your VPN. You stay online only while '
+                  'Mai-An is open or a download is moving.',
       ),
     );
-    _resumePaused();
+    if (_iphoneMode != IPhoneSoulseekMode.direct) _resumePaused();
     // The app may have been hidden while we logged in.
     if (!_appVisible) _windDown();
   }
@@ -427,6 +747,18 @@ class SoulseekSession extends ChangeNotifier {
   /// Still connecting, still on the VPN network the gate passed? If not,
   /// end it (the engine too, even if teardown already ran) and refuse.
   Future<void> _checkStillBound(SoulseekEngine engine) async {
+    if (isIPhone) {
+      if (_phase == SoulseekPhase.connecting &&
+          identical(_engine, engine) &&
+          _appVisible) {
+        return;
+      }
+      await _quietDisconnect(engine);
+      throw SoulseekBlockedException(
+        SoulseekBlock.loginFailed,
+        'The iPhone session ended.',
+      );
+    }
     final now = await platform.networkStatus();
     if (_phase == SoulseekPhase.connecting &&
         now.isVpnUp &&
@@ -468,7 +800,9 @@ class SoulseekSession extends ChangeNotifier {
   Future<void> goOffline(OfflineReason reason, {String? detail}) async {
     if (_phase == SoulseekPhase.offline) return;
     final wasConnected = isConnected;
-    final paused = await _teardown();
+    final paused = await (_closing ??= _teardown()).whenComplete(
+      () => _closing = null,
+    );
     _note = _offlineText(reason, paused, detail);
     // The user's own Go offline needs no reminder.
     _endedUnseen = wasConnected && reason != OfflineReason.user;
@@ -527,6 +861,9 @@ class SoulseekSession extends ChangeNotifier {
     for (final t in _transfers.values) {
       if (!t.state.isFinished && !_filing.contains(t)) {
         t.state = TransferState.paused;
+        if (_iphoneMode == IPhoneSoulseekMode.direct) {
+          t.message = 'Paused at ${t.bytes} bytes. Start a session to resume.';
+        }
         t.queuePosition = null;
         paused++;
       }
@@ -537,7 +874,7 @@ class SoulseekSession extends ChangeNotifier {
     _transferSubs.clear();
     final engine = _engine;
     _engine = null;
-    _lastDisconnect = _now();
+    if (_iphoneMode != IPhoneSoulseekMode.companion) _lastDisconnect = _now();
     await platform.clearStatus();
     await _netSub?.cancel();
     _netSub = null;
@@ -555,6 +892,8 @@ class SoulseekSession extends ChangeNotifier {
         'Your VPN reconnected or changed server. Mai-An does not reconnect '
             'by itself: go online again when you are ready.',
       OfflineReason.appClosed => 'You left Mai-An, so it disconnected.',
+      OfflineReason.drained when _iphoneMode == IPhoneSoulseekMode.direct =>
+        'No downloads are running, so Mai-An disconnected.',
       OfflineReason.drained =>
         'Your downloads finished after you left, so Mai-An disconnected.',
       OfflineReason.notifications =>
@@ -565,6 +904,9 @@ class SoulseekSession extends ChangeNotifier {
       OfflineReason.error => 'The connection ended.',
     };
     if (paused == 0) return lead;
+    if (_iphoneMode == IPhoneSoulseekMode.direct) {
+      return '$lead Open a session and tap Resume for paused downloads.';
+    }
     return '$lead $paused download${paused == 1 ? ' is' : 's are'} paused '
         'and will be asked for again next time you go online.';
   }
@@ -590,7 +932,8 @@ class SoulseekSession extends ChangeNotifier {
     if (_phase == SoulseekPhase.offline) return;
     unawaited(
       goOffline(switch (end.reason) {
-        EngineEndReason.network => OfflineReason.vpnLost,
+        EngineEndReason.network =>
+          isIPhone ? OfflineReason.engine : OfflineReason.vpnLost,
         EngineEndReason.drained => OfflineReason.drained,
         EngineEndReason.died || EngineEndReason.kicked => OfflineReason.engine,
       }, detail: end.message),
@@ -606,12 +949,26 @@ class SoulseekSession extends ChangeNotifier {
   void appHidden() {
     _appVisible = false;
     if (_phase == SoulseekPhase.offline) return;
+    if (isIPhone) {
+      if (_iphoneMode == IPhoneSoulseekMode.direct &&
+          activeCount + waitingCount > 0) {
+        notifyListeners();
+        return;
+      }
+      unawaited(goOffline(OfflineReason.appClosed));
+      return;
+    }
     if (stayOnline) return;
     _windDown();
   }
 
   Future<void> appShown() async {
     _appVisible = true;
+    if (isIPhone) {
+      if (communityAvailable) chat.sessionOnline();
+      notifyListeners();
+      return;
+    }
     if (_phase == SoulseekPhase.offline) return;
     // Notifications may have been turned off while we were away.
     final health = await platform.notificationHealth();
@@ -659,7 +1016,7 @@ class SoulseekSession extends ChangeNotifier {
   // ── Stay online (opt-in, loud, capped) ───────────────────────────────
 
   void setStayOnline(bool on) {
-    if (on == stayOnline) return;
+    if (isIPhone || on == stayOnline) return;
     if (!on) {
       _clearStayOnline();
       notifyListeners();
@@ -709,8 +1066,15 @@ class SoulseekSession extends ChangeNotifier {
   /// Goes online if needed (a Soulseek search is consent), then streams
   /// peer responses until the search window closes.
   Future<Stream<SoulseekResponse>> search(String query) async {
+    final route = connectedRoute;
     await goOnline();
     final engine = _engine;
+    if (isIPhone && (route == null || connectedRoute != route)) {
+      throw SoulseekBlockedException(
+        SoulseekBlock.chooseMode,
+        'The iPhone session changed.',
+      );
+    }
     if (engine == null || !isConnected) {
       throw SoulseekBlockedException(
         SoulseekBlock.loginFailed,
@@ -756,25 +1120,64 @@ class SoulseekSession extends ChangeNotifier {
     Set<String>? triedPeers,
   }) async {
     final id = '$username|${file.filename}';
-    final existing = _transfers[id];
-    if (existing != null && _filing.contains(existing)) return false;
-    if (existing != null &&
-        existing.state != TransferState.failed &&
-        existing.state != TransferState.cancelled &&
-        existing.state != TransferState.paused) {
+    bool alreadyQueued() {
+      if (_staging.contains((_engine, id))) return true;
+      final state = _transfers[id]?.state;
+      return state != null &&
+          state != TransferState.failed &&
+          state != TransferState.cancelled &&
+          state != TransferState.paused;
+    }
+
+    if (alreadyQueued()) return false;
+    final prior = _transfers[id];
+    if (prior != null && _filing.contains(prior)) return false;
+    if (prior != null &&
+        prior.state != TransferState.failed &&
+        prior.state != TransferState.cancelled &&
+        prior.state != TransferState.paused) {
       return false;
     }
-    if (existing != null) {
-      existing.requestedTier = requestedTier ?? existing.requestedTier;
-      final raw = _unfiled[existing];
+    if (prior != null) {
+      prior.requestedTier = requestedTier ?? prior.requestedTier;
+      final raw = _unfiled[prior];
       if (raw != null && File(raw).existsSync()) {
-        unawaited(_finishDownload(existing));
+        unawaited(_finishDownload(prior));
         return true;
       }
-      _unfiled[existing] = null;
+      _unfiled[prior] = null;
     }
+    final route = connectedRoute;
     await goOnline();
-    final t = existing ?? SoulseekTransfer(username: username, file: file);
+    while (_iphoneMode == IPhoneSoulseekMode.companion &&
+        route != null &&
+        connectedRoute == route &&
+        (activeCount + waitingCount > 0)) {
+      // The standalone Mac controller transferred one file at a time. Keep that
+      // behavior for confirmed folders and multi-select, without filling its job limit.
+      final changed = Completer<void>();
+      void onChange() {
+        if (!changed.isCompleted) changed.complete();
+      }
+
+      addListener(onChange);
+      try {
+        await changed.future;
+      } finally {
+        removeListener(onChange);
+      }
+    }
+    if (isIPhone && (route == null || connectedRoute != route)) {
+      throw SoulseekBlockedException(
+        SoulseekBlock.chooseMode,
+        'The iPhone session changed.',
+      );
+    }
+    if (alreadyQueued()) return false;
+    final existing = _transfers[id];
+    final t = existing != null && identical(existing.file, file)
+        ? existing
+        : SoulseekTransfer(username: username, file: file);
     t.requestedTier = requestedTier ?? t.requestedTier;
     if (alternatives != null) {
       t.searchId = searchId;
@@ -826,8 +1229,119 @@ class SoulseekSession extends ChangeNotifier {
     }
   }
 
+  /// Persist every file the user confirmed before starting any of the sockets.
+  /// Already visible jobs, including a peer refusal or cancellation, keep their
+  /// state. Paused jobs have a separate explicit Resume action.
+  Future<int> queueDirectSelection(
+    Iterable<({String peer, SoulseekFile file})> files, {
+    FormatProfile? requestedTier,
+  }) async {
+    final route = connectedRoute;
+    final engine = _engine;
+    if (route == null ||
+        engine == null ||
+        _iphoneMode != IPhoneSoulseekMode.direct) {
+      return 0;
+    }
+    final selected = <String, SoulseekTransfer>{};
+    for (final item in files) {
+      final t = SoulseekTransfer(username: item.peer, file: item.file)
+        ..requestedTier = requestedTier;
+      if (!_transfers.containsKey(t.id) && _staging.add((engine, t.id))) {
+        selected[t.id] = t;
+      }
+    }
+    if (selected.isEmpty) return 0;
+    try {
+      await engine.call('stageDirectDownloads', {
+        'files': selected.values.map(_directFile).toList(),
+      });
+    } finally {
+      for (final id in selected.keys) {
+        _staging.remove((engine, id));
+      }
+    }
+    // A change of account or route leaves the durable selection with its owner.
+    if (!identical(engine, _engine)) return selected.length;
+    for (final t in selected.values) {
+      if (_transfers.containsKey(t.id)) continue;
+      _transfers[t.id] = t;
+      if (connectedRoute == route) {
+        _start(t);
+      } else {
+        t.state = TransferState.paused;
+        t.message = 'Queued on this iPhone. Resume when you return.';
+      }
+    }
+    _afterTransferChange();
+    return selected.length;
+  }
+
+  void resumeDirectQueue() {
+    if (_iphoneMode == IPhoneSoulseekMode.direct && connectedRoute != null) {
+      _resumePaused();
+    }
+  }
+
+  void _restoreDirect(List<Object?> rows) {
+    _transfers.clear();
+    for (final row in rows.whereType<Map<String, Object?>>()) {
+      final t =
+          SoulseekTransfer(
+              username: row['username'] as String,
+              file: SoulseekFile(
+                filename: row['filename'] as String,
+                size: row['size'] as int,
+                latin1Filename: row['latin1Filename'] == true,
+              ),
+            )
+            ..requestedTier = FormatProfile.tryParse(row['requestedTier'])
+            ..bytes = row['bytes'] as int;
+      if (row['localPath'] case final String path) {
+        t.state = TransferState.completed;
+        t.localPath = path;
+        if (row['imported'] != true) _importCompleted(t);
+      } else if (row['failure'] case final String message) {
+        t.state = TransferState.failed;
+        t.message = message;
+      } else {
+        t.state = TransferState.paused;
+        t.message = 'Paused at ${t.bytes} of ${t.file.size} bytes.';
+      }
+      _transfers[t.id] = t;
+    }
+  }
+
+  Map<String, Object?> _directFile(SoulseekTransfer t) => {
+    'username': t.username,
+    'filename': t.file.filename,
+    'size': t.file.size,
+    'latin1Filename': t.file.latin1Filename,
+    'musicFile': indexesSoulseekFile(t.file),
+    if (t.requestedTier != null) 'requestedTier': t.requestedTier!.wire,
+  };
+
+  void _importCompleted(SoulseekTransfer t) => unawaited(_finishDownload(t));
+
+  void _discardDirect(SoulseekTransfer t) {
+    final engine = _engine;
+    if (_iphoneMode == IPhoneSoulseekMode.direct && engine != null) {
+      unawaited(
+        engine.call('discardDownload', _directFile(t)).catchError((
+          Object error,
+        ) {
+          _note = 'Could not remove this download from the saved queue: $error';
+          notifyListeners();
+          return <String, Object?>{};
+        }),
+      );
+    }
+  }
+
   void cancel(SoulseekTransfer t) {
+    if (!identical(_transfers[t.id], t)) return;
     _transferSubs.remove(t.id)?.cancel();
+    _discardDirect(t);
     if (!t.state.isFinished) t.state = TransferState.cancelled;
     _afterTransferChange();
   }
@@ -842,6 +1356,7 @@ class SoulseekSession extends ChangeNotifier {
   /// Removes one finished row from the list.
   void dismiss(SoulseekTransfer t) {
     if (!t.state.isFinished) return;
+    _discardDirect(t);
     _transfers.remove(t.id);
     notifyListeners();
   }
@@ -850,7 +1365,20 @@ class SoulseekSession extends ChangeNotifier {
   /// this file. Null until grouping knows the other sources.
   void Function(SoulseekTransfer t)? trySomeoneElse;
 
+  void resume(SoulseekTransfer t) {
+    if (identical(_transfers[t.id], t) &&
+        connectedRoute != null &&
+        t.state == TransferState.paused) {
+      _start(t);
+    }
+  }
+
   void clearFinished() {
+    if (_iphoneMode == IPhoneSoulseekMode.direct) {
+      for (final t in _transfers.values.where((t) => t.state.isFinished)) {
+        _discardDirect(t);
+      }
+    }
     _transfers.removeWhere((_, t) => t.state.isFinished);
     notifyListeners();
   }
@@ -918,7 +1446,9 @@ class SoulseekSession extends ChangeNotifier {
   Future<void> _finishDownload(SoulseekTransfer transfer) async {
     final file = onCompleted;
     if (file == null || !_filing.add(transfer)) return;
-    _unfiled[transfer] = transfer.localPath;
+    final originalPath = transfer.localPath;
+    final direct = _iphoneMode == IPhoneSoulseekMode.direct ? _engine : null;
+    _unfiled[transfer] = originalPath;
     transfer
       ..state = TransferState.transferring
       ..lastBytesAt = _now()
@@ -934,6 +1464,17 @@ class SoulseekSession extends ChangeNotifier {
       });
       _unfiled[transfer] = null;
       transfer.state = TransferState.completed;
+      if (direct != null && identical(direct, _engine)) {
+        try {
+          await direct.call('downloadImported', {
+            ..._directFile(transfer),
+            'path': originalPath,
+            'published': transfer.localPath,
+          });
+        } catch (_) {
+          transfer.message = 'Saved. Could not update the download history.';
+        }
+      }
     } on JobCancelled {
       transfer.state = TransferState.cancelled;
     } catch (error) {
@@ -994,6 +1535,13 @@ class SoulseekSession extends ChangeNotifier {
   int _lastCardWaiting = -1;
 
   void _afterTransferChange() {
+    if (_iphoneMode == IPhoneSoulseekMode.direct &&
+        isConnected &&
+        !_appVisible &&
+        activeCount + waitingCount == 0) {
+      unawaited(goOffline(OfflineReason.drained));
+      return;
+    }
     if (_phase == SoulseekPhase.draining && activeCount == 0) {
       unawaited(goOffline(OfflineReason.drained));
       return;
@@ -1028,7 +1576,7 @@ class SoulseekSession extends ChangeNotifier {
   void _onEngineEvent(EngineEvent e) {
     // Messages the server replays at login may come before Mai-An sees
     // the login finish: stored now, acknowledged once online.
-    if (e.type == 'message') {
+    if (e.type == 'message' || e.type == 'privileges') {
       chat.onEvent(e);
       return;
     }
@@ -1073,7 +1621,12 @@ class SoulseekSession extends ChangeNotifier {
     final counts = parts.isEmpty ? '' : ' · ${parts.join(' · ')}';
     return switch (_phase) {
       SoulseekPhase.offline => 'Offline',
-      SoulseekPhase.connecting => 'Connecting through VPN…',
+      SoulseekPhase.connecting =>
+        isIPhone ? 'Connecting…' : 'Connecting through VPN…',
+      SoulseekPhase.online when isIPhone =>
+        _iphoneMode == IPhoneSoulseekMode.direct
+            ? 'Online on this iPhone$counts'
+            : 'Online via Mac Companion$counts',
       SoulseekPhase.online =>
         stayOnline
             ? 'Online · stays online when you leave$counts'

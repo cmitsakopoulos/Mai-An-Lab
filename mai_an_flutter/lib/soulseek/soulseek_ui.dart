@@ -7,6 +7,8 @@ import '../search/search_messages.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
 import 'soulseek_chat_ui.dart';
+import 'iphone_soulseek_account_dialog.dart';
+import 'soulseek_legal.dart';
 import 'soulseek_models.dart';
 import 'soulseek_results.dart';
 import 'soulseek_session.dart';
@@ -46,7 +48,7 @@ class SoulseekDockPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([session, session.chat]),
+      listenable: session,
       builder: (context, _) {
         if (!isVisible(session)) return const SizedBox.shrink();
         final s = session;
@@ -163,6 +165,99 @@ Future<void> showSoulseekSheet(BuildContext context, SoulseekSession session) =>
       builder: (context) => _SoulseekSheet(session: session),
     );
 
+class ResumeDirectDownloads extends StatelessWidget {
+  const ResumeDirectDownloads({super.key, required this.session});
+  final SoulseekSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = session.pausedCount;
+    if (count == 0 ||
+        session.iphoneMode != IPhoneSoulseekMode.direct ||
+        session.connectedRoute == null) {
+      return const SizedBox.shrink();
+    }
+    return TextButton.icon(
+      icon: const Icon(Icons.play_arrow),
+      label: Text('Resume $count paused download${count == 1 ? "" : "s"}'),
+      onPressed: session.resumeDirectQueue,
+    );
+  }
+}
+
+class IPhoneSoulseekChoices extends StatelessWidget {
+  const IPhoneSoulseekChoices({super.key, required this.session});
+  final SoulseekSession session;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: session,
+    builder: (context, _) => Material(
+      type: MaterialType.transparency,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (session.isConnected || session.phase == SoulseekPhase.connecting)
+            const Text('Changing modes ends the current session.'),
+          for (final m in IPhoneSoulseekMode.values)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              enabled: session.canChooseMode && session.supportsMode(m),
+              leading: Icon(
+                session.iphoneMode == m
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+              ),
+              title: Text(
+                m == IPhoneSoulseekMode.direct
+                    ? 'On this iPhone'
+                    : 'Via Mac Companion',
+              ),
+              subtitle: Text(
+                m == IPhoneSoulseekMode.direct
+                    ? 'Connects to public Soulseek over cellular or Wi-Fi. A VPN is optional. Peers may see the public IP address of your phone’s connection.'
+                    : 'Uses your paired Mac and its VPN. Your Mac must be reachable.',
+              ),
+              onTap: () => unawaited(session.chooseIPhoneMode(m)),
+            ),
+          if (session.iphoneMode == IPhoneSoulseekMode.direct &&
+              session.iphoneAccount != null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.key),
+              title: const Text('Soulseek account'),
+              subtitle: const Text('Saved in the Keychain on this iPhone.'),
+              enabled:
+                  session.phase == SoulseekPhase.offline &&
+                  session.canChooseMode,
+              onTap: () async {
+                final message = await showDialog<String>(
+                  context: context,
+                  builder: (_) => IPhoneSoulseekAccountDialog(
+                    store: session.iphoneAccount!,
+                  ),
+                );
+                if (message != null && context.mounted) {
+                  notifyText('Soulseek', message);
+                }
+              },
+            ),
+          if (session.iphoneMode != null)
+            TextButton(
+              onPressed: session.canChooseMode
+                  ? () => session.chooseIPhoneMode(null)
+                  : null,
+              child: const Text('Turn off Soulseek'),
+            ),
+          if (session.note case final note?
+              when note.startsWith('Could not save'))
+            Text(note),
+        ],
+      ),
+    ),
+  );
+}
+
 class _SoulseekSheet extends StatelessWidget {
   const _SoulseekSheet({required this.session});
 
@@ -175,6 +270,7 @@ class _SoulseekSheet extends StatelessWidget {
       builder: (context, _) {
         final s = session;
         final connected = s.isConnected;
+        final transfers = s.transfers;
         final maxH = MediaQuery.sizeOf(context).height * 0.8;
         return ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxH),
@@ -229,7 +325,15 @@ class _SoulseekSheet extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 14),
-              _VpnLine(session: s),
+              if (s.isIPhone) ...[
+                IPhoneSoulseekChoices(session: s),
+                if (s.iphoneMode == IPhoneSoulseekMode.direct)
+                  const Text(
+                    SoulseekLegal.directNotice,
+                    style: TextStyle(fontSize: 12),
+                  ),
+              ] else
+                _VpnLine(session: s),
               const SizedBox(height: 14),
               SizedBox(
                 width: double.infinity,
@@ -247,16 +351,41 @@ class _SoulseekSheet extends StatelessWidget {
                             context.source('soulseek'),
                           ),
                         ),
-                        icon: const Icon(Icons.vpn_lock_rounded),
+                        icon: Icon(
+                          s.isIPhone
+                              ? Icons.play_arrow
+                              : Icons.vpn_lock_rounded,
+                        ),
                         label: Text(
-                          s.pausedCount > 0
+                          s.iphoneMode == IPhoneSoulseekMode.companion
+                              ? 'Open Mac Companion'
+                              : !s.isIPhone && s.pausedCount > 0
                               ? 'Go online and resume ${s.pausedCount}'
+                              : s.isIPhone
+                              ? 'Start session'
                               : 'Go online',
                         ),
-                        onPressed: () => _goOnline(context, s),
+                        onPressed:
+                            s.isIPhone &&
+                                (s.iphoneMode == null || !s.canChooseMode)
+                            ? null
+                            : () => _goOnline(context, s),
                       ),
               ),
-              if (connected) ...[
+              if (connected &&
+                  s.iphoneMode == IPhoneSoulseekMode.direct &&
+                  s.openDirectSearch != null)
+                FilledButton.icon(
+                  onPressed: s.openDirectSearch,
+                  icon: const Icon(Icons.search),
+                  label: const Text('Search public Soulseek'),
+                ),
+              if (connected && s.iphoneMode == IPhoneSoulseekMode.companion)
+                TextButton(
+                  onPressed: () => _goOnline(context, s),
+                  child: const Text('Open Mac Companion'),
+                ),
+              if (connected && !s.isIPhone) ...[
                 const SizedBox(height: 6),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -278,6 +407,38 @@ class _SoulseekSheet extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 10),
+              if (s.isIPhone) ...[
+                Row(
+                  children: [
+                    Text(
+                      'Downloads (${transfers.length})',
+                      style: const TextStyle(
+                        color: Tokens.text,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (transfers.any((t) => t.state.isFinished))
+                      TextButton(
+                        onPressed: s.clearFinished,
+                        child: const Text('Clear finished'),
+                      ),
+                  ],
+                ),
+                ResumeDirectDownloads(session: s),
+                if (transfers.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      'Nothing yet. Pick Soulseek in Search and tap download '
+                      'on a file or folder.',
+                      style: TextStyle(color: Tokens.dim, fontSize: 12),
+                    ),
+                  ),
+                for (final t in transfers)
+                  SoulseekDownloadRow(transfer: t, session: s),
+              ],
               // Only when someone is downloading from us: no empty
               // section for a feature most sessions never see.
               if (s.uploads case final uploads when uploads.isNotEmpty) ...[
@@ -306,7 +467,21 @@ class _SoulseekSheet extends StatelessWidget {
                     onCancel: () => unawaited(s.cancelUpload(u)),
                   ),
               ],
-              SoulseekChatSection(session: s),
+              if (s.communityAvailable) SoulseekChatSection(session: s),
+              if (connected &&
+                  s.iphoneMode == IPhoneSoulseekMode.direct &&
+                  !s.communityAvailable)
+                const Text(
+                  'Update the iPhone app to use community features with this engine.',
+                ),
+              if (connected &&
+                  s.iphoneMode == IPhoneSoulseekMode.companion &&
+                  !s.communityAvailable)
+                Text(
+                  s.publicCompanion
+                      ? 'Update the Mac helper to use rooms, messages, browsing and wishlist.'
+                      : 'The local test network supports search and transfers.',
+                ),
             ],
           ),
         );
@@ -316,7 +491,7 @@ class _SoulseekSheet extends StatelessWidget {
 
   Future<void> _goOnline(BuildContext context, SoulseekSession s) async {
     try {
-      await s.goOnline();
+      await s.goOnline(explicitStart: true);
     } on SoulseekBlockedException catch (e) {
       if (e.block == SoulseekBlock.notifications) {
         // A notification couldn't be seen: straight to the setting instead.

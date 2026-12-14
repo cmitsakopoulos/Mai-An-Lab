@@ -1,0 +1,177 @@
+diff --git a/src/File.cs b/src/File.cs
+index 78fe857..c047aaf 100644
+--- a/src/File.cs
++++ b/src/File.cs
+@@ -1,5 +1,6 @@
+ ﻿// <copyright file="File.cs" company="JP Dillingham">
+ //     Copyright (c) JP Dillingham.
++//     Modified: preserve the advertised filename encoding, Mai-An contributors, 2026-12-11.
+ //
+ //     This program is free software: you can redistribute it and/or modify
+ //     it under the terms of the GNU General Public License as published by
+@@ -109,6 +110,9 @@ namespace Soulseek
+         /// </summary>
+         public string Filename { get; }
+ 
++        /// <summary>Gets the character encoding of the advertised filename.</summary>
++        public CharacterEncoding FilenameEncoding { get; internal set; } = CharacterEncoding.UTF8;
++
+         /// <summary>
+         ///     Gets a value indicating whether the <see cref="FileAttributeType.VariableBitRate"/> attribute value indicates a
+         ///     file with a variable bit rate.
+diff --git a/src/Messaging/MessageReaderExtensions.cs b/src/Messaging/MessageReaderExtensions.cs
+index 21fad0e..4096f6e 100644
+--- a/src/Messaging/MessageReaderExtensions.cs
++++ b/src/Messaging/MessageReaderExtensions.cs
+@@ -1,5 +1,6 @@
+ ﻿// <copyright file="MessageReaderExtensions.cs" company="JP Dillingham">
+ //     Copyright (c) JP Dillingham.
++//     Modified: preserve the advertised filename encoding, Mai-An contributors, 2026-12-11.
+ //
+ //     This program is free software: you can redistribute it and/or modify
+ //     it under the terms of the GNU General Public License as published by
+@@ -43,7 +44,7 @@ namespace Soulseek.Messaging
+         internal static File ReadFile(this MessageReader<MessageCode.Peer> reader)
+         {
+             var code = reader.ReadByte();
+-            var filename = reader.ReadString();
++            var (filename, encoding) = reader.ReadStringAndEncoding();
+             var size = reader.ReadLong();
+             var extension = reader.ReadString();
+ 
+@@ -76,7 +77,7 @@ namespace Soulseek.Messaging
+                 filename,
+                 size,
+                 extension,
+-                attributeList);
++                attributeList) { FilenameEncoding = encoding };
+         }
+ 
+         /// <summary>
+diff --git a/src/Messaging/Messages/Peer/TransferRequest.cs b/src/Messaging/Messages/Peer/TransferRequest.cs
+index d6f3de9..8cc3b60 100644
+--- a/src/Messaging/Messages/Peer/TransferRequest.cs
++++ b/src/Messaging/Messages/Peer/TransferRequest.cs
+@@ -1,5 +1,6 @@
+ ﻿// <copyright file="TransferRequest.cs" company="JP Dillingham">
+ //     Copyright (c) JP Dillingham.
++//     Modified: preserve the advertised filename encoding, Mai-An contributors, 2026-12-11.
+ //
+ //     This program is free software: you can redistribute it and/or modify
+ //     it under the terms of the GNU General Public License as published by
+@@ -35,11 +36,13 @@ namespace Soulseek.Messaging.Messages
+         /// <param name="token">The unique token for the transfer.</param>
+         /// <param name="filename">The name of the file being transferred.</param>
+         /// <param name="fileSize">The size of the file being transferred.</param>
+-        public TransferRequest(TransferDirection direction, int token, string filename, long fileSize = 0)
++        /// <param name="filenameEncoding">The encoding of the filename in its search result.</param>
++        public TransferRequest(TransferDirection direction, int token, string filename, long fileSize = 0, CharacterEncoding filenameEncoding = null)
+         {
+             Direction = direction;
+             Token = token;
+             Filename = filename;
++            FilenameEncoding = filenameEncoding;
+             FileSize = fileSize;
+         }
+ 
+@@ -53,6 +56,8 @@ namespace Soulseek.Messaging.Messages
+         /// </summary>
+         public string Filename { get; }
+ 
++        private CharacterEncoding FilenameEncoding { get; }
++
+         /// <summary>
+         ///     Gets the size of the file being transferred.
+         /// </summary>
+@@ -102,7 +107,7 @@ namespace Soulseek.Messaging.Messages
+                 .WriteCode(MessageCode.Peer.TransferRequest)
+                 .WriteInteger((int)Direction)
+                 .WriteInteger(Token)
+-                .WriteString(Filename)
++                .WriteString(Filename, FilenameEncoding)
+                 .WriteLong(FileSize)
+                 .Build();
+         }
+diff --git a/src/Options/TransferOptions.cs b/src/Options/TransferOptions.cs
+index fb21815..b607733 100644
+--- a/src/Options/TransferOptions.cs
++++ b/src/Options/TransferOptions.cs
+@@ -1,5 +1,6 @@
+ ﻿// <copyright file="TransferOptions.cs" company="JP Dillingham">
+ //     Copyright (c) JP Dillingham.
++//     Modified: preserve the advertised filename encoding, Mai-An contributors, 2026-12-11.
+ //
+ //     This program is free software: you can redistribute it and/or modify
+ //     it under the terms of the GNU General Public License as published by
+@@ -68,6 +69,7 @@ namespace Soulseek
+         /// <param name="disposeOutputStreamOnCompletion">
+         ///     A value indicating whether the output stream should be closed upon transfer completion.
+         /// </param>
++        /// <param name="filenameEncoding">The encoding of the remote filename in its search result.</param>
+         public TransferOptions(
+             Func<Transfer, int, CancellationToken, Task<int>> governor = null,
+             Action<(TransferStates PreviousState, Transfer Transfer)> stateChanged = null,
+@@ -79,7 +81,8 @@ namespace Soulseek
+             bool seekInputStreamAutomatically = true,
+             bool seekOutputStreamAutomatically = true,
+             bool disposeInputStreamOnCompletion = true,
+-            bool disposeOutputStreamOnCompletion = true)
++            bool disposeOutputStreamOnCompletion = true,
++            CharacterEncoding filenameEncoding = null)
+         {
+             SeekInputStreamAutomatically = seekInputStreamAutomatically;
+             SeekOutputStreamAutomatically = seekOutputStreamAutomatically;
+@@ -93,6 +96,7 @@ namespace Soulseek
+             StateChanged = stateChanged;
+             ProgressUpdated = progressUpdated;
+             MaximumLingerTime = maximumLingerTime;
++            FilenameEncoding = filenameEncoding;
+         }
+ 
+         /// <summary>
+@@ -117,6 +121,9 @@ namespace Soulseek
+         /// </summary>
+         public int MaximumLingerTime { get; }
+ 
++        /// <summary>Gets the encoding for requesting this remote filename.</summary>
++        public CharacterEncoding FilenameEncoding { get; }
++
+         /// <summary>
+         ///     Gets the delegate to invoke when the transfer receives data. (Default = no action).
+         /// </summary>
+@@ -174,6 +181,7 @@ namespace Soulseek
+                 slotReleased: SlotReleased,
+                 reporter: Reporter,
+                 maximumLingerTime: MaximumLingerTime,
++                filenameEncoding: FilenameEncoding,
+                 seekInputStreamAutomatically: SeekInputStreamAutomatically,
+                 seekOutputStreamAutomatically: SeekOutputStreamAutomatically,
+                 disposeInputStreamOnCompletion: DisposeInputStreamOnCompletion,
+@@ -202,6 +210,7 @@ namespace Soulseek
+                 slotReleased: SlotReleased,
+                 reporter: Reporter,
+                 maximumLingerTime: MaximumLingerTime,
++                filenameEncoding: FilenameEncoding,
+                 seekInputStreamAutomatically: SeekInputStreamAutomatically,
+                 seekOutputStreamAutomatically: SeekOutputStreamAutomatically,
+                 disposeInputStreamOnCompletion: disposeInputStreamOnCompletion ?? DisposeInputStreamOnCompletion,
+diff --git a/src/SoulseekClient.cs b/src/SoulseekClient.cs
+index 1e81710..554b4eb 100644
+--- a/src/SoulseekClient.cs
++++ b/src/SoulseekClient.cs
+@@ -1,5 +1,6 @@
+ ﻿// <copyright file="SoulseekClient.cs" company="JP Dillingham">
+ //     Copyright (c) JP Dillingham.
++//     Modified: preserve the advertised filename encoding, Mai-An contributors, 2026-12-11.
+ //     Copyright (c) 2026 Mai An contributors.
+ //     Modified: report no listening port for outbound-only Mac sessions.
+ //
+@@ -3275,7 +3276,7 @@ namespace Soulseek
+                 var transferStartRequested = Waiter.WaitIndefinitely<TransferRequest>(transferStartRequestedWaitKey, cancellationToken);
+ 
+                 // request the file
+-                await peerConnection.WriteAsync(new TransferRequest(TransferDirection.Download, token, remoteFilename), cancellationToken).ConfigureAwait(false);
++                await peerConnection.WriteAsync(new TransferRequest(TransferDirection.Download, token, remoteFilename, filenameEncoding: options.FilenameEncoding), cancellationToken).ConfigureAwait(false);
+                 Diagnostic.Debug($"Wrote transfer request for download of {Path.GetFileName(download.Filename)} from {username} (id: {peerConnection.Id}, state: {peerConnection.State})");
+ 
+                 UpdateState(TransferStates.Requested);

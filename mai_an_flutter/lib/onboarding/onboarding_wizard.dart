@@ -5,6 +5,8 @@ import '../settings/config_controller.dart';
 import '../settings/folder_browser.dart';
 import '../ui/tokens.dart';
 import 'onboarding.dart';
+import '../soulseek/soulseek_session.dart';
+import '../soulseek/soulseek_ui.dart';
 
 /// onboarding_modal.py `OnboardingWizardModal`: three slides (what the app
 /// does; the library folder and optional streaming accounts; accent and
@@ -18,12 +20,18 @@ Future<(String, String)?> showOnboardingWizard(
   required String dataDir,
   required ConfigController config,
   required StoragePaths storage,
+  SoulseekSession? iphoneSoulseek,
 }) => showDialog<(String, String)>(
   context: context,
   barrierDismissible: false,
   builder: (_) => PopScope(
     canPop: false,
-    child: OnboardingWizard(dataDir: dataDir, config: config, storage: storage),
+    child: OnboardingWizard(
+      dataDir: dataDir,
+      config: config,
+      storage: storage,
+      iphoneSoulseek: iphoneSoulseek,
+    ),
   ),
 );
 
@@ -33,11 +41,13 @@ class OnboardingWizard extends StatefulWidget {
     required this.dataDir,
     required this.config,
     required this.storage,
+    this.iphoneSoulseek,
   });
 
   final String dataDir;
   final ConfigController config;
   final StoragePaths storage;
+  final SoulseekSession? iphoneSoulseek;
 
   @override
   State<OnboardingWizard> createState() => _OnboardingWizardState();
@@ -58,6 +68,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
   final _arl = TextEditingController();
   bool _finishing = false;
 
+  int get slideCount => widget.iphoneSoulseek == null ? 3 : 4;
   Color get accent => _hex(accentHex);
 
   @override
@@ -101,7 +112,12 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
 
   @override
   Widget build(BuildContext context) {
-    final slides = [_welcome, _sources, _personalize];
+    final slides = [
+      _welcome,
+      _sources,
+      if (widget.iphoneSoulseek != null) _soulseek,
+      _personalize,
+    ];
     return Dialog(
       backgroundColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 24),
@@ -139,7 +155,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
   Widget _dots() => Row(
     mainAxisAlignment: MainAxisAlignment.center,
     children: [
-      for (var i = 0; i < 3; i++)
+      for (var i = 0; i < slideCount; i++)
         AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeOut,
@@ -197,7 +213,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
-                'STEP $n OF 3',
+                'STEP $n OF $slideCount',
                 style: TextStyle(
                   color: accent,
                   fontSize: 9,
@@ -588,7 +604,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
           const SizedBox(width: 8),
           Expanded(
             child: _primary(
-              'PERSONALIZE',
+              widget.iphoneSoulseek == null ? 'PERSONALIZE' : 'CONTINUE',
               Icons.arrow_forward_rounded,
               () => _go(2),
             ),
@@ -606,13 +622,57 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
     'Jarvis': Icons.auto_awesome_rounded,
   };
 
+  Widget _soulseek() {
+    final session = widget.iphoneSoulseek!;
+    return _slide(
+      _header(
+        Icons.library_music,
+        accent,
+        'Soulseek',
+        'Optional. You can change this in Settings → Account.',
+        3,
+      ),
+      [
+        IPhoneSoulseekChoices(session: session),
+        ListenableBuilder(
+          listenable: session,
+          builder: (context, _) =>
+              session.iphoneMode == IPhoneSoulseekMode.companion
+              ? TextButton(
+                  onPressed: () => session.goOnline(explicitStart: true),
+                  child: const Text('Pair with Mac'),
+                )
+              : const SizedBox.shrink(),
+        ),
+      ],
+      Row(
+        children: [
+          _outlined('BACK', () => _go(1)),
+          const SizedBox(width: 8),
+          _outlined('SKIP', () async {
+            await session.chooseIPhoneMode(null);
+            if (mounted) _go(3);
+          }),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _primary(
+              'CONTINUE',
+              Icons.arrow_forward_rounded,
+              () => _go(3),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _personalize() => _slide(
     _header(
       Icons.palette_rounded,
       accent,
       'Make It Yours',
       'Select your accent and default start view',
-      3,
+      slideCount,
     ),
     [
       const SizedBox(height: 2),
@@ -730,7 +790,7 @@ class _OnboardingWizardState extends State<OnboardingWizard> {
     ],
     Row(
       children: [
-        _outlined('BACK', () => _go(1)),
+        _outlined('BACK', () => _go(slideCount - 2)),
         const SizedBox(width: 8),
         Expanded(
           child: _primary(

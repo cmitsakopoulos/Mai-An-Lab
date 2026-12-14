@@ -3,12 +3,14 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../scan/library_folder.dart' show storagePathsFor;
-import '../soulseek/soulseek_shares.dart';
 import '../sources/source_config.dart';
 import '../ui/tokens.dart';
 import 'folder_browser.dart';
 import 'settings_kit.dart';
 import 'settings_page.dart';
+import '../soulseek/soulseek_ui.dart';
+import '../soulseek/soulseek_session.dart';
+import '../soulseek/iphone_soulseek_transfer.dart';
 
 /// Port of `StreamripApp/ui/views/settings.py` `_build_auth_group` and
 /// `_save_account_credentials`. Each source is its own form with its own
@@ -172,8 +174,13 @@ class _AuthGroupState extends State<AuthGroup> {
       context,
       label: 'Shared Folder',
       isPrivate: sp.isAppPrivate,
+      documentsDir: d.soulseekShares?.iphoneFolder?.documents.path,
     );
     if (path == null || !mounted) return;
+    if (d.soulseekShares?.iphoneFolder != null) {
+      await _setPhoneShare(path);
+      return;
+    }
     final ok = await d.config.update({
       'soulseek': {'share_folder': path},
     });
@@ -186,12 +193,33 @@ class _AuthGroupState extends State<AuthGroup> {
     await _rescanShares();
   }
 
+  Future<void> _setPhoneShare(String? path) async {
+    final selection = d.soulseekShares!.iphoneFolder!;
+    if ((path ?? '') == selection.path) return;
+    try {
+      if (path == null) {
+        await selection.clear();
+      } else {
+        await selection.select(path);
+      }
+      if (d.iphoneSoulseek case final session?
+          when session.iphoneMode == IPhoneSoulseekMode.direct) {
+        await session.goOffline(OfflineReason.user);
+      }
+      if (!mounted) return;
+      setState(() {});
+      await _rescanShares();
+    } on FileSystemException catch (e) {
+      if (mounted) notifySettings(e.message);
+    }
+  }
+
   Future<void> _rescanShares() async {
     final shares = d.soulseekShares;
     if (shares == null) return;
-    final root = soulseekShareFolder(_sk);
+    final root = shares.folder();
     // The suggested folder is made for the user, ready to fill.
-    if (_sk.shareFolder.isEmpty) {
+    if (shares.iphoneFolder == null && _sk.shareFolder.isEmpty) {
       try {
         await Directory(root).create(recursive: true);
       } on FileSystemException catch (e) {
@@ -201,8 +229,12 @@ class _AuthGroupState extends State<AuthGroup> {
     final list = await shares.rescan();
     if (!mounted) return;
     notifySettings(
-      list.isEmpty
+      root.isEmpty
+          ? 'Folder sharing is off.'
+          : list.isEmpty
           ? 'Nothing to share yet: add music to ${_lastPart(root)}.'
+          : shares.iphoneFolder != null
+          ? '${list.length} audio file${list.length == 1 ? '' : 's'} ready for the next direct session.'
           : 'Sharing ${list.length} file${list.length == 1 ? '' : 's'}.',
     );
   }
@@ -220,13 +252,15 @@ class _AuthGroupState extends State<AuthGroup> {
   Widget _sharingSection() {
     final shares = d.soulseekShares!;
     final sk = _sk;
-    final root = soulseekShareFolder(sk);
+    final root = shares.folder();
     const slots = [1, 2, 3, 4, 5, 6, 8, 10];
     return SettingsAnchor(
       id: 'account.soulseek_sharing',
       child: SettingsSection(
-        header: 'Soulseek sharing',
-        footer: 'Everything in this folder is shared while you are online.',
+        header: Platform.isIOS ? 'Sharing on this iPhone' : 'Soulseek sharing',
+        footer: Platform.isIOS
+            ? 'The direct route shares audio from this folder. Changing folders ends the direct session. The Mac chooses its own share.'
+            : 'Everything in this folder is shared while you are online.',
         info:
             'Soulseek asks everyone to share. While you are online, other '
             'users can search and download the music in this folder, and '
@@ -239,32 +273,58 @@ class _AuthGroupState extends State<AuthGroup> {
               color: context.decor(const Color(0xFFFFD60A)),
             ),
             title: 'Shared folder',
-            subtitle: root,
-            onTap: Platform.isAndroid ? _pickShareFolder : null,
+            subtitle: root.isEmpty ? 'No shared folder' : root,
+            onTap: Platform.isAndroid || shares.iphoneFolder != null
+                ? _pickShareFolder
+                : null,
           ),
+          if (shares.iphoneFolder != null && root.isNotEmpty)
+            SettingsTile.action(
+              title: 'Stop sharing this folder',
+              onTap: () => _setPhoneShare(null),
+            ),
           ListenableBuilder(
             listenable: shares,
             builder: (context, _) => SettingsTile.action(
               title: shares.scanning ? 'Reading the folder…' : 'Rescan',
               subtitle: shares.entries == null
                   ? 'Read when you next go online.'
-                  : '${shares.fileCount} file${shares.fileCount == 1 ? '' : 's'} shared',
+                  : '${shares.fileCount} file${shares.fileCount == 1 ? '' : 's'} ${shares.iphoneFolder == null ? 'shared' : 'found'}',
               onTap: shares.scanning ? null : _rescanShares,
             ),
           ),
-          SettingsPickerTile<int>(
-            title: 'Uploads at once on Wi-Fi',
-            value: sk.uploadSlotsWifi,
-            options: [for (final n in slots) SettingsOption(n, '$n')],
-            onChanged: (n) => _setSlots('upload_slots_wifi', n),
-          ),
-          SettingsPickerTile<int>(
-            title: 'Uploads at once on mobile data',
-            info: 'No speed limit: fewer at once each finish sooner.',
-            value: sk.uploadSlotsCellular,
-            options: [for (final n in slots) SettingsOption(n, '$n')],
-            onChanged: (n) => _setSlots('upload_slots_cellular', n),
-          ),
+          if (shares.iphoneFolder != null)
+            SettingsPickerTile<int>(
+              title: 'Uploads at once',
+              value: sk.uploadSlotsWifi < sk.uploadSlotsCellular
+                  ? sk.uploadSlotsWifi
+                  : sk.uploadSlotsCellular,
+              options: [for (final n in slots) SettingsOption(n, '$n')],
+              onChanged: (n) async {
+                await d.config.update({
+                  'soulseek': {
+                    'upload_slots_wifi': n,
+                    'upload_slots_cellular': n,
+                  },
+                });
+                if (mounted) setState(() {});
+              },
+            )
+          else ...[
+            SettingsPickerTile<int>(
+              title: 'Uploads at once on Wi-Fi',
+              value: sk.uploadSlotsWifi,
+              options: [for (final n in slots) SettingsOption(n, '$n')],
+              onChanged: (n) => _setSlots('upload_slots_wifi', n),
+            ),
+            SettingsPickerTile<int>(
+              title: 'Uploads at once on mobile data',
+              info: 'No speed limit: fewer at once each finish sooner.',
+              value: sk.uploadSlotsCellular,
+              options: [for (final n in slots) SettingsOption(n, '$n')],
+              onChanged: (n) => _setSlots('upload_slots_cellular', n),
+            ),
+          ],
         ],
       ),
     );
@@ -468,6 +528,31 @@ class _AuthGroupState extends State<AuthGroup> {
             ],
           ),
         ),
+        if (d.iphoneSoulseek case final session?)
+          SettingsSection(
+            header: 'Soulseek connection',
+            children: [
+              SettingsCustomTile(
+                child: IPhoneSoulseekChoices(session: session),
+              ),
+              SettingsAnchor(
+                id: 'account.soulseek_download_confirmation',
+                child: ListenableBuilder(
+                  listenable: session,
+                  builder: (context, _) => SettingsTile.toggle(
+                    title: 'Ask before downloading',
+                    value: session.askBeforeDownloading,
+                    onChanged: (ask) =>
+                        setAskBeforeSoulseekDownload(context, session, ask),
+                  ),
+                ),
+              ),
+              SettingsTile.action(
+                title: 'Open Soulseek session',
+                onTap: () => showSoulseekSheet(context, session),
+              ),
+            ],
+          ),
         if (!Platform.isIOS)
           SettingsAnchor(
             id: 'account.soulseek',
@@ -476,20 +561,22 @@ class _AuthGroupState extends State<AuthGroup> {
               footer:
                   'Soulseek sends your password unencrypted: use one you use '
                   'nowhere else.',
-              info:
-                  'Mai-An only connects to Soulseek through a VPN, and only '
-                  'while it can show you that it is connected. If the VPN '
-                  'drops, it disconnects at once. Leaving Mai-An disconnects '
-                  'as soon as the files that are moving finish.\n\n'
-                  'Soulseek sends your password unencrypted, so use one you use '
-                  'nowhere else.',
+              info: Platform.isIOS
+                  ? 'Choose a connection in Search → Soulseek. On this iPhone uses normal routing. Peers may see your IP address.'
+                  : 'Mai-An only connects to Soulseek through a VPN, and only '
+                        'while it can show you that it is connected. If the VPN '
+                        'drops, it disconnects at once. Leaving Mai-An disconnects '
+                        'as soon as the files that are moving finish.\n\n'
+                        'Soulseek sends your password unencrypted, so use one you use '
+                        'nowhere else.',
               children: [
-                SettingsTile.toggle(
-                  title: 'Soulseek in Search',
-                  subtitle: 'Adds Soulseek to the source switch.',
-                  value: _slskEnabled,
-                  onChanged: (v) => _setSoulseek('enabled', v),
-                ),
+                if (!Platform.isIOS)
+                  SettingsTile.toggle(
+                    title: 'Soulseek in Search',
+                    subtitle: 'Adds Soulseek to the source switch.',
+                    value: _slskEnabled,
+                    onChanged: (v) => _setSoulseek('enabled', v),
+                  ),
                 SettingsCustomTile(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -514,12 +601,15 @@ class _AuthGroupState extends State<AuthGroup> {
                       const SizedBox(height: 14),
                       ModernTextField(
                         fieldKey: const ValueKey('soulseek_port'),
-                        label: 'Forwarded port',
+                        label: Platform.isIOS
+                            ? 'Listening port'
+                            : 'Forwarded port',
                         controller: _slskPort,
                         hint: 'e.g. 51234',
-                        info:
-                            'The port your VPN forwards to this phone. Other '
-                            'users connect to you on it.',
+                        info: Platform.isIOS
+                            ? 'The port peers use to connect to this iPhone.'
+                            : 'The port your VPN forwards to this phone. Other '
+                                  'users connect to you on it.',
                       ),
                       const SizedBox(height: 14),
                       ModernTextField(
@@ -547,7 +637,8 @@ class _AuthGroupState extends State<AuthGroup> {
               ],
             ),
           ),
-        if (_slskEnabled && d.soulseekShares != null) _sharingSection(),
+        if ((_slskEnabled || Platform.isIOS) && d.soulseekShares != null)
+          _sharingSection(),
       ],
     );
   }

@@ -39,7 +39,12 @@ abstract interface class SecretVault {
 
 /// Native identity storage on Android (Keystore) and iOS (Keychain).
 class MobileSecretVault implements SecretVault {
-  static const _ch = MethodChannel('mai_an/app');
+  const MobileSecretVault({
+    MethodChannel channel = const MethodChannel('mai_an/app'),
+  }) : _ch = channel;
+  const MobileSecretVault.providers()
+    : _ch = const MethodChannel('mai_an/provider_vault');
+  final MethodChannel _ch;
   @override
   Future<String> seal(String plain) async =>
       (await _ch.invokeMethod<String>('sealSecret', plain))!;

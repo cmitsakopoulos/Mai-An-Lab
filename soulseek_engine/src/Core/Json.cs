@@ -27,9 +27,9 @@ static class Json
     /// One response as one or more JSON objects, each under
     /// <see cref="MaxBytes"/>. A huge share is split, keeping the username.
     /// </summary>
-    public static IEnumerable<string> Responses(SearchResponse r) =>
+    public static IEnumerable<string> Responses(SearchResponse r, Action<Utf8JsonWriter, Soulseek.File>? fileFields = null) =>
         Responses(r.Username, r.HasFreeUploadSlot, r.UploadSpeed, r.QueueLength,
-            r.Files.Take(MaxFilesPerResponse).ToList(), extra: null);
+            r.Files.Take(MaxFilesPerResponse).ToList(), extra: null, fileFields: fileFields);
 
     /// <summary>
     /// A response's files as JSON objects under <see cref="MaxBytes"/>,
@@ -38,7 +38,8 @@ static class Json
     /// </summary>
     public static IEnumerable<string> Responses(
         string username, bool hasFreeUploadSlot, int uploadSpeed, long queueLength,
-        IReadOnlyList<Soulseek.File> files, Action<Utf8JsonWriter>? extra)
+        IReadOnlyList<Soulseek.File> files, Action<Utf8JsonWriter>? extra,
+        Action<Utf8JsonWriter, Soulseek.File>? fileFields = null)
     {
         var start = 0;
         do
@@ -59,7 +60,7 @@ static class Json
                     w.Flush();
                     // Room for one more file of up to 1024 escaped characters.
                     if (end > start && ms.Length > MaxBytes - 8 * 1024) break;
-                    WriteFile(w, files[end]);
+                    WriteFile(w, files[end], fileFields);
                     end++;
                 }
                 w.WriteEndArray();
@@ -70,10 +71,11 @@ static class Json
         } while (start < files.Count);
     }
 
-    static void WriteFile(Utf8JsonWriter w, Soulseek.File f)
+    static void WriteFile(Utf8JsonWriter w, Soulseek.File f, Action<Utf8JsonWriter, Soulseek.File>? fileFields)
     {
         w.WriteStartObject();
         w.WriteString("filename", f.Filename);
+        fileFields?.Invoke(w, f);
         w.WriteNumber("size", f.Size);
         NumberOrNull(w, "bitRate", f.BitRate);
         NumberOrNull(w, "bitDepth", f.BitDepth);

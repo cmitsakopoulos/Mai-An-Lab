@@ -38,7 +38,9 @@ class ActivityPill extends StatefulWidget {
 
   /// Whether [ActivityPill] currently occupies space above the mini player.
   static bool isVisible(DspAnalysis analysis, DownloadQueue? downloads) =>
-      analysis.running || (downloads?.visibleActiveCount ?? 0) > 0;
+      analysis.running ||
+      (downloads?.visibleActiveCount ?? 0) > 0 ||
+      (downloads?.unfinishedCatalogueCount ?? 0) > 0;
 
   @override
   State<ActivityPill> createState() => _ActivityPillState();
@@ -54,8 +56,10 @@ class _ActivityPillState extends State<ActivityPill> {
       listenable: Listenable.merge(listenables),
       builder: (context, _) {
         final q = widget.downloads;
-        final dlActive = (q?.visibleActiveCount ?? 0) > 0;
         final dspActive = widget.analysis.running;
+        final dlActive =
+            (q?.visibleActiveCount ?? 0) > 0 ||
+            (!dspActive && (q?.unfinishedCatalogueCount ?? 0) > 0);
         final bothActive = dlActive && dspActive;
 
         Widget? card;
@@ -113,8 +117,14 @@ class _ActivityPillState extends State<ActivityPill> {
         .where((t) => t.state.isActive || t.state.isWaiting)
         .firstOrNull;
     if (current == null && peer != null) {
-      headline = active > 1 ? '$active downloading' : 'Soulseek · ${peer.file.basename}';
-      detail = transferMessage(peer, now: queue.soulseek!.now(), lastBytesAt: peer.lastBytesAt).line;
+      headline = active > 1
+          ? '$active downloading'
+          : 'Soulseek · ${peer.file.basename}';
+      detail = transferMessage(
+        peer,
+        now: queue.soulseek!.now(),
+        lastBytesAt: peer.lastBytesAt,
+      ).line;
       fraction = peer.state.isActive ? peer.progress : null;
     } else if (current != null) {
       headline = active > 1 ? '$active downloading' : current.title;
@@ -125,12 +135,19 @@ class _ActivityPillState extends State<ActivityPill> {
       fraction = current.percent >= 0
           ? (current.percent / 100).clamp(0, 1)
           : null;
+    } else if (active == 0) {
+      final count = queue.unfinishedCatalogueCount;
+      headline = '$count unfinished download${count == 1 ? '' : 's'}';
+      detail = 'Tap to retry or remove';
+      fraction = 0;
     } else {
       headline = '$active queued';
       detail = 'Waiting to start…';
       fraction = null;
     }
-    final pct = fraction != null ? '${(fraction * 100).round()}%' : null;
+    final pct = active > 0 && fraction != null
+        ? '${(fraction * 100).round()}%'
+        : null;
 
     return _PillFrame(
       key: const ValueKey('active_dl'),

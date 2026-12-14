@@ -95,6 +95,11 @@ Map<String, Object?> _withMeta(Map<String, Object?> f) {
 }
 
 const kSettingMeta = <String, SettingMeta>{
+  'permissions.ios': SettingMeta('system'),
+  'soulseek.on_device': SettingMeta(
+    'downloads',
+    keywords: ['account', 'sharing'],
+  ),
   // Sync & Remote
   'companion.ask_before_download': SettingMeta(
     'sync',

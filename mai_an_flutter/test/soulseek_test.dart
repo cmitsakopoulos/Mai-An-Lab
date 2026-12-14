@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,6 +26,10 @@ import 'package:mai_an_lab/search/search_refine.dart';
 import 'package:mai_an_lab/search/search_cards.dart';
 import 'package:mai_an_lab/search/search_result_menu.dart';
 import 'package:mai_an_lab/settings/config_controller.dart';
+import 'package:mai_an_lab/soulseek/companion_lab_engine.dart';
+import 'package:mai_an_lab/soulseek/companion_lab_page.dart';
+import 'package:mai_an_lab/soulseek/iphone_direct_search.dart';
+import 'package:mai_an_lab/soulseek/iphone_soulseek_preference.dart';
 import 'package:mai_an_lab/soulseek/soulseek_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/soulseek/soulseek_platform.dart';
@@ -82,20 +87,27 @@ class ManualEngine implements SoulseekEngine {
 
   /// What a search answers (null: one peer with `01 - One.flac`).
   List<SoulseekResponse>? responses;
+  StreamController<SoulseekResponse>? liveSearch;
 
   @override
-  Stream<SoulseekResponse> search(String query) => Stream.fromIterable(
-    responses ??
-        [
-          SoulseekResponse(
-            username: 'peer',
-            files: [file('01 - One.flac')],
-            hasFreeUploadSlot: true,
-            uploadSpeed: 1,
-            queueLength: 0,
-          ),
-        ],
-  );
+  Stream<SoulseekResponse> search(String query) {
+    queries.add(query);
+    if (liveSearch case final live?) return live.stream;
+    return Stream.fromIterable(
+      responses ??
+          [
+            SoulseekResponse(
+              username: 'peer',
+              files: [file('01 - One.flac')],
+              hasFreeUploadSlot: true,
+              uploadSpeed: 1,
+              queueLength: 0,
+            ),
+          ],
+    );
+  }
+
+  final queries = <String>[];
 
   @override
   Stream<TransferUpdate> download(String username, SoulseekFile file) {
@@ -131,6 +143,12 @@ const _on = SoulseekConfig(
 );
 
 Future<void> pump() => Future<void>.delayed(Duration.zero);
+
+class _CommunityEngine extends ManualEngine implements CompanionCommunity {
+  _CommunityEngine(this.communityScope);
+  @override
+  final String? communityScope;
+}
 
 void main() {
   late FakePlatform platform;
@@ -229,8 +247,633 @@ void main() {
       expect(transfer.localPath, 'Track.flac');
     },
   );
+  group('explicit iPhone foreground sessions', () {
+    late ManualEngine direct;
+    late ManualEngine companion;
+    late SoulseekSession phone;
+    late Completer<void> controllerClosed;
+    late Directory phoneDir;
+    var phoneConfigReads = 0;
+    setUp(() {
+      phoneDir = Directory.systemTemp.createTempSync('iphone_preferences');
+      addTearDown(() => phoneDir.deleteSync(recursive: true));
+      final preference = IPhoneSoulseekPreference(phoneDir.path);
+      controllerClosed = Completer<void>();
+      phoneConfigReads = 0;
+      direct = ManualEngine();
+      companion = ManualEngine();
+      platform.net = NetworkStatus.unknown;
+      phone = SoulseekSession(
+        platform: platform,
+        config: () {
+          phoneConfigReads++;
+          return cfg;
+        },
+        engineFor: (_) => throw StateError('Android engine requested'),
+        initialAskBeforeDownloading: preference.askBeforeDownloading,
+        saveAskBeforeDownloading: preference.saveAskBeforeDownloading,
+        iphoneDirectEngine: () => direct,
+        iphoneCompanion: IPhoneCompanionRoute(
+          open: () async {
+            await companion.connect(
+              username: 'mac-fixture',
+              password: 'mac-only',
+              listenPort: 32668,
+              networkId: 'private-test-tunnel',
+            );
+            try {
+              await controllerClosed.future;
+            } finally {
+              await companion.disconnect();
+            }
+          },
+          close: () async => controllerClosed.complete(),
+        ),
+        reconnectFloor: Duration.zero,
+      );
+    });
+    tearDown(() => phone.dispose());
+
+    test(
+      'iPhone inboxes and wishlists follow the authenticated account and route',
+      () async {
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.companion);
+        final first = _CommunityEngine('paired/account-a');
+        await phone.startCompanion(first, publicNetwork: true);
+        expect(phone.communityAvailable, isTrue);
+        final old = phone.chat;
+        await old.addWishlist('first account');
+        await old.sendMessage('fixture', 'local draft sent');
+        await phone.goOffline(OfflineReason.user);
+        final second = _CommunityEngine('paired/account-b');
+        await phone.startCompanion(second, publicNetwork: true);
+        expect(phone.chat.store.wishlist, isEmpty);
+        expect(phone.chat.store.thread('fixture'), isEmpty);
+        await expectLater(
+          old.sendMessage('fixture', 'stale'),
+          throwsA(isA<SoulseekEngineException>()),
+        );
+        await phone.goOffline(OfflineReason.user);
+        await phone.startCompanion(first, publicNetwork: true);
+        expect(phone.chat.store.wishlist, ['first account']);
+        expect(first.engineCalls.last.$2['terms'], ['first account']);
+        await phone.goOffline(OfflineReason.user);
+        await phone.startCompanion(first, publicNetwork: false);
+        expect(phone.communityAvailable, isFalse);
+        await phone.goOffline(OfflineReason.user);
+        await phone.startCompanion(companion, publicNetwork: true);
+        expect(phone.communityAvailable, isFalse);
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+        expect(phone.chat.store.wishlist, isEmpty);
+      },
+    );
+
+    test(
+      'search requires a choice and an explicit start; hiding ends all transfers',
+      () async {
+        await expectLater(
+          phone.goOnline(explicitStart: true),
+          throwsA(isA<SoulseekBlockedException>()),
+        );
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+        await expectLater(
+          phone.search('tone'),
+          throwsA(isA<SoulseekBlockedException>()),
+        );
+        expect(direct.connects, 0);
+        await phone.goOnline(explicitStart: true);
+        expect(direct.connected, isTrue);
+        expect(phone.statusLine, contains('this iPhone'));
+        phone.setStayOnline(true);
+        expect(phone.stayOnline, isFalse);
+        phone.appHidden();
+        await pump();
+        expect(direct.connected, isFalse);
+        await phone.appShown();
+        expect(phone.phase, SoulseekPhase.offline);
+        expect(companion.connects, 0);
+      },
+    );
+
+    test(
+      'switch and lock keep a requested direct file, then drain the idle session',
+      () async {
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+        await phone.goOnline(explicitStart: true);
+        final track = file('direct.flac');
+        await phone.download('peer', track);
+        phone.appHidden();
+        await pump();
+        expect(direct.connected, isTrue);
+        final updates = direct.downloads[track.filename]!;
+        updates.add(
+          const TransferUpdate(TransferState.transferring, bytes: 280),
+        );
+        await pump();
+        await phone.appShown();
+        expect(phone.transfers.single.bytes, 280);
+        expect(direct.connects, 1);
+        phone.appHidden();
+        updates.add(
+          const TransferUpdate(
+            TransferState.completed,
+            bytes: 1000,
+            localPath: '/fixture/direct.flac',
+          ),
+        );
+        await pump();
+        expect(phone.transfers.single.state, TransferState.completed);
+        expect(direct.connected, isFalse);
+        await phone.appShown();
+        expect(direct.connects, 1);
+      },
+    );
+
+    test(
+      'confirmed folder is staged together and resume acts only on paused jobs',
+      () async {
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+        await phone.goOnline(explicitStart: true);
+        final files = [for (var i = 0; i < 7; i++) file('track-$i.flac')];
+        final selection = files.map((f) => (peer: 'fixture', file: f));
+        expect(await phone.queueDirectSelection(selection), 7);
+        final staged =
+            direct.engineCalls
+                    .singleWhere((c) => c.$1 == 'stageDirectDownloads')
+                    .$2['files']
+                as List;
+        expect(staged.map((m) => m['filename']), files.map((f) => f.filename));
+        final first = Map.of(direct.downloads);
+        first[files[0].filename]!.add(
+          const TransferUpdate(
+            TransferState.completed,
+            bytes: 1000,
+            localPath: '/fixture/0',
+          ),
+        );
+        first[files[1].filename]!.add(
+          const TransferUpdate(
+            TransferState.failed,
+            message: 'File not shared',
+          ),
+        );
+        final cancelled = phone.transfers.singleWhere(
+          (t) => t.file == files[2],
+        );
+        phone.cancel(cancelled);
+        for (final f in files.skip(3)) {
+          first[f.filename]!.add(
+            const TransferUpdate(TransferState.paused, bytes: 123),
+          );
+        }
+        await pump();
+        expect(await phone.queueDirectSelection(selection), 0);
+        expect(phone.pausedCount, 4);
+        phone.resumeDirectQueue();
+        expect(phone.pausedCount, 0);
+        for (final f in files.take(3)) {
+          expect(direct.downloads[f.filename], same(first[f.filename]));
+        }
+        for (final f in files.skip(3)) {
+          expect(direct.downloads[f.filename], isNot(same(first[f.filename])));
+        }
+      },
+    );
+
+    test(
+      'a direct peer interruption waits for Resume and cancellation stops the retry',
+      () async {
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+        await phone.goOnline(explicitStart: true);
+        final track = file('interrupted.flac');
+        await phone.download('peer', track);
+        final first = direct.downloads[track.filename]!;
+        first.add(const TransferUpdate(TransferState.paused, bytes: 640));
+        await first.close();
+        await pump();
+        expect(phone.transfers.single.state, TransferState.paused);
+        await phone.appShown();
+        expect(direct.downloads[track.filename], same(first));
+        phone.resume(phone.transfers.single);
+        expect(direct.downloads[track.filename], isNot(same(first)));
+        phone.cancel(phone.transfers.single);
+        expect(phone.transfers.single.state, TransferState.cancelled);
+        expect(direct.engineCalls.last.$1, 'discardDownload');
+        phone.appHidden();
+        await pump();
+        expect(direct.connected, isFalse);
+      },
+    );
+
+    testWidgets('the selector explains IP exposure before an explicit start', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showSoulseekSheet(context, phone),
+                child: const Text('Open session'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open session'));
+      await tester.pumpAndSettle();
+      final start = find.widgetWithText(FilledButton, 'Start session');
+      expect(tester.widget<FilledButton>(start).onPressed, isNull);
+      await tester.tap(find.text('On this iPhone'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Peers may see the public IP'),
+        findsOneWidget,
+      );
+      expect(direct.connects, 0);
+      await tester.ensureVisible(start);
+      await tester.tap(start);
+      await tester.runAsync(pump);
+      await tester.pumpAndSettle();
+      expect(direct.connected, isTrue);
+      expect(companion.connects, 0);
+      await tester.tap(find.text('Via Mac Companion'));
+      await tester.runAsync(pump);
+      await tester.pumpAndSettle();
+      expect(direct.connected, isFalse);
+      expect(companion.connects, 0);
+      await tester.tap(find.text('Open Mac Companion'));
+      await tester.runAsync(pump);
+      expect(companion.connected, isTrue);
+      controllerClosed.complete();
+      await tester.runAsync(pump);
+      expect(companion.connected, isFalse);
+    });
+
+    test(
+      'regular Search uses only the submitted query and connected route',
+      () async {
+        final ctrl = SearchTabController(
+          repository: () => null,
+          soulseek: phone,
+        );
+        addTearDown(ctrl.dispose);
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.companion);
+        await ctrl.setSource('qobuz');
+        await ctrl.search('offline');
+        expect(companion.queries, isEmpty);
+        await phone.startCompanion(companion, publicNetwork: true);
+        await ctrl.editQuery('draft');
+        expect(companion.queries, isEmpty);
+        await ctrl.search('submitted');
+        await pump();
+        expect(companion.queries, ['submitted']);
+        expect(ctrl.iphoneMatches, hasLength(1));
+        await ctrl.editQuery('replacement');
+        expect(ctrl.iphoneMatches, isEmpty);
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+        expect(companion.connected, isFalse);
+        expect(direct.queries, isEmpty);
+        await phone.goOnline(explicitStart: true);
+        await ctrl.search('direct term');
+        await pump();
+        expect(direct.queries, ['direct term']);
+        expect(companion.queries, ['submitted']);
+        await phone.chooseIPhoneMode(null);
+        expect(ctrl.iphoneMatches, isEmpty);
+        await ctrl.search('private');
+        expect(direct.queries, ['direct term']);
+      },
+    );
+
+    testWidgets(
+      'regular folder queues exactly the files shown at confirmation',
+      (tester) async {
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+        await phone.goOnline(explicitStart: true);
+        final library = LibraryController(
+          () async => throw UnimplementedError(),
+        );
+        final landing = LandingController(library);
+        final ctrl = SearchTabController(
+          repository: () => null,
+          soulseek: phone,
+        );
+        addTearDown(library.dispose);
+        addTearDown(landing.dispose);
+        addTearDown(ctrl.dispose);
+        direct.liveSearch = StreamController<SoulseekResponse>();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: Tokens.theme(),
+            home: Scaffold(
+              body: SearchScreen(
+                landing: landing,
+                controller: ctrl,
+                onPlayTrack: (_) {},
+                onOpenInLibrary: (_, _) {},
+              ),
+            ),
+          ),
+        );
+        await ctrl.setSource('soulseek');
+        ctrl.setViewMode(SearchViewMode.albums);
+        unawaited(ctrl.search('folder'));
+        Future<void> offer(List<String> names) async {
+          direct.liveSearch!.add(
+            SoulseekResponse(
+              username: 'peer',
+              files: names.map(file).toList(),
+              hasFreeUploadSlot: true,
+              uploadSpeed: 1,
+              queueLength: 0,
+            ),
+          );
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+        }
+
+        await tester.pump();
+        await offer(['01.flac', '02.flac']);
+        final folder = find.byWidgetPredicate(
+          (w) => w is SearchResultRow && w.item['media_type'] == 'album',
+        );
+        await tester.ensureVisible(folder);
+        await tester.tap(folder);
+        await tester.pump(const Duration(milliseconds: 400));
+        final download = find.byType(FilledButton).last;
+        await tester.ensureVisible(download);
+        await tester.tap(download);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.textContaining('2 files from peer'), findsOneWidget);
+        await offer(['03.flac']);
+        expect(ctrl.iphoneMatches.length, 3);
+        await tester.tap(find.widgetWithText(FilledButton, 'Download'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        ctrl.clearSearch();
+        unawaited(direct.liveSearch!.close());
+        await tester.pumpWidget(const SizedBox.shrink());
+        expect(phone.transfers.map((t) => t.file.basename).toSet(), {
+          '01.flac',
+          '02.flac',
+        });
+      },
+    );
+
+    for (final mode in IPhoneSoulseekMode.values) {
+      testWidgets(
+        'download confirmation in regular and dedicated Search on ${mode.name}',
+        (tester) async {
+          final library = LibraryController(
+            () async => throw UnimplementedError(),
+          );
+          final landing = LandingController(library);
+          final ctrl = SearchTabController(
+            repository: () => null,
+            soulseek: phone,
+          );
+          addTearDown(library.dispose);
+          addTearDown(landing.dispose);
+          addTearDown(ctrl.dispose);
+          await phone.chooseIPhoneMode(mode);
+          if (mode == IPhoneSoulseekMode.direct) {
+            await phone.goOnline(explicitStart: true);
+          } else {
+            await phone.startCompanion(companion, publicNetwork: true);
+          }
+          final pairing = CompanionLabPairing(
+            '127.0.0.1',
+            Uint8List.fromList([1]),
+            pairedDeviceKey: 'fixture',
+          );
+          addTearDown(pairing.dispose);
+
+          Future<void> page(Widget body) => tester.pumpWidget(
+            MaterialApp(
+              theme: Tokens.theme(),
+              home: Scaffold(body: body),
+            ),
+          );
+          Future<void> tap(Finder target) async {
+            await tester.ensureVisible(target);
+            await tester.tap(target);
+            await tester.pumpAndSettle();
+          }
+
+          final peer = mode == IPhoneSoulseekMode.direct ? direct : companion;
+          void offer(List<String> names) {
+            peer.responses = [
+              SoulseekResponse(
+                username: 'peer',
+                files: names.map(file).toList(),
+                hasFreeUploadSlot: true,
+                uploadSpeed: 1,
+                queueLength: 0,
+              ),
+            ];
+          }
+
+          Future<void> finishTransfer() async {
+            peer.downloads.values.last.add(
+              const TransferUpdate(TransferState.completed, bytes: 1000),
+            );
+            await tester.pumpAndSettle();
+          }
+
+          Future<void> dedicated(String query) async {
+            await page(
+              mode == IPhoneSoulseekMode.direct
+                  ? IPhoneDirectSearch(
+                      session: phone,
+                      library: library,
+                      play: (_) {},
+                    )
+                  : CompanionLabPage(
+                      music: () async => Directory.systemTemp,
+                      pairing: pairing,
+                      session: phone,
+                      library: library,
+                      play: (_) async {},
+                    ),
+            );
+            await tester.pumpAndSettle();
+            await tester.enterText(find.byType(TextField), query);
+            await tester.testTextInput.receiveAction(TextInputAction.search);
+            await tester.pumpAndSettle();
+          }
+
+          bool asksOnRestart() =>
+              IPhoneSoulseekPreference(phoneDir.path).askBeforeDownloading;
+          await dedicated('One');
+          final row = find.byType(SearchResultRow);
+          final checkbox = find.widgetWithText(
+            CheckboxListTile,
+            'Don’t ask again',
+          );
+          expect(phone.transfers, isEmpty);
+          await tap(row);
+          expect(find.text('Download from Soulseek?'), findsOneWidget);
+          expect(checkbox, findsOneWidget);
+          expect(tester.widget<CheckboxListTile>(checkbox).value, false);
+          await tap(checkbox);
+          await tap(find.text('Cancel'));
+          expect(phone.transfers, isEmpty);
+          expect(asksOnRestart(), isTrue);
+
+          await tap(row);
+          expect(tester.widget<CheckboxListTile>(checkbox).value, false);
+          await tap(checkbox);
+          await tester.tapAt(const Offset(2, 2));
+          await tester.pumpAndSettle();
+          expect(asksOnRestart(), isTrue);
+          expect(phone.transfers, isEmpty);
+          await tap(row);
+          expect(tester.widget<CheckboxListTile>(checkbox).value, false);
+          await tap(find.widgetWithText(FilledButton, 'Download'));
+          expect(phone.transfers, hasLength(1));
+          expect(asksOnRestart(), isTrue);
+          await finishTransfer();
+
+          await page(
+            SearchScreen(
+              landing: landing,
+              controller: ctrl,
+              onPlayTrack: (_) {},
+              onOpenInLibrary: (_, _) {},
+            ),
+          );
+          offer(['02 - Two.flac', '03 - Three.flac']);
+          // Keep the production 5.2 streaming banner live until Stop.
+          final search=ctrl.search('new tracks');
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(ctrl.iphoneMatches, hasLength(2));
+          ctrl.stopSoulseekSearch();
+          await tester.pump();
+          await search;
+          await tester.pumpAndSettle();
+          expect(phone.transfers, hasLength(1));
+          await tap(find.widgetWithText(SearchResultRow, 'Two'));
+          expect(tester.widget<CheckboxListTile>(checkbox).value, false);
+          await tap(checkbox);
+          await tap(find.widgetWithText(FilledButton, 'Download'));
+          expect(phone.transfers, hasLength(2));
+          expect(asksOnRestart(), isFalse);
+          await finishTransfer();
+          await tap(find.widgetWithText(SearchResultRow, 'Three'));
+          expect(find.text('Download from Soulseek?'), findsNothing);
+          expect(phone.transfers, hasLength(3));
+
+          await finishTransfer();
+          offer(['04 - Four.flac']);
+          await dedicated('Four');
+          expect(phone.transfers, hasLength(3));
+          await tap(row);
+          expect(find.text('Download from Soulseek?'), findsNothing);
+          expect(phone.transfers, hasLength(4));
+        },
+      );
+    }
+
+    test('switching closes either route and isolates credentials', () async {
+      await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+      await phone.goOnline(explicitStart: true);
+      expect(direct.passwordSeen, 'secret');
+      expect(direct.boundTo, isEmpty);
+      await phone.chooseIPhoneMode(IPhoneSoulseekMode.companion);
+      expect(direct.connected, isFalse);
+      expect(companion.connects, 0);
+      final previousReads = phoneConfigReads;
+      final visit = phone.goOnline(explicitStart: true);
+      await pump();
+      expect(companion.passwordSeen, 'mac-only');
+      expect(companion.boundTo, 'private-test-tunnel');
+      expect(phoneConfigReads, previousReads);
+      await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+      await visit;
+      expect(companion.connected, isFalse);
+      expect(direct.connects, 1);
+      expect(phone.phase, SoulseekPhase.offline);
+      await expectLater(
+        phone.search('tone'),
+        throwsA(isA<SoulseekBlockedException>()),
+      );
+      await phone.goOnline(explicitStart: true);
+      expect(direct.connected, isTrue);
+    });
+
+    test(
+      'losing the Mac controller never starts direct or reads phone credentials',
+      () async {
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.companion);
+        final visit = phone.goOnline(explicitStart: true);
+        final ended = expectLater(
+          visit,
+          throwsA(isA<SoulseekBlockedException>()),
+        );
+        controllerClosed.completeError(StateError('fixture link lost'));
+        await ended;
+        expect(phone.phase, SoulseekPhase.offline);
+        expect(phone.iphoneMode, IPhoneSoulseekMode.companion);
+        await expectLater(
+          phone.search('tone'),
+          throwsA(isA<SoulseekBlockedException>()),
+        );
+        await phone.appShown();
+        expect(direct.connects, 0);
+        expect(phoneConfigReads, 0);
+      },
+    );
+
+    test(
+      'switching during login waits for the late connection to close',
+      () async {
+        await phone.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+        direct.hold = Completer<void>();
+        final login = expectLater(
+          phone.goOnline(explicitStart: true),
+          throwsA(isA<SoulseekBlockedException>()),
+        );
+        await pump();
+        expect(direct.connects, 1);
+        final change = phone.chooseIPhoneMode(IPhoneSoulseekMode.companion);
+        await expectLater(
+          phone.goOnline(explicitStart: true),
+          throwsA(isA<SoulseekBlockedException>()),
+        );
+        direct.hold!.complete();
+        await login;
+        await change;
+        expect(direct.connected, isFalse);
+        expect(companion.connects, 0);
+        expect(phone.iphoneMode, IPhoneSoulseekMode.companion);
+      },
+    );
+  });
 
   group('gates (fail closed)', () {
+    test(
+      'Pixel cannot select direct routing even with an explicit start',
+      () async {
+        platform.net = NetworkStatus.unknown;
+        await session.chooseIPhoneMode(IPhoneSoulseekMode.direct);
+        expect(session.isIPhone, isFalse);
+        expect(session.iphoneMode, isNull);
+        await expectLater(
+          session.goOnline(explicitStart: true),
+          throwsA(
+            isA<SoulseekBlockedException>().having(
+              (e) => e.block,
+              'gate',
+              SoulseekBlock.noVpn,
+            ),
+          ),
+        );
+        expect(engine.connects, 0);
+      },
+    );
+
     test('no VPN: refused, nothing connects', () async {
       platform.net = const NetworkStatus(
         known: true,
@@ -580,9 +1223,13 @@ void main() {
     expect(session.phase, SoulseekPhase.offline);
     expect(find.textContaining('Go online and resume 1'), findsOneWidget);
     final queue = DownloadQueue(_NoProviderDownloads())..soulseek = session;
-    await tester.pumpWidget(MaterialApp(home: Scaffold(
-      body: DownloadSheet(queue: queue, onSnack: (_) {}),
-    )));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DownloadSheet(queue: queue, onSnack: (_) {}),
+        ),
+      ),
+    );
     expect(find.textContaining('Paused'), findsOneWidget);
     expect(find.textContaining('Soulseek · One'), findsOneWidget);
   });

@@ -614,13 +614,13 @@ class AudioPlayerHandler extends BaseAudioHandler
     _artPending.add(src);
     () async {
       final sidecar = await _sidecarFor(path);
-      final out = Platform.isIOS
-          ? sidecar
-          : await MaianNative.resolveArtwork(
-              path: path,
-              sidecar: sidecar,
-              key: key,
-            );
+      final resolved = await MaianNative.resolveArtwork(
+        path: path,
+        sidecar: sidecar,
+        key: key,
+      );
+      // iOS: the folder's cover when the file's own can't be read.
+      final out = resolved ?? (Platform.isIOS ? sidecar : null);
       _artPending.remove(src);
       if (_artById.length > 4000) _artById.clear();
       _artById[src] = out == null ? null : Uri.file(out);

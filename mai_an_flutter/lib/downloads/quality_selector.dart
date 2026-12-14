@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:mai_an_core/formats.dart';
 import 'package:flutter/material.dart';
 
@@ -103,7 +104,11 @@ Future<String?> showQualitySelectorBatch(
 }) async {
   if (records.isEmpty) return null;
   final source = '${records.first['source'] ?? 'qobuz'}';
-  final household = queue.household;
+  // Private Direct and pinned Companion sessions never hand their account
+  // to an addressed household job. Both routes use the selected session.
+  final household = Platform.isIOS && source == 'soulseek'
+      ? null
+      : queue.household;
   final choices =
       household?.devices.where((d) => d.sources.contains(source)).toList() ??
       [];
@@ -145,6 +150,12 @@ Future<String?> showQualitySelectorBatch(
         );
         if (local != true) return;
       }
+    }
+    if (Platform.isIOS && (source == 'qobuz' || source == 'deezer')) {
+      onSnack(
+        'This iPhone cannot verify the provider VPN and DNS. Choose a protected computer instead.',
+      );
+      return;
     }
     if (submit != null) {
       await submit(tier);

@@ -86,7 +86,7 @@ function drawPhoneDownloads() {
   if (slsk.connected || slsk.note) {
     rows.push(notice(slsk.connected ? 'acc' : 'warn', slsk.connected ? 'wave' : 'info',
       el('div', {},
-        el('b', {}, slsk.connected ? 'Soulseek is ' + slsk.phase + ' through your phone VPN' : 'Soulseek'),
+        el('b', {}, slsk.connected ? 'Soulseek is ' + slsk.phase + (slsk.platform === 'iphone' ? (slsk.route === 'companion' ? ' via Mac Companion' : ' on your iPhone') : ' through your phone VPN') : 'Soulseek'),
         slsk.note ? el('div', {class: 'tiny mute'}, slsk.note) : null,
       ),
       slsk.connected ? btn('Go offline', async () => {
@@ -118,13 +118,13 @@ function drawPhoneDownloads() {
     const sub = ['Soulseek · ' + t.username, size(t.size), t.queuePosition != null ? 'queue #' + t.queuePosition : null, t.message].filter(Boolean).join(' · ');
     if (t.state === 'transferring') {
       rows.push(progressItem('in', 'down', t.basename || t.filename, sub, pct, !t.size,
-        btn('Cancel', () => slskTxAction({action: 'cancel', id: t.id}), 'ghost danger', 'x')));
+        rpcCan(app.S, 'soulseek.transfer_action') ? btn('Cancel', () => slskTxAction({action: 'cancel', id: t.id}), 'ghost danger', 'x') : null));
     } else {
       const tone = t.state === 'completed' ? 'ok' : t.state === 'failed' ? 'bad' : t.state === 'paused' || t.state === 'cancelled' ? 'warn' : '';
       const active = t.state === 'requested' || t.state === 'queuedRemotely' || t.state === 'paused';
       rows.push(item(tone, t.state === 'completed' ? 'check' : 'down', t.basename || t.filename, sub,
         badge(t.state, tone),
-        active ? btn('Cancel', () => slskTxAction({action: 'cancel', id: t.id}), 'ghost danger', 'x') : null));
+        active && rpcCan(app.S, 'soulseek.transfer_action') ? btn('Cancel', () => slskTxAction({action: 'cancel', id: t.id}), 'ghost danger', 'x') : null));
     }
   }
 
@@ -145,12 +145,12 @@ function drawPhoneDownloads() {
   }
 
   const hasFinished = jobs.some(j => j.state === 'done' || j.state === 'failed' || j.state === 'cancelled') ||
-    slskTxs.some(t => t.state === 'completed' || t.state === 'failed' || t.state === 'cancelled');
+    rpcCan(app.S, 'soulseek.transfer_action') && slskTxs.some(t => t.state === 'completed' || t.state === 'failed' || t.state === 'cancelled');
   const upsFinished = rpcCan(app.S, 'soulseek.stay_online') &&
     slskUploads.some(u => u.state === 'completed' || u.state === 'failed' || u.state === 'cancelled');
   fill('phoneDownloadsRight',
     hasFinished || upsFinished ? btn('Clear finished', () => {
-      if (hasFinished) { dlAction({action: 'clear_finished'}); slskTxAction({action: 'clear_finished'}); }
+      if (hasFinished) { dlAction({action: 'clear_finished'}); if (rpcCan(app.S, 'soulseek.transfer_action')) slskTxAction({action: 'clear_finished'}); }
       if (upsFinished) slskTxAction({action: 'clear_finished_uploads'});
     }, 'ghost') : null,
   );

@@ -5,11 +5,14 @@ import 'package:mai_an_core/download_jobs.dart' as addressed;
 import 'package:mai_an_core/download_workflow.dart';
 import 'package:mai_an_core/formats.dart';
 
+import '../core/finite_job.dart';
 import '../core/progress_notify.dart';
 import '../soulseek/soulseek_session.dart';
 import '../soulseek/soulseek_models.dart';
 import 'household_downloads.dart';
 import '../sync/sync_manager.dart' show TransferQueue;
+import '../sources/streamrip_api.dart' show detectTypeAndId;
+import 'catalogue_journal.dart';
 import 'file_names.dart';
 
 /// queue_controller.py: the download queue (despite the Flet name, not the
@@ -46,6 +49,7 @@ class DownloadJob {
     required this.artist,
     required this.image,
     required this.qualityLabel,
+    required this.tier,
   });
 
   final String id;
@@ -57,6 +61,9 @@ class DownloadJob {
   final String artist;
   final String image;
   final String qualityLabel;
+  final String tier;
+  bool userInitiated = true;
+  CatalogueReceipt? receipt;
   JobState state = JobState.queued;
   double percent = 0;
   String status = 'Queued';
@@ -78,7 +85,8 @@ class DownloadJob {
     artist: artist,
     image: image,
     qualityLabel: qualityLabel,
-  );
+    tier: tier,
+  )..receipt = receipt;
 }
 
 /// What the queue needs from the app.
@@ -120,10 +128,13 @@ class DownloadQueue implements Listenable, TransferQueue {
     NotificationBridge? bridge,
     Stopwatch? clock,
     this.retryDelay = defaultDownloadRetryDelay,
+    this.journal,
   }) : _bridge = bridge,
        _clock = clock ?? (Stopwatch()..start());
 
   final DownloadHost host;
+  final CatalogueJournal? journal;
+  bool _restoredCatalogue = false;
   final NotificationBridge? _bridge;
   final Stopwatch _clock;
 
@@ -142,6 +153,21 @@ class DownloadQueue implements Listenable, TransferQueue {
   /// The running batch's notification (which also keeps the native task
   /// service, and the download, alive with the screen off).
   ProgressNotifier? _notifier;
+  FiniteJob? _catalogueTask;
+  int _finishedCatalogueJobs = 0;
+  bool _catalogueSucceeded = true;
+
+  bool _localCatalogue(DownloadJob job) =>
+      job.userInitiated && job.receipt != null;
+
+  Future<void> _endCatalogue() async {
+    final task = _catalogueTask;
+    _catalogueTask = null;
+    await task?.end(success: _catalogueSucceeded);
+    _finishedCatalogueJobs = 0;
+    _catalogueSucceeded = true;
+  }
+
   final _batchCounts = {
     JobState.done: 0,
     JobState.failed: 0,
@@ -267,6 +293,12 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   bool get isIdle => activeCount == 0;
 
+  int get unfinishedCatalogueCount => journal == null
+      ? 0
+      : _history
+            .where((job) => job.receipt != null || job.status == 'Paused')
+            .length;
+
   @visibleForTesting
   bool get cancelRequested => _cancel;
 
@@ -325,6 +357,7 @@ class DownloadQueue implements Listenable, TransferQueue {
       artist: first(['ui_subtitle', 'artist'], ''),
       image: first(['image', 'image_url'], ''),
       qualityLabel: label,
+      tier: tier,
     );
   }
 
@@ -332,7 +365,7 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   DownloadJob enqueue(Map<String, Object?> item, {String qualityTier = 'mp3'}) {
     final job = _makeJob(item, qualityTier);
-    _pending.add(job);
+    _queue(job, qualityTier);
     _ensureWorker();
     _notify();
     return job;
@@ -344,14 +377,95 @@ class DownloadQueue implements Listenable, TransferQueue {
   List<DownloadJob> enqueueMany(
     List<Map<String, Object?>> items, {
     String qualityTier = 'mp3',
+    bool userInitiated = true,
   }) {
     final jobs = [for (final i in items) _makeJob(i, qualityTier)];
-    _pending.addAll(jobs);
+    for (final job in jobs) {
+      job.userInitiated = userInitiated;
+      _queue(job, qualityTier);
+    }
     if (jobs.isNotEmpty) {
       _ensureWorker();
       _notify();
     }
     return jobs;
+  }
+
+  void _queue(DownloadJob job, String tier) {
+    final store = journal;
+    final item = store == null ? null : detectTypeAndId(job.url);
+    if (store != null &&
+        item != null &&
+        {'deezer', 'qobuz'}.contains(item.source) &&
+        job.receipt == null) {
+      try {
+        job.receipt = (
+          store: store,
+          id: store.add(
+            item.source,
+            item.mediaType,
+            item.id,
+            tier,
+            job.title,
+            job.artist,
+          ),
+        );
+      } catch (e) {
+        job
+          ..state = JobState.failed
+          ..status = 'Paused'
+          ..detail =
+              'Could not save this request. Unlock the iPhone and tap Retry before closing the app.';
+        _history.add(job);
+        host.snack(job.detail);
+        return;
+      }
+    }
+    _pending.add(job);
+  }
+
+  /// Restored requests wait for a tap. Never restart a force-quit transfer,
+  /// or reproduce a provider URL / login session from disk.
+  void restoreCatalogue() {
+    final store = journal;
+    if (store == null || _restoredCatalogue) return;
+    try {
+      final known = {for (final j in jobs) j.receipt?.id};
+      for (final row in store.interrupted) {
+        final id = row['id'] as int;
+        if (known.contains(id)) continue;
+        final job =
+            _makeJob({
+                'source': row['source'],
+                'media_type': row['media'],
+                'id': row['item'],
+                'name': row['title'],
+                'artist': row['artist'],
+              }, row['tier'] as String)
+              ..receipt = (store: store, id: id)
+              ..state = JobState.failed
+              ..status = 'Unfinished'
+              ..detail =
+                  'Tap Retry to finish the download. Completed tracks are checked first.';
+        _history.add(job);
+        _batchFailedIds.add(job.id);
+      }
+      _restoredCatalogue = true;
+      _notify();
+    } catch (e) {
+      debugPrint('Catalogue recovery unavailable: $e');
+    }
+  }
+
+  void _forget(DownloadJob job) {
+    if (job.receipt case final record?) {
+      try {
+        record.store.forget(record.id);
+        job.receipt = null;
+      } catch (e) {
+        debugPrint('Could not clear catalogue receipt: $e');
+      }
+    }
   }
 
   void _ensureWorker() {
@@ -378,7 +492,7 @@ class DownloadQueue implements Listenable, TransferQueue {
     // Already finished: drop it from the history outright.
     final h = _history.indexWhere((j) => j.id == id);
     if (h >= 0) {
-      _history.removeAt(h);
+      _forget(_history.removeAt(h));
       _notify();
       return true;
     }
@@ -386,12 +500,12 @@ class DownloadQueue implements Listenable, TransferQueue {
   }
 
   /// Re-queue a finished job.
-  DownloadJob? retry(String id) {
+  DownloadJob? retry(String id, {bool userInitiated = true}) {
     final job = find(id);
     if (job == null || !job.state.terminal) return null;
     _history.removeWhere((j) => j.id == id);
-    final fresh = job._copy('dl${++_ids}');
-    _pending.add(fresh);
+    final fresh = job._copy('dl${++_ids}')..userInitiated = userInitiated;
+    _queue(fresh, job.tier);
     _ensureWorker();
     _notify();
     return fresh;
@@ -419,6 +533,9 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   int clearFinished() {
     final n = _history.length;
+    for (final job in _history) {
+      _forget(job);
+    }
     _history.clear();
     _notify();
     return n;
@@ -434,7 +551,7 @@ class DownloadQueue implements Listenable, TransferQueue {
       _pushHistory(job);
     }
     _pending.clear();
-    _cancel = true;
+    cancelCurrent();
     _notify();
     host.snack('Queue cleared ($n item${n != 1 ? 's' : ''}).');
     return n;
@@ -442,6 +559,13 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   void cancelCurrent() {
     _cancel = true;
+    if (currentJob?.receipt case final record?) {
+      try {
+        record.store.cancel(record.id);
+      } catch (e) {
+        debugPrint('Could not checkpoint catalogue cancellation: $e');
+      }
+    }
   }
 
   // ── worker ────────────────────────────────────────────────────────────────
@@ -452,9 +576,23 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   void _pushHistory(DownloadJob job) {
     _reportCompanionResult(job);
+    if (job.receipt case final record?) {
+      try {
+        _scanNeeded |= record.store.hasPublished(record.id);
+      } catch (e) {
+        debugPrint('Catalogue receipt unavailable: $e');
+      }
+    }
+    if (job.state == JobState.done || job.state == JobState.cancelled) {
+      _forget(job);
+    }
     _history.add(job);
-    if (_history.length > historyLimit) {
-      _history.removeRange(0, _history.length - historyLimit);
+    // Unfinished catalogue requests keep their Retry button until dismissed.
+    final disposable = _history.where((j) => j.receipt == null).toList();
+    if (disposable.length > historyLimit) {
+      _history.removeWhere(
+        disposable.take(disposable.length - historyLimit).toSet().contains,
+      );
     }
   }
 
@@ -467,6 +605,7 @@ class DownloadQueue implements Listenable, TransferQueue {
     final notifier = _notifier = ProgressNotifier(
       'download',
       'Downloads',
+      asksPermission: true,
       bridge: _bridge,
     )..setCancelHandler(clear);
     _batchCounts.updateAll((_, _) => 0);
@@ -475,16 +614,23 @@ class DownloadQueue implements Listenable, TransferQueue {
     try {
       while (_pending.isNotEmpty) {
         final job = _pending.removeAt(0);
+        _cancel = false;
         currentJob = job;
+        if (_catalogueTask != null && !_localCatalogue(job)) {
+          await _endCatalogue();
+        }
         job
           ..state = JobState.downloading
           ..status = 'Starting…';
-        _cancel = false;
         _notify();
         _postProgress(job);
 
         await (workflowOverride ?? _workflow)(job);
 
+        if (_catalogueTask != null) {
+          _finishedCatalogueJobs++;
+          _catalogueSucceeded &= job.state == JobState.done;
+        }
         if (_batchCounts.containsKey(job.state)) {
           _batchCounts[job.state] = _batchCounts[job.state]! + 1;
         }
@@ -493,13 +639,18 @@ class DownloadQueue implements Listenable, TransferQueue {
         currentJob = null;
         _notify();
 
-        if (_pending.isNotEmpty) {
+        if (_catalogueTask != null && _pending.isEmpty) await _endCatalogue();
+        if (_pending.isNotEmpty && _catalogueTask?.pauseReason == null) {
           // A brief beat between jobs, so a burst doesn't look like one
           // continuous blur of progress.
           await Future<void>.delayed(const Duration(milliseconds: 400));
         }
       }
     } finally {
+      if (_catalogueTask != null) {
+        _catalogueSucceeded = false;
+        await _endCatalogue();
+      }
       isProcessing = false;
       _worker = null;
       _cancel = false;
@@ -554,6 +705,17 @@ class DownloadQueue implements Listenable, TransferQueue {
       job.status,
       if (job.detail.isNotEmpty) job.detail,
     ].where((p) => p.isNotEmpty).join(' · ');
+    if (_catalogueTask case final task?) {
+      final count =
+          _finishedCatalogueJobs +
+          1 +
+          _pending.takeWhile(_localCatalogue).length;
+      task.progress(
+        _finishedCatalogueJobs * 100 + pct.toInt(),
+        count * 100,
+        '$head · ${job.status}',
+      );
+    }
     notifier.update(
       finished * 100 + pct.toInt(),
       total * 100,
@@ -578,7 +740,18 @@ class DownloadQueue implements Listenable, TransferQueue {
   Future<void> _workflow(DownloadJob job) async {
     try {
       await runDownloadWorkflow(
-        downloadDir: host.downloadDir,
+        downloadDir: () async {
+          final target = await host.downloadDir();
+          if (_localCatalogue(job) && _catalogueTask == null) {
+            _catalogueTask = await FiniteJob.begin(
+              'catalogue',
+              'Catalogue downloads',
+              (_) {},
+              workingPaths: [target, journal!.databasePath],
+            );
+          }
+          return target;
+        },
         progress: (status, percent, detail) => set(
           job,
           status: status,
@@ -590,12 +763,22 @@ class DownloadQueue implements Listenable, TransferQueue {
         retryDelay: retryDelay,
         clock: _clock,
         download: (target, {required progress, required isCancelled}) async {
-          final paths = await host.download(
-            job,
-            target,
-            progress: progress,
-            isCancelled: isCancelled,
-          );
+          late final List<String> paths;
+          try {
+            paths = await host.download(
+              job,
+              target,
+              progress: progress,
+              isCancelled: () =>
+                  isCancelled() || _catalogueTask?.pauseReason != null,
+            );
+          } catch (_) {
+            if (_catalogueTask?.pauseReason case final reason?
+                when !isCancelled()) {
+              throw JobInterrupted(reason);
+            }
+            rethrow;
+          }
           final dsp = job.metadata['dsp_features'];
           final persist = host.persistFeatures;
           if (dsp is Map &&
@@ -627,6 +810,13 @@ class DownloadQueue implements Listenable, TransferQueue {
         debugPrint('success notification failed: $e');
       }
       _scanNeeded = true;
+    } on JobInterrupted catch (e) {
+      set(
+        job,
+        state: JobState.failed,
+        status: 'Paused',
+        detail: '${e.reason} Tap Retry to continue.',
+      );
     } on JobCancelled {
       set(
         job,

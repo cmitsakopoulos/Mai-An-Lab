@@ -17,12 +17,17 @@ abstract final class SoulseekLegal {
   /// Shown in About. Purely descriptive: the engine uses the library
   /// unmodified and doesn't use its name as branding (Additional Terms 4d).
   static const notice =
-      'Soulseek in Mai-An runs in a separate app, the $engineName, which is '
+      'Mai-An uses the $engineName, which is '
       'based on Soulseek.NET by JP Dillingham. Soulseek.NET is licensed under '
       'the GNU General Public License v3.0 with Additional Terms under its '
       'Section 7; the engine is licensed under the same terms. Mai-An and the '
       'engine are not maintained by, endorsed by, or affiliated with the '
       'Soulseek.NET project, its author, or Soulseek.';
+
+  static const directNotice =
+      'Mai-An Direct is a modified version of Soulseek.NET by JP Dillingham. '
+      'It uses typed callbacks for iOS. It is not maintained by, endorsed by, '
+      'or affiliated with the Soulseek.NET project or its author(s).';
 
   /// Additional Terms 1: the library's authors disclaim endorsement.
   static const disclaimer =

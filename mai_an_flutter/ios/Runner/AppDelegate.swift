@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import maian_native
 import CryptoKit
 import Security
 
@@ -9,13 +10,18 @@ import Security
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // Before launch finishes, so the tap that opened the app reaches Dart.
+    MaianNotifications.install()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    DirectDownloads.shared.install(on: engineBridge.applicationRegistrar.messenger())
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    // The build 28 app channel owns a single iroh.identity Keychain entry.
+    // Keep provider ciphertext on its own channel and independent AES key.
     FlutterMethodChannel(
-      name: "mai_an/app", binaryMessenger: engineBridge.applicationRegistrar.messenger()
+      name: "mai_an/provider_vault", binaryMessenger: engineBridge.applicationRegistrar.messenger()
     ).setMethodCallHandler { call, result in
       switch (call.method, call.arguments as? String) {
       case ("sealSecret", .some(let plain)):

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CSharp" Version="4.7.0" />
+    <Compile Include="$(MacProtocolSource)/**/*.cs" Exclude="$(MacProtocolSource)/obj/**;$(MacProtocolSource)/bin/**" />
+  </ItemGroup>
+  <Target Name="RequirePinnedProtocol" BeforeTargets="CoreCompile" Condition="!Exists('$(MacProtocolSource)/SoulseekClient.cs')">
+    <Error Text="Build the protected Mac engine with mai_an_mac/tool/soulseek_live/build.sh." />
+  </Target>
+</Project>

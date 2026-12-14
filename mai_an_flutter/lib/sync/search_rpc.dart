@@ -377,13 +377,14 @@ class RemoteSearchService {
         mutates: false,
         handler: (_, _) => soulseekState(),
       ),
-      RpcMethod(
-        name: 'soulseek.connect',
-        version: 1,
-        mutates: true,
-        summarize: (_) => 'go_online',
-        handler: (_, _) => soulseekConnect(),
-      ),
+      if (!soulseek!.isIPhone)
+        RpcMethod(
+          name: 'soulseek.connect',
+          version: 1,
+          mutates: true,
+          summarize: (_) => 'go_online',
+          handler: (_, _) => soulseekConnect(),
+        ),
       RpcMethod(
         name: 'soulseek.disconnect',
         version: 1,
@@ -397,68 +398,70 @@ class RemoteSearchService {
         mutates: false,
         handler: (p, ctx) => soulseekSearch(p, ctx),
       ),
-      RpcMethod(
-        name: 'soulseek.download',
-        version: 1,
-        mutates: true,
-        summarize: (p) =>
-            'user=${p['username']} files=${p['files'] is List ? (p['files']! as List).length : 0}',
-        handler: (p, _) => soulseekDownload(p),
-      ),
-      RpcMethod(
-        name: 'soulseek.try_else',
-        version: 1,
-        mutates: true,
-        summarize: (_) => 'retry_peer',
-        handler: (p, _) => soulseekTryElse(p),
-      ),
-      RpcMethod(
-        name: 'soulseek.transfer_action',
-        version: 1,
-        mutates: true,
-        summarize: (p) => 'action=${p['action']}',
-        handler: (p, _) => soulseekTransferAction(p),
-      ),
-      RpcMethod(
-        name: 'soulseek.stay_online',
-        version: 1,
-        mutates: true,
-        summarize: (p) => 'on=${p['on'] == true}',
-        handler: (p, _) => soulseekStayOnline(p),
-      ),
-      RpcMethod(
-        name: 'soulseek.wishlist',
-        version: 1,
-        mutates: false,
-        handler: (_, _) => soulseekWishlist(),
-      ),
-      RpcMethod(
-        name: 'soulseek.wishlist_add',
-        version: 1,
-        mutates: true,
-        summarize: (_) => 'add',
-        handler: (p, _) => soulseekWishlistAdd(p),
-      ),
-      RpcMethod(
-        name: 'soulseek.wishlist_remove',
-        version: 1,
-        mutates: true,
-        summarize: (_) => 'remove',
-        handler: (p, _) => soulseekWishlistRemove(p),
-      ),
-      RpcMethod(
-        name: 'soulseek.wishlist_hits',
-        version: 1,
-        mutates: false,
-        handler: (p, _) => soulseekWishlistHits(p),
-      ),
-      RpcMethod(
-        name: 'soulseek.share_rescan',
-        version: 1,
-        mutates: true,
-        summarize: (_) => 'rescan',
-        handler: (_, _) => soulseekShareRescan(),
-      ),
+      if (!soulseek!.isIPhone) ...[
+        RpcMethod(
+          name: 'soulseek.download',
+          version: 1,
+          mutates: true,
+          summarize: (p) =>
+              'user=${p['username']} files=${p['files'] is List ? (p['files']! as List).length : 0}',
+          handler: (p, _) => soulseekDownload(p),
+        ),
+        RpcMethod(
+          name: 'soulseek.try_else',
+          version: 1,
+          mutates: true,
+          summarize: (_) => 'retry_peer',
+          handler: (p, _) => soulseekTryElse(p),
+        ),
+        RpcMethod(
+          name: 'soulseek.transfer_action',
+          version: 1,
+          mutates: true,
+          summarize: (p) => 'action=${p['action']}',
+          handler: (p, _) => soulseekTransferAction(p),
+        ),
+        RpcMethod(
+          name: 'soulseek.stay_online',
+          version: 1,
+          mutates: true,
+          summarize: (p) => 'on=${p['on'] == true}',
+          handler: (p, _) => soulseekStayOnline(p),
+        ),
+        RpcMethod(
+          name: 'soulseek.wishlist',
+          version: 1,
+          mutates: false,
+          handler: (_, _) => soulseekWishlist(),
+        ),
+        RpcMethod(
+          name: 'soulseek.wishlist_add',
+          version: 1,
+          mutates: true,
+          summarize: (_) => 'add',
+          handler: (p, _) => soulseekWishlistAdd(p),
+        ),
+        RpcMethod(
+          name: 'soulseek.wishlist_remove',
+          version: 1,
+          mutates: true,
+          summarize: (_) => 'remove',
+          handler: (p, _) => soulseekWishlistRemove(p),
+        ),
+        RpcMethod(
+          name: 'soulseek.wishlist_hits',
+          version: 1,
+          mutates: false,
+          handler: (p, _) => soulseekWishlistHits(p),
+        ),
+        RpcMethod(
+          name: 'soulseek.share_rescan',
+          version: 1,
+          mutates: true,
+          summarize: (_) => 'rescan',
+          handler: (_, _) => soulseekShareRescan(),
+        ),
+      ],
     ]);
   }
 
@@ -1069,7 +1072,11 @@ class RemoteSearchService {
         items: addressed,
       );
     }
-    final jobs = downloads.enqueueMany(items, qualityTier: tier);
+    final jobs = downloads.enqueueMany(
+      items,
+      qualityTier: tier,
+      userInitiated: false,
+    );
     return {
       'queued': jobs.length,
       'qualityTier': tier,
@@ -1091,7 +1098,7 @@ class RemoteSearchService {
         if (id.isEmpty) {
           throw const RpcException(RpcException.badArgs, 'Missing job id');
         }
-        final retried = downloads.retry(id);
+        final retried = downloads.retry(id, userInitiated: false);
         return {
           'ok': retried != null,
           'job': retried == null ? null : _jobJson(retried),
@@ -1177,14 +1184,22 @@ class RemoteSearchService {
     final cfg = config.config.sources.soulseek;
     return {
       'available': true,
-      'enabled': cfg.enabled,
+      'enabled': s.isIPhone ? s.iphoneMode != null : cfg.enabled,
+      if (s.isIPhone) ...{
+        'platform': 'iphone',
+        'route': s.iphoneMode?.name,
+        'canSearch': s.connectedRoute != null,
+        'publicNetwork':
+            s.iphoneMode == IPhoneSoulseekMode.direct || s.publicCompanion,
+      },
       'phase': s.phase.name,
       'connected': s.isConnected,
       'note': s.note,
       'endedUnseen': s.endedUnseen,
-      'vpnUp': s.lastNetwork.isVpnUp,
-      'stayOnline': s.stayOnline,
-      'stayOnlineUntilMs': s.stayOnlineUntil?.millisecondsSinceEpoch,
+      if (!s.isIPhone) 'vpnUp': s.lastNetwork.isVpnUp,
+      if (!s.isIPhone) 'stayOnline': s.stayOnline,
+      if (!s.isIPhone)
+        'stayOnlineUntilMs': s.stayOnlineUntil?.millisecondsSinceEpoch,
       'onlineSinceMs': s.onlineSince?.millisecondsSinceEpoch,
       'activeCount': s.activeCount,
       'waitingCount': s.waitingCount,
@@ -1195,8 +1210,8 @@ class RemoteSearchService {
       'shareFiles': shares?.entries == null ? null : shares!.fileCount,
       'shareScanning': shares?.scanning ?? false,
       'shareScannedAtMs': shares?.scannedAt?.millisecondsSinceEpoch,
-      'wishlistCount': s.chat.store.wishlist.length,
-      'wishlistNewHits': s.chat.newHitCount,
+      if (!s.isIPhone) 'wishlistCount': s.chat.store.wishlist.length,
+      if (!s.isIPhone) 'wishlistNewHits': s.chat.newHitCount,
     };
   }
 
@@ -1232,6 +1247,12 @@ class RemoteSearchService {
       throw const RpcException(RpcException.badArgs, 'Missing search query');
     }
 
+    if (s.isIPhone && s.connectedRoute == null) {
+      throw const RpcException(
+        RpcException.denied,
+        'Start a session and keep Mai-An open on the iPhone.',
+      );
+    }
     final Stream<SoulseekResponse> stream;
     try {
       stream = await s.search(query);

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -24,6 +26,11 @@ import '../sync/app_update.dart' show AppUpdater;
 import '../ui/page_header.dart';
 import '../ui/glass_search_bar.dart';
 import '../soulseek/soulseek_shares.dart';
+import '../soulseek/soulseek_session.dart';
+import '../soulseek/soulseek_ui.dart';
+import '../soulseek/companion_lab_engine.dart';
+import '../soulseek/companion_lab_page.dart';
+import '../soulseek/iphone_direct_search.dart';
 
 export 'settings_search.dart' show SettingsPage;
 
@@ -39,6 +46,8 @@ class SettingsDeps {
     this.bundles,
     this.workbench,
     this.soulseekShares,
+    this.iphoneSoulseek,
+    this.iphoneSoulseekMusic,
   });
 
   final String dataDir;
@@ -60,6 +69,70 @@ class SettingsDeps {
 
   /// What Soulseek shares; null leaves the share settings out (tests).
   final ShareLibrary? soulseekShares;
+  final SoulseekSession? iphoneSoulseek;
+  final String? iphoneSoulseekMusic;
+}
+
+IPhoneCompanionRoute companionSelectorRoute(
+  GlobalKey<NavigatorState> navigator,
+  SettingsDeps Function() settings,
+) {
+  MaterialPageRoute<void>? active;
+  final pairing = CompanionLabPairing(
+    companionLabHost,
+    base64Decode(companionLabCertificate),
+  );
+  return IPhoneCompanionRoute(
+    open: () async {
+      final route = MaterialPageRoute<void>(
+        builder: (_) => companionLabPageFor(settings(), pairing),
+      );
+      active = route;
+      try {
+        await navigator.currentState!.push(route);
+        await route.completed;
+      } finally {
+        active = null;
+      }
+    },
+    close: () async {
+      if (active case final route? when route.isActive) {
+        navigator.currentState!.removeRoute(route);
+      }
+    },
+  );
+}
+
+CompanionLabPage companionLabPageFor(
+  SettingsDeps d,
+  CompanionLabPairing pairing,
+) => CompanionLabPage(
+  session: d.iphoneSoulseek!,
+  pairing: pairing,
+  library: d.library,
+  music: () async => Directory(d.iphoneSoulseekMusic!),
+  play: (path) => _playSoulseekTrack(d, path),
+);
+
+Future<void> showDirectSoulseekSearch(NavigatorState nav, SettingsDeps d) =>
+    nav.push(
+      MaterialPageRoute<void>(
+        builder: (_) => IPhoneDirectSearch(
+          session: d.iphoneSoulseek!,
+          library: d.library,
+          play: (path) => _playSoulseekTrack(d, path),
+        ),
+      ),
+    );
+
+Future<void> _playSoulseekTrack(SettingsDeps d, String path) async {
+  final tracks = await d.library.repository?.allTracks();
+  final track = tracks?.where((v) => v.path == path).firstOrNull;
+  final player = d.player.value;
+  if (track == null || player == null) {
+    throw StateError('Imported track is not ready in the library.');
+  }
+  await player.playTrack(track, context: [track]);
 }
 
 /// main.py's Settings tab as a pushed page (it sits outside the tab bar in
@@ -150,6 +223,7 @@ class SettingsScreenState extends State<SettingsScreen> {
                     onOpen: open,
                     onOpenRow: openRow,
                     hasSync: widget.deps.sync != null,
+                    hasIPhoneSoulseek: widget.deps.iphoneSoulseek != null,
                     hasWorkbench: widget.deps.workbench != null,
                     updater: widget.deps.sync?.updateChecker?.app,
                     highlight: widget.highlight,
@@ -167,6 +241,12 @@ class SettingsScreenState extends State<SettingsScreen> {
       SettingsPage.companion => switch (d.sync) {
         final m? => SyncHubGroup(
           manager: m,
+          openSoulseekLab:
+              Platform.isIOS &&
+                  companionLabConfigured &&
+                  d.iphoneSoulseek != null
+              ? () => showSoulseekSheet(context, d.iphoneSoulseek!)
+              : null,
           bundles: d.bundles,
           library: d.library,
           freeUp: d.library,
@@ -348,6 +428,7 @@ class _Hub extends StatelessWidget {
     required this.onOpen,
     required this.onOpenRow,
     required this.hasSync,
+    required this.hasIPhoneSoulseek,
     this.hasWorkbench = false,
     this.highlight,
     this.updater,
@@ -360,6 +441,7 @@ class _Hub extends StatelessWidget {
   final ValueChanged<SettingsPage> onOpen;
   final ValueChanged<SettingRow> onOpenRow;
   final bool hasSync;
+  final bool hasIPhoneSoulseek;
   final bool hasWorkbench;
 
   /// Scrolled to and pulsed once (the header gear's entry).
@@ -482,6 +564,8 @@ class _Hub extends StatelessWidget {
       final rows = [
         for (final r in searchSettingRows(query))
           if (_has(r.page) &&
+              (hasIPhoneSoulseek ||
+                  r.id != 'account.soulseek_download_confirmation') &&
               (!Platform.isIOS || !_hiddenIosRows.contains(r.id)))
             r,
       ];

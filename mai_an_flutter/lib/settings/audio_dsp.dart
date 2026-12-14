@@ -408,7 +408,9 @@ class _AudioDspGroupState extends State<AudioDspGroup> {
         PunchSection(deps: d),
         SettingsSection(
           header: 'Equalizer',
-          info: Platform.isIOS ? 'Applies to local music files.' : null,
+          info: Platform.isIOS
+              ? 'Applies to local music and tracks streamed from Companion.'
+              : null,
           headerTrailing: _eq && hasNonZero
               ? GestureDetector(
                   onTap: () => _onPreset('Flat'),

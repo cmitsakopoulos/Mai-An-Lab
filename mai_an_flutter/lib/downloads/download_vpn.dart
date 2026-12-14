@@ -16,6 +16,11 @@ class DownloadVpn {
   bool _closed = false;
 
   Future<void> start() async {
+    if (Platform.isIOS) {
+      throw StateError(
+        'This iPhone cannot verify the provider VPN and DNS. Choose a protected computer instead.',
+      );
+    }
     if (!Platform.isAndroid) {
       throw StateError('A verified VPN is required on the download device.');
     }

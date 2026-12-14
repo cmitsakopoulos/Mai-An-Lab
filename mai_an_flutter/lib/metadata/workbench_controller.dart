@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../core/finite_job.dart';
 
 import 'package:flutter/foundation.dart';
 
@@ -396,7 +397,7 @@ class WorkbenchController extends ChangeNotifier {
 
   /// `_start_sync` / `_do_sync`: the manual Sync against the chosen source,
   /// parked and incomplete artists included.
-  Future<void> startSync() async {
+  Future<void> startSync({bool userInitiated = true}) async {
     if (syncing || researching) return;
     final deps = service.deps();
     if (deps == null) return;
@@ -405,16 +406,24 @@ class WorkbenchController extends ChangeNotifier {
     sCur = sTotal = sOk = sBlank = sErr = 0;
     sName = 'Starting…';
     notifyListeners();
-    // One pass at a time: the automatic one finishes first.
-    if (service.running) {
-      sName = 'Waiting for the automatic pass…';
-      notifyListeners();
-      await service.whenIdle();
-    }
     final notifier = _notifier('Syncing artist metadata', cancel);
+    final execution = await FiniteJob.begin(
+      'metadata',
+      'Syncing artist metadata',
+      (_) => cancel(),
+      userInitiated: userInitiated,
+    );
     final provider = syncProvider;
     Map<String, Object?> summary = {};
     try {
+      if (execution != null) notifier.stage('Starting artist sync…');
+      // One pass at a time: the automatic one finishes first.
+      if (service.running) {
+        sName = 'Waiting for the automatic pass…';
+        notifyListeners();
+        await service.whenIdle();
+      }
+      if (_cancel) return;
       summary = await enrichLibrary(
         deps,
         provider: provider,
@@ -422,6 +431,7 @@ class WorkbenchController extends ChangeNotifier {
         retryIncomplete: true,
         cancelled: () => _cancel,
         progress: (i, total, name, res) {
+          execution?.progress(i, total, '$i / $total artists');
           notifier.update(i, total, metadataProgressText(i, total, name));
           sCur = i;
           sTotal = total;
@@ -443,8 +453,13 @@ class WorkbenchController extends ChangeNotifier {
       summary = {'status': 'error: $e'};
     } finally {
       notifier.finish(
-        metadataSummaryText(summary),
-        metadataRetryAction(summary),
+        _cancel
+            ? '${execution?.pauseReason ?? 'Artist sync cancelled.'} Saved artist updates are available.'
+            : metadataSummaryText(summary),
+        _cancel ? null : metadataRetryAction(summary),
+      );
+      await execution?.end(
+        success: !_cancel && !'${summary['status']}'.startsWith('error'),
       );
       syncing = false;
       // The run's notification says how it went.
@@ -459,7 +474,10 @@ class WorkbenchController extends ChangeNotifier {
 
   /// `_start_research` / `_do_research`: a dozen artists per Gemini call;
   /// answers land as suggestions, nothing is saved until accepted.
-  Future<void> startResearch(List<String> names) async {
+  Future<void> startResearch(
+    List<String> names, {
+    bool userInitiated = true,
+  }) async {
     if (syncing || researching || names.isEmpty) return;
     final repo = _repo;
     if (repo == null) return;
@@ -472,12 +490,21 @@ class WorkbenchController extends ChangeNotifier {
     rSearching = false;
     notifyListeners();
     final notifier = _notifier('Researching artists', cancel);
+    final execution = await FiniteJob.begin(
+      'research',
+      'Researching artists',
+      (_) => cancel(),
+      userInitiated: userInitiated,
+    );
     Map<String, Object?> summary = {};
     try {
+      if (execution != null) notifier.stage('Starting artist research…');
+      if (_cancel) return;
       summary = await researcher(repo).researchArtists(
         names,
         cancelled: () => _cancel,
         progress: (i, total, name, res) {
+          execution?.progress(i, total, '$i / $total artists');
           rCur = i;
           rTotal = total;
           rName = name;
@@ -504,13 +531,16 @@ class WorkbenchController extends ChangeNotifier {
       final status = (summary['status'] as String?) ?? '';
       final found = (summary['found'] as int?) ?? 0;
       notifier.finish(
-        status.startsWith('error')
+        _cancel
+            ? '${execution?.pauseReason ?? 'Research cancelled.'} Saved suggestions are available for review.'
+            : status.startsWith('error')
             ? 'Research failed: ${pyStrip(status.substring(6))}'
             : found > 0
             ? '$found suggestion${found != 1 ? 's' : ''} to review'
             : 'No new suggestions found',
         found > 0 ? ('Review', 'workbench:suggestions') : null,
       );
+      await execution?.end(success: !_cancel && !status.startsWith('error'));
       researching = false;
       await reload();
       _reportResearch(summary);

@@ -10,29 +10,61 @@ import '../data/library_repository.dart';
 /// library track by path, then by path relative to the file, then by file
 /// name, then by artist and title.
 
+/// iPhone: the folder in the app's Documents, shown in Files as On My
+/// iPhone → Mai An → Playlists. iOS has no shared Downloads folder.
+const kIosPlaylistsFolder = 'Playlists';
+
 /// Where exports go and imports are looked for: Downloads on the phone.
-List<String> m3uFolders({String? libraryFolder}) => [
+/// On iPhone, [documentsDir] is the app's Documents and the playlists live
+/// in its [kIosPlaylistsFolder].
+List<String> m3uFolders({String? libraryFolder, String? documentsDir}) => [
   if (Platform.isAndroid) ...[
     '/storage/emulated/0/Download',
     '/sdcard/Download',
-  ] else if (Platform.environment['HOME'] case final home?)
+  ] else if (documentsDir != null)
+    '$documentsDir${Platform.pathSeparator}$kIosPlaylistsFolder'
+  else if (Platform.environment['HOME'] case final home?)
     '$home${Platform.pathSeparator}Downloads',
   ?libraryFolder,
 ];
 
-/// The first of [m3uFolders] that exists.
-Future<String?> m3uExportFolder({String? libraryFolder}) async {
-  for (final d in m3uFolders(libraryFolder: libraryFolder)) {
+/// The first of [m3uFolders] that exists. On iPhone the Playlists folder
+/// is made on the first export.
+Future<String?> m3uExportFolder({
+  String? libraryFolder,
+  String? documentsDir,
+}) async {
+  if (!Platform.isAndroid && documentsDir != null) {
+    final d = Directory(
+      '$documentsDir${Platform.pathSeparator}$kIosPlaylistsFolder',
+    );
+    try {
+      await d.create(recursive: true);
+      return d.path;
+    } on FileSystemException {
+      // fall through to the others
+    }
+  }
+  for (final d in m3uFolders(
+    libraryFolder: libraryFolder,
+    documentsDir: documentsDir,
+  )) {
     if (await Directory(d).exists()) return d;
   }
   return null;
 }
 
 /// The `.m3u` / `.m3u8` files in [m3uFolders] (not recursive), newest first.
-Future<List<File>> findM3uFiles({String? libraryFolder}) async {
+Future<List<File>> findM3uFiles({
+  String? libraryFolder,
+  String? documentsDir,
+}) async {
   final seen = <String>{};
   final out = <(File, DateTime)>[];
-  for (final d in m3uFolders(libraryFolder: libraryFolder)) {
+  for (final d in m3uFolders(
+    libraryFolder: libraryFolder,
+    documentsDir: documentsDir,
+  )) {
     final dir = Directory(d);
     if (!await dir.exists()) continue;
     try {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:maian_native/maian_native.dart';
@@ -102,6 +103,10 @@ class AppNotifications extends ChangeNotifier {
 
   static Future<bool> _askPermission() async {
     try {
+      if (Platform.isIOS) {
+        final status = await MaianNative.requestNotificationPermission();
+        return status == 'granted' || status == 'provisional';
+      }
       return (await Permission.notification.request()).isGranted;
     } catch (e) {
       debugPrint('notification permission request failed: $e');
