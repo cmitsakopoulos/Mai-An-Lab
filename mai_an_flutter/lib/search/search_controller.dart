@@ -386,6 +386,9 @@ class SearchTabController extends ChangeNotifier {
   Future<void> setSource(String source) async {
     final src = source.toLowerCase();
     if (!switchSources.contains(src) || src == _selectedSource) return;
+    if (src == 'soulseek' && soulseek?.isIPhone == true && !soulseekAvailable) {
+      return;
+    }
     _cancelSoulseekSearch();
     sources.select(src);
     results.fitViewMode();

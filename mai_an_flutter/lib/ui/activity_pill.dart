@@ -40,7 +40,7 @@ class ActivityPill extends StatefulWidget {
   static bool isVisible(DspAnalysis analysis, DownloadQueue? downloads) =>
       analysis.running ||
       (downloads?.visibleActiveCount ?? 0) > 0 ||
-      (downloads?.unfinishedCatalogueCount ?? 0) > 0;
+      (downloads?.unfinishedCount ?? 0) > 0;
 
   @override
   State<ActivityPill> createState() => _ActivityPillState();
@@ -59,7 +59,7 @@ class _ActivityPillState extends State<ActivityPill> {
         final dspActive = widget.analysis.running;
         final dlActive =
             (q?.visibleActiveCount ?? 0) > 0 ||
-            (!dspActive && (q?.unfinishedCatalogueCount ?? 0) > 0);
+            (!dspActive && (q?.unfinishedCount ?? 0) > 0);
         final bothActive = dlActive && dspActive;
 
         Widget? card;
@@ -136,9 +136,9 @@ class _ActivityPillState extends State<ActivityPill> {
           ? (current.percent / 100).clamp(0, 1)
           : null;
     } else if (active == 0) {
-      final count = queue.unfinishedCatalogueCount;
+      final count = queue.unfinishedCount;
       headline = '$count unfinished download${count == 1 ? '' : 's'}';
-      detail = 'Tap to retry or remove';
+      detail = 'Tap to review or resume';
       fraction = 0;
     } else {
       headline = '$active queued';

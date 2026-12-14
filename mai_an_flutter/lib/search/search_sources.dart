@@ -86,7 +86,7 @@ class SearchSources extends ChangeNotifier {
   List<String> get switchable => [
     'qobuz',
     'deezer',
-    if (soulseekAvailable) 'soulseek',
+    if (soulseekAvailable || soulseek?.isIPhone == true) 'soulseek',
   ];
 
   /// One line on whether [source] can search right now (the source menu).

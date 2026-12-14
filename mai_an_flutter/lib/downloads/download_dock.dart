@@ -188,11 +188,15 @@ class DownloadSheet extends StatelessWidget {
           final addressed =
               queue.household?.jobs ?? const <remote.DownloadJob>[];
           final countAll = jobs.length + transfers.length + addressed.length;
-          final finished = countAll - active;
-          final count = active > 0
-              ? '$active in progress'
-                    '${finished > 0 ? ' · $finished finished' : ''}'
-              : (finished > 0 ? '$finished finished' : 'Nothing queued');
+          final paused = queue.unfinishedCount;
+          final finished = countAll - active - paused;
+          final count = countAll == 0
+              ? 'Nothing queued'
+              : [
+                  if (active > 0) '$active in progress',
+                  if (paused > 0) '$paused paused',
+                  if (finished > 0) '$finished finished',
+                ].join(' · ');
           return Column(
             children: [
               Padding(
@@ -230,6 +234,8 @@ class DownloadSheet extends StatelessWidget {
                   ),
                 ),
               ),
+              if (queue.soulseek?.isIPhone == true)
+                ResumeDirectDownloads(session: queue.soulseek!),
               const Divider(color: Tokens.borderSubtle, height: 1),
               Expanded(
                 child: countAll == 0

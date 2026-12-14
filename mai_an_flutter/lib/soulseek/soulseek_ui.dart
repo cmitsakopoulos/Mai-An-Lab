@@ -575,17 +575,20 @@ class SoulseekDownloadRow extends StatelessWidget {
       MessageTone.problem => context.status(const Color(0xFFFF453A)),
       _ => context.tones.dim,
     };
-    final VoidCallback? run = switch (m.action) {
-      MessageAction.stop => () => session.cancel(t),
-      MessageAction.getAgain => () => unawaited(session.retry(t)),
-      MessageAction.goOnline => () => unawaited(session.goOnline()),
-      MessageAction.dismiss => () => session.dismiss(t),
-      MessageAction.trySomeoneElse =>
-        session.trySomeoneElse == null
-            ? null
-            : () => session.trySomeoneElse!(t),
-      _ => null,
-    };
+    final VoidCallback? run =
+        session.isIPhone && t.state == TransferState.paused
+        ? null
+        : switch (m.action) {
+            MessageAction.stop => () => session.cancel(t),
+            MessageAction.getAgain => () => unawaited(session.retry(t)),
+            MessageAction.goOnline => () => unawaited(session.goOnline()),
+            MessageAction.dismiss => () => session.dismiss(t),
+            MessageAction.trySomeoneElse =>
+              session.trySomeoneElse == null
+                  ? null
+                  : () => session.trySomeoneElse!(t),
+            _ => null,
+          };
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -606,7 +609,7 @@ class SoulseekDownloadRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  m.line,
+                  session.isIPhone && t.message != null ? t.message! : m.line,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: color, fontSize: 11),
@@ -643,7 +646,7 @@ class SoulseekDownloadRow extends StatelessWidget {
           // Waiting rows can still be stopped while they offer another way.
           if (m.action != MessageAction.stop &&
               !t.state.isFinished &&
-              t.state != TransferState.paused)
+              (t.state != TransferState.paused || session.isIPhone))
             IconButton(
               icon: const Icon(Icons.close_rounded, size: 18),
               color: context.tones.dim,

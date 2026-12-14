@@ -456,7 +456,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
       unawaited(soulseek.goOffline(OfflineReason.user));
     }
   });
-  if (Platform.isAndroid) downloads.soulseek = soulseek;
+  if (Platform.isAndroid || soulseek.isIPhone) downloads.soulseek = soulseek;
   final searchController = SearchTabController(
     soulseek: Platform.isIOS && !soulseek.isIPhone ? null : soulseek,
     repository: () => library.repository,
@@ -744,7 +744,8 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   final householdDownloads = HouseholdDownloads(
     sync,
     () => library.repository,
-    downloads.soulseek,
+    // The pinned Companion and Direct accounts are private to their sessions.
+    soulseek.isIPhone ? null : downloads.soulseek,
   );
   sync.householdDownloads = householdDownloads;
   downloads.household = householdDownloads;

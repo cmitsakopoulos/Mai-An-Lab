@@ -293,6 +293,10 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   bool get isIdle => activeCount == 0;
 
+  int get unfinishedCount =>
+      unfinishedCatalogueCount +
+      (soulseek?.isIPhone == true ? soulseek!.pausedCount : 0);
+
   int get unfinishedCatalogueCount => journal == null
       ? 0
       : _history

@@ -57,14 +57,15 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
     );
     if (!mounted) return;
     setState(() => _open = false);
-    if (picked != null) await ctrl.setSource(picked);
     final session = ctrl.soulseek;
     if (mounted &&
         picked == 'soulseek' &&
         session != null &&
         session.isIPhone) {
       await showSoulseekSheet(context, session);
+      if (!mounted || session.iphoneMode == null) return;
     }
+    if (picked != null) await ctrl.setSource(picked);
   }
 
   @override
