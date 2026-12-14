@@ -67,7 +67,12 @@ class ConfigStore {
       // Legacy defaults are empty and must not replace a saved phone login
       // when an old-format config is restored.
       for (final MapEntry(:key, :value) in split.credentials.entries) {
-        final login = value[key == 'qobuz' ? 'password_or_token' : 'arl'];
+        final login =
+            value[switch (key) {
+              'qobuz' => 'password_or_token',
+              'soulseek' => 'password',
+              _ => 'arl',
+            }];
         final hasLogin = login is String && login.isNotEmpty;
         if (hasLogin || !saved.containsKey(key)) saved[key] = value;
       }

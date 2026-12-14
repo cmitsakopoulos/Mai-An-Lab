@@ -51,7 +51,8 @@ splitProviderConfig(String text) {
     final section = parsed[source];
     if (section is! Map) continue;
     final values = <String, Object?>{
-      for (final key in keys)
+      for (final key
+          in (source == 'soulseek' ? const {'username', 'password'} : keys))
         if (section.containsKey(key)) key: section.remove(key),
     };
     if (values.isNotEmpty) credentials[source] = values;

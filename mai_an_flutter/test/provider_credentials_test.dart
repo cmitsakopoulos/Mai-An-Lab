@@ -12,6 +12,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 const _config = '''
 general = {library_sort = "title"}
+soulseek = {username = "fixture-peer", password = "fixture-password", listen_port = 50300}
 "qobuz"."email_or_userid" = "fixture-qobuz-id"
 qobuz.password_or_token = "fixture-qobuz-token"
 qobuz.secrets = ["fixture-app-secret"]
@@ -20,6 +21,8 @@ deezer = {arl = "fixture-deezer-arl", quality = 1}
 ''';
 
 const _secrets = [
+  'fixture-peer',
+  'fixture-password',
   'fixture-qobuz-id',
   'fixture-qobuz-token',
   'fixture-app-secret',
@@ -63,6 +66,8 @@ void main() {
       expect(migrated.qobuz.passwordOrToken, 'fixture-qobuz-token');
       expect(migrated.qobuz.quality, 2);
       expect(migrated.deezer.arl, 'fixture-deezer-arl');
+      expect(migrated.soulseek.password, 'fixture-password');
+      expect(migrated.soulseek.listenPort, 50300);
       expect(simulated.writes, 1);
       for (final value in _secrets) {
         expect(config.readAsStringSync(), isNot(contains(value)));
