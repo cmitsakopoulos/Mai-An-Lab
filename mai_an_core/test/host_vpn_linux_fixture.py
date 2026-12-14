@@ -9,6 +9,7 @@ Neither namespace has an external interface.
 import ctypes
 import fcntl
 import http.server
+import json
 import os
 from pathlib import Path
 import select
@@ -121,9 +122,12 @@ def inspect_binding(parent, port):
 
 
 def main():
+    # Some kernels create inactive fallback tunnel devices in every network
+    # namespace. A fresh namespace can have these entries and no active link.
+    links = json.loads(subprocess.check_output(["ip", "-j", "link", "show"]))
     if (os.readlink("/proc/self/ns/net") == os.readlink("/proc/1/ns/net")
             or os.readlink("/proc/self/ns/mnt") == os.readlink("/proc/1/ns/mnt")
-            or socket.if_nameindex() != [(1, "lo")]):
+            or any("UP" in link["flags"] and link["ifname"] != "lo" for link in links)):
         raise RuntimeError("Start this fixture with unshare -mn in a disposable VM")
     run("mount", "--make-rprivate", "/")
     with tempfile.NamedTemporaryFile() as resolvers:
