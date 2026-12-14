@@ -9,6 +9,7 @@ export 'soulseek/engine.dart';
 export 'soulseek/messages.dart';
 export 'soulseek/models.dart';
 export 'soulseek/notifier.dart';
+export 'soulseek/ranked.dart';
 export 'soulseek/platform.dart';
 export 'soulseek/result_adapter.dart';
 export 'soulseek/results.dart';

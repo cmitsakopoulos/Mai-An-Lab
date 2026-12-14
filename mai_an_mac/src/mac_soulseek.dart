@@ -53,6 +53,7 @@ class MacSoulseek {
     Future<HostEngineLink> Function(Directory downloads)? launch,
     Future<EngineIdentity> Function()? identity,
     Duration reconnectFloor = const Duration(seconds: 30),
+    this.idle = const Duration(minutes: 5),
   }) : _launch = launch {
     platform = HostSoulseekPlatform(
       identity: identity ?? _identity,
@@ -85,6 +86,12 @@ class MacSoulseek {
   final void Function(String title, String content)? onAlert;
   final String? serverHost;
   final Future<HostEngineLink> Function(Directory downloads)? _launch;
+
+  /// How long the page may leave Soulseek untouched (no search, no
+  /// Soulseek call) before this Mac logs out (D21: online only while
+  /// working). Jobs and *Stay online* keep it.
+  final Duration idle;
+  Timer? _idleTimer;
 
   late final HostSoulseekPlatform platform;
   late final SoulseekSession session;
@@ -243,10 +250,16 @@ class MacSoulseek {
     }
   }
 
-  /// A job ended: forget its finished rows, and log out unless something
-  /// else still needs the session (D21: online only while working).
-  Future<void> jobDone() async {
-    session.clearFinished();
+  /// The page used Soulseek: restart the idle clock.
+  void touch() {
+    _idleTimer?.cancel();
+    _idleTimer = Timer(idle, () {
+      _idleTimer = null;
+      unawaited(_idleOut());
+    });
+  }
+
+  Future<void> _idleOut() async {
     if (session.phase == SoulseekPhase.offline) return _sweep();
     if (session.stayOnline || session.activeCount + session.waitingCount > 0)
       return;
@@ -254,7 +267,21 @@ class MacSoulseek {
     await _sweep();
   }
 
+  /// What this Mac shares, as the engine would be told.
+  Future<List<ShareEntry>> shareFiles() => hostShares(Directory(shareFolder));
+
+  /// A job ended: forget its finished rows, and log out unless something
+  /// else still needs the session (D21: online only while working).
+  Future<void> jobDone() async {
+    session.clearFinished();
+    // The page is still searching: its idle clock logs out.
+    if (_idleTimer != null) return;
+    await _idleOut();
+  }
+
   Future<void> close() async {
+    _idleTimer?.cancel();
+    _idleTimer = null;
     await session.goOffline(OfflineReason.appClosed);
     session.dispose();
     await _sweep();

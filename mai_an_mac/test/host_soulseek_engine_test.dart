@@ -10,6 +10,7 @@ import 'package:test/test.dart';
 import '../src/host_engine_package.dart';
 import '../src/host_soulseek_engine.dart';
 import '../src/mac_soulseek.dart';
+import '../src/mac_soulseek_rpc.dart';
 
 /// The host engine's side of the socket, in memory: answers calls the way
 /// LocalApi.cs does and lets a test push callbacks.
@@ -277,6 +278,100 @@ void main() {
     expect(mac.session.phase, SoulseekPhase.offline);
     expect(File(landed).existsSync(), isFalse);
     expect(music.listSync(), isEmpty);
+    await mac.close();
+  });
+
+  test('the Search page searches and queues downloads on this Mac '
+      '(5.2 F9, D20)', () async {
+    final mac = MacSoulseek(
+      package: HostEnginePackage(Directory('${tmp.path}/none')),
+      minimumVersion: () => 1,
+      rememberVersion: (_) {},
+      musicRoot: () => tmp.path,
+      storePath: '${tmp.path}/store.json',
+      serverHost: null,
+      reconnectFloor: Duration.zero,
+      identity: () async =>
+          const EngineIdentity(installed: true, trusted: true),
+      newGuard: guard,
+      launch: (_) async {
+        final link = FakeLink();
+        links.add(link);
+        return link;
+      },
+    );
+    String? why = 'Turn on the VPN check first.';
+    Map<String, Object?>? login;
+    final queued = <(List<SearchResult>, String)>[];
+    final events = <(String, Object?)>[];
+    final rpc = MacSoulseekRpc(
+      soulseek: mac,
+      blocked: () => why,
+      login: () => login,
+      addressSelf: (items, tier) {
+        queued.add((items, tier));
+        return 'job-1';
+      },
+      defaultTier: () => 'cd',
+      emit: (sub, data) => events.add((sub, data)),
+    );
+
+    // Blocked: the state still answers, nothing else runs.
+    var r = await rpc.call('soulseek.state', {});
+    expect((r.data as Map)['available'], isFalse);
+    expect((r.data as Map)['here'], isTrue);
+    r = await rpc.call('soulseek.connect', {});
+    expect(r.code, 'unavailable');
+    expect(r.error, why);
+    expect(links, isEmpty);
+
+    // No login from the phone yet.
+    why = null;
+    r = await rpc.call('soulseek.connect', {});
+    expect(r.code, 'unavailable');
+    expect(r.error, contains('phone'));
+    expect(links, isEmpty);
+
+    login = {'username': 'me', 'password': 'pw', 'listen_port': 50000};
+    r = await rpc.call('soulseek.search', {'query': 'c'}, id: 's1');
+    expect(r.ok, isTrue, reason: r.error);
+    final found = r.data as Map;
+    expect(found['responses'], 1);
+    expect(found['files'], 1);
+    expect(found['searchId'], 's1');
+    expect(events.last.$1, 's1');
+    expect((events.last.$2 as Map)['kind'], 'rows');
+    expect(rpc.owns('s1'), isTrue);
+    expect(rpc.owns('other'), isFalse);
+    expect(mac.session.phase, SoulseekPhase.online);
+
+    r = await rpc.call('search.rows', {'searchId': 's1', 'view': 'files'});
+    expect(r.ok, isTrue, reason: r.error);
+
+    r = await rpc.call('soulseek.download', {
+      'username': 'peer',
+      'searchId': 's1',
+      'files': [
+        {'filename': r'@@music\A\B\01 - C.flac', 'size': 1000},
+      ],
+    });
+    expect(r.ok, isTrue, reason: r.error);
+    expect((r.data as Map)['jobId'], 'job-1');
+    final (items, tier) = queued.single;
+    expect(tier, 'cd');
+    expect(items.single.peer?.username, 'peer');
+    expect(items.single.size, 1000);
+
+    r = await rpc.call('soulseek.download', {
+      'username': 'peer',
+      'files': [
+        {'filename': 'x.flac'},
+      ],
+    });
+    expect(r.code, 'bad_args');
+
+    r = await rpc.call('soulseek.disconnect', {});
+    expect((r.data as Map)['connected'], isFalse);
     await mac.close();
   });
 }

@@ -1,4 +1,5 @@
 import 'package:mai_an_core/soulseek.dart' show OfflineReason;
+import 'package:mai_an_core/search_result.dart' show SearchResult;
 import 'package:mai_an_core/link_journal.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:mai_an_core/provider_credentials.dart';
@@ -54,6 +55,7 @@ import 'provider_download_runner.dart';
 import 'host_engine_package.dart';
 import 'library_conversion.dart';
 import 'mac_soulseek.dart';
+import 'mac_soulseek_rpc.dart';
 import 'soulseek_download_runner.dart';
 import 'playback.dart';
 import 'hasher.dart';
@@ -452,7 +454,16 @@ class CompanionServer {
   final blobs = RpcBlobStore();
 
   /// Streamed RPC `event {sub, data}` frames from the live phone.
-  Stream<Map<String, Object?>> get rpcEvents => live.events;
+  /// The phone's streamed RPC events and this Mac's own (5.2 F9: its
+  /// Soulseek searches), as one stream for the page.
+  Stream<Map<String, Object?>> get rpcEvents => _rpcEvents;
+  final _localRpcEvents = StreamController<Map<String, Object?>>.broadcast();
+  late final Stream<Map<String, Object?>> _rpcEvents = () {
+    final out = StreamController<Map<String, Object?>>.broadcast();
+    live.events.listen(out.add);
+    _localRpcEvents.stream.listen(out.add);
+    return out.stream;
+  }();
 
   String? _activeDevice([String? preferred]) {
     if (preferred != null && preferred.isNotEmpty) return preferred;
@@ -471,6 +482,15 @@ class CompanionServer {
   ]) async {
     if (method.isEmpty) {
       return const RpcResult.err('bad_args', 'Missing method name');
+    }
+    // 5.2 F9: this Mac's own Soulseek, and the rows of searches it ran.
+    if (device == hereDevice && MacSoulseekRpc.methods.contains(method)) {
+      return _soulseekRpc.call(method, params, id: id);
+    }
+    if (method == 'search.rows' &&
+        _soulseekRpcMade &&
+        _soulseekRpc.owns('${params['searchId'] ?? ''}')) {
+      return _soulseekRpc.call(method, params);
     }
     var target = _activeDevice(device);
     if (target == null && wakesPhone(method)) {
@@ -512,6 +532,7 @@ class CompanionServer {
 
   /// Cancel an in-flight RPC call or subscription on the live phone.
   bool rpcCancel(String id, {String? device}) {
+    if (_soulseekRpcMade && _soulseekRpc.cancel(id)) return true;
     final target = _activeDevice(device);
     if (target == null) return false;
     return live.cancel(target, id);
@@ -1076,6 +1097,55 @@ class CompanionServer {
     onAlert: notify,
   );
   bool _soulseekMade = false;
+
+  /// The page's name for this Mac in an RPC call (`device: 'this'`).
+  static const hereDevice = 'this';
+
+  /// The page's Soulseek calls answered here (5.2 F9, D20).
+  late final _soulseekRpc = () {
+    _soulseekRpcMade = true;
+    final rpc = MacSoulseekRpc(
+      soulseek: _soulseekLive,
+      blocked: () =>
+          soulseekUnavailable ?? (providersAllowed ? null : serverNoDownload),
+      login: () => downloadCredentials.read('soulseek'),
+      addressSelf: _addressSelf,
+      defaultTier: () => 'cd',
+      emit: (sub, data) => _localRpcEvents.add({
+        'device': hereDevice,
+        'sub': sub,
+        'data': data,
+      }),
+    );
+    Timer? pending;
+    _soulseek.session.addListener(() {
+      pending ??= Timer(const Duration(milliseconds: 500), () {
+        pending = null;
+        _changed();
+      });
+    });
+    return rpc;
+  }();
+  bool _soulseekRpcMade = false;
+
+  /// A Soulseek job this Mac asked of itself, run by the job runner.
+  String _addressSelf(List<SearchResult> items, String tier) {
+    final job = DownloadJobs(home.catalogue).enqueue(
+      targetDevice: home.sync.deviceUid,
+      source: 'soulseek',
+      tier: tier,
+      items: items,
+    );
+    _tickDownloads();
+    _changed();
+    return job.uid;
+  }
+
+  /// This Mac's Soulseek for the page: its state, or why it can't be used.
+  Map<String, Object?> get soulseekHere =>
+      role == DeviceRole.companion && ffmpeg?.probe != null
+      ? _soulseekRpc.state()
+      : {'available': false, 'unavailable': soulseekUnavailable};
   MacSoulseek get _soulseekLive {
     _soulseekMade = true;
     return _soulseek;
@@ -1120,6 +1190,7 @@ class CompanionServer {
       completion: completion,
       deviceName: deviceName,
       soulseek: _soulseekLive,
+      selfDevice: home.sync.deviceUid,
     );
     (_downloadRunner ??= AddressedDownloadRunner(
       jobs: DownloadJobs(home.catalogue),
@@ -4405,6 +4476,7 @@ class CompanionServer {
       'server_only': serverOnly,
       'providers': providersAllowed,
       'soulseek_unavailable': soulseekUnavailable,
+      'soulseek_here': soulseekHere,
       'container': Platform.environment.containsKey('MAIAN_CONTAINER'),
       'file_manager': HostOs.current.fileManager,
       'install': {
