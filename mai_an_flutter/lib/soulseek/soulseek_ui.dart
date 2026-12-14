@@ -699,6 +699,9 @@ class _SoulseekSheet extends StatelessWidget {
           notify('Soulseek', 'Taking over: logging in here in about 30 s');
           return _goOnline(context, s, takeOver: true);
         }
+        if (take == false && context.mounted) {
+          Navigator.of(context).maybePop();
+        }
         return;
       }
       if (e.block == SoulseekBlock.notifications) {

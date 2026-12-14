@@ -256,7 +256,9 @@ class _SearchScreenState extends State<SearchScreen> {
     if (records.isEmpty) return;
     final peer = records.first['source'] == 'soulseek';
     final queue = widget.downloads;
-    if (peer && _ctrl.soulseek?.isIPhone == true) {
+    if (peer &&
+        _ctrl.soulseek?.isIPhone == true &&
+        _ctrl.soulseekThrough == null) {
       unawaited(_downloadSoulseek(records, selection: selection));
       return;
     }
@@ -998,7 +1000,10 @@ class _SearchScreenState extends State<SearchScreen> {
       playing: mType == 'track' && ctrl.isRowPlaying(item),
       previewState: ctrl.previewStateFor(item),
       downloadProgress: progress,
-      online: !soulseek || ctrl.soulseek?.isConnected != false,
+      online:
+          !soulseek ||
+          ctrl.soulseek?.isConnected != false ||
+          ctrl.soulseekThrough != null,
       onRetry: failed && _hasAlternates(item)
           ? () => unawaited(_chooseSource(ctrl, item, retry: true))
           : null,
@@ -1028,8 +1033,10 @@ class _SearchScreenState extends State<SearchScreen> {
   String _getLabel(Map<String, Object?> item) {
     final household = widget.downloads?.household;
     final destination =
-        household?.name(household.targetFor('${item['source']}')) ??
-        'This phone';
+        item['source'] == 'soulseek' && _ctrl.soulseekThrough != null
+        ? _ctrl.soulseekThrough!
+        : household?.name(household.targetFor('${item['source']}')) ??
+              'This phone';
     if (item['source'] == 'soulseek' &&
         normalizedDefaultTier(_ctrl.sourceConfig.defaultQuality) == null) {
       final quality = readResult(item).quality;

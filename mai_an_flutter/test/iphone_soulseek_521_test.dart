@@ -4,15 +4,22 @@
 // album that resumes from its saved partials. Synthetic peers and accounts.
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/library/library_controller.dart';
+import 'package:mai_an_lab/search/landing_controller.dart';
+import 'package:mai_an_lab/search/search_cards.dart';
 import 'package:mai_an_lab/search/search_controller.dart';
+import 'package:mai_an_lab/search/search_screen.dart';
 import 'package:mai_an_lab/soulseek/iphone_soulseek_account.dart';
 import 'package:mai_an_lab/soulseek/soulseek_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/soulseek/soulseek_native_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
 import 'package:mai_an_lab/soulseek/soulseek_through_mac.dart';
+import 'package:mai_an_lab/soulseek/soulseek_ui.dart';
 import 'package:mai_an_lab/sources/source_config.dart';
+import 'package:mai_an_lab/ui/tokens.dart';
 
 import 'soulseek_test.dart' show ManualEngine, file;
 import 'support/fake_soulseek_platform.dart';
@@ -223,4 +230,108 @@ void main() {
     });
     expect(r!.files.single.latin1Filename, isTrue);
   });
+
+  testWidgets('UI sheet: Mac online dialog offers Use it there and Take over', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412 * 2, 900 * 2);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => unawaited(showSoulseekSheet(context, phone)),
+              child: const Text('Open sheet'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open sheet'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start session'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Soulseek is online elsewhere'), findsOneWidget);
+    expect(find.text('Use it there'), findsOneWidget);
+    expect(find.text('Take over'), findsOneWidget);
+
+    await tester.tap(find.text('Use it there'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Soulseek is online elsewhere'), findsNothing);
+    expect(find.text('Start session'), findsNothing);
+    expect(direct.connects, 0);
+    expect(phone.isConnected, isFalse);
+    expect(macCalls.map((c) => c.$1), ['state']);
+
+    await tester.tap(find.text('Open sheet'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start session'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Take over'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpAndSettle();
+
+    expect(macCalls.map((c) => c.$1), ['state', 'state', 'state', 'release']);
+    expect(direct.connects, 1);
+    expect(phone.isConnected, isTrue);
+  });
+
+  testWidgets(
+    'UI SearchScreen: Use it there shows online Mac results and Get queues on the Mac',
+    (tester) async {
+      tester.view.physicalSize = const Size(412 * 2, 900 * 2);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+
+      final lib = LibraryController(() async => throw UnimplementedError());
+      final landing = LandingController(lib);
+      final ctrl = SearchTabController(repository: () => null, soulseek: phone)
+        ..throughMac = () => mac;
+      addTearDown(ctrl.dispose);
+      await ctrl.setSource('soulseek');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Tokens.theme(),
+          home: Scaffold(
+            body: SearchScreen(
+              landing: landing,
+              controller: ctrl,
+              onPlayTrack: (_) {},
+              onOpenInLibrary: (_, _) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.runAsync(() async {
+        await ctrl.search('via mac');
+        for (var i = 0; i < 50 && ctrl.soulseekSearching; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 2));
+        }
+      });
+      await tester.pumpAndSettle();
+
+      expect(ctrl.soulseekThrough, 'Studio Mac');
+      expect(find.byType(SearchResultRow), findsOneWidget);
+      expect(find.text('Offline'), findsNothing);
+      expect(find.textContaining('Studio Mac'), findsOneWidget);
+
+      await tester.tap(find.byType(SearchResultRow));
+      await tester.pumpAndSettle();
+
+      expect(macCalls.last.$1, 'download');
+      expect(macCalls.last.$2['username'], 'mac-peer');
+      expect(direct.connects, 0);
+      expect(phone.transfers, isEmpty);
+    },
+  );
 }
