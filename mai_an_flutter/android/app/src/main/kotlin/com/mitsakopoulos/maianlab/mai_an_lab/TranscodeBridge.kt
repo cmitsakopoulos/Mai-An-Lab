@@ -1305,10 +1305,7 @@ object TranscodeBridge {
         val scale = b?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
         val percent = if (level >= 0 && scale > 0) (level * 100) / scale else null
         val pluggedExtra = b?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
-        val statusExtra = b?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val plugged = pluggedExtra != 0 ||
-            statusExtra == BatteryManager.BATTERY_STATUS_CHARGING ||
-            statusExtra == BatteryManager.BATTERY_STATUS_FULL
+        val plugged = pluggedExtra != 0
         val batteryLowFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             b?.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, false) ?: false
         } else {
@@ -1339,13 +1336,15 @@ object TranscodeBridge {
         if (snap.plugged) return false
         if (floor <= 0) return false
         if (snap.powerSave) return true
-        if (snap.batteryLowFlag) return true
-        val pct = snap.percent ?: return false
-        return if (!currentlyPaused) {
-            pct <= floor
-        } else {
-            pct < (floor + BATTERY_RESUME_HYSTERESIS).coerceAtMost(100)
+        val pct = snap.percent
+        if (pct != null) {
+            return if (!currentlyPaused) {
+                pct <= floor
+            } else {
+                pct < (floor + BATTERY_RESUME_HYSTERESIS).coerceAtMost(100)
+            }
         }
+        return snap.batteryLowFlag
     }
 
     internal fun isDurationWithinTolerance(

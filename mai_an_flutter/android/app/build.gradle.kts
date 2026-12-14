@@ -60,6 +60,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     val signing = signingConfigs.findByName("maian")?.takeUnless { legacyPort }
@@ -79,4 +80,7 @@ dependencies {
     // Wake-ups (Wake.kt): Firebase Messaging alone, started from the wake
     // gateway's options, so no google-services plugin or file.
     implementation("com.google.firebase:firebase-messaging:26.0.3")
+
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
