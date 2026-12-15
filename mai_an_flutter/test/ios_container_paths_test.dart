@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
+import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
 import 'package:mai_an_lab/scan/library_scanner.dart';
@@ -222,6 +223,97 @@ void main() {
     );
     db.close();
   }
+
+  test(
+    'a downloaded FLAC uses its import timestamp when the completed migration retries',
+    () async {
+      const suffix = '/Documents/Music/Soulseek-test/Marée/Port Pelegrí.flac';
+      final file = File('$old$suffix');
+      file.parent.createSync(recursive: true);
+      final bytes = File('$old$relative').readAsBytesSync();
+      // A transfer writes file bytes. File.setLastModifiedSync truncates to
+      // seconds on Darwin, so it cannot produce this filesystem condition.
+      file.writeAsBytesSync(bytes);
+      if (Platform.isMacOS &&
+          file.statSync().modified.millisecondsSinceEpoch % 1000 == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        file.writeAsBytesSync(bytes);
+      }
+      final stamp = file.lastModifiedSync();
+      if (Platform.isMacOS) expect(stamp, isNot(file.statSync().modified));
+      final imported = LibraryController(() => open(old, legacy: true));
+      await imported.load();
+      await imported.importDownloadedFiles([file.path]);
+      final repo = imported.repository!;
+      final id = imported.allTracks.single.id;
+      expect(await repo.debugSelect('SELECT mtime,written_rev FROM files'), [
+        [stamp.microsecondsSinceEpoch / 1e6, 1],
+      ]);
+      await repo.recordListens([
+        (
+          path: file.path,
+          listenedS: 30,
+          durationS: 45,
+          endedAt: 123,
+          source: 'you',
+        ),
+      ]);
+      final history = await repo.debugSelect('SELECT * FROM plays');
+      final store = QueueStore(old);
+      await store.saveQueueState(
+        queue: [
+          QueueEntry({'path': file.path}),
+        ],
+        index: 0,
+        position: 2,
+        duration: 45,
+      );
+      File(
+        store.nativeResumePath,
+      ).writeAsStringSync(jsonEncode({'src': pathToUri(file.path)}));
+      imported.dispose();
+      await repo.close();
+      Directory(old).renameSync(current);
+      markBuild33Complete();
+
+      // Matching size, recorded mtime, duration and artist cannot identify a
+      // replacement if its embedded title differs.
+      final after = '$current$suffix';
+      final held = File(after).renameSync('${trial.path}/original.flac');
+      final content = latin1.decode(bytes);
+      expect(content, contains('Flac Title'));
+      File(after)
+        ..writeAsBytesSync(
+          latin1.encode(content.replaceFirst('Flac Title', 'Fake Title')),
+        )
+        ..setLastModifiedSync(stamp);
+      final rejected = await open(current);
+      expect((await rejected.allTracks()).single.path, file.path);
+      await rejected.close();
+      held.renameSync(after);
+
+      for (var launch = 0; launch < 2; launch++) {
+        final restored = LibraryController(() => open(current));
+        await restored.load();
+        expect(restored.allTracks.single.path, after);
+        expect(restored.allTracks.single.id, id);
+        final loaded = restored.repository!;
+        expect(await loaded.debugSelect('SELECT * FROM plays'), history);
+        final saved = QueueStore(current);
+        expect((await saved.loadResume())!.$1.queue.single.path, after);
+        expect(
+          jsonDecode(File(saved.positionPath).readAsStringSync())['path'],
+          after,
+        );
+        expect(
+          jsonDecode(File(saved.nativeResumePath).readAsStringSync())['src'],
+          pathToUri(after),
+        );
+        restored.dispose();
+        await loaded.close();
+      }
+    },
+  );
 
   // The phone's build 33 already recorded the current Documents and an empty
   // retry list. All normal, unedited files still named the earlier container.

@@ -191,18 +191,22 @@ void relocateIosDocuments(
 bool _sameFile(File file, String canonicalPath, Row row) {
   try {
     final stat = file.statSync();
-    // meta.apply records lastModifiedSync() and leaves the pre-edit size.
-    // On Darwin, stat().modified can have more precision than that value.
-    final edited =
-        row['written_rev'] as int > 1 &&
-        file.lastModifiedSync().millisecondsSinceEpoch / 1000 == row['mtime'];
     if (stat.type != FileSystemEntityType.file ||
-        (!edited &&
-            (stat.size != row['size'] ||
-                stat.modified.microsecondsSinceEpoch / 1e6 != row['mtime'])) ||
         file.resolveSymbolicLinksSync() != canonicalPath) {
       return false;
     }
+    final rev = row['written_rev'] as int;
+    final mtime = row['mtime'];
+    // Downloads and tag edits record File.lastModifiedSync(), which has
+    // whole-second precision on Darwin. The scanner records stat.modified.
+    late final modified = file.lastModifiedSync();
+    final indexed =
+        stat.size == row['size'] &&
+        (stat.modified.microsecondsSinceEpoch / 1e6 == mtime ||
+            (rev == 1 && modified.microsecondsSinceEpoch / 1e6 == mtime));
+    // meta.apply can change the size but records the new write time.
+    final edited = rev > 1 && modified.millisecondsSinceEpoch / 1000 == mtime;
+    if (!indexed && !edited) return false;
     final tag = TinyTag.get(file.path);
     final uid = songUidOf(tag);
     if (uid != null) return uid == row['uid'];
