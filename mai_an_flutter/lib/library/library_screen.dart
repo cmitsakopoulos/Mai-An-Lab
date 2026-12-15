@@ -28,6 +28,7 @@ import 'selection.dart';
 import 'track_menu.dart';
 import 'track_query.dart';
 import 'track_row.dart';
+import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/selection_bar.dart';
 import '../ui/page_header.dart';
@@ -454,30 +455,35 @@ class _LibraryScreenState extends State<LibraryScreen> {
       String Function(T) label,
       ValueChanged<T> onSelected, {
       bool showAllTick = false,
-    }) => PopupMenuButton<Object>(
-      icon: const Icon(Icons.sort_rounded, size: HeaderAction.iconSize),
-      iconColor: Tokens.dim,
-      style: HeaderAction.style,
-      tooltip: 'Sort',
-      initialValue: current,
-      onSelected: (v) =>
-          v is T ? onSelected(v) : controller.setShowAll(!controller.showAll),
-      itemBuilder: (context) => [
-        for (final v in values)
-          CheckedPopupMenuItem<Object>(
-            value: v,
-            checked: v == current,
-            child: Text(label(v)),
-          ),
-        if (showAllTick) ...[
-          const PopupMenuDivider(),
-          CheckedPopupMenuItem<Object>(
-            value: _showAllItem,
-            checked: controller.showAll,
-            child: const Text('Show tracks not on this phone'),
-          ),
-        ],
-      ],
+    }) => Builder(
+      // The menu grows out of the button, so it needs the button's context.
+      builder: (anchor) => HeaderAction(
+        icon: Icons.sort_rounded,
+        tooltip: 'Sort',
+        onPressed: () async {
+          final picked = await showAnchoredMenu<Object>(
+            anchor,
+            selected: current,
+            items: [
+              for (final v in values)
+                AnchoredMenuItem<Object>(value: v, label: label(v)),
+              if (showAllTick)
+                AnchoredMenuItem<Object>(
+                  value: _showAllItem,
+                  label: 'Show tracks not on this phone',
+                  checked: controller.showAll,
+                  dividerBefore: true,
+                ),
+            ],
+          );
+          if (!mounted || picked == null) return;
+          if (picked is T) {
+            onSelected(picked);
+          } else {
+            controller.setShowAll(!controller.showAll);
+          }
+        },
+      ),
     );
     return switch (browse.view) {
       LibraryView.tracks => menu(

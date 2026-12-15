@@ -201,12 +201,7 @@ void main() {
       Future<void> tick() async {
         await tester.tap(find.byTooltip('Sort'));
         await settle();
-        await tester.tap(
-          find.widgetWithText(
-            CheckedPopupMenuItem<Object>,
-            'Show tracks not on this phone',
-          ),
-        );
+        await tester.tap(find.text('Show tracks not on this phone'));
         await settle();
       }
 
@@ -217,12 +212,7 @@ void main() {
       expect(find.text('1 of 4 tracks'), findsOneWidget);
       await tester.tap(find.byTooltip('Sort'));
       await settle();
-      await tester.tap(
-        find.widgetWithText(
-          CheckedPopupMenuItem<Object>,
-          LibrarySort.values.last.label,
-        ),
-      );
+      await tester.tap(find.text(LibrarySort.values.last.label));
       await settle();
       expect(lib.showAll, isFalse);
       expect(find.text('1 of 4 tracks'), findsOneWidget);

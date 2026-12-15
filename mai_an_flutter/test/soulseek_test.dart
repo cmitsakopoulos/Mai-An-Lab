@@ -417,50 +417,52 @@ void main() {
   });
 
   group('one login per account (5.2 F10: D21, D22, D24)', () {
-    test('a kick is its own reason: offline, loud, never back by itself',
-        () async {
-      await session.goOnline();
-      await session.download('peer', file('01 - One.flac'));
-      engine.endedCtl.add(
-        const EngineEnd(EngineEndReason.kicked, 'Logged in elsewhere.'),
-      );
-      await pump();
-      await pump();
-      expect(session.phase, SoulseekPhase.offline);
-      expect(session.kicked, isTrue);
-      expect(session.lastOffline, OfflineReason.kicked);
-      expect(session.note, contains('signed this account in somewhere else'));
-      expect(session.note, contains('Logged in elsewhere.'));
-      expect(session.note, isNot(contains('engine')));
-      expect(platform.alerts.last, 'Soulseek signed in somewhere else');
-      expect(session.endedUnseen, isTrue);
-      expect(session.transfers.single.state, TransferState.paused);
+    test(
+      'a kick is its own reason: offline, loud, never back by itself',
+      () async {
+        await session.goOnline();
+        await session.download('peer', file('01 - One.flac'));
+        engine.endedCtl.add(
+          const EngineEnd(EngineEndReason.kicked, 'Logged in elsewhere.'),
+        );
+        await pump();
+        await pump();
+        expect(session.phase, SoulseekPhase.offline);
+        expect(session.kicked, isTrue);
+        expect(session.lastOffline, OfflineReason.kicked);
+        expect(session.note, contains('signed this account in somewhere else'));
+        expect(session.note, contains('Logged in elsewhere.'));
+        expect(session.note, isNot(contains('engine')));
+        expect(platform.alerts.last, 'Soulseek signed in somewhere else');
+        expect(session.endedUnseen, isTrue);
+        expect(session.transfers.single.state, TransferState.paused);
 
-      // Past the floor, a job asking for the session still gets nothing.
-      now = now.add(const Duration(minutes: 5));
-      final connects = engine.connects;
-      await expectLater(
-        session.goOnline(),
-        throwsA(
-          isA<SoulseekBlockedException>().having(
-            (e) => e.block,
-            'block',
-            SoulseekBlock.kicked,
+        // Past the floor, a job asking for the session still gets nothing.
+        now = now.add(const Duration(minutes: 5));
+        final connects = engine.connects;
+        await expectLater(
+          session.goOnline(),
+          throwsA(
+            isA<SoulseekBlockedException>().having(
+              (e) => e.block,
+              'block',
+              SoulseekBlock.kicked,
+            ),
           ),
-        ),
-      );
-      await expectLater(
-        session.download('peer', file('02 - Two.flac'), resume: false),
-        throwsA(isA<SoulseekBlockedException>()),
-      );
-      expect(engine.connects, connects, reason: 'no login after a kick');
+        );
+        await expectLater(
+          session.download('peer', file('02 - Two.flac'), resume: false),
+          throwsA(isA<SoulseekBlockedException>()),
+        );
+        expect(engine.connects, connects, reason: 'no login after a kick');
 
-      // The user's Go online (or a search they typed) is the Resume.
-      await session.goOnline(resume: true);
-      expect(session.isConnected, isTrue);
-      expect(session.kicked, isFalse);
-      expect(engine.connects, connects + 1);
-    });
+        // The user's Go online (or a search they typed) is the Resume.
+        await session.goOnline(resume: true);
+        expect(session.isConnected, isTrue);
+        expect(session.kicked, isFalse);
+        expect(engine.connects, connects + 1);
+      },
+    );
 
     test('a kick within the floor still waits the floor on Resume', () async {
       await session.goOnline();
@@ -481,25 +483,27 @@ void main() {
       expect(session.kicked, isTrue, reason: 'still waiting for the user');
     });
 
-    test('quiet wind-downs (idle, window closed, took over) raise no alert',
-        () async {
-      for (final reason in [
-        OfflineReason.idle,
-        OfflineReason.windowClosed,
-        OfflineReason.tookOver,
-      ]) {
-        await session.goOnline();
-        final alerts = platform.alerts.length;
-        await session.goOffline(reason, detail: 'Pixel');
-        expect(session.phase, SoulseekPhase.offline, reason: reason.name);
-        expect(platform.alerts.length, alerts, reason: reason.name);
-        expect(session.endedUnseen, isFalse, reason: reason.name);
-        expect(session.lastOffline, reason);
-        expect(session.kicked, isFalse);
-        now = now.add(const Duration(minutes: 1));
-      }
-      expect(session.note, contains('Pixel took over Soulseek'));
-    });
+    test(
+      'quiet wind-downs (idle, window closed, took over) raise no alert',
+      () async {
+        for (final reason in [
+          OfflineReason.idle,
+          OfflineReason.windowClosed,
+          OfflineReason.tookOver,
+        ]) {
+          await session.goOnline();
+          final alerts = platform.alerts.length;
+          await session.goOffline(reason, detail: 'Pixel');
+          expect(session.phase, SoulseekPhase.offline, reason: reason.name);
+          expect(platform.alerts.length, alerts, reason: reason.name);
+          expect(session.endedUnseen, isFalse, reason: reason.name);
+          expect(session.lastOffline, reason);
+          expect(session.kicked, isFalse);
+          now = now.add(const Duration(minutes: 1));
+        }
+        expect(session.note, contains('Pixel took over Soulseek'));
+      },
+    );
 
     test('the computer going away is loud and says why', () async {
       await session.goOnline();
@@ -717,9 +721,13 @@ void main() {
     expect(session.phase, SoulseekPhase.offline);
     expect(find.textContaining('Go online and resume 1'), findsOneWidget);
     final queue = DownloadQueue(_NoProviderDownloads())..soulseek = session;
-    await tester.pumpWidget(MaterialApp(home: Scaffold(
-      body: DownloadSheet(queue: queue, onSnack: (_) {}),
-    )));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DownloadSheet(queue: queue, onSnack: (_) {}),
+        ),
+      ),
+    );
     expect(find.textContaining('Paused'), findsOneWidget);
     expect(find.textContaining('Soulseek · One'), findsOneWidget);
   });
@@ -1295,7 +1303,10 @@ void main() {
     await tester.tap(find.byTooltip('Sort'));
     await tester.pumpAndSettle();
     await tester.tap(
-      find.widgetWithText(CheckedPopupMenuItem<SearchSort>, 'Size'),
+      find.descendant(
+        of: find.byKey(const ValueKey('anchored-menu-glass')),
+        matching: find.text('Size'),
+      ),
     );
     await tester.pumpAndSettle();
     expect(ctrl.refine.sort, SearchSort.size);
