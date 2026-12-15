@@ -38,8 +38,8 @@ var probes = RouteGuard.Probes;
     var tunnel = RouteGuard.Tunnel(view, probes, out var local, out var why);
     Check(tunnel?.Index == 90 && local!.ToString() == "10.8.0.2" && why == null, "Full tunnel: verified by route and source address");
     view.BoundRefused = true;
-    Check(RouteGuard.Tunnel(view, probes, out _, out why) == null && why!.Contains("refused a bound"),
-        "Tunnel whose bound route fails: refused");
+    Check(RouteGuard.Tunnel(view, probes, out _, out why, out var cause) == null && why == RouteGuard.CouldNotVerify && cause == "boundProbe",
+        "Tunnel whose bound route fails: refused (cause boundProbe)");
 }
 {
     var name = new NetInterface("utun4", 30, NetInterface.Up | NetInterface.Running | 0x2, [IPAddress.Parse("10.5.0.2")]);
@@ -69,7 +69,7 @@ using var dns = new FakeDns();
 {
     var view = new FakeView([wifi, vpn], _ => vpn) { Dns = dns.EndPoint };
     var lost = new List<string>();
-    var (guard, why) = await RouteGuard.OpenAsync(view, "127.0.0.1", (c, m) => lost.Add(c), CancellationToken.None,
+    var (guard, why) = await RouteGuard.OpenAsync(view, "127.0.0.1", (c, m, _) => lost.Add(c), CancellationToken.None,
         every: TimeSpan.FromMilliseconds(50));
     Check(guard != null && why == null && guard.Recheck() == null, "Guard opened over the verified tunnel");
     view.List = [wifi];
@@ -82,25 +82,25 @@ using var dns = new FakeDns();
 {
     var view = new FakeView([wifi, vpn, other], _ => vpn);
     var lost = new List<string>();
-    var (guard, _) = await RouteGuard.OpenAsync(view, "127.0.0.1", (c, m) => lost.Add(c), CancellationToken.None);
+    var (guard, _) = await RouteGuard.OpenAsync(view, "127.0.0.1", (c, m, _) => lost.Add(c), CancellationToken.None);
     view.Route = _ => other;
-    guard!.Poke();
+    guard!.Recheck();
     Check(lost.SequenceEqual(["vpnChanged"]), "Default route moved to another tunnel (reconnect or server switch): vpnChanged");
     guard.Dispose();
 }
 {
     var view = new FakeView([wifi, vpn], _ => vpn);
     var lost = new List<string>();
-    var (guard, _) = await RouteGuard.OpenAsync(view, "127.0.0.1", (c, m) => lost.Add(c), CancellationToken.None);
+    var (guard, _) = await RouteGuard.OpenAsync(view, "127.0.0.1", (c, m, _) => lost.Add(c), CancellationToken.None);
     view.Route = _ => wifi;
-    guard!.Poke();
-    guard.Poke();
+    guard!.Recheck();
+    guard.Recheck();
     Check(lost.SequenceEqual(["vpnUnverified"]), "Default route moved to Wi-Fi with the tunnel still listed: vpnUnverified, once");
     guard.Dispose();
 }
 {
     var view = new FakeView([wifi, vpn], d => d.Equals(IPAddress.Parse("203.0.113.7")) ? wifi : vpn);
-    var (guard, why) = await RouteGuard.OpenAsync(view, "203.0.113.7", (_, _) => { }, CancellationToken.None);
+    var (guard, why) = await RouteGuard.OpenAsync(view, "203.0.113.7", (_, _, _) => { }, CancellationToken.None);
     Check(guard == null && why!.Contains("split tunnel"), "Server address routed outside the tunnel: refused before login");
 }
 
@@ -114,7 +114,7 @@ async Task<(RouteGuard Guard, List<string> Lost, List<string> Why, FakeView View
     var view = new FakeView([wifi, vpn], _ => vpn);
     var lost = new List<string>();
     var whys = new List<string>();
-    var (guard, _) = await RouteGuard.OpenAsync(view, "127.0.0.1", (c, m) => { lost.Add(c); whys.Add(m); },
+    var (guard, _) = await RouteGuard.OpenAsync(view, "127.0.0.1", (c, m, _) => { lost.Add(c); whys.Add(m); },
         CancellationToken.None);
     view.Samples = 0;
     return (guard!, lost, whys, view);
@@ -124,8 +124,8 @@ async Task<(RouteGuard Guard, List<string> Lost, List<string> Why, FakeView View
     RouteGuard.SettleSamples = 0;
     var (guard, lost, whys, view) = await Open();
     view.NoRoute = 2;
-    guard.Poke();
-    Check(lost.SequenceEqual(["vpnUnverified"]) && whys[0].Contains("no route to the internet"),
+    guard.Recheck();
+    Check(lost.SequenceEqual(["vpnUnverified"]) && whys[0] == RouteGuard.CouldNotVerify && guard.LostCheck?["samples"]?.GetValue<int>() == 1,
         "Baseline one-sample policy: a two-sample route gap ends a verified session (the false negative)");
     guard.Dispose();
     RouteGuard.SettleSamples = 3;
@@ -149,11 +149,11 @@ async Task<(RouteGuard Guard, List<string> Lost, List<string> Why, FakeView View
     var (guard, lost, whys, view) = await Open();
     view.NoRoute = 1000;
     var t0 = DateTime.UtcNow;
-    guard.Poke();
-    guard.Poke();
-    Check(lost.SequenceEqual(["vpnUnverified"]) && whys[0].Contains("no route to the internet") &&
-          whys[0].Contains("stayed that way for 4 checks"),
-        $"Persistent no-route: vpnUnverified once, after re-sampling ({whys.FirstOrDefault()})");
+    guard.Recheck();
+    guard.Recheck();
+    Check(lost.SequenceEqual(["vpnUnverified"]) && whys[0] == RouteGuard.CouldNotVerify &&
+          (string?)guard.LostCheck?["cause"] == "noSource" && guard.LostCheck?["samples"]?.GetValue<int>() == 4,
+        $"Persistent no-route: vpnUnverified once after 4 samples; the user is told what is known and what to do ({whys.FirstOrDefault()}); diagnostics {guard.LostCheck?.ToJsonString()}");
     Check(DateTime.UtcNow - t0 < TimeSpan.FromSeconds(1), "Decided within a second");
     Check(Throws<SocketException>(() => guard.Bind(new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))),
         "After a persistent gap every new socket is refused");
@@ -164,10 +164,10 @@ async Task<(RouteGuard Guard, List<string> Lost, List<string> Why, FakeView View
     view.Unowned = 2;
     Check(guard.Recheck() == null && lost.Count == 0, "Source address not yet in the interface list, then listed: session kept");
     view.Unowned = 1000;
-    guard.Poke();
-    Check(lost.SequenceEqual(["vpnUnverified"]) && whys[0].Contains("none of its network interfaces lists") &&
-          !whys[0].Contains("no route"),
-        $"Persistent unlisted source: its own message, not 'no route' ({whys.FirstOrDefault()})");
+    guard.Recheck();
+    Check(lost.SequenceEqual(["vpnUnverified"]) && whys[0] == RouteGuard.CouldNotVerify &&
+          (string?)guard.LostCheck?["cause"] == "unlistedSource",
+        $"Persistent unlisted source: same user text, its own cause in diagnostics ({guard.LostCheck?.ToJsonString()})");
     guard.Dispose();
 }
 {
@@ -181,17 +181,130 @@ async Task<(RouteGuard Guard, List<string> Lost, List<string> Why, FakeView View
     var (guard, lost, whys, view) = await Open();
     view.Route = _ => wifi;
     var t0 = DateTime.UtcNow;
-    guard.Poke();
+    guard.Recheck();
     Check(lost.SequenceEqual(["vpnUnverified"]) && DateTime.UtcNow - t0 < RouteGuard.SettleDelay && view.Samples == 1,
         "Route on Wi-Fi with the tunnel still listed: fires on the first sample");
     guard.Dispose();
     (guard, lost, whys, view) = await Open();
     view.List = [wifi];
-    guard.Poke();
+    guard.Recheck();
     Check(lost.SequenceEqual(["vpnLost"]) && whys[0].StartsWith("The VPN dropped, so Mai-An disconnected at once."),
         $"Tunnel removed: vpnLost at once, without album wording ({whys[0]})");
     guard.Dispose();
 }
+
+// ── Concurrent checks: one at a time, ordered, published once ──────────
+RouteGuard.SettleDelay = TimeSpan.FromMilliseconds(150);
+{
+    // A (timer) is between samples of a gap; B (path change) and C (gate
+    // holder) arrive. B waits and adopts A's later sample; C answers at once.
+    var (guard, lost, _, view) = await Open();
+    view.NoRoute = 1;
+    var paused = new ManualResetEventSlim();
+    var release = new ManualResetEventSlim();
+    guard.AfterSampleForTest = n => { if (n == 1) { paused.Set(); release.Wait(); } };
+    var a = Task.Run(() => guard.Recheck());
+    paused.Wait();
+    var samplesBefore = view.Samples;
+    var b = Task.Run(() => guard.Recheck());
+    await Task.Delay(100);
+    var t0 = DateTime.UtcNow;
+    var c = guard.CheckNow();
+    var cMs = (DateTime.UtcNow - t0).TotalMilliseconds;
+    Check(!b.IsCompleted && view.Samples == samplesBefore, "A second check waits instead of sampling alongside the first");
+    Check(c == RouteGuard.CouldNotVerify && cMs < 20 && view.Samples == samplesBefore,
+        $"CheckNow under the gate: not verified yet, answered in {cMs:0.0} ms without sampling or ending anything");
+    guard.AfterSampleForTest = null;
+    release.Set();
+    var ra = await a; var rb = await b;
+    Check(ra == null && rb == null && lost.Count == 0 && view.Samples == samplesBefore + 1 && !guard.Settling,
+        $"The first check's later sample verified the route; the waiter took it ({view.Samples - samplesBefore} more sample)");
+    guard.Dispose();
+}
+{
+    // B asks after A's last sample: B samples again instead of taking A's older answer.
+    var (guard, lost, _, view) = await Open();
+    var paused = new ManualResetEventSlim();
+    var release = new ManualResetEventSlim();
+    guard.AfterSampleForTest = n => { paused.Set(); release.Wait(); };
+    var a = Task.Run(() => guard.Recheck());
+    paused.Wait();
+    var b = Task.Run(() => { guard.AfterSampleForTest = null; return guard.Recheck(); });
+    await Task.Delay(50);
+    view.List = [wifi]; // the tunnel goes after A's sample was taken
+    release.Set();
+    var ra = await a; var rb = await b;
+    Check(ra == null && rb != null && lost.SequenceEqual(["vpnLost"]),
+        "A change after the running check's last sample is not hidden by its older answer");
+    guard.Dispose();
+}
+{
+    // Two checks of a persistent gap at once: one decision, one callback.
+    var (guard, lost, _, view) = await Open();
+    view.NoRoute = 1000;
+    var r = await Task.WhenAll(Task.Run(() => guard.Recheck()), Task.Run(() => guard.Recheck()), Task.Run(() => guard.Recheck()));
+    Check(lost.Count == 1 && r.All(x => x == RouteGuard.CouldNotVerify), $"Three concurrent checks of a persistent gap: {lost.Count} callback");
+    guard.Dispose();
+}
+{
+    // The callback takes the session gate (as OnRouteLost does) while a
+    // caller holds the gate and asks CheckNow: no lock inversion.
+    var gate = new object();
+    var view = new FakeView([wifi, vpn], _ => vpn);
+    var lost = new List<string>();
+    var (guard, _) = await RouteGuard.OpenAsync(view, "127.0.0.1", (c, m, _) => { lock (gate) lost.Add(c); },
+        CancellationToken.None);
+    var holding = new ManualResetEventSlim();
+    var holder = Task.Run(() =>
+    {
+        lock (gate)
+        {
+            holding.Set();
+            for (var i = 0; i < 20; i++) { guard!.CheckNow(); Thread.Sleep(10); }
+        }
+    });
+    holding.Wait();
+    view.Route = _ => wifi;
+    var firing = Task.Run(() => guard!.Recheck());
+    await Task.WhenAny(Task.WhenAll(holder, firing), Task.Delay(3000));
+    Check(holder.IsCompleted && firing.IsCompleted && lost.SequenceEqual(["vpnUnverified"]),
+        $"Gate holder and a firing check: both finish, one callback ({string.Join(',', lost)})");
+    guard!.Dispose();
+}
+{
+    // Disposal while a check sleeps between samples: it ends at once, quietly.
+    var (guard, lost, _, view) = await Open();
+    view.NoRoute = 1000;
+    var a = Task.Run(() => guard.Recheck());
+    while (!guard.Settling) await Task.Delay(5);
+    var t0 = DateTime.UtcNow;
+    guard.Dispose();
+    await a;
+    var ms = (DateTime.UtcNow - t0).TotalMilliseconds;
+    Check(ms < 100 && lost.Count == 0, $"Disposed mid-check: returned in {ms:0} ms, no callback after disposal");
+}
+{
+    // CheckNow alone: an indeterminate sample ends nothing; a definite loss fires once.
+    var (guard, lost, _, view) = await Open();
+    view.NoRoute = 1;
+    Check(guard.CheckNow() == RouteGuard.CouldNotVerify && lost.Count == 0 && guard.LostWhy == null,
+        "CheckNow with no source: not verified now, session not ended (the timer decides)");
+    view.Route = _ => wifi;
+    Check(guard.CheckNow() != null && lost.SequenceEqual(["vpnUnverified"]), "CheckNow with the route on Wi-Fi: ends at once");
+    guard.Dispose();
+}
+{
+    // NWPathMonitor's Poke returns at once; the check runs on a pool thread.
+    var (guard, lost, _, view) = await Open();
+    view.List = [wifi];
+    var t0 = DateTime.UtcNow;
+    guard.Poke();
+    var ms = (DateTime.UtcNow - t0).TotalMilliseconds;
+    for (var i = 0; i < 100 && lost.Count == 0; i++) await Task.Delay(10);
+    Check(ms < 20 && lost.SequenceEqual(["vpnLost"]), $"Poke returned in {ms:0.0} ms; the pool check found the tunnel gone");
+    guard.Dispose();
+}
+RouteGuard.SettleDelay = TimeSpan.FromMilliseconds(40);
 
 // ── Kernel: binding is enforced by XNU, not by Mai-An ──────────────────
 {

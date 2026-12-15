@@ -291,16 +291,21 @@ class NativeSoulseekEngine implements SoulseekEngine {
         _inSession = false;
         _closeAll();
         _ended.add(
-          EngineEnd(switch (e['reason']) {
-            'network' => EngineEndReason.network,
-            'drained' => EngineEndReason.drained,
-            'kicked' => EngineEndReason.kicked,
-            // Only an explicit kick means the account signed in elsewhere
-            // (it keeps Soulseek offline until the user acts). A missing or
-            // unknown reason is an engine end: iPhone build 32 sent none,
-            // so a VPN route loss read as "signed in somewhere else".
-            _ => EngineEndReason.died,
-          }, e['message'] as String?, e['code'] as String?),
+          EngineEnd(
+            switch (e['reason']) {
+              'network' => EngineEndReason.network,
+              'drained' => EngineEndReason.drained,
+              'kicked' => EngineEndReason.kicked,
+              // Only an explicit kick means the account signed in elsewhere
+              // (it keeps Soulseek offline until the user acts). A missing or
+              // unknown reason is an engine end: iPhone build 32 sent none,
+              // so a VPN route loss read as "signed in somewhere else".
+              _ => EngineEndReason.died,
+            },
+            e['message'] as String?,
+            e['code'] as String?,
+            _object(e['check']),
+          ),
         );
         unawaited(_unbind());
       case 'event':

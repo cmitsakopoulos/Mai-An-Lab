@@ -193,12 +193,14 @@ sealed class DirectSession
                 }
                 return null;
             case "queueAdd":
+                // The route check may wait; never under the gate (OnRouteLost takes it).
+                if (guard?.Recheck() is string unverified) throw new InvalidOperationException(unverified);
                 lock (gate)
                 {
                     lifetime.Token.ThrowIfCancellationRequested();
                     if (hidden) throw new InvalidOperationException("Open Mai-An to confirm downloads.");
                     var q = queue ?? throw new InvalidOperationException("Start a session first.");
-                    if (guard?.Recheck() is string unverified) throw new InvalidOperationException(unverified);
+                    if (guard?.LostWhy is string lost) throw new InvalidOperationException(lost);
                     var entries = a.GetProperty("files").EnumerateArray().Select(ReadEntry).ToList();
                     var added = q.Append(entries, policy);
                     if (added > 0) q.Run(policy);
@@ -404,13 +406,16 @@ sealed class DirectSession
             throw new SocketException((int)SocketError.NetworkUnreachable);
     }
 
-    void OnRouteLost(string code, string why)
+    void OnRouteLost(string code, string why, JsonObject? check)
     {
         // Fail closed at once: pause and save, then close every socket.
         lock (gate) PauseQueue(code, why + " Tap Resume album once the VPN is back.");
         Emit(new JsonObject { ["kind"] = "event", ["type"] = "route", ["json"] = new JsonObject {
             ["verified"] = false, ["reason"] = code, ["message"] = why }.ToJsonString() });
-        Emit(Ended("network", why, code));
+        var ended = Ended("network", why, code);
+        // Quiet diagnostics: cause, samples and time, for the journal only.
+        if (check != null) ended["check"] = check.DeepClone();
+        Emit(ended);
         _ = Stop();
     }
 
@@ -444,7 +449,8 @@ sealed class DirectSession
                 if (!downloads.ContainsKey(id)) Cancel(id);
             // Continue only an explicitly started queue, only over the verified VPN.
             var work = QueueRunning || !downloads.IsEmpty;
-            var keep = work && policy == Policies.ContinueOverVpn && guard is { LostWhy: null } && guard.Recheck() == null;
+            // UIKit's main thread, under the gate: one sample, no waiting.
+            var keep = work && policy == Policies.ContinueOverVpn && guard is { LostWhy: null } && guard.CheckNow() == null;
             if (keep) return;
             var message = !work ? "No download is running in the background."
                 : policy == Policies.ContinueOverVpn
@@ -765,12 +771,14 @@ sealed class DirectSession
 
     JsonObject ResumeQueue()
     {
+        // The route check may wait; never under the gate (OnRouteLost takes it).
+        if (guard?.Recheck() is string unverified) throw new RouteRefusedException(unverified);
         lock (gate)
         {
             lifetime.Token.ThrowIfCancellationRequested();
             if (hidden) throw new InvalidOperationException("Open Mai-An to resume the album.");
             var q = queue ?? throw new InvalidOperationException("Start a session first.");
-            if (guard?.Recheck() is string why) throw new RouteRefusedException(why);
+            if (guard?.LostWhy is string why) throw new RouteRefusedException(why);
             if (q.HasUnfinished)
             {
                 q.Run(policy);
@@ -845,13 +853,15 @@ sealed class DirectSession
                 DownloadJournal.Entry entry;
                 Exports.Progress progress;
                 string key;
+                // Before every file: the route must still be the verified one. The
+                // check may wait, so outside the gate; OnRouteLost pauses and saves.
+                if (guard?.Recheck() is string) return;
                 lock (gate)
                 {
                     var q = queue;
                     if (q == null || q.State != "running" || epoch != runEpoch ||
                         lifetimeToken.IsCancellationRequested) return;
-                    // Before every file: the route must still be the verified one.
-                    if (guard?.Recheck() is string) return; // OnRouteLost paused and saved
+                    if (guard?.LostWhy != null) return;
                     var next = q.Next();
                     if (next == null)
                     {

@@ -205,8 +205,14 @@ void main() {
       'off': off,
     });
     expect(off['code'], 'vpnUnverified');
-    expect('${off['engineMessage']}', contains('no route to the internet'));
-    expect('${off['engineMessage']}', contains('stayed that way for 4 checks'));
+    expect(
+      '${off['engineMessage']}',
+      'Mai-An could not verify the VPN route to Soulseek. Check that your '
+          'VPN is connected, then start the session again.',
+    );
+    expect((off['check'] as Map)['cause'], 'noSource');
+    expect((off['check'] as Map)['samples'], 4);
+    expect(s.note, contains('could not verify the VPN route to Soulseek'));
     control.writeAsStringSync('', flush: true);
 
     // 5. Retry at once: the 30 s login floor, before any network work.
@@ -229,7 +235,7 @@ void main() {
       'off': lastOff(),
     });
     expect(lastOff()['code'], 'vpnUnverified');
-    expect('${lastOff()['engineMessage']}', isNot(contains('stayed that way')));
+    expect(((lastOff()['check'] as Map?) ?? const {})['samples'], 1);
     control.writeAsStringSync('', flush: true);
     await t.runAsync(() => Future<void>.delayed(const Duration(seconds: 31)));
     expect(await startSession(), isNull);

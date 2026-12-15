@@ -55,8 +55,7 @@ class _Wire implements EngineWire {
         return switch (name) {
           'communityInfo' => jsonEncode({'version': 1}),
           'savedDownloads' => jsonEncode({'rows': <Object?>[]}),
-          'queueStatus' ||
-          'queueClearFinished' => jsonEncode({
+          'queueStatus' || 'queueClearFinished' => jsonEncode({
             'version': 1,
             'state': 'finished',
             'items': <Object?>[],
@@ -103,13 +102,15 @@ const _routeLost = {
   'code': 'vpnLost',
   'message': 'The VPN dropped, so Mai-An stopped the album at once.',
 };
+// As build 37's RouteGuard ends it: the user text, plus quiet diagnostics.
 const _routeUnverified = {
   'kind': 'ended',
   'reason': 'network',
   'code': 'vpnUnverified',
   'message':
-      'The VPN route could not be verified any more. This iPhone has no '
-      'route to the internet right now.',
+      'Mai-An could not verify the VPN route to Soulseek. Check that your '
+      'VPN is connected, then start the session again.',
+  'check': {'cause': 'noSource', 'samples': 4, 'ms': 802},
 };
 const _serverEnd = {
   'kind': 'ended',
@@ -231,7 +232,7 @@ void main() {
       'VPN route unverified',
       _routeUnverified,
       'vpnUnverified',
-      'could not be verified',
+      'could not verify the VPN route to Soulseek',
     ),
   ]) {
     test('route revocation ($label): offline at once, not a kick, journal '
@@ -251,6 +252,7 @@ void main() {
       expect(off['code'], code);
       expect(off['visible'], isTrue);
       expect(off['engineMessage'], end['message']);
+      expect(off['check'], end['check']);
       await startSession();
       expect(await submit('after route'), isTrue);
     });
@@ -260,21 +262,24 @@ void main() {
     ('server connection ended', _serverEnd),
     ('native handle gone (poll failed)', _pollFailed),
   ]) {
-    test('engine end ($label): offline, not a kick, journal says died', () async {
-      await startSession();
-      wire.native.add(end);
-      await settle();
-      expect(phone.phase, SoulseekPhase.offline);
-      expect(phone.kicked, isFalse);
-      expect(await submit('fixture tone'), isFalse);
-      final off = lastOffline();
-      expect(off['reason'], 'engine');
-      expect(off['engine'], 'died');
-      expect(off.containsKey('code'), isFalse);
-      expect(off['engineMessage'], end['message']);
-      await startSession();
-      expect(await submit('after end'), isTrue);
-    });
+    test(
+      'engine end ($label): offline, not a kick, journal says died',
+      () async {
+        await startSession();
+        wire.native.add(end);
+        await settle();
+        expect(phone.phase, SoulseekPhase.offline);
+        expect(phone.kicked, isFalse);
+        expect(await submit('fixture tone'), isFalse);
+        final off = lastOffline();
+        expect(off['reason'], 'engine');
+        expect(off['engine'], 'died');
+        expect(off.containsKey('code'), isFalse);
+        expect(off['engineMessage'], end['message']);
+        await startSession();
+        expect(await submit('after end'), isTrue);
+      },
+    );
   }
 
   test('leaving the app ends a Direct session (disconnect policy); the '
@@ -301,58 +306,67 @@ void main() {
     expect(await submit('after return'), isTrue);
   });
 
-  test('after a route end the login floor refuses an immediate retry before '
-      'any engine work; the first retry after it connects and searches', () async {
-    final floored = SoulseekSession(
-      platform: FakePlatform(),
-      config: () => const SoulseekConfig(enabled: true, listenPort: 50300),
-      engineFor: (_) => throw StateError('Android engine requested'),
-      initialIPhoneMode: IPhoneSoulseekMode.direct,
-      iphoneAccount: const _Account(),
-      iphoneDirectEngine: () => NativeSoulseekEngine(wire: wire),
-      reconnectFloor: const Duration(milliseconds: 300),
-    )..onSessionEvent = (kind, data) => journal.add((kind, data));
-    addTearDown(floored.dispose);
-    final ctrl = SearchTabController(repository: () => null, soulseek: floored);
-    addTearDown(ctrl.dispose);
-    await ctrl.setSource('soulseek');
-    await floored.goOnline(explicitStart: true, resume: true);
-    await settle();
-    wire.native.add(_routeUnverified);
-    await settle();
-    expect(floored.phase, SoulseekPhase.offline);
-    final binds = wire.calls.where((c) => c == 'soulseekEngineBind').length;
-    await expectLater(
-      floored.goOnline(explicitStart: true, resume: true),
-      throwsA(
-        isA<SoulseekBlockedException>().having(
-          (e) => e.block,
-          'block',
-          SoulseekBlock.cooldown,
+  test(
+    'after a route end the login floor refuses an immediate retry before '
+    'any engine work; the first retry after it connects and searches',
+    () async {
+      final floored = SoulseekSession(
+        platform: FakePlatform(),
+        config: () => const SoulseekConfig(enabled: true, listenPort: 50300),
+        engineFor: (_) => throw StateError('Android engine requested'),
+        initialIPhoneMode: IPhoneSoulseekMode.direct,
+        iphoneAccount: const _Account(),
+        iphoneDirectEngine: () => NativeSoulseekEngine(wire: wire),
+        reconnectFloor: const Duration(milliseconds: 300),
+      )..onSessionEvent = (kind, data) => journal.add((kind, data));
+      addTearDown(floored.dispose);
+      final ctrl = SearchTabController(
+        repository: () => null,
+        soulseek: floored,
+      );
+      addTearDown(ctrl.dispose);
+      await ctrl.setSource('soulseek');
+      await floored.goOnline(explicitStart: true, resume: true);
+      await settle();
+      wire.native.add(_routeUnverified);
+      await settle();
+      expect(floored.phase, SoulseekPhase.offline);
+      final binds = wire.calls.where((c) => c == 'soulseekEngineBind').length;
+      await expectLater(
+        floored.goOnline(explicitStart: true, resume: true),
+        throwsA(
+          isA<SoulseekBlockedException>().having(
+            (e) => e.block,
+            'block',
+            SoulseekBlock.cooldown,
+          ),
         ),
-      ),
-    );
-    expect(wire.calls.where((c) => c == 'soulseekEngineBind').length, binds,
-        reason: 'the floor is checked before the engine is touched');
-    expect(wire.connects, 1);
-    expect(
-      journal.last,
-      isA<(String, Map<String, Object?>)>()
-          .having((e) => e.$1, 'kind', 'slsk.connect.failed')
-          .having((e) => e.$2['block'], 'block', 'cooldown'),
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 350));
-    await floored.goOnline(explicitStart: true, resume: true);
-    await settle();
-    expect(floored.isConnected, isTrue);
-    expect(wire.connects, 2, reason: 'one login after the floor');
-    final done = ctrl.search('after floor');
-    await settle();
-    wire.answer('after floor.flac');
-    await done;
-    await settle();
-    expect(ctrl.iphoneMatches, isNotEmpty);
-  });
+      );
+      expect(
+        wire.calls.where((c) => c == 'soulseekEngineBind').length,
+        binds,
+        reason: 'the floor is checked before the engine is touched',
+      );
+      expect(wire.connects, 1);
+      expect(
+        journal.last,
+        isA<(String, Map<String, Object?>)>()
+            .having((e) => e.$1, 'kind', 'slsk.connect.failed')
+            .having((e) => e.$2['block'], 'block', 'cooldown'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      await floored.goOnline(explicitStart: true, resume: true);
+      await settle();
+      expect(floored.isConnected, isTrue);
+      expect(wire.connects, 2, reason: 'one login after the floor');
+      final done = ctrl.search('after floor');
+      await settle();
+      wire.answer('after floor.flac');
+      await done;
+      await settle();
+      expect(ctrl.iphoneMatches, isNotEmpty);
+    },
+  );
 
   test('journal entries carry no account, peer, query or file', () async {
     await startSession();

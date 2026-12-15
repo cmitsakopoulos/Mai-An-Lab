@@ -95,6 +95,12 @@ sealed record RouteEvidence(string Interface, uint Index, IPAddress Local, IPEnd
 /// sampled again a few times, under a second in all, with new sockets
 /// refused meanwhile; it fires only if it persists. Existing sockets are
 /// bound to the tunnel and cannot leave it. Nothing re-binds by itself.</item>
+/// <item>Concurrency: one check runs at a time. A caller that arrives while
+/// one runs waits for it and takes its result only if it sampled after the
+/// caller asked. <c>lost</c> is called once, outside every lock, never after
+/// <see cref="Dispose"/>. <see cref="Recheck"/> may wait up to about a
+/// second: never call it under the session's lock or on the main thread;
+/// <see cref="CheckNow"/> answers at once.</item>
 /// </list>
 /// </summary>
 sealed class RouteGuard : IDisposable
@@ -106,16 +112,26 @@ sealed class RouteGuard : IDisposable
 
     readonly INetView view;
     readonly IPAddress[] probes;
-    readonly Action<string, string> lost;
+    readonly Action<string, string, JsonObject?> lost;
     Timer? timer;
-    int fired;
-    int settling;
+
+    // Check state, under checkLock. lost is called outside it.
+    readonly object checkLock = new();
+    readonly ManualResetEventSlim stopped = new(false);
+    bool checking;
+    long lastSampleAt;
+    int published;
+    volatile bool settling, disposed;
+    volatile string? lostWhy;
 
     /// <summary>Extra samples of an indeterminate result before it counts, and the wait between them.</summary>
     internal static int SettleSamples = 3;
     internal static TimeSpan SettleDelay = TimeSpan.FromMilliseconds(250);
 
-    RouteGuard(INetView view, IPAddress[] probes, RouteEvidence evidence, Action<string, string> lost)
+    /// <summary>Tests only: runs after each sample of a check, on the checking thread.</summary>
+    internal Action<int>? AfterSampleForTest;
+
+    RouteGuard(INetView view, IPAddress[] probes, RouteEvidence evidence, Action<string, string, JsonObject?> lost)
     {
         this.view = view;
         this.probes = probes;
@@ -124,24 +140,34 @@ sealed class RouteGuard : IDisposable
     }
 
     public RouteEvidence Evidence { get; private set; }
-    public string? LostWhy { get; private set; }
+    public string? LostWhy => lostWhy;
+    public string LostCode { get; private set; } = AlbumQueue.Reasons.VpnLost;
+
+    /// <summary>Quiet diagnostics for the end: cause, samples and time. Never shown as the reason.</summary>
+    public JsonObject? LostCheck { get; private set; }
+
+    /// <summary>What every indeterminate failure tells the user: what is known, and what to do.</summary>
+    public const string CouldNotVerify =
+        "Mai-An could not verify the VPN route to Soulseek. Check that your VPN is connected, then start the session again.";
 
     /// <summary>Picks the tunnel from the live route table. Null and a reason when unverified.</summary>
     public static NetInterface? Tunnel(INetView view, IEnumerable<IPAddress> destinations, out IPAddress? local, out string? why) =>
         Tunnel(view, destinations, out local, out why, out _);
 
     /// <summary>
-    /// As above; <paramref name="indeterminate"/> is true when the failure
-    /// proves nothing about the tunnel (no source address, a source address
-    /// no interface lists, or the bound probe failing), as during a moment
-    /// when the system or a VPN app reapplies its routes.
+    /// As above; <paramref name="cause"/> is set when the failure proves
+    /// nothing about the tunnel: noSource (the system gave no source address,
+    /// or the lookup failed), unlistedSource (a source address no interface
+    /// lists) or boundProbe (the bound lookup failed), as while the system or
+    /// a VPN app reapplies its routes. The reason is then
+    /// <see cref="CouldNotVerify"/>.
     /// </summary>
     public static NetInterface? Tunnel(INetView view, IEnumerable<IPAddress> destinations, out IPAddress? local,
-        out string? why, out bool indeterminate)
+        out string? why, out string? cause)
     {
         local = null;
         why = null;
-        indeterminate = false;
+        cause = null;
         var all = view.Interfaces();
         NetInterface? chosen = null;
         foreach (var destination in destinations)
@@ -149,15 +175,15 @@ sealed class RouteGuard : IDisposable
             var source = view.Source(destination, 0);
             if (source == null)
             {
-                why = "This iPhone has no route to the internet right now.";
-                indeterminate = true;
+                why = CouldNotVerify;
+                cause = "noSource";
                 return null;
             }
             var owner = all.FirstOrDefault(i => i.Owns(source));
             if (owner == null)
             {
-                why = "This iPhone’s route uses an address that none of its network interfaces lists.";
-                indeterminate = true;
+                why = CouldNotVerify;
+                cause = "unlistedSource";
                 return null;
             }
             if (chosen != null && chosen.Index != owner.Index)
@@ -184,8 +210,8 @@ sealed class RouteGuard : IDisposable
         foreach (var destination in destinations)
             if (!Equals(view.Source(destination, chosen.Index), local))
             {
-                why = "The VPN tunnel refused a bound connection.";
-                indeterminate = true;
+                why = CouldNotVerify;
+                cause = "boundProbe";
                 return null;
             }
         return chosen;
@@ -205,7 +231,7 @@ sealed class RouteGuard : IDisposable
     /// is unverified: the caller must not connect.
     /// </summary>
     public static async Task<(RouteGuard? Guard, string? Why)> OpenAsync(INetView view, string host,
-        Action<string, string> lost, CancellationToken ct, IPAddress[]? probes = null, TimeSpan? every = null)
+        Action<string, string, JsonObject?> lost, CancellationToken ct, IPAddress[]? probes = null, TimeSpan? every = null)
     {
         probes ??= Probes;
         var tunnel = Tunnel(view, probes, out var local, out var why);
@@ -232,78 +258,134 @@ sealed class RouteGuard : IDisposable
         var guard = new RouteGuard(view, [.. probes, .. server],
             new RouteEvidence(tunnel.Name, tunnel.Index, local!, dns, server, DateTimeOffset.UtcNow), lost);
         var period = every ?? TimeSpan.FromSeconds(2);
-        guard.timer = new Timer(_ => guard.Poke(), null, period, period);
+        // Timer callbacks run on pool threads, where waiting is allowed.
+        guard.timer = new Timer(_ => guard.Recheck(), null, period, period);
         return (guard, null);
     }
 
     /// <summary>
     /// Null while the route is still the verified one. An indeterminate
     /// result is sampled again, each time from a fresh interface snapshot,
-    /// before it ends the session; new sockets are refused meanwhile.
+    /// before it ends the session; new sockets are refused meanwhile. Blocks
+    /// for up to about a second, and while another check runs: never call it
+    /// under the session's lock or on the main thread.
     /// </summary>
     public string? Recheck()
     {
-        if (LostWhy != null) return LostWhy;
-        var started = System.Diagnostics.Stopwatch.StartNew();
-        for (var sample = 1; ; sample++)
+        var asked = System.Diagnostics.Stopwatch.GetTimestamp();
+        lock (checkLock)
         {
-            var (code, why, indeterminate) = Evaluate();
-            if (why == null)
+            while (true)
             {
-                Volatile.Write(ref settling, 0);
-                return LostWhy;
+                if (lostWhy != null || disposed) return lostWhy;
+                if (!checking) { checking = true; break; }
+                Monitor.Wait(checkLock);
+                // The check that just ended sampled after this call asked: its answer stands.
+                if (!checking && lastSampleAt >= asked) return lostWhy;
             }
-            if (!indeterminate || sample > SettleSamples || LostWhy != null)
-            {
-                if (indeterminate)
-                    why += $" It stayed that way for {sample} checks over {started.ElapsedMilliseconds} ms.";
-                Fire(code, why);
-                return LostWhy ?? why;
-            }
-            Volatile.Write(ref settling, 1);
-            Thread.Sleep(SettleDelay);
         }
+        return Run(SettleSamples, decideIndeterminate: true);
     }
 
-    (string Code, string? Why, bool Indeterminate) Evaluate()
+    /// <summary>
+    /// One sample now, without waiting: for callers holding the session's
+    /// lock or on the main thread. While another check is still deciding,
+    /// the route is not verified yet and this says so (it ends nothing).
+    /// </summary>
+    public string? CheckNow()
+    {
+        lock (checkLock)
+        {
+            if (lostWhy != null || disposed) return lostWhy;
+            if (checking || settling) return CouldNotVerify;
+            checking = true;
+        }
+        var why = Run(0, decideIndeterminate: false);
+        return why ?? (Settling ? CouldNotVerify : null);
+    }
+
+    string? Run(int settleSamples, bool decideIndeterminate)
+    {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        long sampledAt = 0;
+        (string Code, string? Why, string? Cause) result = default;
+        var samples = 0;
+        try
+        {
+            while (true)
+            {
+                sampledAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                samples++;
+                result = Evaluate();
+                AfterSampleForTest?.Invoke(samples);
+                if (result.Why == null || result.Cause == null || samples > settleSamples || disposed) break;
+                settling = true;
+                if (stopped.Wait(SettleDelay)) break; // disposed: end quietly
+            }
+        }
+        finally
+        {
+            lock (checkLock)
+            {
+                // A late answer never replaces a decided loss.
+                if (result.Why != null && lostWhy == null && !disposed &&
+                    (result.Cause == null || decideIndeterminate && samples > settleSamples))
+                {
+                    LostCode = result.Code;
+                    LostCheck = new JsonObject
+                    {
+                        ["cause"] = result.Cause ?? result.Code,
+                        ["samples"] = samples,
+                        ["ms"] = started.ElapsedMilliseconds,
+                    };
+                    lostWhy = result.Why;
+                }
+                lastSampleAt = sampledAt;
+                checking = false;
+                settling = false;
+                Monitor.PulseAll(checkLock);
+            }
+        }
+        Publish();
+        return lostWhy ?? (result.Cause != null ? result.Why : null);
+    }
+
+    (string Code, string? Why, string? Cause) Evaluate()
     {
         try
         {
             var now = view.Interfaces().FirstOrDefault(i => i.Index == Evidence.Index);
             if (now == null || now.Name != Evidence.Interface || !now.Owns(Evidence.Local))
-                return (AlbumQueue.Reasons.VpnLost, "The VPN dropped, so Mai-An disconnected at once.", false);
-            var tunnel = Tunnel(view, probes, out var local, out var why, out var indeterminate);
+                return (AlbumQueue.Reasons.VpnLost, "The VPN dropped, so Mai-An disconnected at once.", null);
+            var tunnel = Tunnel(view, probes, out var local, out var why, out var cause);
             if (tunnel != null && (tunnel.Index != Evidence.Index || !Equals(local, Evidence.Local)))
                 return (AlbumQueue.Reasons.VpnChanged,
-                    "Your traffic stopped going through the verified VPN, so Mai-An disconnected.", false);
+                    "Your traffic stopped going through the verified VPN, so Mai-An disconnected.", null);
             if (tunnel == null)
-                return (AlbumQueue.Reasons.VpnUnverified, $"The VPN route could not be verified any more. {why}", indeterminate);
-            return (AlbumQueue.Reasons.VpnChanged, null, false);
+                return (AlbumQueue.Reasons.VpnUnverified, why, cause);
+            return (AlbumQueue.Reasons.VpnChanged, null, null);
         }
-        catch (Exception e)
+        catch (Exception)
         {
-            return (AlbumQueue.Reasons.VpnUnverified, $"The VPN route could not be checked: {e.Message}", true);
+            return (AlbumQueue.Reasons.VpnUnverified, CouldNotVerify, "checkError");
         }
+    }
+
+    /// <summary>Calls lost once, outside every lock, never after Dispose.</summary>
+    void Publish()
+    {
+        if (lostWhy is not string why || disposed || Interlocked.Exchange(ref published, 1) != 0) return;
+        timer?.Dispose();
+        lost(LostCode, why, LostCheck);
     }
 
     /// <summary>True while an indeterminate result is being sampled again.</summary>
-    public bool Settling => Volatile.Read(ref settling) != 0;
+    public bool Settling => settling;
 
-    /// <summary>Called by the timer and by the app's NWPathMonitor.</summary>
+    /// <summary>The app's NWPathMonitor: check on a pool thread, never on the caller's.</summary>
     public void Poke()
     {
-        if (Volatile.Read(ref fired) == 0) Recheck();
-    }
-
-    public string LostCode { get; private set; } = AlbumQueue.Reasons.VpnLost;
-
-    void Fire(string code, string why)
-    {
-        if (Interlocked.Exchange(ref fired, 1) != 0) return;
-        LostCode = code;
-        LostWhy = why;
-        timer?.Dispose();
-        lost(code, why);
+        if (lostWhy == null && !disposed) ThreadPool.QueueUserWorkItem(_ => Recheck());
     }
 
     // Darwin netinet/in.h and netinet6/in6.h.
@@ -389,7 +471,12 @@ sealed class RouteGuard : IDisposable
 
     public void Dispose()
     {
-        Interlocked.Exchange(ref fired, 1);
+        lock (checkLock)
+        {
+            disposed = true;
+            Monitor.PulseAll(checkLock);
+        }
+        stopped.Set();
         timer?.Dispose();
     }
 

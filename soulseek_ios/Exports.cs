@@ -68,7 +68,7 @@ static class Exports
             {
                 // An explicit check from Settings, without a session or login.
                 var (guard, why) = RouteGuard.OpenAsync(new SystemNetView(), "server.slsknet.org",
-                    (_, _) => { }, CancellationToken.None).GetAwaiter().GetResult();
+                    (_, _, _) => { }, CancellationToken.None).GetAwaiter().GetResult();
                 using (guard)
                     reply = new System.Text.Json.Nodes.JsonObject { ["verified"] = guard != null,
                         ["evidence"] = guard?.Evidence.Json(), ["reason"] = why }.ToJsonString();

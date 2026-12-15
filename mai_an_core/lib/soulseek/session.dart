@@ -1231,6 +1231,7 @@ class SoulseekSession extends Notifier {
       if (end != null) ...{
         'engine': end.reason.name,
         'code': ?end.code,
+        'check': ?end.check,
         // The engine's fixed wording (route guard, server end), never
         // the server's or a user's text.
         if (end.reason != EngineEndReason.kicked && end.message != null)

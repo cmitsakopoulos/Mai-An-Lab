@@ -133,9 +133,13 @@ enum EngineEndReason {
 }
 
 class EngineEnd {
-  const EngineEnd(this.reason, [this.message, this.code]);
+  const EngineEnd(this.reason, [this.message, this.code, this.check]);
   final EngineEndReason reason;
   final String? message;
+
+  /// Quiet diagnostics of the route check that ended it (cause, samples,
+  /// ms), for the journal only.
+  final Map<String, Object?>? check;
 
   /// The engine's own reason code, when it gives one (iPhone: the route
   /// guard's vpnLost, vpnChanged or vpnUnverified).
