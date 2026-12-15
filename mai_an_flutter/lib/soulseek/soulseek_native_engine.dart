@@ -300,7 +300,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
             // unknown reason is an engine end: iPhone build 32 sent none,
             // so a VPN route loss read as "signed in somewhere else".
             _ => EngineEndReason.died,
-          }, e['message'] as String?),
+          }, e['message'] as String?, e['code'] as String?),
         );
         unawaited(_unbind());
       case 'event':

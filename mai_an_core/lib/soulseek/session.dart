@@ -677,6 +677,28 @@ class SoulseekSession extends Notifier {
   bool _appVisible = true;
   bool get appVisible => _appVisible;
 
+  /// Session diagnostics for the link journal: each phase, each failed
+  /// login's gate and why a session ended, with whether the app was
+  /// visible. Codes only: no account, peer, query, file name or address.
+  void Function(String kind, Map<String, Object?> data)? onSessionEvent;
+
+  /// The engine's own end, kept until [_disconnect] records it.
+  EngineEnd? _endForJournal;
+
+  void _record(String kind, Map<String, Object?> data) {
+    final sink = onSessionEvent;
+    if (sink == null) return;
+    try {
+      sink(kind, {
+        if (_iphoneMode case final mode?) 'mode': mode.name,
+        'visible': _appVisible,
+        ...data,
+      });
+    } catch (e) {
+      soulseekLog('Soulseek journal: $e');
+    }
+  }
+
   DateTime? _stayOnlineUntil;
   DateTime? get stayOnlineUntil => _stayOnlineUntil;
   bool get stayOnline => _stayOnlineUntil != null;
@@ -866,6 +888,7 @@ class SoulseekSession extends Notifier {
       done.complete(true);
     } on SoulseekBlockedException catch (e) {
       _lastFailure = e;
+      _record('slsk.connect.failed', {'block': e.block.name});
       done.complete(false);
       rethrow;
     } catch (e) {
@@ -874,6 +897,7 @@ class SoulseekSession extends Notifier {
         'Could not connect: $e',
       );
       _lastFailure = failure;
+      _record('slsk.connect.failed', {'block': failure.block.name});
       done.complete(false);
       if (_phase != SoulseekPhase.offline) await _teardown();
       throw failure;
@@ -1195,6 +1219,26 @@ class SoulseekSession extends Notifier {
   Future<void> _disconnect(OfflineReason reason, {String? detail}) async {
     if (_phase == SoulseekPhase.offline) return;
     final wasConnected = isConnected;
+    final since = _onlineSince;
+    final end = _endForJournal;
+    _endForJournal = null;
+    _record('slsk.offline', {
+      'reason': reason.name,
+      'wasOnline': wasConnected,
+      'onlineMs': ?(since == null
+          ? null
+          : _now().difference(since).inMilliseconds),
+      if (end != null) ...{
+        'engine': end.reason.name,
+        'code': ?end.code,
+        // The engine's fixed wording (route guard, server end), never
+        // the server's or a user's text.
+        if (end.reason != EngineEndReason.kicked && end.message != null)
+          'engineMessage': end.message!.length > 200
+              ? end.message!.substring(0, 200)
+              : end.message,
+      },
+    });
     final paused = await (_closing ??= _teardown()).whenComplete(
       () => _closing = null,
     );
@@ -1385,6 +1429,7 @@ class SoulseekSession extends Notifier {
   /// the VPN go, the server dropped it, or it drained.
   void _onEngineEnded(EngineEnd end) {
     if (_phase == SoulseekPhase.offline) return;
+    _endForJournal = end;
     if (_iphoneMode == IPhoneSoulseekMode.companion &&
         _publicCompanion &&
         _phase == SoulseekPhase.online &&
@@ -1422,6 +1467,7 @@ class SoulseekSession extends Notifier {
 
   void appHidden() {
     _appVisible = false;
+    if (_phase != SoulseekPhase.offline) _record('slsk.app', {});
     if (_phase == SoulseekPhase.offline) return;
     if (isIPhone) {
       if (retainsMacConnection) {
@@ -1443,7 +1489,9 @@ class SoulseekSession extends Notifier {
   }
 
   Future<void> appShown() async {
+    final was = _appVisible;
     _appVisible = true;
+    if (!was && _phase != SoulseekPhase.offline) _record('slsk.app', {});
     if (isIPhone) {
       _scheduleMacReconnect();
       if (communityAvailable) chat.sessionOnline();
@@ -2504,6 +2552,7 @@ class SoulseekSession extends Notifier {
     if (_phase == p) return;
     final was = _phase;
     _phase = p;
+    _record('slsk.phase', {'phase': p.name, 'was': was.name});
     _updateMacDownloadActivity();
     // Tell the engine to stop by itself once nothing moves: Android may
     // freeze Mai-An in the background and it can't say so then.

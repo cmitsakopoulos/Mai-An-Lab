@@ -636,6 +636,9 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
   if (Platform.isAndroid || Platform.isIOS) {
     final journal = PhoneJournal.open(dataDir);
     sync.onLinkEvent = journal.record;
+    // Why a Soulseek session ended, next to the link and network events.
+    // Codes only (soulseek.onSessionEvent).
+    soulseek.onSessionEvent = journal.record;
     // 5.1 N1: the link reacts to network changes and tunnel paths at once.
     journal.onPlatform = (kind, data) {
       if (kind == 'net') sync.networkChanged(data);

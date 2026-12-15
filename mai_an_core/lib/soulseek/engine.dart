@@ -133,9 +133,13 @@ enum EngineEndReason {
 }
 
 class EngineEnd {
-  const EngineEnd(this.reason, [this.message]);
+  const EngineEnd(this.reason, [this.message, this.code]);
   final EngineEndReason reason;
   final String? message;
+
+  /// The engine's own reason code, when it gives one (iPhone: the route
+  /// guard's vpnLost, vpnChanged or vpnUnverified).
+  final String? code;
   @override
   String toString() => message ?? reason.name;
 }
