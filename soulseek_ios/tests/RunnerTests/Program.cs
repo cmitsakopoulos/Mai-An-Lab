@@ -29,8 +29,63 @@ foreach (var releaseBeforeResume in new[] { false, true })
         : "Pause and immediate Resume while the old transfer is still closing") +
         $": the track is requested again and never re-paused as a connection failure ({ok}/{Rounds}){(first == null ? "" : " first failure: " + first)}");
 }
+{
+    var why = await DeadWorker();
+    Check(why == null, "A worker that hits an unexpected error pauses the album with the reason and Resume restarts it, instead of leaving a running queue with no worker" + (why == null ? "" : ": " + why));
+}
 Console.WriteLine(failures == 0 ? "ALL PASS" : $"{failures} FAILED");
 return failures == 0 ? 0 : 1;
+
+// The second receipt is unreadable, so preparing it throws a JSON error
+// that the worker does not expect. Before, the worker died and the queue
+// stayed "running" with every remaining track "waiting" forever.
+static async Task<string?> DeadWorker()
+{
+    var temp = Directory.CreateTempSubdirectory();
+    try
+    {
+        var journal = new DownloadJournal(Path.Combine(temp.FullName, "q"), Path.Combine(temp.FullName, "Music"),
+            Path.Combine(temp.FullName, "Downloads"));
+        var session = new DirectSession(1);
+        session.OpenForTest(journal, "disconnect");
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fetched = new List<string>();
+        session.FetchForTest = async (file, entry, ct) =>
+        {
+            lock (fetched) fetched.Add((string)file["filename"]!);
+            if (fetched.Count == 1) { first.TrySetResult(); await release.Task; }
+            return ("completed", null);
+        };
+        JsonElement Args(object o) => JsonDocument.Parse(JsonSerializer.Serialize(o, Ctx.Default.Object)).RootElement;
+        JsonNode Setup(string method) => session.Command("setup", Args(new Dictionary<string, object?> { ["method"] = method, ["args"] = "{}" }))!;
+        object File(string n) => new Dictionary<string, object?> { ["username"] = "AlbumPeer",
+            ["filename"] = $@"Music\Album\{n} - Track.flac", ["size"] = 1000L, ["latin1Filename"] = false, ["musicFile"] = true };
+        session.Command("queueAdd", Args(new Dictionary<string, object?> { ["files"] = new List<object?> { File("01"), File("02"), File("03") } }));
+        await first.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var second = Setup("queueStatus")["items"]!.AsArray()[1]!;
+        var receipt = Path.Combine(journal.Root, (string)second["key"]! + ".json");
+        System.IO.File.WriteAllText(receipt, "{ not json");
+        release.SetResult();
+        JsonNode status = Setup("queueStatus");
+        for (var i = 0; i < 100 && (string)status["state"]! == "running"; i++)
+        {
+            await Task.Delay(20);
+            status = Setup("queueStatus");
+        }
+        if ((string)status["state"]! != "paused" || (string?)status["pause"]?["reason"] != "engineError")
+            return $"state {status["state"]} pause {status["pause"]?.ToJsonString()} worker {status["worker"]}";
+        if ((bool?)status["worker"] != false) return "a paused queue still claims a worker";
+        System.IO.File.Delete(receipt);
+        Setup("queueResume");
+        for (var i = 0; i < 100 && (string)Setup("queueStatus")["state"]! != "finished"; i++) await Task.Delay(20);
+        var end = Setup("queueStatus");
+        var states = string.Join(",", end["items"]!.AsArray().Select(r => (string)r!["queueState"]!));
+        await session.Stop();
+        return states == "completed,completed,completed" ? null : $"after Resume: {end["state"]} {states}";
+    }
+    finally { temp.Delete(true); }
+}
 
 static async Task<string?> PauseThenResume(bool releaseBeforeResume)
 {

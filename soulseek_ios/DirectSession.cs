@@ -131,13 +131,14 @@ sealed class DirectSession
                         case "queueResume":
                             return ResumeQueue();
                         case "queueCancel":
-                            lock (gate) CancelQueued(p.GetProperty("key").GetString()!);
+                            lock (gate) CancelQueued(p.GetProperty("key").GetString()!, CancelText(p, "track"));
                             return QueueView();
                         case "queueCancelAll":
                             lock (gate)
                             {
                                 var all = queue ?? throw new InvalidOperationException("Start a session first.");
-                                foreach (var row in QueueKeys()) CancelQueued(row);
+                                var text = CancelText(p, "album");
+                                foreach (var row in QueueKeys()) CancelQueued(row, text);
                             }
                             return QueueView();
                         case "queueClearFinished":
@@ -356,15 +357,20 @@ sealed class DirectSession
         c.ExcludedSearchPhrasesReceived += (_, phrases) => excluded = phrases.Where(p => p.Length > 0).ToArray();
         c.Disconnected += (_, e) =>
         {
-            var message = guard?.LostWhy ?? (e.Exception is KickedFromServerException
+            // Dart decides from the reason whether the account was signed in
+            // elsewhere (stays offline until the user acts) or the route or
+            // server connection went (one Resume album).
+            var kicked = guard?.LostWhy == null && e.Exception is KickedFromServerException;
+            var routeLost = guard?.LostWhy != null;
+            var message = guard?.LostWhy ?? (kicked
                 ? "Another client signed in with this account. Start a session here to reconnect."
                 : "The Soulseek connection ended. Check the iPhone’s connection and start a session again.");
             lock (gate)
             {
-                PauseQueue(guard?.LostWhy != null ? guard.LostCode : AlbumQueue.Reasons.SessionEnded,
-                    message + " Tap Resume album to continue.");
+                PauseQueue(routeLost ? guard!.LostCode : kicked ? AlbumQueue.Reasons.Kicked : AlbumQueue.Reasons.SessionEnded,
+                    message + (kicked ? " Tap Resume album to sign in here again." : " Tap Resume album to continue."));
             }
-            Emit(new JsonObject { ["kind"] = "ended", ["message"] = message });
+            Emit(Ended(routeLost ? "network" : kicked ? "kicked" : "died", message, routeLost ? guard!.LostCode : null));
         };
         using var login = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         login.CancelAfter(TimeSpan.FromSeconds(30));
@@ -404,9 +410,15 @@ sealed class DirectSession
         lock (gate) PauseQueue(code, why + " Tap Resume album once the VPN is back.");
         Emit(new JsonObject { ["kind"] = "event", ["type"] = "route", ["json"] = new JsonObject {
             ["verified"] = false, ["reason"] = code, ["message"] = why }.ToJsonString() });
-        Emit(new JsonObject { ["kind"] = "ended", ["message"] = why });
+        Emit(Ended("network", why, code));
         _ = Stop();
     }
+
+    // Every end carries its reason; a missing reason used to read as a kick.
+    static JsonObject Ended(string reason, string message, string? code = null) => new()
+    {
+        ["kind"] = "ended", ["reason"] = reason, ["message"] = message, ["code"] = code,
+    };
 
     /// <summary>Called by the app's NWPathMonitor on every path change.</summary>
     public void NetworkChanged() => guard?.Poke();
@@ -453,7 +465,7 @@ sealed class DirectSession
 
     void EndBackground(string message = "No download is running in the background.")
     {
-        Emit(new JsonObject { ["kind"] = "ended", ["message"] = message });
+        Emit(Ended("drained", message));
         _ = Stop();
     }
 
@@ -643,7 +655,50 @@ sealed class DirectSession
         view["route"] = guard == null ? null : new JsonObject {
             ["verified"] = guard.LostWhy == null, ["evidence"] = guard.Evidence.Json(), ["lost"] = guard.LostWhy };
         view["sessionPolicy"] = policy;
+        // A running queue must have a live worker: otherwise it is dead, not
+        // waiting, and Resume album restarts it.
+        view["worker"] = runner is { IsCompleted: false };
+        if (activeKey != null)
+            foreach (var row in view["items"]!.AsArray())
+                if ((string?)row!["key"] == activeKey)
+                    row["wait"] = new JsonObject
+                    {
+                        ["phase"] = activePhase, ["since"] = activeSince.ToString("O"),
+                        ["placeInQueue"] = activePlace,
+                    };
         return view;
+    }
+
+    // What the active file is waiting for, and since when.
+    string activePhase = "connecting";
+    DateTimeOffset activeSince;
+    int? activePlace;
+
+    void Phase(string phase)
+    {
+        if (phase == activePhase) return;
+        activePhase = phase;
+        activeSince = DateTimeOffset.UtcNow;
+        if (phase != "queuedRemotely") activePlace = null;
+    }
+
+    /// <summary>Asks the peer for our place in its queue while we wait in it.</summary>
+    async Task WatchPlace(string peer, string name, string key, CancellationToken ct)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(3), ct);
+        while (!ct.IsCancellationRequested)
+        {
+            lock (gate) if (activeKey != key || activePhase != "queuedRemotely") return;
+            try
+            {
+                var place = await client!.GetDownloadPlaceInQueueAsync(peer, name, ct);
+                lock (gate) if (activeKey == key) activePlace = place;
+                EmitQueue();
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception) { }
+            await Task.Delay(TimeSpan.FromSeconds(60), ct);
+        }
     }
 
     long lastQueueEmit;
@@ -672,14 +727,36 @@ sealed class DirectSession
         EmitQueue();
     }
 
-    void CancelQueued(string key)
+    /// <summary>
+    /// Who stopped a track, saved with it, so a cancellation always says
+    /// where it came from: this iPhone's row or album button, another
+    /// source replacing it, or a paired device.
+    /// </summary>
+    static (string Text, string By) CancelText(JsonElement p, string scope)
+    {
+        var by = p.TryGetProperty("by", out var b) && b.ValueKind == JsonValueKind.String ? b.GetString()! : "unknown";
+        var detail = p.TryGetProperty("detail", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+        var text = by switch
+        {
+            "user" when scope == "album" => "You cancelled the rest of the album on this iPhone.",
+            "user" => "You stopped this track on this iPhone.",
+            "replaced" => detail == null ? "Replaced by a copy from another person." : $"Replaced by a copy from {detail}.",
+            "remote" => detail == null ? "Stopped from a paired device." : $"Stopped from {detail}.",
+            _ => "Stopped (the app did not say why).",
+        };
+        return (text, by);
+    }
+
+    void CancelQueued(string key, (string Text, string By) why)
     {
         var q = queue ?? throw new InvalidOperationException("Start a session first.");
         var item = q.Find(key);
         if (item == null || AlbumQueue.States.Terminal((string)item["state"]!)) return;
         var entry = q.EntryOf(item);
+        item["cancelledBy"] = why.By;
+        item["cancelledAt"] = DateTimeOffset.UtcNow.ToString("O");
         // Intent first, so a crash cannot resurrect a cancellation.
-        q.Set(item, AlbumQueue.States.Cancelled, "You cancelled this track.");
+        q.Set(item, AlbumQueue.States.Cancelled, why.Text);
         if (key == activeKey && activeJob != 0) Cancel(activeJob);
         else entry.Discard();
         if (!q.HasUnfinished && q.State == "running") q.Finish();
@@ -809,6 +886,8 @@ sealed class DirectSession
                     activeProgress = progress;
                     downloads[id] = entry;
                     item.Remove("transfer");
+                    activePhase = "";
+                    Phase("connecting");
                     q.Set(item, AlbumQueue.States.Active);
                 }
                 EmitQueue();
@@ -834,6 +913,11 @@ sealed class DirectSession
                                         {
                                             if (message != null) live["message"] = message; else live.Remove("message");
                                             live["transfer"] = state;
+                                            var was = activePhase;
+                                            Phase(state);
+                                            if (state == "queuedRemotely" && was != state)
+                                                WatchPlace((string)file["username"]!, (string)file["filename"]!, key, ct)
+                                                    .ContinueWith(t => t.Exception, TaskScheduler.Default);
                                         }
                                     EmitQueue(progress: state == "transferring");
                                 }, ct));
@@ -893,6 +977,15 @@ sealed class DirectSession
                 EmitQueue();
                 lock (gate) if (epoch != runEpoch) return;
             }
+        }
+        catch (Exception e) when (!lifetimeToken.IsCancellationRequested)
+        {
+            // Never leave a queue "running" without a worker: that is a dead
+            // queue which only looks like waiting. Save why and offer Resume.
+            lock (gate)
+                if (epoch == runEpoch)
+                    PauseQueue(AlbumQueue.Reasons.EngineError,
+                        $"Mai-An could not continue the album ({e.GetBaseException().Message}). Progress is saved. Tap Resume album.");
         }
         finally
         {

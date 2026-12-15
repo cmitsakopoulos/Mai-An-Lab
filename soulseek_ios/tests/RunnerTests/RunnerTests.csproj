@@ -8,12 +8,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <EngineQueue Condition="'$(EngineQueue)' == ''">../../AlbumQueue.cs</EngineQueue>
     <EngineSession Condition="'$(EngineSession)' == ''">../../DirectSession.cs</EngineSession>
     <DefineConstants>$(DefineConstants);DIRECT_SIMULATOR</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../protocol/MaianProtocol.csproj" />
-    <Compile Include="$(EngineSession);../../DirectCommunity.cs;../../DownloadJournal.cs;../../AlbumQueue.cs;../../RouteGuard.cs;../../Exports.cs" />
+    <Compile Include="$(EngineSession);../../DirectCommunity.cs;../../DownloadJournal.cs;$(EngineQueue);../../RouteGuard.cs;../../Exports.cs" />
     <Compile Include="../../../soulseek_engine/src/Core/Json.cs;../../../soulseek_engine/src/Core/ShareIndex.cs;../../../soulseek_engine/src/Core/SafePath.cs;../../../soulseek_engine/src/Core/Calls.cs;../../../soulseek_engine/src/Core/Chat.cs;../../../soulseek_engine/src/Core/SessionChat.cs" />
   </ItemGroup>
 </Project>

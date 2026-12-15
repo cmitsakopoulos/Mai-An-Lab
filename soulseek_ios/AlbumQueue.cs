@@ -44,7 +44,8 @@ sealed class AlbumQueue
     {
         public const string User = "user", LeftApp = "leftApp", ExecutionEnded = "executionEnded",
             Relaunch = "relaunch", Connection = "connection", VpnLost = "vpnLost", VpnChanged = "vpnChanged",
-            VpnUnverified = "vpnUnverified", SessionEnded = "sessionEnded";
+            VpnUnverified = "vpnUnverified", SessionEnded = "sessionEnded", Kicked = "kicked",
+            EngineError = "engineError";
     }
 
     readonly DownloadJournal journal;
