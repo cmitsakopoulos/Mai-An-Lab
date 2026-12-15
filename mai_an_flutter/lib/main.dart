@@ -152,7 +152,13 @@ void Function(String text, {IconData? icon, Color? color}) _snackAs(
 
 Future<void> main() => startApp();
 
-Future<void> startApp({({String host, int port})? simulatorFixture}) async {
+Future<void> startApp({
+  ({String host, int port})? simulatorFixture,
+
+  /// Simulator only: a loopback resolver for the fixture server's name, so
+  /// the Direct engine runs its verified-route guard against the fixture.
+  ({String name, int port})? simulatorFixtureDns,
+}) async {
   WidgetsFlutterBinding.ensureInitialized();
   soulseekLog = (message) => debugPrint(message);
   SoulseekLegal.register();
@@ -389,6 +395,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
                 : IPhoneDirectWire.simulatorFixture(
                     music: () async => iphoneMusic!,
                     fixture: simulatorFixture,
+                    fixtureDns: simulatorFixtureDns,
                   ),
           )
         : null,
