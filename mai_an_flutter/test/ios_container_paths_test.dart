@@ -6,6 +6,8 @@ import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/player/queue_entry.dart';
 import 'package:mai_an_lab/player/queue_store.dart';
 import 'package:mai_an_lab/scan/library_scanner.dart';
+import 'package:mai_an_lab/sync/metadata_rpc.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   late Directory trial;
@@ -31,6 +33,23 @@ void main() {
         writable: true,
         iosDocuments: legacy ? null : '$root/Documents',
       );
+
+  Future<void> editGenre(LibraryRepository repo, String path) async {
+    final meta = RemoteMetadataService(repository: () => repo);
+    final read = await meta.trackTags({
+      'paths': [path],
+    });
+    final edited = await meta.applyTrackEdits({
+      'baseRev': read['rev'],
+      'edits': [
+        {
+          'path': path,
+          'set': {'genre': 'Field Recording'},
+        },
+      ],
+    });
+    expect(edited['applied'], [path]);
+  }
 
   test(
     'opening a build 27 library repairs identity, cache and resume once',
@@ -116,6 +135,117 @@ void main() {
       }
     },
   );
+
+  // Indexed on the phone, then edited from the Mac (`meta.apply`): the phone
+  // rewrites the tags, which changes the file's size and time. Build 32 then
+  // opened the library in its new container, moved nothing, and recorded
+  // that container as checked; [again]: the next update moved it once more.
+  Future<void> retaggedThenUpdated({required bool again}) async {
+    final before = '$old$relative';
+    final initial = await open(old, legacy: true);
+    await LibraryScanner(targetFolder: '$old/Documents', repo: initial).run();
+    final track = (await initial.allTracks()).single;
+    await editGenre(initial, before);
+    final bytes = File(before).readAsBytesSync();
+    await initial.recordListens([
+      (path: before, listenedS: 30, durationS: 45, endedAt: 123, source: 'you'),
+    ]);
+    final history = await initial.debugSelect('SELECT * FROM plays');
+    expect(history, hasLength(1));
+    final identity = await initial.debugSelect('SELECT id,uid FROM songs');
+    await QueueStore(old).saveQueueState(
+      queue: [
+        QueueEntry({'path': before}),
+      ],
+      index: 0,
+      position: 12,
+      duration: 30,
+    );
+    await initial.close();
+
+    Directory(old).renameSync(current);
+    final stuck = sqlite3.open('$current/library.db');
+    stuck.execute(
+      'INSERT OR REPLACE INTO catalogue_meta(key,value) VALUES(?,?)',
+      ['ios_documents_path', '$current/Documents'],
+    );
+    stuck.close();
+    var root = current;
+    if (again) {
+      root =
+          '${trial.path}/Containers/Data/Application/'
+          'ACA10000-A000-4000-9000-000000000004';
+      Directory(current).renameSync(root);
+    }
+
+    final after = '$root$relative';
+    for (var launch = 0; launch < 2; launch++) {
+      final repo = await open(root);
+      final moved = (await repo.allTracks()).single;
+      expect(moved.path, after);
+      expect(moved.id, track.id);
+      expect(await repo.debugSelect('SELECT id,uid FROM songs'), identity);
+      expect(await repo.debugSelect('SELECT * FROM plays'), history);
+      expect(File(after).readAsBytesSync(), bytes);
+      await repo.close();
+    }
+    final (queue, _) = (await QueueStore(root).loadResume())!;
+    expect(queue.queue.single.path, after);
+  }
+
+  test(
+    'files the app re-tagged move with the sandbox, after an update that '
+    'recorded its container without moving them',
+    () => retaggedThenUpdated(again: false),
+  );
+
+  test(
+    'files the app re-tagged move with the sandbox, after that update and '
+    'one more move',
+    () => retaggedThenUpdated(again: true),
+  );
+
+  test('a later replacement at a re-tagged path is left alone', () async {
+    final before = '$old$relative';
+    final initial = await open(old);
+    await LibraryScanner(targetFolder: '$old/Documents', repo: initial).run();
+    await editGenre(initial, before);
+    await initial.close();
+    Directory(old).renameSync(current);
+    // Same title, artist and duration, but a different, unedited copy.
+    final replacement = File(
+      '../mai_an_core/test/fixtures/tagged.flac',
+    ).copySync('$current$relative');
+    replacement.setLastModifiedSync(DateTime.utc(2020));
+    final reopened = await open(current);
+    expect((await reopened.allTracks()).single.path, before);
+    await reopened.close();
+  });
+
+  test('a second open leaves another app’s Documents alone', () async {
+    final otherRoot = Directory(
+      '${Directory(old).parent.path}/ACA10000-A000-4000-9000-000000000003',
+    );
+    final provider = Directory('${otherRoot.path}/Documents/Music')
+      ..createSync(recursive: true);
+    final external = File('$old$relative').copySync('${provider.path}/two.flac')
+      ..setLastModifiedSync(DateTime.utc(2020));
+    final initial = await open(old);
+    await LibraryScanner(targetFolder: trial.path, repo: initial).run();
+    await initial.close();
+    Directory(old).renameSync(current);
+    final copy = external.copySync('$current/Documents/Music/two.flac');
+    copy.setLastModifiedSync(external.lastModifiedSync());
+    otherRoot.renameSync('${trial.path}/detached-provider');
+    for (var launch = 0; launch < 2; launch++) {
+      final repo = await open(current);
+      expect(
+        (await repo.allTracks()).map((t) => t.path),
+        unorderedEquals(['$current$relative', external.path]),
+      );
+      await repo.close();
+    }
+  });
 
   test(
     'a moved sandbox never adopts a foreign bookmark, changed file or symlink',

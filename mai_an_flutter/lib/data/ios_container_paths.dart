@@ -13,6 +13,7 @@ import '../player/queue_store.dart' show QueueStore;
 /// Run on the database worker, before the library and player restore.
 void relocateIosDocuments(Database db, String data, String docs, int location) {
   const key = 'ios_documents_path';
+  const pendingKey = 'ios_documents_pending_containers';
   String normalized(String p) =>
       p.startsWith('/private/var/') ? p.substring(8) : p;
   final documents = normalized(docs);
@@ -20,17 +21,23 @@ void relocateIosDocuments(Database db, String data, String docs, int location) {
   final shape = RegExp('^(.*/Containers/Data/Application)/($uuid)/Documents\$');
   final here = shape.firstMatch(documents);
   if (here == null) return;
-  final marker = db.select('SELECT value FROM catalogue_meta WHERE key=?', [
-    key,
-  ]);
-  final prior = marker.firstOrNull?['value'] as String?;
-  if (prior == documents) return;
+  final markers = {
+    for (final r in db.select(
+      'SELECT key,value FROM catalogue_meta WHERE key IN (?,?)',
+      [key, pendingKey],
+    ))
+      r['key']: r['value'] as String,
+  };
+  final prior = markers[key];
+  final pendingIds = markers[pendingKey];
+  if (prior == documents && pendingIds == '') return;
 
   final sibling = RegExp(
-    '^(${RegExp.escape(here[1]!)}/$uuid/Documents)/(.+)\$',
+    '^(${RegExp.escape(here[1]!)}/($uuid)/Documents)/(.+)\$',
   );
   final rows = db.select(
-    "SELECT f.path,f.size,f.mtime,f.duration,s.title,s.artist,s.uid "
+    "SELECT f.path,f.size,f.mtime,f.duration,s.title,s.artist,s.uid,"
+    "f.written_rev "
     "FROM files f JOIN songs s ON s.id=f.song_id "
     "WHERE f.location_id=? AND f.origin IS NOT 'mirror'",
     [location],
@@ -43,33 +50,66 @@ void relocateIosDocuments(Database db, String data, String docs, int location) {
   }
   // Build 27 indexed ordinary files only within its own Documents. If an
   // imported catalogue has several possible owners, don't guess among them.
-  final source = prior ?? (sources.length == 1 ? sources.single : null);
+  // Build 32 recorded its current container even when it moved nothing.
+  final inferred =
+      pendingIds == null && !sources.contains(prior) && sources.length == 1
+      ? sources.single
+      : null;
+  final owners = {
+    ?prior,
+    ?inferred,
+    for (final id in (pendingIds ?? '').split(','))
+      if (id.isNotEmpty) '${here[1]}/$id/Documents',
+  };
   final moved = <String, String>{};
   final destinations = <String>{};
   final ambiguous = <String>{};
-  if (source != null &&
-      sources.contains(source) &&
-      !Directory(source).existsSync()) {
-    final diskRoot = Directory(docs).resolveSymbolicLinksSync();
-    for (final r in rows) {
-      final old = r['path'] as String;
-      final match = sibling.firstMatch(normalized(old));
-      if (match == null || match[1] != source) continue;
-      final relative = match[2]!;
-      if (relative.split('/').any((p) => p.isEmpty || p == '.' || p == '..')) {
-        continue;
-      }
-      final dest = '$docs/$relative';
-      final file = File(dest);
-      if (paths.contains(normalized(dest)) ||
-          !_sameFile(file, '$diskRoot/$relative', r)) {
-        continue;
-      }
-      if (!destinations.add(dest)) ambiguous.add(dest);
-      moved[old] = dest;
+  final eligible = <String, String>{};
+  final candidates = sources.intersection(owners);
+  final vanished = candidates.where((p) => !Directory(p).existsSync()).toSet();
+  late final diskRoot = Directory(docs).resolveSymbolicLinksSync();
+  for (final r in rows) {
+    final old = r['path'] as String;
+    final match = sibling.firstMatch(normalized(old));
+    if (match == null || !candidates.contains(match[1])) continue;
+    // A build-32 marker that has lost its source only justifies recovering
+    // files affected by the known tag-write failure.
+    if (match[1] == inferred && prior != null && r['written_rev'] as int <= 1) {
+      continue;
     }
+    final relative = match[3]!;
+    if (relative.split('/').any((p) => p.isEmpty || p == '.' || p == '..')) {
+      continue;
+    }
+    // A previous app container can still exist while iOS finishes an update.
+    // Remember it for retry, but never claim an inferred root that still exists.
+    if (!vanished.contains(match[1]) && match[1] == inferred) continue;
+    eligible[old] = match[2]!;
+    if (!vanished.contains(match[1])) continue;
+    final dest = '$docs/$relative';
+    if (paths.contains(normalized(dest)) ||
+        !_sameFile(File(dest), '$diskRoot/$relative', r)) {
+      continue;
+    }
+    if (!destinations.add(dest)) ambiguous.add(dest);
+    moved[old] = dest;
   }
   moved.removeWhere((_, dest) => ambiguous.contains(dest));
+  if (inferred != null &&
+      prior != null &&
+      eligible.isNotEmpty &&
+      moved.isEmpty) {
+    // Nothing corroborated this legacy owner. Leave its marker for a retry.
+    return;
+  }
+  // Keep the exact owners of unfinished paths across subsequent launches
+  // and updates. Never infer a different owner just because it is left alone.
+  final pending = {
+    for (final e in eligible.entries)
+      if (!moved.containsKey(e.key)) e.value,
+  }.toList()..sort();
+  final nextPending = pending.join(',');
+  if (moved.isEmpty && prior == documents && pendingIds == nextPending) return;
   // Queue files go first. A process killed before the DB commit can repeat
   // their exact substitutions on the next open. Preserve resume precedence.
   if (moved.isNotEmpty) _relocateQueue(QueueStore(data), moved);
@@ -82,10 +122,10 @@ void relocateIosDocuments(Database db, String data, String docs, int location) {
         e.key,
       ]);
     }
-    db.execute('INSERT OR REPLACE INTO catalogue_meta(key,value) VALUES(?,?)', [
-      key,
-      documents,
-    ]);
+    db.execute(
+      'INSERT OR REPLACE INTO catalogue_meta(key,value) VALUES(?,?),(?,?)',
+      [key, documents, pendingKey, nextPending],
+    );
     db.execute('COMMIT');
   } catch (_) {
     db.execute('ROLLBACK');
@@ -96,9 +136,15 @@ void relocateIosDocuments(Database db, String data, String docs, int location) {
 bool _sameFile(File file, String canonicalPath, Row row) {
   try {
     final stat = file.statSync();
+    // meta.apply records lastModifiedSync() and leaves the pre-edit size.
+    // On Darwin, stat().modified can have more precision than that value.
+    final edited =
+        row['written_rev'] as int > 1 &&
+        file.lastModifiedSync().millisecondsSinceEpoch / 1000 == row['mtime'];
     if (stat.type != FileSystemEntityType.file ||
-        stat.size != row['size'] ||
-        stat.modified.microsecondsSinceEpoch / 1e6 != row['mtime'] ||
+        (!edited &&
+            (stat.size != row['size'] ||
+                stat.modified.microsecondsSinceEpoch / 1e6 != row['mtime'])) ||
         file.resolveSymbolicLinksSync() != canonicalPath) {
       return false;
     }
