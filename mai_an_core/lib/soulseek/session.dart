@@ -117,6 +117,31 @@ enum DirectQueuePause {
   vpnChanged,
   vpnUnverified,
   sessionEnded,
+
+  /// The account signed in elsewhere: stays offline until the user acts.
+  kicked,
+
+  /// The engine's worker hit an unexpected error; progress is saved.
+  engineError,
+}
+
+/// What the album's active file is waiting for (iPhone engine snapshot).
+class DirectQueueWait {
+  const DirectQueueWait({required this.phase, this.since, this.placeInQueue});
+
+  /// connecting, requested, queuedRemotely or transferring.
+  final String phase;
+  final DateTime? since;
+  final int? placeInQueue;
+
+  static DirectQueueWait? fromJson(Object? json) {
+    if (json is! Map || json['phase'] is! String) return null;
+    return DirectQueueWait(
+      phase: json['phase'] as String,
+      since: DateTime.tryParse('${json['since']}')?.toLocal(),
+      placeInQueue: (json['placeInQueue'] as num?)?.toInt(),
+    );
+  }
 }
 
 /// The engine's proof that every socket and DNS query is bound to one
@@ -175,6 +200,9 @@ class DirectAlbumQueue {
     this.route,
     this.routeVerified = false,
     this.routeLost,
+    this.worker,
+    this.wait,
+    this.otherFiles = const {},
   });
 
   /// running, paused, finished or none.
@@ -189,12 +217,34 @@ class DirectAlbumQueue {
   final bool routeVerified;
   final String? routeLost;
 
+  /// Whether the engine has a live worker for this queue (null: an engine
+  /// that does not say). Running without a worker is a dead queue.
+  final bool? worker;
+
+  /// What the active file waits for, when the engine says.
+  final DirectQueueWait? wait;
+
+  /// Ids of confirmed files that are not audio (a cover image, a booklet).
+  final Set<String> otherFiles;
+
   bool get running => state == 'running';
   bool get paused => state == 'paused';
 
-  /// Tracks Resume album would still request.
+  /// Running, but nothing in the engine is working on it: not a wait.
+  bool get stalled => running && worker == false;
+
+  /// Files Resume album would still request.
   int get remaining => items
       .where((t) => t.queueState == 'pending' || t.queueState == 'active')
+      .length;
+
+  /// Of [remaining], how many are audio tracks (the rest are covers etc.).
+  int get remainingTracks => items
+      .where(
+        (t) =>
+            (t.queueState == 'pending' || t.queueState == 'active') &&
+            !otherFiles.contains(t.id),
+      )
       .length;
   SoulseekTransfer? get active =>
       items.where((t) => t.queueState == 'active').firstOrNull;
@@ -1269,6 +1319,10 @@ class SoulseekSession extends Notifier {
   String _offlineText(OfflineReason reason, int paused, [String? detail]) {
     final lead = switch (reason) {
       OfflineReason.user => 'You went offline.',
+      OfflineReason.vpnLost
+          when _iphoneMode == IPhoneSoulseekMode.direct &&
+              (detail?.trim().isNotEmpty ?? false) =>
+        detail!.trim(),
       OfflineReason.vpnLost =>
         'Your VPN dropped, so Mai-An disconnected straight away.',
       OfflineReason.vpnChanged =>
@@ -1348,6 +1402,9 @@ class SoulseekSession extends Notifier {
     }
     unawaited(
       goOffline(switch (end.reason) {
+        // The iPhone engine's route guard: the verified VPN route went.
+        EngineEndReason.network when _iphoneMode == IPhoneSoulseekMode.direct =>
+          OfflineReason.vpnLost,
         EngineEndReason.network =>
           isIPhone ? OfflineReason.engine : OfflineReason.vpnLost,
         EngineEndReason.drained => OfflineReason.drained,
@@ -1660,7 +1717,9 @@ class SoulseekSession extends Notifier {
       );
       if (!queued) return null;
       transfer.triedPeers = {...transfer.triedPeers, next.username};
-      if (!transfer.state.isFinished) cancel(transfer);
+      if (!transfer.state.isFinished) {
+        cancel(transfer, by: 'replaced', detail: next.username);
+      }
       return next.username;
     } finally {
       _retryingAlternatives.remove(transfer);
@@ -1751,7 +1810,7 @@ class SoulseekSession extends Notifier {
   Future<void> cancelDirectQueue() async {
     final engine = _engine;
     if (_iphoneMode != IPhoneSoulseekMode.direct || engine == null) return;
-    _applyQueue(await engine.call('queueCancelAll'));
+    _applyQueue(await engine.call('queueCancelAll', {'by': 'user'}));
   }
 
   /// An explicit check for the settings screen. While a session is open it
@@ -1817,6 +1876,22 @@ class SoulseekSession extends Notifier {
     notifyListeners();
   }
 
+  /// What the album's active file is waiting for, in one line.
+  String? _waitText(String user, Object? transfer, DirectQueueWait? wait) {
+    final since = wait?.since;
+    final at = since == null
+        ? ''
+        : ' since ${since.hour.toString().padLeft(2, '0')}:'
+              '${since.minute.toString().padLeft(2, '0')}';
+    return switch (transfer) {
+      'queuedRemotely' =>
+        "In $user's queue${wait?.placeInQueue == null ? '' : ', position ${wait!.placeInQueue}'}$at. "
+            'The rest of the album waits for this file.',
+      'transferring' => null,
+      _ => 'Asking $user for this file$at…',
+    };
+  }
+
   void _applyQueue(Map<String, Object?> json, {bool offline = false}) {
     final rows = json['items'];
     if (json['state'] == 'none' || rows is! List) {
@@ -1825,7 +1900,22 @@ class SoulseekSession extends Notifier {
       return;
     }
     final running = json['state'] == 'running' && !offline;
+    final worker = json['worker'] is bool ? json['worker'] as bool : null;
+    final stalled = running && worker == false;
     final items = <SoulseekTransfer>[];
+    final otherFiles = <String>{};
+    DirectQueueWait? wait;
+    // The active file's title, for the rows that wait behind it.
+    String? activeTitle;
+    for (final row in rows.whereType<Map<String, Object?>>()) {
+      if (row['queueState'] == 'active' && row['filename'] is String) {
+        // The file as the peer names it, without extension: titles alone
+        // repeat across an album, track numbers do not.
+        final name = (row['filename'] as String).split(RegExp(r'[\\\\/]')).last;
+        final dot = name.lastIndexOf('.');
+        activeTitle = dot > 0 ? name.substring(0, dot) : name;
+      }
+    }
     for (final row in rows.whereType<Map<String, Object?>>()) {
       final username = row['username'];
       final filename = row['filename'];
@@ -1866,6 +1956,7 @@ class SoulseekSession extends Notifier {
       }
       final queueState = row['queueState'] as String?;
       final message = (row['queueMessage'] ?? row['failure']) as String?;
+      if (row['music'] == false) otherFiles.add(id);
       t
         ..queueKey = row['key'] as String?
         ..queueState = queueState
@@ -1891,18 +1982,24 @@ class SoulseekSession extends Notifier {
           t
             ..state = TransferState.cancelled
             ..message = message ?? 'Cancelled';
-        case 'active' when running:
+        case 'active' when running && !stalled:
+          final rowWait = DirectQueueWait.fromJson(row['wait']);
+          wait = rowWait;
           t
             ..state = switch (row['transfer']) {
               'transferring' => TransferState.transferring,
               'queuedRemotely' => TransferState.queuedRemotely,
               _ => TransferState.requested,
             }
-            ..message = message;
-        case _ when running:
+            ..queuePosition = rowWait?.placeInQueue
+            ..message =
+                message ?? _waitText(username, row['transfer'], rowWait);
+        case _ when running && !stalled:
           t
             ..state = TransferState.requested
-            ..message = 'Waiting in the album queue';
+            ..message = activeTitle == null
+                ? 'Waiting in the album queue'
+                : 'Waiting for “$activeTitle” first (one file at a time)';
         case _:
           t
             ..state = TransferState.paused
@@ -1911,26 +2008,31 @@ class SoulseekSession extends Notifier {
       items.add(t);
     }
     final route = json['route'];
+    final pauseJson = json['pause'] is Map<String, Object?>
+        ? json['pause'] as Map<String, Object?>
+        : null;
     _directQueue = DirectAlbumQueue(
-      state: offline && json['state'] == 'running'
+      // Running without a worker is a dead queue, not a wait: show it as
+      // paused so Resume album restarts it.
+      state: (offline && json['state'] == 'running') || stalled
           ? 'paused'
           : json['state'] as String,
+      worker: worker,
+      wait: wait,
+      otherFiles: otherFiles,
       items: items,
       policy: DirectLeavePolicy.values
           .where((p) => p.name == json['policy'])
           .firstOrNull,
-      pause: DirectQueuePause.values
-          .where(
-            (p) =>
-                p.name ==
-                (json['pause'] is Map<String, Object?>
-                    ? (json['pause'] as Map<String, Object?>)['reason']
-                    : null),
-          )
-          .firstOrNull,
-      message: json['pause'] is Map
-          ? (json['pause'] as Map)['message'] as String?
-          : null,
+      pause: stalled
+          ? DirectQueuePause.engineError
+          : DirectQueuePause.values
+                .where((p) => p.name == pauseJson?['reason'])
+                .firstOrNull,
+      message: stalled
+          ? 'The album stopped moving: nothing on this iPhone is working on '
+                'it. Progress is saved. Tap Resume album.'
+          : pauseJson?['message'] as String?,
       bytesDone: (json['bytesDone'] as num?)?.toInt() ?? 0,
       bytesTotal: (json['bytesTotal'] as num?)?.toInt() ?? 0,
       route: route is Map
@@ -1997,7 +2099,11 @@ class SoulseekSession extends Notifier {
     }
   }
 
-  void cancel(SoulseekTransfer t) {
+  /// Stops one download. [by] says who asked, and is saved with an album
+  /// track so its row says so: `user` (this phone's Stop), `replaced`
+  /// (another source took over; [detail] is that peer) or `remote` (a
+  /// paired device; [detail] is its name).
+  void cancel(SoulseekTransfer t, {String by = 'user', String? detail}) {
     if (!identical(_transfers[t.id], t)) return;
     if (t.queueKey case final key?
         when _iphoneMode == IPhoneSoulseekMode.direct) {
@@ -2008,12 +2114,13 @@ class SoulseekSession extends Notifier {
         return;
       }
       unawaited(
-        engine.call('queueCancel', {'key': key}).then(_applyQueue).catchError((
-          Object error,
-        ) {
-          _note = 'Could not cancel this track: $error';
-          notifyListeners();
-        }),
+        engine
+            .call('queueCancel', {'key': key, 'by': by, 'detail': ?detail})
+            .then(_applyQueue)
+            .catchError((Object error) {
+              _note = 'Could not cancel this track: $error';
+              notifyListeners();
+            }),
       );
       return;
     }
@@ -2326,6 +2433,22 @@ class SoulseekSession extends Notifier {
     notifyListeners();
   }
 
+  /// One file at a time: say which one, and what it waits for.
+  String _albumLine(DirectAlbumQueue q) {
+    final left = q.remaining;
+    final active = q.active;
+    final what = switch (active?.state) {
+      TransferState.transferring => 'downloading',
+      TransferState.queuedRemotely =>
+        "in ${active!.username}'s queue"
+            "${active.queuePosition == null ? '' : ' (position ${active.queuePosition})'}",
+      TransferState.requested => 'asking ${active!.username}',
+      _ => 'starting',
+    };
+    return '$left file${left == 1 ? '' : 's'} left · 1 $what, '
+        '${left - 1} waiting for it';
+  }
+
   String get statusLine {
     final parts = <String>[];
     if (activeCount > 0) parts.add('$activeCount downloading');
@@ -2338,6 +2461,10 @@ class SoulseekSession extends Notifier {
       SoulseekPhase.offline => 'Offline',
       SoulseekPhase.connecting =>
         isIPhone ? 'Connecting…' : 'Connecting through VPN…',
+      SoulseekPhase.online
+          when _iphoneMode == IPhoneSoulseekMode.direct &&
+              _directQueue?.running == true =>
+        'Online on this iPhone · ${_albumLine(_directQueue!)}',
       SoulseekPhase.online when isIPhone =>
         _iphoneMode == IPhoneSoulseekMode.direct
             ? 'Online on this iPhone$counts'

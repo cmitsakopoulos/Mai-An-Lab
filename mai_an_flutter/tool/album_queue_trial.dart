@@ -18,6 +18,11 @@ import 'package:path_provider/path_provider.dart';
 
 const user = String.fromEnvironment('ALBUM_USER');
 const policyName = String.fromEnvironment('ALBUM_POLICY');
+const query = String.fromEnvironment(
+  'ALBUM_QUERY',
+  defaultValue: 'interop album',
+);
+const fixturePort = int.fromEnvironment('FIXTURE_PORT', defaultValue: 38652);
 
 class TrialAccount extends IPhoneSoulseekAccount {
   const TrialAccount() : super(simulatorFixture: true);
@@ -42,8 +47,8 @@ void main() async {
   NativeSoulseekEngine engine() => NativeSoulseekEngine(
     wire: IPhoneDirectWire.simulatorFixture(
       music: () async => music.path,
-      fixture: (host: '127.0.0.1', port: 38652),
-      fixtureDns: (name: 'server.fixture.test', port: 38653),
+      fixture: (host: '127.0.0.1', port: fixturePort),
+      fixtureDns: (name: 'server.fixture.test', port: fixturePort + 1),
     ),
   );
   final session = SoulseekSession(
@@ -51,7 +56,7 @@ void main() async {
       enabled: true,
       username: user,
       password: 'fixture-only',
-      listenPort: 38654,
+      listenPort: fixturePort + 2,
     ),
     initialIPhoneMode: IPhoneSoulseekMode.direct,
     initialDirectLeavePolicy: policy,
@@ -65,6 +70,11 @@ void main() async {
     final q = session.directQueue;
     return {
       'phase': session.phase.name,
+      'status': session.statusLine,
+      'kicked': session.kicked,
+      'tracksLeft': q?.remainingTracks,
+      'filesLeft': q?.remaining,
+      'worker': q?.worker,
       'state': q?.state,
       'pause': q?.pause?.name,
       'message': q?.message,
@@ -133,7 +143,12 @@ void main() async {
   Timer.periodic(const Duration(milliseconds: 200), (_) async {
     if (!mounted || busy || !command.existsSync()) return;
     busy = true;
-    final action = command.readAsStringSync().trim();
+    final line = command.readAsStringSync().trim();
+    // "fresh:<query>" searches another fixture album.
+    final action = line.split(':').first;
+    final search = line.contains(':')
+        ? line.substring(line.indexOf(':') + 1)
+        : query;
     command.deleteSync();
     try {
       switch (action) {
@@ -148,7 +163,7 @@ void main() async {
         case 'fresh':
           await session.goOnline(explicitStart: true);
           final r = await (await session.search(
-            'interop album',
+            search,
           )).firstWhere((r) => r.username == 'AlbumPeer');
           final files = r.files.toList()
             ..sort((a, b) => a.filename.compareTo(b.filename));

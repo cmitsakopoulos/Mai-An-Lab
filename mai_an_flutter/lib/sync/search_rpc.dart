@@ -1521,7 +1521,9 @@ class RemoteSearchService {
         if (match.isEmpty) {
           throw RpcException(RpcException.notFound, 'Unknown transfer "$id"');
         }
-        s.cancel(match.first);
+        // Saved with an album track, so the phone says where the stop came
+        // from instead of "You cancelled this track".
+        s.cancel(match.first, by: 'remote', detail: 'your paired computer');
         return {'ok': true, 'soulseek': soulseekState()};
       case 'clear_finished':
         s.clearFinished();

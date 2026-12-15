@@ -1127,7 +1127,13 @@ class SearchTabController extends ChangeNotifier {
       );
       return;
     }
-    if (!transfer.state.isFinished) soulseek?.cancel(transfer);
+    if (!transfer.state.isFinished) {
+      soulseek?.cancel(
+        transfer,
+        by: 'replaced',
+        detail: '${next['username'] ?? 'another person'}',
+      );
+    }
     _alternatives['${next['id']}'] = candidates;
     unawaited(downloadSoulseek([next], tier: transfer.requestedTier?.tierKey));
   }

@@ -205,6 +205,13 @@ class _ResumeDirectDownloadsState extends State<ResumeDirectDownloads> {
       return const SizedBox.shrink();
     }
     final album = (queue?.items.length ?? count) > 1;
+    // A cover image or booklet is part of the confirmed folder but not a
+    // track: say so instead of counting it as one.
+    final tracks = queue?.remainingTracks ?? count;
+    final others = count - tracks;
+    final what =
+        '$tracks track${tracks == 1 ? '' : 's'}'
+        '${others == 0 ? '' : ', $others other file${others == 1 ? '' : 's'}'}';
     final action = running ? 'Pause' : 'Resume';
     final label = album ? 'album' : 'download';
     final canAct = !_busy && session.phase != SoulseekPhase.connecting;
@@ -226,9 +233,7 @@ class _ResumeDirectDownloadsState extends State<ResumeDirectDownloads> {
             TextButton.icon(
               icon: Icon(running ? Icons.pause : Icons.play_arrow),
               label: Text(
-                !running && album
-                    ? 'Resume album ($count track${count == 1 ? "" : "s"})'
-                    : '$action $label',
+                !running && album ? 'Resume album ($what)' : '$action $label',
               ),
               onPressed: canAct
                   ? () => _perform(
@@ -239,7 +244,7 @@ class _ResumeDirectDownloadsState extends State<ResumeDirectDownloads> {
                   : null,
             ),
             if (running && album)
-              Text('$count left', style: const TextStyle(fontSize: 12)),
+              Text('$what left', style: const TextStyle(fontSize: 12)),
             if (session.connectedRoute != null && album)
               TextButton(
                 onPressed: !canAct
@@ -796,10 +801,13 @@ class SoulseekDownloadRow extends StatelessWidget {
               session.goOnline(resume: true),
             ),
             MessageAction.dismiss => () => session.dismiss(t),
-            MessageAction.trySomeoneElse =>
-              session.trySomeoneElse == null
-                  ? null
-                  : () => session.trySomeoneElse!(t),
+            // A file still waiting behind the album's active one has not
+            // asked anyone yet: there is no one else to try.
+            MessageAction.trySomeoneElse
+                when session.trySomeoneElse == null ||
+                    t.queueState == 'pending' =>
+              null,
+            MessageAction.trySomeoneElse => () => session.trySomeoneElse!(t),
             _ => null,
           };
     return Padding(
