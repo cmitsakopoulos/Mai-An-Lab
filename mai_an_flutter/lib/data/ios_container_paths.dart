@@ -11,12 +11,19 @@ import '../player/queue_store.dart' show QueueStore;
 /// iOS moves the whole data directory during some in-place updates. Build 27
 /// stored absolute Documents paths, while playlists and features use song IDs.
 /// Run on the database worker, before the library and player restore.
-void relocateIosDocuments(Database db, String data, String docs, int location) {
+void relocateIosDocuments(
+  Database db,
+  String data,
+  String docs,
+  int location, {
+  String? library,
+}) {
   const key = 'ios_documents_path';
   const pendingKey = 'ios_documents_pending_containers';
   String normalized(String p) =>
       p.startsWith('/private/var/') ? p.substring(8) : p;
   final documents = normalized(docs);
+  final libraryRoot = library == null ? null : normalized(library);
   const uuid = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}';
   final shape = RegExp('^(.*/Containers/Data/Application)/($uuid)/Documents\$');
   final here = shape.firstMatch(documents);
@@ -30,16 +37,41 @@ void relocateIosDocuments(Database db, String data, String docs, int location) {
   };
   final prior = markers[key];
   final pendingIds = markers[pendingKey];
-  if (prior == documents && pendingIds == '') return;
 
   final sibling = RegExp(
     '^(${RegExp.escape(here[1]!)}/($uuid)/Documents)/(.+)\$',
   );
+  // The missing owner can only be inferred inside the selected app library.
+  // An opaque bookmark or an external provider cannot supply this evidence.
+  final inDocuments =
+      libraryRoot != null &&
+      (libraryRoot == documents || libraryRoot.startsWith('$documents/'));
+  String? oldLibraryOwner(String path) {
+    final match = sibling.firstMatch(normalized(path));
+    if (!inDocuments || match == null || match[1] == documents) return null;
+    final destination = '$documents/${match[3]}';
+    return destination.startsWith('$libraryRoot/') ? match[1] : null;
+  }
+
+  const localFiles = "f.location_id=? AND f.origin IS NOT 'mirror'";
+  if (prior == documents && pendingIds == '') {
+    if (!inDocuments) return;
+    // A stranded catalogue must consist entirely of old paths. On a healthy
+    // cold start it takes only one indexed row to rule this out.
+    final first = db.select(
+      'SELECT path FROM files f WHERE $localFiles LIMIT 1',
+      [location],
+    );
+    if (first.isEmpty ||
+        oldLibraryOwner(first.single['path'] as String) == null) {
+      return;
+    }
+  }
   final rows = db.select(
     "SELECT f.path,f.size,f.mtime,f.duration,s.title,s.artist,s.uid,"
     "f.written_rev "
     "FROM files f JOIN songs s ON s.id=f.song_id "
-    "WHERE f.location_id=? AND f.origin IS NOT 'mirror'",
+    "WHERE $localFiles",
     [location],
   );
   final paths = {for (final r in rows) normalized(r['path'] as String)};
@@ -55,9 +87,25 @@ void relocateIosDocuments(Database db, String data, String docs, int location) {
       pendingIds == null && !sources.contains(prior) && sources.length == 1
       ? sources.single
       : null;
+  // Build 33 could mark migration complete with every file still pointing to
+  // an older container. Only infer that owner if every local row agrees on it
+  // and its exact suffix lies in the currently selected app-owned library.
+  // An external Files scope, mixed roots or a partially matching library
+  // cannot establish this missing link between containers.
+  String? stranded;
+  if (prior != null &&
+      (pendingIds == '' ||
+          (pendingIds == null &&
+              rows.every((r) => r['written_rev'] as int <= 1))) &&
+      sources.length == 1 &&
+      !sources.contains(prior) &&
+      paths.every((p) => oldLibraryOwner(p) == sources.single)) {
+    stranded = sources.single;
+  }
   final owners = {
     ?prior,
     ?inferred,
+    ?stranded,
     for (final id in (pendingIds ?? '').split(','))
       if (id.isNotEmpty) '${here[1]}/$id/Documents',
   };
@@ -74,7 +122,10 @@ void relocateIosDocuments(Database db, String data, String docs, int location) {
     if (match == null || !candidates.contains(match[1])) continue;
     // A build-32 marker that has lost its source only justifies recovering
     // files affected by the known tag-write failure.
-    if (match[1] == inferred && prior != null && r['written_rev'] as int <= 1) {
+    if (match[1] == inferred &&
+        inferred != stranded &&
+        prior != null &&
+        r['written_rev'] as int <= 1) {
       continue;
     }
     final relative = match[3]!;
@@ -95,6 +146,10 @@ void relocateIosDocuments(Database db, String data, String docs, int location) {
     moved[old] = dest;
   }
   moved.removeWhere((_, dest) => ambiguous.contains(dest));
+  // Verify the whole stranded set before writing any reference. Keep the
+  // earlier completion marker untouched if a file is locked or identity is
+  // ambiguous, so that another open can retry.
+  if (stranded != null && moved.length != rows.length) return;
   if (inferred != null &&
       prior != null &&
       eligible.isNotEmpty &&

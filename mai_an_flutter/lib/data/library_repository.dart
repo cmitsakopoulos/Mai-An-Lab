@@ -171,6 +171,7 @@ class LibraryRepository {
     String path, {
     bool writable = false,
     String? iosDocuments,
+    String? iosLibrary,
     @visibleForTesting List<(String, List<Object?>)>? fletSeed,
   }) async {
     final db = await DbWorker.open(
@@ -198,6 +199,7 @@ class LibraryRepository {
                 File(path).parent.path,
                 iosDocuments,
                 phoneLocation(d),
+                library: iosLibrary,
               );
             } on FileSystemException catch (e) {
               // Locked iPhone or unavailable queue file. Leave the old marker

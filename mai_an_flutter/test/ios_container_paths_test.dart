@@ -27,12 +27,16 @@ void main() {
   });
   tearDown(() => trial.deleteSync(recursive: true));
 
-  Future<LibraryRepository> open(String root, {bool legacy = false}) =>
-      LibraryRepository.open(
-        '$root/library.db',
-        writable: true,
-        iosDocuments: legacy ? null : '$root/Documents',
-      );
+  Future<LibraryRepository> open(
+    String root, {
+    bool legacy = false,
+    String? library,
+  }) => LibraryRepository.open(
+    '$root/library.db',
+    writable: true,
+    iosDocuments: legacy ? null : '$root/Documents',
+    iosLibrary: legacy ? null : library ?? '$root/Documents/Music',
+  );
 
   Future<void> editGenre(LibraryRepository repo, String path) async {
     final meta = RemoteMetadataService(repository: () => repo);
@@ -203,6 +207,143 @@ void main() {
     'files the app re-tagged move with the sandbox, after that update and '
     'one more move',
     () => retaggedThenUpdated(again: true),
+  );
+
+  void markBuild33Complete() {
+    final db = sqlite3.open('$current/library.db');
+    db.execute(
+      'INSERT OR REPLACE INTO catalogue_meta(key,value) VALUES(?,?),(?,?)',
+      [
+        'ios_documents_path',
+        '$current/Documents',
+        'ios_documents_pending_containers',
+        '',
+      ],
+    );
+    db.close();
+  }
+
+  // The phone's build 33 already recorded the current Documents and an empty
+  // retry list. All normal, unedited files still named the earlier container.
+  for (final again in [false, true]) {
+    test(
+      'a completed build 33 migration recovers revision 1 (move again: $again)',
+      () async {
+        final initial = await open(old, legacy: true);
+        await LibraryScanner(
+          targetFolder: '$old/Documents',
+          repo: initial,
+        ).run();
+        final before = '$old$relative';
+        final track = (await initial.allTracks()).single;
+        const fields = 'SELECT id,song_id,size,mtime,written_rev FROM files';
+        final fileRow = (await initial.debugSelect(fields)).single;
+        expect(fileRow.last, 1);
+        await initial.recordListens([
+          (
+            path: before,
+            listenedS: 30,
+            durationS: 45,
+            endedAt: 123,
+            source: 'you',
+          ),
+        ]);
+        final plays = await initial.debugSelect('SELECT * FROM plays');
+        await initial.close();
+        final store = QueueStore(old);
+        await store.saveQueueState(
+          queue: [
+            QueueEntry({'path': before}),
+          ],
+          index: 0,
+          position: 5,
+          duration: 45,
+        );
+        File(store.nativeResumePath).writeAsStringSync(
+          jsonEncode({
+            'src': pathToUri(before),
+            'index': 0,
+            'position_ms': 7000,
+          }),
+        );
+        Directory(old).renameSync(current);
+        markBuild33Complete();
+        final root = again
+            ? Directory(current)
+                  .renameSync(
+                    '${Directory(current).parent.path}/ACA10000-A000-4000-9000-000000000004',
+                  )
+                  .path
+            : current;
+        final after = '$root$relative';
+        for (var launch = 0; launch < 2; launch++) {
+          final repo = await open(root);
+          expect((await repo.allTracks()).single.id, track.id);
+          expect((await repo.allTracks()).single.path, after);
+          expect((await repo.debugSelect(fields)).single, fileRow);
+          expect(await repo.debugSelect('SELECT * FROM plays'), plays);
+          await repo.close();
+          final saved = QueueStore(root);
+          expect((await saved.loadResume())!.$1.queue.single.path, after);
+          expect(
+            jsonDecode(File(saved.positionPath).readAsStringSync())['path'],
+            after,
+          );
+          expect(
+            jsonDecode(File(saved.nativeResumePath).readAsStringSync())['src'],
+            pathToUri(after),
+          );
+        }
+      },
+    );
+  }
+
+  test(
+    'a completed marker needs a single verified app library before moving any row',
+    () async {
+      final before = '$old$relative';
+      final second = File(before).copySync('$old/Documents/Music/two.flac');
+      final initial = await open(old, legacy: true);
+      await LibraryScanner(targetFolder: '$old/Documents', repo: initial).run();
+      await initial.close();
+      Directory(old).renameSync(current);
+      markBuild33Complete();
+
+      Future<void> check(List<String> expected, {String? library}) async {
+        final repo = await open(current, library: library);
+        expect(
+          await repo.debugSelect('SELECT path FROM files ORDER BY id'),
+          unorderedEquals(expected.map((p) => [p])),
+        );
+        await repo.close();
+      }
+
+      final original = [before, second.path];
+      // Both files exist under the expected suffix, but the original rows
+      // name different container owners. No substitution is safe.
+      final foreign = second.path.replaceFirst(
+        oldId,
+        'ACA10000-A000-4000-9000-000000000003',
+      );
+      void changeOrigin(String from, String to) {
+        final db = sqlite3.open('$current/library.db');
+        db.execute('UPDATE files SET path=? WHERE path=?', [to, from]);
+        db.close();
+      }
+
+      changeOrigin(second.path, foreign);
+      await check([before, foreign]);
+      changeOrigin(foreign, second.path);
+      await check(original, library: 'ios-files:unavailable');
+      await check(original, library: '${trial.path}/FilesProvider');
+      final after = '$current/Documents/Music/two.flac';
+      final held = File(
+        after,
+      ).renameSync('${trial.path}/temporarily-unavailable.flac');
+      await check(original);
+      held.renameSync(after);
+      await check(['$current$relative', after]);
+    },
   );
 
   test('a later replacement at a re-tagged path is left alone', () async {
