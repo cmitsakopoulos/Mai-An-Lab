@@ -400,7 +400,7 @@ sealed class DirectSession
         if (!socket.Connected) { g.Bind(socket); return; }
         var local = (socket.LocalEndPoint as IPEndPoint)?.Address;
         if (local is { IsIPv4MappedToIPv6: true }) local = local.MapToIPv4();
-        if (g.LostWhy != null || local == null || !local.Equals(g.Evidence.Local))
+        if (g.LostWhy != null || g.Settling || local == null || !local.Equals(g.Evidence.Local))
             throw new SocketException((int)SocketError.NetworkUnreachable);
     }
 

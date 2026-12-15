@@ -301,6 +301,59 @@ void main() {
     expect(await submit('after return'), isTrue);
   });
 
+  test('after a route end the login floor refuses an immediate retry before '
+      'any engine work; the first retry after it connects and searches', () async {
+    final floored = SoulseekSession(
+      platform: FakePlatform(),
+      config: () => const SoulseekConfig(enabled: true, listenPort: 50300),
+      engineFor: (_) => throw StateError('Android engine requested'),
+      initialIPhoneMode: IPhoneSoulseekMode.direct,
+      iphoneAccount: const _Account(),
+      iphoneDirectEngine: () => NativeSoulseekEngine(wire: wire),
+      reconnectFloor: const Duration(milliseconds: 300),
+    )..onSessionEvent = (kind, data) => journal.add((kind, data));
+    addTearDown(floored.dispose);
+    final ctrl = SearchTabController(repository: () => null, soulseek: floored);
+    addTearDown(ctrl.dispose);
+    await ctrl.setSource('soulseek');
+    await floored.goOnline(explicitStart: true, resume: true);
+    await settle();
+    wire.native.add(_routeUnverified);
+    await settle();
+    expect(floored.phase, SoulseekPhase.offline);
+    final binds = wire.calls.where((c) => c == 'soulseekEngineBind').length;
+    await expectLater(
+      floored.goOnline(explicitStart: true, resume: true),
+      throwsA(
+        isA<SoulseekBlockedException>().having(
+          (e) => e.block,
+          'block',
+          SoulseekBlock.cooldown,
+        ),
+      ),
+    );
+    expect(wire.calls.where((c) => c == 'soulseekEngineBind').length, binds,
+        reason: 'the floor is checked before the engine is touched');
+    expect(wire.connects, 1);
+    expect(
+      journal.last,
+      isA<(String, Map<String, Object?>)>()
+          .having((e) => e.$1, 'kind', 'slsk.connect.failed')
+          .having((e) => e.$2['block'], 'block', 'cooldown'),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    await floored.goOnline(explicitStart: true, resume: true);
+    await settle();
+    expect(floored.isConnected, isTrue);
+    expect(wire.connects, 2, reason: 'one login after the floor');
+    final done = ctrl.search('after floor');
+    await settle();
+    wire.answer('after floor.flac');
+    await done;
+    await settle();
+    expect(ctrl.iphoneMatches, isNotEmpty);
+  });
+
   test('journal entries carry no account, peer, query or file', () async {
     await startSession();
     expect(await submit('private words'), isTrue);

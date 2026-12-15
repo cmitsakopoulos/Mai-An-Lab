@@ -90,7 +90,11 @@ sealed record RouteEvidence(string Interface, uint Index, IPAddress Local, IPEnd
 /// <item>Changes: <see cref="Recheck"/> runs before every file, every two
 /// seconds while working and on every system path change. A different
 /// interface, index or address, or a route leaving the tunnel, fires
-/// <c>lost</c> once. Nothing re-binds by itself.</item>
+/// <c>lost</c> once. A result that proves nothing either way (no source
+/// address, a source no interface lists yet, a bound probe failing) is
+/// sampled again a few times, under a second in all, with new sockets
+/// refused meanwhile; it fires only if it persists. Existing sockets are
+/// bound to the tunnel and cannot leave it. Nothing re-binds by itself.</item>
 /// </list>
 /// </summary>
 sealed class RouteGuard : IDisposable
@@ -105,6 +109,11 @@ sealed class RouteGuard : IDisposable
     readonly Action<string, string> lost;
     Timer? timer;
     int fired;
+    int settling;
+
+    /// <summary>Extra samples of an indeterminate result before it counts, and the wait between them.</summary>
+    internal static int SettleSamples = 3;
+    internal static TimeSpan SettleDelay = TimeSpan.FromMilliseconds(250);
 
     RouteGuard(INetView view, IPAddress[] probes, RouteEvidence evidence, Action<string, string> lost)
     {
@@ -118,19 +127,37 @@ sealed class RouteGuard : IDisposable
     public string? LostWhy { get; private set; }
 
     /// <summary>Picks the tunnel from the live route table. Null and a reason when unverified.</summary>
-    public static NetInterface? Tunnel(INetView view, IEnumerable<IPAddress> destinations, out IPAddress? local, out string? why)
+    public static NetInterface? Tunnel(INetView view, IEnumerable<IPAddress> destinations, out IPAddress? local, out string? why) =>
+        Tunnel(view, destinations, out local, out why, out _);
+
+    /// <summary>
+    /// As above; <paramref name="indeterminate"/> is true when the failure
+    /// proves nothing about the tunnel (no source address, a source address
+    /// no interface lists, or the bound probe failing), as during a moment
+    /// when the system or a VPN app reapplies its routes.
+    /// </summary>
+    public static NetInterface? Tunnel(INetView view, IEnumerable<IPAddress> destinations, out IPAddress? local,
+        out string? why, out bool indeterminate)
     {
         local = null;
         why = null;
+        indeterminate = false;
         var all = view.Interfaces();
         NetInterface? chosen = null;
         foreach (var destination in destinations)
         {
             var source = view.Source(destination, 0);
-            var owner = source == null ? null : all.FirstOrDefault(i => i.Owns(source));
-            if (owner == null)
+            if (source == null)
             {
                 why = "This iPhone has no route to the internet right now.";
+                indeterminate = true;
+                return null;
+            }
+            var owner = all.FirstOrDefault(i => i.Owns(source));
+            if (owner == null)
+            {
+                why = "This iPhone’s route uses an address that none of its network interfaces lists.";
+                indeterminate = true;
                 return null;
             }
             if (chosen != null && chosen.Index != owner.Index)
@@ -158,6 +185,7 @@ sealed class RouteGuard : IDisposable
             if (!Equals(view.Source(destination, chosen.Index), local))
             {
                 why = "The VPN tunnel refused a bound connection.";
+                indeterminate = true;
                 return null;
             }
         return chosen;
@@ -208,40 +236,58 @@ sealed class RouteGuard : IDisposable
         return (guard, null);
     }
 
-    /// <summary>Null while the route is still the verified one.</summary>
+    /// <summary>
+    /// Null while the route is still the verified one. An indeterminate
+    /// result is sampled again, each time from a fresh interface snapshot,
+    /// before it ends the session; new sockets are refused meanwhile.
+    /// </summary>
     public string? Recheck()
     {
         if (LostWhy != null) return LostWhy;
-        string? why;
-        var code = AlbumQueue.Reasons.VpnChanged;
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        for (var sample = 1; ; sample++)
+        {
+            var (code, why, indeterminate) = Evaluate();
+            if (why == null)
+            {
+                Volatile.Write(ref settling, 0);
+                return LostWhy;
+            }
+            if (!indeterminate || sample > SettleSamples || LostWhy != null)
+            {
+                if (indeterminate)
+                    why += $" It stayed that way for {sample} checks over {started.ElapsedMilliseconds} ms.";
+                Fire(code, why);
+                return LostWhy ?? why;
+            }
+            Volatile.Write(ref settling, 1);
+            Thread.Sleep(SettleDelay);
+        }
+    }
+
+    (string Code, string? Why, bool Indeterminate) Evaluate()
+    {
         try
         {
             var now = view.Interfaces().FirstOrDefault(i => i.Index == Evidence.Index);
             if (now == null || now.Name != Evidence.Interface || !now.Owns(Evidence.Local))
-            {
-                code = AlbumQueue.Reasons.VpnLost;
-                why = "The VPN dropped, so Mai-An stopped the album at once.";
-            }
-            else
-            {
-                var tunnel = Tunnel(view, probes, out var local, out why);
-                if (tunnel != null && (tunnel.Index != Evidence.Index || !Equals(local, Evidence.Local)))
-                    why = "Your traffic stopped going through the verified VPN, so Mai-An stopped the album.";
-                else if (tunnel == null)
-                {
-                    code = AlbumQueue.Reasons.VpnUnverified;
-                    why = $"The VPN route could not be verified any more. {why}";
-                }
-            }
+                return (AlbumQueue.Reasons.VpnLost, "The VPN dropped, so Mai-An disconnected at once.", false);
+            var tunnel = Tunnel(view, probes, out var local, out var why, out var indeterminate);
+            if (tunnel != null && (tunnel.Index != Evidence.Index || !Equals(local, Evidence.Local)))
+                return (AlbumQueue.Reasons.VpnChanged,
+                    "Your traffic stopped going through the verified VPN, so Mai-An disconnected.", false);
+            if (tunnel == null)
+                return (AlbumQueue.Reasons.VpnUnverified, $"The VPN route could not be verified any more. {why}", indeterminate);
+            return (AlbumQueue.Reasons.VpnChanged, null, false);
         }
         catch (Exception e)
         {
-            code = AlbumQueue.Reasons.VpnUnverified;
-            why = $"The VPN route could not be checked: {e.Message}";
+            return (AlbumQueue.Reasons.VpnUnverified, $"The VPN route could not be checked: {e.Message}", true);
         }
-        if (why != null) Fire(code, why);
-        return why;
     }
+
+    /// <summary>True while an indeterminate result is being sampled again.</summary>
+    public bool Settling => Volatile.Read(ref settling) != 0;
 
     /// <summary>Called by the timer and by the app's NWPathMonitor.</summary>
     public void Poke()
@@ -266,7 +312,7 @@ sealed class RouteGuard : IDisposable
     /// <summary>For Soulseek.NET's configureSocket. Throws so the connection is never attempted unbound.</summary>
     public void Bind(Socket socket)
     {
-        if (LostWhy != null) throw new SocketException((int)SocketError.NetworkUnreachable);
+        if (LostWhy != null || Settling) throw new SocketException((int)SocketError.NetworkUnreachable);
         if (socket.Connected) throw new SocketException((int)SocketError.NetworkUnreachable);
         BindTo(socket, Evidence.Index);
     }
@@ -550,15 +596,44 @@ sealed class FixtureNetView(IPEndPoint dns, string controlRoot) : INetView
     public IReadOnlyList<NetInterface> Interfaces()
     {
         var control = Control;
+        fresh = true;
         return system.Interfaces()
             .Where(i => !(control == "lost" && i.Name == "lo0"))
             .Select(i => i.Name == "lo0" ? i with { Flags = (i.Flags | NetInterface.PointToPoint) & ~NetInterface.Loopback } : i)
             .ToList();
     }
 
+    // "noroute-samples:N" / "unowned-samples:N": the next N route samples
+    // (one per interface snapshot) see no route, or a source address the
+    // interface list doesn't show. Each new control text starts a new count.
+    string seen = "";
+    int remaining;
+    string gapMode = "";
+    bool fresh, gapNow;
+
+    void NextSample(string control)
+    {
+        if (control != seen)
+        {
+            seen = control;
+            var parts = control.Split(':');
+            gapMode = parts.Length == 2 && parts[0].EndsWith("-samples") ? parts[0][..^8] : "";
+            remaining = gapMode.Length > 0 && int.TryParse(parts[1], out var n) ? n : 0;
+        }
+        gapNow = remaining > 0;
+        if (gapNow) remaining--;
+    }
+
     public IPAddress? Source(IPAddress destination, uint index)
     {
         var control = Control;
+        if (fresh)
+        {
+            fresh = false;
+            NextSample(control);
+        }
+        if (gapNow && gapMode == "noroute") return null;
+        if (gapNow && gapMode == "unowned" && index == 0) return IPAddress.Parse("127.0.0.9");
         if (control == "lost" && index != 0) return null;
         if (control == "wifi" && index == 0)
             return system.Interfaces().FirstOrDefault(i => i.Name == "en0")?.Addresses

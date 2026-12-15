@@ -104,6 +104,95 @@ using var dns = new FakeDns();
     Check(guard == null && why!.Contains("split tunnel"), "Server address routed outside the tunnel: refused before login");
 }
 
+// ── Indeterminate samples: re-sampled, traffic closed, then decided ────
+// Build 36 on the handset: online 22:55:18, ended 15.7 s later by one
+// polling sample "no route to the internet" (no source address, or a
+// source no interface listed). These model such gaps with the same policy.
+RouteGuard.SettleDelay = TimeSpan.FromMilliseconds(40);
+async Task<(RouteGuard Guard, List<string> Lost, List<string> Why, FakeView View)> Open()
+{
+    var view = new FakeView([wifi, vpn], _ => vpn);
+    var lost = new List<string>();
+    var whys = new List<string>();
+    var (guard, _) = await RouteGuard.OpenAsync(view, "127.0.0.1", (c, m) => { lost.Add(c); whys.Add(m); },
+        CancellationToken.None);
+    view.Samples = 0;
+    return (guard!, lost, whys, view);
+}
+{
+    // Baseline (build 36 policy, one sample): a two-sample gap ends the session.
+    RouteGuard.SettleSamples = 0;
+    var (guard, lost, whys, view) = await Open();
+    view.NoRoute = 2;
+    guard.Poke();
+    Check(lost.SequenceEqual(["vpnUnverified"]) && whys[0].Contains("no route to the internet"),
+        "Baseline one-sample policy: a two-sample route gap ends a verified session (the false negative)");
+    guard.Dispose();
+    RouteGuard.SettleSamples = 3;
+}
+{
+    var (guard, lost, _, view) = await Open();
+    view.NoRoute = 2;
+    var bindDuring = false;
+    view.OnSource = () =>
+    {
+        if (!guard.Settling || view.SawSettling) return;
+        view.SawSettling = true;
+        bindDuring = Throws<SocketException>(() => guard.Bind(new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)));
+    };
+    Check(guard.Recheck() == null && lost.Count == 0 && view.Samples == 3, $"Two-sample no-route gap that recovers: session kept ({view.Samples} samples)");
+    Check(view.SawSettling && bindDuring, "While re-sampling, new sockets are refused before connect");
+    Check(!guard.Settling, "Settled again once the route is verified");
+    guard.Dispose();
+}
+{
+    var (guard, lost, whys, view) = await Open();
+    view.NoRoute = 1000;
+    var t0 = DateTime.UtcNow;
+    guard.Poke();
+    guard.Poke();
+    Check(lost.SequenceEqual(["vpnUnverified"]) && whys[0].Contains("no route to the internet") &&
+          whys[0].Contains("stayed that way for 4 checks"),
+        $"Persistent no-route: vpnUnverified once, after re-sampling ({whys.FirstOrDefault()})");
+    Check(DateTime.UtcNow - t0 < TimeSpan.FromSeconds(1), "Decided within a second");
+    Check(Throws<SocketException>(() => guard.Bind(new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))),
+        "After a persistent gap every new socket is refused");
+    guard.Dispose();
+}
+{
+    var (guard, lost, whys, view) = await Open();
+    view.Unowned = 2;
+    Check(guard.Recheck() == null && lost.Count == 0, "Source address not yet in the interface list, then listed: session kept");
+    view.Unowned = 1000;
+    guard.Poke();
+    Check(lost.SequenceEqual(["vpnUnverified"]) && whys[0].Contains("none of its network interfaces lists") &&
+          !whys[0].Contains("no route"),
+        $"Persistent unlisted source: its own message, not 'no route' ({whys.FirstOrDefault()})");
+    guard.Dispose();
+}
+{
+    var (guard, lost, _, view) = await Open();
+    view.BoundGap = 2;
+    Check(guard.Recheck() == null && lost.Count == 0, "Bound probe failing for two samples, then answering: session kept");
+    guard.Dispose();
+}
+{
+    // Determinate ends are not delayed by re-sampling.
+    var (guard, lost, whys, view) = await Open();
+    view.Route = _ => wifi;
+    var t0 = DateTime.UtcNow;
+    guard.Poke();
+    Check(lost.SequenceEqual(["vpnUnverified"]) && DateTime.UtcNow - t0 < RouteGuard.SettleDelay && view.Samples == 1,
+        "Route on Wi-Fi with the tunnel still listed: fires on the first sample");
+    guard.Dispose();
+    (guard, lost, whys, view) = await Open();
+    view.List = [wifi];
+    guard.Poke();
+    Check(lost.SequenceEqual(["vpnLost"]) && whys[0].StartsWith("The VPN dropped, so Mai-An disconnected at once."),
+        $"Tunnel removed: vpnLost at once, without album wording ({whys[0]})");
+    guard.Dispose();
+}
+
 // ── Kernel: binding is enforced by XNU, not by Mai-An ──────────────────
 {
     var system = new SystemNetView();
@@ -139,6 +228,24 @@ using var dns = new FakeDns();
         "Bound dual-mode TCP to a public IPv4 address outside the interface: refused immediately by the kernel");
     leaking.Dispose();
     listener.Stop();
+
+    // The polling lookup's lifetime on the real kernel: 2,000 samples (a
+    // session's checks for over an hour), no failure, no descriptor growth.
+    {
+        int Fds() => Directory.GetFiles("/dev/fd").Length;
+        var before = Fds();
+        var nulls = 0;
+        var family = true;
+        for (var i = 0; i < 2000; i++)
+        {
+            var src = system.Source(probes[i % probes.Length], 0);
+            if (src == null) nulls++;
+            else if (src.AddressFamily != AddressFamily.InterNetwork) family = false;
+        }
+        var after = Fds();
+        Check(nulls == 0 && family && after - before <= 2,
+            $"2,000 kernel source lookups: {nulls} without a source, IPv4 only {family}, descriptors {before}->{after}");
+    }
 
     // Read-only look at this Mac's live route (the simulator shares it).
     var tunnel = RouteGuard.Tunnel(system, probes, out var local, out var why);
@@ -223,9 +330,32 @@ sealed class FakeView(IReadOnlyList<NetInterface> list, Func<IPAddress, NetInter
     public Func<IPAddress, NetInterface> Route = route;
     public bool BoundRefused;
     public IPEndPoint Dns = new(IPAddress.Loopback, 53);
-    public IReadOnlyList<NetInterface> Interfaces() => List;
+    /// <summary>The next N route samples (one per Recheck snapshot) see no route, an unlisted source, or a failing bound probe.</summary>
+    public int NoRoute, Unowned, BoundGap;
+    public int Samples;
+    public bool SawSettling;
+    public Action? OnSource;
+    bool fresh, gapThisSample, unownedThisSample, boundGapThisSample;
+    public IReadOnlyList<NetInterface> Interfaces()
+    {
+        fresh = true;
+        return List;
+    }
     public IPAddress? Source(IPAddress d, uint index)
     {
+        OnSource?.Invoke();
+        if (fresh)
+        {
+            // One decision per sample: at its first route lookup.
+            fresh = false;
+            Samples++;
+            gapThisSample = NoRoute-- > 0;
+            unownedThisSample = !gapThisSample && Unowned-- > 0;
+            boundGapThisSample = !gapThisSample && !unownedThisSample && BoundGap-- > 0;
+        }
+        if (gapThisSample) return null;
+        if (unownedThisSample && index == 0) return IPAddress.Parse("10.8.0.99");
+        if (boundGapThisSample && index != 0) return null;
         var via = Route(d);
         if (!List.Contains(via)) return null;
         if (index == 0) return via.Addresses[0];
