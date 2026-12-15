@@ -375,6 +375,7 @@ Future<void> startApp({({String host, int port})? simulatorFixture}) async {
     iphoneAccount: directAvailable
         ? IPhoneSoulseekAccount(simulatorFixture: simulatorFixture != null)
         : null,
+    indexesFile: indexesSoulseekFile,
     openDirectSearch: directAvailable
         ? () => showDirectSoulseekSearch(_navigator.currentState!, settingsDeps)
         : null,

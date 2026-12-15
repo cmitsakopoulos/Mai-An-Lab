@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_lab/soulseek/iphone_direct_wire.dart';
+import 'package:mai_an_lab/soulseek/iphone_file_destination.dart';
 import 'package:mai_an_lab/soulseek/iphone_soulseek_account.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/soulseek/soulseek_native_engine.dart';
@@ -64,6 +65,7 @@ void main() async {
     engineFor: (_) => null,
     reconnectFloor: Duration.zero,
     iphoneAccount: const TrialAccount(),
+    indexesFile: indexesSoulseekFile,
     iphoneDirectEngine: engine,
   );
   Map<String, Object?> queue() {

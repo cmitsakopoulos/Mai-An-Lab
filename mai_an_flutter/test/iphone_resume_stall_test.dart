@@ -8,8 +8,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/soulseek/iphone_file_destination.dart';
 import 'package:mai_an_lab/soulseek/iphone_soulseek_account.dart';
-import 'package:mai_an_lab/soulseek/soulseek_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/soulseek/soulseek_native_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
@@ -44,6 +44,9 @@ class _Wire implements EngineWire {
       case 'soulseekEngineConnect':
         connects++;
         return null;
+      case 'soulseekEngineQueueAdd':
+        setup.add(('queueAdd', a ?? const {}));
+        return jsonEncode(queue);
       case 'soulseekEngineCall':
         final name = a!['method']! as String;
         final args = jsonDecode(a['args'] as String) as Map<String, Object?>;
@@ -146,6 +149,7 @@ void main() {
       engineFor: (_) => throw StateError('Android engine requested'),
       initialIPhoneMode: IPhoneSoulseekMode.direct,
       iphoneAccount: const _Account(),
+      indexesFile: indexesSoulseekFile,
       iphoneDirectEngine: () => NativeSoulseekEngine(wire: wire),
       reconnectFloor: Duration.zero,
     );
@@ -302,4 +306,46 @@ void main() {
       {'key': 'K6', 'by': 'remote', 'detail': 'your paired computer'},
     ]);
   });
+
+  test(
+    'cover image is sent with musicFile=false and legacy music=true rows stay other files',
+    () async {
+      await phone.goOnline(explicitStart: true);
+      await phone.queueDirectSelection([
+        (
+          peer: 'AlbumPeer',
+          file: const SoulseekFile(
+            filename: r'Originals\Studio\Stall album\01 - Étude.flac',
+            size: 8041737,
+          ),
+        ),
+        (
+          peer: 'AlbumPeer',
+          file: const SoulseekFile(
+            filename: r'Originals\Studio\Stall album\cover.jpg',
+            size: 123456,
+          ),
+        ),
+      ]);
+      final add = wire.setup.lastWhere((c) => c.$1 == 'queueAdd').$2;
+      final sent = (add['files']! as List).cast<Map<String, Object?>>();
+      expect(sent[0]['musicFile'], isTrue);
+      expect(sent[1]['musicFile'], isFalse);
+
+      // Build 32 saved queues had music=true on cover.jpg because main.dart
+      // did not wire indexesFile; indexesFile still classifies it as other.
+      final legacy = album(running: false);
+      for (final row in (legacy['items']! as List).cast<Map<String, Object?>>()) {
+        row['music'] = true;
+      }
+      wire.native.add({
+        'kind': 'event',
+        'type': 'queue',
+        'json': jsonEncode(legacy),
+      });
+      await settle();
+      expect(phone.directQueue!.remaining, 10);
+      expect(phone.directQueue!.remainingTracks, 9);
+    },
+  );
 }

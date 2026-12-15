@@ -1956,7 +1956,10 @@ class SoulseekSession extends Notifier {
       }
       final queueState = row['queueState'] as String?;
       final message = (row['queueMessage'] ?? row['failure']) as String?;
-      if (row['music'] == false) otherFiles.add(id);
+      if (row['music'] == false ||
+          (indexesFile != null && !indexesFile!(t.file))) {
+        otherFiles.add(id);
+      }
       t
         ..queueKey = row['key'] as String?
         ..queueState = queueState
