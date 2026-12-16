@@ -291,4 +291,15 @@ void main() {
     expect(uiCss, contains('ng-relay-pulse'));
     expect(uiCss, contains('.net-workspace'));
   });
+
+  test('Quit skips second confirmation, offline phone notice lives in topbar, and Home search bar is large', () {
+    final appJs = uiModules['/js/app.js']!;
+    final homeJs = uiModules['/js/pages/home.js']!;
+    expect(appJs, isNot(contains('Stop Mai An Companion?')));
+    expect(appJs, isNot(contains('confirmPrompt')));
+    expect(appJs, contains("s.last_client + ' not connected'"));
+    expect(homeJs, contains('if (live || s.last_client) { hero.hidden = true;'));
+    expect(uiCss, contains('.home-search-bar .sbox{max-width:none'));
+    expect(uiCss, contains('min-height:54px'));
+  });
 }

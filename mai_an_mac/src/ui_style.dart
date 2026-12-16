@@ -53,7 +53,7 @@ svg{display:block}
 .logo{width:30px;height:30px;border-radius:9px;background:var(--accent);display:grid;place-items:center;flex:none;text-decoration:none;
   box-shadow:0 4px 14px rgba(255,214,10,.22)}
 .top-title{font-size:19px;letter-spacing:-.02em;margin:0;font-weight:700;line-height:1.15;flex:0 1 auto}
-.who{display:inline-flex;gap:8px;align-items:center;min-width:0;max-width:290px;padding:4px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line);cursor:pointer;flex:0 1 auto;color:var(--ink);font:inherit;text-align:left;transition:border-color .15s,background .15s}
+.who{display:inline-flex;gap:8px;align-items:center;min-width:0;max-width:340px;padding:4px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line);cursor:pointer;flex:0 1 auto;color:var(--ink);font:inherit;text-align:left;transition:border-color .15s,background .15s}
 .who:hover,.who[aria-expanded=true]{border-color:var(--line2);background:var(--card2);filter:none}
 .who:active{transform:none}
 .who .t{font-size:12px;font-weight:600;line-height:1.15} .who .s{font-size:10.5px;color:var(--mute);line-height:1.15}
@@ -623,6 +623,12 @@ details.fold[open] .fold-body{animation:fold .22s cubic-bezier(.2,.8,.2,1)}
 .sbox:not([data-src=local]) .sbox-src{color:var(--src);background:color-mix(in srgb,var(--src) 15%,transparent)}
 .sbox>kbd{margin-right:10px}
 .sbox:focus-within>kbd,.sbox:not([data-src=local])>kbd{opacity:0;pointer-events:none}
+.home-search-bar{gap:10px;margin-bottom:18px}
+.home-search-bar .sbox{max-width:none;min-width:300px;flex:1 1 460px;min-height:54px;border-radius:15px;background:var(--card);box-shadow:var(--shadow)}
+.home-search-bar .sbox input[type=search]{font-size:16px;padding:14px 12px 14px 6px}
+.home-search-bar .sbox-src{padding:8px 12px;margin:5px;border-radius:11px;font-size:13.5px}
+.home-search-bar .sbox-src svg{width:18px;height:18px}
+.home-search-bar>button,.home-search-bar>select,.home-search-bar #searchActions>button{min-height:48px;border-radius:12px}
 .slsk-status .dot{width:8px;height:8px}
 .slsk-status .dot.on{background:var(--ok);box-shadow:none;animation:none}
 .slsk-status .dot.warn{background:var(--warn)}

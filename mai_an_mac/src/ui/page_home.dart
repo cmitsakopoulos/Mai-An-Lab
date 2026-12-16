@@ -9,7 +9,7 @@ const uiPageHomeJs = r'''
 import {app} from '/js/state.js';
 import {
   $, post, get, el, icon, agoMs, dur, fill, item, btn, go, badge,
-  qrPair, awayInfo, linked, movingItems, secHead, notify, extCover,
+  qrPair, linked, movingItems, secHead, notify, extCover,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {coverArt, coverUrl, mosaic} from '/js/covers.js';
@@ -54,25 +54,9 @@ export function renderHome(s) {
 
 function pairHero(s) {
   const hero = $('hero'), live = app.live;
-  if (live) { hero.hidden = true; HM.sigs.hero = ''; return; }
-  const why = s.last_client ? awayInfo(s) : null;
-  if (s.last_client) {
-    const w = s.wake || {};
-    if (!changed('hero', 'away|' + s.last_client + '|' + (why ? why.textContent : '') + '|' + !!w.wakeable + !!w.waking)) return;
-    hero.hidden = false;
-    hero.replaceChildren(el('div', {class: 'row', style: 'gap:14px;align-items:center;flex-wrap:wrap'},
-      el('div', {class: 'phone off'}, icon('phone')),
-      el('div', {class: 'grow'},
-        el('h2', {}, w.waking ? 'Waking ' + s.last_client + '…' : s.last_client + ' isn’t connected'),
-        w.waking ? el('div', {class: 'lede'}, 'It was asked to connect. This takes a few seconds; a phone that is off, or offline, can’t answer.')
-          : why || el('div', {class: 'lede'}, w.wakeable
-            ? 'Playing, searching or streaming from here wakes it, or wake it now.'
-            : 'Open Mai An on the phone with Companion Sync on: it finds this computer by itself. Until then, Home shows what this computer last saw.')),
-      el('div', {class: 'btns'},
-        w.wakeable && !w.waking ? btn('Wake it', () => post('/api/phone/wake', {}).catch(e => notify(e.message || 'The phone didn’t answer', {kind: 'problem'})), '', 'phone') : null,
-        btn('Network', () => go('devices'), 'ghost', 'phone'))));
-    return;
-  }
+  // Once a phone has paired, "not connected" status lives in the topbar device
+  // pill (#who), never as a banner under the Home search bar.
+  if (live || s.last_client) { hero.hidden = true; HM.sigs.hero = ''; return; }
   if (!changed('hero', 'pair|' + s.pin + '|' + s.ips.join(','))) return;
   hero.hidden = false;
   hero.replaceChildren(el('div', {class: 'row', style: 'gap:18px;align-items:flex-start;flex-wrap:wrap'},

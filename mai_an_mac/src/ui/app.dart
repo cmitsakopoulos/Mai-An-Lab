@@ -7,7 +7,7 @@ import {
 } from '/js/core.js';
 import {createEventStream, clearConfirmCache} from '/js/rpc.js';
 import {fromPhone} from '/js/macplayer.js';
-import {confirmPrompt, hasOpenOverlay} from '/js/components.js';
+import {hasOpenOverlay} from '/js/components.js';
 import {openOmni, closeOmni, omniOpen, mountOmni} from '/js/omni.js';
 import {renderHome, initHome} from '/js/pages/home.js';
 import {renderDevices, renderReportsSeen, initDevices, updateState, CORE_SVCS} from '/js/pages/devices.js';
@@ -147,12 +147,16 @@ function renderWho(s) {
     wt.replaceChildren(icon(trans.icon));
   }
 
-  const nameText = live ? live.name : peerOnly ? peerOnly.name : 'No phone connected';
+  const wName = s.last_client || 'phone';
+  const nameText = live ? live.name
+    : waking ? 'Waking ' + wName + '…'
+    : peerOnly ? peerOnly.name
+    : (s.last_client ? s.last_client + ' not connected' : 'No phone connected');
   const subText = live
     ? (linked(s) ? 'Live · ' : '') + viaOf(live)
-    : waking ? 'Waking the phone…'
-    : peerOnly ? 'Household · ' + trans.label
-    : (s.away ? s.away.title : s.last_client ? 'Last seen: ' + s.last_client : 'Waiting to pair');
+    : waking ? 'Asking the phone to connect…'
+    : peerOnly ? 'Household · ' + trans.label + (s.last_client ? ' · ' + s.last_client + ' away' : ' · no phone')
+    : (s.away ? s.away.title : s.last_client ? (s.wake && s.wake.wakeable ? 'Click to wake or inspect' : 'Waiting to connect') : 'Waiting to pair');
   setAttr($('whoName'), 'textContent', nameText);
   setAttr($('whoSub'), 'textContent', subText);
 
@@ -216,8 +220,10 @@ function fillWhoPop(pop, s) {
   } else {
     kids.push(el('div', {class: 'who-sec'}, 'Phone'));
     const w = s.wake || {};
-    const sub = s.away ? s.away.title : s.last_client ? 'Last seen ' + (s.clients[0] ? ago(s.clients[0].ago) : s.last_client) : 'Waiting to pair';
-    kids.push(whoPopRow('phone', w.waking ? 'waking' : '', s.last_client || 'No phone connected', sub, null, () => go('devices')));
+    const sub = s.away ? (s.away.title + (s.away.detail ? ' — ' + s.away.detail : ''))
+      : s.last_client ? (w.waking ? 'Asking it to connect…' : 'Open Mai An with Companion Sync on · last seen ' + (s.clients[0] ? ago(s.clients[0].ago) : s.last_client))
+      : 'Waiting to pair';
+    kids.push(whoPopRow('phone', w.waking ? 'waking' : '', s.last_client ? s.last_client + ' not connected' : 'No phone connected', sub, null, () => go('devices')));
     if (w.wakeable && !w.waking) {
       kids.push(whoPopRow('bell', 'wifi', 'Wake ' + (s.last_client || 'phone'), 'Send a wake signal over relay', null,
         () => post('/api/phone/wake', {}).then(r => { if (r._ok) notify('Wake signal sent'); })));
@@ -427,14 +433,6 @@ function focusSearch() {
   }, 0);
 }
 async function quitCompanion() {
-  const ok = await confirmPrompt({
-    title: 'Stop Mai An Companion?',
-    message: 'The phone loses its connection until you open Mai An Companion again.',
-    confirm: 'Quit',
-    cancel: 'Cancel',
-    danger: true,
-  });
-  if (!ok) return;
   await post('/api/quit');
   stopped();
 }
