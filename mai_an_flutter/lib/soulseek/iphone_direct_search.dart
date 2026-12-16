@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../library/library_controller.dart';
 import '../search/search_cards.dart';
+import '../search/search_messages.dart';
+import 'soulseek_engine.dart';
 import 'iphone_soulseek_transfer.dart';
 import 'soulseek_models.dart';
 import 'soulseek_results.dart';
@@ -30,6 +32,7 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
   StreamSubscription<SoulseekResponse>? subscription;
   var results = SoulseekResultSet(includeAllFiles: true);
   String status = '';
+  bool retry = false;
   int generation = 0;
   late final route = widget.session.connectedRoute;
 
@@ -50,12 +53,33 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
         route == widget.session.connectedRoute;
     await subscription?.cancel();
     if (!current()) return;
+    final control = DirectSearchControl();
     setState(() {
-      results = SoulseekResultSet(includeAllFiles: true);
+      results = SoulseekResultSet(includeAllFiles: true, countUsers: true);
+      retry = false;
       status = 'Searching…';
     });
+    void finish([Object? error]) {
+      if (!current()) return;
+      setState(() {
+        final partial =
+            error is SoulseekSearchIncomplete && results.responseCount > 0;
+        retry = error != null || control.truncated || results.fileCount == 0;
+        status = error != null && !partial
+            ? 'Search ended: $error'
+            : soulseekSearchMessage(
+                running: false,
+                people: results.responseCount,
+                files: results.fileCount,
+                incomplete: partial,
+                truncated: control.truncated,
+                locked: control.locked,
+              ).line;
+      });
+    }
+
     try {
-      final stream = await widget.session.search(term);
+      final stream = await widget.session.search(term, control: control);
       if (!current()) {
         await stream.listen(null).cancel();
         return;
@@ -64,18 +88,12 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
         (response) {
           if (current()) setState(() => results.add(response));
         },
-        onError: (Object error) {
-          if (current()) setState(() => status = 'Search ended: $error');
-        },
+        onError: (Object error) => finish(error),
         cancelOnError: true,
-        onDone: () {
-          if (current()) {
-            setState(() => status = '${results.fileCount} files found');
-          }
-        },
+        onDone: finish,
       );
     } catch (error) {
-      if (current()) setState(() => status = 'Search ended: $error');
+      finish(error);
     }
   }
 
@@ -121,9 +139,10 @@ class _DirectSearchState extends State<IPhoneDirectSearch> {
                       TextButton.icon(
                         onPressed: search,
                         icon: const Icon(Icons.search),
-                        label: const Text('Search'),
+                        label: Text(retry ? 'Try again' : 'Search'),
                       ),
-                      if (status.isNotEmpty) Text(status),
+                      if (status.isNotEmpty)
+                        Semantics(liveRegion: true, child: Text(status)),
                     ] else
                       Text(
                         widget.session.note ??

@@ -13,6 +13,7 @@ git -C "$scratch/upstream" checkout -q --detach "$revision"
 git -C "$scratch/upstream" apply "$PWD/protocol/typed-waiter.patch"
 git -C "$scratch/upstream" apply "$PWD/../soulseek_engine/tools/CompanionLive/protocol/passive.patch"
 git -C "$scratch/upstream" apply "$PWD/protocol/filename-encoding.patch"
+git -C "$scratch/upstream" apply "$PWD/protocol/peer-activity.patch"
 framework() {
   local rid=$1 platform=$2
   local dir="$scratch/$platform/MaianDirect.framework"

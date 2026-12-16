@@ -40,6 +40,19 @@ Use a separate Apple Silicon simulator with a loopback Soulfind on port 34652. S
 
 Build the simulator target `tool/iphone_direct_background_smoke.dart` with the recording’s SHA-256 in `DIRECT_FIXTURE_SHA256`. Launch it standalone with the debugger detached. Tap **Switch**, wait for the first bytes, open Settings, and observe the receiving container’s partial-file size for at least 90 seconds. Return, tap **Resume** if paused, then **Verify playback**. Repeat with **Lock** and the simulator’s lock button. Verify the lock using `simctl spawn <UDID> notifyutil -g com.apple.springboard.lockstate` (1 means locked). The test verifies the final file hash, library index and playback position. For the physical phone trial, select **On this iPhone** and enable **Continue downloads when I leave** before connecting. On 5G with the VPN active and playback stopped, start a sufficiently slow album from regular Search. Once bytes are increasing, switch apps for 90 seconds. Repeat with the screen locked. With the default disconnect setting, verify that the partial stays at its saved offset and **Resume album** finishes the remaining tracks. A growing system byte count or a file published before returning demonstrates background work. Reading a checkpoint after reopening demonstrates recovery.
 
+## Repeat the Direct search recovery test
+
+From the repository root on macOS, set `PROTOCOL` to the `src` folder of the pinned Soulseek.NET checkout with the four patches applied in the order in `build.sh`. Use a scratch output directory. The host exercises the engine against loopback peers and records their synthetic replies for replay through Flutter. Never point it at a real account or a real server.
+
+```sh
+out=$(mktemp -d)
+dotnet build soulseek_ios/tests/SearchPressure/SearchPressure.csproj -p:DirectProtocolSource="$PROTOCOL"
+(ulimit -n 12288 && python3 soulseek_ios/tests/SearchPressure/recovery.py "$out")
+(cd mai_an_flutter && flutter test --dart-define=RECOVERY_TRACES="$out" test/iphone_auto_connect_search_test.dart)
+```
+
+The host lowers its own descriptor limit to 4,096. It checks replacement during a late wave, Stop before polling, locked replies, response splitting, the file and pending-message bounds, silence and an invalid request. Without `RECOVERY_TRACES` the Flutter tests still run the synthetic wire and screen cases.
+
 ## Repeat the foreground smoke test
 
 Run Soulfind on port 32642. Start the repository's `soulseek_engine/tools/TestPeer` as a separate user on port 32646. On macOS, if the locally compiled Soulfind exits on SQLite single-thread configuration, run it with `DYLD_LIBRARY_PATH="$(brew --prefix sqlite)/lib"` for this process. Prepare a tagged, playable fixture, then share only its directory.
@@ -76,4 +89,4 @@ The focused Flutter suite passed 106 tests, including fresh onboarding for both 
 
 ## Engine source and notices
 
-Mai-An Direct uses the Soulseek.NET 10.0.2 source pinned in `build.sh`. The patch in `protocol/typed-waiter.patch` replaces its dynamic completion calls with typed delegates for Native AOT. The shared `passive.patch` advertises port zero when the listener is disabled. The patch in `protocol/filename-encoding.patch` preserves the encoding of each advertised remote path when requesting the file. The upstream copyright and license headers are preserved. The full GPLv3 license with section 7 terms and the notices ship alongside the framework. The app displays the modified-version notice in the direct session sheet. See [NOTICE](NOTICE), [LICENSE](LICENSE) and [pinned upstream source](https://github.com/jpdillingham/Soulseek.NET/tree/94fba7d4056796af067e6d7b2a8628099723cd26).
+Mai-An Direct uses the Soulseek.NET 10.0.2 source pinned in `build.sh`. The patch in `protocol/typed-waiter.patch` replaces its dynamic completion calls with typed delegates for Native AOT. The shared `passive.patch` advertises port zero when the listener is disabled. The patch in `protocol/filename-encoding.patch` preserves the encoding of each advertised remote path when requesting the file. The iPhone-only `protocol/peer-activity.patch` reports search token validity and other peer activity for socket reclamation. The upstream copyright and license headers are preserved. The full GPLv3 license with section 7 terms and the notices ship alongside the framework. The app displays the modified-version notice in the direct session sheet. See [NOTICE](NOTICE), [LICENSE](LICENSE) and [pinned upstream source](https://github.com/jpdillingham/Soulseek.NET/tree/94fba7d4056796af067e6d7b2a8628099723cd26).

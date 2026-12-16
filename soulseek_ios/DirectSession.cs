@@ -50,6 +50,15 @@ sealed class DirectSession
     readonly ConcurrentQueue<JsonObject> events = new();
     readonly CancellationTokenSource lifetime = new();
     readonly ConcurrentDictionary<int, CancellationTokenSource> jobs = new();
+    readonly ConcurrentDictionary<int, SearchRun> searches = new();
+    int pendingChunks;
+    const int MaxPendingChunks = 512; // session-wide, each chunk <= 64 KiB
+
+    sealed class SearchRun
+    {
+        public string? Reason;
+        public void Request(string reason) => Interlocked.CompareExchange(ref Reason, reason, null);
+    }
     readonly ShareIndex.Builder shareBuilder = new();
     readonly object gate = new();
     ShareIndex shares = ShareIndex.Empty;
@@ -109,7 +118,11 @@ sealed class DirectSession
         {
             case "poll":
                 var batch = new JsonArray();
-                while (batch.Count < 128 && events.TryDequeue(out var e)) batch.Add((JsonNode)e);
+                while (batch.Count < 128 && events.TryDequeue(out var e))
+                {
+                    if ((string?)e["kind"] == "searchResponse") Interlocked.Decrement(ref pendingChunks);
+                    batch.Add(e);
+                }
                 return batch;
             case "setup":
                 using (var doc = JsonDocument.Parse(a.GetProperty("args").GetString()!))
@@ -193,7 +206,11 @@ sealed class DirectSession
                 return null;
             case "search":
                 var query = a.GetProperty("query").GetString()!;
-                StartJob(Id(), (ct, id) => Search(id, query, ct));
+                var searchId = Id();
+                var run = new SearchRun();
+                if (!searches.TryAdd(searchId, run)) throw new InvalidOperationException("Duplicate search.");
+                try { StartJob(searchId, (ct, id) => Search(id, query, run, ct)); }
+                catch { searches.TryRemove(searchId, out _); throw; }
                 return null;
             case "stageDownloads":
                 lock (gate)
@@ -258,7 +275,10 @@ sealed class DirectSession
             case "limited":
                 if (downloads.ContainsKey(Id())) limited.TryAdd(Id(), 0);
                 return null;
-            case "cancel": Cancel(Id()); return null;
+            case "cancel":
+                var reason = a.TryGetProperty("reason", out var why) ? why.GetString() : null;
+                Cancel(Id(), reason is "stop" or "replaced" or "cap" ? reason : "cancelled");
+                return null;
             default: throw new InvalidOperationException("Unknown iPhone engine command.");
         }
     }
@@ -363,7 +383,7 @@ sealed class DirectSession
                 throw new SocketException((int)SocketError.TooManyOpenSockets);
             }
             BindOrClose(s, true);
-        });
+        }) { PeerActivity = peerSockets.Observe };
         // Endpoints of transfers in flight: their peers' connections are kept.
         HashSet<IPAddress> Busy()
         {
@@ -505,7 +525,7 @@ sealed class DirectSession
             hidden = background;
             if (!background) return;
             foreach (var id in jobs.Keys)
-                if (!downloads.ContainsKey(id)) Cancel(id);
+                if (!downloads.ContainsKey(id)) Cancel(id, "background");
             // Continue only an explicitly started queue, only over the verified VPN.
             var work = QueueRunning || !downloads.IsEmpty;
             // UIKit's main thread, under the gate: one sample, no waiting.
@@ -574,43 +594,84 @@ sealed class DirectSession
         });
     }
 
-    void Cancel(int id)
+    void Cancel(int id, string reason = "cancelled")
     {
+        if (searches.TryGetValue(id, out var run)) run.Request(reason);
         if (jobs.TryGetValue(id, out var source))
             try { _ = source.CancelAsync(); } catch (ObjectDisposedException) { }
     }
 
-    async Task Search(int id, string query, CancellationToken ct)
+    async Task Search(int id, string query, SearchRun run, CancellationToken ct)
     {
         string? error = null;
         var outcome = "completed";
-        var responses = 0;
+        int responses = 0, files = 0, locked = 0, chunks = 0;
+        var users = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var round = peerSockets.NewSearch();
+        const int maxResponses = 250, maxFiles = 25000;
         try
         {
             await client!.SearchAsync(SearchQuery.FromText(query), response =>
             {
-                Interlocked.Increment(ref responses);
-                foreach (var json in Json.Responses(response, (writer, file) =>
+                // Callbacks run concurrently. A response admitted before Stop
+                // finishes before the terminal event. Never admit another one.
+                lock (run)
                 {
-                    if (file.FilenameEncoding == CharacterEncoding.ISO88591)
-                        writer.WriteBoolean("latin1Filename", true);
-                }))
-                    Emit(new JsonObject { ["kind"] = "searchResponse", ["id"] = id, ["json"] = json });
+                    if (ct.IsCancellationRequested || Volatile.Read(ref run.Reason) != null) return;
+                    responses++;
+                    users.Add(response.Username);
+                    locked += Math.Min(response.LockedFileCount, maxFiles - locked);
+                    var accepted = response.Files.Take(Math.Min(Json.MaxFilesPerResponse, maxFiles - files)).ToList();
+                    // The backlog can fill partway through a response.
+                    // Count only files in chunks actually placed on the wire.
+                    int serialized = files;
+                    foreach (var json in Json.Responses(response.Username, response.HasFreeUploadSlot,
+                        response.UploadSpeed, response.QueueLength, accepted, extra: null, fileFields: (writer, file) =>
+                        {
+                            serialized++;
+                            if (file.FilenameEncoding == CharacterEncoding.ISO88591)
+                                writer.WriteBoolean("latin1Filename", true);
+                        }))
+                    {
+                        if (Interlocked.Increment(ref pendingChunks) > MaxPendingChunks)
+                        {
+                            Interlocked.Decrement(ref pendingChunks);
+                            Cancel(id, "cap");
+                            return;
+                        }
+                        files = serialized;
+                        chunks++;
+                        Emit(new JsonObject { ["kind"] = "searchResponse", ["id"] = id, ["json"] = json });
+                    }
+                    if (responses >= maxResponses || files >= maxFiles || response.FileCount > accepted.Count)
+                        Cancel(id, "cap");
+                }
             }, options: new SearchOptions(searchTimeout: 15000,
                 responseFilter: r => r.Username.Length is > 0 and <= 64,
                 fileFilter: f => f.Filename.Length is > 0 and <= 1024 && f.Size >= 0), cancellationToken: ct);
         }
-        catch (OperationCanceledException e) when (ct.IsCancellationRequested) { error = e.Message; outcome = "cancelled"; }
-        catch (Exception e) { error = e.Message; outcome = "failed"; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { outcome = "cancelled"; }
+        catch (Exception) { error = "Search failed. Please try again."; outcome = "failed"; }
         finally
         {
-            // Counts only: no query, peer or file.
-            var stats = peerSockets.Stats(round);
-            stats["responses"] = responses;
-            stats["outcome"] = outcome;
-            Emit(new JsonObject { ["kind"] = "event", ["type"] = "searchStats", ["json"] = stats.ToJsonString() });
-            Emit(new JsonObject { ["kind"] = "searchDone", ["id"] = id, ["error"] = error, ["stats"] = stats.DeepClone() });
+            lock (run)
+            {
+                searches.TryRemove(id, out _);
+                var reason = outcome == "failed" ? outcome : run.Reason ?? outcome;
+                if (reason == "cap") outcome = "truncated";
+                else if (reason != "completed" && reason != "failed") outcome = "cancelled";
+                if (outcome == "cancelled" && reason != "stop") error = "Operation cancelled";
+                var stats = peerSockets.Stats(round);
+                stats["responses"] = responses;
+                stats["users"] = users.Count;
+                stats["files"] = files;
+                stats["locked"] = locked;
+                stats["chunks"] = chunks;
+                stats["outcome"] = outcome;
+                stats["reason"] = reason;
+                Emit(new JsonObject { ["kind"] = "event", ["type"] = "searchStats", ["json"] = stats.ToJsonString() });
+                Emit(new JsonObject { ["kind"] = "searchDone", ["id"] = id, ["error"] = error, ["stats"] = stats.DeepClone() });
+            }
         }
     }
 
@@ -1219,11 +1280,20 @@ sealed class DirectSession
 /// searches opened while they were collecting answers are closed first, oldest
 /// first, so the search on screen gets room before the idle timeout; sockets
 /// to transfer peers and those opened outside a search are never reclaimed.
-/// Only a search that fills the bound by itself is refused new peers.
+/// Proven stale replies are reclaimable even when they connect in a later round.
 /// </summary>
 sealed class PeerSockets
 {
-    sealed record Entry(Socket Socket, int Round, bool Search);
+    sealed class Entry(Socket socket, int round, bool search)
+    {
+        public readonly Socket Socket = socket;
+        public int Round = round;
+        public bool Search = search;
+        public bool Answered;
+        public bool Late;
+    }
+    readonly Dictionary<Socket, Entry> entries = new();
+    int lateReclaimed;
     readonly object gate = new();
     readonly LinkedList<Entry> live = new();
     readonly TimeSpan window;
@@ -1259,6 +1329,7 @@ sealed class PeerSockets
         {
             round++;
             roundStarted = clock();
+            lateReclaimed = 0;
             counts[round] = (0, 0, 0, 0);
             // Keep the last few rounds' counts only.
             foreach (var old in counts.Keys.Where(k => k < round - 8).ToList()) counts.Remove(old);
@@ -1282,7 +1353,9 @@ sealed class PeerSockets
                 Count(c => c with { Refused = c.Refused + 1 });
                 return false;
             }
-            live.AddLast(new Entry(socket, round, InWindow && !asked));
+            var entry = new Entry(socket, round, InWindow && !asked);
+            entries.Add(socket, entry);
+            live.AddLast(entry);
             if (live.Count > peak) peak = live.Count;
             Count(c => c with { Peak = Math.Max(c.Peak, live.Count) });
             return true;
@@ -1295,6 +1368,26 @@ sealed class PeerSockets
     /// reserve but never more than half of it, and are never reclaimed.
     /// </summary>
     public static readonly AsyncLocal<bool> Asked = new();
+
+    // The connection arrives without a search token. When the protocol
+    // decodes the reply it can distinguish a late wave from the current
+    // search. A local request or non-search traffic protects a reused
+    // connection permanently. Never evict a live answer for a stale one.
+    public void Observe(Socket socket, bool? active)
+    {
+        lock (gate)
+        {
+            if (!entries.TryGetValue(socket, out var e) || !e.Search) return;
+            if (active == null) e.Search = false;
+            else if (active.Value)
+            {
+                e.Answered = true;
+                e.Late = false;
+                e.Round = round;
+            }
+            else if (!e.Answered) e.Late = true;
+        }
+    }
 
     public void RouteRefused()
     {
@@ -1310,6 +1403,7 @@ sealed class PeerSockets
             return new JsonObject
             {
                 ["refused"] = c.Refused, ["reclaimed"] = c.Reclaimed, ["routeRefused"] = c.RouteRefused,
+                ["lateReclaimed"] = of == round ? lateReclaimed : 0,
                 ["peak"] = c.Peak, ["live"] = live.Count, ["bound"] = limit,
             };
         }
@@ -1325,7 +1419,7 @@ sealed class PeerSockets
         for (var n = live.First; n != null;)
         {
             var next = n.Next;
-            if (Closed(n.Value.Socket)) live.Remove(n);
+            if (Closed(n.Value.Socket)) { entries.Remove(n.Value.Socket); live.Remove(n); }
             n = next;
         }
     }
@@ -1345,7 +1439,7 @@ sealed class PeerSockets
         {
             var next = n.Next;
             var e = n.Value;
-            if (e.Search && e.Round < round)
+            if (e.Search && (e.Late || e.Round < round))
             {
                 keep ??= busy();
                 IPAddress? remote = null;
@@ -1358,7 +1452,9 @@ sealed class PeerSockets
                     // disposes the connection as if the peer had closed it.
                     try { e.Socket.Shutdown(SocketShutdown.Both); } catch { }
                     try { e.Socket.Close(); } catch { }
+                    entries.Remove(e.Socket);
                     live.Remove(n);
+                    if (e.Late) lateReclaimed++;
                     freed++;
                 }
             }

@@ -76,6 +76,32 @@ abstract class SoulseekEngine {
   Stream<EngineEvent> get events;
 }
 
+/// Only the embedded iPhone engine supports cancelling work while the
+/// caller still drains previously queued replies for this exact search.
+abstract interface class DirectSearchEngine {
+  Stream<SoulseekResponse> searchControlled(
+    String query,
+    DirectSearchControl control,
+  );
+}
+
+enum SearchStop { stop, cap }
+
+class DirectSearchControl {
+  void Function(SearchStop)? send;
+  SearchStop? requested;
+  bool truncated = false;
+  bool stopped = false;
+  int locked = 0;
+  bool incomplete = false;
+
+  void request(SearchStop reason) {
+    if (requested != null) return;
+    requested = reason;
+    send?.call(reason);
+  }
+}
+
 /// Account scope supplied only after an authenticated Companion advertises
 /// its community protocol. Older and fixture-only helpers leave this null.
 abstract interface class CompanionCommunity {

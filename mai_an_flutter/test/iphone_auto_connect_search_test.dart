@@ -1,4 +1,4 @@
-// iPhone build 39: Android-style automatic Soulseek connection. On Android a
+// iPhone Direct: Android-style automatic Soulseek connection. On Android a
 // Soulseek search is consent (SoulseekSession.search → goOnline). On the
 // iPhone, a search the user submits in the regular Search with a route
 // configured now starts that route (SoulseekSession.startForSearch) and
@@ -10,13 +10,23 @@
 // controller. Synthetic account and peers.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/library/library_controller.dart';
+import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/search/search_controller.dart';
+import 'package:mai_an_lab/search/search_screen.dart';
+import 'package:mai_an_lab/soulseek/iphone_direct_search.dart';
 import 'package:mai_an_lab/soulseek/iphone_soulseek_account.dart';
 import 'package:mai_an_lab/soulseek/soulseek_native_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
 import 'package:mai_an_lab/sources/source_config.dart';
+import 'package:mai_an_lab/sources/streamrip_search.dart';
+import 'package:mai_an_lab/ui/frost.dart';
+import 'package:mai_an_lab/ui/page_header.dart';
+import 'package:mai_an_lab/ui/tokens.dart';
 
 import 'support/fake_soulseek_platform.dart';
 
@@ -32,6 +42,8 @@ class _Account extends IPhoneSoulseekAccount {
 class _Wire implements EngineWire {
   final native = StreamController<Map<String, Object?>>.broadcast();
   int connects = 0;
+  final cancels = <(int, String?)>[];
+  int savedTransfers = 0;
   final searches = <(int, String)>[];
 
   /// Holds the login until completed (a slow server or route check).
@@ -53,6 +65,9 @@ class _Wire implements EngineWire {
         if (refuseRoute case final why?) throw DirectRouteException(why);
         await holdLogin?.future;
         return null;
+      case 'soulseekEngineCancelSearch':
+        cancels.add((a!['id'] as int, a['reason'] as String?));
+        return null;
       case 'soulseekEngineSearch':
         searches.add((a!['id'] as int, a['query'] as String));
         return null;
@@ -61,7 +76,17 @@ class _Wire implements EngineWire {
       case 'soulseekEngineCall':
         return switch (a!['method']! as String) {
           'communityInfo' => jsonEncode({'version': 1}),
-          'savedDownloads' => jsonEncode({'rows': <Object?>[]}),
+          'savedDownloads' => jsonEncode({
+            'rows': [
+              for (int i = 0; i < savedTransfers; i++)
+                {
+                  'username': 'fixture',
+                  'filename': 'saved $i.flac',
+                  'size': 4096,
+                  'bytes': 1800,
+                },
+            ],
+          }),
           'queueStatus' || 'queueClearFinished' => jsonEncode({
             'version': 1,
             'state': 'finished',
@@ -76,8 +101,15 @@ class _Wire implements EngineWire {
 
   /// [peers] answer the newest search, then it ends with the engine's
   /// per-search counts ([refused] peers turned away).
-  void answer(String file, {int peers = 1, int refused = 0}) {
-    final (id, _) = searches.last;
+  void answer(
+    String file, {
+    int peers = 1,
+    int refused = 0,
+    int? id,
+    bool finish = true,
+    bool locked = false,
+  }) {
+    id ??= searches.last.$1;
     for (var i = 0; i < peers; i++) {
       native.add({
         'kind': 'searchResponse',
@@ -87,12 +119,19 @@ class _Wire implements EngineWire {
           'hasFreeUploadSlot': true,
           'uploadSpeed': 4096,
           'queueLength': 0,
-          'files': [
-            {'filename': '@@x\\Fixture\\$file', 'size': 4000, 'bitDepth': 16},
-          ],
+          'files': locked
+              ? <Object?>[]
+              : [
+                  {
+                    'filename': '@@x\\Fixture\\$file',
+                    'size': 4000,
+                    'bitDepth': 16,
+                  },
+                ],
         }),
       });
     }
+    if (!finish) return;
     final stats = {
       'refused': refused,
       'routeRefused': 0,
@@ -103,9 +142,14 @@ class _Wire implements EngineWire {
       'responses': peers,
       'outcome': 'completed',
     };
+    this.finish(stats, id: id);
+  }
+
+  void finish(Map<String, Object?> stats, {int? id, String? error}) {
+    id ??= searches.last.$1;
     native
       ..add({'kind': 'event', 'type': 'searchStats', 'json': jsonEncode(stats)})
-      ..add({'kind': 'searchDone', 'id': id, 'error': null, 'stats': stats});
+      ..add({'kind': 'searchDone', 'id': id, 'error': error, 'stats': stats});
   }
 }
 
@@ -148,7 +192,14 @@ void main() {
     journal = [];
     now = DateTime(2026, 12, 16, 12);
     phone = direct();
-    search = SearchTabController(repository: () => null, soulseek: phone);
+    search = SearchTabController(
+      repository: () => null,
+      soulseek: phone,
+      searcher: StreamripSearcher(
+        readConfig: () async => const SourceConfig(),
+        clientFactory: (_, _) => throw StateError('unexpected provider call'),
+      ),
+    );
     await search.setSource('soulseek');
   });
   tearDown(() {
@@ -534,6 +585,7 @@ void main() {
       final second = search.search('second words');
       await sent(3);
       await first;
+      expect(wire.cancels, [(oldId, 'replaced')]);
       // The earlier search's peer answers late.
       wire.native.add({
         'kind': 'searchResponse',
@@ -555,4 +607,387 @@ void main() {
       expect(search.iphoneMatches.single['username'], isNot('late-peer'));
     });
   });
+  test('Direct counts users even when a response spans many chunks', () async {
+    final done = search.search('big folders');
+    await sent(1);
+    for (var part = 0; part < 10; part++) {
+      wire.answer('track$part.flac', peers: 28, finish: false);
+    }
+    wire.finish({
+      'outcome': 'completed',
+      'reason': 'completed',
+      'chunks': 280,
+      'users': 28,
+      'files': 280,
+    });
+    await done;
+    expect(search.iphoneMatches, hasLength(280));
+    expect(search.searchSummary?.line, contains('28 people'));
+    expect(wire.cancels, isEmpty);
+  });
+
+  test(
+    'a replacement while Stop drains discards the old terminal and replies',
+    () async {
+      final first = search.search('first');
+      await sent(1);
+      final old = wire.searches.single.$1;
+      search.stopSoulseekSearch();
+      final second = search.search('second');
+      await sent(2);
+      wire.answer('old.flac', peers: 28, id: old, refused: 88);
+      wire.answer('fresh.flac', peers: 12);
+      await Future.wait([first, second]);
+      expect(wire.cancels.first, (old, 'stop'));
+      expect(search.iphoneMatches, hasLength(12));
+      expect(search.searchSummary?.line, contains('12 people'));
+      expect(search.soulseekPartial, isFalse);
+      expect(search.offerSearchRetry, isFalse);
+      expect(wire.connects, 1);
+    },
+  );
+
+  test(
+    'fixed reason codes only, failure never reports nobody answered',
+    () async {
+      final done = search.search('secret term');
+      await sent(1);
+      wire.finish({
+        'outcome': 'failed',
+        'reason': 'failed',
+        'users': 0,
+        'file': 'secret.flac',
+        'peer': 'private',
+        'responses': 'private',
+        'locked': -1,
+      }, error: 'Search failed.');
+      await done;
+      await settle();
+      expect(search.remoteError, contains('failed'));
+      expect(search.searchSummary, isNull);
+      expect(search.confirmedEmpty, isFalse);
+      final counts = journal.lastWhere((e) => e.$1 == 'slsk.search').$2;
+      expect(counts['reason'], 'failed');
+      for (final key in ['file', 'peer', 'responses', 'locked']) {
+        expect(counts.containsKey(key), isFalse);
+      }
+      wire.native.add({
+        'kind': 'event',
+        'type': 'searchStats',
+        'json': jsonEncode({
+          'reason': 'secret',
+          'outcome': 'private',
+          'id': 7,
+          'users': 1,
+        }),
+      });
+      await settle();
+      final filtered = journal.lastWhere((e) => e.$1 == 'slsk.search').$2;
+      expect(filtered['users'], 1);
+      for (final key in ['reason', 'outcome', 'id']) {
+        expect(filtered.containsKey(key), isFalse);
+      }
+    },
+  );
+
+  test(
+    'four stopped searches keep distinct answers on the same login',
+    () async {
+      for (final (i, n) in [28, 37, 16, 86].indexed) {
+        final done = search.search('round $i');
+        await sent(i + 1);
+        wire.answer('round$i.flac', peers: n, finish: false);
+        await settle();
+        search.stopSoulseekSearch();
+        wire.finish({
+          'outcome': 'cancelled',
+          'reason': 'stop',
+          'responses': n,
+          'refused': i == 0 ? 4791 : 0,
+        });
+        await done;
+        expect(search.iphoneMatches, hasLength(n));
+        expect(search.searchSummary?.line, contains('$n people answered'));
+        expect(search.soulseekPartial, i == 0);
+        expect(search.offerSearchRetry, isTrue);
+      }
+      expect(wire.connects, 1);
+      expect(wire.searches, hasLength(4));
+      expect(wire.cancels.map((c) => c.$2), everyElement('stop'));
+    },
+  );
+
+  // Optional replay of SearchPressure/recovery.py output. The same decoder,
+  // session and Search controller consume the real native event sequence.
+  const traces = String.fromEnvironment('RECOVERY_TRACES');
+  if (traces.isNotEmpty) {
+    for (final (name, files, people) in [
+      ('unpolled', 28, 28),
+      ('interop alpha', 28, 28),
+      ('chunks', 19600, 28),
+      ('file cap', 25000, 5),
+      ('backlog', 5627, 2),
+      ('locked', 0, 3),
+      ('fresh blocked', 12, 12),
+      ('no matches', 0, 0),
+    ]) {
+      test('Direct loopback replay $name', () async {
+        final done = search.search(name);
+        await sent(1);
+        final events = File('$traces/$name.jsonl').readAsLinesSync();
+        if (name == 'unpolled') search.stopSoulseekSearch();
+        for (final line in events) {
+          final event = (jsonDecode(line) as Map).cast<String, Object?>();
+          if (event.containsKey('id')) event['id'] = wire.searches.single.$1;
+          wire.native.add(event);
+        }
+        await done;
+        expect(search.iphoneMatches, hasLength(files));
+        final summary = search.searchSummary!.line;
+        expect(
+          summary,
+          contains(people == 0 ? 'nobody answered' : '$people people'),
+        );
+        if (name == 'file cap' || name == 'backlog') {
+          expect(summary, contains('Result limit'));
+        }
+        if (name == 'locked') expect(summary, contains('locked'));
+        if (name == 'unpolled') expect(summary, contains('stopped'));
+        if (name == 'interop alpha') expect(search.soulseekPartial, isTrue);
+        if (name == 'chunks') expect(wire.cancels, isEmpty);
+        expect(wire.searches, hasLength(1));
+      });
+    }
+  }
+
+  Future<void> frames(WidgetTester t) async {
+    for (var i = 0; i < 12; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+      if (i == 2 || i == 5 || i == 8) await t.runAsync(() => settle(4));
+    }
+  }
+
+  Future<void> mount(
+    WidgetTester t, {
+    double width = 393,
+    double height = 852,
+    double safeTop = 59,
+    double bottom = 100,
+    double scale = 1.0,
+  }) async {
+    t.view.physicalSize = Size(width * 3, height * 3);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final lib = LibraryController(() async => throw UnimplementedError());
+    final landing = LandingController(lib);
+    addTearDown(lib.dispose);
+    addTearDown(landing.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: Tokens.theme().copyWith(platform: TargetPlatform.iOS),
+        home: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(scale),
+              padding: EdgeInsets.only(top: safeTop),
+            ),
+            child: Scaffold(
+              body: ShellInsets(
+                bottom: bottom,
+                child: SearchScreen(
+                  landing: landing,
+                  controller: search,
+                  onPlayTrack: (_) {},
+                  onOpenInLibrary: (_, _) {},
+                  onOpenSettings: ([p]) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pump();
+  }
+
+  Future<void> start(WidgetTester t, String q) async {
+    unawaited(search.search(q));
+    for (int i = 0; i < 8; i++) {
+      await t.pump(const Duration(milliseconds: 25));
+    }
+    expect(search.soulseekSearching, isTrue);
+    expect(wire.searches.last.$2, q);
+  }
+
+  testWidgets(
+    'Direct session page distinguishes locked-only and reuses one search button',
+    (t) async {
+      await t.runAsync(() => phone.goOnline(explicitStart: true));
+      final library = LibraryController(() async => throw UnimplementedError());
+      addTearDown(library.dispose);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: Tokens.theme().copyWith(platform: TargetPlatform.iOS),
+          home: IPhoneDirectSearch(
+            session: phone,
+            library: library,
+            play: (_) {},
+          ),
+        ),
+      );
+      await frames(t);
+      await t.enterText(find.byType(TextField).first, 'fixture');
+      await t.tap(find.text('Search').first);
+      await frames(t);
+      expect(wire.searches, hasLength(1));
+      wire.answer('', peers: 3, locked: true, finish: false);
+      wire.finish({'outcome': 'completed', 'locked': 3});
+      await frames(t);
+      expect(find.textContaining('Only locked'), findsOneWidget);
+      await t.tap(find.text('Try again').hitTestable());
+      await frames(t);
+      expect(wire.searches, hasLength(2));
+      wire.answer('new.flac');
+      await frames(t);
+      expect(find.textContaining('1 person answered'), findsOneWidget);
+      expect(wire.connects, 1);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final delivered in [false, true]) {
+    testWidgets(
+      'Stop preserves 28 replies and partial warning, delivered=$delivered',
+      (t) async {
+        await mount(t);
+        await start(t, 'fixture');
+        if (delivered) {
+          wire.answer('demo.flac', peers: 28, finish: false);
+          await frames(t);
+          expect(search.iphoneMatches, hasLength(28));
+        }
+        await t.tap(find.text('Stop').hitTestable());
+        await t.pump();
+        expect(search.stoppingSoulseek, isTrue);
+        expect(wire.cancels, [(wire.searches.single.$1, 'stop')]);
+        if (!delivered) wire.answer('demo.flac', peers: 28, finish: false);
+        wire.finish({
+          'reason': 'stop',
+          'outcome': 'cancelled',
+          'responses': 28,
+          'refused': 4791,
+        });
+        await frames(t);
+        expect(search.iphoneMatches, hasLength(28));
+        expect(search.soulseekPartial, isTrue);
+        expect(find.textContaining('Search stopped'), findsOneWidget);
+        expect(find.textContaining('Replies were incomplete'), findsOneWidget);
+        expect(find.textContaining('Nobody shared anything'), findsNothing);
+        expect(find.text('Try again').hitTestable(), findsOneWidget);
+        expect(wire.searches, hasLength(1));
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+  testWidgets(
+    'Stop has a bounded drain even when the terminal event is missing',
+    (t) async {
+      await mount(t);
+      await start(t, 'fixture');
+      search.stopSoulseekSearch();
+      await t.pump(const Duration(seconds: 4));
+      await frames(t);
+      expect(search.soulseekSearching, isFalse);
+      expect(search.searchSummary?.line, contains('Search stopped'));
+      expect(search.soulseekPartial, isTrue);
+      expect(search.confirmedEmpty, isFalse);
+      expect(wire.searches, hasLength(1));
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final state in ['busy', 'locked', 'empty', 'truncated', 'stopped']) {
+    testWidgets(
+      'Direct $state has one reachable retry at large text and small size',
+      (t) async {
+        wire.savedTransfers = 5;
+        final extraSmall = state == 'busy';
+        await mount(
+          t,
+          width: extraSmall ? 320 : 375,
+          height: extraSmall ? 568 : 667,
+          safeTop: 20,
+          scale: extraSmall ? 2 : 1.7,
+        );
+        await start(t, 'fixture');
+        if (state == 'locked') {
+          wire.answer('', peers: 3, locked: true, finish: false);
+        }
+        if (state == 'stopped') {
+          expect(find.text('Stop').hitTestable(), findsOneWidget);
+          await t.tap(find.text('Stop'));
+        }
+        wire.finish({
+          'reason': switch (state) {
+            'truncated' => 'cap',
+            'stopped' => 'stop',
+            _ => 'completed',
+          },
+          'outcome': switch (state) {
+            'truncated' => 'truncated',
+            'stopped' => 'cancelled',
+            _ => 'completed',
+          },
+          'locked': state == 'locked' ? 3 : 0,
+          'refused': state == 'busy' ? 3 : 0,
+        });
+        await frames(t);
+        final message = find.textContaining(switch (state) {
+          'busy' => 'Replies were incomplete',
+          'locked' => 'Only locked',
+          'truncated' => 'Result limit',
+          'stopped' => 'Search stopped',
+          _ => 'nobody answered',
+        });
+        final retry = find.text('Try again');
+        expect(retry, findsOneWidget);
+        expect(message, findsOneWidget);
+        final scroll = find.byType(CustomScrollView).first;
+        // With transfers the wishlist card is lazily built below the fold.
+        final position = t
+            .widget<CustomScrollView>(scroll)
+            .controller!
+            .position;
+        for (var i = 0; i < 3; i++) {
+          position.jumpTo(position.maxScrollExtent);
+          await frames(t);
+        }
+        expect(
+          find.textContaining('Nobody shared anything'),
+          state == 'empty' ? findsOneWidget : findsNothing,
+        );
+        position.jumpTo(0);
+        await frames(t);
+        final header = HeaderInsets.topOf(t.element(scroll));
+        expect(t.getRect(scroll).top, greaterThanOrEqualTo(header));
+        await t.ensureVisible(message);
+        await frames(t);
+        expect(message.hitTestable(), findsOneWidget);
+        await t.ensureVisible(retry);
+        await frames(t);
+        expect(t.getRect(retry).top, greaterThanOrEqualTo(header));
+        expect(retry.hitTestable(), findsOneWidget);
+        expect(wire.searches, hasLength(1));
+        await t.tap(retry);
+        await frames(t);
+        expect(wire.searches, hasLength(2));
+        wire.answer('fresh.flac');
+        await frames(t);
+        expect(search.iphoneMatches, hasLength(1));
+        expect(wire.connects, 1);
+        expect(retry, findsNothing);
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 }

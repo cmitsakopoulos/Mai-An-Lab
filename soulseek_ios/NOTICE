@@ -5,7 +5,8 @@ endorsed by, or affiliated with the Soulseek.NET project or its author(s).
 
 The iPhone version replaces runtime-bound task completion with typed delegates
 for ahead-of-time compilation, reports port zero in outbound-only sessions,
-and preserves the character encoding of filenames offered by peers.
-See protocol/typed-waiter.patch, protocol/filename-encoding.patch, the shared
-passive.patch, and build.sh.
+preserves the character encoding of filenames offered by peers, and reports
+peer socket use to protect transfers and reclaim stale search connections.
+See protocol/typed-waiter.patch, protocol/filename-encoding.patch,
+protocol/peer-activity.patch, the shared passive.patch, and build.sh.
 The unmodified upstream license, section 7 terms and notices accompany the engine.

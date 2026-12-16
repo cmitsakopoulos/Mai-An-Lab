@@ -61,6 +61,13 @@ var groups = new Dictionary<string, (int Lo, int Hi)>
 };
 (int Lo, int Hi) Group(string query)
 {
+    if (expect == "recovery") return query switch
+    {
+        "interop alpha" => (0, 28), "interop beta" => (400, 437), "interop gamma" => (500, 516),
+        "interop delta" => (600, 686), "old wave" => (800, 802), "fresh blocked" => (2100, 2112),
+        "unpolled" => (19000, 19028), "locked" => (3000, 3003), "chunks" => (4000, 4028),
+        "file cap" => (22000, 22006), "backlog" => (23000,23003), _ => (0, 0),
+    };
     if (query.Contains("crowded"))
     {
         var c = (Environment.GetEnvironmentVariable("CROWD") ?? "0,0").Split(',').Select(int.Parse).ToArray();
@@ -87,6 +94,7 @@ var handle = 1;
 JsonNode? Setup(string method) =>
     session.Command("setup", Json(new JsonObject { ["method"] = method, ["args"] = "{}" }));
 
+var trace = new List<string>();
 var answers = new Dictionary<int, HashSet<string>>();
 var done = new Dictionary<int, string?>();
 var stats = new Dictionary<int, JsonNode?>();
@@ -104,6 +112,8 @@ void Drain()
         foreach (var e in batch)
         {
             var kind = (string)e!["kind"]!;
+            if (expect == "recovery" && (kind is "searchResponse" or "searchDone" ||
+                kind == "event" && (string)e["type"]! == "searchStats")) trace.Add(e.ToJsonString());
             if (kind == "searchResponse")
             {
                 var id = (int)e["id"]!;
@@ -143,7 +153,7 @@ for (var attempt = 1; ; attempt++)
     {
         await Task.Run(() => session.Command("connect", Json(new JsonObject
         {
-            ["username"] = user, ["password"] = "fixture-only", ["listenPort"] = soulfind + 3,
+            ["username"] = user, ["password"] = "fixture-only", ["listenPort"] = expect == "recovery" ? 0 : soulfind + 3,
             ["fixtureHost"] = "127.0.0.1", ["fixturePort"] = soulfind, ["fixtureDnsPort"] = dnsPort,
             ["fixtureName"] = "server.fixture.test", ["routePolicy"] = "disconnect",
             ["music"] = music, ["queueRoot"] = queueRoot, ["downloadsRoot"] = downloads,
@@ -203,6 +213,61 @@ async Task<JsonObject> Finish(string step, string query, int id, int waitSeconds
     Log("search", row);
     results.Add(row.DeepClone());
     return row;
+}
+
+// Run via recovery.py. Only generated loopback fixtures are written to disk.
+if (expect == "recovery")
+{
+    var failures = new List<string>();
+    async Task Check(string q, int count, string reason, int stopMs = 0, string? step = null)
+    {
+        trace.Clear();
+        var id = Start(q);
+        if (stopMs > 0)
+        {
+            await Task.Delay(stopMs);
+            // Deliberately do not poll until Stop has reached the native job.
+            session.Command("cancel", Json(new JsonObject { ["id"] = id, ["reason"] = reason }));
+        }
+        if (q == "backlog") await Task.Delay(3000); // no poll while the queue fills
+        var row = await Finish(step ?? q, q, id);
+        File.WriteAllLines(Path.Combine(work, (step ?? q) + ".jsonl"), trace);
+        var summary = row["engine"];
+        var fileCount = trace.Take(Math.Max(0, trace.Count - 2)).Sum(line =>
+            JsonNode.Parse((string)JsonNode.Parse(line)!["json"]!)!["files"]!.AsArray().Count);
+        if (summary == null || (int)summary["files"]! != fileCount ||
+            (int)summary["chunks"]! != trace.Count - 2 || (int)row["peers"]! != count || (int)row["foreign"]! != 0 ||
+            (string?)summary["reason"] != reason || (int)summary["routeRefused"]! != 0 ||
+            (int)summary["bound"]! != 3584 || (int)summary["peak"]! > 3584 ||
+            (int)row["fullSamples"]! != 0 || ended.Count != 0 ||
+            trace.Count < 2 || !trace[^2].Contains("searchStats") || !trace[^1].Contains("searchDone") ||
+            (q == "interop alpha" && (int)summary["refused"]! == 0) ||
+            (q == "fresh blocked" && step == null && (int)summary["lateReclaimed"]! < 12) ||
+            (q == "backlog" && (int)summary["chunks"]! != 512) ||
+            (q == "a" && (string?)row["error"] != "Search failed. Please try again.") ||
+            (q == "locked" && ((int)summary["locked"]! != 3 || (int)summary["files"]! != 0)) ||
+            (q == "chunks" && ((int)summary["chunks"]! != 280 || (int)summary["users"]! != 28 ||
+                (int)summary["files"]! != 19600)) ||
+            (q == "file cap" && (int)summary["files"]! != 25000)) failures.Add(step ?? q);
+    }
+    await Check("interop alpha", 28, "stop", 8500);
+    await Check("interop beta", 37, "stop", 650);
+    await Check("interop gamma", 16, "stop", 650);
+    await Check("interop delta", 86, "stop", 800);
+    await Check("old wave", 2, "replaced", 350);
+    await Check("fresh blocked", 12, "completed");
+    await Check("fresh blocked", 12, "completed", step: "fresh retry");
+    await Check("no matches", 0, "completed");
+    await Check("unpolled", 28, "stop", 60);
+    await Check("locked", 3, "stop", 700);
+    await Check("chunks", 28, "completed");
+    await Check("file cap", 5, "cap");
+    await Check("backlog", 2, "cap");
+    await Check("a", 0, "failed", step: "invalid");
+    await session.Stop();
+    if (failures.Count == 0) Log("PASS");
+    else Log("FAIL", string.Join(", ", failures));
+    return failures.Count == 0 ? 0 : 1;
 }
 
 // 0. With a slow peer (SLOW_SIZE): an album download that runs through every

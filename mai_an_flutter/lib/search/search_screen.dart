@@ -482,7 +482,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     ProgressBanner(
                       value: null,
                       status: m.line,
-                      action: ctrl.soulseekSearching
+                      action: ctrl.soulseekSearching && !ctrl.stoppingSoulseek
                           ? TextButton(
                               onPressed: ctrl.stopSoulseekSearch,
                               child: const Text('Stop'),
@@ -504,15 +504,22 @@ class _SearchScreenState extends State<SearchScreen> {
                 child: Builder(
                   builder: (context) {
                     final topChromeHeight = HeaderInsets.topOf(context);
+                    // Clip the scrolling viewport below the measured header.
+                    // Padding alone lets a scrolled retry sit under its hit box.
+                    final inset =
+                        ctrl.hasActiveQuery && ctrl.soulseek?.isIPhone == true
+                        ? topChromeHeight
+                        : 0.0;
                     return Stack(
                       fit: StackFit.expand,
                       children: [
                         Positioned.fill(
+                          top: inset,
                           child: ctrl.hasActiveQuery
                               ? _buildSearchResults(
                                   context,
                                   ctrl,
-                                  topPadding: topChromeHeight,
+                                  topPadding: topChromeHeight - inset,
                                 )
                               : ListenableBuilder(
                                   listenable: widget.landing,
@@ -634,7 +641,18 @@ class _SearchScreenState extends State<SearchScreen> {
     }
 
     final children = <Widget>[];
-    if (ctrl.searchSummary case final done?) {
+    if (ctrl.searchSummary case final done? when ctrl.offerSearchRetry) {
+      children.add(
+        SearchEmptyState(
+          icon: Icons.info_outline_rounded,
+          message: done.line,
+          actionLabel: 'Try again',
+          onAction: () => unawaited(ctrl.search(ctrl.activeQuery)),
+          compact: true,
+          problem: !ctrl.confirmedEmpty,
+        ),
+      );
+    } else if (ctrl.searchSummary case final done?) {
       children.add(
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
@@ -895,7 +913,12 @@ class _SearchScreenState extends State<SearchScreen> {
       );
       return;
     }
-    if (ctrl.remoteError != null || ctrl.searchingLocal) return;
+    if (ctrl.remoteError != null ||
+        ctrl.searchingLocal ||
+        ctrl.soulseekSearching ||
+        (ctrl.offerSearchRetry && !ctrl.confirmedEmpty)) {
+      return;
+    }
     final q = ctrl.activeQuery;
     if (ctrl.isSoulseek && ctrl.soulseek != null) {
       // Nobody shared anything: tips, and the wishlist keeps looking (E7).
@@ -989,7 +1012,9 @@ class _SearchScreenState extends State<SearchScreen> {
       icon: block == SoulseekBlock.noVpn
           ? Icons.vpn_lock_rounded
           : Icons.cloud_off_rounded,
-      message: block == SoulseekBlock.noVpn
+      message: ctrl.isSoulseek && ctrl.soulseekIncomplete
+          ? 'Replies were incomplete. This iPhone was busy.'
+          : block == SoulseekBlock.noVpn
           ? "This phone's VPN is off. Turn it on, then try again."
           : "Couldn't search ${ctrl.sourceLabel}: ${ctrl.remoteError}",
       actionLabel: label,

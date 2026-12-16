@@ -177,6 +177,7 @@ class SearchTabController extends ChangeNotifier {
     if (_lastIPhoneMode == mode && _lastRoute == route) return;
     _lastIPhoneMode = mode;
     _lastRoute = route;
+    final interrupted = _directSearch != null;
     _cancelSoulseekSearch();
     _soulseekResults = null;
     results.put('soulseek', emptyBuckets());
@@ -185,7 +186,10 @@ class SearchTabController extends ChangeNotifier {
       results.resetTree();
       _remotePending = false;
       _searchProgressVisible = false;
-      _remoteError = null;
+      _searchSummary = null;
+      _remoteError = interrupted
+          ? 'Search interrupted. Check the connection.'
+          : null;
     }
     _onConfigChanged();
   }
@@ -324,6 +328,9 @@ class SearchTabController extends ChangeNotifier {
   /// The header banner while a search runs (5.2 M2): null when idle.
   SearchMessage? get searchBanner {
     if (!_searchProgressVisible) return null;
+    if (stoppingSoulseek) {
+      return const SearchMessage('Stopping…', MessageTone.working);
+    }
     final r = _soulseekResults;
     if (isSoulseek && r != null && soulseekSearching) {
       return soulseekSearchMessage(
@@ -412,6 +419,7 @@ class SearchTabController extends ChangeNotifier {
       return;
     }
     _cancelSoulseekSearch();
+    _searchSummary = null;
     sources.select(src);
     results.fitViewMode();
     _syncHold();
@@ -1005,8 +1013,20 @@ class SearchTabController extends ChangeNotifier {
   Timer? _soulseekPublish;
   Completer<void>? _soulseekDone;
 
+  DirectSearchControl? _directSearch;
+  Timer? _stopTimeout;
+  bool get stoppingSoulseek => _directSearch?.requested != null;
+  bool _offerSearchRetry = false;
+  bool get offerSearchRetry => _offerSearchRetry;
+  bool _confirmedEmpty = false;
+  bool get confirmedEmpty => _confirmedEmpty;
+
   void _cancelSoulseekSearch() {
     _soulseekEpoch++;
+    _stopTimeout?.cancel();
+    _directSearch = null;
+    _offerSearchRetry = false;
+    _confirmedEmpty = false;
     _soulseekPublish?.cancel();
     _soulseekPublish = null;
     final sub = _soulseekSub;
@@ -1021,12 +1041,30 @@ class SearchTabController extends ChangeNotifier {
   /// True while Soulseek answers are still arriving.
   bool get soulseekSearching => _soulseekDone != null;
 
-  /// Keep what has arrived and stop listening for more answers.
-  void stopSoulseekSearch() {
+  void stopSoulseekSearch() => _finishSoulseek(SearchStop.stop);
+
+  void _finishSoulseek(SearchStop reason) {
     final done = _soulseekDone;
-    if (done == null) return;
+    if (done == null || done.isCompleted || stoppingSoulseek) return;
+    final control = _directSearch;
+    if (control != null) {
+      // Stop the producer now. Keep this one subscription until searchDone
+      // drains already accepted replies and the final refusal counts.
+      final canDrain = control.send != null;
+      control.request(reason);
+      if (canDrain) {
+        _stopTimeout = Timer(const Duration(seconds: 3), () {
+          if (!identical(_soulseekDone, done) || done.isCompleted) return;
+          control.incomplete = true;
+          unawaited(_soulseekSub?.cancel());
+          done.complete();
+        });
+        _notify();
+        return;
+      }
+    }
     unawaited(_soulseekSub?.cancel());
-    if (!done.isCompleted) done.complete();
+    done.complete();
   }
 
   /// Peer responses stream in for the search window; the page redraws at
@@ -1042,6 +1080,7 @@ class SearchTabController extends ChangeNotifier {
     bool current() => !_disposed && _searchId == id && epoch == _soulseekEpoch;
     final session = soulseek!;
     final Stream<SoulseekResponse> stream;
+    DirectSearchControl? control;
     _via = null;
     _viaSearchId = null;
     try {
@@ -1054,7 +1093,11 @@ class SearchTabController extends ChangeNotifier {
         _viaSearchId = macId;
         stream = macStream;
       } else {
-        stream = await session.search(query);
+        if (session.isIPhone &&
+            session.iphoneMode == IPhoneSoulseekMode.direct) {
+          control = DirectSearchControl();
+        }
+        stream = await session.search(query, control: control);
       }
     } catch (e) {
       if (!current()) return;
@@ -1078,8 +1121,10 @@ class SearchTabController extends ChangeNotifier {
 
     _soulseekIncomplete = false;
     _soulseekPartial = false;
+    _directSearch = control;
     final answers = _soulseekResults = SoulseekResultSet(
       includeAllFiles: session.isIPhone,
+      countUsers: control != null,
     );
     final ownership = repository()
         ?.ownedSearchTracks()
@@ -1123,17 +1168,19 @@ class SearchTabController extends ChangeNotifier {
         if (!current()) return;
         answers.add(r);
         _soulseekPublish ??= Timer(const Duration(milliseconds: 350), publish);
-        if (answers.full) {
-          unawaited(_soulseekSub?.cancel());
-          if (!done.isCompleted) done.complete();
-        }
+        if (answers.full) _finishSoulseek(SearchStop.cap);
       },
       onError: (Object e) {
         if (current() && supplemental) {
           onSnack?.call('Soulseek search ended: $e');
         }
         if (current() && !supplemental) {
-          if (e is SoulseekSearchIncomplete && e.answered) {
+          if (e is SoulseekSearchIncomplete &&
+              (e.answered ||
+                  answers.responseCount > 0 ||
+                  stoppingSoulseek ||
+                  control?.truncated == true ||
+                  control?.stopped == true)) {
             // The answers stand; the summary says more may come.
             _soulseekPartial = true;
             return;
@@ -1152,8 +1199,11 @@ class SearchTabController extends ChangeNotifier {
       },
     );
     await done.future;
+    if (!current()) return;
+    _stopTimeout?.cancel();
     await ownership;
     if (!current()) return;
+    _directSearch = null;
     _soulseekSub = null;
     _soulseekDone = null;
     _soulseekPublish?.cancel();
@@ -1168,16 +1218,40 @@ class SearchTabController extends ChangeNotifier {
           : const SignalState();
       // Busy is not "nobody answered": the problem line says so instead,
       // and a later switch back searches again rather than reusing it.
-      if (!_soulseekIncomplete) results.markComplete('soulseek', query);
-      _searchSummary = _soulseekIncomplete
-          ? null
-          : soulseekSearchMessage(
-              running: false,
-              people: answers.responseCount,
-              files: answers.fileCount,
-              through: _via?.name,
-              incomplete: _soulseekPartial,
-            );
+      if (_remoteError == null) {
+        final people = answers.responseCount;
+        final files = answers.fileCount;
+        final stopped =
+            control?.stopped == true || control?.requested == SearchStop.stop;
+        final capped =
+            control?.truncated == true || control?.requested == SearchStop.cap;
+        _soulseekPartial |= control?.incomplete == true;
+        final unavailable = people > 0 && files == 0 && control != null;
+        _confirmedEmpty =
+            people == 0 && !stopped && !capped && !_soulseekPartial;
+        _offerSearchRetry =
+            control != null &&
+            (stopped ||
+                capped ||
+                unavailable ||
+                _soulseekPartial ||
+                _confirmedEmpty);
+        if (!stopped && !capped && !_soulseekPartial) {
+          results.markComplete('soulseek', query);
+        }
+        _searchSummary = soulseekSearchMessage(
+          running: false,
+          people: people,
+          files: files,
+          through: _via?.name,
+          incomplete: _soulseekPartial,
+          stopped: stopped,
+          truncated: capped,
+          locked: control?.locked,
+        );
+      } else {
+        _searchSummary = null;
+      }
     }
     _notify();
   }

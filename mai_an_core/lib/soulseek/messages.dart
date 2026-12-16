@@ -274,6 +274,9 @@ SearchMessage soulseekSearchMessage({
 
   /// Some replies could not reach this device (its connections were full).
   bool incomplete = false,
+  bool stopped = false,
+  bool truncated = false,
+  int? locked,
 }) {
   String n(int v, String one) => '$v ${v == 1 ? one : '${one}s'}';
   final peopleWord = people == 1 ? '1 person' : '$people people';
@@ -285,6 +288,22 @@ SearchMessage soulseekSearchMessage({
           : 'Asking Soulseek$via… $peopleWord, ${n(files, 'file')}',
       MessageTone.working,
       MessageAction.stop,
+    );
+  }
+  final unavailable = people > 0 && files == 0 && locked != null;
+  if (stopped || truncated || unavailable) {
+    return SearchMessage(
+      [
+        if (stopped) 'Search stopped.',
+        if (truncated) 'Result limit reached.',
+        if (people > 0) '$peopleWord answered.',
+        if (unavailable)
+          locked > 0
+              ? 'Only locked files were shared.'
+              : 'No usable files were shared.',
+        if (incomplete) 'Replies were incomplete.',
+      ].join(' '),
+      MessageTone.waiting,
     );
   }
   return SearchMessage(

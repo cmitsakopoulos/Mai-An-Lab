@@ -38,7 +38,10 @@ class SoulseekResultSet {
         artist.isNotEmpty && _owned.contains((title, artist));
   }
 
-  SoulseekResultSet({this.includeAllFiles = false});
+  SoulseekResultSet({this.includeAllFiles = false, bool countUsers = false})
+    : _users = countUsers ? <String>{} : null;
+  // Direct splits one native response into multiple <=64 KiB messages.
+  final Set<String>? _users;
   final bool includeAllFiles;
   final _tracks = <String, Map<String, Object?>>{};
   final _folders = <String, Map<String, Object?>>{};
@@ -51,7 +54,7 @@ class SoulseekResultSet {
   List<Map<String, Object?>>? _sortedTracks;
   List<Map<String, Object?>>? _sortedAlbums;
 
-  int get responseCount => _responses;
+  int get responseCount => _users?.length ?? _responses;
   int get fileCount => _tracks.length;
 
   /// Peer responses are capped (Soulseek.NET defaults: 250 responses,
@@ -60,11 +63,22 @@ class SoulseekResultSet {
   static const maxFiles = 25000;
   static const maxFilenameLength = 1024;
 
-  bool get full => _responses >= maxResponses || _tracks.length >= maxFiles;
+  // Direct caps native responses before chunking. Finish the last user's
+  // chunks even when that user is number 250.
+  bool get full =>
+      (_users == null && _responses >= maxResponses) ||
+      _tracks.length >= maxFiles;
 
   void add(SoulseekResponse r) {
     if (full || r.username.isEmpty || r.username.length > 64) return;
-    _responses++;
+    final users = _users;
+    if (users != null) {
+      final user = r.username.toLowerCase();
+      if (users.length >= maxResponses && !users.contains(user)) return;
+      users.add(user);
+    } else {
+      _responses++;
+    }
     _sortedTracks = null;
     _sortedAlbums = null;
     for (final f in r.files) {

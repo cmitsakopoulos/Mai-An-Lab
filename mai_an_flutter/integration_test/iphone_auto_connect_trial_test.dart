@@ -1,4 +1,4 @@
-// Build 39 real-app trial: Android-style automatic Soulseek connection and
+// iPhone Direct real-app trial: Android-style automatic Soulseek connection and
 // repeated searches under connection pressure, in the normal app (startApp,
 // the regular Search screen, the MaianDirect simulator slice) against the
 // host fixture soulseek_ios/tests/SearchPressure/sim_fixture.sh: loopback
@@ -101,7 +101,25 @@ Future<Socket> secondLogin() async {
   return (0, peers);
 }
 
+// An imported synthetic album can trigger unrelated online metadata work.
+// Restrict this test process's HTTP client to loopback as well.
+class _FixtureHttp extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    final client = super.createHttpClient(context);
+    client.findProxy = (uri) {
+      if (uri.host == 'localhost' ||
+          InternetAddress.tryParse(uri.host)?.isLoopback == true) {
+        return 'DIRECT';
+      }
+      throw const SocketException('Offline synthetic trial');
+    };
+    return client;
+  }
+}
+
 void main() {
+  HttpOverrides.global = _FixtureHttp();
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
@@ -301,13 +319,32 @@ void main() {
       final albumRow = ctrl.iphoneMatches.firstWhere(
         (m) =>
             m['username'] == albumPeer &&
-            '${(m['slsk_file'] as SoulseekFile).filename}'.contains('#1'),
+            (m['slsk_file'] as SoulseekFile).filename.contains('#1'),
       );
       final added = await s.queueDirectSelection([
         (peer: albumPeer, file: albumRow['slsk_file']! as SoulseekFile),
       ]);
       expect(added, 1);
       mark('album', {'added': added});
+
+      await wait(() => s.directQueue?.active != null, 'active transfer');
+      await type('interop beta');
+      await wait(
+        () => ctrl.soulseekSearching && ctrl.iphoneMatches.isNotEmpty,
+        'answers during album',
+      );
+      await frames();
+      await t.tap(find.text('Stop'));
+      await settled();
+      await frames();
+      final stopped = tally('interop beta');
+      mark('album-stop', {...stopped, 'active': s.directQueue?.active != null});
+      expect(stopped['foreign'], 0);
+      expect(stopped['answered'], greaterThan(0));
+      expect(ctrl.searchSummary?.line, contains('Search stopped'));
+      expect(s.directQueue?.active, isNotNull);
+      expect(find.text('Try again').hitTestable(), findsOneWidget);
+      expect(count('slsk.search', (d) => d['reason'] == 'stop'), 1);
 
       // 3. Successive distinct searches, each its own group of peers.
       for (final q in ['interop beta', 'interop gamma', 'interop delta']) {
@@ -389,6 +426,7 @@ void main() {
       expect(ctrl.remoteError, isNull);
       expect(ctrl.searchSummary?.line, contains('nobody answered'));
       expect(find.textContaining('Nobody shared anything'), findsOneWidget);
+      expect(find.text('Try again').hitTestable(), findsOneWidget);
 
       // 6. The album finished without a pause or a retry.
       await wait(
@@ -407,9 +445,35 @@ void main() {
       ];
       mark('journal-searches', searches);
       expect(count('slsk.route'), 0, reason: 'no busy route episode');
+      for (final data in searches.cast<Map<String, Object?>>()) {
+        expect(
+          data.keys.where(
+            (k) => !const {
+              'mode',
+              'visible',
+              'responses',
+              'users',
+              'files',
+              'chunks',
+              'locked',
+              'lateReclaimed',
+              'refused',
+              'routeRefused',
+              'reclaimed',
+              'peak',
+              'live',
+              'bound',
+              'outcome',
+              'reason',
+            }.contains(k),
+          ),
+          isEmpty,
+        );
+      }
 
       // 7. Go offline holds; the next submitted search after the floor
       // logs in once.
+      if (!nav.mounted) fail('The session navigator was disposed');
       unawaited(showSoulseekSheet(nav.overlay!.context, s));
       await frames();
       await label('Go offline');

@@ -2,6 +2,7 @@
 // is replaced by a scripted fetch, so the ordering of pause, resume and a
 // slow socket teardown is controlled exactly. No network or fixture.
 // Usage: dotnet build -p:DirectProtocolSource=UPSTREAM/src && dotnet bin/Debug/net11.0/RunnerTests.dll
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using MaiAn.SoulseekEngine;
@@ -11,6 +12,40 @@ void Check(bool ok, string what)
 {
     Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {what}");
     if (!ok) failures++;
+}
+
+// No socket connects. A stale result may be displaced, while current
+// replies, reused Browse/chat channels and asked-for sockets must survive.
+{
+    var sockets = new PeerSockets();
+    sockets.Limit(80); // 16 ordinary slots, 32 for requests, 32 never lent
+    sockets.NewSearch();
+    var all = Enumerable.Range(0, 50).Select(_ => new Socket(SocketType.Stream, ProtocolType.Tcp)).ToList();
+    try
+    {
+        bool Admit(int i) => sockets.Admit(all[i], () => []);
+        for (int i = 0; i < 16; i++) Admit(i);
+        sockets.Observe(all[0], true);
+        sockets.Observe(all[0], false);
+        sockets.Observe(all[1], false);
+        sockets.Observe(all[1], null);
+        sockets.Observe(all[2], false);
+        Check(Admit(16) && !Admit(17) && all[2].SafeHandle.IsClosed &&
+            !all[0].SafeHandle.IsClosed && !all[1].SafeHandle.IsClosed,
+            "Late token makes room without evicting a live reply or a reused connection");
+        PeerSockets.Asked.Value = true;
+        Check(Enumerable.Range(17,32).All(Admit) && !Admit(49) && sockets.Live == 48,
+            "A request can borrow only half the descriptor reserve");
+        PeerSockets.Asked.Value = false;
+        sockets.NewSearch();
+        Check(!Admit(49) && !all[1].SafeHandle.IsClosed && !all[17].SafeHandle.IsClosed,
+            "A search never borrows the reserve or reclaims an active request");
+    }
+    finally
+    {
+        PeerSockets.Asked.Value = false;
+        foreach (var socket in all) socket.Dispose();
+    }
 }
 
 const int Rounds = 25;

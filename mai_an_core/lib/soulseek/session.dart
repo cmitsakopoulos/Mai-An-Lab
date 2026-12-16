@@ -1631,7 +1631,10 @@ class SoulseekSession extends Notifier {
 
   /// Goes online if needed (a Soulseek search is consent), then streams
   /// peer responses until the search window closes.
-  Future<Stream<SoulseekResponse>> search(String query) async {
+  Future<Stream<SoulseekResponse>> search(
+    String query, {
+    DirectSearchControl? control,
+  }) async {
     final route = connectedRoute;
     await goOnline(resume: true);
     final engine = _engine;
@@ -1650,19 +1653,23 @@ class SoulseekSession extends Notifier {
     final out = StreamController<SoulseekResponse>();
     _searchOuts.add(out);
     late final StreamSubscription<SoulseekResponse> sub;
-    sub = engine
-        .search(query)
-        .listen(
-          out.add,
-          onError: (Object e) {
-            if (!out.isClosed) out.addError(e);
-          },
-          onDone: () {
-            _searchSubs.remove(sub);
-            _searchOuts.remove(out);
-            out.close();
-          },
-        );
+    final responses =
+        control != null &&
+            _iphoneMode == IPhoneSoulseekMode.direct &&
+            engine is DirectSearchEngine
+        ? (engine as DirectSearchEngine).searchControlled(query, control)
+        : engine.search(query);
+    sub = responses.listen(
+      out.add,
+      onError: (Object e) {
+        if (!out.isClosed) out.addError(e);
+      },
+      onDone: () {
+        _searchSubs.remove(sub);
+        _searchOuts.remove(out);
+        out.close();
+      },
+    );
     _searchSubs.add(sub);
     out.onCancel = () {
       _searchSubs.remove(sub);
@@ -2664,8 +2671,12 @@ class SoulseekSession extends Notifier {
       if (e.type == 'searchStats') {
         _record('slsk.search', {
           for (final k in const [
-            'outcome',
             'responses',
+            'users',
+            'files',
+            'chunks',
+            'locked',
+            'lateReclaimed',
             'refused',
             'routeRefused',
             'reclaimed',
@@ -2673,7 +2684,24 @@ class SoulseekSession extends Notifier {
             'live',
             'bound',
           ])
-            if (e.data[k] case final v? when v is num || v is String) k: v,
+            if (e.data[k] case final int count when count >= 0) k: count,
+          if (const {
+            'cancelled',
+            'completed',
+            'failed',
+            'truncated',
+          }.contains(e.data['outcome']))
+            'outcome': e.data['outcome'],
+          if (const {
+            'stop',
+            'cap',
+            'replaced',
+            'failed',
+            'completed',
+            'cancelled',
+            'background',
+          }.contains(e.data['reason']))
+            'reason': e.data['reason'],
         });
         return;
       }
