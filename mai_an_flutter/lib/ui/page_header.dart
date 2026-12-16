@@ -98,8 +98,10 @@ class _PageHeaderState extends State<PageHeader> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SizedBox(
-                      height: PageHeader.titleRowHeight,
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: PageHeader.titleRowHeight,
+                      ),
                       child: Padding(
                         // 44px targets with 22px icons: an 11px inner inset,
                         // so the last icon's edge lines up with the gutter.
@@ -155,15 +157,18 @@ class _Title extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final heading = Text(
-      title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: context.tones.text,
-        fontSize: 24,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.4,
+    final heading = Semantics(
+      header: true,
+      child: Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: context.tones.text,
+          fontSize: 24,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.4,
+        ),
       ),
     );
     final detail = caption == null
@@ -178,6 +183,13 @@ class _Title extends StatelessWidget {
               fontWeight: FontWeight.w500,
             ),
           );
+    if (context.isIPhone && detail != null) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [heading, detail],
+      );
+    }
     if (below && detail != null) {
       return FittedBox(
         fit: BoxFit.scaleDown,

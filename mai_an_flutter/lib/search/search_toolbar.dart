@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../downloads/download_dock.dart';
+import '../downloads/download_queue.dart';
 import '../soulseek/soulseek_ui.dart';
+import '../ui/dock_material.dart';
 import '../ui/anchored_menu.dart';
 import '../ui/app_switch.dart';
 import '../ui/frost.dart';
@@ -12,15 +15,73 @@ import 'search_screen.dart' show thousands;
 
 /// The source chip stays above the search field.
 class SearchToolbar extends StatelessWidget {
-  const SearchToolbar({super.key, required this.ctrl});
+  const SearchToolbar({
+    super.key,
+    required this.ctrl,
+    this.downloads,
+    this.onSnack,
+  });
 
   final SearchTabController ctrl;
+  final DownloadQueue? downloads;
+  final ValueChanged<String>? onSnack;
 
   @override
-  Widget build(BuildContext context) => Align(
-    alignment: Alignment.centerLeft,
-    child: SourcePickerChip(ctrl: ctrl),
-  );
+  Widget build(BuildContext context) {
+    final source = Align(
+      alignment: Alignment.centerLeft,
+      child: SourcePickerChip(ctrl: ctrl),
+    );
+    final queue = downloads;
+    if (!context.isIPhone || queue == null) return source;
+    // Unlike the activity pill, this remains after the last job stops.
+    final status = DownloadSummary.of(queue);
+    final compact =
+        MediaQuery.textScalerOf(context).scale(14) > 18 ||
+        MediaQuery.sizeOf(context).width < 350;
+    final icon = Badge(
+      isLabelVisible: status.needsAttention || status.active > 0,
+      backgroundColor: status.needsAttention
+          ? context.warning
+          : context.success,
+      child: const Icon(Icons.download_rounded, size: 21),
+    );
+    void open() {
+      FocusScope.of(context).unfocus();
+      showDownloadSheet(context, queue, onSnack ?? (_) {});
+    }
+
+    return Row(
+      children: [
+        Expanded(child: source),
+        const SizedBox(width: 8),
+        Semantics(
+          button: true,
+          label: 'Downloads',
+          value: status.label,
+          onTap: open,
+          excludeSemantics: true,
+          child: compact
+              ? IconButton(
+                  tooltip: 'Downloads',
+                  onPressed: open,
+                  icon: icon,
+                  style: HeaderAction.style,
+                )
+              : TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: context.tones.text,
+                    minimumSize: const Size(44, 44),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  icon: icon,
+                  onPressed: open,
+                  label: const Text('Downloads'),
+                ),
+        ),
+      ],
+    );
+  }
 }
 
 // ── Source picker ──────────────────────────────────────────────────────────
@@ -39,6 +100,8 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
 
   Future<void> _pick() async {
     final ctrl = widget.ctrl;
+    bool computerOnly(String source) =>
+        context.isIPhone && (source == 'qobuz' || source == 'deezer');
     setState(() => _open = true);
     final picked = await showAnchoredMenu<String>(
       context,
@@ -48,8 +111,10 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
           AnchoredMenuItem(
             value: src,
             label: sourceDisplayName(src),
-            subtitle: ctrl.sourceStatus(src).text,
-            dimmed: !ctrl.sourceStatus(src).ready,
+            subtitle: computerOnly(src)
+                ? 'Online search needs a protected computer'
+                : ctrl.sourceStatus(src).text,
+            dimmed: computerOnly(src) || !ctrl.sourceStatus(src).ready,
             leading: _SourceDot(color: context.source(src), size: 10),
           ),
       ],
@@ -60,7 +125,10 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
     if (mounted &&
         picked == 'soulseek' &&
         session != null &&
-        session.isIPhone) {
+        session.isIPhone &&
+        // A saved route is ready for Search. Choose Soulseek again to
+        // manage it, or open setup here if no route has been chosen.
+        (session.iphoneMode == null || ctrl.isSoulseek)) {
       await showSoulseekSheet(context, session);
       if (!mounted || session.iphoneMode == null) return;
     }
@@ -71,8 +139,13 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
   Widget build(BuildContext context) {
     final src = widget.ctrl.selectedSource;
     final color = context.source(src);
+    final duration = context.reduceMotion ? Duration.zero : Tokens.motionBase;
     return Semantics(
       button: true,
+      expanded: _open,
+      onTap: _pick,
+      excludeSemantics: true,
+      hint: 'Change source',
       label: 'Search source: ${sourceDisplayName(src)}',
       child: Tooltip(
         message: 'Change source',
@@ -82,7 +155,7 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
           // source's colour; it grows and shrinks to fit the name.
           child: TweenAnimationBuilder<Color?>(
             tween: ColorTween(end: color),
-            duration: Tokens.motionBase,
+            duration: duration,
             builder: (context, c, child) => GlassSurface(
               key: const ValueKey('source-chip-glass'),
               radius: 999,
@@ -94,7 +167,12 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
               borderColor: c.withValues(alpha: _open ? 0.65 : 0.4),
               padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
               child: SizedBox(
-                height: 36,
+                height: context.isIPhone
+                    ? MediaQuery.textScalerOf(
+                            context,
+                          ).scale(14).clamp(32.0, double.infinity) +
+                          12
+                    : 36,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -103,11 +181,11 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                     const SizedBox(width: 8),
                     Flexible(
                       child: AnimatedSize(
-                        duration: Tokens.motionBase,
+                        duration: duration,
                         curve: Tokens.curveIn,
                         alignment: Alignment.centerLeft,
                         child: AnimatedSwitcher(
-                          duration: Tokens.motionBase,
+                          duration: duration,
                           layoutBuilder: (current, previous) => Stack(
                             alignment: Alignment.centerLeft,
                             children: [...previous, ?current],
@@ -120,7 +198,17 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                             overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                              color: c,
+                              color: context.isIPhone
+                                  ? DockMaterial.legible(
+                                      c,
+                                      Color.alphaBlend(
+                                        c.withValues(alpha: _open ? .26 : .16),
+                                        context.tones.surface,
+                                      ),
+                                      min: 4.5,
+                                      ink: context.tones.text,
+                                    )
+                                  : c,
                               fontSize: 14,
                               height: 1.0,
                               fontWeight: FontWeight.w700,
@@ -132,7 +220,7 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                     const SizedBox(width: 4),
                     AnimatedRotation(
                       turns: _open ? 0.5 : 0,
-                      duration: Tokens.motionBase,
+                      duration: duration,
                       curve: Tokens.curveIn,
                       child: Icon(
                         Icons.keyboard_arrow_down_rounded,
@@ -460,30 +548,39 @@ class _Choice extends StatelessWidget {
     final accent = Theme.of(context).colorScheme.primary;
     return Material(
       color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(Tokens.radiusPill),
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: Tokens.motionFast,
-          curve: Tokens.curveIn,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            color: selected
-                ? accent.withValues(alpha: 0.18)
-                : context.tones.surface2.withValues(alpha: 0.7),
-            borderRadius: BorderRadius.circular(Tokens.radiusPill),
-            border: Border.all(
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Tokens.radiusPill),
+          onTap: onTap,
+          child: AnimatedContainer(
+            constraints: BoxConstraints(minHeight: context.isIPhone ? 44 : 0),
+            duration: context.reduceMotion ? Duration.zero : Tokens.motionFast,
+            curve: Tokens.curveIn,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
               color: selected
-                  ? context.tones.tintEdge(accent)
-                  : context.tones.edge,
+                  ? accent.withValues(alpha: 0.18)
+                  : context.tones.surface2.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(Tokens.radiusPill),
+              border: Border.all(
+                color: selected
+                    ? context.tones.tintEdge(accent)
+                    : context.tones.edge,
+              ),
             ),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: selected ? accent : context.tones.text,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: selected ? accent : context.tones.text,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
           ),
         ),

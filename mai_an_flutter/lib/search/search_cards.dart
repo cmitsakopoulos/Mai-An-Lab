@@ -288,13 +288,16 @@ class SearchEmptyState extends StatelessWidget {
     final action = actionLabel == null || onAction == null
         ? null
         : OutlinedButton(onPressed: onAction, child: Text(actionLabel!));
-    final text = Text(
-      message,
-      textAlign: compact ? TextAlign.start : TextAlign.center,
-      style: TextStyle(
-        color: problem ? context.tones.text : context.tones.dim,
-        fontSize: compact ? 12 : 14,
-        fontWeight: compact ? FontWeight.w400 : FontWeight.w600,
+    final text = Semantics(
+      liveRegion: problem,
+      child: Text(
+        message,
+        textAlign: compact ? TextAlign.start : TextAlign.center,
+        style: TextStyle(
+          color: problem ? context.tones.text : context.tones.dim,
+          fontSize: compact ? 12 : 14,
+          fontWeight: compact ? FontWeight.w400 : FontWeight.w600,
+        ),
       ),
     );
     if (compact) {
@@ -306,14 +309,19 @@ class SearchEmptyState extends StatelessWidget {
           border: Border.all(color: context.tones.tintEdge(tone)),
           borderRadius: BorderRadius.circular(Tokens.radiusCard),
         ),
-        child: Row(
-          children: [
-            Icon(icon, color: tone, size: 20),
-            const SizedBox(width: 10),
-            Expanded(child: text),
-            if (action != null) ...[const SizedBox(width: 6), action],
-          ],
-        ),
+        child: context.isIPhone && action != null
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [text, const SizedBox(height: 6), action],
+              )
+            : Row(
+                children: [
+                  Icon(icon, color: tone, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(child: text),
+                  if (action != null) ...[const SizedBox(width: 6), action],
+                ],
+              ),
       );
     }
     return Padding(
@@ -591,7 +599,7 @@ class SearchResultRow extends StatelessWidget {
     final quality = readResult(item).quality;
     final progress = downloadProgress;
     return SizedBox(
-      height: MediaRow.height,
+      height: MediaRow.heightOf(context),
       child: MediaRow(
         badge:
             resultFormat(item) ?? sourceDisplayName('${item['source'] ?? ''}'),

@@ -216,7 +216,7 @@ class _TrackPickerState extends State<_TrackPicker> {
                     ),
                   )
                 : ListView.builder(
-                    itemExtent: TrackRow.height,
+                    itemExtent: TrackRow.heightOf(context),
                     itemCount: _shown.length,
                     itemBuilder: (context, i) {
                       final t = _shown[i];
@@ -439,7 +439,7 @@ class _SmartBuilderState extends State<_SmartBuilder> {
                         onTap: _chooseSeed,
                       )
                     : SizedBox(
-                        height: TrackRow.height,
+                        height: TrackRow.heightOf(context),
                         child: TrackRow(
                           track: _seed!,
                           onTap: _chooseSeed,

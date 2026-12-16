@@ -451,7 +451,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (_selecting) {
       return SizedBox(
         key: key,
-        height: TrackRow.height,
+        height: TrackRow.heightOf(context),
         child: TrackRow(
           track: t,
           playing: t.path == playing,
@@ -491,7 +491,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       ),
     );
     if (!_editable) {
-      return SizedBox(key: key, height: TrackRow.height, child: row);
+      return SizedBox(key: key, height: TrackRow.heightOf(context), child: row);
     }
     final danger = context.status(const Color(0xFFFF4444));
     return Dismissible(
@@ -506,7 +506,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       onDismissed: (_) => _remove([t.path], what: 'Removed “${t.title}”.'),
       child: ReorderableDelayedDragStartListener(
         index: i,
-        child: SizedBox(height: TrackRow.height, child: row),
+        child: SizedBox(height: TrackRow.heightOf(context), child: row),
       ),
     );
   }
@@ -1201,7 +1201,7 @@ class _GreySection extends StatelessWidget {
             ),
           for (final t in songs)
             SizedBox(
-              height: TrackRow.height,
+              height: TrackRow.heightOf(context),
               child: TrackRow(track: t, onTap: () => onSong(t)),
             ),
         ],

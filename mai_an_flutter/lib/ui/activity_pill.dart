@@ -77,6 +77,7 @@ class _ActivityPillState extends State<ActivityPill> {
         }
 
         final visible = card != null;
+        if (context.reduceMotion) return card ?? const SizedBox.shrink();
         return AnimatedSize(
           duration: Tokens.motionBase,
           curve: Tokens.curveIn,
@@ -211,7 +212,9 @@ class _ActivityPillState extends State<ActivityPill> {
       onTap: widget.onOpenAudioSettings,
       leading: _IconBadge(
         color: accent,
-        child: _EqualizerPulse(color: accent),
+        child: context.reduceMotion
+            ? Icon(Icons.equalizer_rounded, size: 18, color: accent)
+            : _EqualizerPulse(color: accent),
       ),
       headline: headline,
       detail: detail,

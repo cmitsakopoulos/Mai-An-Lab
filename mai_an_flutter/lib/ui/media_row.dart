@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'dock_material.dart';
 import 'format_badge.dart';
 import 'tokens.dart';
 
@@ -32,6 +33,17 @@ class MediaRow extends StatelessWidget {
   /// library.py ROW_H.
   static const height = 64.0;
 
+  // The Library uses a fixed item extent for fast scrolling. Keep it
+  // consistent with the title and subtitle even at accessibility sizes.
+  static double heightOf(BuildContext context) {
+    if (!context.isIPhone) return height;
+    final scaler = MediaQuery.textScalerOf(context);
+    return ((scaler.scale(16) + scaler.scale(13)) * 1.5 + 16).clamp(
+      height,
+      double.infinity,
+    );
+  }
+
   /// The format badge's label (FLAC, MP3…).
   final String badge;
 
@@ -56,13 +68,24 @@ class MediaRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
+    final iphone = context.isIPhone;
+    final tint = Color.alphaBlend(
+      accent.withValues(alpha: .1),
+      context.tones.bg,
+    );
+    final ink = iphone
+        ? DockMaterial.legible(accent, tint, min: 4.5, ink: context.tones.text)
+        : accent;
     final row = Material(
       color: playing ? accent.withValues(alpha: 0.1) : Colors.transparent,
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
         child: Padding(
-          padding: EdgeInsets.only(left: 16.0 + depth * 16, right: 16),
+          padding: EdgeInsets.only(
+            left: iphone ? 12.0 + depth * 10 : 16.0 + depth * 16,
+            right: iphone ? 8 : 16,
+          ),
           child: Row(
             children: [
               if (selected case final ticked?)
@@ -79,7 +102,7 @@ class MediaRow extends StatelessWidget {
                   tone: badgeTone,
                   highlighted: badgeHighlighted ?? playing,
                 ),
-              const SizedBox(width: 16),
+              SizedBox(width: iphone ? 10 : 16),
               Expanded(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -90,8 +113,12 @@ class MediaRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: playing ? accent : context.tones.text,
-                        fontSize: 14,
+                        color: playing
+                            ? ink
+                            : dimmed && iphone
+                            ? context.tones.dimOnTint
+                            : context.tones.text,
+                        fontSize: iphone ? 16 : 14,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -101,8 +128,8 @@ class MediaRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: playing ? accent : context.tones.dim,
-                        fontSize: 12,
+                        color: playing ? ink : context.tones.dim,
+                        fontSize: iphone ? 13 : 12,
                       ),
                     ),
                   ],
@@ -115,6 +142,9 @@ class MediaRow extends StatelessWidget {
       ),
     );
     // Not here: the row is there but dimmed, until the file is.
+    if (dimmed && iphone) {
+      return Semantics(hint: 'Not on this iPhone', child: row);
+    }
     return dimmed ? Opacity(opacity: 0.55, child: row) : row;
   }
 }

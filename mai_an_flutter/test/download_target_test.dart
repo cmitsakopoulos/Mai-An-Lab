@@ -8,9 +8,13 @@ import 'package:mai_an_core/catalogue.dart' show DeviceRecord, DeviceRole;
 import 'package:mai_an_core/search_result.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/downloads/household_downloads.dart';
+import 'package:mai_an_lab/downloads/download_queue.dart'
+    show DownloadQueue, DownloadHost;
 import 'package:mai_an_lab/sync/sync_manager.dart';
 
 import 'sync_fakes.dart';
+
+class _Downloads extends Fake implements DownloadHost {}
 
 class _Host implements SyncHost {
   final prefs = <String, Object?>{};
@@ -121,6 +125,22 @@ void main() {
     expect(job.uid, uid);
     expect(h.waiting(job), isTrue);
     expect(h.line(job), 'Waiting for Studio Mac to come online');
+
+    final phone = HouseholdDownloads(
+      sync,
+      () => repo,
+      null,
+      localProviders: false,
+    );
+    await phone.refresh();
+    final queue = DownloadQueue(_Downloads())..household = phone;
+    expect(phone.devices.first.sources, isEmpty);
+    expect(phone.devices.last.sources, {'qobuz', 'deezer'});
+    await expectLater(queue.runAddressedHere(uid), throwsStateError);
+    await h.refresh();
+    expect(h.waiting(h.jobs.single), isTrue);
+    expect(h.jobs.single.cancelRequested, isFalse);
+    expect(queue.pending, isEmpty);
 
     expect(await h.cancelWaiting(uid), isTrue);
     final stopped = h.jobs.single;

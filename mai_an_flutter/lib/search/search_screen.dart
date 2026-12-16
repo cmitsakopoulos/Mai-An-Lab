@@ -136,6 +136,10 @@ class _SearchScreenState extends State<SearchScreen> {
 
   void _scrollToTop() {
     if (!_resultsScroll.hasClients) return;
+    if (context.reduceMotion) {
+      _resultsScroll.jumpTo(0);
+      return;
+    }
     unawaited(
       _resultsScroll.animateTo(
         0,
@@ -148,6 +152,10 @@ class _SearchScreenState extends State<SearchScreen> {
   void _showBetter() {
     _ctrl.showBetterMatches();
     if (_resultsScroll.hasClients) {
+      if (context.reduceMotion) {
+        _resultsScroll.jumpTo(0);
+        return;
+      }
       unawaited(
         _resultsScroll.animateTo(
           0,
@@ -295,7 +303,12 @@ class _SearchScreenState extends State<SearchScreen> {
     if (session?.isIPhone == true) {
       final route = session!.connectedRoute;
       final query = _ctrl.activeQuery;
-      if (route == null) return;
+      if (route == null) {
+        _snack(
+          'Start a Soulseek session and search again to download this copy.',
+        );
+        return;
+      }
       final tracks = [
         for (final r in records)
           if (r['media_type'] == 'album')
@@ -309,6 +322,9 @@ class _SearchScreenState extends State<SearchScreen> {
             identical(row['slsk_file'], item['slsk_file']),
       );
       if (tracks.isEmpty || tracks.any((r) => !current(r))) {
+        _snack(
+          'This copy is no longer in the results. Search again to refresh the sources.',
+        );
         return;
       }
       final files = tracks.map((r) => r['slsk_file'] as SoulseekFile).toList();
@@ -319,22 +335,24 @@ class _SearchScreenState extends State<SearchScreen> {
         files,
         peers.length == 1 ? '${peers.first}' : '${peers.length} peers',
       );
-      if (!permitted ||
-          !mounted ||
-          session.connectedRoute != route ||
-          _ctrl.activeQuery != query ||
-          !tracks.every(current)) {
-        return;
+      bool stillCurrent() {
+        if (!mounted) return false;
+        if (session.connectedRoute == route &&
+            _ctrl.activeQuery == query &&
+            tracks.every(current)) {
+          return true;
+        }
+        _snack(
+          'The session or results changed. Choose a current copy to download.',
+        );
+        return false;
       }
+
+      if (!permitted || !mounted || !stillCurrent()) return;
       // Folder results can expand while the permission dialog is visible.
       // Queue exactly the rows shown in that confirmation.
       Future<void> submit([String? tier]) async {
-        if (!mounted ||
-            session.connectedRoute != route ||
-            _ctrl.activeQuery != query ||
-            !tracks.every(current)) {
-          return;
-        }
+        if (!stillCurrent()) return;
         await _ctrl.downloadSoulseek(
           tracks,
           tier: tier,
@@ -424,7 +442,11 @@ class _SearchScreenState extends State<SearchScreen> {
                   if (ctrl.remoteEnabled)
                     Padding(
                       padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
-                      child: SearchToolbar(ctrl: ctrl),
+                      child: SearchToolbar(
+                        ctrl: ctrl,
+                        downloads: widget.downloads,
+                        onSnack: _snack,
+                      ),
                     ),
                   GlassSearchBar(
                     controller: _queryController,
@@ -604,7 +626,7 @@ class _SearchScreenState extends State<SearchScreen> {
           Tokens.pagePad(context),
           topPadding + 6,
           Tokens.pagePad(context),
-          24,
+          24 + ShellInsets.bottomOf(context),
         ),
         children: [_problemState(ctrl, openAuth: openAuth, compact: false)],
       );
@@ -615,9 +637,12 @@ class _SearchScreenState extends State<SearchScreen> {
       children.add(
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-          child: Text(
-            done.line,
-            style: TextStyle(color: context.tones.dim, fontSize: 12),
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              done.line,
+              style: TextStyle(color: context.tones.dim, fontSize: 13),
+            ),
           ),
         ),
       );
@@ -897,6 +922,24 @@ class _SearchScreenState extends State<SearchScreen> {
     required VoidCallback? openAuth,
     required bool compact,
   }) {
+    // main.dart deliberately refuses direct provider connections on iOS.
+    // Re-entering credentials or retrying cannot change the route.
+    if (context.isIPhone && !ctrl.isSoulseek) {
+      final view = switch (ctrl.viewMode) {
+        SearchViewMode.artists => LibraryView.artists,
+        SearchViewMode.albums => LibraryView.albums,
+        SearchViewMode.tracks => LibraryView.tracks,
+      };
+      return SearchEmptyState(
+        icon: Icons.vpn_lock_outlined,
+        message:
+            'Search ${ctrl.sourceLabel} on a protected computer. '
+            'This iPhone can’t verify the provider VPN and DNS.',
+        actionLabel: 'Open in Library',
+        onAction: () => widget.onOpenInLibrary(view, ctrl.activeQuery),
+        compact: compact,
+      );
+    }
     final block = ctrl.remoteBlock;
     final soulseek = ctrl.soulseek;
     final (String label, VoidCallback run) = switch (block) {
@@ -1035,6 +1078,11 @@ class _SearchScreenState extends State<SearchScreen> {
     final destination =
         item['source'] == 'soulseek' && _ctrl.soulseekThrough != null
         ? _ctrl.soulseekThrough!
+        : item['source'] == 'soulseek' && _ctrl.soulseek?.isIPhone == true
+        ? 'This iPhone'
+        : household?.needsComputer('${item['source']}') == true &&
+              household!.targetFor('${item['source']}').isEmpty
+        ? 'a protected computer'
         : household?.name(household.targetFor('${item['source']}')) ??
               'This phone';
     if (item['source'] == 'soulseek' &&

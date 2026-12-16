@@ -115,6 +115,16 @@ Future<String?> showQualitySelectorBatch(
       household?.devices.where((d) => d.sources.contains(source)).toList() ??
       [];
   var target = household?.targetFor(source) ?? '';
+  final computerOnly = household?.needsComputer(source) == true;
+  final chooseComputer = computerOnly && target.isEmpty;
+  if (chooseComputer) {
+    if (choices.isEmpty) {
+      onSnack('Connect a protected computer to download from this source.');
+      return null;
+    }
+    // Present the available computer explicitly, even with a preset tier.
+    target = choices.first.uid;
+  }
   final preset = normalizedDefaultTier(defaultQuality);
   Future<void> dispatch(String tier) async {
     if (target.isNotEmpty && household != null) {
@@ -143,10 +153,11 @@ Future<String?> showQualitySelectorBatch(
                 onPressed: () => Navigator.pop(ctx, false),
                 child: const Text('Cancel'),
               ),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Download on this phone instead'),
-              ),
+              if (!computerOnly)
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Download on this phone instead'),
+                ),
             ],
           ),
         );
@@ -167,7 +178,7 @@ Future<String?> showQualitySelectorBatch(
     }
   }
 
-  if (preset != null && choices.length <= 1) {
+  if (preset != null && choices.length <= 1 && !chooseComputer) {
     await dispatch(preset);
     return preset;
   }
