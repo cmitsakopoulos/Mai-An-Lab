@@ -601,9 +601,8 @@ void main() {
       expect(tagged, isTrue);
       expect(queue.history.single.state, JobState.done);
       expect(File('${dlDir.path}/01. Archangel.mp3').existsSync(), isTrue);
-      final hist = await history.load();
-      expect(hist.length, 1);
-      expect(hist.first['url'], 'https://www.qobuz.com/track/42');
+      // B4: legacy history.json is no longer written (replaced by household DownloadHistory).
+      expect(await history.load(), isEmpty);
 
       await lib.repository!.close();
       lib.dispose();

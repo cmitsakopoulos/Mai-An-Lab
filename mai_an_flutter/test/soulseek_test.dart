@@ -8,7 +8,8 @@ import 'package:mai_an_core/formats.dart' show FormatProfile;
 import 'package:mai_an_lab/core/config_file.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart';
-import 'package:mai_an_lab/downloads/download_dock.dart';
+import 'package:mai_an_lab/downloads/downloads_page.dart';
+import 'package:mai_an_lab/ui/source_capsule.dart';
 import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/search/local_search.dart';
 import 'package:mai_an_lab/search/search_screen.dart';
@@ -695,7 +696,11 @@ void main() {
           body: Builder(
             builder: (context) => Column(
               children: [
-                SoulseekDockPill(session: session),
+                SourceCapsule(
+                  soulseek: session,
+                  onSearchTab: false,
+                  onOpenDownloads: () {},
+                ),
                 TextButton(
                   onPressed: () => showSoulseekSheet(context, session),
                   child: const Text('open'),
@@ -724,7 +729,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: DownloadSheet(queue: queue, onSnack: (_) {}),
+          body: DownloadsPage(queue: queue, onSnack: (_) {}),
         ),
       ),
     );
@@ -898,7 +903,11 @@ void main() {
       expect(ctrl.filteredToNothing, isTrue);
       ctrl.clearFilters();
       expect(ctrl.tracks, hasLength(4));
-      expect(ctrl.refine.sort, SearchSort.quality, reason: 'sort is kept');
+      expect(
+        ctrl.refine.sort,
+        SearchSort.relevance,
+        reason: 'Clear resets sort to Best match (E3)',
+      );
 
       // A new search drops the text filter, not the standing ones.
       ctrl.setRefine(ctrl.refine.copyWith(text: 'x', freeSlotOnly: true));
@@ -1121,8 +1130,11 @@ void main() {
     final track = set.tracks.single;
     expect(resultFormat(track), 'FLAC');
     expect(resultSeconds(track), 245);
-    expect(resultSubtitle(track), 'Artist  ·  Album');
-    expect(resultSubtitle(set.albums.single), 'Artist  ·  1 file');
+    expect(
+      resultSubtitle(track),
+      'Artist  ·  Album  ·  1 source  ·  FLAC  ·  3.0 MB',
+    );
+    expect(resultSubtitle(set.albums.single), 'Artist  ·  1 file  ·  1 source');
     final details = {
       for (final (k, v) in SearchResultCard.details(track)) k: v,
     };
@@ -1210,7 +1222,7 @@ void main() {
           ),
       ];
       final ctrl = await pumpSearch(tester);
-      expect(find.text('2 results'), findsOneWidget);
+      expect(find.text('2 results'), findsNothing);
       expect(find.byType(ViewBar), findsOneWidget);
       expect(find.byType(MediaRow), findsNWidgets(2));
       expect(
@@ -1219,7 +1231,7 @@ void main() {
             .map((b) => b.tone),
         [FormatBadgeTone.lossless, FormatBadgeTone.hiRes],
       );
-      expect(find.byTooltip('2 sources'), findsOneWidget);
+      expect(find.textContaining('2 sources'), findsOneWidget);
       expect(find.byTooltip('Free slot'), findsOneWidget);
       await tester.tap(find.text('Folders'));
       await tester.pumpAndSettle();
@@ -1299,28 +1311,23 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('Folders'), findsWidgets);
     expect(find.text('Artists'), findsNothing);
+    expect(find.byTooltip('Sort'), findsNothing);
 
-    await tester.tap(find.byTooltip('Sort'));
+    await tester.tap(find.byTooltip('Filter results'));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(const ValueKey('anchored-menu-glass')),
-        matching: find.text('Size'),
-      ),
-    );
+    await tester.tap(find.text('Size'));
     await tester.pumpAndSettle();
     expect(ctrl.refine.sort, SearchSort.size);
     expect(ctrl.tracks.first['size'], 3000);
 
-    await tester.tap(find.byTooltip('Filter results'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Lossless only'));
     await tester.pumpAndSettle();
     expect(ctrl.tracks.single['filename'], contains('a.flac'));
     expect(find.text('Show 1 result'), findsOneWidget); // the Tracks tab
     await tester.tap(find.text('Show 1 result'));
     await tester.pumpAndSettle();
-    expect(find.text('1 of 3 results'), findsOneWidget);
+    expect(find.text('1 of 3 results'), findsNothing);
+    expect(find.text('Filters hide 2'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

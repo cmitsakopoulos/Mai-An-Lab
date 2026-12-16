@@ -11,162 +11,48 @@ import 'soulseek_models.dart';
 import 'soulseek_results.dart';
 import 'soulseek_session.dart';
 
-/// D4's in-app half: a small capsule in the dock, above every tab, for as
-/// long as a session is up (and once after it ends, saying why, until
-/// tapped). Compact on purpose so it doesn't sit over results: the controls
-/// (Go offline, Stay online, transfers) live in the sheet it opens. No
-/// animation: a looping one would redraw the screen the whole session.
-class SoulseekDockPill extends StatelessWidget {
-  const SoulseekDockPill({
-    super.key,
-    required this.session,
-    this.grouped = true,
-  });
-
-  final SoulseekSession session;
-  final bool grouped;
-
-  static bool isVisible(SoulseekSession? s) =>
-      s != null && (s.phase != SoulseekPhase.offline || s.endedUnseen);
-
-  /// One or two words: what the session is doing right now.
-  static String shortStatus(SoulseekSession s) {
-    final parts = <String>[
-      if (s.activeCount > 0) '${s.activeCount} downloading',
-      if (s.uploadingCount > 0) '${s.uploadingCount} uploading',
-    ];
-    return switch (s.phase) {
-      SoulseekPhase.offline => 'Went offline',
-      SoulseekPhase.connecting => 'Connecting…',
-      SoulseekPhase.draining => 'Finishing ${s.activeCount}',
-      SoulseekPhase.online => parts.isEmpty ? 'Online' : parts.join(' · '),
-    };
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: Listenable.merge([session.listenable, session.chat.listenable]),
-      builder: (context, _) {
-        if (!isVisible(session)) return const SizedBox.shrink();
-        final s = session;
-        final ended = s.phase == SoulseekPhase.offline;
-        final color = ended ? context.tones.dim : context.source('soulseek');
-        final unread = s.chat.badgeCount;
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: Center(
-            child: Tooltip(
-              message: ended
-                  ? (s.note ?? 'Soulseek went offline')
-                  : 'Soulseek: ${s.statusLine}',
-              child: GlassSurface(
-                radius: 999,
-                grouped: grouped,
-                borderColor: color.withValues(alpha: 0.45),
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    customBorder: const StadiumBorder(),
-                    onTap: () {
-                      s.acknowledgeEnded();
-                      unawaited(showSoulseekSheet(context, s));
-                    },
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(10, 5, ended ? 4 : 12, 5),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: color,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Soulseek',
-                            style: TextStyle(
-                              color: ended ? context.tones.text : color,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              shortStatus(s),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: context.tones.dim,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                          if (!ended && unread > 0) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: color.withValues(alpha: 0.2),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                '$unread new',
-                                style: TextStyle(
-                                  color: color,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
-                          if (ended)
-                            SizedBox(
-                              width: 28,
-                              height: 24,
-                              child: IconButton(
-                                icon: const Icon(Icons.close_rounded, size: 16),
-                                color: context.tones.dim,
-                                tooltip: 'Dismiss',
-                                padding: EdgeInsets.zero,
-                                onPressed: s.acknowledgeEnded,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
+/// One or two words describing what the Soulseek session is doing right now.
+String soulseekShortStatus(SoulseekSession s) {
+  final parts = <String>[
+    if (s.activeCount > 0) '${s.activeCount} downloading',
+    if (s.uploadingCount > 0) '${s.uploadingCount} uploading',
+  ];
+  return switch (s.phase) {
+    SoulseekPhase.offline => 'Went offline',
+    SoulseekPhase.connecting => 'Connecting…',
+    SoulseekPhase.draining => 'Finishing ${s.activeCount}',
+    SoulseekPhase.online => parts.isEmpty ? 'Online' : parts.join(' · '),
+  };
 }
 
 /// The Soulseek sheet: the session's state, its VPN, Stay online, and the
 /// downloads.
-Future<void> showSoulseekSheet(BuildContext context, SoulseekSession session) =>
-    showFrostedSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => _SoulseekSheet(session: session),
-    );
+Future<void> showSoulseekSheet(
+  BuildContext context,
+  SoulseekSession session, {
+  VoidCallback? onOpenDownloads,
+  int activeDownloads = 0,
+}) => showFrostedSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  showDragHandle: true,
+  builder: (context) => _SoulseekSheet(
+    session: session,
+    onOpenDownloads: onOpenDownloads,
+    activeDownloads: activeDownloads,
+  ),
+);
 
 class _SoulseekSheet extends StatelessWidget {
-  const _SoulseekSheet({required this.session});
+  const _SoulseekSheet({
+    required this.session,
+    this.onOpenDownloads,
+    this.activeDownloads = 0,
+  });
 
   final SoulseekSession session;
+  final VoidCallback? onOpenDownloads;
+  final int activeDownloads;
 
   @override
   Widget build(BuildContext context) {
@@ -306,7 +192,11 @@ class _SoulseekSheet extends StatelessWidget {
                     onCancel: () => unawaited(s.cancelUpload(u)),
                   ),
               ],
-              SoulseekChatSection(session: s),
+              SoulseekChatSection(
+                session: s,
+                onOpenDownloads: onOpenDownloads,
+                activeDownloads: activeDownloads,
+              ),
             ],
           ),
         );
@@ -445,70 +335,120 @@ class SoulseekDownloadRow extends StatelessWidget {
             : () => session.trySomeoneElse!(t),
       _ => null,
     };
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
+    final transferring = t.state == TransferState.transferring;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: transferring
+            ? color.withValues(alpha: 0.08)
+            : context.tones.surface,
+        borderRadius: BorderRadius.circular(Tokens.radiusCard),
+        border: Border.all(
+          color: transferring
+              ? context.tones.tintEdge(color)
+              : context.tones.edge,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Soulseek · ${SoulseekResultSet.titleFromFilename(t.file.basename)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: context.tones.text,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Soulseek · ${SoulseekResultSet.titleFromFilename(t.file.basename)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: context.tones.text,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      m.line,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: color,
+                        fontSize: 11.5,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  m.line,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: color, fontSize: 11),
-                ),
-                if (t.state == TransferState.transferring) ...[
-                  const SizedBox(height: 4),
-                  LinearProgressIndicator(
-                    value: t.progress,
-                    minHeight: 3,
-                    color: context.source('soulseek'),
-                    backgroundColor: context
-                        .source('soulseek')
-                        .withValues(alpha: 0.15),
+              ),
+              const SizedBox(width: 4),
+              if (run != null)
+                m.action == MessageAction.stop
+                    ? IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        color: context.tones.dim,
+                        tooltip: 'Stop',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 36,
+                          minHeight: 36,
+                        ),
+                        onPressed: run,
+                      )
+                    : TextButton(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: run,
+                        child: Text(m.action.label),
+                      ),
+              if (t.state.isFinished && m.action != MessageAction.dismiss)
+                IconButton(
+                  tooltip: 'Dismiss',
+                  color: context.tones.dim,
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 36,
+                    minHeight: 36,
                   ),
-                ],
-              ],
-            ),
+                  onPressed: () => session.dismiss(t),
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                ),
+              // Waiting rows can still be stopped while they offer another way.
+              if (m.action != MessageAction.stop &&
+                  !t.state.isFinished &&
+                  t.state != TransferState.paused)
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  color: context.tones.dim,
+                  tooltip: 'Stop',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 36,
+                    minHeight: 36,
+                  ),
+                  onPressed: () => session.cancel(t),
+                ),
+            ],
           ),
-          if (run != null)
-            m.action == MessageAction.stop
-                ? IconButton(
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    color: context.tones.dim,
-                    tooltip: 'Stop',
-                    onPressed: run,
-                  )
-                : TextButton(onPressed: run, child: Text(m.action.label)),
-          if (t.state.isFinished && m.action != MessageAction.dismiss)
-            IconButton(
-              tooltip: 'Dismiss',
-              onPressed: () => session.dismiss(t),
-              icon: const Icon(Icons.close_rounded, size: 18),
+          if (transferring) ...[
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: t.progress,
+                minHeight: 3,
+                color: context.source('soulseek'),
+                backgroundColor: context.tones.surface2,
+              ),
             ),
-          // Waiting rows can still be stopped while they offer another way.
-          if (m.action != MessageAction.stop &&
-              !t.state.isFinished &&
-              t.state != TransferState.paused)
-            IconButton(
-              icon: const Icon(Icons.close_rounded, size: 18),
-              color: context.tones.dim,
-              tooltip: 'Stop',
-              onPressed: () => session.cancel(t),
-            ),
+          ],
         ],
       ),
     );

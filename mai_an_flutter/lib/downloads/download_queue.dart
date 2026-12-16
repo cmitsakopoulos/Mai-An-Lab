@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/download_history.dart';
 import 'package:mai_an_core/download_jobs.dart' as addressed;
 import 'package:mai_an_core/download_workflow.dart';
 import 'package:mai_an_core/formats.dart';
@@ -258,11 +259,119 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   SoulseekSession? _soulseek;
   SoulseekSession? get soulseek => _soulseek;
+  final Set<String> _recordedSoulseekGroups = {};
   set soulseek(SoulseekSession? session) {
-    _soulseek?.removeListener(_notify);
+    _soulseek?.removeListener(_onSoulseekChanged);
     _soulseek = session;
-    session?.addListener(_notify);
+    session?.addListener(_onSoulseekChanged);
     _notify();
+  }
+
+  void _onSoulseekChanged() {
+    _recordFinishedSoulseek();
+    _notify();
+  }
+
+  void _recordFinishedSoulseek() {
+    final session = _soulseek;
+    final hh = _household;
+    if (session == null || hh == null) return;
+    final byGroup = <String, List<SoulseekTransfer>>{};
+    for (final t in session.transfers) {
+      final path = t.file.filename.replaceAll('\\', '/');
+      final slash = path.lastIndexOf('/');
+      final folder = slash > 0 ? path.substring(0, slash) : path;
+      final groupKey = '${t.username}|$folder';
+      (byGroup[groupKey] ??= []).add(t);
+    }
+    for (final entry in byGroup.entries) {
+      final group = entry.value;
+      if (!group.every(
+        (t) =>
+            t.state == TransferState.completed ||
+            t.state == TransferState.failed ||
+            t.state == TransferState.cancelled,
+      )) {
+        continue;
+      }
+      final sig = '${entry.key}:${group.length}';
+      if (!_recordedSoulseekGroups.add(sig)) continue;
+      final done = group
+          .where((t) => t.state == TransferState.completed)
+          .toList();
+      final failed = group
+          .where((t) => t.state == TransferState.failed)
+          .toList();
+      if (done.isEmpty && failed.isEmpty) continue; // all cancelled
+      final first = group.first;
+      final path = first.file.filename.replaceAll('\\', '/');
+      final parts = path.split('/').where((s) => s.isNotEmpty).toList();
+      final isFolder = group.length > 1;
+      final title = isFolder && parts.length >= 2
+          ? parts[parts.length - 2]
+          : (parts.isNotEmpty ? parts.last : first.file.filename);
+      final artist = isFolder && parts.length >= 3
+          ? parts[parts.length - 3]
+          : (parts.length >= 2 ? parts[parts.length - 2] : first.username);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final rec = DownloadRecord(
+        id: 'slsk_${now}_${entry.key.hashCode.abs()}',
+        title: title,
+        artist: artist,
+        kind: isFolder ? 'folder' : 'track',
+        source: 'soulseek',
+        format: first.file.extension.toUpperCase(),
+        deviceUid: hh.self ?? '',
+        deviceName: 'This phone',
+        startedAt: now,
+        finishedAt: now,
+        outcome: done.isNotEmpty
+            ? DownloadOutcome.done
+            : DownloadOutcome.failed,
+        reason: done.isEmpty ? failed.first.message : null,
+        trackCount: done.isNotEmpty ? done.length : group.length,
+      );
+      unawaited(hh.recordHistory(rec));
+    }
+  }
+
+  void _recordJobHistory(
+    DownloadJob job, {
+    required DownloadOutcome outcome,
+    int trackCount = 1,
+    String? reason,
+  }) {
+    final hh = _household;
+    if (hh == null || job.source == 'companion') return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final cover = '${job.metadata['image'] ?? job.metadata['image_url'] ?? ''}';
+    final rec = DownloadRecord(
+      id: 'job_${now}_${job.id}',
+      title: job.title.isEmpty ? 'Unknown' : job.title,
+      artist: job.artist,
+      kind: job.mediaType.isEmpty ? 'track' : job.mediaType,
+      coverUrl: cover.isEmpty ? null : cover,
+      source: job.source,
+      tier: job.qualityLabel,
+      format: job.qualityLabel,
+      deviceUid: hh.self ?? '',
+      deviceName: 'This phone',
+      startedAt: now,
+      finishedAt: now,
+      outcome: outcome,
+      reason: reason,
+      trackCount: trackCount,
+      request: {
+        'id': job.metadata['id'],
+        'source': job.source,
+        'media_type': job.mediaType,
+        'name': job.title,
+        'artist': job.artist,
+        'url': job.url,
+        if (cover.isNotEmpty) 'image': cover,
+      },
+    );
+    unawaited(hh.recordHistory(rec));
   }
 
   /// Service queue counters also drive the foreground worker and its
@@ -585,6 +694,7 @@ class DownloadQueue implements Listenable, TransferQueue {
 
   Future<void> _workflow(DownloadJob job) async {
     try {
+      var savedCount = 1;
       await runDownloadWorkflow(
         downloadDir: host.downloadDir,
         progress: (status, percent, detail) => set(
@@ -604,6 +714,7 @@ class DownloadQueue implements Listenable, TransferQueue {
             progress: progress,
             isCancelled: isCancelled,
           );
+          if (paths.isNotEmpty) savedCount = paths.length;
           final dsp = job.metadata['dsp_features'];
           final persist = host.persistFeatures;
           if (dsp is Map &&
@@ -629,6 +740,11 @@ class DownloadQueue implements Listenable, TransferQueue {
         percent: 100,
         detail: 'Download complete',
       );
+      _recordJobHistory(
+        job,
+        outcome: DownloadOutcome.done,
+        trackCount: savedCount,
+      );
       try {
         host.downloadSucceeded();
       } catch (e) {
@@ -651,6 +767,7 @@ class DownloadQueue implements Listenable, TransferQueue {
         percent: 0,
         detail: '$e',
       );
+      _recordJobHistory(job, outcome: DownloadOutcome.failed, reason: '$e');
     }
   }
 

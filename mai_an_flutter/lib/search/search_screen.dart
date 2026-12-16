@@ -79,6 +79,8 @@ class _SearchScreenState extends State<SearchScreen> {
   final _queryController = TextEditingController();
   final _resultsScroll = ScrollController();
   SearchTabController? _ownedController;
+  final Set<String> _seenRowKeys = {};
+  String _seenPlaceKey = '';
 
   SearchTabController get _ctrl => widget.controller ?? _ownedController!;
 
@@ -299,26 +301,17 @@ class _SearchScreenState extends State<SearchScreen> {
         final counts = ctrl.hasActiveQuery && ctrl.remoteEnabled
             ? ctrl.resultCounts
             : null;
-        final caption = switch (counts) {
-          null => null,
-          (:final shown, :final total) when shown != total =>
-            '${thousands(shown)} of ${thousands(total)} results',
-          (:final shown, total: _) =>
-            '${thousands(shown)} ${shown == 1 ? 'result' : 'results'}',
-        };
+        final hiddenByFilters = counts != null && counts.shown > 0
+            ? counts.total - counts.shown
+            : 0;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
               child: PageHeader(
                 title: 'Search',
-                caption: caption,
-                captionBelow: true,
                 actions: [
-                  if (counts != null) ...[
-                    SearchSortAction(ctrl: ctrl),
-                    SearchFilterAction(ctrl: ctrl),
-                  ],
+                  if (counts != null) SearchFilterAction(ctrl: ctrl),
                   if (hasHistory && !ctrl.hasActiveQuery)
                     HeaderAction(
                       icon: Icons.history_rounded,
@@ -333,19 +326,17 @@ class _SearchScreenState extends State<SearchScreen> {
                     ),
                 ],
                 bottom: [
-                  if (ctrl.remoteEnabled)
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
-                      child: SearchToolbar(ctrl: ctrl),
-                    ),
                   GlassSearchBar(
                     controller: _queryController,
+                    leading: ctrl.remoteEnabled
+                        ? SourcePickerChip(ctrl: ctrl, compact: true)
+                        : null,
                     hintText: !ctrl.remoteEnabled
                         ? 'Search your library…'
                         : ctrl.isSoulseek
                         ? 'Search Soulseek: artist, album, file…'
                         : 'Artist, album or track…',
-                    loading: ctrl.remotePending,
+                    loading: ctrl.remotePending || ctrl.soulseekSearching,
                     textInputAction: TextInputAction.search,
                     grouped: true,
                     margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
@@ -362,43 +353,117 @@ class _SearchScreenState extends State<SearchScreen> {
                         onSelect: ctrl.setViewMode,
                       ),
                     ),
-                  // Long work as a banner under the bar, like the
-                  // Library's scan (5.2 M2, U4): no card over the results.
-                  if (ctrl.searchBanner case final m?)
-                    ProgressBanner(
-                      value: null,
-                      status: m.line,
-                      action: ctrl.soulseekSearching
-                          ? TextButton(
-                              onPressed: ctrl.stopSoulseekSearch,
-                              child: const Text('Stop'),
+                  AnimatedSize(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : Tokens.motionFast,
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.topCenter,
+                    child: AnimatedSwitcher(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : Tokens.motionFast,
+                      child: hiddenByFilters > 0
+                          ? Padding(
+                              key: const ValueKey('filters-hidden-bar'),
+                              padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 4),
+                              child: Row(
+                                children: [
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () => showRefineSheet(context, ctrl),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 4,
+                                      ),
+                                      child: Text(
+                                        'Filters hide ${thousands(hiddenByFilters)}',
+                                        style: TextStyle(
+                                          color: context.tones.dim,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    ' · ',
+                                    style: TextStyle(
+                                      color: context.tones.dim,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: ctrl.clearFilters,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 4,
+                                      ),
+                                      child: Text(
+                                        'Clear',
+                                        style: TextStyle(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.primary,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             )
-                          : null,
+                          : const SizedBox.shrink(
+                              key: ValueKey('filters-hidden-empty'),
+                            ),
                     ),
-                  if (ctrl.previewCardVisible)
-                    ProgressBanner(
-                      value: null,
-                      status: ctrl.previewDetail.trim().isEmpty
-                          ? ctrl.previewStatus
-                          : '${ctrl.previewStatus} · ${ctrl.previewDetail}',
-                      action: TextButton(
-                        onPressed: ctrl.cancelPreview,
-                        child: const Text('Stop'),
-                      ),
-                    ),
+                  ),
                 ],
                 child: Builder(
                   builder: (context) {
                     final topChromeHeight = HeaderInsets.topOf(context);
+                    final noMotion = MediaQuery.disableAnimationsOf(context);
+                    final overlayBanners = <Widget>[
+                      if (ctrl.searchBanner case final m?)
+                        ProgressBanner(
+                          value: null,
+                          status: m.line,
+                          overlay: true,
+                          action: ctrl.soulseekSearching
+                              ? TextButton(
+                                  onPressed: ctrl.stopSoulseekSearch,
+                                  child: const Text('Stop'),
+                                )
+                              : null,
+                        ),
+                      if (ctrl.previewCardVisible)
+                        ProgressBanner(
+                          value: null,
+                          overlay: true,
+                          status: ctrl.previewDetail.trim().isEmpty
+                              ? ctrl.previewStatus
+                              : '${ctrl.previewStatus} · ${ctrl.previewDetail}',
+                          action: TextButton(
+                            onPressed: ctrl.cancelPreview,
+                            child: const Text('Stop'),
+                          ),
+                        ),
+                    ];
                     return Stack(
                       fit: StackFit.expand,
                       children: [
                         Positioned.fill(
                           child: ctrl.hasActiveQuery
-                              ? _buildSearchResults(
-                                  context,
-                                  ctrl,
-                                  topPadding: topChromeHeight,
+                              ? AnimatedSwitcher(
+                                  duration: noMotion
+                                      ? Duration.zero
+                                      : const Duration(milliseconds: 150),
+                                  child: _buildSearchResults(
+                                    context,
+                                    ctrl,
+                                    topPadding: topChromeHeight,
+                                  ),
                                 )
                               : ListenableBuilder(
                                   listenable: widget.landing,
@@ -413,22 +478,70 @@ class _SearchScreenState extends State<SearchScreen> {
                                   ),
                                 ),
                         ),
+                        Positioned(
+                          top: topChromeHeight + 4,
+                          left: hPad,
+                          right: hPad,
+                          child: IgnorePointer(
+                            ignoring: overlayBanners.isEmpty,
+                            child: AnimatedSwitcher(
+                              duration: noMotion
+                                  ? Duration.zero
+                                  : Tokens.motionFast,
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeInCubic,
+                              transitionBuilder: (child, anim) =>
+                                  AnimatedBuilder(
+                                    animation: anim,
+                                    builder: (_, c) => Transform.translate(
+                                      offset: Offset(
+                                        0,
+                                        -6.0 * (1.0 - anim.value),
+                                      ),
+                                      child: FadeTransition(
+                                        opacity: anim,
+                                        child: c,
+                                      ),
+                                    ),
+                                    child: child,
+                                  ),
+                              child: overlayBanners.isNotEmpty
+                                  ? Column(
+                                      key: ValueKey(
+                                        'overlay-${overlayBanners.length}',
+                                      ),
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: overlayBanners,
+                                    )
+                                  : const SizedBox.shrink(
+                                      key: ValueKey('overlay-empty'),
+                                    ),
+                            ),
+                          ),
+                        ),
                         if (ctrl.hasActiveQuery)
                           Positioned(
-                            right: hPad,
+                            left: 0,
+                            right: 0,
                             bottom:
                                 16 +
                                 ShellInsets.bottomOf(context) +
                                 (ctrl.selectionMode ? 60 : 0),
-                            child: ValueListenableBuilder(
-                              valueListenable: _showTop,
-                              builder: (context, show, _) => AnimatedScale(
-                                scale: show ? 1 : 0,
-                                duration: Tokens.motionFast,
-                                child: IconButton.filledTonal(
-                                  tooltip: 'Back to the top',
-                                  icon: const Icon(Icons.arrow_upward_rounded),
-                                  onPressed: show ? _scrollToTop : null,
+                            child: Center(
+                              child: ValueListenableBuilder(
+                                valueListenable: _showTop,
+                                builder: (context, show, _) => AnimatedScale(
+                                  scale: show ? 1 : 0,
+                                  duration: noMotion
+                                      ? Duration.zero
+                                      : Tokens.motionFast,
+                                  child: IconButton.filledTonal(
+                                    tooltip: 'Back to the top',
+                                    icon: const Icon(
+                                      Icons.arrow_upward_rounded,
+                                    ),
+                                    onPressed: show ? _scrollToTop : null,
+                                  ),
                                 ),
                               ),
                             ),
@@ -475,6 +588,7 @@ class _SearchScreenState extends State<SearchScreen> {
     // then skeleton rows.
     if (ctrl.remotePending) {
       return ListView(
+        key: const ValueKey('search-skeleton'),
         controller: _resultsScroll,
         padding: EdgeInsets.fromLTRB(
           Tokens.pagePad(context),
@@ -573,9 +687,20 @@ class _SearchScreenState extends State<SearchScreen> {
       );
     }
 
-    // One list, no pages (5.2 P1): the rows are built lazily as they
-    // scroll in, so 2,000 results cost what's on screen.
+    // One list, no pages (5.2 P1): group top-level rows with their expanded
+    // children so each expanded album/folder/artist sits in one softly tinted
+    // surface (F4) and animates open/closed smoothly (F5) while keeping lazy
+    // building for 2,000+ results.
     final rows = ctrl.visibleRows(withGet: !ctrl.selectionMode);
+    final groups = <({int startIndex, SearchTreeRow root, List<(int, SearchTreeRow)> children})>[];
+    for (var i = 0; i < rows.length; i++) {
+      final r = rows[i];
+      if (r.depth == 0 || groups.isEmpty) {
+        groups.add((startIndex: i, root: r, children: []));
+      } else {
+        groups.last.children.add((i, r));
+      }
+    }
     final transfers = {
       for (final transfer
           in ctrl.soulseek?.transfers ?? const <SoulseekTransfer>[])
@@ -585,7 +710,15 @@ class _SearchScreenState extends State<SearchScreen> {
     if (rows.isEmpty) _appendEmpty(ctrl, children, hasLocal: hasLocalForMode);
 
     final hPad = Tokens.pagePad(context);
+    final noMotion = MediaQuery.disableAnimationsOf(context);
+    if (_seenPlaceKey != _placeKey) {
+      _seenPlaceKey = _placeKey;
+      _seenRowKeys.clear();
+    }
+    final animateStreamed = !noMotion && ctrl.isSoulseek && ctrl.soulseekSearching;
+    final hadSeenBefore = _seenRowKeys.isNotEmpty;
     return CustomScrollView(
+      key: const ValueKey('search-results'),
       controller: _resultsScroll,
       slivers: [
         SliverPadding(
@@ -601,11 +734,12 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
           sliver: SliverList.builder(
             key: ValueKey(_placeKey),
-            itemCount: rows.length + 1,
-            itemBuilder: (context, i) {
-              if (i == rows.length) return _moreFooter(ctrl);
+            itemCount: groups.length + 1,
+            itemBuilder: (context, gi) {
+              if (gi == groups.length) return _moreFooter(ctrl);
+              final g = groups[gi];
               // Near the end: ask Qobuz/Deezer for the next page (P2).
-              if (i >= rows.length - 10 &&
+              if (gi >= groups.length - 10 &&
                   ctrl.canLoadMore &&
                   !ctrl.loadingMoreResults &&
                   ctrl.loadMoreError == null) {
@@ -613,19 +747,110 @@ class _SearchScreenState extends State<SearchScreen> {
                   (_) => unawaited(ctrl.loadMoreResults()),
                 );
               }
-              final row = rows[i];
-              if (row.item['media_type'] == 'load_more_artist') {
-                WidgetsBinding.instance.addPostFrameCallback(
-                  (_) => ctrl.autoLoadArtistAlbums(row.item),
-                );
-              }
-              return _buildResultRow(
+              final rk = ctrl.resultKey(g.root.item);
+              final isFresh =
+                  _seenRowKeys.add(rk) && hadSeenBefore && animateStreamed;
+              Widget wrapFresh(Widget w) => isFresh
+                  ? TweenAnimationBuilder<double>(
+                      key: ValueKey('fresh:$rk'),
+                      tween: Tween(begin: 0, end: 1),
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOut,
+                      builder: (_, v, child) => Opacity(opacity: v, child: child),
+                      child: w,
+                    )
+                  : w;
+              final rootWidget = _buildResultRow(
                 ctrl,
-                i,
-                row.item,
-                depth: row.depth,
+                g.startIndex,
+                g.root.item,
+                depth: g.root.depth,
                 transfers: transfers,
                 job: job,
+              );
+              final mType = '${g.root.item['media_type'] ?? 'track'}';
+              if (mType != 'album' && mType != 'artist') {
+                return wrapFresh(rootWidget);
+              }
+              final open = g.children.isNotEmpty;
+              final childWidgets = [
+                for (final (idx, child) in g.children) ...[
+                  if (child.item['media_type'] == 'load_more_artist')
+                    Builder(
+                      builder: (context) {
+                        WidgetsBinding.instance.addPostFrameCallback(
+                          (_) => ctrl.autoLoadArtistAlbums(child.item),
+                        );
+                        return _buildResultRow(
+                          ctrl,
+                          idx,
+                          child.item,
+                          depth: child.depth,
+                          transfers: transfers,
+                          job: job,
+                        );
+                      },
+                    )
+                  else
+                    _buildResultRow(
+                      ctrl,
+                      idx,
+                      child.item,
+                      depth: child.depth,
+                      transfers: transfers,
+                      job: job,
+                    ),
+                ],
+              ];
+              return AnimatedContainer(
+                duration: noMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                margin: EdgeInsets.symmetric(vertical: open ? 6 : 0),
+                decoration: open
+                    ? BoxDecoration(
+                        color: context.tones.surface.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(Tokens.radiusCard),
+                        border: Border.all(color: context.tones.edge),
+                      )
+                    : const BoxDecoration(),
+                clipBehavior: open ? Clip.antiAlias : Clip.none,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      rootWidget,
+                      AnimatedSize(
+                        duration: noMotion
+                            ? Duration.zero
+                            : const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        alignment: Alignment.topCenter,
+                        child: AnimatedOpacity(
+                          duration: noMotion
+                              ? Duration.zero
+                              : const Duration(milliseconds: 180),
+                          opacity: open ? 1 : 0,
+                          child: open
+                              ? Padding(
+                                  padding: const EdgeInsets.only(
+                                    left: 8,
+                                    right: 8,
+                                    bottom: 6,
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: childWidgets,
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               );
             },
           ),

@@ -1,292 +1,27 @@
-import '../soulseek/soulseek_ui.dart';
-import 'package:mai_an_core/download_jobs.dart' as remote;
 import 'package:flutter/material.dart';
+import 'package:mai_an_core/download_jobs.dart' as remote;
 
 import '../search/search_messages.dart';
 import '../ui/tokens.dart';
 import 'download_queue.dart';
-import '../ui/frost.dart';
 
-/// ui/player/download_dock.py: the app-wide download surface. A collapsed
-/// pill above the mini player while anything is active, and a full-height
-/// sheet with every job. Both read the same [DownloadQueue], so they can't
-/// disagree.
+/// Row widgets for the Downloads page (live on-phone queue + remote household
+/// jobs). Both read the same [DownloadQueue], so they stay in sync.
 
-/// `STATE_VISUALS`: one row per state.
 (IconData, Color) _stateVisual(BuildContext context, JobState s, Color cyan) =>
     switch (s) {
-      JobState.queued => (Icons.schedule_rounded, Tokens.dim),
+      JobState.queued => (Icons.schedule_rounded, context.tones.dim),
       JobState.downloading => (Icons.arrow_circle_down_rounded, cyan),
       JobState.done => (Icons.check_circle_rounded, context.success),
       JobState.failed => (Icons.error_rounded, context.danger),
-      JobState.cancelled => (Icons.remove_circle_rounded, Tokens.dim),
+      JobState.cancelled => (Icons.remove_circle_rounded, context.tones.dim),
     };
 
 double? _fraction(double pct) => pct >= 0 ? pct / 100 : null;
 
-/// The collapsed pill: fades and slides in while jobs are active.
-class DownloadPill extends StatelessWidget {
-  const DownloadPill({super.key, required this.queue, required this.onSnack});
-
-  final DownloadQueue queue;
-  final void Function(String text) onSnack;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: queue,
-      builder: (context, _) {
-        final active = queue.activeCount;
-        final shown = active > 0;
-        return AnimatedSlide(
-          offset: shown ? Offset.zero : const Offset(0, 0.3),
-          duration: Tokens.motionBase,
-          curve: Tokens.curveIn,
-          child: AnimatedOpacity(
-            opacity: shown ? 1 : 0,
-            duration: Tokens.motionFast,
-            curve: Tokens.curveIn,
-            // Flet hides it outright when idle; no space is kept.
-            child: shown ? _pill(context, active) : const SizedBox.shrink(),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _pill(BuildContext context, int active) {
-    final cyan = Theme.of(context).colorScheme.primary;
-    final current = queue.currentJob;
-    String headline, detail;
-    double? fraction;
-    if (current != null) {
-      headline = active > 1 ? '$active downloading' : current.title;
-      final status = current.status.isEmpty ? 'Downloading' : current.status;
-      detail = active > 1
-          ? '$status · ${current.title}'
-          : '$status${current.detail.isNotEmpty ? ' · ${current.detail}' : ''}';
-      fraction = _fraction(current.percent);
-    } else {
-      headline = '$active queued';
-      detail = 'Waiting to start…';
-    }
-    final hPad = Tokens.dockPad(context);
-    return GlassSurface(
-      radius: 16,
-      grouped: true,
-      margin: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: () => showDownloadSheet(context, queue, onSnack),
-          child: Stack(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 9, 10, 8),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        value: fraction,
-                        strokeWidth: 2.5,
-                        color: cyan,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            headline,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Tokens.text,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 1),
-                          Text(
-                            detail,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Tokens.dim,
-                              fontSize: 11,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    const Icon(
-                      Icons.keyboard_arrow_up_rounded,
-                      color: Tokens.dim,
-                      size: 20,
-                    ),
-                  ],
-                ),
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: LinearProgressIndicator(
-                  value: fraction,
-                  color: cyan,
-                  backgroundColor: Tokens.surface2,
-                  minHeight: 2,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// `expand`: the full-height sheet.
-Future<void> showDownloadSheet(
-  BuildContext context,
-  DownloadQueue queue,
-  void Function(String text) onSnack,
-) => showFrostedSheet<void>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  backgroundColor: Tokens.surface,
-  shape: const RoundedRectangleBorder(
-    borderRadius: BorderRadius.vertical(
-      top: Radius.circular(Tokens.radiusSheet),
-    ),
-  ),
-  builder: (_) => DownloadSheet(queue: queue, onSnack: onSnack),
-);
-
-class DownloadSheet extends StatelessWidget {
-  const DownloadSheet({super.key, required this.queue, required this.onSnack});
-
-  final DownloadQueue queue;
-  final void Function(String text) onSnack;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: MediaQuery.sizeOf(context).height,
-      child: ListenableBuilder(
-        listenable: queue,
-        builder: (context, _) {
-          final jobs = queue.jobs;
-          final transfers = queue.soulseek?.transfers ?? const [];
-          final active = queue.visibleActiveCount;
-          final addressed =
-              queue.household?.jobs ?? const <remote.DownloadJob>[];
-          final countAll = jobs.length + transfers.length + addressed.length;
-          final finished = countAll - active;
-          final count = active > 0
-              ? '$active in progress'
-                    '${finished > 0 ? ' · $finished finished' : ''}'
-              : (finished > 0 ? '$finished finished' : 'Nothing queued');
-          return Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 10, bottom: 6),
-                child: Container(
-                  width: 36,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: Tokens.surfaceElevated,
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 2, 20, 6),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Downloads',
-                        style: TextStyle(
-                          color: Tokens.text,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        count,
-                        style: const TextStyle(color: Tokens.dim, fontSize: 12),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const Divider(color: Tokens.borderSubtle, height: 1),
-              Expanded(
-                child: countAll == 0
-                    ? const Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.download_done_rounded,
-                              color: Tokens.dim,
-                              size: 48,
-                            ),
-                            SizedBox(height: 8),
-                            Text(
-                              'Nothing downloading',
-                              style: TextStyle(color: Tokens.dim, fontSize: 14),
-                            ),
-                          ],
-                        ),
-                      )
-                    : Scrollbar(
-                        child: ListView.separated(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                          itemCount: countAll,
-                          separatorBuilder: (_, _) => const SizedBox(height: 8),
-                          itemBuilder: (context, i) {
-                            if (i < addressed.length) {
-                              return _RemoteJob(queue, addressed[i]);
-                            }
-                            i -= addressed.length;
-                            return i < transfers.length
-                                ? SoulseekDownloadRow(
-                                    transfer: transfers[i],
-                                    session: queue.soulseek!,
-                                  )
-                                : _JobRow(
-                                    job: jobs[i - transfers.length],
-                                    queue: queue,
-                                    onSnack: onSnack,
-                                  );
-                          },
-                        ),
-                      ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _JobRow extends StatelessWidget {
-  const _JobRow({
+class DownloadJobRow extends StatelessWidget {
+  const DownloadJobRow({
+    super.key,
     required this.job,
     required this.queue,
     required this.onSnack,
@@ -299,6 +34,7 @@ class _JobRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cyan = Theme.of(context).colorScheme.primary;
+    final tones = context.tones;
     final state = job.state;
     final (icon, tint) = _stateVisual(context, state, cyan);
     final downloading = state == JobState.downloading;
@@ -307,13 +43,11 @@ class _JobRow extends StatelessWidget {
       width: 44,
       height: 44,
       decoration: BoxDecoration(
-        color: Tokens.surface2,
+        color: tones.surface2,
         borderRadius: BorderRadius.circular(Tokens.radiusThumb),
-        border: Border.all(color: Tokens.edge),
+        border: Border.all(color: tones.edge),
       ),
       clipBehavior: Clip.antiAlias,
-      // Mac transfers carry no artwork URL; remote art comes with the
-      // sources (phase 6).
       child: job.image.startsWith('http')
           ? Image.network(
               job.image,
@@ -331,7 +65,7 @@ class _JobRow extends StatelessWidget {
       child: Text(
         text,
         style: TextStyle(
-          color: color == Tokens.dim ? Tokens.dim : color,
+          color: color,
           fontSize: 9,
           fontWeight: FontWeight.w700,
         ),
@@ -342,10 +76,10 @@ class _JobRow extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       decoration: BoxDecoration(
-        color: downloading ? tint.withValues(alpha: 0.10) : Tokens.surface2,
+        color: downloading ? tint.withValues(alpha: 0.10) : tones.surface,
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
         border: Border.all(
-          color: downloading ? Tokens.tintEdge(tint) : Tokens.edge,
+          color: downloading ? tones.tintEdge(tint) : tones.edge,
         ),
       ),
       child: Column(
@@ -362,8 +96,8 @@ class _JobRow extends StatelessWidget {
                       job.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: tones.text,
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                       ),
@@ -376,16 +110,13 @@ class _JobRow extends StatelessWidget {
                             job.artist,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Tokens.dim,
-                              fontSize: 12,
-                            ),
+                            style: TextStyle(color: tones.dim, fontSize: 12),
                           ),
                         ),
                         const SizedBox(width: 6),
                         badge(job.source.toUpperCase(), accent, 0.15),
                         const SizedBox(width: 5),
-                        badge(job.qualityLabel, Tokens.dim, 0.10),
+                        badge(job.qualityLabel, tones.dim, 0.12),
                       ],
                     ),
                     const SizedBox(height: 2),
@@ -395,48 +126,58 @@ class _JobRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: tint,
-                        fontSize: 10,
+                        fontSize: 10.5,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ],
                 ),
               ),
+              const SizedBox(width: 2),
               if (state == JobState.failed || state == JobState.cancelled)
                 IconButton(
-                  icon: const Icon(Icons.refresh_rounded),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
                   color: cyan,
-                  iconSize: 18,
                   tooltip: 'Retry',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 36,
+                    minHeight: 36,
+                  ),
                   onPressed: () => queue.retry(job.id),
                 ),
               IconButton(
-                icon: const Icon(Icons.close_rounded),
-                color: Tokens.dim,
-                iconSize: 18,
+                icon: const Icon(Icons.close_rounded, size: 18),
+                color: tones.dim,
                 tooltip: state.terminal ? 'Dismiss' : 'Cancel',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                 onPressed: () => queue.remove(job.id),
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          if (downloading)
-            LinearProgressIndicator(
-              value: _fraction(job.percent),
-              color: tint,
-              backgroundColor: Tokens.surface2,
-              minHeight: 3,
-            )
-          else
-            const SizedBox(height: 3),
+          if (downloading) ...[
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: _fraction(job.percent),
+                color: tint,
+                backgroundColor: tones.surface2,
+                minHeight: 3,
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-class _RemoteJob extends StatelessWidget {
-  const _RemoteJob(this.queue, this.job);
+class RemoteDownloadJobRow extends StatelessWidget {
+  const RemoteDownloadJobRow(this.queue, this.job, {super.key});
   final DownloadQueue queue;
   final remote.DownloadJob job;
 
@@ -457,80 +198,198 @@ class _RemoteJob extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final household = queue.household!;
-    return ListTile(
-      leading: Icon(
-        job.phase == remote.DownloadJobPhase.failed
-            ? Icons.error_outline
-            : Icons.devices,
+    final tones = context.tones;
+    final accent = Theme.of(context).colorScheme.primary;
+    final failed = job.phase == remote.DownloadJobPhase.failed;
+    final transferring = job.phase == remote.DownloadJobPhase.transferring;
+    final srcColor = context.source(job.source);
+    final tint = failed ? context.warning : (transferring ? accent : tones.dim);
+    final total = job.items.length;
+    final done = job.progress.items
+        .where((i) => i.state == remote.DownloadItemState.done)
+        .length;
+    final fraction = transferring && total > 0
+        ? (done / total).clamp(0.0, 1.0)
+        : null;
+
+    final actions = <Widget>[
+      if (job.requestedBy == household.self && job.otherPeerFiles().isNotEmpty)
+        TextButton(
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          ),
+          onPressed: () async {
+            try {
+              await household.tryOtherPeer(job.uid);
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Queued on ${household.name(job.targetDevice)}.',
+                    ),
+                  ),
+                );
+              }
+            } catch (e) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: Text('$e')));
+              }
+            }
+          },
+          child: const Text('Try someone else'),
+        ),
+      if ((failed || household.waiting(job)) &&
+          job.source != 'library' &&
+          job.requestedBy == household.self)
+        TextButton(
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          ),
+          onPressed: () => _local(context),
+          child: const Text('Download on this phone instead'),
+        ),
+      if (job.phase == remote.DownloadJobPhase.pausedInUse &&
+          job.requestedBy == household.self &&
+          !job.cancelRequested)
+        TextButton(
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          ),
+          onPressed: () async {
+            try {
+              await household.resume(job);
+            } catch (e) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: Text('$e')));
+              }
+            }
+          },
+          child: const Text('Hand back to computer'),
+        ),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: failed
+            ? context.warning.withValues(alpha: 0.08)
+            : (transferring ? accent.withValues(alpha: 0.08) : tones.surface),
+        borderRadius: BorderRadius.circular(Tokens.radiusCard),
+        border: Border.all(
+          color: failed
+              ? tones.tintEdge(context.warning)
+              : (transferring ? tones.tintEdge(accent) : tones.edge),
+        ),
       ),
-      title: Text(
-        '${job.source} · ${job.items.first.title}',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      subtitle: Column(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(household.line(job)),
-          if (job.requestedBy == household.self &&
-              job.otherPeerFiles().isNotEmpty)
-            TextButton(
-              onPressed: () async {
-                try {
-                  await household.tryOtherPeer(job.uid);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'Queued on ${household.name(job.targetDevice)}.',
+          Row(
+            children: [
+              Icon(
+                failed ? Icons.error_outline_rounded : Icons.devices_rounded,
+                size: 20,
+                color: tint,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            job.items.first.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: tones.text,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: srcColor.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            job.source.toUpperCase(),
+                            style: TextStyle(
+                              color: srcColor,
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      household.line(job),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: failed ? context.warning : tones.dim,
+                        fontSize: 12,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
-                    );
-                  }
-                } catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(
-                      context,
-                    ).showSnackBar(SnackBar(content: Text('$e')));
-                  }
-                }
-              },
-              child: const Text('Try someone else'),
+                    ),
+                  ],
+                ),
+              ),
+              if (!job.phase.terminal && !job.cancelRequested) ...[
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Stop',
+                  icon: const Icon(Icons.stop_rounded, size: 19),
+                  color: tones.dim,
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 36,
+                    minHeight: 36,
+                  ),
+                  onPressed: () => household.stop(job.uid),
+                ),
+              ],
+            ],
+          ),
+          if (transferring) ...[
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: fraction,
+                color: accent,
+                backgroundColor: tones.surface2,
+                minHeight: 3,
+              ),
             ),
-          if ((job.phase == remote.DownloadJobPhase.failed ||
-                  household.waiting(job)) &&
-              job.source != 'library' &&
-              job.requestedBy == household.self)
-            TextButton(
-              onPressed: () => _local(context),
-              child: const Text('Download on this phone instead'),
-            ),
-          if (job.phase == remote.DownloadJobPhase.pausedInUse &&
-              job.requestedBy == household.self &&
-              !job.cancelRequested)
-            TextButton(
-              onPressed: () async {
-                try {
-                  await household.resume(job);
-                } catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(
-                      context,
-                    ).showSnackBar(SnackBar(content: Text('$e')));
-                  }
-                }
-              },
-              child: const Text('Hand back to computer'),
-            ),
+          ],
+          if (actions.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Wrap(spacing: 4, runSpacing: 2, children: actions),
+          ],
         ],
       ),
-      trailing: job.phase.terminal || job.cancelRequested
-          ? null
-          : IconButton(
-              tooltip: 'Stop',
-              icon: const Icon(Icons.stop_rounded),
-              onPressed: () => household.stop(job.uid),
-            ),
     );
   }
 }

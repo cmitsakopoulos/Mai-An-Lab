@@ -132,7 +132,7 @@ void main() {
         home: Scaffold(
           body: ListenableBuilder(
             listenable: ctrl,
-            builder: (_, _) => SearchToolbar(ctrl: ctrl),
+            builder: (_, _) => SourcePickerChip(ctrl: ctrl),
           ),
         ),
       ),

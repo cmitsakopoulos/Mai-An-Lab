@@ -9,25 +9,15 @@ import 'search_controller.dart';
 import 'search_refine.dart';
 import 'search_screen.dart' show thousands;
 
-/// The source chip stays above the search field.
-class SearchToolbar extends StatelessWidget {
-  const SearchToolbar({super.key, required this.ctrl});
-
-  final SearchTabController ctrl;
-
-  @override
-  Widget build(BuildContext context) => Align(
-    alignment: Alignment.centerLeft,
-    child: SourcePickerChip(ctrl: ctrl),
-  );
-}
-
 // ── Source picker ──────────────────────────────────────────────────────────
 
 class SourcePickerChip extends StatefulWidget {
-  const SourcePickerChip({super.key, required this.ctrl});
+  const SourcePickerChip({super.key, required this.ctrl, this.compact = false});
 
   final SearchTabController ctrl;
+
+  /// Compact mode when embedded inside [GlassSearchBar] (F1).
+  final bool compact;
 
   @override
   State<SourcePickerChip> createState() => _SourcePickerChipState();
@@ -83,15 +73,17 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                 context.tones.surface,
               ),
               borderColor: c.withValues(alpha: _open ? 0.65 : 0.4),
-              padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
+              padding: widget.compact
+                  ? const EdgeInsets.fromLTRB(10, 0, 6, 0)
+                  : const EdgeInsets.fromLTRB(14, 0, 10, 0),
               child: SizedBox(
-                height: 36,
+                height: widget.compact ? 34 : 36,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    _SourceDot(color: c, size: 8),
-                    const SizedBox(width: 8),
+                    _SourceDot(color: c, size: widget.compact ? 7 : 8),
+                    SizedBox(width: widget.compact ? 6 : 8),
                     Flexible(
                       child: AnimatedSize(
                         duration: Tokens.motionBase,
@@ -112,7 +104,7 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               color: c,
-                              fontSize: 14,
+                              fontSize: widget.compact ? 13 : 14,
                               height: 1.0,
                               fontWeight: FontWeight.w700,
                             ),
@@ -120,7 +112,7 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 4),
+                    SizedBox(width: widget.compact ? 2 : 4),
                     AnimatedRotation(
                       turns: _open ? 0.5 : 0,
                       duration: Tokens.motionBase,
@@ -128,7 +120,7 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                       child: Icon(
                         Icons.keyboard_arrow_down_rounded,
                         color: c,
-                        size: 18,
+                        size: widget.compact ? 16 : 18,
                       ),
                     ),
                   ],
@@ -157,32 +149,6 @@ class _SourceDot extends StatelessWidget {
 }
 
 // ── Sort & filter ──────────────────────────────────────────────────────────
-
-class SearchSortAction extends StatelessWidget {
-  const SearchSortAction({super.key, required this.ctrl});
-
-  final SearchTabController ctrl;
-
-  @override
-  Widget build(BuildContext context) => Builder(
-    // The menu grows out of the button, so it needs the button's context.
-    builder: (anchor) => HeaderAction(
-      icon: Icons.sort_rounded,
-      tooltip: 'Sort',
-      onPressed: () async {
-        final picked = await showAnchoredMenu<SearchSort>(
-          anchor,
-          selected: ctrl.refine.sort,
-          items: [
-            for (final sort in ctrl.sortOptions)
-              AnchoredMenuItem(value: sort, label: sort.label),
-          ],
-        );
-        if (picked != null) ctrl.setSort(picked);
-      },
-    ),
-  );
-}
 
 class SearchFilterAction extends StatelessWidget {
   const SearchFilterAction({super.key, required this.ctrl});

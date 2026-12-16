@@ -11,7 +11,7 @@ import 'core/haptics.dart';
 import 'core/notification_router.dart';
 import 'core/notify.dart';
 import 'data/library_repository.dart';
-import 'downloads/download_dock.dart';
+import 'downloads/downloads_page.dart';
 import 'downloads/download_queue.dart';
 import 'library/browse_controller.dart';
 import 'library/library_controller.dart';
@@ -27,6 +27,7 @@ import 'search/search_screen.dart';
 import 'settings/settings_page.dart';
 import 'soulseek/soulseek_ui.dart';
 import 'ui/activity_pill.dart';
+import 'ui/source_capsule.dart';
 import 'ui/frost.dart';
 import 'ui/keyboard_guard.dart';
 import 'ui/size_reporter.dart';
@@ -246,7 +247,23 @@ class AppShellState extends State<AppShell> {
   }
 
   void _openDownloadsNow(DownloadQueue q, String action) {
-    showDownloadSheet(context, q, _snack);
+    unawaited(
+      openDownloadsPage(
+        context,
+        queue: q,
+        onSnack: _snack,
+        onOpenInLibrary: openInLibrary,
+        onSearchAgain: widget.searchController == null
+            ? null
+            : (query, source) {
+                final sc = widget.searchController!;
+                switchTab(AppTab.search);
+                unawaited(
+                  sc.setSource(source).then((_) => sc.search(query)),
+                );
+              },
+      ),
+    );
     if (action == 'retry') {
       final n = q.retryFailed();
       _snack(
@@ -491,16 +508,44 @@ class AppShellState extends State<AppShell> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (widget.searchController?.soulseek case final s?)
+                      if (widget.downloads != null ||
+                          widget.searchController != null)
                         Theme(
                           data: dockTheme,
-                          child: SoulseekDockPill(session: s),
+                          child: SourceCapsule(
+                            search: widget.searchController,
+                            soulseek: widget.searchController?.soulseek,
+                            downloads: widget.downloads,
+                            onSearchTab: tab == AppTab.search,
+                            onOpenDownloads: () {
+                              if (widget.downloads case final q?) {
+                                _openDownloadsNow(q, '');
+                              }
+                            },
+                            onOpenSoulseek:
+                                widget.searchController?.soulseek == null
+                                ? null
+                                : () {
+                                    final s = widget.searchController!.soulseek!;
+                                    final q = widget.downloads;
+                                    unawaited(
+                                      showSoulseekSheet(
+                                        context,
+                                        s,
+                                        onOpenDownloads: q == null
+                                            ? null
+                                            : () => _openDownloadsNow(q, ''),
+                                        activeDownloads:
+                                            q?.visibleActiveCount ?? 0,
+                                      ),
+                                    );
+                                  },
+                          ),
                         ),
-                      darkOverlay(
-                        ActivityPill(
+                      Theme(
+                        data: dockTheme,
+                        child: ActivityPill(
                           analysis: widget.library.analysis,
-                          downloads: widget.downloads,
-                          onSnack: (t) => notifyText('Downloads', t),
                           onOpenAudioSettings: widget.settings == null
                               ? null
                               : () => _openSettings?.call(SettingsPage.audio),
@@ -562,6 +607,7 @@ class _ShellInsetsProvider extends StatelessWidget {
   static const _tabBarHeight = 58.0; // 48 pill + 10 bottom gap
   static const _miniPlayerHeight = 70.0; // ~62 pill + 8 gap
   static const _activityPillHeight = 66.0; // unified ActivityPill + 8 gap
+  static const _capsuleHeight = 38.0; // SourceCapsule + 6 bottom gap
 
   @override
   Widget build(BuildContext context) {
@@ -591,12 +637,14 @@ class _ShellInsetsProvider extends StatelessWidget {
           builder: (context, _) {
             final hasMini =
                 p != null && p.hasEverPlayed && p.nowPlaying != null;
-            final hasActivity = ActivityPill.isVisible(analysis, downloads);
+            final hasActivity = ActivityPill.isVisible(analysis);
+            final hasCapsule = (downloads?.visibleActiveCount ?? 0) > 0;
             final bottom =
                 safeBottom +
                 _tabBarHeight +
                 (hasMini ? _miniPlayerHeight : 0) +
-                (hasActivity ? _activityPillHeight : 0);
+                (hasActivity ? _activityPillHeight : 0) +
+                (hasCapsule ? _capsuleHeight : 0);
             return ShellInsets(bottom: bottom, child: child);
           },
         );

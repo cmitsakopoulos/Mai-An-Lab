@@ -21,9 +21,16 @@ final _privilegesUrl = Uri.parse('https://www.slsknet.org/donate.php');
 /// Messages, Rooms and Wishlist, each with its unread count, and the
 /// privileges line while online.
 class SoulseekChatSection extends StatelessWidget {
-  const SoulseekChatSection({super.key, required this.session});
+  const SoulseekChatSection({
+    super.key,
+    required this.session,
+    this.onOpenDownloads,
+    this.activeDownloads = 0,
+  });
 
   final SoulseekSession session;
+  final VoidCallback? onOpenDownloads;
+  final int activeDownloads;
 
   @override
   Widget build(BuildContext context) {
@@ -32,50 +39,56 @@ class SoulseekChatSection extends StatelessWidget {
       listenable: Listenable.merge([session.listenable, chat.listenable]),
       builder: (context, _) {
         final unread = chat.store.unreadCount;
-        final wishes = chat.store.wishlist.length;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SizedBox(height: 10),
-            Text(
-              'Community',
-              style: TextStyle(
-                color: context.tones.text,
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 4),
-            _NavRow(
-              icon: Icons.chat_bubble_outline_rounded,
-              title: 'Messages',
-              subtitle: unread > 0 ? '$unread unread' : 'Private messages',
-              badge: unread,
-              onTap: () =>
-                  _push(context, SoulseekMessagesPage(session: session)),
-            ),
-            _NavRow(
-              icon: Icons.forum_outlined,
-              title: 'Rooms',
-              subtitle: chat.joinedRoom != null
-                  ? 'In ${chat.joinedRoom}'
-                  : session.isConnected
-                  ? 'Public chat rooms'
-                  : 'Go online to join a room',
-              badge: chat.roomUnread,
-              onTap: () => _push(context, SoulseekRoomsPage(session: session)),
-            ),
-            _NavRow(
-              icon: Icons.bookmark_border_rounded,
-              title: 'Wishlist',
-              subtitle: chat.newHitCount > 0
-                  ? '${chat.newHitCount} new files found'
-                  : wishes == 0
-                  ? 'Searches Soulseek runs for you while online'
-                  : '$wishes saved search${wishes == 1 ? '' : 'es'}',
-              badge: chat.newHitCount,
-              onTap: () =>
-                  _push(context, SoulseekWishlistPage(session: session)),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _SheetIconTile(
+                    icon: Icons.chat_bubble_outline_rounded,
+                    label: 'Messages',
+                    badge: unread,
+                    onTap: () =>
+                        _push(context, SoulseekMessagesPage(session: session)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _SheetIconTile(
+                    icon: Icons.forum_outlined,
+                    label: 'Rooms',
+                    badge: chat.roomUnread,
+                    onTap: () =>
+                        _push(context, SoulseekRoomsPage(session: session)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _SheetIconTile(
+                    icon: Icons.bookmark_border_rounded,
+                    label: 'Wishlist',
+                    badge: chat.newHitCount,
+                    onTap: () =>
+                        _push(context, SoulseekWishlistPage(session: session)),
+                  ),
+                ),
+                if (onOpenDownloads != null) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _SheetIconTile(
+                      icon: Icons.arrow_circle_down_rounded,
+                      label: 'Downloads',
+                      badge: activeDownloads,
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        onOpenDownloads!();
+                      },
+                    ),
+                  ),
+                ],
+              ],
             ),
             if (session.isConnected && chat.privilegeDays != null)
               _PrivilegesRow(days: chat.privilegeDays!),
@@ -86,49 +99,64 @@ class SoulseekChatSection extends StatelessWidget {
   }
 }
 
-Future<void> _push(BuildContext context, Widget page) =>
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
-
-class _NavRow extends StatelessWidget {
-  const _NavRow({
+class _SheetIconTile extends StatelessWidget {
+  const _SheetIconTile({
     required this.icon,
-    required this.title,
-    required this.subtitle,
+    required this.label,
     required this.onTap,
     this.badge = 0,
   });
 
   final IconData icon;
-  final String title;
-  final String subtitle;
-  final int badge;
+  final String label;
   final VoidCallback onTap;
+  final int badge;
 
   @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    dense: true,
-    leading: Icon(icon, color: context.tones.dim),
-    title: Text(
-      title,
-      style: TextStyle(color: context.tones.text, fontSize: 14),
-    ),
-    subtitle: Text(
-      subtitle,
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: context.tones.dim, fontSize: 12),
-    ),
-    trailing: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (badge > 0) _Badge(badge),
-        Icon(Icons.chevron_right_rounded, color: context.tones.dim),
-      ],
-    ),
-    onTap: onTap,
-  );
+  Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+    return Material(
+      color: context.tones.surface2,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(Tokens.radiusCard),
+        side: BorderSide(color: context.tones.edge),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(Tokens.radiusCard),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Badge(
+                isLabelVisible: badge > 0,
+                label: Text('$badge'),
+                backgroundColor: accent,
+                textColor: Theme.of(context).colorScheme.onPrimary,
+                child: Icon(icon, size: 20, color: context.tones.text),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: context.tones.dim,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
+
+Future<void> _push(BuildContext context, Widget page) =>
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 
 class _Badge extends StatelessWidget {
   const _Badge(this.count);

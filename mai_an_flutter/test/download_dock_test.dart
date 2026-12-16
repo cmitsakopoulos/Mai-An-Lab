@@ -13,7 +13,6 @@ import 'package:mai_an_lab/core/notification_router.dart';
 import 'package:mai_an_lab/core/progress_notify.dart';
 import 'package:mai_an_lab/data/library_repository.dart';
 import 'package:mai_an_lab/downloads/companion_download.dart';
-import 'package:mai_an_lab/downloads/download_dock.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart';
 import 'package:mai_an_lab/library/browse_controller.dart';
 import 'package:mai_an_lab/library/library_controller.dart';
@@ -135,21 +134,22 @@ void main() {
 
     queue.enqueueMany([_transfer('1'), _transfer('2')]);
     await tester.pump();
-    expect(find.text('2 queued'), findsOneWidget);
-    expect(find.text('Waiting to start…'), findsOneWidget);
+    // ActivityPill no longer shows downloads; SourceCapsule's right half does.
+    expect(find.text('2 queued'), findsNothing);
+    expect(find.text('2'), findsOneWidget);
 
     // The worker starts on the next turn (a zero timer).
     await tester.pump(const Duration(milliseconds: 1));
     await tester.pump();
-    expect(find.text('2 downloading'), findsOneWidget);
-    expect(find.text('Transferring · Song 1'), findsOneWidget);
+    expect(find.text('2 · 40%'), findsOneWidget);
 
-    // Let the pill finish growing in (AnimatedSize) before tapping it.
+    // Let the capsule finish growing in (AnimatedSize) before tapping it.
     await tester.pump(const Duration(seconds: 1));
-    await tester.tap(find.text('2 downloading'));
+    await tester.tap(find.text('2 · 40%'));
     await tester.pumpAndSettle();
     expect(find.text('Downloads'), findsOneWidget);
-    expect(find.text('2 in progress'), findsOneWidget);
+    expect(find.text('Now'), findsOneWidget);
+    expect(find.text('History'), findsOneWidget);
     expect(find.text('COMPANION'), findsNWidgets(2));
     expect(find.text('Transferring · 0.4/1.0 MB'), findsOneWidget);
     expect(find.text('Waiting to start'), findsOneWidget);
@@ -159,27 +159,20 @@ void main() {
     gates.last.complete();
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pumpAndSettle();
-    expect(find.text('2 finished'), findsOneWidget);
     expect(queue.isIdle, isTrue);
 
-    // Dismissing a finished job.
-    // The sheet's row, not the pill's "finished" card behind the sheet.
-    await tester.tap(
-      find
-          .descendant(
-            of: find.byType(DownloadSheet),
-            matching: find.byTooltip('Dismiss'),
-          )
-          .first,
-    );
+    // Dismissing a finished job on the Downloads page.
+    await tester.tap(find.byTooltip('Dismiss').first);
     await tester.pumpAndSettle();
-    expect(find.text('1 finished'), findsOneWidget);
+    expect(find.text('COMPANION'), findsOneWidget);
     Navigator.of(tester.element(find.text('Downloads'))).pop();
     await tester.pumpAndSettle();
-    // Idle: the pill is gone.
-    expect(find.textContaining('downloading'), findsNothing);
+    // Let the ~3 s "Done" state collapse; on Library tab when idle, capsule hides.
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('Done'), findsNothing);
 
-    // The summary card's Retry: Mac transfers are never retried from here.
+    // The summary card's Retry: opens the Downloads page.
     router.route('downloads:retry');
     await tester.pumpAndSettle();
     expect(find.text('Downloads'), findsOneWidget);
@@ -189,8 +182,6 @@ void main() {
         'Nothing to retry. The failed downloads are no longer in the list.',
       ),
     );
-    // The finished card clears itself after a few seconds; let it.
-    await tester.pump(const Duration(seconds: 6));
     await tester.runAsync(() => lib.repository!.close());
   });
 }

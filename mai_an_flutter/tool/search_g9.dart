@@ -11,10 +11,10 @@ import 'package:mai_an_lab/search/local_search.dart';
 import 'package:mai_an_lab/search/search_controller.dart';
 import 'package:mai_an_lab/search/search_screen.dart';
 import 'package:mai_an_lab/search/search_toolbar.dart';
-import 'package:mai_an_lab/soulseek/soulseek_ui.dart';
 import 'package:mai_an_lab/ui/expandable_tile.dart';
 import 'package:mai_an_lab/ui/frost.dart';
 import 'package:mai_an_lab/ui/progress_banner.dart';
+import 'package:mai_an_lab/ui/source_capsule.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 
 Future<void> captureG9(
@@ -235,7 +235,7 @@ Future<void> captureG9(
   expect(find.byType(Checkbox), findsNothing);
   await tap(
     find.descendant(
-      of: find.byType(SoulseekDockPill),
+      of: find.byType(SourceCapsule),
       matching: find.text('Soulseek'),
     ),
   );

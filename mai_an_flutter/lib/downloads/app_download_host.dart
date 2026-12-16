@@ -144,11 +144,6 @@ class AppDownloadHost implements DownloadHost {
         ),
       );
     }
-    if (parsed.source != 'companion' &&
-        history != null &&
-        published.isNotEmpty) {
-      await history!.add({...job.metadata, 'url': job.url});
-    }
     _acquired[job.metadata] = null;
     return published;
   }

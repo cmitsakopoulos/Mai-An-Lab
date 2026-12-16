@@ -3,6 +3,11 @@ import 'package:flutter/material.dart';
 import 'format_badge.dart';
 import 'tokens.dart';
 
+/// Visual density for [MediaRow] and [ExpandableTile].
+/// [library] preserves the compact Library layout and goldens;
+/// [search] gives Search bigger scannable titles and single-inset padding.
+enum RowLook { library, search }
+
 /// One list row as the Library draws it (library.py `_track_row`): a
 /// format badge (or a checkbox while selecting), a title, one subtitle
 /// line and a trailing slot. The playing row is tinted and drawn in the
@@ -27,10 +32,24 @@ class MediaRow extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.onLongPress,
+    this.look = RowLook.library,
   });
 
   /// library.py ROW_H.
   static const height = 64.0;
+
+  /// Search row base height (grows with system text scale so 16 px titles
+  /// never clip at 1.3×+).
+  static const searchHeight = 72.0;
+
+  static double heightFor(
+    BuildContext context, {
+    RowLook look = RowLook.library,
+  }) {
+    if (look == RowLook.library) return height;
+    final scale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0);
+    return searchHeight * scale;
+  }
 
   /// The format badge's label (FLAC, MP3…).
   final String badge;
@@ -52,17 +71,21 @@ class MediaRow extends StatelessWidget {
   final Widget? trailing;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final RowLook look;
 
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
+    final isSearch = look == RowLook.search;
+    final leftPad = isSearch ? depth * 12.0 : 16.0 + depth * 16;
+    final rightPad = isSearch ? 0.0 : 16.0;
     final row = Material(
       color: playing ? accent.withValues(alpha: 0.1) : Colors.transparent,
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
         child: Padding(
-          padding: EdgeInsets.only(left: 16.0 + depth * 16, right: 16),
+          padding: EdgeInsets.only(left: leftPad, right: rightPad),
           child: Row(
             children: [
               if (selected case final ticked?)
@@ -79,7 +102,7 @@ class MediaRow extends StatelessWidget {
                   tone: badgeTone,
                   highlighted: badgeHighlighted ?? playing,
                 ),
-              const SizedBox(width: 16),
+              SizedBox(width: isSearch ? 12 : 16),
               Expanded(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -91,7 +114,7 @@ class MediaRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: playing ? accent : context.tones.text,
-                        fontSize: 14,
+                        fontSize: isSearch ? 16 : 14,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -102,7 +125,7 @@ class MediaRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: playing ? accent : context.tones.dim,
-                        fontSize: 12,
+                        fontSize: isSearch ? 13 : 12,
                       ),
                     ),
                   ],

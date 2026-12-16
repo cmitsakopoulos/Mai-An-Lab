@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:mai_an_core/catalogue.dart'
     show SongCopy, SongLyrics, FileFacts, hasLosslessCopyElsewhere;
 import 'package:sqlite3/sqlite3.dart';
+import 'package:mai_an_core/download_history.dart';
 import 'package:mai_an_core/download_jobs.dart' as remote;
 import 'package:mai_an_core/search_result.dart' show SearchResult;
 
@@ -592,6 +593,18 @@ class LibraryRepository {
         .enqueue(targetDevice: target, source: source, items: items, tier: tier)
         .uid,
   );
+
+  Future<List<DownloadRecord>> downloadHistory() =>
+      _db.run((db) => DownloadHistory(catalogueOf(db)).list());
+
+  Future<void> recordDownloadHistory(DownloadRecord record) =>
+      _writeR((db) => DownloadHistory(catalogueOf(db)).record(record));
+
+  Future<void> removeDownloadHistory(String id) =>
+      _writeR((db) => DownloadHistory(catalogueOf(db)).remove(id));
+
+  Future<void> clearDownloadHistory() =>
+      _writeR((db) => DownloadHistory(catalogueOf(db)).clear());
 
   Future<void> logReleaseSyncFinish(
     int logId, {

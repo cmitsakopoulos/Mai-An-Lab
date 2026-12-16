@@ -30,7 +30,6 @@ const kBundleDataFiles = [
   'flet_prefs.json',
   'chat_history.json',
   'soulseek_chat.json',
-  'history.json',
   'graph_state.json',
   'queue_state.json',
   'queue_regular.json',

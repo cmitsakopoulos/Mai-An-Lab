@@ -25,6 +25,7 @@ class GlassSearchBar extends StatefulWidget {
     this.height = 46.0,
     this.focusNode,
     this.clearTooltip = 'Clear search',
+    this.leading,
   });
 
   final TextEditingController controller;
@@ -51,6 +52,10 @@ class GlassSearchBar extends StatefulWidget {
   final double height;
   final FocusNode? focusNode;
   final String clearTooltip;
+
+  /// Optional leading widget (e.g. Search's source picker chip) replacing the
+  /// default magnifying glass icon.
+  final Widget? leading;
 
   @override
   State<GlassSearchBar> createState() => _GlassSearchBarState();
@@ -120,23 +125,28 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
       elevated: widget.elevated,
       margin: widget.margin,
       borderColor: _focused ? focusedBorder : null,
-      padding: const EdgeInsets.only(left: 14, right: 6),
+      padding: EdgeInsets.only(left: widget.leading != null ? 6 : 14, right: 6),
       child: SizedBox(
         height: widget.height,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            TweenAnimationBuilder<Color?>(
-              duration: Tokens.motionFast,
-              tween: ColorTween(
-                end: _focused
-                    ? context.tones.text.withValues(alpha: 0.90)
-                    : context.tones.dim,
+            if (widget.leading case final leading?) ...[
+              leading,
+              const SizedBox(width: 8),
+            ] else ...[
+              TweenAnimationBuilder<Color?>(
+                duration: Tokens.motionFast,
+                tween: ColorTween(
+                  end: _focused
+                      ? context.tones.text.withValues(alpha: 0.90)
+                      : context.tones.dim,
+                ),
+                builder: (_, color, _) =>
+                    Icon(Icons.search_rounded, color: color, size: 19),
               ),
-              builder: (_, color, _) =>
-                  Icon(Icons.search_rounded, color: color, size: 19),
-            ),
-            const SizedBox(width: 9),
+              const SizedBox(width: 9),
+            ],
             Expanded(
               child: TextField(
                 controller: widget.controller,

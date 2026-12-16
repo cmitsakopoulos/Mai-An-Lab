@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:mai_an_core/download_history.dart';
 import 'package:mai_an_core/download_jobs.dart';
 import 'package:mai_an_core/search_result.dart';
 
@@ -10,6 +12,7 @@ import '../soulseek/soulseek_session.dart';
 import '../sync/rpc.dart';
 import '../sync/sync_manager.dart';
 import 'download_destinations.dart';
+import 'download_history.dart';
 
 /// The catalogue is authoritative even while the submitting phone is away.
 /// The live link only speeds up delivery of the same durable changes.
@@ -24,6 +27,7 @@ class HouseholdDownloads extends ChangeNotifier {
   final _cards = <String, ProgressNotifier>{};
   Map<String, String> defaults = {};
   List<DownloadJob> jobs = [];
+  List<DownloadRecord> history = [];
   bool _submitting = false;
   int _revision = 0;
   String? self;
@@ -289,9 +293,11 @@ class HouseholdDownloads extends ChangeNotifier {
     final me = await sync.librarySync?.deviceUid();
     final prefs = await repo.downloadDefaults();
     final latest = await repo.addressedDownloads();
+    final records = await repo.downloadHistory();
     if (revision != _revision || repository() != repo) return;
     self = me;
     defaults = prefs;
+    history = records;
     jobs = [
       ...latest.where((j) => !j.phase.terminal),
       ...latest.where((j) => j.phase.terminal).take(30),
@@ -312,5 +318,78 @@ class HouseholdDownloads extends ChangeNotifier {
       card.stage(line(job));
     }
     notifyListeners();
+  }
+
+  /// Writes one household download history record and syncs it.
+  Future<void> recordHistory(DownloadRecord record) async {
+    final repo = repository();
+    if (repo == null) return;
+    await repo.recordDownloadHistory(record);
+    await refresh();
+    unawaited(_sync());
+  }
+
+  /// Removes a single history record for the entire household.
+  Future<void> removeHistory(String id) async {
+    final repo = repository();
+    if (repo == null) return;
+    await repo.removeDownloadHistory(id);
+    await refresh();
+    unawaited(_sync());
+  }
+
+  /// Clears all history records for the entire household.
+  Future<void> clearHistory() async {
+    final repo = repository();
+    if (repo == null) return;
+    await repo.clearDownloadHistory();
+    await refresh();
+    unawaited(_sync());
+  }
+
+  /// One-time migration of legacy `<dataDir>/history.json` into household
+  /// history (B4): imports up to [DownloadHistory.maxRecords] newest entries,
+  /// then deletes the old file so it is never re-imported.
+  Future<void> importLegacyHistory(String dataDir) async {
+    final store = DownloadHistoryStore(dataDir);
+    final f = store.file;
+    if (!await f.exists()) return;
+    final repo = repository();
+    if (repo == null) return;
+    final entries = await store.load();
+    final me = self ?? await sync.librarySync?.deviceUid() ?? '';
+    final slice = entries.take(DownloadHistory.maxRecords).toList();
+    // Write oldest-first so cap pruning keeps the newest entries.
+    for (var i = slice.length - 1; i >= 0; i--) {
+      final e = slice[i];
+      final url = '${e['url'] ?? ''}';
+      final rawDate = '${e['date'] ?? ''}';
+      final parsed = DateTime.tryParse(rawDate.replaceFirst(' ', 'T'));
+      final ts = parsed?.millisecondsSinceEpoch ??
+          (DateTime.now().millisecondsSinceEpoch - (i + 1) * 1000);
+      final rec = DownloadRecord(
+        id: 'legacy_${ts}_$i',
+        title: '${e['name'] ?? 'Unknown'}',
+        artist: '${e['artist'] ?? ''}',
+        kind: '${e['media_type'] ?? 'track'}',
+        coverUrl: '${e['image'] ?? ''}'.isEmpty ? null : '${e['image']}',
+        source: '${e['source'] ?? 'qobuz'}',
+        deviceUid: me,
+        deviceName: 'This phone',
+        startedAt: ts,
+        finishedAt: ts,
+        outcome: DownloadOutcome.done,
+        trackCount: 1,
+        request: url.isEmpty ? null : {'url': url},
+      );
+      await repo.recordDownloadHistory(rec);
+    }
+    try {
+      await f.delete();
+    } on FileSystemException {
+      // Best-effort cleanup.
+    }
+    await refresh();
+    unawaited(_sync());
   }
 }

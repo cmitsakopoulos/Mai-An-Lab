@@ -38,7 +38,7 @@ class SearchSkeletonRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 58,
+      height: MediaRow.heightFor(context, look: RowLook.search),
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
@@ -412,13 +412,24 @@ String resultSubtitle(Map<String, Object?> item) {
       v != 'Unknown' &&
       v.trim().toLowerCase() != title.trim().toLowerCase();
   final soulseek = item['source'] == 'soulseek';
+  final sourceCount = item['source_count'] as int? ?? 1;
+  final sourcesLabel = soulseek
+      ? '$sourceCount ${sourceCount == 1 ? 'source' : 'sources'}'
+      : null;
   switch (mType) {
     case 'track':
       if (soulseek) {
-        // "Artist — Album" from the shared path.
-        return stripMarkup(
-          '${item['ui_subtitle'] ?? ''}',
-        ).split(' — ').where(keep).join('  ·  ');
+        // "Artist — Album" from the shared path, plus source count, format, size (T3).
+        final file = item['slsk_file'];
+        final bytes = file is SoulseekFile
+            ? file.size
+            : (item['size'] as num?)?.toInt();
+        return [
+          ...stripMarkup('${item['ui_subtitle'] ?? ''}').split(' — '),
+          ?sourcesLabel,
+          ?resultFormat(item),
+          if (bytes != null && bytes > 0) SoulseekResultSet.formatSize(bytes),
+        ].where(keep).join('  ·  ');
       }
       return [
         stripMarkup('${item['artist'] ?? item['ui_subtitle'] ?? ''}'),
@@ -432,6 +443,7 @@ String resultSubtitle(Map<String, Object?> item) {
         if (!soulseek && year.isNotEmpty && year != 'N/A') year,
         if (n > 0) '$n ${soulseek ? 'file' : 'track'}${n == 1 ? '' : 's'}',
         if (resultFormat(item) case final format? when soulseek) format,
+        ?sourcesLabel,
         if (item['missing'] case final List<Object?> missing)
           'Missing track ${missing.join(', ')}',
       ].where(keep).join('  ·  ');
@@ -529,7 +541,6 @@ class SearchResultRow extends StatelessWidget {
           ].join(' · ')
         : resultSubtitle(item);
     final soulseek = item['source'] == 'soulseek';
-    final sourceCount = item['source_count'] as int? ?? 1;
     final owned = ownershipFromResult(item).isInLibrary;
     final selecting = selectionMode && SearchTabController.isSelectable(item);
     final available = online && item['offline'] != true;
@@ -540,13 +551,6 @@ class SearchResultRow extends StatelessWidget {
         ? 'Free slot'
         : 'Queue · ${item['queue_length'] ?? 0} waiting';
     final sourceWidgets = [
-      Tooltip(
-        message: '$sourceCount ${sourceCount == 1 ? 'source' : 'sources'}',
-        child: Text(
-          '$sourceCount',
-          style: TextStyle(color: context.tones.dim, fontSize: 12),
-        ),
-      ),
       if (soulseek)
         Tooltip(
           message: availability,
@@ -571,11 +575,12 @@ class SearchResultRow extends StatelessWidget {
       return ExpandableTile(
         icon: searchTypeIcon(mType),
         accent: accent,
-        indent: depth * 16.0,
+        indent: depth * 12.0,
         title: title,
         titleLines: 2,
         subtitle: subtitle,
         expanded: expanded,
+        look: RowLook.search,
         leading: selecting
             ? Checkbox(value: selected, onChanged: (_) => onTap())
             : null,
@@ -591,8 +596,9 @@ class SearchResultRow extends StatelessWidget {
     final quality = readResult(item).quality;
     final progress = downloadProgress;
     return SizedBox(
-      height: MediaRow.height,
+      height: MediaRow.heightFor(context, look: RowLook.search),
       child: MediaRow(
+        look: RowLook.search,
         badge:
             resultFormat(item) ?? sourceDisplayName('${item['source'] ?? ''}'),
         badgeTone: quality.hiRes
@@ -630,9 +636,9 @@ class SearchResultRow extends StatelessWidget {
                     Tooltip(
                       message: 'Downloading · ${(progress * 100).round()}%',
                       child: Padding(
-                        padding: const EdgeInsets.all(8),
+                        padding: const EdgeInsets.all(6),
                         child: SizedBox.square(
-                          dimension: 20,
+                          dimension: 18,
                           child: CircularProgressIndicator(
                             value: progress,
                             strokeWidth: 2,
@@ -651,6 +657,12 @@ class SearchResultRow extends StatelessWidget {
                       color: onRetry == null
                           ? context.tones.dim
                           : context.warning,
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 36,
+                        minHeight: 36,
+                      ),
                       tooltip: onRetry != null
                           ? 'Try someone else'
                           : owned

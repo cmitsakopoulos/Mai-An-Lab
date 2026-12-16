@@ -201,26 +201,95 @@ Future<String?> showQualitySelectorBatch(
                     style: TextStyle(color: ctx.tones.dim, fontSize: 12),
                   ),
                 ],
-                if (choices.length > 1 || target.isNotEmpty)
+                if (choices.length > 1 || target.isNotEmpty) ...[
+                  const SizedBox(height: 12),
                   StatefulBuilder(
-                    builder: (ctx, update) => DropdownButton<String>(
-                      isExpanded: true,
-                      value: target,
-                      items: [
-                        for (final option in choices)
-                          DropdownMenuItem(
-                            value: option.uid,
-                            child: Text(
-                              'On: ${option.name}${option.reachable ? '' : ' · offline'}',
-                              overflow: TextOverflow.ellipsis,
+                    builder: (ctx, update) {
+                      final noMotion = MediaQuery.disableAnimationsOf(ctx);
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'DOWNLOAD ON',
+                            style: TextStyle(
+                              color: ctx.tones.dim,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.5,
                             ),
                           ),
-                      ],
-                      onChanged: (uid) {
-                        if (uid != null) update(() => target = uid);
-                      },
-                    ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final option in choices)
+                                Material(
+                                  color: Colors.transparent,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(
+                                      Tokens.radiusPill,
+                                    ),
+                                    onTap: () =>
+                                        update(() => target = option.uid),
+                                    child: AnimatedContainer(
+                                      duration: noMotion
+                                          ? Duration.zero
+                                          : Tokens.motionFast,
+                                      curve: Curves.easeOutCubic,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 11,
+                                        vertical: 7,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: target == option.uid
+                                            ? accent.withValues(alpha: 0.16)
+                                            : ctx.tones.surface2,
+                                        borderRadius: BorderRadius.circular(
+                                          Tokens.radiusPill,
+                                        ),
+                                        border: Border.all(
+                                          color: target == option.uid
+                                              ? ctx.tones.tintEdge(accent)
+                                              : ctx.tones.edge,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            option.uid.isEmpty
+                                                ? Icons.smartphone_rounded
+                                                : Icons.computer_rounded,
+                                            size: 15,
+                                            color: target == option.uid
+                                                ? accent
+                                                : ctx.tones.dim,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            '${option.name}${option.reachable ? '' : ' · offline'}',
+                                            style: TextStyle(
+                                              color: target == option.uid
+                                                  ? accent
+                                                  : ctx.tones.text,
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
                   ),
+                ],
+                const SizedBox(height: 8),
                 Divider(color: ctx.tones.border),
                 for (final opt in kQualityTiers)
                   ListTile(

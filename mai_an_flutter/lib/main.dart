@@ -629,6 +629,7 @@ Future<void> main() async {
   );
   sync.householdDownloads = householdDownloads;
   downloads.household = householdDownloads;
+  unawaited(householdDownloads.importLegacyHistory(dataDir));
   // D22: ask the computer whether it is on Soulseek before logging in here.
   if (downloads.soulseek case final slsk?) {
     final pauseJobs = slsk.beforeLogin;

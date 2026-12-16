@@ -1,78 +1,42 @@
-import '../search/search_messages.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../analysis/library_analysis.dart';
-import '../downloads/download_dock.dart';
-import '../downloads/download_queue.dart';
 import 'frost.dart';
 import 'tokens.dart';
 
-enum _ActivityKind { downloads, analysis }
-
-/// Unified floating frosted glass pill above the mini player for background
-/// activities (Downloads and on-phone DSP Acoustic Analysis).
-///
-/// - Shows one crisp pill at a time; when both Downloads and DSP run
-///   simultaneously, a tappable `+1` badge lets the user toggle between them
-///   without doubling the bottom chrome height.
-/// - Displays a living 3-bar equalizer pulse for DSP analysis and a smooth
-///   animated progress bar along the bottom edge.
-/// - Goes away when the job ends: how it went is the job's notification.
+/// Floating frosted glass pill above the mini player for on-phone DSP Acoustic
+/// Analysis (downloads moved into [SourceCapsule] in 5.2.2, §3.4d).
 class ActivityPill extends StatefulWidget {
   const ActivityPill({
     super.key,
     required this.analysis,
-    required this.onSnack,
-    this.downloads,
+    this.onSnack,
     this.onOpenAudioSettings,
     this.grouped = true,
   });
 
   final DspAnalysis analysis;
-  final DownloadQueue? downloads;
-  final void Function(String text) onSnack;
+  final void Function(String text)? onSnack;
   final VoidCallback? onOpenAudioSettings;
   final bool grouped;
 
   /// Whether [ActivityPill] currently occupies space above the mini player.
-  static bool isVisible(DspAnalysis analysis, DownloadQueue? downloads) =>
-      analysis.running || (downloads?.visibleActiveCount ?? 0) > 0;
+  static bool isVisible(DspAnalysis analysis) => analysis.running;
 
   @override
   State<ActivityPill> createState() => _ActivityPillState();
 }
 
 class _ActivityPillState extends State<ActivityPill> {
-  _ActivityKind _preferred = _ActivityKind.downloads;
-
   @override
   Widget build(BuildContext context) {
-    final listenables = <Listenable>[widget.analysis, ?widget.downloads];
     return ListenableBuilder(
-      listenable: Listenable.merge(listenables),
+      listenable: widget.analysis,
       builder: (context, _) {
-        final q = widget.downloads;
-        final dlActive = (q?.visibleActiveCount ?? 0) > 0;
-        final dspActive = widget.analysis.running;
-        final bothActive = dlActive && dspActive;
-
-        Widget? card;
-        if (dlActive || dspActive) {
-          final showDownloads = bothActive
-              ? _preferred == _ActivityKind.downloads
-              : dlActive;
-          card = showDownloads
-              ? _buildDownloadCard(context, q!, extraCount: bothActive ? 1 : 0)
-              : _buildAnalysisCard(
-                  context,
-                  widget.analysis,
-                  extraCount: bothActive ? 1 : 0,
-                );
-        }
-
-        final visible = card != null;
+        final visible = widget.analysis.running;
+        final card = visible ? _buildAnalysisCard(context, widget.analysis) : null;
         return AnimatedSize(
           duration: Tokens.motionBase,
           curve: Tokens.curveIn,
@@ -91,78 +55,14 @@ class _ActivityPillState extends State<ActivityPill> {
                 child: child,
               ),
             ),
-            child: visible ? card : const SizedBox.shrink(),
+            child: card ?? const SizedBox.shrink(),
           ),
         );
       },
     );
   }
 
-  Widget _buildDownloadCard(
-    BuildContext context,
-    DownloadQueue queue, {
-    required int extraCount,
-  }) {
-    final accent = Theme.of(context).colorScheme.primary;
-    final active = queue.visibleActiveCount;
-    final current = queue.currentJob;
-    final String headline;
-    final String detail;
-    final double? fraction;
-    final peer = queue.soulseek?.transfers
-        .where((t) => t.state.isActive || t.state.isWaiting)
-        .firstOrNull;
-    if (current == null && peer != null) {
-      headline = active > 1 ? '$active downloading' : 'Soulseek · ${peer.file.basename}';
-      detail = transferMessage(peer, now: queue.soulseek!.now(), lastBytesAt: peer.lastBytesAt).line;
-      fraction = peer.state.isActive ? peer.progress : null;
-    } else if (current != null) {
-      headline = active > 1 ? '$active downloading' : current.title;
-      final status = current.status.isEmpty ? 'Downloading' : current.status;
-      detail = active > 1
-          ? '$status · ${current.title}'
-          : '$status${current.detail.isNotEmpty ? ' · ${current.detail}' : ''}';
-      fraction = current.percent >= 0
-          ? (current.percent / 100).clamp(0, 1)
-          : null;
-    } else {
-      headline = '$active queued';
-      detail = 'Waiting to start…';
-      fraction = null;
-    }
-    final pct = fraction != null ? '${(fraction * 100).round()}%' : null;
-
-    return _PillFrame(
-      key: const ValueKey('active_dl'),
-      grouped: widget.grouped,
-      progress: fraction,
-      progressColor: accent,
-      onTap: () => showDownloadSheet(context, queue, widget.onSnack),
-      leading: _IconBadge(
-        color: accent,
-        child: Icon(Icons.arrow_downward_rounded, color: accent, size: 17),
-      ),
-      headline: headline,
-      detail: detail,
-      pctText: pct,
-      pctColor: accent,
-      trailing: [
-        if (extraCount > 0) _ExtraBadge(count: extraCount, onTap: _toggleKind),
-        const SizedBox(width: 4),
-        const Icon(
-          Icons.keyboard_arrow_up_rounded,
-          color: Tokens.dim,
-          size: 20,
-        ),
-      ],
-    );
-  }
-
-  Widget _buildAnalysisCard(
-    BuildContext context,
-    DspAnalysis analysis, {
-    required int extraCount,
-  }) {
+  Widget _buildAnalysisCard(BuildContext context, DspAnalysis analysis) {
     final accent = Theme.of(context).colorScheme.primary;
     final headline = analysis.stageTitle.isNotEmpty
         ? analysis.stageTitle
@@ -201,13 +101,9 @@ class _ActivityPillState extends State<ActivityPill> {
       pctText: pct,
       pctColor: accent,
       trailing: [
-        if (extraCount > 0) ...[
-          _ExtraBadge(count: extraCount, onTap: _toggleKind),
-          const SizedBox(width: 2),
-        ],
         IconButton(
           icon: const Icon(Icons.close_rounded, size: 18),
-          color: Tokens.dim,
+          color: context.tones.dim,
           tooltip: 'Cancel analysis',
           visualDensity: VisualDensity.compact,
           padding: EdgeInsets.zero,
@@ -216,14 +112,6 @@ class _ActivityPillState extends State<ActivityPill> {
         ),
       ],
     );
-  }
-
-  void _toggleKind() {
-    setState(() {
-      _preferred = _preferred == _ActivityKind.downloads
-          ? _ActivityKind.analysis
-          : _ActivityKind.downloads;
-    });
   }
 }
 
@@ -284,8 +172,8 @@ class _PillFrame extends StatelessWidget {
                                   headline,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Tokens.text,
+                                  style: TextStyle(
+                                    color: context.tones.text,
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,
                                   ),
@@ -312,8 +200,8 @@ class _PillFrame extends StatelessWidget {
                             detail,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Tokens.dim,
+                            style: TextStyle(
+                              color: context.tones.dim,
                               fontSize: 11,
                               height: 1.22,
                             ),
@@ -353,7 +241,7 @@ class _SmoothProgressBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bg = Colors.white.withValues(alpha: 0.08);
+    final bg = context.tones.edge;
     if (value == null) {
       return LinearProgressIndicator(
         minHeight: 2.5,
@@ -391,45 +279,6 @@ class _IconBadge extends StatelessWidget {
     ),
     child: Center(child: child),
   );
-}
-
-class _ExtraBadge extends StatelessWidget {
-  const _ExtraBadge({required this.count, required this.onTap});
-
-  final int count;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    return Tooltip(
-      message: 'Switch active task',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-          decoration: BoxDecoration(
-            color: accent.withValues(alpha: 0.18),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: Tokens.tintEdge(accent),
-              width: Tokens.edgeWidth,
-            ),
-          ),
-          child: Text(
-            '+$count',
-            style: TextStyle(
-              color: accent,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// 3-bar living equalizer pulse shown while DSP analysis is running.

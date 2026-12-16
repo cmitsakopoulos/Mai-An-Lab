@@ -8,6 +8,43 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+Planned for **5.2.2** (`docs/PLAN_SEARCH_DOWNLOADS.md`):
+
+### Added
+
+- **Downloads page & household history.** Dedicated Downloads page on both
+  apps (pushed from the dock capsule or Soulseek sheet on the phone; sidebar
+  item `g d` on the Mac) with **Now** and **History** sections. Household-wide
+  download history (newest 50 records, one per Get, including failures with
+  reason and Retry) syncs via `sync_log` (`download_record`) and works on the
+  Mac even when the phone is away. Legacy `history.json` entries are imported
+  once on startup.
+- **Unified Source & Downloads capsule.** One dock capsule replaces the
+  stacked Soulseek pill and download card on the phone (and the floating bar
+  on the Mac): left half shows the selected source (stays up for Qobuz and
+  Deezer), right half grows sideways during downloads with a deterministic
+  progress ring, tabular figures, `✓ Done` hold/collapse, or warning-tinted
+  failure state until tapped. `ActivityPill` now shows DSP analysis only.
+
+### Changed
+
+- **Calmer Search header & no Sort button.** Removed the result count caption
+  on both apps (and the Mac landing sentence), replaced by a compact
+  `Filters hide N · Clear` link only when filters hide rows. Removed the
+  duplicate Sort button from the header on both apps; Sort lives inside
+  Filters, non-default sorts count on the Filters badge, and Clear resets sort
+  to Best match.
+- **Scannable Search titles, breathing space, and motion.** Shared
+  `MediaRow`/`ExpandableTile` gained `RowLook.search` (16 px titles, 72 × text
+  scale row height, single inset, Library unchanged) with Soulseek source
+  counts moved into the subtitle. On the phone, the source chip moves into the
+  search bar, progress/preview banners overlay without jumping the list,
+  expanded albums/folders/artists render as one softly tinted animated group,
+  skeletons match real row height, and Back-to-top moves to bottom centre. On
+  the Mac, Search uses keyed DOM reconciliation (no whole-list redraw flicker),
+  animated grouped expansion, scroll-reveal instead of "Show more", and 60 px
+  rows with bottom clearance for the capsule.
+
 ## [5.2.1] - 2026-12-14
 
 5.2 is Search: one list that looks like the Library, one quality choice

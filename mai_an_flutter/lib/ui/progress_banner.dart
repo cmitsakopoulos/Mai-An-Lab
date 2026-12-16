@@ -13,6 +13,7 @@ class ProgressBanner extends StatelessWidget {
     required this.value,
     required this.status,
     this.action,
+    this.overlay = false,
   });
 
   /// 0–1, or null while the amount of work is unknown.
@@ -21,6 +22,11 @@ class ProgressBanner extends StatelessWidget {
 
   /// Placed after the status line (e.g. a Stop button).
   final Widget? action;
+
+  /// When true, paints an opaque frosted surface so the banner is legible
+  /// floating over a scrollable list (F2) without altering Library's inline
+  /// scan banner.
+  final bool overlay;
 
   @override
   Widget build(BuildContext context) {
@@ -32,11 +38,23 @@ class ProgressBanner extends StatelessWidget {
       style: TextStyle(color: context.tones.dim, fontSize: 11),
     );
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      margin: overlay
+          ? const EdgeInsets.only(bottom: 6)
+          : const EdgeInsets.fromLTRB(16, 0, 16, 8),
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
       decoration: BoxDecoration(
+        color: overlay ? context.tones.surface.withValues(alpha: 0.95) : null,
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
         border: Border.all(color: context.tones.tintEdge(accent)),
+        boxShadow: overlay
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.18),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ]
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

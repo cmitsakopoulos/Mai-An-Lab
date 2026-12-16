@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'media_row.dart' show RowLook;
 import 'tokens.dart';
 
 /// The chevron that turns a quarter when a Library or Search row opens.
@@ -44,6 +45,7 @@ class ExpandableTile extends StatelessWidget {
     this.trailing = const [],
     required this.onTap,
     this.onLongPress,
+    this.look = RowLook.library,
   });
 
   final IconData icon;
@@ -61,47 +63,57 @@ class ExpandableTile extends StatelessWidget {
   final List<Widget> trailing;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
+  final RowLook look;
 
   @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.only(left: 16 + indent, right: 12),
-    tileColor: expanded ? accent.withValues(alpha: tint) : null,
-    // Neutral at rest, the category colour once open: a long list stays
-    // calm and the open branch stands out.
-    leading:
-        leading ??
-        AnimatedSwitcher(
-          duration: Tokens.motionFast,
-          child: Icon(
-            icon,
-            key: ValueKey(expanded),
-            color: expanded ? accent : context.tones.dim,
-          ),
-        ),
-    title: Text(
-      title,
-      maxLines: titleLines,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: context.tones.text,
-        fontSize: 14,
-        fontWeight: FontWeight.w600,
+  Widget build(BuildContext context) {
+    final isSearch = look == RowLook.search;
+    return ListTile(
+      contentPadding: EdgeInsets.only(
+        left: (isSearch ? (expanded ? 12.0 : 0.0) : 16.0) + indent,
+        right: isSearch ? (expanded ? 8.0 : 0.0) : 12.0,
       ),
-    ),
-    subtitle: Text(
-      subtitle,
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: context.tones.dim, fontSize: 12),
-    ),
-    trailing: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ...trailing,
-        ExpandChevron(expanded: expanded, accent: accent),
-      ],
-    ),
-    onTap: onTap,
-    onLongPress: onLongPress,
-  );
+      tileColor: expanded && !isSearch ? accent.withValues(alpha: tint) : null,
+      // Neutral at rest, the category colour once open: a long list stays
+      // calm and the open branch stands out.
+      leading:
+          leading ??
+          AnimatedSwitcher(
+            duration: Tokens.motionFast,
+            child: Icon(
+              icon,
+              key: ValueKey(expanded),
+              color: expanded ? accent : context.tones.dim,
+            ),
+          ),
+      title: Text(
+        title,
+        maxLines: titleLines,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: context.tones.text,
+          fontSize: isSearch ? 16 : 14,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      subtitle: Text(
+        subtitle,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: context.tones.dim,
+          fontSize: isSearch ? 13 : 12,
+        ),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ...trailing,
+          ExpandChevron(expanded: expanded, accent: accent),
+        ],
+      ),
+      onTap: onTap,
+      onLongPress: onLongPress,
+    );
+  }
 }

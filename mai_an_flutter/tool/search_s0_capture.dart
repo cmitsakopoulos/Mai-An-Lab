@@ -37,7 +37,7 @@ import 'package:mai_an_lab/sources/source_client.dart';
 import 'package:mai_an_lab/sources/streamrip_search.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
-import 'package:mai_an_lab/soulseek/soulseek_ui.dart';
+import 'package:mai_an_lab/ui/source_capsule.dart';
 import 'package:mai_an_lab/ui/tokens.dart';
 import '../test/support/fake_soulseek_platform.dart';
 import '../test/support/simulated_soulseek_engine.dart';
@@ -615,7 +615,7 @@ void main() {
       expect(engine.requested.single, endsWith('.flac'));
       await tap(
         find.descendant(
-          of: find.byType(SoulseekDockPill),
+          of: find.byType(SourceCapsule),
           matching: find.text('Soulseek'),
         ),
       );

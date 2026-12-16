@@ -71,6 +71,9 @@ two places that mirror each other:
   a ping field or a live-link frame changes in a way the other side's
   previous release would misread. Adding an optional field that older
   builds ignore doesn't need a bump.
+- **Sync-log entities** such as `download_default` and `download_record`
+  (5.2.2 household download history, relayed by the server and ignored by
+  older peers) are additive and do not require a protocol bump.
 - **Raise a minimum** only when this side can no longer work with the
   other side's older release at all. That makes the release a major
   version.

@@ -447,8 +447,10 @@ void main() {
       await show(
         SingleChildScrollView(child: SoulseekChatSection(session: session)),
       );
-      expect(find.text('1 unread'), findsOneWidget);
-      expect(find.text('Go online to join a room'), findsOneWidget);
+      expect(find.text('Messages'), findsOneWidget);
+      expect(find.text('Rooms'), findsOneWidget);
+      expect(find.text('Wishlist'), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
 
       await show(SoulseekMessagesPage(session: session));
       expect(find.text('peer'), findsOneWidget);
