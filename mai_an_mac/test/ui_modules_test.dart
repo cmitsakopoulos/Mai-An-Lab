@@ -183,6 +183,9 @@ void main() {
     final navHtml = uiHtml.substring(navStart, navEnd);
     expect(navHtml, contains('class="top-gear"'));
     expect(navHtml, contains('id="powerBtn"'));
+    expect(topLeftHtml, contains('id="whoTrans"'));
+    expect(topLeftHtml, contains('id="whoBat"'));
+    expect(topLeftHtml, contains('id="whoMore"'));
     expect(uiModules['/js/app.js'], contains('Low-power relay mode'));
     expect(uiModules['/js/app.js'], contains('Under development'));
     expect(uiModules['/js/app.js'], contains('Quit Companion'));

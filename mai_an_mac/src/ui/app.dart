@@ -2,8 +2,8 @@
 const uiAppJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, post, go, openMenu, closeMenu, popper, notify, getMenuOpen, liveClient, viaOf, linked,
-  healthWarnings, H_, remote,
+  $, post, go, el, icon, openMenu, closeMenu, popper, showPop, notify, getMenuOpen,
+  liveClient, viaOf, transportOf, batteryBadge, linked, healthWarnings, H_, remote, ago, agoMs, compact,
 } from '/js/core.js';
 import {createEventStream, clearConfirmCache} from '/js/rpc.js';
 import {fromPhone} from '/js/macplayer.js';
@@ -68,14 +68,129 @@ const ALIAS = {
 
 let wasLiveUp = false;
 
-function renderSide(s) {
-  const live = app.live;
+function connectedSummary(s) {
+  const phones = (s.clients || []).filter(c => c.ago < 45);
+  const computers = ((s.household && s.household.computers) || []).filter(c => !c.error && c.synced && Date.now() - c.synced < 11 * 60e3);
+  return {phones, computers, total: phones.length + computers.length};
+}
+
+function renderWho(s) {
+  const live = app.live, h = H_();
+  const {phones, computers, total} = connectedSummary(s);
+  const waking = !live && !!(s.wake && s.wake.waking);
+  const peerOnly = !live && computers.length > 0 ? computers[0] : null;
+  const moving = !!((s.streams && s.streams.length) || s.incoming ||
+    (s.pending && s.pending.some(t => s.streaming && s.streaming[t.id])) ||
+    (s.offload && s.offload.active) || computers.some(c => c.running));
+  const trans = live ? transportOf(live, s)
+    : waking ? {kind: 'waking', icon: 'phone', label: 'Waking phone…'}
+    : peerOnly ? {kind: /relay/i.test(peerOnly.address || '') ? 'relay' : 'wifi', icon: 'server', label: peerOnly.address || 'Same network'}
+    : {kind: 'off', icon: 'phone', label: s.away ? s.away.title : 'Offline'};
+
+  $('who').className = 'who' + (live || peerOnly ? ' live' : '') + (moving || linked(s) ? ' moving' : '');
+  $('whoDot').className = 'dot ' + (live || peerOnly ? 'on' : waking ? 'busy' : '');
+  const wt = $('whoTrans');
+  wt.className = 'who-trans ' + trans.kind;
+  wt.replaceChildren(icon(trans.icon));
+
+  $('whoName').textContent = live ? live.name : peerOnly ? peerOnly.name : 'No phone connected';
+  $('whoSub').textContent = live
+    ? (linked(s) ? 'Live · ' : '') + viaOf(live)
+    : waking ? 'Waking the phone…'
+    : peerOnly ? 'Household · ' + trans.label
+    : (s.away ? s.away.title : s.last_client ? 'Last seen: ' + s.last_client : 'Waiting to pair');
+
+  const batEl = live && h && h.battery ? batteryBadge(h.battery) : null;
+  const batSlot = $('whoBat');
+  if (batEl) {
+    batSlot.replaceChildren(...batEl.childNodes);
+    batSlot.className = batEl.className;
+    batSlot.title = batEl.title;
+    batSlot.hidden = false;
+  } else {
+    batSlot.replaceChildren();
+    batSlot.hidden = true;
+  }
+
+  const moreEl = $('whoMore');
+  moreEl.textContent = total > 1 ? '+' + (total - 1) : '';
+  moreEl.title = total > 1 ? total + ' devices connected — click to view all' : '';
+  const parts = [];
+  if (live) parts.push(live.name + ' (' + trans.label + ')');
+  else if (peerOnly) parts.push(peerOnly.name + ' (' + trans.label + ')');
+  if (total > 1) parts.push((total - 1) + ' more connected');
+  if (batEl) parts.push(batEl.title);
+  $('who').title = parts.length ? parts.join(' · ') : 'Connected devices';
+  if (getMenuOpen() && getMenuOpen().anchor === $('who')) fillWhoPop(getMenuOpen().pop, s);
+}
+
+function whoPopRow(ic, cls, title, sub, end, run) {
+  return el('button', {class: 'mi', role: 'menuitem', type: 'button', onclick: () => { closeMenu(); run(); }},
+    el('span', {class: 'who-ico ' + (cls || '')}, icon(ic)),
+    el('span', {class: 'grow ell'}, el('span', {class: 't ell', style: 'display:block;font-weight:600'}, title),
+      sub ? el('small', {class: 'ell', style: 'display:block;max-width:none;color:var(--mute);font-size:11.5px'}, sub) : null),
+    end || null);
+}
+
+function fillWhoPop(pop, s) {
+  const {phones, computers} = connectedSummary(s);
   const h = H_();
-  $('whoDot').className = 'dot ' + (live ? 'on' : '');
-  $('whoName').textContent = live ? live.name : 'No phone connected';
-  const bat = live && h && h.battery && h.battery.level != null ? ' · ' + h.battery.level + '%' + (h.battery.charging ? ' ⚡' : '') : '';
-  $('who').title = linked(s) ? 'Live: what you send reaches the phone at once' : 'The phone';
-  $('whoSub').textContent = live ? (linked(s) ? 'Live · ' : '') + viaOf(live) + bat : (s.away ? s.away.title : s.last_client ? 'Last seen: ' + s.last_client : 'Waiting to pair');
+  const kids = [];
+  const allPhones = (s.clients || []).filter(c => c.ago < 45);
+  const offlineComputers = ((s.household && s.household.computers) || []).filter(c => !computers.includes(c));
+
+  if (allPhones.length) {
+    kids.push(el('div', {class: 'who-sec'}, allPhones.length === 1 ? 'Phone' : 'Phones (' + allPhones.length + ')'));
+    for (const c of allPhones) {
+      const tr = transportOf(c, s);
+      const rtt = c.rtt != null ? ' · ' + (c.rtt < 1 ? '<1 ms' : Math.round(c.rtt) + ' ms') : '';
+      const bat = app.live && app.live.device_id === c.device_id && h && h.battery ? batteryBadge(h.battery) : null;
+      kids.push(whoPopRow(tr.icon, tr.kind, c.name, (linked(s) && app.live?.name === c.name ? 'Live · ' : '') + tr.label + rtt, bat, () => go('devices/health')));
+    }
+  } else {
+    kids.push(el('div', {class: 'who-sec'}, 'Phone'));
+    const w = s.wake || {};
+    const sub = s.away ? s.away.title : s.last_client ? 'Last seen ' + (s.clients[0] ? ago(s.clients[0].ago) : s.last_client) : 'Waiting to pair';
+    kids.push(whoPopRow('phone', w.waking ? 'waking' : '', s.last_client || 'No phone connected', sub, null, () => go('devices')));
+    if (w.wakeable && !w.waking) {
+      kids.push(whoPopRow('bell', 'wifi', 'Wake ' + (s.last_client || 'phone'), 'Send a wake signal over relay', null,
+        () => post('/api/phone/wake', {}).then(r => { if (r._ok) notify('Wake signal sent'); })));
+    }
+  }
+
+  if (computers.length || offlineComputers.length) {
+    kids.push(el('div', {class: 'who-sec'}, 'Household'));
+    for (const c of computers) {
+      const relay = /relay/i.test(c.address || '');
+      const sub = (c.running ? 'Syncing…' : c.songs != null ? compact(c.songs) + ' songs' : 'Connected') + (c.address ? ' · ' + c.address : '') + (c.rtt != null ? ' · ' + Math.round(c.rtt) + ' ms' : '');
+      kids.push(whoPopRow('server', relay ? 'relay' : 'wifi', c.name, sub, null, () => go('devices')));
+    }
+    for (const c of offlineComputers.slice(0, 3)) {
+      const sub = c.error || (c.synced ? 'Last synced ' + agoMs(c.synced) : 'Not synced yet');
+      kids.push(whoPopRow('server', c.error ? 'bad' : '', c.name, sub, null, () => go('devices')));
+    }
+  }
+
+  kids.push(el('div', {class: 'sep', role: 'separator'}),
+    whoPopRow('arrow', '', 'Open Network overview', phones.length + computers.length > 1 ? 'Inspect links, sync & latency' : 'Devices, links & health', null, () => go('devices')));
+  pop.replaceChildren(...kids);
+}
+
+function openWhoPop(anchor) {
+  if (!app.S) { go('devices'); return; }
+  closeMenu();
+  const pop = el('div', {class: 'menu-pop who-pop', role: 'menu'});
+  fillWhoPop(pop, app.S);
+  showPop(pop, anchor);
+  const r = anchor.getBoundingClientRect();
+  if (r.left + pop.offsetWidth <= innerWidth - 8) {
+    pop.style.left = Math.max(8, r.left) + 'px';
+    pop.style.transformOrigin = 'top left';
+  }
+}
+
+function renderSide(s) {
+  renderWho(s);
   if ($('ver')) $('ver').textContent = 'v' + s.version;
   app.restarting = !!(s.companion_update && s.companion_update.phase === 'restarting');
   const set = (id, text, cls) => { const e = $(id); e.textContent = text || ''; e.className = 'count' + (cls ? ' ' + cls : ''); };
@@ -153,7 +268,12 @@ function route() {
 
 function stopped() {
   document.body.classList.add('stopped');
+  $('who').className = 'who';
   $('whoDot').className = 'dot off';
+  $('whoTrans').className = 'who-trans off';
+  $('whoTrans').replaceChildren(icon('phone'));
+  $('whoBat').hidden = true;
+  $('whoMore').textContent = '';
   // Updating itself (4.3): wait for the new version, then reload.
   if (app.restarting) {
     $('whoName').textContent = 'Updating Mai An Companion…';
@@ -215,8 +335,7 @@ window.addEventListener('keydown', e => {
   const k = PAGE_KEYS[e.key];
   if (k) showPage(k);
 });
-$('who').addEventListener('click', () => go('devices'));
-$('who').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go('devices'); } });
+popper($('who'), openWhoPop);
 // Home's search field: omni dropdown when Library is picked, search results otherwise.
 mountOmni($('searchQ'), $('omniList'), {enabled: () => searchSource() === 'local'});
 function focusSearch() {

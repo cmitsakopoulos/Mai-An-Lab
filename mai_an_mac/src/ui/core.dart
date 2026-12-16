@@ -127,6 +127,10 @@ export const ICON = {
   lock: 'M5 11h14v10H5z|M8 11V7a4 4 0 0 1 8 0v4',
   sliders: 'M4 21v-7|M4 10V3|M12 21v-9|M12 8V3|M20 21v-5|M20 12V3|M1 14h6|M9 8h6|M17 16h6',
   power: 'M12 2v10|M18.36 6.64a9 9 0 1 1-12.73 0',
+  wifi: 'M5 12.55a11 11 0 0 1 14.08 0|M8.53 16.11a6 6 0 0 1 6.95 0|M12 20h.01',
+  usb: 'M12 22v-6|M9 12V7h6v5a3 3 0 0 1-6 0z|M10.5 7V4.5|M13.5 7V4.5',
+  globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z|M2 12h20|M12 2a14 14 0 0 1 0 20|M12 2a14 14 0 0 0 0 20',
+  server: 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z|M3 15a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z|M7 7h.01|M7 17h.01',
 };
 
 export function icon(name) {
@@ -383,6 +387,34 @@ export function liveClient(s) {
 export function viaOf(c) {
   if (c.ip === 'remote') { const r = app.S && app.S.remote; return 'Remote · ' + (r && r.path ? r.path : 'connecting'); }
   return (c.ip === '127.0.0.1' || c.ip === '::1') ? 'USB cable' : 'Wi-Fi · ' + c.ip;
+}
+/// Classifies a client's active transport link for status icons & popovers.
+export function transportOf(c, s) {
+  if (!c) return {kind: 'off', icon: 'phone', label: 'Offline'};
+  if (c.ip === '127.0.0.1' || c.ip === '::1') return {kind: 'usb', icon: 'usb', label: 'USB cable'};
+  if (c.ip === 'remote') {
+    const r = s && s.remote;
+    if (r && r.path === 'direct') return {kind: 'direct', icon: 'globe', label: 'Direct internet'};
+    const host = r && r.home_relay ? String(r.home_relay).replace(/^https?:\/\/|\/$/g, '').split('.')[0] : '';
+    return {kind: 'relay', icon: 'server', label: 'Relay server' + (host ? ' · ' + host : '')};
+  }
+  return {kind: 'wifi', icon: 'wifi', label: 'Wi-Fi · ' + c.ip};
+}
+/// Renders a compact animated battery level + charging indicator.
+export function batteryBadge(bat) {
+  if (!bat || bat.level == null) return null;
+  const lvl = Math.max(0, Math.min(100, Math.round(bat.level)));
+  const tone = bat.charging ? 'charging' : lvl < 15 ? 'bad' : lvl < 25 ? 'warn' : '';
+  const body = sv('svg', {viewBox: '0 0 22 12', class: 'bat-svg', 'aria-hidden': 'true'});
+  body.append(
+    sv('rect', {x: '1', y: '1.5', width: '17', height: '9', rx: '2.5', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', opacity: '.65'}),
+    sv('rect', {x: '19', y: '4', width: '2', height: '4', rx: '1', fill: 'currentColor', opacity: '.55'}),
+    sv('rect', {class: 'bat-fill', x: '2.6', y: '3.1', width: (13.8 * lvl / 100).toFixed(1), height: '5.8', rx: '1.2', fill: 'currentColor'}),
+  );
+  return el('span', {class: 'who-bat ' + tone, title: lvl + '%' + (bat.charging ? ' · Charging' : '')},
+    body,
+    bat.charging ? sv('svg', {viewBox: '0 0 12 12', class: 'bat-bolt', 'aria-hidden': 'true'}, sv('path', {d: 'M7 1 2.8 6.5h3L5 11l4.2-5.5h-3z', fill: 'currentColor'})) : null,
+    el('span', {class: 'num'}, lvl + '%'));
 }
 export function relayTrouble(s) { const r = s.remote, c = r && r.relay_check; return r && r.phone && c && c.ok === false ? c : null; }
 export function waitingFor(s) {

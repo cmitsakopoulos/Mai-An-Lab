@@ -21,7 +21,7 @@ const uiHtml = r'''<!doctype html>
     <div class="top-left">
       <a href="#home" class="logo" title="Mai An Companion — Home" aria-label="Mai An Home"><svg width="18" height="18" viewBox="0 0 24 24" fill="#111"><rect x="3" y="9.5" width="3" height="5" rx="1.5"/><rect x="8" y="6" width="3" height="12" rx="1.5"/><rect x="13" y="3" width="3" height="18" rx="1.5"/><rect x="18" y="7.5" width="3" height="9" rx="1.5"/></svg></a>
       <h1 class="top-title ell" id="pageTitle">Home</h1>
-      <div class="who" id="who" role="button" tabindex="0" title="The phone"><span class="dot" id="whoDot"></span><div class="ell"><div class="t ell" id="whoName">Connecting…</div><div class="s ell" id="whoSub"></div></div></div>
+      <button class="who" id="who" type="button" aria-haspopup="menu" aria-expanded="false" title="Connected devices"><span class="who-trans off" id="whoTrans" aria-hidden="true"></span><span class="dot" id="whoDot"></span><div class="ell"><div class="t ell" id="whoName">Connecting…</div><div class="s ell" id="whoSub"></div></div><span class="who-bat" id="whoBat" hidden></span><span class="count acc who-more" id="whoMore"></span></button>
     </div>
     <nav class="menu top-nav" id="menu" aria-label="Main navigation">
       <a href="#home" data-page="home" title="Home (1 or g h)" aria-label="Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span class="l">Home</span><span class="count" id="cHome"></span></a>
