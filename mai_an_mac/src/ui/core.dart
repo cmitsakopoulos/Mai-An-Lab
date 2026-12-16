@@ -401,20 +401,22 @@ export function transportOf(c, s) {
   return {kind: 'wifi', icon: 'wifi', label: 'Wi-Fi · ' + c.ip};
 }
 /// Renders a compact animated battery level + charging indicator.
-export function batteryBadge(bat) {
+export function batteryBadge(bat, {showPct = false} = {}) {
   if (!bat || bat.level == null) return null;
   const lvl = Math.max(0, Math.min(100, Math.round(bat.level)));
   const tone = bat.charging ? 'charging' : lvl < 15 ? 'bad' : lvl < 25 ? 'warn' : '';
   const body = sv('svg', {viewBox: '0 0 22 12', class: 'bat-svg', 'aria-hidden': 'true'});
+  const fillW = Math.max(1.2, 13.8 * lvl / 100).toFixed(1);
   body.append(
     sv('rect', {x: '1', y: '1.5', width: '17', height: '9', rx: '2.5', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', opacity: '.65'}),
     sv('rect', {x: '19', y: '4', width: '2', height: '4', rx: '1', fill: 'currentColor', opacity: '.55'}),
-    sv('rect', {class: 'bat-fill', x: '2.6', y: '3.1', width: (13.8 * lvl / 100).toFixed(1), height: '5.8', rx: '1.2', fill: 'currentColor'}),
+    sv('rect', {class: 'bat-fill', x: '2.6', y: '3.1', width: fillW, height: '5.8', rx: '1.2', fill: 'currentColor'}),
+    bat.charging ? sv('rect', {class: 'bat-charge', x: '2.6', y: '3.1', width: '13.8', height: '5.8', rx: '1.2', fill: 'currentColor'}) : null,
   );
   return el('span', {class: 'who-bat ' + tone, title: lvl + '%' + (bat.charging ? ' · Charging' : '')},
     body,
     bat.charging ? sv('svg', {viewBox: '0 0 12 12', class: 'bat-bolt', 'aria-hidden': 'true'}, sv('path', {d: 'M7 1 2.8 6.5h3L5 11l4.2-5.5h-3z', fill: 'currentColor'})) : null,
-    el('span', {class: 'num'}, lvl + '%'));
+    showPct ? el('span', {class: 'num'}, lvl + '%') : null);
 }
 export function relayTrouble(s) { const r = s.remote, c = r && r.relay_check; return r && r.phone && c && c.ok === false ? c : null; }
 export function waitingFor(s) {

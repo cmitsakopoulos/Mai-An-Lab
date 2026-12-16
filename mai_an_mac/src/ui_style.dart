@@ -71,15 +71,19 @@ svg{display:block}
 @keyframes trans-glow{0%,100%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 0 4px color-mix(in srgb,currentColor 20%,transparent)}}
 .who-bat{display:inline-flex;align-items:center;gap:3px;flex:none;font-size:11px;font-weight:650;color:var(--mute);padding-left:2px}
 .who-bat .bat-svg{width:20px;height:11px;flex:none}
-.who-bat .bat-bolt{width:9px;height:9px;margin-left:-1px;flex:none}
+.who-bat .bat-bolt{width:10px;height:10px;margin-left:-1px;flex:none;transform-box:fill-box;transform-origin:center}
+.who-bat .bat-charge{transform-box:fill-box;transform-origin:left center;transform:scaleX(0);opacity:0}
 .who-bat.charging{color:var(--ok)}
-.who-bat.charging .bat-bolt{animation:bolt-pulse 1.4s ease-in-out infinite}
-.who-bat.charging .bat-fill{animation:bat-shimmer 2s ease-in-out infinite}
+.who-bat.charging .bat-bolt,.dev-stat.charging .l svg,.tile.charging .l svg{color:var(--ok);transform-box:fill-box;transform-origin:center;animation:bolt-pulse 1.3s ease-in-out infinite}
+.who-bat.charging .bat-fill{animation:bat-shimmer 1.6s ease-in-out infinite}
+.who-bat.charging .bat-charge{animation:bat-charge-sweep 1.8s ease-in-out infinite}
 .who-bat.warn{color:var(--warn)} .who-bat.bad{color:var(--bad)}
-@keyframes bolt-pulse{0%,100%{opacity:.65;transform:scale(.92)}50%{opacity:1;transform:scale(1.12)}}
-@keyframes bat-shimmer{0%,100%{opacity:.8}50%{opacity:1}}
+@keyframes bolt-pulse{0%,100%{opacity:.45;transform:scale(.88)}50%{opacity:1;transform:scale(1.18)}}
+@keyframes bat-shimmer{0%,100%{opacity:.55}50%{opacity:1}}
+@keyframes bat-charge-sweep{0%{transform:scaleX(0);opacity:.45}65%{transform:scaleX(1);opacity:.22}100%{transform:scaleX(1);opacity:0}}
+.meter>i.charging{position:relative;overflow:hidden;animation:bat-shimmer 1.6s ease-in-out infinite}
 .who-more{margin-left:0}
-@media (prefers-reduced-motion:reduce){.who-trans,.who-trans *,.who-bat *,.dot.on{animation:none!important}}
+@media (prefers-reduced-motion:reduce){.who-trans,.who-trans *,.who-bat *,.dev-stat.charging *,.tile.charging *,.meter>i.charging,.dot.on{animation:none!important}}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}
 .who-trans:not(:empty)+.dot{display:none}
 .dot.on{background:var(--ok);box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 20%,transparent);animation:pulse 2.4s infinite}

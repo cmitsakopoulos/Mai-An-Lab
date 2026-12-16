@@ -48,8 +48,8 @@ export function renderPhone(s) {
   fill('phoneHeadRight', d.model ? badge((d.manufacturer && !d.model.toLowerCase().includes(d.manufacturer.toLowerCase()) ? d.manufacturer + ' ' : '') + d.model) : null, d.android ? badge('Android ' + d.android) : null);
   const tiles = [];
   if (b.level != null) {
-    const sev = b.level < 15 ? 'bad' : b.level < 30 ? 'warn' : 'ok';
-    tiles.push(el('div', {class: 'tile'}, el('div', {class: 'l'}, icon(b.charging ? 'bolt' : 'battery'), 'Battery'),
+    const sev = (b.level < 15 ? 'bad' : b.level < 30 ? 'warn' : 'ok') + (b.charging ? ' charging' : '');
+    tiles.push(el('div', {class: 'tile' + (b.charging ? ' charging' : '')}, el('div', {class: 'l'}, icon(b.charging ? 'bolt' : 'battery'), 'Battery'),
       el('div', {class: 'v'}, b.level + '%', el('small', {}, b.charging ? 'charging' + (b.plugged ? ' · ' + b.plugged.toUpperCase() : '') : 'on battery')),
       meter([[b.level, sev]], 'thin'),
       el('div', {class: 'd', style: 'margin-top:6px'}, [b.temp != null ? b.temp.toFixed(1) + ' °C' : null, b.health ? 'health ' + b.health : null, b.cycles != null ? b.cycles + ' cycles' : null].filter(Boolean).join(' · '))));

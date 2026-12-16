@@ -168,7 +168,7 @@ function fillWhoPop(pop, s) {
     for (const c of allPhones) {
       const tr = transportOf(c, s);
       const rtt = c.rtt != null ? ' · ' + (c.rtt < 1 ? '<1 ms' : Math.round(c.rtt) + ' ms') : '';
-      const bat = app.live && app.live.device_id === c.device_id && h && h.battery ? batteryBadge(h.battery) : null;
+      const bat = app.live && app.live.device_id === c.device_id && h && h.battery ? batteryBadge(h.battery, {showPct: true}) : null;
       kids.push(whoPopRow(tr.icon, tr.kind, c.name, (linked(s) && app.live?.name === c.name ? 'Live · ' : '') + tr.label + rtt, bat, () => go('devices/health')));
     }
   } else {

@@ -352,13 +352,14 @@ async function removeDevice(id, name, uid) {
 
 // A stat that leads somewhere ([to], a route) is a button: the cards carry
 // no separate link row, since the tabs below already name every place.
-function stat(ic, label, value, bar, to, title) {
+function stat(ic, label, value, bar, to, title, {cls = ''} = {}) {
   const kids = [el('div', {class: 'l'}, icon(ic), label), el('div', {class: 'v'}, value), bar || null];
-  if (!to) return el('div', {class: 'dev-stat'}, ...kids);
+  const base = 'dev-stat' + (cls ? ' ' + cls : '');
+  if (!to) return el('div', {class: base}, ...kids);
   // A div, not a <button>: WebKit centres a button's content whatever its
   // display, and these cells must line up with the plain ones.
   const open = () => go(to);
-  return el('div', {class: 'dev-stat goes', role: 'button', tabindex: '0', title: title || '', onclick: open,
+  return el('div', {class: base + ' goes', role: 'button', tabindex: '0', title: title || '', onclick: open,
     onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }}, ...kids);
 }
 
@@ -403,14 +404,32 @@ async function refreshMac() {
   if (app.S) renderCards(app.S);
 }
 
+let cardsSig = '';
 function renderCards(s) {
   const live = app.live, h = H_();
   if (phoneAsk && h && h.at !== phoneAskAt) phoneAsk = 0;
   const b = h && h.battery, st = h && h.storage, ap = h && h.app;
   const name = live ? live.name : (h && h.name) || s.last_client || 'Your phone';
   const up = updateState(s);
+  const m = s.mac || {};
+  const on = CORE_SVCS.filter(k => s.services[k] === true).length;
+  const cu = s.companion_update, cuOut = cu && cu.available && !cu.why_not;
+  const nextSig = JSON.stringify([
+    name, !!live, live && linked(s), live && viaOf(live), live && ago(live.ago),
+    s.away && s.away.title, s.last_client, !!phoneAsk, !!macAsk,
+    up && [up.tone, up.label], b && [b.level, !!b.charging],
+    st && [st.free, st.total], live && live.app_version, ap && ap.version,
+    s.name, m.os, m.os_name, m.free, m.total, s.ips[0], s.port,
+    s.ffmpeg, s.services.offload, s.version, cuOut && cu.latest, on,
+  ]);
+  if (nextSig === cardsSig && $('devCards').children.length) return;
+  cardsSig = nextSig;
+
   const phoneStats = [];
-  if (b && b.level != null) phoneStats.push(stat(b.charging ? 'bolt' : 'battery', 'Battery', b.level + '%' + (b.charging ? ' · charging' : ''), meter([[b.level, b.level < 15 ? 'bad' : b.level < 30 ? 'warn' : 'ok']], 'thin'), 'devices/health', 'Phone health'));
+  if (b && b.level != null) {
+    const sev = (b.level < 15 ? 'bad' : b.level < 30 ? 'warn' : 'ok') + (b.charging ? ' charging' : '');
+    phoneStats.push(stat(b.charging ? 'bolt' : 'battery', 'Battery', b.level + '%' + (b.charging ? ' · charging' : ''), meter([[b.level, sev]], 'thin'), 'devices/health', 'Phone health', {cls: b.charging ? 'charging' : ''}));
+  }
   if (st && st.total) { const p = pctOf(st.total - st.free, st.total); phoneStats.push(stat('disk', 'Storage', size(st.free) + ' free', meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin'), 'devices/health', 'Phone health')); }
   const appV = live && live.app_version ? live.app_version : ap && ap.version;
   if (appV) phoneStats.push(stat('phone', 'Mai An', ver(appV), null, 'devices/updates', 'Updates'));
@@ -422,12 +441,9 @@ function renderCards(s) {
       live ? refreshBtn(phoneAsk ? 'Asking ' + name + ' for a fresh report…' : 'Ask ' + name + ' for a fresh report', !!phoneAsk, refreshPhone) : btn(s.last_client ? 'Connect' : 'Pair', () => go('settings/sync'), 'ghost'),
       up ? el('button', {class: 'badge ' + up.tone, onclick: () => go('devices/updates')}, up.label) : live ? badge('Connected', 'ok') : badge('Away')),
     phoneStats.length ? el('div', {class: 'dev-stats'}, phoneStats) : el('div', {class: 'small mute'}, live ? 'Waiting for its first health report.' : 'Its battery, storage and version show here once it connects.'));
-  const m = s.mac || {};
-  const on = CORE_SVCS.filter(k => s.services[k] === true).length;
   const macStats = [];
   if (m.total) { const p = pctOf(m.total - m.free, m.total); macStats.push(stat('disk', 'Disk', size(m.free) + ' free', meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin'))); }
   macStats.push(stat('wave', 'Analysis', s.ffmpeg ? (s.services.offload ? 'Ready' : 'Off') : 'ffmpeg missing', null, 'settings/mac', 'Services on this computer'));
-  const cu = s.companion_update, cuOut = cu && cu.available && !cu.why_not;
   macStats.push(stat('box', 'Companion', 'v' + s.version + (cuOut ? ' → ' + cu.latest : ''), null, 'settings/selfupdate', cuOut ? 'Companion ' + cu.latest + ' is out' : 'Companion updates'));
   const mac = el('div', {class: 'card dev'},
     el('div', {class: 'dev-head'},
