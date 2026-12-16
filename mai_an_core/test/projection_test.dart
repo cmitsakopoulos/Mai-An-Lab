@@ -293,5 +293,28 @@ void main() {
       // The moved file is this device's to rewrite; the phone's isn't.
       expect(cat.staleFiles().map((f) => f['path']), ['x.flac']);
     });
+
+    test('projectSongsArtwork injects and removes covers on writable files', () {
+      put('covered.flac', 'art.flac');
+      put('covered24.mp3', 'art.mp3');
+      scanLocation(cat, loc);
+      final songIds = [
+        for (final r in q('SELECT id FROM songs ORDER BY id')) r['id'] as int,
+      ];
+      final altCoverPath = '${tmp.path}/new_cover.png';
+      // Valid PNG header + distinct marker bytes
+      final altCover = [...cover.take(cover.length - 4), 1, 2, 3, 4];
+      File(altCoverPath).writeAsBytesSync(altCover);
+
+      final inj = projectSongsArtwork(cat, songIds, coverPath: altCoverPath);
+      expect(inj.written, 2);
+      expect(holds(File('$root/art.flac').readAsBytesSync(), altCover), isTrue);
+      expect(holds(File('$root/art.mp3').readAsBytesSync(), altCover), isTrue);
+
+      final rem = projectSongsArtwork(cat, songIds, removeCover: true);
+      expect(rem.written, 2);
+      expect(holds(File('$root/art.flac').readAsBytesSync(), altCover), isFalse);
+      expect(holds(File('$root/art.mp3').readAsBytesSync(), altCover), isFalse);
+    });
   });
 }

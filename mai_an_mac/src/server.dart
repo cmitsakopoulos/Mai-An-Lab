@@ -533,18 +533,21 @@ class CompanionServer {
         ? await onlineRpc.call('search.image', {'url': url})
         : const RpcResult.err('offline', '');
     if (!r.ok) r = await rpcCall('search.image', {'url': url});
+    ({String type, List<int> bytes})? got;
     final d = r.data;
-    if (!r.ok || d is! Map || d['data'] is! String) return null;
-    final type = '${d['type'] ?? ''}';
-    if (!type.startsWith('image/')) return null;
-    final List<int> bytes;
-    try {
-      bytes = base64Decode(d['data'] as String);
-    } on FormatException {
-      return null;
+    if (r.ok && d is Map && d['data'] is String) {
+      final type = '${d['type'] ?? ''}';
+      if (type.startsWith('image/')) {
+        try {
+          got = (type: type, bytes: base64Decode(d['data'] as String));
+        } on FormatException {
+          got = null;
+        }
+      }
     }
-    final got = (type: type, bytes: bytes);
-    if (bytes.length > 600000) return got;
+    got ??= await lookups.fetchCoverImage(url);
+    if (got == null) return null;
+    if (got.bytes.length > 600000) return got;
     while (_releaseCovers.length >= 300) {
       _releaseCovers.remove(_releaseCovers.keys.first);
     }
@@ -3248,6 +3251,38 @@ class CompanionServer {
     if (theirs != null) downloadCredentials.meet(theirs);
   }
 
+  Future<String?> _writeArtFile(String key, List<int> data) async {
+    if (!_artKey.hasMatch(key)) return 'Bad key';
+    // JPEG or PNG only: this is shown in the page.
+    final jpeg = data.length > 3 && data[0] == 0xFF && data[1] == 0xD8;
+    final png = data.length > 8 && data[0] == 0x89 && data[1] == 0x50;
+    if (!jpeg && !png) return 'Not an image';
+    _artDir.createSync(recursive: true);
+    final out = File('${_artDir.path}/$key.jpg');
+    final tmp = File('${out.path}.${_seq++}.tmp')..writeAsBytesSync(data);
+    // 320 px is plenty for a tile on a retina screen; PNGs become JPEGs here.
+    final ff = ffmpeg;
+    if (ff != null) {
+      final small = '${tmp.path}.jpg';
+      if (await ff.coverJpeg(tmp.path, small)) {
+        File(small).renameSync(tmp.path);
+      } else if (png) {
+        tmp.deleteSync();
+        return 'Unreadable image';
+      }
+    }
+    renameFileRetrying(tmp, out.path);
+    if (++_artUploads % 25 == 1) _pruneArt();
+    return null;
+  }
+
+  /// Stores image bytes in the cover cache and returns its content key, or null.
+  Future<String?> storeArtBytes(List<int> data) async {
+    final key = sha256.convert(data).toString().substring(0, 32);
+    final err = await _writeArtFile(key, data);
+    return err == null ? key : null;
+  }
+
   /// The playing track's cover (v3): stored by key, shrunk for the page.
   Future<void> _nowArtUpload(HttpRequest req) async {
     if (!await _requireAuth(req)) return;
@@ -3264,30 +3299,8 @@ class CompanionServer {
         return _json(req, {'error': 'Too large'}, 413);
       }
     }
-    final data = bytes.takeBytes();
-    // JPEG or PNG only: this is shown in the page.
-    final jpeg = data.length > 3 && data[0] == 0xFF && data[1] == 0xD8;
-    final png = data.length > 8 && data[0] == 0x89 && data[1] == 0x50;
-    if (!jpeg && !png) return _json(req, {'error': 'Not an image'}, 415);
-    _artDir.createSync(recursive: true);
-    final out = File('${_artDir.path}/$key.jpg');
-    final tmp = File('${out.path}.${_seq++}.tmp')..writeAsBytesSync(data);
-    // 320 px is plenty for a 48 px tile on a retina screen and the large
-    // view; PNGs become JPEGs here. Without ffmpeg the image is kept as it
-    // came (the page shows either).
-    final ff = ffmpeg;
-    if (ff != null) {
-      final small = '${tmp.path}.jpg';
-      if (await ff.coverJpeg(tmp.path, small)) {
-        File(small).renameSync(tmp.path);
-      } else if (png) {
-        tmp.deleteSync();
-        return _json(req, {'error': 'Unreadable image'}, 415);
-      }
-    }
-    renameFileRetrying(tmp, out.path);
-    // Listing the folder per cover is wasteful when a page's worth arrives.
-    if (++_artUploads % 25 == 1) _pruneArt();
+    final err = await _writeArtFile(key, bytes.takeBytes());
+    if (err != null) return _json(req, {'error': err}, 415);
     // Library covers arrive in bursts; only the playing one changes the page.
     if (nowPlaying?['art'] == key) _changed();
     await _json(req, {'status': 'ok'});

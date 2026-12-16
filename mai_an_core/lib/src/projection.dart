@@ -1,8 +1,10 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'catalogue.dart';
 import 'fs_retry.dart';
 import 'metadata_objects.dart';
+import 'safe_path.dart';
 import 'tagger.dart';
 import 'tinytag.dart';
 
@@ -47,19 +49,33 @@ TrackMetadata trackFromSong(
   );
 }
 
-/// Writes [song]'s tags into the file at [path], keeping everything else
-/// it holds (artwork, ReplayGain, …). The new file is read back before it
-/// replaces the old one: if its length or title don't survive, the file is
-/// left as it was and [FormatException] says why. Returns the file's new
-/// size and modification time.
+/// Writes [song]'s tags (and optional [coverPath] or [removeCover]) into the
+/// file at [path], keeping everything else it holds (artwork unless replaced
+/// or removed, ReplayGain, …). The new file is read back before it replaces
+/// the old one: if its length or title don't survive, the file is left as it
+/// was and [FormatException] says why. Returns the file's new size and
+/// modification time.
 ///
 /// Throws [UnsupportedError] for a format the tagger can't write (OGG,
 /// Opus, WAV, AIFF, WMA).
-({int size, double mtime}) projectFile(String path, Map<String, Object?> song) {
+({int size, double mtime}) projectFile(
+  String path,
+  Map<String, Object?> song, {
+  String? coverPath,
+  bool removeCover = false,
+}) {
   final c = containerForPath(path);
   if (c == null) throw UnsupportedError("Tags can't be written to this format");
   final f = File(path);
   final input = f.readAsBytesSync();
+  Uint8List? coverBytes;
+  if (coverPath != null && coverPath.isNotEmpty) {
+    final cf = File(coverPath);
+    if (cf.existsSync()) {
+      final raw = cf.readAsBytesSync();
+      if (raw.isNotEmpty) coverBytes = raw;
+    }
+  }
   TinyTag? before;
   try {
     before = TinyTag.fromBytes(input, filename: path);
@@ -72,10 +88,32 @@ TrackMetadata trackFromSong(
   final owns = projectedFields(song);
   // The file says which song it is, so any device finding it knows.
   final uid = song['uid'] as String?;
+  final dropCover = removeCover && coverBytes == null;
   final out = switch (c) {
-    TagContainer.flac => tagFlacBytes(input, meta, owns: owns, songUid: uid),
-    TagContainer.mp3 => tagMp3Bytes(input, meta, owns: owns, songUid: uid),
-    TagContainer.aac => tagMp4Bytes(input, meta, owns: owns, songUid: uid),
+    TagContainer.flac => tagFlacBytes(
+      input,
+      meta,
+      owns: owns,
+      songUid: uid,
+      coverBytes: coverBytes,
+      removeCover: dropCover,
+    ),
+    TagContainer.mp3 => tagMp3Bytes(
+      input,
+      meta,
+      owns: owns,
+      songUid: uid,
+      coverBytes: coverBytes,
+      removeCover: dropCover,
+    ),
+    TagContainer.aac => tagMp4Bytes(
+      input,
+      meta,
+      owns: owns,
+      songUid: uid,
+      coverBytes: coverBytes,
+      removeCover: dropCover,
+    ),
   };
   if (identical(out, input)) {
     throw const FormatException('Not a file of its kind');
@@ -140,6 +178,46 @@ class ProjectionResult {
 /// Rewrites the stale files at location [locationId] from their songs:
 /// those whose `written_rev` is behind the song's `meta_rev` (an edit, a
 /// merge, a turned-down proposal). [fullPath] turns a stored path into one
+void _projectOne(
+  Catalogue cat,
+  int fileId,
+  int songId,
+  String rel,
+  String path,
+  ProjectionResult out, {
+  String? coverPath,
+  bool removeCover = false,
+}) {
+  if (containerForPath(path) == null) {
+    out.unsupported++;
+    return;
+  }
+  final song = cat.song(songId);
+  if (song == null) return;
+  try {
+    final w = projectFile(
+      path,
+      song,
+      coverPath: coverPath,
+      removeCover: removeCover,
+    );
+    cat.markWritten(
+      fileId,
+      song['meta_rev'] as int,
+      size: w.size,
+      mtime: w.mtime,
+    );
+    out.written++;
+  } on FileSystemException catch (e) {
+    out.failed[rel] = e.osError?.message ?? e.message;
+  } catch (e) {
+    out.failed[rel] = e is FormatException ? e.message : '$e';
+  }
+}
+
+/// Rewrites the stale files at location [locationId] from their songs:
+/// those whose `written_rev` is behind the song's `meta_rev` (an edit, a
+/// merge, a turned-down proposal). [fullPath] turns a stored path into one
 /// on disk. Each file is marked written at the revision it got, with its
 /// new size and time, so the next scan doesn't take the rewrite for an
 /// outside edit.
@@ -175,29 +253,54 @@ ProjectionResult projectStale(
       if (cancelled?.call() ?? false) return out;
       onProgress?.call(done++, total);
       final rel = r['path'] as String;
-      final path = fullPath(rel);
-      if (containerForPath(path) == null) {
-        out.unsupported++;
-        continue;
-      }
-      final song = cat.song(r['song_id'] as int);
-      if (song == null) continue;
-      try {
-        final w = projectFile(path, song);
-        cat.markWritten(
-          after,
-          song['meta_rev'] as int,
-          size: w.size,
-          mtime: w.mtime,
-        );
-        out.written++;
-      } on FileSystemException catch (e) {
-        out.failed[rel] = e.osError?.message ?? e.message;
-      } catch (e) {
-        out.failed[rel] = e is FormatException ? e.message : '$e';
-      }
+      _projectOne(
+        cat,
+        after,
+        r['song_id'] as int,
+        rel,
+        fullPath(rel),
+        out,
+      );
     }
   }
   onProgress?.call(done, total);
+  return out;
+}
+
+/// Injects [coverPath] (or removes embedded art when [removeCover]) into every
+/// local writable audio file for [songIds] in locations with `write_tags = 1`.
+ProjectionResult projectSongsArtwork(
+  Catalogue cat,
+  List<int> songIds, {
+  String? coverPath,
+  bool removeCover = false,
+}) {
+  final out = ProjectionResult();
+  if (songIds.isEmpty) return out;
+  final uniq = songIds.toSet().toList();
+  final placeholders = List.filled(uniq.length, '?').join(',');
+  final rows = cat.db.select(
+    'SELECT f.id AS file_id, f.song_id, f.path AS rel, l.root '
+    'FROM files f JOIN locations l ON l.id = f.location_id '
+    "WHERE f.song_id IN ($placeholders) AND l.kind <> 'phone' "
+    'AND l.root IS NOT NULL AND l.write_tags = 1',
+    uniq,
+  );
+  for (final r in rows) {
+    final root = r['root'] as String?;
+    final rel = r['rel'] as String;
+    final path = root == null ? null : safePathAt(root, rel);
+    if (path == null || !File(path).existsSync()) continue;
+    _projectOne(
+      cat,
+      r['file_id'] as int,
+      r['song_id'] as int,
+      rel,
+      path,
+      out,
+      coverPath: coverPath,
+      removeCover: removeCover,
+    );
+  }
   return out;
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:mai_an_core/catalogue.dart';
 
@@ -353,6 +354,83 @@ class Lookups {
     if (changes.isEmpty) throw ArgumentError('Nothing was picked.');
     _song(id);
     return {'applied': cat.editSong(id, changes, author: source)};
+  }
+
+  /// Searches MusicBrainz releases with Cover Art Archive front covers for
+  /// [album] (and optional [artist]).
+  Future<List<Map<String, Object?>>> coverOptions({
+    required String album,
+    String artist = '',
+    int limit = 10,
+  }) async {
+    final a = album.trim(), ar = artist.trim();
+    if (a.isEmpty) return const [];
+    final q = [
+      'release:"${_lucene(a)}"',
+      if (ar.isNotEmpty) 'artist:"${_lucene(ar)}"',
+    ].join(' AND ');
+    final r = await _mb('release', {
+      'query': q,
+      'limit': '${(limit * 3).clamp(10, 40)}',
+    });
+    final list = r is Map ? (r['releases'] as List? ?? const []) : const [];
+    final seenRg = <String>{};
+    final out = <Map<String, Object?>>[];
+    for (final x in list.whereType<Map>()) {
+      final id = '${x['id'] ?? ''}';
+      if (id.isEmpty) continue;
+      final caa = x['cover-art-archive'];
+      if (caa is Map && caa['front'] == false) continue;
+      final rg = x['release-group'];
+      final rgId = rg is Map ? '${rg['id'] ?? id}' : id;
+      if (!seenRg.add(rgId)) continue;
+      final d = '${x['date'] ?? ''}';
+      final pType = rg is Map ? '${rg['primary-type'] ?? ''}' : '';
+      out.add({
+        'source': 'musicbrainz',
+        'id': id,
+        'title': '${x['title'] ?? a}',
+        'artist': _credit(x['artist-credit']),
+        if (d.length >= 4) 'year': d.substring(0, 4),
+        if (pType.isNotEmpty) 'type': pType,
+        'thumb': 'https://coverartarchive.org/release/$id/front-250',
+        'full': 'https://coverartarchive.org/release/$id/front',
+      });
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  /// Fetches a public Cover Art Archive image URL over HTTPS (up to 8 MB).
+  Future<({String type, List<int> bytes})?> fetchCoverImage(String url) async {
+    final u = Uri.tryParse(url);
+    if (u == null ||
+        u.scheme != 'https' ||
+        (u.host != 'coverartarchive.org' && !u.host.endsWith('.archive.org'))) {
+      return null;
+    }
+    try {
+      final req = await _http.getUrl(u);
+      req.headers.set('user-agent', _ua);
+      final resp = await req.close().timeout(const Duration(seconds: 20));
+      if (resp.statusCode != 200) {
+        await resp.drain<void>();
+        return null;
+      }
+      final ct = resp.headers.contentType?.mimeType ?? '';
+      if (!ct.startsWith('image/')) {
+        await resp.drain<void>();
+        return null;
+      }
+      final buf = BytesBuilder(copy: false);
+      await for (final chunk in resp) {
+        buf.add(chunk);
+        if (buf.length > 8 << 20) return null;
+      }
+      return (type: ct, bytes: buf.takeBytes());
+    } catch (_) {
+      return null;
+    }
   }
 
   void close() => _http.close(force: true);

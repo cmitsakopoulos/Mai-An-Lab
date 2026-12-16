@@ -152,6 +152,19 @@ class CoverIndex {
     if (changed) _scheduleSave();
   }
 
+  /// Stores a known cover [key] (or null for no cover) directly for [paths],
+  /// e.g. after Mac-side artwork injection.
+  void remember(Iterable<String> paths, String? key) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var changed = false;
+    for (final p in paths) {
+      if (p.isEmpty) continue;
+      _entries[p] = (key: key, at: now);
+      changed = true;
+    }
+    if (changed) _scheduleSave();
+  }
+
   void _scheduleSave() {
     _save?.cancel();
     _save = Timer(const Duration(seconds: 2), flush);

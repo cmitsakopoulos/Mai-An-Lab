@@ -13,6 +13,7 @@ import 'package:mai_an_core/catalogue.dart'
         isInside,
         isPlainName,
         musicHere,
+        projectSongsArtwork,
         songIdForRef,
         storedLyrics;
 import 'package:mai_an_core/song_graph.dart';
@@ -442,6 +443,23 @@ class UiServer {
               );
             }
             return await _send(req, 200, 'application/json', jsonEncode(d));
+          case '/api/meta/songs':
+            final q = req.uri.queryParameters;
+            return await _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(
+                server.songPage.browse(
+                  mode: q['mode'] == 'albums' ? 'albums' : 'tracks',
+                  query: q['q'] ?? '',
+                  filter: q['filter'] ?? 'all',
+                  sort: q['sort'] ?? 'artist',
+                  offset: int.tryParse(q['offset'] ?? '') ?? 0,
+                  limit: (int.tryParse(q['limit'] ?? '') ?? 100).clamp(1, 500),
+                ),
+              ),
+            );
           case '/api/play/sound':
             // What Dynamism reads for a song (2.9c): analysed here once,
             // as the phone does, and kept with the other features.
@@ -1696,6 +1714,123 @@ class UiServer {
           return _bad(req, e.message);
         }
         return _send(req, 200, 'application/json', jsonEncode(out));
+      case '/api/meta/song/batch':
+        final b = await _body(req);
+        final rawIds = b['ids'];
+        final changes = b['changes'];
+        if (rawIds is! List || changes is! Map) {
+          return _bad(req, 'Missing ids or changes');
+        }
+        final ids = [
+          for (final x in rawIds.take(500))
+            if (x is int) x,
+        ];
+        if (ids.isEmpty) return _bad(req, 'Select at least one song');
+        final Map<String, Object?> out;
+        try {
+          out = server.songPage.batchEdit(
+            ids,
+            changes.cast<String, Object?>(),
+            renumber: b['renumber'] == true,
+            startTrack: b['startTrack'] is int
+                ? (b['startTrack'] as int).clamp(1, 9999)
+                : 1,
+          );
+          server.locations.projectSoon(after: const Duration(seconds: 1));
+        } on ArgumentError catch (e) {
+          return _bad(req, '${e.message}: ${e.invalidValue}');
+        } on StateError catch (e) {
+          return _bad(req, e.message);
+        }
+        return _send(req, 200, 'application/json', jsonEncode(out));
+      case '/api/meta/covers/search':
+        final b = await _body(req);
+        final album = '${b['album'] ?? ''}'.trim();
+        final artist = '${b['artist'] ?? ''}'.trim();
+        if (album.isEmpty) return _bad(req, 'Fill in an album name first');
+        try {
+          final opts = await server.lookups.coverOptions(
+            album: album,
+            artist: artist,
+          );
+          return _send(
+            req,
+            200,
+            'application/json',
+            jsonEncode({'options': opts}),
+          );
+        } on LookupError catch (e) {
+          return _bad(req, e.message);
+        }
+      case '/api/meta/artwork':
+        final b = await _body(req);
+        final rawIds = b['songIds'];
+        if (rawIds is! List) return _bad(req, 'Missing songIds');
+        final songIds = [
+          for (final x in rawIds.take(500))
+            if (x is int) x,
+        ];
+        if (songIds.isEmpty) return _bad(req, 'Select at least one song');
+        final remove = b['remove'] == true;
+        final handle = b['blobHandle'] as String?;
+        String? artKey;
+        File? tmpCover;
+        try {
+          if (!remove) {
+            final blob = handle == null ? null : server.blobs.get(handle);
+            if (blob == null) return _bad(req, 'Missing cover image blob');
+            artKey = await server.storeArtBytes(blob.bytes);
+            if (artKey == null) return _bad(req, 'Image must be JPEG or PNG');
+            server.home.tmp.createSync(recursive: true);
+            tmpCover = File(
+              '${server.home.tmp.path}/cov_${DateTime.now().microsecondsSinceEpoch}.jpg',
+            )..writeAsBytesSync(blob.bytes);
+          }
+          final proj = projectSongsArtwork(
+            server.home.catalogue,
+            songIds,
+            coverPath: tmpCover?.path,
+            removeCover: remove,
+          );
+          final ph = List.filled(songIds.length, '?').join(',');
+          final phonePaths = <String>[
+            for (final r in server.home.catalogue.db.select(
+              "SELECT f.path FROM files f JOIN locations l ON l.id = f.location_id "
+              "WHERE f.song_id IN ($ph) AND l.kind = 'phone'",
+              songIds,
+            ))
+              if (r['path'] is String && (r['path'] as String).isNotEmpty)
+                r['path'] as String,
+          ];
+          final refs = [
+            ...phonePaths,
+            for (final id in songIds) 'song:$id',
+          ];
+          if (remove) {
+            server.covers.forget(refs);
+          } else if (artKey != null) {
+            server.covers.remember(refs, artKey);
+          }
+          return _ok(req, {
+            'key': artKey,
+            'written': proj.written,
+            'unsupported': proj.unsupported,
+            'failed': proj.failed.length,
+            if (proj.failed.isNotEmpty)
+              'errors': proj.failed.entries
+                  .take(10)
+                  .map((e) => '${e.key}: ${e.value}')
+                  .toList(),
+            'phonePaths': phonePaths,
+            'refs': refs,
+          });
+        } finally {
+          if (tmpCover != null && tmpCover.existsSync()) {
+            try {
+              tmpCover.deleteSync();
+            } catch (_) {}
+          }
+        }
       case '/api/roadmap':
         // The Queue Roadmap from this catalogue (5.1), whoever plays.
         final b = await _body(req);
