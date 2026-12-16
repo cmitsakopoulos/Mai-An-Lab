@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'dock_material.dart';
 import 'frost.dart';
 import 'tokens.dart';
 
@@ -62,12 +63,18 @@ class SlidingSegmented<T> extends StatelessWidget {
     final index = segments.indexWhere((s) => s.value == selected);
     final shown = index >= 0 && n > 0;
     final pillColor = shown ? segments[index].color ?? accent : accent;
+    final iphone = context.isIPhone;
+    final scaled = MediaQuery.textScalerOf(context).scale(fontSize);
+    // Target area excludes the padding and outline of the capsule.
+    final cellHeight = iphone
+        ? (scaled * 1.5 + 8).clamp(44.0, double.infinity)
+        : height - 6;
     final content = SizedBox(
-      height: height - 6,
+      height: cellHeight,
       child: Stack(
         children: [
           AnimatedAlign(
-            duration: Tokens.motionBase,
+            duration: context.reduceMotion ? Duration.zero : Tokens.motionBase,
             curve: Tokens.curveIn,
             alignment: Alignment(
               n < 2 || !shown ? -1 : -1 + 2 * index / (n - 1),
@@ -77,11 +84,15 @@ class SlidingSegmented<T> extends StatelessWidget {
               widthFactor: n == 0 ? 1 : 1 / n,
               heightFactor: 1,
               child: AnimatedOpacity(
-                duration: Tokens.motionFast,
+                duration: context.reduceMotion
+                    ? Duration.zero
+                    : Tokens.motionFast,
                 opacity: shown ? 1 : 0,
                 child: TweenAnimationBuilder<Color?>(
                   tween: ColorTween(end: pillColor),
-                  duration: Tokens.motionBase,
+                  duration: context.reduceMotion
+                      ? Duration.zero
+                      : Tokens.motionBase,
                   builder: (context, c, _) => DecoratedBox(
                     decoration: BoxDecoration(
                       color: c!.withValues(alpha: 0.22),
@@ -104,12 +115,12 @@ class SlidingSegmented<T> extends StatelessWidget {
                 Expanded(
                   child: _Cell(
                     label: s.label,
-                    icon: s.icon,
+                    icon: !iconOnly && iphone && scaled > 16 ? null : s.icon,
                     active: s.value == selected,
                     color: s.color ?? accent,
                     fontSize: fontSize,
                     iconSize: iconSize,
-                    hPad: hPad,
+                    hPad: iphone && scaled > 16 ? 2 : hPad,
                     iconOnly: iconOnly,
                     inactive: inactiveInk,
                     onTap: () => onSelect(s.value),
@@ -167,7 +178,20 @@ class _Cell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dim = inactive ?? context.tones.dim;
+    final dim =
+        inactive ??
+        (context.isIPhone ? context.tones.dimOnTint : context.tones.dim);
+    final activeInk = context.isIPhone
+        ? DockMaterial.legible(
+            color,
+            Color.alphaBlend(
+              color.withValues(alpha: .22),
+              context.tones.surface,
+            ),
+            min: iconOnly ? 3 : 4.5,
+            ink: context.tones.text,
+          )
+        : color;
     // A label without an icon normally takes the category colour. On dark
     // glass a saturated blue can disappear into its own selected fill.
     final useText =
@@ -181,8 +205,10 @@ class _Cell extends StatelessWidget {
         child: Center(
           child: iconOnly && icon != null
               ? TweenAnimationBuilder<Color?>(
-                  tween: ColorTween(end: active ? color : dim),
-                  duration: Tokens.motionBase,
+                  tween: ColorTween(end: active ? activeInk : dim),
+                  duration: context.reduceMotion
+                      ? Duration.zero
+                      : Tokens.motionBase,
                   builder: (_, c, _) => Icon(icon, size: iconSize, color: c),
                 )
               : Row(
@@ -190,8 +216,10 @@ class _Cell extends StatelessWidget {
                   children: [
                     if (icon != null) ...[
                       TweenAnimationBuilder<Color?>(
-                        tween: ColorTween(end: active ? color : dim),
-                        duration: Tokens.motionBase,
+                        tween: ColorTween(end: active ? activeInk : dim),
+                        duration: context.reduceMotion
+                            ? Duration.zero
+                            : Tokens.motionBase,
                         builder: (_, c, _) =>
                             Icon(icon, size: iconSize, color: c),
                       ),
@@ -199,14 +227,16 @@ class _Cell extends StatelessWidget {
                     ],
                     Flexible(
                       child: AnimatedDefaultTextStyle(
-                        duration: Tokens.motionBase,
+                        duration: context.reduceMotion
+                            ? Duration.zero
+                            : Tokens.motionBase,
                         style: TextStyle(
                           fontSize: fontSize,
                           fontWeight: active
                               ? FontWeight.w600
                               : FontWeight.w500,
                           color: active
-                              ? (useText ? context.tones.text : color)
+                              ? (useText ? context.tones.text : activeInk)
                               : dim,
                         ),
                         child: Text(
@@ -235,7 +265,8 @@ class _Cell extends StatelessWidget {
       label: label,
       selected: active,
       button: true,
-      child: Tooltip(message: label, child: child),
+      inMutuallyExclusiveGroup: true,
+      child: Tooltip(message: label, excludeFromSemantics: true, child: child),
     );
   }
 }

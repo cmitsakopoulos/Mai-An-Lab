@@ -28,6 +28,7 @@ import 'selection.dart';
 import 'track_menu.dart';
 import 'track_query.dart';
 import 'track_row.dart';
+import '../ui/anchored_menu.dart';
 import '../ui/frost.dart';
 import '../ui/selection_bar.dart';
 import '../ui/page_header.dart';
@@ -302,7 +303,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           : '${c.everything} track${c.everything == 1 ? '' : 's'}';
     }
     if (b.loading && b.rows.isEmpty) return null;
-    final unit = b.view.label.toLowerCase();
+    final label = b.view.label.toLowerCase();
+    final unit = context.isIPhone && b.total == 1
+        ? label.replaceFirst(RegExp(r's$'), '')
+        : label;
     final filtered = b.shown != b.total;
     return filtered
         ? '${b.shown} of ${b.total} $unit${b.closestMatch ? ' · closest' : ''}'
@@ -423,7 +427,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
           // A fixed extent lets Flutter lay out only the visible rows and
           // jump-scroll without measuring the rest.
-          itemExtent: TrackRow.height,
+          itemExtent: TrackRow.heightOf(context),
           itemCount: controller.rows.length,
           itemBuilder: (context, i) {
             final t = controller.rows[i];
@@ -460,30 +464,38 @@ class _LibraryScreenState extends State<LibraryScreen> {
       String Function(T) label,
       ValueChanged<T> onSelected, {
       bool showAllTick = false,
-    }) => PopupMenuButton<Object>(
-      icon: const Icon(Icons.sort_rounded, size: HeaderAction.iconSize),
-      iconColor: Tokens.dim,
-      style: HeaderAction.style,
-      tooltip: 'Sort',
-      initialValue: current,
-      onSelected: (v) =>
-          v is T ? onSelected(v) : controller.setShowAll(!controller.showAll),
-      itemBuilder: (context) => [
-        for (final v in values)
-          CheckedPopupMenuItem<Object>(
-            value: v,
-            checked: v == current,
-            child: Text(label(v)),
-          ),
-        if (showAllTick) ...[
-          const PopupMenuDivider(),
-          CheckedPopupMenuItem<Object>(
-            value: _showAllItem,
-            checked: controller.showAll,
-            child: const Text('Show tracks not on this phone'),
-          ),
-        ],
-      ],
+    }) => Builder(
+      // The menu grows out of the button, so it needs the button's context.
+      builder: (anchor) => Semantics(
+        value: label(current),
+        child: HeaderAction(
+          icon: Icons.sort_rounded,
+          tooltip: 'Sort',
+          onPressed: () async {
+            final picked = await showAnchoredMenu<Object>(
+              anchor,
+              selected: current,
+              items: [
+                for (final v in values)
+                  AnchoredMenuItem<Object>(value: v, label: label(v)),
+                if (showAllTick)
+                  AnchoredMenuItem<Object>(
+                    value: _showAllItem,
+                    label: 'Show tracks not on this phone',
+                    checked: controller.showAll,
+                    dividerBefore: true,
+                  ),
+              ],
+            );
+            if (!mounted || picked == null) return;
+            if (picked is T) {
+              onSelected(picked);
+            } else {
+              controller.setShowAll(!controller.showAll);
+            }
+          },
+        ),
+      ),
     );
     return switch (browse.view) {
       LibraryView.tracks => menu(

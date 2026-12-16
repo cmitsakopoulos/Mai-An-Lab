@@ -141,15 +141,21 @@ void main() {
     // The worker starts on the next turn (a zero timer).
     await tester.pump(const Duration(milliseconds: 1));
     await tester.pump();
-    expect(find.text('2 downloading'), findsOneWidget);
+    expect(find.text('1 downloading · 1 queued'), findsOneWidget);
     expect(find.text('Transferring · Song 1'), findsOneWidget);
 
     // Let the pill finish growing in (AnimatedSize) before tapping it.
     await tester.pump(const Duration(seconds: 1));
-    await tester.tap(find.text('2 downloading'));
+    await tester.tap(find.text('1 downloading · 1 queued'));
     await tester.pumpAndSettle();
     expect(find.text('Downloads'), findsOneWidget);
-    expect(find.text('2 in progress'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(DownloadSheet),
+        matching: find.text('1 downloading · 1 queued'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('COMPANION'), findsNWidgets(2));
     expect(find.text('Transferring · 0.4/1.0 MB'), findsOneWidget);
     expect(find.text('Waiting to start'), findsOneWidget);

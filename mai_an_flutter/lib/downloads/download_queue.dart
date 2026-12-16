@@ -236,6 +236,18 @@ class DownloadQueue implements Listenable, TransferQueue {
     _notify();
   }
 
+  String? localDownloadBlock(String source) {
+    if (_household?.needsComputer(source) == true) {
+      return 'This source needs a protected computer.';
+    }
+    if (source == 'soulseek' &&
+        (_soulseek == null ||
+            _soulseek!.isIPhone && _soulseek!.connectedRoute == null)) {
+      return 'Start a Soulseek session on this phone first.';
+    }
+    return null;
+  }
+
   Future<int> runAddressedHere(String uid) async {
     final household = _household;
     final job = household?.jobs.where((job) => job.uid == uid).firstOrNull;
@@ -246,6 +258,9 @@ class DownloadQueue implements Listenable, TransferQueue {
         job.source == 'library') {
       throw StateError('That download cannot be moved to this phone.');
     }
+    // Never cancel the computer's durable job for an unsupported local route.
+    final block = localDownloadBlock(job.source);
+    if (block != null) throw StateError(block);
     // Waiting for a computer that's away (5.2 gap 1): stop its copy first,
     // so it doesn't download the same files when it wakes.
     if (waiting && !await household.cancelWaiting(uid)) {

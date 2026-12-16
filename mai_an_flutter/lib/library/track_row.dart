@@ -21,6 +21,7 @@ class TrackRow extends StatelessWidget {
 
   /// library.py ROW_H.
   static const height = MediaRow.height;
+  static double heightOf(BuildContext context) => MediaRow.heightOf(context);
   final Track track;
   final bool playing;
 
@@ -81,7 +82,11 @@ class TrackRow extends StatelessWidget {
         child: Text(
           track.durationLabel,
           style: TextStyle(
-            color: playing ? accent : Tokens.textTertiary,
+            color: playing
+                ? accent
+                : context.isIPhone
+                ? context.tones.dim
+                : Tokens.textTertiary,
             fontSize: 12,
             fontFeatures: const [FontFeature.tabularFigures()],
           ),

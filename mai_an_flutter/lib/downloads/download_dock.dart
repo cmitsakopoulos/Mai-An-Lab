@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 
 import '../search/search_messages.dart';
 import '../ui/tokens.dart';
+import '../ui/dock_material.dart';
+import '../soulseek/soulseek_models.dart' show TransferState;
 import 'download_queue.dart';
 import '../ui/frost.dart';
 
@@ -62,7 +64,9 @@ class DownloadPill extends StatelessWidget {
     String headline, detail;
     double? fraction;
     if (current != null) {
-      headline = active > 1 ? '$active downloading' : current.title;
+      headline = active > 1
+          ? DownloadSummary.of(queue).activeLabel
+          : current.title;
       final status = current.status.isEmpty ? 'Downloading' : current.status;
       detail = active > 1
           ? '$status · ${current.title}'
@@ -153,6 +157,93 @@ class DownloadPill extends StatelessWidget {
   }
 }
 
+/// One summary for the persistent Search shortcut and the sheet. Keep
+/// failed and stopped jobs distinct from successful saves. In particular
+/// an interrupted catalogue job is stored as failed with a recovery receipt.
+class DownloadSummary {
+  int queued = 0,
+      downloading = 0,
+      paused = 0,
+      failed = 0,
+      saved = 0,
+      stopped = 0;
+
+  // Queued work keeps the shortcut lit, but has no transfer progress yet.
+  int get active => queued + downloading;
+
+  DownloadSummary.of(DownloadQueue queue) {
+    for (final job in queue.jobs) {
+      switch (job.state) {
+        case JobState.queued:
+          queued++;
+        case JobState.downloading:
+          downloading++;
+        case JobState.done:
+          saved++;
+        case JobState.cancelled:
+          stopped++;
+        case JobState.failed:
+          if (job.status == 'Paused' || job.status == 'Unfinished') {
+            paused++;
+          } else {
+            failed++;
+          }
+      }
+    }
+    for (final t in queue.soulseek?.transfers ?? const []) {
+      switch (t.state) {
+        case TransferState.paused:
+          paused++;
+        case TransferState.failed:
+          failed++;
+        case TransferState.cancelled:
+          stopped++;
+        case TransferState.completed:
+          saved++;
+        case TransferState.requested || TransferState.queuedRemotely:
+          queued++;
+        case TransferState.transferring:
+          downloading++;
+      }
+    }
+    for (final j in queue.household?.jobs ?? const <remote.DownloadJob>[]) {
+      switch (j.phase) {
+        case remote.DownloadJobPhase.pausedInUse:
+          paused++;
+        case remote.DownloadJobPhase.failed:
+          failed++;
+        case remote.DownloadJobPhase.cancelled:
+          stopped++;
+        case remote.DownloadJobPhase.done:
+          saved++;
+        case remote.DownloadJobPhase.queued ||
+            remote.DownloadJobPhase.waitingForHandover:
+          queued++;
+        case remote.DownloadJobPhase.transferring:
+          downloading++;
+      }
+    }
+  }
+
+  bool get needsAttention => failed + paused > 0;
+
+  String get activeLabel => [
+    if (downloading > 0) '$downloading downloading',
+    if (queued > 0) '$queued queued',
+  ].join(' · ');
+
+  String get label {
+    final parts = [
+      if (active > 0) activeLabel,
+      if (paused > 0) '$paused paused',
+      if (failed > 0) '$failed failed',
+      if (saved > 0) '$saved finished',
+      if (stopped > 0) '$stopped stopped',
+    ];
+    return parts.isEmpty ? 'Nothing queued' : parts.join(' · ');
+  }
+}
+
 /// `expand`: the full-height sheet.
 Future<void> showDownloadSheet(
   BuildContext context,
@@ -162,7 +253,8 @@ Future<void> showDownloadSheet(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
-  backgroundColor: Tokens.surface,
+  backgroundColor: context.tones.surface,
+  minOpacity: context.isIPhone ? .94 : .22,
   shape: const RoundedRectangleBorder(
     borderRadius: BorderRadius.vertical(
       top: Radius.circular(Tokens.radiusSheet),
@@ -186,19 +278,10 @@ class DownloadSheet extends StatelessWidget {
         builder: (context, _) {
           final jobs = queue.jobs;
           final transfers = queue.soulseek?.transfers ?? const [];
-          final active = queue.visibleActiveCount;
           final addressed =
               queue.household?.jobs ?? const <remote.DownloadJob>[];
           final countAll = jobs.length + transfers.length + addressed.length;
-          final paused = queue.unfinishedCount;
-          final finished = countAll - active - paused;
-          final count = countAll == 0
-              ? 'Nothing queued'
-              : [
-                  if (active > 0) '$active in progress',
-                  if (paused > 0) '$paused paused',
-                  if (finished > 0) '$finished finished',
-                ].join(' · ');
+          final count = DownloadSummary.of(queue).label;
           return Column(
             children: [
               Padding(
@@ -207,53 +290,73 @@ class DownloadSheet extends StatelessWidget {
                   width: 36,
                   height: 5,
                   decoration: BoxDecoration(
-                    color: Tokens.surfaceElevated,
+                    color: context.tones.edge,
                     borderRadius: BorderRadius.circular(3),
                   ),
                 ),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 2, 20, 6),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Downloads',
-                        style: TextStyle(
-                          color: Tokens.text,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                        ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              'Downloads',
+                              style: TextStyle(
+                                color: context.tones.text,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              count,
+                              style: TextStyle(
+                                color: context.tones.dimOnTint,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        count,
-                        style: const TextStyle(color: Tokens.dim, fontSize: 12),
-                      ),
-                    ],
-                  ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close downloads',
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => Navigator.maybePop(context),
+                    ),
+                  ],
                 ),
               ),
               if (queue.soulseek?.isIPhone == true)
                 ResumeDirectDownloads(session: queue.soulseek!),
-              const Divider(color: Tokens.borderSubtle, height: 1),
+              Divider(color: context.tones.borderSubtle, height: 1),
               Expanded(
                 child: countAll == 0
-                    ? const Center(
+                    ? Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
                               Icons.download_done_rounded,
-                              color: Tokens.dim,
+                              color: context.tones.dimOnTint,
                               size: 48,
                             ),
                             SizedBox(height: 8),
                             Text(
                               'Nothing downloading',
-                              style: TextStyle(color: Tokens.dim, fontSize: 14),
+                              style: TextStyle(
+                                color: context.tones.dimOnTint,
+                                fontSize: 14,
+                              ),
                             ),
                           ],
                         ),
@@ -308,16 +411,22 @@ class _JobRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final cyan = Theme.of(context).colorScheme.primary;
     final state = job.state;
-    final (icon, tint) = _stateVisual(context, state, cyan);
+    final (icon, statusColor) = _stateVisual(context, state, cyan);
+    final tint = DockMaterial.legible(
+      statusColor,
+      context.tones.surface2,
+      min: 4.5,
+      ink: context.tones.text,
+    );
     final downloading = state == JobState.downloading;
     final accent = context.source(job.source);
     final thumb = Container(
       width: 44,
       height: 44,
       decoration: BoxDecoration(
-        color: Tokens.surface2,
+        color: context.tones.surface2,
         borderRadius: BorderRadius.circular(Tokens.radiusThumb),
-        border: Border.all(color: Tokens.edge),
+        border: Border.all(color: context.tones.edge),
       ),
       clipBehavior: Clip.antiAlias,
       // Mac transfers carry no artwork URL; remote art comes with the
@@ -341,21 +450,37 @@ class _JobRow extends StatelessWidget {
       child: Text(
         text,
         style: TextStyle(
-          color: color == Tokens.dim ? Tokens.dim : color,
-          fontSize: 9,
+          color: DockMaterial.legible(
+            color,
+            Color.alphaBlend(
+              color.withValues(alpha: alpha),
+              context.tones.surface2,
+            ),
+            min: 4.5,
+            ink: context.tones.text,
+          ),
+          fontSize: 11,
           fontWeight: FontWeight.w700,
         ),
       ),
     );
     // The same line as the notification and the Companion page (M4).
-    final statusLine = jobMessage(job).line;
+    final statusLine =
+        state == JobState.failed &&
+            (job.status == 'Paused' || job.status == 'Unfinished')
+        ? [job.status, if (job.detail.isNotEmpty) job.detail].join(' · ')
+        : jobMessage(job).line;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       decoration: BoxDecoration(
-        color: downloading ? tint.withValues(alpha: 0.10) : Tokens.surface2,
+        color: downloading
+            ? tint.withValues(alpha: 0.10)
+            : context.tones.surface2,
         borderRadius: BorderRadius.circular(Tokens.radiusCard),
         border: Border.all(
-          color: downloading ? Tokens.tintEdge(tint) : Tokens.edge,
+          color: downloading
+              ? context.tones.tintEdge(tint)
+              : context.tones.edge,
         ),
       ),
       child: Column(
@@ -372,43 +497,23 @@ class _JobRow extends StatelessWidget {
                       job.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Tokens.text,
+                      style: TextStyle(
+                        color: context.tones.text,
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            job.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Tokens.dim,
-                              fontSize: 12,
-                            ),
-                          ),
+                    if (job.artist.isNotEmpty)
+                      Text(
+                        job.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: context.tones.dimOnTint,
+                          fontSize: 13,
                         ),
-                        const SizedBox(width: 6),
-                        badge(job.source.toUpperCase(), accent, 0.15),
-                        const SizedBox(width: 5),
-                        badge(job.qualityLabel, Tokens.dim, 0.10),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      statusLine,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: tint,
-                        fontSize: 10,
-                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -422,7 +527,7 @@ class _JobRow extends StatelessWidget {
                 ),
               IconButton(
                 icon: const Icon(Icons.close_rounded),
-                color: Tokens.dim,
+                color: context.tones.dimOnTint,
                 iconSize: 18,
                 tooltip: state.terminal ? 'Dismiss' : 'Cancel',
                 onPressed: () => queue.remove(job.id),
@@ -430,11 +535,33 @@ class _JobRow extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                badge(job.source.toUpperCase(), accent, .15),
+                if (job.qualityLabel.isNotEmpty && state != JobState.done)
+                  badge(job.qualityLabel, context.tones.dimOnTint, .10),
+                Text(
+                  statusLine,
+                  style: TextStyle(
+                    color: tint,
+                    fontSize: 13,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (downloading) const SizedBox(height: 6),
           if (downloading)
             LinearProgressIndicator(
               value: _fraction(job.percent),
               color: tint,
-              backgroundColor: Tokens.surface2,
+              backgroundColor: context.tones.surface2,
               minHeight: 3,
             )
           else
@@ -511,10 +638,13 @@ class _RemoteJob extends StatelessWidget {
                   household.waiting(job)) &&
               job.source != 'library' &&
               job.requestedBy == household.self)
-            TextButton(
-              onPressed: () => _local(context),
-              child: const Text('Download on this phone instead'),
-            ),
+            if (queue.localDownloadBlock(job.source) case final String why)
+              Text(why)
+            else
+              TextButton(
+                onPressed: () => _local(context),
+                child: const Text('Download on this phone instead'),
+              ),
           if (job.phase == remote.DownloadJobPhase.pausedInUse &&
               job.requestedBy == household.self &&
               !job.cancelRequested)

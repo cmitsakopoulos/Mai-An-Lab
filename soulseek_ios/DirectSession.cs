@@ -132,6 +132,8 @@ sealed class DirectSession
                             return QueueView();
                         case "queueResume":
                             return ResumeQueue();
+                        case "queueReplace":
+                            return ReplaceQueued(p);
                         case "queueCancel":
                             lock (gate) CancelQueued(p.GetProperty("key").GetString()!, CancelText(p, "track"));
                             return QueueView();
@@ -664,7 +666,7 @@ sealed class DirectSession
                     e.GetBaseException() is not InvalidDataException && (e is SoulseekClientException or TimeoutException))
                 {
                     bytes = entry.Bytes;
-                    Report("requested", $"Connection interrupted at {bytes:N0} bytes. Reconnecting to the peer…");
+                    Report("requested", "Connection interrupted. Reconnecting to the peer…");
                     await Task.Delay(TimeSpan.FromSeconds(2), ct);
                     transfer = await Receive();
                 }
@@ -696,8 +698,10 @@ sealed class DirectSession
                     return (refusal ? "refused" : "failed", message);
                 }
                 var reason = ct.IsCancellationRequested ? "Execution stopped" : e.GetBaseException().Message;
-                var paused = $"{reason}. Paused at {bytes:N0} bytes. Tap Resume to continue.";
-                Report("interrupted", paused);
+                // The queue supplies its own recovery action. Its row displays
+                // the receipt's byte count, which may differ from this peer's.
+                var paused = reason.TrimEnd('.') + ".";
+                Report("interrupted", $"Paused. {paused} Tap Resume to continue.");
                 return ("interrupted", paused);
             }
         }
@@ -823,6 +827,18 @@ sealed class DirectSession
         var item = q.Find(key);
         if (item == null || AlbumQueue.States.Terminal((string)item["state"]!)) return;
         var entry = q.EntryOf(item);
+        if (why.By == "restore")
+        {
+            var closing = activeKey == key && activeJob != 0;
+            if (closing && entry.View(refresh: true)["localPath"] != null) return;
+            if (q.Restore(item, "Stopped this alternative.", closing))
+            {
+                if (closing) Cancel(activeJob);
+                if (!q.HasUnfinished && q.State == "running") q.Finish();
+                EmitQueue();
+            }
+            return;
+        }
         item["cancelledBy"] = why.By;
         item["cancelledAt"] = DateTimeOffset.UtcNow.ToString("O");
         // Intent first, so a crash cannot resurrect a cancellation.
@@ -831,6 +847,30 @@ sealed class DirectSession
         else entry.Discard();
         if (!q.HasUnfinished && q.State == "running") q.Finish();
         EmitQueue();
+    }
+
+    JsonObject ReplaceQueued(JsonElement p)
+    {
+        if (guard?.Recheck() is string unverified) throw new RouteRefusedException(unverified);
+        lock (gate)
+        {
+            lifetime.Token.ThrowIfCancellationRequested();
+            if (hidden) throw new InvalidOperationException("Open Mai-An to change source.");
+            var q = queue ?? throw new InvalidOperationException("Start a session first.");
+            if (guard?.LostWhy is string why) throw new RouteRefusedException(why);
+            var key = p.GetProperty("key").GetString()!;
+            if (activeKey == key && !jobs.ContainsKey(activeJob))
+                throw new InvalidOperationException("This download is changing. Try again in a moment.");
+            var finished = q.State == "finished";
+            q.Replace(key, ReadEntry(p.GetProperty("file")), policy);
+            // The queue is durable. The old worker sees that its key has
+            // left the queue and moves on without discarding its receipt.
+            if (activeKey == key) Cancel(activeJob);
+            if (finished) runEpoch++;
+            EnsureRunner();
+            EmitQueue();
+            return QueueView();
+        }
     }
 
     JsonObject ResumeQueue()
@@ -864,7 +904,8 @@ sealed class DirectSession
             var identity = row.DeepClone().AsObject();
             foreach (var field in new[] { "bytes", "localPath", "destination", "imported", "failure" }) identity.Remove(field);
             var entry = journal.Reopen(identity);
-            if (q.Find(Path.GetFileNameWithoutExtension(entry.Metadata)) == null) orphans.Add(entry);
+            var key = Path.GetFileNameWithoutExtension(entry.Metadata);
+            if (q.Find(key) == null && !q.IsReserved(key)) orphans.Add(entry);
         }
         if (orphans.Count == 0) return;
         q.Append(orphans, policy);
@@ -1024,7 +1065,11 @@ sealed class DirectSession
                     downloads.TryRemove(id, out _);
                     var q = queue!;
                     var current = q.Find(key);
-                    if (current == null) continue;
+                    if (current == null)
+                    {
+                        if (!q.IsReserved(key)) entry.Discard();
+                        continue;
+                    }
                     var now = (string)current["state"]!;
                     var stale = epoch != runEpoch;
                     if (now == AlbumQueue.States.Cancelled)
@@ -1045,7 +1090,10 @@ sealed class DirectSession
                             if (now == AlbumQueue.States.Pending) current["message"] = message;
                         }
                         else if (q.State == "running")
-                            q.Pause(AlbumQueue.Reasons.Connection, $"{message} Tap Resume album to continue.");
+                        {
+                            if (!q.Restore(current, message))
+                                q.Pause(AlbumQueue.Reasons.Connection, $"{message} Tap Resume album to continue.");
+                        }
                         else if (now == AlbumQueue.States.Active) q.Set(current, AlbumQueue.States.Pending, message);
                         else current["message"] = message;
                     }

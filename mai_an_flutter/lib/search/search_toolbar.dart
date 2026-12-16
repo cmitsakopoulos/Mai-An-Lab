@@ -1,8 +1,10 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
+import '../downloads/download_dock.dart';
+import '../downloads/download_queue.dart';
 import '../soulseek/soulseek_ui.dart';
+import '../ui/dock_material.dart';
+import '../ui/anchored_menu.dart';
 import '../ui/app_switch.dart';
 import '../ui/frost.dart';
 import '../ui/tokens.dart';
@@ -13,15 +15,73 @@ import 'search_screen.dart' show thousands;
 
 /// The source chip stays above the search field.
 class SearchToolbar extends StatelessWidget {
-  const SearchToolbar({super.key, required this.ctrl});
+  const SearchToolbar({
+    super.key,
+    required this.ctrl,
+    this.downloads,
+    this.onSnack,
+  });
 
   final SearchTabController ctrl;
+  final DownloadQueue? downloads;
+  final ValueChanged<String>? onSnack;
 
   @override
-  Widget build(BuildContext context) => Align(
-    alignment: Alignment.centerLeft,
-    child: SourcePickerChip(ctrl: ctrl),
-  );
+  Widget build(BuildContext context) {
+    final source = Align(
+      alignment: Alignment.centerLeft,
+      child: SourcePickerChip(ctrl: ctrl),
+    );
+    final queue = downloads;
+    if (!context.isIPhone || queue == null) return source;
+    // Unlike the activity pill, this remains after the last job stops.
+    final status = DownloadSummary.of(queue);
+    final compact =
+        MediaQuery.textScalerOf(context).scale(14) > 18 ||
+        MediaQuery.sizeOf(context).width < 350;
+    final icon = Badge(
+      isLabelVisible: status.needsAttention || status.active > 0,
+      backgroundColor: status.needsAttention
+          ? context.warning
+          : context.success,
+      child: const Icon(Icons.download_rounded, size: 21),
+    );
+    void open() {
+      FocusScope.of(context).unfocus();
+      showDownloadSheet(context, queue, onSnack ?? (_) {});
+    }
+
+    return Row(
+      children: [
+        Expanded(child: source),
+        const SizedBox(width: 8),
+        Semantics(
+          button: true,
+          label: 'Downloads',
+          value: status.label,
+          onTap: open,
+          excludeSemantics: true,
+          child: compact
+              ? IconButton(
+                  tooltip: 'Downloads',
+                  onPressed: open,
+                  icon: icon,
+                  style: HeaderAction.style,
+                )
+              : TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: context.tones.text,
+                    minimumSize: const Size(44, 44),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  icon: icon,
+                  onPressed: open,
+                  label: const Text('Downloads'),
+                ),
+        ),
+      ],
+    );
+  }
 }
 
 // ── Source picker ──────────────────────────────────────────────────────────
@@ -40,6 +100,8 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
 
   Future<void> _pick() async {
     final ctrl = widget.ctrl;
+    bool computerOnly(String source) =>
+        context.isIPhone && (source == 'qobuz' || source == 'deezer');
     setState(() => _open = true);
     final picked = await showAnchoredMenu<String>(
       context,
@@ -49,8 +111,10 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
           AnchoredMenuItem(
             value: src,
             label: sourceDisplayName(src),
-            subtitle: ctrl.sourceStatus(src).text,
-            dimmed: !ctrl.sourceStatus(src).ready,
+            subtitle: computerOnly(src)
+                ? 'Online search needs a protected computer'
+                : ctrl.sourceStatus(src).text,
+            dimmed: computerOnly(src) || !ctrl.sourceStatus(src).ready,
             leading: _SourceDot(color: context.source(src), size: 10),
           ),
       ],
@@ -61,7 +125,10 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
     if (mounted &&
         picked == 'soulseek' &&
         session != null &&
-        session.isIPhone) {
+        session.isIPhone &&
+        // A saved route is ready for Search. Choose Soulseek again to
+        // manage it, or open setup here if no route has been chosen.
+        (session.iphoneMode == null || ctrl.isSoulseek)) {
       await showSoulseekSheet(context, session);
       if (!mounted || session.iphoneMode == null) return;
     }
@@ -72,8 +139,13 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
   Widget build(BuildContext context) {
     final src = widget.ctrl.selectedSource;
     final color = context.source(src);
+    final duration = context.reduceMotion ? Duration.zero : Tokens.motionBase;
     return Semantics(
       button: true,
+      expanded: _open,
+      onTap: _pick,
+      excludeSemantics: true,
+      hint: 'Change source',
       label: 'Search source: ${sourceDisplayName(src)}',
       child: Tooltip(
         message: 'Change source',
@@ -83,7 +155,7 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
           // source's colour; it grows and shrinks to fit the name.
           child: TweenAnimationBuilder<Color?>(
             tween: ColorTween(end: color),
-            duration: Tokens.motionBase,
+            duration: duration,
             builder: (context, c, child) => GlassSurface(
               key: const ValueKey('source-chip-glass'),
               radius: 999,
@@ -95,7 +167,12 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
               borderColor: c.withValues(alpha: _open ? 0.65 : 0.4),
               padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
               child: SizedBox(
-                height: 36,
+                height: context.isIPhone
+                    ? MediaQuery.textScalerOf(
+                            context,
+                          ).scale(14).clamp(32.0, double.infinity) +
+                          12
+                    : 36,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -104,11 +181,11 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                     const SizedBox(width: 8),
                     Flexible(
                       child: AnimatedSize(
-                        duration: Tokens.motionBase,
+                        duration: duration,
                         curve: Tokens.curveIn,
                         alignment: Alignment.centerLeft,
                         child: AnimatedSwitcher(
-                          duration: Tokens.motionBase,
+                          duration: duration,
                           layoutBuilder: (current, previous) => Stack(
                             alignment: Alignment.centerLeft,
                             children: [...previous, ?current],
@@ -121,7 +198,17 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                             overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                              color: c,
+                              color: context.isIPhone
+                                  ? DockMaterial.legible(
+                                      c,
+                                      Color.alphaBlend(
+                                        c.withValues(alpha: _open ? .26 : .16),
+                                        context.tones.surface,
+                                      ),
+                                      min: 4.5,
+                                      ink: context.tones.text,
+                                    )
+                                  : c,
                               fontSize: 14,
                               height: 1.0,
                               fontWeight: FontWeight.w700,
@@ -133,7 +220,7 @@ class _SourcePickerChipState extends State<SourcePickerChip> {
                     const SizedBox(width: 4),
                     AnimatedRotation(
                       turns: _open ? 0.5 : 0,
-                      duration: Tokens.motionBase,
+                      duration: duration,
                       curve: Tokens.curveIn,
                       child: Icon(
                         Icons.keyboard_arrow_down_rounded,
@@ -174,21 +261,23 @@ class SearchSortAction extends StatelessWidget {
   final SearchTabController ctrl;
 
   @override
-  Widget build(BuildContext context) => PopupMenuButton<SearchSort>(
-    icon: const Icon(Icons.sort_rounded, size: HeaderAction.iconSize),
-    iconColor: context.tones.dim,
-    style: HeaderAction.style,
-    tooltip: 'Sort',
-    initialValue: ctrl.refine.sort,
-    onSelected: ctrl.setSort,
-    itemBuilder: (_) => [
-      for (final sort in ctrl.sortOptions)
-        CheckedPopupMenuItem(
-          value: sort,
-          checked: sort == ctrl.refine.sort,
-          child: Text(sort.label),
-        ),
-    ],
+  Widget build(BuildContext context) => Builder(
+    // The menu grows out of the button, so it needs the button's context.
+    builder: (anchor) => HeaderAction(
+      icon: Icons.sort_rounded,
+      tooltip: 'Sort',
+      onPressed: () async {
+        final picked = await showAnchoredMenu<SearchSort>(
+          anchor,
+          selected: ctrl.refine.sort,
+          items: [
+            for (final sort in ctrl.sortOptions)
+              AnchoredMenuItem(value: sort, label: sort.label),
+          ],
+        );
+        if (picked != null) ctrl.setSort(picked);
+      },
+    ),
   );
 }
 
@@ -459,30 +548,39 @@ class _Choice extends StatelessWidget {
     final accent = Theme.of(context).colorScheme.primary;
     return Material(
       color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(Tokens.radiusPill),
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: Tokens.motionFast,
-          curve: Tokens.curveIn,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            color: selected
-                ? accent.withValues(alpha: 0.18)
-                : context.tones.surface2.withValues(alpha: 0.7),
-            borderRadius: BorderRadius.circular(Tokens.radiusPill),
-            border: Border.all(
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Tokens.radiusPill),
+          onTap: onTap,
+          child: AnimatedContainer(
+            constraints: BoxConstraints(minHeight: context.isIPhone ? 44 : 0),
+            duration: context.reduceMotion ? Duration.zero : Tokens.motionFast,
+            curve: Tokens.curveIn,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
               color: selected
-                  ? context.tones.tintEdge(accent)
-                  : context.tones.edge,
+                  ? accent.withValues(alpha: 0.18)
+                  : context.tones.surface2.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(Tokens.radiusPill),
+              border: Border.all(
+                color: selected
+                    ? context.tones.tintEdge(accent)
+                    : context.tones.edge,
+              ),
             ),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: selected ? accent : context.tones.text,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: selected ? accent : context.tones.text,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
           ),
         ),
@@ -533,248 +631,6 @@ class _SwitchRow extends StatelessWidget {
             ),
           ),
           AppSwitch(value: value, onChanged: onChanged),
-        ],
-      ),
-    ),
-  );
-}
-
-// ── Anchored menu ──────────────────────────────────────────────────────────
-
-class AnchoredMenuItem<T> {
-  const AnchoredMenuItem({
-    required this.value,
-    required this.label,
-    this.subtitle,
-    this.leading,
-    this.dimmed = false,
-  });
-
-  final T value;
-  final String label;
-  final String? subtitle;
-  final Widget? leading;
-
-  /// Still selectable, drawn muted (a source that isn't set up).
-  final bool dimmed;
-}
-
-/// A small menu that grows out of the widget at [context] (scale and fade
-/// from its corner, items arriving one after another). Returns the picked
-/// value, or null when dismissed.
-Future<T?> showAnchoredMenu<T>(
-  BuildContext context, {
-  required List<AnchoredMenuItem<T>> items,
-  T? selected,
-}) {
-  final box = context.findRenderObject()! as RenderBox;
-  final overlay =
-      Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
-  final anchor = Rect.fromPoints(
-    box.localToGlobal(Offset.zero, ancestor: overlay),
-    box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay),
-  );
-  return Navigator.of(context).push(
-    _AnchoredMenuRoute<T>(
-      anchor: anchor,
-      theme: Theme.of(context),
-      items: items,
-      selected: selected,
-      accent: Theme.of(context).colorScheme.primary,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    ),
-  );
-}
-
-class _AnchoredMenuRoute<T> extends PopupRoute<T> {
-  _AnchoredMenuRoute({
-    required this.anchor,
-    required this.theme,
-    required this.items,
-    required this.selected,
-    required this.accent,
-    required this.barrierLabel,
-  });
-
-  final Rect anchor;
-  final ThemeData theme;
-  final List<AnchoredMenuItem<T>> items;
-  final T? selected;
-  final Color accent;
-
-  @override
-  final String barrierLabel;
-
-  @override
-  Color? get barrierColor => const Color(0x33000000);
-
-  @override
-  bool get barrierDismissible => true;
-
-  @override
-  Duration get transitionDuration => Tokens.motionSlow;
-
-  @override
-  Duration get reverseTransitionDuration => Tokens.motionFast;
-
-  @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) {
-    final size = MediaQuery.sizeOf(context);
-    const width = 260.0;
-    final alignRight = anchor.center.dx > size.width / 2;
-    final left = alignRight
-        ? math.max(8.0, anchor.right - width)
-        : math.min(anchor.left, size.width - width - 8);
-    final curved = CurvedAnimation(
-      parent: animation,
-      curve: Curves.easeOutBack,
-      reverseCurve: Tokens.curveOut,
-    );
-    final n = items.length;
-    final menu = Stack(
-      children: [
-        Positioned(
-          left: left,
-          top: anchor.bottom + 6,
-          width: width,
-          child: FadeTransition(
-            opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
-            child: ScaleTransition(
-              alignment: alignRight ? Alignment.topRight : Alignment.topLeft,
-              scale: Tween(begin: 0.85, end: 1.0).animate(curved),
-              child: Material(
-                color: Colors.transparent,
-                // Frosted like the app's other floating chrome.
-                child: GlassSurface(
-                  key: const ValueKey('anchored-menu-glass'),
-                  opacity: GlassScope.opacityOf(context).clamp(.82, 1.0),
-                  radius: 18,
-                  padding: const EdgeInsets.all(6),
-                  // Ink from the rows has to paint above the glass fill.
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final (i, item) in items.indexed)
-                          _StaggeredItem(
-                            animation: CurvedAnimation(
-                              parent: animation,
-                              curve: Interval(
-                                0.1 + 0.4 * i / math.max(1, n),
-                                math.min(1, 0.6 + 0.4 * i / math.max(1, n)),
-                                curve: Tokens.curveIn,
-                              ),
-                            ),
-                            child: _MenuRow(
-                              item: item,
-                              selected: item.value == selected,
-                              accent: accent,
-                              onTap: () =>
-                                  Navigator.of(context).pop(item.value),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-    // This popup is inserted above the tab's local theme by the Navigator.
-    return Theme(data: theme, child: menu);
-  }
-}
-
-class _StaggeredItem extends StatelessWidget {
-  const _StaggeredItem({required this.animation, required this.child});
-
-  final Animation<double> animation;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => FadeTransition(
-    opacity: animation,
-    child: SlideTransition(
-      position: Tween(
-        begin: const Offset(0, -0.25),
-        end: Offset.zero,
-      ).animate(animation),
-      child: child,
-    ),
-  );
-}
-
-class _MenuRow<T> extends StatelessWidget {
-  const _MenuRow({
-    required this.item,
-    required this.selected,
-    required this.accent,
-    required this.onTap,
-  });
-
-  final AnchoredMenuItem<T> item;
-  final bool selected;
-  final Color accent;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => InkWell(
-    borderRadius: BorderRadius.circular(Tokens.radiusControl),
-    onTap: onTap,
-    child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-      decoration: BoxDecoration(
-        color: selected ? accent.withValues(alpha: 0.12) : null,
-        borderRadius: BorderRadius.circular(Tokens.radiusControl),
-      ),
-      child: Row(
-        children: [
-          if (item.leading case final l?) ...[l, const SizedBox(width: 12)],
-          Expanded(
-            child: Opacity(
-              opacity: item.dimmed ? 0.55 : 1,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.label,
-                    style: TextStyle(
-                      color: selected ? accent : context.tones.text,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (item.subtitle case final s?) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      s,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: selected
-                            ? context.tones.dimOnTint
-                            : context.tones.dim,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          AnimatedOpacity(
-            opacity: selected ? 1 : 0,
-            duration: Tokens.motionFast,
-            child: Icon(Icons.check_rounded, color: accent, size: 18),
-          ),
         ],
       ),
     ),

@@ -146,6 +146,9 @@ void main() {
         await session.goOffline(OfflineReason.user);
         session.dispose();
         lib.dispose();
+        // LibraryController starts closing the SQLite isolate asynchronously.
+        // Wait for it to release its WAL before deleting the fixture folder.
+        await repo.close();
         client.destroy();
         server.destroy();
         pairing.dispose();

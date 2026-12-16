@@ -120,6 +120,7 @@ import 'sync/stations_rpc.dart';
 import 'sync/sync_manager.dart';
 import 'sync/upkeep_rpc.dart';
 import 'sync/usb_cable.dart';
+import 'ui/dock_material.dart';
 import 'ui/frost.dart';
 import 'ui/keyboard_guard.dart';
 import 'ui/tokens.dart';
@@ -796,6 +797,7 @@ Future<void> startApp({
     () => library.repository,
     // The pinned Companion and Direct accounts are private to their sessions.
     soulseek.isIPhone ? null : downloads.soulseek,
+    localProviders: !Platform.isIOS,
   );
   sync.householdDownloads = householdDownloads;
   downloads.household = householdDownloads;
@@ -1431,9 +1433,13 @@ class _MaiAnAppState extends State<MaiAnApp> {
           accentColor: widget.config.config.accent ?? Tokens.accent,
           categoryStyle: widget.config.config.libraryTabs.categoryStyle,
         ),
-        builder: (context, child) => GlassScope(
-          opacity: widget.config.config.glassOpacity,
-          child: child ?? const SizedBox.shrink(),
+        builder: (context, child) => ValueListenableBuilder<bool>(
+          valueListenable: DockMaterial.reduceTransparency,
+          child: child,
+          builder: (context, solid, navigator) => GlassScope(
+            opacity: solid ? 1 : widget.config.config.glassOpacity,
+            child: navigator ?? const SizedBox.shrink(),
+          ),
         ),
         home: AppShell(
           // Only Search has a light palette. Other tabs and pushed routes

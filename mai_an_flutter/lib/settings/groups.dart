@@ -251,6 +251,8 @@ class _StorageGroupState extends State<StorageGroup> {
                       sheetTitle: 'Download on',
                       value: household.targetFor(source),
                       options: [
+                        if (household.needsComputer(source))
+                          const SettingsOption('', 'Ask each time'),
                         for (final d in household.devices)
                           if (d.sources.contains(source))
                             SettingsOption(d.uid, d.name),

@@ -567,6 +567,14 @@ class CategoryPalette extends ThemeExtension<CategoryPalette> {
 /// a dependency on the theme, so a widget repaints when the accent or the
 /// colour style changes.
 extension PaletteColors on BuildContext {
+  bool get isIPhone => Theme.of(this).platform == TargetPlatform.iOS;
+
+  // UIKit reports Reduce Motion separately from disableAnimations.
+  bool get reduceMotion =>
+      MediaQuery.disableAnimationsOf(this) ||
+      (isIPhone &&
+          View.of(this).platformDispatcher.accessibilityFeatures.reduceMotion);
+
   SurfaceTones get tones =>
       Theme.of(this).extension<CategoryPalette>()?.light == true
       ? SurfaceTones.light

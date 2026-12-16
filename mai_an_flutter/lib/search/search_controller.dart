@@ -1174,6 +1174,13 @@ class SearchTabController extends ChangeNotifier {
   final _alternatives = <String, List<Map<String, Object?>>>{};
 
   void _trySomeoneElse(SoulseekTransfer transfer) {
+    final phone = soulseek;
+    if (phone != null && phone.isIPhone) {
+      unawaited(
+        phone.changeIPhoneSource(transfer, () => _lookupTrack(phone, transfer)),
+      );
+      return;
+    }
     if (transfer.alternatives.isNotEmpty && soulseek != null) {
       unawaited(() async {
         try {
@@ -1210,8 +1217,65 @@ class SearchTabController extends ChangeNotifier {
     unawaited(downloadSoulseek([next], tier: transfer.requestedTier?.tierKey));
   }
 
-  Map<String, List<Map<String, Object?>>> _groupedFiles() {
-    final set = _soulseekResults;
+  List<SoulseekPeerFile> _offers(List<Map<String, Object?>>? group) => [
+    for (final row in group ?? const <Map<String, Object?>>[])
+      if (row['slsk_file'] case final SoulseekFile file)
+        (username: '${row['username']}', file: file),
+  ];
+
+  Future<List<SoulseekPeerFile>> _lookupTrack(
+    SoulseekSession session,
+    SoulseekTransfer t,
+  ) async {
+    final title = SoulseekResultSet.titleFromFilename(t.file.basename).trim();
+    if (title.isEmpty || _disposed) return const [];
+    final matches = SoulseekResultSet();
+    // Seed the group with the original, even when that peer is offline.
+    matches.add(
+      SoulseekResponse(
+        username: t.username,
+        files: [t.file],
+        hasFreeUploadSlot: false,
+        uploadSpeed: 0,
+        queueLength: 0,
+      ),
+    );
+    final route = session.connectedRoute;
+    final replies = await session.search(title);
+    await for (final response in replies.timeout(const Duration(seconds: 25))) {
+      if (_disposed ||
+          route != session.connectedRoute ||
+          t.state == TransferState.cancelled) {
+        return const [];
+      }
+      matches.add(response);
+      if (matches.full) break;
+    }
+    if (_disposed || route != session.connectedRoute) return const [];
+    final grouped = _offers(_groupedFiles(matches)[t.id]);
+    // A restored receipt only has the name and byte count. It cannot match
+    // the quality key of a fully tagged peer. Require an exact name and
+    // size for that case, and always use the new peer's own receipt.
+    final file = t.file;
+    if (t.queueKey != null &&
+        file.bitDepth == null &&
+        file.sampleRate == null &&
+        file.bitRate == null) {
+      return _offers(
+        matches.tracks.where((row) {
+          final other = row['slsk_file'] as SoulseekFile;
+          return other.basename.toLowerCase() == file.basename.toLowerCase() &&
+              other.size == file.size;
+        }).toList(),
+      );
+    }
+    return grouped;
+  }
+
+  Map<String, List<Map<String, Object?>>> _groupedFiles([
+    SoulseekResultSet? lookup,
+  ]) {
+    final set = lookup ?? _soulseekResults;
     if (set == null) return const {};
     final groups = set.grouped(
       set.ungrouped(folders: false),
@@ -1271,6 +1335,18 @@ class SearchTabController extends ChangeNotifier {
     final peers = <String>{};
     final candidates = _groupedFiles();
     final retained = session.transfers.map((item) => item.id).toSet();
+    void remember(String id) {
+      final group = candidates[id];
+      if (group == null) return;
+      if (session.isIPhone) {
+        if (route == session.connectedRoute && !retained.contains(id)) {
+          session.rememberIPhoneSources(id, _offers(group));
+        }
+      } else {
+        _alternatives[id] = group;
+      }
+    }
+
     _alternatives.removeWhere((id, _) => !retained.contains(id));
     try {
       final tracks = [
@@ -1295,7 +1371,7 @@ class SearchTabController extends ChangeNotifier {
         );
         for (final item in items) {
           final id = '${item.peer}|${item.file.filename}';
-          if (candidates[id] case final group?) _alternatives[id] = group;
+          remember(id);
         }
         peers.addAll(items.map((item) => item.peer));
       } else {
@@ -1314,7 +1390,7 @@ class SearchTabController extends ChangeNotifier {
             ),
           )) {
             final id = '${f['username']}|${file.filename}';
-            if (candidates[id] case final group?) _alternatives[id] = group;
+            remember(id);
             queued++;
             peers.add('${f['username']}');
           }
