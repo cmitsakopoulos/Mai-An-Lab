@@ -155,6 +155,20 @@ class SoulseekEngineException implements Exception {
   String toString() => message;
 }
 
+/// A search that ended with no answer while this device turned peers away
+/// (its connections were full): not "nobody shares it". Search again.
+class SoulseekSearchIncomplete extends SoulseekEngineException {
+  SoulseekSearchIncomplete(this.turnedAway)
+    : super(
+        'This iPhone was still busy with earlier searches, so '
+        '$turnedAway ${turnedAway == 1 ? 'person' : 'people'} could not '
+        'answer. Search again.',
+      );
+
+  /// Peers whose connections were refused during the search.
+  final int turnedAway;
+}
+
 // ── the contract's JSON (docs/SOULSEEK_ENGINE_CONTRACT.md), shared by
 // the Android binder transport and the Companion's socket transport ──
 

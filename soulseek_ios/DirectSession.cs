@@ -66,6 +66,8 @@ sealed class DirectSession
     string music = "";
     string documents = "";
     volatile string[] excluded = [];
+    // Peer message sockets, bounded so one search cannot fill the table.
+    readonly PeerSockets peerSockets = new();
     // The one confirmed queue: at most one active peer file.
     AlbumQueue? queue;
     RouteGuard? guard;
@@ -311,6 +313,7 @@ sealed class DirectSession
             // An iPhone app starts with 256 descriptors; one search can hold a
             // socket per answering peer. Raised before any socket of the session.
             var (softBefore, softAfter) = Descriptors.EnsureSoftLimit(4096);
+            peerSockets.Limit((int)Math.Min(softAfter, int.MaxValue));
             var (opened, why) = await RouteGuard.OpenAsync(net, host, OnRouteLost, lifetime.Token,
                 probes: net.FixtureProbes, note: n =>
                 {
@@ -325,8 +328,46 @@ sealed class DirectSession
             }
             serverAddress = opened.Evidence.Server[0];
         }
+        // Soulseek.NET creates the socket, then calls configureSocket; a
+        // refusal there is never disposed by it, so the descriptor stayed
+        // open until a GC (build 38: the table stayed full after a busy
+        // search). Every refused socket is closed here, at once.
+        void BindOrClose(Socket s, bool peer)
+        {
+            try { guard!.Bind(s); }
+            catch
+            {
+                if (peer) peerSockets.RouteRefused();
+                s.Dispose();
+                throw;
+            }
+        }
         ConnectionOptions Bound(int connectTimeout = 10000) => new(connectTimeout: connectTimeout,
-            configureSocket: s => guard!.Bind(s));
+            configureSocket: s => BindOrClose(s, false));
+        // Peer message connections (search replies, browsing, transfer
+        // negotiation) within PeerSockets' bound; transfers, the server and
+        // the distributed network are never counted or reclaimed.
+        ConnectionOptions PeerBound() => new(connectTimeout: 10000, configureSocket: s =>
+        {
+            if (!peerSockets.Admit(s, Busy))
+            {
+                s.Dispose();
+                throw new SocketException((int)SocketError.TooManyOpenSockets);
+            }
+            BindOrClose(s, true);
+        });
+        // Endpoints of transfers in flight: their peers' connections are kept.
+        HashSet<IPAddress> Busy()
+        {
+            var c = client;
+            if (c == null) return [];
+            try
+            {
+                return c.Downloads.Concat(c.Uploads).Select(t => t.IPEndPoint?.Address)
+                    .OfType<IPAddress>().ToHashSet();
+            }
+            catch (InvalidOperationException) { return []; }
+        }
         Soulseek.Directory DirectoryEntry(string folder, IEnumerable<ShareIndex.Entry> entries) =>
             new(folder, entries.Select(e => new Soulseek.File(1,
                 e.VirtualPath[(e.VirtualPath.LastIndexOf('\\') + 1)..], e.Size, Path.GetExtension(e.RealPath).TrimStart('.'))));
@@ -343,7 +384,7 @@ sealed class DirectSession
             acceptDistributedChildren: false, distributedChildLimit: 0, messageTimeout: 12000,
             maximumConcurrentUploads: slots,
             serverConnectionOptions: guard == null ? null : Bound(),
-            peerConnectionOptions: guard == null ? null : Bound(),
+            peerConnectionOptions: guard == null ? null : PeerBound(),
             transferConnectionOptions: guard == null ? null : Bound(),
             distributedConnectionOptions: guard == null ? null : Bound(),
             incomingConnectionOptions: guard == null ? null : new ConnectionOptions(configureSocket: AcceptBound),
@@ -410,7 +451,10 @@ sealed class DirectSession
         var local = (socket.LocalEndPoint as IPEndPoint)?.Address;
         if (local is { IsIPv4MappedToIPv6: true }) local = local.MapToIPv4();
         if (g.LostWhy != null || g.Settling || local == null || !local.Equals(g.Evidence.Local))
+        {
+            socket.Dispose();
             throw new SocketException((int)SocketError.NetworkUnreachable);
+        }
     }
 
     void OnRouteLost(string code, string why, JsonObject? check)
@@ -531,10 +575,14 @@ sealed class DirectSession
     async Task Search(int id, string query, CancellationToken ct)
     {
         string? error = null;
+        var outcome = "completed";
+        var responses = 0;
+        var round = peerSockets.NewSearch();
         try
         {
             await client!.SearchAsync(SearchQuery.FromText(query), response =>
             {
+                Interlocked.Increment(ref responses);
                 foreach (var json in Json.Responses(response, (writer, file) =>
                 {
                     if (file.FilenameEncoding == CharacterEncoding.ISO88591)
@@ -545,8 +593,17 @@ sealed class DirectSession
                 responseFilter: r => r.Username.Length is > 0 and <= 64,
                 fileFilter: f => f.Filename.Length is > 0 and <= 1024 && f.Size >= 0), cancellationToken: ct);
         }
-        catch (Exception e) { error = e.Message; }
-        finally { Emit(new JsonObject { ["kind"] = "searchDone", ["id"] = id, ["error"] = error }); }
+        catch (OperationCanceledException e) when (ct.IsCancellationRequested) { error = e.Message; outcome = "cancelled"; }
+        catch (Exception e) { error = e.Message; outcome = "failed"; }
+        finally
+        {
+            // Counts only: no query, peer or file.
+            var stats = peerSockets.Stats(round);
+            stats["responses"] = responses;
+            stats["outcome"] = outcome;
+            Emit(new JsonObject { ["kind"] = "event", ["type"] = "searchStats", ["json"] = stats.ToJsonString() });
+            Emit(new JsonObject { ["kind"] = "searchDone", ["id"] = id, ["error"] = error, ["stats"] = stats.DeepClone() });
+        }
     }
 
     /// <summary>One file. Returns completed, refused, failed or interrupted.</summary>
@@ -1093,5 +1150,150 @@ sealed class DirectSession
             catch (Exception e) { Report(ct.IsCancellationRequested ? "cancelled" : "failed", e.Message); }
         });
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// Peer message sockets within a bound (build 38 on the handset: one popular
+/// search held every one of 4096 descriptors and the next searches found
+/// nobody). Soulseek.NET opens one per answering peer and keeps it until 15 s
+/// of silence. The bound leaves a reserve for the server session, transfers,
+/// route checks and queue saves. When it is reached, the sockets that earlier
+/// searches opened while they were collecting answers are closed first, oldest
+/// first, so the search on screen gets room before the idle timeout; sockets
+/// to transfer peers and those opened outside a search are never reclaimed.
+/// Only a search that fills the bound by itself is refused new peers.
+/// </summary>
+sealed class PeerSockets
+{
+    sealed record Entry(Socket Socket, int Round, bool Search);
+    readonly object gate = new();
+    readonly LinkedList<Entry> live = new();
+    readonly TimeSpan window;
+    readonly Func<long> clock;
+    int round, limit = int.MaxValue, peak;
+    long roundStarted = long.MinValue;
+    readonly Dictionary<int, (int Refused, int Reclaimed, int RouteRefused, int Peak)> counts = [];
+
+    public PeerSockets(TimeSpan? window = null, Func<long>? clock = null)
+    {
+        this.window = window ?? TimeSpan.FromSeconds(30);
+        this.clock = clock ?? Stopwatch.GetTimestamp;
+    }
+
+    /// <summary>The process's soft limit; the bound leaves a quarter of it (64 to 512) spare.</summary>
+    public void Limit(int softLimit)
+    {
+        if (softLimit <= 0) return;
+        lock (gate) limit = Math.Max(16, softLimit - Math.Clamp(softLimit / 4, 64, 512));
+    }
+
+    public int Bound { get { lock (gate) return limit; } }
+    public int Live { get { lock (gate) { Prune(); return live.Count; } } }
+
+    public int NewSearch()
+    {
+        lock (gate)
+        {
+            round++;
+            roundStarted = clock();
+            counts[round] = (0, 0, 0, 0);
+            // Keep the last few rounds' counts only.
+            foreach (var old in counts.Keys.Where(k => k < round - 8).ToList()) counts.Remove(old);
+            return round;
+        }
+    }
+
+    bool InWindow => roundStarted != long.MinValue &&
+        Stopwatch.GetElapsedTime(roundStarted, clock()) < window;
+
+    /// <summary>False when <paramref name="socket"/> must be refused (the caller closes it).</summary>
+    public bool Admit(Socket socket, Func<HashSet<IPAddress>> busy)
+    {
+        lock (gate)
+        {
+            if (live.Count >= limit) Prune();
+            if (live.Count >= limit) Reclaim(busy);
+            if (live.Count >= limit)
+            {
+                Count(c => c with { Refused = c.Refused + 1 });
+                return false;
+            }
+            live.AddLast(new Entry(socket, round, InWindow));
+            if (live.Count > peak) peak = live.Count;
+            Count(c => c with { Peak = Math.Max(c.Peak, live.Count) });
+            return true;
+        }
+    }
+
+    public void RouteRefused()
+    {
+        lock (gate) Count(c => c with { RouteRefused = c.RouteRefused + 1 });
+    }
+
+    public JsonObject Stats(int of)
+    {
+        lock (gate)
+        {
+            Prune();
+            var c = counts.GetValueOrDefault(of);
+            return new JsonObject
+            {
+                ["refused"] = c.Refused, ["reclaimed"] = c.Reclaimed, ["routeRefused"] = c.RouteRefused,
+                ["peak"] = c.Peak, ["live"] = live.Count, ["bound"] = limit,
+            };
+        }
+    }
+
+    void Count(Func<(int Refused, int Reclaimed, int RouteRefused, int Peak), (int, int, int, int)> f)
+    {
+        if (round > 0) counts[round] = f(counts.GetValueOrDefault(round));
+    }
+
+    void Prune()
+    {
+        for (var n = live.First; n != null;)
+        {
+            var next = n.Next;
+            if (Closed(n.Value.Socket)) live.Remove(n);
+            n = next;
+        }
+    }
+
+    static bool Closed(Socket s)
+    {
+        try { return s.SafeHandle.IsClosed || s.SafeHandle.IsInvalid; }
+        catch (ObjectDisposedException) { return true; }
+    }
+
+    /// <summary>Closes earlier rounds' search sockets, oldest first, until one place is free.</summary>
+    void Reclaim(Func<HashSet<IPAddress>> busy)
+    {
+        HashSet<IPAddress>? keep = null;
+        var freed = 0;
+        for (var n = live.First; n != null && live.Count - freed >= limit;)
+        {
+            var next = n.Next;
+            var e = n.Value;
+            if (e.Search && e.Round < round)
+            {
+                keep ??= busy();
+                IPAddress? remote = null;
+                try { remote = (e.Socket.RemoteEndPoint as IPEndPoint)?.Address; }
+                catch (ObjectDisposedException) { }
+                catch (SocketException) { }
+                if (remote == null || !keep.Contains(remote))
+                {
+                    // Shutdown wakes Soulseek.NET's read; it disconnects and
+                    // disposes the connection as if the peer had closed it.
+                    try { e.Socket.Shutdown(SocketShutdown.Both); } catch { }
+                    try { e.Socket.Close(); } catch { }
+                    live.Remove(n);
+                    freed++;
+                }
+            }
+            n = next;
+        }
+        if (freed > 0) Count(c => c with { Reclaimed = c.Reclaimed + freed });
     }
 }

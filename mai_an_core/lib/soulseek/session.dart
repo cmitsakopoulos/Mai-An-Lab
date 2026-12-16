@@ -2484,6 +2484,24 @@ class SoulseekSession extends Notifier {
         _record('slsk.route', e.data);
         return;
       }
+      // Each search's counts: answers, peers turned away or reclaimed,
+      // peak sockets and its outcome. Never the query, a peer or a file.
+      if (e.type == 'searchStats') {
+        _record('slsk.search', {
+          for (final k in const [
+            'outcome',
+            'responses',
+            'refused',
+            'routeRefused',
+            'reclaimed',
+            'peak',
+            'live',
+            'bound',
+          ])
+            if (e.data[k] case final v? when v is num || v is String) k: v,
+        });
+        return;
+      }
     }
     // Messages the server replays at login may come before Mai-An sees
     // the login finish: stored now, acknowledged once online.

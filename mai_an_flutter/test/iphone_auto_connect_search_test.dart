@@ -1,0 +1,554 @@
+// iPhone build 39: Android-style automatic Soulseek connection. On Android a
+// Soulseek search is consent (SoulseekSession.search → goOnline). On the
+// iPhone, a search the user submits in the regular Search with a route
+// configured now starts that route (SoulseekSession.startForSearch) and
+// sends the query once, after login, with no Start session tap. A kick still
+// takes Start session; Go offline holds until the user's next submitted
+// search, after the reconnect floor; switching source, a stale query or the
+// app coming back never sign in. Driven through the real NativeSoulseekEngine
+// decoder (the iPhone engine's raw events) and the regular Search
+// controller. Synthetic account and peers.
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/search/search_controller.dart';
+import 'package:mai_an_lab/soulseek/iphone_soulseek_account.dart';
+import 'package:mai_an_lab/soulseek/soulseek_engine.dart';
+import 'package:mai_an_lab/soulseek/soulseek_native_engine.dart';
+import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+import 'package:mai_an_lab/sources/source_config.dart';
+
+import 'support/fake_soulseek_platform.dart';
+
+class _Account extends IPhoneSoulseekAccount {
+  const _Account({this.saved = true});
+  final bool saved;
+  @override
+  Future<({String username, String password})?> read() async =>
+      saved ? (username: 'fixture-user', password: 'fixture-pass') : null;
+}
+
+/// The iPhone engine's wire, as DirectSession answers it.
+class _Wire implements EngineWire {
+  final native = StreamController<Map<String, Object?>>.broadcast();
+  int connects = 0;
+  final searches = <(int, String)>[];
+
+  /// Holds the login until completed (a slow server or route check).
+  Completer<void>? holdLogin;
+
+  /// Refuses the login the way DirectSession's route guard does.
+  String? refuseRoute;
+
+  @override
+  Stream<Map<String, Object?>> get events => native.stream;
+
+  @override
+  Future<Object?> call(String method, [Map<String, Object?>? a]) async {
+    switch (method) {
+      case 'soulseekEngineBind':
+        return {'apiVersion': NativeSoulseekEngine.apiVersion};
+      case 'soulseekEngineConnect':
+        connects++;
+        if (refuseRoute case final why?) throw DirectRouteException(why);
+        await holdLogin?.future;
+        return null;
+      case 'soulseekEngineSearch':
+        searches.add((a!['id'] as int, a['query'] as String));
+        return null;
+      case 'soulseekEngineInspectQueue':
+        return {'state': 'none', 'items': <Object?>[]};
+      case 'soulseekEngineCall':
+        return switch (a!['method']! as String) {
+          'communityInfo' => jsonEncode({'version': 1}),
+          'savedDownloads' => jsonEncode({'rows': <Object?>[]}),
+          'queueStatus' || 'queueClearFinished' => jsonEncode({
+            'version': 1,
+            'state': 'finished',
+            'items': <Object?>[],
+            'policy': 'disconnect',
+          }),
+          _ => '{}',
+        };
+    }
+    return null;
+  }
+
+  /// [peers] answer the newest search, then it ends with the engine's
+  /// per-search counts ([refused] peers turned away).
+  void answer(String file, {int peers = 1, int refused = 0}) {
+    final (id, _) = searches.last;
+    for (var i = 0; i < peers; i++) {
+      native.add({
+        'kind': 'searchResponse',
+        'id': id,
+        'json': jsonEncode({
+          'username': 'fixture-peer-$i',
+          'hasFreeUploadSlot': true,
+          'uploadSpeed': 4096,
+          'queueLength': 0,
+          'files': [
+            {'filename': '@@x\\Fixture\\$file', 'size': 4000, 'bitDepth': 16},
+          ],
+        }),
+      });
+    }
+    final stats = {
+      'refused': refused,
+      'routeRefused': 0,
+      'reclaimed': 0,
+      'peak': peers,
+      'live': peers,
+      'bound': 3584,
+      'responses': peers,
+      'outcome': 'completed',
+    };
+    native
+      ..add({'kind': 'event', 'type': 'searchStats', 'json': jsonEncode(stats)})
+      ..add({'kind': 'searchDone', 'id': id, 'error': null, 'stats': stats});
+  }
+}
+
+const _kick = {
+  'kind': 'ended',
+  'reason': 'kicked',
+  'message':
+      'Another client signed in with this account. Start a session here to '
+      'reconnect.',
+};
+
+Future<void> settle([int turns = 10]) async {
+  for (var i = 0; i < turns; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+void main() {
+  late _Wire wire;
+  late SoulseekSession phone;
+  late SearchTabController search;
+  late List<(String, Map<String, Object?>)> journal;
+  late DateTime now;
+
+  SoulseekSession direct({
+    IPhoneSoulseekMode? mode = IPhoneSoulseekMode.direct,
+    bool saved = true,
+  }) => SoulseekSession(
+    platform: FakePlatform(),
+    config: () => const SoulseekConfig(enabled: true, listenPort: 50300),
+    engineFor: (_) => throw StateError('Android engine requested'),
+    initialIPhoneMode: mode,
+    iphoneAccount: _Account(saved: saved),
+    iphoneDirectEngine: () => NativeSoulseekEngine(wire: wire),
+    now: () => now,
+  )..onSessionEvent = (kind, data) => journal.add((kind, data));
+
+  setUp(() async {
+    wire = _Wire();
+    journal = [];
+    now = DateTime(2026, 12, 16, 12);
+    phone = direct();
+    search = SearchTabController(repository: () => null, soulseek: phone);
+    await search.setSource('soulseek');
+  });
+  tearDown(() {
+    search.dispose();
+    phone.dispose();
+  });
+
+  /// Waits until the query reached the engine (after any login).
+  Future<void> sent(int count) async {
+    for (var i = 0; i < 30 && wire.searches.length < count; i++) {
+      await settle();
+    }
+  }
+
+  List<String> queries() => [for (final (_, q) in wire.searches) q];
+
+  test('initially offline with a configured Direct account: one submitted '
+      'search logs in once, then sends the query once and shows its '
+      'answers; no Start session tap', () async {
+    expect(phone.phase, SoulseekPhase.offline);
+    expect(search.sourceStatus('soulseek'), (
+      text: 'Connects when you search',
+      ready: true,
+    ));
+    final done = search.search('fixture tone');
+    await settle();
+    expect(search.remotePending, isTrue);
+    await sent(1);
+    expect(phone.isConnected, isTrue);
+    expect(wire.connects, 1);
+    expect(queries(), ['fixture tone']);
+    wire.answer('fixture tone.flac', peers: 3);
+    await done;
+    await settle();
+    expect(search.iphoneMatches, hasLength(3));
+    expect(search.remoteError, isNull);
+    expect(search.searchSummary?.line, contains('3'));
+    expect(wire.connects, 1, reason: 'one login');
+    expect(queries(), ['fixture tone'], reason: 'the query once');
+    expect(
+      journal.map((e) => e.$1),
+      containsAllInOrder(['slsk.connect.search', 'slsk.search']),
+    );
+    final counts = journal.lastWhere((e) => e.$1 == 'slsk.search').$2;
+    expect(counts['responses'], 3);
+    expect(counts['outcome'], 'completed');
+    // The journal holds counts and codes only.
+    final text = jsonEncode([for (final e in journal) e.$2]);
+    for (final secret in ['fixture-user', 'fixture-pass', 'fixture tone']) {
+      expect(text, isNot(contains(secret)), reason: secret);
+    }
+  });
+
+  test('concurrent submits while logging in: one login; only the newest '
+      'query goes out, once; a double tap of it adds nothing', () async {
+    wire.holdLogin = Completer<void>();
+    final first = search.search('first words');
+    await settle();
+    final second = search.search('second words');
+    await settle();
+    final again = search.search('second words');
+    await settle();
+    // Start session tapped in the sheet at the same moment.
+    final tapped = phone.goOnline(explicitStart: true, resume: true);
+    await settle();
+    expect(wire.connects, 1, reason: 'one attempt at a time');
+    wire.holdLogin!.complete();
+    await tapped;
+    await sent(1);
+    await settle(30);
+    expect(wire.connects, 1);
+    expect(queries(), ['second words']);
+    wire.answer('second words.flac');
+    await Future.wait([first, second, again]);
+    await settle();
+    expect(search.iphoneMatches, hasLength(1));
+    expect(queries(), ['second words'], reason: 'no duplicate query');
+  });
+
+  test('lifecycle while logging in: leaving the app sends nothing and '
+      'coming back does not sign in', () async {
+    wire.holdLogin = Completer<void>();
+    final done = search.search('fixture tone');
+    await settle();
+    phone.appHidden();
+    wire.holdLogin!.complete();
+    await done;
+    await settle(30);
+    expect(wire.searches, isEmpty);
+    expect(phone.isConnected, isFalse);
+    expect(search.remotePending, isFalse);
+    await phone.appShown();
+    await settle(30);
+    expect(wire.connects, 1, reason: 'no login when the app comes back');
+    expect(wire.searches, isEmpty);
+  });
+
+  test('Go offline cancels a pending login: no query, no sign-in by '
+      'itself; the next submitted search waits out the floor, then logs '
+      'in once', () async {
+    wire.holdLogin = Completer<void>();
+    final done = search.search('fixture tone');
+    await settle();
+    expect(phone.phase, SoulseekPhase.connecting);
+    final off = phone.goOffline(OfflineReason.user);
+    wire.holdLogin!.complete();
+    await off;
+    await done;
+    await settle(30);
+    expect(wire.searches, isEmpty, reason: 'the pending query is dropped');
+    expect(phone.isConnected, isFalse);
+    expect(search.remoteError, isNotNull);
+    final logins = wire.connects;
+
+    // A source switch re-running the stale query, typing, the screen
+    // coming back: none of them signs in.
+    await search.setSource('qobuz');
+    await search.setSource('soulseek');
+    await settle(30);
+    expect(wire.connects, logins);
+    expect(search.remoteError, 'Not connected. Search again to connect.');
+    await search.editQuery('fixture to');
+    await phone.appShown();
+    await settle(30);
+    expect(wire.connects, logins);
+
+    // A new submitted search within the floor: refused with the wait.
+    now = now.add(const Duration(seconds: 10));
+    await search.search('fixture tone');
+    await settle();
+    expect(wire.connects, logins);
+    expect(search.remoteBlock, SoulseekBlock.cooldown);
+    expect(search.remoteError, contains('Try again in'));
+
+    // After the floor: one login, the query once.
+    now = now.add(const Duration(seconds: 25));
+    final later = search.search('fixture tone');
+    await sent(1);
+    expect(wire.connects, logins + 1);
+    wire.answer('fixture tone.flac');
+    await later;
+    await settle();
+    expect(queries(), ['fixture tone']);
+    expect(search.iphoneMatches, hasLength(1));
+  });
+
+  test('Go offline from an open session: the next submitted search after '
+      'the floor logs in once, as on Android', () async {
+    final first = search.search('one');
+    await sent(1);
+    wire.answer('one.flac');
+    await first;
+    await phone.goOffline(OfflineReason.user);
+    await settle();
+    expect(phone.isConnected, isFalse);
+    now = now.add(const Duration(seconds: 31));
+    final next = search.search('two');
+    await sent(2);
+    wire.answer('two.flac');
+    await next;
+    await settle();
+    expect(wire.connects, 2);
+    expect(queries(), ['one', 'two']);
+  });
+
+  test('a second login elsewhere: a submitted search does not take the '
+      'account back; Start session (with its choice) does', () async {
+    final first = search.search('one');
+    await sent(1);
+    wire.answer('one.flac');
+    await first;
+    wire.native.add(_kick);
+    await settle();
+    expect(phone.kicked, isTrue);
+    now = now.add(const Duration(minutes: 5));
+    await search.search('two');
+    await settle(30);
+    expect(wire.connects, 1, reason: 'no automatic account takeover');
+    expect(queries(), ['one']);
+    expect(search.remoteBlock, SoulseekBlock.kicked);
+    expect(search.remoteError, contains('Start session'));
+    expect(search.sourceStatus('soulseek'), (
+      text: 'Start session',
+      ready: false,
+    ));
+    // The user's own Start session signs in; the next search works.
+    await phone.goOnline(explicitStart: true, resume: true);
+    final next = search.search('two');
+    await sent(2);
+    wire.answer('two.flac');
+    await next;
+    expect(wire.connects, 2);
+    expect(queries(), ['one', 'two']);
+  });
+
+  test('the route is unavailable: one refused login, the reason shown, '
+      'nothing retried or sent', () async {
+    wire.refuseRoute =
+        'Mai-An could not verify the VPN route to Soulseek. Check that '
+        'your VPN is connected, then start the session again.';
+    await search.search('fixture tone');
+    await settle(40);
+    expect(wire.connects, 1);
+    expect(wire.searches, isEmpty);
+    expect(phone.isConnected, isFalse);
+    expect(search.remoteBlock, SoulseekBlock.noVpn);
+    expect(search.remoteError, contains('VPN'));
+    await settle(40);
+    expect(wire.connects, 1, reason: 'no login loop');
+  });
+
+  test('no account saved: the submitted search says where to add it and '
+      'never reaches the engine', () async {
+    final none = direct(saved: false);
+    addTearDown(none.dispose);
+    final ctrl = SearchTabController(repository: () => null, soulseek: none);
+    addTearDown(ctrl.dispose);
+    await ctrl.setSource('soulseek');
+    await ctrl.search('fixture tone');
+    await settle(30);
+    expect(wire.connects, 0);
+    expect(ctrl.remoteBlock, SoulseekBlock.credentials);
+  });
+
+  test('no route chosen: Soulseek stays out of Search and nothing signs '
+      'in', () async {
+    final unset = direct(mode: null);
+    addTearDown(unset.dispose);
+    final ctrl = SearchTabController(repository: () => null, soulseek: unset);
+    addTearDown(ctrl.dispose);
+    await ctrl.setSource('soulseek');
+    expect(ctrl.isSoulseek, isFalse);
+    expect(ctrl.sourceStatus('soulseek').text, 'Start session');
+    await expectLater(
+      unset.startForSearch(),
+      throwsA(
+        isA<SoulseekBlockedException>().having(
+          (e) => e.block,
+          'block',
+          SoulseekBlock.chooseMode,
+        ),
+      ),
+    );
+    expect(wire.connects, 0);
+  });
+
+  test(
+    'Via Mac Companion: a submitted search opens the Companion where the '
+    'user picks the network; once started there, the query goes once',
+    () async {
+      final companionWire = _Wire();
+      late SoulseekSession mac;
+      var opens = 0;
+      mac = SoulseekSession(
+        platform: FakePlatform(),
+        config: () => throw StateError('unexpected direct login'),
+        engineFor: (_) => null,
+        initialIPhoneMode: IPhoneSoulseekMode.companion,
+        iphoneCompanion: IPhoneCompanionRoute(
+          open: () async {
+            opens++;
+            // The user chooses the network and starts it in the controller.
+            await mac.startCompanion(
+              NativeSoulseekEngine(wire: companionWire),
+              publicNetwork: true,
+            );
+          },
+          close: () async {},
+        ),
+      );
+      addTearDown(mac.dispose);
+      final ctrl = SearchTabController(repository: () => null, soulseek: mac);
+      addTearDown(ctrl.dispose);
+      await ctrl.setSource('soulseek');
+      final done = ctrl.search('mac words');
+      for (var i = 0; i < 30 && companionWire.searches.isEmpty; i++) {
+        await settle();
+      }
+      expect(opens, 1);
+      expect(mac.isConnected, isTrue);
+      expect([for (final (_, q) in companionWire.searches) q], ['mac words']);
+      companionWire.answer('mac words.flac');
+      await done;
+      await settle();
+      expect(ctrl.iphoneMatches, hasLength(1));
+      expect(companionWire.connects, 1);
+    },
+  );
+
+  test('Via Mac Companion closed without starting: nothing goes out, the '
+      'search says it is not connected', () async {
+    final mac = SoulseekSession(
+      platform: FakePlatform(),
+      config: () => throw StateError('unexpected direct login'),
+      engineFor: (_) => null,
+      initialIPhoneMode: IPhoneSoulseekMode.companion,
+      iphoneCompanion: IPhoneCompanionRoute(
+        open: () async {},
+        close: () async {},
+      ),
+    );
+    addTearDown(mac.dispose);
+    final ctrl = SearchTabController(repository: () => null, soulseek: mac);
+    addTearDown(ctrl.dispose);
+    await ctrl.setSource('soulseek');
+    await ctrl.search('mac words');
+    await settle(30);
+    expect(mac.isConnected, isFalse);
+    expect(ctrl.remoteError, isNotNull);
+    expect(ctrl.remotePending, isFalse);
+  });
+
+  group('busy versus empty (build 38: later searches showed nobody)', () {
+    Future<void> online() async {
+      final first = search.search('warm up');
+      await sent(1);
+      wire.answer('warm up.flac');
+      await first;
+      await settle();
+    }
+
+    test('no answer while peers were turned away: a retry, not "nobody '
+        'shared"', () async {
+      await online();
+      final done = search.search('busy words');
+      await sent(2);
+      wire.answer('busy words.flac', peers: 0, refused: 12);
+      await done;
+      await settle();
+      expect(search.soulseekIncomplete, isTrue);
+      expect(search.remoteError, contains('still busy'));
+      expect(search.remoteError, contains('12 people'));
+      expect(search.searchSummary, isNull);
+      final counts = journal.lastWhere((e) => e.$1 == 'slsk.search').$2;
+      expect(counts, containsPair('refused', 12));
+      expect(counts, containsPair('responses', 0));
+      // Search again: a new query, and this time it is answered.
+      final retry = search.search('busy words');
+      await sent(3);
+      wire.answer('busy words.flac', peers: 2);
+      await retry;
+      await settle();
+      expect(search.soulseekIncomplete, isFalse);
+      expect(search.remoteError, isNull);
+      expect(search.iphoneMatches, hasLength(2));
+    });
+
+    test('a genuine empty search is empty, not busy', () async {
+      await online();
+      final done = search.search('nothing shares this');
+      await sent(2);
+      wire.answer('x.flac', peers: 0);
+      await done;
+      await settle();
+      expect(search.soulseekIncomplete, isFalse);
+      expect(search.remoteError, isNull);
+      expect(search.searchSummary?.line, contains('nobody answered'));
+    });
+
+    test('answers with some peers turned away: the answers stand', () async {
+      await online();
+      final done = search.search('popular words');
+      await sent(2);
+      wire.answer('popular words.flac', peers: 4, refused: 30);
+      await done;
+      await settle();
+      expect(search.soulseekIncomplete, isFalse);
+      expect(search.remoteError, isNull);
+      expect(search.iphoneMatches, hasLength(4));
+    });
+
+    test('a late answer to an earlier search never reaches the current '
+        'one', () async {
+      await online();
+      final first = search.search('first words');
+      await sent(2);
+      final (oldId, _) = wire.searches.last;
+      final second = search.search('second words');
+      await sent(3);
+      await first;
+      // The earlier search's peer answers late.
+      wire.native.add({
+        'kind': 'searchResponse',
+        'id': oldId,
+        'json': jsonEncode({
+          'username': 'late-peer',
+          'hasFreeUploadSlot': true,
+          'uploadSpeed': 1,
+          'queueLength': 0,
+          'files': [
+            {'filename': '@@x\\Late\\late.flac', 'size': 1, 'bitDepth': 16},
+          ],
+        }),
+      });
+      wire.answer('second words.flac', peers: 1);
+      await second;
+      await settle();
+      expect(search.iphoneMatches, hasLength(1));
+      expect(search.iphoneMatches.single['username'], isNot('late-peer'));
+    });
+  });
+}

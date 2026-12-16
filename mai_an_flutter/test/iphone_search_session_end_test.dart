@@ -5,7 +5,9 @@
 // session can end between Start session and the first query is replayed:
 // a real second login, a VPN route revocation, an engine or server end and
 // leaving the app. Each must keep its own behaviour and leave a journal
-// entry that says which it was, with codes only. Synthetic account and peers.
+// entry that says which it was, with codes only. Since build 39 a search the
+// user submits logs in again on the selected route (the Android trigger),
+// except after a second login elsewhere. Synthetic account and peers.
 import 'dart:async';
 import 'dart:convert';
 
@@ -170,7 +172,10 @@ void main() {
   Future<bool> submit(String query) async {
     final before = wire.searches.length;
     final done = search.search(query);
-    await settle();
+    // A submitted search may log in first (the Android trigger).
+    for (var i = 0; i < 20 && wire.searches.length == before; i++) {
+      await settle();
+    }
     if (wire.searches.length > before) wire.answer('$query.flac');
     await done;
     await settle();
@@ -244,8 +249,6 @@ void main() {
       expect(phone.kicked, isFalse);
       expect(phone.note, contains(note));
       expect(phone.note, isNot(contains('somewhere else')));
-      expect(await submit('fixture tone'), isFalse);
-      expect(wire.searches, isEmpty);
       final off = lastOffline();
       expect(off['reason'], 'vpnLost');
       expect(off['engine'], 'network');
@@ -253,8 +256,12 @@ void main() {
       expect(off['visible'], isTrue);
       expect(off['engineMessage'], end['message']);
       expect(off['check'], end['check']);
-      await startSession();
+      expect(wire.connects, 1, reason: 'nothing logs in by itself');
+      // The next search the user submits is consent, as on Android: one
+      // login over the verified route, then the query once.
       expect(await submit('after route'), isTrue);
+      expect(wire.connects, 2);
+      expect(wire.searches.map((s) => s.$2), ['after route']);
     });
   }
 
@@ -270,14 +277,15 @@ void main() {
         await settle();
         expect(phone.phase, SoulseekPhase.offline);
         expect(phone.kicked, isFalse);
-        expect(await submit('fixture tone'), isFalse);
         final off = lastOffline();
         expect(off['reason'], 'engine');
         expect(off['engine'], 'died');
         expect(off.containsKey('code'), isFalse);
         expect(off['engineMessage'], end['message']);
-        await startSession();
+        expect(wire.connects, 1, reason: 'nothing logs in by itself');
         expect(await submit('after end'), isTrue);
+        expect(wire.connects, 2);
+        expect(wire.searches.map((s) => s.$2), ['after end']);
       },
     );
   }

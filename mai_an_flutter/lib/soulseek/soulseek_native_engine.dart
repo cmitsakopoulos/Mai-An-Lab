@@ -63,6 +63,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
   final _ended = StreamController<EngineEnd>.broadcast();
   final _events = StreamController<EngineEvent>.broadcast();
   final _searches = <int, StreamController<SoulseekResponse>>{};
+  final _answered = <int?>{};
   final _downloads = <int, StreamController<TransferUpdate>>{};
   final _files = <int, SoulseekFile>{};
 
@@ -179,6 +180,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
           .call('soulseekEngineSearch', {'id': id, 'query': query})
           .then<void>((_) {}, onError: (Object e) => _finish(_searches, id, e)),
       onCancel: () {
+        _answered.remove(id);
         if (_searches.remove(id) != null) {
           unawaited(_quiet('soulseekEngineCancelSearch', {'id': id}));
         }
@@ -270,13 +272,26 @@ class NativeSoulseekEngine implements SoulseekEngine {
       case 'searchResponse':
         final c = _searches[id];
         final r = c == null ? null : parseResponse(e['json']);
-        if (r != null) c!.add(r);
+        if (r != null) {
+          c!.add(r);
+          _answered.add(id);
+        }
       case 'searchDone':
         final err = '${e['error'] ?? ''}';
+        final answered = _answered.remove(id);
+        final stats = _object(e['stats']);
+        final turnedAway =
+            ((stats?['refused'] as num?)?.toInt() ?? 0) +
+            ((stats?['routeRefused'] as num?)?.toInt() ?? 0);
         _finish(
           _searches,
           id,
-          err.isEmpty ? null : SoulseekEngineException(err),
+          err.isNotEmpty
+              ? SoulseekEngineException(err)
+              // No answer while peers were turned away: busy, not empty.
+              : !answered && turnedAway > 0
+              ? SoulseekSearchIncomplete(turnedAway)
+              : null,
         );
       case 'transfer':
         final c = _downloads[id];
@@ -326,6 +341,7 @@ class NativeSoulseekEngine implements SoulseekEngine {
   }
 
   void _closeAll() {
+    _answered.clear();
     for (final id in [..._searches.keys]) {
       _finish(_searches, id);
     }

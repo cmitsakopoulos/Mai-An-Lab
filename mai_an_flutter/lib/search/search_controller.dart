@@ -296,6 +296,11 @@ class SearchTabController extends ChangeNotifier {
 
   /// Why Soulseek refused the search (VPN, notifications…), when it did.
   SoulseekBlock? _remoteBlock;
+
+  /// The last Soulseek search ended with no answer while this iPhone turned
+  /// peers away (SoulseekSearchIncomplete): a retry, not an empty result.
+  bool _soulseekIncomplete = false;
+  bool get soulseekIncomplete => _soulseekIncomplete;
   SoulseekBlock? get remoteBlock => _remoteBlock;
 
   /// The source has no account set up (the error says what to add).
@@ -510,6 +515,7 @@ class SearchTabController extends ChangeNotifier {
     final id = ++_searchId;
     _searchSummary = null;
     _remoteBlock = null;
+    _soulseekIncomplete = false;
     _missingCredentials = false;
     exitSelection();
     _resetMore();
@@ -1064,6 +1070,7 @@ class SearchTabController extends ChangeNotifier {
       return;
     }
 
+    _soulseekIncomplete = false;
     final answers = _soulseekResults = SoulseekResultSet(
       includeAllFiles: session.isIPhone,
     );
@@ -1121,7 +1128,10 @@ class SearchTabController extends ChangeNotifier {
         if (current() && !supplemental) {
           _remoteError = e is SoulseekBlockedException
               ? e.message
+              : e is SoulseekSearchIncomplete
+              ? e.message
               : 'Soulseek search ended: $e';
+          _soulseekIncomplete = e is SoulseekSearchIncomplete;
           _notify();
         }
       },
@@ -1144,13 +1154,17 @@ class SearchTabController extends ChangeNotifier {
       _signal = answers.fileCount > 0
           ? const SignalState(visible: true, level: 4, connected: true)
           : const SignalState();
-      results.markComplete('soulseek', query);
-      _searchSummary = soulseekSearchMessage(
-        running: false,
-        people: answers.responseCount,
-        files: answers.fileCount,
-        through: _via?.name,
-      );
+      // Busy is not "nobody answered": the problem line says so instead,
+      // and a later switch back searches again rather than reusing it.
+      if (!_soulseekIncomplete) results.markComplete('soulseek', query);
+      _searchSummary = _soulseekIncomplete
+          ? null
+          : soulseekSearchMessage(
+              running: false,
+              people: answers.responseCount,
+              files: answers.fileCount,
+              through: _via?.name,
+            );
     }
     _notify();
   }

@@ -1,0 +1,250 @@
+// Build 38 on the handset: Direct stays online and the first regular Search
+// answers, then later searches show nobody sharing. The journal had the
+// descriptor table full (4096 of 4096) two minutes after login.
+//
+// This drives DirectSession through its JSON commands, as the app does,
+// against loopback Soulfind, a loopback resolver and peers.py (hundreds of
+// synthetic peers answering any query containing "interop"), with this
+// process's descriptor limit lowered so a high-volume first search fills
+// the table as the handset's did. Then, before the peers' 15 s idle
+// timeout: three distinct searches, each shared by its own group of peers
+// (so each needs new connections), the first query again, a rapid change
+// (a search cancelled after 300 ms, then another group's), a delayed retry
+// and a query nobody shares. Each step logs answers per search, answers
+// from peers outside the query's group (late replies of earlier searches
+// must never count), the engine's per-search counts, peak descriptors and
+// the route's state. Counts and codes only.
+//
+// Usage (the patched Soulseek.NET source as prepared by build.sh):
+//   dotnet build -p:DirectProtocolSource=UPSTREAM/src
+//   dotnet bin/Debug/net11.0/SearchPressure.dll WORKDIR SOULFIND_PORT DNS_PORT FD_LIMIT [EXPECT]
+// EXPECT=answers fails the run when a search gets less than half its group,
+// a reply from outside its group, or the empty query anything.
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using MaiAn.SoulseekEngine;
+
+var work = Path.GetFullPath(args[0]);
+var soulfind = int.Parse(args[1]);
+var dnsPort = int.Parse(args[2]);
+var fdLimit = ulong.Parse(args[3]);
+var expect = args.Length > 4 ? args[4] : "";
+var user = $"SP_{DateTime.UtcNow:HHmmss}";
+var root = Path.Combine(work, user);
+var queueRoot = Path.Combine(root, "Library/Application Support/Soulseek Queue");
+var music = Path.Combine(root, "Documents/Music");
+var downloads = Path.Combine(root, "Documents/Downloads");
+Directory.CreateDirectory(queueRoot);
+Directory.CreateDirectory(music);
+var clock = Stopwatch.StartNew();
+
+void Log(string stage, JsonNode? value = null) => Console.WriteLine(new JsonObject
+{
+    ["t"] = Math.Round(clock.Elapsed.TotalSeconds, 2), ["stage"] = stage, ["value"] = value,
+}.ToJsonString());
+
+int Fds()
+{
+    try { return Directory.GetFiles("/dev/fd").Length; }
+    catch (IOException) { return -1; }
+    catch (UnauthorizedAccessException) { return -1; }
+}
+// The fixture's groups (peers.py GROUPS), in eighths of the peers.
+var peerCount = int.Parse(Environment.GetEnvironmentVariable("PEERS") ?? "0");
+var groups = new Dictionary<string, (int Lo, int Hi)>
+{
+    ["alpha"] = (0, 4), ["beta"] = (4, 5), ["gamma"] = (5, 6), ["delta"] = (6, 7), ["epsilon"] = (7, 8),
+};
+(int Lo, int Hi) Group(string query)
+{
+    foreach (var (word, g) in groups)
+        if (query.Contains(word)) return (peerCount * g.Lo / 8, peerCount * g.Hi / 8);
+    return query.StartsWith("interop") ? (0, peerCount) : (0, 0);
+}
+
+// The runtime on the handset kept running with the table full; on the Mac a
+// thread pool that must start a thread then fails. Start them first.
+ThreadPool.SetMinThreads(96, 96);
+var warm = Enumerable.Range(0, 96).Select(_ => Task.Run(() => Thread.Sleep(200))).ToArray();
+Task.WaitAll(warm);
+ThreadPool.SetMaxThreads(96, 96);
+Limits.Set(fdLimit);
+Log("limits", new JsonObject { ["soft"] = Limits.Soft(), ["hard"] = Limits.Hard(), ["fds"] = Fds() });
+using var dns = new LoopbackDns(dnsPort);
+
+JsonElement Json(JsonObject o) => JsonDocument.Parse(o.ToJsonString()).RootElement;
+var session = new DirectSession(1);
+JsonNode? Setup(string method) =>
+    session.Command("setup", Json(new JsonObject { ["method"] = method, ["args"] = "{}" }));
+
+var answers = new Dictionary<int, HashSet<string>>();
+var done = new Dictionary<int, string?>();
+var stats = new Dictionary<int, JsonNode?>();
+var peakFds = 0;
+var full = 0;
+var routeEvents = new JsonArray();
+var ended = new List<string>();
+void Drain()
+{
+    while (session.Command("poll", Json(new JsonObject())) is JsonArray { Count: > 0 } batch)
+        foreach (var e in batch)
+        {
+            var kind = (string)e!["kind"]!;
+            if (kind == "searchResponse")
+            {
+                var id = (int)e["id"]!;
+                var r = JsonNode.Parse((string)e["json"]!)!;
+                (answers.TryGetValue(id, out var s) ? s : answers[id] = []).Add((string)r["username"]!);
+            }
+            else if (kind == "searchDone")
+            {
+                done[(int)e["id"]!] = (string?)e["error"];
+                stats[(int)e["id"]!] = e["stats"]?.DeepClone();
+            }
+            else if (kind == "event" && (string)e["type"]! is "route" or "routeCheck")
+                routeEvents.Add(new JsonObject { ["t"] = Math.Round(clock.Elapsed.TotalSeconds, 2),
+                    ["type"] = (string)e["type"]!, ["json"] = JsonNode.Parse((string)e["json"]!) });
+            else if (kind == "ended") { ended.Add((string?)e["message"] ?? ""); Log("ended", e.DeepClone()); }
+        }
+}
+
+session.Command("setup", Json(new JsonObject { ["method"] = "setClientVersion",
+    ["args"] = new JsonObject { ["version"] = 20261201 }.ToJsonString() }));
+await Task.Run(() => session.Command("connect", Json(new JsonObject
+{
+    ["username"] = user, ["password"] = "fixture-only", ["listenPort"] = soulfind + 3,
+    ["fixtureHost"] = "127.0.0.1", ["fixturePort"] = soulfind, ["fixtureDnsPort"] = dnsPort,
+    ["fixtureName"] = "server.fixture.test", ["routePolicy"] = "disconnect",
+    ["music"] = music, ["queueRoot"] = queueRoot, ["downloadsRoot"] = downloads,
+})));
+Drain();
+Log("online", new JsonObject { ["fds"] = Fds(), ["limits"] = new JsonArray(Limits.Soft(), Limits.Hard()) });
+
+var nextId = 100;
+var results = new JsonArray();
+int Start(string query)
+{
+    var id = ++nextId;
+    try { session.Command("search", Json(new JsonObject { ["id"] = id, ["query"] = query })); }
+    catch (Exception e) { done[id] = "refused: " + e.GetBaseException().Message; }
+    return id;
+}
+async Task<JsonObject> Finish(string step, string query, int id, int waitSeconds = 25)
+{
+    var end = clock.Elapsed + TimeSpan.FromSeconds(waitSeconds);
+    peakFds = 0;
+    full = 0;
+    while (clock.Elapsed < end && !done.ContainsKey(id) && ended.Count == 0)
+    {
+        Drain();
+        var n = Fds();
+        if (n < 0) full++;
+        else peakFds = Math.Max(peakFds, n);
+        await Task.Delay(200);
+    }
+    Drain();
+    var who = answers.TryGetValue(id, out var s) ? s : [];
+    var (lo, hi) = Group(query);
+    var foreign = who.Count(u => !int.TryParse(u.Replace("ManyPeer", ""), out var i) || i < lo || i >= hi);
+    var row = new JsonObject
+    {
+        ["step"] = step, ["query"] = query, ["id"] = id, ["group"] = hi - lo,
+        ["peers"] = who.Count, ["foreign"] = foreign,
+        ["done"] = done.ContainsKey(id), ["error"] = done.GetValueOrDefault(id),
+        ["engine"] = stats.GetValueOrDefault(id)?.DeepClone(),
+        ["peakFds"] = peakFds, ["fullSamples"] = full,
+        ["fds"] = Fds(), ["route"] = Setup("routeStatus")?.DeepClone(), ["ended"] = ended.Count,
+    };
+    Log("search", row);
+    results.Add(row.DeepClone());
+    return row;
+}
+
+// 1. A high-volume first search (half the peers answer).
+await Finish("first", "interop alpha", Start("interop alpha"));
+Drain();
+Log("after-first", new JsonObject { ["fds"] = Fds() });
+// 2-4. Distinct searches straight after, each its own group of peers,
+// all within the first search's 15 s idle window.
+await Finish("distinct-1", "interop beta", Start("interop beta"));
+await Finish("distinct-2", "interop gamma", Start("interop gamma"));
+await Finish("distinct-3", "interop delta", Start("interop delta"));
+// 5. The first query again (the same peers, some still connected).
+await Finish("repeat", "interop alpha", Start("interop alpha"));
+// 6. A rapid change: a search cancelled after 300 ms, then another group's.
+var rapid = Start("interop beta");
+await Task.Delay(300);
+session.Command("cancel", Json(new JsonObject { ["id"] = rapid }));
+await Finish("rapid-cancelled", "interop beta", rapid, 5);
+await Finish("rapid-next", "interop epsilon", Start("interop epsilon"));
+// 7. A delayed retry, past the peers' 15 s inactivity window.
+await Task.Delay(30000);
+Drain();
+Log("before-delayed", new JsonObject { ["fds"] = Fds() });
+await Finish("delayed", "interop gamma", Start("interop gamma"));
+// 8. A query nobody shares.
+await Finish("empty", "zz nothing shares this", Start("zz nothing shares this"));
+
+Log("route-events", routeEvents);
+Log("summary", results);
+await session.Stop();
+if (expect == "answers")
+{
+    var failed = new List<string>();
+    foreach (var r in results.Select(r => r!.AsObject()))
+    {
+        var step = (string)r["step"]!;
+        if ((int)r["foreign"]! > 0) failed.Add(step + ": foreign replies");
+        if (step == "rapid-cancelled") continue;
+        if (step == "empty" ? (int)r["peers"]! != 0 : (int)r["peers"]! * 2 < Math.Min((int)r["group"]!, 500))
+            failed.Add(step + ": " + r["peers"] + " of " + r["group"]);
+    }
+    if (ended.Count > 0) failed.Add("session ended");
+    if (failed.Count > 0) { Log("FAIL", new JsonArray(failed.Select(f => (JsonNode)f!).ToArray())); return 1; }
+    Log("PASS");
+}
+return 0;
+
+static class Limits
+{
+    [StructLayout(LayoutKind.Sequential)] struct RLimit { public ulong Cur, Max; }
+    [DllImport("/usr/lib/libSystem.B.dylib")] static extern int getrlimit(int r, out RLimit l);
+    [DllImport("/usr/lib/libSystem.B.dylib")] static extern int setrlimit(int r, ref RLimit l);
+    public static long Soft() { getrlimit(8, out var l); return (long)l.Cur; }
+    public static long Hard() { getrlimit(8, out var l); return l.Max > long.MaxValue ? -1 : (long)l.Max; }
+    /// <summary>Soft and hard, as an iPhone app whose table cannot grow past it.</summary>
+    public static void Set(ulong limit)
+    {
+        var l = new RLimit { Cur = limit, Max = limit };
+        if (setrlimit(8, ref l) != 0) throw new InvalidOperationException("setrlimit");
+    }
+}
+
+/// <summary>Answers every A query with 127.0.0.1 (the fixture's server name).</summary>
+sealed class LoopbackDns : IDisposable
+{
+    readonly UdpClient udp;
+    readonly CancellationTokenSource stop = new();
+    public LoopbackDns(int port)
+    {
+        udp = new(new IPEndPoint(IPAddress.Loopback, port));
+        _ = Serve();
+    }
+    async Task Serve()
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            UdpReceiveResult r;
+            try { r = await udp.ReceiveAsync(stop.Token); } catch { return; }
+            var reply = new List<byte>(r.Buffer);
+            reply[2] = 0x81; reply[3] = 0x80; reply[7] = 1;
+            reply.AddRange([0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, 127, 0, 0, 1]);
+            try { await udp.SendAsync(reply.ToArray(), r.RemoteEndPoint); } catch (SocketException) { }
+        }
+    }
+    public void Dispose() { stop.Cancel(); udp.Dispose(); }
+}
