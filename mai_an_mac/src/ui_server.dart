@@ -2317,12 +2317,13 @@ class UiServer {
     Timer? debounce;
     // One write at a time.
     var chain = Future<void>.value();
-    Future<void> send(Future<String> Function() text) =>
+    var lastSnap = '';
+    Future<void> send(Future<String?> Function() text) =>
         chain = chain.then((_) async {
           if (closed) return;
           try {
             final t = await text();
-            if (closed) return;
+            if (closed || t == null) return;
             sock.add(utf8.encode(t));
             await sock.flush();
           } catch (e) {
@@ -2330,8 +2331,12 @@ class UiServer {
             end();
           }
         });
-    Future<void> push() =>
-        send(() async => 'data: ${jsonEncode(await server.snapshot())}\n\n');
+    Future<void> push() => send(() async {
+      final snap = jsonEncode(await server.snapshot());
+      if (snap == lastSnap) return null;
+      lastSnap = snap;
+      return 'data: $snap\n\n';
+    });
 
     final sub = server.changes.stream.listen((_) {
       // Coalesce bursts (an offload fires several changes a second).

@@ -23,8 +23,9 @@ const module = {get reviews() { return reviews; }, get props() { return props; }
 /// [phone]: also keep the phone's own list fresh (only while it is shown;
 /// the tab's count otherwise uses what was last read).
 export function renderLibraryFiles(s, {phone = false} = {}) {
+  const onSettings = document.body.dataset.page === 'settings';
   const c = s.catalogue || {rev: 0};
-  if (c.rev !== rev && !loading) load(c.rev);
+  if ((onSettings || phone || rev < 0) && c.rev !== rev && !loading) load(c.rev);
   if (phone && rpcCan(s, 'catalogue.inbox') && !phoneBusy && Date.now() - phoneAt > 30000) loadPhone();
   if (!rpcCan(s, 'catalogue.inbox') && phoneAt) { phoneAt = 0; phoneItems = {reviews: [], proposals: []}; }
   draw();
@@ -66,11 +67,15 @@ const plural = (n, w) => compact(n) + ' ' + w + (n === 1 ? '' : 's');
 const where = f => f ? (f.location || '?') + (f.codec ? ' · ' + String(f.codec).toUpperCase() : '') : '';
 const len = d => d == null ? '' : Math.floor(d / 60) + ':' + String(Math.round(d) % 60).padStart(2, '0');
 
+let locSig = '';
 function draw() {
   drawInbox();
   if (!$('locList')) return;
-  if (err && !data) { fill('locList', notice('bad', 'alert', err, btn('Try again', reload, 'ghost'))); return; }
-  if (!data) { fill('locList', el('div', {class: 'lf-note'}, 'Reading the library…')); return; }
+  if (err && !data) { locSig = ''; fill('locList', notice('bad', 'alert', err, btn('Try again', reload, 'ghost'))); return; }
+  if (!data) { locSig = ''; fill('locList', el('div', {class: 'lf-note'}, 'Reading the library…')); return; }
+  const sig = JSON.stringify(data);
+  if (sig === locSig) return;
+  locSig = sig;
   fill('locList', ...data.locations.map(row));
   fill('locFoot', data.fingerprints ? null : el('div', {class: 'lf-note'},
     'The same recording in two formats is matched by its tags and length. With Chromaprint installed (',

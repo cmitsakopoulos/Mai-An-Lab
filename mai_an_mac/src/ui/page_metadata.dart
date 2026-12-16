@@ -9,6 +9,7 @@ import {rpcCall, rpcCancel, rpcCan, uploadRpcBlob} from '/js/rpc.js';
 import {confirmAction, openSheet, hasOpenOverlay} from '/js/components.js';
 import {coverArt, placeholder, forgetCovers} from '/js/covers.js';
 import {canPlay} from '/js/macplayer.js';
+import {morphKids} from '/js/morph.js';
 
 const MB = {
   view: 'tracks', // 'tracks' | 'lyrics' | 'artists'
@@ -583,7 +584,7 @@ function setTracksMode(mode) {
   loadMetaSongs({silent: true});
 }
 
-function drawTracksStudio() {
+function drawTracksStudio({forceInsp = false} = {}) {
   if (MT.error) {
     cleanupInspectors();
     fill('metaKpis');
@@ -601,71 +602,47 @@ function drawTracksStudio() {
     onclick: () => setTracksFilter(MT.filter === k ? 'all' : k),
   }, el('b', {}, compact(n || 0)), ' ' + label);
 
-  fill('metaKpis',
+  morphKids($('metaKpis'),
     el('span', {class: 'meta-kpi'}, el('b', {}, compact(counts.songs || 0)), ' songs · ', el('b', {}, compact(counts.albums || 0)), ' albums'),
     kpiBtn('missing_genre', 'missing genre', counts.missingGenre),
     kpiBtn('missing_year', 'missing year', counts.missingYear),
     kpiBtn('stale', 'tags waiting', counts.stale),
   );
 
-  const modeSeg = el('div', {class: 'seg'},
-    el('button', {class: MT.mode === 'albums' ? 'on' : '', onclick: () => setTracksMode('albums')}, 'Albums'),
-    el('button', {class: MT.mode === 'tracks' ? 'on' : '', onclick: () => setTracksMode('tracks')}, 'Tracks'),
-  );
-  const sortSel = el('select', {
-    class: 'dsp-select',
-    'aria-label': 'Sort catalogue',
-    onchange: e => { MT.sort = e.target.value; MT.offset = 0; loadMetaSongs({silent: true}); },
-  },
-    ...[['artist', 'Sort: Artist'], ['album', 'Sort: Album'], ['title', 'Sort: Title'], ['year', 'Sort: Year'], ['recent', 'Sort: Recently added'], ['missing', 'Sort: Missing tags first']].map(([v, l]) =>
-      el('option', {value: v, selected: MT.sort === v ? true : null}, l),
-    ),
-  );
-  fill('metaHeadRight',
-    modeSeg,
-    sortSel,
-    btn('Refresh', () => { MT.songCache.clear(); loadMetaSongs({silent: true}); }, 'ghost', 'refresh'),
-  );
-
-  const wasQFocused = document.activeElement && document.activeElement.id === 'metaTracksQ';
-  const selStart = wasQFocused ? document.activeElement.selectionStart : null;
-  const selEnd = wasQFocused ? document.activeElement.selectionEnd : null;
-
-  const filterSeg = el('div', {class: 'seg'},
-    ...[['all', 'All'], ['missing_genre', 'No genre'], ['missing_year', 'No year'], ['stale', 'Stale files']].map(([k, l]) =>
-      el('button', {class: MT.filter === k ? 'on' : '', onclick: () => setTracksFilter(k)}, l),
-    ),
-  );
-  const qInput = el('input', {
-    id: 'metaTracksQ',
-    type: 'search',
-    value: MT.q,
-    placeholder: 'Filter title, artist, album, genre…',
-    style: 'max-width:260px',
-    oninput: e => {
-      clearTimeout(mtSearchTimer);
-      mtSearchTimer = setTimeout(() => { MT.q = e.target.value; MT.offset = 0; loadMetaSongs({silent: true}); }, 180);
+  const headSig = 'trk|' + MT.mode + '|' + MT.sort;
+  const hr = $('metaHeadRight');
+  if (hr && hr.dataset.sig !== headSig) {
+    hr.dataset.sig = headSig;
+    const modeSeg = el('div', {class: 'seg'},
+      el('button', {class: MT.mode === 'albums' ? 'on' : '', onclick: () => setTracksMode('albums')}, 'Albums'),
+      el('button', {class: MT.mode === 'tracks' ? 'on' : '', onclick: () => setTracksMode('tracks')}, 'Tracks'),
+    );
+    const sortSel = el('select', {
+      class: 'dsp-select',
+      'aria-label': 'Sort catalogue',
+      onchange: e => { MT.sort = e.target.value; MT.offset = 0; loadMetaSongs({silent: true}); },
     },
-  });
+      ...[['artist', 'Sort: Artist'], ['album', 'Sort: Album'], ['title', 'Sort: Title'], ['year', 'Sort: Year'], ['recent', 'Sort: Recently added'], ['missing', 'Sort: Missing tags first']].map(([v, l]) =>
+        el('option', {value: v, selected: MT.sort === v ? true : null}, l),
+      ),
+    );
+    fill('metaHeadRight',
+      modeSeg,
+      sortSel,
+      btn('Refresh', () => { MT.songCache.clear(); MT.dirtyReload = true; loadMetaSongs({silent: true}); }, 'ghost', 'refresh'),
+    );
+  }
 
   const rows = d.rows || [];
   const rowKey = r => MT.mode === 'albums' ? r.key : String(r.id);
   const rowIds = r => MT.mode === 'albums' ? (r.songIds || []) : [r.id];
+  const prevActive = MT.activeKey;
   if (rows.length && (!MT.activeKey || !rows.some(r => rowKey(r) === MT.activeKey))) {
     MT.activeKey = rowKey(rows[0]);
     MT.drillTrackId = null;
   } else if (!rows.length) {
     MT.activeKey = null;
     MT.drillTrackId = null;
-  }
-
-  let batchBar = null;
-  if (MT.selIds.size > 0) {
-    batchBar = el('div', {class: 'notice acc', style: 'margin:0 0 10px;align-items:center;padding:8px 12px'},
-      icon('check'),
-      el('div', {class: 'grow'}, el('b', {}, nTracks(MT.selIds.size) + ' selected for batch tag & artwork edit')),
-      btn('Clear', () => { MT.selIds.clear(); drawTracksStudio(); }, 'ghost small'),
-    );
   }
 
   const allRowIds = rows.flatMap(rowIds);
@@ -680,7 +657,7 @@ function drawTracksStudio() {
       for (const id of ids) on ? MT.selIds.add(id) : MT.selIds.delete(id);
     }
     if (shiftIdx != null) MT.anchorIdx = shiftIdx;
-    drawTracksStudio();
+    drawTracksStudio({forceInsp: true});
   };
 
   const headCols = MT.mode === 'albums'
@@ -700,94 +677,146 @@ function drawTracksStudio() {
         el('th', {style: 'width:64px'}, 'Fmt'),
       ];
 
+  const rowNodes = rows.length ? rows.map((r, i) => {
+    const k = rowKey(r);
+    const ids = rowIds(r);
+    const checked = ids.length > 0 && ids.every(id => MT.selIds.has(id));
+    const active = k === MT.activeKey;
+    const artCell = el('td', {style: 'padding:4px 6px'},
+      coverArt(r.coverRef || '', {seed: (r.album || r.title || '') + ' ' + (r.artist || ''), size: 32, round: 6}),
+    );
+    const cols = MT.mode === 'albums'
+      ? [
+          artCell,
+          el('td', {}, el('b', {class: 'ell'}, r.album || 'Untitled album'), el('div', {class: 'tiny mute ell'}, r.artist || 'Unknown artist')),
+          el('td', {}, r.genre ? el('span', {class: 'small ell'}, r.genre) : el('span', {class: 'tiny faint'}, '—')),
+          el('td', {class: 'small num'}, r.year || '—'),
+          el('td', {class: 'num', style: 'text-align:right'},
+            String(r.trackCount || 0),
+            r.missing ? el('div', {class: 'tiny', style: 'color:var(--warn)'}, r.missing + ' gap' + (r.missing === 1 ? '' : 's')) : null,
+          ),
+        ]
+      : [
+          artCell,
+          el('td', {},
+            el('b', {class: 'ell'}, (r.track_no ? r.track_no + '. ' : '') + (r.title || 'Untitled')),
+            el('div', {class: 'tiny mute ell'}, r.artist || 'Unknown artist'),
+          ),
+          el('td', {class: 'small ell'}, r.album || '—'),
+          el('td', {}, r.genre ? el('span', {class: 'small ell'}, r.genre) : el('span', {class: 'tiny faint'}, '—')),
+          el('td', {class: 'small num'}, r.year || '—'),
+          el('td', {class: 'tiny mute'}, r.format || '—', r.stale ? el('div', {style: 'color:var(--warn)'}, 'stale') : null),
+        ];
+    return el('tr', {
+      class: [checked ? 'sel' : '', active ? 'active' : ''].filter(Boolean).join(' '),
+      'data-key': (MT.mode === 'albums' ? 'a:' : 't:') + k,
+      'data-mkey': k,
+      onclick: e => {
+        if (e.target.closest('input,button')) return;
+        MT.activeKey = k;
+        MT.drillTrackId = null;
+        paintActiveTrackRow();
+        drawTracksInspector();
+      },
+    },
+      el('td', {}, el('input', {
+        type: 'checkbox',
+        checked: checked ? true : null,
+        'aria-label': 'Select row',
+        onclick: e => { e.stopPropagation(); toggleIds(ids, e.target.checked, e.shiftKey ? i : null); },
+        onchange: () => {},
+      })),
+      ...cols,
+    );
+  }) : [el('tr', {'data-key': 'empty'}, el('td', {colspan: headCols.length + 1}, empty('disc', 'No matching songs in catalogue', 'Try clearing your search or filter.')))];
+
+  const total = d.total || 0;
+  const pagKids = total > MT.limit ? [
+    Object.assign(btn('Previous', () => { MT.offset = Math.max(0, MT.offset - MT.limit); loadMetaSongs({silent: true}); }, 'ghost'), {disabled: MT.offset <= 0}),
+    el('span', {class: 'tiny mute num'}, (MT.offset + 1) + '–' + Math.min(total, MT.offset + rows.length) + ' of ' + total),
+    Object.assign(btn('Next', () => { if (MT.offset + MT.limit < total) { MT.offset += MT.limit; loadMetaSongs({silent: true}); } }, 'ghost'), {disabled: MT.offset + MT.limit >= total}),
+  ] : [];
+
+  const splitReady = $('metaTracksSplit') && $('metaTracksSplit').dataset.mode === MT.mode;
+  if (splitReady) {
+    const fWrap = $('metaTracksFilters');
+    if (fWrap) {
+      for (const b of fWrap.children) b.classList.toggle('on', b.dataset.fk === MT.filter);
+    }
+    const bb = $('metaTracksBatch');
+    if (bb) {
+      morphKids(bb, MT.selIds.size > 0 ? [
+        el('div', {class: 'notice acc', style: 'margin:0 0 10px;align-items:center;padding:8px 12px'},
+          icon('check'),
+          el('div', {class: 'grow'}, el('b', {}, nTracks(MT.selIds.size) + ' selected for batch tag & artwork edit')),
+          btn('Clear', () => { MT.selIds.clear(); drawTracksStudio({forceInsp: true}); }, 'ghost small'),
+        ),
+      ] : []);
+    }
+    const allChk = $('metaTracksAllChk');
+    if (allChk) allChk.checked = allChecked;
+    morphKids($('metaTrackRows'), ...rowNodes);
+    const pg = $('metaTracksPag');
+    if (pg) { pg.hidden = !pagKids.length; morphKids(pg, ...pagKids); }
+    if (forceInsp || MT.dirtyReload || prevActive !== MT.activeKey) {
+      MT.dirtyReload = false;
+      drawTracksInspector();
+    }
+    return;
+  }
+
+  MT.dirtyReload = false;
+  const wasQFocused = document.activeElement && document.activeElement.id === 'metaTracksQ';
+  const selStart = wasQFocused ? document.activeElement.selectionStart : null;
+  const selEnd = wasQFocused ? document.activeElement.selectionEnd : null;
+
+  const filterSeg = el('div', {class: 'seg', id: 'metaTracksFilters'},
+    ...[['all', 'All'], ['missing_genre', 'No genre'], ['missing_year', 'No year'], ['stale', 'Stale files']].map(([k, l]) =>
+      el('button', {class: MT.filter === k ? 'on' : '', 'data-fk': k, onclick: () => setTracksFilter(k)}, l),
+    ),
+  );
+  const qInput = el('input', {
+    id: 'metaTracksQ',
+    type: 'search',
+    value: MT.q,
+    placeholder: 'Filter title, artist, album, genre…',
+    style: 'max-width:260px',
+    oninput: e => {
+      clearTimeout(mtSearchTimer);
+      mtSearchTimer = setTimeout(() => { MT.q = e.target.value; MT.offset = 0; loadMetaSongs({silent: true}); }, 180);
+    },
+  });
+
   const table = el('table', {class: 'tracks meta-table'},
     el('thead', {}, el('tr', {},
       el('th', {style: 'width:32px'}, el('input', {
+        id: 'metaTracksAllChk',
         type: 'checkbox',
         checked: allChecked ? true : null,
         'aria-label': 'Select all visible items',
         onchange: e => {
           for (const id of allRowIds) e.target.checked ? MT.selIds.add(id) : MT.selIds.delete(id);
-          drawTracksStudio();
+          drawTracksStudio({forceInsp: true});
         },
       })),
       ...headCols,
     )),
-    el('tbody', {id: 'metaTrackRows'},
-      rows.length ? rows.map((r, i) => {
-        const k = rowKey(r);
-        const ids = rowIds(r);
-        const checked = ids.length > 0 && ids.every(id => MT.selIds.has(id));
-        const active = k === MT.activeKey;
-        const artCell = el('td', {style: 'padding:4px 6px'},
-          coverArt(r.coverRef || '', {seed: (r.album || r.title || '') + ' ' + (r.artist || ''), size: 32, round: 6}),
-        );
-        const cols = MT.mode === 'albums'
-          ? [
-              artCell,
-              el('td', {}, el('b', {class: 'ell'}, r.album || 'Untitled album'), el('div', {class: 'tiny mute ell'}, r.artist || 'Unknown artist')),
-              el('td', {}, r.genre ? el('span', {class: 'small ell'}, r.genre) : el('span', {class: 'tiny faint'}, '—')),
-              el('td', {class: 'small num'}, r.year || '—'),
-              el('td', {class: 'num', style: 'text-align:right'},
-                String(r.trackCount || 0),
-                r.missing ? el('div', {class: 'tiny', style: 'color:var(--warn)'}, r.missing + ' gap' + (r.missing === 1 ? '' : 's')) : null,
-              ),
-            ]
-          : [
-              artCell,
-              el('td', {},
-                el('b', {class: 'ell'}, (r.track_no ? r.track_no + '. ' : '') + (r.title || 'Untitled')),
-                el('div', {class: 'tiny mute ell'}, r.artist || 'Unknown artist'),
-              ),
-              el('td', {class: 'small ell'}, r.album || '—'),
-              el('td', {}, r.genre ? el('span', {class: 'small ell'}, r.genre) : el('span', {class: 'tiny faint'}, '—')),
-              el('td', {class: 'small num'}, r.year || '—'),
-              el('td', {class: 'tiny mute'}, r.format || '—', r.stale ? el('div', {style: 'color:var(--warn)'}, 'stale') : null),
-            ];
-        return el('tr', {
-          class: [checked ? 'sel' : '', active ? 'active' : ''].filter(Boolean).join(' '),
-          'data-mkey': k,
-          onclick: e => {
-            if (e.target.closest('input,button')) return;
-            MT.activeKey = k;
-            MT.drillTrackId = null;
-            paintActiveTrackRow();
-            drawTracksInspector();
-          },
-        },
-          el('td', {}, el('input', {
-            type: 'checkbox',
-            checked: checked ? true : null,
-            'aria-label': 'Select row',
-            onclick: e => { e.stopPropagation(); toggleIds(ids, e.target.checked, e.shiftKey ? i : null); },
-            onchange: () => {},
-          })),
-          ...cols,
-        );
-      }) : [el('tr', {}, el('td', {colspan: headCols.length + 1}, empty('disc', 'No matching songs in catalogue', 'Try clearing your search or filter.')))],
-    ),
+    el('tbody', {id: 'metaTrackRows'}, ...rowNodes),
   );
-
-  const total = d.total || 0;
-  const pag = total > MT.limit ? el('div', {class: 'more-row'},
-    btn('Previous', () => { MT.offset = Math.max(0, MT.offset - MT.limit); loadMetaSongs({silent: true}); }, 'ghost'),
-    el('span', {class: 'tiny mute num'}, (MT.offset + 1) + '–' + Math.min(total, MT.offset + rows.length) + ' of ' + total),
-    btn('Next', () => { if (MT.offset + MT.limit < total) { MT.offset += MT.limit; loadMetaSongs({silent: true}); } }, 'ghost'),
-  ) : null;
-  if (pag) {
-    pag.firstChild.disabled = MT.offset <= 0;
-    pag.lastChild.disabled = MT.offset + MT.limit >= total;
-  }
 
   const leftCard = el('div', {class: 'card meta-list-card'},
     el('div', {class: 'meta-list-head'}, filterSeg, qInput),
-    batchBar,
+    el('div', {id: 'metaTracksBatch'}, MT.selIds.size > 0 ? el('div', {class: 'notice acc', style: 'margin:0 0 10px;align-items:center;padding:8px 12px'},
+      icon('check'),
+      el('div', {class: 'grow'}, el('b', {}, nTracks(MT.selIds.size) + ' selected for batch tag & artwork edit')),
+      btn('Clear', () => { MT.selIds.clear(); drawTracksStudio({forceInsp: true}); }, 'ghost small'),
+    ) : null),
     table,
-    pag,
+    el('div', {class: 'more-row', id: 'metaTracksPag', hidden: !pagKids.length}, ...pagKids),
   );
   const insp = el('aside', {id: 'metaInsp', class: 'card meta-insp', 'aria-label': 'Tag and artwork inspector'});
 
-  fill('metaBody', el('div', {class: 'meta-split'}, leftCard, insp));
+  fill('metaBody', el('div', {class: 'meta-split', id: 'metaTracksSplit', 'data-mode': MT.mode}, leftCard, insp));
   drawTracksInspector();
 
   if (wasQFocused) {
@@ -988,6 +1017,7 @@ function drawTracksInspector() {
                   if (!res._ok) return;
                   notify('Applied MusicBrainz facts');
                   MT.songCache.delete(first.id);
+                  MT.dirtyReload = true;
                   await loadMetaSongs({silent: true});
                 }, 'primary small', 'check'),
               ),
@@ -1023,6 +1053,7 @@ function drawTracksInspector() {
               if (!r._ok) return;
               notify('Undone');
               MT.songCache.delete(first.id);
+              MT.dirtyReload = true;
               await loadMetaSongs({silent: true});
             }, 'ghost small', 'undo'),
           )),
@@ -1079,6 +1110,7 @@ function drawTracksInspector() {
     }
 
     notify([hasTagEdit ? 'Saved ' + nTracks(ids.length) : null, artMsg].filter(Boolean).join(' · '));
+    MT.dirtyReload = true;
     await loadMetaSongs({silent: true});
   };
   activeTrackSave = saveAll;
@@ -1223,27 +1255,107 @@ function renderLyricsStudio(s) {
   const c = s && s.catalogue ? s.catalogue.rev : 0;
   const l = s && s.library ? s.library.rev : 0;
   const revKey = c + '|' + l;
-  if ((!ML.data && !ML.loading && !ML.error) || (ML.data && ML.revKey !== revKey && !ML.loading)) {
+  const batchRunning = !!(ML.batch && ML.batch.running);
+  if ((!ML.data && !ML.loading && !ML.error) || (!batchRunning && ML.data && ML.revKey !== revKey && !ML.loading)) {
     ML.revKey = revKey;
     loadLyricsSongs({silent: !!ML.data});
     return;
   }
+  if (batchRunning) ML.revKey = revKey;
   const ae = document.activeElement;
   if (ae && $('metaBody').contains(ae) && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) {
     return;
   }
-  if (!$('metaBody').children.length || !$('metaLyricsRows')) drawLyricsStudio();
+  if (!$('metaBody').children.length || !$('metaLyricsSplit')) drawLyricsStudio();
+}
+
+function paintLyricsBatchUi() {
+  const b = ML.batch || {};
+  const running = !!b.running;
+  const fetchBtn = $('mlFetchBtn');
+  if (fetchBtn) {
+    const label = running
+      ? 'Stop LRCLIB (' + (b.done || 0) + '/' + (b.total || '?') + ')'
+      : 'Fetch missing (' + compact((ML.data && ML.data.counts && ML.data.counts.lyricsMissing) || 0) + ')';
+    const wantCls = running ? 'danger' : 'primary';
+    if (fetchBtn.dataset.mode !== wantCls) {
+      fetchBtn.dataset.mode = wantCls;
+      fetchBtn.className = wantCls;
+      fetchBtn.replaceChildren(icon(running ? 'x' : 'search'), label);
+      fetchBtn.onclick = () => pollLyricsBatch(!running);
+    } else if (fetchBtn.lastChild && fetchBtn.lastChild.nodeType === 3) {
+      if (fetchBtn.lastChild.data !== label) fetchBtn.lastChild.data = label;
+    }
+  }
+  if (running && ML.data && ML.data.counts) {
+    // Live-update KPI counts in place cleanly from batch status without redrawing rows.
+    const counts = ML.data.counts;
+    const setKpi = (id, v) => {
+      const e = $(id);
+      const bEl = e && e.querySelector('b');
+      const s = compact(v || 0);
+      if (bEl && bEl.textContent !== s) bEl.textContent = s;
+    };
+    if (b.synced != null) setKpi('mlKpiSynced', b.synced);
+    if (b.found != null && b.synced != null) setKpi('mlKpiPlain', Math.max(0, b.found - b.synced));
+    if (b.songs != null && b.found != null && b.none != null) setKpi('mlKpiMissing', Math.max(0, b.songs - b.found - b.none));
+    if (counts.lyricsInstrumental != null) setKpi('mlKpiInst', counts.lyricsInstrumental);
+  }
+  const slot = $('mlBatchCard');
+  if (!slot) return;
+  if (!running && !b.error) {
+    if (slot.firstChild) slot.replaceChildren();
+    return;
+  }
+  const p = b.total ? pctOf(b.done || 0, b.total) : 0;
+  const subText = running
+    ? compact(b.done || 0) + ' of ' + compact(b.total || 0) + ' · ' + compact(b.foundNow || 0) + ' found (saved in SQLite for all devices)'
+    : (b.error || '');
+  const titleText = running ? 'Fetching missing lyrics from LRCLIB…' : 'LRCLIB batch stopped';
+  let card = slot.firstChild;
+  if (!card || card.dataset.state !== (running ? 'run' : 'err')) {
+    const bar = el('div', {class: 'bar blue' + (!b.total ? ' indet' : ''), style: 'margin-top:8px'}, el('i', {}));
+    if (b.total) bar.firstChild.style.width = p + '%';
+    card = el('div', {class: 'card', 'data-state': running ? 'run' : 'err', style: 'margin-bottom:14px'},
+      el('div', {class: 'row between'},
+        el('div', {class: 'grow'},
+          el('b', {id: 'mlBatchTitle'}, titleText),
+          el('div', {class: 'small mute', id: 'mlBatchSub'}, subText),
+        ),
+        running ? btn('Stop', () => pollLyricsBatch(false), 'ghost danger') : null,
+      ),
+      running ? bar : null,
+    );
+    slot.replaceChildren(card);
+  } else {
+    const tEl = $('mlBatchTitle'), sEl = $('mlBatchSub'), bEl = card.querySelector('.bar');
+    if (tEl && tEl.textContent !== titleText) tEl.textContent = titleText;
+    if (sEl && sEl.textContent !== subText) sEl.textContent = subText;
+    if (bEl) {
+      bEl.className = 'bar blue' + (!b.total ? ' indet' : '');
+      if (b.total && bEl.firstChild) bEl.firstChild.style.width = p + '%';
+    }
+  }
 }
 
 async function pollLyricsBatch(run = null) {
   clearTimeout(ML.batchTimer);
+  ML.batchTimer = 0;
+  const wasRunning = !!(ML.batch && ML.batch.running);
   try {
     const res = await post('/api/lyrics/library', run == null ? {} : {run});
     if (res && res._ok) {
       ML.batch = res;
-      if (onMeta() && MB.view === 'lyrics') drawLyricsStudio();
-      if (res.running) ML.batchTimer = setTimeout(() => pollLyricsBatch(null), 1500);
-      else if (run === false || (ML.data && !res.running)) loadLyricsSongs({silent: true});
+      if (onMeta() && MB.view === 'lyrics') {
+        if (!$('metaLyricsSplit')) drawLyricsStudio();
+        else paintLyricsBatchUi();
+      }
+      if (res.running) {
+        if (!document.hidden) ML.batchTimer = setTimeout(() => pollLyricsBatch(null), 2000);
+      } else if (run === false || (wasRunning && !res.running)) {
+        ML.cache.clear();
+        loadLyricsSongs({silent: true});
+      }
     }
   } catch (_) {}
 }
@@ -1272,7 +1384,7 @@ async function loadLyricsSongs({silent = false} = {}) {
     ML.data = songsRes;
     if (batchRes && batchRes._ok) {
       ML.batch = batchRes;
-      if (batchRes.running && !ML.batchTimer) ML.batchTimer = setTimeout(() => pollLyricsBatch(null), 1500);
+      if (batchRes.running && !ML.batchTimer && !document.hidden) ML.batchTimer = setTimeout(() => pollLyricsBatch(null), 2000);
     }
   } catch (e) {
     ML.error = e.message || 'Could not load Lyrics Studio';
@@ -1297,7 +1409,7 @@ function lrcBadge(status) {
   return badge('Missing', 'bad');
 }
 
-function drawLyricsStudio() {
+function drawLyricsStudio({forceInsp = false} = {}) {
   if (ML.error) {
     cleanupInspectors();
     fill('metaKpis');
@@ -1309,65 +1421,98 @@ function drawLyricsStudio() {
   const d = ML.data;
   if (!d) return;
   const counts = d.counts || {};
-  const kpiBtn = (k, label, n) => el('button', {
+  const kpiBtn = (id, k, label, n) => el('button', {
+    id,
     class: 'meta-kpi btn' + (ML.filter === k ? ' on' : ''),
     type: 'button',
     onclick: () => setLyricsFilter(ML.filter === k ? 'all' : k),
   }, el('b', {}, compact(n || 0)), ' ' + label);
 
-  fill('metaKpis',
-    kpiBtn('synced_lyrics', 'synced', counts.lyricsSynced),
-    kpiBtn('plain_lyrics', 'plain', counts.lyricsPlain),
-    kpiBtn('no_lyrics', 'missing', counts.lyricsMissing),
-    kpiBtn('instrumental', 'instrumental', counts.lyricsInstrumental),
+  morphKids($('metaKpis'),
+    kpiBtn('mlKpiSynced', 'synced_lyrics', 'synced', counts.lyricsSynced),
+    kpiBtn('mlKpiPlain', 'plain_lyrics', 'plain', counts.lyricsPlain),
+    kpiBtn('mlKpiMissing', 'no_lyrics', 'missing', counts.lyricsMissing),
+    kpiBtn('mlKpiInst', 'instrumental', 'instrumental', counts.lyricsInstrumental),
   );
 
   const b = ML.batch || {};
   const running = !!b.running;
-  const sortSel = el('select', {
-    class: 'dsp-select',
-    'aria-label': 'Sort lyrics list',
-    onchange: e => { ML.sort = e.target.value; ML.offset = 0; loadLyricsSongs({silent: true}); },
-  },
-    ...[['artist', 'Sort: Artist'], ['title', 'Sort: Title'], ['album', 'Sort: Album'], ['recent', 'Sort: Recently added']].map(([v, l]) =>
-      el('option', {value: v, selected: ML.sort === v ? true : null}, l),
-    ),
-  );
-
-  fill('metaHeadRight',
-    sortSel,
-    running
-      ? btn('Stop LRCLIB (' + (b.done || 0) + '/' + (b.total || '?') + ')', () => pollLyricsBatch(false), 'danger', 'x')
-      : btn('Fetch missing (' + compact(counts.lyricsMissing || 0) + ')', () => pollLyricsBatch(true), 'primary', 'search'),
-    btn('Refresh', () => { ML.cache.clear(); loadLyricsSongs({silent: true}); }, 'ghost', 'refresh'),
-  );
-
-  let runCard = null;
-  if (running || b.error) {
-    const p = b.total ? pctOf(b.done || 0, b.total) : 0;
-    const bar = el('div', {class: 'bar blue' + (!b.total ? ' indet' : ''), style: 'margin-top:8px'}, el('i', {}));
-    if (b.total) bar.firstChild.style.width = p + '%';
-    runCard = el('div', {class: 'card', style: 'margin-bottom:14px'},
-      el('div', {class: 'row between'},
-        el('div', {class: 'grow'},
-          el('b', {}, running ? 'Fetching missing lyrics from LRCLIB…' : 'LRCLIB batch stopped'),
-          el('div', {class: 'small mute'}, running
-            ? compact(b.done || 0) + ' of ' + compact(b.total || 0) + ' · ' + compact(b.foundNow || 0) + ' found (saved in SQLite for all devices)'
-            : (b.error || '')),
-        ),
-        running ? btn('Stop', () => pollLyricsBatch(false), 'ghost danger') : null,
+  const hr = $('metaHeadRight');
+  const headSig = 'lrc|' + ML.sort;
+  if (hr && hr.dataset.sig !== headSig) {
+    hr.dataset.sig = headSig;
+    const sortSel = el('select', {
+      class: 'dsp-select',
+      'aria-label': 'Sort lyrics list',
+      onchange: e => { ML.sort = e.target.value; ML.offset = 0; loadLyricsSongs({silent: true}); },
+    },
+      ...[['artist', 'Sort: Artist'], ['title', 'Sort: Title'], ['album', 'Sort: Album'], ['recent', 'Sort: Recently added']].map(([v, l]) =>
+        el('option', {value: v, selected: ML.sort === v ? true : null}, l),
       ),
-      running ? bar : null,
     );
+    const fBtn = btn('', () => pollLyricsBatch(!(ML.batch && ML.batch.running)), 'primary', 'search');
+    fBtn.id = 'mlFetchBtn';
+    fill('metaHeadRight',
+      sortSel,
+      fBtn,
+      btn('Refresh', () => { ML.cache.clear(); loadLyricsSongs({silent: true}); }, 'ghost', 'refresh'),
+    );
+  }
+  paintLyricsBatchUi();
+
+  const rows = d.rows || [];
+  const prevActive = ML.activeId;
+  if (rows.length && (!ML.activeId || !rows.some(r => r.id === ML.activeId))) {
+    ML.activeId = rows[0].id;
+  } else if (!rows.length) {
+    ML.activeId = null;
+  }
+
+  const rowNodes = rows.length ? rows.map(r => el('tr', {
+    class: r.id === ML.activeId ? 'active' : '',
+    'data-key': 'l-' + r.id,
+    'data-lid': String(r.id),
+    onclick: () => {
+      ML.activeId = r.id;
+      paintActiveLyricsRow();
+      drawLyricsInspector();
+    },
+  },
+    el('td', {style: 'padding:4px 6px'},
+      coverArt(r.coverRef || '', {seed: (r.album || r.title || '') + ' ' + (r.artist || ''), size: 32, round: 6}),
+    ),
+    el('td', {}, el('b', {class: 'ell'}, r.title || 'Untitled'), el('div', {class: 'tiny mute ell'}, r.artist || 'Unknown artist')),
+    el('td', {class: 'small ell'}, r.album || '—'),
+    el('td', {class: 'tiny mute num', style: 'text-align:right'}, r.duration ? mmss(r.duration) : '—'),
+    el('td', {}, lrcBadge(r.lyricsStatus), r.lyricsSource ? el('div', {class: 'tiny mute'}, r.lyricsSource) : null),
+  )) : [el('tr', {'data-key': 'l-empty'}, el('td', {colspan: 5}, empty('lyrics', 'No songs match this filter', 'Try switching filters or clearing your search.')))];
+
+  const total = d.total || 0;
+  const pagKids = total > ML.limit ? [
+    Object.assign(btn('Previous', () => { ML.offset = Math.max(0, ML.offset - ML.limit); loadLyricsSongs({silent: true}); }, 'ghost'), {disabled: ML.offset <= 0}),
+    el('span', {class: 'tiny mute num'}, (ML.offset + 1) + '–' + Math.min(total, ML.offset + rows.length) + ' of ' + total),
+    Object.assign(btn('Next', () => { if (ML.offset + ML.limit < total) { ML.offset += ML.limit; loadLyricsSongs({silent: true}); } }, 'ghost'), {disabled: ML.offset + ML.limit >= total}),
+  ] : [];
+
+  if ($('metaLyricsSplit')) {
+    const fWrap = $('metaLyricsFilters');
+    if (fWrap) {
+      for (const btnEl of fWrap.children) btnEl.classList.toggle('on', btnEl.dataset.fk === ML.filter);
+    }
+    morphKids($('metaLyricsRows'), ...rowNodes);
+    const pg = $('metaLyricsPag');
+    if (pg) { pg.hidden = !pagKids.length; morphKids(pg, ...pagKids); }
+    if (forceInsp || prevActive !== ML.activeId) drawLyricsInspector();
+    return;
   }
 
   const wasQFocused = document.activeElement && document.activeElement.id === 'metaLrcQ';
   const selStart = wasQFocused ? document.activeElement.selectionStart : null;
   const selEnd = wasQFocused ? document.activeElement.selectionEnd : null;
 
-  const filterSeg = el('div', {class: 'seg'},
+  const filterSeg = el('div', {class: 'seg', id: 'metaLyricsFilters'},
     ...[['all', 'All'], ['no_lyrics', 'Missing'], ['plain_lyrics', 'Plain'], ['synced_lyrics', 'Synced'], ['instrumental', 'Inst.']].map(([k, lbl]) =>
-      el('button', {class: ML.filter === k ? 'on' : '', onclick: () => setLyricsFilter(k)}, lbl),
+      el('button', {class: ML.filter === k ? 'on' : '', 'data-fk': k, onclick: () => setLyricsFilter(k)}, lbl),
     ),
   );
   const qInput = el('input', {
@@ -1382,13 +1527,6 @@ function drawLyricsStudio() {
     },
   });
 
-  const rows = d.rows || [];
-  if (rows.length && (!ML.activeId || !rows.some(r => r.id === ML.activeId))) {
-    ML.activeId = rows[0].id;
-  } else if (!rows.length) {
-    ML.activeId = null;
-  }
-
   const table = el('table', {class: 'tracks meta-table'},
     el('thead', {}, el('tr', {},
       el('th', {style: 'width:36px'}),
@@ -1397,45 +1535,18 @@ function drawLyricsStudio() {
       el('th', {style: 'width:58px;text-align:right'}, 'Len'),
       el('th', {style: 'width:116px'}, 'SQL Status'),
     )),
-    el('tbody', {id: 'metaLyricsRows'},
-      rows.length ? rows.map(r => el('tr', {
-        class: r.id === ML.activeId ? 'active' : '',
-        'data-lid': String(r.id),
-        onclick: () => {
-          ML.activeId = r.id;
-          paintActiveLyricsRow();
-          drawLyricsInspector();
-        },
-      },
-        el('td', {style: 'padding:4px 6px'},
-          coverArt(r.coverRef || '', {seed: (r.album || r.title || '') + ' ' + (r.artist || ''), size: 32, round: 6}),
-        ),
-        el('td', {}, el('b', {class: 'ell'}, r.title || 'Untitled'), el('div', {class: 'tiny mute ell'}, r.artist || 'Unknown artist')),
-        el('td', {class: 'small ell'}, r.album || '—'),
-        el('td', {class: 'tiny mute num', style: 'text-align:right'}, r.duration ? mmss(r.duration) : '—'),
-        el('td', {}, lrcBadge(r.lyricsStatus), r.lyricsSource ? el('div', {class: 'tiny mute'}, r.lyricsSource) : null),
-      )) : [el('tr', {}, el('td', {colspan: 5}, empty('lyrics', 'No songs match this filter', 'Try switching filters or clearing your search.')))],
-    ),
+    el('tbody', {id: 'metaLyricsRows'}, ...rowNodes),
   );
-
-  const total = d.total || 0;
-  const pag = total > ML.limit ? el('div', {class: 'more-row'},
-    btn('Previous', () => { ML.offset = Math.max(0, ML.offset - ML.limit); loadLyricsSongs({silent: true}); }, 'ghost'),
-    el('span', {class: 'tiny mute num'}, (ML.offset + 1) + '–' + Math.min(total, ML.offset + rows.length) + ' of ' + total),
-    btn('Next', () => { if (ML.offset + ML.limit < total) { ML.offset += ML.limit; loadLyricsSongs({silent: true}); } }, 'ghost'),
-  ) : null;
-  if (pag) {
-    pag.firstChild.disabled = ML.offset <= 0;
-    pag.lastChild.disabled = ML.offset + ML.limit >= total;
-  }
 
   const leftCard = el('div', {class: 'card meta-list-card'},
     el('div', {class: 'meta-list-head'}, filterSeg, qInput),
     table,
-    pag,
+    el('div', {class: 'more-row', id: 'metaLyricsPag', hidden: !pagKids.length}, ...pagKids),
   );
   const insp = el('aside', {id: 'metaInsp', class: 'card meta-insp', 'aria-label': 'Lyrics studio inspector'});
-  fill('metaBody', runCard, el('div', {class: 'meta-split'}, leftCard, insp));
+  const batchSlot = el('div', {id: 'mlBatchCard'});
+  fill('metaBody', batchSlot, el('div', {class: 'meta-split', id: 'metaLyricsSplit'}, leftCard, insp));
+  paintLyricsBatchUi();
   drawLyricsInspector();
 
   if (wasQFocused) {
@@ -1485,14 +1596,15 @@ async function drawLyricsInspector() {
   const idx = rows.indexOf(song);
 
   let mode = 'edit'; // 'edit' | 'tap'
-  let rafId = 0;
+  let tickTimer = 0;
+  let lastCur = -2;
   const audio = el('audio', {class: 'meta-aud', controls: true, preload: 'none'});
   const audioMsg = el('div', {class: 'tiny mute'}, 'Resolving audio preview…');
   let alive = true;
   activeLyricsStop = () => {
     alive = false;
     activeTapStep = null;
-    if (rafId) cancelAnimationFrame(rafId);
+    if (tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
     try { audio.pause(); audio.removeAttribute('src'); audio.load(); } catch (_) {}
   };
 
@@ -1544,20 +1656,27 @@ async function drawLyricsInspector() {
     for (let i = 0; i < parsedLines.length; i++) {
       if (parsedLines[i].ms <= ms) cur = i; else break;
     }
-    for (let i = 0; i < previewLineEls.length; i++) {
-      previewLineEls[i].classList.toggle('cur', i === cur);
+    if (cur === lastCur) return;
+    if (lastCur >= 0 && previewLineEls[lastCur]) previewLineEls[lastCur].classList.remove('cur');
+    lastCur = cur;
+    if (cur >= 0 && previewLineEls[cur]) previewLineEls[cur].classList.add('cur');
+  };
+
+  const stopAudioTick = () => { if (tickTimer) { clearInterval(tickTimer); tickTimer = 0; } };
+  const startAudioTick = () => {
+    stopAudioTick();
+    if (alive && !audio.paused && !audio.ended && !document.hidden) {
+      tickTimer = setInterval(paintHighlight, 200);
     }
   };
-
-  const syncTick = () => {
-    if (!alive) return;
-    paintHighlight();
-    if (!audio.paused && !audio.ended) rafId = requestAnimationFrame(syncTick);
-  };
-  audio.addEventListener('play', () => { cancelAnimationFrame(rafId); syncTick(); });
+  audio.addEventListener('play', startAudioTick);
+  audio.addEventListener('pause', stopAudioTick);
+  audio.addEventListener('ended', stopAudioTick);
   audio.addEventListener('timeupdate', paintHighlight);
+  audio.addEventListener('seeked', paintHighlight);
 
   const rebuildPreview = () => {
+    lastCur = -2;
     parsedLines = parseLrcClient(ta.value);
     previewLineEls = [];
     if (!parsedLines.length) {
@@ -1836,7 +1955,7 @@ async function loadWorkbench({refresh = false, silent = false} = {}) {
     if (e.code !== 'offline') MB.error = e.message || 'Could not load Metadata Workbench';
   } finally {
     MB.loading = false;
-    if (onMeta()) drawWorkbench();
+    if (onMeta() && MB.view === 'artists') drawWorkbench();
   }
 }
 
@@ -1845,11 +1964,48 @@ async function runArtistAction(params, msg) {
     await rpcCall('meta.artist_action', params, {timeoutMs: 15000});
     if (msg) notify(msg);
     MB.sel.clear();
+    MB.dirtyReload = true;
     await loadWorkbench({refresh: true, silent: true});
     return true;
   } catch (e) {
     notify(e.message || 'Metadata action failed', {kind: 'problem'});
     return false;
+  }
+}
+
+function paintArtistRunCard() {
+  const slot = $('mbRunCard');
+  if (!slot) return;
+  if (!MB.runId || !MB.runProgress) {
+    if (slot.firstChild) slot.replaceChildren();
+    return;
+  }
+  const pr = MB.runProgress;
+  const p = pr.total ? pctOf(pr.cur || 0, pr.total) : 0;
+  const sub = MB.runKind === 'sync'
+    ? (pr.cur || 0) + ' / ' + (pr.total || '?') + ' · ' + (pr.name || '') + ' (' + (pr.ok || 0) + ' matched)'
+    : (pr.cur || 0) + ' / ' + (pr.total || '?') + ' · ' + (pr.name || '') + (pr.searching ? ' (searching web…)' : ' (' + (pr.found || 0) + ' found)');
+  const titleText = MB.runKind === 'sync' ? 'Syncing artist metadata…' : 'AI metadata research…';
+  let card = slot.firstChild;
+  if (!card) {
+    const bar = el('div', {class: 'bar blue' + (!pr.total ? ' indet' : ''), style: 'margin-top:8px'}, el('i', {}));
+    if (pr.total) bar.firstChild.style.width = p + '%';
+    card = el('div', {class: 'card', style: 'margin-bottom:14px'},
+      el('div', {class: 'row between'},
+        el('div', {class: 'grow'}, el('b', {id: 'mbRunTitle'}, titleText), el('div', {class: 'small mute', id: 'mbRunSub'}, sub)),
+        btn('Cancel', () => rpcCancel(MB.runId), 'ghost danger'),
+      ),
+      bar,
+    );
+    slot.replaceChildren(card);
+  } else {
+    const tEl = $('mbRunTitle'), sEl = $('mbRunSub'), bEl = card.querySelector('.bar');
+    if (tEl && tEl.textContent !== titleText) tEl.textContent = titleText;
+    if (sEl && sEl.textContent !== sub) sEl.textContent = sub;
+    if (bEl) {
+      bEl.className = 'bar blue' + (!pr.total ? ' indet' : '');
+      if (pr.total && bEl.firstChild) bEl.firstChild.style.width = p + '%';
+    }
   }
 }
 
@@ -1862,7 +2018,10 @@ async function startStreamedJob(kind, method, params) {
   if (app.events) {
     MB.runUnsub = app.events.onRpcEvent(id, data => {
       MB.runProgress = data;
-      if (onMeta()) drawWorkbench();
+      if (onMeta() && MB.view === 'artists') {
+        if ($('mbRunCard')) paintArtistRunCard();
+        else drawWorkbench();
+      }
     });
   }
   drawWorkbench();
@@ -1881,6 +2040,7 @@ async function startStreamedJob(kind, method, params) {
     MB.runId = null;
     MB.runKind = null;
     MB.runProgress = null;
+    MB.dirtyReload = true;
     await loadWorkbench({refresh: true, silent: true});
   }
 }
@@ -1896,7 +2056,7 @@ function setArtistFilter(k) {
   loadWorkbench({silent: true});
 }
 
-function drawWorkbench() {
+function drawWorkbench({forceInsp = false} = {}) {
   if (MB.error) {
     fill('metaKpis');
     fill('metaHeadRight');
@@ -1920,60 +2080,146 @@ function drawWorkbench() {
     onclick: () => setArtistFilter(k),
   }, el('b', {}, String(n)), ' ' + label);
 
-  fill('metaKpis',
+  morphKids($('metaKpis'),
     el('span', {class: 'meta-kpi'}, el('b', {}, String(totalArtists)), ' artists · ' + pct + '% complete'),
     kpiBtn('review', 'review', counts.review || 0),
     kpiBtn('gaps', 'gaps', counts.gaps || 0),
     kpiBtn('suggestions', 'suggestions', counts.suggestions || 0),
   );
 
-  const provSel = el('select', {
-    class: 'dsp-select',
-    'aria-label': 'Sync provider',
-    disabled: running,
-    onchange: e => runArtistAction({action: 'set_provider', provider: e.target.value}, 'Sync provider: ' + e.target.value),
-  },
-    el('option', {value: 'musicbrainz', selected: d.syncProvider !== 'qobuz' ? true : null}, 'MusicBrainz'),
-    el('option', {value: 'qobuz', selected: d.syncProvider === 'qobuz' ? true : null}, 'Qobuz'),
-  );
-
-  fill('metaHeadRight',
-    provSel,
-    btn('Sync metadata', () => startStreamedJob('sync', 'meta.sync', {provider: d.syncProvider}), 'primary', 'refresh'),
-    d.aiReady ? btn('AI Research (' + (counts.research_targets || 0) + ')', () => startStreamedJob('research', 'meta.research', {}), '', 'spark') : null,
-    btn('Refresh', () => loadWorkbench({refresh: true}), 'ghost', 'refresh'),
-  );
-  if (running) {
-    for (const b of $('metaHeadRight').querySelectorAll('button')) b.disabled = true;
-  }
-
-  let runCard = null;
-  if (MB.runId && MB.runProgress) {
-    const pr = MB.runProgress;
-    const p = pr.total ? pctOf(pr.cur || 0, pr.total) : 0;
-    const bar = el('div', {class: 'bar blue' + (!pr.total ? ' indet' : ''), style: 'margin-top:8px'}, el('i', {}));
-    if (pr.total) bar.firstChild.style.width = p + '%';
-    const sub = MB.runKind === 'sync'
-      ? (pr.cur || 0) + ' / ' + (pr.total || '?') + ' · ' + (pr.name || '') + ' (' + (pr.ok || 0) + ' matched)'
-      : (pr.cur || 0) + ' / ' + (pr.total || '?') + ' · ' + (pr.name || '') + (pr.searching ? ' (searching web…)' : ' (' + (pr.found || 0) + ' found)');
-    runCard = el('div', {class: 'card', style: 'margin-bottom:14px'},
-      el('div', {class: 'row between'},
-        el('div', {class: 'grow'}, el('b', {}, MB.runKind === 'sync' ? 'Syncing artist metadata…' : 'AI metadata research…'), el('div', {class: 'small mute'}, sub)),
-        btn('Cancel', () => rpcCancel(MB.runId), 'ghost danger'),
-      ),
-      bar,
+  const headSig = 'art|' + d.syncProvider + '|' + (running ? '1' : '0') + '|' + (d.aiReady ? counts.research_targets || 0 : '-');
+  const hr = $('metaHeadRight');
+  if (hr && hr.dataset.sig !== headSig) {
+    hr.dataset.sig = headSig;
+    const provSel = el('select', {
+      class: 'dsp-select',
+      'aria-label': 'Sync provider',
+      disabled: running,
+      onchange: e => runArtistAction({action: 'set_provider', provider: e.target.value}, 'Sync provider: ' + e.target.value),
+    },
+      el('option', {value: 'musicbrainz', selected: d.syncProvider !== 'qobuz' ? true : null}, 'MusicBrainz'),
+      el('option', {value: 'qobuz', selected: d.syncProvider === 'qobuz' ? true : null}, 'Qobuz'),
     );
+    fill('metaHeadRight',
+      provSel,
+      btn('Sync metadata', () => startStreamedJob('sync', 'meta.sync', {provider: d.syncProvider}), 'primary', 'refresh'),
+      d.aiReady ? btn('AI Research (' + (counts.research_targets || 0) + ')', () => startStreamedJob('research', 'meta.research', {}), '', 'spark') : null,
+      btn('Refresh', () => { MB.dirtyReload = true; loadWorkbench({refresh: true}); }, 'ghost', 'refresh'),
+    );
+    if (running) {
+      for (const b of $('metaHeadRight').querySelectorAll('button')) b.disabled = true;
+    }
   }
 
-  const filterTabs = el('div', {class: 'seg'},
-    ...[['all', 'All (' + (counts.all || 0) + ')'], ['review', 'Review (' + (counts.review || 0) + ')'], ['gaps', 'Gaps (' + (counts.gaps || 0) + ')'], ['suggestions', 'Suggestions (' + (counts.suggestions || 0) + ')']].map(([k, lbl]) =>
-      el('button', {
-        class: MB.filter === k ? 'on' : '',
-        onclick: () => setArtistFilter(k),
-      }, lbl),
-    ),
+  const artists = d.artists || [];
+  const prevActive = MB.activeName;
+  if (artists.length && (!MB.activeName || !artists.some(a => a.artist_name === MB.activeName))) {
+    MB.activeName = artists[0].artist_name;
+  } else if (!artists.length) {
+    MB.activeName = null;
+  }
+
+  const selNames = [...MB.sel];
+  const allChecked = artists.length > 0 && artists.every(a => MB.sel.has(a.artist_name));
+  const rowNodes = artists.length ? artists.map(a => {
+    const name = a.artist_name;
+    const checked = MB.sel.has(name);
+    const active = name === MB.activeName;
+    const flags = a.review || [];
+    const sug = a.suggestion;
+    const statusKids = [];
+    if (flags.length) {
+      statusKids.push(badge(flags[0].kind === 'dup' ? 'Duplicate' : flags[0].kind === 'mb' ? 'Check match' : 'Audit flag', 'warn'));
+      statusKids.push(el('div', {class: 'tiny mute ell'}, flags[0].text || ''));
+    } else if (sug) {
+      statusKids.push(badge(sug.origin === 'ai' ? 'AI' : 'From files', 'blue'));
+      statusKids.push(el('div', {class: 'tiny mute ell'}, (sug.genres || []).join(', ') + (sug.country ? ' · ' + sug.country : '')));
+    } else if (a.source === 'manual') {
+      statusKids.push(badge('Manual', 'ok'));
+    } else if (a.genres && a.genres.length) {
+      statusKids.push(badge(a.source || 'Enriched'));
+    } else {
+      statusKids.push(badge('Missing', 'bad'));
+    }
+    return el('tr', {
+      class: [checked ? 'sel' : '', active ? 'active' : ''].filter(Boolean).join(' '),
+      'data-key': 'ar:' + name,
+      'data-artist': name,
+      onclick: e => {
+        if (e.target.closest('input,button')) return;
+        MB.activeName = name;
+        MB.inspectSingle = true;
+        paintActiveArtistRow();
+        drawArtistInspector();
+      },
+    },
+      el('td', {}, el('input', {
+        type: 'checkbox',
+        checked: checked ? true : null,
+        'aria-label': 'Select ' + name,
+        onchange: e => {
+          if (e.target.checked) { MB.sel.add(name); MB.inspectSingle = false; }
+          else MB.sel.delete(name);
+          drawWorkbench({forceInsp: true});
+        },
+      })),
+      el('td', {}, el('b', {class: 'ell'}, name)),
+      el('td', {}, a.genres && a.genres.length
+        ? el('span', {class: 'small'}, a.genres.slice(0, 3).join(', '))
+        : el('span', {class: 'small faint'}, a.source_genres && a.source_genres.length ? 'Files: ' + a.source_genres.slice(0, 2).join(', ') : '—')),
+      el('td', {class: 'small'}, a.country || '—'),
+      el('td', {}, ...statusKids),
+      el('td', {class: 'num', style: 'text-align:right'}, String(a.track_count || 0)),
+    );
+  }) : [el('tr', {'data-key': 'ar-empty'}, el('td', {colspan: 6}, empty('search', 'No artists in this view', 'Try another filter or search term.')))];
+
+  const total = d.total || 0;
+  const pagKids = total > MB.limit ? [
+    Object.assign(btn('Previous', () => { MB.offset = Math.max(0, MB.offset - MB.limit); loadWorkbench({silent: true}); }, 'ghost'), {disabled: MB.offset <= 0}),
+    el('span', {class: 'tiny mute num'}, (MB.offset + 1) + '–' + Math.min(total, MB.offset + artists.length) + ' of ' + total),
+    Object.assign(btn('Next', () => { if (MB.offset + MB.limit < total) { MB.offset += MB.limit; loadWorkbench({silent: true}); } }, 'ghost'), {disabled: MB.offset + MB.limit >= total}),
+  ] : [];
+
+  const filterNodes = [['all', 'All (' + (counts.all || 0) + ')'], ['review', 'Review (' + (counts.review || 0) + ')'], ['gaps', 'Gaps (' + (counts.gaps || 0) + ')'], ['suggestions', 'Suggestions (' + (counts.suggestions || 0) + ')']].map(([k, lbl]) =>
+    el('button', {
+      class: MB.filter === k ? 'on' : '',
+      'data-key': k,
+      onclick: () => setArtistFilter(k),
+    }, lbl),
   );
 
+  if ($('metaArtistsSplit')) {
+    paintArtistRunCard();
+    const fWrap = $('metaArtFilters');
+    if (fWrap) morphKids(fWrap, ...filterNodes);
+    const ab = $('metaArtBatch');
+    if (ab) {
+      morphKids(ab, selNames.length ? [
+        el('div', {class: 'notice acc', style: 'margin:0 0 10px;align-items:center;padding:8px 12px'},
+          icon('check'),
+          el('div', {class: 'grow'}, el('b', {}, selNames.length + ' selected')),
+          el('div', {class: 'btns'},
+            btn('Accept', () => runArtistAction({action: 'accept', artists: selNames}, 'Accepted suggestions'), 'small'),
+            btn('Fix', () => runArtistAction({action: 'apply_fixes', artists: selNames}, 'Applied audit fixes'), 'small'),
+            btn('Looks right', () => runArtistAction({action: 'looks_right', artists: selNames}, 'Marked looks right'), 'small'),
+            btn('Clear', () => { MB.sel.clear(); MB.inspectSingle = false; drawWorkbench({forceInsp: true}); }, 'ghost small'),
+          ),
+        ),
+      ] : []);
+    }
+    const allChk = $('metaArtAllChk');
+    if (allChk) allChk.checked = allChecked;
+    morphKids($('metaArtistRows'), ...rowNodes);
+    const pg = $('metaArtPag');
+    if (pg) { pg.hidden = !pagKids.length; morphKids(pg, ...pagKids); }
+    if (forceInsp || MB.dirtyReload || prevActive !== MB.activeName) {
+      MB.dirtyReload = false;
+      drawArtistInspector();
+    }
+    return;
+  }
+
+  MB.dirtyReload = false;
   const wasQFocused = document.activeElement && document.activeElement.id === 'metaQ';
   const selStart = wasQFocused ? document.activeElement.selectionStart : null;
   const selEnd = wasQFocused ? document.activeElement.selectionEnd : null;
@@ -1996,39 +2242,17 @@ function drawWorkbench() {
     loadWorkbench({silent: true});
   }, 'ghost', 'sort');
 
-  const artists = d.artists || [];
-  if (artists.length && (!MB.activeName || !artists.some(a => a.artist_name === MB.activeName))) {
-    MB.activeName = artists[0].artist_name;
-  } else if (!artists.length) {
-    MB.activeName = null;
-  }
-
-  const selNames = [...MB.sel];
-  let batchBar = null;
-  if (selNames.length) {
-    batchBar = el('div', {class: 'notice acc', style: 'margin:0 0 10px;align-items:center;padding:8px 12px'},
-      icon('check'),
-      el('div', {class: 'grow'}, el('b', {}, selNames.length + ' selected')),
-      el('div', {class: 'btns'},
-        btn('Accept', () => runArtistAction({action: 'accept', artists: selNames}, 'Accepted suggestions'), 'small'),
-        btn('Fix', () => runArtistAction({action: 'apply_fixes', artists: selNames}, 'Applied audit fixes'), 'small'),
-        btn('Looks right', () => runArtistAction({action: 'looks_right', artists: selNames}, 'Marked looks right'), 'small'),
-        btn('Clear', () => { MB.sel.clear(); MB.inspectSingle = false; drawWorkbench(); }, 'ghost small'),
-      ),
-    );
-  }
-
-  const allChecked = artists.length > 0 && artists.every(a => MB.sel.has(a.artist_name));
   const table = el('table', {class: 'tracks meta-table'},
     el('thead', {}, el('tr', {},
       el('th', {style: 'width:32px'}, el('input', {
+        id: 'metaArtAllChk',
         type: 'checkbox',
         checked: allChecked ? true : null,
         'aria-label': 'Select all visible artists',
         onchange: e => {
           if (e.target.checked) artists.forEach(a => MB.sel.add(a.artist_name));
           else { MB.sel.clear(); MB.inspectSingle = false; }
-          drawWorkbench();
+          drawWorkbench({forceInsp: true});
         },
       })),
       el('th', {}, 'Artist'),
@@ -2037,84 +2261,24 @@ function drawWorkbench() {
       el('th', {}, 'Status'),
       el('th', {style: 'width:58px;text-align:right'}, 'Tracks'),
     )),
-    el('tbody', {id: 'metaArtistRows'},
-      artists.length ? artists.map(a => {
-        const name = a.artist_name;
-        const checked = MB.sel.has(name);
-        const active = name === MB.activeName;
-        const flags = a.review || [];
-        const sug = a.suggestion;
-        const statusKids = [];
-        if (flags.length) {
-          statusKids.push(badge(flags[0].kind === 'dup' ? 'Duplicate' : flags[0].kind === 'mb' ? 'Check match' : 'Audit flag', 'warn'));
-          statusKids.push(el('div', {class: 'tiny mute ell'}, flags[0].text || ''));
-        } else if (sug) {
-          statusKids.push(badge(sug.origin === 'ai' ? 'AI' : 'From files', 'blue'));
-          statusKids.push(el('div', {class: 'tiny mute ell'}, (sug.genres || []).join(', ') + (sug.country ? ' · ' + sug.country : '')));
-        } else if (a.source === 'manual') {
-          statusKids.push(badge('Manual', 'ok'));
-        } else if (a.genres && a.genres.length) {
-          statusKids.push(badge(a.source || 'Enriched'));
-        } else {
-          statusKids.push(badge('Missing', 'bad'));
-        }
-        return el('tr', {
-          class: [checked ? 'sel' : '', active ? 'active' : ''].filter(Boolean).join(' '),
-          'data-artist': name,
-          onclick: e => {
-            if (e.target.closest('input,button')) return;
-            MB.activeName = name;
-            MB.inspectSingle = true;
-            paintActiveArtistRow();
-            drawArtistInspector();
-          },
-        },
-          el('td', {}, el('input', {
-            type: 'checkbox',
-            checked: checked ? true : null,
-            'aria-label': 'Select ' + name,
-            onchange: e => {
-              if (e.target.checked) { MB.sel.add(name); MB.inspectSingle = false; }
-              else MB.sel.delete(name);
-              drawWorkbench();
-            },
-          })),
-          el('td', {}, el('b', {class: 'ell'}, name)),
-          el('td', {}, a.genres && a.genres.length
-            ? el('span', {class: 'small'}, a.genres.slice(0, 3).join(', '))
-            : el('span', {class: 'small faint'}, a.source_genres && a.source_genres.length ? 'Files: ' + a.source_genres.slice(0, 2).join(', ') : '—')),
-          el('td', {class: 'small'}, a.country || '—'),
-          el('td', {}, ...statusKids),
-          el('td', {class: 'num', style: 'text-align:right'}, String(a.track_count || 0)),
-        );
-      }) : [el('tr', {}, el('td', {colspan: 6}, empty('search', 'No artists in this view', 'Try another filter or search term.')))],
-    ),
+    el('tbody', {id: 'metaArtistRows'}, ...rowNodes),
   );
 
-  const total = d.total || 0;
-  const pag = total > MB.limit ? el('div', {class: 'more-row'},
-    btn('Previous', () => { MB.offset = Math.max(0, MB.offset - MB.limit); loadWorkbench({silent: true}); }, 'ghost'),
-    el('span', {class: 'tiny mute num'}, (MB.offset + 1) + '–' + Math.min(total, MB.offset + artists.length) + ' of ' + total),
-    btn('Next', () => { if (MB.offset + MB.limit < total) { MB.offset += MB.limit; loadWorkbench({silent: true}); } }, 'ghost'),
-  ) : null;
-  if (pag) {
-    pag.firstChild.disabled = MB.offset <= 0;
-    pag.lastChild.disabled = MB.offset + MB.limit >= total;
-  }
-
   const leftCard = el('div', {class: 'card meta-list-card'},
-    el('div', {class: 'meta-list-head'}, filterTabs, qInput, el('span', {class: 'grow'}), sortBtn),
-    batchBar,
+    el('div', {class: 'meta-list-head'}, el('div', {class: 'seg', id: 'metaArtFilters'}, ...filterNodes), qInput, el('span', {class: 'grow'}), sortBtn),
+    el('div', {id: 'metaArtBatch'}),
     table,
-    pag,
+    el('div', {class: 'more-row', id: 'metaArtPag', hidden: !pagKids.length}, ...pagKids),
   );
   const insp = el('aside', {id: 'metaInsp', class: 'card meta-insp', 'aria-label': 'Artist inspector'});
 
   fill('metaBody',
-    runCard,
-    el('div', {class: 'meta-split'}, leftCard, insp),
+    el('div', {id: 'mbRunCard'}),
+    el('div', {class: 'meta-split', id: 'metaArtistsSplit'}, leftCard, insp),
   );
-  drawArtistInspector();
+  paintArtistRunCard();
+  if (selNames.length) drawWorkbench({forceInsp: true});
+  else drawArtistInspector();
 
   if (wasQFocused) {
     qInput.focus();
@@ -2413,6 +2577,11 @@ export function initMetadata() {
     });
   }
   window.addEventListener('hashchange', () => { if (!onMeta()) cleanupInspectors(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && ML.batch && ML.batch.running && !ML.batchTimer) {
+      pollLyricsBatch(null);
+    }
+  });
   const libTabs = $('libTabs');
   if (libTabs) libTabs.addEventListener('click', () => setTimeout(() => { if (!onMeta()) cleanupInspectors(); }, 0));
   window.addEventListener('keydown', e => {

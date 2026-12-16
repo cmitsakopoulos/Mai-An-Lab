@@ -62,6 +62,7 @@ class LyricsService {
         );
         if (have != null && have.found && !got.found) return have;
         storeLyrics(cat.db, id, got);
+        _covCache = null;
         if (notify) onStored?.call();
         return got;
       } finally {
@@ -81,6 +82,7 @@ class LyricsService {
           )
         : SongLyrics.fromText(text, source: 'manual');
     storeLyrics(cat.db, id, l);
+    _covCache = null;
     onStored?.call();
     return l;
   }
@@ -90,9 +92,24 @@ class LyricsService {
   bool _running = false;
   int _done = 0, _total = 0, _found = 0;
   String? _error;
+  Map<String, int>? _covCache;
+  DateTime _covAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  Map<String, int> _coverage() {
+    final now = DateTime.now();
+    final cached = _covCache;
+    if (cached != null &&
+        (_running && now.difference(_covAt) < const Duration(seconds: 4))) {
+      return cached;
+    }
+    final next = lyricsCoverage(cat.db);
+    _covCache = next;
+    _covAt = now;
+    return next;
+  }
 
   Map<String, Object?> status() => {
-    ...lyricsCoverage(cat.db),
+    ..._coverage(),
     'running': _running,
     'done': _done,
     'total': _total,
@@ -134,10 +151,12 @@ class LyricsService {
           }
         }
         _done++;
-        if (l != null && l.found) _found++;
-        if (++sinceNotice >= 20) {
-          sinceNotice = 0;
-          onStored?.call();
+        if (l != null && l.found) {
+          _found++;
+          if (++sinceNotice >= 25) {
+            sinceNotice = 0;
+            onStored?.call();
+          }
         }
         await Future<void>.delayed(const Duration(milliseconds: 600));
       }
@@ -145,6 +164,7 @@ class LyricsService {
       _error = e.message;
     } finally {
       _running = false;
+      _covCache = null;
       onStored?.call();
     }
   }

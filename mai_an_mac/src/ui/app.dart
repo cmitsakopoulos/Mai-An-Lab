@@ -67,6 +67,14 @@ const ALIAS = {
 };
 
 let wasLiveUp = false;
+let whoSig = '';
+let transIconSig = '';
+let batSig = '';
+const sideSig = {};
+
+function setAttr(el, prop, val) {
+  if (el && el[prop] !== val) el[prop] = val;
+}
 
 function connectedSummary(s) {
   const phones = (s.clients || []).filter(c => c.ago < 45);
@@ -87,41 +95,57 @@ function renderWho(s) {
     : peerOnly ? {kind: /relay/i.test(peerOnly.address || '') ? 'relay' : 'wifi', icon: 'server', label: peerOnly.address || 'Same network'}
     : {kind: 'off', icon: 'phone', label: s.away ? s.away.title : 'Offline'};
 
-  $('who').className = 'who' + (live || peerOnly ? ' live' : '') + (moving || linked(s) ? ' moving' : '');
-  $('whoDot').className = 'dot ' + (live || peerOnly ? 'on' : waking ? 'busy' : '');
+  const whoEl = $('who');
+  setAttr(whoEl, 'className', 'who' + (live || peerOnly ? ' live' : '') + (moving || linked(s) ? ' moving' : ''));
+  setAttr($('whoDot'), 'className', 'dot ' + (live || peerOnly ? 'on' : waking ? 'busy' : ''));
   const wt = $('whoTrans');
-  wt.className = 'who-trans ' + trans.kind;
-  wt.replaceChildren(icon(trans.icon));
+  setAttr(wt, 'className', 'who-trans ' + trans.kind);
+  if (trans.icon !== transIconSig) {
+    transIconSig = trans.icon;
+    wt.replaceChildren(icon(trans.icon));
+  }
 
-  $('whoName').textContent = live ? live.name : peerOnly ? peerOnly.name : 'No phone connected';
-  $('whoSub').textContent = live
+  const nameText = live ? live.name : peerOnly ? peerOnly.name : 'No phone connected';
+  const subText = live
     ? (linked(s) ? 'Live · ' : '') + viaOf(live)
     : waking ? 'Waking the phone…'
     : peerOnly ? 'Household · ' + trans.label
     : (s.away ? s.away.title : s.last_client ? 'Last seen: ' + s.last_client : 'Waiting to pair');
+  setAttr($('whoName'), 'textContent', nameText);
+  setAttr($('whoSub'), 'textContent', subText);
 
-  const batEl = live && h && h.battery ? batteryBadge(h.battery) : null;
+  const bat = live && h && h.battery ? h.battery : null;
+  const nextBatSig = bat ? `${bat.level ?? ''}|${!!bat.charging}|${!!bat.lowPower}|${bat.label || ''}` : '';
   const batSlot = $('whoBat');
-  if (batEl) {
-    batSlot.replaceChildren(...batEl.childNodes);
-    batSlot.className = batEl.className;
-    batSlot.title = batEl.title;
-    batSlot.hidden = false;
-  } else {
-    batSlot.replaceChildren();
-    batSlot.hidden = true;
+  if (nextBatSig !== batSig) {
+    batSig = nextBatSig;
+    const batEl = bat ? batteryBadge(bat) : null;
+    if (batEl) {
+      batSlot.replaceChildren(...batEl.childNodes);
+      batSlot.className = batEl.className;
+      batSlot.title = batEl.title;
+      batSlot.hidden = false;
+    } else {
+      batSlot.replaceChildren();
+      batSlot.hidden = true;
+    }
   }
 
   const moreEl = $('whoMore');
-  moreEl.textContent = total > 1 ? '+' + (total - 1) : '';
-  moreEl.title = total > 1 ? total + ' devices connected — click to view all' : '';
+  setAttr(moreEl, 'textContent', total > 1 ? '+' + (total - 1) : '');
+  setAttr(moreEl, 'title', total > 1 ? total + ' devices connected — click to view all' : '');
   const parts = [];
   if (live) parts.push(live.name + ' (' + trans.label + ')');
   else if (peerOnly) parts.push(peerOnly.name + ' (' + trans.label + ')');
   if (total > 1) parts.push((total - 1) + ' more connected');
-  if (batEl) parts.push(batEl.title);
-  $('who').title = parts.length ? parts.join(' · ') : 'Connected devices';
-  if (getMenuOpen() && getMenuOpen().anchor === $('who')) fillWhoPop(getMenuOpen().pop, s);
+  if (batSlot && !batSlot.hidden && batSlot.title) parts.push(batSlot.title);
+  setAttr(whoEl, 'title', parts.length ? parts.join(' · ') : 'Connected devices');
+  if (getMenuOpen() && getMenuOpen().anchor === whoEl) {
+    const nextPopSig = [nameText, subText, nextBatSig, total, (s.clients || []).length, computers.length].join('|');
+    if (nextPopSig !== whoSig) { whoSig = nextPopSig; fillWhoPop(getMenuOpen().pop, s); }
+  } else {
+    whoSig = '';
+  }
 }
 
 function whoPopRow(ic, cls, title, sub, end, run) {
@@ -191,9 +215,17 @@ function openWhoPop(anchor) {
 
 function renderSide(s) {
   renderWho(s);
-  if ($('ver')) $('ver').textContent = 'v' + s.version;
+  setAttr($('ver'), 'textContent', 'v' + s.version);
   app.restarting = !!(s.companion_update && s.companion_update.phase === 'restarting');
-  const set = (id, text, cls) => { const e = $(id); e.textContent = text || ''; e.className = 'count' + (cls ? ' ' + cls : ''); };
+  const set = (id, text, cls) => {
+    const k = String(text || '') + '|' + (cls || '');
+    if (sideSig[id] === k) return;
+    sideSig[id] = k;
+    const e = $(id);
+    if (!e) return;
+    e.textContent = text || '';
+    e.className = 'count' + (cls ? ' ' + cls : '');
+  };
   const moving = s.pending.length + (s.prep ? s.prep.total - s.prep.done : 0) + (s.incoming ? 1 : 0);
   set('tabTx', moving || '', 'acc');
   set('cPlaylists', s.library.pending || (s.library.failures.length ? '!' : ''), s.library.failures.length ? 'bad' : 'acc');

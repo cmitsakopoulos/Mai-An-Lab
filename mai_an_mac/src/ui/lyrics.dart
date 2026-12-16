@@ -154,7 +154,15 @@ function editLyrics() {
 function libraryLyrics() {
   let timer = 0;
   const body = el('div', {class: 'ly-lib'});
-  const sheet = openSheet({title: 'Lyrics for the whole library', body, onClose: () => clearTimeout(timer), width: 'min(480px, 94vw)'});
+  let run = null;
+  const onVis = () => { if (!document.hidden && sheet.el.isConnected && run) run(null); };
+  const sheet = openSheet({
+    title: 'Lyrics for the whole library',
+    body,
+    onClose: () => { clearTimeout(timer); document.removeEventListener('visibilitychange', onVis); },
+    width: 'min(480px, 94vw)',
+  });
+  document.addEventListener('visibilitychange', onVis);
   const n = v => Number(v || 0).toLocaleString();
   const paint = s => {
     const left = Math.max(0, s.songs - s.found - s.none);
@@ -175,9 +183,9 @@ function libraryLyrics() {
     ]);
     if (!s.running && !left) sheet.el.querySelector('.sheet-foot button').disabled = true;
     clearTimeout(timer);
-    if (s.running) timer = setTimeout(() => run(null), 1500);
+    if (s.running && !document.hidden) timer = setTimeout(() => run(null), 2000);
   };
-  const run = async on => {
+  run = async on => {
     const s = await post('/api/lyrics/library', on == null ? {} : {run: on});
     if (s._ok && sheet.el.isConnected) paint(s);
   };

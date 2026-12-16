@@ -148,6 +148,9 @@ export function renderLibrary(s) {
 }
 
 function pill(b, v, none) {
+  const sig = String(v || '') + '|' + none;
+  if (b.dataset.psig === sig) return;
+  b.dataset.psig = sig;
   b.classList.toggle('on', !!v);
   const k = b === $('libArtist') ? 'artist' : b === $('libAlbum') ? 'album' : b === $('libWhere') ? 'where' : 'genre';
   b.replaceChildren(el('span', {class: 'ell'}, v || none), v ? el('span', {class: 'clr', title: 'Show all', onclick: e => { e.stopPropagation(); clearFilter(k); }}, icon('x')) : el('span', {class: 'chev'}));
@@ -155,7 +158,10 @@ function pill(b, v, none) {
 
 function sortPill() {
   const b = $('libSort'), s = SORTS.find(x => x.v === LB.sort);
-  b.replaceChildren(el('span', {class: 'ell'}, 'Sort: ' + (s ? s.label : LB.sort) + (s && s.desc !== LB.desc ? (LB.desc ? ' ↓' : ' ↑') : '')), el('span', {class: 'chev'}));
+  const label = 'Sort: ' + (s ? s.label : LB.sort) + (s && s.desc !== LB.desc ? (LB.desc ? ' ↓' : ' ↑') : '');
+  if (b.dataset.psig === label) return;
+  b.dataset.psig = label;
+  b.replaceChildren(el('span', {class: 'ell'}, label), el('span', {class: 'chev'}));
 }
 
 function setSort(v, desc) {
