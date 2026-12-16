@@ -35,13 +35,17 @@ function uid(prefix) {
 export function renderPhone(s, tab = null) {
   const live = app.live;
   const h = s.health.latest;
-  if (!tab || tab === 'care') {
+  const showHealth = tab === 'health' || (!tab && $('phoneHealthHost') && !$('phoneHealthHost').closest('[hidden]'));
+  const showCare = tab === 'care' || (!tab && $('phoneMaintHost') && !$('phoneMaintHost').closest('[hidden]'));
+  const showOffload = tab === 'offload' || (!tab && $('macOffloadCard') && !$('macOffloadCard').closest('[hidden]'));
+  const showDiag = tab === 'diagnostics' || (!tab && $('sessions') && !$('sessions').closest('[hidden]'));
+  if (showCare) {
     renderUpkeep(s);
     renderCare(s);
-    renderOffload(s);
   }
-  if (!tab || tab === 'activity') renderSessions(s);
-  if (tab && tab !== 'health') return;
+  if (showOffload) renderOffload(s);
+  if (showDiag) renderSessions(s);
+  if (!showHealth) return;
   $('phoneBody').hidden = !h;
   const emptyKey = h ? 'ok' : ('no:' + (live ? live.name : 'off'));
   if ($('phoneEmpty').dataset.sig !== emptyKey) {

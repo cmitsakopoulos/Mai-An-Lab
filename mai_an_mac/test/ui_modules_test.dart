@@ -264,4 +264,31 @@ void main() {
     expect(uiCss, contains('padding:var(--tile-flush)'));
     expect(uiCss, contains('@keyframes lib-tile-in'));
   });
+
+  test('Network delegates device health and maintenance to nodes with 3 tabs', () {
+    final devJs = uiModules['/js/pages/devices.js']!;
+    final phoneJs = uiModules['/js/pages/phone.js']!;
+    final ngJs = uiModules['/js/netgraph.js']!;
+    expect(uiHtml, contains('id="netWorkspace"'));
+    expect(uiHtml, contains('id="nodeInspector"'));
+    expect(uiHtml, contains('id="netDock"'));
+    expect(uiHtml, isNot(contains('id="devCards"')));
+    expect(uiHtml, isNot(contains('id="cacheList"')));
+    final tabStart = uiHtml.indexOf('id="devTabs"');
+    final tabEnd = uiHtml.indexOf('</div>', tabStart);
+    final tabHtml = uiHtml.substring(tabStart, tabEnd);
+    expect(tabHtml, contains('data-tab="transfers"'));
+    expect(tabHtml, contains('data-tab="updates"'));
+    expect(tabHtml, contains('data-tab="diagnostics"'));
+    expect(tabHtml, isNot(contains('data-tab="health"')));
+    expect(tabHtml, isNot(contains('data-tab="care"')));
+    expect(tabHtml, isNot(contains('data-tab="reports"')));
+    expect(tabHtml, isNot(contains('data-tab="activity"')));
+    expect(devJs, contains('renderInspector'));
+    expect(devJs, contains('netSigOf'));
+    expect(phoneJs, contains('chartsDrawnSig'));
+    expect(ngJs, contains('ng-sel-ring'));
+    expect(uiCss, contains('ng-relay-pulse'));
+    expect(uiCss, contains('.net-workspace'));
+  });
 }

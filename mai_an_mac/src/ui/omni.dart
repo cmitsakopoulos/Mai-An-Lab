@@ -26,8 +26,7 @@ const PLACES = [
   ['Phone health', 'devices/health', 'phone', 'battery storage device'],
   ['Maintenance', 'devices/care', 'wrench', 'backup database upkeep analysis'],
   ['Updates', 'devices/updates', 'up', 'update apk rebuild version install'],
-  ['Problem reports', 'devices/reports', 'alert', 'errors bugs crash'],
-  ['Activity log', 'devices/activity', 'list', 'log connections'],
+  ['Diagnostics', 'devices/diagnostics', 'list', 'reports errors bugs crash log connections'],
   ['Transfers', 'devices/transfers', 'arrow', 'send copy downloads upload sync'],
   ['Settings', 'settings', 'wrench', 'preferences options config'],
 ];

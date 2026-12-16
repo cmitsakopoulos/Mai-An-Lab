@@ -1138,11 +1138,16 @@ svg.ng[data-lens="activity"] .ng-edge:not(.moving) .ng-elabel{display:none}
 
 /* Docked node / edge inspector */
 .net-ins{display:flex;flex-direction:column;gap:12px;min-width:0;padding:16px}
+@media (min-width:1021px){.net-workspace>.net{position:sticky;top:calc(var(--top) + 14px);align-self:start}}
 .net-ins-anim{animation:ins-in .22s cubic-bezier(.22,1,.36,1) both}
 @keyframes ins-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.net-ins-anim{animation:none}}
 .net-ins-head{display:flex;align-items:center;gap:12px;min-width:0}
 .net-ins-head h2{font-size:16px;margin:0}
+.net-ins-tabs{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.net-ins-mount:empty{display:none}
+.net-ins-mount .card.flat{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px}
+.net-ins-mount .sub-head{margin:12px 0 8px}
 .net-ins-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .net-ins-kv{background:var(--card2);border:1px solid transparent;border-radius:11px;padding:9px 11px;min-width:0}
 .net-ins-kv.goes{cursor:pointer;transition:border-color .15s,background .15s}

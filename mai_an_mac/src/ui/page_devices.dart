@@ -20,15 +20,49 @@ import {renderUpdates} from '/js/pages/updates.js';
 import {renderTransfers} from '/js/pages/transfers.js';
 import {drawGraph, LENSES, pathWord, msText, rateText, relayPlace, keepFormatLabel} from '/js/netgraph.js';
 
-// ── Tabs ── `#devices/<tab>` picks one; a section link such as
-// `#devices/care` opens the tab that holds it. The last tab is remembered.
-const TABS = ['health', 'care', 'updates', 'reports', 'transfers', 'activity'];
-const TAB_OF = {health: 'health', care: 'care', maint: 'care', upkeep: 'care', updates: 'updates', reports: 'reports', transfers: 'transfers', received: 'transfers', activity: 'activity', log: 'activity'};
-let devTab = TABS.includes(localStorage.getItem('maian.devtab')) ? localStorage.getItem('maian.devtab') : 'health';
+// ── Tabs ── `#devices/<tab>` picks one of 3 tabs (`transfers`, `updates`,
+// `diagnostics`). Legacy node routes (`health`, `care`, `offload`) focus the
+// inspected phone/computer node directly inside `#nodeInspector`.
+const TABS = ['transfers', 'updates', 'diagnostics'];
+const TAB_OF = {
+  transfers: 'transfers', received: 'transfers',
+  updates: 'updates',
+  diagnostics: 'diagnostics', reports: 'diagnostics', activity: 'diagnostics', log: 'diagnostics',
+};
+let devTab = TABS.includes(localStorage.getItem('maian.devtab')) ? localStorage.getItem('maian.devtab') : 'transfers';
 let devSub = null;
+let insTab = 'overview'; // 'overview' | 'health' | 'care' | 'offload'
+
+function applySubRoute(s) {
+  if (app.sub === devSub) return;
+  devSub = app.sub;
+  if (!app.sub) return;
+  if (TAB_OF[app.sub]) {
+    devTab = TAB_OF[app.sub];
+    if (app.sub === 'reports' || app.sub === 'activity' || app.sub === 'log') {
+      requestAnimationFrame(() => $(app.sub === 'reports' ? 'repCard' : 'logCard')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
+    }
+    return;
+  }
+  if (app.sub === 'health' || app.sub === 'care' || app.sub === 'maint' || app.sub === 'upkeep') {
+    const phones = phonesOf(s);
+    const pNode = (graph && (graph.nodes.find(n => !n.here && n.role === 'phone' && n.state === 'up') || graph.nodes.find(n => !n.here && n.role === 'phone'))) || null;
+    const pUid = pNode ? pNode.uid : (phones[0] ? 'phone:' + phones[0].name : selUid);
+    if (pUid) { selKind = 'node'; selUid = pUid; }
+    insTab = app.sub === 'health' ? 'health' : 'care';
+    insSig = '';
+    requestAnimationFrame(() => $('nodeInspector')?.scrollIntoView({behavior: 'smooth', block: 'nearest'}));
+  } else if (app.sub === 'offload') {
+    selKind = 'node';
+    selUid = (graph && graph.here) || 'here';
+    insTab = 'offload';
+    insSig = '';
+    requestAnimationFrame(() => $('nodeInspector')?.scrollIntoView({behavior: 'smooth', block: 'nearest'}));
+  }
+}
 
 function paintTabs(s) {
-  if (app.sub !== devSub) { devSub = app.sub; if (TAB_OF[app.sub]) devTab = TAB_OF[app.sub]; }
+  applySubRoute(s);
   for (const b of $('devTabs').children) {
     const on = b.dataset.tab === devTab;
     b.classList.toggle('on', on);
@@ -36,10 +70,12 @@ function paintTabs(s) {
   }
   for (const p of document.querySelectorAll('.dev-panel')) p.hidden = p.dataset.tab !== devTab;
   const up = updateState(s), R = s.reports;
-  const count = (id, text, cls) => { const e = $(id); e.textContent = text || ''; e.className = 'count' + (cls ? ' ' + cls : ''); };
-  count('tabAct', (s.streams || []).length, 'acc');
+  const count = (id, text, cls) => { const e = $(id); if (!e) return; e.textContent = text || ''; e.className = 'count' + (cls ? ' ' + cls : ''); };
+  const tx = (s.pending || []).length + Object.keys(s.streaming || {}).length;
+  count('tabTx', tx || '', tx ? 'acc' : '');
   count('tabUpd', up ? '●' : '', up && up.tone === 'bad' ? 'bad' : 'acc');
-  count('tabRep', R.unseen || R.total || '', R.unseen ? 'bad' : '');
+  const diagN = R.unseen || (s.streams || []).length || R.total || '';
+  count('tabDiag', diagN, R.unseen ? 'bad' : (s.streams || []).length ? 'acc' : '');
 }
 
 function showTab(t) {
@@ -57,13 +93,17 @@ function showTab(t) {
 export function renderDevices(s) {
   paintTabs(s);
   renderNet(s);
-  renderInspector(s);
+  const dockScope = renderInspector(s);
   renderAttention(s);
-  if (devTab === 'health' || devTab === 'care' || devTab === 'activity') renderPhone(s, devTab);
+  if (dockScope) renderPhone(s, dockScope);
   if (devTab === 'updates') renderUpdates(s);
-  if (devTab === 'reports') renderReports(s);
   if (devTab === 'transfers') renderTransfers(s);
-  if (devTab === 'activity') { renderCache(s); pullJournal(true); renderLog(s); }
+  if (devTab === 'diagnostics') {
+    renderPhone(s, 'diagnostics');
+    renderReports(s);
+    pullJournal(true);
+    renderLog(s);
+  }
 }
 
 /// What the phone runs vs. what is on offer: null, or {label, tone}.
@@ -167,14 +207,25 @@ function nodeMetaOf(s) {
 }
 
 function selectNode(uid) {
+  if (selUid !== uid) insTab = 'overview';
   selKind = 'node'; selUid = uid; edgeJrn = []; edgeJrnUid = null; insSig = '';
-  if (app.S) { renderNet(app.S, true); renderInspector(app.S); }
+  if (app.S) { renderNet(app.S, true); const sc = renderInspector(app.S); if (sc) renderPhone(app.S, sc); }
 }
 
 function selectEdge(n) {
-  selKind = 'edge'; selUid = n.uid; insSig = '';
+  selKind = 'edge'; selUid = n.uid; insTab = 'overview'; insSig = '';
   pullEdgeJournal(n);
   if (app.S) { renderNet(app.S, true); renderInspector(app.S); }
+}
+
+function setInsTab(tab) {
+  insTab = tab;
+  if (app.sub === 'health' || app.sub === 'care' || app.sub === 'maint' || app.sub === 'upkeep' || app.sub === 'offload') {
+    app.sub = devSub = null;
+    history.replaceState(null, '', '#devices');
+  }
+  insSig = '';
+  if (app.S) { const sc = renderInspector(app.S); if (sc) renderPhone(app.S, sc); }
 }
 
 async function pullEdgeJournal(n) {
@@ -360,14 +411,6 @@ export function renderNet(s, fromGraph) {
     el('div', {class: 'net-spokes'}, spokes.length ? spokes : el('div', {class: 'net-empty'}, 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.')));
 }
 
-function renderCache(s) {
-  const cache = s.stream_cache;
-  const row = (ic, name, used, action) => item('', ic, name, used == null ? 'Usage unavailable' : cacheSize(used) + ' cached', action);
-  fill('cacheList', row('chip', s.name + ' (this computer)', cache?.used, cache && clearCacheButton(cache.used)),
-    ...(s.household?.computers || []).map(c => row('chip', c.name, c.cache)),
-    ...phonesOf(s).map(p => row('phone', p.name, p.client?.cache)));
-}
-
 function phoneMenu(anchor, p) { openMenu(anchor, phoneItems(p)); }
 
 function phoneItems(p) {
@@ -530,19 +573,62 @@ function resolveSelection(s) {
   return {kind: 'mac', node: null};
 }
 
+function parkDock(keepId = null) {
+  const dock = $('netDock');
+  if (!dock) return;
+  for (const id of ['phoneHealthHost', 'phoneMaintHost', 'macOffloadCard']) {
+    if (id === keepId) continue;
+    const node = $(id);
+    if (node && node.parentElement !== dock) dock.append(node);
+  }
+}
+
+function insTabBar(items, active) {
+  return el('div', {class: 'seg', role: 'tablist'},
+    items.map(([id, label]) => el('button', {
+      type: 'button', role: 'tab', class: id === active ? 'on' : '',
+      'aria-selected': String(id === active),
+      onclick: () => setInsTab(id),
+    }, label)));
+}
+
 let insSig = '';
 function renderInspector(s) {
   const host = $('nodeInspector');
-  if (!host) return;
+  if (!host) return null;
+  if (!host.querySelector('.net-ins-top')) {
+    host.replaceChildren(
+      el('div', {class: 'net-ins-top'}),
+      el('div', {class: 'net-ins-mount', id: 'insMount'}));
+  }
+  const topSlot = host.firstElementChild;
+  const mount = host.lastElementChild;
   const live = app.live, h = H_();
   if (phoneAsk && h && h.at !== phoneAskAt) phoneAsk = 0;
   const target = resolveSelection(s);
+  if (target.kind === 'phone' && !['overview', 'health', 'care'].includes(insTab)) insTab = 'overview';
+  else if (target.kind === 'mac' && !['overview', 'offload'].includes(insTab)) insTab = 'overview';
+  else if (target.kind !== 'phone' && target.kind !== 'mac') insTab = 'overview';
+
+  let mountId = null, dockScope = null;
+  if (target.kind === 'phone' && insTab === 'health') { mountId = 'phoneHealthHost'; dockScope = 'health'; }
+  else if (target.kind === 'phone' && insTab === 'care') { mountId = 'phoneMaintHost'; dockScope = 'care'; }
+  else if (target.kind === 'mac' && insTab === 'offload') { mountId = 'macOffloadCard'; dockScope = 'offload'; }
+
+  parkDock(mountId);
+  if (mountId) {
+    const elDock = $(mountId);
+    if (elDock && elDock.parentElement !== mount) mount.replaceChildren(elDock);
+  } else if (mount.children.length) {
+    mount.replaceChildren();
+  }
+
   const b = h && h.battery, st = h && h.storage, ap = h && h.app, m = s.mac || {};
   const on = CORE_SVCS.filter(k => s.services[k] === true).length;
   const up = updateState(s);
   const cu = s.companion_update, cuOut = cu && cu.available && !cu.why_not;
   const nextSig = JSON.stringify([
-    target.kind, target.node && target.node.uid, target.node && target.node.state,
+    target.kind, insTab, target.node && target.node.uid, target.node && target.node.state,
     target.edge && [target.edge.path, target.edge.rtt_ms, target.edge.relay, target.edge.shared, target.edge.flows],
     edgeJrn.length, edgeJrnUid,
     target.phone && [target.phone.name, target.phone.live, target.phone.client?.ago, target.phone.client?.rtt, target.phone.client?.cache, target.phone.client?.app_version],
@@ -552,7 +638,7 @@ function renderInspector(s) {
     st && [st.free, st.total], ap && ap.version,
     s.name, s.role, m.free, m.total, s.ips[0], s.port, s.ffmpeg, s.services.offload, s.offload, s.stream_cache?.used, s.version, cuOut && cu.latest, on,
   ]);
-  if (nextSig === insSig && host.children.length) return;
+  if (nextSig === insSig && topSlot.children.length) return dockScope;
   insSig = nextSig;
 
   const kids = [];
@@ -594,22 +680,6 @@ function renderInspector(s) {
     const p = target.phone, isLive = p && p.live && live && live.name === p.name;
     const pName = (p && p.name) || (h && h.name) || s.last_client || 'Your phone';
     const c = p && p.client;
-    const stats = [];
-    if (isLive && b && b.level != null) {
-      const sev = (b.level < 15 ? 'bad' : b.level < 30 ? 'warn' : 'ok') + (b.charging ? ' charging' : '');
-      stats.push(insKv(b.charging ? 'bolt' : 'battery', 'Battery', b.level + '%' + (b.charging ? ' · charging' : ''), meter([[b.level, sev]], 'thin'), 'devices/health', 'Phone health', {cls: b.charging ? 'charging' : ''}));
-    }
-    if (isLive && st && st.total) {
-      const pct = pctOf(st.total - st.free, st.total);
-      stats.push(insKv('disk', 'Storage', size(st.free) + ' free', meter([[pct, pct > 92 ? 'bad' : pct > 80 ? 'warn' : '']], 'thin'), 'devices/health', 'Phone health'));
-    }
-    const appV = (c && c.app_version) || (ap && ap.version);
-    if (appV) stats.push(insKv('phone', 'Mai An', ver(appV), null, 'devices/updates', 'Updates'));
-    stats.push(insKv('box', 'Stream cache', c && c.cache != null ? cacheSize(c.cache) : 'Unknown', null, 'devices/activity', 'Stream cache'));
-    if (target.node && target.node.songs != null) {
-      const syncTxt = target.node.behind === 0 ? 'In sync' : target.node.behind > 0 ? compact(target.node.behind) + ' behind' : 'Ready';
-      stats.push(insKv('note', 'Catalogue', compact(target.node.songs) + ' songs', null, () => go('library'), syncTxt));
-    }
     const sub = isLive
       ? (linked(s) ? 'Live · ' : '') + viaOf(live) + (live.rtt != null ? ' · ' + ms(live.rtt) : '') + ' · ' + ago(live.ago)
       : c ? 'Last seen ' + ago(c.ago) : (target.node && target.node.state === 'asleep' ? 'Asleep · wakeable' : s.away ? s.away.title : 'Not connected');
@@ -622,27 +692,35 @@ function renderInspector(s) {
         isLive ? refreshBtn(phoneAsk ? 'Asking ' + pName + ' for a fresh report…' : 'Ask ' + pName + ' for a fresh report', !!phoneAsk, refreshPhone) : null,
         up ? el('button', {class: 'badge ' + up.tone, onclick: () => go('devices/updates')}, up.label) : isLive ? badge('Connected', 'ok') : badge(target.node && target.node.state === 'asleep' ? 'Asleep' : 'Away'),
         more(p ? phoneItems(p) : [{label: 'Pair a phone', icon: 'plus', run: () => go('settings/sync')}], 'Phone actions')),
-      stats.length ? el('div', {class: 'net-ins-grid'}, stats) : el('div', {class: 'small mute'}, 'Vitals, storage, and version appear here once connected.'),
-      el('div', {class: 'btns'},
-        target.node && target.node.wakeable && target.node.state !== 'up' ? btn('Wake', () => wakeIt(pName), 'primary', 'bell') : null,
-        btn('Health & charts', () => go('devices/health'), 'ghost', 'battery'),
-        btn('Upkeep & backup', () => go('devices/care'), 'ghost', 'wrench'),
-        btn('Transfers', () => go('devices/transfers'), 'ghost', 'arrow'),
-        !isLive ? btn(s.last_client ? 'Pair / Sync' : 'Pair phone', () => go('settings/sync'), 'ghost', 'plus') : null));
+      el('div', {class: 'net-ins-tabs'},
+        insTabBar([['overview', 'Overview'], ['health', 'Health & Charts'], ['care', 'Upkeep & Backup']], insTab)));
+    if (insTab === 'overview') {
+      const stats = [];
+      if (isLive && b && b.level != null) {
+        const sev = (b.level < 15 ? 'bad' : b.level < 30 ? 'warn' : 'ok') + (b.charging ? ' charging' : '');
+        stats.push(insKv(b.charging ? 'bolt' : 'battery', 'Battery', b.level + '%' + (b.charging ? ' · charging' : ''), meter([[b.level, sev]], 'thin'), () => setInsTab('health'), 'Health & Charts', {cls: b.charging ? 'charging' : ''}));
+      }
+      if (isLive && st && st.total) {
+        const pct = pctOf(st.total - st.free, st.total);
+        stats.push(insKv('disk', 'Storage', size(st.free) + ' free', meter([[pct, pct > 92 ? 'bad' : pct > 80 ? 'warn' : '']], 'thin'), () => setInsTab('health'), 'Health & Charts'));
+      }
+      const appV = (c && c.app_version) || (ap && ap.version);
+      if (appV) stats.push(insKv('phone', 'Mai An', ver(appV), null, 'devices/updates', 'Updates'));
+      stats.push(insKv('box', 'Stream cache', c && c.cache != null ? cacheSize(c.cache) : 'Unknown', null, null, 'Cache used on phone'));
+      if (target.node && target.node.songs != null) {
+        const syncTxt = target.node.behind === 0 ? 'In sync' : target.node.behind > 0 ? compact(target.node.behind) + ' behind' : 'Ready';
+        stats.push(insKv('note', 'Catalogue', compact(target.node.songs) + ' songs', null, () => go('library'), syncTxt));
+      }
+      kids.push(
+        stats.length ? el('div', {class: 'net-ins-grid'}, stats) : el('div', {class: 'small mute'}, 'Vitals, storage, and version appear here once connected.'),
+        el('div', {class: 'btns'},
+          target.node && target.node.wakeable && target.node.state !== 'up' ? btn('Wake', () => wakeIt(pName), 'primary', 'bell') : null,
+          btn('Transfers', () => go('devices/transfers'), 'ghost', 'arrow'),
+          !isLive ? btn(s.last_client ? 'Pair / Sync' : 'Pair phone', () => go('settings/sync'), 'ghost', 'plus') : null));
+    }
   } else if (target.kind === 'mac') {
     const o = s.offload || {};
     const offloadLabel = !s.ffmpeg ? 'ffmpeg missing' : o.active && o.total ? Math.round(o.done / o.total * 100) + '% analysing' : s.services.offload ? 'Ready' : 'Off';
-    const stats = [];
-    if (m.total) {
-      const p = pctOf(m.total - m.free, m.total);
-      stats.push(insKv('disk', 'Disk', size(m.free) + ' free', meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin')));
-    }
-    stats.push(insKv('wave', 'Analysis engine', offloadLabel, null, 'devices/care', 'Analysis on this computer'));
-    stats.push(insKv('sliders', 'Services', on + ' of ' + CORE_SVCS.length + ' active', null, 'settings/mac', 'Services on this computer'));
-    stats.push(insKv('box', 'Companion', 'v' + s.version + (cuOut ? ' → ' + cu.latest : ''), null, 'settings/selfupdate', 'Companion updates'));
-    const cacheRow = s.stream_cache ? el('div', {class: 'row between', style: 'background:var(--card2);border-radius:11px;padding:8px 12px'},
-      el('div', {class: 'small'}, el('b', {}, 'Stream cache · '), el('span', {class: 'mute'}, cacheSize(s.stream_cache.used || 0))),
-      clearCacheButton(s.stream_cache.used)) : null;
     kids.push(
       el('div', {class: 'net-ins-head'},
         el('div', {class: 'dev-ico on mac'}, icon('chip')),
@@ -652,17 +730,34 @@ function renderInspector(s) {
         refreshBtn('Check this computer again', macAsk, refreshMac),
         el('button', {class: 'badge ' + (on === CORE_SVCS.length ? 'ok' : 'warn'), onclick: () => go('settings/mac')}, on + '/' + CORE_SVCS.length + ' on'),
         more(hubItems(s), 'Computer actions')),
-      el('div', {class: 'net-ins-grid'}, stats),
-      cacheRow,
-      el('div', {class: 'btns'},
-        btn(s.role === 'server' ? 'Make Companion' : 'Make Server', () => roleItem(null, s.name, s.role).run(), 'ghost', s.role === 'server' ? 'play' : 'server'),
-        btn('Pair device', () => go('settings/household'), 'ghost', 'plus'),
-        btn('Settings', () => go('settings/mac'), 'ghost', 'sliders')));
+      el('div', {class: 'net-ins-tabs'},
+        insTabBar([['overview', 'Overview'], ['offload', 'Acoustic Analysis']], insTab)));
+    if (insTab === 'overview') {
+      const stats = [];
+      if (m.total) {
+        const p = pctOf(m.total - m.free, m.total);
+        stats.push(insKv('disk', 'Disk', size(m.free) + ' free', meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin')));
+      }
+      stats.push(insKv('wave', 'Analysis engine', offloadLabel, null, () => setInsTab('offload'), 'Acoustic Analysis'));
+      stats.push(insKv('sliders', 'Services', on + ' of ' + CORE_SVCS.length + ' active', null, 'settings/mac', 'Services on this computer'));
+      stats.push(insKv('box', 'Companion', 'v' + s.version + (cuOut ? ' → ' + cu.latest : ''), null, 'settings/selfupdate', 'Companion updates'));
+      const cacheRow = s.stream_cache ? el('div', {class: 'row between', style: 'background:var(--card2);border-radius:11px;padding:8px 12px'},
+        el('div', {class: 'small'}, el('b', {}, 'Stream cache · '), el('span', {class: 'mute'}, cacheSize(s.stream_cache.used || 0))),
+        clearCacheButton(s.stream_cache.used)) : null;
+      kids.push(
+        el('div', {class: 'net-ins-grid'}, stats),
+        cacheRow,
+        el('div', {class: 'btns'},
+          btn(s.role === 'server' ? 'Make Companion' : 'Make Server', () => roleItem(null, s.name, s.role).run(), 'ghost', s.role === 'server' ? 'play' : 'server'),
+          btn('Pair device', () => go('settings/household'), 'ghost', 'plus'),
+          btn('Settings', () => go('settings/mac'), 'ghost', 'sliders')));
+    }
   } else if (target.kind === 'computer') {
     const c = target.computer, n = target.node, onC = !c.error && c.synced && Date.now() - c.synced < 11 * 60e3;
     const stats = [];
     if (c.songs != null) stats.push(insKv('note', 'Songs', compact(c.songs)));
     if (c.free != null) stats.push(insKv('disk', 'Free space', size(c.free)));
+    if (c.cache != null) stats.push(insKv('box', 'Stream cache', cacheSize(c.cache)));
     if (n && n.keep_format) stats.push(insKv('hq', 'Keeps format', keepFormatLabel(n.keep_format)));
     if (n && n.behind != null) stats.push(insKv('refresh', 'Sync state', n.behind === 0 ? 'In sync' : compact(n.behind) + ' behind'));
     kids.push(
@@ -689,7 +784,8 @@ function renderInspector(s) {
       el('div', {class: 'btns'}, btn('Pair a phone or computer', () => go('settings/household'), 'primary', 'plus')));
   }
   const wrap = el('div', {class: 'net-ins-anim stack', style: 'gap:12px'}, kids);
-  host.replaceChildren(wrap);
+  topSlot.replaceChildren(wrap);
+  return dockScope;
 }
 
 function edgeMenuItems(s, e, n) {
@@ -763,7 +859,7 @@ const HERE = 'This computer';
 // [now]: drawing the tab (even in a window not shown yet); the timer
 // pulls only while it can be seen.
 async function pullJournal(now) {
-  if (jrnBusy || devTab !== 'activity' || (!now && document.hidden) || document.body.dataset.page !== 'devices') return;
+  if (jrnBusy || devTab !== 'diagnostics' || (!now && document.hidden) || document.body.dataset.page !== 'devices') return;
   jrnBusy = true;
   try {
     const r = await get('/api/link/journal' + (jrnLast ? '?since=' + jrnLast : ''));
@@ -888,7 +984,7 @@ export function initDevices() {
     if (repInView && app.S) renderReportsSeen(app.S);
   }, {threshold: 0.25}).observe($('repCard'));
   setInterval(() => {
-    if (app.S && !document.hidden && document.body.dataset.page === 'devices' && devTab === 'activity') renderLog(app.S);
+    if (app.S && !document.hidden && document.body.dataset.page === 'devices' && devTab === 'diagnostics') renderLog(app.S);
   }, 30000);
   setInterval(() => pullJournal(false), 3000);
 }

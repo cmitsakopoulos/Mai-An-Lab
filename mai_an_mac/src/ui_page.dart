@@ -122,47 +122,44 @@ const uiHtml = r'''<!doctype html>
       <div class="sec-head"><div><h2>Worth a look</h2><p>Warnings from the phone and this computer.</p></div><div class="right"></div></div>
       <div class="card"><div class="list" id="attention"></div></div>
     </div>
+    <div id="netDock" hidden>
+      <div id="phoneHealthHost" class="stack">
+        <div class="row between small" style="gap:8px;flex-wrap:wrap"><span class="mute" id="phoneSub">Battery, storage and library</span><div class="right row" id="phoneHeadRight" style="gap:6px"></div></div>
+        <div id="phoneEmpty"></div>
+        <div id="phoneBody">
+          <div class="grid g2" id="phoneTiles"></div>
+          <div class="sub-head">Library</div>
+          <div class="stack" style="gap:10px">
+            <div class="card flat"><div class="head"><h2>In the library</h2><div class="right"><span class="sub" id="libAt"></span></div></div><div class="grid libtiles" id="libTiles"></div></div>
+            <div class="card flat"><div class="head"><h2>Formats</h2><div class="right"><span class="sub">tracks per file type</span></div></div><div id="formats"></div></div>
+          </div>
+          <div class="sub-head row between"><span>Over time</span><div class="seg" id="range"><button data-d="7">7 days</button><button data-d="30" class="on">30 days</button><button data-d="90">90 days</button></div></div>
+          <div class="stack" style="gap:10px">
+            <div class="card flat"><div class="head"><h2>Tracks</h2><div class="right"><span class="sub">library size</span></div></div><div class="chart" id="chTracks"></div></div>
+            <div class="card flat"><div class="head"><h2>Free storage</h2><div class="right"><span class="sub">on the phone</span></div></div><div class="chart" id="chFree"></div></div>
+            <div class="card flat"><div class="head"><h2>Battery</h2><div class="right"><span class="sub">at each report</span></div></div><div class="chart" id="chBattery"></div></div>
+          </div>
+        </div>
+      </div>
+      <div id="phoneMaintHost" class="stack">
+        <div class="card flat" id="upkeepCard">
+          <div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9"/><path d="M17.6 6.4 20 4l-2-2-2.4 2.4"/><path d="m11 7 6 6 3-3-6-6z"/></svg></div><div><h2>Library upkeep</h2><div class="sub">Rescan folders, clean missing files, review duplicates, and run acoustic analysis on the phone.</div></div><div class="right" id="upkeepRight"></div></div>
+          <div id="upkeepBody"></div>
+        </div>
+        <div class="card flat" id="sec-care">
+          <div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div><div><h2>Backup &amp; database</h2><div class="sub">Back up the phone to this computer, and clear its database tables and caches.</div></div><div class="right" id="careRight"></div></div>
+          <div id="careBody"></div>
+        </div>
+      </div>
+      <div class="card flat" id="macOffloadCard">
+        <div class="head"><div class="ico warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Analysis on this computer</h2><div class="right" id="offRight"></div></div>
+        <div id="offBody"></div>
+      </div>
+    </div>
     <div class="dev-tabs toolbar" id="devTabs" role="tablist" aria-label="Network">
-      <button role="tab" data-tab="health" aria-selected="false">Phone health</button>
-      <button role="tab" data-tab="care" aria-selected="false">Maintenance</button>
-      <button role="tab" data-tab="updates" aria-selected="false">Updates<span class="count" id="tabUpd"></span></button>
-      <button role="tab" data-tab="reports" aria-selected="false">Reports<span class="count" id="tabRep"></span></button>
       <button role="tab" data-tab="transfers" aria-selected="false">Transfers<span class="count" id="tabTx"></span></button>
-      <button role="tab" data-tab="activity" aria-selected="false">Activity <span class="count" id="tabAct"></span></button>
-    </div>
-    <div class="dev-panel" data-tab="health" role="tabpanel">
-    <div class="sec" id="sec-health">
-      <div class="sec-head"><div><h2>Phone health</h2><p id="phoneSub">Battery, storage and the library, as the phone reports them.</p></div><div class="right" id="phoneHeadRight"></div></div>
-    <div id="phoneEmpty"></div>
-    <div id="phoneBody">
-      <div class="grid g4" id="phoneTiles"></div>
-      <div class="sub-head">Library</div>
-      <div class="grid g2">
-        <div class="card"><div class="head"><h2>In the library</h2><div class="right"><span class="sub" id="libAt"></span></div></div><div class="grid libtiles" id="libTiles"></div></div>
-        <div class="card"><div class="head"><h2>Formats</h2><div class="right"><span class="sub">tracks per file type</span></div></div><div id="formats"></div></div>
-      </div>
-      <div class="sub-head row between"><span>Over time</span><div class="seg" id="range"><button data-d="7">7 days</button><button data-d="30" class="on">30 days</button><button data-d="90">90 days</button></div></div>
-      <div class="grid g3">
-        <div class="card"><div class="head"><h2>Tracks</h2><div class="right"><span class="sub">library size</span></div></div><div class="chart" id="chTracks"></div></div>
-        <div class="card"><div class="head"><h2>Free storage</h2><div class="right"><span class="sub">on the phone</span></div></div><div class="chart" id="chFree"></div></div>
-        <div class="card"><div class="head"><h2>Battery</h2><div class="right"><span class="sub">at each report</span></div></div><div class="chart" id="chBattery"></div></div>
-      </div>
-    </div>
-    </div>
-    </div>
-    <div class="dev-panel" data-tab="care" role="tabpanel" hidden>
-    <div class="sec" id="sec-maint">
-      <div class="sec-head"><div><h2>Maintenance</h2><p>Keep the phone's library in shape, back it up to this computer, and run its analysis here.</p></div><div class="right"></div></div>
-    <div class="card" id="upkeepCard" style="margin-top:16px">
-      <div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 12-8.5 8.5a2.1 2.1 0 0 1-3-3L12 9"/><path d="M17.6 6.4 20 4l-2-2-2.4 2.4"/><path d="m11 7 6 6 3-3-6-6z"/></svg></div><div><h2>Library upkeep</h2><div class="sub">Rescan folders, clean missing files, review duplicates, and run acoustic analysis on the phone.</div></div><div class="right" id="upkeepRight"></div></div>
-      <div id="upkeepBody"></div>
-    </div>
-    <div class="card" id="sec-care" style="margin-top:16px">
-      <div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div><div><h2>Backup &amp; database</h2><div class="sub">Back up the phone to this computer, and clear its database tables and caches.</div></div><div class="right" id="careRight"></div></div>
-      <div id="careBody"></div>
-    </div>
-      <div class="card" style="margin-top:16px"><div class="head"><div class="ico warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Analysis on this computer</h2><div class="right" id="offRight"></div></div><div id="offBody"></div></div>
-    </div>
+      <button role="tab" data-tab="updates" aria-selected="false">Updates<span class="count" id="tabUpd"></span></button>
+      <button role="tab" data-tab="diagnostics" aria-selected="false">Diagnostics<span class="count" id="tabDiag"></span></button>
     </div>
     <div class="dev-panel" data-tab="updates" role="tabpanel" hidden>
     <div class="sec" id="sec-updates">
@@ -202,21 +199,15 @@ const uiHtml = r'''<!doctype html>
     </details>
     </div>
     </div>
-    <div class="dev-panel" data-tab="reports" role="tabpanel" hidden>
-    <div class="sec" id="sec-reports">
-      <div class="sec-head"><div><h2>Problem reports</h2><p>From the phone: Companion &amp; Sync → Report a Problem, and errors the app catches.</p></div><div class="right"><span id="repRight"></span></div></div>
-      <div class="card" id="repCard"><div class="list" id="reports"></div></div>
+    <div class="dev-panel" data-tab="diagnostics" role="tabpanel" hidden>
+    <div class="sec" id="sec-diagnostics">
+      <div class="sec-head"><div><h2>Diagnostics</h2><p>Problem reports from the phone, connection history, and the live link log.</p></div><div class="right"></div></div>
+      <div class="card" id="repCard"><div class="head"><h2>Problem reports</h2><div class="right"><span id="repRight"></span></div></div><div class="list" id="reports"></div></div>
+      <div class="card" id="connCard" style="margin-top:16px"><div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div><h2>Connections</h2><div class="right"><span class="sub" id="connWeek"></span></div></div><div id="sessions"></div></div>
+      <div class="card" id="logCard" style="margin-top:16px"><div class="head"><h2>Link &amp; activity log</h2><div class="right"><select id="logType" aria-label="Which kind"><option value="all">Everything</option><option value="app">Activity</option><option value="link">Link logs</option></select><select id="logDev" aria-label="Which device"><option value="all">All devices</option></select><button class="ghost" id="logCopy">Copy</button><button class="ghost" id="logClear">Clear</button></div></div><div class="log" id="log"></div></div>
     </div>
     </div>
-    <div class="dev-panel" data-tab="activity" role="tabpanel" hidden>
-    <div class="sec" id="sec-activity">
-      <div class="sec-head"><div><h2>Activity</h2><p>What this computer and the phone did, as it happened.</p></div><div class="right"></div></div>
-      <div class="card" style="margin-bottom:16px"><div class="head"><h2>Stream cache</h2></div><div id="cacheList"></div></div>
-      <div class="card"><div class="head"><div class="ico blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div><h2>Connections</h2><div class="right"><span class="sub" id="connWeek"></span></div></div><div id="sessions"></div></div>
-      <div class="card" style="margin-top:16px"><div class="head"><h2>Log</h2><div class="right"><select id="logType" aria-label="Which kind"><option value="all">Everything</option><option value="app">Activity</option><option value="link">Link logs</option></select><select id="logDev" aria-label="Which device"><option value="all">All devices</option></select><button class="ghost" id="logCopy">Copy</button><button class="ghost" id="logClear">Clear</button></div></div><div class="log" id="log"></div></div>
-    </div>
-    </div>
-    <div class="dev-panel" data-tab="transfers" role="tabpanel" hidden>
+    <div class="dev-panel" data-tab="transfers" role="tabpanel">
     <div class="sec" id="sec-transfers">
       <div class="sec-head"><div><h2>Transfers</h2><p>Music between this computer and the phone. Drop tracks anywhere on this page to send them.</p></div><div class="right"></div></div>
     <div class="grid g2">
