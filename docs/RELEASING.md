@@ -15,7 +15,7 @@ release is in [CHANGELOG.md](../CHANGELOG.md).
   of work.
 - **Features that only make sense together ship from one feature
   branch,** such as `remote/phase-a` (see
-  [REMOTE_PARITY_PLAN.md](REMOTE_PARITY_PLAN.md)). Its steps are committed
+  [REMOTE_PARITY_PLAN.md](archive/REMOTE_PARITY_PLAN.md)). Its steps are committed
   there one by one, each with tests, and the branch merges once the whole
   set has been checked. If it lives for weeks, merge `master` into it
   rather than letting the two drift apart.
