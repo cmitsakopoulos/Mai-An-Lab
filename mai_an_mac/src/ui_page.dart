@@ -263,7 +263,12 @@ const uiHtml = r'''<!doctype html>
       <div class="card lib-card"><table class="tracks lib" id="libTable"></table><div id="libMore"></div></div>
     </div>
     <div id="libMeta" hidden>
-      <div class="lib-bar toolbar"><span class="small mute grow">Audit artist metadata, fix gaps, and run MusicBrainz, Qobuz or AI lookups on the phone.</span><div class="row" id="metaHeadRight" style="gap:8px"></div></div>
+      <div class="lib-bar toolbar">
+        <div class="seg" id="metaViews"><button data-mv="artists" class="on">Artists</button><button data-mv="tracks">Albums &amp; Tracks</button><button data-mv="lyrics">Lyrics</button></div>
+        <div class="meta-kpis" id="metaKpis"></div>
+        <span class="grow"></span>
+        <div class="row" id="metaHeadRight" style="gap:8px;flex-wrap:wrap"></div>
+      </div>
       <div id="metaBody"></div>
     </div>
     <div id="libReview" hidden>

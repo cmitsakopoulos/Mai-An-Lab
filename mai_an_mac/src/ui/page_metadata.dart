@@ -2,13 +2,14 @@
 const uiPageMetadataJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, el, icon, fill, badge, btn, empty, notice, notify, nTracks, pctOf, extCover, fieldError,
+  $, el, icon, fill, badge, btn, empty, notice, notify, nTracks, pctOf, extCover, fieldError, getMenuOpen,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan, uploadRpcBlob} from '/js/rpc.js';
-import {confirmAction, openSheet} from '/js/components.js';
+import {confirmAction, openSheet, hasOpenOverlay} from '/js/components.js';
 import {coverArt, placeholder, forgetCovers} from '/js/covers.js';
 
 const MB = {
+  view: 'artists', // 'artists' | 'tracks' | 'lyrics'
   filter: 'all', // 'all' | 'review' | 'gaps' | 'suggestions'
   sort: 'least', // 'least' | 'most'
   q: '',
@@ -19,6 +20,9 @@ const MB = {
   error: null,
   lastLive: false,
   sel: new Set(),
+  activeName: null,
+  inspectSingle: false,
+  lookupByArtist: new Map(),
   // Active long-running sync/research RPC call
   runId: null,
   runKind: null, // 'sync' | 'research'
@@ -486,9 +490,27 @@ function renderConflicts(box, conflicts, errors, onReload, bannerText) {
   box.replaceChildren(...kids);
 }
 
-// ── Metadata Workbench (a Library tab since 4.2.0) ──
+// ── Metadata Studio (a Library tab since 4.2.0; split-pane desktop workspace) ──
 const onMeta = () => document.body.dataset.page === 'library' && !$('libMeta').hidden;
+
+function syncMetaViewTabs() {
+  const bar = $('metaViews');
+  if (!bar) return;
+  for (const b of bar.children) b.classList.toggle('on', b.dataset.mv === MB.view);
+}
+
 export function renderMetadata(s) {
+  syncMetaViewTabs();
+  if (MB.view !== 'artists') {
+    fill('metaKpis');
+    fill('metaHeadRight');
+    fill('metaBody', el('div', {class: 'card'},
+      empty(MB.view === 'lyrics' ? 'lyrics' : 'disc',
+        MB.view === 'lyrics' ? 'Lyrics Studio' : 'Albums & Tracks Editor',
+        'Loading module in next step…')));
+    return;
+  }
+
   const canWb = rpcCan(s, 'meta.workbench');
   if (canWb && !MB.lastLive) {
     MB.data = null;
@@ -497,11 +519,12 @@ export function renderMetadata(s) {
   MB.lastLive = canWb;
 
   if (!canWb) {
+    fill('metaKpis');
     fill('metaHeadRight');
     const why = app.live
-      ? app.live.name + ' needs an update to expose the Metadata Workbench over the live link.'
-      : 'Connect the phone (or turn on Stay reachable) to audit artists, edit genres/countries, and run lookups.';
-    fill('metaBody', el('div', {class: 'card'}, empty('spark', 'Metadata workbench is offline', why)));
+      ? app.live.name + ' needs an update to expose the Artist Workbench over the live link.'
+      : 'Connect the phone (or switch to Albums & Tracks / Lyrics) to audit artists, edit genres/countries, and run lookups.';
+    fill('metaBody', el('div', {class: 'card'}, empty('spark', 'Artist workbench is offline', why)));
     return;
   }
 
@@ -589,8 +612,20 @@ async function startStreamedJob(kind, method, params) {
   }
 }
 
+let activeArtistSave = null;
+
+function setArtistFilter(k) {
+  if (MB.filter === k) return;
+  MB.filter = k;
+  MB.offset = 0;
+  MB.sel.clear();
+  MB.inspectSingle = false;
+  loadWorkbench({silent: true});
+}
+
 function drawWorkbench() {
   if (MB.error) {
+    fill('metaKpis');
     fill('metaHeadRight');
     fill('metaBody', el('div', {class: 'card'}, empty('alert', 'Could not load Metadata Workbench', MB.error),
       el('div', {class: 'btns', style: 'justify-content:center;margin-top:10px'}, btn('Try again', () => loadWorkbench({refresh: true}), 'primary', 'refresh'))));
@@ -605,6 +640,19 @@ function drawWorkbench() {
   const enriched = cov.placeable ?? cov.complete ?? cov.enriched ?? Math.max(0, totalArtists - (counts.gaps || 0));
   const pct = totalArtists ? Math.round((enriched / totalArtists) * 100) : 0;
   const running = !!(MB.runId || d.syncing || d.researching);
+
+  const kpiBtn = (k, label, n) => el('button', {
+    class: 'meta-kpi btn' + (MB.filter === k ? ' on' : ''),
+    type: 'button',
+    onclick: () => setArtistFilter(k),
+  }, el('b', {}, String(n)), ' ' + label);
+
+  fill('metaKpis',
+    el('span', {class: 'meta-kpi'}, el('b', {}, String(totalArtists)), ' artists · ' + pct + '% complete'),
+    kpiBtn('review', 'review', counts.review || 0),
+    kpiBtn('gaps', 'gaps', counts.gaps || 0),
+    kpiBtn('suggestions', 'suggestions', counts.suggestions || 0),
+  );
 
   const provSel = el('select', {
     class: 'dsp-select',
@@ -626,13 +674,6 @@ function drawWorkbench() {
     for (const b of $('metaHeadRight').querySelectorAll('button')) b.disabled = true;
   }
 
-  const tiles = el('div', {class: 'grid g4'},
-    el('div', {class: 'tile'}, el('div', {class: 'l'}, icon('user'), 'Artists'), el('div', {class: 'v num'}, String(totalArtists)), el('div', {class: 'd'}, pct + '% complete')),
-    el('div', {class: 'tile'}, el('div', {class: 'l'}, icon('alert'), 'Audit & Review'), el('div', {class: 'v num'}, String(counts.review || 0)), el('div', {class: 'd'}, 'Flags, unsure matches, duplicates')),
-    el('div', {class: 'tile'}, el('div', {class: 'l'}, icon('sliders'), 'Metadata gaps'), el('div', {class: 'v num'}, String(counts.gaps || 0)), el('div', {class: 'd'}, 'Missing genre or country')),
-    el('div', {class: 'tile'}, el('div', {class: 'l'}, icon('spark'), 'Suggestions'), el('div', {class: 'v num'}, String(counts.suggestions || 0)), el('div', {class: 'd'}, 'AI & file-tag suggestions ready')),
-  );
-
   let runCard = null;
   if (MB.runId && MB.runProgress) {
     const pr = MB.runProgress;
@@ -642,7 +683,7 @@ function drawWorkbench() {
     const sub = MB.runKind === 'sync'
       ? (pr.cur || 0) + ' / ' + (pr.total || '?') + ' · ' + (pr.name || '') + ' (' + (pr.ok || 0) + ' matched)'
       : (pr.cur || 0) + ' / ' + (pr.total || '?') + ' · ' + (pr.name || '') + (pr.searching ? ' (searching web…)' : ' (' + (pr.found || 0) + ' found)');
-    runCard = el('div', {class: 'card', style: 'margin-top:16px'},
+    runCard = el('div', {class: 'card', style: 'margin-bottom:14px'},
       el('div', {class: 'row between'},
         el('div', {class: 'grow'}, el('b', {}, MB.runKind === 'sync' ? 'Syncing artist metadata…' : 'AI metadata research…'), el('div', {class: 'small mute'}, sub)),
         btn('Cancel', () => rpcCancel(MB.runId), 'ghost danger'),
@@ -651,12 +692,11 @@ function drawWorkbench() {
     );
   }
 
-  // Filter & search bar
   const filterTabs = el('div', {class: 'seg'},
     ...[['all', 'All (' + (counts.all || 0) + ')'], ['review', 'Review (' + (counts.review || 0) + ')'], ['gaps', 'Gaps (' + (counts.gaps || 0) + ')'], ['suggestions', 'Suggestions (' + (counts.suggestions || 0) + ')']].map(([k, lbl]) =>
       el('button', {
         class: MB.filter === k ? 'on' : '',
-        onclick: () => { if (MB.filter === k) return; MB.filter = k; MB.offset = 0; MB.sel.clear(); loadWorkbench({silent: true}); },
+        onclick: () => setArtistFilter(k),
       }, lbl),
     ),
   );
@@ -670,72 +710,74 @@ function drawWorkbench() {
     type: 'search',
     value: MB.q,
     placeholder: 'Search artist or genre…',
-    style: 'max-width:280px',
+    style: 'max-width:250px',
     oninput: e => {
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => { MB.q = e.target.value; MB.offset = 0; loadWorkbench({silent: true}); }, 200);
     },
   });
 
-  const sortBtn = btn(MB.sort === 'least' ? 'Sort: Least sure first' : 'Sort: Most sure first', () => {
+  const sortBtn = btn(MB.sort === 'least' ? 'Least sure' : 'Most sure', () => {
     MB.sort = MB.sort === 'least' ? 'most' : 'least';
     MB.offset = 0;
     loadWorkbench({silent: true});
   }, 'ghost', 'sort');
 
-  // Batch toolbar when artists are selected
+  const artists = d.artists || [];
+  if (artists.length && (!MB.activeName || !artists.some(a => a.artist_name === MB.activeName))) {
+    MB.activeName = artists[0].artist_name;
+  } else if (!artists.length) {
+    MB.activeName = null;
+  }
+
   const selNames = [...MB.sel];
   let batchBar = null;
   if (selNames.length) {
-    batchBar = el('div', {class: 'notice acc', style: 'margin-bottom:12px;align-items:center'},
+    batchBar = el('div', {class: 'notice acc', style: 'margin:0 0 10px;align-items:center;padding:8px 12px'},
       icon('check'),
-      el('div', {class: 'grow'}, el('b', {}, selNames.length + ' artist' + (selNames.length === 1 ? '' : 's') + ' selected')),
+      el('div', {class: 'grow'}, el('b', {}, selNames.length + ' selected')),
       el('div', {class: 'btns'},
-        btn('Edit genres / country…', () => openBatchArtistSheet(selNames, d), 'primary'),
-        btn('Accept suggestions', () => runArtistAction({action: 'accept', artists: selNames}, 'Accepted suggestions')),
-        btn('Apply fixes', () => runArtistAction({action: 'apply_fixes', artists: selNames}, 'Applied audit fixes')),
-        btn('Looks right', () => runArtistAction({action: 'looks_right', artists: selNames}, 'Marked looks right')),
-        d.aiReady ? btn('AI Research', () => startStreamedJob('research', 'meta.research', {artists: selNames}), '', 'spark') : null,
-        btn('Clear', () => { MB.sel.clear(); drawWorkbench(); }, 'ghost'),
+        btn('Accept', () => runArtistAction({action: 'accept', artists: selNames}, 'Accepted suggestions'), 'small'),
+        btn('Fix', () => runArtistAction({action: 'apply_fixes', artists: selNames}, 'Applied audit fixes'), 'small'),
+        btn('Looks right', () => runArtistAction({action: 'looks_right', artists: selNames}, 'Marked looks right'), 'small'),
+        btn('Clear', () => { MB.sel.clear(); MB.inspectSingle = false; drawWorkbench(); }, 'ghost small'),
       ),
     );
   }
 
-  // Artist table
-  const artists = d.artists || [];
   const allChecked = artists.length > 0 && artists.every(a => MB.sel.has(a.artist_name));
-  const table = el('table', {class: 'tracks'},
+  const table = el('table', {class: 'tracks meta-table'},
     el('thead', {}, el('tr', {},
-      el('th', {style: 'width:34px'}, el('input', {
+      el('th', {style: 'width:32px'}, el('input', {
         type: 'checkbox',
         checked: allChecked ? true : null,
         'aria-label': 'Select all visible artists',
         onchange: e => {
           if (e.target.checked) artists.forEach(a => MB.sel.add(a.artist_name));
-          else MB.sel.clear();
+          else { MB.sel.clear(); MB.inspectSingle = false; }
           drawWorkbench();
         },
       })),
       el('th', {}, 'Artist'),
       el('th', {}, 'Genres'),
-      el('th', {style: 'width:80px'}, 'Country'),
-      el('th', {}, 'Audit / Suggestion'),
-      el('th', {style: 'width:70px;text-align:right'}, 'Tracks'),
-      el('th', {style: 'width:80px'}),
+      el('th', {style: 'width:58px'}, 'CC'),
+      el('th', {}, 'Status'),
+      el('th', {style: 'width:58px;text-align:right'}, 'Tracks'),
     )),
-    el('tbody', {},
+    el('tbody', {id: 'metaArtistRows'},
       artists.length ? artists.map(a => {
         const name = a.artist_name;
         const checked = MB.sel.has(name);
+        const active = name === MB.activeName;
         const flags = a.review || [];
         const sug = a.suggestion;
         const statusKids = [];
         if (flags.length) {
           statusKids.push(badge(flags[0].kind === 'dup' ? 'Duplicate' : flags[0].kind === 'mb' ? 'Check match' : 'Audit flag', 'warn'));
-          statusKids.push(el('div', {class: 'tiny mute'}, flags[0].text || ''));
+          statusKids.push(el('div', {class: 'tiny mute ell'}, flags[0].text || ''));
         } else if (sug) {
-          statusKids.push(badge(sug.origin === 'ai' ? 'AI suggestion' : 'From files', 'blue'));
-          statusKids.push(el('div', {class: 'tiny mute'}, (sug.genres || []).join(', ') + (sug.country ? ' · ' + sug.country : '')));
+          statusKids.push(badge(sug.origin === 'ai' ? 'AI' : 'From files', 'blue'));
+          statusKids.push(el('div', {class: 'tiny mute ell'}, (sug.genres || []).join(', ') + (sug.country ? ' · ' + sug.country : '')));
         } else if (a.source === 'manual') {
           statusKids.push(badge('Manual', 'ok'));
         } else if (a.genres && a.genres.length) {
@@ -744,37 +786,38 @@ function drawWorkbench() {
           statusKids.push(badge('Missing', 'bad'));
         }
         return el('tr', {
-          class: checked ? 'sel' : '',
+          class: [checked ? 'sel' : '', active ? 'active' : ''].filter(Boolean).join(' '),
+          'data-artist': name,
           onclick: e => {
             if (e.target.closest('input,button')) return;
-            openArtistSheet(a, d);
+            MB.activeName = name;
+            MB.inspectSingle = true;
+            paintActiveArtistRow();
+            drawArtistInspector();
           },
-          style: 'cursor:pointer',
         },
           el('td', {}, el('input', {
             type: 'checkbox',
             checked: checked ? true : null,
             'aria-label': 'Select ' + name,
             onchange: e => {
-              if (e.target.checked) MB.sel.add(name);
+              if (e.target.checked) { MB.sel.add(name); MB.inspectSingle = false; }
               else MB.sel.delete(name);
               drawWorkbench();
             },
           })),
           el('td', {}, el('b', {class: 'ell'}, name)),
           el('td', {}, a.genres && a.genres.length
-            ? el('span', {class: 'small'}, a.genres.slice(0, 4).join(', '))
-            : el('span', {class: 'small faint'}, a.source_genres && a.source_genres.length ? 'File tags: ' + a.source_genres.slice(0, 3).join(', ') : '—')),
+            ? el('span', {class: 'small'}, a.genres.slice(0, 3).join(', '))
+            : el('span', {class: 'small faint'}, a.source_genres && a.source_genres.length ? 'Files: ' + a.source_genres.slice(0, 2).join(', ') : '—')),
           el('td', {class: 'small'}, a.country || '—'),
           el('td', {}, ...statusKids),
           el('td', {class: 'num', style: 'text-align:right'}, String(a.track_count || 0)),
-          el('td', {style: 'text-align:right'}, btn('Edit', () => openArtistSheet(a, d), 'ghost')),
         );
-      }) : [el('tr', {}, el('td', {colspan: 7}, empty('search', 'No artists in this view', 'Try another filter or search term.')))],
+      }) : [el('tr', {}, el('td', {colspan: 6}, empty('search', 'No artists in this view', 'Try another filter or search term.')))],
     ),
   );
 
-  // Pagination
   const total = d.total || 0;
   const pag = total > MB.limit ? el('div', {class: 'more-row'},
     btn('Previous', () => { MB.offset = Math.max(0, MB.offset - MB.limit); loadWorkbench({silent: true}); }, 'ghost'),
@@ -786,16 +829,20 @@ function drawWorkbench() {
     pag.lastChild.disabled = MB.offset + MB.limit >= total;
   }
 
-  fill('metaBody',
-    tiles,
-    runCard,
-    el('div', {class: 'card', style: 'margin-top:16px'},
-      el('div', {class: 'lib-bar'}, filterTabs, qInput, el('span', {class: 'grow'}), sortBtn),
-      batchBar,
-      table,
-      pag,
-    ),
+  const leftCard = el('div', {class: 'card meta-list-card'},
+    el('div', {class: 'meta-list-head'}, filterTabs, qInput, el('span', {class: 'grow'}), sortBtn),
+    batchBar,
+    table,
+    pag,
   );
+  const insp = el('aside', {id: 'metaInsp', class: 'card meta-insp', 'aria-label': 'Artist inspector'});
+
+  fill('metaBody',
+    runCard,
+    el('div', {class: 'meta-split'}, leftCard, insp),
+  );
+  drawArtistInspector();
+
   if (wasQFocused) {
     qInput.focus();
     if (selStart != null && selEnd != null) {
@@ -804,10 +851,50 @@ function drawWorkbench() {
   }
 }
 
-// ── Per-Artist Editor & Lookup Sheet ──
-function openArtistSheet(artist, wbData) {
+function paintActiveArtistRow() {
+  const tb = $('metaArtistRows');
+  if (!tb) return;
+  for (const tr of tb.children) {
+    tr.classList.toggle('active', tr.dataset.artist === MB.activeName);
+  }
+}
+
+function stepArtist(delta) {
+  const list = (MB.data && MB.data.artists) || [];
+  if (!list.length) return;
+  const idx = list.findIndex(a => a.artist_name === MB.activeName);
+  const next = idx < 0 ? 0 : Math.max(0, Math.min(list.length - 1, idx + delta));
+  if (list[next]) {
+    MB.activeName = list[next].artist_name;
+    MB.inspectSingle = true;
+    paintActiveArtistRow();
+    const row = $('metaArtistRows')?.children[next];
+    if (row) row.scrollIntoView({block: 'nearest'});
+    drawArtistInspector();
+  }
+}
+
+function drawArtistInspector() {
+  const box = $('metaInsp');
+  if (!box) return;
+  activeArtistSave = null;
+  const d = MB.data;
+  if (!d) return;
+  const selNames = [...MB.sel];
+  if (selNames.length > 1 && !MB.inspectSingle) {
+    drawBatchArtistInspector(box, selNames, d);
+    return;
+  }
+  const artists = d.artists || [];
+  const artist = artists.find(a => a.artist_name === MB.activeName) || artists[0];
+  if (!artist) {
+    box.replaceChildren(empty('user', 'No artist selected', 'Pick an artist from the list to inspect genres, country, or run online lookups.'));
+    return;
+  }
+  MB.activeName = artist.artist_name;
   const name = artist.artist_name;
-  const countries = wbData.countries || {};
+  const idx = artists.indexOf(artist);
+  const countries = d.countries || {};
   const genreInput = el('input', {
     type: 'text',
     value: (artist.genres || []).join(', '),
@@ -820,158 +907,170 @@ function openArtistSheet(artist, wbData) {
     ),
   );
 
+  const chipWrap = el('div', {class: 'meta-chips'});
+  const syncChips = () => {
+    const cur = new Set(genreInput.value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
+    for (const b of chipWrap.children) {
+      b.classList.toggle('on', cur.has((b.dataset.g || '').toLowerCase()));
+    }
+  };
+  const toggleGenre = g => {
+    const cur = genreInput.value.split(',').map(s => s.trim()).filter(Boolean);
+    const has = cur.some(x => x.toLowerCase() === g.toLowerCase());
+    const next = has ? cur.filter(x => x.toLowerCase() !== g.toLowerCase()) : [...cur, g];
+    genreInput.value = next.join(', ');
+    syncChips();
+  };
   const addGenre = g => {
     const cur = genreInput.value.split(',').map(s => s.trim()).filter(Boolean);
     if (!cur.some(x => x.toLowerCase() === g.toLowerCase())) {
       cur.push(g);
       genreInput.value = cur.join(', ');
+      syncChips();
     }
   };
+  genreInput.addEventListener('input', syncChips);
 
-  // Review / audit section
   const reviewKids = [];
   for (const r of (artist.review || [])) {
     const acts = [];
     if (r.kind === 'dup' && r.canonical) {
-      acts.push(btn('Merge into ' + r.canonical, async () => {
-        if (await runArtistAction({action: 'merge', alias: name, canonical: r.canonical}, 'Merged into ' + r.canonical)) sheet.close();
-      }, 'primary'));
-      acts.push(btn('Separate alias', async () => {
-        if (await runArtistAction({action: 'separate', alias: name, canonical: r.canonical}, 'Kept ' + name + ' separate')) sheet.close();
-      }, 'ghost'));
+      acts.push(btn('Merge into ' + r.canonical, () => runArtistAction({action: 'merge', alias: name, canonical: r.canonical}, 'Merged into ' + r.canonical), 'primary small'));
+      acts.push(btn('Separate alias', () => runArtistAction({action: 'separate', alias: name, canonical: r.canonical}, 'Kept ' + name + ' separate'), 'ghost small'));
     }
     if (r.kind === 'audit' && r.suggest_country) {
-      acts.push(btn('Apply fix', async () => {
-        if (await runArtistAction({action: 'apply_fixes', artists: [name]}, 'Applied audit fix')) sheet.close();
-      }, 'primary'));
+      acts.push(btn('Apply fix', () => runArtistAction({action: 'apply_fixes', artists: [name]}, 'Applied audit fix'), 'primary small'));
     }
     if (r.kind === 'mb') {
-      acts.push(btn('Reject match', async () => {
-        if (await runArtistAction({action: 'reject_match', artist: name}, 'Rejected match')) sheet.close();
-      }, 'danger'));
+      acts.push(btn('Reject match', () => runArtistAction({action: 'reject_match', artist: name}, 'Rejected match'), 'danger small'));
     }
-    acts.push(btn('Looks right', async () => {
-      if (await runArtistAction({action: 'looks_right', artists: [name]}, 'Kept as is')) sheet.close();
-    }, 'ghost'));
-    reviewKids.push(notice('warn', 'alert', el('div', {}, el('b', {}, r.text || 'Needs review')), ...acts));
+    acts.push(btn('Looks right', () => runArtistAction({action: 'looks_right', artists: [name]}, 'Kept as is'), 'ghost small'));
+    reviewKids.push(notice('warn', 'alert', el('div', {class: 'stack-s'}, el('b', {}, r.text || 'Needs review'), el('div', {class: 'btns'}, ...acts))));
   }
   if (artist.suggestion && artist.suggestion.origin === 'ai') {
     const sug = artist.suggestion;
     reviewKids.push(notice('acc', 'spark',
-      el('div', {},
+      el('div', {class: 'stack-s'},
         el('b', {}, 'AI suggestion ready'),
         el('div', {class: 'tiny mute'}, [(sug.genres || []).join(', '), sug.country].filter(Boolean).join(' · ')),
+        el('div', {class: 'btns'},
+          btn('Accept', () => runArtistAction({action: 'accept', artists: [name]}, 'Accepted AI suggestion'), 'primary small'),
+          btn('Dismiss AI', () => runArtistAction({action: 'dismiss_ai', artist: name}, 'Dismissed AI suggestion'), 'ghost small'),
+        ),
       ),
-      btn('Accept', async () => {
-        if (await runArtistAction({action: 'accept', artists: [name]}, 'Accepted AI suggestion')) sheet.close();
-      }, 'primary'),
-      btn('Dismiss AI', async () => {
-        if (await runArtistAction({action: 'dismiss_ai', artist: name}, 'Dismissed AI suggestion')) sheet.close();
-      }, 'ghost'),
     ));
   }
 
-  // Lookup results container
-  const lookupBox = el('div', {class: 'stack', style: 'margin-top:10px'});
-
-  const doLookup = async provider => {
-    lookupBox.replaceChildren(el('div', {class: 'small mute'}, 'Looking up on ' + provider + '…'));
-    try {
-      const res = await rpcCall('meta.lookup', {provider, query: name, artist: name}, {timeoutMs: 30000});
-      if (provider === 'musicbrainz') {
-        const cands = res.candidates || [];
-        if (!cands.length) {
-          lookupBox.replaceChildren(notice('', 'info', 'No MusicBrainz matches found for ' + name));
-          return;
-        }
-        lookupBox.replaceChildren(...cands.map(c => el('div', {class: 'item'},
-          el('div', {class: 't'},
-            el('b', {}, (c.name || name) + (c.country ? ' · ' + c.country : '') + (c.score != null ? ' (' + c.score + '%)' : '')),
-            el('small', {}, [c.disambiguation, (c.genres || []).map(g => typeof g === 'string' ? g : g.name).filter(Boolean).join(', ')].filter(Boolean).join(' · ') || 'No genres listed'),
-          ),
-          btn('Use match', async () => {
-            if (await runArtistAction({action: 'use_mb_candidate', artist: name, candidate: c}, 'Matched ' + name)) sheet.close();
-          }, 'primary'),
-        )));
-      } else if (provider === 'qobuz') {
-        const r = res.result || {};
-        const gs = r.genres || [];
-        if (!gs.length) {
-          lookupBox.replaceChildren(notice('', 'info', 'Qobuz returned no genres for ' + name));
-          return;
-        }
-        lookupBox.replaceChildren(notice('acc', 'spark',
-          el('div', {}, el('b', {}, 'Qobuz genres'), el('div', {class: 'small'}, gs.join(', '))),
-          btn('Add genres', () => { gs.forEach(addGenre); notify('Added Qobuz genres — click Save'); }, 'primary'),
-        ));
-      } else if (provider === 'ai') {
-        const r = res.result || {};
-        const gs = r.genres || [];
-        const cc = r.country || '';
-        if (r.status !== 'ok' && !gs.length && !cc) {
-          lookupBox.replaceChildren(notice('warn', 'alert', r.reason || 'AI could not find reliable metadata for ' + name));
-          return;
-        }
-        lookupBox.replaceChildren(notice('acc', 'spark',
-          el('div', {},
-            el('b', {}, 'AI suggestion'),
-            el('div', {class: 'small'}, [gs.join(', '), cc].filter(Boolean).join(' · ')),
-            r.reasoning ? el('div', {class: 'tiny mute', style: 'margin-top:4px'}, r.reasoning) : null,
-          ),
-          btn('Fill fields', () => {
-            gs.forEach(addGenre);
-            if (cc) countrySel.value = cc.toUpperCase();
-            notify('Filled from AI — click Save');
-          }, 'primary'),
-        ));
-      }
-    } catch (e) {
-      lookupBox.replaceChildren(notice('bad', 'alert', e.message || 'Lookup failed'));
+  const lookupBox = el('div', {class: 'stack'});
+  const renderLookupCached = entry => {
+    if (!entry) { lookupBox.replaceChildren(); return; }
+    if (entry.loading) { lookupBox.replaceChildren(el('div', {class: 'small mute'}, 'Looking up on ' + entry.provider + '…')); return; }
+    if (entry.error) { lookupBox.replaceChildren(notice('bad', 'alert', entry.error)); return; }
+    const {provider, res} = entry;
+    if (provider === 'musicbrainz') {
+      const cands = res.candidates || [];
+      if (!cands.length) { lookupBox.replaceChildren(notice('', 'info', 'No MusicBrainz matches found for ' + name)); return; }
+      lookupBox.replaceChildren(...cands.map(c => el('div', {class: 'item'},
+        el('div', {class: 't'},
+          el('b', {}, (c.name || name) + (c.country ? ' · ' + c.country : '') + (c.score != null ? ' (' + c.score + '%)' : '')),
+          el('small', {}, [c.disambiguation, (c.genres || []).map(g => typeof g === 'string' ? g : g.name).filter(Boolean).join(', ')].filter(Boolean).join(' · ') || 'No genres listed'),
+        ),
+        btn('Use', () => runArtistAction({action: 'use_mb_candidate', artist: name, candidate: c}, 'Matched ' + name), 'primary small'),
+      )));
+    } else if (provider === 'qobuz') {
+      const r = res.result || {};
+      const gs = r.genres || [];
+      if (!gs.length) { lookupBox.replaceChildren(notice('', 'info', 'Qobuz returned no genres for ' + name)); return; }
+      lookupBox.replaceChildren(notice('acc', 'spark',
+        el('div', {}, el('b', {}, 'Qobuz genres'), el('div', {class: 'small'}, gs.join(', '))),
+        btn('Add', () => { gs.forEach(addGenre); notify('Added Qobuz genres — click Save'); }, 'primary small'),
+      ));
+    } else if (provider === 'ai') {
+      const r = res.result || {};
+      const gs = r.genres || [];
+      const cc = r.country || '';
+      if (r.status !== 'ok' && !gs.length && !cc) { lookupBox.replaceChildren(notice('warn', 'alert', r.reason || 'AI could not find reliable metadata for ' + name)); return; }
+      lookupBox.replaceChildren(notice('acc', 'spark',
+        el('div', {},
+          el('b', {}, 'AI suggestion'),
+          el('div', {class: 'small'}, [gs.join(', '), cc].filter(Boolean).join(' · ')),
+          r.reasoning ? el('div', {class: 'tiny mute', style: 'margin-top:4px'}, r.reasoning) : null,
+        ),
+        btn('Fill', () => {
+          gs.forEach(addGenre);
+          if (cc) countrySel.value = cc.toUpperCase();
+          notify('Filled from AI — click Save');
+        }, 'primary small'),
+      ));
     }
   };
 
-  // Quick genre chips from recent / vocab / file tags
+  const doLookup = async provider => {
+    MB.lookupByArtist.set(name, {loading: true, provider});
+    if (MB.activeName === name) renderLookupCached(MB.lookupByArtist.get(name));
+    try {
+      const res = await rpcCall('meta.lookup', {provider, query: name, artist: name}, {timeoutMs: 30000});
+      MB.lookupByArtist.set(name, {provider, res});
+    } catch (e) {
+      MB.lookupByArtist.set(name, {provider, error: e.message || 'Lookup failed'});
+    }
+    if (MB.activeName === name && onMeta()) renderLookupCached(MB.lookupByArtist.get(name));
+  };
+
   const quickGenres = [...new Set([
     ...(artist.source_genres || []),
-    ...(wbData.recentGenres || []),
-    ...((wbData.vocab || []).slice(0, 14).map(v => v.name)),
+    ...(d.recentGenres || []),
+    ...((d.vocab || []).slice(0, 14).map(v => v.name)),
   ])].filter(Boolean).slice(0, 18);
+  chipWrap.replaceChildren(...quickGenres.map(g => el('button', {
+    class: 'pill', type: 'button', 'data-g': g, onclick: () => toggleGenre(g),
+  }, g)));
+  syncChips();
+  renderLookupCached(MB.lookupByArtist.get(name));
 
-  const sheet = openSheet({
-    title: name,
-    subtitle: nTracks(artist.track_count || 0) + (artist.source ? ' · source: ' + artist.source : ''),
-    width: 'min(540px, 95vw)',
-    body: el('div', {class: 'stack'},
-      ...reviewKids,
-      el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Genres'), genreInput),
-      quickGenres.length ? el('div', {class: 'chips', style: 'margin-top:4px'},
-        quickGenres.map(g => el('button', {class: 'pill', type: 'button', onclick: () => addGenre(g)}, '+ ' + g)),
-      ) : null,
-      el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Country'), countrySel),
-      el('div', {class: 'opt'},
-        el('div', {}, el('div', {class: 't'}, 'Online lookups'), el('div', {class: 'x'}, 'Run on the phone against MusicBrainz, Qobuz, or Jarvis AI.')),
-      ),
+  const saveArtist = async () => {
+    const genres = genreInput.value.split(',').map(s => s.trim()).filter(Boolean);
+    await runArtistAction({action: 'save_artist', artist: name, genres, country: countrySel.value}, 'Saved ' + name);
+  };
+  activeArtistSave = saveArtist;
+
+  const head = el('div', {class: 'meta-insp-head'},
+    el('div', {class: 'grow', style: 'min-width:0'},
+      el('h3', {class: 'ell', title: name}, name),
+      el('div', {class: 'tiny mute'}, nTracks(artist.track_count || 0) + (artist.source ? ' · ' + artist.source : '')),
+    ),
+    el('div', {class: 'row', style: 'gap:4px;flex:none'},
+      selNames.length > 1 ? btn('Batch (' + selNames.length + ')', () => { MB.inspectSingle = false; drawArtistInspector(); }, 'ghost small') : null,
+      Object.assign(btn('', () => stepArtist(-1), 'ghost icon small', 'up'), {disabled: idx <= 0, title: 'Previous artist (↑)'}),
+      Object.assign(btn('', () => stepArtist(1), 'ghost icon small', 'down'), {disabled: idx < 0 || idx >= artists.length - 1, title: 'Next artist (↓)'}),
+    ),
+  );
+
+  box.replaceChildren(
+    head,
+    ...reviewKids,
+    el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Genres'), genreInput),
+    quickGenres.length ? chipWrap : null,
+    el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Country'), countrySel),
+    el('div', {class: 'meta-sec'},
+      el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Online lookup'), el('span', {class: 'tiny mute'}, 'MusicBrainz · Qobuz · AI')),
       el('div', {class: 'btns'},
-        btn('MusicBrainz', () => doLookup('musicbrainz'), '', 'search'),
-        btn('Qobuz', () => doLookup('qobuz'), '', 'search'),
-        wbData.aiReady ? btn('AI Research', () => doLookup('ai'), '', 'spark') : null,
+        btn('MusicBrainz', () => doLookup('musicbrainz'), 'small', 'search'),
+        btn('Qobuz', () => doLookup('qobuz'), 'small', 'search'),
+        d.aiReady ? btn('AI Research', () => doLookup('ai'), 'small', 'spark') : null,
       ),
       lookupBox,
     ),
-    actions: [
-      btn('Cancel', () => sheet.close(), 'ghost'),
-      btn('Save artist', async () => {
-        const genres = genreInput.value.split(',').map(s => s.trim()).filter(Boolean);
-        if (await runArtistAction({action: 'save_artist', artist: name, genres, country: countrySel.value}, 'Saved ' + name)) {
-          sheet.close();
-        }
-      }, 'primary', 'check'),
-    ],
-  });
+    el('div', {class: 'meta-insp-foot'},
+      el('span', {class: 'tiny mute'}, '⌘S to save · ↑↓ to step'),
+      el('div', {class: 'row', style: 'gap:8px'},
+        btn('Save artist', saveArtist, 'primary small', 'check'),
+      ),
+    ),
+  );
 }
 
-// ── Batch Artist Genres / Country Sheet ──
-function openBatchArtistSheet(names, wbData) {
+function drawBatchArtistInspector(box, names, wbData) {
   let replace = false;
   const genreInput = el('input', {type: 'text', placeholder: 'Comma-separated genres'});
   const countries = wbData.countries || {};
@@ -982,41 +1081,78 @@ function openBatchArtistSheet(names, wbData) {
     ),
   );
   const modeSeg = el('div', {class: 'seg'},
-    el('button', {class: 'on', onclick: e => { replace = false; modeSeg.children[0].classList.add('on'); modeSeg.children[1].classList.remove('on'); }}, 'Add to existing'),
-    el('button', {onclick: e => { replace = true; modeSeg.children[1].classList.add('on'); modeSeg.children[0].classList.remove('on'); }}, 'Replace genres'),
+    el('button', {class: 'on', onclick: () => { replace = false; modeSeg.children[0].classList.add('on'); modeSeg.children[1].classList.remove('on'); }}, 'Add to existing'),
+    el('button', {onclick: () => { replace = true; modeSeg.children[1].classList.add('on'); modeSeg.children[0].classList.remove('on'); }}, 'Replace genres'),
   );
 
-  const sheet = openSheet({
-    title: 'Batch edit ' + names.length + ' artists',
-    subtitle: names.slice(0, 5).join(', ') + (names.length > 5 ? '…' : ''),
-    body: el('div', {class: 'stack'},
+  const applyBatch = async () => {
+    const genres = genreInput.value.split(',').map(s => s.trim()).filter(Boolean);
+    const country = countrySel.value || null;
+    if (!genres.length && !country && !replace) {
+      fieldError(genreInput, 'Enter genres or pick a country');
+      return;
+    }
+    await runArtistAction({
+      action: 'save_genres',
+      artists: names,
+      genres,
+      replace,
+      country,
+    }, 'Updated ' + names.length + ' artists');
+  };
+  activeArtistSave = applyBatch;
+
+  box.replaceChildren(
+    el('div', {class: 'meta-insp-head'},
+      el('div', {class: 'grow', style: 'min-width:0'},
+        el('h3', {}, names.length + ' artists selected'),
+        el('div', {class: 'tiny mute ell'}, names.slice(0, 5).join(', ') + (names.length > 5 ? '…' : '')),
+      ),
+      btn('Inspect one', () => { MB.inspectSingle = true; drawArtistInspector(); }, 'ghost small'),
+    ),
+    el('div', {class: 'btns'},
+      btn('Accept suggestions', () => runArtistAction({action: 'accept', artists: names}, 'Accepted suggestions'), 'small'),
+      btn('Apply fixes', () => runArtistAction({action: 'apply_fixes', artists: names}, 'Applied audit fixes'), 'small'),
+      btn('Looks right', () => runArtistAction({action: 'looks_right', artists: names}, 'Marked looks right'), 'small'),
+      wbData.aiReady ? btn('AI Research', () => startStreamedJob('research', 'meta.research', {artists: names}), 'small', 'spark') : null,
+    ),
+    el('div', {class: 'meta-sec'},
+      el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Batch edit genres & country')),
       el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Mode'), modeSeg),
       el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Genres'), genreInput),
       el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, 'Country (optional)'), countrySel),
     ),
-    actions: [
-      btn('Cancel', () => sheet.close(), 'ghost'),
-      btn('Apply to ' + names.length + ' artists', async () => {
-        const genres = genreInput.value.split(',').map(s => s.trim()).filter(Boolean);
-        const country = countrySel.value || null;
-        if (!genres.length && !country && !replace) {
-          fieldError(genreInput, 'Enter genres or pick a country');
-          return;
-        }
-        const ok = await runArtistAction({
-          action: 'save_genres',
-          artists: names,
-          genres,
-          replace,
-          country,
-        }, 'Updated ' + names.length + ' artists');
-        if (ok) sheet.close();
-      }, 'primary', 'check'),
-    ],
-  });
+    el('div', {class: 'meta-insp-foot'},
+      btn('Clear selection', () => { MB.sel.clear(); MB.inspectSingle = false; drawWorkbench(); }, 'ghost small'),
+      btn('Apply to ' + names.length + ' artists', applyBatch, 'primary small', 'check'),
+    ),
+  );
 }
 
 export function initMetadata() {
-  // Dynamic page, nothing static to bind.
+  const views = $('metaViews');
+  if (views) {
+    views.addEventListener('click', e => {
+      const b = e.target.closest('button[data-mv]');
+      if (!b || b.dataset.mv === MB.view) return;
+      MB.view = b.dataset.mv;
+      if (app.S) renderMetadata(app.S);
+    });
+  }
+  window.addEventListener('keydown', e => {
+    if (!onMeta() || getMenuOpen() || hasOpenOverlay()) return;
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
+      if (MB.view === 'artists' && activeArtistSave) {
+        e.preventDefault();
+        activeArtistSave();
+      }
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test((document.activeElement && document.activeElement.tagName) || '')) return;
+    if (MB.view === 'artists' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      stepArtist(e.key === 'ArrowDown' ? 1 : -1);
+    }
+  });
 }
 ''';
