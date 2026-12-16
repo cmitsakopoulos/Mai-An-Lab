@@ -244,10 +244,28 @@ const uiHtml = r'''<!doctype html>
   <!-- ── Library: the catalogue, browsed and acted on ── -->
   <section class="page" data-page="library" hidden>
     <div class="page-bar"><p class="page-sub ell" id="libSub">Your songs, on the phone and on this computer.</p>
-      <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="playlists">Playlists<span class="count" id="tabPlaylists"></span></button></div></div></div>
+      <div class="right"><div class="seg" id="libTabs"><button data-v="overview" class="on">Overview</button><button data-v="tracks">Tracks</button><button data-v="albums">Albums</button><button data-v="artists">Artists</button><button data-v="genres">Genres</button><button data-v="playlists">Playlists<span class="count" id="tabPlaylists"></span></button></div></div></div>
     <div id="libEmpty"></div>
-    <div id="libMain"><div id="libFetch"></div>
+    <div id="libOverview" class="lib-stage">
       <div class="lib-bar toolbar">
+        <span class="small mute ell">Browse collections or jump straight to tracks, genres, albums, artists, or playlists.</span>
+        <span class="grow"></span>
+        <button class="pill on" id="libOvSort" aria-haspopup="listbox"></button>
+      </div>
+      <div class="lib-hero-grid" id="libOvGrid"></div>
+    </div>
+    <div id="libBrowser" class="lib-stage" hidden>
+      <div class="lib-bar toolbar">
+        <input type="search" id="libGroupQ" placeholder="Filter albums, artists or genres">
+        <button class="pill on" id="libGroupSort" aria-haspopup="listbox"></button>
+        <span class="grow"></span>
+        <span class="small mute num" id="libGroupCount"></span>
+      </div>
+      <div class="lib-grid" id="libGrid"></div>
+    </div>
+    <div id="libMain" class="lib-stage" hidden><div id="libFetch"></div>
+      <div class="lib-bar toolbar">
+        <button class="pill" id="libBackBtn" hidden></button>
         <input type="search" id="libQ" placeholder="Search title, artist, album or file">
         <button class="pill" id="libArtist" aria-haspopup="listbox"></button>
         <button class="pill" id="libAlbum" aria-haspopup="listbox"></button>
@@ -261,15 +279,25 @@ const uiHtml = r'''<!doctype html>
       </div>
       <div class="card lib-card"><table class="tracks lib" id="libTable"></table><div id="libMore"></div></div>
     </div>
-    <div id="libPlaylists" hidden>
+    <div id="libPlaylists" class="lib-stage" hidden>
       <div class="lib-bar toolbar">
+        <button class="pill" id="plBackGrid" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>All playlists</button>
         <span class="small mute ell" id="plSub">The phone's playlists. Edits made here apply on the phone the next time it checks in.</span>
         <span class="grow"></span>
         <button class="primary" id="plNew"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New playlist</button>
       </div>
       <div id="plBanners" class="stack" style="margin-bottom:14px"></div>
       <div id="plEmpty"></div>
-      <div class="pl" id="plMain">
+      <div id="plTilesWrap">
+        <div class="lib-bar toolbar">
+          <input type="search" id="plTileQ" placeholder="Filter playlists">
+          <button class="pill on" id="plTileSort" aria-haspopup="listbox"></button>
+          <span class="grow"></span>
+          <span class="small mute num" id="plTileCount"></span>
+        </div>
+        <div class="lib-grid" id="plGrid"></div>
+      </div>
+      <div class="pl" id="plMain" hidden>
         <div class="card pl-list"><input type="search" id="plFilter" placeholder="Filter playlists"><div class="scroll" id="plRows"></div></div>
         <div class="card" id="plDetail"></div>
       </div>

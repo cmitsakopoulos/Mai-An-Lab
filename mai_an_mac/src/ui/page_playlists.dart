@@ -11,6 +11,14 @@ import {mosaic} from '/js/covers.js';
 
 let plSel = null, plData = null, plKey = '', plFilter = '', plSearch = '', plResults = [], plDrag = null;
 let plPicked = new Set(), plAnchor = null, plUndo = null, plSub = '';
+let plMode = 'grid', plTileQ = '', plTileSort = 'name', plGridSig = '';
+
+const PL_SORTS = [
+  {v: 'name', label: 'Name (A–Z)'},
+  {v: 'tracks', label: 'Most tracks'},
+  {v: 'seconds', label: 'Longest'},
+  {v: 'smart', label: 'Smart first'},
+];
 
 const SMART = {walk: 'Seed walk', mostPlayed: 'Most played', recentlyAdded: 'Recently added', recentlyPlayed: 'Recently played', neverPlayed: 'Never played', genre: 'Genre'};
 const SMART_BLURB = {walk: 'Songs that flow on from one song. Made once; edit it freely afterwards.', mostPlayed: 'Your most listened songs. Updates itself.', recentlyAdded: 'The newest songs in the library. Updates itself.', recentlyPlayed: 'What you listened to lately. Updates itself.', neverPlayed: 'Songs not listened to yet. Updates itself.', genre: 'The newest songs of one genre. Updates itself.'};
@@ -59,7 +67,7 @@ export function newPlaylistPop(anchor, paths, then) {
 export function renderPlaylists(s, targetId) {
   const live = app.live;
   const L = s.library;
-  $('plMain').hidden = !L.known; $('plNew').disabled = !L.known;
+  $('plNew').disabled = !L.known;
   fill('plEmpty', L.known ? null : el('div', {class: 'card'}, empty('list', 'No playlists yet',
     'When a phone syncs with this computer, its playlists appear here and you can edit them.')));
   $('plSub').textContent = L.known ? L.playlists.length + ' playlists · ' + compact(L.tracks) + ' tracks · synced ' + agoMs(L.at) : 'Your playlists, edited from this computer.';
@@ -67,16 +75,37 @@ export function renderPlaylists(s, targetId) {
   if (L.pending && !linked(s)) banners.push(notice('acc', 'clock', el('span', {}, el('b', {}, L.pending + ' edit' + (L.pending === 1 ? '' : 's') + ' waiting for the phone'), linked(s) ? live.name + ' is live: it applies them right away.' : live ? live.name + ' applies them on its next check, within seconds.' : 'They apply when the phone next connects. Nothing is lost if this computer restarts.')));
   if (L.failures.length) banners.push(notice('bad', 'alert', el('span', {}, el('b', {}, 'The phone refused ' + (L.failures.length === 1 ? 'an edit' : L.failures.length + ' edits')), L.failures.map(f => f.error).join(' · ')), btn('Dismiss', () => post('/api/library/dismiss'), 'ghost')));
   fill('plBanners', banners);
-  if (!L.known) return;
+  if (!L.known) {
+    $('plMain').hidden = true;
+    if ($('plTilesWrap')) $('plTilesWrap').hidden = true;
+    if ($('plBackGrid')) $('plBackGrid').hidden = true;
+    return;
+  }
   const sub = targetId != null ? targetId : (app.sub && app.sub.startsWith('playlists/') ? app.sub.slice('playlists/'.length) : '');
-  // `#library/playlists/<id>` (from Home / omnibar) selects that playlist, once.
-  if (sub && sub !== plSub && L.playlists.some(p => String(p.id) === sub)) { plSel = sub; plKey = ''; plPicked.clear(); }
+  // `#library/playlists/<id>` (from Home / omnibar) opens that playlist directly;
+  // `#library/playlists` explicitly opens the tiled playlist grid.
+  if (targetId === '') {
+    plMode = 'grid';
+  } else if (sub && sub !== plSub && L.playlists.some(p => String(p.id) === sub)) {
+    plSel = sub; plKey = ''; plPicked.clear(); plMode = 'detail';
+  }
   plSub = sub;
-  if (plSel == null && L.playlists.length) plSel = L.playlists[0].id;
   if (plSel != null && !L.playlists.some(p => String(p.id) === String(plSel))) {
     const was = plData && L.playlists.find(p => p.name === plData.name);
     plSel = was ? was.id : (L.playlists[0] ? L.playlists[0].id : null);
+    if (plSel == null) plMode = 'grid';
   }
+  if (plMode === 'grid') {
+    $('plMain').hidden = true;
+    if ($('plBackGrid')) $('plBackGrid').hidden = true;
+    if ($('plTilesWrap')) $('plTilesWrap').hidden = false;
+    drawPlaylistGrid(L);
+    return;
+  }
+  if ($('plTilesWrap')) $('plTilesWrap').hidden = true;
+  if ($('plBackGrid')) $('plBackGrid').hidden = false;
+  $('plMain').hidden = false;
+  if (plSel == null && L.playlists.length) plSel = L.playlists[0].id;
   const q = plFilter.toLowerCase();
   fill('plRows', L.playlists.filter(p => !q || String(p.name).toLowerCase().includes(q)).map(p => el('div', {class: 'pl-row' + (String(p.id) === String(plSel) ? ' on' : '') + (p.deleting ? ' deleting' : ''), onclick: () => { plSel = p.id; plKey = ''; plPicked.clear(); plAnchor = null; plUndo = null; app.render(app.S); }},
     mosaic(p.art || [], {color: p.color || '#FF9F0A', size: 34, cls: 'pl-mini', glyph: p.smart ? 'spark' : 'note'}), el('div', {class: 't'}, el('b', {}, p.name), el('small', {}, (p.smart ? (SMART[p.smart.kind] || 'Smart') + ' · ' : '') + p.count + ' track' + (p.count === 1 ? '' : 's') + (p.seconds ? ' · ' + dur(p.seconds) : ''))),
@@ -87,6 +116,74 @@ export function renderPlaylists(s, targetId) {
     plKey = key;
     get('/api/library/playlist?id=' + encodeURIComponent(plSel)).then(d => { if (d && !d.error) { plData = d; drawPlaylist(); } });
   }
+}
+
+function drawPlaylistGrid(L) {
+  const sp = $('plTileSort');
+  if (sp) {
+    const sDef = PL_SORTS.find(x => x.v === plTileSort) || PL_SORTS[0];
+    const lbl = 'Sort: ' + sDef.label;
+    if (sp.dataset.psig !== lbl) {
+      sp.dataset.psig = lbl;
+      sp.replaceChildren(el('span', {class: 'ell'}, lbl), el('span', {class: 'chev'}));
+    }
+  }
+  const q = plTileQ.trim().toLowerCase();
+  const list = L.playlists.filter(p => !q || String(p.name || '').toLowerCase().includes(q));
+  list.sort((a, b) => {
+    if (plTileSort === 'tracks') return (b.count || 0) - (a.count || 0) || String(a.name || '').localeCompare(String(b.name || ''));
+    if (plTileSort === 'seconds') return (b.seconds || 0) - (a.seconds || 0) || String(a.name || '').localeCompare(String(b.name || ''));
+    if (plTileSort === 'smart') return (b.smart ? 1 : 0) - (a.smart ? 1 : 0) || String(a.name || '').localeCompare(String(b.name || ''));
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  });
+  if ($('plTileCount')) $('plTileCount').textContent = list.length + ' playlist' + (list.length === 1 ? '' : 's');
+  const sig = JSON.stringify([plTileSort, plTileQ, app.canDo('play_paths'), list.map(p => [p.id, p.name, p.color, p.count, p.seconds, p.waiting, p.deleting, !!(p.smart)])]);
+  if (sig === plGridSig) return;
+  plGridSig = sig;
+  const grid = $('plGrid');
+  if (!grid) return;
+  if (!list.length) {
+    grid.replaceChildren(el('div', {class: 'card', style: 'grid-column:1/-1'}, empty('list', L.playlists.length ? 'No matching playlists' : 'No playlists on the phone', L.playlists.length ? 'Clear the filter or create a new playlist.' : 'Create one here and it syncs to the phone.')));
+    return;
+  }
+  const canPlay = app.canDo('play_paths');
+  grid.replaceChildren(...list.map((p, idx) => {
+    const open = () => {
+      plSel = p.id; plKey = ''; plPicked.clear(); plAnchor = null; plUndo = null; plMode = 'detail';
+      app.sub = 'playlists/' + p.id;
+      history.replaceState(null, '', '#library/playlists/' + p.id);
+      if (app.S) renderPlaylists(app.S, String(p.id));
+    };
+    const play = async e => {
+      e.stopPropagation();
+      const d = await get('/api/library/playlist?id=' + encodeURIComponent(p.id)).catch(() => null);
+      const paths = d && d.tracks ? d.tracks.filter(t => !t.missing).map(t => t.p) : [];
+      if (!paths.length) { notify('Nothing in “' + p.name + '” to play'); return; }
+      app.playPaths(paths, 0, '“' + p.name + '”');
+    };
+    const art = el('div', {class: 'lib-tile-art'},
+      mosaic(p.art || [], {color: p.color || '#FF9F0A', glyph: p.smart ? 'spark' : 'note'}),
+      p.smart ? el('span', {class: 'lib-tile-badge'}, SMART[p.smart.kind] || 'Smart') : null,
+      canPlay && p.count && !p.new && !p.deleting
+        ? el('button', {type: 'button', class: 'lib-tile-play', title: 'Play ' + p.name, 'aria-label': 'Play ' + p.name, onclick: play}, icon('play'))
+        : null);
+    const stats = [
+      el('span', {class: 'lib-stat acc'}, nTracks(p.count || 0)),
+      p.seconds ? el('span', {class: 'lib-stat'}, dur(p.seconds)) : null,
+      p.waiting ? el('span', {class: 'lib-stat ok'}, p.new ? 'New' : 'Edited') : null,
+    ].filter(Boolean);
+    const card = el('div', {
+      class: 'lib-tile anim', tabindex: '0', role: 'button',
+      onclick: open,
+      onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } },
+    }, art, el('div', {class: 'lib-tile-body'},
+      el('div', {},
+        el('div', {class: 'lib-tile-head'}, el('div', {class: 'lib-tile-title ell'}, p.name), el('span', {class: 'tiny mute'}, '→')),
+        el('div', {class: 'lib-tile-sub ell'}, p.smart ? (SMART_BLURB[p.smart.kind] || 'Smart playlist') : 'Plain playlist')),
+      el('div', {class: 'lib-stats'}, ...stats)));
+    card.style.setProperty('--i', String(idx));
+    return card;
+  }));
 }
 
 function drawPlaylist() {
@@ -385,7 +482,7 @@ export function smartPop(anchor, seed) {
     if (kind === 'walk') { rule.seed = seedPath; if (focused.checked) rule.focused = true; }
     if (kind === 'genre') rule.genre = genre.value.trim();
     const r = await op({op: 'smart', name: n, color, rule}, 'Making “' + n + '”');
-    if (r._ok) { if (sheet) sheet.close(); plSel = r.op.id; plKey = ''; go('library/playlists'); app.render(app.S); }
+    if (r._ok) { if (sheet) sheet.close(); plSel = r.op.id; plMode = 'detail'; plKey = ''; go('library/playlists/' + r.op.id); app.render(app.S); }
   };
   name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); create(); } });
   draw();
@@ -419,7 +516,7 @@ function importM3u() {
     const file = f.files && f.files[0]; f.remove();
     if (!file) return;
     const r = await post('/api/library/import_m3u', {name: file.name, text: await file.text()});
-    if (r._ok) { notify('Imported ' + nTracks(r.matched) + (r.missed ? ', ' + r.missed + ' not on the phone' : '')); plSel = r.op.id; plKey = ''; go('library/playlists'); app.render(app.S); }
+    if (r._ok) { notify('Imported ' + nTracks(r.matched) + (r.missed ? ', ' + r.missed + ' not on the phone' : '')); plSel = r.op.id; plMode = 'detail'; plKey = ''; go('library/playlists/' + r.op.id); app.render(app.S); }
   });
   document.body.append(f); f.click();
 }
@@ -457,8 +554,24 @@ function sizeItems(p) {
 
 export function initPlaylists() {
   $('plFilter').addEventListener('input', e => { plFilter = e.target.value; if (app.S) renderPlaylists(app.S); });
+  if ($('plTileQ')) $('plTileQ').addEventListener('input', e => { plTileQ = e.target.value; if (app.S) renderPlaylists(app.S); });
+  if ($('plTileSort')) {
+    popper($('plTileSort'), b => openPicker(b, {
+      placeholder: 'Sort playlists', empty: 'No such sort',
+      items: PL_SORTS.map(x => ({label: x.label, on: plTileSort === x.v, run: () => { plTileSort = x.v; if (app.S) renderPlaylists(app.S); }})),
+    }));
+  }
+  if ($('plBackGrid')) {
+    $('plBackGrid').addEventListener('click', () => {
+      plMode = 'grid';
+      plSub = '';
+      app.sub = 'playlists';
+      history.replaceState(null, '', '#library/playlists');
+      if (app.S) renderPlaylists(app.S, '');
+    });
+  }
   popper($('plNew'), b => openMenu(b, [
-    {label: 'New playlist…', icon: 'plus', run: () => newPlaylistPop(b, [], r => { plSel = r.op.id; plKey = ''; app.render(app.S); })},
+    {label: 'New playlist…', icon: 'plus', run: () => newPlaylistPop(b, [], r => { plSel = r.op.id; plMode = 'detail'; plKey = ''; app.render(app.S); })},
     {label: 'Smart playlist…', icon: 'spark', run: () => smartPop(b)},
     {label: 'Import M3U…', icon: 'file', run: () => importM3u()},
   ]));

@@ -240,4 +240,28 @@ void main() {
     expect(uiHtml, isNot(contains('data-page="playlists"')));
     expect(uiHtml, isNot(contains('data-page="jarvis"')));
   });
+
+  test('Library defaults to equal-flushed tiled Overview and supports Tracks, Albums, Artists, Genres, Playlists', () {
+    final libJs = uiModules['/js/pages/library.js']!;
+    final plJs = uiModules['/js/pages/playlists.js']!;
+    expect(uiHtml, contains('id="libOverview"'));
+    expect(uiHtml, contains('id="libOvGrid"'));
+    expect(uiHtml, contains('id="libBrowser"'));
+    expect(uiHtml, contains('id="libGrid"'));
+    expect(uiHtml, contains('data-v="overview"'));
+    expect(uiHtml, contains('data-v="albums"'));
+    expect(uiHtml, contains('data-v="artists"'));
+    expect(uiHtml, contains('data-v="genres"'));
+    expect(uiHtml, contains('data-v="playlists"'));
+    expect(uiHtml, contains('id="plGrid"'));
+    expect(uiHtml, contains('id="plBackGrid"'));
+    expect(libJs, contains('/api/library/groups?by=overview'));
+    expect(libJs, contains("view: 'overview'"));
+    expect(libJs, contains('lib-tile'));
+    expect(plJs, contains('drawPlaylistGrid'));
+    expect(uiCss, contains('--tile-flush:14px'));
+    expect(uiCss, contains('gap:var(--tile-flush)'));
+    expect(uiCss, contains('padding:var(--tile-flush)'));
+    expect(uiCss, contains('@keyframes lib-tile-in'));
+  });
 }

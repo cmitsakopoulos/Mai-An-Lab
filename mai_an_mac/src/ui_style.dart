@@ -1326,4 +1326,45 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 .meta-lrc-line.cur{background:var(--accent-soft);color:var(--ink)}
 .meta-lrc-line .ts{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--accent);flex:none}
 .meta-aud{width:100%;height:34px}
+
+/* Tiled Library redesign: equal inner/outer flushing & smooth transitions */
+.lib-stage:not([hidden]){animation:lib-stage-in .26s cubic-bezier(.22,1,.36,1) both}
+@keyframes lib-stage-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.lib-hero-grid,.lib-grid{--tile-flush:14px;display:grid;gap:var(--tile-flush);align-items:stretch}
+.lib-hero-grid{grid-template-columns:repeat(auto-fill,minmax(224px,1fr))}
+.lib-grid{grid-template-columns:repeat(auto-fill,minmax(196px,1fr))}
+.lib-tile{position:relative;display:flex;flex-direction:column;gap:var(--tile-flush);padding:var(--tile-flush);margin:0;
+  border-radius:20px;border:1px solid var(--line);background:var(--card);color:var(--ink);text-align:left;cursor:pointer;min-width:0;
+  transition:transform .22s cubic-bezier(.22,1,.36,1),border-color .18s ease,background-color .18s ease,box-shadow .22s ease}
+.lib-tile:hover,.lib-tile:focus-visible{transform:translateY(-2px);border-color:var(--line2);background:var(--card2);
+  box-shadow:0 12px 28px rgba(0,0,0,.22);outline:none}
+.lib-tile:focus-visible{box-shadow:0 0 0 2px var(--accent),0 12px 28px rgba(0,0,0,.22)}
+.lib-tile.anim{animation:lib-tile-in .32s cubic-bezier(.22,1,.36,1) both;animation-delay:calc(min(var(--i,0),12) * 24ms)}
+@keyframes lib-tile-in{from{opacity:0;transform:translateY(10px) scale(.975)}to{opacity:1;transform:none}}
+.lib-tile-art{position:relative;width:100%;aspect-ratio:1/1;border-radius:10px;overflow:hidden;background:var(--card2)}
+.lib-tile-art .cover{width:100%;height:100%;border-radius:inherit;transition:transform .28s cubic-bezier(.22,1,.36,1)}
+.lib-tile-art .cover.artist{border-radius:10px}
+.lib-tile:hover .lib-tile-art .cover{transform:scale(1.03)}
+.lib-tile-badge{position:absolute;top:10px;left:10px;padding:3px 8px;border-radius:999px;font-size:10.5px;font-weight:650;letter-spacing:.02em;
+  background:color-mix(in srgb,var(--bg) 78%,transparent);backdrop-filter:blur(8px);border:1px solid var(--line2);color:var(--ink);pointer-events:none}
+.lib-tile-play{position:absolute;right:10px;bottom:10px;width:36px;height:36px;border-radius:50%;border:0;background:var(--accent);color:#000;
+  display:grid;place-items:center;opacity:0;transform:translateY(4px) scale(.92);
+  transition:opacity .18s ease,transform .22s cubic-bezier(.22,1,.36,1),filter .15s;cursor:pointer;box-shadow:0 6px 16px rgba(0,0,0,.38);z-index:2}
+.lib-tile-play svg{width:15px;height:15px;fill:currentColor;stroke:none}
+.lib-tile:hover .lib-tile-play,.lib-tile:focus-within .lib-tile-play{opacity:1;transform:none}
+.lib-tile-play:hover{filter:brightness(1.08)}
+.lib-tile-body{display:flex;flex-direction:column;gap:calc(var(--tile-flush) * .6);min-width:0;flex:1;justify-content:space-between}
+.lib-tile-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0}
+.lib-tile-title{font-size:14.5px;font-weight:650;letter-spacing:-.01em;line-height:1.25;min-width:0}
+.lib-tile-sub{font-size:12px;color:var(--mute);line-height:1.3;min-width:0}
+.lib-stats{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:auto}
+.lib-stat{display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:7px;background:var(--card2);border:1px solid var(--line);
+  font-size:11px;font-weight:550;color:var(--mute);font-variant-numeric:tabular-nums;line-height:1.2}
+.lib-tile:hover .lib-stat{background:var(--card3)}
+.lib-stat.acc{border-color:color-mix(in srgb,var(--accent) 42%,transparent);background:var(--accent-soft);color:var(--accent)}
+.lib-stat.ok{border-color:color-mix(in srgb,var(--ok) 40%,transparent);background:color-mix(in srgb,var(--ok) 12%,transparent);color:var(--ok)}
+@media (prefers-reduced-motion:reduce){
+  .lib-stage:not([hidden]),.lib-tile.anim{animation:none!important}
+  .lib-tile,.lib-tile-art .cover,.lib-tile-play{transition:none!important}
+}
 ''';
