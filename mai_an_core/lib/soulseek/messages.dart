@@ -308,7 +308,9 @@ SearchMessage soulseekSearchMessage({
   }
   return SearchMessage(
     people == 0
-        ? 'Done$via: nobody answered'
+        ? locked != null
+              ? 'No replies received this time.'
+              : 'Done$via: nobody answered'
         : incomplete
         ? 'Done$via: $peopleWord answered · some replies could not reach '
               'this iPhone, search again for more'
@@ -317,10 +319,15 @@ SearchMessage soulseekSearchMessage({
   );
 }
 
-/// Nobody shared anything (M3's empty state for Soulseek).
-SearchMessage noAnswersMessage(String query) => SearchMessage(
-  'Nobody shared anything matching “$query”. Try fewer words, without a '
-  'year or format.',
+/// A quiet Direct window cannot establish what other people are sharing.
+SearchMessage noAnswersMessage(
+  String query, {
+  bool direct = false,
+}) => SearchMessage(
+  direct
+      ? 'Save this search to check for matches later.'
+      : 'Nobody shared anything matching “$query”. Try fewer words, without a '
+            'year or format.',
   MessageTone.quiet,
   MessageAction.saveToWishlist,
 );

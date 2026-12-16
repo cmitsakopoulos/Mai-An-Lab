@@ -921,8 +921,10 @@ class _SearchScreenState extends State<SearchScreen> {
     }
     final q = ctrl.activeQuery;
     if (ctrl.isSoulseek && ctrl.soulseek != null) {
-      // Nobody shared anything: tips, and the wishlist keeps looking (E7).
-      final m = noAnswersMessage(q);
+      final m = noAnswersMessage(
+        q,
+        direct: ctrl.soulseek?.iphoneMode == IPhoneSoulseekMode.direct,
+      );
       out.add(
         SearchEmptyState(
           icon: Icons.travel_explore_rounded,
@@ -1016,6 +1018,10 @@ class _SearchScreenState extends State<SearchScreen> {
           ? 'Replies were incomplete. This iPhone was busy.'
           : block == SoulseekBlock.noVpn
           ? "This phone's VPN is off. Turn it on, then try again."
+          : ctrl.isSoulseek &&
+                soulseek?.iphoneMode == IPhoneSoulseekMode.direct &&
+                block == null
+          ? ctrl.remoteError!
           : "Couldn't search ${ctrl.sourceLabel}: ${ctrl.remoteError}",
       actionLabel: label,
       onAction: run,

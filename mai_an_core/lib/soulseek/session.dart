@@ -2669,7 +2669,42 @@ class SoulseekSession extends Notifier {
       // Each search's counts: answers, peers turned away or reclaimed,
       // peak sockets and its outcome. Never the query, a peer or a file.
       if (e.type == 'searchStats') {
+        // Only phase and the terminal result describe this search. The window
+        // can also contain unrelated server, Browse, transfer or wishlist traffic.
+        final window = e.data['window'];
         _record('slsk.search', {
+          if (const {
+            'pending',
+            'queued',
+            'writing',
+            'written',
+            'writeFailed',
+          }.contains(e.data['phase']))
+            'phase': e.data['phase'],
+          if (window is Map)
+            'window': {
+              if (window['overlap'] case final bool overlap) 'overlap': overlap,
+              for (final k in const [
+                'serverFrames',
+                'peerOffers',
+                'invalidOffers',
+                'preAdmissionFailed',
+                'offerReuse',
+                'connected',
+                'connectFailed',
+                'pierceWritten',
+                'pierceFailed',
+                'replyFrames',
+                'repeatFrames',
+                'decodeFailed',
+                'unmatched',
+                'filtered',
+                'delivered',
+              ])
+                if (window[k] case final int count
+                    when count >= 0 && count <= 0x7fffffff)
+                  k: count,
+            },
           for (final k in const [
             'responses',
             'users',
@@ -2684,7 +2719,9 @@ class SoulseekSession extends Notifier {
             'live',
             'bound',
           ])
-            if (e.data[k] case final int count when count >= 0) k: count,
+            if (e.data[k] case final int count
+                when count >= 0 && count <= 0x7fffffff)
+              k: count,
           if (const {
             'cancelled',
             'completed',

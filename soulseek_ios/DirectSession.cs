@@ -58,6 +58,7 @@ sealed class DirectSession
     sealed class SearchRun
     {
         public string? Reason;
+        public volatile TaskCompletionSource? Writing;
         public void Request(string reason) => Interlocked.CompareExchange(ref Reason, reason, null);
     }
     readonly ShareIndex.Builder shareBuilder = new();
@@ -78,6 +79,7 @@ sealed class DirectSession
     volatile string[] excluded = [];
     // Peer message sockets, bounded so one search cannot fill the table.
     readonly PeerSockets peerSockets = new();
+    readonly SearchWindows searchWindows = new();
     // The one confirmed queue: at most one active peer file.
     AlbumQueue? queue;
     RouteGuard? guard;
@@ -384,7 +386,7 @@ sealed class DirectSession
                 throw new SocketException((int)SocketError.TooManyOpenSockets);
             }
             BindOrClose(s, true);
-        }) { PeerActivity = peerSockets.Observe };
+        }) { PeerActivity = peerSockets.Observe, SearchActivity = searchWindows.Count };
         // Endpoints of transfers in flight: their peers' connections are kept.
         HashSet<IPAddress> Busy()
         {
@@ -416,7 +418,7 @@ sealed class DirectSession
             acceptDistributedChildren: false, distributedChildLimit: 0, messageTimeout: 12000,
             maximumConcurrentUploads: slots,
             serverConnectionOptions: guard == null ? null : Bound(),
-            peerConnectionOptions: guard == null ? null : PeerBound(),
+            peerConnectionOptions: guard == null ? new ConnectionOptions { SearchActivity = searchWindows.Count } : PeerBound(),
             transferConnectionOptions: guard == null ? null : Bound(),
             distributedConnectionOptions: guard == null ? null : Bound(),
             incomingConnectionOptions: guard == null ? null : new ConnectionOptions(configureSocket: AcceptBound),
@@ -452,7 +454,9 @@ sealed class DirectSession
                 PauseQueue(routeLost ? guard!.LostCode : kicked ? AlbumQueue.Reasons.Kicked : AlbumQueue.Reasons.SessionEnded,
                     message + (kicked ? " Tap Resume album to sign in here again." : " Tap Resume album to continue."));
             }
-            Emit(Ended(routeLost ? "network" : kicked ? "kicked" : "died", message, routeLost ? guard!.LostCode : null));
+            var end = Ended(routeLost ? "network" : kicked ? "kicked" : "died", message, routeLost ? guard!.LostCode : null);
+            if (kicked || routeLost) Emit(end);
+            else _ = ReportDisconnect(end);
         };
         using var login = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         login.CancelAfter(TimeSpan.FromSeconds(30));
@@ -473,6 +477,21 @@ sealed class DirectSession
                 ? "Could not reach the Soulseek server through the verified VPN. Check the VPN and try again."
                 : "Could not reach the Soulseek server. Check cellular data or Wi-Fi on this iPhone and try again."));
         }
+    }
+
+    // A failed write can raise Disconnected inside WriteAsync. Dart stops
+    // listening on "ended". Allow the failing writer to enqueue its summary
+    // first, without blocking teardown or waiting for a search to time out.
+    async Task ReportDisconnect(JsonObject end)
+    {
+        var writes = searches.Values.Select(run => run.Writing?.Task)
+            .OfType<Task>().Where(task => !task.IsCompleted).ToArray();
+        if (writes.Length > 0)
+        {
+            try { await Task.WhenAll(writes).WaitAsync(TimeSpan.FromMilliseconds(250)); }
+            catch (TimeoutException) { }
+        }
+        Emit(end);
     }
 
     // Accepted connections must have arrived at the tunnel's own address.
@@ -611,7 +630,9 @@ sealed class DirectSession
         var outcome = "completed";
         int responses = 0, files = 0, locked = 0, chunks = 0;
         var users = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var window = searchWindows.Begin();
         var round = peerSockets.NewSearch();
+        var phase = "pending";
         const int maxResponses = 250, maxFiles = 25000;
         try
         {
@@ -652,20 +673,52 @@ sealed class DirectSession
                 }
             }, options: new SearchOptions(searchTimeout: 15000,
                 responseFilter: r => r.Username.Length is > 0 and <= 64,
-                fileFilter: f => f.Filename.Length is > 0 and <= 1024 && f.Size >= 0), cancellationToken: ct);
+                fileFilter: f => f.Filename.Length is > 0 and <= 1024 && f.Size >= 0,
+                stateChanged: state =>
+                {
+                    if (state.Search.State == SearchStates.Queued) phase = "queued";
+                    if (state.Search.State == SearchStates.InProgress)
+                    {
+                        phase = "written";
+                        run.Writing?.TrySetResult();
+                    }
+                })
+            {
+                BeforeWrite = () =>
+                {
+                    phase = "writing";
+                    run.Writing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+            }, cancellationToken: ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { outcome = "cancelled"; }
-        catch (Exception) { error = "Search failed. Please try again."; outcome = "failed"; }
+        catch (ArgumentException) when (phase == "pending")
+        {
+            error = "Search needs at least one word with two or more characters.";
+            outcome = "failed";
+        }
+        catch (Exception)
+        {
+            if (phase == "writing") phase = "writeFailed";
+            error = phase switch
+            {
+                "writeFailed" => "Couldn’t send the search. Try again.",
+                "written" => "Couldn’t finish the search. Try again.",
+                _ => "Couldn’t start the search. Try again."
+            };
+            outcome = "failed";
+        }
         finally
         {
             lock (run)
             {
-                searches.TryRemove(id, out _);
                 var reason = outcome == "failed" ? outcome : run.Reason ?? outcome;
                 if (reason == "cap") outcome = "truncated";
                 else if (reason != "completed" && reason != "failed") outcome = "cancelled";
                 if (outcome == "cancelled" && reason != "stop") error = "Operation cancelled";
                 var stats = peerSockets.Stats(round);
+                stats["phase"] = phase;
+                stats["window"] = searchWindows.End(window);
                 stats["responses"] = responses;
                 stats["users"] = users.Count;
                 stats["files"] = files;
@@ -675,6 +728,8 @@ sealed class DirectSession
                 stats["reason"] = reason;
                 Emit(new JsonObject { ["kind"] = "event", ["type"] = "searchStats", ["json"] = stats.ToJsonString() });
                 Emit(new JsonObject { ["kind"] = "searchDone", ["id"] = id, ["error"] = error, ["stats"] = stats.DeepClone() });
+                run.Writing?.TrySetResult();
+                searches.TryRemove(id, out _);
             }
         }
     }
@@ -1272,6 +1327,64 @@ sealed class DirectSession
             catch (Exception e) { Report(ct.IsCancellationRequested ? "cancelled" : "failed", e.Message); }
         });
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// One fixed set of counters per Direct session. Uncorrelated traffic (including
+/// unrelated peer activity) belongs to the time window, never to a search token.
+/// </summary>
+sealed class SearchWindows
+{
+    static readonly (SearchSignal Signal, string Key)[] Fields = [
+        (SearchSignal.ServerFrame, "serverFrames"),
+        (SearchSignal.Offer, "peerOffers"),
+        (SearchSignal.InvalidOffer, "invalidOffers"),
+        (SearchSignal.PreAdmissionFailed, "preAdmissionFailed"),
+        (SearchSignal.OfferReuse, "offerReuse"),
+        (SearchSignal.Connected, "connected"),
+        (SearchSignal.ConnectFailed, "connectFailed"),
+        (SearchSignal.PierceWritten, "pierceWritten"),
+        (SearchSignal.PierceFailed, "pierceFailed"),
+        (SearchSignal.ReplyFrame, "replyFrames"),
+        (SearchSignal.RepeatFrame, "repeatFrames"),
+        (SearchSignal.DecodeFailed, "decodeFailed"),
+        (SearchSignal.Unmatched, "unmatched"),
+        (SearchSignal.Filtered, "filtered"),
+        (SearchSignal.Delivered, "delivered"),
+    ];
+    readonly long[] totals = new long[Fields.Length];
+    long generation;
+    int active;
+
+    internal readonly record struct Window(long[] Start, long Generation, bool AlreadyActive);
+
+    public void Count(SearchSignal signal) => Interlocked.Increment(ref totals[(int)signal]);
+
+    public Window Begin()
+    {
+        lock (totals)
+        {
+            var start = new long[totals.Length];
+            for (var i = 0; i < start.Length; i++) start[i] = Volatile.Read(ref totals[i]);
+            return new Window(start, ++generation, active++ != 0);
+        }
+    }
+
+    public JsonObject End(Window window)
+    {
+        lock (totals)
+        {
+            active--;
+            var result = new JsonObject { ["overlap"] = window.AlreadyActive || window.Generation != generation };
+            foreach (var (signal, key) in Fields)
+            {
+                var i = (int)signal;
+                var delta = Volatile.Read(ref totals[i]) - window.Start[i];
+                result[key] = (int)Math.Clamp(delta, 0, int.MaxValue);
+            }
+            return result;
+        }
     }
 }
 

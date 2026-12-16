@@ -235,6 +235,8 @@ if (expect == "correlation")
         session.Command("cancel", Json(new JsonObject { ["id"] = id, ["reason"] = "stop" }));
         while (!done.ContainsKey(id) && clock.Elapsed < until) { Drain(); await Task.Delay(20); }
         return stats.GetValueOrDefault(id) is JsonNode summary &&
+            (string?)summary["phase"] == "written" && summary["window"] is JsonNode window &&
+            (int)window["unmatched"]! == expectedSockets - 1 && (int)window["delivered"]! == 1 &&
             (int)summary["peak"]! == expectedSockets && (string?)summary["reason"] == "stop" &&
             answers.TryGetValue(id, out var users) && users.Contains("ManyPeer001") ? users.Count : -1;
     }
@@ -253,23 +255,44 @@ if (expect == "correlation")
 if (expect == "recovery")
 {
     var failures = new List<string>();
+    // Check the pre-poll conditions themselves. A fixed sleep can stop before
+    // the first frame arrives or start draining a still-growing backlog.
+    var events = (System.Collections.Concurrent.ConcurrentQueue<JsonObject>)typeof(DirectSession)
+        .GetField("events", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+        .GetValue(session)!;
+    async Task WaitQueued(int id, string kind, int count)
+    {
+        var until = clock.Elapsed + TimeSpan.FromSeconds(12);
+        while (clock.Elapsed < until)
+        {
+            if (events.Count(e => (string?)e["kind"] == kind && (int?)e["id"] == id) >= count) return;
+            await Task.Delay(10);
+        }
+        failures.Add("queue timeout");
+    }
     async Task Check(string q, int count, string reason, int stopMs = 0, string? step = null)
     {
         trace.Clear();
         var id = Start(q);
-        if (stopMs > 0)
+        if (stopMs > 0 || q == "unpolled")
         {
-            await Task.Delay(stopMs);
+            if (q == "unpolled") await WaitQueued(id, "searchResponse", count);
+            else await Task.Delay(stopMs);
             // Deliberately do not poll until Stop has reached the native job.
             session.Command("cancel", Json(new JsonObject { ["id"] = id, ["reason"] = reason }));
         }
-        if (q == "backlog") await Task.Delay(3000); // no poll while the queue fills
+        if (q == "backlog") await WaitQueued(id, "searchDone", 1);
         var row = await Finish(step ?? q, q, id);
         File.WriteAllLines(Path.Combine(work, (step ?? q) + ".jsonl"), trace);
         var summary = row["engine"];
         var fileCount = trace.Take(Math.Max(0, trace.Count - 2)).Sum(line =>
             JsonNode.Parse((string)JsonNode.Parse(line)!["json"]!)!["files"]!.AsArray().Count);
-        if (summary == null || (int)summary["files"]! != fileCount ||
+        if (summary == null || summary["window"] is not JsonNode window || (bool)window["overlap"]! ||
+            (string?)summary["phase"] != (q == "a" ? "pending" : "written") ||
+            (q == "unpolled" && (int)window["delivered"]! != 28) ||
+            (q == "fresh blocked" && step == null && (int)window["unmatched"]! < 3500) ||
+            (q == "no matches" && (int)window["replyFrames"]! != 0) ||
+            (int)summary["files"]! != fileCount ||
             (int)summary["chunks"]! != trace.Count - 2 || (int)row["peers"]! != count || (int)row["foreign"]! != 0 ||
             (string?)summary["reason"] != reason || (int)summary["routeRefused"]! != 0 ||
             (int)summary["bound"]! != 3584 || (int)summary["peak"]! > 3584 ||
@@ -278,7 +301,7 @@ if (expect == "recovery")
             (q == "interop alpha" && (int)summary["refused"]! == 0) ||
             (q == "fresh blocked" && step == null && (int)summary["lateReclaimed"]! < 12) ||
             (q == "backlog" && (int)summary["chunks"]! != 512) ||
-            (q == "a" && (string?)row["error"] != "Search failed. Please try again.") ||
+            (q == "a" && (string?)row["error"] != "Search needs at least one word with two or more characters.") ||
             (q == "locked" && ((int)summary["locked"]! != 3 || (int)summary["files"]! != 0)) ||
             (q == "chunks" && ((int)summary["chunks"]! != 280 || (int)summary["users"]! != 28 ||
                 (int)summary["files"]! != 19600)) ||
@@ -292,7 +315,7 @@ if (expect == "recovery")
     await Check("fresh blocked", 12, "completed");
     await Check("fresh blocked", 12, "completed", step: "fresh retry");
     await Check("no matches", 0, "completed");
-    await Check("unpolled", 28, "stop", 60);
+    await Check("unpolled", 28, "stop");
     await Check("locked", 3, "stop", 700);
     await Check("chunks", 28, "completed");
     await Check("file cap", 5, "cap");

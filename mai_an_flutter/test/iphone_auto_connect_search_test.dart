@@ -557,7 +557,7 @@ void main() {
       await settle();
       expect(search.soulseekIncomplete, isFalse);
       expect(search.remoteError, isNull);
-      expect(search.searchSummary?.line, contains('nobody answered'));
+      expect(search.searchSummary?.line, contains('No replies received'));
       expect(search.soulseekPartial, isFalse);
     });
 
@@ -691,6 +691,84 @@ void main() {
   );
 
   test(
+    'only bounded window counts and fixed local stages reach the journal',
+    () async {
+      final done = search.search('private term');
+      await sent(1);
+      wire.finish({
+        'phase': 'written',
+        'reason': 'completed',
+        'outcome': 'completed',
+        'responses': 0,
+        'users': 1 << 40,
+        'window': {
+          'overlap': true,
+          'peerOffers': 3,
+          'replyFrames': 2,
+          'filtered': 1,
+          'decodeFailed': 1,
+          'serverFrames': 1 << 40,
+          'pierceFailed': -1,
+          'delivered': 'private',
+          'identifier': 1,
+          'error': 'private',
+          'peer': 'private',
+          'connected': {'file': 'private'},
+        },
+      });
+      await done;
+      await settle();
+      final counts = journal.lastWhere((e) => e.$1 == 'slsk.search').$2;
+      expect(counts['phase'], 'written');
+      expect(counts['window'], {
+        'overlap': true,
+        'peerOffers': 3,
+        'replyFrames': 2,
+        'filtered': 1,
+        'decodeFailed': 1,
+      });
+      expect(counts.containsKey('users'), isFalse);
+      expect(jsonEncode(counts), isNot(contains('private')));
+      wire.native.add({
+        'kind': 'event',
+        'type': 'searchStats',
+        'json': jsonEncode({
+          'phase': 'private',
+          'window': {'overlap': 'private'},
+        }),
+      });
+      await settle();
+      final invalid = journal.lastWhere((e) => e.$1 == 'slsk.search').$2;
+      expect(invalid.containsKey('phase'), isFalse);
+      expect(invalid['window'], isEmpty);
+    },
+  );
+
+  test(
+    'write failure is recorded before a same-batch disconnect, with no retry',
+    () async {
+      final done = search.search('private term');
+      await sent(1);
+      wire.finish({
+        'phase': 'writeFailed',
+        'reason': 'failed',
+        'outcome': 'failed',
+        'window': {'overlap': false},
+      }, error: 'Couldn’t send the search. Try again.');
+      wire.native.add({'kind': 'ended', 'reason': 'died'});
+      await done;
+      await settle();
+      final count = journal.singleWhere((e) => e.$1 == 'slsk.search').$2;
+      expect(count['phase'], 'writeFailed');
+      expect(count['reason'], 'failed');
+      expect(phone.isConnected, isFalse);
+      expect(search.confirmedEmpty, isFalse);
+      expect(wire.searches, hasLength(1));
+      expect(wire.connects, 1);
+    },
+  );
+
+  test(
     'four stopped searches keep distinct answers on the same login',
     () async {
       for (final (i, n) in [28, 37, 16, 86].indexed) {
@@ -746,7 +824,7 @@ void main() {
         final summary = search.searchSummary!.line;
         expect(
           summary,
-          contains(people == 0 ? 'nobody answered' : '$people people'),
+          contains(people == 0 ? 'No replies received' : '$people people'),
         );
         if (name == 'file cap' || name == 'backlog') {
           expect(summary, contains('Result limit'));
@@ -882,7 +960,7 @@ void main() {
         expect(search.soulseekPartial, isTrue);
         expect(find.textContaining('Search stopped'), findsOneWidget);
         expect(find.textContaining('Replies were incomplete'), findsOneWidget);
-        expect(find.textContaining('Nobody shared anything'), findsNothing);
+        expect(find.textContaining('Save this search to check'), findsNothing);
         expect(find.text('Try again').hitTestable(), findsOneWidget);
         expect(wire.searches, hasLength(1));
         await t.pumpWidget(const SizedBox.shrink());
@@ -947,7 +1025,7 @@ void main() {
           'locked' => 'Only locked',
           'truncated' => 'Result limit',
           'stopped' => 'Search stopped',
-          _ => 'nobody answered',
+          _ => 'No replies received',
         });
         final retry = find.text('Try again');
         expect(retry, findsOneWidget);
@@ -963,7 +1041,7 @@ void main() {
           await frames(t);
         }
         expect(
-          find.textContaining('Nobody shared anything'),
+          find.textContaining('Save this search to check'),
           state == 'empty' ? findsOneWidget : findsNothing,
         );
         position.jumpTo(0);

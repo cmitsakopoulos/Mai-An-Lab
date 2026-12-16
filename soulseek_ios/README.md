@@ -42,7 +42,7 @@ Build the simulator target `tool/iphone_direct_background_smoke.dart` with the r
 
 ## Repeat the Direct search recovery test
 
-From the repository root on macOS, set `PROTOCOL` to the `src` folder of the pinned Soulseek.NET checkout with the four patches applied in the order in `build.sh`. Use a scratch output directory. The host exercises the engine against loopback peers and records their synthetic replies for replay through Flutter. Never point it at a real account or a real server.
+From the repository root on macOS, set `PROTOCOL` to the `src` folder of the pinned Soulseek.NET checkout with the five patches applied in the order in `build.sh`. Use a scratch output directory. The host exercises the engine against loopback peers and records their synthetic replies for replay through Flutter. Never point it at a real account or a real server.
 
 ```sh
 out=$(mktemp -d)
@@ -52,6 +52,19 @@ dotnet build soulseek_ios/tests/SearchPressure/SearchPressure.csproj -p:DirectPr
 ```
 
 The host lowers its own descriptor limit to 4,096. It checks replacement during a late wave, Stop before polling, locked replies, response splitting, the file and pending-message bounds, silence and an invalid request. Without `RECOVERY_TRACES` the Flutter tests still run the synthetic wire and screen cases.
+
+Run `python3 soulseek_ios/tests/SearchPressure/recovery.py "$out" correlation` against the same host build to check the separate reconnect fix. A slow response to the previous login must be unmatched and the current answer must still be delivered.
+
+## Direct search journal
+
+Each finished Direct search appends one `slsk.search` summary. No probe or retry is sent. The request's `phase` advances from `pending` through `queued` and `writing`. A successful local write gives `written`. An exception during that write gives `writeFailed`. Cancellation during a write can leave `writing`. Neither a returned socket write nor a normal timeout confirms server distribution. Read the terminal `outcome` and `reason` separately.
+
+The nested `window` contains bounded session activity during that interval. Its counts can include unrelated searches, wishlist activity and peer traffic. Overlapping Direct windows both have `overlap` set and can count the same activity. Do not sum overlapping windows or attribute their offers or frames to a particular query.
+
+- `serverFrames` counts server frames. `peerOffers` counts parsed P offers. `invalidOffers` includes any malformed connection offer. `preAdmissionFailed` counts peer TCP client construction failures before the socket gate.
+- `offerReuse` counts cached connection lookups that succeeded. `connected` and `connectFailed` count new indirect TCP attempts. `pierceWritten` and `pierceFailed` describe the local handshake write only.
+- `replyFrames` counts inbound result frames. `repeatFrames` counts subsequent frames on the same connection. `decodeFailed`, `unmatched` and `filtered` separate invalid frames, inactive tokens and protocol or response filter rejection. `delivered` counts protocol callback delivery in the window. Read the existing top-level `responses`, `files` and `chunks` for the actual search.
+- No offers after a write leaves distribution, matching and reachability unresolved. Do not infer an account restriction from silence.
 
 ## Repeat the foreground smoke test
 
@@ -89,4 +102,4 @@ The focused Flutter suite passed 106 tests, including fresh onboarding for both 
 
 ## Engine source and notices
 
-Mai-An Direct uses the Soulseek.NET 10.0.2 source pinned in `build.sh`. The patch in `protocol/typed-waiter.patch` replaces its dynamic completion calls with typed delegates for Native AOT. The shared `passive.patch` advertises port zero when the listener is disabled. The patch in `protocol/filename-encoding.patch` preserves the encoding of each advertised remote path when requesting the file. The iPhone-only `protocol/peer-activity.patch` reports search token validity and other peer activity for socket reclamation. The upstream copyright and license headers are preserved. The full GPLv3 license with section 7 terms and the notices ship alongside the framework. The app displays the modified-version notice in the direct session sheet. See [NOTICE](NOTICE), [LICENSE](LICENSE) and [pinned upstream source](https://github.com/jpdillingham/Soulseek.NET/tree/94fba7d4056796af067e6d7b2a8628099723cd26).
+Mai-An Direct uses the Soulseek.NET 10.0.2 source pinned in `build.sh`. The patch in `protocol/typed-waiter.patch` replaces its dynamic completion calls with typed delegates for Native AOT. The shared `passive.patch` advertises port zero when the listener is disabled. The patch in `protocol/filename-encoding.patch` preserves the encoding of each advertised remote path when requesting the file. The iPhone-only `protocol/peer-activity.patch` reports search token validity and other peer activity for socket reclamation. The iPhone-only `protocol/search-stages.patch` exposes fixed protocol signals and the local write boundary. The upstream copyright and license headers are preserved. The full GPLv3 license with section 7 terms and the notices ship alongside the framework. The app displays the modified-version notice in the direct session sheet. See [NOTICE](NOTICE), [LICENSE](LICENSE) and [pinned upstream source](https://github.com/jpdillingham/Soulseek.NET/tree/94fba7d4056796af067e6d7b2a8628099723cd26).

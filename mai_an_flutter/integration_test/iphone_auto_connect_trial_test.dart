@@ -276,12 +276,10 @@ void main() {
           }
         }
         return {
-          'query': q.split(' ').last,
           'group': hi - lo,
           'answered': inGroup,
           'foreign': foreign,
-          'summary': ctrl.searchSummary?.line,
-          'error': ctrl.remoteError,
+          'failed': ctrl.remoteError != null,
           'incomplete': ctrl.soulseekIncomplete,
           'partial': ctrl.soulseekPartial,
           'logins': logins(),
@@ -388,7 +386,7 @@ void main() {
       );
       if (crowded['incomplete'] == true) {
         expect(find.textContaining('Replies were incomplete'), findsOneWidget);
-        expect(find.textContaining('Nobody shared anything'), findsNothing);
+        expect(find.textContaining('Save this search to check'), findsNothing);
         // Where the user sees it: the results at the top, the problem line
         // under the header, its action tapped in place.
         await t.fling(
@@ -424,8 +422,8 @@ void main() {
       expect(empty['incomplete'], isFalse);
       expect(empty['partial'], isFalse);
       expect(ctrl.remoteError, isNull);
-      expect(ctrl.searchSummary?.line, contains('nobody answered'));
-      expect(find.textContaining('Nobody shared anything'), findsOneWidget);
+      expect(ctrl.searchSummary?.line, contains('No replies received'));
+      expect(find.textContaining('Save this search to check'), findsOneWidget);
       expect(find.text('Try again').hitTestable(), findsOneWidget);
 
       // 6. The album finished without a pause or a retry.
@@ -439,13 +437,23 @@ void main() {
         'states': [for (final i in items) i.queueState],
       });
       expect(items.map((i) => i.queueState), everyElement('completed'));
-      final searches = [
+      final searches = <Map<String, Object?>>[
         for (final e in mine())
-          if (e['kind'] == 'slsk.search') e['data'],
+          if (e['kind'] == 'slsk.search') e['data']! as Map<String, Object?>,
       ];
-      mark('journal-searches', searches);
+      expect(searches, isNotEmpty);
+      expect(searches.last['phase'], 'written');
+      expect(searches.last['responses'], 0);
+      expect(searches.last['reason'], 'completed');
+      expect(searches.first['phase'], 'written');
+      expect((searches.first['window']! as Map)['peerOffers'], greaterThan(0));
+      expect(
+        (searches.first['window']! as Map)['pierceWritten'],
+        greaterThan(0),
+      );
+      expect((searches.first['window']! as Map)['delivered'], greaterThan(0));
       expect(count('slsk.route'), 0, reason: 'no busy route episode');
-      for (final data in searches.cast<Map<String, Object?>>()) {
+      for (final data in searches) {
         expect(
           data.keys.where(
             (k) => !const {
@@ -463,6 +471,8 @@ void main() {
               'peak',
               'live',
               'bound',
+              'phase',
+              'window',
               'outcome',
               'reason',
             }.contains(k),
@@ -470,6 +480,38 @@ void main() {
           isEmpty,
         );
       }
+
+      for (final data in searches) {
+        expect(
+          data['phase'],
+          isIn(['pending', 'queued', 'writing', 'written', 'writeFailed']),
+        );
+        final window = data['window']! as Map;
+        expect(window['overlap'], isA<bool>());
+        expect(window.keys.toSet(), {
+          'overlap',
+          'serverFrames',
+          'peerOffers',
+          'invalidOffers',
+          'preAdmissionFailed',
+          'offerReuse',
+          'connected',
+          'connectFailed',
+          'pierceWritten',
+          'pierceFailed',
+          'replyFrames',
+          'repeatFrames',
+          'decodeFailed',
+          'unmatched',
+          'filtered',
+          'delivered',
+        });
+        for (final k in window.keys.where((k) => k != 'overlap')) {
+          expect(window[k], isA<int>());
+          expect(window[k], inInclusiveRange(0, 0x7fffffff));
+        }
+      }
+      mark('journal-searches', searches);
 
       // 7. Go offline holds; the next submitted search after the floor
       // logs in once.

@@ -1189,6 +1189,8 @@ class SearchTabController extends ChangeNotifier {
               ? e.message
               : e is SoulseekSearchIncomplete
               ? e.message
+              : control != null && e is SoulseekEngineException
+              ? e.message
               : 'Soulseek search ended: $e';
           _soulseekIncomplete = e is SoulseekSearchIncomplete;
           _notify();

@@ -14,6 +14,29 @@ void Check(bool ok, string what)
     if (!ok) failures++;
 }
 
+// Window events may be shared by simultaneous searches. The finished window
+// must not consume the other one's counters or leak them to a later login.
+{
+    var counters = new SearchWindows();
+    counters.Count(Soulseek.SearchSignal.ServerFrame);
+    var a = counters.Begin();
+    foreach (var signal in Enum.GetValues<Soulseek.SearchSignal>()) counters.Count(signal);
+    var b = counters.Begin();
+    Parallel.For(0, 4096, _ => counters.Count(Soulseek.SearchSignal.ReplyFrame));
+    var second = counters.End(b);
+    var first = counters.End(a);
+    Check((bool)first["overlap"]! && (bool)second["overlap"]! &&
+        (int)first["replyFrames"]! == 4097 && (int)second["replyFrames"]! == 4096 &&
+        (int)first["serverFrames"]! == 1 && (int)second["serverFrames"]! == 0,
+        "overlap in both directions, independent baselines and concurrent increments");
+    Check(first.Count == 1 + Enum.GetValues<Soulseek.SearchSignal>().Length &&
+        first.Where(kv => kv.Key is not ("overlap" or "replyFrames")).All(kv => (int)kv.Value! == 1),
+        "each protocol signal has one numeric field");
+    var next = counters.End(counters.Begin());
+    Check(!(bool)next["overlap"]! && next.Where(kv => kv.Key != "overlap").All(kv => (int)kv.Value! == 0),
+        "quiet window resets all activity without retaining search state");
+}
+
 // No socket connects. A stale result may be displaced, while current
 // replies, reused Browse/chat channels and asked-for sockets must survive.
 {
