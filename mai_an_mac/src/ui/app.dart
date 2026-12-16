@@ -190,7 +190,7 @@ window.addEventListener('hashchange', route);
 // A sticky toolbar gets its hairline only once it is actually stuck.
 window.addEventListener('scroll', () => {
   const t = document.querySelector('section.page:not([hidden]) .toolbar');
-  if (t) t.classList.toggle('stuck', t.getBoundingClientRect().top <= 0.5 && window.scrollY > 0);
+  if (t) t.classList.toggle('stuck', t.getBoundingClientRect().top <= (parseFloat(getComputedStyle(t).top) || 0) + 0.5 && window.scrollY > 0);
 }, {passive: true});
 let gChordAt = 0;
 window.addEventListener('keydown', e => {
@@ -209,6 +209,7 @@ window.addEventListener('keydown', e => {
   if (k) showPage(k);
 });
 $('who').addEventListener('click', () => go('devices'));
+$('who').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go('devices'); } });
 // Home's search field: omni dropdown when Library is picked, search results otherwise.
 mountOmni($('searchQ'), $('omniList'), {enabled: () => searchSource() === 'local'});
 function focusSearch() {

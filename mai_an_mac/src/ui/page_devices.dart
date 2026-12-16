@@ -17,7 +17,7 @@ import {revealItem, installHint} from '/js/core.js';
 import {clearCacheButton, cacheSize} from '/js/household.js';
 import {renderPhone} from '/js/pages/phone.js';
 import {renderUpdates} from '/js/pages/updates.js';
-import {renderTransfers, leaveTransfers} from '/js/pages/transfers.js';
+import {renderTransfers} from '/js/pages/transfers.js';
 import {drawGraph, LENSES, pathWord, msText, rateText, relayPlace, keepFormatLabel} from '/js/netgraph.js';
 
 // ── Tabs ── `#devices/<tab>` picks one; a section link such as
@@ -44,13 +44,14 @@ function paintTabs(s) {
 
 function showTab(t) {
   if (!TABS.includes(t)) return;
-  const bar = $('devTabs'), stuck = bar.getBoundingClientRect().top <= 0.5 && window.scrollY > 0;
+  const bar = $('devTabs'), barTop = parseFloat(getComputedStyle(bar).top) || 0;
+  const stuck = bar.getBoundingClientRect().top <= barTop + 0.5 && window.scrollY > 0;
   devTab = devSub = app.sub = t;
   localStorage.setItem('maian.devtab', t);
   history.replaceState(null, '', '#devices/' + t);
   if (app.S) renderDevices(app.S);
   // Keep the bar where it was: a new tab starts at its top, not mid-way.
-  if (stuck) window.scrollTo(0, bar.parentElement.querySelector('.dev-panel:not([hidden])').offsetTop - bar.offsetHeight - 8);
+  if (stuck) window.scrollTo(0, bar.parentElement.querySelector('.dev-panel:not([hidden])').offsetTop - bar.offsetHeight - barTop - 8);
 }
 
 export function renderDevices(s) {
@@ -61,8 +62,7 @@ export function renderDevices(s) {
   renderPhone(s);
   renderUpdates(s);
   renderReports(s);
-  // Only the open Transfers tab follows the phone's downloads live.
-  if (devTab === 'transfers') renderTransfers(s); else leaveTransfers();
+  if (devTab === 'transfers') renderTransfers(s);
   if (devTab === 'activity') { renderCache(s); pullJournal(true); }
   renderLog(s);
 }

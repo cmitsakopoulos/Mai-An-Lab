@@ -167,6 +167,13 @@ void main() {
     );
   });
 
+  test('Top segmented header replaces left sidebar', () {
+    expect(uiHtml, contains('class="topbar"'));
+    expect(uiHtml, isNot(contains('<aside class="side">')));
+    expect(uiHtml, contains('class="menu top-nav" id="menu"'));
+    expect(uiHtml, contains('class="top-gear"'));
+  });
+
   test('Downloads section and module exist without sidebar nav entry', () {
     expect(uiHtml, contains('data-page="downloads"'));
     expect(uiHtml, isNot(contains('href="#downloads"')));
