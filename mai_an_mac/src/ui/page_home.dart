@@ -243,15 +243,20 @@ function drawReleases(s) {
   const secs = (L && L.sections) || {};
   const list = (L && L.newReleases) || [];
   const can = rpcCan(s, 'search.landing');
-  const sig = [can, secs.newReleases, L && L.refreshingReleases, list.map(r => r.artist + r.title).join(','), rpcCan(s, 'search.refresh_releases'), rpcCan(s, 'search.image')].join('|');
+  const canImg = rpcCan(s, 'search.image') || !!(s.online_here && s.online_here.available);
+  const canRefresh = rpcCan(s, 'search.refresh_releases');
+  const show = secs.newReleases !== false && (list.length > 0 || (can && !!(L && L.refreshingReleases)));
+  const sig = [show, L && L.refreshingReleases, list.map(r => r.artist + r.title + '|' + (r.cover || '')).join(','), canRefresh, canImg].join('|');
   if (!changed('releases', sig)) return;
-  if (!can || secs.newReleases === false || (!list.length && !(L && L.refreshingReleases))) { shelf('sec-releases', '', '', []); return; }
+  if (!show) { shelf('sec-releases', '', '', []); return; }
   const tiles = list.slice(0, 18).map(r => {
     const q = [r.artist, r.title].filter(Boolean).join(' ');
     // The phone fetches release covers (the page may not); an older phone
     // can't, so its tiles keep the placeholder instead of a broken image.
     const cover = coverArt('', {seed: r.title || ''});
-    if (r.cover && rpcCan(s, 'search.image')) {
+    const hasImg = !!(r.cover && canImg);
+    cover.dataset.pic = 'r:' + (hasImg ? r.cover : '') + '|' + (r.title || '');
+    if (hasImg) {
       const im = el('img', {src: extCover(r.cover), alt: '', loading: 'lazy'});
       im.addEventListener('error', () => im.remove());
       cover.append(im);
@@ -263,10 +268,10 @@ function drawReleases(s) {
   const desc = L.refreshingReleases ? 'The phone is checking your artists now.'
     : sync && sync.finishedAt ? 'Checked ' + agoMs(sync.finishedAt * (sync.finishedAt < 1e12 ? 1000 : 1)) + ' · ' + sync.artistsChecked + ' artists. Click one to find it to download.'
     : 'Releases by artists in your library. Click one to find it to download.';
-  const noCovers = list.some(r => r.cover) && !rpcCan(s, 'search.image') ? ' Update Mai An on the phone to see their covers.' : '';
+  const noCovers = list.some(r => r.cover) && !canImg ? ' Update Mai An on the phone to see their covers.' : '';
   const actions = [];
   if (L.refreshingReleases) actions.push(badge('Checking…', 'warn'));
-  else if (rpcCan(s, 'search.refresh_releases')) actions.push(btn('Check now', checkReleases, 'ghost', 'refresh'));
+  else if (canRefresh) actions.push(btn('Check now', checkReleases, 'ghost', 'refresh'));
   shelf('sec-releases', 'New from your artists', desc + noCovers, tiles.length ? tiles : [el('div', {class: 'small mute'}, 'Looking for new releases…')], ...actions);
 }
 

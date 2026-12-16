@@ -14,7 +14,7 @@ import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {artistArt} from '/js/covers.js';
 import {recentSearches, rememberSearch, completionFor, matchingRecent, ghostText, recentRow} from '/js/suggest.js';
 import {confirmAction, confirmPrompt, openSheet} from '/js/components.js';
-import {addressedActive, addressedJobRow, addressedJobs, withTakeOver} from '/js/download_jobs.js';
+import {addressedActive, addressedJobs, withTakeOver} from '/js/download_jobs.js';
 
 // ── Where Soulseek runs (5.2 F9, D20/D23) ──
 // This Mac searches and downloads with its own Soulseek; the page goes
@@ -136,8 +136,6 @@ const SR = {
   slskSubUnsub: null,
   subPending: false,
   downloads: null,
-  downloadsSheet: null,
-  addressedSnapshot: '',
   sessionSheet: null,
   targets: null,
   targetsPending: null,
@@ -153,7 +151,14 @@ const SR = {
   landing: null,
   landingAt: 0,
   landingLoading: false,
+  landingSig: '',
+  landingNodes: [],
   sortFor: null,
+  capPrevActive: 0,
+  capSeenFailures: 0,
+  capJustDone: false,
+  capDoneTimer: null,
+  capDom: null,
 };
 
 // ── Refine preferences (kept per source, like the phone's SearchRefine) ──
@@ -249,17 +254,28 @@ async function refreshRows() {
   if (app.S) drawSearch(app.S);
 }
 
-// No silent caps (5.2 P5): a long list shows its first rows and says how
-// many more there are, with a button for the next ones.
+// Reveal-on-scroll (F10): no "Show more" button and no remaining count.
 const SHOW_STEP = 200;
+const revealObserver = typeof IntersectionObserver !== 'undefined'
+  ? new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const key = entry.target.dataset.revealKey;
+        if (!key) continue;
+        revealObserver.unobserve(entry.target);
+        SR.showN[key] = (SR.showN[key] || SHOW_STEP) + SHOW_STEP;
+        if (app.S) drawSearch(app.S);
+      }
+    }, {rootMargin: '240px'})
+  : null;
+
 function capped(list, key, render) {
   const n = SR.showN[key] || SHOW_STEP;
   const out = list.slice(0, n).map(render);
-  const left = list.length - n;
-  if (left > 0) {
-    out.push(el('div', {class: 'row', style: 'justify-content:center;padding:10px'},
-      btn('Show ' + Math.min(SHOW_STEP, left) + ' more · ' + left.toLocaleString() + ' not shown yet',
-        () => { SR.showN[key] = n + SHOW_STEP; drawSearch(app.S); }, 'ghost')));
+  if (list.length > n) {
+    const sentinel = el('div', {class: 'search-sentinel', 'data-reveal-key': key, 'aria-hidden': 'true'});
+    if (revealObserver) revealObserver.observe(sentinel);
+    out.push(sentinel);
   }
   return out;
 }
@@ -290,7 +306,7 @@ async function loadMoreOnline() {
 
 function filterCount() {
   const r = rf();
-  return [SR.filterText.trim(), r.hideOwned, r.lossless, r.freeSlot, r.format, r.minBr].filter(Boolean).length;
+  return [r.sort && r.sort !== 'relevance', SR.filterText.trim(), r.hideOwned, r.lossless, r.freeSlot, r.format, r.minBr].filter(Boolean).length;
 }
 
 function uid(prefix) {
@@ -510,14 +526,6 @@ export function renderSearch(s) {
   if (external(SR.source) && SR.q.trim()) loadTargets();
   if (SR.source !== 'soulseek' && !SR.q.trim()) wantLanding();
 
-  if (SR.downloadsSheet) {
-    const snapshot = JSON.stringify(addressedJobs());
-    if (snapshot !== SR.addressedSnapshot) {
-      SR.addressedSnapshot = snapshot;
-      SR.downloadsSheet.setBody(downloadsBody());
-    }
-  }
-
   drawSearch(s);
 }
 
@@ -582,7 +590,6 @@ function receiveDownloads(data) {
     for (const id of SR.dismissals) if (!failed.has(id)) SR.dismissals.delete(id);
     SR.sessionSheet?.setBody(sessionControls(app.S));
   }
-  SR.downloadsSheet?.setBody(downloadsBody());
 }
 
 function stopSoulseekSub() {
@@ -663,13 +670,25 @@ function runQuery(q) {
 
 function landingCards() {
   const L = SR.landing;
+  const onlineSrc = SR.source === 'deezer' ? 'deezer' : 'qobuz';
+  const canImg = rpcCan(app.S, 'search.image') || onHere().available;
+  const sig = JSON.stringify([
+    L ? [L.sections, L.refreshingReleases, L.newReleases, L.mostPlayed, L.topArtists, L.topGenres, L.counts] : null,
+    SR.landingLoading && rpcCan(app.S, 'search.landing'),
+    onlineSrc,
+    canImg,
+    rpcCan(app.S, 'search.refresh_releases'),
+    !!(app.S && app.S.artist_pictures),
+  ]);
+  if (sig === SR.landingSig) return SR.landingNodes;
+  SR.landingSig = sig;
   if (!L) {
-    return SR.landingLoading && rpcCan(app.S, 'search.landing')
+    SR.landingNodes = SR.landingLoading && rpcCan(app.S, 'search.landing')
       ? [el('div', {class: 'card', style: 'margin-top:14px'}, empty('spark', 'Loading your Search cards…', ''))]
       : [];
+    return SR.landingNodes;
   }
   const cards = [];
-  const onlineSrc = SR.source === 'deezer' ? 'deezer' : 'qobuz';
 
   // Recent searches are in the search field's drop-down, not a card.
 
@@ -733,12 +752,16 @@ function landingCards() {
     cards.push(el('div', {class: 'grid g4'}, tile('Tracks', c.tracks), tile('Albums', c.albums), tile('Artists', c.artists), tile('Playlists', c.playlists)));
   }
 
-  if (!cards.length) return [];
-  return [el('div', {class: 'grid', style: 'margin-top:14px'},
+  if (!cards.length) {
+    SR.landingNodes = [];
+    return SR.landingNodes;
+  }
+  SR.landingNodes = [el('div', {class: 'grid', style: 'margin-top:14px'},
     el('div', {class: 'row between'},
       el('span', {class: 'small mute'}, 'From the phone’s Search page'),
       btn(SR.landingLoading ? 'Refreshing…' : 'Refresh', () => loadLanding(true), 'ghost small', 'refresh')),
     cards)];
+  return SR.landingNodes;
 }
 
 // ── Searches ──
@@ -1169,7 +1192,6 @@ function setSoulseekDownloads(soulseek) {
   if (soulseek?.here) {
     SR.slskHereLatest = soulseek;
     SR.sessionSheet?.setBody(sessionControls(app.S));
-    SR.downloadsSheet?.setBody(downloadsBody());
     return;
   }
   receiveDownloads({...SR.downloads, soulseek});
@@ -1194,8 +1216,6 @@ function transferFor(it, parent) {
 async function tryElse(transfer) {
   if (SR.recovery.has(transfer.id)) return;
   SR.recovery.add(transfer.id);
-  const fromDownloads = !!SR.downloadsSheet;
-  SR.downloadsSheet?.close();
   try {
     const message = transferMessage(transfer);
     const confirmed = await confirmPrompt({title: message.actionLabel || 'Try someone else',
@@ -1209,7 +1229,6 @@ async function tryElse(transfer) {
     notify(e.message || 'Could not find another source', {kind: 'problem'});
   } finally {
     SR.recovery.delete(transfer.id);
-    if (fromDownloads && document.body.dataset.page === 'search') openDownloads();
   }
 }
 
@@ -1220,97 +1239,8 @@ function recoveryButton(transfer) {
     ? btn(message.actionLabel, () => tryElse(transfer), 'ghost small', 'refresh') : null;
 }
 
-async function applyDownloadAction(method, params) {
-  try {
-    const res = await rpcCall(method, params, {timeoutMs: 15000});
-    if (res?.state) receiveDownloads(res.state);
-    else if (res?.soulseek) setSoulseekDownloads(res.soulseek);
-    else if (rpcCan(app.S, 'downloads.state')) receiveDownloads(await rpcCall('downloads.state'));
-    drawSearch(app.S);
-  } catch (e) { notify(e.message || 'Download action failed', {kind: 'problem'}); }
-}
-
-function downloadActions(it, soulseek) {
-  const {action, actionLabel, tone} = transferMessage(it);
-  const label = (name, text) => (action === name && actionLabel) || text;
-  const call = (method, params, text) => rpcCan(app.S, method)
-    ? btn(text, () => applyDownloadAction(method, params), 'ghost small') : null;
-  if (it.jobId) {
-    const params = {jobId: it.jobId};
-    return [
-      runHereButton(it),
-      !it.cancelRequested && ['queued', 'waiting_for_handover', 'running', 'transferring', 'paused_in_use'].includes(it.phase)
-        ? call('jobs.stop', params, label('stop', 'Stop')) : null,
-      ['failed', 'done'].includes(it.phase) ? call('jobs.dismiss', params, label('dismiss', 'Dismiss')) : null,
-    ];
-  }
-  if (soulseek) {
-    return [recoveryButton(it),
-      action === 'stop' || ['requested', 'queuedRemotely', 'paused'].includes(it.state)
-        ? call('soulseek.transfer_action', {action: 'cancel', id: it.id}, label('stop', 'Stop')) : null,
-      tone === 'problem' ? btn(label('dismiss', 'Dismiss'), () => {
-        SR.dismissals.add(it.id);
-        SR.downloadsSheet?.setBody(downloadsBody());
-        drawSearch(app.S);
-      }, 'ghost small') : null];
-  }
-  return [
-    action === 'stop' ? call('downloads.action', {action: 'cancel_current'}, actionLabel) : null,
-    action === 'getAgain' ? call('downloads.action', {action: 'retry', id: it.id}, actionLabel) : null,
-    it.state === 'queued' ? call('downloads.action', {action: 'remove', id: it.id}, 'Remove') : null,
-  ];
-}
-
-function runHereButton(job) {
-  const say = job?.say;
-  return say?.action === 'downloadHere' && rpcCan(app.S, 'jobs.run_here')
-    ? btn(say.actionLabel, () => applyDownloadAction('jobs.run_here', {jobId: job.jobId}), 'ghost small') : null;
-}
-
-function retryHostPeerButton(job) {
-  if (!job?.canRetryPeer || !rpcCan(app.S, 'jobs.try_else')) return null;
-  return btn('Try someone else', async event => {
-    const control = event.currentTarget;
-    control.disabled = true;
-    try {
-      await rpcCall('jobs.try_else', {jobId: job.jobId});
-      notify('Queued with another peer');
-    } catch (error) {
-      control.disabled = false;
-      notify(error.message || 'Could not request another peer', {kind: 'problem'});
-    }
-  }, 'ghost small');
-}
-
-function downloadsBody() {
-  const jobs = (SR.downloads?.jobs || []).filter(job => !job.isCompanionTransfer);
-  const addressed = addressedJobs();
-  const localIds = new Set(addressed.map(job => job.jobId));
-  const phoneById = new Map(jobs.filter(job => job.jobId).map(job => [job.jobId, job]));
-  const transfers = (slskSt()?.transfers || []).filter(transfer => !SR.dismissals.has(transfer.id));
-  const row = (it, soulseek) => {
-    const message = transferMessage(it);
-    const tone = message.tone === 'problem' ? 'bad' : message.tone === 'done' ? 'ok' : message.tone === 'waiting' ? 'warn' : '';
-    const src = SOURCES[soulseek ? 'soulseek' : it.source]?.name;
-    return item(tone, 'down', it.title || it.basename || it.filename || 'Download',
-      [src, message.line || it.detail].filter(Boolean).join(' · '), ...downloadActions(it, soulseek));
-  };
-  const rows = [
-    ...addressed.map(job => addressedJobRow(job, runHereButton(phoneById.get(job.jobId)), retryHostPeerButton(phoneById.get(job.jobId)))),
-    ...jobs.filter(job => !localIds.has(job.jobId)).map(it => row(it, false)),
-    ...transfers.map(it => row(it, true)),
-  ];
-  return rows.length ? el('div', {class: 'list'}, rows) : empty('down', 'No downloads', 'Downloads from Search appear here.');
-}
-
 function openDownloads() {
-  SR.addressedSnapshot = JSON.stringify(addressedJobs());
-  SR.downloadsSheet = openSheet({title: 'Downloads', body: downloadsBody(),
-    actions: [btn('View Transfers', () => { SR.downloadsSheet?.close(); go('devices/transfers'); }, 'ghost', 'arrow')],
-    onClose: () => { SR.downloadsSheet = null; }});
-  if (!SR.downloads && rpcCan(app.S, 'downloads.state')) {
-    rpcCall('downloads.state').then(receiveDownloads).catch(e => notify(e.message, {kind: 'problem'}));
-  }
+  go('downloads');
 }
 
 async function openWishlist() {
@@ -1469,12 +1399,13 @@ function renderResult(it, parent = null) {
   const progress = transfer?.state === 'transferring' ? Math.round(100 * (transfer.bytes || 0) / (transfer.size || 1)) : null;
   const [presence, presenceLabel] = availability(peer);
   const sourceCount = it.source_count || sourceEntries(it).length;
+  const sourcesFact = soulseek ? `${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}` : null;
   const facts = soulseek && branch
-    ? [it.ui_subtitle || it.artist, (it.num_tracks ?? it.files?.length ?? 0) + ' files', it.incomplete ? 'Incomplete' : null]
-    : [it.ui_subtitle || it.artist, !soulseek && it.album !== it.ui_subtitle ? it.album : null, branch ? yearOf(it) || null : null];
+    ? [it.ui_subtitle || it.artist, (it.num_tracks ?? it.files?.length ?? 0) + ' files', sourcesFact, it.incomplete ? 'Incomplete' : null]
+    : [it.ui_subtitle || it.artist, !soulseek && it.album !== it.ui_subtitle ? it.album : null, branch ? yearOf(it) || null : null, !parent ? sourcesFact : null];
   if (soulseek && parent && it.file) facts.push(...fileSpecs(it.file).slice(-2));
-  const label = el('span', {class: 'grow'}, el('b', {class: 'search-line ell', title}, title),
-    el('span', {class: 'search-line ell small ' + (message.tone === 'problem' ? 'problem' : 'mute')}, message.line || facts.filter(Boolean).join(' · ')));
+  const label = el('span', {class: 'grow', style: 'min-width:0'}, el('b', {class: 'search-line search-title ell', title}, title),
+    el('span', {class: 'search-line search-sub ell ' + (message.tone === 'problem' ? 'problem' : 'mute')}, message.line || facts.filter(Boolean).join(' · ')));
   const details = () => resultDetails(it, parent);
   const row = el('div', {class: ['search-result', open && 'open', selected && 'selected', message.tone === 'problem' && 'problem'].filter(Boolean).join(' '),
     'data-result': key, oncontextmenu: kind !== 'artist' ? e => { e.preventDefault(); details(); } : null},
@@ -1484,8 +1415,6 @@ function renderResult(it, parent = null) {
       : [!SR.selecting ? formatBadge(it) || icon('note') : null, label],
     !SR.selecting ? el('div', {class: 'row search-end'},
       it.is_in_library || it.owned_badge ? el('span', {class: 'search-owned', title: it.owned_badge || 'In your library', 'aria-label': it.owned_badge || 'In your library'}, icon('check')) : null,
-      soulseek ? el('span', {class: 'tiny mute', title: `${sourceCount} source${sourceCount === 1 ? '' : 's'}`},
-        sourceCount + (branch ? ' source' + (sourceCount === 1 ? '' : 's') : '')) : null,
       soulseek ? el('span', {class: 'dot ' + presence, title: presenceLabel, role: 'img', 'aria-label': presenceLabel}) : null,
       recoveryButton(transfer),
       !branch && progress !== null ? el('button', {class: 'search-progress-ring', style: '--progress:' + Math.max(0, Math.min(progress, 100)) + '%',
@@ -1493,14 +1422,98 @@ function renderResult(it, parent = null) {
       !branch && progress === null && message.tone !== 'problem' ? el('button', {class: 'ghost icon', title: 'Get ' + title, 'aria-label': 'Get ' + title, onclick: () => openGet([it])}, icon('down')) : null,
       kind !== 'artist' ? el('button', {class: 'ghost icon', title: 'More for ' + title, 'aria-label': 'More for ' + title, onclick: details}, icon('more')) : null) : null);
   if (!branch) return row;
-  if (!open) return el('div', {class: 'search-branch'}, row);
-  const children = soulseek ? {rows: it.files || []} : SR.children.get(key);
+  const children = open ? (soulseek ? {rows: it.files || []} : SR.children.get(key)) : null;
   const {tier, device} = downloadOptions(resultSource(it));
-  return el('div', {class: 'search-branch'}, row, el('div', {class: 'search-children'},
-    children?.loading ? empty('disc', 'Loading ' + (kind === 'album' ? 'tracks' : 'albums') + '…', '') : null,
-    children?.rows?.length ? children.rows.map(child => renderResult(child, it))
-      : !children?.loading ? empty('disc', children ? 'No results returned' : 'Could not load this list', '') : null,
-    kind === 'album' && !SR.selecting ? el('div', {class: 'search-get'}, btn(getLabel(tier, device), () => openGet([it]), 'primary small', 'down')) : null));
+  return el('div', {class: 'search-branch' + (open ? ' open' : ''), 'data-branch': key}, row,
+    el('div', {class: 'search-children-wrap'},
+      el('div', {class: 'search-children'},
+        open ? [
+          children?.loading ? empty('disc', 'Loading ' + (kind === 'album' ? 'tracks' : 'albums') + '…', '') : null,
+          children?.rows?.length ? children.rows.map(child => renderResult(child, it))
+            : !children?.loading ? empty('disc', children ? 'No results returned' : 'Could not load this list', '') : null,
+          kind === 'album' && !SR.selecting ? el('div', {class: 'search-get'}, btn(getLabel(tier, device), () => openGet([it]), 'primary small', 'down')) : null,
+        ] : null)));
+}
+
+// Keyed list reconciliation (F8): unchanged rows keep their DOM node across
+// state ticks so hover, focus and text selection never flicker.
+function resultSignature(it) {
+  const key = resultKey(it);
+  const soulseek = resultSource(it) === 'soulseek';
+  const kind = resultKind(it);
+  const open = kind !== 'track' && SR.expanded.has(key);
+  const peer = sourceChoice(it);
+  const transfer = soulseek ? transferFor(it, null) : null;
+  const progress = transfer?.state === 'transferring' ? Math.round(100 * (transfer.bytes || 0) / (transfer.size || 1)) : '';
+  const ch = open ? (soulseek ? (it.files || []) : SR.children.get(key)) : null;
+  const childSig = open
+    ? (ch?.loading ? 'L' : String(ch?.rows?.length ?? (Array.isArray(ch) ? ch.length : 0)))
+      + (soulseek && it.files ? ':' + it.files.map(f => {
+          const ft = transferFor(f, it);
+          return ft ? ft.state + ':' + (ft.bytes || 0) : '';
+        }).join(',') : '')
+    : '';
+  return [
+    key, resultTitle(it), it.source_count || 0, it.is_in_library ? 1 : 0,
+    open ? 1 : 0, SR.selecting ? (SR.picked.has(key) ? 2 : 1) : 0,
+    peer?.username || '', peer?.free_slot ? 1 : 0, peer?.queue_length || 0,
+    transfer?.state || '', progress, childSig,
+  ].join('|');
+}
+
+function syncChildren(parent, kids) {
+  const flat = kids.flat().filter(Boolean);
+  const keep = new Set(flat);
+  for (const old of [...parent.children]) {
+    if (!keep.has(old)) old.remove();
+  }
+  for (let i = 0; i < flat.length; i++) {
+    const want = flat[i];
+    if (parent.children[i] !== want) parent.insertBefore(want, parent.children[i] || null);
+  }
+}
+
+function reconcileResultCard(existingCard, list, capKey) {
+  const card = existingCard || el('div', {class: 'card search-list', 'data-keyed-list': capKey});
+  const n = SR.showN[capKey] || SHOW_STEP;
+  const shown = list.slice(0, n);
+  const byKey = new Map();
+  for (const node of [...card.children]) {
+    if (node._rk) byKey.set(node._rk, node);
+  }
+  const nextNodes = [];
+  for (const it of shown) {
+    const k = resultKey(it);
+    const sig = resultSignature(it);
+    let node = byKey.get(k);
+    if (!node || node._sig !== sig) {
+      const fresh = renderResult(it);
+      if (node && node.classList.contains('search-branch') && fresh.classList.contains('search-branch')) {
+        // Keep the branch & grid wrapper in place so grid-template-rows animates (F9).
+        node.firstElementChild.replaceWith(fresh.firstElementChild);
+        const wrap = node.querySelector(':scope > .search-children-wrap');
+        const freshChildren = fresh.querySelector(':scope > .search-children-wrap > .search-children');
+        if (wrap && freshChildren) wrap.firstElementChild.replaceWith(freshChildren);
+        node.classList.toggle('open', fresh.classList.contains('open'));
+        node._sig = sig;
+      } else {
+        node = fresh;
+        node._rk = k;
+        node._sig = sig;
+      }
+    }
+    nextNodes.push(node);
+  }
+  if (list.length > n) {
+    let sentinel = card.querySelector('.search-sentinel');
+    if (!sentinel || sentinel.dataset.revealKey !== capKey) {
+      sentinel = el('div', {class: 'search-sentinel', 'data-reveal-key': capKey, 'aria-hidden': 'true'});
+      if (revealObserver) revealObserver.observe(sentinel);
+    }
+    nextNodes.push(sentinel);
+  }
+  syncChildren(card, nextNodes);
+  return card;
 }
 
 function drawSelection(rows) {
@@ -1555,7 +1568,7 @@ function syncRefineBar() {
   $('searchSelect').textContent = SR.selecting ? 'Done selecting' : 'Select';
   $('searchFilters').setAttribute('aria-expanded', String(SR.filtersOpen));
   $('searchFilterCount').textContent = filterCount() || '';
-  $('searchRefineClear').hidden = !(filterCount() || r.sort !== 'relevance');
+  $('searchRefineClear').hidden = !filterCount();
 }
 
 function clearRefine() {
@@ -1566,8 +1579,6 @@ function clearRefine() {
   saveRf();
   refreshRows();
 }
-
-const landingCaption = 'Your library, instantly. Qobuz, Deezer and Soulseek only when you pick them, on this computer or the phone, always through a VPN.';
 
 function progressBanner(text, onStop, fraction) {
   return el('div', {class: 'search-banner'},
@@ -1600,20 +1611,113 @@ function drawProgress() {
   fill(progress, children);
 }
 
+function capsuleProgress(activeJobs) {
+  const cur = (SR.downloads?.jobs || []).find(j => j.state === 'downloading' && typeof j.percent === 'number' && j.percent >= 0);
+  if (cur) return Math.max(0, Math.min(100, Math.round(cur.percent)));
+  const tr = (slskSt()?.transfers || []).filter(t => t.state === 'transferring' && t.size > 0);
+  if (tr.length) {
+    const avg = tr.reduce((a, t) => a + Math.min(1, (t.bytes || 0) / t.size), 0) / tr.length;
+    return Math.round(avg * 100);
+  }
+  const rem = activeJobs.filter(j => j.phase === 'transferring' && j.items?.length);
+  if (rem.length) {
+    let done = 0, total = 0;
+    for (const j of rem) {
+      total += j.items.length;
+      done += (j.progress?.items || []).filter(i => i.state === 'done').length;
+    }
+    if (total > 0) return Math.round((done / total) * 100);
+  }
+  return null;
+}
+
+function ensureCapsuleDom(bar) {
+  if (SR.capDom && SR.capDom.bar === bar && bar.contains(SR.capDom.leftBtn)) return SR.capDom;
+  const dot = el('span', {class: 'cap-dot'});
+  const nameEl = el('span', {});
+  const stateEl = el('span', {class: 'mute', style: 'font-weight:500'});
+  const cueEl = el('span', {class: 'cap-cue'}, icon('down'));
+  const leftBtn = el('button', {class: 'ghost cap-half', type: 'button'}, dot, nameEl, stateEl, cueEl);
+  const rightIcon = el('span', {class: 'cap-ico'});
+  const rightNum = el('span', {class: 'cap-num'});
+  const rightBtn = el('button', {class: 'ghost cap-half', type: 'button'}, rightIcon, rightNum);
+  const rightWrap = el('div', {class: 'cap-right-wrap'},
+    el('div', {class: 'cap-right-inner'},
+      el('span', {class: 'cap-div', 'aria-hidden': 'true'}),
+      rightBtn));
+  fill(bar, leftBtn, rightWrap);
+  SR.capDom = {bar, dot, nameEl, stateEl, cueEl, leftBtn, rightIcon, rightNum, rightBtn, rightWrap, lastIcon: ''};
+  return SR.capDom;
+}
+
 function drawActivity(s, show) {
   const bar = $('searchActivity');
-  bar.hidden = !show;
-  if (!show) return;
+  const src = SR.source;
   const jobs = addressedJobs();
   const localIds = new Set(jobs.map(job => job.jobId));
   const activeJobs = jobs.filter(addressedActive);
   const failures = [...jobs, ...(slskSt()?.transfers || []), ...(SR.downloads?.jobs || []).filter(job => !localIds.has(job.jobId))]
     .filter(it => !SR.dismissals.has(it.id) && transferMessage(it).tone === 'problem').length;
-  const active = (SR.downloads?.activeCount || 0) + (slskSt()?.activeCount || 0) + (slskSt()?.waitingCount || 0);
-  const label = activeJobs.length === 1 ? activeJobs[0].say.line : activeJobs.length ? `Downloads · ${activeJobs.length} household jobs`
-    : failures ? `Downloads · ${failures} failed` : active ? `Downloads · ${active} active` : 'Downloads';
-  fill(bar, SR.source === 'soulseek' ? btn(slskSt()?.connected ? 'Soulseek · Online' + (slskVia() === 'mac' ? ' here' : ' via phone') : 'Soulseek · Offline', () => openSession(s), 'ghost small', 'wave') : null,
-    btn(label, openDownloads, 'ghost small', 'down'));
+  const active = activeJobs.length + (SR.downloads?.activeCount || 0) + (slskSt()?.activeCount || 0) + (slskSt()?.waitingCount || 0);
+
+  if (SR.capPrevActive > 0 && active === 0 && failures <= SR.capSeenFailures) {
+    if (SR.capDoneTimer) clearTimeout(SR.capDoneTimer);
+    SR.capJustDone = true;
+    SR.capDoneTimer = setTimeout(() => {
+      SR.capJustDone = false;
+      SR.capDoneTimer = null;
+      if (app.S) drawActivity(app.S, external(SR.source) || addressedJobs().length);
+    }, 3000);
+  } else if (active > 0 && SR.capJustDone) {
+    if (SR.capDoneTimer) { clearTimeout(SR.capDoneTimer); SR.capDoneTimer = null; }
+    SR.capJustDone = false;
+  }
+  SR.capPrevActive = active;
+
+  const unseenFailed = Math.max(0, failures - SR.capSeenFailures);
+  const rightMode = active > 0 ? 'active' : unseenFailed > 0 ? 'failed' : SR.capJustDone ? 'done' : 'hidden';
+  const showRight = rightMode !== 'hidden';
+  const visible = external(src) || showRight || show;
+  bar.hidden = !visible;
+  if (!visible) return;
+
+  const isSlsk = src === 'soulseek';
+  const dotColor = SOURCES[isSlsk ? 'soulseek' : (external(src) ? src : 'qobuz')].color || 'var(--accent)';
+  const leftName = isSlsk ? 'Soulseek' : SOURCES[external(src) ? src : 'qobuz'].name;
+  const leftState = isSlsk
+    ? (slskSt()?.connected ? 'Online' + (slskVia() === 'mac' ? ' here' : ' via phone') : 'Offline')
+    : (vpnBlocks(src) && SR.vpn !== null ? 'VPN off' : 'Ready');
+
+  const dom = ensureCapsuleDom(bar);
+  const openDl = () => {
+    SR.capSeenFailures = failures;
+    if (SR.capDoneTimer) { clearTimeout(SR.capDoneTimer); SR.capDoneTimer = null; }
+    SR.capJustDone = false;
+    go('downloads');
+  };
+  dom.dot.style.background = dotColor;
+  dom.nameEl.textContent = leftName;
+  dom.stateEl.textContent = '· ' + leftState;
+  dom.cueEl.hidden = isSlsk || showRight;
+  dom.leftBtn.onclick = () => isSlsk ? openSession(s) : openDl();
+
+  const pct = rightMode === 'active' ? capsuleProgress(activeJobs) : null;
+  const rightText = rightMode === 'active'
+    ? (pct !== null ? `${active} · ${pct}%` : String(active))
+    : rightMode === 'done'
+    ? 'Done'
+    : rightMode === 'failed'
+    ? `${unseenFailed} failed`
+    : '';
+  const iconName = rightMode === 'failed' ? 'alert' : rightMode === 'done' ? 'check' : 'down';
+  if (dom.lastIcon !== iconName) {
+    dom.lastIcon = iconName;
+    fill(dom.rightIcon, icon(iconName));
+  }
+  dom.rightNum.textContent = rightText;
+  dom.rightBtn.className = 'ghost cap-half' + (rightMode === 'failed' ? ' bad' : rightMode === 'done' ? ' ok' : '');
+  dom.rightBtn.onclick = openDl;
+  dom.rightWrap.classList.toggle('on', showRight);
 }
 
 // ── Drawing ──
@@ -1636,9 +1740,16 @@ function drawSearch(s) {
   const data = currentRows();
   const rows = visibleRows(data);
   const engaged = external(src) && !!SR.q.trim() && !!(SR.rowsFor || SR.searchId || SR.onlineError);
-  const count = src === 'local' && SR.q.trim() ? SR.localRows.length : engaged ? rows.length : null;
-  const caption = count == null ? landingCaption : count.toLocaleString() + (count === 1 ? ' result' : ' results');
-  if ($('searchCaption').textContent !== caption) $('searchCaption').textContent = caption;
+  const hiddenByFilters = engaged && data && rows.length > 0 ? Math.max(0, (data.total || 0) - (data.shown ?? rows.length)) : 0;
+  const hiddenBar = $('searchHidden');
+  hiddenBar.hidden = !hiddenByFilters;
+  if (hiddenByFilters) {
+    fill(hiddenBar,
+      el('button', {class: 'ghost small', type: 'button', onclick: () => { SR.filtersOpen = true; syncRefineBar(); }},
+        'Filters hide ' + hiddenByFilters.toLocaleString()),
+      el('span', {class: 'mute'}, '·'),
+      el('button', {class: 'ghost small', type: 'button', onclick: clearRefine}, 'Clear'));
+  }
   drawProgress();
   drawSelection(engaged ? rows : []);
   drawActivity(s, engaged || addressedJobs().length);
@@ -1650,7 +1761,7 @@ function drawSearch(s) {
       return;
     }
     if (!SR.q.trim()) {
-      fill('searchBody', el('div', {class: 'card'}, empty('search', 'Search your library', 'Instant search over ' + s.library.tracks.toLocaleString() + ' tracks.')), landingCards());
+      syncChildren($('searchBody'), landingCards());
       return;
     }
     if (!SR.localRows.length) {
@@ -1666,7 +1777,7 @@ function drawSearch(s) {
           btn('Play all', () => app.playPaths(paths, 0, 'search results'), 'primary', 'play'),
         ),
       ),
-      el('div', {class: 'list'}, capped(SR.localRows, 'local', (t, i) =>
+      el('div', {class: 'list search-local-list'}, capped(SR.localRows, 'local', (t, i) =>
         item('', 'note', t.t || t.p.split('/').pop(),
           [t.a, t.al, t.f ? t.f.toUpperCase() : null, t.d ? mmss(t.d) : null].filter(Boolean).join(' · '),
           btn('Play', () => app.playPaths(paths, i, '“' + (t.t || 'Track') + '”'), 'ghost', 'play'),
@@ -1685,22 +1796,7 @@ function drawSearch(s) {
     drawOnline(s, src, searching);
     return;
   }
-  const results = $('searchBody');
-  const focused = document.activeElement;
-  const focusedRow = focused?.closest('[data-result]');
-  const focusLabel = focused?.getAttribute('aria-label');
-  const anchor = SR.scrolled && window.scrollY > 0 ? [...results.querySelectorAll('[data-result]')]
-    .find(row => row.getBoundingClientRect().bottom > 80) : null;
-  const top = anchor?.getBoundingClientRect().top;
   drawSoulseek(s, searching);
-  if (focusedRow && focusLabel) {
-    results.querySelector(`[data-result="${CSS.escape(focusedRow.dataset.result)}"] [aria-label="${CSS.escape(focusLabel)}"]`)
-      ?.focus({preventScroll: true});
-  }
-  if (anchor) {
-    const restored = results.querySelector(`[data-result="${CSS.escape(anchor.dataset.result)}"]`);
-    if (restored) window.scrollBy(0, restored.getBoundingClientRect().top - top);
-  }
 }
 
 function resultEmpty(symbol, title, text, action) {
@@ -1737,13 +1833,17 @@ function drawOnline(s, src, searching) {
   } else if (data && !visible.length && !searching && !SR.onlineError) {
     kids.push(resultEmpty('search', 'No results on ' + sourceName, 'Try another query or check the login in Settings → Logins.'));
   }
-  if (visible.length) kids.push(el('div', {class: 'card search-list'}, capped(visible, 'online:' + rowsView(), it => renderResult(it))));
+  if (visible.length) {
+    const capKey = 'online:' + rowsView();
+    const existing = $('searchBody').querySelector(`[data-keyed-list="${capKey}"]`);
+    kids.push(reconcileResultCard(existing, visible, capKey));
+  }
   if (data && SR.onlineMore) {
     const more = btn(SR.onlineLoadingMore ? 'Loading…' : 'More from ' + sourceName, loadMoreOnline, 'ghost', 'down');
     more.disabled = SR.onlineLoadingMore;
     kids.push(el('div', {class: 'row', style: 'justify-content:center;padding:10px'}, more));
   }
-  fill('searchBody', kids);
+  syncChildren($('searchBody'), kids);
 }
 
 function sessionControls(s) {
@@ -1766,6 +1866,7 @@ function sessionControls(s) {
         : 'The phone enforces the VPN check and keeps its foreground notification visible while online. Peer chat stays on the phone.')),
       shareLine ? el('div', {class: 'tiny mute'}, shareLine) : null),
     slskCan(s, 'soulseek.wishlist') ? btn(wishLabel, openWishlist, 'ghost', 'list') : null,
+    btn('Downloads', () => { SR.sessionSheet?.close(); go('downloads'); }, 'ghost', 'down'),
     slskCan(s, 'soulseek.share_rescan') ? btn(st.shareScanning ? 'Scanning…' : 'Rescan share', rescanShare, 'ghost', 'refresh') : null,
     st.connected ? btn('Go offline', () => soulseekToggle(false), 'danger') : btn('Go online', () => soulseekToggle(true), 'primary')),
   st.connected && slskCan(s, 'soulseek.stay_online') ? el('div', {class: 'card', style: 'margin-top:12px'},
@@ -1801,7 +1902,11 @@ function drawSoulseek(s, searching) {
     kids.push(el('div', {class: 'card row between search-better'}, el('strong', {class: 'row'}, icon('spark'),
       `${SR.better} better ${SR.better === 1 ? 'match' : 'matches'}`), btn('Show', showBetter, 'ghost small')));
   }
-  if (rows.length) kids.push(el('div', {class: 'card search-list'}, capped(rows, rowsView(), it => renderResult(it))));
+  if (rows.length) {
+    const capKey = rowsView();
+    const existing = $('searchBody').querySelector(`[data-keyed-list="${capKey}"]`);
+    kids.push(reconcileResultCard(existing, rows, capKey));
+  }
   else if (data?.total) kids.push(filteredEmpty());
   else if (!searching && !SR.onlineError && slskCan(s, 'search.rows')) {
     if (SR.finished || data) kids.push(resultEmpty('search', `Nobody shared anything matching “${SR.q.trim()}”.`,
@@ -1809,7 +1914,7 @@ function drawSoulseek(s, searching) {
     else if (!slskSt()?.connected) kids.push(resultEmpty('lock', 'Soulseek is offline', slskVia() === 'mac' ? 'Go online to search from this Mac, through its VPN.' : 'Connect through the phone’s VPN to search.',
       btn('Go online', () => soulseekToggle(true), 'primary small')));
   }
-  fill('searchBody', kids);
+  syncChildren($('searchBody'), kids);
 }
 
 // An older phone app has no search.rows: say what to update rather than
