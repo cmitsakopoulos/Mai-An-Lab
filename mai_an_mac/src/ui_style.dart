@@ -309,7 +309,7 @@ pre.reptext{margin:8px 0;max-height:340px;overflow:auto;background:var(--card2);
 body.dragging .drop{border-color:var(--accent);background:var(--accent-soft);color:var(--ink)}
 .veil{position:fixed;inset:14px;border:2px dashed var(--accent);border-radius:22px;background:color-mix(in srgb,var(--bg) 72%,transparent);
   display:none;place-items:center;z-index:50;font-size:17px;font-weight:650;pointer-events:none;text-align:center;padding:20px;backdrop-filter:blur(4px)}
-body.dragging:not([data-page=transfers]):not([data-page=playlists]) .veil{display:grid}
+body.dragging:not([data-page=transfers]) .veil{display:grid}
 
 /* update pipeline */
 .pipe{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center;margin:4px 0 14px}
@@ -406,7 +406,7 @@ body.dragging:not([data-page=transfers]):not([data-page=playlists]) .veil{displa
 
 /* ── now playing on the phone (v3) ── */
 body.has-mini .content{padding-bottom:140px}
-body.has-mini .jarvis-shell{height:calc(100vh - 242px)}
+body.has-mini .jarvis-shell{height:calc(100vh - 286px)}
 .mini{position:fixed;left:24px;right:24px;bottom:16px;max-width:none;margin:0 auto;z-index:25;display:grid;
   grid-template-columns:minmax(180px,1fr) minmax(300px,1.5fr) minmax(max-content,1fr);align-items:center;gap:20px;
   padding:10px 16px 10px 10px;border-radius:18px;border:1px solid var(--line2);
@@ -967,7 +967,7 @@ input.invalid,select.invalid,textarea.invalid{border-color:var(--bad)!important}
 .tc-opt .cover img{object-fit:cover}
 
 /* Phase B9: Jarvis assistant chat */
-.jarvis-shell{display:flex;flex-direction:column;height:calc(100vh - 154px);min-height:420px;padding:0;overflow:hidden}
+.jarvis-shell{display:flex;flex-direction:column;height:calc(100vh - 198px);min-height:380px;padding:0;overflow:hidden}
 .jarvis-thread{flex:1;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:12px}
 .jarvis-empty{margin:auto;text-align:center;max-width:460px;padding:20px 12px}
 .jarvis-orb{width:56px;height:56px;border-radius:50%;margin:0 auto 12px;display:grid;place-items:center;font-size:24px;

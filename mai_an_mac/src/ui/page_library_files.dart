@@ -23,9 +23,9 @@ const module = {get reviews() { return reviews; }, get props() { return props; }
 /// [phone]: also keep the phone's own list fresh (only while it is shown;
 /// the tab's count otherwise uses what was last read).
 export function renderLibraryFiles(s, {phone = false} = {}) {
-  const onSettings = document.body.dataset.page === 'settings';
+  const onActive = document.body.dataset.page === 'settings' || document.body.dataset.page === 'tools';
   const c = s.catalogue || {rev: 0};
-  if ((onSettings || phone || rev < 0) && c.rev !== rev && !loading) load(c.rev);
+  if ((onActive || phone || rev < 0) && c.rev !== rev && !loading) load(c.rev);
   if (phone && rpcCan(s, 'catalogue.inbox') && !phoneBusy && Date.now() - phoneAt > 30000) loadPhone();
   if (!rpcCan(s, 'catalogue.inbox') && phoneAt) { phoneAt = 0; phoneItems = {reviews: [], proposals: []}; }
   draw();
@@ -201,6 +201,8 @@ function drawInbox() {
   const n = rs.length + ps.length;
   const tab = $('tabReview');
   if (tab) { tab.textContent = n ? compact(n) : ''; tab.className = 'count' + (n ? ' warn' : ''); }
+  const nav = $('cTools');
+  if (nav) { nav.textContent = n ? compact(n) : ''; nav.className = 'count' + (n ? ' warn' : ''); }
   const sig = JSON.stringify([rs, ps, [...busy]]);
   if (sig === inboxSig) return;
   inboxSig = sig;

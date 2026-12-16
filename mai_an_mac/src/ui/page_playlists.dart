@@ -56,7 +56,7 @@ export function newPlaylistPop(anchor, paths, then) {
   name.focus();
 }
 
-export function renderPlaylists(s) {
+export function renderPlaylists(s, targetId) {
   const live = app.live;
   const L = s.library;
   $('plMain').hidden = !L.known; $('plNew').disabled = !L.known;
@@ -68,9 +68,10 @@ export function renderPlaylists(s) {
   if (L.failures.length) banners.push(notice('bad', 'alert', el('span', {}, el('b', {}, 'The phone refused ' + (L.failures.length === 1 ? 'an edit' : L.failures.length + ' edits')), L.failures.map(f => f.error).join(' · ')), btn('Dismiss', () => post('/api/library/dismiss'), 'ghost')));
   fill('plBanners', banners);
   if (!L.known) return;
-  // `#playlists/<id>` (from Home) selects that playlist, once.
-  if (app.sub && app.sub !== plSub && L.playlists.some(p => String(p.id) === app.sub)) { plSel = app.sub; plKey = ''; plPicked.clear(); }
-  plSub = app.sub;
+  const sub = targetId != null ? targetId : (app.sub && app.sub.startsWith('playlists/') ? app.sub.slice('playlists/'.length) : '');
+  // `#library/playlists/<id>` (from Home / omnibar) selects that playlist, once.
+  if (sub && sub !== plSub && L.playlists.some(p => String(p.id) === sub)) { plSel = sub; plKey = ''; plPicked.clear(); }
+  plSub = sub;
   if (plSel == null && L.playlists.length) plSel = L.playlists[0].id;
   if (plSel != null && !L.playlists.some(p => String(p.id) === String(plSel))) {
     const was = plData && L.playlists.find(p => p.name === plData.name);
@@ -384,7 +385,7 @@ export function smartPop(anchor, seed) {
     if (kind === 'walk') { rule.seed = seedPath; if (focused.checked) rule.focused = true; }
     if (kind === 'genre') rule.genre = genre.value.trim();
     const r = await op({op: 'smart', name: n, color, rule}, 'Making “' + n + '”');
-    if (r._ok) { if (sheet) sheet.close(); plSel = r.op.id; plKey = ''; go('playlists'); app.render(app.S); }
+    if (r._ok) { if (sheet) sheet.close(); plSel = r.op.id; plKey = ''; go('library/playlists'); app.render(app.S); }
   };
   name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); create(); } });
   draw();
@@ -418,7 +419,7 @@ function importM3u() {
     const file = f.files && f.files[0]; f.remove();
     if (!file) return;
     const r = await post('/api/library/import_m3u', {name: file.name, text: await file.text()});
-    if (r._ok) { notify('Imported ' + nTracks(r.matched) + (r.missed ? ', ' + r.missed + ' not on the phone' : '')); plSel = r.op.id; plKey = ''; go('playlists'); app.render(app.S); }
+    if (r._ok) { notify('Imported ' + nTracks(r.matched) + (r.missed ? ', ' + r.missed + ' not on the phone' : '')); plSel = r.op.id; plKey = ''; go('library/playlists'); app.render(app.S); }
   });
   document.body.append(f); f.click();
 }

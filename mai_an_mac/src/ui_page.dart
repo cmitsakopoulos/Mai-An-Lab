@@ -26,8 +26,7 @@ const uiHtml = r'''<!doctype html>
     <nav class="menu top-nav" id="menu" aria-label="Main navigation">
       <a href="#home" data-page="home" title="Home (1 or g h)" aria-label="Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span class="l">Home</span><span class="count" id="cHome"></span></a>
       <a href="#library" data-page="library" title="Library (2 or g l)" aria-label="Library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M8.5 4v16"/><path d="m13 4.5 4.5 15.2M17 4l4.3 15.5"/></svg><span class="l">Library</span><span class="count" id="cLibrary"></span></a>
-      <a href="#playlists" data-page="playlists" title="Playlists (3 or g p)" aria-label="Playlists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h12M3 18h8"/><path d="M19 15V6l3 1.5"/><circle cx="17" cy="17" r="2.5"/></svg><span class="l">Playlists</span><span class="count" id="cPlaylists"></span></a>
-      <a href="#jarvis" data-page="jarvis" title="Jarvis (5 or g j)" aria-label="Jarvis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M5 19h4M17 17l1 2.5L20.5 20.5 18 21.5 17 24"/></svg><span class="l">Jarvis</span><span class="count" id="cJarvis"></span></a>
+      <a href="#tools" data-page="tools" title="Tools (3 or g m)" aria-label="Tools"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span class="l">Tools</span><span class="count" id="cTools"></span></a>
       <a href="#audio" data-page="audio" title="Sound (6 or g a)" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Sound</span><span class="count" id="cAudio"></span></a>
       <a href="#devices" data-page="devices" title="Network (9 or g n)" aria-label="Network"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="5" rx="1.5"/><rect x="2.5" y="16.5" width="6" height="5" rx="1.5"/><rect x="15.5" y="16.5" width="6" height="5" rx="1.5"/><path d="M12 7.5v4.5M5.5 16.5V14a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2.5"/></svg><span class="l">Network</span><span class="count" id="cDevices"></span></a>
       <span class="nav-sep" aria-hidden="true"></span>
@@ -242,10 +241,10 @@ const uiHtml = r'''<!doctype html>
     </div>
   </section>
 
-  <!-- ── Library: the phone's catalogue, browsed and acted on ── -->
+  <!-- ── Library: the catalogue, browsed and acted on ── -->
   <section class="page" data-page="library" hidden>
     <div class="page-bar"><p class="page-sub ell" id="libSub">Your songs, on the phone and on this computer.</p>
-      <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="metadata">Metadata</button><button data-v="review">To review<span class="count" id="tabReview"></span></button></div></div></div>
+      <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="playlists">Playlists<span class="count" id="tabPlaylists"></span></button></div></div></div>
     <div id="libEmpty"></div>
     <div id="libMain"><div id="libFetch"></div>
       <div class="lib-bar toolbar">
@@ -262,17 +261,18 @@ const uiHtml = r'''<!doctype html>
       </div>
       <div class="card lib-card"><table class="tracks lib" id="libTable"></table><div id="libMore"></div></div>
     </div>
-    <div id="libMeta" hidden>
+    <div id="libPlaylists" hidden>
       <div class="lib-bar toolbar">
-        <div class="seg" id="metaViews"><button data-mv="tracks" class="on">Albums &amp; Tracks</button><button data-mv="lyrics">Lyrics</button><button data-mv="artists">Artists</button></div>
-        <div class="meta-kpis" id="metaKpis"></div>
+        <span class="small mute ell" id="plSub">The phone's playlists. Edits made here apply on the phone the next time it checks in.</span>
         <span class="grow"></span>
-        <div class="row" id="metaHeadRight" style="gap:8px;flex-wrap:wrap"></div>
+        <button class="primary" id="plNew"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New playlist</button>
       </div>
-      <div id="metaBody"></div>
-    </div>
-    <div id="libReview" hidden>
-      <div class="card"><div class="head"><div><h2>To review</h2><div class="sub">Matches a scan wasn't sure of, and tags a file says differently from the library. Nothing changes until you choose.</div></div><div class="right" id="inboxRight"></div></div><div id="inboxList"></div></div>
+      <div id="plBanners" class="stack" style="margin-bottom:14px"></div>
+      <div id="plEmpty"></div>
+      <div class="pl" id="plMain">
+        <div class="card pl-list"><input type="search" id="plFilter" placeholder="Filter playlists"><div class="scroll" id="plRows"></div></div>
+        <div class="card" id="plDetail"></div>
+      </div>
     </div>
     <div class="selbar" id="selbar" aria-live="polite">
       <b id="selN"></b>
@@ -293,40 +293,48 @@ const uiHtml = r'''<!doctype html>
     <div id="dlBody"></div>
   </section>
 
-  <!-- ── Playlists ── -->
-  <section class="page" data-page="playlists" hidden>
-    <div class="page-bar"><p class="page-sub ell" id="plSub">The phone's playlists. Edits made here apply on the phone the next time it checks in.</p><div class="right"><button class="primary" id="plNew"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New playlist</button></div></div>
-    <div id="plBanners" class="stack" style="margin-bottom:14px"></div>
-    <div id="plEmpty"></div>
-    <div class="pl" id="plMain">
-      <div class="card pl-list"><input type="search" id="plFilter" placeholder="Filter playlists"><div class="scroll" id="plRows"></div></div>
-      <div class="card" id="plDetail"></div>
-    </div>
-  </section>
-
-  <!-- ── Jarvis Assistant (Phase B9) ── -->
-  <section class="page" data-page="jarvis" hidden>
+  <!-- ── Tools: Metadata Studio, To review, and Jarvis ── -->
+  <section class="page" data-page="tools" hidden>
     <div class="page-bar">
-      <p class="page-sub ell">Your phone's music assistant — playback, library queries, research, and curation streamed live.</p>
-      <div class="right row" style="gap:8px;flex-wrap:wrap">
-        <span class="pill" id="jarvisBadge">Connecting…</span>
-        <button class="pill" id="jarvisTts" title="Toggle voice replies on the phone">Phone voice</button>
-        <button class="ghost" id="jarvisClear" title="Clear conversation history">Clear</button>
-        <button class="ghost" id="jarvisCfgBtn" title="Configure AI provider in Phone Settings">AI settings</button>
-      </div>
+      <p class="page-sub ell" id="toolsSub">Metadata workbench, review queue, and Jarvis assistant.</p>
+      <div class="right"><div class="seg" id="toolsTabs"><button data-tv="metadata" class="on">Metadata</button><button data-tv="review">To review<span class="count" id="tabReview"></span></button><button data-tv="jarvis">Jarvis</button></div></div>
     </div>
-    <div id="jarvisOffline" hidden></div>
-    <div id="jarvisMain" class="jarvis-shell card">
-      <div id="jarvisThread" class="jarvis-thread" aria-live="polite"></div>
-      <form id="jarvisForm" class="jarvis-composer">
-        <textarea id="jarvisInput" rows="1" placeholder="Ask Jarvis to play, queue, search, or inspect your library…"></textarea>
-        <div class="jarvis-comp-foot">
-          <label class="row small mute" style="gap:6px;cursor:pointer"><input type="checkbox" id="jarvisSpeakChk">Speak reply on phone</label>
-          <span class="grow"></span>
-          <span class="tiny mute">Enter to send · Shift+Enter for newline</span>
-          <button type="submit" class="primary" id="jarvisSend">Send</button>
+    <div id="libMeta">
+      <div class="lib-bar toolbar">
+        <div class="seg" id="metaViews"><button data-mv="tracks" class="on">Albums &amp; Tracks</button><button data-mv="lyrics">Lyrics</button><button data-mv="artists">Artists</button></div>
+        <div class="meta-kpis" id="metaKpis"></div>
+        <span class="grow"></span>
+        <div class="row" id="metaHeadRight" style="gap:8px;flex-wrap:wrap"></div>
+      </div>
+      <div id="metaBody"></div>
+    </div>
+    <div id="libReview" hidden>
+      <div class="card"><div class="head"><div><h2>To review</h2><div class="sub">Matches a scan wasn't sure of, and tags a file says differently from the library. Nothing changes until you choose.</div></div><div class="right" id="inboxRight"></div></div><div id="inboxList"></div></div>
+    </div>
+    <div id="toolsJarvis" hidden>
+      <div class="lib-bar toolbar">
+        <span class="small mute ell">Your phone's music assistant — playback, library queries, research, and curation streamed live.</span>
+        <span class="grow"></span>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <span class="pill" id="jarvisBadge">Connecting…</span>
+          <button class="pill" id="jarvisTts" title="Toggle voice replies on the phone">Phone voice</button>
+          <button class="ghost" id="jarvisClear" title="Clear conversation history">Clear</button>
+          <button class="ghost" id="jarvisCfgBtn" title="Configure AI provider in Phone Settings">AI settings</button>
         </div>
-      </form>
+      </div>
+      <div id="jarvisOffline" hidden></div>
+      <div id="jarvisMain" class="jarvis-shell card">
+        <div id="jarvisThread" class="jarvis-thread" aria-live="polite"></div>
+        <form id="jarvisForm" class="jarvis-composer">
+          <textarea id="jarvisInput" rows="1" placeholder="Ask Jarvis to play, queue, search, or inspect your library…"></textarea>
+          <div class="jarvis-comp-foot">
+            <label class="row small mute" style="gap:6px;cursor:pointer"><input type="checkbox" id="jarvisSpeakChk">Speak reply on phone</label>
+            <span class="grow"></span>
+            <span class="tiny mute">Enter to send · Shift+Enter for newline</span>
+            <button type="submit" class="primary" id="jarvisSend">Send</button>
+          </div>
+        </form>
+      </div>
     </div>
   </section>
 

@@ -226,4 +226,18 @@ void main() {
     expect(libJs, contains("'Files & Convert'"));
     expect(libJs, contains("'Delete'"));
   });
+
+  test('Playlists lives in Library and Metadata, Review, Jarvis live in Tools', () {
+    final navStart = uiHtml.indexOf('id="menu"');
+    final navEnd = uiHtml.indexOf('</nav>', navStart);
+    final navHtml = uiHtml.substring(navStart, navEnd);
+    expect(navHtml, contains('href="#tools"'));
+    expect(navHtml, isNot(contains('href="#playlists"')));
+    expect(navHtml, isNot(contains('href="#jarvis"')));
+    expect(uiHtml, contains('data-page="tools"'));
+    expect(uiHtml, contains('id="toolsTabs"'));
+    expect(uiHtml, contains('id="libPlaylists"'));
+    expect(uiHtml, isNot(contains('data-page="playlists"')));
+    expect(uiHtml, isNot(contains('data-page="jarvis"')));
+  });
 }

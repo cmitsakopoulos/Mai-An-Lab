@@ -136,7 +136,7 @@ function renderMoving(s) {
   const items = movingItems(s);
   const waitingN = s.pending.filter(t => !s.streaming[t.id]).length;
   if (waitingN) items.push(item('out', 'clock', waitingN + ' track' + (waitingN === 1 ? '' : 's') + ' waiting for the phone', linked(s) ? 'On their way to the phone now' : live ? 'It picks them up on its next check' : 'Sent when the phone connects', btn('View', () => go('devices/transfers'), 'ghost')));
-  if (s.library.pending && !linked(s)) items.push(item('', 'list', s.library.pending + ' playlist edit' + (s.library.pending === 1 ? '' : 's') + ' waiting', live ? 'Applied on the phone’s next check' : 'Applied when the phone connects', btn('View', () => go('playlists'), 'ghost')));
+  if (s.library.pending && !linked(s)) items.push(item('', 'list', s.library.pending + ' playlist edit' + (s.library.pending === 1 ? '' : 's') + ' waiting', live ? 'Applied on the phone’s next check' : 'Applied when the phone connects', btn('View', () => go('library/playlists'), 'ghost')));
   morphFill('now', el('div', {class: 'list'}, items));
   $('nowCard').hidden = !items.length;
 }
@@ -268,8 +268,8 @@ function drawPlaylists(s) {
   const tiles = pls.map(p => tile(
     mosaic(p.art || [], {color: p.color || '#FF9F0A', glyph: p.smart ? 'spark' : 'note'}),
     p.name, p.count + ' track' + (p.count === 1 ? '' : 's') + (p.seconds ? ' · ' + dur(p.seconds) : ''),
-    {key: 'pl:' + p.id, open: () => go('playlists/' + p.id), play: canPlay() && p.count && !p.new ? () => playPlaylist(p.id, p.name) : null}));
-  shelf('sec-mine', 'Your playlists', null, tiles, btn('All playlists', () => go('playlists'), 'ghost', 'arrow'));
+    {key: 'pl:' + p.id, open: () => go('library/playlists/' + p.id), play: canPlay() && p.count && !p.new ? () => playPlaylist(p.id, p.name) : null}));
+  shelf('sec-mine', 'Your playlists', null, tiles, btn('All playlists', () => go('library/playlists'), 'ghost', 'arrow'));
 }
 
 /// Track rows grouped into albums, in first-seen order: `{al, a, paths, p}`.

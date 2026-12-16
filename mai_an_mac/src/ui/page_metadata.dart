@@ -1870,7 +1870,7 @@ async function drawLyricsInspector() {
 }
 
 // ── Metadata Studio (a Library tab since 4.2.0; split-pane desktop workspace) ──
-const onMeta = () => document.body.dataset.page === 'library' && !$('libMeta').hidden;
+const onMeta = () => document.body.dataset.page === 'tools' && !$('libMeta').hidden;
 
 function syncMetaViewTabs() {
   const bar = $('metaViews');
@@ -2582,8 +2582,8 @@ export function initMetadata() {
       pollLyricsBatch(null);
     }
   });
-  const libTabs = $('libTabs');
-  if (libTabs) libTabs.addEventListener('click', () => setTimeout(() => { if (!onMeta()) cleanupInspectors(); }, 0));
+  const toolsTabs = $('toolsTabs');
+  if (toolsTabs) toolsTabs.addEventListener('click', () => setTimeout(() => { if (!onMeta()) cleanupInspectors(); }, 0));
   window.addEventListener('keydown', e => {
     if (!onMeta() || getMenuOpen() || hasOpenOverlay()) return;
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {

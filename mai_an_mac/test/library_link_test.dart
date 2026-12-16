@@ -136,4 +136,20 @@ void main() {
     final top = lib.history(top: true, days: 0)['rows'] as List;
     expect((top.first as Map)['n'], 2);
   });
+
+  test('groups and overview return enriched stats and sample covers', () {
+    final ov = lib.overview();
+    expect((ov['tracks'] as Map)['count'], 2);
+    expect((ov['albums'] as Map)['count'], 2);
+    expect((ov['artists'] as Map)['count'], 2);
+    expect((ov['playlists'] as Map)['count'], 1);
+    final albs = lib.groups('album');
+    expect(albs, hasLength(2));
+    expect(albs.first['name'], 'One');
+    expect(albs.first['artist'], 'Ana');
+    expect(albs.first['count'], 1);
+    expect(albs.first['seconds'], 200);
+    expect(albs.first['plays'], 1);
+    expect(albs.first['covers'], ['/m/a.flac']);
+  });
 }

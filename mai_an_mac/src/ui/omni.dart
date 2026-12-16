@@ -15,11 +15,12 @@ const PLACES = [
   ['Library', 'library', 'list', 'songs tracks music collection'],
   ['Recently played', 'library/recent', 'clock', 'history played last'],
   ['Downloads', 'downloads', 'down', 'downloads queue history qobuz deezer soulseek'],
-  ['Playlists', 'playlists', 'addpl', 'lists smart mix'],
-  ['Jarvis', 'jarvis', 'spark', 'assistant ai chat ask'],
+  ['Playlists', 'library/playlists', 'addpl', 'lists smart mix'],
+  ['Tools', 'tools', 'wrench', 'metadata tags review jarvis assistant'],
+  ['Jarvis', 'tools/jarvis', 'spark', 'assistant ai chat ask tools'],
   ['Sound', 'audio', 'sliders', 'eq equaliser equalizer dsp dynamism punch'],
-  ['Metadata', 'library/metadata', 'file', 'tags tagging edit covers artwork musicbrainz'],
-  ['To review', 'library/review', 'check', 'review inbox proposals duplicates same song tags disagree conflicts matches'],
+  ['Metadata', 'tools/metadata', 'file', 'tags tagging edit covers artwork musicbrainz tools'],
+  ['To review', 'tools/review', 'check', 'review inbox proposals duplicates same song tags disagree conflicts matches tools'],
   ['Listening', 'home/listening', 'wave', 'stats statistics most played top charts'],
   ['Network', 'devices', 'phone', 'devices household computers phones server online delay'],
   ['Phone health', 'devices/health', 'phone', 'battery storage device'],
@@ -55,7 +56,7 @@ function playlists(q) {
   if (!L || !L.known || !q) return [];
   const f = fold(q);
   return (L.playlists || []).filter(p => !p.deleting && fold(p.name).includes(f)).slice(0, 4)
-    .map(p => row('Playlist', p.smart ? 'spark' : 'addpl', p.name, (p.count || 0) + ' songs', () => go('playlists/' + p.id), p.name));
+    .map(p => row('Playlist', p.smart ? 'spark' : 'addpl', p.name, (p.count || 0) + ' songs', () => go('library/playlists/' + p.id), p.name));
 }
 
 async function music(q, n) {

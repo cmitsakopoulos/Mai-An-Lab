@@ -14,8 +14,9 @@ import {renderDevices, renderReportsSeen, initDevices, updateState, CORE_SVCS} f
 import {initPhone} from '/js/pages/phone.js';
 import {renderLibrary, setFilter, libSearch, paintNowRow, libPlayFrom, initLibrary} from '/js/pages/library.js';
 import {renderMetadata, openTrackTagEditor, initMetadata} from '/js/pages/metadata.js';
+import {renderLibraryFiles} from '/js/library_files.js';
 import {initListening} from '/js/pages/listening.js';
-import {renderPlaylists, addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
+import {addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
 import {renderAssistant, leaveAssistant, initAssistant} from '/js/pages/assistant.js';
 import {renderSearch, leaveSearch, searchOnline, searchSource, initSearch} from '/js/pages/search.js';
 import {renderDownloads} from '/js/pages/downloads.js';
@@ -29,39 +30,80 @@ import {
 } from '/js/player.js';
 
 const PAGE_TITLES = {
-  home: 'Home', library: 'Library', downloads: 'Downloads', playlists: 'Playlists',
-  jarvis: 'Jarvis', audio: 'Audio & DSP', devices: 'Network', settings: 'Settings',
+  home: 'Home', library: 'Library', downloads: 'Downloads', tools: 'Tools',
+  audio: 'Audio & DSP', devices: 'Network', settings: 'Settings',
 };
 
-// Sidebar order: Search & Downloads now live inside Home.
+// Sidebar order: Playlists lives in Library; Metadata, Review & Jarvis live in Tools.
 const PAGES = {
   home: s => { renderHome(s); renderSearch(s); },
   library: renderLibrary,
   downloads: renderDownloads,
-  playlists: renderPlaylists,
-  jarvis: renderAssistant,
+  tools: renderTools,
   audio: renderAudio,
   devices: renderDevices,
   settings: renderSettings,
 };
 
+let toolsView = 'metadata', toolsSub = '';
+function renderTools(s) {
+  if (app.sub && app.sub !== toolsSub) {
+    toolsSub = app.sub;
+    if (['metadata', 'review', 'jarvis'].includes(toolsSub)) toolsView = toolsSub;
+  }
+  const prevView = document.body.dataset.toolsView || 'metadata';
+  if (prevView === 'jarvis' && toolsView !== 'jarvis') leaveAssistant();
+  document.body.dataset.toolsView = toolsView;
+  const tabs = $('toolsTabs');
+  if (tabs) for (const b of tabs.children) b.classList.toggle('on', b.dataset.tv === toolsView);
+  const sub = $('toolsSub');
+  if (sub) {
+    sub.textContent = toolsView === 'jarvis'
+      ? 'Ask Jarvis to play, queue, search, research, or inspect your library.'
+      : toolsView === 'review'
+        ? 'Uncertain matches and tag disagreements waiting for your decision.'
+        : 'Albums & tracks tagger, artwork injection, SQL timed lyrics, and artist research.';
+  }
+  $('libMeta').hidden = toolsView !== 'metadata';
+  $('libReview').hidden = toolsView !== 'review';
+  $('toolsJarvis').hidden = toolsView !== 'jarvis';
+  renderLibraryFiles(s, {phone: toolsView === 'review'});
+  if (toolsView === 'metadata') renderMetadata(s);
+  else if (toolsView === 'jarvis') renderAssistant(s);
+}
+function initTools() {
+  const tabs = $('toolsTabs');
+  if (tabs) {
+    tabs.addEventListener('click', e => {
+      const b = e.target.closest('[data-tv]'), v = b && b.dataset.tv;
+      if (!v || v === toolsView) return;
+      toolsView = toolsSub = app.sub = v;
+      history.replaceState(null, '', '#tools/' + v);
+      if (app.S) renderTools(app.S);
+    });
+  }
+}
+
 // Number keys and g-chords.
 const PAGE_KEYS = {
-  1: 'home', 2: 'library', 3: 'playlists', 4: 'downloads', 5: 'jarvis',
-  6: 'audio', 7: 'library/metadata', 8: 'home/listening', 9: 'devices', 0: 'devices/transfers', ',': 'settings',
+  1: 'home', 2: 'library', 3: 'tools', 4: 'downloads', 5: 'tools/jarvis',
+  6: 'audio', 7: 'tools/metadata', 8: 'home/listening', 9: 'devices', 0: 'devices/transfers', ',': 'settings',
 };
 const G_CHORDS = {
-  h: 'home', l: 'library', s: 'home', d: 'downloads', p: 'playlists', j: 'jarvis',
-  a: 'audio', m: 'library/metadata', y: 'home/listening', n: 'devices', f: 'devices', u: 'devices/updates', t: 'devices/transfers', ',': 'settings',
+  h: 'home', l: 'library', s: 'home', d: 'downloads', p: 'library/playlists', j: 'tools/jarvis',
+  a: 'audio', m: 'tools/metadata', r: 'tools/review', y: 'home/listening', n: 'devices', f: 'devices', u: 'devices/updates', t: 'devices/transfers', ',': 'settings',
 };
 
 // Old and friendly names: '#updates' still lands on its section, and the
-// folded pages' old links ('#transfers', '#metadata', '#listening', '#search') too.
+// folded pages' old links ('#transfers', '#metadata', '#playlists', '#jarvis') too.
 const ALIAS = {
-  transfers: 'devices/transfers', music: 'devices/transfers', metadata: 'library/metadata', tags: 'library/metadata',
-  review: 'library/review', inbox: 'library/review',
+  transfers: 'devices/transfers', music: 'devices/transfers',
+  playlists: 'library/playlists',
+  metadata: 'tools/metadata', tags: 'tools/metadata',
+  review: 'tools/review', inbox: 'tools/review',
+  jarvis: 'tools/jarvis', assistant: 'tools/jarvis', ai: 'tools/jarvis',
   listening: 'home/listening', stats: 'home/listening',
-  overview: 'home', search: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', soulseek: 'home', assistant: 'jarvis', ai: 'jarvis',
+  overview: 'home', search: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', soulseek: 'home',
   phone: 'devices/health', health: 'devices/health', updates: 'devices/updates', app: 'devices/updates',
   reports: 'devices/reports', network: 'devices', household: 'devices',
 };
@@ -228,7 +270,11 @@ function renderSide(s) {
   };
   const moving = s.pending.length + (s.prep ? s.prep.total - s.prep.done : 0) + (s.incoming ? 1 : 0);
   set('tabTx', moving || '', 'acc');
-  set('cPlaylists', s.library.pending || (s.library.failures.length ? '!' : ''), s.library.failures.length ? 'bad' : 'acc');
+  const plBad = s.library.failures.length;
+  const plBadge = s.library.pending || (plBad ? '!' : '');
+  set('cLibrary', plBadge, plBad ? 'bad' : 'acc');
+  set('tabPlaylists', plBadge, plBad ? 'bad' : 'acc');
+  if (document.body.dataset.page !== 'tools' && document.body.dataset.page !== 'settings') renderLibraryFiles(s);
   // The same services the Mac card counts: preferences (low-power, keep
   // awake) and builder chores being off is no problem worth a badge; surface
   // Companion update availability here when no services are off.
@@ -275,7 +321,7 @@ function showPage(p, sub = '') {
   const prev = document.body.dataset.page;
   if (prev === 'audio' && p !== 'audio') leaveAudio();
   if (prev === 'home' && p !== 'home') { leaveSearch(); closeOmni(); }
-  if (prev === 'jarvis' && p !== 'jarvis') leaveAssistant();
+  if (prev === 'tools' && p !== 'tools') leaveAssistant();
   for (const sec of document.querySelectorAll('section.page')) sec.hidden = sec.dataset.page !== p;
   for (const a of document.querySelectorAll('nav.menu a[data-page]')) a.classList.toggle('on', a.dataset.page === p);
   document.body.dataset.page = p;
@@ -295,7 +341,7 @@ function route() {
   const h = decodeURIComponent(location.hash.slice(1));
   const [first, ...rest] = h.split('/');
   const target = ALIAS[first] || first;
-  showPage(rest.length ? target.split('/')[0] + '/' + rest.join('/') : target);
+  showPage(rest.length ? target + '/' + rest.join('/') : target);
 }
 
 function stopped() {
@@ -336,6 +382,7 @@ initPhone();
 initLibrary();
 initSearch();
 initMetadata();
+initTools();
 initListening();
 initPlaylists();
 initAssistant();

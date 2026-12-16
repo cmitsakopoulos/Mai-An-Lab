@@ -353,15 +353,21 @@ class UiServer {
               ),
             );
           case '/api/library/groups':
+            final by = req.uri.queryParameters['by'] ?? 'artist';
             return await _send(
               req,
               200,
               'application/json',
-              jsonEncode({
-                'groups': server.library.groups(
-                  req.uri.queryParameters['by'] ?? 'artist',
-                ),
-              }),
+              jsonEncode(
+                by == 'overview'
+                    ? server.library.overview(where: server.where)
+                    : {
+                        'groups': server.library.groups(
+                          by,
+                          where: server.where,
+                        ),
+                      },
+              ),
             );
           case '/api/library/stats':
             final q = req.uri.queryParameters;
