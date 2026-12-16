@@ -7,11 +7,11 @@ const uiPageSearchJs = r'''
 import {app} from '/js/state.js';
 import {
   $, get, el, icon, size, mmss, nTracks, fill, badge, btn, empty, notice,
-  item, notify, go, extCover, showPop, closeMenu, getMenuOpen,
+  item, notify, go, showPop, closeMenu, getMenuOpen,
   phoneAway,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
-import {artistArt} from '/js/covers.js';
+import {closeOmni} from '/js/omni.js';
 import {recentSearches, rememberSearch, completionFor, matchingRecent, ghostText, recentRow} from '/js/suggest.js';
 import {confirmAction, confirmPrompt, openSheet} from '/js/components.js';
 import {addressedActive, addressedJobs, withTakeOver} from '/js/download_jobs.js';
@@ -106,6 +106,7 @@ const SR = {
   vpn: null,
   vpnAt: 0,
   q: '',
+  localSubmitted: false,
   mediaFilter: 'all', // 'all' | 'track' | 'album' | 'artist'
   quality: 'cd',
   localRows: [],
@@ -151,14 +152,11 @@ const SR = {
   landing: null,
   landingAt: 0,
   landingLoading: false,
-  landingSig: '',
-  landingNodes: [],
   sortFor: null,
   capPrevActive: 0,
   capSeenFailures: 0,
   capJustDone: false,
   capDoneTimer: null,
-  capDom: null,
 };
 
 // ── Refine preferences (kept per source, like the phone's SearchRefine) ──
@@ -313,7 +311,12 @@ function uid(prefix) {
   return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
 }
 
-// ── 30-second previews (played on this Mac; the phone queue is untouched) ──
+function clearSugDrop() {
+  const drop = $('searchSug');
+  if (drop) { drop.hidden = true; drop.replaceChildren(); }
+}
+
+export const searchSource = () => SR.source;
 
 // A 0-sample WAV: played inside the click so WebKit lets the real preview
 // start after the phone answers.
@@ -321,7 +324,7 @@ const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAA
 const PV = {audio: null, key: null, title: '', cap: 30, state: 'idle', blobUrl: null};
 
 function pvChanged() {
-  if (document.body.dataset.page === 'search' && app.S) drawSearch(app.S);
+  if (document.body.dataset.page === 'home' && app.S) drawSearch(app.S);
 }
 const pvKey = it => (it.source || SR.source) + ':' + it.id;
 
@@ -389,23 +392,6 @@ function previewBtn(it) {
   const b = btn(label, () => togglePreview(it), on ? 'ghost acc' : 'ghost', on && PV.state === 'playing' ? 'x' : 'play');
   b.title = on ? 'Stop the preview' : 'Play 30 seconds on this computer';
   return b;
-}
-
-/// A new release's cover, fetched by the phone. An older phone can't, and a
-/// failed fetch keeps the disc placeholder rather than a broken image.
-// Swaps an item's grey icon for the artist's picture.
-function withArtist(row, name) {
-  const t = row.querySelector(':scope > .thumb');
-  if (t && name) t.replaceWith(artistArt(name));
-  return row;
-}
-
-function relCover(r) {
-  const ph = el('span', {class: 'ph'}, icon('disc'));
-  if (!r.cover || !(rpcCan(app.S, 'search.image') || onHere().available)) return ph;
-  const im = el('img', {src: extCover(r.cover), alt: '', loading: 'lazy'});
-  im.addEventListener('error', () => im.replaceWith(ph));
-  return im;
 }
 
 // ── Page lifecycle ──
@@ -490,17 +476,24 @@ function openSrcMenu(anchor) {
 
 function setSource(src) {
   if (src === SR.source) return;
+  if (app.S && app.S.role === 'server' && external(src)) return;
   stopActiveSearch();
   stopPreview(false);
   SR.source = src;
+  SR.localSubmitted = false;
   SR.rows = null;
   SR.rowsFor = null;
   SR.onlineError = null;
   SR.onlineStage = '';
   SR.selectedTarget = null;
   resetResultView();
-  if (src === 'local') runLocalSearch(SR.q);
-  else checkVpn(true).then(() => app.S && document.body.dataset.page === 'search' && drawSearch(app.S));
+  if (src === 'local') {
+    clearSugDrop();
+    SR.localRows = [];
+  } else {
+    closeOmni();
+    checkVpn(true).then(() => app.S && document.body.dataset.page === 'home' && drawSearch(app.S));
+  }
   if (app.S) renderSearch(app.S);
   $('searchQ').focus();
 }
@@ -508,6 +501,9 @@ function setSource(src) {
 export function renderSearch(s) {
   SR.slskHereLatest = null;
   refreshPalette(s);
+  const server = s.role === 'server';
+  if (server && external(SR.source)) SR.source = 'local';
+  if ($('searchSrc')) $('searchSrc').hidden = server;
   const canOnline = rpcCan(s, 'search.online');
   if (canOnline && !SR.lastLive) {
     SR.slskPhone = null;
@@ -516,30 +512,36 @@ export function renderSearch(s) {
   SR.lastLive = canOnline;
 
   paintSrc();
-  if (external(SR.source) && Date.now() - SR.vpnAt > 8000) checkVpn(false).then(() => document.body.dataset.page === 'search' && drawSearch(app.S));
+  if (external(SR.source) && Date.now() - SR.vpnAt > 8000) checkVpn(false).then(() => document.body.dataset.page === 'home' && drawSearch(app.S));
 
-  if (external(SR.source) && rpcCan(s, 'downloads.subscribe') && !SR.slskSubId) {
+  const slskLive = !!(slskSt()?.connected || slskSt()?.phase === 'connecting' || slskSt()?.phase === 'draining');
+  const needSub = !server && (external(SR.source) || slskLive) && rpcCan(s, 'downloads.subscribe');
+  if (needSub && !SR.slskSubId) {
     startSoulseekSub();
-  } else if ((!external(SR.source) || !rpcCan(s, 'downloads.subscribe')) && SR.slskSubId) {
+  } else if (!needSub && SR.slskSubId) {
     stopSoulseekSub();
   }
   if (external(SR.source) && SR.q.trim()) loadTargets();
-  if (SR.source !== 'soulseek' && !SR.q.trim()) wantLanding();
+  if (external(SR.source) && SR.source !== 'soulseek' && !SR.q.trim()) wantLanding();
 
   drawSearch(s);
 }
 
 export function searchOnline(query, source = 'qobuz', mediaFilter) {
+  if (app.S && app.S.role === 'server' && external(source)) source = 'local';
   stopActiveSearch();
+  closeOmni();
+  clearSugDrop();
   if (source !== SR.source) SR.selectedTarget = null;
   SR.source = source;
   SR.q = query || '';
+  SR.localSubmitted = source === 'local' && !!SR.q.trim();
   SR.onlineError = null;
   if (mediaFilter) {
     SR.mediaFilter = mediaFilter;
   }
   if ($('searchQ')) $('searchQ').value = SR.q;
-  if (document.body.dataset.page !== 'search') go('search');
+  if (document.body.dataset.page !== 'home') go('home');
   else if (app.S) renderSearch(app.S);
   if (SR.q.trim()) submitSearch();
 }
@@ -548,7 +550,10 @@ export function leaveSearch() {
   stopActiveSearch();
   stopSoulseekSub();
   stopPreview(false);
-  // External search is picked each time: leaving Search goes back to Library.
+  closeOmni();
+  clearSugDrop();
+  SR.localSubmitted = false;
+  // External search is picked each time: leaving Home resets to Library.
   if (external(SR.source)) {
     SR.source = 'local';
     SR.rows = null;
@@ -556,7 +561,6 @@ export function leaveSearch() {
     SR.onlineError = null;
     SR.selecting = false;
     SR.picked.clear();
-    if (SR.q.trim()) runLocalSearch(SR.q);
   }
 }
 
@@ -566,7 +570,7 @@ async function startSoulseekSub() {
   try {
     const res = await rpcCall('downloads.subscribe', {}, {timeoutMs: 8000});
     if (!res || !res.sub) return;
-    if (document.body.dataset.page !== 'search' || !external(SR.source)) {
+    if (document.body.dataset.page !== 'home') {
       rpcCancel(res.sub).catch(() => {});
       return;
     }
@@ -575,7 +579,7 @@ async function startSoulseekSub() {
     SR.slskSubId = res.sub;
     SR.slskSubUnsub = app.events.onRpcEvent(SR.slskSubId, data => {
       receiveDownloads(data);
-      if (document.body.dataset.page === 'search' && external(SR.source)) drawSearch(app.S);
+      if (document.body.dataset.page === 'home') drawSearch(app.S);
     });
     drawSearch(app.S);
   } catch (_) {} finally { SR.subPending = false; }
@@ -631,7 +635,7 @@ function stopSearch() {
   drawSearch(app.S);
 }
 
-// ── Landing (New releases, Most played, Top artists / genres, Recent) ──
+// ── Landing recent searches (when external source is picked with no query) ──
 
 async function loadLanding(refresh) {
   if (!rpcCan(app.S, 'search.landing') || SR.landingLoading) return;
@@ -640,26 +644,15 @@ async function loadLanding(refresh) {
   try {
     SR.landing = await rpcCall('search.landing', {refresh: !!refresh}, {timeoutMs: 25000});
   } catch (e) {
-    if (refresh) notify(e.message || 'Could not load the landing cards', {kind: 'problem'});
+    if (refresh) notify(e.message || 'Could not load recent searches', {kind: 'problem'});
   } finally {
     SR.landingLoading = false;
-    if (document.body.dataset.page === 'search' && app.S) drawSearch(app.S);
+    if (document.body.dataset.page === 'home' && app.S) drawSearch(app.S);
   }
 }
 
 function wantLanding() {
   if (Date.now() - SR.landingAt > 60000) loadLanding(false);
-}
-
-async function checkNewReleases() {
-  try {
-    await rpcCall('search.refresh_releases', {}, {timeoutMs: 10000});
-    if (SR.landing) SR.landing.refreshingReleases = true;
-    drawSearch(app.S);
-    setTimeout(() => loadLanding(true), 8000);
-  } catch (e) {
-    notify(e.message || 'Could not start the new-release check', {kind: 'problem'});
-  }
 }
 
 function runQuery(q) {
@@ -668,100 +661,14 @@ function runQuery(q) {
   submitSearch();
 }
 
-function landingCards() {
-  const L = SR.landing;
-  const onlineSrc = SR.source === 'deezer' ? 'deezer' : 'qobuz';
-  const canImg = rpcCan(app.S, 'search.image') || onHere().available;
-  const sig = JSON.stringify([
-    L ? [L.sections, L.refreshingReleases, L.newReleases, L.mostPlayed, L.topArtists, L.topGenres, L.counts] : null,
-    SR.landingLoading && rpcCan(app.S, 'search.landing'),
-    onlineSrc,
-    canImg,
-    rpcCan(app.S, 'search.refresh_releases'),
-    !!(app.S && app.S.artist_pictures),
-  ]);
-  if (sig === SR.landingSig) return SR.landingNodes;
-  SR.landingSig = sig;
-  if (!L) {
-    SR.landingNodes = SR.landingLoading && rpcCan(app.S, 'search.landing')
-      ? [el('div', {class: 'card', style: 'margin-top:14px'}, empty('spark', 'Loading your Search cards…', ''))]
-      : [];
-    return SR.landingNodes;
-  }
-  const cards = [];
-
-  // Recent searches are in the search field's drop-down, not a card.
-
-  const secs = L.sections || {};
-  if (secs.newReleases !== false && ((L.newReleases || []).length || L.refreshingReleases)) {
-    const canCheck = rpcCan(app.S, 'search.refresh_releases');
-    cards.push(el('div', {class: 'card'},
-      el('div', {class: 'head'},
-        el('h2', {}, 'New from your artists'),
-        el('div', {class: 'right'},
-          L.refreshingReleases ? badge('Checking…', 'warn') : null,
-          canCheck ? btn('Check now', checkNewReleases, 'ghost', 'refresh') : null),
-      ),
-      (L.newReleases || []).length
-        ? el('div', {class: 'rel-grid'}, L.newReleases.map(r => el('button', {
-            class: 'rel', type: 'button',
-            title: 'Search ' + onlineSrc + ' for ' + [r.artist, r.title].filter(Boolean).join(' – '),
-            onclick: () => searchOnline([r.artist, r.title].filter(Boolean).join(' '), onlineSrc, r.type === 'single' ? 'track' : 'album'),
-          },
-            relCover(r),
-            el('b', {}, r.title || 'Untitled'),
-            el('small', {}, r.artist || ''),
-            el('small', {class: 'faint'}, [r.dateLabel || r.date, r.type].filter(Boolean).join(' · ')),
-          )))
-        : empty('spark', 'Looking for new releases…', 'The phone checks Deezer and MusicBrainz for your library artists.'),
-    ));
-  }
-
-  const lists = [];
-  if ((L.mostPlayed || []).length) {
-    const paths = L.mostPlayed.map(t => t.path);
-    lists.push(el('div', {class: 'card'},
-      el('div', {class: 'head'}, el('h2', {}, 'Most listened tracks'),
-        el('div', {class: 'right'}, btn('Play all', () => app.playPaths(paths, 0, 'most listened'), 'ghost', 'play'))),
-      el('div', {class: 'list'}, L.mostPlayed.map((t, i) =>
-        item('', 'note', (i + 1) + '. ' + (t.title || 'Untitled'), [t.artist || 'Unknown artist', t.count + ' play' + (t.count === 1 ? '' : 's')].join(' · '),
-          btn('Play', () => app.playPaths(paths, i, '“' + (t.title || 'Track') + '”'), 'ghost', 'play')))),
-    ));
-  }
-  if ((L.topArtists || []).length) {
-    lists.push(el('div', {class: 'card'},
-      el('div', {class: 'head'}, el('h2', {}, 'Most listened artists')),
-      el('div', {class: 'list'}, L.topArtists.map((a, i) =>
-        withArtist(item('', 'user', (i + 1) + '. ' + (a.name || 'Unknown'), a.plays + ' plays · ' + a.tracks + ' tracks',
-          a.name ? btn('Library', () => app.setFilter('artist', a.name), 'ghost', 'arrow') : null), a.name))),
-    ));
-  }
-  if ((L.topGenres || []).length) {
-    lists.push(el('div', {class: 'card'},
-      el('div', {class: 'head'}, el('h2', {}, 'Most listened genres')),
-      el('div', {class: 'list'}, L.topGenres.map((g, i) =>
-        item('', 'spark', (i + 1) + '. ' + (g.name || 'Unknown'), g.plays + ' plays · ' + g.albums + ' albums',
-          g.name ? btn('Library', () => app.setFilter('genre', g.name), 'ghost', 'arrow') : null))),
-    ));
-  }
-  if (lists.length) cards.push(el('div', {class: 'grid g2'}, lists));
-
-  if (L.counts) {
-    const c = L.counts;
-    const tile = (l, v) => el('div', {class: 'tile'}, el('div', {class: 'l'}, l), el('div', {class: 'v num'}, (v || 0).toLocaleString()));
-    cards.push(el('div', {class: 'grid g4'}, tile('Tracks', c.tracks), tile('Albums', c.albums), tile('Artists', c.artists), tile('Playlists', c.playlists)));
-  }
-
-  if (!cards.length) {
-    SR.landingNodes = [];
-    return SR.landingNodes;
-  }
-  SR.landingNodes = [el('div', {class: 'grid', style: 'margin-top:14px'},
-    el('div', {class: 'row between'},
-      el('span', {class: 'small mute'}, 'From the phone’s Search page'),
-      btn(SR.landingLoading ? 'Refreshing…' : 'Refresh', () => loadLanding(true), 'ghost small', 'refresh')),
-    cards)];
-  return SR.landingNodes;
+function recentSearchCard() {
+  const recents = recentSearches((SR.landing && SR.landing.recent) || []);
+  if (!recents.length) return null;
+  return el('div', {class: 'card', style: 'margin-top:12px'},
+    el('div', {class: 'head'}, el('h2', {}, 'Recent searches')),
+    el('div', {class: 'recent-chips'},
+      recents.slice(0, 10).map(q => el('button', {class: 'chip', type: 'button', onclick: () => runQuery(q)}, icon('clock'), q))),
+  );
 }
 
 // ── Searches ──
@@ -947,7 +854,7 @@ function loadTargets(force = false) {
   SR.targetsPending = rpcCall('downloads.targets', {}, {timeoutMs: 8000})
     .then(data => {
       SR.targets = data;
-      if (app.S && document.body.dataset.page === 'search') drawSearch(app.S);
+      if (app.S && document.body.dataset.page === 'home') drawSearch(app.S);
       return data;
     })
     .catch(() => null)
@@ -1631,34 +1538,32 @@ function capsuleProgress(activeJobs) {
   return null;
 }
 
-function ensureCapsuleDom(bar) {
-  if (SR.capDom && SR.capDom.bar === bar && bar.contains(SR.capDom.leftBtn)) return SR.capDom;
-  const dot = el('span', {class: 'cap-dot'});
-  const nameEl = el('span', {});
-  const stateEl = el('span', {class: 'mute', style: 'font-weight:500'});
-  const cueEl = el('span', {class: 'cap-cue'}, icon('down'));
-  const leftBtn = el('button', {class: 'ghost cap-half', type: 'button'}, dot, nameEl, stateEl, cueEl);
-  const rightIcon = el('span', {class: 'cap-ico'});
-  const rightNum = el('span', {class: 'cap-num'});
-  const rightBtn = el('button', {class: 'ghost cap-half', type: 'button'}, rightIcon, rightNum);
-  const rightWrap = el('div', {class: 'cap-right-wrap'},
-    el('div', {class: 'cap-right-inner'},
-      el('span', {class: 'cap-div', 'aria-hidden': 'true'}),
-      rightBtn));
-  fill(bar, leftBtn, rightWrap);
-  SR.capDom = {bar, dot, nameEl, stateEl, cueEl, leftBtn, rightIcon, rightNum, rightBtn, rightWrap, lastIcon: ''};
-  return SR.capDom;
-}
-
-function drawActivity(s, show) {
-  const bar = $('searchActivity');
+function drawSearchBarStatus(s) {
+  const slskBtn = $('slskStatusBtn');
+  const dlBtn = $('homeDownloadsBtn');
+  if (!slskBtn || !dlBtn) return;
+  const server = !!(s && s.role === 'server');
   const src = SR.source;
+  const slsk = slskSt();
+  const slskUp = !!(slsk && (slsk.connected || slsk.phase === 'connecting' || slsk.phase === 'draining'));
+
   const jobs = addressedJobs();
   const localIds = new Set(jobs.map(job => job.jobId));
   const activeJobs = jobs.filter(addressedActive);
-  const failures = [...jobs, ...(slskSt()?.transfers || []), ...(SR.downloads?.jobs || []).filter(job => !localIds.has(job.jobId))]
-    .filter(it => !SR.dismissals.has(it.id) && transferMessage(it).tone === 'problem').length;
-  const active = activeJobs.length + (SR.downloads?.activeCount || 0) + (slskSt()?.activeCount || 0) + (slskSt()?.waitingCount || 0);
+  const stateJobs = (s?.download_jobs || []).filter(job => !localIds.has(job.jobId));
+  const stateActive = stateJobs.filter(job => job.phase && !['done', 'failed', 'cancelled'].includes(job.phase)).length;
+  const subJobs = (SR.downloads?.jobs || []).filter(job => !localIds.has(job.jobId));
+  const subIds = new Set(subJobs.map(job => job.jobId));
+  const failures = [
+    ...jobs,
+    ...(slsk?.transfers || []),
+    ...subJobs,
+    ...stateJobs.filter(job => !subIds.has(job.jobId)),
+  ].filter(it => !SR.dismissals.has(it.id) && transferMessage(it).tone === 'problem').length;
+  const active = Math.max(
+    activeJobs.length + (SR.downloads?.activeCount || 0) + (slsk?.activeCount || 0) + (slsk?.waitingCount || 0),
+    stateActive,
+  );
 
   if (SR.capPrevActive > 0 && active === 0 && failures <= SR.capSeenFailures) {
     if (SR.capDoneTimer) clearTimeout(SR.capDoneTimer);
@@ -1666,7 +1571,7 @@ function drawActivity(s, show) {
     SR.capDoneTimer = setTimeout(() => {
       SR.capJustDone = false;
       SR.capDoneTimer = null;
-      if (app.S) drawActivity(app.S, external(SR.source) || addressedJobs().length);
+      if (app.S) drawSearchBarStatus(app.S);
     }, 3000);
   } else if (active > 0 && SR.capJustDone) {
     if (SR.capDoneTimer) { clearTimeout(SR.capDoneTimer); SR.capDoneTimer = null; }
@@ -1676,51 +1581,58 @@ function drawActivity(s, show) {
 
   const unseenFailed = Math.max(0, failures - SR.capSeenFailures);
   const rightMode = active > 0 ? 'active' : unseenFailed > 0 ? 'failed' : SR.capJustDone ? 'done' : 'hidden';
-  const showRight = rightMode !== 'hidden';
-  const visible = external(src) || showRight || show;
-  bar.hidden = !visible;
-  if (!visible) return;
 
-  const isSlsk = src === 'soulseek';
-  const dotColor = SOURCES[isSlsk ? 'soulseek' : (external(src) ? src : 'qobuz')].color || 'var(--accent)';
-  const leftName = isSlsk ? 'Soulseek' : SOURCES[external(src) ? src : 'qobuz'].name;
-  const leftState = isSlsk
-    ? (slskSt()?.connected ? 'Online' + (slskVia() === 'mac' ? ' here' : ' via phone') : 'Offline')
-    : (vpnBlocks(src) && SR.vpn !== null ? 'VPN off' : 'Ready');
-
-  const dom = ensureCapsuleDom(bar);
-  const openDl = () => {
-    SR.capSeenFailures = failures;
-    if (SR.capDoneTimer) { clearTimeout(SR.capDoneTimer); SR.capDoneTimer = null; }
-    SR.capJustDone = false;
-    go('downloads');
-  };
-  dom.dot.style.background = dotColor;
-  dom.nameEl.textContent = leftName;
-  dom.stateEl.textContent = '· ' + leftState;
-  dom.cueEl.hidden = isSlsk || showRight;
-  dom.leftBtn.onclick = () => isSlsk ? openSession(s) : openDl();
-
-  const pct = rightMode === 'active' ? capsuleProgress(activeJobs) : null;
-  const rightText = rightMode === 'active'
-    ? (pct !== null ? `${active} · ${pct}%` : String(active))
-    : rightMode === 'done'
-    ? 'Done'
-    : rightMode === 'failed'
-    ? `${unseenFailed} failed`
-    : '';
-  const iconName = rightMode === 'failed' ? 'alert' : rightMode === 'done' ? 'check' : 'down';
-  if (dom.lastIcon !== iconName) {
-    dom.lastIcon = iconName;
-    fill(dom.rightIcon, icon(iconName));
+  // Soulseek status pill: shown when Soulseek is selected or currently up.
+  slskBtn.hidden = server || !(src === 'soulseek' || slskUp);
+  if (!slskBtn.hidden) {
+    const dot = $('slskStatusDot');
+    const txt = $('slskStatusText');
+    dot.className = 'dot' + (slsk?.connected ? ' on' : slskUp ? ' warn' : '');
+    txt.textContent = slsk?.connected
+      ? 'Soulseek · Online'
+      : slsk?.phase === 'draining'
+      ? 'Soulseek · Finishing'
+      : slsk?.phase === 'connecting'
+      ? 'Soulseek · Connecting'
+      : 'Soulseek · Offline';
+    slskBtn.onclick = () => openSession(app.S || s);
   }
-  dom.rightNum.textContent = rightText;
-  dom.rightBtn.className = 'ghost cap-half' + (rightMode === 'failed' ? ' bad' : rightMode === 'done' ? ' ok' : '');
-  dom.rightBtn.onclick = openDl;
-  dom.rightWrap.classList.toggle('on', showRight);
+
+  // Downloads button: shown when an external source is active, Soulseek is on,
+  // or any download is active, recently finished, or failed.
+  dlBtn.hidden = server || !(external(src) || slskUp || rightMode !== 'hidden');
+  if (!dlBtn.hidden) {
+    const pct = rightMode === 'active' ? capsuleProgress(activeJobs) : null;
+    const badgeText = rightMode === 'active'
+      ? (pct !== null ? `${active} · ${pct}%` : String(active))
+      : rightMode === 'done'
+      ? 'Done'
+      : rightMode === 'failed'
+      ? `${unseenFailed} failed`
+      : '';
+    dlBtn.className = 'ghost dl-row-btn' + (rightMode === 'active' ? ' active' : rightMode === 'done' ? ' ok' : rightMode === 'failed' ? ' bad' : '');
+    $('homeDlLabel').textContent = 'Downloads';
+    const b = $('homeDlBadge');
+    b.textContent = badgeText;
+    b.className = 'count' + (rightMode === 'active' ? ' acc' : rightMode === 'failed' ? ' bad' : '');
+    dlBtn.onclick = () => {
+      SR.capSeenFailures = failures;
+      if (SR.capDoneTimer) { clearTimeout(SR.capDoneTimer); SR.capDoneTimer = null; }
+      SR.capJustDone = false;
+      go('downloads');
+    };
+  }
 }
 
 // ── Drawing ──
+
+function exitLocalSearch() {
+  SR.q = '';
+  SR.localSubmitted = false;
+  SR.localRows = [];
+  if ($('searchQ')) $('searchQ').value = '';
+  if (app.S) drawSearch(app.S);
+}
 
 function drawSearch(s) {
   const src = SR.source;
@@ -1734,7 +1646,7 @@ function drawSearch(s) {
   $('searchGo').hidden = src === 'local' || searching;
   $('searchGo').disabled = vpnBlocks(src) && SR.vpn !== null;
   $('searchQ').placeholder = src === 'local'
-    ? 'Search your library…'
+    ? 'Search your library, or jump to a page or setting…'
     : 'Search ' + SOURCES[src].name + ((src === 'soulseek' ? slskVia() : onlineVia(src)) === 'mac' ? '…' : ' through the phone…');
   syncRefineBar();
   const data = currentRows();
@@ -1752,20 +1664,28 @@ function drawSearch(s) {
   }
   drawProgress();
   drawSelection(engaged ? rows : []);
-  drawActivity(s, engaged || addressedJobs().length);
+  drawSearchBarStatus(s);
 
-  // Local mirror search
+  const searchOpen = external(src) || SR.localSubmitted;
+  if ($('homeShelves')) $('homeShelves').hidden = searchOpen;
+  $('searchBody').hidden = !searchOpen;
+
+  // Local mirror search (when explicitly submitted from omni / searchOnline)
   if (src === 'local') {
-    if (!s || !s.library || !s.library.known) {
-      fill('searchBody', el('div', {class: 'card'}, empty('search', 'Library mirror is empty', 'Connect the phone once so this computer copies its catalogue.')), landingCards());
+    if (!SR.localSubmitted || !SR.q.trim()) {
+      fill('searchBody');
       return;
     }
-    if (!SR.q.trim()) {
-      syncChildren($('searchBody'), landingCards());
+    if (!s || !s.library || !s.library.known) {
+      fill('searchBody', el('div', {class: 'card'},
+        empty('search', 'Library mirror is empty', 'Connect the phone once so this computer copies its catalogue.'),
+        el('div', {class: 'row', style: 'justify-content:center;padding-bottom:12px'}, btn('Back to Home', exitLocalSearch, 'ghost'))));
       return;
     }
     if (!SR.localRows.length) {
-      fill('searchBody', el('div', {class: 'card'}, empty('search', 'Nothing in your library matches', 'To look online, pick Qobuz, Deezer or Soulseek on the glass at the left of the search box.')));
+      fill('searchBody', el('div', {class: 'card'},
+        empty('search', 'Nothing in your library matches', 'To look online, pick Qobuz, Deezer or Soulseek on the glass at the left of the search box.'),
+        el('div', {class: 'row', style: 'justify-content:center;padding-bottom:12px'}, btn('Back to Home', exitLocalSearch, 'ghost'))));
       return;
     }
     const paths = SR.localRows.map(t => t.p);
@@ -1773,6 +1693,7 @@ function drawSearch(s) {
       el('div', {class: 'head'},
         el('h2', {}, nTracks(SR.localRows.length) + ' in library'),
         el('div', {class: 'right'},
+          btn('Back to Home', exitLocalSearch, 'ghost'),
           btn('Show in Library', () => app.libSearch(SR.q.trim()), 'ghost', 'list'),
           btn('Play all', () => app.playPaths(paths, 0, 'search results'), 'primary', 'play'),
         ),
@@ -1827,7 +1748,7 @@ function drawOnline(s, src, searching) {
   const sourceName = SOURCES[src].name;
   if (!SR.q.trim()) {
     kids.push(el('div', {class: 'card'}, empty('search', 'Search ' + sourceName,
-      'Press Enter or click Search. Downloads show on Transfers.')), ...landingCards());
+      'Type an artist, album, or track and press Enter or click Search.')), recentSearchCard());
   } else if (data?.total && !visible.length) {
     kids.push(filteredEmpty());
   } else if (data && !visible.length && !searching && !SR.onlineError) {
@@ -1866,7 +1787,6 @@ function sessionControls(s) {
         : 'The phone enforces the VPN check and keeps its foreground notification visible while online. Peer chat stays on the phone.')),
       shareLine ? el('div', {class: 'tiny mute'}, shareLine) : null),
     slskCan(s, 'soulseek.wishlist') ? btn(wishLabel, openWishlist, 'ghost', 'list') : null,
-    btn('Downloads', () => { SR.sessionSheet?.close(); go('downloads'); }, 'ghost', 'down'),
     slskCan(s, 'soulseek.share_rescan') ? btn(st.shareScanning ? 'Scanning…' : 'Rescan share', rescanShare, 'ghost', 'refresh') : null,
     st.connected ? btn('Go offline', () => soulseekToggle(false), 'danger') : btn('Go online', () => soulseekToggle(true), 'primary')),
   st.connected && slskCan(s, 'soulseek.stay_online') ? el('div', {class: 'card', style: 'margin-top:12px'},
@@ -1889,7 +1809,7 @@ function drawSoulseek(s, searching) {
     return;
   }
   if (!SR.q.trim()) {
-    fill('searchBody', ...sessionControls(s), el('div', {class: 'card', style: 'margin-top:12px'},
+    fill('searchBody', ...sessionControls(s), recentSearchCard(), el('div', {class: 'card', style: 'margin-top:12px'},
       empty('search', 'Search the Soulseek network', 'Type an artist, album, or track and press Enter. Results stream live from peers.')));
     return;
   }
@@ -1937,6 +1857,7 @@ function initRecent() {
   const sq = $('searchQ'), drop = $('searchSug'), gh = ghostText(sq);
   let list = [], sel = -1;
   const recents = () => recentSearches((SR.landing && SR.landing.recent) || []);
+  const activeSrc = () => external(SR.source);
   const close = () => { sel = -1; list = []; drop.hidden = true; drop.replaceChildren(); gh.set(''); sq.setAttribute('aria-expanded', 'false'); };
   const run = q => { sq.value = q; SR.q = q; close(); submitSearch(); };
   const fillIn = q => {
@@ -1945,6 +1866,7 @@ function initRecent() {
     const end = q.length; sq.setSelectionRange(end, end);
   };
   function draw() {
+    if (!activeSrc()) { close(); return; }
     list = document.activeElement === sq ? matchingRecent(sq.value, recents(), 6) : [];
     if (sel >= list.length) sel = -1;
     drop.hidden = !list.length;
@@ -1955,13 +1877,13 @@ function initRecent() {
     gh.set(completionFor(sq.value, recents()));
   }
   sq.setAttribute('role', 'combobox');
-  sq.setAttribute('aria-controls', 'searchSug');
   sq.setAttribute('aria-autocomplete', 'both');
   sq.setAttribute('autocomplete', 'off');
-  sq.addEventListener('focus', draw);
-  sq.addEventListener('input', () => { sel = -1; draw(); });
+  sq.addEventListener('focus', () => { if (activeSrc()) draw(); });
+  sq.addEventListener('input', () => { if (!activeSrc()) { close(); return; } sel = -1; draw(); });
   sq.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== sq) close(); }, 120));
   sq.addEventListener('keydown', e => {
+    if (!activeSrc()) return;
     const open = !drop.hidden && list.length;
     if (e.key === 'ArrowDown' && open) { e.preventDefault(); sel = (sel + 1) % list.length; draw(); }
     else if (e.key === 'ArrowUp' && open) { e.preventDefault(); sel = sel <= 0 ? list.length - 1 : sel - 1; draw(); }
@@ -1987,8 +1909,15 @@ export function initSearch() {
   $('searchQ').addEventListener('input', e => {
     SR.q = e.target.value;
     if (SR.source === 'local') {
-      clearTimeout(localTimer);
-      localTimer = setTimeout(() => runLocalSearch(SR.q), 140);
+      if (!SR.q.trim()) {
+        clearTimeout(localTimer);
+        SR.localSubmitted = false;
+        SR.localRows = [];
+        if (app.S) drawSearch(app.S);
+      } else if (SR.localSubmitted) {
+        clearTimeout(localTimer);
+        localTimer = setTimeout(() => runLocalSearch(SR.q), 140);
+      }
     } else if (!SR.q.trim() && app.S) {
       stopActiveSearch();
       SR.rows = null;
@@ -2046,7 +1975,7 @@ export function initSearch() {
   });
   $('searchRefineClear').addEventListener('click', clearRefine);
   window.addEventListener('scroll', () => {
-    if (document.body.dataset.page === 'search' && SR.source === 'soulseek' && SR.searchId) SR.scrolled = true;
+    if (document.body.dataset.page === 'home' && SR.source === 'soulseek' && SR.searchId) SR.scrolled = true;
   }, {passive: true});
 }
 ''';

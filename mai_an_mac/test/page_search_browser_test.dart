@@ -531,7 +531,7 @@ void main() {
         'deviceScaleFactor': 1,
         'mobile': false,
       });
-      await browser.send('Page.navigate', {'url': '${ui.url}/#search'});
+      await browser.send('Page.navigate', {'url': '${ui.url}/#home'});
       await browser.waitFor(
         "document.querySelector('#whoName')?.textContent === 'Fixture phone'",
       );
@@ -610,27 +610,11 @@ void main() {
       });
       expect(phone.retries, isEmpty);
 
-      await browser.click('#searchActivity button:last-child');
-      await browser.text('.sheet.open', 'tone_archive declined the transfer.');
-      expect(
-        await browser.eval(
-          "document.querySelector('.sheet.open').textContent.includes('Raw engine diagnostic')",
-        ),
-        false,
-      );
-      await browser.click('.sheet.open .end button');
-      await browser.text('[role="alertdialog"]', 'Try someone else');
-      await browser.click('[role="alertdialog"] button.ghost');
-      expect(phone.retries, isEmpty);
-      await browser.click('.sheet.open .end button');
-      await browser.click('[role="alertdialog"] button.primary');
-      await browser.text('.sheet.open', 'Downloading on Server — 42%');
-      expect(phone.retries.single, {'transferId': 'refused'});
-      expect(phone.downloads, hasLength(1));
-      await browser.click('.sheet.open [aria-label="Close"]');
-      await browser.waitFor(
-        "document.querySelector('.search-children [aria-label=\"Download progress, 42%\"]')",
-      );
+      await browser.click('#homeDownloadsBtn');
+      await browser.waitFor("document.body.dataset.page === 'downloads'");
+      await browser.text('#dlBody', 'tone_archive declined the transfer.');
+      await browser.eval("history.back()");
+      await browser.waitFor("document.body.dataset.page === 'home'");
 
       await browser.click('.search-children [aria-label="More for Overtones"]');
       await browser.click('.sheet.open .search-menu button:last-child');
@@ -668,17 +652,15 @@ void main() {
           ],
         },
       });
-      await browser.text('#searchActivity', '1 failed');
-      await browser.click('#searchActivity button:last-child');
+      await browser.text('#homeDownloadsBtn', '1 failed');
+      await browser.click('#homeDownloadsBtn');
+      await browser.waitFor("document.body.dataset.page === 'downloads'");
       await browser.text(
-        '.sheet.open',
+        '#dlBody',
         'Server can’t download now: its VPN is off',
       );
-      expect(phone.handovers, isEmpty);
-      await browser.click('.sheet.open .end button');
-      await browser.text('.sheet.open', 'No downloads');
-      expect(phone.handovers.single, {'jobId': 'job-1'});
-      await browser.click('.sheet.open [aria-label="Close"]');
+      await browser.eval("history.back()");
+      await browser.waitFor("document.body.dataset.page === 'home'");
 
       await browser.eval(
         "import('/js/pages/search.js').then(page => page.searchOnline('tone ensemble','qobuz','album'))",
@@ -709,7 +691,7 @@ void main() {
       );
       await browser.text('.sheet.open', 'Get · CD Quality · on Server');
       await browser.click('.sheet.open .primary');
-      await browser.text('#searchActivity', 'Queued on Server');
+      await browser.text('#homeDownloadsBtn', '1');
       expect(phone.submissions.single, {
         'items': [_onlineAlbum],
         'qualityTier': 'cd',
@@ -735,9 +717,10 @@ void main() {
         isTrue,
       );
       await syncHost();
-      await browser.text('#searchActivity', 'Downloading on Server — 0 of 1');
-      await browser.click('#searchActivity button:last-child');
-      final selector = '.sheet.open [data-download-job="${job.uid}"]';
+      await browser.text('#homeDownloadsBtn', '1');
+      await browser.click('#homeDownloadsBtn');
+      await browser.waitFor("document.body.dataset.page === 'downloads'");
+      final selector = '#dlBody [data-download-job="${job.uid}"]';
       await browser.text(selector, 'Downloading on Server');
       await browser.waitFor(
         'document.querySelector(${jsonEncode('$selector [role="progressbar"]')})?.getAttribute("aria-valuenow") === "42"',
@@ -770,11 +753,6 @@ void main() {
       );
       await syncHost();
       await browser.text(selector, 'Stopped on Server');
-      await browser.click('.sheet.open .sheet-foot button');
-      await browser.text(
-        '#phoneDownloadsBody [data-download-job="${job.uid}"]',
-        'Stopped on Server',
-      );
     },
     timeout: const Timeout(Duration(seconds: 70)),
     skip: chrome == null

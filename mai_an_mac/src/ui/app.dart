@@ -8,7 +8,7 @@ import {
 import {createEventStream, clearConfirmCache} from '/js/rpc.js';
 import {fromPhone} from '/js/macplayer.js';
 import {confirmPrompt, hasOpenOverlay} from '/js/components.js';
-import {openOmni, omniOpen, mountOmni} from '/js/omni.js';
+import {openOmni, closeOmni, omniOpen, mountOmni} from '/js/omni.js';
 import {renderHome, initHome} from '/js/pages/home.js';
 import {renderDevices, renderReportsSeen, initDevices, updateState, CORE_SVCS} from '/js/pages/devices.js';
 import {initPhone} from '/js/pages/phone.js';
@@ -17,9 +17,10 @@ import {renderMetadata, openTrackTagEditor, initMetadata} from '/js/pages/metada
 import {initListening} from '/js/pages/listening.js';
 import {renderPlaylists, addToPlaylist, newPlaylistPop, smartPop, op, initPlaylists} from '/js/pages/playlists.js';
 import {renderAssistant, leaveAssistant, initAssistant} from '/js/pages/assistant.js';
-import {renderSearch, leaveSearch, searchOnline, initSearch} from '/js/pages/search.js';
+import {renderSearch, leaveSearch, searchOnline, searchSource, initSearch} from '/js/pages/search.js';
+import {renderDownloads} from '/js/pages/downloads.js';
 import {renderAudio, leaveAudio, initAudio} from '/js/pages/audio.js';
-import {leaveTransfers, handleFiles, initTransfers} from '/js/pages/transfers.js';
+import {handleFiles, initTransfers} from '/js/pages/transfers.js';
 import {chooseApk, initUpdates} from '/js/pages/updates.js';
 import {renderSettings, initSettings} from '/js/pages/settings.js';
 import {
@@ -27,12 +28,11 @@ import {
   playFromItem, playPaths, enqueue, canDo, startRadio, initPlayer, nowCmd,
 } from '/js/player.js';
 
-// Sidebar order. Since 4.2.0 Metadata is a Library tab, Listening a Home
-// section and Transfers a Devices tab.
+// Sidebar order: Search & Downloads now live inside Home.
 const PAGES = {
-  home: renderHome,
+  home: s => { renderHome(s); renderSearch(s); },
   library: renderLibrary,
-  search: renderSearch,
+  downloads: renderDownloads,
   playlists: renderPlaylists,
   jarvis: renderAssistant,
   audio: renderAudio,
@@ -40,24 +40,23 @@ const PAGES = {
   settings: renderSettings,
 };
 
-// Number keys keep their pre-4.2 meaning: 7, 8 and 0 lead to where
-// Metadata, Listening and Transfers went.
+// Number keys and g-chords.
 const PAGE_KEYS = {
-  1: 'home', 2: 'library', 3: 'search', 4: 'playlists', 5: 'jarvis',
+  1: 'home', 2: 'library', 3: 'playlists', 4: 'downloads', 5: 'jarvis',
   6: 'audio', 7: 'library/metadata', 8: 'home/listening', 9: 'devices', 0: 'devices/transfers', ',': 'settings',
 };
 const G_CHORDS = {
-  h: 'home', l: 'library', s: 'search', p: 'playlists', j: 'jarvis',
-  a: 'audio', m: 'library/metadata', y: 'home/listening', d: 'devices', n: 'devices', f: 'devices', u: 'devices/updates', t: 'devices/transfers', ',': 'settings',
+  h: 'home', l: 'library', s: 'home', d: 'downloads', p: 'playlists', j: 'jarvis',
+  a: 'audio', m: 'library/metadata', y: 'home/listening', n: 'devices', f: 'devices', u: 'devices/updates', t: 'devices/transfers', ',': 'settings',
 };
 
 // Old and friendly names: '#updates' still lands on its section, and the
-// folded pages' old links ('#transfers', '#metadata', '#listening') too.
+// folded pages' old links ('#transfers', '#metadata', '#listening', '#search') too.
 const ALIAS = {
   transfers: 'devices/transfers', music: 'devices/transfers', metadata: 'library/metadata', tags: 'library/metadata',
   review: 'library/review', inbox: 'library/review',
   listening: 'home/listening', stats: 'home/listening',
-  overview: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', soulseek: 'search', assistant: 'jarvis', ai: 'jarvis',
+  overview: 'home', search: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', soulseek: 'home', assistant: 'jarvis', ai: 'jarvis',
   phone: 'devices/health', health: 'devices/health', updates: 'devices/updates', app: 'devices/updates',
   reports: 'devices/reports', network: 'devices', household: 'devices',
 };
@@ -96,10 +95,6 @@ function render(s) {
   app.S = s;
   app.live = liveClient(s);
   document.body.classList.remove('stopped');
-  // 5.2 D19: a server doesn't search or download, so no Search page.
-  const searchLink = document.querySelector('nav.menu a[data-page="search"]');
-  if (searchLink) searchLink.hidden = s.role === 'server';
-  if (s.role === 'server' && document.body.dataset.page === 'search') { showPage('library'); return; }
   const p = document.body.dataset.page;
   // One part failing must not take the others (or the whole page) with it.
   for (const [name, fn] of [['sidebar', renderSide], ['player', renderMini], ['queue', renderQueue],
@@ -124,12 +119,10 @@ function renderFailed(name, e) {
 function showPage(p, sub = '') {
   if (p.includes('/')) [p, sub] = [p.slice(0, p.indexOf('/')), p.slice(p.indexOf('/') + 1)];
   if (!PAGES[p]) { p = 'home'; sub = ''; }
-  if (p === 'search' && app.S && app.S.role === 'server') { p = 'library'; sub = ''; }
   const prev = document.body.dataset.page;
   if (prev === 'audio' && p !== 'audio') leaveAudio();
-  if (prev === 'search' && p !== 'search') leaveSearch();
+  if (prev === 'home' && p !== 'home') { leaveSearch(); closeOmni(); }
   if (prev === 'jarvis' && p !== 'jarvis') leaveAssistant();
-  if (prev === 'devices' && p !== 'devices') leaveTransfers();
   for (const sec of document.querySelectorAll('section.page')) sec.hidden = sec.dataset.page !== p;
   for (const a of document.querySelectorAll('nav.menu a[data-page]')) a.classList.toggle('on', a.dataset.page === p);
   document.body.dataset.page = p;
@@ -171,7 +164,7 @@ function stopped() {
 // Register cross-module hooks.
 Object.assign(app, {
   render, showPage, setFilter, libSearch, paintNowRow, libPlayFrom,
-  renderMetadata, openTrackTagEditor, searchOnline,
+  renderMetadata, openTrackTagEditor, searchOnline, searchSource,
   addToPlaylist, newPlaylistPop, smartPop, op,
   queueWhy, queueItems, playFromItem, playPaths, enqueue, canDo, startRadio,
   drawNP, openQueue, closeQueue, chooseApk, handleFiles, nowCmd,
@@ -216,13 +209,16 @@ window.addEventListener('keydown', e => {
   if (k) showPage(k);
 });
 $('who').addEventListener('click', () => go('devices'));
-// Home's search field: its results drop down under it.
-mountOmni($('homeOmni'), $('omniList'));
+// Home's search field: omni dropdown when Library is picked, search results otherwise.
+mountOmni($('searchQ'), $('omniList'), {enabled: () => searchSource() === 'local'});
 function focusSearch() {
   const active = document.querySelector('section.page:not([hidden]) input[type=search]');
-  if (active && active.id !== 'homeOmni') { active.focus(); active.select(); return; }
-  if (!active) showPage('home');
-  setTimeout(() => openOmni(), 0);
+  if (active && active.id !== 'searchQ') { active.focus(); active.select(); return; }
+  if (document.body.dataset.page !== 'home') showPage('home');
+  setTimeout(() => {
+    if (searchSource() === 'local') openOmni();
+    else { $('searchQ')?.focus(); $('searchQ')?.select(); }
+  }, 0);
 }
 $('quit').hidden = remote;
 $('quit').addEventListener('click', async () => {

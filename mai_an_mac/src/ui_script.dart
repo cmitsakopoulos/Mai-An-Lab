@@ -12,6 +12,7 @@ import 'ui/covers.dart';
 import 'ui/page_assistant.dart';
 import 'ui/page_audio.dart';
 import 'ui/page_devices.dart';
+import 'ui/page_downloads.dart';
 import 'ui/page_home.dart';
 import 'ui/page_library.dart';
 import 'ui/page_library_files.dart';
@@ -66,6 +67,7 @@ final Map<String, String> uiModules = Map.unmodifiable({
   '/js/pages/playlists.js': uiPagePlaylistsJs,
   '/js/pages/assistant.js': uiPageAssistantJs,
   '/js/pages/search.js': uiPageSearchJs,
+  '/js/pages/downloads.js': uiPageDownloadsJs,
   '/js/pages/audio.js': uiPageAudioJs,
   '/js/pages/transfers.js': uiPageTransfersJs,
   '/js/pages/updates.js': uiPageUpdatesJs,

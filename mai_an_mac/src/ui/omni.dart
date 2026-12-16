@@ -11,10 +11,10 @@ import {recentSearches, rememberSearch, forgetSearch, completionFor, matchingRec
 
 // Pages and places, with words people might type for them.
 const PLACES = [
-  ['Home', 'home', 'home', 'start overview listening stats now'],
+  ['Home', 'home', 'home', 'start overview listening stats now search'],
   ['Library', 'library', 'list', 'songs tracks music collection'],
   ['Recently played', 'library/recent', 'clock', 'history played last'],
-  ['Search', 'search', 'search', 'find qobuz deezer soulseek online'],
+  ['Downloads', 'downloads', 'down', 'downloads queue history qobuz deezer soulseek'],
   ['Playlists', 'playlists', 'addpl', 'lists smart mix'],
   ['Jarvis', 'jarvis', 'spark', 'assistant ai chat ask'],
   ['Sound', 'audio', 'sliders', 'eq equaliser equalizer dsp dynamism punch'],
@@ -31,7 +31,7 @@ const PLACES = [
   ['Settings', 'settings', 'wrench', 'preferences options config'],
 ];
 
-let input = null, list = null, rows = [], sel = 0, seq = 0, timer = null, open = false, ghost = null, navigated = false;
+let input = null, list = null, rows = [], sel = 0, seq = 0, timer = null, open = false, ghost = null, navigated = false, isEnabled = () => true;
 
 export const omniOpen = () => open;
 
@@ -160,7 +160,7 @@ function take(text) {
 }
 
 function show() {
-  if (open) return;
+  if (open || !isEnabled()) return;
   open = true;
   list.hidden = false;
   input.setAttribute('aria-expanded', 'true');
@@ -168,18 +168,21 @@ function show() {
 }
 
 /// Wires Home's search field: its results drop down under it, in place.
-export function mountOmni(field, drop) {
+export function mountOmni(field, drop, {enabled} = {}) {
   input = field; list = drop;
+  if (enabled) isEnabled = enabled;
   ghost = ghostText(input);
-  input.addEventListener('focus', show);
+  input.addEventListener('focus', () => { if (isEnabled()) show(); });
   input.addEventListener('input', () => {
+    if (!isEnabled()) { closeOmni(); return; }
     ghost.set(completionFor(input.value, recentSearches()));
     if (!open) show();
     clearTimeout(timer); timer = setTimeout(update, 90);
   });
-  input.addEventListener('keyup', e => { if (e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') ghost.set(completionFor(input.value, recentSearches())); });
+  input.addEventListener('keyup', e => { if (isEnabled() && (e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End')) ghost.set(completionFor(input.value, recentSearches())); });
   input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) closeOmni(); }, 120));
   input.addEventListener('keydown', e => {
+    if (!isEnabled()) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) show(); else if (rows.length) { sel = (sel + 1) % rows.length; navigated = true; paintSel(); } }
     else if (e.key === 'ArrowUp') { e.preventDefault(); if (rows.length) { sel = (sel - 1 + rows.length) % rows.length; navigated = true; paintSel(); } }
     // Tab: the faint completion, else the words of the row the arrows are on.
@@ -191,7 +194,7 @@ export function mountOmni(field, drop) {
     else if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); if (open) pick(sel); else show(); }
     else if (e.key === 'Escape') {
       e.preventDefault(); e.stopPropagation();
-      if (input.value) { input.value = ''; update(); } else { closeOmni(); input.blur(); }
+      if (input.value) { input.value = ''; input.dispatchEvent(new Event('input', {bubbles: true})); } else { closeOmni(); input.blur(); }
     }
   });
 }

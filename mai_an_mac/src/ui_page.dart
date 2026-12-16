@@ -27,11 +27,10 @@ const uiHtml = r'''<!doctype html>
       <div class="nav-group">Listen</div>
       <a href="#home" data-page="home" title="Home (1 or g h)" aria-label="Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span class="l">Home</span><span class="count" id="cHome"></span></a>
       <a href="#library" data-page="library" title="Library (2 or g l)" aria-label="Library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M8.5 4v16"/><path d="m13 4.5 4.5 15.2M17 4l4.3 15.5"/></svg><span class="l">Library</span><span class="count" id="cLibrary"></span></a>
-      <a href="#search" data-page="search" title="Search (3 or g s)" aria-label="Search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="l">Search</span><span class="count" id="cSearch"></span></a>
-      <a href="#playlists" data-page="playlists" title="Playlists (4 or g p)" aria-label="Playlists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h12M3 18h8"/><path d="M19 15V6l3 1.5"/><circle cx="17" cy="17" r="2.5"/></svg><span class="l">Playlists</span><span class="count" id="cPlaylists"></span></a>
-      <a href="#jarvis" data-page="jarvis" title="Jarvis (5 or g j)" aria-label="Jarvis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M5 19h4M17 17l1 2.5L20.5 20.5 18 21.5 17 24"/></svg><span class="l">Jarvis</span><span class="count" id="cJarvis"></span></a>
+      <a href="#playlists" data-page="playlists" title="Playlists (3 or g p)" aria-label="Playlists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h12M3 18h8"/><path d="M19 15V6l3 1.5"/><circle cx="17" cy="17" r="2.5"/></svg><span class="l">Playlists</span><span class="count" id="cPlaylists"></span></a>
+      <a href="#jarvis" data-page="jarvis" title="Jarvis (6 or g j)" aria-label="Jarvis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M5 19h4M17 17l1 2.5L20.5 20.5 18 21.5 17 24"/></svg><span class="l">Jarvis</span><span class="count" id="cJarvis"></span></a>
       <div class="nav-group">Shape</div>
-      <a href="#audio" data-page="audio" title="Sound (6 or g a)" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Sound</span><span class="count" id="cAudio"></span></a>
+      <a href="#audio" data-page="audio" title="Sound (7 or g a)" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Sound</span><span class="count" id="cAudio"></span></a>
       <div class="nav-group">Network</div>
       <a href="#devices" data-page="devices" title="Network (9 or g n)" aria-label="Network"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="5" rx="1.5"/><rect x="2.5" y="16.5" width="6" height="5" rx="1.5"/><rect x="15.5" y="16.5" width="6" height="5" rx="1.5"/><path d="M12 7.5v4.5M5.5 16.5V14a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2.5"/></svg><span class="l">Network</span><span class="count" id="cDevices"></span></a>
     </nav>
@@ -43,22 +42,81 @@ const uiHtml = r'''<!doctype html>
 
   <main class="content">
 
-  <!-- ── Overview ── -->
+  <!-- ── Home (overview + unified Search & Downloads row) ── -->
   <section class="page" data-page="home">
-    <div class="page-head"><div><h1 id="greet">Home</h1><p id="homeSub">Your phone and this computer, at a glance.</p></div></div>
-    <div class="omni-field" id="homeOmniWrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" id="homeOmni" placeholder="Search your library, or jump to a page or setting…" aria-label="Search your library, or jump to a page or setting (Command F)" role="combobox" aria-expanded="false" aria-controls="omniList" aria-autocomplete="list" autocomplete="off" spellcheck="false"><kbd>⌘F</kbd><div class="omni-drop omni-list" id="omniList" role="listbox" hidden></div></div>
-    <div class="card" id="notifCard" hidden style="margin-top:16px"></div>
-    <div class="hero" id="hero" hidden></div>
-    <div class="card" id="foldersCard" hidden style="margin-top:16px"></div>
-    <div class="card" id="nowCard" hidden style="margin-top:16px"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Right now</h2></div><div id="now"></div></div>
-    <section class="sec" id="sec-releases" hidden></section>
-    <section class="sec" id="sec-mine" hidden></section>
-    <section class="sec" id="sec-added" hidden></section>
-    <section class="sec" id="sec-played" hidden></section>
-    <section class="sec" id="sec-listening" hidden>
-      <div class="sec-head"><div><h2>Listening</h2><p id="lsSub">What you’ve played on your phone.</p></div><div class="right" id="lsRange"></div></div>
-      <div id="lsBody"></div>
-    </section>
+    <div class="page-head">
+      <div><h1 id="greet">Home</h1><p id="homeSub">Your phone and this computer, at a glance.</p></div>
+      <div class="right" id="searchActions" hidden>
+        <button class="ghost" id="searchFilters" aria-expanded="false" aria-controls="searchRefine">Filters <span class="count acc" id="searchFilterCount"></span></button>
+        <button class="ghost icon" id="searchSettings" title="Search settings" aria-label="Search settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
+      </div>
+    </div>
+    <div class="lib-bar toolbar home-search-bar" id="homeSearchBar">
+      <div class="sbox" id="searchBox" data-src="local">
+        <button class="sbox-src" id="searchSrc" type="button" aria-haspopup="menu" aria-expanded="false" title="Where to search"></button>
+        <input type="search" id="searchQ" placeholder="Search your library, or jump to a page or setting…" aria-label="Search your library, or jump to a page or setting (Command F)" autocomplete="off" spellcheck="false">
+        <kbd id="searchKbd">⌘F</kbd>
+        <div class="omni-drop omni-list" id="omniList" role="listbox" hidden></div>
+        <div class="omni-drop omni-list sug-drop" id="searchSug" role="listbox" hidden></div>
+      </div>
+      <select class="dsp-select" id="searchLandingType" hidden aria-label="Result type">
+        <option value="all">All types</option><option value="track">Tracks</option><option value="album">Albums</option><option value="artist">Artists</option>
+      </select>
+      <select class="dsp-select" id="searchQuality" hidden aria-label="Download quality">
+        <option value="mp3">MP3 320</option>
+        <option value="cd" selected>FLAC CD</option>
+        <option value="hires">Hi-Res</option>
+      </select>
+      <button class="primary" id="searchGo" hidden>Search</button>
+      <button class="ghost slsk-status" id="slskStatusBtn" type="button" hidden title="Soulseek status and controls"><span class="dot" id="slskStatusDot"></span><span id="slskStatusText">Soulseek</span></button>
+      <button class="ghost dl-row-btn" id="homeDownloadsBtn" type="button" hidden title="Downloads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span id="homeDlLabel">Downloads</span><span class="count" id="homeDlBadge"></span></button>
+    </div>
+    <div id="searchViewBar" class="lib-bar" hidden>
+      <div class="seg" id="searchMediaType" aria-label="Result type"><button data-v="all">All</button><button data-v="track">Tracks</button><button data-v="album">Albums</button><button data-v="artist">Artists</button></div>
+      <div class="seg" id="slskView" hidden aria-label="Soulseek view"><button data-v="folders">Folders</button><button data-v="files">Tracks</button></div>
+      <button class="ghost small" id="searchSelect" hidden>Select</button>
+    </div>
+    <div id="searchHidden" class="lib-bar small mute" hidden></div>
+    <div class="lib-bar card" id="searchRefine" hidden>
+      <select class="dsp-select" id="searchSort" aria-label="Sort results"></select>
+      <input type="search" id="searchFilter" placeholder="Filter these results" aria-label="Filter these results" style="max-width:220px">
+      <label class="row small" id="searchOwnedWrap" style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="searchHideOwned"><span></span></span>Hide owned</label>
+      <select class="dsp-select" id="slskFormat" hidden aria-label="Format">
+        <option value="">Any format</option>
+        <option value="flac">FLAC</option>
+        <option value="alac">ALAC / WAV</option>
+        <option value="mp3">MP3</option>
+        <option value="aac">AAC / M4A</option>
+        <option value="ogg">OGG / Opus</option>
+      </select>
+      <select class="dsp-select" id="slskMinBr" hidden aria-label="Minimum bitrate">
+        <option value="0">Any bitrate</option>
+        <option value="192">192 kbps +</option>
+        <option value="256">256 kbps +</option>
+        <option value="320">320 kbps +</option>
+      </select>
+      <label class="row small" id="slskLosslessWrap" hidden style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="slskLossless"><span></span></span>Lossless only</label>
+      <label class="row small" id="slskFreeWrap" hidden style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="slskFree"><span></span></span>Free slot only</label>
+      <span class="grow"></span>
+      <button class="ghost small" id="searchRefineClear" hidden>Clear filters</button>
+    </div>
+    <div id="searchProgress" class="stack" aria-label="Search progress" hidden></div>
+    <div id="searchBody" hidden></div>
+    <div id="searchSelection" class="selbar" aria-label="Search selection" hidden></div>
+    <div id="homeShelves">
+      <div class="card" id="notifCard" hidden style="margin-top:16px"></div>
+      <div class="hero" id="hero" hidden></div>
+      <div class="card" id="foldersCard" hidden style="margin-top:16px"></div>
+      <div class="card" id="nowCard" hidden style="margin-top:16px"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Right now</h2></div><div id="now"></div></div>
+      <section class="sec" id="sec-releases" hidden></section>
+      <section class="sec" id="sec-mine" hidden></section>
+      <section class="sec" id="sec-added" hidden></section>
+      <section class="sec" id="sec-played" hidden></section>
+      <section class="sec" id="sec-listening" hidden>
+        <div class="sec-head"><div><h2>Listening</h2><p id="lsSub">What you’ve played on your phone.</p></div><div class="right" id="lsRange"></div></div>
+        <div id="lsBody"></div>
+      </section>
+    </div>
   </section>
 
 
@@ -187,7 +245,6 @@ const uiHtml = r'''<!doctype html>
       </div>
     </div>
     <div class="card" style="margin-top:16px"><div class="head"><h2>In progress</h2><div class="right" id="queueRight"></div></div><div id="moving"></div></div>
-    <div class="card" id="phoneDownloadsCard" hidden style="margin-top:16px"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></div><div><h2>Downloads</h2><div class="sub">Qobuz, Deezer, and Soulseek downloads across your household.</div></div><div class="right" id="phoneDownloadsRight"></div></div><div id="phoneDownloadsBody"></div></div>
     <div class="card" style="margin-top:16px"><div class="head"><h2>History</h2><div class="right"><div class="seg" id="histTabs"><button data-h="sent" class="on">Sent</button><button data-h="received">Received</button><button data-h="backups">Backups</button></div></div></div><div id="history"></div></div>
     </div>
     </div>
@@ -233,65 +290,14 @@ const uiHtml = r'''<!doctype html>
     </div>
   </section>
 
-  <!-- ── Search (4.2.0: your library; Qobuz, Deezer, Soulseek only when picked) ── -->
-  <section class="page" data-page="search" hidden>
+  <!-- ── Downloads (5.2.2 C6: live queue + household history) ── -->
+  <section class="page" data-page="downloads" hidden>
     <div class="page-head">
-      <div><h1>Search</h1><p id="searchCaption" aria-live="polite">Your library, instantly. Qobuz, Deezer and Soulseek only when you pick them, on this computer or the phone, always through a VPN.</p></div>
-      <div class="right" id="searchActions" hidden>
-        <select class="dsp-select" id="searchSort" aria-label="Sort results"></select>
-        <button class="ghost" id="searchFilters" aria-expanded="false" aria-controls="searchRefine">Filters <span class="count acc" id="searchFilterCount"></span></button>
-        <button class="ghost icon" id="searchSettings" title="Search settings" aria-label="Search settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
-      </div>
+      <div><h1>Downloads</h1></div>
+      <div class="right" id="dlActions"></div>
     </div>
-    <div class="lib-bar toolbar">
-      <div class="sbox" id="searchBox" data-src="local">
-        <button class="sbox-src" id="searchSrc" type="button" aria-haspopup="menu" aria-expanded="false" title="Where to search"></button>
-        <input type="search" id="searchQ" placeholder="Search your library…" aria-label="Search">
-        <div class="omni-drop omni-list sug-drop" id="searchSug" role="listbox" hidden></div>
-      </div>
-      <select class="dsp-select" id="searchLandingType" hidden aria-label="Result type">
-        <option value="all">All types</option><option value="track">Tracks</option><option value="album">Albums</option><option value="artist">Artists</option>
-      </select>
-      <select class="dsp-select" id="searchQuality" hidden aria-label="Download quality">
-        <option value="mp3">MP3 320</option>
-        <option value="cd" selected>FLAC CD</option>
-        <option value="hires">Hi-Res</option>
-      </select>
-      <button class="primary" id="searchGo" hidden>Search</button>
-    </div>
-    <div id="searchViewBar" class="lib-bar" hidden>
-      <div class="seg" id="searchMediaType" aria-label="Result type"><button data-v="all">All</button><button data-v="track">Tracks</button><button data-v="album">Albums</button><button data-v="artist">Artists</button></div>
-      <div class="seg" id="slskView" hidden aria-label="Soulseek view"><button data-v="folders">Folders</button><button data-v="files">Tracks</button></div>
-      <button class="ghost small" id="searchSelect" hidden>Select</button>
-    </div>
-    <div class="lib-bar card" id="searchRefine" hidden>
-      <input type="search" id="searchFilter" placeholder="Filter these results" aria-label="Filter these results" style="max-width:220px">
-      <label class="row small" id="searchOwnedWrap" style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="searchHideOwned"><span></span></span>Hide owned</label>
-      <select class="dsp-select" id="slskFormat" hidden aria-label="Format">
-        <option value="">Any format</option>
-        <option value="flac">FLAC</option>
-        <option value="alac">ALAC / WAV</option>
-        <option value="mp3">MP3</option>
-        <option value="aac">AAC / M4A</option>
-        <option value="ogg">OGG / Opus</option>
-      </select>
-      <select class="dsp-select" id="slskMinBr" hidden aria-label="Minimum bitrate">
-        <option value="0">Any bitrate</option>
-        <option value="192">192 kbps +</option>
-        <option value="256">256 kbps +</option>
-        <option value="320">320 kbps +</option>
-      </select>
-      <label class="row small" id="slskLosslessWrap" hidden style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="slskLossless"><span></span></span>Lossless only</label>
-      <label class="row small" id="slskFreeWrap" hidden style="gap:8px;cursor:pointer"><span class="switch"><input type="checkbox" id="slskFree"><span></span></span>Free slot only</label>
-      <span class="grow"></span>
-      <button class="ghost small" id="searchRefineClear" hidden>Clear filters</button>
-    </div>
-    <div id="searchProgress" class="stack" aria-label="Search progress" hidden></div>
-    <div id="searchBody"></div>
-    <div id="searchSelection" class="selbar" aria-label="Search selection" hidden></div>
-    <div id="searchActivity" class="row" hidden></div>
+    <div id="dlBody"></div>
   </section>
-
 
   <!-- ── Playlists ── -->
   <section class="page" data-page="playlists" hidden>

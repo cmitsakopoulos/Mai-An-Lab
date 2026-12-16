@@ -145,4 +145,37 @@ void main() {
       expect(missResp.statusCode, 404);
     },
   );
+
+  test('Home hosts unified search bar, conditional Downloads button, and Sort inside Filters', () {
+    expect(uiHtml, isNot(contains('id="searchCaption"')));
+    expect(uiHtml, isNot(contains('data-page="search"')));
+    expect(uiModules['/js/pages/search.js']!, isNot(contains('landingCards')));
+    expect(uiModules['/js/pages/search.js']!, isNot(contains('Instant search over')));
+    expect(uiHtml, contains('id="homeSearchBar"'));
+    expect(uiHtml, contains('id="homeDownloadsBtn"'));
+    expect(uiHtml, contains('id="slskStatusBtn"'));
+    expect(uiHtml, contains('id="searchHidden"'));
+    final actionsStart = uiHtml.indexOf('id="searchActions"');
+    final refineStart = uiHtml.indexOf('id="searchRefine"');
+    final sortIdx = uiHtml.indexOf('id="searchSort"');
+    expect(actionsStart, greaterThan(0));
+    expect(refineStart, greaterThan(actionsStart));
+    expect(
+      sortIdx,
+      greaterThan(refineStart),
+      reason: 'searchSort lives in #searchRefine, not #searchActions',
+    );
+  });
+
+  test('Downloads section and module exist without sidebar nav entry', () {
+    expect(uiHtml, contains('data-page="downloads"'));
+    expect(uiHtml, isNot(contains('href="#downloads"')));
+    expect(uiHtml, isNot(contains('href="#search"')));
+    expect(uiHtml, contains('id="dlBody"'));
+    expect(uiModules.containsKey('/js/pages/downloads.js'), isTrue);
+    expect(
+      uiModules['/js/pages/downloads.js']!,
+      contains(r"Phone not connected: its live queue isn\'t shown."),
+    );
+  });
 }
