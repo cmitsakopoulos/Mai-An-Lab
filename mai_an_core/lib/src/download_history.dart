@@ -117,7 +117,8 @@ class DownloadRecord {
       outcome: DownloadOutcome.fromWire(raw['outcome']),
       reason: raw['reason'] as String?,
       trackUids: uids,
-      trackCount: (raw['track_count'] as num?)?.toInt() ??
+      trackCount:
+          (raw['track_count'] as num?)?.toInt() ??
           (uids.isNotEmpty ? uids.length : 1),
       request: req is Map
           ? {for (final e in req.entries) '${e.key}': e.value}

@@ -33,7 +33,10 @@ void main() {
     final asked = bp.store.friend(ap.store.identityPublic!)!;
     expect(asked.state, FriendState.pendingIn);
     await bp.service.accept(asked.identity);
-    expect(ap.store.friend(bp.store.identityPublic!)!.state, FriendState.friend);
+    expect(
+      ap.store.friend(bp.store.identityPublic!)!.state,
+      FriendState.friend,
+    );
     return (ap, bp);
   }
 
@@ -47,9 +50,13 @@ void main() {
       // The server can't open it and has no household key.
       expect(await server.store.identity(null), isNull);
       expect(server.store.identityPublic, r.identity);
-      final raw = server.dev.db.select(
-        "SELECT value FROM sync_log WHERE entity = 'friend_identity'",
-      ).first['value'] as String;
+      final raw =
+          server.dev.db
+                  .select(
+                    "SELECT value FROM sync_log WHERE entity = 'friend_identity'",
+                  )
+                  .first['value']
+              as String;
       expect(raw, isNot(contains('seed')));
       // Another phone with the key reads the same identity.
       final mac = a.add('b', role: DeviceRole.companion);
@@ -109,6 +116,31 @@ void main() {
       final mac = a.add('m', role: DeviceRole.companion);
       a.sync();
       expect(mac.store.friend(ben.identity)!.isFriend, isTrue);
+    });
+
+    test('the add request goes to the device that showed the invite', () async {
+      // Ben has an always-on server, dialed first for everything else; the
+      // add window is open only on Ben's phone.
+      final ap = a.add('a');
+      final bs = b.add('s', role: DeviceRole.server);
+      final bp = b.add('p');
+      await a.ready(ap);
+      await b.ready(bp);
+      final invite = bp.service.openAddWindow(device: bp.key);
+      final parsed = FriendInvite.parse(invite.toUri())!;
+      expect(parsed.device, bp.key);
+      expect(parsed.roster.dialOrder.first.key, bs.key);
+      net.sent.clear();
+      await ap.service.addFromInvite(parsed);
+      expect(net.sent.map((e) => e.$2), [bp.key]);
+      b.sync();
+      expect(
+        bs.store.friend(ap.store.identityPublic!)!.state,
+        FriendState.pendingIn,
+      );
+      // A device key the roster doesn't list makes the invite invalid.
+      final forged = invite.toUri().replaceFirst(bp.key, ap.key);
+      expect(FriendInvite.parse(forged), isNull);
     });
 
     test('add requests are refused when the window is closed', () async {
@@ -254,32 +286,48 @@ void main() {
       for (final t in FriendType.requests) {
         expect(
           t,
-          isNot(matches(RegExp(r'file|stream|download|login|key|soulseek|search|sync|http'))),
+          isNot(
+            matches(
+              RegExp(
+                r'file|stream|download|login|key|soulseek|search|sync|http',
+              ),
+            ),
+          ),
         );
       }
     });
 
-    test('malformed and oversized messages are refused, never thrown', () async {
-      final (ap, bp) = await befriend();
-      for (final bytes in <List<int>>[
-        [0xff, 0xfe],
-        utf8.encode('[]'),
-        utf8.encode('{"type":"hello"}'),
-        utf8.encode('{"v":1,"type":"hello","body":[]}'),
-        utf8.encode('{"v":1,"type":"hello","id":"../x"}'),
-        List.filled(kFriendMaxMessage + 1, 0x20),
-      ]) {
-        final reply = FriendMessage.decode(await bp.service.handle(ap.key, bytes));
-        expect(reply.type, FriendType.error);
-      }
-      // A small fuzz: random bytes never throw out of handle.
-      final r = Random(3);
-      for (var i = 0; i < 300; i++) {
-        final bytes = List<int>.generate(r.nextInt(200), (_) => r.nextInt(256));
-        final reply = FriendMessage.decode(await bp.service.handle(ap.key, bytes));
-        expect(reply.type, FriendType.error);
-      }
-    });
+    test(
+      'malformed and oversized messages are refused, never thrown',
+      () async {
+        final (ap, bp) = await befriend();
+        for (final bytes in <List<int>>[
+          [0xff, 0xfe],
+          utf8.encode('[]'),
+          utf8.encode('{"type":"hello"}'),
+          utf8.encode('{"v":1,"type":"hello","body":[]}'),
+          utf8.encode('{"v":1,"type":"hello","id":"../x"}'),
+          List.filled(kFriendMaxMessage + 1, 0x20),
+        ]) {
+          final reply = FriendMessage.decode(
+            await bp.service.handle(ap.key, bytes),
+          );
+          expect(reply.type, FriendType.error);
+        }
+        // A small fuzz: random bytes never throw out of handle.
+        final r = Random(3);
+        for (var i = 0; i < 300; i++) {
+          final bytes = List<int>.generate(
+            r.nextInt(200),
+            (_) => r.nextInt(256),
+          );
+          final reply = FriendMessage.decode(
+            await bp.service.handle(ap.key, bytes),
+          );
+          expect(reply.type, FriendType.error);
+        }
+      },
+    );
 
     test('a flood is rate limited per device', () async {
       final (ap, bp) = await befriend();
@@ -396,7 +444,10 @@ void main() {
 
     test('a song only on another device is household, not here', () {
       final id = song({'title': 'Far', 'artist': 'A'});
-      me.dev.db.execute("UPDATE files SET origin = 'mirror' WHERE song_id = ?", [id]);
+      me.dev.db.execute(
+        "UPDATE files SET origin = 'mirror' WHERE song_id = ?",
+        [id],
+      );
       final m = matchForeign(
         me.dev.cat,
         const ForeignSong(title: 'Far', artist: 'A'),

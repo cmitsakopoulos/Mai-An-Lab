@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'identity.dart' show isKeyHex;
 import 'protocol.dart';
 import 'roster.dart';
 import 'store.dart';
@@ -9,26 +10,28 @@ import 'store.dart';
 abstract interface class FriendTransport {
   /// Sends [body] to the device with friend key [key] and returns its
   /// reply. Throws when it can't be reached.
-  Future<List<int>> request(
-    String key,
-    List<int> body, {
-    String? relay,
-  });
+  Future<List<int>> request(String key, List<int> body, {String? relay});
 }
 
 /// What adding a friend starts from: a QR code or link carrying the
-/// household's signed roster and a one-time token for the add window.
+/// household's signed roster, a one-time token for the add window, and the
+/// device whose window it is (the token lives only there).
 class FriendInvite {
-  const FriendInvite({required this.roster, required this.token});
+  const FriendInvite({required this.roster, required this.token, this.device});
 
   final Roster roster;
   final String token;
+
+  /// The friend key of the device that showed the invite; null in links
+  /// made before the field existed (then every device is tried).
+  final String? device;
 
   static const scheme = 'maian://friend';
 
   String toUri() {
     final r = base64Url.encode(utf8.encode(jsonEncode(roster.toJson())));
-    return '$scheme?v=1&t=$token&r=${r.replaceAll('=', '')}';
+    final d = device == null ? '' : '&d=$device';
+    return '$scheme?v=1&t=$token$d&r=${r.replaceAll('=', '')}';
   }
 
   /// The shape only; [FriendService.addFromInvite] verifies the roster.
@@ -41,6 +44,8 @@ class FriendInvite {
       return null;
     }
     final t = uri.queryParameters['t'], r = uri.queryParameters['r'];
+    final d = uri.queryParameters['d'];
+    if (d != null && !isKeyHex(d)) return null;
     if (t == null || !RegExp(r'^[0-9a-f]{16,64}$').hasMatch(t) || r == null) {
       return null;
     }
@@ -48,7 +53,8 @@ class FriendInvite {
       final roster = Roster.fromJson(
         jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(r)))),
       );
-      return roster == null ? null : FriendInvite(roster: roster, token: t);
+      if (roster == null || (d != null && !roster.hasDevice(d))) return null;
+      return FriendInvite(roster: roster, token: t, device: d);
     } catch (_) {
       return null;
     }
@@ -95,7 +101,8 @@ class FriendService {
   void Function()? onChange;
 
   void on(String type, FriendHandler h) {
-    if (!FriendType.requests.contains(type) || FriendType.capFor(type) == null) {
+    if (!FriendType.requests.contains(type) ||
+        FriendType.capFor(type) == null) {
       throw ArgumentError('not a feature message: $type');
     }
     _handlers[type] = h;
@@ -112,12 +119,20 @@ class FriendService {
 
   /// Opens the add window and returns the invite to show as a QR code or
   /// link. Needs this household's roster.
-  FriendInvite openAddWindow({Duration ttl = const Duration(minutes: 10)}) {
+  /// [device] is this device's friend key, so the scanner knows where the
+  /// window is open.
+  FriendInvite openAddWindow({
+    Duration ttl = const Duration(minutes: 10),
+    String? device,
+  }) {
     final r = store.roster;
     if (r == null) throw StateError('No roster yet');
+    if (device != null && !r.hasDevice(device)) {
+      throw StateError('This device is not on the roster yet');
+    }
     _addToken = store.newId();
     _addUntil = store.nowMs + ttl.inMilliseconds;
-    return FriendInvite(roster: r, token: _addToken!);
+    return FriendInvite(roster: r, token: _addToken!, device: device);
   }
 
   void closeAddWindow() {
@@ -214,8 +229,11 @@ class FriendService {
     final updated = await _takeRoster(held, m.body['roster'], peer);
     if (updated == null) return null;
     store.putFriend(updated);
-    _log(peer, 'new device, roster ${updated.roster.version}',
-        friend: held.identity);
+    _log(
+      peer,
+      'new device, roster ${updated.roster.version}',
+      friend: held.identity,
+    );
     return updated;
   }
 
@@ -233,7 +251,11 @@ class FriendService {
     return f.copyWith(roster: ok);
   }
 
-  Future<FriendRecord?> _rotate(FriendRecord f, Object? raw, String peer) async {
+  Future<FriendRecord?> _rotate(
+    FriendRecord f,
+    Object? raw,
+    String peer,
+  ) async {
     final rot = IdentityRotation.fromJson(raw);
     if (rot == null || rot.from != f.identity || !await rot.verify()) {
       throw const FriendProtocolError('bad_rotation');
@@ -282,7 +304,9 @@ class FriendService {
     }
     _log(peer, 'add request', friend: r.identity);
     onChange?.call();
-    return FriendMessage.ok({if (store.roster case final o?) 'roster': o.toJson()});
+    return FriendMessage.ok({
+      if (store.roster case final o?) 'roster': o.toJson(),
+    });
   }
 
   Future<FriendMessage> _addAccept(FriendRecord f, FriendMessage m) async {
@@ -300,10 +324,15 @@ class FriendService {
 
   /// Sends [m] to [f]'s devices, always-on first, and returns the first
   /// reply. Throws [FriendUnreachable] when none answered.
-  Future<FriendMessage> send(FriendRecord f, FriendMessage m) async {
+  Future<FriendMessage> send(
+    FriendRecord f,
+    FriendMessage m, {
+    String? only,
+  }) async {
     final bytes = m.encode();
     Object? last;
-    for (final d in f.roster.dialOrder) {
+    final order = only == null ? f.roster.dialOrder : [?f.roster.device(only)];
+    for (final d in order) {
       try {
         final reply = await transport.request(d.key, bytes, relay: d.relay);
         return FriendMessage.decode(reply);
@@ -338,13 +367,20 @@ class FriendService {
       f = held.copyWith(roster: r);
     }
     store.putFriend(f);
-    final reply = await send(
-      f,
-      FriendMessage(
-        FriendType.addRequest,
-        body: {'token': invite.token, 'roster': own.toJson()},
-      ),
-    );
+    final FriendMessage reply;
+    try {
+      reply = await send(
+        f,
+        FriendMessage(
+          FriendType.addRequest,
+          body: {'token': invite.token, 'roster': own.toJson()},
+        ),
+        only: invite.device,
+      );
+    } catch (_) {
+      if (held == null) store.removeFriend(r.identity);
+      rethrow;
+    }
     if (reply.type != FriendType.ok) {
       if (held == null) store.removeFriend(r.identity);
       throw FriendProtocolError('${reply.body['reason'] ?? 'refused'}');
@@ -406,11 +442,12 @@ class FriendService {
   /// Returns how many went.
   Future<int> deliver({String? only}) async {
     var n = 0;
-    final waiting = store
-        .messages(outgoing: true)
-        .where((m) => !m.delivered && (only == null || m.friend == only))
-        .toList()
-      ..sort((a, b) => a.at.compareTo(b.at));
+    final waiting =
+        store
+            .messages(outgoing: true)
+            .where((m) => !m.delivered && (only == null || m.friend == only))
+            .toList()
+          ..sort((a, b) => a.at.compareTo(b.at));
     final byFriend = <String, List<FriendMessageRecord>>{};
     for (final m in waiting) {
       (byFriend[m.friend] ??= []).add(m);
@@ -455,7 +492,10 @@ class FriendService {
   Future<void> pushRoster(Roster r) async {
     for (final f in store.friends) {
       try {
-        await send(f, FriendMessage(FriendType.roster, body: {'roster': r.toJson()}));
+        await send(
+          f,
+          FriendMessage(FriendType.roster, body: {'roster': r.toJson()}),
+        );
       } catch (_) {}
     }
   }

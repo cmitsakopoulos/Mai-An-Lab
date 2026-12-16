@@ -18,7 +18,11 @@ void main() {
     cat = Catalogue(db, random: Random(1));
     phone = cat.ensureLocation(uid: 'p1', kind: 'phone', name: 'Pixel');
     mac = cat.ensureLocation(
-        uid: 'm1', kind: 'folder', name: 'Music', root: '/Music');
+      uid: 'm1',
+      kind: 'folder',
+      name: 'Music',
+      root: '/Music',
+    );
     paths.clear();
     final rnd = Random(7);
     for (var i = 0; i < 12; i++) {
@@ -30,10 +34,18 @@ void main() {
         'album': '$artist LP',
         'genre': i < 6 ? 'Jazz' : 'Rock',
       };
-      final r = cat.addFile(phone, '/sdcard/Music/$i.flac',
-          tags: tags, facts: FileFacts(codec: 'flac', duration: 100.0 + i));
-      cat.addFile(mac, '/Music/$i.flac',
-          tags: tags, facts: FileFacts(codec: 'flac', duration: 100.0 + i));
+      final r = cat.addFile(
+        phone,
+        '/sdcard/Music/$i.flac',
+        tags: tags,
+        facts: FileFacts(codec: 'flac', duration: 100.0 + i),
+      );
+      cat.addFile(
+        mac,
+        '/Music/$i.flac',
+        tags: tags,
+        facts: FileFacts(codec: 'flac', duration: 100.0 + i),
+      );
       paths.add('/Music/$i.flac');
       final t = Float32List(kGraphEmbedDims);
       for (var j = 0; j < t.length; j++) {
@@ -58,12 +70,15 @@ void main() {
     expect(rebuildSongGraph(db), 12);
     expect(db.select('SELECT COUNT(*) AS n FROM song_pca').first['n'], 12);
     final edges = db.select(
-        "SELECT COUNT(*) AS n FROM song_neighbors WHERE edge_kind = 'artist'");
+      "SELECT COUNT(*) AS n FROM song_neighbors WHERE edge_kind = 'artist'",
+    );
     expect(edges.first['n'], 2 * 6 * 5);
     // Idempotent.
     expect(rebuildSongGraph(db), 12);
-    expect(db.select('SELECT COUNT(*) AS n FROM song_neighbors').first['n'],
-        60);
+    expect(
+      db.select('SELECT COUNT(*) AS n FROM song_neighbors').first['n'],
+      60,
+    );
   });
 
   test('the roadmap names files where the current one plays', () {

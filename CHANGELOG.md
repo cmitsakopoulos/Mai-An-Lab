@@ -20,6 +20,15 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   message types, and limits size and rate. Friends can match a song to
   your own library by ISRC, MusicBrainz, title and length, or fingerprint.
   Nothing shows in the apps yet.
+- **Friends on the Companion (F1).** Settings → Friends: name your
+  household, show an invite (QR code and link, 10 minutes, sent to the
+  device that showed it), add a friend by a link, accept or decline
+  requests, rename a friend, choose what each friend can see, and remove
+  them. Hide our address (relay only) is on by default for the whole
+  household. When a device leaves, the Companion suggests a new friend
+  key and friends move to it. The friend endpoint runs only while you
+  have friends or an invite is showing. The household server joins the
+  roster but never signs it or adds friends. The phone page follows.
 
 ### Security
 

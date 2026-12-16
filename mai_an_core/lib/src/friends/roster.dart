@@ -157,10 +157,10 @@ class Roster {
   /// Same devices and name: no new version is needed.
   bool sameContent(String otherName, List<RosterDevice> others) {
     if (_clip(otherName, kFriendNameMax) != name) return false;
-    String k(List<RosterDevice> l) =>
-        canonicalJson([for (final d in l) d.toJson()]..sort(
-          (a, b) => '${a['key']}'.compareTo('${b['key']}'),
-        ));
+    String k(List<RosterDevice> l) => canonicalJson(
+      [for (final d in l) d.toJson()]
+        ..sort((a, b) => '${a['key']}'.compareTo('${b['key']}')),
+    );
     return k(devices) == k(others);
   }
 
@@ -229,15 +229,14 @@ class IdentityRotation {
   final String sigOld;
   final String sigNew;
 
-  static List<int> _bytes(String from, String to, Roster roster) =>
-      utf8.encode(
-        canonicalJson({
-          'kind': 'maian.rotate.v1',
-          'from': from,
-          'to': to,
-          'roster': roster.toJson(),
-        }),
-      );
+  static List<int> _bytes(String from, String to, Roster roster) => utf8.encode(
+    canonicalJson({
+      'kind': 'maian.rotate.v1',
+      'from': from,
+      'to': to,
+      'roster': roster.toJson(),
+    }),
+  );
 
   static Future<IdentityRotation> make(
     FriendIdentity old,

@@ -36,6 +36,7 @@ class P2pHost {
     this.onPaired,
     this.onRelayChanging,
     this.libraryCandidates,
+    this.deny,
   });
 
   final Settings settings;
@@ -57,6 +58,20 @@ class P2pHost {
   /// Where to look for libmaian_p2p (.dylib, .so) (tests); by default next to the
   /// binary (the .app) and in the repo's maian_p2p/target/release.
   final List<String>? libraryCandidates;
+
+  /// Keys the tunnel refuses even while pairing is open: every friend
+  /// device key the household holds (PLAN_FRIENDS section 5).
+  final Set<String> Function()? deny;
+  String? _denySent;
+
+  /// The deny list changed: tell a running tunnel.
+  Future<void> refreshDeny() async {
+    final d = _denyList();
+    if (jsonEncode(d) == _denySent || _tunnel == null) return;
+    await _serial(_applyGate);
+  }
+
+  List<String> _denyList() => (deny?.call() ?? const <String>{}).toList()..sort();
 
   P2pLib? _lib;
   HttpServer? _http;
@@ -397,7 +412,9 @@ class P2pHost {
     final gate = <String, Object?>{
       'allow': [?p],
       'pairing': pairingPort == null ? null : '127.0.0.1:$pairingPort',
+      'deny': _denyList(),
     };
+    _denySent = jsonEncode(gate['deny']);
     if (lib == null || port == null || (p == null && pairingPort == null)) {
       await _tunnel?.stop();
       _tunnel = null;

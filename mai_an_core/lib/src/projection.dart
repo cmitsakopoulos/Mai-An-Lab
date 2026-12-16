@@ -253,14 +253,7 @@ ProjectionResult projectStale(
       if (cancelled?.call() ?? false) return out;
       onProgress?.call(done++, total);
       final rel = r['path'] as String;
-      _projectOne(
-        cat,
-        after,
-        r['song_id'] as int,
-        rel,
-        fullPath(rel),
-        out,
-      );
+      _projectOne(cat, after, r['song_id'] as int, rel, fullPath(rel), out);
     }
   }
   onProgress?.call(done, total);

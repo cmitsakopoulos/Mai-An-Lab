@@ -21,11 +21,7 @@ class LoopTransport implements FriendTransport {
   final String self;
 
   @override
-  Future<List<int>> request(
-    String key,
-    List<int> body, {
-    String? relay,
-  }) async {
+  Future<List<int>> request(String key, List<int> body, {String? relay}) async {
     final s = net.services[key];
     if (s == null || net.down.contains(key)) {
       throw StateError('unreachable $key');

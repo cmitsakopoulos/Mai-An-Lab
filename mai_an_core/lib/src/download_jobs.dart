@@ -157,7 +157,11 @@ class DownloadJob {
   bool get waitsForResume =>
       source == 'soulseek' &&
       phase == DownloadJobPhase.failed &&
-      const {'kicked', 'tookOver', 'computerAway'}.contains(progress.failureCode);
+      const {
+        'kicked',
+        'tookOver',
+        'computerAway',
+      }.contains(progress.failureCode);
 
   /// The files a Resume asks for again: every one not yet filed.
   List<SearchResult> notDone() => [

@@ -49,6 +49,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'beacon.dart';
+import 'friends_host.dart';
 import 'covers.dart';
 import 'features.dart';
 import 'ffmpeg.dart';
@@ -1693,6 +1694,24 @@ class CompanionServer {
       }
     },
     libraryCandidates: p2pLibraries,
+    deny: () => friends.deniedTunnelKeys,
+  );
+
+  /// Friends (PLAN_FRIENDS F1): this computer's friend key and runtime.
+  late final FriendsHost friends = FriendsHost(
+    settings: settings,
+    catalogue: _catalogueIfOpen,
+    role: () => role,
+    // The server never holds the household key (5.2 D13).
+    householdKey: () =>
+        role == DeviceRole.server ? null : downloadCredentials.key,
+    libraryCandidates: () => p2pLibraries ?? P2pHost.defaultCandidates(),
+    relay: () => remote.relay,
+    log: log,
+    onChange: () {
+      _changed();
+      unawaited(remote.refreshDeny());
+    },
   );
   final int beaconUdpPort;
   final int? beaconAnnouncePort;
@@ -2000,8 +2019,12 @@ class CompanionServer {
       unawaited(hasher.tick().catchError((_) => false));
       layout.tick();
       unawaited(sayRecord());
+      if (++_friendTicks % 3 == 0) unawaited(friends.tick());
     });
     unawaited(sayRecord(force: true));
+    downloadCredentials.onReseal = (from, to) =>
+        unawaited(friends.reseal(from, to));
+    unawaited(friends.tick());
     remote.onEvent = linkWatch.tunnelEvent;
     linkWatch.start();
     return port;
@@ -2073,7 +2096,10 @@ class CompanionServer {
     await b.start();
   }
 
+  int _friendTicks = 0;
+
   Future<void> stop() async {
+    await friends.stop();
     for (final t in _awayTimers.values) {
       t.cancel();
     }
@@ -2745,6 +2771,7 @@ class CompanionServer {
     settings.set('token', token);
     keys.removeAll();
     peers.removeAll();
+    friends.forgetOtherDevices();
     settings.set('last_client', null);
     away.back();
     clients.clear();
@@ -4789,6 +4816,7 @@ class CompanionServer {
       },
       'mcp': {'on': mcpKey.on, 'rev': mcp.usedRev},
       'page': {'on': pageHandler != null, 'rev': pageAccess.rev},
+      'friends': {'rev': friends.rev},
       'household': {
         'rev': keys.rev + peers.rev,
         'busy': peers.all.any((p) => p.running),

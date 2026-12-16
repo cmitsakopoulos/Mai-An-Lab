@@ -410,6 +410,9 @@ const uiHtml = r'''<!doctype html>
       <div class="card" data-block="household" data-group="sync" data-device="mac" data-keywords="household computers computer server nas peer peers pair sync devices keys remove other mac linux">
         <div class="head"><div><h2>Household</h2><div class="sub">Other computers share one library with this one. Each device paired here has its own key.</div></div><div class="right" id="hhRight"></div></div><div id="hhBody"></div>
       </div>
+      <div class="card" data-block="friends" data-group="sync" data-device="both" data-keywords="friends friend invite share sharing other household people song cards listen along relay">
+        <div class="head"><div><h2>Friends</h2><div class="sub">Other households you share song names and playlists with. Music never leaves your household.</div></div><div class="right" id="friRight"></div></div><div id="friBody"></div>
+      </div>
       <div class="card" data-block="layout" data-group="sync" data-device="mac" data-keywords="layout role companion player keep everything server where music lives library files copies storage space mark pin stream streaming cache clear limit">
         <div class="head"><div><h2>How your library works</h2><div class="sub">Every device sees every song. This is what this computer is, and which files it keeps.</div></div><div class="right" id="layRight"></div></div><div id="layBody"></div>
       </div>

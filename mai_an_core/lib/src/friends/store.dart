@@ -36,7 +36,15 @@ abstract final class FriendEntity {
   /// key `self`: household-wide friend settings (Relay only).
   static const settings = 'friend_settings';
 
-  static const all = [identity, roster, device, friend, message, share, settings];
+  static const all = [
+    identity,
+    roster,
+    device,
+    friend,
+    message,
+    share,
+    settings,
+  ];
 }
 
 /// Held per friend: past these, new messages are refused (section 5).
@@ -289,8 +297,7 @@ class FriendStore {
   DateTime nowAsDate() => _now();
   String get deviceUid => cells.deviceUid;
 
-  String newId() =>
-      hex(List<int>.generate(12, (_) => _random.nextInt(256)));
+  String newId() => hex(List<int>.generate(12, (_) => _random.nextInt(256)));
 
   // ── Identity ──
 
@@ -383,6 +390,12 @@ class FriendStore {
   /// Takes device [uid] off the roster (unpaired or removed).
   bool removeDevice(String uid) => cells.write(FriendEntity.device, uid, null);
 
+  /// The household device ids with a roster entry.
+  List<String> get deviceUids => [
+    for (final e in cells.all(FriendEntity.device).entries)
+      if (e.value.isNotEmpty) e.key,
+  ];
+
   List<RosterDevice> get devices => [
     for (final v in cells.all(FriendEntity.device).values)
       ?RosterDevice.fromJson(v),
@@ -449,6 +462,33 @@ class FriendStore {
     ...?cells.read(FriendEntity.settings, 'self'),
     'relay_only': on,
   });
+
+  /// What friends see this household called; null until someone names it
+  /// (the Friends page asks before the first invite).
+  String? get householdName {
+    final n = cells.read(FriendEntity.settings, 'name')?['name'];
+    return n is String && n.trim().isNotEmpty ? n : null;
+  }
+
+  set householdName(String? name) {
+    final n = name?.trim() ?? '';
+    cells.write(
+      FriendEntity.settings,
+      'name',
+      n.isEmpty ? null : {'name': n.length > 80 ? n.substring(0, 80) : n},
+    );
+  }
+
+  /// A device left the roster and may still know the identity key: the
+  /// Friends page offers rotating it until done or dismissed.
+  bool get rotateSuggested =>
+      cells.read(FriendEntity.settings, 'rotate')?['suggested'] == true;
+
+  set rotateSuggested(bool on) => cells.write(
+    FriendEntity.settings,
+    'rotate',
+    on ? {'suggested': true} : null,
+  );
 
   // ── Friends ──
 
@@ -548,7 +588,12 @@ class FriendStore {
 
   /// Keeps a message from [friend]. Returns false for a repeat (same id)
   /// or past the inbox cap.
-  bool receive(String friend, String type, String id, Map<String, Object?> body) {
+  bool receive(
+    String friend,
+    String type,
+    String id,
+    Map<String, Object?> body,
+  ) {
     final key = 'in:$friend:$id';
     if (cells.clockOf(FriendEntity.message, key) != null) return false;
     if (messages(friend: friend, outgoing: false).length >= kFriendInboxCap) {

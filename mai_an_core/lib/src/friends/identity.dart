@@ -40,8 +40,12 @@ class FriendIdentity {
     if (seed.length != 32) throw ArgumentError('seed must be 32 bytes');
     final pair = await _ed.newKeyPairFromSeed(seed);
     final pub = await pair.extractPublicKey();
-    return FriendIdentity._(List.unmodifiable(seed), hex(pub.bytes), created,
-        pair);
+    return FriendIdentity._(
+      List.unmodifiable(seed),
+      hex(pub.bytes),
+      created,
+      pair,
+    );
   }
 
   static Future<FriendIdentity> generate({DateTime? now, Random? random}) {
@@ -72,7 +76,10 @@ class FriendIdentity {
         message,
         signature: Signature(
           bytes,
-          publicKey: SimplePublicKey(unhex(publicHex), type: KeyPairType.ed25519),
+          publicKey: SimplePublicKey(
+            unhex(publicHex),
+            type: KeyPairType.ed25519,
+          ),
         ),
       );
     } catch (_) {

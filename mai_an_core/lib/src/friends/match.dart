@@ -63,11 +63,13 @@ class ForeignSong {
     if (r == null) return null;
     String? fp;
     if (withFingerprint) {
-      fp = cat.db.select(
-        'SELECT fingerprint FROM files WHERE song_id = ? '
-        'AND fingerprint IS NOT NULL LIMIT 1',
-        [r['id']],
-      ).firstOrNull?['fingerprint'] as String?;
+      fp =
+          cat.db.select(
+                'SELECT fingerprint FROM files WHERE song_id = ? '
+                'AND fingerprint IS NOT NULL LIMIT 1',
+                [r['id']],
+              ).firstOrNull?['fingerprint']
+              as String?;
     }
     return ForeignSong(
       title: '${r['title'] ?? ''}',
@@ -167,12 +169,20 @@ ForeignMatch matchForeign(
     // Prefer a song with a file here.
     for (final id in ids) {
       if (_hasLocal(cat, id)) {
-        return ForeignMatch(MatchWhere.here,
-            confidence: c, songUid: _uid(cat, id), by: by);
+        return ForeignMatch(
+          MatchWhere.here,
+          confidence: c,
+          songUid: _uid(cat, id),
+          by: by,
+        );
       }
     }
-    return ForeignMatch(MatchWhere.household,
-        confidence: c, songUid: _uid(cat, ids.first), by: by);
+    return ForeignMatch(
+      MatchWhere.household,
+      confidence: c,
+      songUid: _uid(cat, ids.first),
+      by: by,
+    );
   }
 
   List<int> ids(String sql, List<Object?> args) => [

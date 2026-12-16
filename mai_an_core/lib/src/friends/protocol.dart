@@ -19,7 +19,13 @@ abstract final class FriendCap {
   static const listenAlong = 'listen_along';
   static const presets = 'presets';
 
-  static const all = [songCard, sharedPlaylist, nowPlaying, listenAlong, presets];
+  static const all = [
+    songCard,
+    sharedPlaylist,
+    nowPlaying,
+    listenAlong,
+    presets,
+  ];
 }
 
 /// Every message type the friend protocol has: the allowlist. Anything else
@@ -111,7 +117,12 @@ class FriendMessage {
 
   List<int> encode() {
     final b = utf8.encode(
-      jsonEncode({'v': v, 'type': type, if (id.isNotEmpty) 'id': id, 'body': body}),
+      jsonEncode({
+        'v': v,
+        'type': type,
+        if (id.isNotEmpty) 'id': id,
+        'body': body,
+      }),
     );
     if (b.length > kFriendMaxMessage) {
       throw const FriendProtocolError('too_large');
@@ -155,8 +166,11 @@ class FriendMessage {
 
 /// Per-friend limits (section 5): a token bucket for incoming messages.
 class FriendRateLimit {
-  FriendRateLimit({this.perMinute = 60, this.burst = 120, DateTime Function()? now})
-    : _now = now ?? DateTime.now;
+  FriendRateLimit({
+    this.perMinute = 60,
+    this.burst = 120,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
 
   final int perMinute;
   final int burst;

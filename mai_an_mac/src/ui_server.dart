@@ -16,12 +16,14 @@ import 'package:mai_an_core/catalogue.dart'
         projectSongsArtwork,
         songIdForRef,
         storedLyrics;
+import 'package:mai_an_core/friends.dart' show FriendGrants;
 import 'package:mai_an_core/song_graph.dart';
 import 'package:mai_an_core/provider_credentials.dart';
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'home.dart';
 import 'folder_browser.dart';
+import 'friends_host.dart';
 import 'library_link.dart';
 import 'library_where.dart';
 import 'lookup.dart';
@@ -254,6 +256,13 @@ class UiServer {
                     e.toJson(),
                 ],
               }),
+            );
+          case '/api/friends':
+            return await _send(
+              req,
+              200,
+              'application/json',
+              jsonEncode(server.friends.toJson()),
             );
           case '/api/household':
             return await _send(
@@ -828,6 +837,77 @@ class UiServer {
   /// What the song graph was last built from ([songGraphStamp]).
   String? _graphStamp;
 
+  /// The Friends card's actions (PLAN_FRIENDS F1). Each answers with the
+  /// card's new state, or an error in the card's words.
+  Future<void> _friends(HttpRequest req, String action) async {
+    final host = server.friends;
+    await host.tick();
+    final rt = host.runtime;
+    if (rt == null) {
+      return _bad(req, "Friends can't run here: the link library is missing", 503);
+    }
+    final b = await _body(req);
+    final id = b['identity'] is String ? b['identity']! as String : '';
+    Map<String, Object?> extra = const {};
+    try {
+      switch (action) {
+        case 'name':
+          final n = b['name'];
+          if (n is! String || n.trim().isEmpty) {
+            return _bad(req, 'Type a name for your household');
+          }
+          // The identity is sealed under the household key; a Companion
+          // that never had one makes it now.
+          if (server.role != DeviceRole.server) {
+            server.downloadCredentials.ensureKey();
+          }
+          await rt.setName(n);
+        case 'invite':
+          extra = friendInviteJson(await rt.invite(), host.p2p);
+        case 'invite/close':
+          await rt.closeInvite();
+        case 'add':
+          final link = b['link'];
+          if (link is! String) return _bad(req, 'Paste an invite link');
+          final f = await rt.add(link);
+          extra = {'added': f.name};
+        case 'accept':
+          await rt.accept(id);
+        case 'decline':
+          await rt.decline(id);
+        case 'remove':
+          await rt.remove(id);
+        case 'rename':
+          rt.rename(id, b['name'] is String ? b['name']! as String : '');
+        case 'grants':
+          final f = rt.store.friend(id);
+          if (f == null) return _bad(req, 'No such friend', 404);
+          final g = f.grants;
+          bool pick(String k, bool v) => b[k] is bool ? b[k]! as bool : v;
+          rt.setGrants(
+            id,
+            FriendGrants(
+              cards: pick('cards', g.cards),
+              library: pick('library', g.library),
+              nowPlaying: pick('now_playing', g.nowPlaying),
+              listenAlong: pick('listen_along', g.listenAlong),
+            ),
+          );
+        case 'relay_only':
+          await rt.setRelayOnly(b['on'] != false);
+        case 'rotate':
+          await rt.rotate();
+        case 'rotate/dismiss':
+          rt.store.rotateSuggested = false;
+        default:
+          return _bad(req, 'Unknown action', 404);
+      }
+    } catch (e) {
+      return _bad(req, friendErrorText(e), 409);
+    }
+    return _ok(req, {...host.toJson(), ...extra});
+  }
+
   Future<Map<String, Object?>> _body(HttpRequest req) async {
     try {
       final v = jsonDecode(await utf8.decodeStream(req));
@@ -1293,6 +1373,7 @@ class UiServer {
         // A computer with no key here any more: forget it all the same.
         final uid = b['uid'];
         if (id is! String && uid is String && server.peers.remove(uid)) {
+          server.friends.forgetDevice(uid);
           return _send(
             req,
             200,
@@ -1307,6 +1388,9 @@ class UiServer {
         }
         if (gone['kind'] == 'computer' && gone['uid'] is String) {
           server.peers.remove(gone['uid'] as String);
+        }
+        if (gone['uid'] is String) {
+          server.friends.forgetDevice(gone['uid'] as String);
         }
         await server.forgetClient(gone);
         server.changed();
@@ -1392,6 +1476,8 @@ class UiServer {
           'application/json',
           jsonEncode({'logins': server.loginStatus()}),
         );
+      case final p when p.startsWith('/api/friends/'):
+        return _friends(req, p.substring('/api/friends/'.length));
       case '/api/household/sync':
         await server.peers.syncAll();
         return _send(

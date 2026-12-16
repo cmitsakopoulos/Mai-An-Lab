@@ -1517,6 +1517,100 @@ void main() {
     );
   });
 
+  group('friends', () {
+    // The built link library, so the friend runtime really runs here.
+    final dylib = File(
+      '../maian_p2p/target/release/libmaian_p2p.${Platform.isMacOS ? 'dylib' : 'so'}',
+    );
+    setUp(() async {
+      if (!dylib.existsSync()) return;
+      await ui.stop();
+      await srv.stop();
+      final home = MaiAnHome('${tmp.path}/home2');
+      srv = CompanionServer(
+        home: home,
+        settings: Settings.load(home),
+        port: 0,
+        pin: '4821',
+        deviceName: 'Friends Mac',
+        trustLoopback: false,
+        beaconUdpPort: 0,
+        beaconTargets: const [],
+        p2pLibraries: [dylib.absolute.path],
+      );
+      srv.notifier = (_, _) {};
+      await srv.start();
+      ui = UiServer(srv, port: 0);
+      await ui.start();
+      base = 'http://127.0.0.1:${srv.port}';
+      srv.home.catalogue; // friends wait for the catalogue to open
+    });
+
+    Future<Resp> fri(String action, [Object? json]) => call(
+      action.isEmpty ? 'GET' : 'POST',
+      '/api/friends${action.isEmpty ? '' : '/$action'}',
+      json: json,
+      headers: {'x-maian': '1'},
+      baseUrl: 'http://127.0.0.1:${ui.port}',
+    );
+
+    test('naming the household, then a bad link is refused in words', () async {
+      await srv.friends.tick();
+      var r = await fri('');
+      expect(r.status, 200, reason: r.text);
+      expect(r.json['name'], isNull);
+      if (!dylib.existsSync()) return; // no link library built
+      expect(r.json['available'], isNot(false), reason: r.text);
+      expect(r.json['can_sign'], isTrue);
+      expect(r.json['friends'], isEmpty);
+      // The page never sees the endpoint's secret.
+      expect(r.text, isNot(contains('${srv.settings.get('friend_secret')}')));
+
+      r = await fri('name', {'name': '  The Mitsas  '});
+      expect(r.status, 200, reason: r.text);
+      expect(r.json['name'], 'The Mitsas');
+      r = await fri('add', {'link': 'maian://friend?nonsense'});
+      expect(r.status, 409);
+      expect(r.text, isNot(contains('Exception')));
+      // No friends, no invite showing: the endpoint stays off.
+      expect((await fri('')).json['running'], isFalse);
+    });
+
+    test('unpairing a device takes it off the friend roster', () async {
+      await srv.friends.tick();
+      final rt = srv.friends.runtime;
+      if (!dylib.existsSync()) return; // no link library built
+      expect(rt, isNotNull);
+      rt!;
+      rt.store.registerDevice(
+        'p1',
+        key: 'ab' * 32,
+        role: DeviceRole.phone,
+      );
+      rt.store.registerDevice(
+        'p2',
+        key: 'cd' * 32,
+        role: DeviceRole.phone,
+      );
+      srv.friends.forgetDevice('p1');
+      expect(rt.store.deviceUids, isNot(contains('p1')));
+      expect(rt.store.deviceUids, contains('p2'));
+      srv.friends.forgetDevice(rt.store.deviceUid);
+      expect(rt.store.deviceUids, contains(rt.store.deviceUid));
+      srv.resetPairing();
+      expect(rt.store.deviceUids, [rt.store.deviceUid]);
+    });
+
+    test('friends\' keys are denied on the household tunnel', () async {
+      await srv.friends.tick();
+      final rt = srv.friends.runtime;
+      if (!dylib.existsSync()) return;
+      expect(rt, isNotNull);
+      rt!;
+      expect(srv.friends.deniedTunnelKeys, contains(rt.deviceKey));
+    });
+  });
+
   group('beacon', () {
     test('answers a phone\'s query by unicast with where we are', () async {
       final sock = await RawDatagramSocket.bind(

@@ -9,5 +9,6 @@ export 'src/friends/identity.dart';
 export 'src/friends/match.dart';
 export 'src/friends/protocol.dart';
 export 'src/friends/roster.dart';
+export 'src/friends/runtime.dart';
 export 'src/friends/service.dart';
 export 'src/friends/store.dart';
