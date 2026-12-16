@@ -277,12 +277,14 @@ class LocalLibrarySection extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  'See all $matchCount in Library',
-                  style: TextStyle(
-                    color: accent,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+                Flexible(
+                  child: Text(
+                    'See all $matchCount in Library',
+                    style: TextStyle(
+                      color: accent,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 2),
@@ -309,6 +311,7 @@ class LocalLibrarySection extends StatelessWidget {
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           InkWell(
             borderRadius: BorderRadius.circular(Tokens.radiusCard),
@@ -317,8 +320,11 @@ class LocalLibrarySection extends StatelessWidget {
               padding: expanded
                   ? const EdgeInsets.fromLTRB(12, 10, 12, 6)
                   : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
                 children: [
                   Row(
                     mainAxisSize: MainAxisSize.min,
@@ -329,12 +335,14 @@ class LocalLibrarySection extends StatelessWidget {
                         size: 15,
                       ),
                       const SizedBox(width: 7),
-                      Text(
-                        'In your library',
-                        style: TextStyle(
-                          color: context.tones.text,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
+                      Flexible(
+                        child: Text(
+                          'In your library',
+                          style: TextStyle(
+                            color: context.tones.text,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 7),

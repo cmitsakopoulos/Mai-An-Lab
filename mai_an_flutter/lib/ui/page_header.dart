@@ -79,6 +79,22 @@ class _PageHeaderState extends State<PageHeader> {
     final safeTop = MediaQuery.paddingOf(context).top;
     final top =
         _measured ?? safeTop + PageHeader.titleRowHeight + kPageHeaderGap;
+    // Keep large scrolling titles from reading through the iPhone's floating
+    // controls. Let the last edge fade out under the glass.
+    final bg = context.tones.bg;
+    final scrim = context.isIPhone
+        ? LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: const [0, .55, .95, 1],
+            colors: [
+              bg,
+              bg,
+              bg.withValues(alpha: .94),
+              bg.withValues(alpha: 0),
+            ],
+          )
+        : context.tones.headerScrim;
 
     return Stack(
       fit: StackFit.expand,
@@ -91,7 +107,7 @@ class _PageHeaderState extends State<PageHeader> {
           child: SizeReporter(
             onSize: _onSize,
             child: DecoratedBox(
-              decoration: BoxDecoration(gradient: context.tones.headerScrim),
+              decoration: BoxDecoration(gradient: scrim),
               child: Padding(
                 padding: EdgeInsets.only(top: safeTop),
                 child: Column(

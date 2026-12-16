@@ -65,6 +65,63 @@ the conversation and retains an unsent draft. The user sheet disables browse
 for a known offline peer. A browse error is shown separately from an empty
 playable share.
 
+## Queue and scroll follow-up
+
+Fetched master again at `7bf29aa`. Its Android directory is identical to
+the iPhone baseline `9d4b524`, which already contains that master. The shared
+upstream sheet counts pending work as active. The iPhone baseline kept that
+grouping even when its row said “Waiting to start”.
+
+Downloads now counts pending jobs, peer requests, remote queues and handover
+waits as queued. Only a started local job or a reported transfer counts as
+downloading. Local jobs include preparation and filing. The worker and resume
+journal still use their original states and exact offsets. A paused partial
+shows the amount received, with a total only when known. A zero-byte pause
+says the download has yet to start. Via Mac still restarts interrupted files.
+
+The full dock is measured in `app_shell.dart`. Library tracks and expanded
+albums already reserve its height plus 16 logical pixels. Search also has
+a floating back-to-top button outside that dock. Long lists now reserve an
+extra tap target while that button is visible. The simulator fixture scrolls
+30 tracks to the end at 100% and 200% text with the session and player shown.
+It opens and cancels the final file confirmation in both themes and checks
+that tapping the last track in each Library view changes the playing track.
+Local Search matches wrap the count and Show control at large text sizes.
+The 320-point widget check taps Show and See all in Library at 200% text.
+The recovery capture switches away from a scripted 4,194,321-byte partial,
+then checks that returning restores that exact offset with Resume available.
+
+## Qobuz and Deezer review
+
+Android's `DownloadVpn.kt` checks the selected network, routes and DNS, binds
+download connections and closes them on loss. The iPhone's Soulseek Direct
+guard covers its own protocol sockets. It supplies no equivalent lease to
+provider HTTP clients. In `mai_an_flutter/lib`, `main.dart` blocks the account
+search client, `search/preview_player.dart` blocks direct previews and
+`downloads/download_vpn.dart` rejects local provider acquisition on iOS.
+The phone's inbound `sync/search_rpc.dart` has no Android network facts there
+and fails closed for account requests. Stored settings, local catalogue hits
+and the separate public New Releases lookup are distinct from account search.
+
+For an eligible existing result, a capable protected computer can take an
+addressed job. The iPhone checks eligibility before cancelling any waiting
+computer job. The computer's `provider_download_runner.dart` uses
+`HostVpnGuard.createBoundClient`. There is no ready phone-to-computer
+account search route. The Companion's `mac_online_search_rpc.dart` serves
+its own page. Its VPN verdict can be cached for eight seconds and some media
+fetches use ordinary HTTP clients. Simply forwarding the page calls would
+leave a gap when routes change.
+
+A safe next step is a capability negotiated over the authenticated paired
+link. Require the computer's role and login checks, hold the same monitored
+VPN and DNS lease as the download runner for every provider request including
+redirects, previews and covers, and abort on route or link loss. Return
+bounded media bytes and result identifiers, keep credentials and signed URLs
+off that interface, and submit downloads through the existing addressed
+queue. Exercise unknown, split and lost routes, stale results, pairing loss
+and old Companions using fixtures before enabling it. Keep the iPhone's local
+block in place. This review enables no new network path.
+
 ## Verification
 
 - `mai_an_flutter/test/iphone_parity_test.dart` exercises menu geometry, keyboard,

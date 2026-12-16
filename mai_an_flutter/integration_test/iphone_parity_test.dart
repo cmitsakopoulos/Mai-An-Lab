@@ -17,6 +17,8 @@ import 'package:mai_an_lab/library/library_controller.dart';
 import 'package:mai_an_lab/library/track_query.dart';
 import 'package:mai_an_lab/main.dart' show MaiAnApp;
 import 'package:mai_an_lab/player/player_controller.dart';
+import 'package:mai_an_lab/player/queue_store.dart';
+import 'package:mai_an_lab/player/ui/mini_player.dart';
 import 'package:mai_an_lab/search/landing_controller.dart';
 import 'package:mai_an_lab/search/search_controller.dart';
 import 'package:mai_an_lab/search/search_history.dart';
@@ -28,8 +30,12 @@ import 'package:mai_an_lab/soulseek/iphone_soulseek_account.dart';
 import 'package:mai_an_lab/soulseek/soulseek_models.dart';
 import 'package:mai_an_lab/soulseek/soulseek_chat_ui.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
+import 'package:mai_an_lab/soulseek/soulseek_ui.dart';
 import 'package:mai_an_lab/sources/streamrip_search.dart';
+import 'package:mai_an_lab/ui/media_row.dart';
+import 'package:mai_an_lab/ui/page_header.dart';
 
+import '../test/fake_backend.dart';
 import '../test/support/iphone_peer_engine.dart';
 import '../test/support/fake_soulseek_platform.dart';
 
@@ -61,6 +67,26 @@ void main() {
       'Kite Season',
       'Signal Fires',
       'Second Window',
+      'Long Shadows',
+      'Night Glass',
+      'Between Islands',
+      'Morning Bell',
+      'Overlook',
+      'Rock Pools',
+      'After Rain',
+      'Tides',
+      'The Crossing',
+      'Nowhere Road',
+      'Still Here',
+      'Turn of Day',
+      'Last Train',
+      'Waveform',
+      'Further Out',
+      'West',
+      'Silver Sky',
+      'Summer',
+      'Cloud Nine',
+      'Waves',
       'Low Tide Radio',
     ];
     final lib = LibraryController(
@@ -93,7 +119,8 @@ void main() {
             files: [
               for (final (i, title) in songs.indexed)
                 SoulseekFile(
-                  filename: 'Harbour Lights\\Coastline\\0$i - $title.flac',
+                  filename:
+                      'Harbour Lights\\Coastline\\${(i + 1).toString().padLeft(2, '0')} - $title.flac',
                   size: (i + 11) * 1000000,
                   bitRate: 900,
                   bitDepth: 16,
@@ -120,28 +147,47 @@ void main() {
       ),
       soulseek: session,
     );
-    final queue = DownloadQueue(_OfflineHost())..holdWorker = true;
-    final player = ValueNotifier<PlayerController?>(null);
+    final queue = DownloadQueue(_OfflineHost())
+      ..holdWorker = true
+      ..soulseek = session;
+    final playback = PlayerController(
+      backend: FakeBackend(),
+      store: QueueStore(tmp.path),
+      prefs: Prefs(tmp.path),
+      libraryTracks: () async => lib.allTracks,
+    );
+    await playback.init();
+    final player = ValueNotifier<PlayerController?>(playback);
+    final scale = ValueNotifier(1.0);
     final haptics = Haptics(const HapticsConfig(enabled: false));
     await t.pumpWidget(
-      MaiAnApp(
-        config: cfg,
-        library: lib,
-        startTab: AppTab.search,
-        browse: BrowseController(lib, views: LibraryView.values),
-        landing: LandingController(lib),
-        player: player,
-        haptics: haptics,
-        settings: SettingsDeps(
-          dataDir: tmp.path,
+      ValueListenableBuilder<double>(
+        valueListenable: scale,
+        builder: (context, factor, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(factor)),
+          child: child!,
+        ),
+        child: MaiAnApp(
           config: cfg,
           library: lib,
+          startTab: AppTab.search,
+          browse: BrowseController(lib, views: LibraryView.values),
+          landing: LandingController(lib),
           player: player,
           haptics: haptics,
+          settings: SettingsDeps(
+            dataDir: tmp.path,
+            config: cfg,
+            library: lib,
+            player: player,
+            haptics: haptics,
+          ),
+          searchController: ctrl,
+          downloads: queue,
+          searchHistory: SearchHistoryStore(tmp.path),
         ),
-        searchController: ctrl,
-        downloads: queue,
-        searchHistory: SearchHistoryStore(tmp.path),
       ),
     );
     Future<void> frames([int ms = 600]) async {
@@ -168,6 +214,83 @@ void main() {
       expect(done.existsSync(), isTrue, reason: name);
     }
 
+    // Drive the real scrolling surface. Use the entire row box, not just the
+    // baseline of its title. A hit in Search must open the right file and a
+    // Library tap must actually change playback.
+    final rows = find.byType(MediaRow);
+    Future<void> checkTail(
+      String name,
+      String title, {
+      bool search = false,
+      List<double> scales = const [1.0, 2.0],
+    }) async {
+      for (final factor in scales) {
+        scale.value = factor;
+        final seed = lib.allTracks.firstWhere(
+          (track) => track.title == 'Small Hours',
+        );
+        await playback.playTrack(seed, context: lib.allTracks);
+        await playback.settled;
+        await frames();
+        final context = t.element(rows.first);
+        expect(MediaQuery.textScalerOf(context).scale(16), 16 * factor);
+        final position = Scrollable.of(context).position;
+        position.jumpTo(0);
+        await frames();
+        final status = find.byType(SoulseekDockPill);
+        final mini = find.byType(MiniPlayer);
+        final dockTop = t.getTopLeft(status).dy;
+        final header = HeaderInsets.topOf(t.element(rows.first));
+        expect(dockTop, lessThan(t.getTopLeft(mini).dy));
+        expect(
+          t.getBottomLeft(mini).dy,
+          lessThan(t.getCenter(find.text('Library').last).dy),
+        );
+        final start = Offset(120, (dockTop + header) / 2);
+        for (
+          var attempt = 0;
+          attempt < 5 && position.extentAfter > 1;
+          attempt++
+        ) {
+          await t.dragFrom(start, Offset(0, -position.extentAfter - 50));
+          await frames(900);
+        }
+        expect(position.extentAfter, lessThan(1));
+        final row = find.ancestor(of: find.text(title), matching: rows);
+        final box = t.getRect(row);
+        expect(box.top, greaterThanOrEqualTo(header));
+        expect(box.bottom, lessThan(dockTop));
+        final shot = factor == 1 ? name : '$name-large';
+        await capture(shot);
+        if (search) {
+          final up = find.byTooltip('Back to the top');
+          expect(box.bottom, lessThan(t.getTopLeft(up).dy));
+          final button = find.descendant(
+            of: row,
+            matching: find.byIcon(Icons.arrow_circle_down_rounded),
+          );
+          final before = engine.queue.length;
+          await tap(button);
+          expect(find.text('Download from Soulseek?'), findsOneWidget);
+          expect(find.textContaining('$title.flac'), findsWidgets);
+          await tap(find.text('Cancel'));
+          expect(engine.queue, hasLength(before));
+        } else {
+          expect(playback.nowPlaying?.title, seed.title);
+          await tap(row);
+          await playback.settled;
+          expect(playback.nowPlaying?.title, title);
+        }
+        debugPrint(
+          'TAIL_PASS $shot "$title" row=$box header=$header dock=$dockTop gap=${dockTop - box.bottom} tapped',
+        );
+      }
+      scale.value = 1;
+      await frames();
+      Scrollable.of(t.element(rows.last)).position.jumpTo(0);
+      await frames();
+    }
+
     final menu = find.byKey(const ValueKey('anchored-menu-glass'));
     Finder item(String name) =>
         find.descendant(of: menu, matching: find.text(name));
@@ -189,7 +312,11 @@ void main() {
     t.testTextInput.unregister();
     expect(engine.queries, contains('coastline'));
     expect(ctrl.tracks, isNotEmpty);
-    await capture('02-results');
+    await checkTail(
+      '02-results',
+      ctrl.tracks.last['name'] as String,
+      search: true,
+    );
     await tap(find.byTooltip('Sort'));
     await capture('03-sort');
     await tap(item('Size'));
@@ -207,7 +334,11 @@ void main() {
     });
     await frames();
     await tap(find.text('Tracks'));
-    await capture('06-results-dark');
+    await checkTail(
+      '06-results-dark',
+      ctrl.tracks.last['name'] as String,
+      search: true,
+    );
     // Keep the worker held. Move simulated jobs through the real history,
     // then use the sheet's Retry and Cancel buttons and inspect the queue.
     DownloadJob job(String title) => queue.enqueue({
@@ -237,18 +368,23 @@ void main() {
     await capture('07-retry');
     await tap(find.byTooltip('Retry'));
     expect(queue.pending.single.title, songs[1]);
+    expect(find.text('1 queued · 1 finished'), findsOneWidget);
     await capture('08-queued');
     await tap(find.byTooltip('Cancel'));
     expect(queue.pending, isEmpty);
     await tap(find.byTooltip('Close downloads'));
     await tap(find.text('Library').last);
+    await checkTail('09-tracks', songs.first);
+    final tracksScroll = Scrollable.of(t.element(rows.first)).position;
+    tracksScroll.jumpTo(tracksScroll.maxScrollExtent);
+    await frames();
     await tap(find.byTooltip('Sort'));
     await capture('09-library-sort');
     await tap(item('Track (A–Z)'));
     expect(lib.sort, LibrarySort.track);
     await tap(find.byTooltip('Albums'));
     await tap(find.text('Coastline').first);
-    await capture('10-album');
+    await checkTail('10-album', songs.last);
     await tap(find.text('Search').last);
     expect(ctrl.activeQuery, 'coastline');
     expect(ctrl.refine.losslessOnly, isTrue);
@@ -276,24 +412,70 @@ void main() {
     await tap(find.byTooltip('Back'));
     expect(find.text('A draft to keep'), findsOneWidget);
     await tap(find.byTooltip('Back'));
-    queue.soulseek = session;
     final selected = ctrl.iphoneMatches.firstWhere(
       (t) => t['username'] == 'fixture_performer' && t['name'] == 'Paper Moons',
     );
     await ctrl.downloadSoulseek([selected], tier: 'cd');
     await frames();
+    const partial = 4194321;
+    final original = engine.downloads.values.single;
+    original.add(
+      const TransferUpdate(TransferState.transferring, bytes: partial),
+    );
+    await frames();
     await tap(find.byIcon(Icons.download_rounded).first);
+    expect(find.text('1 downloading · 1 finished · 1 stopped'), findsOneWidget);
+    await capture('13-transferring');
+    original.add(
+      const TransferUpdate(TransferState.queuedRemotely, bytes: partial),
+    );
+    await frames();
+    expect(find.text('1 queued · 1 finished · 1 stopped'), findsOneWidget);
+    expect(
+      session.directQueue!.active!.message,
+      "In fixture_performer's queue.",
+    );
     await capture('13-try-another');
     await tap(find.text('Try someone else'));
     expect(session.directQueue!.active!.username, 'fixture_archivist');
+    expect(session.directQueue!.active!.bytes, 0);
     await capture('14-switched');
     await tap(find.text('Return to original'));
     expect(session.directQueue!.items.first.username, 'fixture_performer');
     expect(session.directQueue!.paused, isTrue);
+    expect(session.directQueue!.items.single.bytes, partial);
+    expect(
+      find.descendant(
+        of: find.byType(DownloadSheet),
+        matching: find.text('Paused at 4.0 MB of 12.4 MB.'),
+      ),
+      findsOneWidget,
+    );
+    debugPrint('RESTORED ${session.directQueue!.items.single.bytes} bytes');
     await capture('15-restored');
+    scale.value = 2;
+    await frames();
+    expect(find.text('Resume download').hitTestable(), findsOneWidget);
+    await capture('15-restored-large');
     await tap(find.byTooltip('Close downloads'));
+    await capture('16-local-results-large');
+    // A paused download adds a second pill above the player. Check that
+    // the last file remains reachable with both pills at double text size.
+    expect(find.text('1 unfinished download'), findsOneWidget);
+    await checkTail(
+      '17-paused',
+      ctrl.tracks.last['name'] as String,
+      search: true,
+      scales: const [2.0],
+    );
+    expect(session.directQueue!.items.single.bytes, partial);
+    expect(session.directQueue!.paused, isTrue);
     queue.soulseek = null;
     await t.pumpWidget(const SizedBox.shrink());
+    await playback.flush();
+    playback.dispose();
+    player.dispose();
+    scale.dispose();
     ctrl.dispose();
     session.dispose();
     await lib.repository?.close();

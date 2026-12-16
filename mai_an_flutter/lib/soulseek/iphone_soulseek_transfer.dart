@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'package:mai_an_core/formats.dart';
+import 'package:mai_an_core/soulseek/messages.dart' show transferSize;
 import '../downloads/quality_selector.dart';
 import '../core/notify.dart';
 import '../library/library_controller.dart';
@@ -53,7 +54,7 @@ Future<bool> confirmSoulseekDownload(
               if (files.length == 1) ...[
                 const SizedBox(height: 12),
                 SelectableText(files.single.filename),
-                Text('${files.single.size} bytes'),
+                Text(transferSize(files.single.size)),
               ],
               StatefulBuilder(
                 builder: (context, setState) => CheckboxListTile(
@@ -234,8 +235,16 @@ class IPhoneSoulseekTransfers extends StatelessWidget {
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        LinearProgressIndicator(value: t.progress),
-                        Text('${t.bytes} / ${t.file.size} bytes'),
+                        LinearProgressIndicator(
+                          value: t.file.size > 0 ? t.progress : null,
+                        ),
+                        Text(
+                          t.bytes <= 0
+                              ? 'Starting download…'
+                              : t.file.size > 0
+                              ? '${transferSize(t.bytes)} of ${transferSize(t.file.size)}'
+                              : '${transferSize(t.bytes)} received',
+                        ),
                         if (t.message != null) Text(t.message!),
                       ],
                     )

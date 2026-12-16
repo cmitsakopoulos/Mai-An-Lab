@@ -1306,10 +1306,10 @@ class SoulseekSession extends Notifier {
       if (!t.state.isFinished && !_filing.contains(t)) {
         t.state = TransferState.paused;
         if (_iphoneMode == IPhoneSoulseekMode.direct) {
-          t.message = 'Paused at ${t.bytes} bytes. Start a session to resume.';
+          t.message = '${pausedDownload(t)} Start a session to resume.';
         } else if (_iphoneMode == IPhoneSoulseekMode.companion) {
-          t.message =
-              'Interrupted at ${t.bytes} bytes. Retry to download this file again.';
+          final after = t.bytes > 0 ? ' after ${transferSize(t.bytes)}' : '';
+          t.message = 'Interrupted$after. Retry to download this file again.';
         }
         t.queuePosition = null;
         paused++;
@@ -1815,8 +1815,7 @@ class SoulseekSession extends Notifier {
       }
       final next = pick();
       if (next == null) {
-        t.sourceNote =
-            'No new matching source. Try again later or search for a different copy.';
+        t.sourceNote = 'No new matching source. Try another search.';
         return;
       }
       final replacement =
@@ -2068,7 +2067,12 @@ class SoulseekSession extends Notifier {
   }
 
   /// What the album's active file is waiting for, in one line.
-  String? _waitText(String user, Object? transfer, DirectQueueWait? wait) {
+  String? _waitText(
+    String user,
+    Object? transfer,
+    DirectQueueWait? wait, {
+    required bool album,
+  }) {
     final since = wait?.since;
     final at = since == null
         ? ''
@@ -2076,8 +2080,8 @@ class SoulseekSession extends Notifier {
               '${since.minute.toString().padLeft(2, '0')}';
     return switch (transfer) {
       'queuedRemotely' =>
-        "In $user's queue${wait?.placeInQueue == null ? '' : ', position ${wait!.placeInQueue}'}$at. "
-            'The rest of the album waits for this file.',
+        "In $user's queue${wait?.placeInQueue == null ? '' : ', position ${wait!.placeInQueue}'}$at."
+            "${album ? ' The rest of the album waits for this file.' : ''}",
       'transferring' => null,
       _ => 'Asking $user for this file$at…',
     };
@@ -2199,7 +2203,13 @@ class SoulseekSession extends Notifier {
             }
             ..queuePosition = rowWait?.placeInQueue
             ..message =
-                message ?? _waitText(username, row['transfer'], rowWait);
+                message ??
+                _waitText(
+                  username,
+                  row['transfer'],
+                  rowWait,
+                  album: rows.length > 1,
+                );
         case _ when running && !stalled:
           t
             ..state = TransferState.requested
@@ -2209,7 +2219,7 @@ class SoulseekSession extends Notifier {
         case _:
           t
             ..state = TransferState.paused
-            ..message = 'Paused at ${t.bytes} of ${t.file.size} bytes.';
+            ..message = pausedDownload(t);
       }
       items.add(t);
     }
@@ -2284,7 +2294,7 @@ class SoulseekSession extends Notifier {
         t.message = message;
       } else {
         t.state = TransferState.paused;
-        t.message = 'Paused at ${t.bytes} of ${t.file.size} bytes.';
+        t.message = pausedDownload(t);
       }
       _transfers[t.id] = t;
     }

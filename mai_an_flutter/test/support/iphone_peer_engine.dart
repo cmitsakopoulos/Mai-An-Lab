@@ -67,7 +67,9 @@ class IPhonePeerEngine extends ManualEngine implements CompanionCommunity {
         ...original!,
         'queueState': 'pending',
         'triedPeers': queue[index]['triedPeers'],
-        'sourceNote': 'Your place is saved. Tap Resume to continue.',
+        'sourceNote':
+            '${queue[index]['username']}: Stopped this alternative. '
+            'Your place with ${original!['username']} is saved. Tap Resume to continue.',
       };
       queueState = 'paused';
       original = null;

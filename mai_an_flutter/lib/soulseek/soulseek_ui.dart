@@ -840,7 +840,9 @@ class SoulseekDownloadRow extends StatelessWidget {
                 Text(
                   session.isIPhone && t.message != null ? t.message! : m.line,
                   maxLines: session.isIPhone ? null : 2,
-                  overflow: TextOverflow.ellipsis,
+                  overflow: session.isIPhone
+                      ? TextOverflow.clip
+                      : TextOverflow.ellipsis,
                   style: TextStyle(
                     color: color,
                     fontSize: session.isIPhone ? 13 : 11,
@@ -866,7 +868,7 @@ class SoulseekDownloadRow extends StatelessWidget {
                 if (t.state == TransferState.transferring) ...[
                   const SizedBox(height: 4),
                   LinearProgressIndicator(
-                    value: t.progress,
+                    value: t.file.size > 0 ? t.progress : null,
                     minHeight: 3,
                     color: context.source('soulseek'),
                     backgroundColor: context

@@ -64,7 +64,9 @@ class DownloadPill extends StatelessWidget {
     String headline, detail;
     double? fraction;
     if (current != null) {
-      headline = active > 1 ? '$active downloading' : current.title;
+      headline = active > 1
+          ? DownloadSummary.of(queue).activeLabel
+          : current.title;
       final status = current.status.isEmpty ? 'Downloading' : current.status;
       detail = active > 1
           ? '$status · ${current.title}'
@@ -159,13 +161,23 @@ class DownloadPill extends StatelessWidget {
 /// failed and stopped jobs distinct from successful saves. In particular
 /// an interrupted catalogue job is stored as failed with a recovery receipt.
 class DownloadSummary {
-  int active = 0, paused = 0, failed = 0, saved = 0, stopped = 0;
+  int queued = 0,
+      downloading = 0,
+      paused = 0,
+      failed = 0,
+      saved = 0,
+      stopped = 0;
+
+  // Queued work keeps the shortcut lit, but has no transfer progress yet.
+  int get active => queued + downloading;
 
   DownloadSummary.of(DownloadQueue queue) {
     for (final job in queue.jobs) {
       switch (job.state) {
-        case JobState.queued || JobState.downloading:
-          active++;
+        case JobState.queued:
+          queued++;
+        case JobState.downloading:
+          downloading++;
         case JobState.done:
           saved++;
         case JobState.cancelled:
@@ -188,8 +200,10 @@ class DownloadSummary {
           stopped++;
         case TransferState.completed:
           saved++;
-        default:
-          active++;
+        case TransferState.requested || TransferState.queuedRemotely:
+          queued++;
+        case TransferState.transferring:
+          downloading++;
       }
     }
     for (final j in queue.household?.jobs ?? const <remote.DownloadJob>[]) {
@@ -202,17 +216,25 @@ class DownloadSummary {
           stopped++;
         case remote.DownloadJobPhase.done:
           saved++;
-        default:
-          active++;
+        case remote.DownloadJobPhase.queued ||
+            remote.DownloadJobPhase.waitingForHandover:
+          queued++;
+        case remote.DownloadJobPhase.transferring:
+          downloading++;
       }
     }
   }
 
   bool get needsAttention => failed + paused > 0;
 
+  String get activeLabel => [
+    if (downloading > 0) '$downloading downloading',
+    if (queued > 0) '$queued queued',
+  ].join(' · ');
+
   String get label {
     final parts = [
-      if (active > 0) '$active in progress',
+      if (active > 0) activeLabel,
       if (paused > 0) '$paused paused',
       if (failed > 0) '$failed failed',
       if (saved > 0) '$saved finished',

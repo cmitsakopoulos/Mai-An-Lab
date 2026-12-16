@@ -609,7 +609,7 @@ sealed class DirectSession
                     e.GetBaseException() is not InvalidDataException && (e is SoulseekClientException or TimeoutException))
                 {
                     bytes = entry.Bytes;
-                    Report("requested", $"Connection interrupted at {bytes:N0} bytes. Reconnecting to the peer…");
+                    Report("requested", "Connection interrupted. Reconnecting to the peer…");
                     await Task.Delay(TimeSpan.FromSeconds(2), ct);
                     transfer = await Receive();
                 }
@@ -641,8 +641,10 @@ sealed class DirectSession
                     return (refusal ? "refused" : "failed", message);
                 }
                 var reason = ct.IsCancellationRequested ? "Execution stopped" : e.GetBaseException().Message;
-                var paused = $"{reason}. Paused at {bytes:N0} bytes. Tap Resume to continue.";
-                Report("interrupted", paused);
+                // The queue supplies its own recovery action. Its row displays
+                // the receipt's byte count, which may differ from this peer's.
+                var paused = reason.TrimEnd('.') + ".";
+                Report("interrupted", $"Paused. {paused} Tap Resume to continue.");
                 return ("interrupted", paused);
             }
         }

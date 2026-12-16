@@ -824,6 +824,15 @@ class _SearchScreenState extends State<SearchScreen> {
             },
           ),
         ),
+        // The back-to-top action floats 16 px above the measured dock.
+        // Leave its tap target plus the usual 8 px gap below the last Get.
+        SliverToBoxAdapter(
+          child: ValueListenableBuilder(
+            valueListenable: _showTop,
+            builder: (context, show, _) =>
+                SizedBox(height: show ? kMinInteractiveDimension : 0),
+          ),
+        ),
       ],
     );
   }

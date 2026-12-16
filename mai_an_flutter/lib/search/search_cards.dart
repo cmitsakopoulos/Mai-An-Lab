@@ -597,6 +597,7 @@ class SearchResultRow extends StatelessWidget {
     }
 
     final quality = readResult(item).quality;
+    final unknownSize = file is SoulseekFile && file.size <= 0;
     final progress = downloadProgress;
     return SizedBox(
       height: MediaRow.heightOf(context),
@@ -636,13 +637,15 @@ class SearchResultRow extends StatelessWidget {
                   ...sourceWidgets,
                   if (progress != null)
                     Tooltip(
-                      message: 'Downloading · ${(progress * 100).round()}%',
+                      message: unknownSize
+                          ? 'Downloading'
+                          : 'Downloading · ${(progress * 100).round()}%',
                       child: Padding(
                         padding: const EdgeInsets.all(8),
                         child: SizedBox.square(
                           dimension: 20,
                           child: CircularProgressIndicator(
-                            value: progress,
+                            value: unknownSize ? null : progress,
                             strokeWidth: 2,
                           ),
                         ),

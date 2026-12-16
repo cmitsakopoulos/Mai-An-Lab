@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/downloads/download_dock.dart';
+import 'package:mai_an_lab/downloads/download_queue.dart';
 import 'package:mai_an_lab/search/search_controller.dart';
 import 'package:mai_an_lab/soulseek/iphone_soulseek_account.dart';
 import 'package:mai_an_lab/soulseek/soulseek_chat_ui.dart';
@@ -13,6 +15,8 @@ import 'iphone_parity_test.dart' show fixture;
 import 'soulseek_test.dart' show file;
 import 'support/iphone_peer_engine.dart';
 import 'support/fake_soulseek_platform.dart';
+
+class _Host extends Fake implements DownloadHost {}
 
 class _Account extends IPhoneSoulseekAccount {
   const _Account();
@@ -79,6 +83,28 @@ void main() {
     await ctrl.downloadSoulseek(tracks, tier: 'cd');
     await settle();
   }
+
+  test('Only moving bytes count as downloading in an album', () async {
+    await start(album: true);
+    final queue = DownloadQueue(_Host())..soulseek = phone;
+    addTearDown(() => queue.soulseek = null);
+    String label() => DownloadSummary.of(queue).label;
+    expect(label(), '2 queued');
+    final first = engine.downloads.values.first;
+    first.add(const TransferUpdate(TransferState.queuedRemotely));
+    await settle();
+    expect(label(), '2 queued');
+    first.add(const TransferUpdate(TransferState.transferring, bytes: 205));
+    await settle();
+    expect(label(), '1 downloading · 1 queued');
+    await phone.pauseDirectQueue();
+    await settle();
+    expect(label(), '2 paused');
+    final rows = phone.directQueue!.items;
+    expect(rows.first.message, 'Paused at 205 bytes of 1000 bytes.');
+    expect(rows.first.bytes, 205);
+    expect(rows.last.message, 'Paused before the download started.');
+  });
 
   test('Direct failed replacement leaves the first file resumable', () async {
     await start();

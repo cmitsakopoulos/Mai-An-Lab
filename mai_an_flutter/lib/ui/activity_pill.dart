@@ -109,26 +109,30 @@ class _ActivityPillState extends State<ActivityPill> {
     required int extraCount,
   }) {
     final accent = Theme.of(context).colorScheme.primary;
-    final active = queue.visibleActiveCount;
+    final summary = DownloadSummary.of(queue);
+    final active = summary.active;
     final current = queue.currentJob;
     final String headline;
     final String detail;
     final double? fraction;
-    final peer = queue.soulseek?.transfers
-        .where((t) => t.state.isActive || t.state.isWaiting)
-        .firstOrNull;
+    final peers = queue.soulseek?.transfers;
+    final peer =
+        peers?.where((t) => t.state.isActive).firstOrNull ??
+        peers?.where((t) => t.state.isWaiting).firstOrNull;
     if (current == null && peer != null) {
       headline = active > 1
-          ? '$active downloading'
+          ? summary.activeLabel
           : 'Soulseek · ${peer.file.basename}';
       detail = transferMessage(
         peer,
         now: queue.soulseek!.now(),
         lastBytesAt: peer.lastBytesAt,
       ).line;
-      fraction = peer.state.isActive ? peer.progress : null;
+      fraction = peer.state.isActive && peer.file.size > 0
+          ? peer.progress
+          : null;
     } else if (current != null) {
-      headline = active > 1 ? '$active downloading' : current.title;
+      headline = active > 1 ? summary.activeLabel : current.title;
       final status = current.status.isEmpty ? 'Downloading' : current.status;
       detail = active > 1
           ? '$status · ${current.title}'
@@ -136,13 +140,18 @@ class _ActivityPillState extends State<ActivityPill> {
       fraction = current.percent >= 0
           ? (current.percent / 100).clamp(0, 1)
           : null;
+    } else if (queue.household?.jobs.where((j) => !j.phase.terminal).firstOrNull
+        case final remote?) {
+      headline = active > 0 ? summary.activeLabel : 'Download paused';
+      detail = queue.household!.line(remote);
+      fraction = null;
     } else if (active == 0) {
       final count = queue.unfinishedCount;
       headline = '$count unfinished download${count == 1 ? '' : 's'}';
       detail = 'Tap to review or resume';
       fraction = 0;
     } else {
-      headline = '$active queued';
+      headline = summary.activeLabel;
       detail = 'Waiting to start…';
       fraction = null;
     }

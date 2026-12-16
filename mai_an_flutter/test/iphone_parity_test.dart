@@ -1,11 +1,14 @@
 import 'dart:ui' show CheckedState, Tristate;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mai_an_lab/data/library_repository.dart' show Track;
 import 'package:mai_an_lab/downloads/download_dock.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart';
 import 'package:mai_an_lab/library/browse_controller.dart';
 import 'package:mai_an_lab/library/browse_view.dart';
+import 'package:mai_an_lab/search/local_search.dart';
 import 'package:mai_an_lab/search/search_controller.dart';
 import 'package:mai_an_lab/search/search_toolbar.dart';
 import 'package:mai_an_lab/ui/anchored_menu.dart';
@@ -50,6 +53,45 @@ void narrow(WidgetTester t) {
 }
 
 void main() {
+  testWidgets('Local matches wrap and stay tappable at 200% text', (t) async {
+    narrow(t);
+    const track = Track(
+      id: 1,
+      path: '/fixture/1.flac',
+      title: 'Tides',
+      artist: 'Harbour',
+      album: 'Coastline',
+      duration: 177,
+      format: 'flac',
+    );
+    final matches = LocalMatches(tracks: List.filled(30, track));
+    var toggled = false;
+    String? opened;
+    Widget section(bool expanded) => fixture(
+      SingleChildScrollView(
+        child: LocalLibrarySection(
+          query: 'coastline',
+          matches: matches,
+          mode: SearchViewMode.tracks,
+          expanded: expanded,
+          onToggle: () => toggled = true,
+          onPlayTrack: (_) {},
+          onOpenInLibrary: (_, query) => opened = query,
+        ),
+      ),
+    );
+    await t.pumpWidget(section(false));
+    await t.tap(find.text('Show (30)').hitTestable());
+    expect(toggled, isTrue);
+    await t.pumpWidget(section(true));
+    final all = find.text('See all 30 in Library');
+    await t.ensureVisible(all);
+    await t.pumpAndSettle();
+    await t.tap(all.hitTestable());
+    expect(opened, 'coastline');
+    expect(t.takeException(), isNull);
+  });
+
   for (final brightness in Brightness.values) {
     testWidgets('AX menu stays reachable over the keyboard, $brightness', (
       t,
@@ -159,7 +201,7 @@ void main() {
         await t.tap(find.byTooltip('Retry'));
         await t.pumpAndSettle();
         expect(queue.pending.single.title, 'Night Train');
-        expect(find.text('1 in progress'), findsOneWidget);
+        expect(find.text('1 queued'), findsOneWidget);
         await t.tap(find.byTooltip('Cancel'));
         await t.pumpAndSettle();
         expect(find.text('1 stopped'), findsOneWidget);
@@ -205,6 +247,8 @@ void main() {
         ),
       );
       final albums = find.byTooltip('Albums');
+      final badge = t.renderObject<RenderParagraph>(find.text('FLAC'));
+      expect(badge.didExceedMaxLines, isFalse);
       expect(t.getSize(albums).shortestSide, greaterThanOrEqualTo(44));
       expect(
         t.getSize(find.byTooltip('Clear search')).shortestSide,

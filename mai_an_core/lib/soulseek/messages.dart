@@ -119,6 +119,20 @@ enum FailureCause {
 /// switch, D9).
 const kStalledAfter = Duration(seconds: 60);
 
+/// Display only. The journal and engine always use the exact byte count.
+String transferSize(int bytes) {
+  if (bytes <= 0) return 'Size unknown';
+  if (bytes < 1024) return bytes == 1 ? '1 byte' : '$bytes bytes';
+  return SoulseekResultSet.formatSize(bytes);
+}
+
+String pausedDownload(SoulseekTransfer t) {
+  if (t.bytes <= 0) return 'Paused before the download started.';
+  final received = transferSize(t.bytes);
+  if (t.file.size <= 0) return 'Paused after $received.';
+  return 'Paused at $received of ${transferSize(t.file.size)}.';
+}
+
 /// One Soulseek download's line and action. [now] and [lastBytesAt] tell a
 /// transfer that stopped moving; [savedAs] says where and in what format a
 /// finished file is ("on this phone · FLAC").
@@ -155,9 +169,18 @@ SearchMessage transferMessage(
           MessageAction.trySomeoneElse,
         );
       }
+      if (t.file.size <= 0) {
+        return SearchMessage(
+          t.bytes > 0
+              ? '${transferSize(t.bytes)} received from $user'
+              : 'Downloading from $user…',
+          MessageTone.working,
+          MessageAction.stop,
+        );
+      }
       return SearchMessage(
         '${(t.progress * 100).toStringAsFixed(0)}% of '
-        '${SoulseekResultSet.formatSize(t.file.size)} from $user',
+        '${transferSize(t.file.size)} from $user',
         MessageTone.working,
         MessageAction.stop,
       );
