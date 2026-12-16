@@ -3,13 +3,14 @@ const uiPageMetadataJs = r'''
 import {app} from '/js/state.js';
 import {
   $, el, icon, fill, badge, btn, empty, notice, notify, nTracks, pctOf, extCover, fieldError, getMenuOpen,
+  get, post, compact, mmss, agoMs,
 } from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan, uploadRpcBlob} from '/js/rpc.js';
 import {confirmAction, openSheet, hasOpenOverlay} from '/js/components.js';
 import {coverArt, placeholder, forgetCovers} from '/js/covers.js';
 
 const MB = {
-  view: 'artists', // 'artists' | 'tracks' | 'lyrics'
+  view: 'tracks', // 'tracks' | 'lyrics' | 'artists'
   filter: 'all', // 'all' | 'review' | 'gaps' | 'suggestions'
   sort: 'least', // 'least' | 'most'
   q: '',
@@ -77,8 +78,8 @@ function fullSizes(source, url) {
 
 /// The cover part of the tag editor: what the tracks have now, and the
 /// change (a new image, or none) the user has lined up.
-function coverSection(tracks, {single, names}) {
-  const canRemove = rpcCan(app.S, 'meta.cover_options');
+function coverSection(tracks, {single, names, alwaysAllowCover = false, onPasteCheck = null}) {
+  const canCover = alwaysAllowCover || rpcCan(app.S, 'meta.cover_options');
   const st = {mode: 'keep', blob: null, w: 0, h: 0, from: '', url: null};
   const first = tracks[0];
   const seed = (first.album || '') + ' ' + (first.artist || '');
@@ -89,12 +90,12 @@ function coverSection(tracks, {single, names}) {
   const finder = el('div', {class: 'tc-find', hidden: true});
   const keepBtn = btn('Keep current', () => set('keep'), 'ghost', 'undo');
   const removeBtn = btn('Remove', () => set('remove'), 'ghost', 'trash');
-  if (!canRemove) Object.assign(removeBtn, {disabled: true, title: 'Update Mai An on the phone to remove covers'});
+  if (!canCover) Object.assign(removeBtn, {disabled: true, title: 'Update Mai An on the phone to remove covers'});
   const findBtn = btn('Find online…', () => {
     finder.hidden = !finder.hidden;
     if (!finder.hidden) findCovers(finder, names(), useUrl);
   }, 'ghost', 'search');
-  if (!canRemove) Object.assign(findBtn, {disabled: true, title: 'Update Mai An on the phone to find covers'});
+  if (!canCover) Object.assign(findBtn, {disabled: true, title: 'Update Mai An on the phone to find covers'});
 
   const folderNote = tracks.some(t => t.folderCover)
     ? (single ? 'This folder' : 'A folder') + ' also has a cover image file, which the phone shows when a track has no cover of its own.'
@@ -112,9 +113,9 @@ function coverSection(tracks, {single, names}) {
       tile = el('div', {class: 'cover'}, placeholder(seed, {glyph: 'x'}));
       line.textContent = single ? 'The embedded cover will be removed.' : 'Embedded covers will be removed from ' + nTracks(tracks.length) + '.';
     } else {
-      tile = coverArt(first.path, {seed, lazy: false});
-      line.textContent = single ? 'Current cover. Drop or paste an image to replace it.'
-        : 'First track’s cover. Drop or paste an image to use it for all ' + nTracks(tracks.length) + '.';
+      tile = coverArt(first.coverRef || first.path || '', {seed, lazy: false});
+      line.textContent = single ? 'Drop, paste, choose, or search online to replace.'
+        : 'First track’s cover. Drop or paste to apply to all ' + nTracks(tracks.length) + '.';
     }
     art.replaceChildren(tile);
     keepBtn.hidden = st.mode === 'keep';
@@ -179,6 +180,7 @@ function coverSection(tracks, {single, names}) {
     if (f) useBlob(f, f.name); else notify('Drop an image file', {kind: 'problem'});
   });
   const onPaste = e => {
+    if (onPasteCheck && !onPasteCheck()) return;
     const items = [...((e.clipboardData && e.clipboardData.items) || [])];
     const it = items.find(i => i.kind === 'file' && /^image\//.test(i.type));
     if (!it) return;
@@ -233,8 +235,14 @@ async function findCovers(box, {album, artist}, use) {
   const mb = section('MusicBrainz · Cover Art Archive');
   const jobs = [(async () => {
     try {
-      const r = await rpcCall('meta.cover_options', {album, artist}, {timeoutMs: 25000});
-      const opts = (r && r.options) || [];
+      let opts = [];
+      const macRes = await post('/api/meta/covers/search', {album, artist}).catch(() => null);
+      if (macRes && macRes._ok && Array.isArray(macRes.options) && macRes.options.length) {
+        opts = macRes.options;
+      } else if (rpcCan(app.S, 'meta.cover_options')) {
+        const r = await rpcCall('meta.cover_options', {album, artist}, {timeoutMs: 25000});
+        opts = (r && r.options) || [];
+      }
       mb.msg.textContent = opts.length ? '' : 'Nothing found.';
       for (const o of opts) {
         tile(mb.grid, o.thumb, [o.full, o.thumb], o.title, [o.artist, o.year, o.type].filter(Boolean).join(' · '), 'MusicBrainz');
@@ -248,7 +256,7 @@ async function findCovers(box, {album, artist}, use) {
     try { vpn = !!(await rpcCall('search.vpn', {}, {timeoutMs: 6000})).vpnUp; } catch (_) {}
   }
   if (!vpn) {
-    box.append(el('div', {class: 'tiny mute tc-src'}, 'Turn on the VPN on the phone to look on Qobuz and Deezer too.'));
+    box.append(el('div', {class: 'tiny mute tc-src'}, 'Turn on VPN to look on Qobuz and Deezer too.'));
   } else {
     for (const [src, name] of [['qobuz', 'Qobuz'], ['deezer', 'Deezer']]) {
       const sec = section(name);
@@ -490,6 +498,657 @@ function renderConflicts(box, conflicts, errors, onReload, bannerText) {
   box.replaceChildren(...kids);
 }
 
+const MT = {
+  mode: 'albums', // 'albums' | 'tracks'
+  filter: 'all', // 'all' | 'missing_genre' | 'missing_year' | 'stale'
+  sort: 'artist',
+  q: '',
+  offset: 0,
+  limit: 80,
+  data: null,
+  loading: false,
+  error: null,
+  revKey: '',
+  selIds: new Set(),
+  anchorIdx: null,
+  activeKey: null, // album key or String(song.id)
+  drillTrackId: null, // inside album mode, optional single track drill-down
+  songCache: new Map(), // songId -> /api/song detail
+  mbCache: new Map(), // songId -> MusicBrainz lookup
+};
+
+let mtSearchTimer = null;
+let activeTrackCover = null;
+let activeTrackSave = null;
+
+function renderTracksStudio(s) {
+  const c = s && s.catalogue ? s.catalogue.rev : 0;
+  const l = s && s.library ? s.library.rev : 0;
+  const revKey = c + '|' + l;
+  if ((!MT.data && !MT.loading && !MT.error) || (MT.data && MT.revKey !== revKey && !MT.loading)) {
+    MT.revKey = revKey;
+    loadMetaSongs({silent: !!MT.data});
+    return;
+  }
+  const ae = document.activeElement;
+  if (ae && $('metaBody').contains(ae) && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) {
+    return;
+  }
+  if (!$('metaBody').children.length || !$('metaTrackRows')) drawTracksStudio();
+}
+
+async function loadMetaSongs({silent = false} = {}) {
+  if (MT.loading) return;
+  MT.loading = true;
+  MT.error = null;
+  if (!silent && !MT.data) {
+    cleanupInspectors();
+    fill('metaBody', el('div', {class: 'card'}, empty('disc', 'Loading catalogue metadata…', 'Reading songs, albums, file tag states, and lyrics status.')));
+  }
+  try {
+    const qs = new URLSearchParams({
+      mode: MT.mode,
+      filter: MT.filter,
+      sort: MT.sort,
+      q: MT.q,
+      offset: String(MT.offset),
+      limit: String(MT.limit),
+    });
+    MT.data = await get('/api/meta/songs?' + qs);
+  } catch (e) {
+    MT.error = e.message || 'Could not load catalogue metadata';
+  } finally {
+    MT.loading = false;
+    if (onMeta() && MB.view === 'tracks') drawTracksStudio();
+  }
+}
+
+function setTracksFilter(f) {
+  if (MT.filter === f) return;
+  MT.filter = f;
+  MT.offset = 0;
+  MT.selIds.clear();
+  MT.drillTrackId = null;
+  loadMetaSongs({silent: true});
+}
+
+function setTracksMode(mode) {
+  if (MT.mode === mode) return;
+  MT.mode = mode;
+  MT.offset = 0;
+  MT.selIds.clear();
+  MT.activeKey = null;
+  MT.drillTrackId = null;
+  loadMetaSongs({silent: true});
+}
+
+function drawTracksStudio() {
+  if (MT.error) {
+    cleanupInspectors();
+    fill('metaKpis');
+    fill('metaHeadRight');
+    fill('metaBody', el('div', {class: 'card'}, empty('alert', 'Could not load catalogue', MT.error),
+      el('div', {class: 'btns', style: 'justify-content:center;margin-top:10px'}, btn('Try again', () => loadMetaSongs(), 'primary', 'refresh'))));
+    return;
+  }
+  const d = MT.data;
+  if (!d) return;
+  const counts = d.counts || {};
+  const kpiBtn = (k, label, n) => el('button', {
+    class: 'meta-kpi btn' + (MT.filter === k ? ' on' : ''),
+    type: 'button',
+    onclick: () => setTracksFilter(MT.filter === k ? 'all' : k),
+  }, el('b', {}, compact(n || 0)), ' ' + label);
+
+  fill('metaKpis',
+    el('span', {class: 'meta-kpi'}, el('b', {}, compact(counts.songs || 0)), ' songs · ', el('b', {}, compact(counts.albums || 0)), ' albums'),
+    kpiBtn('missing_genre', 'missing genre', counts.missingGenre),
+    kpiBtn('missing_year', 'missing year', counts.missingYear),
+    kpiBtn('stale', 'tags waiting', counts.stale),
+  );
+
+  const modeSeg = el('div', {class: 'seg'},
+    el('button', {class: MT.mode === 'albums' ? 'on' : '', onclick: () => setTracksMode('albums')}, 'Albums'),
+    el('button', {class: MT.mode === 'tracks' ? 'on' : '', onclick: () => setTracksMode('tracks')}, 'Tracks'),
+  );
+  const sortSel = el('select', {
+    class: 'dsp-select',
+    'aria-label': 'Sort catalogue',
+    onchange: e => { MT.sort = e.target.value; MT.offset = 0; loadMetaSongs({silent: true}); },
+  },
+    ...[['artist', 'Sort: Artist'], ['album', 'Sort: Album'], ['title', 'Sort: Title'], ['year', 'Sort: Year'], ['recent', 'Sort: Recently added'], ['missing', 'Sort: Missing tags first']].map(([v, l]) =>
+      el('option', {value: v, selected: MT.sort === v ? true : null}, l),
+    ),
+  );
+  fill('metaHeadRight',
+    modeSeg,
+    sortSel,
+    btn('Refresh', () => { MT.songCache.clear(); loadMetaSongs({silent: true}); }, 'ghost', 'refresh'),
+  );
+
+  const wasQFocused = document.activeElement && document.activeElement.id === 'metaTracksQ';
+  const selStart = wasQFocused ? document.activeElement.selectionStart : null;
+  const selEnd = wasQFocused ? document.activeElement.selectionEnd : null;
+
+  const filterSeg = el('div', {class: 'seg'},
+    ...[['all', 'All'], ['missing_genre', 'No genre'], ['missing_year', 'No year'], ['stale', 'Stale files']].map(([k, l]) =>
+      el('button', {class: MT.filter === k ? 'on' : '', onclick: () => setTracksFilter(k)}, l),
+    ),
+  );
+  const qInput = el('input', {
+    id: 'metaTracksQ',
+    type: 'search',
+    value: MT.q,
+    placeholder: 'Filter title, artist, album, genre…',
+    style: 'max-width:260px',
+    oninput: e => {
+      clearTimeout(mtSearchTimer);
+      mtSearchTimer = setTimeout(() => { MT.q = e.target.value; MT.offset = 0; loadMetaSongs({silent: true}); }, 180);
+    },
+  });
+
+  const rows = d.rows || [];
+  const rowKey = r => MT.mode === 'albums' ? r.key : String(r.id);
+  const rowIds = r => MT.mode === 'albums' ? (r.songIds || []) : [r.id];
+  if (rows.length && (!MT.activeKey || !rows.some(r => rowKey(r) === MT.activeKey))) {
+    MT.activeKey = rowKey(rows[0]);
+    MT.drillTrackId = null;
+  } else if (!rows.length) {
+    MT.activeKey = null;
+    MT.drillTrackId = null;
+  }
+
+  let batchBar = null;
+  if (MT.selIds.size > 0) {
+    batchBar = el('div', {class: 'notice acc', style: 'margin:0 0 10px;align-items:center;padding:8px 12px'},
+      icon('check'),
+      el('div', {class: 'grow'}, el('b', {}, nTracks(MT.selIds.size) + ' selected for batch tag & artwork edit')),
+      btn('Clear', () => { MT.selIds.clear(); drawTracksStudio(); }, 'ghost small'),
+    );
+  }
+
+  const allRowIds = rows.flatMap(rowIds);
+  const allChecked = allRowIds.length > 0 && allRowIds.every(id => MT.selIds.has(id));
+  const toggleIds = (ids, on, shiftIdx = null) => {
+    if (shiftIdx != null && MT.anchorIdx != null) {
+      const a = Math.min(MT.anchorIdx, shiftIdx), b = Math.max(MT.anchorIdx, shiftIdx);
+      for (let i = a; i <= b; i++) {
+        for (const id of rowIds(rows[i])) on ? MT.selIds.add(id) : MT.selIds.delete(id);
+      }
+    } else {
+      for (const id of ids) on ? MT.selIds.add(id) : MT.selIds.delete(id);
+    }
+    if (shiftIdx != null) MT.anchorIdx = shiftIdx;
+    drawTracksStudio();
+  };
+
+  const headCols = MT.mode === 'albums'
+    ? [
+        el('th', {style: 'width:36px'}),
+        el('th', {}, 'Album'),
+        el('th', {}, 'Genre'),
+        el('th', {style: 'width:58px'}, 'Year'),
+        el('th', {style: 'width:68px;text-align:right'}, 'Tracks'),
+      ]
+    : [
+        el('th', {style: 'width:36px'}),
+        el('th', {}, 'Track'),
+        el('th', {}, 'Album'),
+        el('th', {}, 'Genre'),
+        el('th', {style: 'width:58px'}, 'Year'),
+        el('th', {style: 'width:64px'}, 'Fmt'),
+      ];
+
+  const table = el('table', {class: 'tracks meta-table'},
+    el('thead', {}, el('tr', {},
+      el('th', {style: 'width:32px'}, el('input', {
+        type: 'checkbox',
+        checked: allChecked ? true : null,
+        'aria-label': 'Select all visible items',
+        onchange: e => {
+          for (const id of allRowIds) e.target.checked ? MT.selIds.add(id) : MT.selIds.delete(id);
+          drawTracksStudio();
+        },
+      })),
+      ...headCols,
+    )),
+    el('tbody', {id: 'metaTrackRows'},
+      rows.length ? rows.map((r, i) => {
+        const k = rowKey(r);
+        const ids = rowIds(r);
+        const checked = ids.length > 0 && ids.every(id => MT.selIds.has(id));
+        const active = k === MT.activeKey;
+        const artCell = el('td', {style: 'padding:4px 6px'},
+          coverArt(r.coverRef || '', {seed: (r.album || r.title || '') + ' ' + (r.artist || ''), size: 32, round: 6}),
+        );
+        const cols = MT.mode === 'albums'
+          ? [
+              artCell,
+              el('td', {}, el('b', {class: 'ell'}, r.album || 'Untitled album'), el('div', {class: 'tiny mute ell'}, r.artist || 'Unknown artist')),
+              el('td', {}, r.genre ? el('span', {class: 'small ell'}, r.genre) : el('span', {class: 'tiny faint'}, '—')),
+              el('td', {class: 'small num'}, r.year || '—'),
+              el('td', {class: 'num', style: 'text-align:right'},
+                String(r.trackCount || 0),
+                r.missing ? el('div', {class: 'tiny', style: 'color:var(--warn)'}, r.missing + ' gap' + (r.missing === 1 ? '' : 's')) : null,
+              ),
+            ]
+          : [
+              artCell,
+              el('td', {},
+                el('b', {class: 'ell'}, (r.track_no ? r.track_no + '. ' : '') + (r.title || 'Untitled')),
+                el('div', {class: 'tiny mute ell'}, r.artist || 'Unknown artist'),
+              ),
+              el('td', {class: 'small ell'}, r.album || '—'),
+              el('td', {}, r.genre ? el('span', {class: 'small ell'}, r.genre) : el('span', {class: 'tiny faint'}, '—')),
+              el('td', {class: 'small num'}, r.year || '—'),
+              el('td', {class: 'tiny mute'}, r.format || '—', r.stale ? el('div', {style: 'color:var(--warn)'}, 'stale') : null),
+            ];
+        return el('tr', {
+          class: [checked ? 'sel' : '', active ? 'active' : ''].filter(Boolean).join(' '),
+          'data-mkey': k,
+          onclick: e => {
+            if (e.target.closest('input,button')) return;
+            MT.activeKey = k;
+            MT.drillTrackId = null;
+            paintActiveTrackRow();
+            drawTracksInspector();
+          },
+        },
+          el('td', {}, el('input', {
+            type: 'checkbox',
+            checked: checked ? true : null,
+            'aria-label': 'Select row',
+            onclick: e => { e.stopPropagation(); toggleIds(ids, e.target.checked, e.shiftKey ? i : null); },
+            onchange: () => {},
+          })),
+          ...cols,
+        );
+      }) : [el('tr', {}, el('td', {colspan: headCols.length + 1}, empty('disc', 'No matching songs in catalogue', 'Try clearing your search or filter.')))],
+    ),
+  );
+
+  const total = d.total || 0;
+  const pag = total > MT.limit ? el('div', {class: 'more-row'},
+    btn('Previous', () => { MT.offset = Math.max(0, MT.offset - MT.limit); loadMetaSongs({silent: true}); }, 'ghost'),
+    el('span', {class: 'tiny mute num'}, (MT.offset + 1) + '–' + Math.min(total, MT.offset + rows.length) + ' of ' + total),
+    btn('Next', () => { if (MT.offset + MT.limit < total) { MT.offset += MT.limit; loadMetaSongs({silent: true}); } }, 'ghost'),
+  ) : null;
+  if (pag) {
+    pag.firstChild.disabled = MT.offset <= 0;
+    pag.lastChild.disabled = MT.offset + MT.limit >= total;
+  }
+
+  const leftCard = el('div', {class: 'card meta-list-card'},
+    el('div', {class: 'meta-list-head'}, filterSeg, qInput),
+    batchBar,
+    table,
+    pag,
+  );
+  const insp = el('aside', {id: 'metaInsp', class: 'card meta-insp', 'aria-label': 'Tag and artwork inspector'});
+
+  fill('metaBody', el('div', {class: 'meta-split'}, leftCard, insp));
+  drawTracksInspector();
+
+  if (wasQFocused) {
+    qInput.focus();
+    if (selStart != null && selEnd != null) {
+      try { qInput.setSelectionRange(selStart, selEnd); } catch (_) {}
+    }
+  }
+}
+
+function paintActiveTrackRow() {
+  const tb = $('metaTrackRows');
+  if (!tb) return;
+  for (const tr of tb.children) {
+    tr.classList.toggle('active', tr.dataset.mkey === MT.activeKey);
+  }
+}
+
+function stepTrackItem(delta) {
+  const rows = (MT.data && MT.data.rows) || [];
+  if (!rows.length) return;
+  const rk = r => MT.mode === 'albums' ? r.key : String(r.id);
+  const idx = rows.findIndex(r => rk(r) === MT.activeKey);
+  const next = idx < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, idx + delta));
+  if (rows[next]) {
+    MT.activeKey = rk(rows[next]);
+    MT.drillTrackId = null;
+    paintActiveTrackRow();
+    const row = $('metaTrackRows')?.children[next];
+    if (row) row.scrollIntoView({block: 'nearest'});
+    drawTracksInspector();
+  }
+}
+
+async function applyArtworkToSongs(songIds, coverState) {
+  let blobHandle = null;
+  const remove = coverState.mode === 'remove';
+  if (coverState.mode === 'new') {
+    const up = await uploadRpcBlob(coverState.blob, coverState.blob.type || 'image/jpeg');
+    blobHandle = up.handle;
+  }
+  const res = await post('/api/meta/artwork', {songIds, blobHandle, remove});
+  if (!res._ok) return {ok: false};
+  if (res.refs && res.refs.length) await forgetCovers(res.refs);
+  const msgParts = [];
+  if (res.written) msgParts.push(res.written + ' file' + (res.written === 1 ? '' : 's') + ' updated on this computer');
+  const pPaths = res.phonePaths || [];
+  if (pPaths.length && rpcCan(app.S, 'meta.track_tags') && rpcCan(app.S, 'meta.apply')) {
+    try {
+      const tags = await rpcCall('meta.track_tags', {paths: pPaths.slice(0, 200)}, {timeoutMs: 15000});
+      const edits = (tags.tracks || []).map(t => ({
+        path: t.path,
+        set: remove ? {coverRemove: true} : {coverBlob: blobHandle},
+        expected: {title: t.title, artist: t.artist, album: t.album},
+      }));
+      if (edits.length) {
+        const timeoutMs = Math.min(300000, 60000 + 4000 * edits.length);
+        const applied = await rpcCall('meta.apply', {edits, baseRev: tags.rev}, {timeoutMs});
+        if (applied.covers) await forgetCovers(applied.covers);
+        msgParts.push((applied.applied || []).length + ' synced to phone');
+      }
+    } catch (e) {
+      notify('Computer cover saved; phone sync skipped: ' + (e.message || 'offline'), {kind: 'problem'});
+    }
+  } else if (pPaths.length && !res.written) {
+    msgParts.push('connect phone to write artwork to phone files');
+  }
+  return {ok: true, summary: msgParts.join(' · ') || 'Artwork updated'};
+}
+
+function drawTracksInspector() {
+  cleanupInspectors();
+  activeTrackSave = null;
+  const box = $('metaInsp');
+  if (!box || !MT.data) return;
+  const rows = MT.data.rows || [];
+  const rk = r => MT.mode === 'albums' ? r.key : String(r.id);
+
+  // Determine active tracks being edited: either checked batch selection or focused row (or drilled track inside album)
+  let songs = [];
+  let titleText = '';
+  let subText = '';
+  let albumRef = null;
+  if (MT.selIds.size > 0) {
+    const map = new Map();
+    for (const r of rows) {
+      for (const t of (MT.mode === 'albums' ? (r.tracks || []) : [r])) {
+        if (MT.selIds.has(t.id)) map.set(t.id, t);
+      }
+    }
+    songs = [...map.values()];
+    titleText = nTracks(songs.length) + ' selected';
+    subText = 'Batch edit across selected songs';
+  } else {
+    const active = rows.find(r => rk(r) === MT.activeKey) || rows[0];
+    if (!active) {
+      box.replaceChildren(empty('disc', 'Nothing selected', 'Pick an album or track from the catalogue to edit tags and artwork.'));
+      return;
+    }
+    MT.activeKey = rk(active);
+    if (MT.mode === 'albums') {
+      albumRef = active;
+      const drill = MT.drillTrackId ? (active.tracks || []).find(t => t.id === MT.drillTrackId) : null;
+      if (drill) {
+        songs = [drill];
+        titleText = drill.title || 'Untitled';
+        subText = [drill.artist, drill.album].filter(Boolean).join(' · ');
+      } else {
+        songs = active.tracks || [];
+        titleText = active.album || 'Untitled album';
+        subText = [active.artist, nTracks(songs.length)].filter(Boolean).join(' · ');
+      }
+    } else {
+      songs = [active];
+      titleText = active.title || 'Untitled';
+      subText = [active.artist, active.album].filter(Boolean).join(' · ');
+    }
+  }
+  if (!songs.length) {
+    box.replaceChildren(empty('disc', 'No tracks loaded'));
+    return;
+  }
+
+  const single = songs.length === 1;
+  const first = songs[0];
+  const idx = rows.findIndex(r => rk(r) === MT.activeKey);
+  const common = key => {
+    const v0 = songs[0][key] ?? '';
+    return songs.every(s => String(s[key] ?? '') === String(v0)) ? String(v0) : '';
+  };
+
+  const fields = {};
+  const makeField = (key, label, {placeholder = '', type = 'text', inputmode = null} = {}) => {
+    const val = single ? String(first[key] ?? '') : common(key);
+    const ph = !single && val === '' ? 'Mixed — leave blank to keep' : placeholder;
+    const inp = el('input', {type, value: val, placeholder: ph, inputmode, 'aria-label': label});
+    fields[key] = {input: inp, initial: val};
+    return el('div', {class: 'tag-field'}, el('label', {class: 'small strong'}, label), inp);
+  };
+
+  let renumber = false;
+  let startTrack = 1;
+  let renumberBox = null;
+  if (!single) {
+    const chk = el('input', {type: 'checkbox', onchange: e => { renumber = e.target.checked; numInp.disabled = !renumber; }});
+    const numInp = el('input', {type: 'number', value: '1', min: '1', style: 'width:72px', disabled: true, oninput: e => { startTrack = Math.max(1, parseInt(e.target.value, 10) || 1); }});
+    renumberBox = el('div', {class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap'},
+      el('label', {class: 'row', style: 'gap:6px;cursor:pointer'}, chk, el('span', {class: 'small'}, 'Renumber tracks sequentially from')),
+      numInp,
+    );
+  }
+
+  const fieldVal = (k, fb) => {
+    const f = fields[k];
+    const v = f ? f.input.value.trim() : '';
+    return v || fb;
+  };
+  const cover = coverSection(
+    songs.map(s => ({path: s.phonePath || '', coverRef: s.coverRef || ('song:' + s.id), album: s.album, artist: s.artist, folderCover: false})),
+    {
+      single,
+      alwaysAllowCover: true,
+      onPasteCheck: () => onMeta() && MB.view === 'tracks',
+      names: () => ({
+        album: fieldVal('album', common('album')),
+        artist: fieldVal('album_artist', '') || fieldVal('artist', common('album_artist') || common('artist')),
+      }),
+    },
+  );
+  activeTrackCover = cover;
+
+  const extraBox = el('div', {class: 'stack'});
+  const mbBox = el('div', {class: 'stack'});
+
+  const doMbLookup = async () => {
+    if (!single) return;
+    mbBox.replaceChildren(el('div', {class: 'small mute'}, 'Looking up on MusicBrainz…'));
+    const r = await post('/api/lookup/musicbrainz', {id: first.id}).catch(() => ({_ok: false}));
+    if (!r._ok) { mbBox.replaceChildren(); return; }
+    if (!r.match) {
+      mbBox.replaceChildren(notice('', 'info', r.why || 'No matching MusicBrainz recording found.'));
+      return;
+    }
+    const m = r.match;
+    const boxes = (r.facts || []).map(f => ({f, box: el('input', {type: 'checkbox', checked: f.pick ? true : null})}));
+    mbBox.replaceChildren(notice('acc', 'spark',
+      el('div', {class: 'stack-s', style: 'width:100%'},
+        el('div', {}, el('b', {}, m.title), ' · ', el('span', {class: 'small mute'}, [m.artist, m.year].filter(Boolean).join(' · '))),
+        boxes.length
+          ? el('div', {class: 'stack-s'},
+              ...boxes.map(({f, box: cb}) => el('label', {class: 'row', style: 'gap:6px;font-size:12px'}, cb, el('b', {}, f.field + ': '), el('span', {}, String(f.value)))),
+              el('div', {class: 'btns'},
+                btn('Apply ticked', async () => {
+                  const ch = {};
+                  for (const {f, box: cb} of boxes) if (cb.checked) ch[f.field] = f.value;
+                  if (!Object.keys(ch).length) return notify('Tick fields to apply');
+                  const res = await post('/api/lookup/use', {id: first.id, changes: ch, source: 'musicbrainz'});
+                  if (!res._ok) return;
+                  notify('Applied MusicBrainz facts');
+                  MT.songCache.delete(first.id);
+                  await loadMetaSongs({silent: true});
+                }, 'primary small', 'check'),
+              ),
+            )
+          : el('div', {class: 'tiny mute'}, 'Recording matched, all fields already match.'),
+      ),
+    ));
+  };
+
+  if (single) {
+    const cached = MT.songCache.get(first.id);
+    const drawExtra = d => {
+      if (!d) return;
+      const kids = [];
+      if (d.files && d.files.length) {
+        kids.push(el('div', {class: 'meta-sec'},
+          el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Copies (' + d.files.length + ')')),
+          ...d.files.map(f => el('div', {class: 'tiny row', style: 'gap:6px;flex-wrap:wrap'},
+            icon(f.kind === 'phone' ? 'phone' : 'mac'),
+            el('b', {}, f.location),
+            el('span', {class: 'mute'}, [f.codec, f.bit_depth ? f.bit_depth + '-bit' : null, f.sample_rate ? (f.sample_rate / 1000) + 'kHz' : null].filter(Boolean).join(' · ')),
+            f.stale ? badge('Waiting to write', 'warn') : null,
+          )),
+        ));
+      }
+      if (d.history && d.history.length) {
+        kids.push(el('div', {class: 'meta-sec'},
+          el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Recent edits')),
+          ...d.history.slice(0, 4).map(h => el('div', {class: 'row', style: 'gap:6px;align-items:center'},
+            el('span', {class: 'tiny grow ell'}, agoMs(h.at * 1000) + ' · ' + Object.keys(h.changes || {}).join(', ')),
+            btn('Undo', async () => {
+              const r = await post('/api/song/undo', {id: first.id, rev: h.rev});
+              if (!r._ok) return;
+              notify('Undone');
+              MT.songCache.delete(first.id);
+              await loadMetaSongs({silent: true});
+            }, 'ghost small', 'undo'),
+          )),
+        ));
+      }
+      extraBox.replaceChildren(...kids);
+    };
+    if (cached) drawExtra(cached);
+    else {
+      get('/api/song?ref=' + encodeURIComponent('song:' + first.id)).then(d => {
+        if (d && d.id) {
+          MT.songCache.set(first.id, d);
+          if (onMeta() && MB.view === 'tracks' && $('metaInsp') && box.isConnected) drawExtra(d);
+        }
+      }).catch(() => {});
+    }
+  }
+
+  const saveAll = async () => {
+    const changes = {};
+    for (const [k, f] of Object.entries(fields)) {
+      const v = f.input.value.trim();
+      if (single) {
+        if (v !== f.initial.trim()) changes[k] = v;
+      } else {
+        if (v !== '' && v !== f.initial.trim()) changes[k] = v;
+      }
+    }
+    const cv = cover.st;
+    const coverChanged = cv.mode === 'new' || cv.mode === 'remove';
+    const hasTagEdit = Object.keys(changes).length > 0 || renumber;
+    if (!hasTagEdit && !coverChanged) {
+      notify('No changes to save');
+      return;
+    }
+
+    const ids = songs.map(s => s.id);
+    if (hasTagEdit) {
+      if (single) {
+        const r = await post('/api/song/edit', {id: first.id, changes});
+        if (!r._ok) return;
+      } else {
+        const r = await post('/api/meta/song/batch', {ids, changes, renumber, startTrack});
+        if (!r._ok) return;
+      }
+      for (const id of ids) MT.songCache.delete(id);
+    }
+
+    let artMsg = '';
+    if (coverChanged) {
+      const ar = await applyArtworkToSongs(ids, cv);
+      if (!ar.ok) return;
+      artMsg = ar.summary;
+    }
+
+    notify([hasTagEdit ? 'Saved ' + nTracks(ids.length) : null, artMsg].filter(Boolean).join(' · '));
+    await loadMetaSongs({silent: true});
+  };
+  activeTrackSave = saveAll;
+
+  const head = el('div', {class: 'meta-insp-head'},
+    el('div', {class: 'grow', style: 'min-width:0'},
+      albumRef && MT.drillTrackId
+        ? el('div', {style: 'margin-bottom:4px'}, btn('← Back to ' + (albumRef.album || 'album'), () => { MT.drillTrackId = null; drawTracksInspector(); }, 'ghost small'))
+        : null,
+      el('h3', {class: 'ell', title: titleText}, titleText),
+      el('div', {class: 'tiny mute ell'}, subText),
+    ),
+    !MT.selIds.size ? el('div', {class: 'row', style: 'gap:4px;flex:none'},
+      Object.assign(btn('', () => stepTrackItem(-1), 'ghost icon small', 'up'), {disabled: idx <= 0, title: 'Previous (↑)'}),
+      Object.assign(btn('', () => stepTrackItem(1), 'ghost icon small', 'down'), {disabled: idx < 0 || idx >= rows.length - 1, title: 'Next (↓)'}),
+    ) : null,
+  );
+
+  const albumTrackList = albumRef && !MT.drillTrackId && !MT.selIds.size && songs.length > 1
+    ? el('div', {class: 'meta-sec'},
+        el('div', {class: 'meta-sec-h'}, el('h4', {}, 'Tracks on album (' + songs.length + ')'), el('span', {class: 'tiny mute'}, 'Click a track to inspect')),
+        el('div', {class: 'meta-lrc-box', style: 'max-height:170px'},
+          ...songs.map(t => el('button', {
+            class: 'row between',
+            type: 'button',
+            style: 'border:0;background:none;padding:4px 6px;border-radius:6px;text-align:left;width:100%',
+            onclick: () => { MT.drillTrackId = t.id; drawTracksInspector(); },
+          },
+            el('span', {class: 'small ell grow'}, (t.track_no ? t.track_no + '. ' : '') + (t.title || 'Untitled')),
+            el('span', {class: 'tiny mute num'}, t.duration ? mmss(t.duration) : ''),
+          )),
+        ),
+      )
+    : null;
+
+  box.replaceChildren(
+    head,
+    cover.node,
+    single ? makeField('title', 'Title') : null,
+    el('div', {class: 'meta-grid2'},
+      makeField('artist', 'Artist'),
+      makeField('album_artist', 'Album artist'),
+    ),
+    makeField('album', 'Album'),
+    el('div', {class: 'meta-grid2'},
+      makeField('genre', 'Genre', {placeholder: 'e.g. Electronic, Ambient'}),
+      makeField('year', 'Year', {placeholder: 'YYYY'}),
+    ),
+    single
+      ? el('div', {class: 'meta-grid2'},
+          makeField('track_no', 'Track #', {inputmode: 'numeric', placeholder: '1'}),
+          makeField('disc_no', 'Disc #', {inputmode: 'numeric', placeholder: '1'}),
+        )
+      : renumberBox,
+    el('div', {class: 'meta-grid2'},
+      makeField('composer', 'Composer'),
+      makeField('isrc', 'ISRC'),
+    ),
+    single ? el('div', {class: 'meta-sec'},
+      el('div', {class: 'meta-sec-h'}, el('h4', {}, 'MusicBrainz lookup'), btn('Find on MusicBrainz', doMbLookup, 'ghost small', 'search')),
+      mbBox,
+    ) : null,
+    albumTrackList,
+    extraBox,
+    el('div', {class: 'meta-insp-foot'},
+      el('span', {class: 'tiny mute'}, '⌘S to save · Drop or paste cover'),
+      btn(single ? 'Save track' : 'Apply to ' + nTracks(songs.length), saveAll, 'primary small', 'check'),
+    ),
+  );
+}
+
 // ── Metadata Studio (a Library tab since 4.2.0; split-pane desktop workspace) ──
 const onMeta = () => document.body.dataset.page === 'library' && !$('libMeta').hidden;
 
@@ -499,15 +1158,25 @@ function syncMetaViewTabs() {
   for (const b of bar.children) b.classList.toggle('on', b.dataset.mv === MB.view);
 }
 
+function cleanupInspectors() {
+  if (activeTrackCover) {
+    activeTrackCover.dispose();
+    activeTrackCover = null;
+  }
+}
+
 export function renderMetadata(s) {
   syncMetaViewTabs();
-  if (MB.view !== 'artists') {
+  if (MB.view === 'tracks') {
+    renderTracksStudio(s);
+    return;
+  }
+  cleanupInspectors();
+  if (MB.view === 'lyrics') {
     fill('metaKpis');
     fill('metaHeadRight');
     fill('metaBody', el('div', {class: 'card'},
-      empty(MB.view === 'lyrics' ? 'lyrics' : 'disc',
-        MB.view === 'lyrics' ? 'Lyrics Studio' : 'Albums & Tracks Editor',
-        'Loading module in next step…')));
+      empty('lyrics', 'Lyrics Studio', 'Loading Lyrics Studio in next step…')));
     return;
   }
 
@@ -1145,6 +1814,9 @@ export function initMetadata() {
       if (MB.view === 'artists' && activeArtistSave) {
         e.preventDefault();
         activeArtistSave();
+      } else if (MB.view === 'tracks' && activeTrackSave) {
+        e.preventDefault();
+        activeTrackSave();
       }
       return;
     }
@@ -1152,6 +1824,9 @@ export function initMetadata() {
     if (MB.view === 'artists' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
       stepArtist(e.key === 'ArrowDown' ? 1 : -1);
+    } else if (MB.view === 'tracks' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      stepTrackItem(e.key === 'ArrowDown' ? 1 : -1);
     }
   });
 }

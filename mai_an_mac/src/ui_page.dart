@@ -264,7 +264,7 @@ const uiHtml = r'''<!doctype html>
     </div>
     <div id="libMeta" hidden>
       <div class="lib-bar toolbar">
-        <div class="seg" id="metaViews"><button data-mv="artists" class="on">Artists</button><button data-mv="tracks">Albums &amp; Tracks</button><button data-mv="lyrics">Lyrics</button></div>
+        <div class="seg" id="metaViews"><button data-mv="tracks" class="on">Albums &amp; Tracks</button><button data-mv="lyrics">Lyrics</button><button data-mv="artists">Artists</button></div>
         <div class="meta-kpis" id="metaKpis"></div>
         <span class="grow"></span>
         <div class="row" id="metaHeadRight" style="gap:8px;flex-wrap:wrap"></div>
