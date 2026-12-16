@@ -1,5 +1,5 @@
 """Run after building SearchPressure with the pinned iPhone patches.
-Usage: python3 recovery.py OUTPUT (macOS, open file limit >= 4096).
+Usage: python3 recovery.py OUTPUT [correlation] (macOS, open file limit >= 4096).
 The only listeners are loopback. No external accounts or network changes.
 """
 
@@ -48,6 +48,8 @@ def reply(user, token, kind):
 
 pending = {}
 serial = 10000
+correlation = sys.argv[2:] == ["correlation"]
+previous = None
 
 
 async def peer(reader, writer):
@@ -67,12 +69,14 @@ async def peer(reader, writer):
 
 
 async def server(reader, writer):
+    global previous
     retried = False
 
     async def wave(offset, count, delay, kind, querytoken):
         global serial
         await asyncio.sleep(delay)
-        print("wave", offset, count, kind, "delay", delay, flush=True)
+        if not correlation:
+            print("wave", offset, count, kind, "delay", delay, flush=True)
         for i in range(offset, offset + count):
             serial += 1
             user = f"ManyPeer{i:03d}"
@@ -105,7 +109,16 @@ async def server(reader, writer):
                 continue
             token, length = struct.unpack("<II", body[:8])
             q = body[8 : 8 + length].decode()
-            print("query", q, flush=True)
+            if correlation:
+                if q == "first login":
+                    previous = token
+                elif q == "new login" and previous is not None:
+                    await wave(2, 1, 0, "answer", previous)
+                    await asyncio.sleep(0.2)
+                else:
+                    return
+                await wave(1, 1, 0, "answer", token)
+                continue
 
             def schedule(base, count, delay=0.05, kind="answer", token=token):
                 asyncio.create_task(wave(base, count, delay, kind, token))
@@ -158,12 +171,13 @@ async def main():
             str(port),
             "43671",
             "4096",
-            "recovery",
+            "correlation" if correlation else "recovery",
             stdout=asyncio.subprocess.PIPE,
         )
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), 145)
-            (Path(sys.argv[1]) / "recovery.log").write_bytes(out)
+            if not correlation:
+                (Path(sys.argv[1]) / "recovery.log").write_bytes(out)
             print(out.decode(), flush=True)
             return proc.returncode
         finally:

@@ -144,20 +144,26 @@ void Drain()
         }
 }
 
-session.Command("setup", Json(new JsonObject { ["method"] = "setClientVersion",
-    ["args"] = new JsonObject { ["version"] = 20261201 }.ToJsonString() }));
+async Task Connect()
+{
+    session.Command("setup", Json(new JsonObject { ["method"] = "setClientVersion",
+        ["args"] = new JsonObject { ["version"] = 20261201 }.ToJsonString() }));
+    await Task.Run(() => session.Command("connect", Json(new JsonObject
+    {
+        ["username"] = user, ["password"] = "fixture-only",
+        ["listenPort"] = expect is "recovery" or "correlation" ? 0 : soulfind + 3,
+        ["fixtureHost"] = "127.0.0.1", ["fixturePort"] = soulfind, ["fixtureDnsPort"] = dnsPort,
+        ["fixtureName"] = "server.fixture.test", ["routePolicy"] = "disconnect",
+        ["music"] = music, ["queueRoot"] = queueRoot, ["downloadsRoot"] = downloads,
+    })));
+}
+
 // Hundreds of fixture peers may still be logging in: up to three tries.
 for (var attempt = 1; ; attempt++)
 {
     try
     {
-        await Task.Run(() => session.Command("connect", Json(new JsonObject
-        {
-            ["username"] = user, ["password"] = "fixture-only", ["listenPort"] = expect == "recovery" ? 0 : soulfind + 3,
-            ["fixtureHost"] = "127.0.0.1", ["fixturePort"] = soulfind, ["fixtureDnsPort"] = dnsPort,
-            ["fixtureName"] = "server.fixture.test", ["routePolicy"] = "disconnect",
-            ["music"] = music, ["queueRoot"] = queueRoot, ["downloadsRoot"] = downloads,
-        })));
+        await Connect();
         break;
     }
     catch (InvalidOperationException e) when (attempt < 3)
@@ -166,8 +172,6 @@ for (var attempt = 1; ; attempt++)
         await session.Stop();
         await Task.Delay(3000);
         session = new DirectSession(++handle);
-        session.Command("setup", Json(new JsonObject { ["method"] = "setClientVersion",
-            ["args"] = new JsonObject { ["version"] = 20261201 }.ToJsonString() }));
     }
 }
 Drain();
@@ -213,6 +217,36 @@ async Task<JsonObject> Finish(string step, string query, int id, int waitSeconds
     Log("search", row);
     results.Add(row.DeepClone());
     return row;
+}
+
+// A responder to the first login can finish its lookup after we reconnect.
+// The new search must see the fresh answer only, even with the same account.
+if (expect == "correlation")
+{
+    async Task<int> Collect(string query, int expectedSockets)
+    {
+        var id = Start(query);
+        var until = clock.Elapsed + TimeSpan.FromSeconds(5);
+        while (answers.GetValueOrDefault(id)?.Contains("ManyPeer001") != true && clock.Elapsed < until)
+        {
+            Drain();
+            await Task.Delay(20);
+        }
+        session.Command("cancel", Json(new JsonObject { ["id"] = id, ["reason"] = "stop" }));
+        while (!done.ContainsKey(id) && clock.Elapsed < until) { Drain(); await Task.Delay(20); }
+        return stats.GetValueOrDefault(id) is JsonNode summary &&
+            (int)summary["peak"]! == expectedSockets && (string?)summary["reason"] == "stop" &&
+            answers.TryGetValue(id, out var users) && users.Contains("ManyPeer001") ? users.Count : -1;
+    }
+    var initial = await Collect("first login", 1);
+    await session.Stop();
+    session = new DirectSession(++handle);
+    await Connect();
+    var next = await Collect("new login", 2);
+    await session.Stop();
+    var pass = initial == 1 && next == 1;
+    Log(pass ? "PASS" : "FAIL", new JsonArray(initial, next));
+    return pass ? 0 : 1;
 }
 
 // Run via recovery.py. Only generated loopback fixtures are written to disk.

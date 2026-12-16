@@ -26,6 +26,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -400,6 +401,9 @@ sealed class DirectSession
             new(folder, entries.Select(e => new Soulseek.File(1,
                 e.VirtualPath[(e.VirtualPath.LastIndexOf('\\') + 1)..], e.Size, Path.GetExtension(e.RealPath).TrimStart('.'))));
         var options = new SoulseekClientOptions(
+            // Peers can finish an old search after we reconnect. Replies carry
+            // only the token, so don't restart the sequence at zero each login.
+            startingToken: RandomNumberGenerator.GetInt32(1, int.MaxValue),
             autoAcknowledgePrivateMessages: false, acceptPrivateRoomInvitations: false,
             browseResponseResolver: (_, _) => Task.FromResult(new BrowseResponse(hidden ? [] :
                 shares.Browse(excluded).Select(g => DirectoryEntry(g.Key, g)))),
