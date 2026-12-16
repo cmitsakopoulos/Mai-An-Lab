@@ -81,6 +81,7 @@ class _NowPlayingState extends State<NowPlaying> {
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
+    final iPhone = Theme.of(context).platform == TargetPlatform.iOS;
     return Scaffold(
       backgroundColor: Tokens.bg,
       body: GestureDetector(
@@ -132,20 +133,23 @@ class _NowPlayingState extends State<NowPlaying> {
                           ),
                           child: Column(
                             children: [
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                  top: 8,
-                                  bottom: 4,
-                                ),
-                                child: Container(
-                                  width: 36,
-                                  height: 5,
-                                  decoration: BoxDecoration(
-                                    color: Tokens.border,
-                                    borderRadius: BorderRadius.circular(3),
+                              // iPhone: the chevron below is the one cue;
+                              // a swipe down anywhere up here still closes.
+                              if (!iPhone)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    top: 8,
+                                    bottom: 4,
+                                  ),
+                                  child: Container(
+                                    width: 36,
+                                    height: 5,
+                                    decoration: BoxDecoration(
+                                      color: Tokens.border,
+                                      borderRadius: BorderRadius.circular(3),
+                                    ),
                                   ),
                                 ),
-                              ),
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
                                   14,
@@ -155,15 +159,21 @@ class _NowPlayingState extends State<NowPlaying> {
                                 ),
                                 child: Row(
                                   children: [
-                                    IconButton(
-                                      icon: const Icon(
-                                        Icons.keyboard_arrow_down_rounded,
+                                    if (iPhone)
+                                      _MinimizeButton(
+                                        onPressed: () =>
+                                            Navigator.of(context).pop(),
+                                      )
+                                    else
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.keyboard_arrow_down_rounded,
+                                        ),
+                                        color: Tokens.dim,
+                                        iconSize: 30,
+                                        onPressed: () =>
+                                            Navigator.of(context).pop(),
                                       ),
-                                      color: Tokens.dim,
-                                      iconSize: 30,
-                                      onPressed: () =>
-                                          Navigator.of(context).pop(),
-                                    ),
                                     const Spacer(),
                                     if (PlaylistActions.current case final pl?
                                         when pl.canWrite)
@@ -542,6 +552,50 @@ class _Scrubber extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// iPhone: the one minimize cue atop Now Playing. A white chevron on a
+/// dark disc reads over bright and dark artwork alike, in a 48 pt target
+/// that VoiceOver announces as a single Minimize button.
+class _MinimizeButton extends StatelessWidget {
+  const _MinimizeButton({required this.onPressed});
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      enabled: true,
+      focusable: true,
+      label: 'Minimize',
+      onTap: onPressed,
+      excludeSemantics: true,
+      child: InkResponse(
+        onTap: onPressed,
+        radius: 24,
+        child: SizedBox.square(
+          dimension: 48,
+          child: Center(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0x52000000),
+                border: Border.all(color: const Color(0x1FFFFFFF)),
+              ),
+              child: const SizedBox.square(
+                dimension: 36,
+                child: Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  color: Tokens.text,
+                  size: 28,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
