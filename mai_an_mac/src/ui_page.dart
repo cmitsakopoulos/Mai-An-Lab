@@ -97,8 +97,7 @@ const uiHtml = r'''<!doctype html>
     <div id="searchBody" hidden></div>
     <div id="searchSelection" class="selbar" aria-label="Search selection" hidden></div>
     <div id="homeShelves">
-      <p class="page-sub" id="homeSub">Your phone and this computer, at a glance.</p>
-      <div class="card" id="notifCard" hidden style="margin-top:16px"></div>
+      <div class="card" id="notifCard" hidden></div>
       <div class="hero" id="hero" hidden></div>
       <div class="card" id="foldersCard" hidden style="margin-top:16px"></div>
       <div class="card" id="nowCard" hidden style="margin-top:16px"><div class="head"><div class="ico acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg></div><h2>Right now</h2></div><div id="now"></div></div>

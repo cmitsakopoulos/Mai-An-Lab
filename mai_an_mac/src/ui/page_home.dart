@@ -8,8 +8,8 @@
 const uiPageHomeJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, post, get, el, icon, size, agoMs, dur, fill, item, btn, go, badge,
-  qrPair, viaOf, awayInfo, linked, healthWarnings, H_, movingItems, secHead, notify, extCover,
+  $, post, get, el, icon, agoMs, dur, fill, item, btn, go, badge,
+  qrPair, awayInfo, linked, movingItems, secHead, notify, extCover,
 } from '/js/core.js';
 import {rpcCall, rpcCan} from '/js/rpc.js';
 import {coverArt, coverUrl, mosaic} from '/js/covers.js';
@@ -42,34 +42,12 @@ function changed(part, sig) {
 
 export function renderHome(s) {
   if ($('pageTitle') && onHome()) $('pageTitle').textContent = greeting();
-  statusLine(s);
   notifCard(s);
   pairHero(s);
   foldersCard(s);
   renderMoving(s);
   load(s);
   drawShelves(s);
-}
-
-// ── One line of device status ──
-
-function statusLine(s) {
-  const live = app.live, h = H_();
-  const bits = [];
-  if (live) {
-    bits.push(live.name, viaOf(live));
-    if (h && h.battery && h.battery.level != null) bits.push(h.battery.level + '%' + (h.battery.charging ? ' charging' : ''));
-    if (h && h.storage && h.storage.free != null) bits.push(size(h.storage.free) + ' free');
-  } else if (s.last_client) {
-    bits.push(s.last_client + (s.wake && s.wake.waking ? ': waking it…' : ' isn’t connected'));
-  } else {
-    bits.push(s.name);
-  }
-  const issues = (s.reports.unseen || 0) + healthWarnings(s).length;
-  const cu = s.companion_update;
-  morphFill('homeSub', bits.join(' · '),
-    issues ? el('a', {class: 'lnk', href: '#devices', style: 'margin-left:10px'}, badge(issues === 1 ? '1 thing to look at' : issues + ' things to look at', 'bad')) : null,
-    cu && cu.available && !cu.why_not ? el('a', {class: 'lnk', href: '#settings/selfupdate', style: 'margin-left:10px'}, badge('Companion ' + cu.latest + ' is out', 'ok')) : null);
 }
 
 // ── Pairing (before any phone has paired) or why the phone is away ──

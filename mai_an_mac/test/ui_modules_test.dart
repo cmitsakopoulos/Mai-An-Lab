@@ -148,6 +148,7 @@ void main() {
 
   test('Home hosts unified search bar, conditional Downloads button, and Sort inside Filters', () {
     expect(uiHtml, isNot(contains('id="searchCaption"')));
+    expect(uiHtml, isNot(contains('id="homeSub"')));
     expect(uiHtml, isNot(contains('data-page="search"')));
     expect(uiModules['/js/pages/search.js']!, isNot(contains('landingCards')));
     expect(uiModules['/js/pages/search.js']!, isNot(contains('Instant search over')));

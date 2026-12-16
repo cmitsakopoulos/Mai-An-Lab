@@ -83,9 +83,11 @@ function renderSide(s) {
   set('tabTx', moving || '', 'acc');
   set('cPlaylists', s.library.pending || (s.library.failures.length ? '!' : ''), s.library.failures.length ? 'bad' : 'acc');
   // The same services the Mac card counts: preferences (low-power, keep
-  // awake) and builder chores being off is no problem worth a badge.
+  // awake) and builder chores being off is no problem worth a badge; surface
+  // Companion update availability here when no services are off.
+  const cu = s.companion_update, updOut = !!(cu && cu.available && !cu.why_not);
   const off = CORE_SVCS.filter(id => !s.services[id]).length;
-  set('cSettings', off ? off + ' off' : '');
+  set('cSettings', off ? off + ' off' : updOut ? '↑' : '', updOut && !off ? 'acc' : '');
   const up = updateState(s), warn = healthWarnings(s).length;
   set('cDevices', s.reports.unseen || (warn || (up && up.tone === 'bad') ? '!' : up ? '●' : ''), s.reports.unseen || warn || (up && up.tone === 'bad') ? 'bad' : 'acc');
 }

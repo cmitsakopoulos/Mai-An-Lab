@@ -83,7 +83,7 @@ nav.top-nav .nav-power:active{transform:none}
 .page-bar .right{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .page-bar.end-only:has(>.right:empty){display:none}
 .page-sub{margin:0;color:var(--mute);font-size:13px;min-width:0}
-#homeShelves>.page-sub{margin:2px 0 12px}
+#homeShelves>.card:not([hidden]):first-child,#homeShelves>.hero:not([hidden]):first-child{margin-top:4px}
 @media (max-width:1180px){
   .who{max-width:160px}
   .who .s{display:none}
