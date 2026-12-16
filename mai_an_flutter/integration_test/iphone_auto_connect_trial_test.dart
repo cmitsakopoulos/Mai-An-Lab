@@ -423,6 +423,9 @@ void main() {
       await sleep(10);
       expect(count('slsk.connect.failed'), failed + 1, reason: 'no loop');
       control.deleteSync();
+      // The refused attempt starts the floor too; the first search after
+      // it logs in over the restored route.
+      await sleep(31);
       final route = await search('interop beta');
       mark('route-back', route);
       expect(s.isConnected, isTrue);

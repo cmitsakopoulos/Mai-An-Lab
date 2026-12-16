@@ -180,7 +180,7 @@ async def main():
             client = parser.unpack_string()
             search = parser.unpack_uint32()
             query = parser.unpack_string()
-            if "interop" not in query.lower():
+            if "interop" not in query.lower() or "crowded" in query.lower():
                 continue
             record(event="query", requester=client, query=query)
             current = channels.get(client)
