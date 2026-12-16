@@ -1957,6 +1957,13 @@ class UiServer {
         server.reports.clear();
         server.changed();
         return _ok(req);
+      case '/api/downloads/history/remove':
+        final b = await _body(req);
+        server.removeDownloadHistory('${b['id'] ?? ''}');
+        return _ok(req);
+      case '/api/downloads/history/clear':
+        server.clearDownloadHistory();
+        return _ok(req);
       case '/api/mac/refresh':
         server.refreshMac();
         return _ok(req);

@@ -5,6 +5,7 @@ import 'package:mai_an_core/link_journal.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:mai_an_core/host_vpn.dart';
 import 'package:mai_an_core/household_logins.dart';
+import 'package:mai_an_core/download_history.dart';
 import 'package:mai_an_core/download_jobs.dart';
 import 'package:mai_an_core/formats.dart' show effectiveDownloadFormat;
 import 'package:mai_an_core/catalogue.dart'
@@ -1439,6 +1440,57 @@ class CompanionServer {
       },
       onChange: (finished) {
         if (finished?.source == 'library') _conversions.clear(finished!.uid);
+        if (finished != null &&
+            finished.source != 'library' &&
+            (finished.phase == DownloadJobPhase.done ||
+                finished.phase == DownloadJobPhase.failed)) {
+          final first = finished.items.isNotEmpty ? finished.items.first : null;
+          final formats = {
+            for (final it in finished.progress.items)
+              if (it.resultFormat != null && it.resultFormat!.isNotEmpty)
+                it.resultFormat!,
+          };
+          final isFolder =
+              finished.source == 'soulseek' && finished.items.length > 1;
+          final title = isFolder && (first?.album.isNotEmpty ?? false)
+              ? first!.album
+              : (first?.title.isNotEmpty == true
+                    ? first!.title
+                    : (first?.album.isNotEmpty == true
+                          ? first!.album
+                          : finished.source));
+          DownloadHistory(home.catalogue).record(
+            DownloadRecord(
+              id: finished.uid,
+              title: title,
+              artist: first?.artist ?? '',
+              kind: isFolder ? 'folder' : (first?.kind.wire ?? 'track'),
+              source: finished.source,
+              tier: finished.tier,
+              format: formats.isEmpty ? null : formats.join(' / '),
+              deviceUid: home.sync.deviceUid,
+              deviceName: deviceName,
+              startedAt: (finished.created * 1000).round(),
+              finishedAt: DateTime.now().millisecondsSinceEpoch,
+              outcome: finished.phase == DownloadJobPhase.done
+                  ? DownloadOutcome.done
+                  : DownloadOutcome.failed,
+              reason: finished.phase == DownloadJobPhase.failed
+                  ? finished.progress.message
+                  : null,
+              trackCount: finished.items.length,
+              request: first == null
+                  ? null
+                  : {
+                      'id': first.id,
+                      'source': finished.source,
+                      'media_type': first.kind.wire,
+                      'name': title,
+                      'artist': first.artist,
+                    },
+            ),
+          );
+        }
         if (finished?.phase == DownloadJobPhase.failed) {
           post(
             Notice(
@@ -1446,7 +1498,7 @@ class CompanionServer {
               finished!.progress.message ??
                   'The download failed on $deviceName.',
               kind: NoticeKind.problem,
-              route: '#transfers',
+              route: '#downloads',
             ),
           );
         }
@@ -1455,6 +1507,22 @@ class CompanionServer {
         peers.changed();
       },
     )).tick();
+  }
+
+  void removeDownloadHistory(String id) {
+    if (!home.catalogueOpen || id.isEmpty) return;
+    DownloadHistory(home.catalogue).remove(id);
+    _changed();
+    if (live.up) live.poke('library');
+    peers.changed();
+  }
+
+  void clearDownloadHistory() {
+    if (!home.catalogueOpen) return;
+    DownloadHistory(home.catalogue).clear();
+    _changed();
+    if (live.up) live.poke('library');
+    peers.changed();
   }
 
   /// This computer's record in the household (5.0 D2.2): name, role, where
@@ -4738,6 +4806,11 @@ class CompanionServer {
                 names[job.targetDevice] ?? 'a household device',
                 resumed: jobs.any((j) => j.uid == resumedUid(job.uid)),
               ),
+      ],
+      'download_history': [
+        if (home.catalogueOpen)
+          for (final rec in DownloadHistory(home.catalogue).list())
+            rec.toJson(),
       ],
       // Songs being fetched from the other computers (5.0 D.2).
       'fetch': fetches.toPage(),
