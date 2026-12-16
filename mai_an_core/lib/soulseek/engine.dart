@@ -155,17 +155,19 @@ class SoulseekEngineException implements Exception {
   String toString() => message;
 }
 
-/// A search that ended with no answer while this device turned peers away
-/// (its connections were full): not "nobody shares it". Search again.
+/// A search that ended with no answer while this device turned peer
+/// connections away (its connections were full): its replies are
+/// incomplete, which is not "nobody shares it". Search again.
 class SoulseekSearchIncomplete extends SoulseekEngineException {
   SoulseekSearchIncomplete(this.turnedAway)
     : super(
-        'This iPhone was still busy with earlier searches, so '
-        '$turnedAway ${turnedAway == 1 ? 'person' : 'people'} could not '
-        'answer. Search again.',
+        'Replies were incomplete: this iPhone was still busy with earlier '
+        'searches and turned some connections away. Search again in a few '
+        'seconds.',
       );
 
-  /// Peers whose connections were refused during the search.
+  /// Connections refused during the search (not people: one peer may try
+  /// more than once). For the journal, never shown as a count of people.
   final int turnedAway;
 }
 

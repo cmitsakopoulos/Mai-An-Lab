@@ -480,8 +480,9 @@ void main() {
       await done;
       await settle();
       expect(search.soulseekIncomplete, isTrue);
+      expect(search.remoteError, contains('Replies were incomplete'));
       expect(search.remoteError, contains('still busy'));
-      expect(search.remoteError, contains('12 people'));
+      expect(search.remoteError, isNot(contains('12')));
       expect(search.searchSummary, isNull);
       final counts = journal.lastWhere((e) => e.$1 == 'slsk.search').$2;
       expect(counts, containsPair('refused', 12));
