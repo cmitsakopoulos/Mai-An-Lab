@@ -8,13 +8,25 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
-Planned for **5.2.2** (`docs/PLAN_SEARCH_DOWNLOADS.md`):
+## [5.2.2] - 2026-12-16
+
+Downloads you can always find, a calmer Search, and a redesigned
+Companion: a top bar instead of the sidebar, a new Library, metadata and
+lyrics editors, and a simpler Network page. Search and downloads plan:
+docs/PLAN_SEARCH_DOWNLOADS.md.
 
 ### Added
 
+- **Metadata editor on the Companion.** Tools → Metadata is a split-pane
+  editor: browse the catalogue by album or track, edit tags for many songs
+  at once, and set cover art from the Mac that reaches the phone too.
+- **Timed lyrics studio on the Companion.** Edit synced lyrics: shift the
+  whole file with an offset, tap along to time each line, or mark a song as
+  instrumental.
+
 - **Downloads page & household history.** Dedicated Downloads page on both
-  apps (pushed from the dock capsule or Soulseek sheet on the phone; sidebar
-  item `g d` on the Mac) with **Now** and **History** sections. Household-wide
+  apps (pushed from the dock capsule or Soulseek sheet on the phone; from
+  the Downloads button on Home on the Mac) with **Now** and **History** sections. Household-wide
   download history (newest 50 records, one per Get, including failures with
   reason and Retry) syncs via `sync_log` (`download_record`) and works on the
   Mac even when the phone is away. Legacy `history.json` entries are imported
@@ -44,6 +56,24 @@ Planned for **5.2.2** (`docs/PLAN_SEARCH_DOWNLOADS.md`):
   the Mac, Search uses keyed DOM reconciliation (no whole-list redraw flicker),
   animated grouped expansion, scroll-reveal instead of "Show more", and 60 px
   rows with bottom clearance for the capsule.
+- **Companion: top bar instead of the sidebar.** Pages, Settings and the
+  Power menu sit in one segmented bar at the top, with the same icon and
+  title on every screen. Search is part of Home, with a larger search box;
+  the offline notice moved into the top bar. Quit no longer asks to confirm.
+- **Companion Library redesign.** Collections are equal tiles, playlists
+  are tiled and live inside Library, and the right-click menu uses
+  submenus. Metadata, To review and Jarvis moved under Tools.
+- **Companion Network page in three tabs.** The graph animates the link
+  and picks a node or link to inspect it, in place of the summary cards;
+  phone and Mac tools are docked into their nodes.
+- **Livelier status icons.** Charging batteries, the connection transport
+  and the multi-device pill animate on the top bar, Devices and Health.
+
+### Fixed
+
+- **Companion uses less CPU.** Pages no longer redraw whole cards, restart
+  charts or poll on every heartbeat; Network redraws only the open tab;
+  "New from your artists" stops flickering.
 
 ## [5.2.1] - 2026-12-14
 
@@ -130,7 +160,7 @@ phone, Soulseek included. 5.2.0 was never published; 5.2.1 is the first
 
 Messages move to the operating system: the phone and the Companion stop
 drawing their own pop-ups and send real notifications instead. Plan and
-step log: docs/PLAN_NOTIFICATIONS.md.
+step log: docs/archive/PLAN_NOTIFICATIONS.md.
 
 ### Added
 
