@@ -308,8 +308,15 @@ sealed class DirectSession
         if (!fixture || net is not SystemNetView)
         {
             // Fail closed: no socket, DNS query or login before the route is verified.
+            // An iPhone app starts with 256 descriptors; one search can hold a
+            // socket per answering peer. Raised before any socket of the session.
+            var (softBefore, softAfter) = Descriptors.EnsureSoftLimit(4096);
             var (opened, why) = await RouteGuard.OpenAsync(net, host, OnRouteLost, lifetime.Token,
-                probes: net.FixtureProbes);
+                probes: net.FixtureProbes, note: n =>
+                {
+                    n["softRaised"] = new JsonArray(softBefore, softAfter);
+                    Emit(new JsonObject { ["kind"] = "event", ["type"] = "routeCheck", ["json"] = n.ToJsonString() });
+                });
             if (opened == null) throw new RouteRefusedException(why ?? "The VPN route could not be verified.");
             lock (gate)
             {
@@ -855,6 +862,9 @@ sealed class DirectSession
                 string key;
                 // Before every file: the route must still be the verified one. The
                 // check may wait, so outside the gate; OnRouteLost pauses and saves.
+                // While no socket can be made for the check, wait for one.
+                while (guard?.Recheck() is string && guard.LostWhy == null && guard.Starved)
+                    if (lifetimeToken.WaitHandle.WaitOne(1000)) return;
                 if (guard?.Recheck() is string) return;
                 lock (gate)
                 {

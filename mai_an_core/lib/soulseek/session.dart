@@ -2445,6 +2445,12 @@ class SoulseekSession extends Notifier {
         notifyListeners();
         return;
       }
+      // Quiet: the route check could not make a socket (all descriptors in
+      // use) and later got through again. Counts and errors only.
+      if (e.type == 'routeCheck') {
+        _record('slsk.route', e.data);
+        return;
+      }
     }
     // Messages the server replays at login may come before Mai-An sees
     // the login finish: stored now, acknowledged once online.

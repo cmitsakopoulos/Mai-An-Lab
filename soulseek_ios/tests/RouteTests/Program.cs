@@ -373,6 +373,118 @@ RouteGuard.SettleDelay = TimeSpan.FromMilliseconds(40);
     }
 }
 
+// ── Descriptor exhaustion versus an unavailable route (real kernel) ────
+// Build 37 on the handset: noSource on 4 samples 12.6 s after login, Search
+// empty. A search opens one socket per answering peer; a full descriptor
+// table makes the route lookup's own socket fail, whatever the route is.
+// Before the fix this ended the session as noSource (the handset's
+// signature); now it is "busy": no evidence, new sockets held closed.
+{
+    Console.WriteLine($"INFO descriptors at start: {Descriptors.Json().ToJsonString()}");
+    var temp = Directory.CreateTempSubdirectory();
+    var fixture = new FixtureNetView(dns.EndPoint, temp.FullName);
+    var lost = new List<string>();
+    var notes = new List<JsonObject>();
+    JsonObject? check = null;
+    var (guard, why) = await RouteGuard.OpenAsync(fixture, "127.0.0.1", (c, m, k) => { lost.Add(c); check = k; },
+        CancellationToken.None, probes: fixture.FixtureProbes, every: TimeSpan.FromHours(1), note: notes.Add);
+    Check(guard != null && guard.Recheck() == null, $"Guard over lo0 with the real kernel ({why})");
+    var (open0, _, _) = Descriptors.Snapshot();
+    var saved = TestLimits.Soft();
+    TestLimits.SetSoft((ulong)(open0 + 40));
+    var held = new List<Socket>();
+    try
+    {
+        // Peers answering a search: sockets until the table is full.
+        while (true)
+        {
+            try { held.Add(new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)); }
+            catch (SocketException) { break; }
+        }
+        var system = new SystemNetView();
+        var none = system.Source(IPAddress.Parse("1.1.1.1"), 0);
+        var f = system.LastSourceFailure;
+        Check(none == null && f?.Op == "socket" && f.Error == "TooManyOpenSockets",
+            $"Full descriptor table: the lookup's own socket fails ({f?.Op} {f?.Error} errno {f?.Errno}) with {held.Count} peer sockets open");
+        var result = guard!.Recheck();
+        Check(result == RouteGuard.Busy && lost.Count == 0 && guard.Starved && guard.LostWhy == null,
+            "Full table over an intact route: busy, the session is not ended");
+        var note = notes.FirstOrDefault();
+        var d = note?["detail"];
+        Check((string?)note?["state"] == "busy" && (string?)d?["op"] == "socket" && (string?)d?["error"] == "TooManyOpenSockets" &&
+              (string?)d?["dest"] == "probe0" && (long?)note?["fds"]?["open"] >= (long?)note?["fds"]?["soft"] - 2,
+            $"First occurrence noted quietly: {note?.ToJsonString()}");
+        Check(Throws<SocketException>(() => guard.Bind(held[0])), "While no check socket can be made, new sockets are refused");
+        guard.Recheck();
+        Check(notes.Count == 1, "Noted once per episode, not per sample");
+    }
+    finally
+    {
+        foreach (var h in held) h.Dispose();
+        TestLimits.SetSoft(saved);
+        guard?.Dispose();
+    }
+    // Recovery: a fresh guard, the table fills, then frees.
+    {
+        notes.Clear();
+        var (g2, _) = await RouteGuard.OpenAsync(fixture, "127.0.0.1", (c, m, k) => lost.Add(c),
+            CancellationToken.None, probes: fixture.FixtureProbes, every: TimeSpan.FromHours(1), note: notes.Add);
+        var (o, _, _) = Descriptors.Snapshot();
+        var saved2 = TestLimits.Soft();
+        TestLimits.SetSoft((ulong)(o + 20));
+        var held2 = new List<Socket>();
+        try
+        {
+            while (true)
+            {
+                try { held2.Add(new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)); }
+                catch (SocketException) { break; }
+            }
+            g2!.Recheck();
+            foreach (var h in held2.Take(10)) h.Dispose();
+            Check(g2.Recheck() == null && !g2.Starved && (string?)notes.LastOrDefault()?["state"] == "checked" &&
+                  (string?)notes.LastOrDefault()?["first"]?["error"] == "TooManyOpenSockets",
+                $"Descriptors free again: verified, new sockets allowed, noted ({notes.LastOrDefault()?.ToJsonString()})");
+        }
+        finally
+        {
+            foreach (var h in held2) h.Dispose();
+            TestLimits.SetSoft(saved2);
+            g2?.Dispose();
+        }
+    }
+    // A definite loss is still seen while starved: the interface list needs no socket.
+    {
+        var view = new FakeView([wifi, vpn], _ => vpn);
+        var lostHere = new List<string>();
+        var (g3, _) = await RouteGuard.OpenAsync(view, "127.0.0.1", (c, m, k) => lostHere.Add(c), CancellationToken.None);
+        view.Starve = true;
+        Check(g3!.Recheck() == RouteGuard.Busy && g3.Starved && lostHere.Count == 0, "Scripted full table: busy");
+        view.List = [wifi];
+        g3.Recheck();
+        Check(lostHere.SequenceEqual(["vpnLost"]), "Tunnel removed while the table is full: vpnLost at once");
+        g3.Dispose();
+    }
+    // A real routing failure is told apart: bound lookup with no route.
+    {
+        var system = new SystemNetView();
+        var none = system.Source(IPAddress.Parse("1.1.1.1"), lo.Index);
+        var f = system.LastSourceFailure;
+        Check(none == null && f?.Op == "connect" && f.Errno is 51 or 65,
+            $"No route through the bound interface: {f?.Op} {f?.Error} errno {f?.Errno}, not a descriptor error");
+    }
+    // The app's starting limit is raised before a session's first socket.
+    {
+        var saved3 = TestLimits.Soft();
+        TestLimits.SetSoft(256);
+        var (before, after) = Descriptors.EnsureSoftLimit(4096);
+        Check(before == 256 && after == 4096 && (long)TestLimits.Soft() == 4096,
+            $"Soft descriptor limit raised {before} -> {after}");
+        TestLimits.SetSoft(saved3);
+    }
+    temp.Delete(true);
+}
+
 // ── Album queue: order, relaunch, terminal states and adoption ─────────
 {
     var temp = Directory.CreateTempSubdirectory();
@@ -445,6 +557,9 @@ sealed class FakeView(IReadOnlyList<NetInterface> list, Func<IPAddress, NetInter
     public IPEndPoint Dns = new(IPAddress.Loopback, 53);
     /// <summary>The next N route samples (one per Recheck snapshot) see no route, an unlisted source, or a failing bound probe.</summary>
     public int NoRoute, Unowned, BoundGap;
+    /// <summary>Every lookup fails to make its socket, as with a full descriptor table.</summary>
+    public bool Starve;
+    public SourceFailure? LastSourceFailure => Starve ? new SourceFailure("socket", "TooManyOpenSockets", 24) : null;
     public int Samples;
     public bool SawSettling;
     public Action? OnSource;
@@ -466,6 +581,7 @@ sealed class FakeView(IReadOnlyList<NetInterface> list, Func<IPAddress, NetInter
             unownedThisSample = !gapThisSample && Unowned-- > 0;
             boundGapThisSample = !gapThisSample && !unownedThisSample && BoundGap-- > 0;
         }
+        if (Starve) return null;
         if (gapThisSample) return null;
         if (unownedThisSample && index == 0) return IPAddress.Parse("10.8.0.99");
         if (boundGapThisSample && index != 0) return null;
@@ -522,4 +638,14 @@ sealed class FakeDns : IDisposable
         }
     }
     public void Dispose() { stop.Cancel(); udp.Dispose(); }
+}
+
+static class TestLimits
+{
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct RLimit { public ulong Cur, Max; }
+    [System.Runtime.InteropServices.DllImport("/usr/lib/libSystem.B.dylib")] static extern int getrlimit(int r, out RLimit l);
+    [System.Runtime.InteropServices.DllImport("/usr/lib/libSystem.B.dylib")] static extern int setrlimit(int r, ref RLimit l);
+    public static ulong Soft() { getrlimit(8, out var l); return l.Cur; }
+    public static void SetSoft(ulong cur) { getrlimit(8, out var l); l.Cur = cur; if (setrlimit(8, ref l) != 0) throw new InvalidOperationException("setrlimit"); }
 }
