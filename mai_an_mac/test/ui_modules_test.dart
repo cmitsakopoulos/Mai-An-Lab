@@ -202,4 +202,17 @@ void main() {
       contains(r"Phone not connected: its live queue isn\'t shown."),
     );
   });
+
+  test('Metadata Studio exposes Albums & Tracks, Lyrics, and Artists split-pane shell', () {
+    expect(uiHtml, contains('id="metaViews"'));
+    expect(uiHtml, contains('data-mv="tracks"'));
+    expect(uiHtml, contains('data-mv="lyrics"'));
+    expect(uiHtml, contains('data-mv="artists"'));
+    expect(uiHtml, contains('id="metaKpis"'));
+    final metaJs = uiModules['/js/pages/metadata.js']!;
+    expect(metaJs, contains('/api/meta/songs'));
+    expect(metaJs, contains('/api/meta/artwork'));
+    expect(metaJs, contains('/api/meta/covers/search'));
+    expect(metaJs, contains('Tap-to-Sync'));
+  });
 }

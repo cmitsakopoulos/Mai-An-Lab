@@ -71,9 +71,15 @@ class LyricsService {
   }
 
   /// Lyrics typed or pasted in: LRC if it has times. Empty says the song
-  /// has none (never looked up again).
-  SongLyrics set(int id, String text) {
-    final l = SongLyrics.fromText(text, source: 'manual');
+  /// has none (never looked up again); [status] `'instrumental'` marks it so.
+  SongLyrics set(int id, String text, {String? status}) {
+    final l = status == 'instrumental'
+        ? SongLyrics(
+            status: 'instrumental',
+            source: 'manual',
+            fetched: DateTime.now().millisecondsSinceEpoch / 1000,
+          )
+        : SongLyrics.fromText(text, source: 'manual');
     storeLyrics(cat.db, id, l);
     onStored?.call();
     return l;

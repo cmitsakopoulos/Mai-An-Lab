@@ -1645,12 +1645,18 @@ class UiServer {
         }
       case '/api/lyrics/set':
         final b = await _body(req);
-        final id = b['id'], text = b['text'];
-        if (id is! int || text is! String)
+        final id = b['id'], text = b['text'], st = b['status'];
+        if (id is! int || (text is! String && st != 'instrumental')) {
           return _bad(req, 'Which song, and what words?');
-        if (server.home.catalogue.song(id) == null)
+        }
+        if (server.home.catalogue.song(id) == null) {
           return _bad(req, 'No such song');
-        final l = server.lyrics.set(id, text);
+        }
+        final l = server.lyrics.set(
+          id,
+          text is String ? text : '',
+          status: st is String ? st : null,
+        );
         return _send(
           req,
           200,

@@ -53,7 +53,7 @@ async function load(ref, editing = false) {
 function head(d) {
   const note = 'Edit it here: the change reaches your other devices at the next sync.';
   return el('div', {class: 'song-head'},
-    coverArt(d.phonePath || '', {seed: d.fields.album || d.fields.title || '', size: 96, round: 10}),
+    coverArt(d.phonePath || d.ref || '', {seed: d.fields.album || d.fields.title || '', size: 96, round: 10}),
     el('div', {},
       el('div', {class: 'small mute'}, note),
       d.duration ? el('div', {class: 'small mute num'}, mmss(d.duration)) : null));
@@ -66,6 +66,12 @@ function section(title, sub, body) {
 function fields(d) {
   const rows = Object.entries(LABELS).filter(([k]) => d.fields[k] != null && d.fields[k] !== '').map(([k, label]) =>
     [el('dt', {}, label), el('dd', {class: k === 'lyrics' ? 'lyrics' : ''}, String(d.fields[k]))]).flat();
+  const sl = d.songLyrics;
+  if (sl && (sl.status === 'synced' || sl.status === 'plain' || sl.status === 'instrumental')) {
+    const lbl = sl.status === 'synced' ? 'Timed lyrics (SQL)' : sl.status === 'instrumental' ? 'Lyrics (SQL)' : 'Lyrics (SQL)';
+    const val = sl.status === 'instrumental' ? 'Instrumental' : (sl.plain || sl.text || '');
+    if (val) rows.push(el('dt', {}, lbl), el('dd', {class: 'lyrics'}, val));
+  }
   return section('Details', null, el('dl', {class: 'song-dl'}, ...rows));
 }
 
