@@ -352,7 +352,25 @@ void main() {
       if (crowded['incomplete'] == true) {
         expect(find.textContaining('Replies were incomplete'), findsOneWidget);
         expect(find.textContaining('Nobody shared anything'), findsNothing);
-        await label('Try again');
+        // Where the user sees it: the results at the top, the problem line
+        // under the header, its action tapped in place.
+        await t.fling(
+          find.byType(CustomScrollView).first,
+          const Offset(0, 800),
+          2000,
+        );
+        await t.pumpAndSettle(const Duration(milliseconds: 100));
+        final retry = find.text('Try again');
+        expect(retry, findsOneWidget);
+        expect(
+          t.getRect(retry).top,
+          greaterThan(t.getRect(find.byType(TextField).first).bottom),
+          reason: 'Try again sits below the search field, not under it',
+        );
+        await t.tap(retry);
+        await frames();
+        // The retried search has started (it clears the problem line).
+        await wait(() => ctrl.remoteError == null, 'retry started');
       } else {
         expect(find.textContaining('search again for more'), findsOneWidget);
         await type('interop crowded');
