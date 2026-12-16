@@ -1596,6 +1596,39 @@ class SoulseekSession extends Notifier {
 
   // ── Search ───────────────────────────────────────────────────────────
 
+  /// iPhone, as on Android: a Soulseek search the user submits while no
+  /// session is open is consent to start one on the selected route, as
+  /// Start session would. Direct still logs in only over the verified VPN
+  /// route with protected DNS, under the leave choice and the reconnect
+  /// floor; Companion opens its controller, where the user picks the
+  /// network. The one exception is a second login elsewhere (D24): only
+  /// Start session, with its take-over choice, signs in here again, so a
+  /// search never takes the account back from another device. Returns when
+  /// the attempt ends; [connectedRoute] says whether it is open. Throws
+  /// [SoulseekBlockedException] for what keeps it offline.
+  Future<void> startForSearch() async {
+    if (!isIPhone) return goOnline(resume: true);
+    if (connectedRoute != null) return;
+    _block(
+      _iphoneMode != null,
+      SoulseekBlock.chooseMode,
+      'Open the Soulseek source menu and choose a connection.',
+    );
+    _block(
+      canChooseMode,
+      SoulseekBlock.chooseMode,
+      'Wait for the session to close.',
+    );
+    _block(
+      !_kicked,
+      SoulseekBlock.kicked,
+      'Soulseek signed this account in somewhere else. Open Soulseek and '
+      'tap Start session to sign in here again.',
+    );
+    _record('slsk.connect.search', const {});
+    await goOnline(explicitStart: true);
+  }
+
   /// Goes online if needed (a Soulseek search is consent), then streams
   /// peer responses until the search window closes.
   Future<Stream<SoulseekResponse>> search(String query) async {

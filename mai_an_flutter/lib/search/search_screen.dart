@@ -33,6 +33,7 @@ import '../soulseek/iphone_soulseek_transfer.dart';
 import '../soulseek/iphone_file_destination.dart';
 import '../soulseek/soulseek_models.dart';
 import '../soulseek/soulseek_session.dart';
+import '../soulseek/soulseek_ui.dart' show showSoulseekSheet;
 
 /// Search the library and connected sources, preview and get results.
 class SearchScreen extends StatefulWidget {
@@ -900,6 +901,19 @@ class _SearchScreenState extends State<SearchScreen> {
     final block = ctrl.remoteBlock;
     final soulseek = ctrl.soulseek;
     final (String label, VoidCallback run) = switch (block) {
+      // iPhone: a second login elsewhere, the account online on another
+      // device or no connection chosen: the session sheet, whose Start
+      // session keeps the take-over choice. A search never signs in here.
+      SoulseekBlock.kicked ||
+      SoulseekBlock.inUseElsewhere ||
+      SoulseekBlock.chooseMode
+          when ctrl.isSoulseek &&
+              soulseek != null &&
+              soulseek.isIPhone &&
+              (block != SoulseekBlock.chooseMode ||
+                  soulseek.iphoneMode == null ||
+                  soulseek.kicked) =>
+        ('Open Soulseek', () => unawaited(_openIPhoneSession(ctrl, soulseek))),
       SoulseekBlock.notifications when soulseek != null => (
         'Turn on notifications',
         () => unawaited(soulseek.platform.openNotificationSettings()),
@@ -931,6 +945,24 @@ class _SearchScreenState extends State<SearchScreen> {
       problem: true,
       compact: compact,
     );
+  }
+
+  /// The session sheet from a Search problem; a session the user opened
+  /// there runs the query on screen once.
+  Future<void> _openIPhoneSession(
+    SearchTabController ctrl,
+    SoulseekSession session,
+  ) async {
+    final query = ctrl.activeQuery;
+    await showSoulseekSheet(context, session);
+    if (!mounted ||
+        query.isEmpty ||
+        ctrl.activeQuery != query ||
+        !ctrl.isSoulseek ||
+        session.connectedRoute == null) {
+      return;
+    }
+    await ctrl.search(query);
   }
 
   Widget _buildResultRow(

@@ -427,7 +427,9 @@ class SearchTabController extends ChangeNotifier {
       return;
     }
 
-    await search(_activeQuery);
+    // Switching source re-runs the query already typed; on the iPhone that
+    // is not a new search, so it never starts a Soulseek session.
+    await search(_activeQuery, connect: false);
   }
 
   /// Shows [buckets] as the current source's answers to [query], as if a
@@ -490,7 +492,15 @@ class SearchTabController extends ChangeNotifier {
     if (_searchingLocal) await _runLocalSearch(raw.trim(), id);
   }
 
-  Future<void> search(String rawQuery, {SearchViewMode? mode}) async {
+  /// Runs [rawQuery] on the selected source. On the iPhone with Soulseek
+  /// selected and no session open, a search the user submits ([connect])
+  /// starts one on the selected route first, as on Android, and the query
+  /// goes to Soulseek once, after login (SoulseekSession.startForSearch).
+  Future<void> search(
+    String rawQuery, {
+    SearchViewMode? mode,
+    bool connect = true,
+  }) async {
     final query = rawQuery.trim();
     if (query.isEmpty) {
       clearSearch();
@@ -522,6 +532,7 @@ class SearchTabController extends ChangeNotifier {
     _cancelSoulseekSearch();
 
     final iphone = soulseek?.isIPhone == true;
+    Future<void>? earlyLocal;
     if (iphone) {
       results.put('soulseek', emptyBuckets());
       _soulseekResults = null;
@@ -536,29 +547,41 @@ class SearchTabController extends ChangeNotifier {
       final viaMac = mac != null && await mac.online();
       if (_disposed || _searchId != id) return;
       if (isSoulseek && soulseek!.connectedRoute == null && !viaMac) {
-        _localExpanded = true;
-        _remoteError = null;
-        _remotePending = false;
-        _searchProgressVisible = false;
-        _notify();
-        await _runLocalSearch(query, id);
-        return;
+        if (connect) {
+          // As on Android: the search the user submitted starts the
+          // session on the selected route, then goes to Soulseek once.
+          _showSoulseekConnecting(iphone: true);
+          earlyLocal = _runLocalSearch(query, id);
+          final open = await _startIPhoneSession(id);
+          if (_disposed || _searchId != id) return;
+          if (!open) {
+            _remotePending = false;
+            _searchProgressVisible = false;
+            _signal = const SignalState();
+            results.put('soulseek', emptyBuckets());
+            _localExpanded = true;
+            _notify();
+            await earlyLocal;
+            return;
+          }
+        } else {
+          _remoteError = 'Not connected. Search again to connect.';
+          _remoteBlock = SoulseekBlock.chooseMode;
+          _localExpanded = true;
+          _remotePending = false;
+          _searchProgressVisible = false;
+          _signal = const SignalState();
+          _notify();
+          await _runLocalSearch(query, id);
+          return;
+        }
       }
     }
     if (isSoulseek && soulseek != null) {
-      _remotePending = true;
-      _remoteError = null;
-      _searchProgressVisible = true;
-      _searchProgressStatus = 'Connecting to Soulseek\u2026';
-      _searchProgressDetail = iphone
-          ? 'Waiting for peers to answer'
-          : 'Checking your VPN';
-      _signal = const SignalState(visible: true, level: 1);
-      _localExpanded = false;
-      _notify();
-      final localFuture = _runLocalSearch(query, id);
+      _showSoulseekConnecting(iphone: iphone);
+      earlyLocal ??= _runLocalSearch(query, id);
       await _runSoulseekSearch(query, id);
-      await localFuture;
+      await earlyLocal;
       if (!_disposed &&
           _searchId == id &&
           _localMatches.isNotEmpty &&
@@ -651,6 +674,41 @@ class SearchTabController extends ChangeNotifier {
     }
     results.put(_selectedSource, buckets, query: query);
     _notify();
+  }
+
+  void _showSoulseekConnecting({required bool iphone}) {
+    _remotePending = true;
+    _remoteError = null;
+    _searchProgressVisible = true;
+    _searchProgressStatus = 'Connecting to Soulseek\u2026';
+    _searchProgressDetail = iphone
+        ? 'Waiting for peers to answer'
+        : 'Checking your VPN';
+    _signal = const SignalState(visible: true, level: 1);
+    _localExpanded = false;
+    _notify();
+  }
+
+  /// Starts the iPhone session on the selected route for search [id]
+  /// (SoulseekSession.startForSearch). True when it is open and [id] is
+  /// still the search on screen; otherwise says why it is not.
+  Future<bool> _startIPhoneSession(int id) async {
+    final session = soulseek!;
+    try {
+      await session.startForSearch();
+    } catch (e) {
+      if (_disposed || _searchId != id) return false;
+      _remoteError = e is SoulseekBlockedException ? e.message : 'Soulseek: $e';
+      _remoteBlock = e is SoulseekBlockedException ? e.block : null;
+      return false;
+    }
+    if (_disposed || _searchId != id) return false;
+    if (session.connectedRoute != null) return true;
+    // Gone offline, left the app or closed Mac Companion before a session
+    // opened: nothing goes to Soulseek and nothing retries.
+    _remoteError = session.note ?? 'Not connected. Search again to connect.';
+    _remoteBlock = SoulseekBlock.chooseMode;
+    return false;
   }
 
   Future<void> _runLocalSearch(String query, int id) async {
