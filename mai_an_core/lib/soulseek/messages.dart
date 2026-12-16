@@ -271,6 +271,9 @@ SearchMessage soulseekSearchMessage({
 
   /// The other app the search ran through (5.2 D23), e.g. the Mac's name.
   String? through,
+
+  /// Some replies could not reach this device (its connections were full).
+  bool incomplete = false,
 }) {
   String n(int v, String one) => '$v ${v == 1 ? one : '${one}s'}';
   final peopleWord = people == 1 ? '1 person' : '$people people';
@@ -287,6 +290,9 @@ SearchMessage soulseekSearchMessage({
   return SearchMessage(
     people == 0
         ? 'Done$via: nobody answered'
+        : incomplete
+        ? 'Done$via: $peopleWord answered · some replies could not reach '
+              'this iPhone, search again for more'
         : 'Done$via: $peopleWord answered',
     MessageTone.done,
   );

@@ -61,6 +61,11 @@ var groups = new Dictionary<string, (int Lo, int Hi)>
 };
 (int Lo, int Hi) Group(string query)
 {
+    if (query.Contains("crowded"))
+    {
+        var c = (Environment.GetEnvironmentVariable("CROWD") ?? "0,0").Split(',').Select(int.Parse).ToArray();
+        return (peerCount + c[0], peerCount + c[0] + c[1]);
+    }
     foreach (var (word, g) in groups)
         if (query.Contains(word)) return (peerCount * g.Lo / 8, peerCount * g.Hi / 8);
     return query.StartsWith("interop") ? (0, peerCount) : (0, 0);
@@ -90,6 +95,8 @@ var full = 0;
 var routeEvents = new JsonArray();
 JsonObject? queue = null;
 var queueStates = new List<string>();
+var browsed = new List<JsonNode>();
+TimeSpan? browsedAt = null;
 var ended = new List<string>();
 void Drain()
 {
@@ -102,6 +109,11 @@ void Drain()
                 var id = (int)e["id"]!;
                 var r = JsonNode.Parse((string)e["json"]!)!;
                 (answers.TryGetValue(id, out var s) ? s : answers[id] = []).Add((string)r["username"]!);
+            }
+            else if (kind == "event" && (string)e["type"]! == "browse")
+            {
+                browsed.Add(JsonNode.Parse((string)e["json"]!)!);
+                browsedAt ??= clock.Elapsed;
             }
             else if (kind == "event" && (string)e["type"]! == "queue")
             {
@@ -233,6 +245,35 @@ await Task.Delay(300);
 session.Command("cancel", Json(new JsonObject { ["id"] = rapid }));
 await Finish("rapid-cancelled", "interop beta", rapid, 5);
 await Finish("rapid-next", "interop epsilon", Start("interop epsilon"));
+// 6b. With CROWD=S,A: S peers fill the connections on the first "crowded"
+// query and stay silent, A answer 2 s later. The first try must read as
+// busy (no answer, connections turned away), a Browse asked for meanwhile
+// must still answer, and the retry must be answered. A late peer may slip
+// in as a silent one closes: then it is partial, still mostly turned away.
+var crowd = (Environment.GetEnvironmentVariable("CROWD") ?? "0,0").Split(',').Select(int.Parse).ToArray();
+if (crowd[0] > 0)
+{
+    var busy = Start("interop crowded");
+    await Task.Delay(1000);
+    var browseTarget = $"ManyPeer{peerCount * 4 / 8:000}";
+    var browseAsked = clock.Elapsed;
+    session.Command("setup", Json(new JsonObject { ["method"] = "browse",
+        ["args"] = new JsonObject { ["username"] = browseTarget, ["id"] = 77 }.ToJsonString() }));
+    var first = await Finish("crowded-first", "interop crowded", busy);
+    var until = clock.Elapsed + TimeSpan.FromSeconds(10);
+    while (clock.Elapsed < until && browsed.Count == 0) { Drain(); await Task.Delay(200); }
+    Log("browse-under-pressure", new JsonObject
+    {
+        ["answered"] = browsed.Count > 0,
+        ["files"] = browsed.FirstOrDefault()?["files"]?.AsArray().Count ?? 0,
+        ["error"] = browsed.FirstOrDefault()?["error"]?.DeepClone(),
+        ["seconds"] = browsedAt is { } at ? Math.Round((at - browseAsked).TotalSeconds, 1) : null,
+    });
+    results.Add(new JsonObject { ["step"] = "browse", ["query"] = "", ["group"] = 1,
+        ["peers"] = browsed.Any(b => (b["files"]?.AsArray().Count ?? 0) > 0) ? 1 : 0, ["foreign"] = 0 });
+    await Finish("crowded-retry", "interop crowded", Start("interop crowded"));
+}
+
 // 7. A delayed retry, past the peers' 15 s inactivity window.
 await Task.Delay(30000);
 Drain();
@@ -262,6 +303,14 @@ if (expect == "answers")
         var step = (string)r["step"]!;
         if ((int)r["foreign"]! > 0) failed.Add(step + ": foreign replies");
         if (step == "rapid-cancelled") continue;
+        if (step == "crowded-first")
+        {
+            var refused = (int?)r["engine"]?["refused"] ?? 0;
+            // Busy, or partial: most of its group turned away, and said so.
+            if ((int)r["peers"]! * 2 >= (int)r["group"]! || refused == 0)
+                failed.Add($"crowded-first: {r["peers"]} answers, {refused} refused");
+            continue;
+        }
         if (step == "empty" ? (int)r["peers"]! != 0 : (int)r["peers"]! * 2 < Math.Min((int)r["group"]!, 500))
             failed.Add(step + ": " + r["peers"] + " of " + r["group"]);
     }

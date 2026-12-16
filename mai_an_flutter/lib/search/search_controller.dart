@@ -301,6 +301,11 @@ class SearchTabController extends ChangeNotifier {
   /// peers away (SoulseekSearchIncomplete): a retry, not an empty result.
   bool _soulseekIncomplete = false;
   bool get soulseekIncomplete => _soulseekIncomplete;
+
+  /// The last Soulseek search was answered, but some replies were turned
+  /// away: the summary says a new search may find more.
+  bool _soulseekPartial = false;
+  bool get soulseekPartial => _soulseekPartial;
   SoulseekBlock? get remoteBlock => _remoteBlock;
 
   /// The source has no account set up (the error says what to add).
@@ -516,6 +521,7 @@ class SearchTabController extends ChangeNotifier {
     _searchSummary = null;
     _remoteBlock = null;
     _soulseekIncomplete = false;
+    _soulseekPartial = false;
     _missingCredentials = false;
     exitSelection();
     _resetMore();
@@ -1071,6 +1077,7 @@ class SearchTabController extends ChangeNotifier {
     }
 
     _soulseekIncomplete = false;
+    _soulseekPartial = false;
     final answers = _soulseekResults = SoulseekResultSet(
       includeAllFiles: session.isIPhone,
     );
@@ -1126,6 +1133,11 @@ class SearchTabController extends ChangeNotifier {
           onSnack?.call('Soulseek search ended: $e');
         }
         if (current() && !supplemental) {
+          if (e is SoulseekSearchIncomplete && e.answered) {
+            // The answers stand; the summary says more may come.
+            _soulseekPartial = true;
+            return;
+          }
           _remoteError = e is SoulseekBlockedException
               ? e.message
               : e is SoulseekSearchIncomplete
@@ -1164,6 +1176,7 @@ class SearchTabController extends ChangeNotifier {
               people: answers.responseCount,
               files: answers.fileCount,
               through: _via?.name,
+              incomplete: _soulseekPartial,
             );
     }
     _notify();

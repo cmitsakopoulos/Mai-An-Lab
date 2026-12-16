@@ -507,6 +507,7 @@ void main() {
       expect(search.soulseekIncomplete, isFalse);
       expect(search.remoteError, isNull);
       expect(search.searchSummary?.line, contains('nobody answered'));
+      expect(search.soulseekPartial, isFalse);
     });
 
     test('answers with some peers turned away: the answers stand', () async {
@@ -517,8 +518,11 @@ void main() {
       await done;
       await settle();
       expect(search.soulseekIncomplete, isFalse);
+      expect(search.soulseekPartial, isTrue);
       expect(search.remoteError, isNull);
       expect(search.iphoneMatches, hasLength(4));
+      expect(search.searchSummary?.line, contains('4 people answered'));
+      expect(search.searchSummary?.line, contains('search again for more'));
     });
 
     test('a late answer to an earlier search never reaches the current '

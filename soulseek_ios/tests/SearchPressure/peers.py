@@ -7,6 +7,10 @@ Which peers share what (GROUPS in SearchPressure): "alpha" is shared by
 the first half of the peers (the high-volume first search); "beta",
 "gamma", "delta" and "epsilon" each by its own eighth, so every distinct
 search needs new connections; any other "interop" query by everyone.
+With CROWD=S,A (environment), S more peers fill the app's connections on
+the first "crowded" query only (they connect, then stay silent), and A
+more answer every "crowded" query 2 s later: the first try is turned away,
+the retry is answered.
 Usage: peers.py COUNT FIRST_PORT SERVER_PORT"""
 import asyncio, hashlib, json, struct, sys, zlib
 from pynicotine import slskmessages as m
@@ -19,6 +23,15 @@ def frame(code, body): return struct.pack("<II", 4 + len(body), code) + body
 def field(b): return struct.pack("<I", len(b)) + b
 def log(**k): print(json.dumps(k), flush=True)
 
+def string(text): return field(text.encode())
+
+def browse(user):
+    name = f"interop Étude {user}.flac"
+    body = (struct.pack("<I", 1) + string(f"Peers\\{user}") + struct.pack("<I", 1)
+        + b"\x01" + string(name) + struct.pack("<Q", 4096) + string("flac") + struct.pack("<I", 0)
+        + struct.pack("<I", 0) + struct.pack("<I", 0))
+    return zlib.compress(body)
+
 def response(user, token):
     reply = m.FileSearchResponse(search_username=user, token=token, slot_available=True,
         upload_speed=1000000, num_queued_uploads=0,
@@ -27,7 +40,18 @@ def response(user, token):
 
 GROUPS = {"alpha": (0, 4), "beta": (4, 5), "gamma": (5, 6), "delta": (6, 7), "epsilon": (7, 8)}
 
+import os
+SILENT, LATE = (int(x) for x in os.environ.get("CROWD", "0,0").split(","))
+silenced = set()
+
+def crowd(index):
+    """'silent', 'late' or None for the crowd peers after the COUNT."""
+    if index < COUNT: return None
+    return "silent" if index < COUNT + SILENT else "late"
+
 def shares(index, query):
+    if crowd(index) is not None or "crowded" in query.lower():
+        return False
     q = query.lower()
     if "interop" not in q: return False
     for word, (lo, hi) in GROUPS.items():
@@ -47,13 +71,21 @@ async def peer(user, port, index):
             body = await reader.readexactly(n)
             if body[0] == 0:
                 token = m.PierceFireWall.unpack(m.MessageParser(memoryview(body[1:]))).token
-                if token in pending:
+                if token in pending and pending[token] is None:
+                    pending.pop(token)
+                elif token in pending:
                     writer.write(response(user, pending.pop(token)))
                     await writer.drain()
                     answered += 1
-            # Stay connected, as a real peer does, until the app closes.
-            while await reader.read(65536):
-                pass
+            # Stay connected, as a real peer does, until the app closes; a
+            # browse (4) gets this peer's one shared folder (5).
+            while True:
+                head = await reader.readexactly(8)
+                n, code = struct.unpack("<II", head)
+                await reader.readexactly(n - 4)
+                if code == 4:
+                    writer.write(frame(5, browse(user)))
+                    await writer.drain()
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
         finally:
@@ -80,7 +112,18 @@ async def peer(user, port, index):
             elif code != 26: continue
             parser = m.MessageParser(memoryview(body))
             client = parser.unpack_string(); search = parser.unpack_uint32(); query = parser.unpack_string()
-            if not shares(index, query): continue
+            role = crowd(index)
+            if "crowded" in query.lower() and role == "silent":
+                if index in silenced: continue
+                silenced.add(index)
+                token += 1
+                pending[token] = None  # pierce in, then say nothing
+                writer.write(frame(18, struct.pack("<I", token) + field(client.encode()) + field(b"P")))
+                await writer.drain()
+                continue
+            if "crowded" in query.lower() and role == "late":
+                await asyncio.sleep(2)
+            elif not shares(index, query): continue
             if live and not live[-1].is_closing():
                 try:
                     live[-1].write(response(user, search))
@@ -101,7 +144,7 @@ async def report():
 
 async def main():
     tasks = [asyncio.create_task(report())]
-    for i in range(COUNT):
+    for i in range(COUNT + SILENT + LATE):
         tasks.append(asyncio.create_task(peer(f"ManyPeer{i:03d}", FIRST + i, i)))
         if i % 50 == 49: await asyncio.sleep(0.5)
     log(event="started", count=COUNT)

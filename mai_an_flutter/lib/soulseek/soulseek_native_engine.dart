@@ -288,9 +288,9 @@ class NativeSoulseekEngine implements SoulseekEngine {
           id,
           err.isNotEmpty
               ? SoulseekEngineException(err)
-              // No answer while peers were turned away: busy, not empty.
-              : !answered && turnedAway > 0
-              ? SoulseekSearchIncomplete(turnedAway)
+              // Peers turned away: busy, not empty (partial when some answered).
+              : turnedAway > 0
+              ? SoulseekSearchIncomplete(turnedAway, answered: answered)
               : null,
         );
       case 'transfer':

@@ -155,11 +155,12 @@ class SoulseekEngineException implements Exception {
   String toString() => message;
 }
 
-/// A search that ended with no answer while this device turned peer
-/// connections away (its connections were full): its replies are
-/// incomplete, which is not "nobody shares it". Search again.
+/// A search that ended while this device turned peer connections away (its
+/// connections were full): its replies are incomplete. With no answer at
+/// all that is not "nobody shares it"; with [answered] the answers stand
+/// and more may come with another search.
 class SoulseekSearchIncomplete extends SoulseekEngineException {
-  SoulseekSearchIncomplete(this.turnedAway)
+  SoulseekSearchIncomplete(this.turnedAway, {this.answered = false})
     : super(
         'Replies were incomplete: this iPhone was still busy with earlier '
         'searches and turned some connections away. Search again in a few '
@@ -169,6 +170,9 @@ class SoulseekSearchIncomplete extends SoulseekEngineException {
   /// Connections refused during the search (not people: one peer may try
   /// more than once). For the journal, never shown as a count of people.
   final int turnedAway;
+
+  /// Some peers answered before or between the refusals.
+  final bool answered;
 }
 
 // ── the contract's JSON (docs/SOULSEEK_ENGINE_CONTRACT.md), shared by

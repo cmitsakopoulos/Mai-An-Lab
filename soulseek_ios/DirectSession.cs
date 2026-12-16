@@ -178,7 +178,13 @@ sealed class DirectSession
                             break;
                         default:
                             if (hidden) throw new InvalidOperationException("Open Mai-An to use community features.");
-                            return community.Call(a.GetProperty("method").GetString()!, p.GetRawText());
+                            var call = a.GetProperty("method").GetString()!;
+                            // The user asked for this peer: its sockets go past the bound,
+                            // even mid-flood (the flag flows into the browse's own task).
+                            if (call is not ("browse" or "userInfo")) return community.Call(call, p.GetRawText());
+                            PeerSockets.Asked.Value = true;
+                            try { return community.Call(call, p.GetRawText()); }
+                            finally { PeerSockets.Asked.Value = false; }
                     }
                 }
                 return null;
@@ -617,6 +623,9 @@ sealed class DirectSession
         var size = entry.Size;
         var bytes = entry.Bytes;
         var progress = new Stopwatch();
+        // The album's own peer sockets (negotiation and transfer) go past the
+        // bound, even mid-flood; scoped to this download's async flow.
+        PeerSockets.Asked.Value = true;
         var succeeded = false;
         void Report(string state, string? error = null, string? path = null) =>
             report(state, bytes, error ?? (limited.ContainsKey(id) && state is "transferring" or "queuedRemotely"
@@ -1219,7 +1228,7 @@ sealed class PeerSockets
     readonly LinkedList<Entry> live = new();
     readonly TimeSpan window;
     readonly Func<long> clock;
-    int round, limit = int.MaxValue, peak;
+    int round, limit = int.MaxValue, spare = 0, peak;
     long roundStarted = long.MinValue;
     readonly Dictionary<int, (int Refused, int Reclaimed, int RouteRefused, int Peak)> counts = [];
 
@@ -1233,7 +1242,12 @@ sealed class PeerSockets
     public void Limit(int softLimit)
     {
         if (softLimit <= 0) return;
-        lock (gate) limit = Math.Max(16, softLimit - Math.Clamp(softLimit / 4, 64, 512));
+        lock (gate)
+        {
+            var reserve = Math.Clamp(softLimit / 4, 64, 512);
+            limit = Math.Max(16, softLimit - reserve);
+            spare = reserve / 2;
+        }
     }
 
     public int Bound { get { lock (gate) return limit; } }
@@ -1262,17 +1276,25 @@ sealed class PeerSockets
         {
             if (live.Count >= limit) Prune();
             if (live.Count >= limit) Reclaim(busy);
-            if (live.Count >= limit)
+            var asked = Asked.Value;
+            if (live.Count >= (asked ? limit + spare : limit))
             {
                 Count(c => c with { Refused = c.Refused + 1 });
                 return false;
             }
-            live.AddLast(new Entry(socket, round, InWindow));
+            live.AddLast(new Entry(socket, round, InWindow && !asked));
             if (live.Count > peak) peak = live.Count;
             Count(c => c with { Peak = Math.Max(c.Peak, live.Count) });
             return true;
         }
     }
+
+    /// <summary>
+    /// Set on the async flow of something the user asked for (a Browse, the
+    /// album's download): its peer sockets may go past the bound, into the
+    /// reserve but never more than half of it, and are never reclaimed.
+    /// </summary>
+    public static readonly AsyncLocal<bool> Asked = new();
 
     public void RouteRefused()
     {
