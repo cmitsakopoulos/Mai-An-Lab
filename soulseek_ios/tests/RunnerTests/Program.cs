@@ -33,6 +33,113 @@ foreach (var releaseBeforeResume in new[] { false, true })
     var why = await DeadWorker();
     Check(why == null, "A worker that hits an unexpected error pauses the album with the reason and Resume restarts it, instead of leaving a running queue with no worker" + (why == null ? "" : ": " + why));
 }
+foreach (var outcome in new[] { "refused", "failed", "interrupted", "undo", "completed" })
+    await SwitchSource(outcome);
+
+async Task SwitchSource(string outcome)
+{
+    var temp = Directory.CreateTempSubdirectory();
+    var session = new DirectSession(1);
+    try
+    {
+        var journal = new DownloadJournal(Path.Combine(temp.FullName, "q"), Path.Combine(temp.FullName, "Music"),
+            Path.Combine(temp.FullName, "Downloads"));
+        const string track = @"Music\Album\01 - First.flac", second = @"Music\Album\02 - Next.flac";
+        var old = journal.Open("first", track, false, 1000L, true, "flac_16");
+        var next = journal.Open("second", track, false, 1000L, true, "flac_16");
+        var later = journal.Open("first", second, false, 1000L, true, "flac_16");
+        var q = AlbumQueue.Load(journal, journal.Root);
+        q.Append([old, later], "disconnect");
+        q.Set(q.Next()!, AlbumQueue.States.Active);
+        var key = (string)q.Active!["key"]!;
+        byte[] prefix = [1, 3, 5, 7];
+        var alternative = Enumerable.Repeat((byte)42, 1000).ToArray();
+        string? published = null;
+        System.IO.File.WriteAllBytes(old.Partial, prefix);
+        session.OpenForTest(journal, "disconnect"); // relaunch with saved bytes
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var switched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = new List<string>();
+        session.FetchForTest = async (file, entry, ct) =>
+        {
+            var peer = (string)file["username"]!;
+            calls.Add(peer);
+            if (calls.Count == 1)
+            {
+                waiting.SetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            if (peer == "second")
+            {
+                Check(entry.Bytes == 0 && entry.Partial != old.Partial && old.Bytes == prefix.Length,
+                    $"The {outcome} alternative gets its own empty receipt");
+                System.IO.File.WriteAllBytes(entry.Partial, [9, 8]);
+                if (outcome == "undo")
+                {
+                    switched.SetResult();
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                if (outcome == "completed")
+                {
+                    System.IO.File.WriteAllBytes(entry.Partial, alternative);
+                    published = entry.Publish();
+                }
+                return (outcome, outcome == "completed" ? null : "Peer unavailable");
+            }
+            return ("completed", null);
+        };
+
+        JsonElement Args(object o) => JsonDocument.Parse(JsonSerializer.Serialize(o, Ctx.Default.Object)).RootElement;
+        JsonNode Setup(string method, string args = "{}") => session.Command("setup", Args(new Dictionary<string, object?> { ["method"] = method, ["args"] = args }))!;
+        string Offer(string name) => new JsonObject { ["key"] = key, ["file"] = new JsonObject {
+            ["username"] = name, ["filename"] = track, ["size"] = 1000L, ["musicFile"] = true, ["requestedTier"] = "flac_16",
+        }}.ToJsonString();
+        Setup("queueResume");
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var blocked = AlbumQueue.FileIn(journal.Root) + ".new";
+        Directory.CreateDirectory(blocked);
+        try { Setup("queueReplace", Offer("second")); throw new Exception("Write unexpectedly succeeded"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {}
+        Directory.Delete(blocked);
+        Check((string)Setup("queueStatus")["items"]![0]!["queueState"]! == "active" && old.Bytes == prefix.Length && calls.Count == 1,
+            "A failed queue write leaves the old socket, slot and partial intact");
+        Setup("queueReplace", Offer("second"));
+        if (outcome == "undo")
+        {
+            await switched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var inProgress = AlbumQueue.Load(journal, journal.Root, persist: false);
+            Check(inProgress.IsReserved(key) && inProgress.Next()!["saved"] != null,
+                "A relaunch during a replacement retains the original without appending another track");
+            Setup("queueCancel", new JsonObject { ["key"] = Path.GetFileNameWithoutExtension(next.Metadata), ["by"] = "restore" }.ToJsonString());
+            for (var i = 0; i < 200 && System.IO.File.Exists(next.Partial); i++) await Task.Delay(20);
+        }
+        for (var i = 0; i < 200 && (string)Setup("queueStatus")["state"]! == "running"; i++) await Task.Delay(20);
+        var result = Setup("queueStatus");
+        var row = result["items"]![0]!;
+        var completed = outcome == "completed";
+        Check((string)result["state"]! == (completed ? "finished" : "paused")
+            && (string)row["username"]! == (completed ? "second" : "first") && (int)row["batch"]! == 1
+            && (string)row["requestedTier"]! == "flac_16"
+            && (string)result["items"]![1]!["filename"]! == second && result["items"]!.AsArray().Count == 2
+            && string.Join(",", calls) == (completed ? "first,second,first" : "first,second"),
+            $"Switch {outcome} keeps the album order and does not retry in the background");
+        var restored = AlbumQueue.Load(journal, journal.Root);
+        if (!completed)
+        {
+            Check(System.IO.File.ReadAllBytes(old.Partial).SequenceEqual(prefix) && !System.IO.File.Exists(next.Partial)
+                && (string)restored.Next()!["key"]! == key && restored.Next()!["triedPeers"]!.AsArray().Count == 2,
+                $"After {outcome} the original can resume from the same bytes after relaunch");
+            Setup("queueResume");
+            for (var i = 0; i < 200 && (string)Setup("queueStatus")["state"]! == "running"; i++) await Task.Delay(20);
+            Check(string.Join(",", calls) == "first,second,first,first", "Only explicit Resume continues the original and album");
+        }
+        else Check(!System.IO.File.Exists(old.Partial) && published != null
+            && System.IO.File.ReadAllBytes(published).SequenceEqual(alternative),
+            "Only success releases the saved partial, and the saved file contains only the new peer's bytes");
+    }
+    finally { await session.Stop(); temp.Delete(true); }
+}
+
 Console.WriteLine(failures == 0 ? "ALL PASS" : $"{failures} FAILED");
 return failures == 0 ? 0 : 1;
 

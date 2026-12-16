@@ -1739,6 +1739,148 @@ class SoulseekSession extends Notifier {
   /// at most once as that action moves through the same result group.
   final _retryingAlternatives = <SoulseekTransfer>{};
 
+  void rememberIPhoneSources(String id, List<SoulseekPeerFile> peers) {
+    if (isIPhone) _transfers[id]?.alternatives = peers;
+  }
+
+  /// One explicit iPhone action, bound to this transfer and session. A lookup
+  /// is a single track search, never a change to the user's Search tab.
+  Future<void> changeIPhoneSource(
+    SoulseekTransfer t,
+    Future<List<SoulseekPeerFile>> Function() lookup,
+  ) async {
+    final route = connectedRoute;
+    final engine = _engine;
+    bool eligible() =>
+        !_disposed &&
+        identical(_transfers[t.id], t) &&
+        t.queueState != 'pending' &&
+        !t.hasOriginal &&
+        !_filing.contains(t) &&
+        transferMessage(t, now: now(), lastBytesAt: t.lastBytesAt).action ==
+            MessageAction.trySomeoneElse;
+    if (!isIPhone || t.switchingPeer || !eligible()) return;
+    if (route == null || engine == null) {
+      t.sourceNote = 'Start a Soulseek session to find another copy.';
+      notifyListeners();
+      return;
+    }
+    final tried = {
+      ...t.triedPeers.map((name) => name.toLowerCase()),
+      t.username.toLowerCase(),
+    };
+    // Grouping ranks offers by title, format and approximate size. Do
+    // not silently switch to a different artist or a much longer version.
+    bool compatible(SoulseekFile file) {
+      final original = t.file.segments;
+      final candidate = file.segments;
+      if (original.length >= 3 &&
+          candidate.length >= 3 &&
+          original[original.length - 3].toLowerCase() !=
+              candidate[candidate.length - 3].toLowerCase()) {
+        return false;
+      }
+      final length = t.file.lengthSeconds;
+      final other = file.lengthSeconds;
+      return length == null || other == null || (length - other).abs() <= 2;
+    }
+
+    SoulseekPeerFile? pick() => t.alternatives
+        .where(
+          (offer) =>
+              offer.file.size > 0 &&
+              compatible(offer.file) &&
+              offer.username.trim().isNotEmpty &&
+              !tried.contains(offer.username.toLowerCase()) &&
+              !_transfers.containsKey(
+                '${offer.username}|${offer.file.filename}',
+              ) &&
+              !_staging.contains((
+                engine,
+                '${offer.username}|${offer.file.filename}',
+              )),
+        )
+        .firstOrNull;
+    t.switchingPeer = true;
+    try {
+      if (pick() == null) {
+        t.sourceNote = 'Looking for another copy of ${t.file.basename}…';
+        notifyListeners();
+        final offers = await lookup();
+        if (!eligible() || engine != _engine || route != connectedRoute) {
+          t.sourceNote = 'The session or download changed. No switch was made.';
+          return;
+        }
+        t.alternatives = offers;
+      }
+      final next = pick();
+      if (next == null) {
+        t.sourceNote =
+            'No new matching source. Try again later or search for a different copy.';
+        return;
+      }
+      final replacement =
+          SoulseekTransfer(username: next.username, file: next.file)
+            ..requestedTier = t.requestedTier
+            ..alternatives = t.alternatives
+            ..triedPeers = {...t.triedPeers, t.username, next.username};
+      t.sourceNote = 'Trying ${next.username}…';
+      notifyListeners();
+      if (_iphoneMode == IPhoneSoulseekMode.direct) {
+        final key = t.queueKey;
+        if (key == null) {
+          t.sourceNote =
+              'Resume this saved download before changing its source.';
+          return;
+        }
+        final slot = (engine, replacement.id);
+        if (!_staging.add(slot)) return;
+        _confirmedFiles[slot] = next.file;
+        try {
+          final reply = await engine.call('queueReplace', {
+            'key': key,
+            'file': _directFile(replacement),
+          });
+          if (_engine != engine || connectedRoute != route) return;
+          _applyQueue(reply);
+          _transfers[replacement.id]?.alternatives = t.alternatives;
+          await _requestExecution(engine);
+        } finally {
+          _staging.remove(slot);
+          _confirmedFiles.remove(slot);
+        }
+      } else {
+        // The companion cannot resume partial bytes. Do not interrupt one.
+        if (!t.state.isFinished && t.bytes > 0) {
+          t.sourceNote =
+              'Via Mac would restart this file. Finish or stop it before changing source.';
+          return;
+        }
+        // Reserve the active slot before cancelling a waiter. A folder's
+        // pending requests must not overtake the user's new choice.
+        replacement.sourceNote =
+            'Trying ${next.username} instead of ${t.username}.';
+        _transfers[replacement.id] = replacement;
+        try {
+          _start(replacement);
+        } catch (_) {
+          _transfers.remove(replacement.id);
+          rethrow;
+        }
+        t.triedPeers = replacement.triedPeers;
+        t.sourceNote = 'Switched to ${next.username}.';
+        if (!t.state.isFinished) {
+          cancel(t, by: 'replaced', detail: next.username);
+        }
+      }
+    } catch (error) {
+      t.sourceNote = 'Could not change source. $error';
+    } finally {
+      t.switchingPeer = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   Future<String?> retryAlternative(SoulseekTransfer transfer) async {
     final message = transferMessage(
       transfer,
@@ -1971,6 +2113,7 @@ class SoulseekSession extends Notifier {
       final size = row['size'];
       if (username is! String || filename is! String || size is! num) continue;
       final id = '$username|$filename';
+      if (row['replaces'] case final String oldId) _transfers.remove(oldId);
       var t = _transfers[id];
       final confirmed = _engine == null
           ? null
@@ -2009,7 +2152,18 @@ class SoulseekSession extends Notifier {
           (indexesFile != null && !indexesFile!(t.file))) {
         otherFiles.add(id);
       }
+      if (row['triedPeers'] case final List tried) {
+        t.triedPeers = tried.whereType<String>().toSet();
+      }
+      if (row['sourceNote'] case final String note) {
+        t.sourceNote = note;
+      } else if (t.state == TransferState.paused && running ||
+          queueState == 'cancelled' ||
+          queueState == 'completed') {
+        t.sourceNote = null;
+      }
       t
+        ..hasOriginal = row['hasOriginal'] == true
         ..queueKey = row['key'] as String?
         ..queueState = queueState
         ..bytes = (row['bytes'] as num?)?.toInt() ?? t.bytes
@@ -2063,6 +2217,17 @@ class SoulseekSession extends Notifier {
     final pauseJson = json['pause'] is Map<String, Object?>
         ? json['pause'] as Map<String, Object?>
         : null;
+    // Replacement and rollback both change a single slot's peer identity.
+    // Never leave the previous queue row active in Downloads.
+    final present = items.map((t) => t.id).toSet();
+    for (final prior in _directQueue?.items ?? const <SoulseekTransfer>[]) {
+      if (!present.contains(prior.id) &&
+          identical(_transfers[prior.id], prior) &&
+          !prior.state.isFinished &&
+          !_filing.contains(prior)) {
+        _transfers.remove(prior.id);
+      }
+    }
     _directQueue = DirectAlbumQueue(
       // Running without a worker is a dead queue, not a wait: show it as
       // paused so Resume album restarts it.

@@ -810,6 +810,14 @@ class SoulseekDownloadRow extends StatelessWidget {
             MessageAction.trySomeoneElse => () => session.trySomeoneElse!(t),
             _ => null,
           };
+    final inline = session.isIPhone && m.action == MessageAction.trySomeoneElse;
+    final action = run == null || t.hasOriginal || t.switchingPeer
+        ? null
+        : TextButton(
+            style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+            onPressed: run,
+            child: Text(m.action.label),
+          );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -820,21 +828,41 @@ class SoulseekDownloadRow extends StatelessWidget {
               children: [
                 Text(
                   'Soulseek · ${SoulseekResultSet.titleFromFilename(t.file.basename)}',
-                  maxLines: 1,
+                  maxLines: session.isIPhone ? 2 : 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: context.tones.text,
-                    fontSize: 13,
+                    fontSize: session.isIPhone ? 15 : 13,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   session.isIPhone && t.message != null ? t.message! : m.line,
-                  maxLines: 2,
+                  maxLines: session.isIPhone ? null : 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: color, fontSize: 11),
+                  style: TextStyle(
+                    color: color,
+                    fontSize: session.isIPhone ? 13 : 11,
+                  ),
                 ),
+                if (session.isIPhone && t.sourceNote != null)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      t.sourceNote!,
+                      style: TextStyle(color: context.tones.text, fontSize: 14),
+                    ),
+                  ),
+                if (inline && action != null) action,
+                if (session.isIPhone &&
+                    t.hasOriginal &&
+                    session.connectedRoute != null)
+                  TextButton.icon(
+                    onPressed: () => session.cancel(t, by: 'restore'),
+                    icon: const Icon(Icons.undo_rounded),
+                    label: const Text('Return to original'),
+                  ),
                 if (t.state == TransferState.transferring) ...[
                   const SizedBox(height: 4),
                   LinearProgressIndicator(
@@ -849,7 +877,7 @@ class SoulseekDownloadRow extends StatelessWidget {
               ],
             ),
           ),
-          if (run != null)
+          if (run != null && !inline && !t.hasOriginal)
             m.action == MessageAction.stop
                 ? IconButton(
                     icon: const Icon(Icons.close_rounded, size: 18),
@@ -857,7 +885,7 @@ class SoulseekDownloadRow extends StatelessWidget {
                     tooltip: 'Stop',
                     onPressed: run,
                   )
-                : TextButton(onPressed: run, child: Text(m.action.label)),
+                : action ?? const SizedBox.shrink(),
           if (t.state.isFinished && m.action != MessageAction.dismiss)
             IconButton(
               tooltip: 'Dismiss',
@@ -865,7 +893,8 @@ class SoulseekDownloadRow extends StatelessWidget {
               icon: const Icon(Icons.close_rounded, size: 18),
             ),
           // Waiting rows can still be stopped while they offer another way.
-          if (m.action != MessageAction.stop &&
+          if (!t.hasOriginal &&
+              m.action != MessageAction.stop &&
               !t.state.isFinished &&
               (t.state != TransferState.paused || session.isIPhone))
             IconButton(

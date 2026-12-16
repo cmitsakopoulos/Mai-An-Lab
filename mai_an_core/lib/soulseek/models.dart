@@ -191,6 +191,12 @@ class SoulseekTransfer {
   String? queueKey;
   String? queueState;
 
+  /// Inline feedback survives queue progress updates. A Direct replacement
+  /// temporarily holds the original receipt until it succeeds.
+  String? sourceNote;
+  bool switchingPeer = false;
+  bool hasOriginal = false;
+
   /// The peer declined this file. Never retried by Resume album.
   bool get refused => queueState == 'refused';
 

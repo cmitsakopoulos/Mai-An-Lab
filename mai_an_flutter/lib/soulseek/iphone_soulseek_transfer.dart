@@ -150,95 +150,102 @@ class IPhoneSoulseekTransfers extends StatelessWidget {
       children: [
         ResumeDirectDownloads(session: session),
         for (final t in session.transfers.take(5))
-          ListTile(
-            title: Text(
-              t.file.basename,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            trailing:
-                t.state == TransferState.paused &&
-                    session.iphoneMode == IPhoneSoulseekMode.companion
-                ? Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TextButton(
-                        onPressed:
-                            session.connectedRoute != null &&
-                                session.activeCount + session.waitingCount == 0
-                            ? () => session.resume(t)
-                            : null,
-                        child: const Text('Retry'),
-                      ),
-                      IconButton(
-                        tooltip: 'Cancel download',
-                        icon: const Icon(Icons.close),
-                        onPressed: () => session.cancel(t),
-                      ),
-                    ],
-                  )
-                : !t.state.isFinished &&
-                      (t.state != TransferState.paused ||
-                          session.connectedRoute != null)
-                ? IconButton(
-                    tooltip: 'Cancel download',
-                    icon: const Icon(Icons.close),
-                    onPressed: () => session.cancel(t),
-                  )
-                : null,
-            subtitle: t.state == TransferState.completed
-                ? indexesSoulseekFile(t.file) &&
-                          library.allTracks.any(
-                            (track) => track.path == t.localPath,
+          if (t.hasOriginal ||
+              t.switchingPeer ||
+              t.state == TransferState.failed ||
+              (t.state.isWaiting && t.queueState != 'pending'))
+            SoulseekDownloadRow(transfer: t, session: session)
+          else
+            ListTile(
+              title: Text(
+                t.file.basename,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing:
+                  t.state == TransferState.paused &&
+                      session.iphoneMode == IPhoneSoulseekMode.companion
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextButton(
+                          onPressed:
+                              session.connectedRoute != null &&
+                                  session.activeCount + session.waitingCount ==
+                                      0
+                              ? () => session.resume(t)
+                              : null,
+                          child: const Text('Retry'),
+                        ),
+                        IconButton(
+                          tooltip: 'Cancel download',
+                          icon: const Icon(Icons.close),
+                          onPressed: () => session.cancel(t),
+                        ),
+                      ],
+                    )
+                  : !t.state.isFinished &&
+                        (t.state != TransferState.paused ||
+                            session.connectedRoute != null)
+                  ? IconButton(
+                      tooltip: 'Cancel download',
+                      icon: const Icon(Icons.close),
+                      onPressed: () => session.cancel(t),
+                    )
+                  : null,
+              subtitle: t.state == TransferState.completed
+                  ? indexesSoulseekFile(t.file) &&
+                            library.allTracks.any(
+                              (track) => track.path == t.localPath,
+                            )
+                        ? TextButton.icon(
+                            icon: const Icon(Icons.play_arrow),
+                            label: const Text('Play imported track'),
+                            onPressed: () => play(t.localPath!),
                           )
-                      ? TextButton.icon(
-                          icon: const Icon(Icons.play_arrow),
-                          label: const Text('Play imported track'),
-                          onPressed: () => play(t.localPath!),
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              indexesSoulseekFile(t.file)
-                                  ? (t.message ?? 'Indexing in Music…')
-                                  : 'Saved in Files · Mai An / Downloads',
-                            ),
-                            TextButton.icon(
-                              onPressed: t.localPath == null
-                                  ? null
-                                  : () async {
-                                      try {
-                                        await shareSavedFile(t.localPath!);
-                                      } catch (_) {
-                                        notify(
-                                          'Soulseek',
-                                          'Could not open the saved file.',
-                                          kind: NoticeKind.problem,
-                                        );
-                                      }
-                                    },
-                              icon: const Icon(Icons.ios_share),
-                              label: const Text('Share or save file'),
-                            ),
-                          ],
-                        )
-                : t.state == TransferState.transferring
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      LinearProgressIndicator(value: t.progress),
-                      Text('${t.bytes} / ${t.file.size} bytes'),
-                      if (t.message != null) Text(t.message!),
-                    ],
-                  )
-                : Text(
-                    t.message ??
-                        (t.state == TransferState.queuedRemotely
-                            ? 'Queued by ${t.username}'
-                            : t.state.name),
-                  ),
-          ),
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                indexesSoulseekFile(t.file)
+                                    ? (t.message ?? 'Indexing in Music…')
+                                    : 'Saved in Files · Mai An / Downloads',
+                              ),
+                              TextButton.icon(
+                                onPressed: t.localPath == null
+                                    ? null
+                                    : () async {
+                                        try {
+                                          await shareSavedFile(t.localPath!);
+                                        } catch (_) {
+                                          notify(
+                                            'Soulseek',
+                                            'Could not open the saved file.',
+                                            kind: NoticeKind.problem,
+                                          );
+                                        }
+                                      },
+                                icon: const Icon(Icons.ios_share),
+                                label: const Text('Share or save file'),
+                              ),
+                            ],
+                          )
+                  : t.state == TransferState.transferring
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        LinearProgressIndicator(value: t.progress),
+                        Text('${t.bytes} / ${t.file.size} bytes'),
+                        if (t.message != null) Text(t.message!),
+                      ],
+                    )
+                  : Text(
+                      t.message ??
+                          (t.state == TransferState.queuedRemotely
+                              ? 'Queued by ${t.username}'
+                              : t.state.name),
+                    ),
+            ),
         if (session.transfers.length > 5)
           TextButton(
             onPressed: () => showSoulseekSheet(context, session),
