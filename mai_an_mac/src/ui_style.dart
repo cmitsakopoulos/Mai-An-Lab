@@ -522,10 +522,13 @@ button.more svg{stroke-width:3.2}
 button.more[aria-expanded=true]{color:var(--ink);background:var(--card2);opacity:1!important}
 .menu-pop{position:fixed;z-index:70;min-width:200px;max-width:300px;padding:5px;border-radius:12px;background:var(--card);
   border:1px solid var(--line2);box-shadow:0 16px 40px rgba(0,0,0,.35),0 2px 6px rgba(0,0,0,.15);animation:pop .16s cubic-bezier(.2,.8,.2,1)}
+.menu-pop.sub{z-index:71;min-width:190px;max-width:290px}
 @keyframes pop{from{opacity:0;transform:translateY(-4px) scale(.97)}}
 .menu-pop .mi{display:flex;align-items:center;gap:10px;width:100%;padding:7px 10px;border:0;border-radius:8px;background:none;
   color:var(--ink);font-weight:550;font-size:13px;text-align:left}
 .menu-pop .mi svg,.menu-pop .mi i{width:15px;height:15px;flex:none;color:var(--mute)}
+.menu-pop .mi .sub-chev{width:13px;height:13px;margin-left:auto;transform:rotate(-90deg);opacity:.6}
+.menu-pop .mi.has-sub[aria-expanded=true]{background:var(--card2)}
 .menu-pop .mi:hover:not(:disabled),.menu-pop .mi:focus-visible{background:var(--card2);filter:none;outline:none}
 .menu-pop .mi.danger,.menu-pop .mi.danger svg{color:var(--bad)}
 .menu-pop .sep{height:1px;margin:5px 6px;background:var(--line)}

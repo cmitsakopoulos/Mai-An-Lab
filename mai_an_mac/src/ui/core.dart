@@ -260,9 +260,25 @@ export function qrPair(s) {
 
 // ── ⋯ menus & searchable pickers ──
 let menuOpen = null;
+let subMenu = null;
+let subTimer = 0;
 export function getMenuOpen() { return menuOpen; }
 
+function closeSub(refocusParent = false) {
+  clearTimeout(subTimer);
+  subTimer = 0;
+  const s = subMenu;
+  if (!s) return;
+  subMenu = null;
+  s.pop.remove();
+  if (s.parent && s.parent.isConnected) {
+    s.parent.setAttribute('aria-expanded', 'false');
+    if (refocusParent) s.parent.focus();
+  }
+}
+
 export function closeMenu(refocus) {
+  closeSub(false);
   const m = menuOpen; if (!m) return;
   menuOpen = null; m.pop.remove(); m.anchor.setAttribute('aria-expanded', 'false');
   if (refocus && m.anchor.isConnected) m.anchor.focus();
@@ -284,19 +300,102 @@ export function showPop(pop, anchor, form, at) {
   menuOpen = {pop, anchor, form: !!form};
 }
 
+function cleanMenuItems(raw) {
+  const out = [];
+  for (const it of raw || []) {
+    if (!it) continue;
+    if (it === '-') {
+      if (out.length && out[out.length - 1] !== '-') out.push('-');
+      continue;
+    }
+    if (it.children) {
+      const kids = cleanMenuItems(it.children);
+      if (!kids.some(k => k !== '-' && !k.note)) continue;
+      out.push({...it, children: kids});
+      continue;
+    }
+    out.push(it);
+  }
+  if (out[out.length - 1] === '-') out.pop();
+  return out;
+}
+
+function openSubMenu(parentBtn, items, focusFirst = false) {
+  if (subMenu && subMenu.parent === parentBtn) {
+    if (focusFirst) {
+      const f = subMenu.pop.querySelector('.mi:not(:disabled)');
+      if (f) f.focus();
+    }
+    return;
+  }
+  closeSub(false);
+  const pop = el('div', {class: 'menu-pop sub', role: 'menu'});
+  pop.addEventListener('pointerenter', () => clearTimeout(subTimer));
+  populateMenu(pop, items, true);
+  document.body.append(pop);
+  const pr = parentBtn.getBoundingClientRect();
+  const w = pop.offsetWidth, h = pop.offsetHeight, m = 8;
+  const fitRight = pr.right + 2 + w <= innerWidth - m;
+  const left = fitRight ? pr.right + 2 : Math.max(m, pr.left - w - 2);
+  const top = Math.max(m, Math.min(pr.top - 5, innerHeight - h - m));
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+  pop.style.transformOrigin = 'top ' + (fitRight ? 'left' : 'right');
+  parentBtn.setAttribute('aria-expanded', 'true');
+  subMenu = {pop, parent: parentBtn};
+  if (focusFirst) {
+    const f = pop.querySelector('.mi:not(:disabled)');
+    if (f) f.focus();
+  }
+}
+
+function populateMenu(pop, items, isSub = false) {
+  for (const it of cleanMenuItems(items)) {
+    if (it === '-') { pop.append(el('div', {class: 'sep', role: 'separator'})); continue; }
+    if (it.note) { pop.append(el('div', {class: 'note'}, it.note)); continue; }
+    if (it.children) {
+      const chev = icon('chev');
+      chev.classList.add('sub-chev');
+      const b = el('button', {
+        class: 'mi has-sub' + (it.danger ? ' danger' : ''),
+        role: 'menuitem',
+        type: 'button',
+        disabled: !!it.disabled,
+        'aria-haspopup': 'menu',
+        'aria-expanded': 'false',
+        title: it.title || null,
+        onclick: e => { e.stopPropagation(); openSubMenu(b, it.children, true); },
+        onpointerenter: () => {
+          if (it.disabled || isSub) return;
+          clearTimeout(subTimer);
+          subTimer = setTimeout(() => openSubMenu(b, it.children, false), 85);
+        },
+      }, it.icon ? icon(it.icon) : el('i'), el('span', {class: 'grow ell'}, it.label), chev);
+      b._openSub = focus => openSubMenu(b, it.children, focus);
+      pop.append(b);
+      continue;
+    }
+    const b = el('button', {
+      class: 'mi' + (it.danger ? ' danger' : '') + (it.sub ? ' two' : ''),
+      role: 'menuitem',
+      type: 'button',
+      disabled: !!it.disabled,
+      title: it.title || null,
+      onclick: () => { closeMenu(true); it.run(); },
+      onpointerenter: () => {
+        if (isSub) return;
+        clearTimeout(subTimer);
+        if (subMenu) subTimer = setTimeout(() => closeSub(false), 95);
+      },
+    }, it.icon ? icon(it.icon) : el('i'), it.sub ? el('span', {}, el('span', {}, it.label), el('small', {}, it.sub)) : el('span', {}, it.label));
+    pop.append(b);
+  }
+}
+
 export function openMenu(anchor, items, at) {
   closeMenu();
   const pop = el('div', {class: 'menu-pop', role: 'menu'});
-  for (const it of (typeof items === 'function' ? items(anchor) : items)) {
-    if (!it) continue;
-    if (it === '-') { if (pop.lastChild && !pop.lastChild.classList.contains('sep')) pop.append(el('div', {class: 'sep', role: 'separator'})); continue; }
-    if (it.note) { pop.append(el('div', {class: 'note'}, it.note)); continue; }
-    // [sub]: a second line under the label (the quality menu's size and
-    // where the copy is, 5.0 D2.7); [title]: why it's greyed.
-    pop.append(el('button', {class: 'mi' + (it.danger ? ' danger' : '') + (it.sub ? ' two' : ''), role: 'menuitem', disabled: !!it.disabled, title: it.title || null, onclick: () => { closeMenu(true); it.run(); }},
-      it.icon ? icon(it.icon) : el('i'), it.sub ? el('span', {}, el('span', {}, it.label), el('small', {}, it.sub)) : el('span', {}, it.label)));
-  }
-  if (pop.lastChild && pop.lastChild.classList.contains('sep')) pop.lastChild.remove();
+  populateMenu(pop, typeof items === 'function' ? items(anchor) : items, false);
   showPop(pop, anchor, false, at);
   const first = pop.querySelector('.mi:not(:disabled)'); if (first) first.focus();
 }
@@ -365,19 +464,40 @@ export function popper(b, open) {
   return b;
 }
 
-document.addEventListener('pointerdown', e => { if (menuOpen && !menuOpen.pop.contains(e.target) && !menuOpen.anchor.contains(e.target)) closeMenu(); }, true);
+document.addEventListener('pointerdown', e => {
+  if (!menuOpen) return;
+  if (menuOpen.pop.contains(e.target) || menuOpen.anchor.contains(e.target)) return;
+  if (subMenu && subMenu.pop.contains(e.target)) return;
+  closeMenu();
+}, true);
 document.addEventListener('keydown', e => {
   if (!menuOpen) return;
-  if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeMenu(true); return; }
+  if (e.key === 'Escape') {
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (subMenu) closeSub(true);
+    else closeMenu(true);
+    return;
+  }
+  if (e.key === 'ArrowRight' && document.activeElement && document.activeElement._openSub) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    document.activeElement._openSub(true);
+    return;
+  }
+  if (e.key === 'ArrowLeft' && subMenu && subMenu.pop.contains(document.activeElement)) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    closeSub(true);
+    return;
+  }
   if (e.key === 'Tab') { if (!menuOpen.form) closeMenu(); return; }
   if (e.target.tagName === 'INPUT' && (e.key === 'Home' || e.key === 'End')) return;
-  const all = [...menuOpen.pop.querySelectorAll('.mi:not(:disabled)')]; if (!all.length) return;
+  const activePop = subMenu && subMenu.pop.contains(document.activeElement) ? subMenu.pop : menuOpen.pop;
+  const all = [...activePop.querySelectorAll('.mi:not(:disabled)')]; if (!all.length) return;
   const i = all.indexOf(document.activeElement);
   const to = {ArrowDown: (i + 1) % all.length, ArrowUp: (i - 1 + all.length) % all.length, Home: 0, End: all.length - 1}[e.key];
   if (to != null) { e.preventDefault(); e.stopImmediatePropagation(); all[to].focus(); }
 }, true);
 window.addEventListener('resize', () => closeMenu());
-window.addEventListener('scroll', e => { if (menuOpen && !menuOpen.pop.contains(e.target)) closeMenu(); }, true);
+window.addEventListener('scroll', e => { if (menuOpen && !menuOpen.pop.contains(e.target) && !(subMenu && subMenu.pop.contains(e.target))) closeMenu(); }, true);
 
 // ── shared derived state helpers ──
 export function liveClient(s) {

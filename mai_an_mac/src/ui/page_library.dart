@@ -659,34 +659,76 @@ function rowMenu(b, i) {
   const off = onPhone.length ? null : 'Not on the phone';
   const needHere = missingHere(onPhone);
   const rowsOf = ps => ps.map(p => LB.rows.find(x => x.p === p)).filter(Boolean);
+  const hasMac = rowsOf(paths).some(macHas);
   const away = rowsOf(paths).filter(r => !macHas(r) && awayHas(r));
   const names = awayNames(away);
+  const mainGenre = !many && t.g ? t.g.split(/[,;/]/)[0].trim() : '';
+
   return [
     many ? {label: 'Play the selection', icon: 'play', disabled: !app.canDo('play_paths'), run: () => app.playPaths(paths, 0, what)} : app.playFromItem(null, i),
     ...app.queueItems(paths, null),
+    '-',
     many ? null : {label: 'Song details…', icon: 'info', run: () => openSong(t.p)},
-    {label: 'Add to playlist…', icon: 'addpl', disabled: !!off, title: off, run: () => app.addToPlaylist(b, onPhone, what)},
-    {label: 'New playlist from ' + (many ? 'these' : 'this') + '…', icon: 'plus', disabled: !!off, title: off, run: () => app.newPlaylistPop(b, onPhone)},
-    {label: many ? 'Edit tags for ' + nTracks(onPhone.length) + '…' : 'Edit tags…', icon: 'file', disabled: !!off || !rpcCan(app.S, 'meta.apply'), title: off, run: () => app.openTrackTagEditor(onPhone)},
-    !many && t.al && !t.mac ? {label: 'Change album artwork…', icon: 'disc', disabled: !rpcCan(app.S, 'meta.apply'), run: () => changeAlbumArtwork(t.al, '', t.p)} : null,
-    away.length ? {label: (many ? 'Get ' + nTracks(away.length) + ' here' : 'Get it here') + (names.length === 1 ? ' from ' + names[0] : ''), icon: 'down', title: 'Copy it from another computer in the household; this one does not have a file of it', run: () => getHere(away.map(r => r.p), many ? null : what)} : null,
-    needHere.length ? {label: many ? 'Download ' + nTracks(needHere.length) + ' to this computer' : 'Download to this computer', icon: 'down', disabled: !rpcCan(app.S, 'library.send_to_mac'), title: 'Copy it from the phone; this computer does not have a file of it', run: () => pullToMac(needHere, what)} : null,
-    !many && t.al && !t.mac ? {label: 'Download the album “' + t.al + '” to this computer', icon: 'folder', disabled: !rpcCan(app.S, 'library.send_to_mac'), run: () => pullAlbumToMac(t.al, t.a)} : null,
-    many ? null : {label: 'Redownload in Search…', icon: 'search', disabled: !rpcCan(app.S, 'search.online') && !(app.S?.online_here?.available && app.S.online_here.qobuz), run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '), 'qobuz')},
-    many || t.mac ? null : {label: 'Start Radio from this track', icon: 'spark', disabled: !rpcCan(app.S, 'player.start_radio'), run: () => app.startRadio(t.p, t.t || 'track')},
-    many || t.mac ? null : {label: 'Seed walk playlist from this…', icon: 'spark', run: () => app.smartPop(b, t)},
+    {
+      label: 'Playlists',
+      icon: 'addpl',
+      children: [
+        {label: 'Add to playlist…', icon: 'addpl', disabled: !!off, title: off, run: () => app.addToPlaylist(b, onPhone, what)},
+        {label: 'New playlist from ' + (many ? 'these' : 'this') + '…', icon: 'plus', disabled: !!off, title: off, run: () => app.newPlaylistPop(b, onPhone)},
+        many || t.mac ? null : {label: 'Seed walk playlist…', icon: 'spark', run: () => app.smartPop(b, t)},
+      ],
+    },
+    {
+      label: 'Tags & artwork',
+      icon: 'file',
+      children: [
+        {label: many ? 'Edit tags for ' + nTracks(onPhone.length) + '…' : 'Edit tags…', icon: 'file', disabled: !!off || !rpcCan(app.S, 'meta.apply'), title: off, run: () => app.openTrackTagEditor(onPhone)},
+        !many && t.al && !t.mac ? {label: 'Change album artwork…', icon: 'disc', disabled: !rpcCan(app.S, 'meta.apply'), run: () => changeAlbumArtwork(t.al, '', t.p)} : null,
+        {label: 'Open in Metadata Studio', icon: 'sliders', run: () => {
+          LB.view = libSub = app.sub = 'metadata';
+          history.replaceState(null, '', '#library/metadata');
+          if (app.S) renderLibrary(app.S);
+        }},
+      ],
+    },
+    !many ? {
+      label: 'Go to & Radio',
+      icon: 'search',
+      children: [
+        t.a ? {label: 'Artist: ' + t.a, icon: 'user', run: () => setFilter('artist', t.a)} : null,
+        t.al ? {label: 'Album: ' + t.al, icon: 'disc', run: () => setFilter('album', t.al)} : null,
+        mainGenre ? {label: 'Genre: ' + mainGenre, icon: 'spark', run: () => setFilter('genre', mainGenre)} : null,
+        '-',
+        t.mac ? null : {label: 'Start Radio from this track', icon: 'spark', disabled: !rpcCan(app.S, 'player.start_radio'), run: () => app.startRadio(t.p, t.t || 'track')},
+        {label: 'Redownload in Search…', icon: 'search', disabled: !rpcCan(app.S, 'search.online') && !(app.S?.online_here?.available && app.S.online_here.qobuz), run: () => app.searchOnline([t.a, t.t].filter(Boolean).join(' '), 'qobuz')},
+      ],
+    } : null,
+    {
+      label: 'Files & Convert',
+      icon: 'folder',
+      children: [
+        keepItem(paths, many),
+        away.length ? {label: (many ? 'Get ' + nTracks(away.length) + ' here' : 'Get it here') + (names.length === 1 ? ' from ' + names[0] : ''), icon: 'down', title: 'Copy it from another computer in the household; this one does not have a file of it', run: () => getHere(away.map(r => r.p), many ? null : what)} : null,
+        needHere.length ? {label: many ? 'Download ' + nTracks(needHere.length) + ' to this computer' : 'Download to this computer', icon: 'down', disabled: !rpcCan(app.S, 'library.send_to_mac'), title: 'Copy it from the phone; this computer does not have a file of it', run: () => pullToMac(needHere, what)} : null,
+        !many && t.al && !t.mac ? {label: 'Download album “' + t.al + '” here', icon: 'folder', disabled: !rpcCan(app.S, 'library.send_to_mac'), run: () => pullAlbumToMac(t.al, t.a)} : null,
+        '-',
+        hasMac ? {label: 'Convert…', icon: 'file', run: () => convertCopies(b, paths)} : null,
+        !many && t.al ? {label: 'Convert album…', icon: 'disc', run: () => convertGroup(b, {album: t.al, artist: t.a})} : null,
+        !many && t.a ? {label: 'Convert artist…', icon: 'user', run: () => convertGroup(b, {artist: t.a})} : null,
+      ],
+    },
     '-',
-    !many && t.a ? {label: 'All by ' + t.a, icon: 'user', run: () => setFilter('artist', t.a)} : null,
-    !many && t.al ? {label: 'The album ' + t.al, icon: 'disc', run: () => setFilter('album', t.al)} : null,
-    !many && t.g ? {label: 'Genre: ' + t.g.split(/[,;/]/)[0].trim(), icon: 'spark', run: () => setFilter('genre', t.g.split(/[,;/]/)[0].trim())} : null,
-    '-',
-    keepItem(paths, many),
-    paths.some(p => macHas(LB.rows.find(x => x.p === p) || {})) ? {label:'Convert…',icon:'file',run:()=>convertCopies(b,paths)} : null,
-    !many && t.al ? {label:'Convert album…',icon:'disc',run:()=>convertGroup(b,{album:t.al,artist:t.a})} : null,
-    !many && t.a ? {label:'Convert artist…',icon:'user',run:()=>convertGroup(b,{artist:t.a})} : null,
-    paths.some(p => macHas(LB.rows.find(x => x.p === p) || {})) ? {label: 'Remove from this computer…', icon: 'trash', title: 'Delete the file from this computer; the song stays in your library', run: () => removeFromMac(paths, what)} : null,
-    off ? null : {label: many ? 'Delete ' + nTracks(onPhone.length) + ' from phone…' : 'Delete from phone…', icon: 'trash', danger: true, disabled: !rpcCan(app.S, 'library.delete_tracks'), title: 'Delete the file from the phone; the song stays in your library', run: () => deleteTracksFromPhone(onPhone)},
-    {label: 'Delete from library…', icon: 'trash', danger: true, title: 'Remove the song on every linked device', run: () => deleteFromLibrary(paths, what)},
+    {
+      label: 'Delete',
+      icon: 'trash',
+      danger: true,
+      children: [
+        hasMac ? {label: 'Remove from this computer…', icon: 'trash', title: 'Delete the file from this computer; the song stays in your library', run: () => removeFromMac(paths, what)} : null,
+        off ? null : {label: many ? 'Delete ' + nTracks(onPhone.length) + ' from phone…' : 'Delete from phone…', icon: 'trash', danger: true, disabled: !rpcCan(app.S, 'library.delete_tracks'), title: 'Delete the file from the phone; the song stays in your library', run: () => deleteTracksFromPhone(onPhone)},
+        '-',
+        {label: 'Delete from library…', icon: 'trash', danger: true, title: 'Remove the song on every linked device', run: () => deleteFromLibrary(paths, what)},
+      ],
+    },
   ];
 }
 

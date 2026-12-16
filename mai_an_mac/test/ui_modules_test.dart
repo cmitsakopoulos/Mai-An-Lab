@@ -215,4 +215,15 @@ void main() {
     expect(metaJs, contains('/api/meta/covers/search'));
     expect(metaJs, contains('Tap-to-Sync'));
   });
+
+  test('Library context menu organizes secondary actions into cascading submenus', () {
+    final coreJs = uiModules['/js/core.js']!;
+    final libJs = uiModules['/js/pages/library.js']!;
+    expect(coreJs, contains('openSubMenu'));
+    expect(libJs, contains("'Playlists'"));
+    expect(libJs, contains("'Tags & artwork'"));
+    expect(libJs, contains("'Go to & Radio'"));
+    expect(libJs, contains("'Files & Convert'"));
+    expect(libJs, contains("'Delete'"));
+  });
 }
