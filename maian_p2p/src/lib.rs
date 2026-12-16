@@ -1,6 +1,6 @@
 //! maian_p2p: the phone ↔ Mac link over iroh, for Dart through `dart:ffi`.
 //!
-//! The C surface is eleven calls. Every string crosses as UTF-8 JSON; every
+//! The tunnel's C surface is eleven calls; the friend endpoint adds eight. Every string crosses as UTF-8 JSON; every
 //! string this library returns is freed with `maian_p2p_free`. A panic
 //! inside a call comes back as `{"error"}` (or -2), never as a crash.
 //!
@@ -19,7 +19,20 @@
 //! char* maian_p2p_qr_scan(const uint8_t* luma, int32_t w, int32_t h, int32_t stride);
 //!                                               // {"text"} | {}
 //! void  maian_p2p_free(char* s);
+//!
+//! // The friend endpoint (5.3, src/friends.rs): its own key and ALPN.
+//! char* maian_friends_start(const char* config);  // {"handle", "id"} | {"error"}
+//! char* maian_friends_set(int64_t h, const char* gate); // {"ok"} | {"error"}
+//! char* maian_friends_status(int64_t h);
+//! char* maian_friends_next(int64_t h, int32_t wait_ms); // {"id","peer","body"} | {}
+//! int32_t maian_friends_reply(int64_t h, int64_t id, const char* body);
+//! char* maian_friends_request(int64_t h, const char* req); // {"body"} | {"error"}
+//! int32_t maian_friends_network_change(int64_t h);
+//! int32_t maian_friends_stop(int64_t h);
 //! ```
+//!
+//! A serving tunnel's gate may also list `"deny": [ids]`: keys refused even
+//! while pairing is open (friends' device keys).
 //!
 //! `config` for the phone: `{"secret": hex, "dial": "<mac id>", "listen":
 //! "127.0.0.1:0"}`. For the Mac: `{"secret": hex, "serve": "127.0.0.1:<port>"}`
@@ -30,6 +43,7 @@
 
 #[cfg(target_os = "android")]
 mod android;
+pub mod friends;
 pub mod paths;
 pub mod qr;
 pub mod tunnel;
@@ -41,7 +55,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     str::FromStr,
     sync::{
-        Mutex, MutexGuard, OnceLock,
+        Arc, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicI64, Ordering},
     },
 };
@@ -212,7 +226,22 @@ pub fn parse_gate(v: &Value) -> Result<Gate, String> {
             Some(a)
         }
     };
-    Ok(Gate { allow, any, pairing })
+    let deny = v["deny"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| x.as_str()).map(parse_id).collect::<Result<_, _>>())
+        .transpose()?
+        .unwrap_or_default();
+    Ok(Gate { allow, any, pairing, deny })
+}
+
+/// The friend endpoint's gate: `{"allow": [ids], "open": bool}`.
+pub fn parse_friend_gate(v: &Value) -> Result<friends::FriendGate, String> {
+    let allow = v["allow"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| x.as_str()).map(parse_id).collect::<Result<_, _>>())
+        .transpose()?
+        .unwrap_or_default();
+    Ok(friends::FriendGate { allow, open: v["open"].as_bool().unwrap_or(false) })
 }
 
 unsafe fn arg<'a>(p: *const c_char) -> Result<&'a str, String> {
@@ -369,12 +398,185 @@ pub extern "C" fn maian_p2p_stop(handle: i64) -> i32 {
 pub extern "C" fn maian_p2p_stop_all() -> i32 {
     guard_i32(-2, || {
         let all: Vec<Tunnel> = tunnels().drain().map(|(_, t)| t).collect();
-        let n = all.len() as i32;
+        let fs: Vec<_> = friend_map().drain().map(|(_, f)| f).collect();
+        let n = (all.len() + fs.len()) as i32;
         for t in all {
             runtime().block_on(t.stop());
         }
+        for f in fs {
+            stop_friend(f);
+        }
         n
     })
+}
+
+// ── Friend endpoint (5.3) ──
+
+fn friend_map() -> MutexGuard<'static, HashMap<i64, Arc<friends::Friends>>> {
+    static F: OnceLock<Mutex<HashMap<i64, Arc<friends::Friends>>>> = OnceLock::new();
+    log_panics();
+    F.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn friend(handle: i64) -> Option<Arc<friends::Friends>> {
+    friend_map().get(&handle).cloned()
+}
+
+/// `config`: `{"secret": hex (the device friend key), "allow": [ids],
+/// "open": bool, "relay": url?, "relay_only": bool (default true)}`.
+/// Returns `{"handle", "id"}`.
+///
+/// # Safety
+/// `config` is a NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn maian_friends_start(config: *const c_char) -> *mut c_char {
+    guard(|| {
+        let r = (|| {
+            let v: Value = serde_json::from_str(unsafe { arg(config) }?).map_err(|e| e.to_string())?;
+            let secret = parse_secret(v["secret"].as_str().ok_or("missing secret")?)?;
+            let gate = parse_friend_gate(&v)?;
+            let relay = parse_relay(&v)?;
+            let relay_only = v["relay_only"].as_bool().unwrap_or(true);
+            let f = runtime().block_on(friends::Friends::start(secret, gate, relay, relay_only))?;
+            let h = NEXT.fetch_add(1, Ordering::Relaxed);
+            let id = f.id().to_string();
+            friend_map().insert(h, Arc::new(f));
+            Ok::<_, String>(json!({ "handle": h, "id": id }))
+        })();
+        match r {
+            Ok(v) => out(v),
+            Err(e) => err(e),
+        }
+    })
+}
+
+/// # Safety
+/// `gate` is a NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn maian_friends_set(handle: i64, gate: *const c_char) -> *mut c_char {
+    guard(|| {
+        let r = (|| {
+            let v: Value = serde_json::from_str(unsafe { arg(gate) }?).map_err(|e| e.to_string())?;
+            let g = parse_friend_gate(&v)?;
+            let f = friend(handle).ok_or("unknown handle")?;
+            let _rt = runtime().enter();
+            f.set(g);
+            Ok::<_, String>(())
+        })();
+        match r {
+            Ok(()) => out(json!({ "ok": true })),
+            Err(e) => err(e),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn maian_friends_status(handle: i64) -> *mut c_char {
+    guard(|| {
+        let _rt = runtime().enter();
+        match friend(handle) {
+            Some(f) => out(f.status()),
+            None => err("unknown handle"),
+        }
+    })
+}
+
+/// The next request from a friend: `{"id", "peer", "body"}`, `{}` when none
+/// came within `wait_ms`, `{"stopped": true}` once stopped. Blocks: call
+/// it from a helper thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn maian_friends_next(handle: i64, wait_ms: i32) -> *mut c_char {
+    guard(|| match friend(handle) {
+        Some(f) => out(f.next(std::time::Duration::from_millis(wait_ms.clamp(0, 60_000) as u64))),
+        None => out(json!({ "stopped": true, "error": "unknown handle" })),
+    })
+}
+
+/// Answers request `id` with `body`. 0, -1 when unknown or timed out.
+///
+/// # Safety
+/// `body` is a NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn maian_friends_reply(handle: i64, id: i64, body: *const c_char) -> i32 {
+    guard_i32(-2, || {
+        let Ok(b) = (unsafe { arg(body) }) else { return -1 };
+        match friend(handle) {
+            Some(f) if f.reply(id as u64, b.as_bytes().to_vec()) => 0,
+            _ => -1,
+        }
+    })
+}
+
+/// `req`: `{"peer": id, "relay": url?, "body": string, "timeout_ms": n}`.
+/// Returns `{"body"}` or `{"error"}`. Blocks: call it from a helper thread.
+///
+/// # Safety
+/// `req` is a NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn maian_friends_request(handle: i64, req: *const c_char) -> *mut c_char {
+    guard(|| {
+        let r = (|| {
+            let v: Value = serde_json::from_str(unsafe { arg(req) }?).map_err(|e| e.to_string())?;
+            let peer = parse_id(v["peer"].as_str().ok_or("missing peer")?)?;
+            let relay = parse_relay(&v)?;
+            let body = v["body"].as_str().ok_or("missing body")?.as_bytes().to_vec();
+            let t = std::time::Duration::from_millis(v["timeout_ms"].as_u64().unwrap_or(15_000).clamp(100, 60_000));
+            let f = friend(handle).ok_or("unknown handle")?;
+            let reply = runtime().block_on(f.request(peer, relay, body, t))?;
+            String::from_utf8(reply).map_err(|_| "reply is not UTF-8".to_string())
+        })();
+        match r {
+            Ok(b) => out(json!({ "body": b })),
+            Err(e) => err(e),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn maian_friends_network_change(handle: i64) -> i32 {
+    guard_i32(-2, || match friend(handle) {
+        Some(f) => {
+            runtime().block_on(f.network_change());
+            0
+        }
+        None => -1,
+    })
+}
+
+/// 0, -1 for an unknown handle. Requests in flight finish with an error.
+#[unsafe(no_mangle)]
+pub extern "C" fn maian_friends_stop(handle: i64) -> i32 {
+    guard_i32(-2, || {
+        let f = friend_map().remove(&handle);
+        match f {
+            Some(f) => {
+                stop_friend(f);
+                0
+            }
+            None => -1,
+        }
+    })
+}
+
+fn stop_friend(f: Arc<friends::Friends>) {
+    f.halt();
+    // Another thread may still hold it (a blocked next or request) for a
+    // moment; it is stopped once the last holder lets go.
+    match Arc::try_unwrap(f) {
+        Ok(f) => runtime().block_on(f.stop()),
+        Err(f) => {
+            std::thread::spawn(move || {
+                let mut f = f;
+                for _ in 0..200 {
+                    match Arc::try_unwrap(f) {
+                        Ok(inner) => return runtime().block_on(inner.stop()),
+                        Err(back) => f = back,
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            });
+        }
+    }
 }
 
 /// # Safety

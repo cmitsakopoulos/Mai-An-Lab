@@ -8,6 +8,24 @@ engine, which ship together under one version. The format follows
 
 ## [Unreleased]
 
+Friends (5.3): households that know each other, without audio ever leaving
+the household. Plan: docs/PLAN_FRIENDS.md.
+
+### Added
+
+- **Friends groundwork (F0).** Each household gets a friend identity key,
+  kept sealed and synced like logins, and a signed list of its devices
+  that friends check every message against. A separate friend endpoint
+  with its own key speaks only `maian/friends/1`, accepts a short list of
+  message types, and limits size and rate. Friends can match a song to
+  your own library by ISRC, MusicBrainz, title and length, or fingerprint.
+  Nothing shows in the apps yet.
+
+### Security
+
+- The household tunnel now refuses keys on a deny list, even while pairing
+  is open, so a friend's key can never get in.
+
 ## [5.2.2] - 2026-12-16
 
 Downloads you can always find, a calmer Search, and a redesigned

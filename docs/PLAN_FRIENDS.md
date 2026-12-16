@@ -1,10 +1,10 @@
 # Friends: features between households, without sending music (plan)
 
-Status: draft, revised 2026-12-16 after review. Nothing built. Planned for
-**5.3.0** on a `friends/5.3` branch cut from `master` after 5.2.2 (a
+Status: revised 2026-12-16 after review; all questions settled
+2026-12-17 (the user accepted every recommendation, see section 11).
+Building **5.3.0** on `friends/5.3`, cut from `master` at 5.2.2 (a
 feature set, so a minor release; see [RELEASING.md](RELEASING.md)).
-Open questions (section 11) are the user's to settle; each stage lists the
-ones it needs, and a stage doesn't start until they're answered.
+F0–F7 are in scope; F8 (Worker mailbox) is not built (Q2).
 
 ## Contents
 
@@ -149,8 +149,14 @@ device published last). So:
 
 Should the friend endpoint be a second iroh endpoint, or the existing one
 with a second ALPN? Recommendation: **a second endpoint with the device
-friend key**, so friends never see the tunnel key. It costs one more relay
-connection per device; measure that in F0 and record the result here.
+friend key**, so friends never see the tunnel key. Built that way in F0
+(`maian_p2p/src/friends.rs`). The cost: one more UDP socket and one more
+relay connection per running device, which is a small keep-alive while idle.
+Friend connections open only when there is something to send and are
+cached after. The endpoint starts only once the household has at least one
+friend, or while the add window is open, so a household without friends
+pays nothing. Battery and data on the Pixel are still to be measured in F1,
+with the Friends page running for a day.
 
 ### A separate protocol
 
@@ -164,7 +170,9 @@ the plan.
 - A friend key presented on the tunnel is refused, **including while
   pairing is open**: today the tunnel lets unpaired keys in for a while
   during pairing (`tunnel.rs`, `serve`). Adding a friend must never open
-  that gate. It uses its own accept flow on the friend endpoint.
+  that gate. It uses its own accept flow on the friend endpoint. Built in
+  F0: the tunnel gate takes a `deny` list, which beats both `allow` and
+  pairing; F1 fills it with every friend device key the household holds.
 - **Version handshake.** The first message from each side carries its
   friend protocol version and a list of capabilities (`song_card`,
   `shared_playlist`, `now_playing`, …). A side only sends what the other
@@ -178,8 +186,11 @@ the plan.
 ### Privacy of addresses
 
 A direct iroh path shows each side the other's public IP, so a friend
-could learn your home IP. Each friend has a **Relay only** setting that
-keeps that friend's connections on the relay (Q10). Only metadata crosses
+could learn your home IP. **Relay only** keeps friend connections on the
+relay (Q10). It is one setting for the whole household, on by default,
+not one per friend: iroh 1.5 can only drop direct paths for a whole
+endpoint (`clear_ip_transports`), not for one connection. Switching it
+restarts the friend endpoint. Only metadata crosses
 the friend link, so the speed cost doesn't matter, apart from slightly
 looser timing for listening along.
 
@@ -213,7 +224,7 @@ order of preference:
 ## 6. Where friend data lives
 
 - **Own tables**, not catalogue entities: `friend` (identity key, name,
-  roster, grants, relay-only), `friend_message` (inbox and outbox),
+  roster, grants), `friend_settings` (relay only), `friend_message` (inbox and outbox),
   `friend_share` (which playlist is shared with whom, read-only or
   editable).
 - These sync **inside the household** as household-only entity types, so
@@ -334,7 +345,7 @@ These are your own creations, so they can be sent freely.
 | Stage | What | Depends on | Needs answers to |
 |---|---|---|---|
 | **F0** | Groundwork. Friend identity key (sealed cell, synced like logins); device friend keys; signed roster (make, verify, version, rotate); friend endpoint with `maian/friends/1` only, allowlist handler, version + capability handshake, per-friend limits; tunnel refuses friend keys, also while pairing is open; core `matchForeign(identity)` → own song / device copy / none, with **exact / probable** confidence (ISRC → MusicBrainz → match key + duration → fingerprint, fingerprints only on request); tables from section 6; tests that no file, stream, credential or Soulseek request can be made over the friend protocol; measure the cost of a second endpoint and note it in section 5 | — | Q6 |
-| **F1** | Friends: add by QR / link, accept, rename, remove (deletes everything held, syncs to the household); roster push on member removal, offer of identity rotation; grants per friend with a "what X can see" summary; Relay only per friend; Friends section in Settings (Companion page + phone); Friends lens on the Network graph | F0 | Q1, Q10 |
+| **F1** | Friends: add by QR / link, accept, rename, remove (deletes everything held, syncs to the household); roster push on member removal, offer of identity rotation; grants per friend with a "what X can see" summary; Relay only for the household; Friends section in Settings (Companion page + phone); Friends lens on the Network graph | F0 | Q1, Q10 |
 | **F2** | Send a song: card, note, start time; inbox on phone and Companion; matched / probably / grey + Find this; delivery direct or held and retried by the household (always-on devices first) | F1 | Q3, Q5 |
 | **F3** | Shared playlists: share with chosen friends, read-only or editable; scoped sync over the friend link with clock clamp, grant and scope checks; local resolution and grey entries; smart playlists as rules; No longer shared copies | F1 | Q8, Q12 |
 | **F4** | Now playing (per-friend grant, off by default) and listening along (leader grant, ping-based clock offset, drift correction, hand-over, Q7 for missing tracks) | F1 | Q7 |
@@ -375,7 +386,8 @@ The app ships for Android and Mac only, but don't delete iOS code.
   Search (Q3).
 - **Privacy.** A shelf reveals taste, now playing reveals presence, and a
   direct path reveals the home IP. Mitigation: everything off by default,
-  set per friend, a visible "what X can see" summary, and Relay only.
+  set per friend, a visible "what X can see" summary, and Relay only
+  (on by default, for the whole household).
 - **A removed household member.** They know the identity key. Mitigation:
   the roster drops their devices at once; rotating the identity key is
   offered on removal.
@@ -389,9 +401,22 @@ The app ships for Android and Mac only, but don't delete iOS code.
 - **Mailbox cost and abuse** (F8). Mitigation: only friends' keys can write,
   with size limits and expiry; or no mailbox (Q2).
 
-## 11. Open questions
+## 11. Questions (settled 2026-12-17)
 
-| # | Question | Recommendation |
+All twelve were settled by accepting the recommendation; the column below
+is now the decision (D1–D12 = Q1–Q12). Consequences worth writing down:
+
+- **D2**: no Worker mailbox, so F8 is not built. Held messages live in the
+  household's own `friend_message` cells and any device retries them.
+- **The server and the identity key.** The identity key is a sealed cell,
+  and the server can't open sealed cells (5.2 D13). So the server can't
+  sign rosters; a phone or Companion re-signs when the roster changes.
+  Messages aren't signed one by one: iroh authenticates the sending
+  device's key, and that key must be on the household's signed roster.
+  So the server can still run a friend endpoint and send, hold and
+  receive messages for the household. That matches section 7.
+
+| # | Question | Decision |
 |---|---|---|
 | Q1 | What does a friend see of my library by default? Nothing / playlists I pick / the whole list of songs | **Playlists I pick**, with the whole list as an opt-in per friend |
 | Q2 | Mailbox for when friends are never online together: none / own always-on devices only / encrypted blobs in the Worker | **Own devices first** (no new service). A household with a server or an always-on Companion already covers it; add the Worker mailbox only if delivery proves slow in practice |
@@ -402,7 +427,7 @@ The app ships for Android and Mac only, but don't delete iOS code.
 | Q7 | Listening along when the follower lacks the track: skip / pause until the next one they have / show "find this" and stay silent | **Skip to the next one they have**, and show the missed song as a card afterwards |
 | Q8 | Shared playlists: reuse our sync engine or add `iroh-docs` | **Reuse our engine** (no new Rust dependency, one way of syncing), with the F3 guards |
 | Q9 | Is the party queue its own feature (it works without friends)? | **Yes**, it can ship before the rest |
-| Q10 | Relay only for friends: off by default, or on by default? | **On by default**; a friend can be switched to direct for tighter listening along |
+| Q10 | Relay only for friends: off by default, or on by default? | **On by default**, for the whole household (iroh can't do it per connection); switching it off allows direct paths for tighter listening along |
 | Q11 | Party guests from outside the room (remote)? | **No**, LAN only. Remote control by people who aren't present invites abuse and isn't a party |
 | Q12 | When a playlist stops being shared, does the friend keep a copy? | **Yes**, marked No longer shared, to keep or delete |
 
