@@ -78,6 +78,7 @@ using var dns = new LoopbackDns(dnsPort);
 
 JsonElement Json(JsonObject o) => JsonDocument.Parse(o.ToJsonString()).RootElement;
 var session = new DirectSession(1);
+var handle = 1;
 JsonNode? Setup(string method) =>
     session.Command("setup", Json(new JsonObject { ["method"] = method, ["args"] = "{}" }));
 
@@ -87,6 +88,8 @@ var stats = new Dictionary<int, JsonNode?>();
 var peakFds = 0;
 var full = 0;
 var routeEvents = new JsonArray();
+JsonObject? queue = null;
+var queueStates = new List<string>();
 var ended = new List<string>();
 void Drain()
 {
@@ -99,6 +102,13 @@ void Drain()
                 var id = (int)e["id"]!;
                 var r = JsonNode.Parse((string)e["json"]!)!;
                 (answers.TryGetValue(id, out var s) ? s : answers[id] = []).Add((string)r["username"]!);
+            }
+            else if (kind == "event" && (string)e["type"]! == "queue")
+            {
+                queue = JsonNode.Parse((string)e["json"]!)!.AsObject();
+                var line = string.Join(" ", queue["items"]!.AsArray().Select(i =>
+                    $"{i!["queueState"]}{(i["transfer"] is JsonNode t ? "/" + t : "")}"));
+                if (queueStates.Count == 0 || queueStates[^1] != line) queueStates.Add(line);
             }
             else if (kind == "searchDone")
             {
@@ -114,13 +124,30 @@ void Drain()
 
 session.Command("setup", Json(new JsonObject { ["method"] = "setClientVersion",
     ["args"] = new JsonObject { ["version"] = 20261201 }.ToJsonString() }));
-await Task.Run(() => session.Command("connect", Json(new JsonObject
+// Hundreds of fixture peers may still be logging in: up to three tries.
+for (var attempt = 1; ; attempt++)
 {
-    ["username"] = user, ["password"] = "fixture-only", ["listenPort"] = soulfind + 3,
-    ["fixtureHost"] = "127.0.0.1", ["fixturePort"] = soulfind, ["fixtureDnsPort"] = dnsPort,
-    ["fixtureName"] = "server.fixture.test", ["routePolicy"] = "disconnect",
-    ["music"] = music, ["queueRoot"] = queueRoot, ["downloadsRoot"] = downloads,
-})));
+    try
+    {
+        await Task.Run(() => session.Command("connect", Json(new JsonObject
+        {
+            ["username"] = user, ["password"] = "fixture-only", ["listenPort"] = soulfind + 3,
+            ["fixtureHost"] = "127.0.0.1", ["fixturePort"] = soulfind, ["fixtureDnsPort"] = dnsPort,
+            ["fixtureName"] = "server.fixture.test", ["routePolicy"] = "disconnect",
+            ["music"] = music, ["queueRoot"] = queueRoot, ["downloadsRoot"] = downloads,
+        })));
+        break;
+    }
+    catch (InvalidOperationException e) when (attempt < 3)
+    {
+        Log("login-retry", e.Message);
+        await session.Stop();
+        await Task.Delay(3000);
+        session = new DirectSession(++handle);
+        session.Command("setup", Json(new JsonObject { ["method"] = "setClientVersion",
+            ["args"] = new JsonObject { ["version"] = 20261201 }.ToJsonString() }));
+    }
+}
 Drain();
 Log("online", new JsonObject { ["fds"] = Fds(), ["limits"] = new JsonArray(Limits.Soft(), Limits.Hard()) });
 
@@ -149,7 +176,9 @@ async Task<JsonObject> Finish(string step, string query, int id, int waitSeconds
     Drain();
     var who = answers.TryGetValue(id, out var s) ? s : [];
     var (lo, hi) = Group(query);
-    var foreign = who.Count(u => !int.TryParse(u.Replace("ManyPeer", ""), out var i) || i < lo || i >= hi);
+    // The slow album peer shares every interop query (peers.py groups do not apply).
+    var foreign = who.Count(u => u != "MaiAn_Exact_Peer" &&
+        (!int.TryParse(u.Replace("ManyPeer", ""), out var i) || i < lo || i >= hi));
     var row = new JsonObject
     {
         ["step"] = step, ["query"] = query, ["id"] = id, ["group"] = hi - lo,
@@ -162,6 +191,29 @@ async Task<JsonObject> Finish(string step, string query, int id, int waitSeconds
     Log("search", row);
     results.Add(row.DeepClone());
     return row;
+}
+
+// 0. With a slow peer (SLOW_SIZE): an album download that runs through every
+// search below; its peer's connections must never be reclaimed.
+var slowSize = long.Parse(Environment.GetEnvironmentVariable("SLOW_SIZE") ?? "0");
+if (slowSize > 0)
+{
+    var added = session.Command("queueAdd", Json(new JsonObject
+    {
+        ["files"] = new JsonArray(new JsonObject
+        {
+            ["username"] = "MaiAn_Exact_Peer", ["filename"] = "Originals\\演奏\\Mai An Étude #1.flac",
+            ["size"] = slowSize, ["latin1Filename"] = false, ["musicFile"] = true,
+        }),
+    }))!;
+    Log("album-added", new JsonObject { ["added"] = added["added"]?.DeepClone() });
+    var until = clock.Elapsed + TimeSpan.FromSeconds(20);
+    while (clock.Elapsed < until && !queueStates.Any(q => q.Contains("active") || q.Contains("running") || q.Contains("transferring")))
+    {
+        Drain();
+        await Task.Delay(200);
+    }
+    Log("album-started", new JsonArray(queueStates.Select(q => (JsonNode)q!).ToArray()));
 }
 
 // 1. A high-volume first search (half the peers answer).
@@ -189,6 +241,16 @@ await Finish("delayed", "interop gamma", Start("interop gamma"));
 // 8. A query nobody shares.
 await Finish("empty", "zz nothing shares this", Start("zz nothing shares this"));
 
+if (slowSize > 0)
+{
+    var until = clock.Elapsed + TimeSpan.FromSeconds(90);
+    while (clock.Elapsed < until && !(queueStates.LastOrDefault() ?? "").StartsWith("completed"))
+    {
+        Drain();
+        await Task.Delay(500);
+    }
+    Log("album", new JsonArray(queueStates.Select(q => (JsonNode)q!).ToArray()));
+}
 Log("route-events", routeEvents);
 Log("summary", results);
 await session.Stop();
@@ -204,6 +266,10 @@ if (expect == "answers")
             failed.Add(step + ": " + r["peers"] + " of " + r["group"]);
     }
     if (ended.Count > 0) failed.Add("session ended");
+    if (slowSize > 0 && !(queueStates.LastOrDefault() ?? "").StartsWith("completed"))
+        failed.Add("album: " + queueStates.LastOrDefault());
+    if (queueStates.Any(q => q.Contains("failed") || q.Contains("paused") || q.Contains("interrupted")))
+        failed.Add("album interrupted");
     if (failed.Count > 0) { Log("FAIL", new JsonArray(failed.Select(f => (JsonNode)f!).ToArray())); return 1; }
     Log("PASS");
 }
