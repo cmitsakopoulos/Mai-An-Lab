@@ -92,8 +92,9 @@ class SearchRefine {
       formats.isNotEmpty ||
       minBitrate > 0;
 
-  /// How many filter groups are on (the filter button's badge).
+  /// How many sort/filter groups are active (the filter button's badge).
   int get filterCount =>
+      (sort != SearchSort.relevance ? 1 : 0) +
       (text.trim().isNotEmpty ? 1 : 0) +
       (hideOwned ? 1 : 0) +
       (losslessOnly ? 1 : 0) +
@@ -126,8 +127,8 @@ class SearchRefine {
     minBitrate: minBitrate ?? this.minBitrate,
   );
 
-  /// Keeps the sort, clears every filter.
-  SearchRefine cleared() => SearchRefine(sort: sort);
+  /// Resets sort to Best match and clears every filter.
+  SearchRefine cleared() => none;
 
   /// What is kept between searches and app starts: the sort and the
   /// standing Soulseek preferences, not the one-off text filter.

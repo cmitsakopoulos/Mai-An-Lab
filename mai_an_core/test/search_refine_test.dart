@@ -148,4 +148,19 @@ void main() {
       reason: 'a Soulseek-only sort is dropped for Qobuz',
     );
   });
+
+  test('filterCount counts non-default sort and cleared resets sort', () {
+    expect(SearchRefine.none.filterCount, 0);
+    const sorted = SearchRefine(sort: SearchSort.newest);
+    expect(sorted.filterCount, 1);
+    const both = SearchRefine(
+      sort: SearchSort.quality,
+      losslessOnly: true,
+      text: 'flac',
+    );
+    expect(both.filterCount, 3);
+    expect(both.cleared(), same(SearchRefine.none));
+    expect(both.cleared().sort, SearchSort.relevance);
+    expect(both.cleared().filterCount, 0);
+  });
 }
