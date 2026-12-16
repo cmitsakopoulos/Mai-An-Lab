@@ -112,10 +112,12 @@ const uiHtml = r'''<!doctype html>
   </section>
 
 
-  <!-- ── Network (5.0 C2, was Devices): the household, then the phone's health, updates and problems ── -->
+  <!-- ── Network (5.0 C2 / 5.2 node-first): household topology + inline node/link inspector ── -->
   <section class="page" data-page="devices" hidden>
-    <div class="card net" id="netMap" aria-label="The household"></div>
-    <div class="grid g2 dev-cards" id="devCards"></div>
+    <div class="net-workspace" id="netWorkspace">
+      <div class="card net" id="netMap" aria-label="The household"></div>
+      <aside class="card net-ins" id="nodeInspector" aria-label="Selected device or link"></aside>
+    </div>
     <div class="sec" id="sec-attention" hidden>
       <div class="sec-head"><div><h2>Worth a look</h2><p>Warnings from the phone and this computer.</p></div><div class="right"></div></div>
       <div class="card"><div class="list" id="attention"></div></div>

@@ -57,7 +57,7 @@ function showTab(t) {
 export function renderDevices(s) {
   paintTabs(s);
   renderNet(s);
-  renderCards(s);
+  renderInspector(s);
   renderAttention(s);
   if (devTab === 'health' || devTab === 'care' || devTab === 'activity') renderPhone(s, devTab);
   if (devTab === 'updates') renderUpdates(s);
@@ -110,7 +110,7 @@ function phoneSpoke(s, p) {
   if (c && c.app_version) parts.push('Mai An ' + ver(c.app_version));
   const sub = p.live ? (parts.join(' · ') || 'Online') : c ? 'Last seen ' + ago(c.ago) : p.key ? seenAgo(p.key.seen) : '';
   const wire = p.live ? [viaOf(c), ms(c.rtt)].filter(Boolean).join(' · ') : 'offline';
-  return spoke(p.live ? '' : 'off', wire, node('phone', p.live ? 'on' : '', p.name, sub, e => phoneMenu(e.currentTarget, p)));
+  return spoke(p.live ? '' : 'off', wire, node('phone', p.live ? 'on' : '', p.name, sub, () => selectNode('phone:' + p.name)));
 }
 
 const ROLE = {server: 'Server', companion: 'Companion', phone: 'Phone'};
@@ -124,7 +124,7 @@ function computerSpoke(c) {
   if (c.free != null) parts.push(size(c.free) + ' free');
   const sub = roleOf(c.role) + ' · ' + (c.running ? 'Syncing…' : c.error ? c.error : parts.join(' · ') || (c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet'));
   const wire = c.error ? 'not reached' : [c.address, ms(c.rtt)].filter(Boolean).join(' · ');
-  return spoke(c.error ? 'bad' : on ? '' : 'off', wire, node('chip', on ? 'mac' : '', c.name, sub, e => computerMenu(e.currentTarget, c)));
+  return spoke(c.error ? 'bad' : on ? '' : 'off', wire, node('chip', on ? 'mac' : '', c.name, sub, () => selectNode(c.uid)));
 }
 
 const hubItems = s => [
@@ -140,6 +140,57 @@ const hubItems = s => [
 // fetched); the spoke picture above stays for a catalogue not open yet.
 let graph = null, graphBusy = false, graphAgain = false, graphAt = 0, graphNetSig = '';
 let lens = LENSES.some(([k]) => k === localStorage.getItem('maian.netlens')) ? localStorage.getItem('maian.netlens') : 'links';
+let selKind = 'node', selUid = null, edgeJrn = [], edgeJrnUid = null, edgeJrnBusy = false;
+
+function nodeMetaOf(s) {
+  const meta = {};
+  if (!graph || !s) return meta;
+  const h = H_(), live = app.live, b = h && h.battery;
+  const on = CORE_SVCS.filter(k => s.services[k] === true).length;
+  for (const n of graph.nodes) {
+    if (n.here) {
+      if (s.offload && s.offload.active && s.offload.total) {
+        meta[n.uid] = {pill: 'DSP ' + Math.round(s.offload.done / s.offload.total * 100) + '%', tone: 'acc', busy: true};
+      } else if (on < CORE_SVCS.length) {
+        meta[n.uid] = {pill: on + '/' + CORE_SVCS.length + ' svc', tone: 'warn'};
+      }
+    } else if (n.role === 'phone') {
+      const matchLive = live && live.name === n.name;
+      const matchHealth = h && (h.name === n.name || matchLive);
+      if (matchHealth && b && b.level != null) {
+        const tone = b.charging ? 'ok' : b.level < 20 ? 'warn' : '';
+        meta[n.uid] = {pill: b.level + '%' + (b.charging ? ' ⚡' : ''), tone, charging: !!b.charging};
+      }
+    }
+  }
+  return meta;
+}
+
+function selectNode(uid) {
+  selKind = 'node'; selUid = uid; edgeJrn = []; edgeJrnUid = null; insSig = '';
+  if (app.S) { renderNet(app.S, true); renderInspector(app.S); }
+}
+
+function selectEdge(n) {
+  selKind = 'edge'; selUid = n.uid; insSig = '';
+  pullEdgeJournal(n);
+  if (app.S) { renderNet(app.S, true); renderInspector(app.S); }
+}
+
+async function pullEdgeJournal(n) {
+  if (!n || edgeJrnBusy) return;
+  edgeJrnUid = n.uid; edgeJrnBusy = true;
+  try {
+    const j = await get('/api/link/journal');
+    const mine = (j.events || []).filter(x => {
+      const d = x.data || {};
+      if (n.role === 'phone') return x.dev === n.name || d.peer === n.name || /^(p2p\.(conn|path)|path|wake|live)/.test(x.kind);
+      return d.peer === n.name || x.dev === n.name;
+    }).filter(x => !/^(screen|idle|power)$/.test(x.kind)).slice(-6).reverse();
+    if (edgeJrnUid === n.uid) { edgeJrn = mine; insSig = ''; if (app.S) renderInspector(app.S); }
+  } catch (_) {
+  } finally { edgeJrnBusy = false; }
+}
 
 function netSigOf(s) {
   if (!s) return '';
@@ -216,13 +267,23 @@ function renderGraph(s) {
       activity: 'What moves now: streams and transfers.',
     }[lens] || ''));
   }
-  const gSig = lens + '|' + JSON.stringify(graph);
+  const meta = nodeMetaOf(s);
+  const gSig = lens + '|' + selKind + ':' + (selUid || '') + '|' + JSON.stringify(meta) + '|' + JSON.stringify(graph);
   if (gSig !== graphRenderSig || !stage.querySelector('svg.ng')) {
     graphRenderSig = gSig;
-    drawGraph(stage, graph, lens, {node: (n, at) => nodeMenu(s, n, at), edge: (e, n, at) => edgeMenu(s, e, n, at)});
+    drawGraph(stage, graph, lens, {
+      node: n => selectNode(n.uid),
+      edge: (e, n) => selectEdge(n),
+      nodeMenu: (n, at) => nodeMenu(s, n, at),
+      edgeMenu: (e, n, at) => edgeMenu(s, e, n, at),
+    }, {
+      selectedNode: selKind === 'node' ? selUid : null,
+      selectedEdge: selKind === 'edge' ? selUid : null,
+      nodeMeta: meta,
+    });
   }
   const others = graph.nodes.length - 1;
-  const footMsg = others ? 'Click a device or a link for what you can do with it.' : 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.';
+  const footMsg = others ? 'Click any device or link to inspect and act; right-click for quick actions.' : 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.';
   if (foot.textContent !== footMsg) foot.textContent = footMsg;
 }
 
@@ -291,7 +352,7 @@ export function renderNet(s, fromGraph) {
   $('netMap').className = 'card net';
   const m = s.mac || {};
   const me = [s.layout?.format ? 'Keeps ' + keepFormatLabel(s.layout.format) : null, s.stream_cache?.used > 0 ? cacheSize(s.stream_cache.used) + ' cached' : null, s.songs != null ? compact(s.songs) + ' songs' : null, m.free != null ? size(m.free) + ' free' : null].filter(Boolean).join(' · ');
-  const hub = node('chip', 'mac', s.name, 'This computer · ' + roleOf(s.role) + (me ? ' · ' + me : ''), e => openMenu(e.currentTarget, hubItems(s)));
+  const hub = node('chip', 'mac', s.name, 'This computer · ' + roleOf(s.role) + (me ? ' · ' + me : ''), () => selectNode('here'));
   const phones = phonesOf(s), computers = (s.household && s.household.computers) || [];
   const spokes = [...phones.map(p => phoneSpoke(s, p)), ...computers.map(computerSpoke), ...elsewhere(s, phones, computers)];
   fill('netMap',
@@ -380,15 +441,11 @@ async function removeDevice(id, name, uid) {
   if (r._ok) notify(name + ' is removed');
 }
 
-// A stat that leads somewhere ([to], a route) is a button: the cards carry
-// no separate link row, since the tabs below already name every place.
-function stat(ic, label, value, bar, to, title, {cls = ''} = {}) {
+function insKv(ic, label, value, bar, to, title, {cls = ''} = {}) {
   const kids = [el('div', {class: 'l'}, icon(ic), label), el('div', {class: 'v'}, value), bar || null];
-  const base = 'dev-stat' + (cls ? ' ' + cls : '');
+  const base = 'net-ins-kv' + (cls ? ' ' + cls : '');
   if (!to) return el('div', {class: base}, ...kids);
-  // A div, not a <button>: WebKit centres a button's content whatever its
-  // display, and these cells must line up with the plain ones.
-  const open = () => go(to);
+  const open = typeof to === 'function' ? to : () => go(to);
   return el('div', {class: base + ' goes', role: 'button', tabindex: '0', title: title || '', onclick: open,
     onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }}, ...kids);
 }
@@ -397,7 +454,7 @@ function stat(ic, label, value, bar, to, title, {cls = ''} = {}) {
 /// the ones the phone link needs. Builder chores are left out.
 export const CORE_SVCS = ['phone', 'beacon', 'usb', 'offload'];
 
-// ── Refresh on the device cards ── The phone is asked for a fresh health
+// ── Refresh on the inspected node ── The phone is asked for a fresh health
 // report (it spins until one lands); this Mac reads its disk again.
 let phoneAsk = 0, phoneAskAt = null, macAsk = false;
 
@@ -410,80 +467,240 @@ function refreshBtn(title, busy, run) {
 async function refreshPhone() {
   const h = H_(), name = app.live ? app.live.name : 'The phone';
   phoneAskAt = h && h.at; phoneAsk = Date.now();
-  if (app.S) renderCards(app.S);
+  if (app.S) renderInspector(app.S);
   const r = await post('/api/phone/refresh');
   if (!r.asked) {
     phoneAsk = 0;
     notify(name + ' isn\'t connected, so it can\'t report now.', {kind: 'problem'});
   }
-  if (app.S) renderCards(app.S);
+  if (app.S) renderInspector(app.S);
   const asked = phoneAsk;
   setTimeout(() => {
     if (phoneAsk !== asked || !asked) return;
     phoneAsk = 0;
     notify('No new report from ' + name + ' yet: it may need the latest update.', {kind: 'problem'});
-    if (app.S) renderCards(app.S);
+    if (app.S) renderInspector(app.S);
   }, 12000);
 }
 
 async function refreshMac() {
   macAsk = true;
-  if (app.S) renderCards(app.S);
+  if (app.S) renderInspector(app.S);
   await Promise.all([post('/api/mac/refresh'), new Promise(r => setTimeout(r, 600))]);
   macAsk = false;
-  if (app.S) renderCards(app.S);
+  if (app.S) renderInspector(app.S);
 }
 
-let cardsSig = '';
-function renderCards(s) {
+function resolveSelection(s) {
+  const phones = phonesOf(s);
+  const comps = (s.household && s.household.computers) || [];
+  if (graph && nodeOf(graph.here)) {
+    const valid = selUid && nodeOf(selUid);
+    if (!valid) {
+      selKind = 'node';
+      const firstPhone = graph.nodes.find(n => !n.here && n.role === 'phone' && n.state === 'up') || graph.nodes.find(n => !n.here);
+      selUid = firstPhone ? firstPhone.uid : graph.here;
+    }
+    const n = nodeOf(selUid);
+    const e = graph.edges.find(x => x.b === selUid) || null;
+    if (selKind === 'edge' && e) return {kind: 'edge', node: n, edge: e};
+    if (n && n.here) return {kind: 'mac', node: n};
+    if (n && n.role === 'phone') {
+      const p = phones.find(x => x.name === n.name) || {name: n.name, live: n.state === 'up'};
+      return {kind: 'phone', node: n, edge: e, phone: p};
+    }
+    const c = comps.find(x => x.uid === selUid);
+    if (c) return {kind: 'computer', node: n, edge: e, computer: c};
+    const d = ((s.household && s.household.devices) || []).find(x => x.uid === selUid);
+    return {kind: 'remote', node: n, edge: e, device: d};
+  }
+  // Pre-catalogue fallback
+  if (!selUid || (selUid !== 'here' && !phones.some(p => 'phone:' + p.name === selUid) && !comps.some(c => c.uid === selUid))) {
+    const p = phones.find(x => x.live) || phones[0];
+    selUid = p ? 'phone:' + p.name : 'here';
+    selKind = 'node';
+  }
+  if (selUid === 'here') return {kind: 'mac', node: null};
+  if (selUid.startsWith('phone:')) {
+    const p = phones.find(x => 'phone:' + x.name === selUid) || phones[0];
+    return {kind: 'phone', node: null, edge: null, phone: p};
+  }
+  const c = comps.find(x => x.uid === selUid);
+  if (c) return {kind: 'computer', node: null, edge: null, computer: c};
+  return {kind: 'mac', node: null};
+}
+
+let insSig = '';
+function renderInspector(s) {
+  const host = $('nodeInspector');
+  if (!host) return;
   const live = app.live, h = H_();
   if (phoneAsk && h && h.at !== phoneAskAt) phoneAsk = 0;
-  const b = h && h.battery, st = h && h.storage, ap = h && h.app;
-  const name = live ? live.name : (h && h.name) || s.last_client || 'Your phone';
-  const up = updateState(s);
-  const m = s.mac || {};
+  const target = resolveSelection(s);
+  const b = h && h.battery, st = h && h.storage, ap = h && h.app, m = s.mac || {};
   const on = CORE_SVCS.filter(k => s.services[k] === true).length;
+  const up = updateState(s);
   const cu = s.companion_update, cuOut = cu && cu.available && !cu.why_not;
   const nextSig = JSON.stringify([
-    name, !!live, live && linked(s), live && viaOf(live), live && ago(live.ago),
-    s.away && s.away.title, s.last_client, !!phoneAsk, !!macAsk,
-    up && [up.tone, up.label], b && [b.level, !!b.charging],
-    st && [st.free, st.total], live && live.app_version, ap && ap.version,
-    s.name, m.os, m.os_name, m.free, m.total, s.ips[0], s.port,
-    s.ffmpeg, s.services.offload, s.version, cuOut && cu.latest, on,
+    target.kind, target.node && target.node.uid, target.node && target.node.state,
+    target.edge && [target.edge.path, target.edge.rtt_ms, target.edge.relay, target.edge.shared, target.edge.flows],
+    edgeJrn.length, edgeJrnUid,
+    target.phone && [target.phone.name, target.phone.live, target.phone.client?.ago, target.phone.client?.rtt, target.phone.client?.cache, target.phone.client?.app_version],
+    target.computer && [target.computer.name, target.computer.role, target.computer.running, target.computer.error, target.computer.rtt, target.computer.songs, target.computer.free, target.computer.cache, target.computer.synced],
+    !!live, live && linked(s), live && viaOf(live),
+    !!phoneAsk, !!macAsk, up && [up.tone, up.label], b && [b.level, !!b.charging, b.temp],
+    st && [st.free, st.total], ap && ap.version,
+    s.name, s.role, m.free, m.total, s.ips[0], s.port, s.ffmpeg, s.services.offload, s.offload, s.stream_cache?.used, s.version, cuOut && cu.latest, on,
   ]);
-  if (nextSig === cardsSig && $('devCards').children.length) return;
-  cardsSig = nextSig;
+  if (nextSig === insSig && host.children.length) return;
+  insSig = nextSig;
 
-  const phoneStats = [];
-  if (b && b.level != null) {
-    const sev = (b.level < 15 ? 'bad' : b.level < 30 ? 'warn' : 'ok') + (b.charging ? ' charging' : '');
-    phoneStats.push(stat(b.charging ? 'bolt' : 'battery', 'Battery', b.level + '%' + (b.charging ? ' · charging' : ''), meter([[b.level, sev]], 'thin'), 'devices/health', 'Phone health', {cls: b.charging ? 'charging' : ''}));
+  const kids = [];
+  if (target.kind === 'edge') {
+    const n = target.node, e = target.edge;
+    const pIcon = {cable: 'usb', lan: 'wifi', direct: 'globe', relay: 'server', asleep: 'bell', none: 'alert'}[e.path] || 'wave';
+    const pathName = pathWord(e.path, n.role !== 'phone');
+    const relayName = e.relay ? (relayPlace(e.relay) || e.relay) : 'Direct';
+    kids.push(
+      el('div', {class: 'net-ins-head'},
+        el('div', {class: 'dev-ico ' + (e.path === 'asleep' || e.path === 'none' ? '' : 'on')}, icon(pIcon)),
+        el('div', {class: 'grow', style: 'min-width:0'},
+          el('h2', {class: 'ell'}, 'Link to ' + n.name),
+          el('div', {class: 'small mute ell'}, pathName + (e.rtt_ms != null ? ' · ' + msText(e.rtt_ms) : ''))),
+        btn('Device', () => selectNode(n.uid), 'ghost'),
+        more(edgeMenuItems(s, e, n), 'Link menu')),
+      el('div', {class: 'net-ins-grid'},
+        insKv(pIcon, 'Path', pathName),
+        insKv('clock', 'Latency', e.rtt_ms != null ? msText(e.rtt_ms) : '—'),
+        e.relay ? insKv('server', 'Relay', relayName, null, null, e.relay) : null,
+        e.shared != null ? insKv('note', 'Shared library', compact(e.shared) + ' tracks') : null));
+    if ((e.flows || []).length) {
+      kids.push(el('div', {class: 'net-ins-list'},
+        ...(e.flows || []).map(f => item('acc', f.what === 'stream' ? 'play' : 'send',
+          (f.what === 'stream' ? 'Streaming ' : 'Sending ') + (f.label || 'track'),
+          (f.to_them ? 'To ' : 'From ') + n.name + (f.rate ? ' · ' + rateText(f.rate) : '')))));
+    }
+    if (n.wakeable && n.state !== 'up') {
+      kids.push(el('div', {class: 'btns'}, btn('Wake ' + n.name, () => wakeIt(n.name), 'primary', 'bell')));
+    }
+    kids.push(el('div', {class: 'net-ins-log'},
+      el('div', {class: 'row between', style: 'margin-bottom:2px'},
+        el('span', {class: 'tiny strong'}, 'Recent link events'),
+        el('button', {class: 'ghost', style: 'padding:2px 6px;font-size:11px', onclick: () => go('devices/activity')}, 'All logs')),
+      ...(edgeJrn.length ? edgeJrn.map(x => el('div', {class: 'net-ins-log-row'},
+        el('time', {}, new Date(x.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})),
+        el('span', {class: 'ell'}, journalText(x)))) : [el('div', {class: 'tiny mute'}, edgeJrnBusy ? 'Loading recent events…' : 'No recent link events for ' + n.name + '.')])));
+  } else if (target.kind === 'phone') {
+    const p = target.phone, isLive = p && p.live && live && live.name === p.name;
+    const pName = (p && p.name) || (h && h.name) || s.last_client || 'Your phone';
+    const c = p && p.client;
+    const stats = [];
+    if (isLive && b && b.level != null) {
+      const sev = (b.level < 15 ? 'bad' : b.level < 30 ? 'warn' : 'ok') + (b.charging ? ' charging' : '');
+      stats.push(insKv(b.charging ? 'bolt' : 'battery', 'Battery', b.level + '%' + (b.charging ? ' · charging' : ''), meter([[b.level, sev]], 'thin'), 'devices/health', 'Phone health', {cls: b.charging ? 'charging' : ''}));
+    }
+    if (isLive && st && st.total) {
+      const pct = pctOf(st.total - st.free, st.total);
+      stats.push(insKv('disk', 'Storage', size(st.free) + ' free', meter([[pct, pct > 92 ? 'bad' : pct > 80 ? 'warn' : '']], 'thin'), 'devices/health', 'Phone health'));
+    }
+    const appV = (c && c.app_version) || (ap && ap.version);
+    if (appV) stats.push(insKv('phone', 'Mai An', ver(appV), null, 'devices/updates', 'Updates'));
+    stats.push(insKv('box', 'Stream cache', c && c.cache != null ? cacheSize(c.cache) : 'Unknown', null, 'devices/activity', 'Stream cache'));
+    if (target.node && target.node.songs != null) {
+      const syncTxt = target.node.behind === 0 ? 'In sync' : target.node.behind > 0 ? compact(target.node.behind) + ' behind' : 'Ready';
+      stats.push(insKv('note', 'Catalogue', compact(target.node.songs) + ' songs', null, () => go('library'), syncTxt));
+    }
+    const sub = isLive
+      ? (linked(s) ? 'Live · ' : '') + viaOf(live) + (live.rtt != null ? ' · ' + ms(live.rtt) : '') + ' · ' + ago(live.ago)
+      : c ? 'Last seen ' + ago(c.ago) : (target.node && target.node.state === 'asleep' ? 'Asleep · wakeable' : s.away ? s.away.title : 'Not connected');
+    kids.push(
+      el('div', {class: 'net-ins-head'},
+        el('div', {class: 'dev-ico ' + (isLive ? 'on' : '')}, icon('phone')),
+        el('div', {class: 'grow', style: 'min-width:0'},
+          el('h2', {class: 'ell'}, pName),
+          el('div', {class: 'small mute ell'}, sub)),
+        isLive ? refreshBtn(phoneAsk ? 'Asking ' + pName + ' for a fresh report…' : 'Ask ' + pName + ' for a fresh report', !!phoneAsk, refreshPhone) : null,
+        up ? el('button', {class: 'badge ' + up.tone, onclick: () => go('devices/updates')}, up.label) : isLive ? badge('Connected', 'ok') : badge(target.node && target.node.state === 'asleep' ? 'Asleep' : 'Away'),
+        more(p ? phoneItems(p) : [{label: 'Pair a phone', icon: 'plus', run: () => go('settings/sync')}], 'Phone actions')),
+      stats.length ? el('div', {class: 'net-ins-grid'}, stats) : el('div', {class: 'small mute'}, 'Vitals, storage, and version appear here once connected.'),
+      el('div', {class: 'btns'},
+        target.node && target.node.wakeable && target.node.state !== 'up' ? btn('Wake', () => wakeIt(pName), 'primary', 'bell') : null,
+        btn('Health & charts', () => go('devices/health'), 'ghost', 'battery'),
+        btn('Upkeep & backup', () => go('devices/care'), 'ghost', 'wrench'),
+        btn('Transfers', () => go('devices/transfers'), 'ghost', 'arrow'),
+        !isLive ? btn(s.last_client ? 'Pair / Sync' : 'Pair phone', () => go('settings/sync'), 'ghost', 'plus') : null));
+  } else if (target.kind === 'mac') {
+    const o = s.offload || {};
+    const offloadLabel = !s.ffmpeg ? 'ffmpeg missing' : o.active && o.total ? Math.round(o.done / o.total * 100) + '% analysing' : s.services.offload ? 'Ready' : 'Off';
+    const stats = [];
+    if (m.total) {
+      const p = pctOf(m.total - m.free, m.total);
+      stats.push(insKv('disk', 'Disk', size(m.free) + ' free', meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin')));
+    }
+    stats.push(insKv('wave', 'Analysis engine', offloadLabel, null, 'devices/care', 'Analysis on this computer'));
+    stats.push(insKv('sliders', 'Services', on + ' of ' + CORE_SVCS.length + ' active', null, 'settings/mac', 'Services on this computer'));
+    stats.push(insKv('box', 'Companion', 'v' + s.version + (cuOut ? ' → ' + cu.latest : ''), null, 'settings/selfupdate', 'Companion updates'));
+    const cacheRow = s.stream_cache ? el('div', {class: 'row between', style: 'background:var(--card2);border-radius:11px;padding:8px 12px'},
+      el('div', {class: 'small'}, el('b', {}, 'Stream cache · '), el('span', {class: 'mute'}, cacheSize(s.stream_cache.used || 0))),
+      clearCacheButton(s.stream_cache.used)) : null;
+    kids.push(
+      el('div', {class: 'net-ins-head'},
+        el('div', {class: 'dev-ico on mac'}, icon('chip')),
+        el('div', {class: 'grow', style: 'min-width:0'},
+          el('h2', {class: 'ell'}, s.name),
+          el('div', {class: 'small mute ell'}, ['This computer', roleOf(s.role), m.os ? (m.os_name || 'macOS') + ' ' + m.os : null, s.ips.length ? s.ips[0] + ':' + s.port : 'no network'].filter(Boolean).join(' · '))),
+        refreshBtn('Check this computer again', macAsk, refreshMac),
+        el('button', {class: 'badge ' + (on === CORE_SVCS.length ? 'ok' : 'warn'), onclick: () => go('settings/mac')}, on + '/' + CORE_SVCS.length + ' on'),
+        more(hubItems(s), 'Computer actions')),
+      el('div', {class: 'net-ins-grid'}, stats),
+      cacheRow,
+      el('div', {class: 'btns'},
+        btn(s.role === 'server' ? 'Make Companion' : 'Make Server', () => roleItem(null, s.name, s.role).run(), 'ghost', s.role === 'server' ? 'play' : 'server'),
+        btn('Pair device', () => go('settings/household'), 'ghost', 'plus'),
+        btn('Settings', () => go('settings/mac'), 'ghost', 'sliders')));
+  } else if (target.kind === 'computer') {
+    const c = target.computer, n = target.node, onC = !c.error && c.synced && Date.now() - c.synced < 11 * 60e3;
+    const stats = [];
+    if (c.songs != null) stats.push(insKv('note', 'Songs', compact(c.songs)));
+    if (c.free != null) stats.push(insKv('disk', 'Free space', size(c.free)));
+    if (n && n.keep_format) stats.push(insKv('hq', 'Keeps format', keepFormatLabel(n.keep_format)));
+    if (n && n.behind != null) stats.push(insKv('refresh', 'Sync state', n.behind === 0 ? 'In sync' : compact(n.behind) + ' behind'));
+    kids.push(
+      el('div', {class: 'net-ins-head'},
+        el('div', {class: 'dev-ico ' + (onC ? 'mac' : '')}, icon('chip')),
+        el('div', {class: 'grow', style: 'min-width:0'},
+          el('h2', {class: 'ell'}, c.name),
+          el('div', {class: 'small mute ell'}, roleOf(c.role) + ' · ' + (c.running ? 'Syncing…' : c.error ? c.error : c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet'))),
+        btn(c.running ? 'Syncing…' : 'Sync now', () => post('/api/household/sync'), 'ghost', 'refresh'),
+        more(computerItems(c), 'Computer actions')),
+      stats.length ? el('div', {class: 'net-ins-grid'}, stats) : null,
+      el('div', {class: 'btns'},
+        btn(c.role === 'server' ? 'Make Companion' : 'Make Server', () => roleItem(c.uid, c.name, c.role).run(), 'ghost', c.role === 'server' ? 'play' : 'server'),
+        btn('Remove', () => removeDevice(null, c.name, c.uid), 'ghost danger', 'trash')));
+  } else {
+    const d = target.device || target.node || {name: 'Device', role: 'companion'};
+    kids.push(
+      el('div', {class: 'net-ins-head'},
+        el('div', {class: 'dev-ico'}, icon(d.kind === 'phone' ? 'phone' : 'chip')),
+        el('div', {class: 'grow', style: 'min-width:0'},
+          el('h2', {class: 'ell'}, d.name),
+          el('div', {class: 'small mute ell'}, roleOf(d.role) + ' · Reached through another device'))),
+      el('div', {class: 'small mute'}, d.name + ' shares the library through another device. Pair it here to inspect it live and transfer directly.'),
+      el('div', {class: 'btns'}, btn('Pair a phone or computer', () => go('settings/household'), 'primary', 'plus')));
   }
-  if (st && st.total) { const p = pctOf(st.total - st.free, st.total); phoneStats.push(stat('disk', 'Storage', size(st.free) + ' free', meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin'), 'devices/health', 'Phone health')); }
-  const appV = live && live.app_version ? live.app_version : ap && ap.version;
-  if (appV) phoneStats.push(stat('phone', 'Mai An', ver(appV), null, 'devices/updates', 'Updates'));
-  const phone = el('div', {class: 'card dev'},
-    el('div', {class: 'dev-head'},
-      el('div', {class: 'dev-ico ' + (live ? 'on' : '')}, icon('phone')),
-      el('div', {class: 'grow'}, el('h2', {class: 'ell'}, name),
-        el('div', {class: 'small mute ell'}, live ? (linked(s) ? 'Live · ' : '') + viaOf(live) + ' · checked in ' + ago(live.ago) : s.away ? s.away.title : s.last_client ? 'Not connected' : 'Not paired yet')),
-      live ? refreshBtn(phoneAsk ? 'Asking ' + name + ' for a fresh report…' : 'Ask ' + name + ' for a fresh report', !!phoneAsk, refreshPhone) : btn(s.last_client ? 'Connect' : 'Pair', () => go('settings/sync'), 'ghost'),
-      up ? el('button', {class: 'badge ' + up.tone, onclick: () => go('devices/updates')}, up.label) : live ? badge('Connected', 'ok') : badge('Away')),
-    phoneStats.length ? el('div', {class: 'dev-stats'}, phoneStats) : el('div', {class: 'small mute'}, live ? 'Waiting for its first health report.' : 'Its battery, storage and version show here once it connects.'));
-  const macStats = [];
-  if (m.total) { const p = pctOf(m.total - m.free, m.total); macStats.push(stat('disk', 'Disk', size(m.free) + ' free', meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin'))); }
-  macStats.push(stat('wave', 'Analysis', s.ffmpeg ? (s.services.offload ? 'Ready' : 'Off') : 'ffmpeg missing', null, 'settings/mac', 'Services on this computer'));
-  macStats.push(stat('box', 'Companion', 'v' + s.version + (cuOut ? ' → ' + cu.latest : ''), null, 'settings/selfupdate', cuOut ? 'Companion ' + cu.latest + ' is out' : 'Companion updates'));
-  const mac = el('div', {class: 'card dev'},
-    el('div', {class: 'dev-head'},
-      el('div', {class: 'dev-ico on mac'}, icon('chip')),
-      el('div', {class: 'grow'}, el('h2', {class: 'ell'}, s.name),
-        el('div', {class: 'small mute ell'}, ['This computer', m.os ? (m.os_name || 'macOS') + ' ' + m.os : null, s.ips.length ? s.ips[0] + ':' + s.port : 'no network'].filter(Boolean).join(' · '))),
-      refreshBtn('Check this computer again', macAsk, refreshMac),
-      el('button', {class: 'badge ' + (on === CORE_SVCS.length ? 'ok' : 'warn'), onclick: () => go('settings/mac')}, on + ' of ' + CORE_SVCS.length + ' services on')),
-    el('div', {class: 'dev-stats'}, macStats));
-  fill('devCards', phone, mac);
+  const wrap = el('div', {class: 'net-ins-anim stack', style: 'gap:12px'}, kids);
+  host.replaceChildren(wrap);
+}
+
+function edgeMenuItems(s, e, n) {
+  return [
+    {note: n.name + ': ' + pathWord(e.path, n.role !== 'phone') + (e.rtt_ms != null ? ' · ' + msText(e.rtt_ms) : '')},
+    e.relay ? {note: 'Relay: ' + relayPlace(e.relay) + ' (' + e.relay + ')'} : null,
+    e.shared != null ? {note: compact(e.shared) + ' songs on both'} : null,
+    '-',
+    n.wakeable && n.state !== 'up' ? {label: 'Wake it', icon: 'bell', run: () => wakeIt(n.name)} : null,
+    {label: 'The whole link journal', icon: 'list', run: () => go('devices/activity')},
+  ];
 }
 
 export function renderAttention(s) {

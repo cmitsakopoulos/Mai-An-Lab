@@ -113,8 +113,9 @@ function ringPart(n) {
 const pace = r => Math.max(0.35, Math.min(2.6, 2.6 - Math.log10(Math.max(1, (r || 1e4) / 1e4)) * 0.75));
 
 /// Draws (or patches) [g] into [host]. [on.node](n, el) and [on.edge](e,
-/// n, el) open their menus.
-export function drawGraph(host, g, lens, on) {
+/// n, el) select/inspect; optional [on.nodeMenu]/[on.edgeMenu] open quick
+/// context menus on right-click. [opts] carries `{selectedNode, selectedEdge, nodeMeta}`.
+export function drawGraph(host, g, lens, on, opts = {}) {
   let svg = host.querySelector('svg.ng');
   if (!svg) {
     svg = sv('svg', {class: 'ng', viewBox: `0 0 ${W} ${H}`, role: 'group', 'aria-label': 'The household'});
@@ -127,6 +128,9 @@ export function drawGraph(host, g, lens, on) {
   const byUid = new Map(g.nodes.map(n => [n.uid, n]));
   const edgeOf = new Map(g.edges.map(e => [e.b, e]));
   const maxSongs = Math.max(1, ...g.nodes.map(n => n.songs || 0));
+  const selNode = opts.selectedNode || null;
+  const selEdge = opts.selectedEdge || null;
+  const nodeMeta = opts.nodeMeta || {};
 
   // ── Edges ──
   const keepE = new Set();
@@ -137,12 +141,15 @@ export function drawGraph(host, g, lens, on) {
     const ge = keyed(E, e.b, () => {
       const x = sv('g', {class: 'ng-edge', tabindex: '0', role: 'button'});
       x.addEventListener('click', ev => { ev.stopPropagation(); on.edge(x.__e, x.__n, x); });
+      x.addEventListener('contextmenu', ev => { if (on.edgeMenu) { ev.preventDefault(); ev.stopPropagation(); on.edgeMenu(x.__e, x.__n, x); } });
       x.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); on.edge(x.__e, x.__n, x); } });
       return x;
     });
     ge.__e = e; ge.__n = n;
     const moving = (e.flows || []).length > 0;
-    ge.setAttribute('class', 'ng-edge p-' + e.path + (moving ? ' moving' : ''));
+    const isSel = selEdge === e.b;
+    ge.setAttribute('class', 'ng-edge p-' + e.path + (moving ? ' moving' : '') + (isSel ? ' is-sel' : ''));
+    ge.setAttribute('aria-pressed', String(isSel));
     ge.setAttribute('aria-label', n.name + ': ' + pathWord(e.path, n.role !== 'phone'));
     // A relayed link bends through its relay.
     const [mx, my] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -164,16 +171,27 @@ export function drawGraph(host, g, lens, on) {
     const sig = (e.flows || []).map(f => f.what + (f.to_them ? '>' : '<') + pace(f.rate).toFixed(1)).join(',') + '|' + d;
     if (fl.dataset.sig !== sig) {
       fl.dataset.sig = sig;
-      fl.replaceChildren(...(e.flows || []).slice(0, 3).map((f, i) => {
-        const p = sv('path', {class: 'ng-flow ' + f.what, d: f.to_them ? d : dBack});
-        p.style.animationDuration = pace(f.rate).toFixed(2) + 's';
-        p.style.animationDelay = (-i * 0.3) + 's';
-        return p;
-      }));
+      const kids = [];
+      (e.flows || []).slice(0, 3).forEach((f, i) => {
+        const pathD = f.to_them ? d : dBack;
+        const durSec = pace(f.rate).toFixed(2) + 's';
+        const delaySec = (-i * 0.35).toFixed(2) + 's';
+        const glow = sv('path', {class: 'ng-flow-glow ' + f.what, d: pathD});
+        glow.style.animationDuration = durSec;
+        glow.style.animationDelay = delaySec;
+        const p = sv('path', {class: 'ng-flow ' + f.what, d: pathD});
+        p.style.animationDuration = durSec;
+        p.style.animationDelay = delaySec;
+        kids.push(glow, p);
+      });
+      fl.replaceChildren(...kids);
     }
     // Where the label sits: the curve's middle, a little above it.
     const lx = (a[0] + 2 * ctl[0] + b[0]) / 4, ly = (a[1] + 2 * ctl[1] + b[1]) / 4;
     const relayName = relayPlace(e.relay);
+    const rPulse = keyed(ge, 'relay-pulse', () => sv('circle', {class: 'ng-relay-pulse', r: '5'}));
+    rPulse.setAttribute('cx', lx); rPulse.setAttribute('cy', ly);
+    rPulse.style.display = e.path === 'relay' ? '' : 'none';
     const relay = keyed(ge, 'relay', () => sv('circle', {class: 'ng-relay', r: '5'}));
     relay.setAttribute('cx', lx); relay.setAttribute('cy', ly);
     relay.style.display = e.path === 'relay' ? '' : 'none';
@@ -196,19 +214,38 @@ export function drawGraph(host, g, lens, on) {
     if (!p) continue;
     keepN.add(n.uid);
     const e = edgeOf.get(n.uid);
+    const meta = nodeMeta[n.uid] || {};
+    const moving = !!(e && (e.flows || []).length);
+    const isSel = selNode === n.uid;
     const gn = keyed(N, n.uid, () => {
-      const x = sv('g', {class: 'ng-node', tabindex: '0', role: 'button'});
+      const x = sv('g', {class: 'ng-node is-enter', tabindex: '0', role: 'button'});
       x.addEventListener('click', ev => { ev.stopPropagation(); on.node(x.__n, x); });
+      x.addEventListener('contextmenu', ev => { if (on.nodeMenu) { ev.preventDefault(); ev.stopPropagation(); on.nodeMenu(x.__n, x); } });
       x.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); on.node(x.__n, x); } });
-      x.append(sv('circle', {class: 'ng-ring-bg'}), sv('circle', {class: 'ng-ring', pathLength: '100'}), sv('circle', {class: 'ng-dot'}));
+      x.append(
+        sv('circle', {class: 'ng-aura'}),
+        sv('circle', {class: 'ng-sel-ring'}),
+        sv('circle', {class: 'ng-ring-bg'}),
+        sv('circle', {class: 'ng-ring', pathLength: '100'}),
+        sv('circle', {class: 'ng-dot'}),
+      );
       return x;
     });
     gn.__n = n;
-    gn.setAttribute('class', 'ng-node s-' + n.state + (n.here ? ' here' : '') + (n.role === 'server' ? ' server' : ''));
+    gn.setAttribute('class',
+      'ng-node s-' + n.state
+      + (n.here ? ' here' : '')
+      + (n.role === 'server' ? ' server' : '')
+      + (isSel ? ' is-sel' : '')
+      + (moving || meta.busy ? ' is-busy' : '')
+      + (meta.charging ? ' is-charging' : ''));
+    gn.setAttribute('aria-pressed', String(isSel));
     gn.setAttribute('aria-label', n.name + ': ' + nodeLine(n, e, 'links'));
     gn.style.transform = `translate(${p[0].toFixed(1)}px,${p[1].toFixed(1)}px)`;
     const r = 20 + 13 * Math.sqrt((n.songs || 0) / maxSongs);
-    const [bg, ring, dot] = gn.children;
+    const [aura, selRing, bg, ring, dot] = gn.children;
+    aura.setAttribute('r', (r + 13).toFixed(1));
+    selRing.setAttribute('r', (r + 9).toFixed(1));
     for (const c of [bg, ring]) c.setAttribute('r', (r + 5).toFixed(1));
     dot.setAttribute('r', r.toFixed(1));
     const part = ringPart(n);
@@ -223,17 +260,20 @@ export function drawGraph(host, g, lens, on) {
     ic.dataset.role = n.role;
     text(gn, 'ng-name', 0, r + 22, n.name);
     text(gn, 'ng-sub', 0, r + 37, nodeLine(n, e, lens));
-    // Music: songs that exist only there (the last copy).
-    const only = lens === 'music' && n.only_here > 0 ? compact(n.only_here) + ' only here' : '';
+    // Music: unique songs badge; otherwise show live vitals pill (battery/offload/services).
+    const pillText = (lens === 'music' && n.only_here > 0) ? compact(n.only_here) + ' only here' : (meta.pill || '');
+    const pillTone = (lens === 'music' && n.only_here > 0) ? 'acc' : (meta.tone || '');
     const badge = keyed(gn, 'badge', () => sv('g', {class: 'ng-badge'}));
-    if (badge.dataset.t !== only) {
-      badge.dataset.t = only;
+    const bSig = pillTone + '|' + pillText;
+    if (badge.dataset.t !== bSig) {
+      badge.dataset.t = bSig;
+      badge.setAttribute('class', 'ng-badge' + (pillTone ? ' t-' + pillTone : ''));
       badge.replaceChildren();
-      if (only) {
-        const w = 10 + only.length * 6.2;
+      if (pillText) {
+        const w = 12 + pillText.length * 6.1;
         badge.append(sv('rect', {x: (r * 0.55).toFixed(1), y: (-r - 12).toFixed(1), width: w.toFixed(1), height: '18', rx: '9'}));
         const t = sv('text', {x: (r * 0.55 + w / 2).toFixed(1), y: (-r + 1).toFixed(1), 'text-anchor': 'middle'});
-        t.textContent = only;
+        t.textContent = pillText;
         badge.append(t);
       }
     }
