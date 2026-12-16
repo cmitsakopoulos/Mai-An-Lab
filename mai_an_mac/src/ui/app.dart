@@ -2,7 +2,7 @@
 const uiAppJs = r'''
 import {app} from '/js/state.js';
 import {
-  $, post, go, closeMenu, notify, getMenuOpen, liveClient, viaOf, linked,
+  $, post, go, openMenu, closeMenu, popper, notify, getMenuOpen, liveClient, viaOf, linked,
   healthWarnings, H_, remote,
 } from '/js/core.js';
 import {createEventStream, clearConfirmCache} from '/js/rpc.js';
@@ -221,8 +221,7 @@ function focusSearch() {
     else { $('searchQ')?.focus(); $('searchQ')?.select(); }
   }, 0);
 }
-$('quit').hidden = remote;
-$('quit').addEventListener('click', async () => {
+async function quitCompanion() {
   const ok = await confirmPrompt({
     title: 'Stop Mai An Companion?',
     message: 'The phone loses its connection until you open Mai An Companion again.',
@@ -233,7 +232,27 @@ $('quit').addEventListener('click', async () => {
   if (!ok) return;
   await post('/api/quit');
   stopped();
-});
+}
+const powerMenu = () => [
+  {note: 'Companion mode'},
+  {
+    label: 'Low-power relay mode',
+    sub: 'Under development',
+    icon: 'battery',
+    disabled: true,
+    title: 'Under development',
+  },
+  ...(remote
+    ? [{note: 'Quit is only available on this computer.'}]
+    : ['-', {
+        label: 'Quit Companion',
+        sub: 'Stop the background server',
+        icon: 'power',
+        danger: true,
+        run: quitCompanion,
+      }]),
+];
+popper($('powerBtn'), b => openMenu(b, powerMenu));
 
 // Global file drag-and-drop.
 let depth = 0;

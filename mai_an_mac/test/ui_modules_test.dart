@@ -171,7 +171,15 @@ void main() {
     expect(uiHtml, contains('class="topbar"'));
     expect(uiHtml, isNot(contains('<aside class="side">')));
     expect(uiHtml, contains('class="menu top-nav" id="menu"'));
-    expect(uiHtml, contains('class="top-gear"'));
+    expect(uiHtml, isNot(contains('id="quit"')));
+    final navStart = uiHtml.indexOf('id="menu"');
+    final navEnd = uiHtml.indexOf('</nav>', navStart);
+    final navHtml = uiHtml.substring(navStart, navEnd);
+    expect(navHtml, contains('class="top-gear"'));
+    expect(navHtml, contains('id="powerBtn"'));
+    expect(uiModules['/js/app.js'], contains('Low-power relay mode'));
+    expect(uiModules['/js/app.js'], contains('Under development'));
+    expect(uiModules['/js/app.js'], contains('Quit Companion'));
   });
 
   test('Downloads section and module exist without sidebar nav entry', () {

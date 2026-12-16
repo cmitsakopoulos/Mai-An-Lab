@@ -62,22 +62,21 @@ svg{display:block}
 .dot.off{background:var(--bad)} .dot.busy{background:var(--accent)}
 @keyframes pulse{50%{box-shadow:0 0 0 7px transparent}}
 nav.top-nav{display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:var(--card);border:1px solid var(--line2);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.04);max-width:100%;overflow-x:auto;scrollbar-width:none}
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.04);max-width:100%;overflow-x:auto;scrollbar-width:none;justify-self:center}
 nav.top-nav::-webkit-scrollbar{display:none}
-nav.top-nav a{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;color:var(--mute);text-decoration:none;font-weight:600;font-size:13px;white-space:nowrap;flex:none;transition:color .15s,background .15s}
-nav.top-nav a svg{width:16px;height:16px;flex:none;opacity:.85}
-nav.top-nav a:hover{color:var(--ink);background:var(--card2)}
-nav.top-nav a.on{color:var(--ink);background:var(--accent-soft);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 42%,transparent)}
-nav.top-nav a.on svg{color:var(--accent);opacity:1}
+nav.top-nav a,nav.top-nav .nav-power{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;border:0;background:none;color:var(--mute);text-decoration:none;font-weight:600;font-size:13px;white-space:nowrap;flex:none;transition:color .15s,background .15s}
+nav.top-nav a svg,nav.top-nav .nav-power svg{width:16px;height:16px;flex:none;opacity:.85}
+nav.top-nav a:hover,nav.top-nav .nav-power:hover{color:var(--ink);background:var(--card2);filter:none}
+nav.top-nav a.on,nav.top-nav .nav-power[aria-expanded=true]{color:var(--ink);background:var(--accent-soft);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 42%,transparent)}
+nav.top-nav a.on svg,nav.top-nav .nav-power[aria-expanded=true] svg{color:var(--accent);opacity:1}
+nav.top-nav .nav-sep{width:1px;height:18px;margin:0 3px;background:var(--line2);flex:none}
+nav.top-nav .top-gear{padding:6px 10px}
+nav.top-nav .top-gear .l{display:none}
+nav.top-nav .nav-power{gap:4px;padding:6px 9px 6px 10px}
+nav.top-nav .nav-power .caret{width:11px;height:11px;opacity:.7}
+nav.top-nav .nav-power:active{transform:none}
 .top-right{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0}
 .top-right .ver{font-size:11px;color:var(--faint);white-space:nowrap}
-.top-gear{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 10px;border-radius:999px;color:var(--mute);
-  text-decoration:none;background:var(--card);border:1px solid var(--line);font-size:12.5px;font-weight:600}
-.top-gear svg{width:17px;height:17px;flex:none}
-.top-gear .l{display:none}
-.top-gear:hover{color:var(--ink);border-color:var(--line2)}
-.top-gear.on{color:var(--ink);background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 42%,transparent)}
-.top-gear.on svg{color:var(--accent)}
 .count{margin-left:2px;font-size:10.5px;font-weight:700;min-width:18px;height:18px;padding:0 6px;border-radius:99px;display:inline-grid;place-items:center;
   background:var(--card3);color:var(--ink)}
 .count:empty{display:none}
@@ -97,7 +96,7 @@ nav.top-nav a.on svg{color:var(--accent);opacity:1}
   .topbar{gap:8px;padding:8px 12px}
   .who{display:none}
   nav.top-nav a span.l{display:none}
-  nav.top-nav a{padding:7px 10px}
+  nav.top-nav a,nav.top-nav .nav-power{padding:7px 10px}
   .content{padding:18px 16px 76px}
 }
 .stopped .content{opacity:.4;pointer-events:none}
@@ -550,7 +549,7 @@ details.fold[open] .fold-body{animation:fold .22s cubic-bezier(.2,.8,.2,1)}
 .menu-pop .mi small{color:var(--faint);font-size:11.5px;font-variant-numeric:tabular-nums;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .menu-pop .mi.on{background:var(--accent-soft)}
 .menu-pop .mi.two>span{display:flex;flex-direction:column;min-width:0;text-align:left}
-.menu-pop .mi.two small{display:block;max-width:none;color:var(--mute);margin-top:1px}
+.menu-pop .mi.two small{display:block;max-width:none;color:var(--mute);margin-top:1px;white-space:normal;line-height:1.3}
 .np-acts .lab{display:inline-flex;flex-direction:column;align-items:center;gap:1px;min-width:46px;padding:2px 4px}
 .np-acts .lab small{font-size:8px;font-weight:700;letter-spacing:.06em;line-height:11px;color:var(--mute);max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .np-acts .lab.on svg{color:var(--accent)}

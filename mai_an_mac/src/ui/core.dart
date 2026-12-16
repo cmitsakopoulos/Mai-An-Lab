@@ -126,6 +126,7 @@ export const ICON = {
   disc: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
   lock: 'M5 11h14v10H5z|M8 11V7a4 4 0 0 1 8 0v4',
   sliders: 'M4 21v-7|M4 10V3|M12 21v-9|M12 8V3|M20 21v-5|M20 12V3|M1 14h6|M9 8h6|M17 16h6',
+  power: 'M12 2v10|M18.36 6.64a9 9 0 1 1-12.73 0',
 };
 
 export function icon(name) {
