@@ -14,7 +14,6 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_lab/search/search_controller.dart';
 import 'package:mai_an_lab/soulseek/iphone_soulseek_account.dart';
-import 'package:mai_an_lab/soulseek/soulseek_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_native_engine.dart';
 import 'package:mai_an_lab/soulseek/soulseek_session.dart';
 import 'package:mai_an_lab/sources/source_config.dart';
