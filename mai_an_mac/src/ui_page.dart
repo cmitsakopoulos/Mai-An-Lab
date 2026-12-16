@@ -19,10 +19,8 @@ const uiHtml = r'''<!doctype html>
 <div class="app">
   <header class="topbar" id="topbar">
     <div class="top-left">
-      <a href="#home" class="brand" title="Mai An Companion">
-        <div class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="#111"><rect x="3" y="9.5" width="3" height="5" rx="1.5"/><rect x="8" y="6" width="3" height="12" rx="1.5"/><rect x="13" y="3" width="3" height="18" rx="1.5"/><rect x="18" y="7.5" width="3" height="9" rx="1.5"/></svg></div>
-        <div class="brand-txt"><b>Mai An</b><span id="brandSub">Companion</span></div>
-      </a>
+      <a href="#home" class="logo" title="Mai An Companion — Home" aria-label="Mai An Home"><svg width="18" height="18" viewBox="0 0 24 24" fill="#111"><rect x="3" y="9.5" width="3" height="5" rx="1.5"/><rect x="8" y="6" width="3" height="12" rx="1.5"/><rect x="13" y="3" width="3" height="18" rx="1.5"/><rect x="18" y="7.5" width="3" height="9" rx="1.5"/></svg></a>
+      <h1 class="top-title ell" id="pageTitle">Home</h1>
       <div class="who" id="who" role="button" tabindex="0" title="The phone"><span class="dot" id="whoDot"></span><div class="ell"><div class="t ell" id="whoName">Connecting…</div><div class="s ell" id="whoSub"></div></div></div>
     </div>
     <nav class="menu top-nav" id="menu" aria-label="Main navigation">
@@ -36,20 +34,12 @@ const uiHtml = r'''<!doctype html>
       <a href="#settings" data-page="settings" class="top-gear" title="Settings (, or g ,)" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="l">Settings</span><span class="count" id="cSettings"></span></a>
       <button class="nav-power" id="powerBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="Power &amp; modes" aria-label="Power and companion modes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg><svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
     </nav>
-    <div class="top-right"><span class="ver" id="ver"></span></div>
   </header>
 
   <main class="content">
 
   <!-- ── Home (overview + unified Search & Downloads row) ── -->
   <section class="page" data-page="home">
-    <div class="page-head">
-      <div><h1 id="greet">Home</h1><p id="homeSub">Your phone and this computer, at a glance.</p></div>
-      <div class="right" id="searchActions" hidden>
-        <button class="ghost" id="searchFilters" aria-expanded="false" aria-controls="searchRefine">Filters <span class="count acc" id="searchFilterCount"></span></button>
-        <button class="ghost icon" id="searchSettings" title="Search settings" aria-label="Search settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
-      </div>
-    </div>
     <div class="lib-bar toolbar home-search-bar" id="homeSearchBar">
       <div class="sbox" id="searchBox" data-src="local">
         <button class="sbox-src" id="searchSrc" type="button" aria-haspopup="menu" aria-expanded="false" title="Where to search"></button>
@@ -69,6 +59,10 @@ const uiHtml = r'''<!doctype html>
       <button class="primary" id="searchGo" hidden>Search</button>
       <button class="ghost slsk-status" id="slskStatusBtn" type="button" hidden title="Soulseek status and controls"><span class="dot" id="slskStatusDot"></span><span id="slskStatusText">Soulseek</span></button>
       <button class="ghost dl-row-btn" id="homeDownloadsBtn" type="button" hidden title="Downloads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span id="homeDlLabel">Downloads</span><span class="count" id="homeDlBadge"></span></button>
+      <div class="right row" id="searchActions" hidden style="gap:8px;margin-left:auto">
+        <button class="ghost" id="searchFilters" aria-expanded="false" aria-controls="searchRefine">Filters <span class="count acc" id="searchFilterCount"></span></button>
+        <button class="ghost icon" id="searchSettings" title="Search settings" aria-label="Search settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
+      </div>
     </div>
     <div id="searchViewBar" class="lib-bar" hidden>
       <div class="seg" id="searchMediaType" aria-label="Result type"><button data-v="all">All</button><button data-v="track">Tracks</button><button data-v="album">Albums</button><button data-v="artist">Artists</button></div>
@@ -103,6 +97,7 @@ const uiHtml = r'''<!doctype html>
     <div id="searchBody" hidden></div>
     <div id="searchSelection" class="selbar" aria-label="Search selection" hidden></div>
     <div id="homeShelves">
+      <p class="page-sub" id="homeSub">Your phone and this computer, at a glance.</p>
       <div class="card" id="notifCard" hidden style="margin-top:16px"></div>
       <div class="hero" id="hero" hidden></div>
       <div class="card" id="foldersCard" hidden style="margin-top:16px"></div>
@@ -121,7 +116,6 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Network (5.0 C2, was Devices): the household, then the phone's health, updates and problems ── -->
   <section class="page" data-page="devices" hidden>
-    <div class="page-head"><div><h1>Network</h1><p>Every device that shares your library: how it is reached, how it is, and anything that needs a look.</p></div></div>
     <div class="card net" id="netMap" aria-label="The household"></div>
     <div class="grid g2 dev-cards" id="devCards"></div>
     <div class="sec" id="sec-attention" hidden>
@@ -251,7 +245,7 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Library: the phone's catalogue, browsed and acted on ── -->
   <section class="page" data-page="library" hidden>
-    <div class="page-head"><div><h1>Library</h1><p id="libSub">Your songs, on the phone and on this computer.</p></div>
+    <div class="page-bar"><p class="page-sub ell" id="libSub">Your songs, on the phone and on this computer.</p>
       <div class="right"><div class="seg" id="libTabs"><button data-v="tracks" class="on">Tracks</button><button data-v="metadata">Metadata</button><button data-v="review">To review<span class="count" id="tabReview"></span></button></div></div></div>
     <div id="libEmpty"></div>
     <div id="libMain"><div id="libFetch"></div>
@@ -291,16 +285,13 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Downloads (5.2.2 C6: live queue + household history) ── -->
   <section class="page" data-page="downloads" hidden>
-    <div class="page-head">
-      <div><h1>Downloads</h1></div>
-      <div class="right" id="dlActions"></div>
-    </div>
+    <div class="page-bar end-only"><div class="right" id="dlActions"></div></div>
     <div id="dlBody"></div>
   </section>
 
   <!-- ── Playlists ── -->
   <section class="page" data-page="playlists" hidden>
-    <div class="page-head"><div><h1>Playlists</h1><p id="plSub">The phone's playlists. Edits made here apply on the phone the next time it checks in.</p></div><div class="right"><button class="primary" id="plNew"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New playlist</button></div></div>
+    <div class="page-bar"><p class="page-sub ell" id="plSub">The phone's playlists. Edits made here apply on the phone the next time it checks in.</p><div class="right"><button class="primary" id="plNew"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New playlist</button></div></div>
     <div id="plBanners" class="stack" style="margin-bottom:14px"></div>
     <div id="plEmpty"></div>
     <div class="pl" id="plMain">
@@ -311,8 +302,8 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Jarvis Assistant (Phase B9) ── -->
   <section class="page" data-page="jarvis" hidden>
-    <div class="page-head">
-      <div><h1>Jarvis</h1><p>Your phone's music assistant — playback, library queries, research, and curation streamed live.</p></div>
+    <div class="page-bar">
+      <p class="page-sub ell">Your phone's music assistant — playback, library queries, research, and curation streamed live.</p>
       <div class="right row" style="gap:8px;flex-wrap:wrap">
         <span class="pill" id="jarvisBadge">Connecting…</span>
         <button class="pill" id="jarvisTts" title="Toggle voice replies on the phone">Phone voice</button>
@@ -337,8 +328,8 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Audio & DSP (Phase B4) ── -->
   <section class="page" data-page="audio" hidden>
-    <div class="page-head">
-      <div><h1>Audio &amp; DSP</h1><p>10-band equalizer, Dynamism enhancement, and Punch controls live on the phone.</p></div>
+    <div class="page-bar">
+      <p class="page-sub ell">10-band equalizer, Dynamism enhancement, and Punch controls live on the phone.</p>
       <div class="right" id="audioHeadRight"></div>
     </div>
     <div id="audioBody"></div>
@@ -347,13 +338,11 @@ const uiHtml = r'''<!doctype html>
 
   <!-- ── Settings: one page for both devices, grouped by what each setting is for ── -->
   <section class="page" data-page="settings" hidden>
-    <div class="page-head">
-      <div><h1>Settings</h1><p id="settingsSub">Both devices in one place, grouped by what a setting is for. Changes apply right away.</p></div>
-    </div>
     <div class="lib-bar toolbar" id="setBar">
       <input type="search" id="setQ" placeholder="Search settings" aria-label="Search settings">
       <div class="seg" id="setDev" role="group" aria-label="Device"><button data-d="phone" aria-pressed="false" title="What the phone does, and what it shares with this computer. Click again to see everything">Phone</button><button data-d="mac" aria-pressed="false" title="What this computer does, and what it shares with the phone. Click again to see everything">Computer</button><button data-d="both" aria-pressed="false" title="Only what the phone and this computer do together: pairing, reaching the computer, transfers. Click again to see everything">Both</button></div>
       <span class="grow"></span>
+      <span class="tiny faint" id="ver"></span>
       <span class="tiny mute num" id="setMeta"></span>
       <button class="ghost" id="setRefresh" title="Read the phone's settings again">Refresh</button>
     </div>

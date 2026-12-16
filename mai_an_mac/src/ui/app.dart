@@ -28,6 +28,11 @@ import {
   playFromItem, playPaths, enqueue, canDo, startRadio, initPlayer, nowCmd,
 } from '/js/player.js';
 
+const PAGE_TITLES = {
+  home: 'Home', library: 'Library', downloads: 'Downloads', playlists: 'Playlists',
+  jarvis: 'Jarvis', audio: 'Audio & DSP', devices: 'Network', settings: 'Settings',
+};
+
 // Sidebar order: Search & Downloads now live inside Home.
 const PAGES = {
   home: s => { renderHome(s); renderSearch(s); },
@@ -71,8 +76,7 @@ function renderSide(s) {
   const bat = live && h && h.battery && h.battery.level != null ? ' · ' + h.battery.level + '%' + (h.battery.charging ? ' ⚡' : '') : '';
   $('who').title = linked(s) ? 'Live: what you send reaches the phone at once' : 'The phone';
   $('whoSub').textContent = live ? (linked(s) ? 'Live · ' : '') + viaOf(live) + bat : (s.away ? s.away.title : s.last_client ? 'Last seen: ' + s.last_client : 'Waiting to pair');
-  $('ver').textContent = 'v' + s.version;
-  $('brandSub').textContent = 'Companion for ' + ((s.mac && s.mac.os_name) || 'macOS');
+  if ($('ver')) $('ver').textContent = 'v' + s.version;
   app.restarting = !!(s.companion_update && s.companion_update.phase === 'restarting');
   const set = (id, text, cls) => { const e = $(id); e.textContent = text || ''; e.className = 'count' + (cls ? ' ' + cls : ''); };
   const moving = s.pending.length + (s.prep ? s.prep.total - s.prep.done : 0) + (s.incoming ? 1 : 0);
@@ -126,6 +130,7 @@ function showPage(p, sub = '') {
   for (const sec of document.querySelectorAll('section.page')) sec.hidden = sec.dataset.page !== p;
   for (const a of document.querySelectorAll('nav.menu a[data-page]')) a.classList.toggle('on', a.dataset.page === p);
   document.body.dataset.page = p;
+  if ($('pageTitle')) $('pageTitle').textContent = PAGE_TITLES[p] || 'Mai An';
   app.sub = sub;
   const want = '#' + p + (sub ? '/' + sub : '');
   if (location.hash !== want) history.replaceState(null, '', want);

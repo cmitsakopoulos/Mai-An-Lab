@@ -41,7 +41,7 @@ function changed(part, sig) {
 }
 
 export function renderHome(s) {
-  $('greet').textContent = greeting();
+  if ($('pageTitle') && onHome()) $('pageTitle').textContent = greeting();
   statusLine(s);
   notifCard(s);
   pairHero(s);

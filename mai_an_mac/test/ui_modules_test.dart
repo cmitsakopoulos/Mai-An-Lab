@@ -170,8 +170,13 @@ void main() {
   test('Top segmented header replaces left sidebar', () {
     expect(uiHtml, contains('class="topbar"'));
     expect(uiHtml, isNot(contains('<aside class="side">')));
+    expect(uiHtml, isNot(contains('class="page-head"')));
+    expect(uiHtml, contains('class="top-title ell" id="pageTitle"'));
     expect(uiHtml, contains('class="menu top-nav" id="menu"'));
     expect(uiHtml, isNot(contains('id="quit"')));
+    final topLeftEnd = uiHtml.indexOf('<nav class="menu top-nav"');
+    final topLeftHtml = uiHtml.substring(uiHtml.indexOf('class="top-left"'), topLeftEnd);
+    expect(topLeftHtml.indexOf('class="logo"'), lessThan(topLeftHtml.indexOf('id="pageTitle"')));
     final navStart = uiHtml.indexOf('id="menu"');
     final navEnd = uiHtml.indexOf('</nav>', navStart);
     final navHtml = uiHtml.substring(navStart, navEnd);
