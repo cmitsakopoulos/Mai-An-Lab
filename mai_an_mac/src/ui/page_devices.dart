@@ -245,8 +245,8 @@ async function pullEdgeJournal(n) {
 
 function netSigOf(s) {
   if (!s) return '';
-  const cls = (s.clients || []).map(c => `${c.name}:${c.via}:${c.rtt}:${c.ago < 90 ? 1 : 0}:${c.cache || 0}`).join(',');
-  const comps = ((s.household && s.household.computers) || []).map(c => `${c.uid}:${c.role}:${!!c.running}:${c.rtt}:${c.error || ''}:${c.synced || 0}`).join(',');
+  const cls = (s.clients || []).map(c => `${c.name}:${c.via}:${c.rtt == null ? '' : Math.round(c.rtt)}:${c.ago < 90 ? 1 : 0}:${c.cache || 0}`).join(',');
+  const comps = ((s.household && s.household.computers) || []).map(c => `${c.uid}:${c.role}:${!!c.running}:${c.rtt == null ? '' : Math.round(c.rtt)}:${c.error || ''}:${c.synced || 0}`).join(',');
   const st = (s.streams || []).map(x => `${x.id || x.key || ''}:${x.rate || 0}`).join(',');
   const off = s.offload ? `${!!s.offload.active}:${s.offload.done || 0}:${s.offload.total || 0}` : '';
   return `${s.role || ''}|${s.songs || 0}|${cls}|${comps}|${st}|${off}|${s.remote ? s.remote.state || '' : ''}`;
@@ -592,7 +592,7 @@ function insTabBar(items, active) {
     }, label)));
 }
 
-let insSig = '';
+let insSig = '', insSelKey = '';
 function renderInspector(s) {
   const host = $('nodeInspector');
   if (!host) return null;
@@ -627,18 +627,59 @@ function renderInspector(s) {
   const on = CORE_SVCS.filter(k => s.services[k] === true).length;
   const up = updateState(s);
   const cu = s.companion_update, cuOut = cu && cu.available && !cu.why_not;
+
+  // Compute dynamic subtitle text cleanly so time/ping ticks patch #insSub in place without rebuilding the panel.
+  let subText = null;
+  if (target.kind === 'edge') {
+    const n = target.node, e = target.edge;
+    subText = pathWord(e.path, n.role !== 'phone') + (e.rtt_ms != null ? ' · ' + msText(e.rtt_ms) : '');
+  } else if (target.kind === 'phone') {
+    const p = target.phone, isLive = p && p.live && live && live.name === p.name, c = p && p.client;
+    subText = isLive
+      ? (linked(s) ? 'Live · ' : '') + viaOf(live) + (live.rtt != null ? ' · ' + ms(live.rtt) : '') + ' · ' + ago(live.ago)
+      : c ? 'Last seen ' + ago(c.ago) : (target.node && target.node.state === 'asleep' ? 'Asleep · wakeable' : s.away ? s.away.title : 'Not connected');
+  } else if (target.kind === 'mac') {
+    subText = ['This computer', roleOf(s.role), m.os ? (m.os_name || 'macOS') + ' ' + m.os : null, s.ips.length ? s.ips[0] + ':' + s.port : 'no network'].filter(Boolean).join(' · ');
+  } else if (target.kind === 'computer') {
+    const c = target.computer;
+    subText = roleOf(c.role) + ' · ' + (c.running ? 'Syncing…' : c.error ? c.error : c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet');
+  } else {
+    const d = target.device || target.node || {role: 'companion'};
+    subText = roleOf(d.role) + ' · Reached through another device';
+  }
+
+  const selKey = target.kind + '|' + ((target.node && target.node.uid) || (target.phone && target.phone.name) || (target.computer && target.computer.uid) || 'here') + '|' + insTab;
+  const ov = insTab === 'overview';
   const nextSig = JSON.stringify([
-    target.kind, insTab, target.node && target.node.uid, target.node && target.node.state,
-    target.edge && [target.edge.path, target.edge.rtt_ms, target.edge.relay, target.edge.shared, target.edge.flows],
-    edgeJrn.length, edgeJrnUid,
-    target.phone && [target.phone.name, target.phone.live, target.phone.client?.ago, target.phone.client?.rtt, target.phone.client?.cache, target.phone.client?.app_version],
-    target.computer && [target.computer.name, target.computer.role, target.computer.running, target.computer.error, target.computer.rtt, target.computer.songs, target.computer.free, target.computer.cache, target.computer.synced],
-    !!live, live && linked(s), live && viaOf(live),
-    !!phoneAsk, !!macAsk, up && [up.tone, up.label], b && [b.level, !!b.charging, b.temp],
-    st && [st.free, st.total], ap && ap.version,
-    s.name, s.role, m.free, m.total, s.ips[0], s.port, s.ffmpeg, s.services.offload, s.offload, s.stream_cache?.used, s.version, cuOut && cu.latest, on,
+    selKey,
+    target.kind === 'edge' ? [target.edge.path, msText(target.edge.rtt_ms), target.edge.relay, target.edge.shared, target.edge.flows, target.node && target.node.wakeable, target.node && target.node.state, edgeJrn.length, edgeJrnUid, edgeJrnBusy] : null,
+    target.kind === 'phone' ? [
+      target.phone && target.phone.name, !!(target.phone && target.phone.live),
+      target.phone && target.phone.client && target.phone.client.cache,
+      target.phone && target.phone.client && target.phone.client.app_version,
+      !!(target.phone && target.phone.key),
+      target.node && [target.node.state, target.node.wakeable, ov ? target.node.songs : null, ov ? target.node.behind : null],
+      !!live, live && live.name, !!phoneAsk, up && [up.tone, up.label], s.last_client,
+      ov && b && [b.level, !!b.charging], ov && st && [st.free, st.total], ov && ap && ap.version,
+    ] : null,
+    target.kind === 'mac' ? [
+      s.name, s.role, !!macAsk, on, CORE_SVCS.length,
+      ov && [m.free, m.total, s.ffmpeg, s.services.offload, s.offload && [!!s.offload.active, s.offload.done, s.offload.total], s.stream_cache?.used, s.version, cuOut && cu.latest],
+    ] : null,
+    target.kind === 'computer' ? [
+      target.computer.name, target.computer.role, target.computer.running, target.computer.error,
+      target.computer.songs, target.computer.free, target.computer.cache,
+      target.node && [target.node.keep_format, target.node.behind],
+    ] : null,
   ]);
-  if (nextSig === insSig && topSlot.children.length) return dockScope;
+
+  if (nextSig === insSig && topSlot.children.length) {
+    const subEl = $('insSub');
+    if (subEl && subText != null && subEl.textContent !== subText) subEl.textContent = subText;
+    return dockScope;
+  }
+  const animate = selKey !== insSelKey;
+  insSelKey = selKey;
   insSig = nextSig;
 
   const kids = [];
@@ -652,7 +693,7 @@ function renderInspector(s) {
         el('div', {class: 'dev-ico ' + (e.path === 'asleep' || e.path === 'none' ? '' : 'on')}, icon(pIcon)),
         el('div', {class: 'grow', style: 'min-width:0'},
           el('h2', {class: 'ell'}, 'Link to ' + n.name),
-          el('div', {class: 'small mute ell'}, pathName + (e.rtt_ms != null ? ' · ' + msText(e.rtt_ms) : ''))),
+          el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
         btn('Device', () => selectNode(n.uid), 'ghost'),
         more(edgeMenuItems(s, e, n), 'Link menu')),
       el('div', {class: 'net-ins-grid'},
@@ -680,15 +721,12 @@ function renderInspector(s) {
     const p = target.phone, isLive = p && p.live && live && live.name === p.name;
     const pName = (p && p.name) || (h && h.name) || s.last_client || 'Your phone';
     const c = p && p.client;
-    const sub = isLive
-      ? (linked(s) ? 'Live · ' : '') + viaOf(live) + (live.rtt != null ? ' · ' + ms(live.rtt) : '') + ' · ' + ago(live.ago)
-      : c ? 'Last seen ' + ago(c.ago) : (target.node && target.node.state === 'asleep' ? 'Asleep · wakeable' : s.away ? s.away.title : 'Not connected');
     kids.push(
       el('div', {class: 'net-ins-head'},
         el('div', {class: 'dev-ico ' + (isLive ? 'on' : '')}, icon('phone')),
         el('div', {class: 'grow', style: 'min-width:0'},
           el('h2', {class: 'ell'}, pName),
-          el('div', {class: 'small mute ell'}, sub)),
+          el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
         isLive ? refreshBtn(phoneAsk ? 'Asking ' + pName + ' for a fresh report…' : 'Ask ' + pName + ' for a fresh report', !!phoneAsk, refreshPhone) : null,
         up ? el('button', {class: 'badge ' + up.tone, onclick: () => go('devices/updates')}, up.label) : isLive ? badge('Connected', 'ok') : badge(target.node && target.node.state === 'asleep' ? 'Asleep' : 'Away'),
         more(p ? phoneItems(p) : [{label: 'Pair a phone', icon: 'plus', run: () => go('settings/sync')}], 'Phone actions')),
@@ -726,7 +764,7 @@ function renderInspector(s) {
         el('div', {class: 'dev-ico on mac'}, icon('chip')),
         el('div', {class: 'grow', style: 'min-width:0'},
           el('h2', {class: 'ell'}, s.name),
-          el('div', {class: 'small mute ell'}, ['This computer', roleOf(s.role), m.os ? (m.os_name || 'macOS') + ' ' + m.os : null, s.ips.length ? s.ips[0] + ':' + s.port : 'no network'].filter(Boolean).join(' · '))),
+          el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
         refreshBtn('Check this computer again', macAsk, refreshMac),
         el('button', {class: 'badge ' + (on === CORE_SVCS.length ? 'ok' : 'warn'), onclick: () => go('settings/mac')}, on + '/' + CORE_SVCS.length + ' on'),
         more(hubItems(s), 'Computer actions')),
@@ -765,7 +803,7 @@ function renderInspector(s) {
         el('div', {class: 'dev-ico ' + (onC ? 'mac' : '')}, icon('chip')),
         el('div', {class: 'grow', style: 'min-width:0'},
           el('h2', {class: 'ell'}, c.name),
-          el('div', {class: 'small mute ell'}, roleOf(c.role) + ' · ' + (c.running ? 'Syncing…' : c.error ? c.error : c.synced ? 'Synced ' + agoMs(c.synced) : 'Not synced yet'))),
+          el('div', {class: 'small mute ell', id: 'insSub'}, subText)),
         btn(c.running ? 'Syncing…' : 'Sync now', () => post('/api/household/sync'), 'ghost', 'refresh'),
         more(computerItems(c), 'Computer actions')),
       stats.length ? el('div', {class: 'net-ins-grid'}, stats) : null,
@@ -779,11 +817,11 @@ function renderInspector(s) {
         el('div', {class: 'dev-ico'}, icon(d.kind === 'phone' ? 'phone' : 'chip')),
         el('div', {class: 'grow', style: 'min-width:0'},
           el('h2', {class: 'ell'}, d.name),
-          el('div', {class: 'small mute ell'}, roleOf(d.role) + ' · Reached through another device'))),
+          el('div', {class: 'small mute ell', id: 'insSub'}, subText))),
       el('div', {class: 'small mute'}, d.name + ' shares the library through another device. Pair it here to inspect it live and transfer directly.'),
       el('div', {class: 'btns'}, btn('Pair a phone or computer', () => go('settings/household'), 'primary', 'plus')));
   }
-  const wrap = el('div', {class: 'net-ins-anim stack', style: 'gap:12px'}, kids);
+  const wrap = el('div', {class: (animate ? 'net-ins-anim ' : '') + 'stack', style: 'gap:12px'}, kids);
   topSlot.replaceChildren(wrap);
   return dockScope;
 }

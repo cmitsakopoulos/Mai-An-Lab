@@ -9,7 +9,7 @@ import {installHint} from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {confirmAction, confirmPrompt, openSheet} from '/js/components.js';
 
-let histDays = 30, histKey = '', histData = null, chartW = 0, chartsDrawnSig = '', phoneSig = '', offloadSig = '', sessionsSig = '', careSig = '';
+let histDays = 30, histKey = '', histData = null, chartW = 0, chartsDrawnSig = '', phoneSig = '', offloadSig = '', sessionsSig = '', careSig = '', careIdleSig = '', upkeepSig = '', upkeepIdleSig = '';
 
 // Library upkeep state (Phase B8)
 let upkeep = null;
@@ -215,14 +215,19 @@ function renderCare(s) {
   if (can && !careLastLive) { care = null; careAt = 0; }
   careLastLive = can;
   if (!can) {
-    fill('careRight');
-    fill('careBody', el('div', {class: 'small mute'}, app.live ? app.live.name + ' needs an update to back up and clear its database from here.' : 'Connect the phone (or turn on Stay reachable) to back it up and clear its database from here.'));
+    const msg = app.live ? app.live.name + ' needs an update to back up and clear its database from here.' : 'Connect the phone (or turn on Stay reachable) to back it up and clear its database from here.';
+    if (msg !== careIdleSig) {
+      careIdleSig = msg; careSig = '';
+      fill('careRight');
+      fill('careBody', el('div', {class: 'small mute'}, msg));
+    }
     return;
   }
+  careIdleSig = '';
   // Fresh enough: the offload's state changes on its own.
   if (!careLoading && (!care || Date.now() - careAt > 10000)) loadCare();
   if (care) drawCare();
-  else fill('careBody', el('div', {class: 'small mute'}, 'Checking the phone…'));
+  else if (careSig !== 'loading') { careSig = 'loading'; fill('careBody', el('div', {class: 'small mute'}, 'Checking the phone…')); }
 }
 
 async function loadCare() {
@@ -403,13 +408,17 @@ function renderUpkeep(s) {
   upkeepLastLive = can;
 
   if (!can) {
-    fill('upkeepRight');
     const why = app.live
       ? app.live.name + ' needs an update to run library upkeep over the live link.'
       : 'Connect the phone (or turn on Stay reachable) to rescan, remove missing files, check duplicates, and monitor analysis.';
-    fill('upkeepBody', el('div', {class: 'small mute'}, why));
+    if (why !== upkeepIdleSig) {
+      upkeepIdleSig = why; upkeepSig = '';
+      fill('upkeepRight');
+      fill('upkeepBody', el('div', {class: 'small mute'}, why));
+    }
     return;
   }
+  upkeepIdleSig = '';
 
   if (!upkeep && !upkeepLoading) {
     loadUpkeep();
@@ -590,6 +599,9 @@ async function openDuplicatesSheet() {
 function drawUpkeep() {
   const u = upkeep;
   if (!u) return;
+  const sig = JSON.stringify([u, upkeepJobId, upkeepJobKind, upkeepProgress]);
+  if (sig === upkeepSig) return;
+  upkeepSig = sig;
   const an = u.analysis || {};
   const gr = u.graph || {};
   const busy = !!(upkeepJobId || u.scanning || an.running);
