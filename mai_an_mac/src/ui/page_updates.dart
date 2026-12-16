@@ -194,7 +194,7 @@ function renderBuild(s) {
 }
 
 function tickBuild() {
-  if (!app.S) return;
+  if (!app.S || document.hidden || document.body.dataset.page !== 'devices') return;
   const b = app.S.build;
   if (b.phase !== 'running' && b.phase !== 'publishing') return;
   const t = Date.now() - b.started_at, bar = $('buildBar');

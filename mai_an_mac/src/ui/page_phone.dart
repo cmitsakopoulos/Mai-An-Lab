@@ -9,7 +9,7 @@ import {installHint} from '/js/core.js';
 import {rpcCall, rpcCancel, rpcCan} from '/js/rpc.js';
 import {confirmAction, confirmPrompt, openSheet} from '/js/components.js';
 
-let histDays = 30, histKey = '', histData = null, chartW = 0;
+let histDays = 30, histKey = '', histData = null, chartW = 0, chartsDrawnSig = '', phoneSig = '', offloadSig = '', sessionsSig = '', careSig = '';
 
 // Library upkeep state (Phase B8)
 let upkeep = null;
@@ -32,71 +32,88 @@ function uid(prefix) {
   return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
 }
 
-export function renderPhone(s) {
+export function renderPhone(s, tab = null) {
   const live = app.live;
   const h = s.health.latest;
+  if (!tab || tab === 'care') {
+    renderUpkeep(s);
+    renderCare(s);
+    renderOffload(s);
+  }
+  if (!tab || tab === 'activity') renderSessions(s);
+  if (tab && tab !== 'health') return;
   $('phoneBody').hidden = !h;
-  fill('phoneEmpty', h ? null : el('div', {class: 'card'}, empty('phone', 'No health report yet',
-    live ? live.name + ' runs a Mai An without health reports. Update it from the Updates page and its battery, storage and library show here.' : 'When the phone connects it reports its battery, storage and library here, then every 5 minutes.')));
-  renderUpkeep(s);
-  renderCare(s);
-  renderOffload(s);
-  renderSessions(s);
+  const emptyKey = h ? 'ok' : ('no:' + (live ? live.name : 'off'));
+  if ($('phoneEmpty').dataset.sig !== emptyKey) {
+    $('phoneEmpty').dataset.sig = emptyKey;
+    fill('phoneEmpty', h ? null : el('div', {class: 'card'}, empty('phone', 'No health report yet',
+      live ? live.name + ' runs a Mai An without health reports. Update it from the Updates page and its battery, storage and library show here.' : 'When the phone connects it reports its battery, storage and library here, then every 5 minutes.')));
+  }
   if (!h) { fill('phoneHeadRight'); return; }
   const d = h.device || {}, b = h.battery || {}, st = h.storage || {}, lib = h.library || {}, ap = h.app || {};
-  $('phoneSub').textContent = (h.name || 'The phone') + ' · reported ' + agoMs(h.at) + (live ? '' : ' · not connected now');
-  fill('phoneHeadRight', d.model ? badge((d.manufacturer && !d.model.toLowerCase().includes(d.manufacturer.toLowerCase()) ? d.manufacturer + ' ' : '') + d.model) : null, d.android ? badge('Android ' + d.android) : null);
-  const tiles = [];
-  if (b.level != null) {
-    const sev = (b.level < 15 ? 'bad' : b.level < 30 ? 'warn' : 'ok') + (b.charging ? ' charging' : '');
-    tiles.push(el('div', {class: 'tile' + (b.charging ? ' charging' : '')}, el('div', {class: 'l'}, icon(b.charging ? 'bolt' : 'battery'), 'Battery'),
-      el('div', {class: 'v'}, b.level + '%', el('small', {}, b.charging ? 'charging' + (b.plugged ? ' · ' + b.plugged.toUpperCase() : '') : 'on battery')),
-      meter([[b.level, sev]], 'thin'),
-      el('div', {class: 'd', style: 'margin-top:6px'}, [b.temp != null ? b.temp.toFixed(1) + ' °C' : null, b.health ? 'health ' + b.health : null, b.cycles != null ? b.cycles + ' cycles' : null].filter(Boolean).join(' · '))));
+  const nextSub = (h.name || 'The phone') + ' · reported ' + agoMs(h.at) + (live ? '' : ' · not connected now');
+  if ($('phoneSub').textContent !== nextSub) $('phoneSub').textContent = nextSub;
+  const nextSig = JSON.stringify([h.at, !!live, d, b, st, lib, ap]);
+  if (nextSig !== phoneSig) {
+    phoneSig = nextSig;
+    fill('phoneHeadRight', d.model ? badge((d.manufacturer && !d.model.toLowerCase().includes(d.manufacturer.toLowerCase()) ? d.manufacturer + ' ' : '') + d.model) : null, d.android ? badge('Android ' + d.android) : null);
+    const tiles = [];
+    if (b.level != null) {
+      const sev = (b.level < 15 ? 'bad' : b.level < 30 ? 'warn' : 'ok') + (b.charging ? ' charging' : '');
+      tiles.push(el('div', {class: 'tile' + (b.charging ? ' charging' : '')}, el('div', {class: 'l'}, icon(b.charging ? 'bolt' : 'battery'), 'Battery'),
+        el('div', {class: 'v'}, b.level + '%', el('small', {}, b.charging ? 'charging' + (b.plugged ? ' · ' + b.plugged.toUpperCase() : '') : 'on battery')),
+        meter([[b.level, sev]], 'thin'),
+        el('div', {class: 'd', style: 'margin-top:6px'}, [b.temp != null ? b.temp.toFixed(1) + ' °C' : null, b.health ? 'health ' + b.health : null, b.cycles != null ? b.cycles + ' cycles' : null].filter(Boolean).join(' · '))));
+    }
+    if (st.total) {
+      const used = st.total - st.free, p = pctOf(used, st.total);
+      tiles.push(el('div', {class: 'tile'}, el('div', {class: 'l'}, icon('disk'), 'Storage'),
+        el('div', {class: 'v'}, size(st.free), el('small', {}, 'free of ' + size(st.total))),
+        meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin'),
+        el('div', {class: 'd', style: 'margin-top:6px'}, Math.round(p) + '% used')));
+    }
+    if (d.mem_total) {
+      const p = pctOf(d.mem_total - d.mem_free, d.mem_total);
+      tiles.push(el('div', {class: 'tile'}, el('div', {class: 'l'}, icon('chip'), 'Memory'),
+        el('div', {class: 'v'}, size(d.mem_total - d.mem_free), el('small', {}, 'in use of ' + size(d.mem_total))),
+        meter([[p, '']], 'thin'),
+        el('div', {class: 'd', style: 'margin-top:6px'}, [size(d.mem_free) + ' available', d.power_save ? 'Battery saver on' : null, d.thermal > 1 ? 'Thermal throttling (' + d.thermal + ')' : 'Cool'].filter(Boolean).join(' · '))));
+    }
+    tiles.push(el('div', {class: 'tile'}, el('div', {class: 'l'}, icon('phone'), 'Software'),
+      el('div', {class: 'v', style: 'font-size:19px'}, ap.version ? 'Mai An ' + ap.version.split('+')[0] : 'Mai An'),
+      el('div', {class: 'd'}, ap.version ? 'build ' + (ap.version.split('+')[1] || '?') : ''),
+      el('div', {class: 'd'}, ap.engine ? 'Soulseek engine ' + ver(ap.engine) : 'No Soulseek engine')));
+    fill('phoneTiles', tiles);
+    const t = (label, v, sub) => el('div', {class: 'tile', style: 'background:var(--card2);border:0'}, el('div', {class: 'l'}, label), el('div', {class: 'v', style: 'font-size:21px'}, v), sub ? el('div', {class: 'd'}, sub) : null);
+    const an = lib.tracks ? pctOf(lib.analysed, lib.tracks) : 0;
+    fill('libTiles',
+      t('Tracks', compact(lib.tracks || 0)), t('Albums', compact(lib.albums || 0)), t('Artists', compact(lib.artists || 0)),
+      t('Music', dur(lib.seconds || 0)), t('Playlists', String(lib.playlists || 0)), t('Played this week', compact(lib.plays_7d || 0)),
+      el('div', {style: 'grid-column:1/-1'}, el('div', {class: 'row between small'}, el('span', {class: 'strong'}, 'Analysed'), el('span', {class: 'mute num'}, compact(lib.analysed || 0) + ' of ' + compact(lib.tracks || 0) + ' · ' + Math.round(an) + '%')),
+        meter([[an, an >= 99 ? 'ok' : '']])));
+    const f = Object.entries(lib.formats || {}).sort((a, b) => b[1] - a[1]);
+    const max = f.length ? f[0][1] : 1, total = f.reduce((a, x) => a + x[1], 0);
+    fill('formats', f.length ? el('div', {class: 'hbars'}, f.map(([k, n]) => {
+      const tr = el('div', {class: 'track'}, el('i', {}));
+      tr.firstChild.style.width = pctOf(n, max) + '%';
+      return el('div', {class: 'hbar', title: n + ' ' + k.toUpperCase() + ' tracks (' + Math.round(n / total * 100) + '%)'}, el('span', {class: 'k'}, k), tr, el('span', {class: 'n'}, n.toLocaleString() + ' · ' + Math.round(n / total * 100) + '%'));
+    })) : empty(null, 'No tracks', ''));
   }
-  if (st.total) {
-    const used = st.total - st.free, p = pctOf(used, st.total);
-    tiles.push(el('div', {class: 'tile'}, el('div', {class: 'l'}, icon('disk'), 'Storage'),
-      el('div', {class: 'v'}, size(st.free), el('small', {}, 'free of ' + size(st.total))),
-      meter([[p, p > 92 ? 'bad' : p > 80 ? 'warn' : '']], 'thin'),
-      el('div', {class: 'd', style: 'margin-top:6px'}, Math.round(p) + '% used')));
-  }
-  if (d.mem_total) {
-    const p = pctOf(d.mem_total - d.mem_free, d.mem_total);
-    tiles.push(el('div', {class: 'tile'}, el('div', {class: 'l'}, icon('chip'), 'Memory'),
-      el('div', {class: 'v'}, size(d.mem_total - d.mem_free), el('small', {}, 'in use of ' + size(d.mem_total))),
-      meter([[p, '']], 'thin'),
-      el('div', {class: 'd', style: 'margin-top:6px'}, [size(d.mem_free) + ' available', d.power_save ? 'Battery saver on' : null, d.thermal > 1 ? 'Thermal throttling (' + d.thermal + ')' : 'Cool'].filter(Boolean).join(' · '))));
-  }
-  tiles.push(el('div', {class: 'tile'}, el('div', {class: 'l'}, icon('phone'), 'Software'),
-    el('div', {class: 'v', style: 'font-size:19px'}, ap.version ? 'Mai An ' + ap.version.split('+')[0] : 'Mai An'),
-    el('div', {class: 'd'}, ap.version ? 'build ' + (ap.version.split('+')[1] || '?') : ''),
-    el('div', {class: 'd'}, ap.engine ? 'Soulseek engine ' + ver(ap.engine) : 'No Soulseek engine')));
-  fill('phoneTiles', tiles);
-  const t = (label, v, sub) => el('div', {class: 'tile', style: 'background:var(--card2);border:0'}, el('div', {class: 'l'}, label), el('div', {class: 'v', style: 'font-size:21px'}, v), sub ? el('div', {class: 'd'}, sub) : null);
-  const an = lib.tracks ? pctOf(lib.analysed, lib.tracks) : 0;
-  fill('libTiles',
-    t('Tracks', compact(lib.tracks || 0)), t('Albums', compact(lib.albums || 0)), t('Artists', compact(lib.artists || 0)),
-    t('Music', dur(lib.seconds || 0)), t('Playlists', String(lib.playlists || 0)), t('Played this week', compact(lib.plays_7d || 0)),
-    el('div', {style: 'grid-column:1/-1'}, el('div', {class: 'row between small'}, el('span', {class: 'strong'}, 'Analysed'), el('span', {class: 'mute num'}, compact(lib.analysed || 0) + ' of ' + compact(lib.tracks || 0) + ' · ' + Math.round(an) + '%')),
-      meter([[an, an >= 99 ? 'ok' : '']])));
-  $('libAt').textContent = 'as of ' + agoMs(h.at);
-  const f = Object.entries(lib.formats || {}).sort((a, b) => b[1] - a[1]);
-  const max = f.length ? f[0][1] : 1, total = f.reduce((a, x) => a + x[1], 0);
-  fill('formats', f.length ? el('div', {class: 'hbars'}, f.map(([k, n]) => {
-    const tr = el('div', {class: 'track'}, el('i', {}));
-    tr.firstChild.style.width = pctOf(n, max) + '%';
-    return el('div', {class: 'hbar', title: n + ' ' + k.toUpperCase() + ' tracks (' + Math.round(n / total * 100) + '%)'}, el('span', {class: 'k'}, k), tr, el('span', {class: 'n'}, n.toLocaleString() + ' · ' + Math.round(n / total * 100) + '%'));
-  })) : empty(null, 'No tracks', ''));
+  const atText = 'as of ' + agoMs(h.at);
+  if ($('libAt').textContent !== atText) $('libAt').textContent = atText;
   const key = histDays + '|' + s.health.samples;
-  if (key !== histKey) { histKey = key; get('/api/health/history?days=' + histDays).then(r => { histData = r.samples; drawCharts(); }); }
+  if (key !== histKey) { histKey = key; chartsDrawnSig = ''; get('/api/health/history?days=' + histDays).then(r => { histData = r.samples; drawCharts(); }); }
   else if (histData) drawCharts();
 }
 
 function drawCharts() {
-  if (!histData || document.body.dataset.page !== 'devices') return;
+  const chT = $('chTracks');
+  if (!histData || document.body.dataset.page !== 'devices' || !chT || chT.closest('[hidden]')) return;
+  const sig = histKey + '|' + chT.clientWidth;
+  if (sig === chartsDrawnSig) return;
+  chartsDrawnSig = sig;
   const pts = k => histData.filter(x => x[k] != null).map(x => ({t: x.t, v: x[k]}));
-  lineChart($('chTracks'), pts('tracks'), v => Math.round(v).toLocaleString() + ' tracks', {});
+  lineChart(chT, pts('tracks'), v => Math.round(v).toLocaleString() + ' tracks', {});
   lineChart($('chFree'), pts('free'), v => size(v) + ' free', {axis: v => v <= 0 ? '0' : size(v)});
   lineChart($('chBattery'), pts('battery'), v => Math.round(v) + '%', {min0: true, max: 100, axis: v => Math.round(v) + '%'});
 }
@@ -153,7 +170,11 @@ function lineChart(box, pts, fmt, opt) {
 }
 
 function renderOffload(s) {
-  const o = s.offload, out = [];
+  const o = s.offload, po = care && care.offload;
+  const sig = JSON.stringify([o, s.ffmpeg, s.cached_tracks, careBusy, !!rpcCan(s, 'phone.offload_start'), po && [po.available, po.running, po.cancelling, po.missing, po.autoEnabled, po.automatic, po.detail]]);
+  if (sig === offloadSig) return;
+  offloadSig = sig;
+  const out = [];
   const ctl = offloadControls(s);
   if (ctl) out.push(ctl);
   if (!o.total) out.push(el('div', {class: 'small mute'}, ctl ? 'Idle. The phone sends the tracks it hasn\'t analysed and the analysis runs here, using every core.' : 'Idle. Start “Offload to computer” on the phone and the analysis runs here, using every core.'));
@@ -173,7 +194,11 @@ function renderOffload(s) {
 
 function renderSessions(s) {
   const ss = s.health.sessions;
-  $('connWeek').textContent = s.health.connected_7d_ms ? dur(s.health.connected_7d_ms / 1000) + ' this week' : '';
+  const week = s.health.connected_7d_ms ? dur(s.health.connected_7d_ms / 1000) + ' this week' : '';
+  if ($('connWeek').textContent !== week) $('connWeek').textContent = week;
+  const sig = week + '|' + ss.slice(0, 8).map(x => `${x.device}:${x.start}:${x.end || ''}`).join(',');
+  if (sig === sessionsSig) return;
+  sessionsSig = sig;
   fill('sessions', ss.length ? el('div', {class: 'list'}, ss.slice(0, 8).map(x => {
     const open = x.end == null, len = ((x.end || x.last || Date.now()) - x.start) / 1000;
     return item(open ? 'ok' : '', 'phone', x.device, when(x.start) + (open ? ' · connected now' : ' · ' + dur(len)), open ? badge('Live', 'ok') : null);
@@ -219,6 +244,9 @@ function careRow(ico, title, sub, ...buttons) {
 function drawCare() {
   const c = care;
   if (!c) return;
+  const sig = JSON.stringify([c, careBusy, backupStage, !!rpcCan(app.S, 'phone.backup_to_mac'), !!rpcCan(app.S, 'maintenance.run')]);
+  if (sig === careSig) return;
+  careSig = sig;
   const b = c.backup || {}, db = c.database || {};
   const backingUp = careBusy === 'backup' || b.running;
   fill('careRight', backingUp ? badge('Backing up', 'acc') : null);

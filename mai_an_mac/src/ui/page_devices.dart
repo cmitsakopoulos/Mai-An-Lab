@@ -59,12 +59,11 @@ export function renderDevices(s) {
   renderNet(s);
   renderCards(s);
   renderAttention(s);
-  renderPhone(s);
-  renderUpdates(s);
-  renderReports(s);
+  if (devTab === 'health' || devTab === 'care' || devTab === 'activity') renderPhone(s, devTab);
+  if (devTab === 'updates') renderUpdates(s);
+  if (devTab === 'reports') renderReports(s);
   if (devTab === 'transfers') renderTransfers(s);
-  if (devTab === 'activity') { renderCache(s); pullJournal(true); }
-  renderLog(s);
+  if (devTab === 'activity') { renderCache(s); pullJournal(true); renderLog(s); }
 }
 
 /// What the phone runs vs. what is on offer: null, or {label, tone}.
@@ -139,16 +138,30 @@ const hubItems = s => [
 // ── The household as a graph (5.1 N5) ── Fetched from /api/network/graph
 // on each state change (at most every 1.5 s, the last change always
 // fetched); the spoke picture above stays for a catalogue not open yet.
-let graph = null, graphBusy = false, graphAgain = false, graphAt = 0;
+let graph = null, graphBusy = false, graphAgain = false, graphAt = 0, graphNetSig = '';
 let lens = LENSES.some(([k]) => k === localStorage.getItem('maian.netlens')) ? localStorage.getItem('maian.netlens') : 'links';
 
-async function pullGraph() {
+function netSigOf(s) {
+  if (!s) return '';
+  const cls = (s.clients || []).map(c => `${c.name}:${c.via}:${c.rtt}:${c.ago < 90 ? 1 : 0}:${c.cache || 0}`).join(',');
+  const comps = ((s.household && s.household.computers) || []).map(c => `${c.uid}:${c.role}:${!!c.running}:${c.rtt}:${c.error || ''}:${c.synced || 0}`).join(',');
+  const st = (s.streams || []).map(x => `${x.id || x.key || ''}:${x.rate || 0}`).join(',');
+  const off = s.offload ? `${!!s.offload.active}:${s.offload.done || 0}:${s.offload.total || 0}` : '';
+  return `${s.role || ''}|${s.songs || 0}|${cls}|${comps}|${st}|${off}|${s.remote ? s.remote.state || '' : ''}`;
+}
+
+async function pullGraph(force = false) {
+  if (document.hidden || document.body.dataset.page !== 'devices') return;
+  const sig = netSigOf(app.S);
+  const due = force || sig !== graphNetSig || (Date.now() - graphAt >= 15000);
+  if (!due && graph) return;
   if (graphBusy) { graphAgain = true; return; }
   graphBusy = true; graphAgain = false;
   try {
     const wait = 1500 - (Date.now() - graphAt);
-    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    if (wait > 0 && !force) await new Promise(r => setTimeout(r, wait));
     graphAt = Date.now();
+    graphNetSig = netSigOf(app.S);
     const g = await get('/api/network/graph');
     graph = g && Array.isArray(g.nodes) && g.nodes.length ? g : null;
   } catch (_) {
@@ -157,12 +170,19 @@ async function pullGraph() {
   if (graphAgain) pullGraph();
 }
 
-function lensBar() {
-  return el('div', {class: 'seg', role: 'tablist', 'aria-label': 'What the graph shows'},
-    LENSES.map(([k, label]) => el('button', {type: 'button', role: 'tab', class: k === lens ? 'on' : '', 'aria-selected': String(k === lens), onclick: () => {
-      lens = k; localStorage.setItem('maian.netlens', k);
-      if (app.S) renderNet(app.S, true);
-    }}, label)));
+function syncLensBar(slot) {
+  if (!slot.children.length) {
+    slot.replaceChildren(el('div', {class: 'seg', role: 'tablist', 'aria-label': 'What the graph shows'},
+      LENSES.map(([k, label]) => el('button', {type: 'button', role: 'tab', 'data-lens': k, onclick: () => {
+        lens = k; localStorage.setItem('maian.netlens', k);
+        if (app.S) renderNet(app.S, true);
+      }}, label))));
+  }
+  for (const b of slot.firstChild.children) {
+    const on = b.dataset.lens === lens;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  }
 }
 
 const LEGEND = [['cable', 'Cable'], ['lan', 'Wi-Fi'], ['direct', 'Direct'], ['relay', 'Relay'], ['asleep', 'Asleep'], ['none', 'Not reached']];
@@ -175,6 +195,7 @@ function legend() {
   }));
 }
 
+let graphRenderSig = '';
 function renderGraph(s) {
   const host = $('netMap');
   if (!host.classList.contains('ng-card')) {
@@ -183,17 +204,26 @@ function renderGraph(s) {
       el('div', {class: 'ng-head'}, el('div', {class: 'ng-lens'}), el('div', {class: 'ng-legend-slot'})),
       el('div', {class: 'ng-stage'}),
       el('div', {class: 'ng-foot small mute'}));
+    graphRenderSig = '';
   }
   const [head, stage, foot] = host.children;
-  head.firstChild.replaceChildren(lensBar());
-  head.lastChild.replaceChildren(lens === 'links' ? legend() : el('span', {class: 'small mute'}, {
-    sync: 'The ring fills as a device catches up with every change.',
-    music: 'Edges thicken with songs two devices share.',
-    activity: 'What moves now: streams and transfers.',
-  }[lens] || ''));
-  drawGraph(stage, graph, lens, {node: (n, at) => nodeMenu(s, n, at), edge: (e, n, at) => edgeMenu(s, e, n, at)});
+  syncLensBar(head.firstChild);
+  if (head.lastChild.dataset.lens !== lens) {
+    head.lastChild.dataset.lens = lens;
+    head.lastChild.replaceChildren(lens === 'links' ? legend() : el('span', {class: 'small mute'}, {
+      sync: 'The ring fills as a device catches up with every change.',
+      music: 'Edges thicken with songs two devices share.',
+      activity: 'What moves now: streams and transfers.',
+    }[lens] || ''));
+  }
+  const gSig = lens + '|' + JSON.stringify(graph);
+  if (gSig !== graphRenderSig || !stage.querySelector('svg.ng')) {
+    graphRenderSig = gSig;
+    drawGraph(stage, graph, lens, {node: (n, at) => nodeMenu(s, n, at), edge: (e, n, at) => edgeMenu(s, e, n, at)});
+  }
   const others = graph.nodes.length - 1;
-  foot.textContent = others ? 'Click a device or a link for what you can do with it.' : 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.';
+  const footMsg = others ? 'Click a device or a link for what you can do with it.' : 'Nothing paired yet. Pair a phone, or add a computer in Settings → Household.';
+  if (foot.textContent !== footMsg) foot.textContent = footMsg;
 }
 
 const nodeOf = uid => graph && graph.nodes.find(n => n.uid === uid);
@@ -640,7 +670,9 @@ export function initDevices() {
     repInView = es.some(e => e.isIntersecting);
     if (repInView && app.S) renderReportsSeen(app.S);
   }, {threshold: 0.25}).observe($('repCard'));
-  setInterval(() => app.S && renderLog(app.S), 30000);
+  setInterval(() => {
+    if (app.S && !document.hidden && document.body.dataset.page === 'devices' && devTab === 'activity') renderLog(app.S);
+  }, 30000);
   setInterval(() => pullJournal(false), 3000);
 }
 ''';
