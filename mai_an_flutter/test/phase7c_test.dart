@@ -50,12 +50,15 @@ void main() {
       for (final (h, n) in kOnboardingAccents) [h, n],
     ], g['accents']);
     // 5.3: the 'Jarvis' start page is labelled Together (Jarvis lives there).
-    expect([
-      for (final (k, l) in kOnboardingStartups) [k, l],
-    ], [
-      for (final x in (g['startups'] as List).cast<List<Object?>>())
-        x[0] == 'Jarvis' ? ['Jarvis', 'Together'] : x,
-    ]);
+    expect(
+      [
+        for (final (k, l) in kOnboardingStartups) [k, l],
+      ],
+      [
+        for (final x in (g['startups'] as List).cast<List<Object?>>())
+          x[0] == 'Jarvis' ? ['Jarvis', 'Hub'] : x,
+      ],
+    );
   });
 
   for (final c in (g['cases']! as List).cast<Map<String, Object?>>()) {

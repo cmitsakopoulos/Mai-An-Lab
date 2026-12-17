@@ -1439,6 +1439,9 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
 
 /* Together (5.3 T6) */
 .tg{display:grid;grid-template-columns:minmax(260px,320px) 1fr;gap:18px;align-items:start}
+.hub-home{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(280px,1fr);gap:18px;align-items:start}
+@media (max-width:1020px){.hub-home{grid-template-columns:1fr}}
+.hub-home>.net{margin-bottom:0}
 @media (max-width:820px){.tg{grid-template-columns:1fr}}
 .tg-side{display:flex;flex-direction:column;gap:2px}
 .tg-head{font-size:12px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;padding:14px 0 6px}

@@ -226,7 +226,7 @@ class RemoteSettingsService {
       if (s != null)
         {
           'id': 'companion',
-          'title': 'Companion & Sync',
+          'title': 'Devices & Sync',
           'subtitle': 'Transfers, mobile data rules and remote reachability',
           'fields': [
             {
@@ -284,7 +284,7 @@ class RemoteSettingsService {
               'value': reach?.on ?? false,
               'phoneOnly': true,
               'phoneOnlyReason':
-                  'Controlled on Android via the Quick Settings tile or Companion & Sync (foreground notification).',
+                  'Controlled on Android via the Quick Settings tile or Hub → Devices & Sync (foreground notification).',
             },
           ],
         },
@@ -348,7 +348,7 @@ class RemoteSettingsService {
             'options': const [
               {'value': 'Library', 'label': 'Library'},
               {'value': 'Search', 'label': 'Search'},
-              {'value': 'Jarvis', 'label': 'Together'},
+              {'value': 'Jarvis', 'label': 'Hub'},
             ],
           },
           {

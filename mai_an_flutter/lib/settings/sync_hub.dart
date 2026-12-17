@@ -4,18 +4,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:mai_an_core/catalogue.dart'
-    show
-        ActiveStream,
-        DeviceRole,
-        FormatProfile,
-        KeepMode,
-        parseDeviceKeepFormat;
+    show DeviceRole, FormatProfile, KeepMode;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/notify.dart';
 import '../data/library_repository.dart' show kFeaturesVersion;
-import '../sync/app_update.dart';
-import '../sync/app_update_view.dart';
 import '../sync/backup_upload.dart';
 import '../sync/companion_client.dart' show defaultCompanionPort;
 import '../sync/dsp_offload.dart';
@@ -30,7 +23,6 @@ import '../sync/state_bundles.dart';
 import '../stream/streamer.dart';
 import '../sync/sync_manager.dart';
 import '../library/free_up.dart';
-import '../network/household_graph.dart';
 import '../library/grey_actions.dart' show sizeLabel;
 import '../library/library_dialogs.dart' show confirmDelete;
 import '../ui/tokens.dart';
@@ -124,7 +116,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
     m.removeListener(_changed);
     m.remote?.removeListener(_changed);
     m.offload?.removeListener(_offloadChanged);
-    _netTimer?.cancel();
     _ip.dispose();
     super.dispose();
   }
@@ -149,253 +140,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       m.host.snack(text, icon: icon, red: red);
 
   bool _openingPage = false;
-
-  /// The household as the connected computer sees it (5.0 C2.3), for the
-  /// client it came from; fetched when the screen shows a new connection.
-  Map<String, Object?>? _net;
-  Object? _netFor;
-  bool _netLoading = false;
-
-  Timer? _netTimer;
-
-  Future<void> _loadNet({bool manual = false}) async {
-    if (!mounted) return;
-    final c = m.client;
-    if (c == null || !m.isConnected || _netLoading) return;
-    _netFor = c;
-    _netLoading = true;
-    if (manual) setState(() {});
-    try {
-      await m.refreshStreamCache(c);
-      final n = await c.network();
-      if (mounted && identical(m.client, c)) setState(() => _net = n);
-    } catch (e) {
-      if (mounted && identical(m.client, c)) _net = null;
-      debugPrint('network: $e');
-    } finally {
-      if (mounted) {
-        setState(() => _netLoading = false);
-        if (m.isConnected) {
-          _netTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
-            if (TickerMode.valuesOf(context).enabled &&
-                WidgetsBinding.instance.lifecycleState !=
-                    AppLifecycleState.paused) {
-              unawaited(_loadNet());
-            }
-          });
-        }
-      }
-    }
-  }
-
-  /// "Server" or "Companion" (5.0 D2.1); a computer before 5.0 sends no
-  /// role and is a Companion.
-  static String _roleOf(Map<Object?, Object?> d) =>
-      DeviceRole.parse(d['role']).label;
-
-  static String _ms(Object? v) => v is num ? ' · ${v.round()} ms' : '';
-
-  static String _amounts(Map<Object?, Object?> d) => [
-    if (d['songs'] is num) '${d['songs']} songs',
-    if (d['cache'] case final int bytes) _cacheLabel(bytes),
-    if (d['free'] is num) '${sizeLabel((d['free'] as num).toInt())} free',
-  ].join(' · ');
-
-  static String _cacheLabel(int bytes) =>
-      '${bytes < 1024 ? '$bytes B' : sizeLabel(bytes)} cached';
-
-  /// Every device sharing the library (5.0 C2.3): the computer this phone
-  /// is connected to, the others, and the phones.
-  Widget? _networkSection() {
-    if (!m.isConnected) {
-      _netTimer?.cancel();
-      _netTimer = null;
-      _net = null;
-      _netFor = null;
-      return _householdSection();
-    }
-    if (!identical(_netFor, m.client)) {
-      _net = null;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _loadNet());
-    }
-    final n = _net;
-    if (n == null) return null;
-    final me = (n['me'] as Map?) ?? const {};
-    final computers = [
-      for (final c in (n['computers'] as List?) ?? const [])
-        if (c is Map) c,
-    ];
-    final phones = [
-      for (final p in (n['phones'] as List?) ?? const [])
-        if (p is Map) p,
-    ];
-    final self = m.client?.deviceName;
-    bool isSelf(Map<Object?, Object?> p) =>
-        p['self'] == null ? p['name'] == self : p['self'] == true;
-    final streams = <String, ActiveStream>{
-      for (final row in (n['streams'] as List?) ?? const [])
-        if (row is Map<String, Object?> && row['id'] is String)
-          row['id'] as String: ActiveStream.fromJson(row),
-      for (final r in m.streamer?.activity.active() ?? const <ActiveStream>[])
-        r.id: r,
-    };
-    String phoneLine(Map<Object?, Object?> p) {
-      if (p['online'] == true) {
-        final via = switch (p['via']) {
-          'cable' => 'USB cable',
-          'remote' => 'remote',
-          _ => 'Wi-Fi',
-        };
-        return 'Online · $via${_ms(p['rtt'])}';
-      }
-      final seen = DateTime.tryParse('${p['seen'] ?? ''}');
-      if (seen == null) return 'Offline';
-      final days = DateTime.now().difference(seen).inDays;
-      return 'Offline · seen ${days == 0
-          ? 'today'
-          : days == 1
-          ? 'yesterday'
-          : '$days days ago'}';
-    }
-
-    String? formatNote(Object? raw) => raw is String && raw.isNotEmpty
-        ? 'Keeps ${parseDeviceKeepFormat(raw).shortLabel}'
-        : null;
-
-    Widget dotIcon(IconData i, bool on) =>
-        SettingsIcon(i, color: on ? context.success : Tokens.dim);
-    // 5.1 N6: the household as a graph, which takes the place of a row per
-    // device (a tap on a device or a link says the rest).
-    final graph = HouseholdModel.parse(n['graph']);
-    return SettingsSection(
-      header: 'Network',
-      info:
-          'Every device that shares your library, as the computer this phone '
-          'is connected to sees it: how each is reached, what it holds and '
-          'how far behind it is. Tap a device or a link for more. The delay '
-          'is the time for one round trip. '
-          "Remove a device on the computer's page, Network.",
-      children: [
-        SettingsTile(
-          leading: dotIcon(Icons.computer_rounded, true),
-          title: '${me['name'] ?? 'This computer'}',
-          subtitle: [
-            _roleOf(me),
-            'Connected',
-            ?formatNote(me['keep_format']),
-            if (_amounts(me).isNotEmpty) _amounts(me),
-          ].join(' · '),
-          trailing: _netLoading
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : IconButton(
-                  icon: const Icon(Icons.refresh_rounded, size: 20),
-                  tooltip: 'Look again',
-                  onPressed: () => _loadNet(manual: true),
-                ),
-        ),
-        if (graph != null)
-          HouseholdGraph(model: graph, selfName: self, useComputer: _useTap),
-        if (graph == null)
-          for (final c in computers)
-            SettingsTile(
-              leading: dotIcon(Icons.computer_rounded, c['online'] == true),
-              title: '${c['name'] ?? 'Computer'}',
-              onTap: _useTap(c['uid']),
-              subtitle: c['error'] is String
-                  ? 'Not reached: ${c['error']}'
-                  : [
-                          _roleOf(c),
-                          c['online'] == true ? 'Online' : 'Not synced lately',
-                          ?formatNote(c['keep_format']),
-                          if (_amounts(c).isNotEmpty) _amounts(c),
-                        ].join(' · ') +
-                        _ms(c['rtt']),
-            ),
-        if (graph == null)
-          for (final p in phones)
-            SettingsTile(
-              leading: dotIcon(Icons.smartphone_rounded, p['online'] == true),
-              title:
-                  '${p['name'] ?? 'Phone'}${isSelf(p) ? ' (this phone)' : ''}',
-              subtitle: [
-                phoneLine(p),
-                ?formatNote(
-                  isSelf(p) ? m.keepHere.format.wire : p['keep_format'],
-                ),
-                if ((isSelf(p) && m.streamer != null
-                        ? m.client?.streamCacheBytes
-                        : p['cache'])
-                    case final int bytes)
-                  _cacheLabel(bytes),
-              ].join(' · '),
-            ),
-        for (final r in streams.values)
-          SettingsTile(
-            leading: const SettingsIcon(Icons.graphic_eq_rounded),
-            title: r.song,
-            subtitle: [
-              'Streaming now',
-              if (r.artist case final artist? when artist.isNotEmpty) artist,
-              '${r.from} → ${r.to}',
-              ?r.format,
-              '${r.rate < 1024 ? '${r.rate} B' : sizeLabel(r.rate)}/s',
-            ].join(' · '),
-          ),
-      ],
-    );
-  }
-
-  /// The paired computer with catalogue id [uid], if this phone has a key
-  /// for it.
-  KnownComputer? _knownBy(Object? uid) {
-    if (uid is! String || uid.isEmpty) return null;
-    for (final k in m.known.all) {
-      if (k.uid == uid) return k;
-    }
-    return null;
-  }
-
-  /// Moving to the computer [uid] names, when this phone is paired with it
-  /// and isn't on it already.
-  VoidCallback? _useTap(Object? uid) {
-    final k = _knownBy(uid);
-    if (k == null || (k.token == m.currentComputer?.token && m.isConnected)) {
-      return null;
-    }
-    return () => unawaited(m.useComputer(k));
-  }
-
-  /// Not connected: the household as this phone's library knows it (5.0
-  /// D2.2), each device as it last said it was.
-  Widget? _householdSection() {
-    final devices = m.household;
-    if (devices.length < 2) return null;
-    return SettingsSection(
-      header: 'Network',
-      info:
-          'Every device that shares your library, as this phone last heard '
-          'of them. Tap a computer this phone is paired with to use it.',
-      children: [
-        for (final d in devices)
-          SettingsTile(
-            leading: SettingsIcon(
-              d.isPhone ? Icons.smartphone_rounded : Icons.computer_rounded,
-              color: Tokens.dim,
-            ),
-            title: d.name.isEmpty ? (d.isPhone ? 'Phone' : 'Computer') : d.name,
-            subtitle: [
-              d.role.label,
-              if (d.seen case final t?) 'Last heard of ${_when(t)}',
-            ].join(' · '),
-            onTap: d.isPhone ? null : _useTap(d.uid),
-          ),
-      ],
-    );
-  }
 
   /// The computer's control page in the browser (5.0 B2.3), signed in with
   /// a one-time code the computer gives a paired phone.
@@ -943,74 +687,6 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       ),
     );
 
-    final updater = m.updater;
-    final appUpdate = updater == null
-        ? null
-        : ListenableBuilder(
-            listenable: Listenable.merge([updater, ?updater.engine]),
-            builder: (context, _) {
-              final u = updater;
-              final hot =
-                  u.state != AppUpdateState.none &&
-                  u.state != AppUpdateState.upToDate;
-              // The engine on its own card when the app's doesn't carry it.
-              final e = u.engine;
-              final engineHot =
-                  e != null &&
-                  !u.chaining &&
-                  engineAlongText(u) == null &&
-                  e.state != AppUpdateState.none &&
-                  e.state != AppUpdateState.upToDate;
-              return SettingsAnchor(
-                id: 'companion.updates',
-                child: SettingsSection(
-                  header: 'App Updates',
-                  info:
-                      'Builds you make on your computer (flutter build apk, or an '
-                      'APK dropped on the Companion page) install from here, '
-                      'and so do releases from GitHub. Each update says '
-                      'where it comes from.',
-                  headerTrailing: hot
-                      ? Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.primary,
-                            borderRadius: BorderRadius.circular(99),
-                          ),
-                          child: Text(
-                            u.offerLabel,
-                            style: const TextStyle(
-                              color: Tokens.bg,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        )
-                      : null,
-                  children: [
-                    if (!linked && !hot)
-                      SettingsTile(
-                        leading: const SettingsIcon(
-                          Icons.system_update_rounded,
-                          color: Tokens.dim,
-                        ),
-                        title:
-                            'This phone runs '
-                            '${u.build?.label ?? 'an unknown build'}',
-                      )
-                    else
-                      SettingsCustomTile(child: AppUpdatePanel(updater: u)),
-                    if (engineHot)
-                      SettingsCustomTile(child: AppUpdatePanel(updater: e)),
-                  ],
-                ),
-              );
-            },
-          );
-
     final reach = m.reachability;
     final reachable = reach == null
         ? null
@@ -1054,10 +730,8 @@ class SyncHubGroupState extends State<SyncHubGroup> {
       spacing: 26,
       children: [
         connection,
-        ?_networkSection(),
         ?_computersSection(),
         ?reachable,
-        ?appUpdate,
         transfers,
         ?_keepSection(),
         ?_streamSection(),

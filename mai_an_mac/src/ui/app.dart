@@ -32,7 +32,7 @@ import {
 } from '/js/player.js';
 
 const PAGE_TITLES = {
-  home: 'Home', library: 'Library', together: 'Together', downloads: 'Downloads', tools: 'Tools',
+  home: 'Home', library: 'Library', hub: 'Hub', downloads: 'Downloads', tools: 'Tools',
   audio: 'Audio & DSP', devices: 'Network', settings: 'Settings',
 };
 
@@ -40,7 +40,7 @@ const PAGE_TITLES = {
 const PAGES = {
   home: s => { renderHome(s); renderSearch(s); },
   library: renderLibrary,
-  together: renderTogether,
+  hub: renderTogether,
   downloads: renderDownloads,
   tools: renderTools,
   audio: renderAudio,
@@ -94,7 +94,7 @@ const PAGE_KEYS = {
 };
 const G_CHORDS = {
   h: 'home', l: 'library', s: 'home', d: 'downloads', p: 'library/playlists', j: 'tools/jarvis',
-  a: 'audio', m: 'tools/metadata', r: 'tools/review', y: 'home/listening', n: 'devices', f: 'together', c: 'together', u: 'devices/updates', t: 'devices/transfers', ',': 'settings',
+  a: 'audio', m: 'tools/metadata', r: 'tools/review', y: 'home/listening', n: 'devices', b: 'hub', f: 'hub/friends', c: 'hub/messages', u: 'devices/updates', t: 'devices/transfers', ',': 'settings',
 };
 
 // Old and friendly names: '#updates' still lands on its section, and the
@@ -109,7 +109,7 @@ const ALIAS = {
   overview: 'home', search: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', soulseek: 'home',
   phone: 'devices/health', health: 'devices/health', updates: 'devices/updates', app: 'devices/updates',
   reports: 'devices/reports', network: 'devices', household: 'devices',
-  friends: 'together', chats: 'together', chat: 'together',
+  together: 'hub', friends: 'hub/friends', party: 'hub/party', chats: 'hub/messages', chat: 'hub/messages', messages: 'hub/messages',
 };
 
 let wasLiveUp = false;
@@ -359,6 +359,8 @@ function showPage(p, sub = '') {
 function route() {
   const h = decodeURIComponent(location.hash.slice(1));
   const [first, ...rest] = h.split('/');
+  // Friends and Party left Settings for the Hub: old links follow them.
+  if (first === 'settings' && (rest[0] === 'friends' || rest[0] === 'party')) return showPage('hub/' + rest[0]);
   const target = ALIAS[first] || first;
   showPage(rest.length ? target + '/' + rest.join('/') : target);
 }

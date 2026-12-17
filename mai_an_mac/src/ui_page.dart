@@ -26,7 +26,7 @@ const uiHtml = r'''<!doctype html>
     <nav class="menu top-nav" id="menu" aria-label="Main navigation">
       <a href="#home" data-page="home" title="Home (1 or g h)" aria-label="Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span class="l">Home</span><span class="count" id="cHome"></span></a>
       <a href="#library" data-page="library" title="Library (2 or g l)" aria-label="Library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M8.5 4v16"/><path d="m13 4.5 4.5 15.2M17 4l4.3 15.5"/></svg><span class="l">Library</span><span class="count" id="cLibrary"></span></a>
-      <a href="#together" data-page="together" title="Together (g c)" aria-label="Together"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.9-.9L3 20.5l1.5-4.6A8.4 8.4 0 0 1 3 11.5 8.5 8.5 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5z"/></svg><span class="l">Together</span><span class="count" id="cTogether"></span></a>
+      <a href="#hub" data-page="hub" title="Hub (g b)" aria-label="Hub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.9-.9L3 20.5l1.5-4.6A8.4 8.4 0 0 1 3 11.5 8.5 8.5 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5z"/></svg><span class="l">Hub</span><span class="count" id="cTogether"></span></a>
       <a href="#tools" data-page="tools" title="Tools (3 or g m)" aria-label="Tools"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span class="l">Tools</span><span class="count" id="cTools"></span></a>
       <a href="#audio" data-page="audio" title="Sound (6 or g a)" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="l">Sound</span><span class="count" id="cAudio"></span></a>
       <a href="#devices" data-page="devices" title="Network (9 or g n)" aria-label="Network"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="5" rx="1.5"/><rect x="2.5" y="16.5" width="6" height="5" rx="1.5"/><rect x="15.5" y="16.5" width="6" height="5" rx="1.5"/><path d="M12 7.5v4.5M5.5 16.5V14a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2.5"/></svg><span class="l">Network</span><span class="count" id="cDevices"></span></a>
@@ -315,10 +315,21 @@ const uiHtml = r'''<!doctype html>
     <div id="dlBody"></div>
   </section>
 
-  <!-- ── Together (5.3 T6): friends' chats, playing now, Jarvis, the household ── -->
-  <section class="page" data-page="together" hidden>
-    <div class="page-bar"><p class="page-sub ell">Chats with friends, what they're playing, and your household. Song names only: music never leaves your household.</p></div>
-    <div class="tg"><div class="tg-side" id="tgSide"></div><div class="tg-pane" id="tgPane"></div></div>
+  <!-- ── Hub (5.3): friends' chats, playing now, Jarvis, the household; Friends and Party are its own pages ── -->
+  <section class="page" data-page="hub" hidden>
+    <div class="page-bar"><button class="ghost" id="hubBack" hidden>‹ Hub</button><p class="page-sub ell" id="hubSub">Chats with friends, what they're playing, and your household. Song names only: music never leaves your household.</p></div>
+    <div class="hub-home" id="hubHome"><div class="card net ng-card" id="hubNet"></div><div class="tg-side" id="hubSide"></div></div>
+    <div class="tg" id="hubChats" hidden><div class="tg-side" id="tgSide"></div><div class="tg-pane" id="tgPane"></div></div>
+    <div class="hub-view" id="hubFriends" hidden>
+      <div class="card">
+        <div class="head"><div><h2>Friends</h2><div class="sub">Other households you share song names and playlists with. Music never leaves your household.</div></div><div class="right" id="friRight"></div></div><div id="friBody"></div>
+      </div>
+    </div>
+    <div class="hub-view" id="hubParty" hidden>
+      <div class="card">
+        <div class="head"><div><h2>Party</h2><div class="sub">Guests in the room add songs to the queue here from their phones. No app needed, and no music leaves this computer.</div></div><div class="right" id="partyRight"></div></div><div id="partyBody"></div>
+      </div>
+    </div>
   </section>
 
   <!-- ── Tools: Metadata Studio, To review, and Jarvis ── -->
@@ -416,12 +427,6 @@ const uiHtml = r'''<!doctype html>
       </div>
       <div class="card" data-block="household" data-group="sync" data-device="mac" data-keywords="household computers computer server nas peer peers pair sync devices keys remove other mac linux">
         <div class="head"><div><h2>Household</h2><div class="sub">Other computers share one library with this one. Each device paired here has its own key.</div></div><div class="right" id="hhRight"></div></div><div id="hhBody"></div>
-      </div>
-      <div class="card" data-block="friends" data-group="sync" data-device="both" data-keywords="friends friend invite share sharing other household people song cards listen along relay">
-        <div class="head"><div><h2>Friends</h2><div class="sub">Other households you share song names and playlists with. Music never leaves your household.</div></div><div class="right" id="friRight"></div></div><div id="friBody"></div>
-      </div>
-      <div class="card" data-block="party" data-group="sync" data-device="mac" data-keywords="party guests queue qr wifi skip vote requests dj">
-        <div class="head"><div><h2>Party</h2><div class="sub">Guests in the room add songs to the queue here from their phones. No app needed, and no music leaves this computer.</div></div><div class="right" id="partyRight"></div></div><div id="partyBody"></div>
       </div>
       <div class="card" data-block="layout" data-group="sync" data-device="mac" data-keywords="layout role companion player keep everything server where music lives library files copies storage space mark pin stream streaming cache clear limit">
         <div class="head"><div><h2>How your library works</h2><div class="sub">Every device sees every song. This is what this computer is, and which files it keeps.</div></div><div class="right" id="layRight"></div></div><div id="layBody"></div>

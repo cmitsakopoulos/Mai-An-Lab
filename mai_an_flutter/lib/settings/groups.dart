@@ -511,7 +511,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
                   SettingsOption('Library', 'Library'),
                   SettingsOption('Search', 'Search'),
                   // Stored as 'Jarvis' so older builds and the Mac read it.
-                  SettingsOption('Jarvis', 'Together'),
+                  SettingsOption('Jarvis', 'Hub'),
                 ],
                 onChanged: (v) => _set('startup_page', v),
               ),
@@ -572,7 +572,7 @@ class _AppearanceGroupState extends State<AppearanceGroup> {
           id: 'appearance.jarvis_tab',
           child: SettingsSection(
             header: 'Assistant',
-            children: [toggle('jarvis', 'Show Jarvis in Together')],
+            children: [toggle('jarvis', 'Show Jarvis in the Hub')],
           ),
         ),
       ],

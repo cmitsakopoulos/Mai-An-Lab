@@ -55,7 +55,7 @@ enum AppTab {
   /// opens Together, where Jarvis is the pinned chat.
   static AppTab fromStartupPage(String name, {bool showJarvis = true}) =>
       switch (name) {
-        'Together' || 'Jarvis' => together,
+        'Hub' || 'Together' || 'Jarvis' => together,
         'Search' => search,
         _ => library,
       };
@@ -770,6 +770,10 @@ class AppShellState extends State<AppShell> {
                   sync: widget.settings?.sync,
                   assistant: _hasJarvis ? widget.assistant : null,
                   onOpenSettings: _openSettings,
+                  onOpenPage: switch (widget.settings) {
+                    final deps? => (p) => openHubPage(context, deps, p),
+                    null => null,
+                  },
                 ),
               ),
               _FadeTab(
@@ -997,7 +1001,7 @@ class _TabBar extends StatelessWidget {
               Segment(
                 value: t,
                 label: switch (t) {
-                  AppTab.together => 'Together',
+                  AppTab.together => 'Hub',
                   AppTab.search => 'Search',
                   AppTab.library => 'Library',
                 },

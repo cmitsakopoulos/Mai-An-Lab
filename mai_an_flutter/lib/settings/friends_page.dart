@@ -108,22 +108,6 @@ class _FriendsGroupState extends State<FriendsGroup> {
         if (s['rotate_suggested'] == true) _rotateCard(),
         if (s['error'] case final String e)
           Dim("The friend link isn't running: $e", color: Tokens.amber),
-        if (f.openTogether case final open?)
-          SettingsSection(
-            header: 'Together',
-            children: [
-              SettingsTile.nav(
-                leading: const SettingsIcon(Icons.people_alt_rounded),
-                title: 'Chats, songs and listening along',
-                subtitle: switch ((s['chat_unread'] as num?)?.toInt() ?? 0) {
-                  0 => 'In the Together tab',
-                  1 => '1 new, in the Together tab',
-                  final n => '$n new, in the Together tab',
-                },
-                onTap: open,
-              ),
-            ],
-          ),
         SettingsSection(
           header: 'Friends',
           info:

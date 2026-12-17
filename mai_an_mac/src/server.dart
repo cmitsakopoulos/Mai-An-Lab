@@ -1746,13 +1746,13 @@ class CompanionServer {
           '$from shared a playlist',
           title,
           key: 'friend:shared',
-          route: '#together',
+          route: '#hub',
         ),
       );
     },
     onListenNote: (text) {
       if (role == DeviceRole.server) return;
-      post(Notice('Listening along', text, route: '#together'));
+      post(Notice('Listening along', text, route: '#hub'));
     },
   );
 
@@ -1781,7 +1781,7 @@ class CompanionServer {
       title,
       body,
       key: 'friend:$friend',
-      route: friend.isEmpty ? '#together' : '#together/$friend',
+      route: friend.isEmpty ? '#hub' : '#hub/$friend',
     ),
   );
 

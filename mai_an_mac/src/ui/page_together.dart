@@ -1,6 +1,6 @@
-/// Together (`/js/pages/together.js`, PLAN_5.3 T6): friends' chats, who is
+/// The Hub (`/js/pages/together.js`, PLAN_5.3 T6; was Together): friends' chats, who is
 /// playing now and listening along, requests, Jarvis pinned, and the ways
-/// into Network and Party. The phone's Together tab shows the same.
+/// into Friends, Party and Network. The phone's Hub tab shows the same.
 ///
 /// Safe side (5.3): plain text and song cards only. Links open only when
 /// core's chatSpans marks them (never download links), nothing is fetched
@@ -9,20 +9,52 @@ const uiPageTogetherJs = r'''
 import {$, el, fill, badge, btn, post, get, notify, agoMs, hhmm, clock, go, icon} from '/js/core.js';
 import {openSheet} from '/js/components.js';
 import {app} from '/js/state.js';
-import {openInbox, openShared, openTaste, openPresets} from '/js/friends.js';
+import {openInbox, openShared, openTaste, openPresets, renderFriends} from '/js/friends.js';
+import {renderParty} from '/js/party.js';
+import {drawGraph} from '/js/netgraph.js';
 
 let rev = null, info = null, chats = [], loading = false, again = false;
 let open = '', thread = [], busy = false;
 let composer = null, sendBtn = null;
 
 /// Called with every state: fetches again when friends changed, or a
-/// different chat was opened (`#together/<identity>`).
+/// different chat was opened (`#hub/<identity>`).
 export function renderTogether(s) {
-  const want = app.sub || '';
+  wireBack();
+  const sub = app.sub || '';
+  const view = sub === 'friends' || sub === 'party' ? sub : sub === '' ? 'home' : 'chats';
+  if ($('hubChats')) {
+    $('hubHome').hidden = view !== 'home';
+    $('hubChats').hidden = view !== 'chats';
+    $('hubFriends').hidden = view !== 'friends';
+    $('hubParty').hidden = view !== 'party';
+    $('hubBack').hidden = view === 'home';
+    $('hubSub').textContent = VIEW_SUB[view];
+    if ($('pageTitle')) $('pageTitle').textContent = VIEW_TITLE[view];
+  }
+  if (view === 'friends') return renderFriends(s);
+  if (view === 'party') return renderParty(s);
+  if (view === 'home') pullNet();
+  const want = sub === 'messages' ? '' : sub;
   const r = (s.friends || {}).rev;
   if (want !== open) { open = want; thread = []; load(r); return; }
   if (r !== rev) load(r);
   else if (!info) draw();
+}
+
+const VIEW_TITLE = {home: 'Hub', chats: 'Messages', friends: 'Friends', party: 'Party'};
+const VIEW_SUB = {
+  home: 'Your household\'s devices, what friends are playing, and the ways into Friends, Messages and Party. Song names only: music never leaves your household.',
+  chats: 'Chats with friends and Jarvis. Plain text and songs as their names: each of you plays your own copy.',
+  friends: 'Your household\'s name, invites, requests, and what each friend may see.',
+  party: 'Guests in the room add songs to what plays here, from their phones.',
+};
+
+let backWired = false;
+function wireBack() {
+  if (backWired || !$('hubBack')) return;
+  backWired = true;
+  $('hubBack').addEventListener('click', () => go('hub'));
 }
 
 async function load(r) {
@@ -37,7 +69,7 @@ async function load(r) {
         const t = await post('/api/friends/chat', {identity: open});
         thread = t._ok ? t.thread || [] : [];
         const row = chats.find(x => x.identity === open);
-        if (row && row.unread && document.body.dataset.page === 'together' && !document.hidden) {
+        if (row && row.unread && document.body.dataset.page === 'hub' && !document.hidden) {
           post('/api/friends/chat/read', {identity: open});
           row.unread = 0;
         }
@@ -63,24 +95,25 @@ const head = t => el('div', {class: 'tg-head'}, t);
 
 function draw() {
   if (!$('tgSide')) return;
-  if (!info) { fill('tgSide', el('div', {class: 'small mute'}, 'Loading…')); fill('tgPane'); return; }
-  if (info.available === false) {
-    fill('tgSide', el('div', {class: 'small mute'}, 'Friends can\'t run on this computer: its link library is missing.'));
-    fill('tgPane');
-    return;
-  }
-  if (info.starting) {
-    fill('tgSide', el('div', {class: 'small mute'}, 'Friends are starting…'));
+  const note = t => el('div', {class: 'small mute', style: 'padding-bottom:8px'}, t);
+  if (!info) { fill('hubSide', note('Loading…'), household()); fill('tgSide', note('Loading…')); fill('tgPane'); return; }
+  if (info.available === false || info.starting) {
+    const t = info.starting ? 'Friends are starting…' : 'Friends can\'t run on this computer: its link library is missing.';
+    fill('hubSide', note(t), household());
+    fill('tgSide', note(t), jarvisRow());
     fill('tgPane');
     return;
   }
   if (!info.name) {
-    fill('tgSide', el('div', {class: 'small mute', style: 'padding-bottom:8px'}, 'Name your household for friends first.'),
-      btn('Set up friends', () => go('settings/friends'), '', 'plus'), jarvisRow(), household());
+    fill('hubSide', note('Name your household for friends first.'), btn('Set up friends', () => go('hub/friends'), '', 'plus'), household());
+    fill('tgSide', head('Chats'), jarvisRow());
     fill('tgPane', el('div', {class: 'tg-empty'}, 'Once you have friends, your chats with them show here.'));
     return;
   }
-  fill('tgSide', requests(), playing(), head('Chats'), jarvisRow(), ...chatRows(), withFriends(), household());
+  fill('hubSide', requests(), playing(), withFriends(), household());
+  const rows = chatRows();
+  fill('tgSide', head('Chats'), jarvisRow(), ...rows,
+    rows.length ? null : el('div', {class: 'small mute', style: 'padding:10px 0'}, 'No chats yet. ', btn('Add a friend', () => go('hub/friends'), 'ghost', 'plus')));
   drawPane();
 }
 
@@ -141,7 +174,7 @@ function lastLine(c) {
 function chatRows() {
   const muted = new Set(((info.notify || {}).muted) || []);
   return chats.filter(c => c.state === 'friend' || c.state === 'pendingOut').map(c => el('a', {
-    class: 'tg-chat' + (c.identity === open ? ' on' : ''), href: '#together/' + encodeURIComponent(c.identity),
+    class: 'tg-chat' + (c.identity === open ? ' on' : ''), href: '#hub/' + encodeURIComponent(c.identity),
   },
   el('span', {class: 'tg-av'}, (c.name || '?').slice(0, 1).toUpperCase()),
   el('div', {class: 'grow', style: 'min-width:0'},
@@ -154,7 +187,7 @@ function chatRows() {
 
 function withFriends() {
   if (!(info.friends || []).some(f => f.state === 'friend')) {
-    return el('div', {class: 'small mute', style: 'padding:10px 0'}, 'No friends yet. ', btn('Add one', () => go('settings/friends'), 'ghost', 'plus'));
+    return el('div', {class: 'small mute', style: 'padding:10px 0'}, 'No friends yet. ', btn('Add one', () => go('hub/friends'), 'ghost', 'plus'));
   }
   const n = k => info[k] ? ' (' + info[k] + ' new)' : '';
   return el('div', {}, head('With friends'), el('div', {class: 'btns', style: 'flex-wrap:wrap'},
@@ -165,10 +198,53 @@ function withFriends() {
 }
 
 function household() {
-  return el('div', {}, head('Household'), el('div', {class: 'btns', style: 'flex-wrap:wrap'},
-    btn('Network', () => go('devices'), 'ghost'),
-    btn('Party', () => go('settings/party'), 'ghost'),
-    btn('Friends set-up', () => go('settings/friends'), 'ghost')));
+  const unread = chats.reduce((n, c) => n + (c.unread || 0), 0);
+  return el('div', {}, head('Your hub'), el('div', {class: 'btns', style: 'flex-wrap:wrap'},
+    btn('Friends', () => go('hub/friends'), 'ghost'),
+    btn('Messages' + (unread ? ' (' + unread + ' unread)' : ''), () => go('hub/messages'), 'ghost'),
+    btn(((app.S || {}).party || {}).on ? 'Party is on' : 'Party', () => go('hub/party'), 'ghost'),
+    btn('Network', () => go('devices'), 'ghost')));
+}
+
+// ── The household's graph (the Network page's, without its inspector) ──
+
+let net = null, netAt = 0, netBusy = false, netSig = '';
+async function pullNet() {
+  if (document.hidden || netBusy || Date.now() - netAt < 5000) return drawNet();
+  netBusy = true;
+  try {
+    netAt = Date.now();
+    const g = await get('/api/network/graph');
+    net = g && Array.isArray(g.nodes) && g.nodes.length ? g : null;
+  } catch (_) {
+  } finally { netBusy = false; }
+  drawNet();
+}
+
+function drawNet() {
+  const host = $('hubNet');
+  if (!host || host.closest('[hidden]')) return;
+  if (!host.firstChild) {
+    host.replaceChildren(
+      el('div', {class: 'ng-head'}, el('div', {class: 'tg-head', style: 'padding:0'}, 'Network'),
+        btn('Open Network', () => go('devices'), 'ghost')),
+      el('div', {class: 'ng-stage'}),
+      el('div', {class: 'ng-foot small mute'}));
+  }
+  const [, stage, foot] = host.children;
+  if (!net) {
+    netSig = '';
+    stage.replaceChildren(el('div', {class: 'small mute', style: 'padding:24px;text-align:center;width:100%'}, 'Looking at your household…'));
+    return;
+  }
+  const sig = JSON.stringify(net);
+  if (sig !== netSig || !stage.querySelector('svg.ng')) {
+    netSig = sig;
+    const open = () => go('devices');
+    drawGraph(stage, net, 'links', {node: open, edge: open});
+  }
+  const msg = net.nodes.length > 1 ? 'Click a device or a link for the Network page.' : 'Nothing paired yet. Pair a phone on the Network page.';
+  if (foot.textContent !== msg) foot.textContent = msg;
 }
 
 // ── The open chat ──
@@ -196,7 +272,7 @@ function drawPane() {
         el('div', {class: 'tiny mute'}, f.last_seen ? 'in touch ' + agoMs(f.last_seen) : 'not in touch yet')),
       f.state === 'friend' && f.cards !== false ? btn('Send a song', () => pickSong(f), 'ghost', 'note') : null,
       btn(muted ? 'Unmute' : 'Mute', () => act('notify/mute', {identity: f.identity, on: !muted}, () => notify(muted ? f.name + ' can notify you again' : 'No notifications from ' + f.name)), 'ghost'),
-      btn('What ' + f.name + ' can see', () => go('settings/friends'), 'ghost')),
+      btn('What ' + f.name + ' can see', () => go('hub/friends'), 'ghost')),
     list,
     el('div', {class: 'tg-compose'}, composer, sendBtn),
     el('div', {class: 'tiny faint', style: 'padding-top:4px'}, 'Plain text. Download links stay plain text and never open.'));

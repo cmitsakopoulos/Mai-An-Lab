@@ -690,7 +690,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ? 'No longer kept on this phone'
             : t.onPhone || mode == KeepMode.picked || mode == KeepMode.all
             ? 'Kept on this phone'
-            : 'Marked. Choose What I mark under Companion & Sync, How your '
+            : 'Marked. Choose What I mark under Hub → Devices & Sync, How your '
                   'library works, for it to come on its own',
       );
       if (on) unawaited(sync.fillKeep());

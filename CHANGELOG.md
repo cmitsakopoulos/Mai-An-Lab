@@ -163,8 +163,19 @@ the household. Plan: docs/PLAN_FRIENDS.md.
 
 ### Changed
 
-- **Settings regrouped (Android).** Listening, People & Devices, Library,
-  Accounts, App. The gear on Search and Jarvis now opens Settings at the
+- **Together is now the Hub** (Android and Companion). Friends, Party and
+  Devices & Sync (was Companion & Sync) are pages of the Hub and left
+  Settings; Settings search still finds them and opens them in the Hub, and
+  old `#settings/friends` and `#settings/party` links follow them.
+- **The household graph on the Hub**: the animated network graph (and what
+  streams now) moved from Companion & Sync to the top of the Hub on the
+  phone, and beside the household on the Companion's Hub (`g b`).
+- **Messages**: chats with friends and Jarvis have their own page, opened
+  from the Hub's Messages entry above Party (Companion: `#hub/messages`,
+  `g c`), with the unread count on the entry.
+- **Devices & Sync no longer has App Updates**: Settings → Updates offers
+  both GitHub releases and builds from your computer.
+- **Settings regrouped (Android).** Listening, Library, Accounts, App. The gear on Search and Jarvis now opens Settings at the
   top instead of jumping to Authentication or AI Assistant.
 
 - Android playlists: each playlist in the list is a card with a big cover and Play/Shuffle beside the name; the "Seed walk"-style label is gone (a small sparkle badge marks smart ones). On a playlist's page the cover is bigger, with Play and Shuffle to its right. Add songs and Extend the walk are also in the playlist's ⋯ menu, next to Rebuild.

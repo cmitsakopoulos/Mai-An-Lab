@@ -6,6 +6,7 @@ import 'package:mai_an_core/friends.dart' show FriendActionRefused;
 import '../assistant/assistant_controller.dart';
 import '../assistant/assistant_screen.dart';
 import '../core/notify.dart';
+import '../network/hub_network.dart';
 import '../settings/friend_playlists_ui.dart' show showSharedPlaylists;
 import '../settings/friend_presets_ui.dart' show showFriendPresets;
 import '../settings/friend_taste_ui.dart' show showFriendTaste;
@@ -17,9 +18,9 @@ import '../ui/frost.dart' show ShellInsets;
 import '../ui/tokens.dart';
 import 'chat_page.dart';
 
-/// The Together tab (plan 5.3, T1): friends' chats, Jarvis pinned on top,
-/// what friends play, the household and the party. Set-up stays in
-/// Settings; this is where people are.
+/// The Hub tab (plan 5.3; was Together): friends' chats, Jarvis pinned on
+/// top, what friends play, and the ways into Friends, Party and the link
+/// to the Companion: each its own page here, no longer in Settings.
 class TogetherScreen extends StatefulWidget {
   const TogetherScreen({
     super.key,
@@ -27,6 +28,7 @@ class TogetherScreen extends StatefulWidget {
     this.sync,
     this.assistant,
     this.onOpenSettings,
+    this.onOpenPage,
   });
 
   final PhoneFriends? friends;
@@ -36,6 +38,9 @@ class TogetherScreen extends StatefulWidget {
   final AssistantController? assistant;
   final void Function([SettingsPage?])? onOpenSettings;
 
+  /// Opens a Hub page: Friends, Party, or Devices & Sync.
+  final void Function(SettingsPage)? onOpenPage;
+
   @override
   State<TogetherScreen> createState() => TogetherScreenState();
 }
@@ -43,6 +48,9 @@ class TogetherScreen extends StatefulWidget {
 class TogetherScreenState extends State<TogetherScreen> {
   PhoneFriends? get f => widget.friends;
   List<Map<String, Object?>> _chats = const [];
+
+  /// Bumped when [_chats] changes: the Messages page listens to it.
+  final _chatsRev = ValueNotifier<int>(0);
   bool _busy = false;
   String? _sig;
 
@@ -67,6 +75,7 @@ class TogetherScreenState extends State<TogetherScreen> {
   @override
   void dispose() {
     f?.removeListener(_changed);
+    _chatsRev.dispose();
     super.dispose();
   }
 
@@ -93,6 +102,7 @@ class TogetherScreenState extends State<TogetherScreen> {
           _chats = list;
           _sig = sig;
         });
+        _chatsRev.value++;
       }
     } catch (_) {}
   }
@@ -119,6 +129,8 @@ class TogetherScreenState extends State<TogetherScreen> {
 
   void _settings([SettingsPage? page]) => widget.onOpenSettings?.call(page);
 
+  void _page(SettingsPage page) => widget.onOpenPage?.call(page);
+
   /// Opens friend [identity]'s chat (a notification's target).
   void openChat(String identity) {
     for (final x in (f?.state['friends'] as List?) ?? const []) {
@@ -138,9 +150,9 @@ class TogetherScreenState extends State<TogetherScreen> {
           friends: f,
           identity: identity,
           name: name,
-          onFriendSettings: widget.onOpenSettings == null
+          onFriendSettings: widget.onOpenPage == null
               ? null
-              : () => _settings(SettingsPage.friends),
+              : () => _page(SettingsPage.friends),
         ),
       ),
     );
@@ -174,13 +186,13 @@ class TogetherScreenState extends State<TogetherScreen> {
   Widget build(BuildContext context) {
     final listen = Listenable.merge([?f, ?widget.sync, ?widget.sync?.party]);
     return PageHeader(
-      title: 'Together',
+      title: 'Hub',
       actions: [
-        if (widget.onOpenSettings != null && f != null)
+        if (widget.onOpenPage != null && f != null)
           HeaderAction(
             icon: Icons.person_add_alt_1_rounded,
             tooltip: 'Add a friend',
-            onPressed: () => _settings(SettingsPage.friends),
+            onPressed: () => _page(SettingsPage.friends),
           ),
         if (widget.onOpenSettings != null)
           HeaderAction(
@@ -216,12 +228,6 @@ class TogetherScreenState extends State<TogetherScreen> {
         if (x is Map) x.cast<String, Object?>(),
     ];
     final asks = friends.where((x) => x['state'] == 'pendingIn').toList();
-    final chatted = {for (final c in _chats) c['identity']};
-    final quiet = friends
-        .where(
-          (x) => x['state'] == 'friend' && !chatted.contains(x['identity']),
-        )
-        .toList();
     final anyFriend = friends.any((x) => x['state'] == 'friend');
     return [
       if (starting)
@@ -238,38 +244,22 @@ class TogetherScreenState extends State<TogetherScreen> {
               'Friends see this name. Then share an invite, or open one a '
               'friend sent you.',
           action: 'Set up',
-          onTap: () => _settings(SettingsPage.friends),
+          onTap: () => _page(SettingsPage.friends),
         ),
       if (s['error'] case final String e)
         _Note("The friend link isn't running: $e", color: Tokens.amber),
+      if (widget.sync case final sync?)
+        HubNetwork(
+          manager: sync,
+          onOpenDevices: widget.onOpenPage == null
+              ? null
+              : () => _page(SettingsPage.companion),
+        ),
       ?_listening(s),
       if (asks.isNotEmpty) ...[
         const _Header('Asking to be friends'),
         for (final x in asks) _askTile(x),
       ],
-      if (widget.assistant != null || _chats.isNotEmpty || quiet.isNotEmpty)
-        const _Header('Chats'),
-      if (widget.assistant != null) _jarvisTile(),
-      for (final c in _chats) _chatTile(c),
-      for (final x in quiet)
-        _chatTile({
-          'identity': x['identity'],
-          'name': x['name'],
-          'state': x['state'],
-          'last_seen': x['last_seen'],
-          'last': null,
-          'unread': 0,
-        }),
-      if (available && named && !anyFriend && asks.isEmpty)
-        _Prompt(
-          icon: Icons.people_alt_rounded,
-          title: 'No friends yet',
-          body:
-              'Share an invite from Settings → Friends. Friends swap '
-              'messages, song names and presets — never music or files.',
-          action: 'Add a friend',
-          onTap: () => _settings(SettingsPage.friends),
-        ),
       if (anyFriend) ...[
         const _Header('With friends'),
         _navTile(
@@ -303,24 +293,145 @@ class TogetherScreenState extends State<TogetherScreen> {
     ];
   }
 
+  /// Every chat, newest first, with Jarvis pinned on top and friends not
+  /// yet written to at the end: the Messages page.
+  List<Widget> _chatRows() {
+    final friends = [
+      for (final x in (f?.state['friends'] as List?) ?? const [])
+        if (x is Map) x.cast<String, Object?>(),
+    ];
+    final chatted = {for (final c in _chats) c['identity']};
+    return [
+      if (widget.assistant != null) _jarvisTile(),
+      for (final c in _chats) _chatTile(c),
+      for (final x in friends)
+        if (x['state'] == 'friend' && !chatted.contains(x['identity']))
+          _chatTile({
+            'identity': x['identity'],
+            'name': x['name'],
+            'state': x['state'],
+            'last_seen': x['last_seen'],
+            'last': null,
+            'unread': 0,
+          }),
+    ];
+  }
+
+  /// Messages (5.3): the chats on a page of their own, kept up to date
+  /// while it is open.
+  void _openMessages() {
+    final listen = Listenable.merge([?f, _chatsRev]);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (ctx) => Scaffold(
+          backgroundColor: Tokens.bg,
+          body: SafeArea(
+            top: false,
+            child: PageHeader(
+              title: 'Messages',
+              leading: HeaderBackButton(
+                onPressed: () => Navigator.of(ctx).maybePop(),
+              ),
+              child: Builder(
+                builder: (context) => ListenableBuilder(
+                  listenable: listen,
+                  builder: (context, _) {
+                    final rows = _chatRows();
+                    return ListView(
+                      padding: EdgeInsets.fromLTRB(
+                        0,
+                        HeaderInsets.topOf(context) + 4,
+                        0,
+                        24,
+                      ),
+                      children: rows.isEmpty
+                          ? [
+                              _Prompt(
+                                icon: Icons.forum_rounded,
+                                title: 'No messages yet',
+                                body:
+                                    'Chats with friends show here. Friends '
+                                    'swap messages, song names and presets: '
+                                    'never music or files.',
+                                action: 'Add a friend',
+                                onTap: () => _page(SettingsPage.friends),
+                              ),
+                            ]
+                          : rows,
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _messagesLine() {
+    final unread = _chats.fold<int>(
+      0,
+      (n, c) => n + ((c['unread'] as num?)?.toInt() ?? 0),
+    );
+    if (unread > 0) return unread == 1 ? '1 unread' : '$unread unread';
+    for (final c in _chats) {
+      if (c['last'] case final String last when last.isNotEmpty) {
+        return '${c['name']}: $last';
+      }
+    }
+    return widget.assistant != null
+        ? 'Jarvis and your friends'
+        : 'Chats with your friends';
+  }
+
   List<Widget> _household() {
     final sync = widget.sync;
-    if (sync == null) return const [];
-    final server = sync.discoveredServer?['name'] as String?;
-    final party = sync.party;
+    final server = sync?.discoveredServer?['name'] as String?;
+    final party = sync?.party;
+    final s = f?.state ?? const <String, Object?>{};
+    final all = [
+      for (final x in (s['friends'] as List?) ?? const [])
+        if (x is Map) x,
+    ];
+    final n = all.where((x) => x['state'] == 'friend').length;
+    final asks = all.where((x) => x['state'] == 'pendingIn').length;
     return [
-      const _Header('Household'),
-      _navTile(
-        sync.isConnected ? Icons.devices_rounded : Icons.devices_other_rounded,
-        sync.isConnected
-            ? 'Linked${server == null ? '' : ' to $server'}'
-            : 'Not linked',
-        sync.isConnected
-            ? 'Devices, the network and what syncs'
-            : 'Link this phone to your Mac or server',
-        () => _settings(SettingsPage.companion),
-        dot: sync.isConnected ? Tokens.accentGreen : Tokens.textTertiary,
-      ),
+      const _Header('Your hub'),
+      if (f != null)
+        _navTile(
+          Icons.people_alt_rounded,
+          'Friends',
+          asks > 0
+              ? (asks == 1 ? '1 request' : '$asks requests')
+              : switch (n) {
+                  0 => 'Name your household, invite friends',
+                  1 => '1 friend · invites and what they see',
+                  _ => '$n friends · invites and what they see',
+                },
+          () => _page(SettingsPage.friends),
+        ),
+      if (sync != null)
+        _navTile(
+          sync.isConnected
+              ? Icons.devices_rounded
+              : Icons.devices_other_rounded,
+          sync.isConnected
+              ? 'Linked${server == null ? '' : ' to $server'}'
+              : 'Not linked',
+          sync.isConnected
+              ? 'Devices, the network and what syncs'
+              : 'Link this phone to your Mac or server',
+          () => _page(SettingsPage.companion),
+          dot: sync.isConnected ? Tokens.accentGreen : Tokens.textTertiary,
+        ),
+      if (f != null || widget.assistant != null)
+        _navTile(
+          Icons.forum_rounded,
+          'Messages',
+          _messagesLine(),
+          _openMessages,
+        ),
       if (party != null)
         _navTile(
           Icons.celebration_rounded,
@@ -328,7 +439,7 @@ class TogetherScreenState extends State<TogetherScreen> {
           party.on
               ? 'Guests add songs from their phones'
               : 'Let guests add songs to what plays here',
-          () => _settings(SettingsPage.party),
+          () => _page(SettingsPage.party),
           dot: party.on ? Tokens.accentGreen : null,
         ),
     ];
@@ -404,7 +515,7 @@ class TogetherScreenState extends State<TogetherScreen> {
         ],
       ),
       onTap: pending
-          ? () => _settings(SettingsPage.friends)
+          ? () => _page(SettingsPage.friends)
           : () => _openChat(id, name),
     );
   }

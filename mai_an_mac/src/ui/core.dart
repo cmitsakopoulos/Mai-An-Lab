@@ -285,7 +285,7 @@ export function qrPair(s) {
   const min = Math.max(1, Math.ceil((p.expires_at - Date.now()) / 60000));
   return el('div', {class: 'qrpair'}, box, el('div', {class: 'grow'},
     el('div', {class: 't'}, 'Scan with the phone'),
-    el('div', {class: 'small mute'}, 'On the phone: Settings → Companion & Sync → Scan QR code. It works from anywhere, no Wi-Fi needed. The code pairs one phone and expires in ' + min + ' min.'),
+    el('div', {class: 'small mute'}, 'On the phone: Hub → Devices & Sync → Scan QR code. It works from anywhere, no Wi-Fi needed. The code pairs one phone and expires in ' + min + ' min.'),
     el('div', {class: 'btns', style: 'margin-top:10px'}, btn('Cancel', () => post('/api/remote/pair/cancel'), 'ghost'))));
 }
 

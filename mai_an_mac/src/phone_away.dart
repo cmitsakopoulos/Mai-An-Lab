@@ -107,7 +107,7 @@ class PhoneAway {
         return (
           'off',
           'Companion Sync is off on the phone',
-          'Turn it on in Settings → Companion & Sync.',
+          'Turn it on in Hub → Devices & Sync.',
         );
       case 'unpaired':
         return (

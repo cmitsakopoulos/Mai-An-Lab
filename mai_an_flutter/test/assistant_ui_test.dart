@@ -322,8 +322,10 @@ void main() {
 
         await tester.pumpWidget(buildShell(true));
         await tester.pumpAndSettle();
-        // Together tab: Jarvis is the pinned chat.
-        expect(find.text('Together'), findsNWidgets(2));
+        // Hub tab → Messages: Jarvis is the pinned chat.
+        expect(find.text('Hub'), findsNWidgets(2));
+        await tester.tap(find.text('Messages'));
+        await tester.pumpAndSettle();
         expect(find.text('Jarvis'), findsOneWidget);
         await tester.tap(find.text('Jarvis'));
         await tester.pumpAndSettle();
@@ -331,11 +333,15 @@ void main() {
         expect(find.text('Jarvis'), findsNWidgets(2));
         await tester.pageBack();
         await tester.pumpAndSettle();
+        await tester.pageBack();
+        await tester.pumpAndSettle();
 
-        // Disable Jarvis -> the pinned chat goes; Together stays.
+        // Disable Jarvis -> the pinned chat (and, with no friends, the
+        // Messages entry) goes; the Hub stays.
         await tester.pumpWidget(buildShell(false));
         await tester.pumpAndSettle();
-        expect(find.text('Together'), findsNWidgets(2));
+        expect(find.text('Hub'), findsNWidgets(2));
+        expect(find.text('Messages'), findsNothing);
         expect(find.text('Jarvis'), findsNothing);
       },
     );
@@ -490,7 +496,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Show Jarvis in Together'));
+      await tester.tap(find.text('Show Jarvis in the Hub'));
       await tester.pumpAndSettle();
       for (var i = 0; i < 40; i++) {
         await tester.runAsync(

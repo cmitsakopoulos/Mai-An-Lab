@@ -641,7 +641,7 @@ function noticesBlock() {
       return el('label', {class: 'opt', style: 'cursor:pointer'}, el('div', {}, el('div', {class: 't'}, t)), el('span', {class: 'switch'}, on, el('span', {})));
     }),
     el('div', {class: 'tiny mute', style: 'padding-top:4px'}, 'For the whole household. The phone tells you first; this computer tells you while no phone is in touch.' +
-      (muted ? ' ' + muted + (muted === 1 ? ' friend is' : ' friends are') + ' muted: unmute in their chat in Together.' : '')));
+      (muted ? ' ' + muted + (muted === 1 ? ' friend is' : ' friends are') + ' muted: unmute in their chat in the Hub.' : '')));
 }
 
 function draw() {
@@ -671,10 +671,6 @@ function draw() {
     info.rotate_suggested && info.can_sign ? rotateBanner() : null,
     el('div', {class: 'tiny mute', style: 'padding:4px 0 8px'}, 'Friends see you as “' + info.name + '”. ', info.can_sign ? btn('Change', () => { renaming = true; draw(); }, 'ghost') : null),
     info.error ? el('div', {class: 'small', style: 'padding:4px 0;color:var(--warn)'}, 'The friend link isn\'t running: ' + info.error) : null,
-    friends.length ? el('div', {class: 'row', style: 'gap:8px;padding:6px 0 8px'},
-      el('div', {class: 'grow small'}, 'Chats, songs from friends, shared playlists, taste and listening along are in Together.',
-        info.chat_unread ? ' ' : '', info.chat_unread ? badge(info.chat_unread + ' new', 'acc') : null),
-      btn('Open Together', () => { location.hash = '#together'; }, 'ghost')) : null,
     rows.length ? rows.map(friendRow) : el('div', {class: 'small mute', style: 'padding:6px 0'}, 'No friends yet. Friends see song names and what you choose to share. Music never leaves your household.'),
     invite ? inviteBox() : adding ? addForm()
       : info.can_sign ? el('div', {class: 'row', style: 'gap:8px;padding:8px 0'},

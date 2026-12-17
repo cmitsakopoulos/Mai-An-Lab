@@ -23,7 +23,7 @@ class SettingEntry {
 
 /// The hub's groups the port has (settings.py `open_subpage` names).
 enum SettingsPage {
-  companion('Companion & Sync'),
+  companion('Devices & Sync'),
   friends('Friends'),
   party('Party'),
   storage('Storage'),
@@ -41,6 +41,10 @@ enum SettingsPage {
 
   const SettingsPage(this.title);
 
+  /// Pages that live in the Hub tab (5.3), not Settings: Settings search
+  /// still finds them, and opens them there.
+  bool get inHub => this == companion || this == friends || this == party;
+
   /// The sub-page's header (Flet's `_show_sub_page` title).
   final String title;
 }
@@ -49,9 +53,9 @@ enum SettingsPage {
 const kSettingEntries = [
   SettingEntry(
     page: SettingsPage.companion,
-    title: 'Companion & Sync',
+    title: 'Devices & Sync',
     subtitle: 'Wireless feature offload and device transfers',
-    category: 'PEOPLE & DEVICES',
+    category: 'HUB',
     icon: Icons.sync_rounded,
     keywords: [
       'companion', 'sync', 'offload', 'dsp', 'mac', 'android', 'wireless', //
@@ -62,7 +66,7 @@ const kSettingEntries = [
     page: SettingsPage.friends,
     title: 'Friends',
     subtitle: 'Other households you share song names with',
-    category: 'PEOPLE & DEVICES',
+    category: 'HUB',
     icon: Icons.people_alt_rounded,
     keywords: [
       'friends', 'friend', 'invite', 'share', 'sharing', 'household', //
@@ -73,7 +77,7 @@ const kSettingEntries = [
     page: SettingsPage.party,
     title: 'Party',
     subtitle: 'Guests on your Wi-Fi add songs to the queue',
-    category: 'PEOPLE & DEVICES',
+    category: 'HUB',
     icon: Icons.celebration_rounded,
     keywords: [
       'party',
@@ -315,7 +319,7 @@ const kSettingRows = [
   SettingRow(
     SettingsPage.appearance,
     'appearance.jarvis_tab',
-    'Show Jarvis in Together',
+    'Show Jarvis in the Hub',
     ['jarvis', 'assistant', 'tab'],
   ),
   SettingRow(SettingsPage.audio, 'audio.acoustic_index', 'Acoustic Index', [
@@ -442,6 +446,8 @@ const kSettingRows = [
     'daily',
     'github',
     'version',
+    'apk',
+    'install',
   ]),
   SettingRow(SettingsPage.updates, 'updates.engine', 'Soulseek engine', [
     'soulseek',
@@ -570,12 +576,6 @@ const kSettingRows = [
     'Library State Backup',
     ['backup', 'mac', 'bundle'],
   ),
-  SettingRow(SettingsPage.companion, 'companion.updates', 'App Updates', [
-    'update',
-    'apk',
-    'install',
-    'version',
-  ]),
   SettingRow(SettingsPage.companion, 'companion.report', 'Report a Problem', [
     'report',
     'problem',

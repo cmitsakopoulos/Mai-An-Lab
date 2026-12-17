@@ -4,7 +4,8 @@
 // exported by tool/export_settings_goldens.py). Since 3.0.0 it is Mai An's:
 // the settings redesign renamed the hub's groups (General, Customisation,
 // Developer tools → Library & Sync, Services & AI, Look & Feel, System;
-// 5.3: Listening, People & Devices, Library, Accounts, App), so
+// 5.3: Listening, Library, Accounts, App; Friends, Party and Devices &
+// Sync moved to the Hub tab and are found by "hub"), so
 // the group queries follow the new names. Edit the JSON by hand when the
 // search changes on purpose; don't regenerate it from Flet.
 import 'dart:convert';

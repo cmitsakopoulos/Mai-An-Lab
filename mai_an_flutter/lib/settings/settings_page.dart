@@ -73,12 +73,65 @@ Future<void> openSettings(
   SettingsDeps deps, {
   SettingsPage? initial,
   SettingsPage? highlight,
+}) => initial != null && initial.inHub
+    ? openHubPage(context, deps, initial)
+    : Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => SettingsScreen(
+            deps: deps,
+            initial: initial,
+            highlight: highlight,
+          ),
+        ),
+      );
+
+/// Friends, Party and the link to the Companion live in the Hub (5.3), not
+/// Settings: each is its own page, pushed over whatever opened it. [target]
+/// scrolls to and pulses a row (a Settings search result).
+Future<void> openHubPage(
+  BuildContext context,
+  SettingsDeps deps,
+  SettingsPage page, {
+  String? target,
 }) => Navigator.of(context).push(
   MaterialPageRoute<void>(
-    builder: (_) =>
-        SettingsScreen(deps: deps, initial: initial, highlight: highlight),
+    builder: (ctx) => Scaffold(
+      body: SafeArea(
+        top: false,
+        child: SettingsTarget(
+          id: target,
+          child: SubpageFrame(
+            title: page.title,
+            onBack: () => Navigator.of(ctx).maybePop(),
+            child: hubPageBody(deps, page),
+          ),
+        ),
+      ),
+    ),
   ),
 );
+
+/// The body of a Hub page ([SettingsPage.inHub]).
+Widget hubPageBody(SettingsDeps d, SettingsPage p) => switch (p) {
+  SettingsPage.friends => switch (d.sync?.friends) {
+    final f? => FriendsGroup(friends: f),
+    null => const Center(child: Dim('Friends are not running.')),
+  },
+  SettingsPage.party => switch (d.sync?.party) {
+    final p? => PartyGroup(party: p),
+    null => const Center(child: Dim('The party queue is not running.')),
+  },
+  _ => switch (d.sync) {
+    final m? => SyncHubGroup(
+      manager: m,
+      bundles: d.bundles,
+      library: d.library,
+      freeUp: d.library,
+      releasePath: (p) => d.player.value?.removePath(p),
+    ),
+    null => const Center(child: Dim('Linking is not running.')),
+  },
+};
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -112,16 +165,28 @@ class SettingsScreenState extends State<SettingsScreen> {
   /// search result); null otherwise.
   String? _target;
 
-  void open(SettingsPage p) => setState(() {
-    page = p;
-    _target = null;
-  });
+  void open(SettingsPage p) {
+    if (p.inHub) {
+      openHubPage(context, widget.deps, p);
+      return;
+    }
+    setState(() {
+      page = p;
+      _target = null;
+    });
+  }
 
   /// A row-level search result: its page, scrolled to the row.
-  void openRow(SettingRow r) => setState(() {
-    page = r.page;
-    _target = r.id;
-  });
+  void openRow(SettingRow r) {
+    if (r.page.inHub) {
+      openHubPage(context, widget.deps, r.page, target: r.id);
+      return;
+    }
+    setState(() {
+      page = r.page;
+      _target = r.id;
+    });
+  }
 
   /// `_show_hub`, keeping the search.
   void showHub() => setState(() {
@@ -168,24 +233,9 @@ class SettingsScreenState extends State<SettingsScreen> {
   Widget _subpage(SettingsPage p) {
     final d = widget.deps;
     final body = switch (p) {
-      SettingsPage.companion => switch (d.sync) {
-        final m? => SyncHubGroup(
-          manager: m,
-          bundles: d.bundles,
-          library: d.library,
-          freeUp: d.library,
-          releasePath: (p) => d.player.value?.removePath(p),
-        ),
-        null => const Center(child: Dim('Companion & Sync is not running.')),
-      },
-      SettingsPage.friends => switch (d.sync?.friends) {
-        final f? => FriendsGroup(friends: f),
-        null => const Center(child: Dim('Friends are not running.')),
-      },
-      SettingsPage.party => switch (d.sync?.party) {
-        final p? => PartyGroup(party: p),
-        null => const Center(child: Dim('The party queue is not running.')),
-      },
+      SettingsPage.companion ||
+      SettingsPage.friends ||
+      SettingsPage.party => hubPageBody(d, p),
       SettingsPage.storage => StorageGroup(deps: d),
       SettingsPage.account => AuthGroup(deps: d),
       SettingsPage.assistant => AssistantSettingsGroup(deps: d),
@@ -412,7 +462,6 @@ class _Hub extends StatelessWidget {
     'account.soulseek_sharing',
     'permissions.access',
     'companion.reachable',
-    'companion.updates',
   };
 
   bool _has(SettingsPage p) =>
@@ -476,12 +525,6 @@ class _Hub extends StatelessWidget {
           _entry(SettingsPage.audio),
           _entry(SettingsPage.haptics),
         ]),
-        if (hasSync || hasFriends || hasParty)
-          _group(context, 'People & Devices', [
-            if (hasSync) _entry(SettingsPage.companion),
-            if (hasFriends) _entry(SettingsPage.friends),
-            if (hasParty) _entry(SettingsPage.party),
-          ]),
         _group(context, 'Library', [
           _entry(SettingsPage.storage),
           if (hasWorkbench) _entry(SettingsPage.metadata),
