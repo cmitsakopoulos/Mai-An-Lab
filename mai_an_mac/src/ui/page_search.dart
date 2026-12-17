@@ -36,6 +36,9 @@ function slskCan(s, method) {
 }
 const slskCall = (method, params = {}, opts = {}) =>
   rpcCall(method, params, slskVia() === 'mac' ? {...opts, device: 'this'} : opts);
+// A connected iPhone may offer search without remote login or peer writes.
+const iphoneRoute = () => slskVia() === 'phone' && slskSt()?.platform === 'iphone';
+const canGet = source => source !== 'soulseek' || !iphoneRoute() || slskCan(app.S, 'soulseek.download');
 const slskWhere = () => slskVia() === 'mac' ? 'on this Mac' : 'through your phone';
 
 // Qobuz and Deezer run on this Mac when it may download (Companion) and the
@@ -761,6 +764,10 @@ async function runSoulseekSearch() {
   if (!q) return;
 
   // Parity rule: going online requires confirmation when offline.
+  if (iphoneRoute() && !slskSt().canSearch) {
+    notify('Start the selected session on your iPhone to search.');
+    return;
+  }
   if (!slskSt() || !slskSt().connected) {
     const ok = await confirmSlskOnline();
     if (!ok || SR.source !== 'soulseek' || SR.q.trim() !== q) return;
@@ -886,6 +893,7 @@ const getLabel = (tier, device) => device ? `Get · ${tier.label} · on ${device
 
 async function openGet(rows, onQueued = () => {}) {
   const source = resultSource(rows[0]);
+  if (!canGet(source)) return notify('Choose files to download on your iPhone.');
   const searchId = SR.rowsFor;
   const canLoadTargets = rpcCan(app.S, 'downloads.targets');
   if (!await loadTargets(true) && canLoadTargets) {
@@ -1066,6 +1074,7 @@ async function rescanShare() {
 }
 
 async function soulseekDownloadFiles(username, files, extra = {}) {
+  if (!canGet('soulseek')) throw new Error('Choose files to download on your iPhone.');
   const res = await slskCall('soulseek.download', {username, files, ...extra}, {timeoutMs: 25000});
   if (res?.soulseek) setSoulseekDownloads(res.soulseek);
   if (!(res?.queued > 0) && !res?.jobId) throw new Error('Soulseek queued no files from ' + username + '.');
@@ -1285,11 +1294,11 @@ function resultDetails(it, parent) {
         el('p', {class: 'small mute'}, [it.ui_subtitle || it.artist, it.size ? size(it.size) : null, duration ? mmss(duration) : null].filter(Boolean).join(' · ')),
         el('div', {class: 'row'}, formatBadge(it), soulseek ? el('span', {class: 'small mute'}, `${sourceEntries(it).length} source${sourceEntries(it).length === 1 ? '' : 's'} · ${peer.username}`) : null)),
       el('div', {class: 'stack search-menu'},
-        previewBtn(it), action(getLabel(tier, device), 'down', () => { sheet.close(); openGet([it]); }),
+        previewBtn(it), canGet(resultSource(it)) ? action(getLabel(tier, device), 'down', () => { sheet.close(); openGet([it]); }) : null,
         soulseek && sourceEntries(it).length > 1 ? action('Choose source…', 'user', () => { sheet.close(); choosePeer(it, () => resultDetails(it, parent)); }) : null,
         recoveryButton(transfer),
         soulseek && slskCan(app.S, 'soulseek.wishlist_add') ? action('Save to wishlist', 'list', () => saveToWishlist(resultTitle(it))) : null,
-        action('Select', 'check', () => { sheet.close(); selectionToggle(it, true); })))});
+        canGet(resultSource(it)) ? action('Select', 'check', () => { sheet.close(); selectionToggle(it, true); }) : null))});
 }
 
 function renderResult(it, parent = null) {
@@ -1326,7 +1335,7 @@ function renderResult(it, parent = null) {
       recoveryButton(transfer),
       !branch && progress !== null ? el('button', {class: 'search-progress-ring', style: '--progress:' + Math.max(0, Math.min(progress, 100)) + '%',
         'aria-label': `Download progress, ${progress}%`, title: progress + '%', onclick: openDownloads}, icon('down')) : null,
-      !branch && progress === null && message.tone !== 'problem' ? el('button', {class: 'ghost icon', title: 'Get ' + title, 'aria-label': 'Get ' + title, onclick: () => openGet([it])}, icon('down')) : null,
+      canGet(resultSource(it)) && !branch && progress === null && message.tone !== 'problem' ? el('button', {class: 'ghost icon', title: 'Get ' + title, 'aria-label': 'Get ' + title, onclick: () => openGet([it])}, icon('down')) : null,
       kind !== 'artist' ? el('button', {class: 'ghost icon', title: 'More for ' + title, 'aria-label': 'More for ' + title, onclick: details}, icon('more')) : null) : null);
   if (!branch) return row;
   const children = open ? (soulseek ? {rows: it.files || []} : SR.children.get(key)) : null;
@@ -1338,7 +1347,7 @@ function renderResult(it, parent = null) {
           children?.loading ? empty('disc', 'Loading ' + (kind === 'album' ? 'tracks' : 'albums') + '…', '') : null,
           children?.rows?.length ? children.rows.map(child => renderResult(child, it))
             : !children?.loading ? empty('disc', children ? 'No results returned' : 'Could not load this list', '') : null,
-          kind === 'album' && !SR.selecting ? el('div', {class: 'search-get'}, btn(getLabel(tier, device), () => openGet([it]), 'primary small', 'down')) : null,
+          canGet(resultSource(it)) && kind === 'album' && !SR.selecting ? el('div', {class: 'search-get'}, btn(getLabel(tier, device), () => openGet([it]), 'primary small', 'down')) : null,
         ] : null)));
 }
 
@@ -1361,7 +1370,7 @@ function resultSignature(it) {
         }).join(',') : '')
     : '';
   return [
-    key, resultTitle(it), it.source_count || 0, it.is_in_library ? 1 : 0,
+    key, resultTitle(it), canGet(resultSource(it)), it.source_count || 0, it.is_in_library ? 1 : 0,
     open ? 1 : 0, SR.selecting ? (SR.picked.has(key) ? 2 : 1) : 0,
     peer?.username || '', peer?.free_slot ? 1 : 0, peer?.queue_length || 0,
     transfer?.state || '', progress, childSig,
@@ -1425,6 +1434,10 @@ function reconcileResultCard(existingCard, list, capKey) {
 
 function drawSelection(rows) {
   const bar = $('searchSelection');
+  if (SR.selecting && !canGet(SR.source)) {
+    SR.selecting = false;
+    SR.picked.clear();
+  }
   bar.hidden = !SR.selecting;
   bar.classList.toggle('show', SR.selecting);
   if (!SR.selecting) return;
@@ -1471,7 +1484,7 @@ function syncRefineBar() {
     $('slskLossless').checked = !!r.lossless;
     $('slskFree').checked = !!r.freeSlot;
   }
-  $('searchSelect').hidden = !currentRows()?.shown;
+  $('searchSelect').hidden = !currentRows()?.shown || !canGet(SR.source);
   $('searchSelect').textContent = SR.selecting ? 'Done selecting' : 'Select';
   $('searchFilters').setAttribute('aria-expanded', String(SR.filtersOpen));
   $('searchFilterCount').textContent = filterCount() || '';
@@ -1771,9 +1784,11 @@ function sessionControls(s) {
   const st = slskSt() || {phase: 'offline', connected: false, enabled: false};
   const phaseTone = st.phase === 'online' ? 'acc' : st.phase === 'draining' || st.phase === 'connecting' ? 'warn' : '';
   const mac = slskVia() === 'mac';
+  const iphone = iphoneRoute();
+  const route = st.route === 'companion' ? 'via Mac Companion' : 'on your iPhone';
   const phaseLabel = {
-    online: 'Soulseek is online ' + (mac ? 'on this Mac, through its VPN' : 'through your phone VPN'),
-    connecting: 'Connecting to Soulseek ' + (mac ? 'on this Mac…' : 'through your phone VPN…'),
+    online: 'Soulseek is online ' + (mac ? 'on this Mac, through its VPN' : iphone ? route : 'through your phone VPN'),
+    connecting: 'Connecting to Soulseek ' + (mac ? 'on this Mac…' : iphone ? route + '…' : 'through your phone VPN…'),
     draining: 'Soulseek is draining active downloads before going offline',
     offline: mac ? 'Soulseek is offline on this Mac' : st.enabled ? 'Soulseek is offline' : 'Soulseek is turned off in Phone Settings',
   }[st.phase] || 'Soulseek: ' + st.phase;
@@ -1784,11 +1799,12 @@ function sessionControls(s) {
     el('div', {}, el('b', {}, phaseLabel),
       el('div', {class: 'tiny mute'}, st.note || (mac
         ? (st.enabled === false ? 'Add the Soulseek login in Settings → Logins. ' : '') + 'Online only while you search or a download runs; it logs out by itself.'
+        : iphone ? 'Start sessions and choose downloads on your iPhone.'
         : 'The phone enforces the VPN check and keeps its foreground notification visible while online. Peer chat stays on the phone.')),
       shareLine ? el('div', {class: 'tiny mute'}, shareLine) : null),
     slskCan(s, 'soulseek.wishlist') ? btn(wishLabel, openWishlist, 'ghost', 'list') : null,
     slskCan(s, 'soulseek.share_rescan') ? btn(st.shareScanning ? 'Scanning…' : 'Rescan share', rescanShare, 'ghost', 'refresh') : null,
-    st.connected ? btn('Go offline', () => soulseekToggle(false), 'danger') : btn('Go online', () => soulseekToggle(true), 'primary')),
+    st.connected ? btn('Go offline', () => soulseekToggle(false), 'danger') : iphone ? null : btn('Go online', () => soulseekToggle(true), 'primary')),
   st.connected && slskCan(s, 'soulseek.stay_online') ? el('div', {class: 'card', style: 'margin-top:12px'},
     el('label', {class: 'row between', style: 'gap:12px;cursor:pointer'},
       el('div', {}, el('b', {class: 'small'}, 'Stay online when I leave'),
@@ -1831,6 +1847,7 @@ function drawSoulseek(s, searching) {
   else if (!searching && !SR.onlineError && slskCan(s, 'search.rows')) {
     if (SR.finished || data) kids.push(resultEmpty('search', `Nobody shared anything matching “${SR.q.trim()}”.`,
       'Try fewer words, or leave out the year or format.', slskCan(s, 'soulseek.wishlist_add') ? btn('Save to wishlist', addCurrentToWishlist, 'primary small', 'list') : null));
+    else if (iphoneRoute() && !slskSt()?.connected) kids.push(resultEmpty('lock', 'Soulseek is offline', 'Start the selected session on your iPhone to search.'));
     else if (!slskSt()?.connected) kids.push(resultEmpty('lock', 'Soulseek is offline', slskVia() === 'mac' ? 'Go online to search from this Mac, through its VPN.' : 'Connect through the phone’s VPN to search.',
       btn('Go online', () => soulseekToggle(true), 'primary small')));
   }
