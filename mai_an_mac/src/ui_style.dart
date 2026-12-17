@@ -1436,4 +1436,30 @@ kbd{font:600 11px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:
   .lib-stage:not([hidden]),.lib-tile.anim{animation:none!important}
   .lib-tile,.lib-tile-art .cover,.lib-tile-play{transition:none!important}
 }
+
+/* Together (5.3 T6) */
+.tg{display:grid;grid-template-columns:minmax(260px,320px) 1fr;gap:18px;align-items:start}
+@media (max-width:820px){.tg{grid-template-columns:1fr}}
+.tg-side{display:flex;flex-direction:column;gap:2px}
+.tg-head{font-size:12px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;padding:14px 0 6px}
+.tg-side>.tg-head:first-child,.tg-side>div:first-child>.tg-head{padding-top:0}
+.tg-row{display:flex;align-items:center;gap:8px;padding:6px 0}
+.tg-chat{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;color:inherit;text-decoration:none}
+.tg-chat:hover{background:var(--card2)}
+.tg-chat.on{background:var(--card2);outline:1px solid var(--line)}
+.tg-av{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--card3);font-weight:600}
+.tg-av.jarvis{background:var(--accent);color:#000}
+.tg-pane{border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;min-height:60vh;max-height:calc(100vh - 190px)}
+.tg-top{display:flex;align-items:center;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tg-name{font-size:17px;font-weight:600}
+.tg-thread{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:12px 2px}
+.tg-msg{max-width:72%;align-self:flex-start;display:flex;flex-direction:column;gap:3px}
+.tg-msg.out{align-self:flex-end;align-items:flex-end}
+.tg-text{background:var(--card2);border-radius:14px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.tg-msg.out .tg-text{background:color-mix(in srgb,var(--accent) 22%,var(--card2))}
+.tg-text a{color:var(--blue);text-decoration:underline}
+.tg-card{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--card)}
+.tg-compose{display:flex;gap:8px;align-items:flex-end;padding-top:10px;border-top:1px solid var(--line)}
+.tg-compose textarea{flex:1;resize:none;min-height:40px}
+.tg-empty{color:var(--mute);font-size:13px;padding:24px 4px;text-align:center}
 ''';

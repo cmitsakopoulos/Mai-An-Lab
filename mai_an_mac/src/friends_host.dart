@@ -25,6 +25,7 @@ class FriendsHost {
     this.onPreset,
     this.onShared,
     this.onListenNote,
+    this.onText,
   });
 
   final Settings settings;
@@ -49,6 +50,9 @@ class FriendsHost {
 
   /// Something about listening along, in words.
   final void Function(String text)? onListenNote;
+
+  /// A friend wrote (Together T0): their identity, name and the message.
+  final void Function(String identity, String from, FriendText text)? onText;
 
   int _wake = 0;
 
@@ -88,6 +92,16 @@ class FriendsHost {
 
   /// Song cards not opened yet.
   int get unread => _rt?.cards.unread ?? 0;
+
+  /// Unread messages and cards across chats (Together T6).
+  int get chatUnread => _rt?.chats.unread() ?? 0;
+
+  /// Friend requests waiting for an answer.
+  int get requests =>
+      _rt?.store.friends
+          .where((f) => f.state == FriendState.pendingIn)
+          .length ??
+      0;
 
   /// Whether there is a friend to send a song to.
   bool get canSend => _rt?.store.friends.any((f) => f.isFriend) ?? false;
@@ -166,6 +180,7 @@ class FriendsHost {
       rt.onPreset = onPreset;
       rt.onShared = onShared;
       rt.onListenNote = onListenNote;
+      rt.onText = onText;
       rt.onListenWake = () {
         _wake++;
         onChange?.call();

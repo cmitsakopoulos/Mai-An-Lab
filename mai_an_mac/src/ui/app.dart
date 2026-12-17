@@ -25,13 +25,14 @@ import {renderAudio, leaveAudio, initAudio} from '/js/pages/audio.js';
 import {handleFiles, initTransfers} from '/js/pages/transfers.js';
 import {chooseApk, initUpdates} from '/js/pages/updates.js';
 import {renderSettings, initSettings} from '/js/pages/settings.js';
+import {renderTogether} from '/js/pages/together.js';
 import {
   renderMini, renderQueue, drawNP, openQueue, closeQueue, queueWhy, queueItems,
   playFromItem, playPaths, enqueue, canDo, startRadio, initPlayer, nowCmd,
 } from '/js/player.js';
 
 const PAGE_TITLES = {
-  home: 'Home', library: 'Library', downloads: 'Downloads', tools: 'Tools',
+  home: 'Home', library: 'Library', together: 'Together', downloads: 'Downloads', tools: 'Tools',
   audio: 'Audio & DSP', devices: 'Network', settings: 'Settings',
 };
 
@@ -39,6 +40,7 @@ const PAGE_TITLES = {
 const PAGES = {
   home: s => { renderHome(s); renderSearch(s); },
   library: renderLibrary,
+  together: renderTogether,
   downloads: renderDownloads,
   tools: renderTools,
   audio: renderAudio,
@@ -92,7 +94,7 @@ const PAGE_KEYS = {
 };
 const G_CHORDS = {
   h: 'home', l: 'library', s: 'home', d: 'downloads', p: 'library/playlists', j: 'tools/jarvis',
-  a: 'audio', m: 'tools/metadata', r: 'tools/review', y: 'home/listening', n: 'devices', f: 'devices', u: 'devices/updates', t: 'devices/transfers', ',': 'settings',
+  a: 'audio', m: 'tools/metadata', r: 'tools/review', y: 'home/listening', n: 'devices', f: 'together', c: 'together', u: 'devices/updates', t: 'devices/transfers', ',': 'settings',
 };
 
 // Old and friendly names: '#updates' still lands on its section, and the
@@ -107,6 +109,7 @@ const ALIAS = {
   overview: 'home', search: 'home', sound: 'audio', dsp: 'audio', eq: 'audio', soulseek: 'home',
   phone: 'devices/health', health: 'devices/health', updates: 'devices/updates', app: 'devices/updates',
   reports: 'devices/reports', network: 'devices', household: 'devices',
+  friends: 'together', chats: 'together', chat: 'together',
 };
 
 let wasLiveUp = false;
@@ -292,6 +295,8 @@ function renderSide(s) {
   // Companion update availability here when no services are off.
   const cu = s.companion_update, updOut = !!(cu && cu.available && !cu.why_not);
   const off = CORE_SVCS.filter(id => !s.services[id]).length;
+  const fr = s.friends || {}, tg = (fr.chat_unread || 0) + (fr.requests || 0);
+  set('cTogether', tg || '', 'acc');
   set('cSettings', off ? off + ' off' : updOut ? '↑' : '', updOut && !off ? 'acc' : '');
   const up = updateState(s), warn = healthWarnings(s).length;
   set('cDevices', s.reports.unseen || (warn || (up && up.tone === 'bad') ? '!' : up ? '●' : ''), s.reports.unseen || warn || (up && up.tone === 'bad') ? 'bad' : 'acc');

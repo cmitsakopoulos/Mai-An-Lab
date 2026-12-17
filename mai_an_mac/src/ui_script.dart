@@ -28,6 +28,7 @@ import 'ui/page_phone.dart';
 import 'ui/page_playlists.dart';
 import 'ui/page_search.dart';
 import 'ui/page_settings.dart';
+import 'ui/page_together.dart';
 import 'ui/page_transfers.dart';
 import 'ui/page_updates.dart';
 import 'ui/player.dart';
@@ -76,6 +77,7 @@ final Map<String, String> uiModules = Map.unmodifiable({
   '/js/pages/transfers.js': uiPageTransfersJs,
   '/js/pages/updates.js': uiPageUpdatesJs,
   '/js/pages/settings.js': uiPageSettingsJs,
+  '/js/pages/together.js': uiPageTogetherJs,
 });
 
 /// Backwards-compatible shim for any caller requesting `/app.js`.

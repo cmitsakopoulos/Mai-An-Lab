@@ -620,35 +620,28 @@ async function openCopy(key, changed) {
   changed && changed();
 }
 
-// ── Now playing and listening along (F4) ──
+// ── Notifications (Together T5) ──
 
-function songLine(song) { return (song && song.title || 'Something') + (song && song.artist ? ' · ' + song.artist : ''); }
+const NOTICES = [
+  ['message', 'Messages'],
+  ['song', 'Songs sent to you'],
+  ['listen', 'Friends starting to play'],
+  ['playlist', 'Shared playlists'],
+  ['request', 'Friend requests'],
+];
 
-function listenBlock() {
-  const L = info.listen || {}, now = info.now || [], rows = [];
-  const row = (...kids) => el('div', {class: 'row', style: 'gap:8px;padding:4px 0'}, ...kids);
-  if (L.following) {
-    rows.push(row(el('div', {class: 'grow small'}, badge('Listening along', 'acc'), ' with ' + L.following.name,
-      el('div', {class: 'tiny mute'}, L.following.song ? songLine(L.following.song) + (L.following.playing ? '' : ' · paused') : 'Waiting for a song')),
-      btn('Leave', () => act('listen/leave'), 'ghost')));
-  }
-  const lead = L.leading || [];
-  if (lead.length) {
-    rows.push(row(el('div', {class: 'grow small'}, lead.map(x => x.name).join(', ') + (lead.length === 1 ? ' is' : ' are') + ' listening along with you'),
-      btn('Stop', () => act('listen/stop'), 'ghost')));
-    for (const x of lead.filter(x => x.can_hand_over)) {
-      rows.push(row(el('div', {class: 'grow tiny mute'}, 'Let ' + x.name + ' choose the songs'),
-        btn('Hand over', () => act('listen/handover', {device: x.device}), 'ghost')));
-    }
-  }
-  for (const n of now) {
-    if (L.following && L.following.friend === n.friend) continue;
-    const none = (n.match || {}).where === 'none';
-    rows.push(row(el('div', {class: 'grow small'}, n.name + (n.playing ? ' is playing' : ' paused'),
-      el('div', {class: 'tiny mute'}, songLine(n.song), ' ', none ? badge('Not in your library', 'dev') : null)),
-      n.can_listen ? btn('Listen along', () => act('listen/join', {friend: n.friend}), 'ghost', 'play') : null));
-  }
-  return rows.length ? el('div', {style: 'padding:0 0 8px'}, rows) : null;
+function noticesBlock() {
+  const n = info.notify || {}, off = new Set(n.off || []), muted = (n.muted || []).length;
+  return el('div', {style: 'padding:6px 0'},
+    el('div', {class: 'small', style: 'font-weight:600;padding-bottom:4px'}, 'Notifications'),
+    ...NOTICES.map(([k, t]) => {
+      const on = el('input', {type: 'checkbox'});
+      on.checked = !off.has(k);
+      on.addEventListener('change', () => act('notify/kind', {kind: k, on: on.checked}));
+      return el('label', {class: 'opt', style: 'cursor:pointer'}, el('div', {}, el('div', {class: 't'}, t)), el('span', {class: 'switch'}, on, el('span', {})));
+    }),
+    el('div', {class: 'tiny mute', style: 'padding-top:4px'}, 'For the whole household. The phone tells you first; this computer tells you while no phone is in touch.' +
+      (muted ? ' ' + muted + (muted === 1 ? ' friend is' : ' friends are') + ' muted: unmute in their chat in Together.' : '')));
 }
 
 function draw() {
@@ -657,7 +650,7 @@ function draw() {
   const friends = fs.filter(f => f.state === 'friend');
   const asks = fs.filter(f => f.state === 'pendingIn');
   fill('friRight', asks.length ? badge(asks.length === 1 ? '1 request' : asks.length + ' requests', 'warn')
-    : info.unread ? badge(info.unread === 1 ? '1 new song' : info.unread + ' new songs', 'acc')
+    : info.chat_unread ? badge(info.chat_unread + ' new', 'acc')
     : friends.length ? badge(friends.length === 1 ? '1 friend' : friends.length + ' friends', 'ok') : null);
   if (info.available === false) {
     fill('friBody', el('div', {class: 'small mute', style: 'padding:6px 0'}, 'Friends can\'t run on this computer: its link library is missing.'));
@@ -674,25 +667,17 @@ function draw() {
     info.rotate_suggested && info.can_sign ? rotateBanner() : null,
     el('div', {class: 'tiny mute', style: 'padding:4px 0 8px'}, 'Friends see you as “' + info.name + '”. ', info.can_sign ? btn('Change', () => { renaming = true; draw(); }, 'ghost') : null),
     info.error ? el('div', {class: 'small', style: 'padding:4px 0;color:var(--warn)'}, 'The friend link isn\'t running: ' + info.error) : null,
-    listenBlock(),
     friends.length ? el('div', {class: 'row', style: 'gap:8px;padding:6px 0 8px'},
-      el('div', {class: 'grow small'}, 'Songs from friends', info.unread ? ' ' : '', info.unread ? badge(info.unread + ' new', 'acc') : null),
-      btn('Open', () => openInbox(), 'ghost')) : null,
-    friends.length ? el('div', {class: 'row', style: 'gap:8px;padding:0 0 8px'},
-      el('div', {class: 'grow small'}, 'Shared playlists', info.shared_new ? ' ' : '', info.shared_new ? badge(info.shared_new + ' new', 'acc') : null),
-      btn('Open', () => openShared(), 'ghost')) : null,
-    friends.length ? el('div', {class: 'row', style: 'gap:8px;padding:0 0 8px'},
-      el('div', {class: 'grow small'}, 'Taste'),
-      btn('Open', () => openTaste(), 'ghost')) : null,
-    friends.length ? el('div', {class: 'row', style: 'gap:8px;padding:0 0 8px'},
-      el('div', {class: 'grow small'}, 'Presets', info.presets_new ? ' ' : '', info.presets_new ? badge(info.presets_new + ' new', 'acc') : null),
-      btn('Open', () => openPresets(), 'ghost')) : null,
+      el('div', {class: 'grow small'}, 'Chats, songs from friends, shared playlists, taste and listening along are in Together.',
+        info.chat_unread ? ' ' : '', info.chat_unread ? badge(info.chat_unread + ' new', 'acc') : null),
+      btn('Open Together', () => { location.hash = '#together'; }, 'ghost')) : null,
     rows.length ? rows.map(friendRow) : el('div', {class: 'small mute', style: 'padding:6px 0'}, 'No friends yet. Friends see song names and what you choose to share. Music never leaves your household.'),
     invite ? inviteBox() : adding ? addForm()
       : info.can_sign ? el('div', {class: 'row', style: 'gap:8px;padding:8px 0'},
           btn('Show invite', async () => { const r = await act('invite'); if (r && r._ok) { invite = {link: r.link, svg: r.svg}; draw(); } }, '', 'send'),
           btn('Add with a link', () => { adding = true; draw(); }, 'ghost', 'plus'))
       : el('div', {class: 'small mute', style: 'padding:6px 0'}, 'Add friends from a phone or Companion.'),
+    friends.length ? noticesBlock() : null,
     relayRow());
 }
 ''';

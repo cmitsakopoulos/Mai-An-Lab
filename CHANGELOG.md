@@ -40,6 +40,14 @@ the household. Plan: docs/PLAN_FRIENDS.md.
   household name); listening along, songs, shared playlists, taste and
   presets moved to Together, with a link there. Friend notifications open
   Together.
+- **Together on the Mac** (Companion): a Together page in the sidebar
+  with friends' chats (plain text and song cards, Play or Find this),
+  requests, who is playing now and Listen along, Jarvis pinned, Send a
+  song, Mute, and the ways into Songs, Shared playlists, Taste, Presets,
+  Network and Party. Its count shows unread chats and requests. Settings →
+  Friends keeps set-up and gains the household's notification switches.
+  The Companion notifies about friends only while no phone is in touch; a
+  server never does. Muted friends and kinds switched off stay quiet.
 - **Friend notifications** (Android): one card per friend on a new
   Friends channel, with a sound. A message shows who and what, with
   **Reply** right in the notification (kept and sent once Mai An runs, if it

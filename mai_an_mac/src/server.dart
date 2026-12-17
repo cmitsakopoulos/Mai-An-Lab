@@ -1708,31 +1708,77 @@ class CompanionServer {
       _changed();
       unawaited(remote.refreshDeny());
     },
-    // The server keeps cards for the household but tells no one (5.1.1).
+    // Friend notices (Together T5/T6): the phone tells first; this
+    // Companion tells only while no phone is in touch, and a server never
+    // does. The household's kinds switched off and muted friends stay quiet.
     onCard: (from, card) {
-      if (role == DeviceRole.server) return;
-      _notify(
-        '$from sent you a song',
-        card.song.artist.isEmpty
-            ? card.song.title
-            : '${card.song.title} · ${card.song.artist}',
+      final id = _friendNotice('song', from);
+      if (id == null) return;
+      _post(
+        from,
+        'Sent you ${card.song.artist.isEmpty ? card.song.title : '${card.song.title} · ${card.song.artist}'}',
+        id,
       );
     },
+    onText: (identity, from, text) {
+      final id = _friendNotice('message', from, identity: identity);
+      if (id == null) return;
+      _post(from, text.text.split('\n').first, id);
+    },
     onPreset: (from, p) {
-      if (role == DeviceRole.server) return;
-      _notify(
-        '$from sent you a preset',
-        '${p.name} · ${p.kind == 'eq' ? 'EQ' : 'Punch'}',
+      final id = _friendNotice('song', from);
+      if (id == null) return;
+      _post(
+        from,
+        'Sent you a preset: ${p.name} · ${p.kind == 'eq' ? 'EQ' : 'Punch'}',
+        id,
       );
     },
     onShared: (from, title) {
-      if (role == DeviceRole.server) return;
-      _notify('$from shared a playlist', title);
+      final id = _friendNotice('playlist', from);
+      if (id == null) return;
+      post(
+        Notice(
+          '$from shared a playlist',
+          title,
+          key: 'friend:shared',
+          route: '#together',
+        ),
+      );
     },
     onListenNote: (text) {
       if (role == DeviceRole.server) return;
-      _notify('Listening along', text);
+      post(Notice('Listening along', text, route: '#together'));
     },
+  );
+
+  /// The friend a notice from [name] is about, or null when it shouldn't
+  /// be told here: a server, a phone in touch (it tells), [kind] switched
+  /// off for the household, or the friend muted.
+  String? _friendNotice(String kind, String name, {String? identity}) {
+    if (role == DeviceRole.server || _phoneInTouch) return null;
+    final store = friends.runtime?.store;
+    if (store == null) return null;
+    final id =
+        identity ??
+        store.friends
+            .where((f) => f.isFriend && f.name == name)
+            .map((f) => f.identity)
+            .firstOrNull ??
+        '';
+    final n = store.notices;
+    if (n.off.contains(kind) || n.muted.contains(id)) return null;
+    return id;
+  }
+
+  /// One notification per friend chat: a newer one replaces it.
+  void _post(String title, String body, String friend) => post(
+    Notice(
+      title,
+      body,
+      key: 'friend:$friend',
+      route: friend.isEmpty ? '#together' : '#together/$friend',
+    ),
   );
 
   /// The party queue's host (PLAN_FRIENDS F5); null on the server, which
@@ -4920,6 +4966,8 @@ class CompanionServer {
         'can_send': friends.canSend,
         'shared_new': friends.shared.unseen,
         'can_add_shared': friends.shared.editable,
+        'chat_unread': friends.chatUnread,
+        'requests': friends.requests,
         'listen_on': friends.listenOn,
         'listen_wake': friends.listenWake,
       },
