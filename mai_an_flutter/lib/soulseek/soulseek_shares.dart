@@ -24,16 +24,104 @@ class IPhoneShareFolder {
   final Directory documents;
   final File _marker;
   String _relative = 'Soulseek Share';
+  bool _missing = true;
+  bool _readable = true;
+
+  // 41 knows only the marker. A separate commit record distinguishes an
+  // untouched legacy install from an interrupted change or a lost marker.
+  File get _state => File('${_marker.path}.state');
+
+  String _choice(String? consent) => consent != null
+      ? 'library:$consent'
+      : _relative.isEmpty
+      ? 'off'
+      : 'folder:$_relative';
+
+  Future<bool> agreesWith(String? consent, {bool restoring = false}) async {
+    if (!_readable || (consent != null && (_missing || _relative.isNotEmpty))) {
+      return false;
+    }
+    try {
+      if (await FileSystemEntity.isLink(_state.path) ||
+          await FileSystemEntity.isLink(_marker.path)) {
+        return false;
+      }
+      if (_missing
+          ? await _marker.exists()
+          : await _marker.readAsString() != _relative) {
+        return false;
+      }
+      final String saved;
+      try {
+        saved = await _state.readAsString();
+      } on PathNotFoundException {
+        // A pending legacy write is not evidence of first use.
+        if (consent != null ||
+            await FileSystemEntity.type(
+                  '${_marker.path}.tmp',
+                  followLinks: false,
+                ) !=
+                FileSystemEntityType.notFound) {
+          return false;
+        }
+        if (!_missing) {
+          if (!restoring) return false;
+          await _writeState('legacy');
+        }
+        return true;
+      }
+      if (_missing) return false;
+      if (saved == 'legacy') return consent == null;
+      return saved == _choice(consent);
+    } on FileSystemException {
+      return false;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  // A torn write (including an empty file) grants nothing. Invalidate the
+  // previous choice before touching either of the two legacy files.
+  Future<void> _writeState(String value) async {
+    if (await FileSystemEntity.isLink(_state.path)) {
+      throw const FileSystemException('Cannot save sharing settings.');
+    }
+    await _state.writeAsString(value, flush: true);
+  }
+
+  Future<void> beginChange() => _writeState('pending');
+
+  Future<void> commitChange(String? consent) async {
+    if (_missing ||
+        (consent != null && _relative.isNotEmpty) ||
+        await _marker.readAsString() != _relative) {
+      throw const FileSystemException('The shared folder changed.');
+    }
+    await _writeState(_choice(consent));
+  }
+
+  // A failed write to the normal staging path must not leave 41 pointing
+  // to the previous folder if an empty replacement can still be staged.
+  Future<void> emergencyOff() => _save('', suffix: '.off');
 
   String get path => _safe(_relative) ? '${documents.path}/$_relative' : '';
   Future<void> load() async {
+    _readable = true;
+    _missing = false;
     try {
       _relative = await _marker.readAsString();
     } on PathNotFoundException {
-      _relative = 'Soulseek Share';
+      _missing = true;
+      _relative =
+          await FileSystemEntity.type(_state.path, followLinks: false) ==
+              FileSystemEntityType.notFound
+          ? 'Soulseek Share'
+          : '';
     } on FileSystemException {
+      _readable = false;
       _relative = '';
     } on FormatException {
+      _readable = false;
       _relative = '';
     }
   }
@@ -83,10 +171,15 @@ class IPhoneShareFolder {
   }
 
   Future<void> clear() => _save('');
-  Future<void> _save(String relative) async {
-    final tmp = File('${_marker.path}.tmp');
+  Future<void> _save(String relative, {String suffix = '.tmp'}) async {
+    final tmp = File('${_marker.path}$suffix');
+    if (await FileSystemEntity.isLink(tmp.path)) {
+      throw const FileSystemException('Cannot save shared folder.');
+    }
     await tmp.writeAsString(relative, flush: true);
     await tmp.rename(_marker.path);
+    _missing = false;
+    _readable = true;
     _relative = relative;
   }
 

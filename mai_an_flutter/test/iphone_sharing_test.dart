@@ -868,6 +868,191 @@ void main() {
       expect(s.libraryStore.enabled, isFalse);
     });
 
+    test(
+      'interrupted approval withdraws the previous folder before saving',
+      () async {
+        final marker = File('${w.data}/iphone-soulseek-share');
+        final consent = File('${w.data}/iphone-soulseek-library-share.json');
+        final selected = '${w.docs.path}/Chosen';
+        put('$selected/file.flac', 700);
+        put('${w.docs.path}/Soulseek Share/default.flac', 702);
+        marker.writeAsStringSync('Chosen');
+        w.lib('Artist/song.wav');
+        final initial = await w.sharing();
+        await initial.rescan();
+        expect(initial.fileCount, 1);
+        final preview = await initial.previewLibrary(
+          includeUnknownOrigin: true,
+        );
+        final blocked = Directory('${marker.path}.tmp')..createSync();
+        await expectLater(
+          initial.enableLibrary(
+            preview,
+            includeDownloads: false,
+            includeUnknownOrigin: true,
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(consent.existsSync(), isFalse);
+        expect(initial.libraryStore.enabled, isFalse);
+        expect(initial.root, isEmpty);
+        expect(initial.fileCount, 0);
+        expect(marker.readAsStringSync(), isEmpty);
+        blocked.deleteSync();
+        for (final stale in ['Chosen', null]) {
+          if (stale == null) {
+            marker.deleteSync();
+          } else {
+            marker.writeAsStringSync(stale);
+          }
+          final restart = await w.sharing();
+          await restart.rescan();
+          expect(restart.root, isEmpty);
+          expect(restart.fileCount, 0);
+        }
+      },
+    );
+
+    test(
+      'missing and stale marker after library, Off and folder changes',
+      () async {
+        final marker = File('${w.data}/iphone-soulseek-share');
+        final consent = File('${w.data}/iphone-soulseek-library-share.json');
+        put('${w.docs.path}/Soulseek Share/default.wav', 400);
+        put('${w.docs.path}/Chosen/song.wav', 500);
+        put('${w.docs.path}/Other/song.wav', 600);
+        w.lib('Artist/song.wav');
+        var s = await w.sharing();
+        await s.rescan();
+        expect(s.fileCount, 1); // The untouched dedicated folder still works.
+        await s.enableLibrary(
+          await s.previewLibrary(includeUnknownOrigin: true),
+          includeDownloads: false,
+          includeUnknownOrigin: true,
+        );
+        expect(s.fileCount, 1);
+        final saved = consent.readAsStringSync();
+        for (final stale in [null, 'Chosen']) {
+          if (stale == null) {
+            marker.deleteSync();
+          } else {
+            marker.writeAsStringSync(stale);
+          }
+          s = await w.sharing();
+          await s.rescan();
+          expect(s.root, isEmpty);
+          expect(s.fileCount, 0);
+          expect(s.reviewReason, isNotNull);
+        }
+        await s.stopSharing();
+        expect(marker.readAsStringSync(), isEmpty);
+        expect(consent.existsSync(), isFalse);
+        marker.deleteSync();
+        s = await w.sharing();
+        await s.rescan();
+        expect(s.source, IPhoneShareSource.off);
+        expect(s.fileCount, 0);
+        marker.writeAsStringSync('Chosen');
+        s = await w.sharing();
+        expect(s.root, isEmpty);
+        marker.writeAsStringSync('');
+        consent.writeAsStringSync(saved);
+        s = await w.sharing();
+        await s.rescan();
+        expect(s.root, isEmpty);
+        expect(s.fileCount, 0);
+        await s.chooseFolder('${w.docs.path}/Chosen');
+        expect(consent.existsSync(), isFalse);
+        expect(marker.readAsStringSync(), 'Chosen');
+        s = await w.sharing();
+        await s.rescan();
+        expect(s.source, IPhoneShareSource.folder);
+        expect(s.fileCount, 1);
+        expect(s.totalBytes, 500);
+        marker.writeAsStringSync('Other');
+        s = await w.sharing();
+        await s.rescan();
+        expect(s.root, isEmpty);
+        expect(s.fileCount, 0);
+        marker.deleteSync();
+        expect((await w.sharing()).root, isEmpty);
+      },
+    );
+
+    test(
+      'failed consent write or withdrawal cannot reactivate either source',
+      () async {
+        final marker = File('${w.data}/iphone-soulseek-share');
+        final consent = File('${w.data}/iphone-soulseek-library-share.json');
+        put('${w.docs.path}/Chosen/file.flac', 700);
+        marker.writeAsStringSync('Chosen');
+        w.lib('Artist/song.wav');
+        var s = await w.sharing();
+        final blocked = Directory('${consent.path}.tmp')..createSync();
+        await expectLater(
+          s.enableLibrary(await s.previewLibrary(), includeDownloads: false),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(marker.readAsStringSync(), isEmpty);
+        blocked.deleteSync();
+        expect((await w.sharing()).root, isEmpty);
+        await s.enableLibrary(
+          await s.previewLibrary(includeUnknownOrigin: true),
+          includeDownloads: false,
+          includeUnknownOrigin: true,
+        );
+        final saved = consent.readAsStringSync();
+        consent.deleteSync();
+        Directory(consent.path).createSync();
+        await expectLater(
+          s.chooseFolder('${w.docs.path}/Chosen'),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(marker.readAsStringSync(), isEmpty);
+        expect(s.root, isEmpty);
+        Directory(consent.path).deleteSync();
+        consent.writeAsStringSync(saved);
+        s = await w.sharing();
+        await s.rescan();
+        expect(s.root, isEmpty);
+        expect(s.fileCount, 0);
+        await s.stopSharing();
+        expect((await w.sharing()).source, IPhoneShareSource.off);
+      },
+    );
+
+    test(
+      'partly saved choices and corrupt state hold through cold restart',
+      () async {
+        final marker = File('${w.data}/iphone-soulseek-share');
+        final consent = File('${w.data}/iphone-soulseek-library-share.json');
+        put('${w.docs.path}/Soulseek Share/default.flac', 900);
+        w.lib('Artist/song.wav');
+        final initial = await w.sharing();
+        await initial.enableLibrary(
+          await initial.previewLibrary(includeUnknownOrigin: true),
+          includeDownloads: false,
+          includeUnknownOrigin: true,
+        );
+        final saved = consent.readAsStringSync();
+        final state = File('${marker.path}.state');
+        for (final text in ['pending', '', 'library:bad']) {
+          state.writeAsStringSync(text);
+          final s = await w.sharing();
+          await s.rescan();
+          expect(s.fileCount, 0);
+          expect(s.root, isEmpty);
+        }
+        state.deleteSync();
+        marker.deleteSync();
+        consent.writeAsStringSync(saved);
+        expect((await w.sharing()).root, isEmpty);
+        consent.deleteSync();
+        File('${consent.path}.tmp').writeAsStringSync('{');
+        expect((await w.sharing()).root, isEmpty);
+      },
+    );
+
     test('stop sharing clears both choices', () async {
       w.lib('A/01.flac');
       final s = await w.sharing();
@@ -913,6 +1098,97 @@ void main() {
       s.attach(phone);
     });
     tearDown(() => phone.dispose());
+
+    test(
+      'a failing Stop withdraws live and cached offers and survives restart',
+      () async {
+        final marker = File('${w.data}/iphone-soulseek-share');
+        put('${w.docs.path}/Selected/file.flac', 700);
+        await s.chooseFolder('${w.docs.path}/Selected');
+        await phone.goOnline(explicitStart: true);
+        await settle();
+        expect(engine.live, hasLength(1));
+        final blocked = Directory('${marker.path}.tmp')..createSync();
+        await expectLater(s.stopSharing(), throwsA(isA<FileSystemException>()));
+        expect(engine.live, isEmpty);
+        expect(s.liveFiles, 0);
+        expect(s.fileCount, 0);
+        expect(s.state, IPhoneShareState.error);
+        expect(sharingSummary(s), contains('Not sharing'));
+        expect(await s.shares.current(), isEmpty);
+        blocked.deleteSync();
+        expect((await w.sharing()).root, isEmpty);
+        await s.stopSharing();
+        expect(s.state, IPhoneShareState.disabled);
+        expect(marker.readAsStringSync(), '');
+      },
+    );
+
+    test(
+      'a missing marker or withdrawn grant during a scan drops live shares',
+      () async {
+        w.lib('Song.flac');
+        await phone.goOnline(explicitStart: true);
+        for (final name in [
+          'iphone-soulseek-share',
+          'iphone-soulseek-library-share.json',
+        ]) {
+          await s.enableLibrary(
+            await s.previewLibrary(includeUnknownOrigin: true),
+            includeDownloads: false,
+            includeUnknownOrigin: true,
+          );
+          expect(engine.live, hasLength(1));
+          w.beforeFacts = () async => File('${w.data}/$name').deleteSync();
+          await s.rescan();
+          w.beforeFacts = null;
+          expect(s.state, IPhoneShareState.review);
+          expect(s.fileCount, 0);
+          expect(s.liveFiles, 0);
+          expect(engine.live, isEmpty);
+          expect((await w.sharing()).root, isEmpty);
+        }
+      },
+    );
+
+    test(
+      'a concurrent Stop supersedes an approval rechecking the preview',
+      () async {
+        w.lib('Song.flac');
+        final preview = await s.previewLibrary(includeUnknownOrigin: true);
+        w.beforeFacts = () => s.stopSharing();
+        await expectLater(
+          s.enableLibrary(
+            preview,
+            includeDownloads: false,
+            includeUnknownOrigin: true,
+          ),
+          throwsA(isA<LibraryPreviewChangedException>()),
+        );
+        expect(s.source, IPhoneShareSource.off);
+        expect((await w.sharing()).root, isEmpty);
+      },
+    );
+
+    test(
+      'blocked normal and emergency writes keep the old marker quarantined',
+      () async {
+        final selected = '${w.docs.path}/Selected';
+        put('$selected/file.flac', 700);
+        await s.chooseFolder(selected);
+        final marker = File('${w.data}/iphone-soulseek-share');
+        for (final suffix in ['tmp', 'off']) {
+          Directory('${marker.path}.$suffix').createSync();
+        }
+        await expectLater(s.stopSharing(), throwsA(isA<FileSystemException>()));
+        expect(marker.readAsStringSync(), 'Selected'); // 41 would share it!
+        expect(s.state, IPhoneShareState.error);
+        final restored = await w.sharing();
+        await restored.rescan();
+        expect(restored.root, isEmpty);
+        expect(restored.fileCount, 0);
+      },
+    );
 
     test('states, live counts, revoke-first publishing, mid-scan account '
         'recheck and stop', () async {
@@ -1288,9 +1564,11 @@ void main() {
       }
 
       Future<void> waitLoaded() async {
-        for (var i = 0; i < 20; i++) {
+        // Pump between the sequential filesystem operations in a source
+        // change. Keep the same one-second real-time budget.
+        for (var i = 0; i < 100; i++) {
           await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
           );
           await tester.pump();
           if (find.byType(CircularProgressIndicator).evaluate().isEmpty &&

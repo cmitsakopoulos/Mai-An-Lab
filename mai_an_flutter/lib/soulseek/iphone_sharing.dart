@@ -261,15 +261,45 @@ class IPhoneLibraryShareStore {
   LibraryShareConsent? _consent;
   bool _present = false;
   bool _legacyVersion = false;
+  String? _savedDigest;
 
   /// The user turned library sharing on (and has not turned it off).
   bool get enabled => _present;
   LibraryShareConsent? get consent => _consent;
   bool get legacyVersion => _legacyVersion;
+  String? get choice => !_present
+      ? null
+      : _consent == null
+      ? ''
+      : _digest(jsonEncode(_consent!.toJson()));
+
+  Future<bool> get unfinished async =>
+      await FileSystemEntity.type('${_file.path}.tmp', followLinks: false) !=
+      FileSystemEntityType.notFound;
+
+  Future<bool> get unchanged async {
+    try {
+      if (await unfinished) return false;
+      if (!_present) {
+        return await FileSystemEntity.type(_file.path, followLinks: false) ==
+            FileSystemEntityType.notFound;
+      }
+      return !await FileSystemEntity.isLink(_file.path) &&
+          _digest(await _file.readAsString()) == _savedDigest;
+    } on FileSystemException {
+      return false;
+    } on FormatException {
+      return false;
+    }
+  }
 
   Future<void> load() async {
     try {
+      if (await FileSystemEntity.isLink(_file.path)) {
+        throw const FormatException();
+      }
       final text = await _file.readAsString();
+      _savedDigest = _digest(text);
       _present = true;
       final decoded = jsonDecode(text);
       _consent = LibraryShareConsent.fromJson(decoded);
@@ -281,11 +311,7 @@ class IPhoneLibraryShareStore {
       _present = false;
       _legacyVersion = false;
       _consent = null;
-    } on FileSystemException {
-      _present = true;
-      _legacyVersion = false;
-      _consent = null;
-    } on FormatException {
+    } on Object {
       _present = true;
       _legacyVersion = false;
       _consent = null;
@@ -294,8 +320,13 @@ class IPhoneLibraryShareStore {
 
   Future<void> save(LibraryShareConsent consent) async {
     final tmp = File('${_file.path}.tmp');
-    await tmp.writeAsString(jsonEncode(consent.toJson()), flush: true);
+    if (await FileSystemEntity.isLink(tmp.path)) {
+      throw const FileSystemException('Cannot save library sharing.');
+    }
+    final text = jsonEncode(consent.toJson());
+    await tmp.writeAsString(text, flush: true);
     await tmp.rename(_file.path);
+    _savedDigest = _digest(text);
     _present = true;
     _legacyVersion = false;
     _consent = consent;
@@ -310,6 +341,11 @@ class IPhoneLibraryShareStore {
     _present = false;
     _legacyVersion = false;
     _consent = null;
+    try {
+      await File('${_file.path}.tmp').delete();
+    } on PathNotFoundException {
+      // No interrupted save.
+    }
   }
 }
 
@@ -1076,6 +1112,10 @@ class IPhoneUploadHistory extends ChangeNotifier {
 
 String _digest(String s) => sha256.convert(utf8.encode(s)).toString();
 
+// Keep the isolate closure separate from the controller and its live session.
+Future<List<String>> _musicPaths(String path) =>
+    Isolate.run(() => diskFiles(path).keys.toList());
+
 /// The iPhone's Sharing state: source, scan, consent, live engine view and
 /// upload history. Settings and the Soulseek sheet read this one object.
 class IPhoneSharing extends ChangeNotifier {
@@ -1130,34 +1170,47 @@ class IPhoneSharing extends ChangeNotifier {
   bool _publishing = false;
   SoulseekPhase? _lastPhase;
   Timer? _libraryDebounce;
+  bool _blocked = false;
+  bool _changing = false;
+  int _generation = 0;
+  Future<void> _writes = Future.value();
+
+  static const _interrupted =
+      'Sharing settings are incomplete. Choose what to share again.';
 
   /// Why library sharing is on hold, or null.
   String? get reviewReason => _review;
 
   /// The last failure to read or publish, or null.
-  String? get error => _error;
+  String? get error => _blocked ? _interrupted : _error;
 
   /// The last library scope (eligible files and what was left out).
   LibraryShareScope? get libraryScope => _scope;
 
-  IPhoneShareSource get source => libraryStore.enabled
+  IPhoneShareSource get source => _changing
+      ? IPhoneShareSource.off
+      : libraryStore.enabled
       ? IPhoneShareSource.library
-      : folder.path.isEmpty
+      : _blocked || folder.path.isEmpty
       ? IPhoneShareSource.off
       : IPhoneShareSource.folder;
 
   /// The root the engine is given; '' shares nothing.
-  String get root => switch (source) {
-    IPhoneShareSource.off => '',
-    IPhoneShareSource.folder => folder.path,
-    IPhoneShareSource.library => _review == null ? music() : '',
-  };
+  String get root => _blocked || _changing
+      ? ''
+      : switch (source) {
+          IPhoneShareSource.off => '',
+          IPhoneShareSource.folder => folder.path,
+          IPhoneShareSource.library => _review == null ? music() : '',
+        };
 
   bool get _direct => _session?.iphoneMode == IPhoneSoulseekMode.direct;
   bool get _online => _direct && _session!.isConnected;
 
   IPhoneShareState get state {
     if (!_direct) return IPhoneShareState.notDirect;
+    if (_changing) return IPhoneShareState.indexing;
+    if (_blocked && _review == null) return IPhoneShareState.error;
     if (source == IPhoneShareSource.off) return IPhoneShareState.disabled;
     if (_review != null) return IPhoneShareState.review;
     if (shares.scanning || _publishing) return IPhoneShareState.indexing;
@@ -1166,9 +1219,10 @@ class IPhoneSharing extends ChangeNotifier {
   }
 
   /// Eligible files and bytes for the selected scope (last scan).
-  int get fileCount => shares.fileCount;
-  int get totalBytes =>
-      (shares.entries ?? const <ShareEntry>[]).fold(0, (n, e) => n + e.size);
+  int get fileCount => root.isEmpty ? 0 : shares.fileCount;
+  int get totalBytes => root.isEmpty
+      ? 0
+      : (shares.entries ?? const <ShareEntry>[]).fold(0, (n, e) => n + e.size);
   bool get scanned => shares.entries != null;
 
   /// What the engine offers peers now; null while not online here.
@@ -1177,6 +1231,9 @@ class IPhoneSharing extends ChangeNotifier {
 
   Future<void> load() async {
     await libraryStore.load();
+    _blocked =
+        await libraryStore.unfinished ||
+        !await folder.agreesWith(libraryStore.choice, restoring: true);
     await ledger.load();
     await history.load();
     await _checkConsent();
@@ -1278,9 +1335,10 @@ class IPhoneSharing extends ChangeNotifier {
   /// Fails closed: any difference from what was confirmed, or missing/corrupt
   /// provenance, holds sharing.
   Future<bool> _checkConsent() async {
+    if (_changing) return false;
     if (!libraryStore.enabled) {
       _review = null;
-      return true;
+      return !_blocked;
     }
     final c = libraryStore.consent;
     final String? why;
@@ -1288,6 +1346,8 @@ class IPhoneSharing extends ChangeNotifier {
       why = libraryStore.legacyVersion
           ? 'Library sharing rules were updated.'
           : 'Library sharing settings could not be read.';
+    } else if (_blocked) {
+      why = _interrupted;
     } else if (c.scope != _relativeMusic() || !_musicAccessible()) {
       why = 'The library folder changed or is unavailable.';
     } else if (c.account != await _accountId()) {
@@ -1355,7 +1415,22 @@ class IPhoneSharing extends ChangeNotifier {
     return Isolate.run(() => evaluateLibraryScope(input));
   }
 
+  Future<bool> _choiceIsCurrent(int generation) async {
+    if (_blocked || _changing || generation != _generation) return false;
+    final current =
+        await folder.agreesWith(libraryStore.choice) &&
+        await libraryStore.unchanged;
+    if (generation != _generation || _changing) return false;
+    if (!current) {
+      _blocked = true;
+      await _checkConsent();
+    }
+    return current;
+  }
+
   Future<List<ShareEntry>> _scan(String selected) async {
+    final generation = _generation;
+    if (!await _choiceIsCurrent(generation)) return const [];
     switch (source) {
       case IPhoneShareSource.off:
         return const [];
@@ -1364,6 +1439,7 @@ class IPhoneSharing extends ChangeNotifier {
           // scan creates the empty first-run folder only when no choice
           // exists. It checks access before reading any files.
           final list = await folder.scan(selected);
+          if (!await _choiceIsCurrent(generation)) return const [];
           _error = folder.accessible
               ? null
               : 'The shared folder is missing or was moved. Choose it again.';
@@ -1382,7 +1458,8 @@ class IPhoneSharing extends ChangeNotifier {
             approvedUnknown: c.approvedUnknown,
           );
           // Revalidate after the (slow) read: nothing changed meanwhile.
-          if (!await _checkConsent() ||
+          if (!await _choiceIsCurrent(generation) ||
+              !await _checkConsent() ||
               source != IPhoneShareSource.library ||
               libraryStore.consent != c) {
             return const [];
@@ -1415,6 +1492,7 @@ class IPhoneSharing extends ChangeNotifier {
     required bool includeDownloads,
     bool includeUnknownOrigin = false,
   }) async {
+    final generation = _generation;
     final rel = _relativeMusic();
     if (rel == null || !_musicAccessible()) {
       throw const FileSystemException(
@@ -1453,73 +1531,118 @@ class IPhoneSharing extends ChangeNotifier {
     }
     // Snapshot all audio files currently on disk in Music so pre-existing
     // unindexed files cannot later be auto-promoted to manual additions.
-    final m = music();
-    final onDisk = await Isolate.run(() => diskFiles(m).keys.toList());
-    await ledger.initializeForConsent(
-      existingOnDisk: [
-        ...onDisk,
-        for (final e in fresh.entries) e.path,
-        for (final e in fresh.unknownOrigin) e.path,
-      ],
-    );
-    await libraryStore.save(
-      LibraryShareConsent(
-        scope: rel,
-        includeDownloads: includeDownloads,
-        includeUnknownOrigin: includeUnknownOrigin,
-        approvedUnknown: includeUnknownOrigin
-            ? fresh.approvedUnknownMap()
-            : const {},
-        account: account,
-        container: container,
-        confirmedAt: _now(),
-        files: fresh.files,
-        bytes: fresh.bytes,
-      ),
-    );
-    await folder.clear();
-    _review = null;
-    await _apply(revokeFirst: true);
+    final onDisk = await _musicPaths(music());
+    if (generation != _generation || _changing) {
+      throw const LibraryPreviewChangedException('Sharing settings changed.');
+    }
+    await _change(() async {
+      await ledger.initializeForConsent(
+        existingOnDisk: [
+          ...onDisk,
+          for (final e in fresh.entries) e.path,
+          for (final e in fresh.unknownOrigin) e.path,
+        ],
+      );
+      if (account != await _accountId() ||
+          container != await _containerId() ||
+          rel != _relativeMusic() ||
+          !_musicAccessible()) {
+        throw const LibraryPreviewChangedException('Sharing settings changed.');
+      }
+      await libraryStore.save(
+        LibraryShareConsent(
+          scope: rel,
+          includeDownloads: includeDownloads,
+          includeUnknownOrigin: includeUnknownOrigin,
+          approvedUnknown: includeUnknownOrigin
+              ? fresh.approvedUnknownMap()
+              : const {},
+          account: account,
+          container: container,
+          confirmedAt: _now(),
+          files: fresh.files,
+          bytes: fresh.bytes,
+        ),
+      );
+    });
   }
 
   /// Share one folder in Mai An's Files folder. Replaces library sharing.
-  Future<void> chooseFolder(String path) async {
-    await folder.select(path);
-    await libraryStore.revoke();
-    _review = null;
-    await _apply(revokeFirst: true);
-  }
+  Future<void> chooseFolder(String path) => _change(() => folder.select(path));
 
   /// Share nothing. Active and queued uploads stop at once.
-  Future<void> stopSharing() async {
-    await libraryStore.revoke();
-    await folder.clear();
+  Future<void> stopSharing() => _change(() async {});
+
+  // Invalidate reads immediately and serialize writes. A Stop arriving during
+  // approval also prevents the older scan from publishing after withdrawal.
+  Future<void> _change(Future<void> Function() save) async {
+    final generation = ++_generation;
+    final previous = _writes;
+    final done = Completer<void>();
+    _writes = done.future;
+    _libraryDebounce?.cancel();
+    _changing = _blocked = true;
     _review = null;
     _scope = null;
-    await _apply(revokeFirst: true);
+    notifyListeners();
+    try {
+      await previous;
+      final withdrawal = _withdraw();
+      try {
+        await folder.beginChange();
+        await folder.clear();
+        await libraryStore.revoke();
+      } finally {
+        await withdrawal;
+      }
+      if (generation != _generation) return;
+      await save();
+      if (generation != _generation) return;
+      await folder.commitChange(libraryStore.choice);
+      _blocked = false;
+    } on Object {
+      // Independent attempts. An unwritable container can prevent persistence
+      // entirely, so never report success or resume a previous live share.
+      try {
+        await folder.emergencyOff();
+      } on FileSystemException {
+        // Downgrade is unsafe without a verified empty marker.
+      }
+      try {
+        await libraryStore.revoke();
+      } on FileSystemException {
+        // An incomplete choice cannot authorize the old consent.
+      }
+      await shares.rescan();
+      rethrow;
+    } finally {
+      done.complete();
+      if (generation == _generation) {
+        _changing = false;
+        notifyListeners();
+      }
+    }
+    if (generation == _generation) await rescan();
   }
 
   /// Read the source again and, while online, update what peers see.
   Future<void> rescan() async {
+    if (_changing) return;
     await _checkConsent();
-    await _apply(revokeFirst: false);
+    await _apply();
   }
 
   Map<String, Object?> get _nothing =>
       shareParts(documents.path, const []).single;
 
-  Future<void> _apply({required bool revokeFirst}) async {
+  Future<void> _apply() async {
+    final generation = _generation;
     _error = null;
     _publishing = true;
     notifyListeners();
     try {
       final s = _session;
       final online = _online;
-      if (online && revokeFirst) {
-        // Withdraw first: nothing outside the new scope stays visible while
-        // the new list is read.
-        await s!.publishDirectShares([_nothing]);
-      }
       final r = root;
       final list = await shares.rescan();
       if (online && _online && identical(s, _session)) {
@@ -1535,6 +1658,7 @@ class IPhoneSharing extends ChangeNotifier {
             canPublish = false;
           }
         }
+        if (_changing || generation != _generation) return;
         await s!.publishDirectShares(
           canPublish ? shareParts(r, list) : [_nothing],
         );

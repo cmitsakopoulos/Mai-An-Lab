@@ -191,7 +191,8 @@ class _IPhoneSharingPageState extends State<IPhoneSharingPage> {
                     _SourceChoice(
                       sharing: _s,
                       busy: _busy,
-                      onNothing: _s.source == IPhoneShareSource.off
+                      onNothing:
+                          _s.source == IPhoneShareSource.off && _s.error == null
                           ? null
                           : _stop,
                       onFolder: _chooseFolder,
@@ -495,7 +496,7 @@ class _SourceChoice extends StatelessWidget {
               IPhoneShareSource.off,
               'Nothing',
               'Share no files.',
-              source == IPhoneShareSource.off ? null : onNothing,
+              onNothing,
             ),
             option(
               IPhoneShareSource.folder,
