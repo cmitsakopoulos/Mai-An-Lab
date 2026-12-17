@@ -4,6 +4,7 @@ import 'dart:convert';
 import '../../household_logins.dart' show HouseholdKey;
 import '../roles.dart';
 import 'cards.dart';
+import 'chats.dart';
 import 'presets.dart';
 import 'listen.dart';
 import 'protocol.dart';
@@ -59,6 +60,8 @@ class FriendsRuntime {
     service.onChange = _changed;
     cards = FriendCards(store);
     service.on(FriendType.songCard, _takeCard);
+    chats = FriendChats(store);
+    service.on(FriendType.message, _takeText);
     shares = FriendShares(store);
     service.on(FriendType.shareRows, _takeRows);
     service.on(FriendType.shareRevoke, _takeRevoke);
@@ -98,6 +101,7 @@ class FriendsRuntime {
 
   late final FriendService service;
   late final FriendCards cards;
+  late final FriendChats chats;
   late final FriendShares shares;
   late final FriendListen listen;
   late final FriendTaste taste;
@@ -117,6 +121,10 @@ class FriendsRuntime {
 
   /// A friend sent a song (for a notification): their name and the card.
   void Function(String from, SongCard card)? onCard;
+
+  /// A friend sent a message (for a notification): who (identity and
+  /// name) and the text.
+  void Function(String friend, String from, FriendText text)? onText;
 
   /// Fires after anything the Friends pages show changed.
   final _changes = StreamController<void>.broadcast();
@@ -302,6 +310,38 @@ class FriendsRuntime {
       } catch (_) {}
     }
     return FriendMessage.ok();
+  }
+
+  // ── Messages (Together T0) ──
+
+  /// Messages ride the song-cards grant: both are things a friend sends.
+  Future<FriendMessage> _takeText(
+    FriendRecord f,
+    FriendMessage m,
+    String _,
+  ) async {
+    if (!f.grants.cards) throw const FriendProtocolError('not_allowed');
+    if (m.id.isEmpty) throw const FriendProtocolError('malformed');
+    final t = FriendText.fromJson(m.body);
+    if (t == null) throw const FriendProtocolError('bad_message');
+    if (chats.receive(f, m.id, t)) {
+      _changed();
+      try {
+        onText?.call(f.identity, f.name, t);
+      } catch (_) {}
+    }
+    return FriendMessage.ok();
+  }
+
+  /// Sends [text] to [friend]. Returns whether it went now (otherwise it
+  /// waits in the outbox like a card).
+  Future<bool> sendText(String friend, String text) async {
+    final m = chats.queue(friend, text);
+    await tick(deliverNow: true);
+    _changed();
+    return store
+        .messages(outgoing: true)
+        .any((r) => r.key == m.key && r.delivered);
   }
 
   // ── Presets (F7) ──
@@ -597,6 +637,7 @@ class FriendsRuntime {
       'rotate_suggested': store.rotateSuggested,
       'inviting': service.addWindowOpen,
       'unread': cards.unread,
+      'chat_unread': chats.unread(),
       'presets_new': presets.unread,
       'shared_new': shared.where((c) => c['new'] == true).length,
       'can_add_shared': shared.any(
@@ -632,6 +673,8 @@ class FriendsRuntime {
             'presets':
                 f.isFriend &&
                 (f.caps.isEmpty || f.caps.contains(FriendCap.presets)),
+            // Only a build that listed it can take messages (5.3).
+            'messages': f.isFriend && f.caps.contains(FriendCap.message),
             'waiting': store
                 .messages(outgoing: true)
                 .where((m) => m.friend == f.identity && m.waiting)

@@ -184,6 +184,26 @@ Future<Map<String, Object?>> friendAction(
         await rt.listen.stopLeading();
       case 'listen/handover':
         await rt.listen.handOver('${body['device'] ?? ''}');
+      case 'chats':
+        return {'chats': rt.chats.list()};
+      case 'chat':
+        if (rt.store.friend(id) == null) {
+          throw const FriendActionRefused('No such friend', 404);
+        }
+        return {'thread': rt.chats.thread(id)};
+      case 'chat/send':
+        final text = body['text'];
+        if (text is! String || text.trim().isEmpty) {
+          throw const FriendActionRefused('Type a message', 400);
+        }
+        final sent = await rt.sendText(id, text);
+        return {'sent': sent, 'thread': rt.chats.thread(id)};
+      case 'chat/read':
+        rt.chats.markRead(id);
+        rt.inboxChanged();
+      case 'chat/delete':
+        rt.chats.delete('${body['key'] ?? ''}');
+        rt.inboxChanged();
       case 'presets':
         return {'inbox': rt.presets.inbox(), 'sent': rt.presets.sent()};
       case 'presets/send':

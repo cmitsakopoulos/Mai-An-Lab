@@ -213,7 +213,9 @@ class PhoneFriends extends ChangeNotifier {
       ..remove('sent')
       ..remove('held')
       ..remove('taste')
-      ..remove('songs');
+      ..remove('songs')
+      ..remove('chats')
+      ..remove('thread');
     _show(shown);
     return r;
   }
@@ -415,6 +417,7 @@ Future<Map<String, Object?>> _run(
         FriendCap.listenAlong,
         FriendCap.taste,
         FriendCap.presets,
+        FriendCap.message,
       ],
       householdKey: () => made.key,
       relay: () => made.relay,

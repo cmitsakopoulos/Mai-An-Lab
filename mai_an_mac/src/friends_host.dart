@@ -206,6 +206,7 @@ class FriendsHost {
               FriendCap.sharedPlaylist,
               FriendCap.taste,
               FriendCap.presets,
+              FriendCap.message,
             ]
           : const [
               FriendCap.songCard,
@@ -214,6 +215,7 @@ class FriendsHost {
               FriendCap.listenAlong,
               FriendCap.taste,
               FriendCap.presets,
+              FriendCap.message,
             ],
       start: lib == null
           ? null

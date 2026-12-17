@@ -1304,7 +1304,9 @@ void main() {
         const FriendGrants(taste: true, library: true),
       );
       final w =
-          (await friendAction(bp.rt, 'taste', const {'refresh': true}))['taste']!
+          (await friendAction(bp.rt, 'taste', const {
+                'refresh': true,
+              }))['taste']!
               as Map;
       final g = (w['friends']! as List).single as Map;
       expect(g['of'], 5);
@@ -1395,8 +1397,8 @@ void main() {
       expect(r, {'sent': 1, 'held': 0});
       await friendAction(ap.rt, 'presets/send', {'to': to, 'preset': punch});
       expect(bp.rt.toJson()['presets_new'], 2);
-      final got = (await friendAction(bp.rt, 'presets', const {}))['inbox']!
-          as List;
+      final got =
+          (await friendAction(bp.rt, 'presets', const {}))['inbox']! as List;
       expect(got, hasLength(2));
       final e = got.firstWhere((x) => (x as Map)['kind'] == 'eq') as Map;
       expect(e['name'], 'Late night');
@@ -1410,8 +1412,8 @@ void main() {
       expect(bp.rt.toJson()['presets_new'], 0);
       await friendAction(bp.rt, 'presets/delete', {'key': e['key']});
       expect(bp.rt.presets.inbox(), hasLength(1));
-      final sent = (await friendAction(ap.rt, 'presets', const {}))['sent']!
-          as List;
+      final sent =
+          (await friendAction(ap.rt, 'presets', const {}))['sent']! as List;
       expect(sent.map((x) => (x as Map)['state']), everyElement('delivered'));
     });
 
@@ -1428,19 +1430,26 @@ void main() {
       await expectLater(
         friendAction(ap.rt, 'presets/send', {
           'to': [to],
-          'preset': {'kind': 'eq', 'name': 'x', 'gains': [1, 2]},
+          'preset': {
+            'kind': 'eq',
+            'name': 'x',
+            'gains': [1, 2],
+          },
         }),
         throwsA(isA<FriendActionRefused>()),
       );
     });
 
-    test('a friend on an older Mai An gets nothing until they update', () async {
-      final (ap, bp) = await friends(bCaps: const [FriendCap.songCard]);
-      final to = ap.store.friends.single.identity;
-      expect(await ap.rt.sendPreset([to], eq), 0);
-      expect(ap.rt.presets.sent().single['state'], 'waiting');
-      expect(bp.rt.presets.inbox(), isEmpty);
-    });
+    test(
+      'a friend on an older Mai An gets nothing until they update',
+      () async {
+        final (ap, bp) = await friends(bCaps: const [FriendCap.songCard]);
+        final to = ap.store.friends.single.identity;
+        expect(await ap.rt.sendPreset([to], eq), 0);
+        expect(ap.rt.presets.sent().single['state'], 'waiting');
+        expect(bp.rt.presets.inbox(), isEmpty);
+      },
+    );
 
     test('strict parsing', () {
       expect(SoundPreset.fromJson({'kind': 'lyrics', 'name': 'x'}), isNull);
@@ -1479,6 +1488,102 @@ void main() {
       });
       expect(out.map((p) => p['name']), ['Mine', 'My EQ', 'Heavy']);
       expect('${out.last}', isNot(contains('ranges')));
+    });
+  });
+
+  group('messages and chats (Together T0)', () {
+    const caps = [FriendCap.songCard, FriendCap.presets, FriendCap.message];
+
+    Future<(RtDev, RtDev)> friends({List<String> bCaps = caps}) async {
+      final ap = a.add('a', caps: caps);
+      final bp = b.add('b', caps: bCaps);
+      await a.settleAll();
+      await b.settleAll();
+      await ap.rt.add(await bp.rt.invite());
+      await bp.rt.accept(bp.store.friends.single.identity);
+      await bp.rt.closeInvite();
+      return (ap, bp);
+    }
+
+    test('a message arrives in a thread, both ways, with read state', () async {
+      final (ap, bp) = await friends();
+      final toB = ap.store.friends.single.identity;
+      final toA = bp.store.friends.single.identity;
+      String? noticed;
+      bp.rt.onText = (id, name, t) => noticed = '$name: ${t.text}';
+      final r = await friendAction(ap.rt, 'chat/send', {
+        'identity': toB,
+        'text': '  hello there  ',
+      });
+      expect(r['sent'], true);
+      expect(noticed, 'Ana: hello there');
+      expect(bp.rt.toJson()['chat_unread'], 1);
+      a.now += 1000;
+      b.now += 1000;
+      await bp.rt.sendText(toA, 'hi back');
+      final thread =
+          (await friendAction(ap.rt, 'chat', {'identity': toB}))['thread']!
+              as List;
+      expect(thread.map((x) => (x as Map)['text']), ['hello there', 'hi back']);
+      expect((thread.first as Map)['out'], true);
+      expect((thread.first as Map)['state'], 'delivered');
+      expect((thread.last as Map)['out'], false);
+      final rows =
+          (await friendAction(bp.rt, 'chats', const {}))['chats']! as List;
+      expect((rows.single as Map)['unread'], 1);
+      expect((rows.single as Map)['last'], 'hi back');
+      await friendAction(bp.rt, 'chat/read', {'identity': toA});
+      expect(bp.rt.toJson()['chat_unread'], 0);
+      expect(
+        (bp.rt.toJson()['friends']! as List).single,
+        containsPair('messages', true),
+      );
+    });
+
+    test('messages are plain, capped, and need the cards grant', () async {
+      final (ap, bp) = await friends();
+      final toB = ap.store.friends.single.identity;
+      await expectLater(
+        friendAction(ap.rt, 'chat/send', {'identity': toB, 'text': '   '}),
+        throwsA(isA<FriendActionRefused>()),
+      );
+      await ap.rt.sendText(toB, 'x' * 5000);
+      final got = bp.rt.chats.thread(bp.store.friends.single.identity);
+      expect((got.single['text']! as String).length, kFriendTextMax);
+      expect(FriendText.fromJson({'text': 'hi', 'file': '/a.flac'})!.toJson(), {
+        'text': 'hi',
+      });
+      bp.rt.setGrants(
+        bp.store.friends.single.identity,
+        const FriendGrants(cards: false),
+      );
+      await ap.rt.sendText(toB, 'blocked');
+      expect(ap.rt.chats.thread(toB).last['state'], 'refused');
+    });
+
+    test('an older Mai An without the cap: the message waits', () async {
+      final (ap, bp) = await friends(bCaps: const [FriendCap.songCard]);
+      final toB = ap.store.friends.single.identity;
+      expect(await ap.rt.sendText(toB, 'later'), false);
+      expect(ap.rt.chats.thread(toB).single['state'], 'waiting');
+      expect(bp.rt.chats.unread(), 0);
+    });
+
+    test('download links stay plain text; ordinary links can be tapped', () {
+      final s = chatSpans(
+        'see https://example.com/a. or magnet:?xt=urn:btih:abc and '
+        'slsk://user/Music/x.flac, http://t.org/f.torrent',
+      );
+      final links = [
+        for (final x in s)
+          if (x.url != null) x.url,
+      ];
+      expect(links, ['https://example.com/a']);
+      expect(s.map((x) => x.text).join(), contains('magnet:?xt=urn:btih:abc'));
+      expect(isDownloadLink('slsk://u/x'), true);
+      expect(isDownloadLink('https://x.org/a.TORRENT?x=1'), true);
+      expect(isDownloadLink('https://x.org/a'), false);
+      expect(chatSpans('no links'), hasLength(1));
     });
   });
 }
