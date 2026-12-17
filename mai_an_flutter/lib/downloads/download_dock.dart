@@ -500,15 +500,18 @@ class RemoteDownloadJobRow extends StatelessWidget {
       if ((failed || household.waiting(job)) &&
           job.source != 'library' &&
           job.requestedBy == household.self)
-        TextButton(
-          style: TextButton.styleFrom(
-            visualDensity: VisualDensity.compact,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        if (queue.localDownloadBlock(job.source) case final String why)
+          Text(why)
+        else
+          TextButton(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            ),
+            onPressed: () => _local(context),
+            child: const Text('Download on this phone instead'),
           ),
-          onPressed: () => _local(context),
-          child: const Text('Download on this phone instead'),
-        ),
       if (job.phase == remote.DownloadJobPhase.pausedInUse &&
           job.requestedBy == household.self &&
           !job.cancelRequested)

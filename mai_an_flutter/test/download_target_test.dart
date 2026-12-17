@@ -3,6 +3,7 @@
 // device is named, never "Server" or "Computer".
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mai_an_core/catalogue.dart' show DeviceRecord, DeviceRole;
 import 'package:mai_an_core/download_jobs.dart'
@@ -14,6 +15,8 @@ import 'package:mai_an_lab/downloads/household_downloads.dart';
 import 'package:mai_an_lab/downloads/download_queue.dart'
     show DownloadQueue, DownloadHost;
 import 'package:mai_an_lab/sync/sync_manager.dart';
+
+import 'package:mai_an_lab/ui/tokens.dart';
 
 import 'sync_fakes.dart';
 
@@ -128,6 +131,51 @@ void main() {
   test('jobs on a device that can no longer download keep its name', () {
     expect(h.name('nas'), 'Attic NAS');
     expect(h.name('gone'), 'Computer');
+  });
+
+  testWidgets('a waiting job only offers local takeover on a capable phone', (
+    tester,
+  ) async {
+    final tmp = Directory.systemTemp.createTempSync('maian_takeover_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    late LibraryRepository repo;
+    await tester.runAsync(() async {
+      repo = await LibraryRepository.open(
+        '${tmp.path}/library.db',
+        writable: true,
+      );
+      await repo.delegateDownload('mac', 'qobuz', const [
+        SearchResult(source: 'qobuz', kind: SearchKind.album, id: 'fixture'),
+      ], 'cd');
+    });
+    addTearDown(repo.close);
+    for (final allowed in [false, true]) {
+      final household = HouseholdDownloads(
+        sync,
+        () => repo,
+        null,
+        localProviders: allowed,
+      );
+      await tester.runAsync(household.refresh);
+      household.self = household.jobs.single.requestedBy;
+      final queue = DownloadQueue(_Downloads())..household = household;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Tokens.theme(),
+          home: Scaffold(
+            body: RemoteDownloadJobRow(queue, household.jobs.single),
+          ),
+        ),
+      );
+      expect(
+        find.text('Download on this phone instead'),
+        allowed ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.textContaining('protected computer'),
+        allowed ? findsNothing : findsOneWidget,
+      );
+    }
   });
 
   test('a job for a computer that is away waits, says so, and can come '

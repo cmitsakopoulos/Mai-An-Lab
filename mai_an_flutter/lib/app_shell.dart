@@ -291,7 +291,13 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
             : (query, source) {
                 final sc = widget.searchController!;
                 switchTab(AppTab.search);
-                unawaited(sc.setSource(source).then((_) => sc.search(query)));
+                unawaited(
+                  sc.searchFromHistory(query, source).then((started) {
+                    if (!started && mounted) {
+                      _snack('Choose a search source on this iPhone first.');
+                    }
+                  }),
+                );
               },
       ),
     );

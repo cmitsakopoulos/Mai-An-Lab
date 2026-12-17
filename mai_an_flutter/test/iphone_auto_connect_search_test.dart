@@ -216,6 +216,38 @@ void main() {
 
   List<String> queries() => [for (final (_, q) in wire.searches) q];
 
+  test(
+    'Downloads history sends just the selected title on the requested route',
+    () async {
+      await search.setSource('qobuz');
+      search.debugShowResults('old words', {});
+      final done = search.searchFromHistory('fixture title', 'soulseek');
+      await sent(1);
+      expect(queries(), ['fixture title']);
+      wire.answer('fixture.flac');
+      expect(await done, isTrue);
+      expect(wire.connects, 1);
+      expect(
+        await search.searchFromHistory('unavailable', 'companion'),
+        isFalse,
+      );
+      expect(queries(), ['fixture title']);
+    },
+  );
+
+  test('Downloads history cannot submit to an unconfigured session', () async {
+    final unconfigured = direct(mode: null);
+    addTearDown(unconfigured.dispose);
+    final ctrl = SearchTabController(
+      repository: () => null,
+      soulseek: unconfigured,
+    );
+    addTearDown(ctrl.dispose);
+    expect(await ctrl.searchFromHistory('fixture title', 'soulseek'), isFalse);
+    expect(wire.connects, 0);
+    expect(queries(), isEmpty);
+  });
+
   test('initially offline with a configured Direct account: one submitted '
       'search logs in once, then sends the query once and shows its '
       'answers; no Start session tap', () async {

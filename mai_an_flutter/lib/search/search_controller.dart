@@ -462,6 +462,26 @@ class SearchTabController extends ChangeNotifier {
     _notify();
   }
 
+  /// Downloads history is an explicit submission for a specific source.
+  /// On iPhone, never replay the previous query or silently use another
+  /// source when the original session has not been configured.
+  Future<bool> searchFromHistory(String query, String source) async {
+    final src = source.toLowerCase();
+    if (soulseek?.isIPhone == true) {
+      if (!switchSources.contains(src) ||
+          (src == 'soulseek' && !soulseekAvailable)) {
+        return false;
+      }
+      if (src != _selectedSource) clearSearch();
+    }
+    await setSource(src);
+    if (_disposed || (soulseek?.isIPhone == true && src != _selectedSource)) {
+      return false;
+    }
+    await search(query);
+    return true;
+  }
+
   /// Entry point from Library → Long-press → Redownload.
   Future<void> startRedownloadSearch(String query) =>
       search(query, mode: SearchViewMode.tracks);
