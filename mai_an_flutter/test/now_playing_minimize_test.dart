@@ -193,6 +193,30 @@ void main() {
     });
   }
 
+  testWidgets('Short iPhone keeps Minimize pinned above controls at 200%', (
+    tester,
+  ) async {
+    final r = await _rig(tester);
+    await _open(tester, r.p, TargetPlatform.iOS);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.binding.setSurfaceSize(const Size(320, 568));
+    await tester.pumpAndSettle();
+    final header = tester.getRect(_minimize);
+    final forward = find.byIcon(Icons.forward_10_rounded);
+    await tester.ensureVisible(forward);
+    await tester.pumpAndSettle();
+    expect(forward.hitTestable(), findsOneWidget);
+    expect(tester.getRect(_minimize), header);
+    expect(find.byTooltip('Playback Queue').hitTestable(), findsOneWidget);
+    await tester.tap(_minimize.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.byType(NowPlaying), findsNothing);
+    expect(r.p.playing, isTrue);
+    expect(tester.takeException(), isNull);
+    await _done(tester, r);
+  });
+
   testWidgets('iPhone: the chevron minimizes; playback carries on', (
     tester,
   ) async {

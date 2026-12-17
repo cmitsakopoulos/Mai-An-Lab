@@ -120,18 +120,63 @@ class _NowPlayingState extends State<NowPlaying> {
                     builder: (context, box) {
                       final h = box.maxHeight;
                       final w = box.maxWidth;
-                      final artSize = math
-                          .min(w - 56, h * 0.40)
-                          .clamp(140.0, 360.0);
                       final compactH = h < 700;
+                      final large =
+                          iPhone &&
+                          MediaQuery.textScalerOf(context).scale(14) > 18;
+                      final scroll = iPhone && (compactH || large);
+                      final artFraction = large ? .23 : (scroll ? .30 : .40);
+                      final artSize = math
+                          .min(w - 56, h * artFraction)
+                          .clamp(140.0, 360.0);
                       final hPad = Tokens.pagePad(context) + 8;
+
+                      // Keep Minimize and Queue pinned. The lyrics panel has
+                      // its own scrolling and needs a bounded height.
+                      Widget layout({required List<Widget> children}) {
+                        if (!scroll) return Column(children: children);
+                        return Column(
+                          children: [
+                            children.first,
+                            Expanded(
+                              child: SingleChildScrollView(
+                                child: Column(
+                                  children: children.skip(1).toList(),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      }
+
+                      Widget panel({required Widget child}) => scroll
+                          ? SizedBox(height: h * .4, child: child)
+                          : Expanded(child: child);
+
+                      Widget options({required List<Widget> children}) {
+                        if (!large) return Row(children: children);
+                        // Pair the play mode with Repeat. Give each labeled
+                        // option a third of the second row.
+                        return Column(
+                          children: [
+                            Row(children: [children.first, children.last]),
+                            Row(
+                              children: children.sublist(
+                                1,
+                                children.length - 1,
+                              ),
+                            ),
+                          ],
+                        );
+                      }
+
                       return SafeArea(
                         child: Padding(
                           padding: EdgeInsets.only(
                             top: compactH ? 4 : 10,
                             bottom: compactH ? 12 : 20,
                           ),
-                          child: Column(
+                          child: layout(
                             children: [
                               // iPhone: the chevron below is the one cue;
                               // a swipe down anywhere up here still closes.
@@ -192,7 +237,7 @@ class _NowPlayingState extends State<NowPlaying> {
                                 ),
                               ),
                               if (_lyrics)
-                                Expanded(
+                                panel(
                                   child: Padding(
                                     padding: EdgeInsets.fromLTRB(
                                       hPad,
@@ -207,7 +252,10 @@ class _NowPlayingState extends State<NowPlaying> {
                                   ),
                                 )
                               else ...[
-                                const Spacer(),
+                                if (scroll)
+                                  const SizedBox(height: 8)
+                                else
+                                  const Spacer(),
                                 SizedBox(
                                   width: artSize,
                                   height: artSize,
@@ -286,7 +334,10 @@ class _NowPlayingState extends State<NowPlaying> {
                                     ),
                                   ),
                                 ),
-                                const Spacer(),
+                                if (scroll)
+                                  const SizedBox(height: 12)
+                                else
+                                  const Spacer(),
                               ],
                               Padding(
                                 padding: EdgeInsets.symmetric(horizontal: hPad),
@@ -304,8 +355,10 @@ class _NowPlayingState extends State<NowPlaying> {
                                     Text(
                                       title,
                                       textAlign: TextAlign.center,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
+                                      maxLines: scroll ? null : 2,
+                                      overflow: scroll
+                                          ? TextOverflow.visible
+                                          : TextOverflow.ellipsis,
                                       style: const TextStyle(
                                         color: Tokens.text,
                                         fontSize: 20,
@@ -316,10 +369,14 @@ class _NowPlayingState extends State<NowPlaying> {
                                     Text(
                                       album == null || album.isEmpty
                                           ? artist
+                                          : large
+                                          ? '$artist\n$album'
                                           : '$artist  ·  $album',
                                       textAlign: TextAlign.center,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                      maxLines: scroll ? null : 1,
+                                      overflow: scroll
+                                          ? TextOverflow.visible
+                                          : TextOverflow.ellipsis,
                                       style: const TextStyle(
                                         color: Tokens.dim,
                                         fontSize: 14,
@@ -371,7 +428,7 @@ class _NowPlayingState extends State<NowPlaying> {
                                 padding: EdgeInsets.symmetric(horizontal: hPad),
                                 // Shuffle|Auto-Play switch (two sixths) ·
                                 // lyrics · quality · plays on · repeat.
-                                child: Row(
+                                child: options(
                                   children: [
                                     Expanded(
                                       flex: 2,
@@ -756,15 +813,24 @@ class _ControlLabel extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 11,
-    child: Text(
-      text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(fontSize: 8, fontWeight: FontWeight.w700, color: color),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final large =
+        context.isIPhone && MediaQuery.textScalerOf(context).scale(14) > 18;
+    return SizedBox(
+      height: large ? null : 11,
+      child: Text(
+        text,
+        maxLines: large ? null : 1,
+        textAlign: large ? TextAlign.center : null,
+        overflow: large ? TextOverflow.visible : TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 8,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
+      ),
+    );
+  }
 }
 
 /// Quality (5.0 D2.7): which copy of the song plays, "FLAC 24/96" above
